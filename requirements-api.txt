@@ -1,0 +1,11 @@
+# HTTP control-plane API dependencies, mirroring the `api` extra in pyproject.toml.
+#
+# Equivalent to: pip install -e '.[api]'
+
+-r requirements.txt
+
+fastapi>=0.115,<1
+uvicorn[standard]>=0.31,<1
+pyjwt[crypto]>=2.14,<3
+redis>=5.3,<8.3
+redis-entraid>=1.2,<2

@@ -1,0 +1,41 @@
+# Install once per clone:  pre-commit install
+# Run on demand:           pre-commit run --all-files
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]
+        # Published FINOS CALM schemas are held to their upstream SHA-256 digests; keep byte-for-byte.
+        exclude: ^schemas/calm/
+      - id: end-of-file-fixer
+        exclude: ^schemas/calm/
+      - id: check-yaml
+      - id: check-toml
+      - id: check-json
+      - id: check-merge-conflict
+      - id: check-added-large-files
+      - id: detect-private-key
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.16.10
+    hooks:
+      - id: ruff-check
+      - id: ruff-format
+
+  # mypy runs from the project environment rather than an isolated hook env, so
+  # it sees the same installed dependencies and pyproject.toml settings as CI.
+  - repo: local
+    hooks:
+      - id: mypy
+        name: mypy
+        entry: mypy
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: pyright
+        name: pyright
+        entry: pyright
+        language: system
+        types: [python]
+        pass_filenames: false

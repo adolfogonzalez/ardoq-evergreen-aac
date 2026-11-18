@@ -1,0 +1,24 @@
+# Core runtime dependencies - mirrors [project.dependencies] in pyproject.toml.
+#
+# Prefer `pip install -e .` (or `pip install .`), which resolves this same set
+# plus the console script. This file exists for deployment targets that install
+# from a requirements file (e.g. Databricks cluster libraries).
+#
+# Connector SDKs are optional extras and are NOT listed here; install the ones
+# you sync, e.g.  pip install -e '.[aws,azure]'  or see requirements-connectors.txt
+
+requests>=2.31,<3
+urllib3>=1.26,<3
+# URL validation encodes a host name as the HTTP client does (IDNA 2008).
+idna>=3.4,<4
+
+# Secret retrieval: SecretsManager enforces Azure API Management on every run.
+azure-identity>=1.15,<2
+azure-mgmt-apimanagement>=4,<6
+
+# Feature flags are fail-safe: the sync aborts if these cannot be initialised.
+openfeature-sdk>=0.7,<1
+launchdarkly-openfeature-server>=0.4,<1
+
+# Architecture declarations may be YAML (architecture/yaml_loader.py).
+pyyaml>=6,<7

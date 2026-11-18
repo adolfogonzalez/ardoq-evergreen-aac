@@ -1,0 +1,200 @@
+import itertools
+import logging
+import threading
+from typing import Any, Optional, Protocol
+
+from ld_openfeature import LaunchDarklyProvider
+from ldclient.config import Config as LDConfig
+from openfeature import api as openfeature_api
+from openfeature.client import OpenFeatureClient
+
+# openfeature is a namespace package whose py.typed marker does not cover this
+# subpackage; pyright still reads its typed source.
+from openfeature.evaluation_context import (  # pyright: ignore[reportMissingTypeStubs]
+    EvaluationContext,
+)
+from openfeature.provider.no_op_provider import (  # pyright: ignore[reportMissingTypeStubs]
+    NoOpProvider,
+)
+
+from ardoq_sync.utils.exceptions import ConfigurationError
+from ardoq_sync.utils.security import sanitize_for_log
+
+FEATURE_FLAG_CONTEXT_KEY: str = "ardoq-sync"
+
+# How long close() waits for the provider to flush and stop.
+PROVIDER_STOP_WAIT_SECONDS: float = 5.0
+_DOMAIN_NUMBERS = itertools.count(1)
+# Initial LaunchDarkly connection timeout.
+PROVIDER_START_WAIT_SECONDS: float = 5.0
+
+FF_CONNECTOR_ENTRIO = "connector.entrio.enabled"
+FF_CONNECTOR_AZURE = "connector.azure.enabled"
+FF_CONNECTOR_AWS = "connector.aws.enabled"
+FF_CONNECTOR_GCP = "connector.gcp.enabled"
+FF_CONNECTOR_OCI = "connector.oci.enabled"
+FF_CONNECTOR_VMWARE = "connector.vmware.enabled"
+FF_CONNECTOR_ANSIBLE = "connector.ansible.enabled"
+FF_CONNECTOR_GITHUB = "connector.github.enabled"
+FF_CONNECTOR_COLLIBRA = "connector.collibra.enabled"
+FF_CONNECTOR_IBM_ACE = "connector.ibm_ace.enabled"
+FF_CONNECTOR_B2BI = "connector.b2bi.enabled"
+FF_CONNECTOR_IRIUSRISK = "connector.iriusrisk.enabled"
+FF_CONNECTOR_ARCHITECTURE_AS_CODE = "connector.architecture_as_code.enabled"
+FF_CONNECTOR_SERVICENOW = "connector.servicenow.enabled"
+FF_CONNECTOR_LUCIDCHART = "connector.lucidchart.enabled"
+FF_FEATURE_MODEL_TREE = "feature.model_tree.enabled"
+FF_FEATURE_CLEANSING = "feature.entrio_cleansing.enabled"
+FF_FEATURE_MODEL_ALIGNER = "feature.model_aligner.enabled"
+FF_FEATURE_MULTI_URL_SYNC = "feature.multi_url_sync.enabled"
+FF_FEATURE_THREAT_INTEL_GTI = "feature.threat_intel_gti.enabled"
+FF_FEATURE_THREAT_INTEL_SENTINEL = "feature.threat_intel_sentinel.enabled"
+FF_FEATURE_UNITY_CATALOG_PUBLISH = "feature.unity_catalog_publish.enabled"
+FF_FEATURE_GITHUB_DEPENDABOT_ALERTS = "feature.github_dependabot_alerts.enabled"
+FF_FEATURE_ARCHITECTURE_REPOSITORY_LINKS = "feature.architecture_repository_links.enabled"
+FF_FEATURE_ARCHITECTURE_THREAT_MODEL_LINKS = "feature.architecture_threat_model_links.enabled"
+FF_FEATURE_ARCHITECTURE_RUNTIME_LINKS = "feature.architecture_runtime_links.enabled"
+FF_FEATURE_THREAT_ENGINE_LINKS = "feature.threat_engine_links.enabled"
+# Links from ServiceNow to the components its CIs, applications and products name (ADR 0022).
+FF_FEATURE_SERVICENOW_RUNTIME_LINKS = "feature.servicenow_runtime_links.enabled"
+FF_FEATURE_DOG_TAG_LINKS = "feature.dog_tag_links.enabled"
+# AI Control Tower tables and Bedrock types are read only when asked for: a table or
+# type the tenant lacks fails its whole source (ADR 0030).
+FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER = "feature.servicenow_ai_control_tower.enabled"
+FF_FEATURE_AWS_AI_DISCOVERY = "feature.aws_ai_discovery.enabled"
+# ServiceNow Hardware Asset Management, Software Asset Management and Vulnerability
+# Response are licensed separately, so each is read only with its own flag on (ADR 0032).
+FF_FEATURE_SERVICENOW_HAM = "feature.servicenow_ham.enabled"
+FF_FEATURE_SERVICENOW_SAM = "feature.servicenow_sam.enabled"
+FF_FEATURE_SERVICENOW_VR = "feature.servicenow_vr.enabled"
+# Where each workload is active, and the placement and rotation ledgers built from it
+# (ADR 0033). Off, no connector reads a state and no tree changes.
+FF_FEATURE_SITE_ROTATION_ATTESTATION = "feature.site_rotation_attestation.enabled"
+FF_FEATURE_ALIGNER_ORPHAN_DELETION = "feature.aligner_orphan_deletion.enabled"
+# Empties the fields the sync owns that a source no longer supplies (ADR 0024).
+FF_FEATURE_CLEAR_UNSOURCED_FIELDS = "feature.clear_unsourced_fields.enabled"
+FF_FEATURE_CANONICAL_DATA_MODEL = "feature.canonical_data_model.enabled"
+# Checks every Ardoq environment against the use-case blueprint after a sync's
+# pushes and signs the result (ADR 0031). Off by default: it adds read requests.
+FF_FEATURE_ARDOQ_READINESS_AUDIT = "feature.ardoq_readiness_audit.enabled"
+
+
+class FeatureFlags(Protocol):
+    """What the sync reads flags through; FeatureFlagClient is the production source."""
+
+    def is_enabled(self, flag_key: str, default: bool = False) -> bool: ...
+
+    def close(self) -> None: ...
+
+
+class FeatureFlagClient:
+    """
+    Vendor-neutral feature flag client using OpenFeature with the LaunchDarkly
+    server provider (``launchdarkly-openfeature-server``).
+
+    Fail-safe by design: if the SDK key is missing or the LaunchDarkly service
+    cannot be reached, construction raises ConfigurationError so the sync aborts
+    rather than running against unknown flag state.
+    """
+
+    def __init__(self, sdk_key: Optional[str]) -> None:
+        self._log = logging.getLogger(f"{__name__}.FeatureFlagClient")
+        self._client: Optional[OpenFeatureClient] = None
+        self._provider: Optional[LaunchDarklyProvider] = None
+        # A domain of its own: closing this client stops this client's provider and
+        # no other that the process registered with OpenFeature.
+        self._domain = f"{FEATURE_FLAG_CONTEXT_KEY}-{next(_DOMAIN_NUMBERS)}"
+        self._registered = False
+        self._stopped = threading.Event()
+
+        if not sdk_key:
+            msg = "LAUNCHDARKLY_SDK_KEY not configured - aborting sync (Fail-Safe)."
+            self._log.critical(msg)
+            raise ConfigurationError(msg)
+
+        try:
+            # The provider owns its LaunchDarkly client; set_provider_and_wait blocks
+            # until initialisation settles so a flag read never races the connection.
+            provider = LaunchDarklyProvider(
+                LDConfig(sdk_key=sdk_key), start_wait=PROVIDER_START_WAIT_SECONDS
+            )
+            self._provider = provider
+            self._signal_when_stopped(provider)
+            self._registered = True
+            openfeature_api.set_provider_and_wait(provider, self._domain)
+
+            if not provider.client.is_initialized():
+                raise ConfigurationError(
+                    "LaunchDarkly client failed to initialize (timeout/unreachable)."
+                )
+
+            self._client = openfeature_api.get_client(self._domain)
+            self._log.info("LaunchDarkly OpenFeature provider initialised.")
+        except ConfigurationError:
+            self.close()
+            raise
+        except Exception as e:
+            self.close()
+            # Several SDK errors stringify to "", which would hide the cause.
+            detail = sanitize_for_log(e) or type(e).__name__
+            self._log.critical(
+                "LaunchDarkly initialisation failed: %s. Aborting sync (Fail-Safe).", detail
+            )
+            raise ConfigurationError(
+                f"LaunchDarkly initialisation failed: {detail}. Aborting sync (Fail-Safe)."
+            ) from e
+
+    def is_enabled(self, flag_key: str, default: bool = False) -> bool:
+        """
+        Evaluates a boolean flag. An evaluation error or a closed client aborts the
+        sync rather than silently falling back, so a degraded flag service cannot
+        flip connectors or destructive features on.
+        """
+        if self._client is None:
+            raise ConfigurationError("FeatureFlagClient is closed - aborting sync (Fail-Safe).")
+        try:
+            ctx = EvaluationContext(targeting_key=FEATURE_FLAG_CONTEXT_KEY)
+            return bool(self._client.get_boolean_value(flag_key, default, ctx))
+        except Exception as e:
+            self._log.error(
+                "Flag evaluation failed for '%s': %s. Aborting sync (Fail-Safe).",
+                sanitize_for_log(flag_key, 120),
+                sanitize_for_log(e),
+            )
+            raise ConfigurationError(
+                f"Flag evaluation failed for '{sanitize_for_log(flag_key, 120)}': "
+                f"{sanitize_for_log(e)}. Aborting sync (Fail-Safe)."
+            ) from e
+
+    def _signal_when_stopped(self, provider: Any) -> None:
+        """Makes ``provider`` set ``_stopped`` once its own shutdown has run.
+        OpenFeature shuts a replaced provider down on a thread of its own; this is
+        how ``close`` knows the LaunchDarkly client has flushed and stopped."""
+        shutdown = provider.shutdown
+        stopped = self._stopped
+
+        def shut_down() -> None:
+            try:
+                shutdown()
+            finally:
+                stopped.set()
+
+        provider.shutdown = shut_down
+
+    def close(self) -> None:
+        """Shuts this client's provider down, and no other: its domain is given a
+        provider that does nothing, which makes OpenFeature stop the one it
+        replaces, and the stop is waited for. Safe to call more than once."""
+        self._client = None
+        self._provider = None
+        if not self._registered:
+            return
+        self._registered = False
+        try:
+            openfeature_api.set_provider(NoOpProvider(), self._domain)
+            if self._stopped.wait(PROVIDER_STOP_WAIT_SECONDS):
+                self._log.debug("OpenFeature provider shut down.")
+            else:
+                self._log.debug("OpenFeature provider did not stop in time.")
+        except Exception as e:
+            self._log.debug("OpenFeature shutdown error (non-fatal): %s", sanitize_for_log(e))

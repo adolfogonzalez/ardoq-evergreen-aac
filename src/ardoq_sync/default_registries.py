@@ -1,0 +1,486 @@
+"""The built-in type and attribute registries (ADR 0031), and which ServiceNow
+product owns each asset and exposure entry (ADR 0032).
+
+``DEFAULT_TYPE_REGISTRY`` gives a component type name to every node type with a
+closed vocabulary that a connector or enricher emits, and a depth default to each
+source whose resource types are open. ``DEFAULT_ATTRIBUTE_REGISTRY`` gives a field
+name to every attribute the sources carry. A published registry entry wins over
+either, so a published registry holds only what differs.
+
+Every value is a name, never a workspace's ID. The mapper resolves a type name
+against the live model and falls back when the model lacks it; it sends a default
+field only where the workspace context lists it as writable on the component's
+type (ADR 0024). This module imports the CSDM names only, so the use-case
+blueprint can be built from it on either side of the trust boundary.
+"""
+
+from typing import Dict, FrozenSet, Mapping, Tuple
+
+from ardoq_sync.csdm import (
+    AI_PRODUCT_MODEL_TYPE,
+    BUSINESS_APPLICATION_TYPE,
+    HARDWARE_ASSET,
+    HARDWARE_PRODUCT_MODEL,
+    SAAS_SUBSCRIPTION,
+    SERVICENOW_RESOURCE_TYPES,
+    SOFTWARE_ENTITLEMENT,
+    TECHNOLOGY_PRODUCT_TYPE,
+    servicenow_csdm_class,
+)
+
+INFRASTRUCTURE_CI = "Infrastructure CI"
+AI_SERVICE = "AI Service"
+DIAGRAM_ELEMENT = "Diagram Element"
+
+# The six C4 levels, as a node's c4_level carries them. A manifest's own element
+# type has no key of its own: it takes its level's.
+C4_LEVEL_TYPES: Tuple[str, ...] = (
+    "Context",
+    "Container",
+    "Component",
+    "Code",
+    "DeploymentNode",
+    "InfrastructureNode",
+)
+
+_ARCHITECTURE: Dict[str, str] = {
+    "ArchitectureAsCode_Software System_0": "Software System",
+    "ArchitectureAsCode_Person_0": "Person",
+    **{f"ArchitectureAsCode_{level}": level for level in C4_LEVEL_TYPES},
+    "ArchitectureAsCode_Reference Pattern_0": "Reference Pattern",
+    "ArchitectureAsCode_Pattern Building Block_1": "Pattern Building Block",
+    "ArchitectureAsCode_Risk Register_0": "Risk Register",
+    "ArchitectureAsCode_Risk_1": "Risk",
+    "ArchitectureAsCode_Technology Catalogue_0": "Technology Catalogue",
+    "ArchitectureAsCode_Technology Standard_1": "Technology Standard",
+}
+
+_THREAT_INTEL: Dict[str, str] = {
+    "ThreatIntel_Threat Intelligence_0": "Threat Intelligence",
+    **{
+        f"ThreatIntel_{name}_1": name
+        for name in (
+            "Vulnerability",
+            "Threat Actor",
+            "Intrusion Set",
+            "Campaign",
+            "Malware",
+            "Attack Technique",
+        )
+    },
+}
+
+# A cloud's hierarchy tiers by name, its resources by depth: a resource type is an
+# open vocabulary. Azure Resource Graph reports types in lower case; the AWS
+# connector writes a Cloud Control type with "-" for "::"; GCP asset types are as
+# Cloud Asset Inventory reports them.
+_CLOUDS: Dict[str, str] = {
+    "Azure_Subscription_0": "Subscription",
+    "Azure_Region_1": "Region",
+    "Azure_2": INFRASTRUCTURE_CI,
+    "Azure_microsoft.compute/virtualmachines_2": INFRASTRUCTURE_CI,
+    "Azure_microsoft.machinelearningservices/workspaces_2": AI_SERVICE,
+    "Azure_microsoft.search/searchservices_2": AI_SERVICE,
+    "AWS_AWSAccount_0": "Account",
+    "AWS_AWS-CloudFormation-Stack_1": "Stack",
+    "AWS_1": "Resource Group",
+    "AWS_2": INFRASTRUCTURE_CI,
+    "AWS_AWS-EC2-Instance_2": INFRASTRUCTURE_CI,
+    "AWS_AWS-Bedrock-Agent_2": "AI Agent",
+    "AWS_AWS-Bedrock-Guardrail_2": "AI Guardrail",
+    "AWS_AWS-Bedrock-KnowledgeBase_2": "AI Knowledge Base",
+    "AWS_AWS-SageMaker-Endpoint_2": AI_SERVICE,
+    "GCP_GCPProject_0": "Project",
+    "GCP_GCPLocation_1": "Region",
+    "GCP_2": INFRASTRUCTURE_CI,
+    "GCP_aiplatform.googleapis.com/Endpoint_2": AI_SERVICE,
+    "GCP_aiplatform.googleapis.com/Model_2": AI_SERVICE,
+    "GCP_aiplatform.googleapis.com/ReasoningEngine_2": AI_SERVICE,
+    "OCI_OCITenancy_0": "Tenancy",
+    "OCI_AvailabilityDomain_1": "Availability Domain",
+    "OCI_2": INFRASTRUCTURE_CI,
+    # A vSphere inventory nests to no fixed depth, so its types are keyed alone.
+    "VMware_VMwareDatacenter": "Datacenter",
+    "VMware_VMwareCluster": "Cluster",
+    "VMware_VMwareStandaloneGroup": "Cluster",
+    "VMware_VMwareESXiHost": "Host",
+    "VMware_VMwareVirtualMachine": INFRASTRUCTURE_CI,
+    "VMware_VMwareVirtualMachine_2": INFRASTRUCTURE_CI,
+    "VMware_VMwareDatastore": "Datastore",
+    "VMware_VMwareNetwork": "Network",
+}
+
+_ENGINEERING_AND_DATA: Dict[str, str] = {
+    "Entrio_Application_0": "Business Application",
+    "GitHub_GitHubOrganization_0": "Organization",
+    "GitHub_GitHubRepository_1": "SDLC Component",
+    "GitHub_GitHubUser_2": "Person",
+    "GitHub_ProgrammingLanguage_3": "Technology",
+    "GitHub_SoftwareLibrary_3": "Software Library",
+    "Collibra_CollibraSystem_0": "Data Store",
+    "Collibra_CollibraDataset_1": "Data Object",
+    "Collibra_CollibraCommunity_0": "Data Community",
+    "Collibra_CollibraDomain": "Data Domain",
+}
+
+_INTEGRATION_AND_AUTOMATION: Dict[str, str] = {
+    "IBM_ACE_IntegrationServer_0": "Technical Service Offering",
+    "IBM_ACE_ACEApplication_1": "Integration Application",
+    "IBM_ACE_ACEMessageFlow_2": "Integration Flow",
+    "IBM_ACE_ACEMessageNode_3": "Integration Node",
+    "IBM_B2BI_B2BiAdapter": "Integration Adapter",
+    "IBM_B2BI_B2BiBusinessProcess": "Integration Process",
+    "IBM_B2BI_B2BiTradingPartner": "Trading Partner",
+    "IBM_B2BI_B2BiDataMap": "Data Map",
+    "Ansible_AWXInventory_0": "Automation Inventory",
+    "Ansible_AWXGroup_1": "Automation Group",
+    "Ansible_AWXHost_2": INFRASTRUCTURE_CI,
+    "Ansible_AWXJobTemplate_2": "Automation Job",
+}
+
+_THREAT_MODELS: Dict[str, str] = {
+    "IriusRisk_IriusRiskProject_0": "Threat Model",
+    "IriusRisk_IriusRiskComponent_1": "Threat Model Component",
+    "IriusRisk_IriusRiskThreat_2": "Threat",
+    "IriusRisk_IriusRiskCountermeasure_2": "Countermeasure",
+    "IriusRiskLibrary_Threat_0": "Manage Technical",
+    "IriusRiskLibrary_Countermeasure_0": "Operate",
+    "IriusRiskLibrary_Weakness_0": "Manage Technical",
+}
+
+_SERVICENOW: Dict[str, str] = {
+    "ServiceNow_ServiceNowInstance_0": "CMDB Instance",
+    "ServiceNow_ServiceNowGroup_1": "CMDB Group",
+    # The CSDM 5.0 classes, as ServiceNow records carry them (ADR 0022); a CI
+    # class the model does not classify takes the depth default.
+    **{
+        f"ServiceNow_{resource_type}_2": str(servicenow_csdm_class(resource_type))
+        for resource_type in SERVICENOW_RESOURCE_TYPES
+    },
+    "ServiceNow_2": INFRASTRUCTURE_CI,
+}
+
+# Documents and pages at their depth; shapes and groups, which nest to any depth,
+# by type alone. That key is tried last, so an operator's Lucidchart_<C4 level> or
+# Lucidchart_<depth> key gives shapes types of their own (ADR 0026).
+_LUCIDCHART: Dict[str, str] = {
+    "Lucidchart_LucidchartDocument_0": "Diagram",
+    "Lucidchart_LucidchartPage_1": "Diagram Page",
+    "Lucidchart_LucidchartShape": DIAGRAM_ELEMENT,
+    "Lucidchart_LucidchartGroup": DIAGRAM_ELEMENT,
+}
+
+# Keys are tried as the mapper builds them: <source>_<type>_<depth>, then for a C4
+# element <source>_<level>_<depth> and <source>_<level>, then <source>_<depth>,
+# then <source>_<type>. A key no node produces maps nothing.
+DEFAULT_TYPE_REGISTRY: Dict[str, str] = {
+    **_ENGINEERING_AND_DATA,
+    **_ARCHITECTURE,
+    **_THREAT_INTEL,
+    **_CLOUDS,
+    **_INTEGRATION_AND_AUTOMATION,
+    **_THREAT_MODELS,
+    **_SERVICENOW,
+    **_LUCIDCHART,
+}
+
+# The IriusRisk knowledge base was mapped under the project source before it had a
+# source of its own. A registry that still uses those keys keeps working.
+RENAMED_TYPE_KEYS: Dict[str, str] = {
+    "IriusRisk_Threat_0": "IriusRiskLibrary_Threat_0",
+    "IriusRisk_Countermeasure_0": "IriusRiskLibrary_Countermeasure_0",
+    "IriusRisk_Weakness_0": "IriusRiskLibrary_Weakness_0",
+}
+
+# The posture attributes the sync works out for a component in a run.
+DRIFT_STATUS = "drift_status"
+DRIFT_SUMMARY = "drift_summary"
+DOG_TAG_STATUS = "dog_tag_status"
+AI_GOVERNANCE_POSTURE = "ai_governance_posture"
+POSTURE_ATTRIBUTES: Tuple[str, ...] = (
+    DRIFT_STATUS,
+    DRIFT_SUMMARY,
+    DOG_TAG_STATUS,
+    AI_GOVERNANCE_POSTURE,
+)
+# Where a resource is active and hosted (ADR 0033).
+ACTIVE_STATE = "active_state"
+HOSTING_SITE = "hosting_site"
+HOSTING_UNIT = "hosting_unit"
+# What the rotation ledger says of an application; stamped by the rotation posture step.
+ROTATION_POSTURE: Tuple[str, ...] = (
+    "active_sites",
+    "active_hosts",
+    "last_rotation_at",
+    "rotation_compliance_status",
+    "days_since_last_rotation",
+)
+# What a node's support dates and its open vulnerable items come to (ADR 0032).
+LIFECYCLE_POSTURE = "lifecycle_posture"
+VR_EXPOSURE_POSTURE = "vr_exposure_posture"
+
+# The sources that read a dog-tag, which the blueprint and the posture step both
+# read (ADR 0031). A cloud source tags each of its resources, which are judged by
+# their depth below the grouping tiers, so it names no types. Any other source
+# names the node types whose Dog_Tag_Status the sync works out: those tagged with
+# the application or technology product they belong to. A source that names none
+# sends the tag a record carries, but no type of it is expected to have one.
+CLOUD_TAGGED_SOURCES: Tuple[str, ...] = ("Azure", "AWS", "GCP", "OCI")
+DOG_TAGGED_TYPES: Mapping[str, FrozenSet[str]] = {
+    "VMware": frozenset({"VMwareVirtualMachine"}),
+    "GitHub": frozenset({"GitHubRepository"}),
+    "ServiceNow": frozenset(
+        {BUSINESS_APPLICATION_TYPE, TECHNOLOGY_PRODUCT_TYPE, AI_PRODUCT_MODEL_TYPE}
+    ),
+    "IBM_ACE": frozenset({"IntegrationServer", "ACEApplication"}),
+    "Ansible": frozenset({"AWXHost"}),
+    "ArchitectureAsCode": frozenset({"Technology Standard"}),
+    "Collibra": frozenset({"CollibraSystem"}),
+    "Lucidchart": frozenset(),
+}
+
+# A node's extra field listing the posture fields its tree's posture step could
+# not work out this run; the mapper keeps their values in Ardoq rather than empty
+# them, and never publishes the list itself. Only the posture step sets it: a
+# manifest may not, and the step drops any a node arrives with.
+UNSETTLED_POSTURE_FIELDS = "posture_unsettled"
+
+# What an architecture element's AI governance declaration adds as registry sources.
+AI_GUARDRAILS_REQUIRED = "ai_guardrails_required"
+AI_HUMAN_IN_THE_LOOP = "ai_human_in_the_loop"
+DECLARED_AIGF_CONTROLS = "declared_aigf_controls"
+# Every attribute a posture step stamps: the only ones an unsettled mark may hold.
+POSTURE_STEP_ATTRIBUTES: Tuple[str, ...] = (
+    *POSTURE_ATTRIBUTES,
+    AI_GUARDRAILS_REQUIRED,
+    AI_HUMAN_IN_THE_LOOP,
+    DECLARED_AIGF_CONTROLS,
+    LIFECYCLE_POSTURE,
+    VR_EXPOSURE_POSTURE,
+    *ROTATION_POSTURE,
+)
+
+_IDENTITY: Dict[str, str] = {
+    "sys_id": "ServiceNow_SysID",
+    "service_now_id": "ServiceNow_SysID",
+    "dog_tag_apm": "Dog_Tag_APM",
+    "dog_tag_trmp": "Dog_Tag_TRMP",
+    "csdm_class": "CSDM_Class",
+    "csdm_domain": "CSDM_Domain",
+    "csdm_lifecycle_stage": "CSDM_Lifecycle_Stage",
+    "csdm_lifecycle_status": "CSDM_Lifecycle_Status",
+    "calm_unique_id": "CALM_Unique_ID",
+}
+
+_PORTFOLIO: Dict[str, str] = {
+    "architecture_type": "Architecture_Type",
+    "business_unit": "Business_Unit",
+    "department": "Department",
+    "application_criticality": "Application_Criticality",
+    "data_sensitivity": "Data_Sensitivity",
+    "environment": "Environment",
+    "location": "Location",
+    "operational_status": "Operational_Status",
+    "last_discovered": "Last_Discovered",
+    "discovery_source": "Discovery_Source",
+    "vendor": "Vendor",
+    "version": "Version",
+    "edition": "Edition",
+    "cpe": "CPE",
+    "end_of_life_date": "End_Of_Life_Date",
+    "end_of_support_date": "End_Of_Support_Date",
+}
+
+_COST: Dict[str, str] = {
+    "tbm_cost_pool": "TBM_Cost_Pool",
+    "tbm_tower": "TBM_Tower",
+    "tbm_sub_tower": "TBM_Sub_Tower",
+    "cost_center": "Cost_Center",
+    "tbm_service_category": "TBM_Service_Category",
+    "tbm_actual_cost": "TBM_Actual_Cost",
+    "tbm_budget_cost": "TBM_Budget_Cost",
+    "tbm_currency": "TBM_Currency",
+    "tbm_fiscal_period": "TBM_Fiscal_Period",
+}
+
+_ARCHITECTURE_ATTRIBUTES: Dict[str, str] = {
+    "c4_level": "C4_Level",
+    "technologies": "Technologies",
+    "pattern_id": "Reference_Pattern_ID",
+    "pattern_role": "Pattern_Role",
+    "pattern_conformance": "Resiliency_Compliance_Status",
+    "pattern_resiliency_score": "Resiliency_Score",
+    "pattern_rto_minutes": "RTO_Minutes",
+    "pattern_version": "Pattern_Version",
+    "pattern_category": "Pattern_Category",
+    "cardinality": "Pattern_Cardinality",
+    "allowed_c4_levels": "Allowed_C4_Levels",
+    "allowed_technologies": "Allowed_Technologies",
+    "nfr_tier": "NFR_Tier",
+    "nfr_rto_minutes": "NFR_RTO_Minutes",
+    "nfr_rpo_minutes": "NFR_RPO_Minutes",
+    "nfr_multi_zone": "NFR_Multi_Zone",
+    "policy_violation_count": "Policy_Violation_Count",
+    "policy_violations": "Policy_Violations",
+    "technology_status": "Technology_Status",
+    "technology_cpe": "Technology_CPE",
+    "technology_replacement": "Technology_Replacement",
+    "technology_owner": "Technology_Owner",
+    "technology_catalog_status": "Technology_Catalog_Status",
+    "technology_product": "Technology_Product",
+    "technology_product_id": "Technology_Product_ID",
+    "technology_category": "Technology_Category",
+    "technology_vendor": "Technology_Vendor",
+    "runtime_provider": "Runtime_Provider",
+    "runtime_resource_id": "Runtime_Resource_ID",
+    "runtime_resource_name": "Runtime_Resource_Name",
+    "runtime_region": "Runtime_Region",
+}
+
+# The risk register and the threat intelligence enricher name their fields as
+# labels, with spaces.
+_RISK_AND_THREAT: Dict[str, str] = {
+    "Risk Category": "Risk_Category",
+    "Likelihood": "Risk_Likelihood",
+    "Impact": "Risk_Impact",
+    "Risk Owner": "Risk_Owner",
+    "Review Cadence": "Risk_Review_Cadence",
+    "Control References": "Control_References",
+    "Exception Reason": "Exception_Reason",
+    "Exception Expires": "Exception_Expires",
+    "Exception Approved By": "Exception_Approved_By",
+    "Exploitation State": "Exploitation_State",
+    "Risk Rating": "Risk_Rating",
+    "Predicted Risk Rating": "Predicted_Risk_Rating",
+    "Exploit Availability": "Exploit_Availability",
+    "TLP": "TLP",
+    "Intel Sources": "Intel_Sources",
+    "state": "Threat_State",
+    "risk": "Threat_Risk",
+    "priority": "Threat_Priority",
+}
+
+_ENGINEERING_ATTRIBUTES: Dict[str, str] = {
+    "dependabot_open_alerts": "Dependabot_Open_Alerts",
+    "dependabot_highest_severity": "Dependabot_Highest_Severity",
+    "protocol_type": "Integration_Protocol",
+    "data_quality_score": "Data_Quality_Score",
+    "data_quality_status": "Data_Quality_Status",
+    "missing_required_fields": "Missing_Required_Fields",
+}
+
+# AI Control Tower and the AI governance declaration (ADR 0030), and the posture
+# the sync works out (ADR 0031).
+_AI_AND_POSTURE: Dict[str, str] = {
+    "ai_risk_tier": "AI_Risk_Tier",
+    "ai_approval_status": "AI_Approval_Status",
+    "ai_model_family": "AI_Model_Family",
+    "ai_hosting_type": "AI_Hosting_Type",
+    "ai_system_id": "AI_System_ID",
+    "ai_asset_kind": "AI_Asset_Kind",
+    AI_GUARDRAILS_REQUIRED: "AI_Guardrails_Required",
+    AI_HUMAN_IN_THE_LOOP: "AI_Human_In_The_Loop",
+    DECLARED_AIGF_CONTROLS: "Declared_AIGF_Controls",
+    DRIFT_STATUS: "Drift_Status",
+    DRIFT_SUMMARY: "Drift_Summary",
+    DOG_TAG_STATUS: "Dog_Tag_Status",
+    AI_GOVERNANCE_POSTURE: "AI_Governance_Posture",
+}
+
+# ServiceNow Hardware Asset Management, Software Asset Management and Vulnerability
+# Response (ADR 0032). A serial number, FQDN and address are read from any
+# configuration item; the rest only with a product's flag on.
+PRODUCT_HAM = "ham"
+PRODUCT_SAM = "sam"
+PRODUCT_VR = "vr"
+# Placement and rotation attestation (ADR 0033) is switched on like a product and
+# gates its fields the same way, though every source feeds it, not ServiceNow alone.
+PRODUCT_ROTATION = "rotation"
+SERVICENOW_PRODUCTS: Tuple[str, ...] = (PRODUCT_HAM, PRODUCT_SAM, PRODUCT_VR, PRODUCT_ROTATION)
+
+_HAM_ATTRIBUTES: Dict[str, str] = {
+    "serial_number": "Serial_Number",
+    "fqdn": "FQDN",
+    "ip_address": "IP_Address",
+    "asset_tag": "Asset_Tag",
+    "asset_lifecycle_state": "Asset_Lifecycle_State",
+    "warranty_expiration_date": "Warranty_Expiration_Date",
+    "lease_end_date": "Lease_End_Date",
+    "model_number": "Model_Number",
+}
+_ASSET_LIFECYCLE_ATTRIBUTES: Dict[str, str] = {
+    "end_of_extended_support_date": "End_Of_Extended_Support_Date",
+    LIFECYCLE_POSTURE: "Lifecycle_Posture",
+}
+_SAM_ATTRIBUTES: Dict[str, str] = {
+    "installed_software_count": "Installed_Software_Count",
+    "eol_software": "EOL_Software",
+    "entitlement_id": "Entitlement_ID",
+    "license_number": "License_Number",
+    "license_metric": "License_Metric",
+    "license_cost": "License_Cost",
+    "purchase_date": "Purchase_Date",
+    "purchased_rights": "Purchased_Rights",
+    "license_compliance_status": "License_Compliance_Status",
+    "unlicensed_installs": "Unlicensed_Installs",
+    "true_up_cost": "True_Up_Cost",
+    "reclamation_savings": "Reclamation_Savings",
+    "subscription_count": "Subscription_Count",
+    "shadow_ai_candidate": "Shadow_AI_Candidate",
+}
+_VR_ATTRIBUTES: Dict[str, str] = {
+    "vr_open_vit_count": "VR_Open_VIT_Count",
+    "vr_critical_vit_count": "VR_Critical_VIT_Count",
+    "vr_high_vit_count": "VR_High_VIT_Count",
+    "vr_max_risk_score": "VR_Max_Risk_Score",
+    "vr_overdue_sla_count": "VR_Overdue_SLA_Count",
+    "vr_deferred_vit_count": "VR_Deferred_VIT_Count",
+    "vr_expired_deferral_count": "VR_Expired_Deferral_Count",
+    "vr_open_task_count": "VR_Open_Task_Count",
+    "vr_remediation_status": "VR_Remediation_Status",
+    "vr_scanner_sources": "VR_Scanner_Sources",
+    VR_EXPOSURE_POSTURE: "VR_Exposure_Posture",
+}
+# Where a resource is active, as its connector read it, and what the rotation
+# ledger says of an application, as the rotation posture step stamps it (ADR 0033).
+PLACEMENT_ATTRIBUTES: Tuple[str, ...] = (ACTIVE_STATE, HOSTING_SITE, HOSTING_UNIT)
+_ROTATION_ATTRIBUTES: Dict[str, str] = {
+    ACTIVE_STATE: "Active_State",
+    HOSTING_SITE: "Hosting_Site",
+    HOSTING_UNIT: "Hosting_Unit",
+    **{name: "_".join(part.capitalize() for part in name.split("_")) for name in ROTATION_POSTURE},
+}
+# The products that need each attribute's field; one of them on is enough.
+PRODUCT_ATTRIBUTES: Mapping[str, Tuple[str, ...]] = {
+    **{name: (PRODUCT_HAM,) for name in _HAM_ATTRIBUTES},
+    **{name: (PRODUCT_HAM, PRODUCT_SAM) for name in _ASSET_LIFECYCLE_ATTRIBUTES},
+    **{name: (PRODUCT_SAM,) for name in _SAM_ATTRIBUTES},
+    **{name: (PRODUCT_VR,) for name in _VR_ATTRIBUTES},
+    **{name: (PRODUCT_ROTATION,) for name in _ROTATION_ATTRIBUTES},
+}
+# The component types only a product's records take.
+PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
+    PRODUCT_HAM: (HARDWARE_PRODUCT_MODEL, HARDWARE_ASSET),
+    PRODUCT_SAM: (SOFTWARE_ENTITLEMENT, SAAS_SUBSCRIPTION),
+    PRODUCT_VR: (),
+    PRODUCT_ROTATION: (),
+}
+# Merged under a published ATTRIBUTE_REGISTRY, whose entries win. A default
+# entry's field is published only where the workspace model has it (ADR 0024).
+DEFAULT_ATTRIBUTE_REGISTRY: Dict[str, str] = {
+    **_IDENTITY,
+    **_PORTFOLIO,
+    **_COST,
+    **_ARCHITECTURE_ATTRIBUTES,
+    **_RISK_AND_THREAT,
+    **_ENGINEERING_ATTRIBUTES,
+    **_AI_AND_POSTURE,
+    **_HAM_ATTRIBUTES,
+    **_ASSET_LIFECYCLE_ATTRIBUTES,
+    **_SAM_ATTRIBUTES,
+    **_VR_ATTRIBUTES,
+    **_ROTATION_ATTRIBUTES,
+}
+
+# Source attributes that mean one thing under two names, so may share a field.
+ATTRIBUTE_SYNONYMS: Tuple[Tuple[str, ...], ...] = (("sys_id", "service_now_id"),)
