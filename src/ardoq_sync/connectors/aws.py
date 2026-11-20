@@ -1,0 +1,382 @@
+import json
+import logging
+from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
+
+from ardoq_sync.architecture.c4 import MAX_RUNTIME_PROPERTY_CHARS
+from ardoq_sync.config import Config
+from ardoq_sync.connectors import active_placement
+from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.models import ResourceNode
+from ardoq_sync.utils.dog_tag import normalize_tags, stamp_dog_tag_fields
+from ardoq_sync.utils.exceptions import APIError
+from ardoq_sync.utils.feature_flags import FF_CONNECTOR_AWS, FF_FEATURE_AWS_AI_DISCOVERY
+from ardoq_sync.utils.json_types import is_json_object
+from ardoq_sync.utils.optional_imports import optional
+from ardoq_sync.utils.security import sanitize_for_log
+
+boto3 = optional("boto3")
+
+DEFAULT_AWS_REGION = "us-east-1"
+# Cloud Control's largest page (MaxResults); its default is smaller.
+CLOUD_CONTROL_PAGE_SIZE = 100
+
+TARGET_RESOURCE_TYPES = (
+    "AWS::EC2::Instance",
+    "AWS::S3::Bucket",
+    "AWS::RDS::DBInstance",
+    "AWS::Lambda::Function",
+)
+# Listed only with their feature flag on (ADR 0030): a type Cloud Control does not
+# support in the region fails the whole AWS source.
+AI_RESOURCE_TYPES = (
+    "AWS::Bedrock::Agent",
+    "AWS::Bedrock::Guardrail",
+    "AWS::Bedrock::KnowledgeBase",
+)
+# Bedrock names a resource's ARN after the resource. It is kept under Arn as well,
+# where runtime links, drift, identity matching and cost allocation read it.
+ARN_PROPERTIES = ("Arn", "AgentArn", "GuardrailArn", "KnowledgeBaseArn")
+CLOUDFORMATION_STACK_TAG = "aws:cloudformation:stack-name"
+CLOUDFORMATION_STACK_TYPE = "AWS-CloudFormation-Stack"
+
+# Set on a resource read from a region other than the primary one.
+REGION_KEY = "Region"
+
+DEPTH_ACCOUNT = 0
+DEPTH_TYPE = 1
+DEPTH_RESOURCE = 2
+
+
+# What reads a resource's properties once its node is built: drift compares the
+# scalar properties a runtime binding declares, resiliency reads MultiAZ,
+# StorageEncrypted and BackupRetentionPeriod, and runtime binding reads Arn. Nested
+# documents (policies, configurations) and long text can be megabytes per resource
+# and can match no expectation, so they are not kept on the node.
+_ALWAYS_KEPT_PROPERTIES = frozenset(ARN_PROPERTIES)
+
+
+def with_arn(properties: Dict[str, Any]) -> Dict[str, Any]:
+    """``properties`` with the resource's ARN under ``Arn`` when only a property
+    named after the resource holds it."""
+    if isinstance(properties.get("Arn"), str) and properties["Arn"]:
+        return properties
+    for name in ARN_PROPERTIES[1:]:
+        arn = properties.get(name)
+        if isinstance(arn, str) and arn.lower().startswith("arn:aws"):
+            return {**properties, "Arn": arn}
+    return properties
+
+
+def comparable_properties(properties: Mapping[str, Any]) -> Dict[str, Any]:
+    """The properties a binding could expect, and those named above."""
+    return {
+        key: value
+        for key, value in properties.items()
+        if key in _ALWAYS_KEPT_PROPERTIES
+        or value is None
+        or isinstance(value, (bool, int, float))
+        or (isinstance(value, str) and len(value) <= MAX_RUNTIME_PROPERTY_CHARS)
+    }
+
+
+class AWSConnector(SourceConnector):
+    """Connector for AWS resources via the Cloud Control API."""
+
+    # Bounds each type's listing against a paginator that never ends.
+    MAX_PAGES_PER_TYPE = 1000
+
+    def __init__(
+        self,
+        client: Any,
+        region: str,
+        flags: Any = None,
+        settings: Optional[EngineSettings] = None,
+        additional_clients: Optional[Mapping[str, Any]] = None,
+    ) -> None:
+        super().__init__(source_name="AWS", flags=flags, settings=settings)
+        self.client = client
+        self.region = region
+        # The regions read beside the primary one, each through a client of its own
+        # (AWS_ADDITIONAL_REGIONS, ADR 0033). Empty, the connector reads one region.
+        self._additional_clients: Dict[str, Any] = {
+            name: extra for name, extra in (additional_clients or {}).items() if name != region
+        }
+
+    def close(self) -> None:
+        try:
+            for client in (self.client, *self._additional_clients.values()):
+                close_client = getattr(client, "close", None)
+                if callable(close_client):
+                    close_client()
+        finally:
+            super().close()
+
+    @classmethod
+    def create(
+        cls, flags: Any, session: Optional[Any] = None, settings: Optional[EngineSettings] = None
+    ) -> Optional["SourceConnector"]:
+        active = settings or Config.current()
+        if not flags.is_enabled(FF_CONNECTOR_AWS, default=False):
+            return None
+        if not active.aws_ardoq_workspace_id:
+            return None
+        if boto3 is None:
+            logging.getLogger(f"{__name__}.AWSConnector").warning(
+                "The AWS connector is on but boto3 is not installed - skipping."
+            )
+            return None
+        access_key = active.get("AWS_ACCESS_KEY_ID")
+        secret_key = active.get("AWS_SECRET_ACCESS_KEY")
+        if not access_key or not secret_key:
+            return None
+
+        region = active.get("AWS_REGION", DEFAULT_AWS_REGION) or DEFAULT_AWS_REGION
+        boto_session = boto3.Session(
+            aws_access_key_id=access_key,
+            aws_secret_access_key=secret_key,
+            region_name=region,
+        )
+        return cls(
+            boto_session.client("cloudcontrol"),
+            region,
+            flags=flags,
+            settings=settings,
+            additional_clients={
+                name: boto_session.client("cloudcontrol", region_name=name)
+                for name in active.aws_additional_regions
+                if name != region
+            },
+        )
+
+    def get_ardoq_workspace_id(self) -> str:
+        # Never empty: create() builds no connector without it.
+        return self.settings.aws_ardoq_workspace_id or ""
+
+    def resource_types(self) -> Tuple[str, ...]:
+        """The types listed this run: the AI types only with their flag on."""
+        ai_on = self._flags is not None and bool(
+            self._flags.is_enabled(FF_FEATURE_AWS_AI_DISCOVERY, default=False)
+        )
+        return (*TARGET_RESOURCE_TYPES, *AI_RESOURCE_TYPES) if ai_on else TARGET_RESOURCE_TYPES
+
+    def fetch_data(self) -> List[Dict[str, Any]]:
+        if self.client is None:
+            self._log.warning("AWS client not available - skipping AWS fetch.")
+            return []
+
+        results = self._fetch_region(self.client)
+        # A resource more than one region lists, as a global type may be, is read
+        # once, under the first that listed it: else it would be active in each.
+        seen = {self._listed(item) for item in results}
+        repeated = 0
+        for region, client in self._additional_clients.items():
+            # A region that cannot be read fails the source, as a type does.
+            for item in self._fetch_region(client):
+                key = self._listed(item)
+                if key is not None and key in seen:
+                    repeated += 1
+                    continue
+                seen.add(key)
+                results.append({**item, REGION_KEY: region})
+        if repeated:
+            self._log.info("Skipped %d AWS resources an earlier region listed.", repeated)
+        self._log.info("Fetched %d AWS resources.", len(results))
+        return results
+
+    @staticmethod
+    def _listed(item: Mapping[str, Any]) -> Optional[Tuple[str, str]]:
+        """A listed resource's type and identifier; None without an identifier, as
+        such a resource is never placed in a tree."""
+        identifier = item.get("Identifier")
+        if not isinstance(identifier, str) or not identifier.strip():
+            return None
+        return str(item.get("TypeName") or ""), identifier
+
+    def _fetch_region(self, client: Any) -> List[Dict[str, Any]]:
+        """Every listed type of the region ``client`` answers for."""
+        results: List[Dict[str, Any]] = []
+        for type_name in self.resource_types():
+            try:
+                paginator = client.get_paginator("list_resources")
+                pages = paginator.paginate(
+                    TypeName=type_name, PaginationConfig={"PageSize": CLOUD_CONTROL_PAGE_SIZE}
+                )
+                for page_count, page in enumerate(pages, 1):
+                    if page_count > self.MAX_PAGES_PER_TYPE:
+                        self._log.error(
+                            "More than %d pages of %s.",
+                            self.MAX_PAGES_PER_TYPE,
+                            sanitize_for_log(type_name, 120),
+                        )
+                        raise APIError(
+                            f"AWS Fetch Failed: more than {self.MAX_PAGES_PER_TYPE} pages of "
+                            f"{sanitize_for_log(type_name, 120)}."
+                        )
+                    for resource in page.get("ResourceDescriptions", []):
+                        try:
+                            properties: object = json.loads(resource.get("Properties") or "{}")
+                        except (json.JSONDecodeError, TypeError):
+                            # Kept without properties: a dropped resource would read as
+                            # deleted.
+                            self._log.warning(
+                                "Keeping %s resource with unparseable Properties without them.",
+                                sanitize_for_log(type_name, 120),
+                            )
+                            properties = {}
+                        if not is_json_object(properties):
+                            properties = {}
+                        # Copied rather than mutated: the caller's page payload
+                        # stays untouched, so re-reading a page stays idempotent.
+                        # Cloud Control gives the type once per page, not per
+                        # resource; without it every resource would be untyped.
+                        results.append(
+                            {
+                                **resource,
+                                "TypeName": resource.get("TypeName")
+                                or page.get("TypeName")
+                                or type_name,
+                                "Properties": with_arn(properties),
+                            }
+                        )
+            except APIError:
+                raise
+            except Exception as e:
+                # A missing type would read as resources deleted, so the source fails
+                # rather than returning a partial inventory.
+                self._log.error(
+                    "Fetch failed for type '%s': %s",
+                    sanitize_for_log(type_name, 120),
+                    sanitize_for_log(e),
+                )
+                raise APIError(
+                    f"AWS Fetch Failed for {sanitize_for_log(type_name, 120)}: "
+                    f"{sanitize_for_log(e)}"
+                ) from e
+        return results
+
+    @staticmethod
+    def _vpc_id(properties: Dict[str, Any]) -> str:
+        """The VPC when Cloud Control returns it: top-level for EC2, under VpcConfig
+        for Lambda. List responses often omit it, so an empty value means unknown."""
+        vpc_id = properties.get("VpcId")
+        vpc_config = properties.get("VpcConfig")
+        if not vpc_id and is_json_object(vpc_config):
+            vpc_id = vpc_config.get("VpcId")
+        return str(vpc_id) if isinstance(vpc_id, str) else ""
+
+    def fetch_resource_tree(self) -> List[ResourceNode]:
+        return self.resource_tree_from(self.fetch_data())
+
+    def resource_tree_from(self, data: List[Dict[str, Any]]) -> List[ResourceNode]:
+        """
+        Builds a three-tier tree from Cloud Control data:
+        AWS account/region (root) -> resource type -> resource.
+        """
+        if not data:
+            return []
+        primary = self.region or "global"
+        by_region: Dict[str, List[Dict[str, Any]]] = {}
+        for resource in data:
+            by_region.setdefault(str(resource.get(REGION_KEY) or primary), []).append(resource)
+        placement = self.placement_on()
+        nodes: List[ResourceNode] = []
+        for region, resources in by_region.items():
+            nodes.extend(self._region_tree(region, resources, placement))
+        return nodes
+
+    def _region_tree(
+        self, region: str, data: List[Dict[str, Any]], placement: bool
+    ) -> List[ResourceNode]:
+        """One region's tree, under its own root ``aws-<region>``."""
+        root_id = f"aws-{region}"
+        nodes: List[ResourceNode] = [
+            ResourceNode(
+                id=root_id,
+                name=f"AWS ({region})",
+                depth=DEPTH_ACCOUNT,
+                source=self.source_name,
+                description=f"AWS Account, region: {region}",
+                resource_type="AWSAccount",
+            )
+        ]
+        seen_types: Dict[str, str] = {}
+        seen_stacks: Set[str] = set()
+        skipped = 0
+
+        for resource in data:
+            identifier = resource.get("Identifier")
+            if not isinstance(identifier, str) or not identifier.strip():
+                # A node ID made up for it would collide with every other such resource.
+                skipped += 1
+                continue
+            rtype = str(resource.get("TypeName") or "AWS::Unknown").replace("::", "-")
+            if rtype not in seen_types:
+                type_node_id = f"{root_id}#{rtype}"
+                seen_types[rtype] = type_node_id
+                nodes.append(
+                    ResourceNode(
+                        id=type_node_id,
+                        name=rtype,
+                        depth=DEPTH_TYPE,
+                        source=self.source_name,
+                        parent_id=root_id,
+                        description=f"AWS resource type: {rtype}",
+                        resource_type=rtype,
+                    )
+                )
+
+            props: Dict[str, Any] = resource.get("Properties") or {}
+            tags = normalize_tags(props.get("Tags"))
+            stack = tags.get(CLOUDFORMATION_STACK_TAG) or None
+            connections: List[str] = []
+            if stack:
+                stack_id = f"{root_id}#stack#{stack}"
+                connections.append(stack_id)
+                if stack_id not in seen_stacks:
+                    seen_stacks.add(stack_id)
+                    nodes.append(
+                        ResourceNode(
+                            id=stack_id,
+                            name=stack,
+                            depth=DEPTH_TYPE,
+                            source=self.source_name,
+                            parent_id=root_id,
+                            description=f"CloudFormation stack: {stack}",
+                            resource_type=CLOUDFORMATION_STACK_TYPE,
+                        )
+                    )
+
+            # VPC is a field, not a tree level, so existing node IDs stay stable.
+            extra: Dict[str, Any] = {
+                "identifier": identifier,
+                "region": region,
+                "vpc_id": self._vpc_id(props),
+                "properties": comparable_properties(props),
+                # Cloud Control returns tags as a map or as {Key, Value} pairs.
+                "tags": tags,
+            }
+            stamp_dog_tag_fields(extra, extra["tags"])
+            if placement:
+                # Read here, before the nested properties are dropped; the region
+                # reaches the field a location does.
+                extra.update(active_placement.aws(props, region))
+                extra["location"] = region
+            nodes.append(
+                ResourceNode(
+                    id=f"{root_id}#{rtype}#{identifier}",
+                    name=str(props.get("Name") or props.get("InstanceId") or identifier),
+                    depth=DEPTH_RESOURCE,
+                    source=self.source_name,
+                    parent_id=seen_types[rtype],
+                    description=f"AWS {rtype} resource",
+                    resource_type=rtype,
+                    extra_fields=extra,
+                    connections=connections,
+                )
+            )
+
+        if skipped:
+            self._log.warning("Skipped %d AWS resources without an Identifier.", skipped)
+        self._log.info("Built resource tree: %d nodes (%d types).", len(nodes), len(seen_types))
+        return nodes

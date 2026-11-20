@@ -1,0 +1,610 @@
+"""ServiceNow CMDB through the Table API: Business Applications, Technology Products,
+the CSDM services and discovered infrastructure, their relationships and dog-tags,
+and optionally the Apptio or Cloudability TBM cost rows (ADR 0022, ADR 0023). With
+its feature flag on, the AI Control Tower tables are read too (ADR 0030).
+
+Every table is read whole or the source fails (ADR 0016): a page that is not 200,
+is not a ``result`` array or redirects fails the run's ServiceNow source, and so
+does a table longer than ``MAX_PAGES`` pages, or ``LARGE_TABLE_MAX_PAGES`` for a
+table read a page at a time. ServiceNow applies a page's limit
+before its access rules, so a page may hold fewer rows than asked for while more
+follow; only an empty page ends a table.
+
+The tree is the instance, then one group per kind of record, then the records:
+``BusinessApplication`` and ``TechnologyProduct`` nodes, and one node per service
+or CI with its class as its type. ``fetch_data`` reads every table once and the
+tree is built from that read.
+"""
+
+import logging
+import re
+import time
+from datetime import date, datetime, timezone
+from typing import Any, Collection, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
+from urllib.parse import quote, urlsplit
+
+import requests
+from requests.auth import HTTPBasicAuth
+
+from ardoq_sync.config import Config
+from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.servicenow_ai import (
+    AI_CI_FIELDS,
+    AiInventory,
+    ai_ci_class,
+    ai_ci_fields,
+    link_ai_records,
+    read_ai_control_tower,
+)
+from ardoq_sync.connectors.servicenow_ham import read_hardware_assets
+from ardoq_sync.connectors.servicenow_licensing import read_licence_position
+from ardoq_sync.connectors.servicenow_records import (
+    APPS,
+    BUSINESS_APP_FIELDS,
+    CI_FIELDS,
+    CIS,
+    FINOPS_FIELDS,
+    KEY_VALUE_FIELDS,
+    PLACEMENT_APP_FIELDS,
+    PLACEMENT_CI_FIELDS,
+    PLACEMENT_RELATIONSHIP_TYPES,
+    PRODUCTS,
+    RELATIONSHIP_FIELDS,
+    RELATIONSHIP_TYPES,
+    TECH_PRODUCT_FIELDS,
+    business_app_fields,
+    ci_fields,
+    ci_resource_type,
+    display_of,
+    finops_rollup,
+    finops_row,
+    is_derived_cost,
+    key_value_tags,
+    product_technologies,
+    record_node_id,
+    relationship,
+    tech_product_fields,
+    value_of,
+)
+from ardoq_sync.connectors.servicenow_sam import ai_identities, read_software_assets
+from ardoq_sync.connectors.servicenow_vr import read_vulnerability_response
+from ardoq_sync.csdm import (
+    BUSINESS_APPLICATION_TYPE,
+    INFRASTRUCTURE_CI,
+    INFRASTRUCTURE_CLASSES,
+    TECHNOLOGY_PRODUCT_TYPE,
+    csdm_domain,
+)
+from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.models import ResourceNode
+from ardoq_sync.setting_parsers import ServiceNowTables
+from ardoq_sync.utils.dog_tag import DOG_TAG_APM_FIELD, DOG_TAG_SOURCE_KEYS, DOG_TAG_TRMP_FIELD
+from ardoq_sync.utils.exceptions import APIError
+from ardoq_sync.utils.feature_flags import (
+    FF_CONNECTOR_SERVICENOW,
+    FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER,
+    FF_FEATURE_SERVICENOW_HAM,
+    FF_FEATURE_SERVICENOW_SAM,
+    FF_FEATURE_SERVICENOW_VR,
+)
+from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.utils.security import PostRetry, create_session_with_retries, sanitize_for_log
+
+SOURCE_NAME = "ServiceNow"
+TABLE_PATH = "/api/now/table/"
+OAUTH_ENDPOINT = "/oauth_token.do"
+# Seconds before a bearer token lapses that it is renewed.
+TOKEN_RENEWAL_MARGIN_SECONDS = 60
+HTTP_TIMEOUT_LONG = 30
+DEPTH_INSTANCE = 0
+DEPTH_GROUP = 1
+DEPTH_RECORD = 2
+ROOT_ID = "servicenow-instance"
+GROUP_PREFIX = "servicenow-group-"
+INSTANCE_TYPE = "ServiceNowInstance"
+GROUP_TYPE = "ServiceNowGroup"
+
+_SAFE_SYS_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+class ServiceNowConnector(SourceConnector):
+    """Connector for the ServiceNow CMDB and its TBM cost rows."""
+
+    PAGE_SIZE = 1000
+    # Bounds each table at a million rows; more fails the source.
+    MAX_PAGES = 1000
+    # A table with a row for each install or finding is read a page at a time and
+    # never held whole, so its bound is twenty million rows.
+    LARGE_TABLE_MAX_PAGES = 20000
+
+    def __init__(
+        self,
+        session: requests.Session,
+        instance_url: str,
+        tables: ServiceNowTables,
+        flags: Any = None,
+        client_credentials: Optional[Tuple[str, str]] = None,
+        settings: Optional[EngineSettings] = None,
+    ) -> None:
+        super().__init__(source_name=SOURCE_NAME, flags=flags, session=session, settings=settings)
+        self.base_url = instance_url.rstrip("/")
+        self.tables = tables
+        self._client_credentials = client_credentials
+        # Monotonic time after which the bearer token is renewed before a request.
+        self._token_renew_at: Optional[float] = None
+        # Kept from the run's one read, for the tree and the canonical model.
+        self.last_relationships: List[Tuple[str, str, str]] = []
+        # The cost rows, for the tree and then for staging; the sync moves them to
+        # a file as soon as they are read.
+        self.last_finops_records: Collection[Dict[str, Optional[str]]] = []
+        self.finops_read: bool = False
+
+    def release_run_data(self) -> None:
+        self.last_relationships = []
+        self.last_finops_records = []
+        self.finops_read = False
+
+    @classmethod
+    def create(
+        cls, flags: Any, session: Optional[Any] = None, settings: Optional[EngineSettings] = None
+    ) -> Optional["SourceConnector"]:
+        active = settings or Config.current()
+        if not flags.is_enabled(FF_CONNECTOR_SERVICENOW, default=False):
+            return None
+        if not active.servicenow_instance_url or not active.servicenow_ardoq_workspace_id:
+            return None
+        log = logging.getLogger(f"{__name__}.ServiceNowConnector")
+        credentials: Optional[Tuple[str, str]] = None
+        if active.servicenow_client_id and active.servicenow_client_secret:
+            credentials = (active.servicenow_client_id, active.servicenow_client_secret)
+        elif not active.servicenow_api_token and not (
+            active.servicenow_api_user and active.servicenow_api_password
+        ):
+            log.error(
+                "ServiceNow needs SERVICENOW_CLIENT_ID and SERVICENOW_CLIENT_SECRET, "
+                "SERVICENOW_API_TOKEN, or SERVICENOW_API_USER and SERVICENOW_API_PASSWORD "
+                "- the ServiceNow connector is off."
+            )
+            return None
+        try:
+            # The only POST is the token request, which is safe to send again: a
+            # second token is issued and the first is never used.
+            http_session = session or create_session_with_retries(post_retry=PostRetry.IDEMPOTENT)
+            http_session.headers.update({"Accept": "application/json"})
+            if credentials is None and active.servicenow_api_token:
+                http_session.headers["Authorization"] = f"Bearer {active.servicenow_api_token}"
+            elif credentials is None:
+                http_session.auth = HTTPBasicAuth(
+                    str(active.servicenow_api_user), str(active.servicenow_api_password)
+                )
+            return cls(
+                http_session,
+                active.servicenow_instance_url,
+                active.servicenow_tables,
+                flags=flags,
+                client_credentials=credentials,
+                settings=settings,
+            )
+        except Exception as e:
+            log.error("Failed to init ServiceNow connector: %s", sanitize_for_log(e))
+            return None
+
+    def get_ardoq_workspace_id(self) -> str:
+        # Never empty: create() builds no connector without it.
+        return self.settings.servicenow_ardoq_workspace_id or ""
+
+    # --- Reading -----------------------------------------------------------
+
+    def _authenticate(self) -> None:
+        """Exchanges the client credentials for a bearer token, when configured."""
+        if self._client_credentials is None:
+            return
+        client_id, client_secret = self._client_credentials
+        try:
+            response = self.session.post(
+                f"{self.base_url}{OAUTH_ENDPOINT}",
+                data={
+                    "grant_type": "client_credentials",
+                    "client_id": client_id,
+                    "client_secret": client_secret,
+                },
+                timeout=HTTP_TIMEOUT_LONG,
+                allow_redirects=False,
+            )
+            response.raise_for_status()
+            issued: object = response.json()
+            token: object = issued.get("access_token") if is_json_object(issued) else None
+            lifetime: object = issued.get("expires_in") if is_json_object(issued) else None
+        except (requests.RequestException, ValueError) as e:
+            self._log.error("ServiceNow token request failed: %s", sanitize_for_log(e))
+            raise APIError(f"ServiceNow Fetch Failed: {sanitize_for_log(e)}") from e
+        if not isinstance(token, str) or not token:
+            raise APIError("ServiceNow Fetch Failed: the token response held no access token.")
+        self.session.headers["Authorization"] = f"Bearer {token}"
+        if isinstance(lifetime, str) and lifetime.isdigit():
+            # Some instances answer the lifetime as text.
+            lifetime = int(lifetime)
+        self._token_renew_at = (
+            time.monotonic() + max(0, lifetime - TOKEN_RENEWAL_MARGIN_SECONDS)
+            if isinstance(lifetime, int) and not isinstance(lifetime, bool)
+            else None
+        )
+
+    def _get(self, url: str, params: Mapping[str, str]) -> requests.Response:
+        """One GET, with the bearer token renewed when it is about to lapse and once
+        more if ServiceNow answers 401: a full read can outlast a token."""
+        if self._token_renew_at is not None and time.monotonic() >= self._token_renew_at:
+            self._authenticate()
+        response: requests.Response = self.session.get(
+            url, params=params, timeout=HTTP_TIMEOUT_LONG, allow_redirects=False
+        )
+        if response.status_code == 401 and self._client_credentials is not None:
+            self._log.info("ServiceNow refused the bearer token; requesting a new one.")
+            self._authenticate()
+            response = self.session.get(
+                url, params=params, timeout=HTTP_TIMEOUT_LONG, allow_redirects=False
+            )
+        return response
+
+    def read_table(
+        self, table: str, fields: Sequence[str], query: str = ""
+    ) -> List[Dict[str, Any]]:
+        """Every row of ``table`` matching ``query``, page after page by sys_id. Each
+        page starts after the last sys_id read, not at an offset, which ServiceNow
+        reads past again on every page. Raises APIError when the table cannot be read
+        whole."""
+        return list(self._pages(table, fields, query, self.MAX_PAGES, False))
+
+    def stream_table(
+        self, table: str, fields: Sequence[str], query: str = ""
+    ) -> Iterator[Dict[str, Any]]:
+        """The rows of ``table`` as ``read_table`` reads them, a page at a time: the
+        caller holds one page, so the table may be far longer. ServiceNow is asked
+        not to count the table's rows for each page. A table that cannot be read
+        whole raises APIError part way, and the caller's run fails with it."""
+        return self._pages(table, fields, query, self.LARGE_TABLE_MAX_PAGES, True)
+
+    def _pages(
+        self, table: str, fields: Sequence[str], query: str, max_pages: int, no_count: bool
+    ) -> Iterator[Dict[str, Any]]:
+        url = f"{self.base_url}{TABLE_PATH}{quote(table, safe='')}"
+        # The keyset needs every row's sys_id.
+        requested = list(fields) if "sys_id" in fields else ["sys_id", *fields]
+        count = 0
+        last: Optional[str] = None
+        for _ in range(max_pages):
+            clauses = [c for c in (query, f"sys_id>{last}" if last else "") if c]
+            params = {
+                "sysparm_limit": str(self.PAGE_SIZE),
+                "sysparm_offset": "0",
+                "sysparm_display_value": "all",
+                "sysparm_exclude_reference_link": "true",
+                "sysparm_query": "^".join([*clauses, "ORDERBYsys_id"]),
+                "sysparm_fields": ",".join(requested),
+            }
+            if no_count:
+                params["sysparm_no_count"] = "true"
+            try:
+                response = self._get(url, params)
+                if response.status_code != 200:
+                    raise APIError(
+                        f"ServiceNow Fetch Failed: {sanitize_for_log(table, 80)} answered "
+                        f"status {response.status_code}."
+                    )
+                data: object = response.json()
+            except requests.RequestException as e:
+                self._log.error(
+                    "ServiceNow %s read failed: %s",
+                    sanitize_for_log(table, 80),
+                    sanitize_for_log(e),
+                )
+                raise APIError(f"ServiceNow Fetch Failed: {sanitize_for_log(e)}") from e
+            except ValueError as e:
+                raise APIError(
+                    f"ServiceNow returned a malformed {sanitize_for_log(table, 80)} page."
+                ) from e
+            result = data.get("result") if is_json_object(data) else None
+            if not is_json_array(result) or not all(is_json_object(row) for row in result):
+                raise APIError(
+                    f"ServiceNow returned a malformed {sanitize_for_log(table, 80)} page."
+                )
+            if not result:
+                break
+            sys_ids = [value_of(row, "sys_id") for row in result]
+            if not all(isinstance(sid, str) and _SAFE_SYS_ID.fullmatch(sid) for sid in sys_ids):
+                raise APIError(
+                    f"ServiceNow returned a {sanitize_for_log(table, 80)} row without sys_id."
+                )
+            count += len(result)
+            yield from result
+            newest = max(str(sid) for sid in sys_ids if sid)
+            if last is not None and newest <= last:
+                raise APIError(
+                    f"ServiceNow returned a non-advancing {sanitize_for_log(table, 80)} page."
+                )
+            last = newest
+        else:
+            raise APIError(
+                f"ServiceNow Fetch Failed: more than {max_pages} pages of "
+                f"{sanitize_for_log(table, 80)}."
+            )
+        self._log.info("Read %d rows of ServiceNow %s.", count, sanitize_for_log(table, 80))
+
+    def fetch_data(self) -> List[Dict[str, Any]]:
+        """The run's one read: every table, as one record per application, product,
+        service or CI, each with its node fields. Relationships and cost rows are
+        kept on the connector, not returned: they are not catalogue items."""
+        self._authenticate()
+        keys = ",".join(sorted(DOG_TAG_SOURCE_KEYS))
+        tags = key_value_tags(
+            self.read_table(self.tables.key_values, KEY_VALUE_FIELDS, f"keyIN{keys}")
+        )
+        records: List[Dict[str, Any]] = []
+        # Off, no request and no record differs (ADR 0033).
+        placement = self.placement_on()
+        app_fields = (*BUSINESS_APP_FIELDS, *PLACEMENT_APP_FIELDS) if placement else None
+        for row in self.read_table(self.tables.business_apps, app_fields or BUSINESS_APP_FIELDS):
+            fields = business_app_fields(row, self._tags(row, tags), placement)
+            records.append(self._record(APPS, row, fields))
+        for row in self.read_table(self.tables.tech_products, TECH_PRODUCT_FIELDS):
+            fields = tech_product_fields(row, self._tags(row, tags))
+            records.append(self._record(PRODUCTS, row, fields))
+        # None unless AI Control Tower is read: off, no request differs.
+        inventory = AiInventory() if self._reads_ai_control_tower() else None
+        if inventory is not None:
+            # Before the CI classes, so a table the instance lacks fails the source
+            # before the CMDB is downloaded.
+            read_ai_control_tower(self.read_table, self.tables, tags, inventory)
+        records.extend(self._ci_records(tags, inventory))
+        if inventory is not None:
+            # A parent table returns an AI record too: the AI read of it is the one kept.
+            ai_ids = {record["id"] for record in inventory.records}
+            records = [record for record in records if record["id"] not in ai_ids]
+            records.extend(inventory.records)
+        read_types = (
+            {**RELATIONSHIP_TYPES, **PLACEMENT_RELATIONSHIP_TYPES}
+            if placement
+            else RELATIONSHIP_TYPES
+        )
+        types = ",".join(read_types)
+        self.last_relationships = [
+            found
+            for row in self.read_table(
+                self.tables.relationships, RELATIONSHIP_FIELDS, f"type.nameIN{types}"
+            )
+            if (found := relationship(row, read_types)) is not None
+        ]
+        if inventory is not None:
+            self.last_relationships.extend(link_ai_records(inventory, records))
+        derived = self._read_products(records, inventory)
+        self.finops_read = bool(self.tables.tbm_costs) or derived is not None
+        self.last_finops_records = [
+            *(
+                [finops_row(row) for row in self.read_table(self.tables.tbm_costs, FINOPS_FIELDS)]
+                if self.tables.tbm_costs
+                else []
+            ),
+            *(derived or []),
+        ]
+        self._log.info("Fetched %d ServiceNow records.", len(records))
+        return records
+
+    @staticmethod
+    def _tags(row: Mapping[str, Any], tags: Mapping[str, List[str]]) -> List[str]:
+        sys_id = value_of(row, "sys_id")
+        return tags.get(sys_id, []) if sys_id else []
+
+    def _reads_ai_control_tower(self) -> bool:
+        return self._is_on(FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER)
+
+    def _is_on(self, flag: str) -> bool:
+        return self._flags is not None and bool(self._flags.is_enabled(flag, default=False))
+
+    @staticmethod
+    def _today() -> date:
+        """The run's date, which support dates and remediation targets are judged by."""
+        return datetime.now(timezone.utc).date()
+
+    def _read_products(
+        self, records: List[Dict[str, Any]], inventory: Optional[AiInventory]
+    ) -> Optional[List[Dict[str, Optional[str]]]]:
+        """Reads Hardware Asset Management, Software Asset Management and
+        Vulnerability Response, each only with its flag on (ADR 0032), into
+        ``records``. Hardware first, so an item has its asset's dates before its
+        software's; vulnerability response last, so it counts on every record.
+        Returns the cost rows derived, or None when neither asset product is read:
+        off, no request differs."""
+        today = self._today()
+        # A TBM cost table is the record of spend: none is derived beside it.
+        spend_rows = not self.tables.tbm_costs
+        derived: Optional[List[Dict[str, Optional[str]]]] = None
+        if self._is_on(FF_FEATURE_SERVICENOW_HAM):
+            hardware = read_hardware_assets(
+                self.read_table, self.tables, records, spend_rows, self.placement_on()
+            )
+            records.extend(hardware.records)
+            self.last_relationships.extend(hardware.links)
+            derived = list(hardware.cost_rows)
+        if self._is_on(FF_FEATURE_SERVICENOW_SAM):
+            identities = (
+                ai_identities(inventory.records, inventory.links) if inventory is not None else None
+            )
+            software = read_software_assets(
+                self.read_table, self.tables, records, today, identities, self.stream_table
+            )
+            read_licence_position(
+                self.read_table, self.tables, software, today, spend_rows, self.stream_table
+            )
+            records.extend(software.records)
+            self.last_relationships.extend(software.links)
+            derived = [*(derived or []), *software.cost_rows]
+        if self._is_on(FF_FEATURE_SERVICENOW_VR):
+            read_vulnerability_response(
+                self.read_table, self.tables, records, today, self.stream_table
+            )
+        return derived
+
+    def _ci_records(
+        self, tags: Mapping[str, List[str]], inventory: Optional[AiInventory] = None
+    ) -> List[Dict[str, Any]]:
+        """Every CI of the configured classes, once: a class table also returns its
+        subclasses' records, so a record read from its own class table wins. With an
+        ``inventory`` the AI CI classes are read with them, each with its governance
+        fields, and read first: a parent class's table returns a row of an AI
+        class's subclass too, and the AI read of it is the one kept."""
+        ai_classes = self.tables.ai_ci_classes if inventory is not None else ()
+        # The hardware classes are read only with Hardware Asset Management (ADR 0032).
+        hardware = self.tables.ham.ci_classes if self._is_on(FF_FEATURE_SERVICENOW_HAM) else ()
+        classes = tuple(dict.fromkeys((*ai_classes, *self.tables.ci_classes, *hardware)))
+        placement = self.placement_on()
+        by_id: Dict[str, Dict[str, Any]] = {}
+        for table in classes:
+            # Records of another configured class are read from that class's table, so
+            # a parent table does not download them a second time.
+            others = [other for other in classes if other != table]
+            query = f"sys_class_nameNOT IN{','.join(others)}" if others else ""
+            requested = (*CI_FIELDS, *AI_CI_FIELDS) if table in ai_classes else CI_FIELDS
+            if placement:
+                requested = (*requested, *PLACEMENT_CI_FIELDS)
+            for row in self.read_table(table, requested, query):
+                sys_id = value_of(row, "sys_id")
+                if not sys_id:
+                    continue
+                own_table = value_of(row, "sys_class_name") == table
+                if sys_id in by_id and not own_table:
+                    continue
+                fields = ci_fields(row, table, self._tags(row, tags), placement)
+                if inventory is not None and table in ai_classes:
+                    fields.update(ai_ci_fields(row, table, inventory))
+                if table in hardware:
+                    # A hardware class the CSDM vocabulary does not name is infrastructure.
+                    fields.setdefault("csdm_class", INFRASTRUCTURE_CI)
+                    fields.setdefault("csdm_domain", csdm_domain(INFRASTRUCTURE_CI))
+                record = self._record(CIS, row, fields)
+                ai_class = ai_ci_class(row, table) if table in ai_classes else None
+                record["type"] = ai_class or ci_resource_type(row, table)
+                by_id[sys_id] = record
+        return [by_id[sys_id] for sys_id in sorted(by_id)]
+
+    @staticmethod
+    def _record(kind: str, row: Mapping[str, Any], fields: Dict[str, Any]) -> Dict[str, Any]:
+        sys_id = value_of(row, "sys_id")
+        name = display_of(row, "display_name") if kind == PRODUCTS else None
+        resource_type = {APPS: BUSINESS_APPLICATION_TYPE, PRODUCTS: TECHNOLOGY_PRODUCT_TYPE}.get(
+            kind, ""
+        )
+        return {
+            "id": sys_id,
+            "name": name or display_of(row, "name") or sys_id,
+            "kind": kind,
+            "type": resource_type,
+            "fields": fields,
+        }
+
+    # --- Tree --------------------------------------------------------------
+
+    def fetch_resource_tree(self) -> List[ResourceNode]:
+        return self.resource_tree_from(self.fetch_data())
+
+    def resource_tree_from(self, data: List[Dict[str, Any]]) -> List[ResourceNode]:
+        """The instance, a group per kind of record, then the records; CMDB
+        relationships become references, and each record's latest TBM costs its
+        fields."""
+        records = [r for r in data if isinstance(r.get("id"), str) and r.get("id")]
+        if not records:
+            return []
+        host = urlsplit(self.base_url).hostname or "instance"
+        nodes: List[ResourceNode] = [
+            ResourceNode(
+                id=ROOT_ID,
+                name=f"ServiceNow ({host})",
+                depth=DEPTH_INSTANCE,
+                source=self.source_name,
+                description="ServiceNow CMDB (root)",
+                resource_type=INSTANCE_TYPE,
+            )
+        ]
+        groups: Dict[str, str] = {}
+        # A record's cost fields are its TBM costs; a derived row is not one.
+        rollup = finops_rollup(row for row in self.last_finops_records if not is_derived_cost(row))
+        links = self._relationships_by_parent()
+        for record in records:
+            resource_type = str(record.get("type") or "")
+            group = groups.get(resource_type)
+            if group is None:
+                group = f"{GROUP_PREFIX}{resource_type.lower()}"
+                groups[resource_type] = group
+                nodes.append(
+                    ResourceNode(
+                        id=group,
+                        name=resource_type,
+                        depth=DEPTH_GROUP,
+                        source=self.source_name,
+                        parent_id=ROOT_ID,
+                        description=f"ServiceNow records of type {resource_type}",
+                        resource_type=GROUP_TYPE,
+                    )
+                )
+            nodes.append(self._node(record, group, rollup, links))
+        self._log.info("Built resource tree: %d nodes (%d groups).", len(nodes), len(groups))
+        # The tree holds them now as references; the cost rows stay for staging.
+        self.last_relationships = []
+        return nodes
+
+    def _relationships_by_parent(self) -> Dict[str, List[Tuple[str, str]]]:
+        by_parent: Dict[str, List[Tuple[str, str]]] = {}
+        for parent, child, kind in self.last_relationships:
+            by_parent.setdefault(parent, []).append((child, kind))
+        return by_parent
+
+    def _node(
+        self,
+        record: Mapping[str, Any],
+        group: str,
+        rollup: Mapping[str, Mapping[str, Any]],
+        links: Mapping[str, List[Tuple[str, str]]],
+    ) -> ResourceNode:
+        sys_id = str(record["id"])
+        fields: Dict[str, Any] = dict(record.get("fields") or {})
+        resource_type = str(record.get("type") or "")
+        # An application or product takes its own spend; any other CI only spend
+        # booked against it, never that of the application or product it is tagged to.
+        own_tag = {
+            BUSINESS_APPLICATION_TYPE: fields.get(DOG_TAG_APM_FIELD),
+            TECHNOLOGY_PRODUCT_TYPE: fields.get(DOG_TAG_TRMP_FIELD),
+        }.get(resource_type)
+        for key in (sys_id, own_tag):
+            if isinstance(key, str) and key in rollup:
+                fields.update(rollup[key])
+                break
+        related = links.get(sys_id, [])
+        if related:
+            # Typed for the canonical model; Ardoq gets them as Connects references.
+            fields["cmdb_relationships"] = [
+                [record_node_id(child), kind] for child, kind in related
+            ]
+        is_infrastructure = resource_type in INFRASTRUCTURE_CLASSES
+        return ResourceNode(
+            id=record_node_id(sys_id),
+            name=str(record.get("name") or sys_id),
+            depth=DEPTH_RECORD,
+            source=self.source_name,
+            parent_id=group,
+            description=f"ServiceNow {resource_type}",
+            resource_type=resource_type,
+            c4_level=(
+                "Context"
+                if resource_type == BUSINESS_APPLICATION_TYPE
+                else "InfrastructureNode"
+                if is_infrastructure
+                else None
+            ),
+            extra_fields=fields,
+            connections=[record_node_id(child) for child, _ in related],
+            technologies=(
+                product_technologies(fields)
+                if resource_type == TECHNOLOGY_PRODUCT_TYPE
+                else list(record.get("technologies") or [])
+            ),
+            known_vulnerabilities=list(record.get("known_vulnerabilities") or []),
+        )

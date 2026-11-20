@@ -1,0 +1,279 @@
+import hashlib
+import json
+import logging
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+
+from ardoq_sync.architecture.resiliency_evidence import RESILIENCY_SOURCE_FIELDS, select_fields
+from ardoq_sync.config import Config
+from ardoq_sync.connectors import active_placement
+from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.models import ResourceNode
+from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields
+from ardoq_sync.utils.exceptions import APIError
+from ardoq_sync.utils.feature_flags import FF_CONNECTOR_GCP
+from ardoq_sync.utils.json_types import is_json_object, is_mapping, is_sequence
+from ardoq_sync.utils.optional_imports import optional
+from ardoq_sync.utils.security import sanitize_for_log
+
+asset_v1 = optional("google.cloud.asset_v1")
+gcp_service_account = optional("google.oauth2.service_account")
+field_mask_pb2 = optional("google.protobuf.field_mask_pb2")
+
+# Cloud Asset Inventory's largest search page.
+ASSET_PAGE_SIZE = 500
+# The default fields plus versionedResources, which Cloud Asset returns only on
+# request and which holds the resource document drift reads resiliency from.
+# For each page request of a search.
+SEARCH_TIMEOUT_SECONDS = 60.0
+SEARCH_READ_MASK = (
+    "name",
+    "assetType",
+    "displayName",
+    "location",
+    "labels",
+    "versionedResources",
+)
+MAX_STRUCT_DEPTH = 20
+ASSET_ID_HASH_LENGTH = 12
+
+DEPTH_PROJECT = 0
+DEPTH_LOCATION = 1
+DEPTH_ASSET = 2
+
+
+class GCPConnector(SourceConnector):
+    """Connector for GCP resources via Cloud Asset Inventory."""
+
+    # Bounds the search, which pages itself, against a project or a server that
+    # never ends it.
+    MAX_RESOURCES = 100_000
+
+    def __init__(
+        self,
+        client: Any,
+        project_id: Optional[str],
+        flags: Any = None,
+        settings: Optional[EngineSettings] = None,
+    ) -> None:
+        super().__init__(source_name="GCP", flags=flags, settings=settings)
+        self.client = client
+        self.project_id = project_id
+
+    def close(self) -> None:
+        transport = getattr(self.client, "transport", None)
+        close_transport = getattr(transport, "close", None)
+        close_client = getattr(self.client, "close", None)
+        try:
+            if callable(close_transport):
+                close_transport()
+            elif callable(close_client):
+                close_client()
+        finally:
+            super().close()
+
+    @classmethod
+    def create(
+        cls, flags: Any, session: Optional[Any] = None, settings: Optional[EngineSettings] = None
+    ) -> Optional["SourceConnector"]:
+        active = settings or Config.current()
+        if not flags.is_enabled(FF_CONNECTOR_GCP, default=False):
+            return None
+        if not active.gcp_ardoq_workspace_id:
+            return None
+        if asset_v1 is None or gcp_service_account is None:
+            logging.getLogger(f"{__name__}.GCPConnector").warning(
+                "The GCP connector is on but the Google Cloud SDK is not installed - skipping."
+            )
+            return None
+
+        sa_json = active.get("GCP_SERVICE_ACCOUNT_JSON")
+        if not sa_json:
+            return None
+        info = json.loads(sa_json)
+        project_id = info.get("project_id") if is_json_object(info) else None
+        if not isinstance(project_id, str) or not project_id:
+            # Without it every fetch would read nothing and look like an empty estate.
+            logging.getLogger(f"{__name__}.GCPConnector").error(
+                "GCP_SERVICE_ACCOUNT_JSON names no project_id; the GCP source is off."
+            )
+            return None
+        credentials = gcp_service_account.Credentials.from_service_account_info(info)
+        client = asset_v1.AssetServiceClient(credentials=credentials)
+        return cls(client, project_id, flags=flags, settings=settings)
+
+    def get_ardoq_workspace_id(self) -> str:
+        # Never empty: create() builds no connector without it.
+        return self.settings.gcp_ardoq_workspace_id or ""
+
+    def fetch_data(self) -> List[Dict[str, Any]]:
+        if self.client is None:
+            self._log.warning("GCP Asset client not available - skipping GCP fetch.")
+            return []
+        if not self.project_id:
+            self._log.warning("GCP project_id not resolved - skipping GCP fetch.")
+            return []
+
+        try:
+            request: Dict[str, Any] = {
+                "scope": f"projects/{self.project_id}",
+                "query": "",
+                "page_size": ASSET_PAGE_SIZE,
+            }
+            placement = self.placement_on()
+            if field_mask_pb2 is not None:
+                # The result's own state costs no request: it is one more field of
+                # the page already asked for (ADR 0033).
+                mask = (*SEARCH_READ_MASK, "state") if placement else SEARCH_READ_MASK
+                request["read_mask"] = field_mask_pb2.FieldMask(paths=list(mask))
+            # Each page request is bounded; without a timeout a stalled call held
+            # the source's worker for the whole run.
+            response = self.client.search_all_resources(
+                request=request, timeout=SEARCH_TIMEOUT_SECONDS
+            )
+            results: List[Dict[str, Any]] = []
+            for resource in response:
+                if len(results) >= self.MAX_RESOURCES:
+                    self._log.error(
+                        "GCP Asset Search returned more than %d resources.", self.MAX_RESOURCES
+                    )
+                    raise APIError(f"GCP Fetch Failed: more than {self.MAX_RESOURCES} resources.")
+                result: Dict[str, Any] = {
+                    "name": resource.name,
+                    "assetType": resource.asset_type,
+                    "displayName": resource.display_name,
+                    "location": resource.location,
+                    "labels": dict(resource.labels),
+                    "resiliency": self._resiliency_fields(resource),
+                }
+                if placement:
+                    result["state"] = getattr(resource, "state", None)
+                    result[active_placement.LEAVES] = self._document_fields(
+                        resource, active_placement.GCP_PATHS, active_placement.leaves
+                    )
+                results.append(result)
+        except APIError:
+            raise
+        except Exception as e:
+            self._log.error("GCP Asset Search failed: %s", sanitize_for_log(e))
+            raise APIError(f"GCP Fetch Failed: {sanitize_for_log(e)}") from e
+
+        self._log.info("Fetched %d GCP assets.", len(results))
+        return results
+
+    @staticmethod
+    def _document_fields(
+        resource: Any,
+        paths: Sequence[Tuple[str, ...]],
+        select: Callable[[Mapping[str, Any], Sequence[Tuple[str, ...]]], Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        """The bounded fields at ``paths`` of the first versioned resource document."""
+        for versioned in list(getattr(resource, "versioned_resources", None) or [])[:1]:
+            document = _plain(getattr(versioned, "resource", None), MAX_STRUCT_DEPTH)
+            if is_json_object(document):
+                return select(document, paths)
+        return {}
+
+    @classmethod
+    def _resiliency_fields(cls, resource: Any) -> Dict[str, Any]:
+        return cls._document_fields(resource, RESILIENCY_SOURCE_FIELDS["gcp"], select_fields)
+
+    @staticmethod
+    def _extra_fields(asset: Dict[str, Any], asset_name: str) -> Dict[str, Any]:
+        extra: Dict[str, Any] = {"labels": asset.get("labels") or {}, "full_name": asset_name}
+        location = asset.get("location")
+        if isinstance(location, str) and location:
+            extra["location"] = location
+        # GCP labels are lower case and hold no comma: "apm12345__trmp67890".
+        stamp_dog_tag_fields(extra, extra["labels"])
+        resiliency = asset.get("resiliency")
+        if is_json_object(resiliency) and resiliency:
+            extra["resiliency"] = resiliency
+        return extra
+
+    def fetch_resource_tree(self) -> List[ResourceNode]:
+        return self.resource_tree_from(self.fetch_data())
+
+    def resource_tree_from(self, data: List[Dict[str, Any]]) -> List[ResourceNode]:
+        """Builds a Project -> location -> asset tree from Cloud Asset Inventory."""
+        if not data:
+            return []
+
+        project_id = self.project_id or "gcp-project"
+        placement = self.placement_on()
+        nodes: List[ResourceNode] = [
+            ResourceNode(
+                id=project_id,
+                name=f"GCP Project ({project_id})",
+                depth=DEPTH_PROJECT,
+                source=self.source_name,
+                description="GCP Project (root)",
+                resource_type="GCPProject",
+            )
+        ]
+        seen_locations: Dict[str, str] = {}
+        skipped = 0
+
+        for asset in data:
+            asset_name = asset.get("name")
+            if not isinstance(asset_name, str) or not asset_name:
+                skipped += 1
+                continue
+            location = str(asset.get("location") or "global").lower().replace(" ", "-")
+            if location not in seen_locations:
+                loc_id = f"{project_id}#{location}"
+                seen_locations[location] = loc_id
+                nodes.append(
+                    ResourceNode(
+                        id=loc_id,
+                        name=location,
+                        depth=DEPTH_LOCATION,
+                        source=self.source_name,
+                        parent_id=project_id,
+                        description=f"GCP location: {location}",
+                        resource_type="GCPLocation",
+                    )
+                )
+
+            # Asset resource names are long and contain '/', so the node id uses a digest.
+            asset_digest = hashlib.sha256(asset_name.encode("utf-8")).hexdigest()[
+                :ASSET_ID_HASH_LENGTH
+            ]
+
+            nodes.append(
+                ResourceNode(
+                    id=f"{project_id}#{location}#{asset_digest}",
+                    name=str(asset.get("displayName") or asset_name.split("/")[-1]),
+                    depth=DEPTH_ASSET,
+                    source=self.source_name,
+                    parent_id=seen_locations[location],
+                    description=f"GCP Asset - type: {asset.get('assetType', 'N/A')}",
+                    resource_type=str(asset.get("assetType", "")),
+                    extra_fields={
+                        **self._extra_fields(asset, asset_name),
+                        **(active_placement.gcp(asset) if placement else {}),
+                    },
+                )
+            )
+
+        if skipped:
+            self._log.warning("Skipped %d GCP assets without a name.", skipped)
+        self._log.info(
+            "Built resource tree: %d nodes (%d locations).", len(nodes), len(seen_locations)
+        )
+        return nodes
+
+
+def _plain(value: Any, depth: int) -> Any:
+    """Converts proto-plus Struct values (mappings and sequences) to plain Python,
+    dropping anything nested deeper than ``depth``."""
+    if depth <= 0:
+        return None
+    if is_mapping(value):
+        return {str(key): _plain(item, depth - 1) for key, item in value.items()}
+    if isinstance(value, (str, bytes)):
+        return value
+    # proto-plus repeated fields and ListValue are MutableSequences.
+    if is_sequence(value):
+        return [_plain(item, depth - 1) for item in value]
+    return value

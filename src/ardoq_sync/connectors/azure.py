@@ -1,0 +1,258 @@
+import hashlib
+import logging
+from typing import Any, Dict, List, Optional
+
+from ardoq_sync.architecture.resiliency_evidence import RESILIENCY_SOURCE_FIELDS, select_fields
+from ardoq_sync.config import Config
+from ardoq_sync.connectors import active_placement
+from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.models import ResourceNode
+from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields
+from ardoq_sync.utils.exceptions import APIError
+from ardoq_sync.utils.feature_flags import FF_CONNECTOR_AZURE
+from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.utils.optional_imports import optional
+from ardoq_sync.utils.security import sanitize_for_log
+
+ResourceGraphClient = optional("azure.mgmt.resourcegraph", "ResourceGraphClient")
+QueryRequest = optional("azure.mgmt.resourcegraph.models", "QueryRequest")
+QueryRequestOptions = optional("azure.mgmt.resourcegraph.models", "QueryRequestOptions")
+
+RESOURCE_GRAPH_QUERY = (
+    "Resources | project id, name, type, kind, location, resourceGroup, tags, properties, zones"
+)
+
+# The parts of a resource's properties document anything reads: the resiliency
+# fields. The rest can be megabytes per resource and is dropped as each page arrives.
+_KEPT_PROPERTIES = frozenset(
+    path[1] for path in RESILIENCY_SOURCE_FIELDS["azure"] if path[0] == "properties"
+)
+
+DEPTH_SUBSCRIPTION = 0
+DEPTH_REGION = 1
+DEPTH_RESOURCE = 2
+
+SUBSCRIPTION_LABEL_CHARS = 8
+# Resource Graph returns at most 1,000 records per response; larger results page
+# by skip token.
+RESOURCE_GRAPH_PAGE_SIZE = 1000
+MAX_RESOURCE_GRAPH_PAGES = 1000
+# ARM IDs exceed the 128-character batch ID limit; node IDs use a digest instead.
+RESOURCE_ID_HASH_LENGTH = 12
+
+
+class AzureConnector(SourceConnector):
+    """Connector for Azure resources via Azure Resource Graph."""
+
+    def __init__(
+        self,
+        client: Any,
+        subscription_id: Optional[str],
+        flags: Any = None,
+        settings: Optional[EngineSettings] = None,
+        credential: Any = None,
+    ) -> None:
+        super().__init__(source_name="Azure", flags=flags, settings=settings)
+        self.client = client
+        self.subscription_id = subscription_id
+        self._credential = credential
+
+    def close(self) -> None:
+        first_error: Optional[BaseException] = None
+        for resource in (self.client, self._credential):
+            close_fn = getattr(resource, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except BaseException as exc:
+                    if first_error is None:
+                        first_error = exc
+        super().close()
+        if first_error is not None:
+            raise first_error
+
+    @classmethod
+    def create(
+        cls, flags: Any, session: Optional[Any] = None, settings: Optional[EngineSettings] = None
+    ) -> Optional["SourceConnector"]:
+        active = settings or Config.current()
+        if not flags.is_enabled(FF_CONNECTOR_AZURE, default=True):
+            return None
+        if not active.azure_ardoq_workspace_id:
+            return None
+        log = logging.getLogger(f"{__name__}.AzureConnector")
+        if ResourceGraphClient is None:
+            # Without the SDK every run would read nothing, which is not an empty estate.
+            log.error("azure-mgmt-resourcegraph is not installed - the Azure connector is off.")
+            return None
+        from azure.identity import DefaultAzureCredential
+
+        credential = DefaultAzureCredential()
+        client = ResourceGraphClient(credential)
+        return cls(
+            client,
+            active.get("AZURE_SUBSCRIPTION_ID"),
+            flags=flags,
+            settings=settings,
+            credential=credential,
+        )
+
+    def get_ardoq_workspace_id(self) -> str:
+        # Never empty: create() builds no connector without it.
+        return self.settings.azure_ardoq_workspace_id or ""
+
+    def fetch_data(self) -> List[Dict[str, Any]]:
+        if self.client is None or QueryRequest is None or QueryRequestOptions is None:
+            self._log.warning("ResourceGraphClient not available - skipping Azure fetch.")
+            return []
+
+        results: List[Dict[str, Any]] = []
+        skip_token: Optional[str] = None
+        placement = self.placement_on()
+        for _ in range(MAX_RESOURCE_GRAPH_PAGES):
+            request = QueryRequest(
+                query=RESOURCE_GRAPH_QUERY,
+                # None queries every subscription the identity can read.
+                subscriptions=[self.subscription_id] if self.subscription_id else None,
+                options=QueryRequestOptions(
+                    top=RESOURCE_GRAPH_PAGE_SIZE,
+                    skip_token=skip_token,
+                    result_format="objectArray",
+                ),
+            )
+            try:
+                response = self.client.resources(request)
+            except Exception as e:
+                self._log.error("Resource Graph query failed: %s", sanitize_for_log(e))
+                raise APIError(f"Azure Fetch Failed: {sanitize_for_log(e)}") from e
+
+            page: object = response.data or []
+            if not is_json_array(page):
+                raise APIError("Resource Graph returned an unexpected result format.")
+            results.extend(
+                _pruned(resource, placement) if is_json_object(resource) else resource
+                for resource in page
+            )
+            skip_token = response.skip_token
+            if not skip_token:
+                break
+        else:
+            # The pages read are not the whole estate; syncing them would read the
+            # rest as deleted.
+            raise APIError(
+                f"Azure Fetch Failed: Resource Graph returned more than "
+                f"{MAX_RESOURCE_GRAPH_PAGES} pages."
+            )
+
+        self._log.info("Fetched %d Azure resources.", len(results))
+        return results
+
+    @staticmethod
+    def _extra_fields(resource: Dict[str, Any], resource_id: str) -> Dict[str, Any]:
+        extra: Dict[str, Any] = {
+            "azure_id": resource_id,
+            "resource_group": str(resource.get("resourceGroup") or ""),
+            "tags": resource.get("tags") or {},
+        }
+        stamp_dog_tag_fields(extra, extra["tags"])
+        location = resource.get("location")
+        if isinstance(location, str) and location:
+            extra["location"] = location
+        # Tells a Function App (kind "functionapp,linux") from a web app on microsoft.web/sites.
+        kind = resource.get("kind")
+        if isinstance(kind, str) and kind:
+            extra["kind"] = kind
+        # Only the bounded fields drift reads, not the whole properties document.
+        resiliency = select_fields(resource, RESILIENCY_SOURCE_FIELDS["azure"])
+        if resiliency:
+            extra["resiliency"] = resiliency
+        return extra
+
+    def fetch_resource_tree(self) -> List[ResourceNode]:
+        return self.resource_tree_from(self.fetch_data())
+
+    def resource_tree_from(self, data: List[Dict[str, Any]]) -> List[ResourceNode]:
+        """
+        Builds a three-tier tree from Resource Graph data:
+        Subscription (root) -> Azure region -> resource.
+        """
+        if not data:
+            return []
+
+        sub_id = self.subscription_id or "azure-subscription"
+        placement = self.placement_on()
+        nodes: List[ResourceNode] = [
+            ResourceNode(
+                id=sub_id,
+                name=f"Azure Subscription ({sub_id[-SUBSCRIPTION_LABEL_CHARS:]})",
+                depth=DEPTH_SUBSCRIPTION,
+                source=self.source_name,
+                description="Azure Subscription (root)",
+                resource_type="Subscription",
+            )
+        ]
+        seen_regions: Dict[str, str] = {}
+        skipped = 0
+
+        for resource in data:
+            resource_id = resource.get("id")
+            if not isinstance(resource_id, str) or not resource_id:
+                skipped += 1
+                continue
+            location = str(resource.get("location") or "global").lower().replace(" ", "-")
+            if location not in seen_regions:
+                region_id = f"{sub_id}#{location}"
+                seen_regions[location] = region_id
+                nodes.append(
+                    ResourceNode(
+                        id=region_id,
+                        name=location,
+                        depth=DEPTH_REGION,
+                        source=self.source_name,
+                        parent_id=sub_id,
+                        description=f"Azure region: {location}",
+                        resource_type="Region",
+                    )
+                )
+
+            resource_digest = hashlib.sha256(resource_id.encode("utf-8")).hexdigest()[
+                :RESOURCE_ID_HASH_LENGTH
+            ]
+            nodes.append(
+                ResourceNode(
+                    id=f"{sub_id}#{location}#{resource_digest}",
+                    name=str(resource.get("name") or resource_id),
+                    depth=DEPTH_RESOURCE,
+                    source=self.source_name,
+                    parent_id=seen_regions[location],
+                    description=f"Azure Resource - type: {resource.get('type', 'N/A')}",
+                    resource_type=str(resource.get("type", "")),
+                    # The resource group is a field, not a tree level: inserting a level
+                    # would change every node ID and trip the deletion circuit breaker.
+                    extra_fields={
+                        **self._extra_fields(resource, resource_id),
+                        **(active_placement.azure(resource) if placement else {}),
+                    },
+                )
+            )
+
+        if skipped:
+            self._log.warning("Skipped %d Azure resources without an ID.", skipped)
+        self._log.info("Built resource tree: %d nodes (%d regions).", len(nodes), len(seen_regions))
+        return nodes
+
+
+def _pruned(resource: Dict[str, Any], placement: bool = False) -> Dict[str, Any]:
+    """``resource`` with only the properties anything reads (_KEPT_PROPERTIES) and,
+    with ``placement``, the few leaves that say whether it is serving (ADR 0033)."""
+    properties = resource.get("properties")
+    if not is_json_object(properties):
+        return resource
+    pruned = {
+        **resource,
+        "properties": {k: v for k, v in properties.items() if k in _KEPT_PROPERTIES},
+    }
+    if placement:
+        pruned[active_placement.LEAVES] = active_placement.azure_leaves(properties)
+    return pruned
