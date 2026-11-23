@@ -1,0 +1,407 @@
+"""What ``SyncManager`` and its collaborators share during a run, and the
+collaborator that publishes and stages a run's results once its sources are read."""
+
+import logging
+import threading
+from datetime import datetime
+from typing import (
+    Any,
+    Callable,
+    Collection,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Protocol,
+    Set,
+    Tuple,
+)
+
+from ardoq_sync.config import Config
+from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.intel.enricher import ThreatIntelEnricher
+from ardoq_sync.models import ResourceNode
+from ardoq_sync.store.databricks import DatabricksStore
+from ardoq_sync.sync.ardoq_readiness import audit_after_sync
+from ardoq_sync.sync.canonical_handoff import (
+    accepted,
+    finops_rows,
+    release,
+    spilled,
+    staged_records,
+)
+from ardoq_sync.sync.lifecycle import LifecycleOrchestrator
+from ardoq_sync.sync.multi_client import ArdoqMultiClient
+from ardoq_sync.sync.native_delta import (
+    ENTRIO_CATALOG,
+)
+from ardoq_sync.sync.node_quality import SourceQuality
+from ardoq_sync.sync.read_model import ReadModelPublisher
+from ardoq_sync.sync.rotation_posture import RotationPosture
+from ardoq_sync.sync.run_records import (
+    data_quality_evidence,
+    policy_evidence,
+    run_results,
+)
+from ardoq_sync.sync.runtime_resources import (
+    RuntimeLink,
+    RuntimeResourceIndex,
+)
+from ardoq_sync.sync.threat_engine import ThreatEngine, ThreatMatch
+from ardoq_sync.sync.unity_catalog import (
+    UnityCatalogPublisher,
+)
+from ardoq_sync.utils.feature_flags import (
+    FF_FEATURE_MODEL_TREE,
+    FeatureFlags,
+)
+from ardoq_sync.utils.json_types import is_json_object
+from ardoq_sync.utils.logging import AuditLogger
+from ardoq_sync.utils.security import sanitize_for_log
+
+THREAT_INTEL_EVIDENCE_CATEGORY = "threat_intel"
+# An enrichment limited to some of the enabled providers. Readers take the newest
+# threat_intel envelope for the whole picture, so a partial one is filed apart.
+THREAT_INTEL_PARTIAL_EVIDENCE_CATEGORY = "threat_intel_partial"
+ARCHITECTURE_POLICY_EVIDENCE_CATEGORY = "architecture_policy"
+DATA_QUALITY_EVIDENCE_CATEGORY = "data_quality"
+# The evidence source of what the sync itself observed across its sources.
+DATA_QUALITY_EVIDENCE_SOURCE = "SyncManager"
+
+
+class CanonicalPublisher(Protocol):
+    """What the sync asks of the canonical data model's stager. Declared here, and
+    not imported, because the canonical package imports the sync's modules: only
+    the manager names it, and only once a run needs it."""
+
+    @property
+    def execution(self) -> str: ...
+
+    def publish(
+        self,
+        run_id: str,
+        batches: Mapping[str, Collection[object]],
+        exposures: Optional[Mapping[str, Collection[object]]] = None,
+        finops: Optional[Mapping[str, Collection[object]]] = None,
+    ) -> object: ...
+
+
+class SyncRunState:
+    """What one ``SyncManager`` and its collaborators share: the clients and
+    publishers the manager builds, and what a run has read, pushed and failed at so
+    far. The manager owns it; ``SyncHandoffPublisher`` and ``TreeSyncRunner`` are
+    given it, so each names what it reads and changes."""
+
+    # The Ardoq client is built last, once the connectors and publishers are.
+    ardoq: ArdoqMultiClient
+
+    def __init__(
+        self,
+        flags: FeatureFlags,
+        log: logging.Logger,
+        audit: AuditLogger,
+        store: DatabricksStore,
+        exposure_rows: Callable[[Any], List[Dict[str, Optional[str]]]],
+        settings: Optional[EngineSettings] = None,
+    ) -> None:
+        self.flags = flags
+        # The run's settings as the manager was handed them; None when it was not.
+        self.configured = settings
+        # The manager's own logger and audit trail: its collaborators write to them.
+        self.log = log
+        self.audit = audit
+        self.store = store
+        # A threat-intelligence report's exposures as the canonical model's rows;
+        # the manager supplies it, since only the manager names that model.
+        self.exposure_rows = exposure_rows
+        self.lifecycle = LifecycleOrchestrator(store)
+        self.threat_engine = ThreatEngine(settings)
+        self.connectors: List[SourceConnector] = []
+        # Connectors a source filter or an unfinished restore left out of the run.
+        self.excluded: List[SourceConnector] = []
+        self.entrio_connector: Optional[SourceConnector] = None
+        self.intel_enricher: Optional[ThreatIntelEnricher] = None
+        self.uc_publisher: Optional[UnityCatalogPublisher] = None
+        self.canonical: Optional[CanonicalPublisher] = None
+        self.read_model: Optional[ReadModelPublisher] = None
+        # The rotation ledger's summaries, read once a run; None while the feature is off.
+        self.rotation_posture: Optional[RotationPosture] = None
+        self.run_id: Optional[str] = None
+        self.request_id: Optional[str] = None
+        # The aligner's orphan marks, "<workspace>|<source>" -> {name: first missing};
+        # None outside a sync run, when there is no state to keep them.
+        self.orphan_marks: Optional[Dict[str, Dict[str, str]]] = None
+        # Components a tripped aligner breaker held back, kept for the operator.
+        self.withheld: Dict[str, Any] = {}
+        # Sources a breaker held deletions back for this run, in the catalogue or the
+        # tree. What they read may be partial, so nothing is pruned on its word.
+        self.withheld_this_run: Set[str] = set()
+        # Threat-rule matches of each cloud source whose tree this run pushed.
+        # A source with no entry was not evaluated; one with an empty list has no
+        # matches left, which is what removes its last links.
+        self.threat_matches: Dict[str, List[ThreatMatch]] = {}
+        # How complete the nodes of each source whose tree this run pushed were, and
+        # the cross-workspace link declarations the run could not resolve.
+        self.node_quality: Dict[str, SourceQuality] = {}
+        self.unresolved_links = 0
+        # Each source's tree as this run pushed it, for the links that join trees.
+        self.pushed_trees: Dict[str, List[ResourceNode]] = {}
+        # The runtime providers' trees this run pushed, and the architecture tree's
+        # runtime bindings once it was pushed; None until then.
+        self.runtime_index = RuntimeResourceIndex()
+        self.runtime_bindings: Optional[List[RuntimeLink]] = None
+        # True while an enrichment uses only some of the enabled providers.
+        self.intel_limited = False
+        # Native-delta sources that left alerts unread this run.
+        self.delta_incomplete: Set[str] = set()
+        # Items each connector read this run, recorded from the worker threads, and the
+        # upserts and deletes it produced, recorded as results are merged.
+        self.extracted: Dict[str, int] = {}
+        # Records each full-fetch connector returned this run, so its tree is built from
+        # the same read, and the sources whose extraction failed.
+        self.extracted_records: Dict[str, Collection[Dict[str, Any]]] = {}
+        self.discovery_failures: Set[str] = set()
+        self.failed_sources: Set[str] = set()
+        # Sources whose tree could not be built or pushed; their extraction stands.
+        self.failed_trees: Set[str] = set()
+        # Sources whose tree or buffered catalogue Ardoq did not take this run.
+        self.push_failures: Set[str] = set()
+        self.changes: Dict[str, Tuple[int, int]] = {}
+        # Guards what the connector worker threads record here.
+        self.results_lock = threading.Lock()
+        # Each tree source's nodes as extracted, before Entrio cleansing changes their
+        # names, and the native-delta sources' whole stored catalogs; captured only
+        # while the canonical data model is on.
+        self.canonical_records: Dict[str, Collection[Any]] = {}
+        # Tree sources whose tree came back empty while their catalogue did not, such
+        # as IriusRisk with no IRIUSRISK_PROJECTS: their catalogue is what they have.
+        self.treeless_sources: Set[str] = set()
+        # Each tree source's threat-intelligence exposures, as exposures_clean rows.
+        self.canonical_exposures: Dict[str, List[Dict[str, Optional[str]]]] = {}
+
+    @property
+    def settings(self) -> EngineSettings:
+        """The run's settings, or the ones in force when the manager was handed none."""
+        return self.configured if self.configured is not None else Config.current()
+
+    def record_read_failure(self, source: str, tree: bool = False) -> None:
+        """``source`` could not be read this run; ``tree`` when it was its tree that
+        could not. Under the lock: sources are read and their trees built on
+        worker threads, and each of them wrote these sets in its own way."""
+        with self.results_lock:
+            self.failed_sources.add(source)
+            if tree:
+                self.failed_trees.add(source)
+
+    def record_push_failure(self, sources: Iterable[str], tree: bool = False) -> None:
+        """Ardoq did not take what ``sources`` pushed this run: their trees when
+        ``tree``, else their buffered catalogue. What was read of them stands."""
+        with self.results_lock:
+            names = set(sources)
+            self.push_failures.update(names)
+            if tree:
+                self.failed_trees.update(names)
+
+
+class SyncHandoffPublisher:
+    """What a run hands on once its sources are read and pushed: the read model,
+    the Unity Catalog catalogue, the canonical data model's staged records and the
+    signed evidence."""
+
+    def __init__(self, state: SyncRunState) -> None:
+        self._state = state
+
+    def connector_for(self, source_name: str) -> Optional[SourceConnector]:
+        return next((c for c in self._state.connectors if c.source_name == source_name), None)
+
+    def publish_read_model(self, results: Optional[List[Dict[str, Any]]] = None) -> None:
+        """The API's read model: this run's results, environments and new evidence."""
+        if self._state.read_model is None or self._state.run_id is None:
+            return
+        if not self._state.discovery_failures:
+            # Every connector this run created, including those --sources left out.
+            self._state.read_model.publish_enabled_sources(
+                self._state.run_id,
+                [c.source_name for c in self._state.connectors + self._state.excluded],
+            )
+        if results is not None:
+            self._state.read_model.publish_run_results(
+                self._state.run_id, self._state.request_id, results
+            )
+        self._state.read_model.publish_environments(self._state.ardoq.environment_statuses())
+        self._state.read_model.publish_evidence()
+
+    def run_results(self, stale_items: Dict[str, Dict[str, Any]]) -> List[Dict[str, Any]]:
+        with self._state.results_lock:
+            extracted = dict(self._state.extracted)
+        sources = [c.source_name for c in self._state.connectors]
+        return run_results(
+            sources,
+            extracted,
+            self._state.changes,
+            stale_items,
+            self._state.lifecycle.tripped_sources,
+        )
+
+    def publish_to_unity_catalog(
+        self,
+        stale_items: Dict[str, Dict[str, Any]],
+        pending_buffers: Dict[str, List[Any]],
+        pending_deletes: Dict[str, List[Any]],
+        now: datetime,
+    ) -> None:
+        """Runs after Ardoq and state are saved; a publishing failure never fails the sync."""
+        if self._state.uc_publisher is None:
+            return
+        # A failed or held-back source keeps its last published catalogue and time.
+        sources = list(
+            self._accepted(dict.fromkeys((c.source_name for c in self._state.connectors), ()))
+        )
+        ardoq_pending = {
+            source: len(pending_buffers.get(source, [])) + len(pending_deletes.get(source, []))
+            for source in sources
+        }
+        try:
+            self._state.uc_publisher.publish(
+                sources, stale_items, now, ardoq_pending, run_id=self._state.run_id
+            )
+        except Exception as e:
+            self._state.log.error(
+                "Unity Catalog publishing failed: %s", sanitize_for_log(e), exc_info=True
+            )
+
+    def _accepted(self, batches: Mapping[str, Collection[Any]]) -> Dict[str, Collection[Any]]:
+        """``batches`` without the sources that failed, whose tree did not reach
+        Ardoq, that the deletion breaker stopped, or that left alerts unread this run."""
+        tripped = self._state.lifecycle.tripped_sources
+        with self._state.results_lock:
+            unfinished = (
+                self._state.failed_sources
+                | self._state.failed_trees
+                | self._state.delta_incomplete
+                | self._state.withheld_this_run
+            )
+        return accepted(batches, unfinished, tripped)
+
+    def _builds_tree(self, source: str) -> bool:
+        connector = self.connector_for(source)
+        return connector is not None and callable(getattr(connector, "fetch_resource_tree", None))
+
+    def flat_catalog(self, source: str) -> bool:
+        """Whether ``source``'s changes reach Ardoq as flat catalogue components: only a
+        source that builds no tree, or any source while model trees are off."""
+        return not (
+            self._state.flags.is_enabled(FF_FEATURE_MODEL_TREE, default=True)
+            and self._builds_tree(source)
+        )
+
+    def _canonical_batches(self) -> Dict[str, Collection[Any]]:
+        """The records of each accepted source to stage (``staged_records``)."""
+        with self._state.results_lock:
+            extracted = dict(self._state.extracted_records)
+            canonical = dict(self._state.canonical_records)
+            treeless = set(self._state.treeless_sources)
+        return self._accepted(staged_records(extracted, canonical, treeless, self._builds_tree))
+
+    def _canonical_finops(self) -> Dict[str, Collection[Any]]:
+        """The TBM cost rows each accepted source's connector read this run (ADR 0023)."""
+        return self._accepted(finops_rows(self._state.connectors))
+
+    def publish_canonical(self) -> None:
+        """Runs after Unity Catalog publishing; a canonical failure never fails the sync."""
+        if self._state.canonical is None or self._state.run_id is None:
+            return
+        try:
+            self._state.canonical.publish(
+                self._state.run_id,
+                self._canonical_batches(),
+                self._accepted(self._state.canonical_exposures),
+                self._canonical_finops(),
+            )
+        except Exception as e:
+            # The orchestrator audits its own failures; this is one it did not expect.
+            self._state.log.error(
+                "Canonical data model publishing failed: %s", sanitize_for_log(e), exc_info=True
+            )
+            self._state.audit.log(
+                "canonical.publish.failure",
+                run_id=self._state.run_id,
+                execution=self._state.canonical.execution,
+                stage="unexpected",
+                reason=type(e).__name__,
+            )
+
+    def keep_canonical(self, source: str, records: List[Any]) -> None:
+        kept = spilled(records, source)
+        with self._state.results_lock:
+            release(self._state.canonical_records.pop(source, None))
+            self._state.canonical_records[source] = kept
+
+    def capture_native_catalog(
+        self, source_name: str, stale_markers: Optional[Mapping[str, Any]] = None
+    ) -> None:
+        """A native-delta source's whole stored catalog, for the canonical model: its
+        delta holds only what changed, and staging that alone would leave every other
+        item out of this run's batch. Not when alerts were left unread, since the
+        catalog then misses their changes; that source is not staged this run."""
+        if self._state.canonical is None:
+            return
+        with self._state.results_lock:
+            if source_name in self._state.delta_incomplete:
+                return
+        self.keep_canonical(source_name, self.native_catalog(stale_markers or {}))
+
+    def native_catalog(self, stale_markers: Mapping[str, Any]) -> List[Any]:
+        """The native-delta source's stored catalogue without the items marked stale."""
+        stale_ids = set(stale_markers)
+        return [
+            item
+            for item in self._state.store.stream_catalog(ENTRIO_CATALOG)
+            if not (is_json_object(item) and str(item.get("entrioID") or "") in stale_ids)
+        ]
+
+    def record_data_quality_evidence(self) -> None:
+        """Signs how complete each pushed source's nodes were."""
+        if self._state.node_quality:
+            content = data_quality_evidence(
+                self._state.run_id, self._state.node_quality, self._state.unresolved_links
+            )
+            self._sign(
+                DATA_QUALITY_EVIDENCE_CATEGORY,
+                DATA_QUALITY_EVIDENCE_SOURCE,
+                content,
+                "data quality",
+            )
+
+    def record_ardoq_readiness(self) -> None:
+        """Checks the Ardoq environments against the use-case blueprint and signs
+        the result, when its flag is on (ADR 0031); a failure never fails the run."""
+        audit_after_sync(
+            self._state.flags,
+            self._state.settings,
+            self._state.ardoq,
+            self._state.store,
+            self._state.run_id,
+        )
+
+    def _sign(self, category: str, source: str, content: Dict[str, Any], what: str) -> None:
+        """Writes ``content`` as signed evidence; a failure never fails the run."""
+        try:
+            # Audited by the store as evidence.written.
+            self._state.store.write_evidence(
+                category, source, content, signing_key=self._state.settings.hmac_salt_key
+            )
+        except Exception as e:
+            self._state.log.error(
+                "[%s] Could not record %s evidence: %s", source, what, sanitize_for_log(e)
+            )
+
+    def record_policy_evidence(self, connector: SourceConnector) -> None:
+        """Signs an architecture source's policy results."""
+        content = policy_evidence(connector, self._state.run_id)
+        if content is not None:
+            self._sign(
+                ARCHITECTURE_POLICY_EVIDENCE_CATEGORY, connector.source_name, content, "policy"
+            )

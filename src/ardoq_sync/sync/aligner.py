@@ -1,0 +1,487 @@
+import logging
+import re
+from datetime import datetime
+from typing import Any, Collection, Dict, List, Optional, Sequence, Set
+
+from ardoq_sync.models import (
+    MAX_QUALIFIED_NAME_LENGTH,
+    ResourceNode,
+    qualify_duplicate_names,
+    with_digest,
+)
+from ardoq_sync.sync.calm_identity import Rename, node_unique_id
+from ardoq_sync.sync.client import ArdoqTarget, owner_of
+from ardoq_sync.sync.lifecycle import GC_SAFETY_THRESHOLD_PERCENT, GC_STALE_DAYS_LIMIT
+from ardoq_sync.utils.exceptions import APIError
+from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.utils.logging import AuditLogger
+from ardoq_sync.utils.security import sanitize_for_log
+from ardoq_sync.utils.timeutils import parse_iso_utc
+
+MAX_LOGGED_ORPHANS = 10
+# Sources that no longer push trees. Their components ("Threatens:" ones, from
+# ThreatEngine) belong to no current source, so any tree may remove them.
+RETIRED_SOURCES = frozenset({"ThreatEngine"})
+
+# The description an earlier release's flat catalogue wrote for a source's items.
+# Such a component is still the source's own, so its tree takes it over by name.
+_LEGACY_CATALOG_DESCRIPTION = re.compile(r"^Synced from ([^.\n]+)\. Type:")
+
+OrphanMarks = Dict[str, str]
+
+
+def component_owner(description: Any) -> Optional[str]:
+    """The source a component belongs to: its provenance line's, or the source an
+    earlier release's flat catalogue named; None for a component made by hand."""
+    owner = owner_of(description)
+    if owner is None and isinstance(description, str):
+        legacy = _LEGACY_CATALOG_DESCRIPTION.match(description)
+        owner = legacy.group(1).strip() if legacy else None
+    return owner
+
+
+# State key for the components a tripped breaker held back, per "<workspace>|<source>".
+WITHHELD_STATE_KEY = "aligner_withheld"
+ORPHAN_STATE_KEY = "aligner_orphans"
+
+
+class ModelAligner:
+    """
+    Reconciles existing Ardoq components in a workspace against the structured
+    hierarchy a connector produced, then pushes the tree.
+
+    Components the tree lacks are orphans and are always logged. With ``marks``
+    (component name -> first-missing time, persisted by the caller), the source's
+    own orphans are deleted in every environment once missing for
+    GC_STALE_DAYS_LIMIT days, unless more than GC_SAFETY_THRESHOLD_PERCENT of its
+    own components went missing in one run. A component is the
+    source's own only when its provenance line names the source, so other sources
+    in a shared workspace and components people added are never deleted. A marked
+    name the primary environment no longer holds stays marked until it is due, and
+    so does the old name of a CALM component renamed in place there, so another
+    environment that still holds the name (one that could not rename) deletes it.
+
+    When the breaker trips, ``last_withheld`` names the components it held back, so
+    an operator can accept a deliberate removal (``accept_withheld_orphans``).
+    ``last_push_succeeded`` says whether the latest call pushed its tree, and
+    ``last_source_absent`` whether a source that returned no tree was read to hold
+    no component in the workspace, so that its empty read changes nothing there.
+    """
+
+    def __init__(self, ardoq: ArdoqTarget) -> None:
+        self._log = logging.getLogger(f"{__name__}.ModelAligner")
+        self._audit = AuditLogger("ModelAligner")
+        self.ardoq = ardoq
+        self.last_withheld: List[str] = []
+        self.last_push_succeeded = False
+        self.last_source_absent = False
+
+    def align_workspace(
+        self,
+        workspace_id: str,
+        target_nodes: List[ResourceNode],
+        source: Optional[str] = None,
+        marks: Optional[OrphanMarks] = None,
+        now: Optional[datetime] = None,
+        also_owned: Collection[str] = (),
+    ) -> Optional[OrphanMarks]:
+        """Pushes the tree and returns the updated marks; ``marks`` itself is not
+        changed. Without marks, or when nothing can safely change, the marks given
+        are returned.
+
+        ``also_owned`` names further sources whose components this tree carries in
+        full (the threat intelligence added to it); their orphans are removed with
+        the source's own. Nodes that share a name are renamed in place first, so the
+        names compared here are the names pushed.
+        """
+        self.last_withheld = []
+        self.last_push_succeeded = False
+        self.last_source_absent = False
+        if not target_nodes:
+            return self._align_empty_tree(workspace_id, source, marks, now, also_owned)
+        qualify_duplicate_names(target_nodes)
+
+        self._log.info(
+            "Aligning workspace '%s' with %d target nodes.", workspace_id, len(target_nodes)
+        )
+
+        try:
+            existing = self.ardoq.fetch_components(workspace_id)
+        except APIError as e:
+            self._log.error(
+                "ModelAligner: cannot fetch existing components: %s",
+                sanitize_for_log(e),
+            )
+            return marks
+
+        own = {*([source] if source else []), *also_owned}
+        self._avoid_foreign_names(workspace_id, target_nodes, existing, own)
+        renames = self._rename_calm_components(workspace_id, target_nodes, existing)
+        if renames is None:
+            return marks
+        # The components read before the renames, under the names they now have.
+        existing = renamed_components(existing, renames)
+        target_names = {n.name for n in target_nodes}
+        existing_names = {c["name"] for c in existing if c.get("name")}
+        self._log_orphans(workspace_id, sorted(existing_names - target_names))
+
+        already_aligned = len(target_names & existing_names)
+        self._log.info(
+            "Workspace '%s': %d components already present, %d will be upserted.",
+            workspace_id,
+            already_aligned,
+            len(target_names) - already_aligned,
+        )
+
+        renamed_away = {rename.old_name for rename in renames} - {
+            rename.new_name for rename in renames
+        }
+        try:
+            self.ardoq.push_model_tree(target_nodes, workspace_id)
+        except APIError as e:
+            self._log.error(
+                "ModelAligner: push failed for workspace '%s': %s",
+                workspace_id,
+                sanitize_for_log(e),
+            )
+            if source is None or marks is None or not renamed_away:
+                return marks
+            return marked_away(marks, renamed_away, target_names, now)
+
+        self.last_push_succeeded = True
+        self._log.info(
+            "Workspace '%s' alignment complete - %d components reconciled.",
+            workspace_id,
+            len(target_nodes),
+        )
+        if source is None or marks is None:
+            return marks
+        return self._remove_own_orphans(
+            workspace_id,
+            source,
+            existing,
+            target_names,
+            marks,
+            now,
+            also_owned,
+            renamed_away=renamed_away,
+        )
+
+    def source_is_absent(self, workspace_id: str, source: str) -> bool:
+        """Whether ``source`` owns no component in the workspace, read without
+        aligning anything. False when the workspace could not be read: nothing
+        then says the source is gone."""
+        try:
+            existing = self.ardoq.fetch_components(workspace_id)
+        except APIError as e:
+            self._log.error(
+                "ModelAligner: cannot fetch existing components: %s",
+                sanitize_for_log(e),
+            )
+            return False
+        return not any(owner_of(c.get("description")) == source for c in existing)
+
+    def _align_empty_tree(
+        self,
+        workspace_id: str,
+        source: Optional[str],
+        marks: Optional[OrphanMarks],
+        now: Optional[datetime],
+        also_owned: Collection[str],
+    ) -> Optional[OrphanMarks]:
+        """A source that returned no tree: nothing is pushed, but the components it
+        left in the workspace are its orphans like any others. All of them going at
+        once trips the breaker, which names them for the operator; accepted, they
+        are deleted after the grace period. Skipping the workspace instead left a
+        decommissioned source's components in Ardoq for good."""
+        if source is None:
+            self._log.info("No target nodes for workspace '%s' - skipping align.", workspace_id)
+            return marks
+        try:
+            existing = self.ardoq.fetch_components(workspace_id)
+        except APIError as e:
+            self._log.error(
+                "ModelAligner: cannot fetch existing components: %s",
+                sanitize_for_log(e),
+            )
+            return marks
+        owns_any = any(owner_of(c.get("description")) == source for c in existing)
+        self.last_source_absent = not owns_any
+        if marks is None:
+            if owns_any:
+                # Orphan deletion is off, so nothing is marked; the caller is told
+                # the source still has components and must not take the read as whole.
+                self._log.warning(
+                    "Workspace '%s': %s returned no tree and still has components there; "
+                    "nothing is changed. Orphan deletion is off, so the source stays held "
+                    "back until it returns records, its components are removed from the "
+                    "workspace, or orphan deletion is switched on.",
+                    workspace_id,
+                    source,
+                )
+            else:
+                self._log.info("No target nodes for workspace '%s' - skipping align.", workspace_id)
+            return marks
+        if not owns_any:
+            if any(parse_iso_utc(since) is not None for since in marks.values()):
+                return self._remove_own_orphans(
+                    workspace_id, source, existing, set(), marks, now, also_owned
+                )
+            owners = {source, *RETIRED_SOURCES, *also_owned}
+            self._reconcile_carried_orphans(workspace_id, set(marks), owners)
+            self._log.info("No target nodes for workspace '%s' - skipping align.", workspace_id)
+            return marks
+        self._log.warning(
+            "Workspace '%s': %s returned no tree; its components are treated as orphans.",
+            workspace_id,
+            source,
+        )
+        return self._remove_own_orphans(
+            workspace_id, source, existing, set(), marks, now, also_owned
+        )
+
+    def _avoid_foreign_names(
+        self,
+        workspace_id: str,
+        nodes: List[ResourceNode],
+        existing: List[Dict[str, Any]],
+        tree_owners: Collection[str],
+    ) -> None:
+        """Renames, in place, each node whose name a component of another source, or
+        one made by hand, already holds, to ``<name> (<source>)``.
+
+        An upsert matches on the name, so pushing the node under that name would take
+        the other component over, rewrite its provenance and, once the node's source
+        dropped it, delete it as that source's orphan in every environment.
+        """
+        owners: Dict[str, Set[Optional[str]]] = {}
+        for comp in existing:
+            comp_name = comp.get("name")
+            if isinstance(comp_name, str):
+                owners.setdefault(comp_name, set()).add(component_owner(comp.get("description")))
+        tree_names = {node.name for node in nodes}
+        qualified: List[str] = []
+        for node in nodes:
+            ours: Set[Optional[str]] = {node.source, *tree_owners}
+            if node.name not in owners or owners[node.name] <= ours:
+                continue
+            name = f"{node.name} ({node.source})"
+            if (
+                len(name) > MAX_QUALIFIED_NAME_LENGTH
+                or name in tree_names
+                or (name in owners and not (owners[name] <= ours))
+            ):
+                name = with_digest(name, node.id)
+            qualified.append(node.name)
+            node.name = name
+        if not qualified:
+            return
+        self._log.warning(
+            "Workspace '%s': %d name(s) belong to a component of another source or one "
+            "made by hand; pushed under a qualified name instead: %s",
+            sanitize_for_log(workspace_id, 64),
+            len(qualified),
+            [sanitize_for_log(name, 120) for name in qualified[:MAX_LOGGED_ORPHANS]],
+        )
+        self._audit.log(
+            "aligner.foreign_names.qualified", workspace_id=workspace_id, count=len(qualified)
+        )
+
+    def _rename_calm_components(
+        self, workspace_id: str, nodes: List[ResourceNode], existing: List[Dict[str, Any]]
+    ) -> Optional[List[Rename]]:
+        """Renames in place the components of renamed CALM elements, before the
+        upsert would make new ones (calm_identity.py), and returns the primary
+        environment's renames. None when the rename failed: it may still have been
+        made, so pushing by name could make a second component for an element, and
+        the tree waits for the next run, which plans the rename again."""
+        if not any(node_unique_id(node) for node in nodes):
+            return []
+        try:
+            return list(self.ardoq.rename_calm_components(workspace_id, nodes, existing))
+        except APIError as e:
+            self._log.error(
+                "Workspace '%s': renaming CALM components failed; the tree is not pushed "
+                "this run: %s",
+                sanitize_for_log(workspace_id, 64),
+                sanitize_for_log(e),
+            )
+            self._audit.log("aligner.calm_rename.failed", workspace_id=workspace_id)
+            return None
+
+    def _log_orphans(self, workspace_id: str, orphaned: List[str]) -> None:
+        if not orphaned:
+            return
+        suffix = "..." if len(orphaned) > MAX_LOGGED_ORPHANS else ""
+        self._log.warning(
+            "Workspace '%s': %d orphaned component(s) found. Orphans: %s%s",
+            workspace_id,
+            len(orphaned),
+            [sanitize_for_log(name, 120) for name in orphaned[:MAX_LOGGED_ORPHANS]],
+            suffix,
+        )
+
+    def _remove_own_orphans(
+        self,
+        workspace_id: str,
+        source: str,
+        existing: List[Dict[str, Any]],
+        target_names: Set[str],
+        marks: OrphanMarks,
+        now: Optional[datetime],
+        also_owned: Collection[str] = (),
+        renamed_away: Collection[str] = (),
+    ) -> OrphanMarks:
+        owners = {source, *RETIRED_SOURCES, *also_owned}
+        by_owner: Dict[str, Set[str]] = {}
+        for component in existing:
+            owner = owner_of(component.get("description"))
+            if component.get("name") and owner in owners:
+                by_owner.setdefault(str(owner), set()).add(str(component["name"]))
+        owned = {name for names in by_owner.values() for name in names}
+        orphans = owned - target_names
+        # The breaker guards against a partial read of the source's own data. Retired
+        # sources' components are always missing, and the caller vouches for the
+        # others it names, so neither counts towards it.
+        own = by_owner.get(source, set())
+        unmarked = own - set(marks)
+        newly_missing = (own - target_names) - set(marks)
+        if unmarked and len(newly_missing) / len(unmarked) > GC_SAFETY_THRESHOLD_PERCENT:
+            self._log.error(
+                "Workspace '%s': %d of %d %s components went missing in one run; "
+                "orphan deletion withheld.",
+                workspace_id,
+                len(newly_missing),
+                len(unmarked),
+                source,
+            )
+            self._audit.log(
+                "aligner.deletion_breaker.tripped",
+                workspace_id=workspace_id,
+                source=source,
+                previously_active=len(unmarked),
+                newly_missing=len(newly_missing),
+                threshold=GC_SAFETY_THRESHOLD_PERCENT,
+            )
+            self.last_withheld = sorted(newly_missing)
+            return marked_away(marks, renamed_away, target_names, now)
+
+        moment = now or datetime.now().astimezone()
+        missing = orphans | (set(renamed_away) - target_names)
+        updated: OrphanMarks = {
+            name: marks.get(name) or moment.isoformat() for name in sorted(missing)
+        }
+        # Gone from the primary environment, a marked name may still be held by
+        # another, so it stays marked until it is due there too.
+        held = {str(c["name"]) for c in existing if isinstance(c.get("name"), str)}
+        for name, since in marks.items():
+            if name not in held and name not in target_names and parse_iso_utc(since):
+                updated.setdefault(name, since)
+        updated = dict(sorted(updated.items()))
+        due = sorted(
+            name
+            for name, since in updated.items()
+            if (stamp := parse_iso_utc(since)) is not None
+            and (moment - stamp).days >= GC_STALE_DAYS_LIMIT
+        )
+        self._audit.log(
+            "aligner.orphans.marked",
+            workspace_id=workspace_id,
+            source=source,
+            marked=len(updated),
+            due=len(due),
+        )
+        if not due:
+            self._reconcile_carried_orphans(workspace_id, target_names | set(updated), owners)
+            return updated
+        try:
+            self.ardoq.delete_owned_components(workspace_id, due, sorted(owners))
+        except Exception as e:
+            self._log.error(
+                "Workspace '%s': deleting %d %s orphan(s) failed; retried next run: %s",
+                workspace_id,
+                len(due),
+                source,
+                sanitize_for_log(e),
+            )
+            return updated
+        self._log.info(
+            "Workspace '%s': deleted %d %s orphan(s) missing for %d days or more.",
+            workspace_id,
+            len(due),
+            source,
+            GC_STALE_DAYS_LIMIT,
+        )
+        remaining = {name: since for name, since in updated.items() if name not in due}
+        self._reconcile_carried_orphans(workspace_id, target_names | set(remaining), owners)
+        return remaining
+
+    def _reconcile_carried_orphans(
+        self, workspace_id: str, keep_names: Set[str], owners: Set[str]
+    ) -> None:
+        reconcile = getattr(self.ardoq, "reconcile_carried_orphans", None)
+        if callable(reconcile):
+            reconcile(workspace_id, keep_names, sorted(owners))
+
+
+def marked_away(
+    marks: OrphanMarks,
+    renamed_away: Collection[str],
+    target_names: Set[str],
+    now: Optional[datetime],
+) -> OrphanMarks:
+    """``marks`` with each name renamed away in place this run marked too, when the
+    run ends before its orphans are compared (a failed push, a tripped breaker). The
+    primary environment has nothing left to rename next run, so an environment that
+    still holds the old name would otherwise keep it for good. These names never count
+    towards the breaker: the primary no longer holds them."""
+    away = set(renamed_away) - target_names
+    if not away:
+        return dict(marks)
+    moment = (now or datetime.now().astimezone()).isoformat()
+    return dict(sorted({**{name: moment for name in away}, **marks}.items()))
+
+
+def renamed_components(
+    components: List[Dict[str, Any]], renames: Sequence[Rename]
+) -> List[Dict[str, Any]]:
+    """``components`` with the renamed ones under their new names; the list and its
+    components are not changed."""
+    if not renames:
+        return components
+    names = {rename.component_id: rename.new_name for rename in renames}
+    return [
+        {**component, "name": names[component["_id"]]}
+        if isinstance(component.get("_id"), str) and component["_id"] in names
+        else component
+        for component in components
+    ]
+
+
+def accept_withheld_orphans(
+    state: Dict[str, Any], workspace_id: str, source: str, now: datetime
+) -> int:
+    """Marks the components the breaker last held back for ``workspace_id`` and
+    ``source`` as orphans from ``now``, so they are deleted after the grace period
+    unless they return. Returns how many were accepted; 0 when nothing is withheld.
+
+    This is the operator's answer to a deliberate removal of more than the breaker's
+    share of a source's components, which would otherwise trip it on every run.
+    """
+    key = f"{workspace_id}|{source}"
+    withheld = state.get(WITHHELD_STATE_KEY)
+    entry = withheld.pop(key, None) if is_json_object(withheld) else None
+    names = entry.get("names") if is_json_object(entry) else None
+    if not is_json_array(names):
+        return 0
+    accepted = sorted({name for name in names if isinstance(name, str) and name})
+    orphans = state.get(ORPHAN_STATE_KEY)
+    if not is_json_object(orphans):
+        orphans = state[ORPHAN_STATE_KEY] = {}
+    marks = orphans.get(key)
+    marks = dict(marks) if is_json_object(marks) else {}
+    for name in accepted:
+        marks.setdefault(name, now.isoformat())
+    if marks:
+        orphans[key] = marks
+    return len(accepted)

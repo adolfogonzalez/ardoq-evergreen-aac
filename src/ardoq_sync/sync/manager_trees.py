@@ -1,0 +1,471 @@
+"""``SyncManager``'s collaborator for model trees: building each source's tree,
+adding threat intelligence, pushing it through the aligner and reconciling the
+links between trees."""
+
+from typing import (
+    Callable,
+    Dict,
+    List,
+    Optional,
+    Sequence,
+    Tuple,
+    cast,
+)
+
+from ardoq_sync.architecture.technology_products import enrich_resource_nodes
+from ardoq_sync.connectors.architecture_as_code import ArchitectureAsCodeConnector
+from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.intel.enricher import THREAT_INTEL_SOURCE
+from ardoq_sync.models import ResourceNode
+from ardoq_sync.sync.aligner import ModelAligner
+from ardoq_sync.sync.canonical_handoff import release, spill_finops
+from ardoq_sync.sync.link_reconciler import CrossWorkspaceLinkReconciler
+from ardoq_sync.sync.manager_handoff import (
+    THREAT_INTEL_EVIDENCE_CATEGORY,
+    THREAT_INTEL_PARTIAL_EVIDENCE_CATEGORY,
+    SyncHandoffPublisher,
+    SyncRunState,
+)
+from ardoq_sync.sync.posture import SERVICENOW_SOURCE, ArchitectureRun, stamp_posture
+from ardoq_sync.sync.rotation_posture import stamp_rotation_posture
+from ardoq_sync.sync.run_records import (
+    canonical_records,
+    link_view,
+    score_nodes,
+)
+from ardoq_sync.sync.runtime_resources import (
+    RuntimeLink,
+    RuntimeResourceIndex,
+    hydrate_runtime_nodes,
+    hydrate_software_inputs,
+    takes_software_inputs,
+)
+from ardoq_sync.sync.servicenow_links import ServiceNowLinks
+from ardoq_sync.sync.threat_engine import CLOUD_SOURCES, ThreatMatch
+from ardoq_sync.utils.feature_flags import (
+    FF_CONNECTOR_SERVICENOW,
+    FF_FEATURE_ALIGNER_ORPHAN_DELETION,
+    FF_FEATURE_CLEANSING,
+    FF_FEATURE_MODEL_ALIGNER,
+    FF_FEATURE_SERVICENOW_SAM,
+    FF_FEATURE_SERVICENOW_VR,
+)
+from ardoq_sync.utils.json_types import is_json_object
+from ardoq_sync.utils.security import sanitize_for_log
+from ardoq_sync.utils.timeutils import utc_now
+
+
+class TreeSyncRunner:
+    """Builds, enriches and pushes every tree source's tree, then joins the trees."""
+
+    def __init__(self, state: SyncRunState, handoff: SyncHandoffPublisher) -> None:
+        self._state = state
+        self._handoff = handoff
+
+    def _apply_entrio_cleansing(self, nodes: List[ResourceNode]) -> List[ResourceNode]:
+        cleanse = getattr(self._state.entrio_connector, "cleanse_resource_nodes", None)
+        if cleanse is None:
+            return nodes
+        return cast(List[ResourceNode], cleanse(nodes))
+
+    def push_model_trees(self) -> None:
+        """Builds and pushes the hierarchical model tree for every capable connector."""
+        aligner = ModelAligner(self._state.ardoq)
+        self._state.threat_matches = {}
+        self._state.node_quality = {}
+        self._state.unresolved_links = 0
+        self._state.pushed_trees = {}
+        if self._state.rotation_posture is not None:
+            self._state.rotation_posture.start_run()
+        self._state.runtime_index = RuntimeResourceIndex()
+        self._state.runtime_bindings = None
+
+        # The architecture tree goes last: its runtime-bound nodes are hydrated from
+        # the cloud and VMware trees pushed before it. ServiceNow goes first: a
+        # discovered AI resource is called a shadow candidate only against the AI
+        # records the CMDB holds this run (ADR 0031).
+        ordered = sorted(
+            self._state.connectors,
+            key=lambda c: (
+                isinstance(c, ArchitectureAsCodeConnector),
+                c.source_name != SERVICENOW_SOURCE,
+            ),
+        )
+        for connector in ordered:
+            fetch_tree = getattr(connector, "fetch_resource_tree", None)
+            if fetch_tree is None:
+                continue
+            if connector.source_name in self._state.failed_sources:
+                self._state.log.warning(
+                    "[%s] Extraction failed this run; its tree is not built from a second read.",
+                    connector.source_name,
+                )
+                continue
+            try:
+                nodes = self._resource_tree(connector, fetch_tree)
+            except Exception as e:
+                # The source could not be read, as when its extraction fails: Ardoq
+                # refused nothing, so the run loses this source, not its push.
+                self._state.record_read_failure(connector.source_name, tree=True)
+                self._state.log.error(
+                    "[%s] Model-tree read failed: %s",
+                    connector.source_name,
+                    sanitize_for_log(e),
+                    exc_info=True,
+                )
+                continue
+            try:
+                self._push_tree(aligner, connector, nodes)
+            except Exception as e:
+                self._state.record_push_failure([connector.source_name], tree=True)
+                self._state.log.error(
+                    "[%s] Model-tree push failed: %s",
+                    connector.source_name,
+                    sanitize_for_log(e),
+                    exc_info=True,
+                )
+
+    def _push_tree(
+        self,
+        aligner: ModelAligner,
+        connector: SourceConnector,
+        nodes: List[ResourceNode],
+    ) -> None:
+        """Adds threat intelligence to one connector's tree and pushes it."""
+        source = connector.source_name
+        ws_id = connector.get_ardoq_workspace_id()
+        with self._state.results_lock:
+            if nodes and not self._state.extracted.get(source):
+                # A source read only as a tree has no catalogue records to count.
+                self._state.extracted[source] = len(nodes)
+        held_back = source in self._state.lifecycle.tripped_sources
+        if not nodes:
+            with self._state.results_lock:
+                has_extracted = bool(self._state.extracted_records.get(source))
+                if has_extracted:
+                    self._state.treeless_sources.add(source)
+            if has_extracted:
+                # The source's records reach Ardoq as a flat catalogue instead.
+                if held_back:
+                    self._state.withheld_this_run.add(source)
+                elif self._state.flags.is_enabled(FF_FEATURE_MODEL_ALIGNER, default=True):
+                    self._align(aligner, ws_id, source, nodes)
+                return
+            absent = False
+            if held_back:
+                self._state.withheld_this_run.add(source)
+            elif self._state.flags.is_enabled(FF_FEATURE_MODEL_ALIGNER, default=True):
+                # Nothing to push, but what the source left in Ardoq is now orphaned.
+                self._align(aligner, ws_id, source, nodes)
+                absent = aligner.last_source_absent
+            else:
+                # The aligner is off and changes nothing, but whether the source
+                # owns anything in the workspace still decides what its empty
+                # read means.
+                absent = aligner.source_is_absent(ws_id, source)
+            if source in self._state.withheld_this_run:
+                return
+            if absent:
+                # It had nothing in Ardoq and has nothing now: an empty read is whole.
+                self._keep_as_read(connector, [])
+                if source == SERVICENOW_SOURCE:
+                    self._state.runtime_index.add_inventory([])
+                return
+            # A source that drops to none is taken as a read that may be partial,
+            # whether or not a breaker was there to say so: Bronze and the canonical
+            # model keep what they had.
+            self._state.withheld_this_run.add(source)
+            self._state.log.warning(
+                "[%s] Returned no tree, and it could not be confirmed that it holds "
+                "nothing in Ardoq; Bronze, the canonical model and its links keep what "
+                "they had.",
+                source,
+            )
+            return
+        if held_back:
+            # More of the catalogue went missing than the breaker allows, so this read
+            # may be partial: Bronze and the canonical model keep the last whole one.
+            self._state.withheld_this_run.add(source)
+            self._state.log.warning(
+                "[%s] The deletion breaker tripped; its tree is pushed, but Bronze, the "
+                "canonical model and its links keep what they had.",
+                source,
+            )
+        else:
+            self._keep_as_read(connector, nodes)
+        self._handoff.record_policy_evidence(connector)
+        # After the Bronze copy, so Bronze and the canonical model keep what was read.
+        enrich_resource_nodes(nodes)
+        architecture: Optional[ArchitectureRun] = None
+        links: Sequence[RuntimeLink] = ()
+        if isinstance(connector, ArchitectureAsCodeConnector):
+            links = connector.last_runtime_links
+            hydrate_runtime_nodes(connector.last_runtime_links, self._state.runtime_index)
+            if connector.last_parsed is not None:
+                architecture = ArchitectureRun(connector.last_parsed, connector.last_patterns)
+        # What the ServiceNow items pushed this run say is installed on, and open
+        # against, the resources these nodes are (ADR 0032): an input of threat
+        # intelligence, so after the Bronze copy and before the enrichment.
+        hydrated = hydrate_software_inputs(source, nodes, self._state.runtime_index, links)
+        if hydrated:
+            self._state.log.info(
+                "[%s] %d nodes took the technologies and CVE IDs ServiceNow holds for "
+                "their resources.",
+                source,
+                hydrated,
+            )
+        # Also after the Bronze copy: a posture is the sync's reading of this run,
+        # not part of the source's record (ADR 0031).
+        stamp_posture(source, nodes, self._state.pushed_trees, architecture)
+        # What the rotation ledger says of each application (ADR 0033), after the
+        # step above has dropped any unsettled mark a node arrived with.
+        stamp_rotation_posture(nodes, self._state.rotation_posture)
+        if self._state.flags.is_enabled(FF_FEATURE_CLEANSING, default=True):
+            nodes = self._apply_entrio_cleansing(nodes)
+
+        matches = self._match_threats(source, nodes)
+        inputs_missing = self._software_inputs_missing(source, links)
+        if inputs_missing:
+            self._state.log.warning(
+                "[%s] ServiceNow's installed software and open vulnerabilities were not "
+                "read this run; the tree's threat intelligence is partial and the "
+                "exposures the canonical model holds for it are kept.",
+                source,
+            )
+        nodes, intel_complete = self._apply_threat_intel(source, nodes, inputs_missing)
+
+        if self._state.flags.is_enabled(FF_FEATURE_MODEL_ALIGNER, default=True):
+            # The aligner reports drift, pushes the tree and removes its orphans.
+            owns_intel = intel_complete and self._is_only_tree_source(connector, ws_id)
+            pushed = self._align(
+                aligner, ws_id, source, nodes, (THREAT_INTEL_SOURCE,) if owns_intel else ()
+            )
+        else:
+            self._state.ardoq.push_model_tree(nodes, ws_id)
+            pushed = True
+        if not pushed:
+            # The aligner logged why; the tree is not in Ardoq, so the run fails.
+            self._state.record_push_failure([source], tree=True)
+        if pushed:
+            self._state.node_quality[source] = score_nodes(source, nodes)
+        # Links are reconciled against what Ardoq holds, so matches and runtime
+        # resources count only once the components they name have been pushed, and
+        # never for a source a breaker held back: a link to a component this read
+        # lacks would be removed on the word of a read that may be partial.
+        if not pushed or source in self._state.withheld_this_run:
+            return
+        # Kept until the links are reconciled, as link views: the whole of every
+        # pushed tree was held until the end of the run.
+        views = [link_view(node) for node in nodes]
+        if matches is not None:
+            by_id = {view.id: view for view in views}
+            self._state.threat_matches[source] = [
+                ThreatMatch(by_id.get(m.resource.id, link_view(m.resource)), m.threat_id)
+                for m in matches
+            ]
+        self._state.pushed_trees[source] = views
+        self._state.runtime_index.add_tree(source, views)
+        if source == SERVICENOW_SOURCE:
+            self._state.runtime_index.add_inventory(nodes)
+        if isinstance(connector, ArchitectureAsCodeConnector):
+            self._state.runtime_bindings = list(connector.last_runtime_links)
+
+    def _keep_as_read(self, connector: SourceConnector, nodes: List[ResourceNode]) -> None:
+        """Copies the tree as it was read, before Entrio cleansing may rename its nodes
+        in place, to Bronze and for the canonical model. Bronze holds the same
+        records, so an architecture element keeps its runtime binding and declared
+        links there too, for drift and the product diagrams. The copy is kept on
+        disk until it is staged and is not in memory once this returns."""
+        source = connector.source_name
+        records = canonical_records(connector, nodes)
+        self._state.store.write_source_raw(f"{source}_tree", records)
+        if self._state.canonical is not None:
+            self._handoff.keep_canonical(source, records)
+
+    def _match_threats(self, source: str, nodes: List[ResourceNode]) -> Optional[List[ThreatMatch]]:
+        """The threat-rule matches of a cloud source's tree, an empty list when it has
+        none; None for other sources and when the engine failed, which leaves the
+        source's links as they are."""
+        if source not in CLOUD_SOURCES:
+            return None
+        try:
+            return self._state.threat_engine.process(nodes)
+        except Exception as e:
+            self._state.log.error(
+                "[%s] ThreatEngine plugin failed: %s", source, sanitize_for_log(e), exc_info=True
+            )
+            return None
+
+    def _is_only_tree_source(self, connector: SourceConnector, workspace_id: str) -> bool:
+        """True when no other connector, in this run or left out of it, pushes a tree
+        to ``workspace_id``. Threat-intelligence components do not say which tree they
+        came with, so only then is one missing from this tree missing altogether."""
+        return not any(
+            other is not connector
+            and hasattr(other, "fetch_resource_tree")
+            and other.get_ardoq_workspace_id() == workspace_id
+            for other in self._state.connectors + self._state.excluded
+        )
+
+    def _align(
+        self,
+        aligner: ModelAligner,
+        workspace_id: str,
+        source: str,
+        nodes: List[ResourceNode],
+        also_owned: Sequence[str] = (),
+    ) -> bool:
+        """Pushes through the aligner, with this source's orphan marks when they can be
+        kept and orphan deletion is on; otherwise orphans are only logged. Returns
+        whether the tree was pushed."""
+        key = f"{workspace_id}|{source}"
+        marks: Optional[Dict[str, str]] = None
+        if self._state.orphan_marks is not None and self._state.flags.is_enabled(
+            FF_FEATURE_ALIGNER_ORPHAN_DELETION, default=True
+        ):
+            stored = self._state.orphan_marks.get(key)
+            marks = dict(stored) if is_json_object(stored) else {}
+        updated = aligner.align_workspace(workspace_id, nodes, source, marks, utc_now(), also_owned)
+        if marks is not None and self._state.orphan_marks is not None and updated is not None:
+            if updated:
+                self._state.orphan_marks[key] = updated
+            else:
+                self._state.orphan_marks.pop(key, None)
+            if aligner.last_withheld:
+                self._state.withheld[key] = {
+                    "names": aligner.last_withheld,
+                    "at": utc_now().isoformat(),
+                }
+            else:
+                self._state.withheld.pop(key, None)
+        if aligner.last_withheld:
+            self._state.withheld_this_run.add(source)
+        return aligner.last_push_succeeded
+
+    def _resource_tree(
+        self, connector: SourceConnector, fetch_tree: Callable[[], List[ResourceNode]]
+    ) -> List[ResourceNode]:
+        """The connector's tree from the records it returned this run, or a fresh read
+        for connectors that build no tree from them (or when nothing was extracted)."""
+        with self._state.results_lock:
+            records = self._state.extracted_records.get(connector.source_name)
+        if records is not None:
+            materialised = list(records)
+            tree = connector.resource_tree_from(materialised)
+            spill_finops(connector)
+            if tree:
+                with self._state.results_lock:
+                    popped = self._state.extracted_records.pop(connector.source_name, None)
+                release(popped)
+            if tree is not None:
+                return tree
+        return fetch_tree()
+
+    def _link_reconciler(self) -> CrossWorkspaceLinkReconciler:
+        """Built per call from this manager's client, flags and healthy connectors, so its
+        messages go to this manager's logger and failed sources never prune live links."""
+        pushed = {(n.source, n.id): n for nodes in self._state.pushed_trees.values() for n in nodes}
+        with self._state.results_lock:
+            failed = (
+                self._state.failed_sources | self._state.failed_trees | self._state.push_failures
+            )
+        failed |= self._state.withheld_this_run | self._state.lifecycle.tripped_sources
+        healthy = [c for c in self._state.connectors if c.source_name not in failed]
+        return CrossWorkspaceLinkReconciler(
+            self._state.ardoq,
+            self._state.flags,
+            healthy,
+            self._state.log,
+            pushed,
+            self._state.configured,
+        )
+
+    def reconcile_repository_links(self) -> None:
+        """Links architecture elements to the GitHub repositories they declare."""
+        self._state.unresolved_links += self._link_reconciler().reconcile_repository_links()
+
+    def reconcile_threat_model_links(self) -> None:
+        """Links architecture elements to the IriusRisk components that model them."""
+        self._state.unresolved_links += self._link_reconciler().reconcile_threat_model_links()
+
+    def reconcile_threat_engine_links(self) -> None:
+        """Links IriusRisk threats to the cloud resources this run matched to them."""
+        self._state.unresolved_links += self._link_reconciler().reconcile_threat_engine_links(
+            self._state.threat_matches
+        )
+
+    def reconcile_runtime_links(self) -> None:
+        """Links runtime-bound architecture nodes to the discovered resources they are."""
+        self._state.unresolved_links += self._link_reconciler().reconcile_runtime_links(
+            self._state.runtime_bindings, self._state.runtime_index
+        )
+
+    def reconcile_servicenow_links(self) -> None:
+        """Links ServiceNow's CIs, applications and products to what they name."""
+        self._state.unresolved_links += ServiceNowLinks(self._link_reconciler()).reconcile(
+            self._state.pushed_trees, self._state.runtime_index
+        )
+
+    def _software_inputs_missing(self, source: str, links: Sequence[RuntimeLink]) -> bool:
+        """Whether this tree would have taken ServiceNow's technologies and CVE IDs
+        and no ServiceNow tree of this run gave any: the source failed, was held
+        back by a breaker or was left out of the run, while Software Asset
+        Management or Vulnerability Response is read (ADR 0032). The exposures of
+        such a tree are fewer than the estate's, so they replace nothing."""
+        flags = self._state.flags
+        sources = self._state.connectors + self._state.excluded
+        return (
+            not self._state.runtime_index.has_inventory
+            # With no instance to read there is no connector, and nothing to miss.
+            and any(c.source_name == SERVICENOW_SOURCE for c in sources)
+            and takes_software_inputs(source, links)
+            and bool(flags.is_enabled(FF_CONNECTOR_SERVICENOW, default=False))
+            and any(
+                flags.is_enabled(flag, default=False)
+                for flag in (FF_FEATURE_SERVICENOW_SAM, FF_FEATURE_SERVICENOW_VR)
+            )
+        )
+
+    def _apply_threat_intel(
+        self, source_name: str, nodes: List[ResourceNode], inputs_missing: bool = False
+    ) -> Tuple[List[ResourceNode], bool]:
+        """Adds threat-intel nodes and records signed evidence; never fails the tree push.
+
+        Also returns whether the nodes added are everything the enabled providers
+        have for this tree: every provider was asked and none reported an error.
+        A lookup a limit left out is no error: the limit keeps the same lookups
+        from run to run, so what it kept is all this platform holds for the tree.
+        Only then does a threat-intel component missing from the tree mean it is
+        no longer needed. With ``inputs_missing`` the tree lacks what ServiceNow
+        holds for its resources, and the enrichment is partial as it is when a
+        provider is left out.
+        """
+        if self._state.intel_enricher is None:
+            return nodes, False
+        partial = self._state.intel_limited or inputs_missing
+        try:
+            intel_nodes, report = self._state.intel_enricher.enrich(nodes)
+            # Exposures from only some providers, or from a provider that failed part
+            # of the way, would replace the complete ones the canonical model holds.
+            if self._state.canonical is not None and not partial and not report.errors:
+                self._state.canonical_exposures[source_name] = self._state.exposure_rows(report)
+            if report.is_empty:
+                return nodes, not partial
+            # Audited by the store as evidence.written.
+            self._state.store.write_evidence(
+                THREAT_INTEL_PARTIAL_EVIDENCE_CATEGORY
+                if partial
+                else THREAT_INTEL_EVIDENCE_CATEGORY,
+                source_name,
+                {"runId": self._state.run_id, **report.to_evidence()},
+                signing_key=self._state.settings.hmac_salt_key,
+            )
+            return nodes + intel_nodes, not (partial or report.errors)
+        except Exception as e:
+            self._state.log.error(
+                "[%s] Threat-intel enrichment failed: %s",
+                source_name,
+                sanitize_for_log(e),
+                exc_info=True,
+            )
+            return nodes, False

@@ -1,0 +1,617 @@
+"""Publish the control-plane API's read model to Unity Catalog (ADR 0011).
+
+The API holds no engine credentials, so what it reports about backups,
+evidence, run results and Ardoq environments is published here, beside the
+catalogs (ADR 0008). Each table has a ``v_`` view the API's identity reads.
+
+Backups and evidence are reconciled with the storage volume: each publish adds
+what the tables lack and drops backups removed by retention, so a missed
+publish is caught up by the next one. Rows reach the warehouse as JSONL batch
+files read with ``read_files``; no value is spliced into statement text.
+Publishing never fails the operation that triggered it.
+
+Evidence envelopes are also published as typed views, one row per finding
+(``ardoq_sync.sync.evidence_views``). The metric view ``mv_platform_sync_slo``
+governs the run measures. Every view carries comments
+(``ardoq_sync.store.uc_semantics``).
+"""
+
+import json
+import logging
+import os
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+)
+
+from ardoq_sync.store.databricks import DatabricksStore
+from ardoq_sync.store.evidence import EvidenceError, verify_envelope
+from ardoq_sync.store.sql_warehouse import SqlWarehouseClient, validate_schema_name
+from ardoq_sync.store.uc_semantics import (
+    Dimension,
+    Measure,
+    MetricView,
+    Relation,
+    Semantics,
+    UnityCatalogSemantics,
+    evolve_table,
+    semantics_for,
+)
+from ardoq_sync.sync.evidence_views import EVIDENCE_VIEWS, intel_key_fault
+from ardoq_sync.sync.unity_catalog import READ_SURFACE_COLUMN_COMMENTS, configured_warehouse_client
+from ardoq_sync.utils.exceptions import (
+    APIError,
+    ConfigurationError,
+    IntegrationError,
+    SecurityError,
+    ValidationError,
+)
+from ardoq_sync.utils.feature_flags import FF_FEATURE_UNITY_CATALOG_PUBLISH
+from ardoq_sync.utils.json_types import is_json_object
+from ardoq_sync.utils.logging import AuditLogger
+from ardoq_sync.utils.security import sanitize_for_log
+from ardoq_sync.utils.timeutils import utc_now
+
+if TYPE_CHECKING:
+    from ardoq_sync.engine_settings import EngineSettings
+
+if TYPE_CHECKING:
+    # Only named in a signature: the genie ontology reads this module's view names,
+    # and must not bring the Ardoq clients into the API's process with them.
+    from ardoq_sync.sync.multi_client import EnvironmentStatus
+
+logger = logging.getLogger(__name__)
+
+TABLE_BACKUPS = "backups"
+TABLE_EVIDENCE = "evidence"
+TABLE_RUN_RESULTS = "sync_run_results"
+TABLE_ENVIRONMENTS = "environments"
+TABLE_ENABLED_SOURCES = "enabled_sources"
+VIEW_BACKUPS = "v_backups"
+VIEW_EVIDENCE = "v_evidence"
+VIEW_RUN_RESULTS = "v_sync_run_results"
+VIEW_ENVIRONMENTS = "v_environments"
+VIEW_ENABLED_SOURCES = "v_enabled_sources"
+VOLUMES_PREFIX = "/Volumes/"
+# Evidence is matched on its ID, so re-reading a day of files costs nothing extra
+# and catches files written while an earlier publish was running.
+EVIDENCE_OVERLAP = timedelta(days=1)
+# The API reads an envelope back in one inline result, which the warehouse fails
+# past 25 MiB. The envelope is a JSON string there, every quote of it escaped, so
+# it is measured as one; the rest of the megabyte is the row around it.
+MAX_INLINE_EVIDENCE_BYTES = 24 * 1024 * 1024
+# Backup IDs removed by one DELETE; each is a named parameter of the statement.
+BACKUP_DELETE_BATCH = 100
+
+Columns = Tuple[Tuple[str, str], ...]
+
+BACKUP_COLUMNS: Columns = (
+    ("workspace_key", "STRING"),
+    ("backup_id", "STRING"),
+    ("kind", "STRING"),
+    ("created_at", "TIMESTAMP"),
+    ("base_backup_id", "STRING"),
+    ("component_count", "BIGINT"),
+    ("reference_count", "BIGINT"),
+    ("published_at", "TIMESTAMP"),
+)
+EVIDENCE_COLUMNS: Columns = (
+    ("evidence_id", "STRING"),
+    ("category", "STRING"),
+    ("source", "STRING"),
+    ("created_at", "TIMESTAMP"),
+    ("sha256", "STRING"),
+    ("signed", "BOOLEAN"),
+    ("content", "STRING"),
+    ("published_at", "TIMESTAMP"),
+)
+RUN_RESULT_COLUMNS: Columns = (
+    ("run_id", "STRING"),
+    ("request_id", "STRING"),
+    ("source_id", "STRING"),
+    ("extracted", "BIGINT"),
+    ("upserts", "BIGINT"),
+    ("deletes", "BIGINT"),
+    ("stale", "BIGINT"),
+    ("breaker_tripped", "BOOLEAN"),
+    ("published_at", "TIMESTAMP"),
+)
+ENVIRONMENT_COLUMNS: Columns = (
+    ("env_id", "BIGINT"),
+    ("label", "STRING"),
+    ("role", "STRING"),
+    ("host", "STRING"),
+    ("drift_status", "STRING"),
+    ("last_push_at", "TIMESTAMP"),
+    ("published_at", "TIMESTAMP"),
+)
+# Append-only: one row per source each run enabled, so the API knows every source
+# the engine runs, including those that publish no catalog items.
+ENABLED_SOURCE_COLUMNS: Columns = (
+    ("run_id", "STRING"),
+    ("source_id", "STRING"),
+    ("published_at", "TIMESTAMP"),
+)
+
+_KEYS = {
+    TABLE_BACKUPS: ("backup_id",),
+    TABLE_EVIDENCE: ("evidence_id",),
+    TABLE_RUN_RESULTS: ("run_id", "source_id"),
+    TABLE_ENVIRONMENTS: ("env_id",),
+    TABLE_ENABLED_SOURCES: ("run_id", "source_id"),
+}
+TABLES: Mapping[str, Tuple[Columns, str]] = {
+    TABLE_BACKUPS: (BACKUP_COLUMNS, VIEW_BACKUPS),
+    TABLE_EVIDENCE: (EVIDENCE_COLUMNS, VIEW_EVIDENCE),
+    TABLE_RUN_RESULTS: (RUN_RESULT_COLUMNS, VIEW_RUN_RESULTS),
+    TABLE_ENVIRONMENTS: (ENVIRONMENT_COLUMNS, VIEW_ENVIRONMENTS),
+    TABLE_ENABLED_SOURCES: (ENABLED_SOURCE_COLUMNS, VIEW_ENABLED_SOURCES),
+}
+_TABLE_COMMENT = "COMMENT 'Written by ardoq-sync. Query the v_ views instead.'"
+
+VIEW_COMMENTS: Mapping[str, str] = {
+    VIEW_BACKUPS: "Every Ardoq workspace backup on the storage volume, full and delta.",
+    VIEW_EVIDENCE: (
+        "Every signed evidence envelope the platform wrote, whole. The v_evidence_ views "
+        "give the findings as typed rows."
+    ),
+    VIEW_RUN_RESULTS: "One row per source per sync run: what it extracted, changed and deleted.",
+    VIEW_ENVIRONMENTS: "Each Ardoq environment as the latest push saw it.",
+    VIEW_ENABLED_SOURCES: "The sources the newest sync run enabled.",
+}
+
+
+def _create_table(table: str) -> str:
+    columns, _ = TABLES[table]
+    keys = _KEYS[table]
+    return (
+        "CREATE TABLE IF NOT EXISTS IDENTIFIER(:table) ("
+        + ", ".join(f"{n} {t}{' NOT NULL' if n in keys else ''}" for n, t in columns)
+        + f") {_TABLE_COMMENT}"
+    )
+
+
+def _source_query(table: str) -> str:
+    """Rows of a batch file, typed; timestamps are read as text and cast."""
+    columns, _ = TABLES[table]
+    read_schema = ", ".join(f"{n} {'STRING' if t == 'TIMESTAMP' else t}" for n, t in columns)
+    select = ", ".join(
+        f"CAST({n} AS TIMESTAMP) AS {n}" if t == "TIMESTAMP" else n for n, t in columns
+    )
+    # Text comes only from the column tuples above; the path is a parameter.
+    return (
+        f"SELECT {select} FROM read_files(:path, format => 'json', "  # noqa: S608
+        f"schema => '{read_schema}')"
+    )
+
+
+# Environments update in place; a failed push keeps the last successful push time.
+_ENVIRONMENT_UPDATE = (
+    "WHEN MATCHED THEN UPDATE SET label = s.label, role = s.role, host = s.host, "
+    "drift_status = s.drift_status, last_push_at = coalesce(s.last_push_at, t.last_push_at), "
+    "published_at = s.published_at "
+)
+
+
+def _merge(table: str) -> str:
+    """Inserts rows whose key is new; environments also update existing rows."""
+    columns, _ = TABLES[table]
+    col_names = ", ".join(n for n, _ in columns)
+    col_values = ", ".join(f"s.{n}" for n, _ in columns)
+    on = " AND ".join(f"t.{k} = s.{k}" for k in _KEYS[table])
+    statement = f"MERGE INTO IDENTIFIER(:table) t USING ({_source_query(table)}) s ON {on} "
+    if table == TABLE_ENVIRONMENTS:
+        statement += _ENVIRONMENT_UPDATE
+    # Column names come solely from constant TABLES tuples above.
+    return f"{statement}WHEN NOT MATCHED THEN INSERT ({col_names}) VALUES ({col_values})"  # noqa: S608
+
+
+def _view(table: str, quoted_table: str) -> str:
+    columns, _ = TABLES[table]
+    names = ", ".join(n for n, _ in columns if n != "published_at")
+    query = f"SELECT {names} FROM {quoted_table}"  # noqa: S608
+    if table == TABLE_ENABLED_SOURCES:
+        # Run IDs start with the run's UTC start time, so the greatest is the newest run.
+        query += f" WHERE run_id = (SELECT max(run_id) FROM {quoted_table})"  # noqa: S608
+    return query
+
+
+def view_semantics(table: str) -> Semantics:
+    columns, view = TABLES[table]
+    return semantics_for(
+        VIEW_COMMENTS[view],
+        [n for n, _ in columns if n != "published_at"],
+        READ_SURFACE_COLUMN_COMMENTS,
+    )
+
+
+# --- Governed run measures ---------------------------------------------------
+
+METRIC_VIEW_SYNC_SLO = "mv_platform_sync_slo"
+# A run ID begins with its UTC start, yyyyMMddTHHmmssZ.
+_RUN_DATE = "to_date(substr(run_id, 1, 8), 'yyyyMMdd')"
+
+
+def platform_sync_slo(catalog: str, schema: str) -> MetricView:
+    """Governed run measures over ``v_sync_run_results``, one row per source per run."""
+    return MetricView(
+        METRIC_VIEW_SYNC_SLO,
+        "Sync run health: how often the platform ran, per source and day, what it changed, "
+        "and how often a deletion breaker held a source back.",
+        Relation(catalog, schema, VIEW_RUN_RESULTS),
+        dimensions=(
+            Dimension(
+                "source_id",
+                "source_id",
+                READ_SURFACE_COLUMN_COMMENTS["source_id"],
+                "Source",
+                ("source_id",),
+                ("connector", "system"),
+            ),
+            Dimension(
+                "run_date",
+                _RUN_DATE,
+                "The UTC day the run started.",
+                "Run Date",
+                ("run_id",),
+                ("day", "date"),
+            ),
+            Dimension(
+                "run_id", "run_id", READ_SURFACE_COLUMN_COMMENTS["run_id"], "Run", ("run_id",)
+            ),
+        ),
+        measures=(
+            Measure(
+                "runs",
+                "COUNT(DISTINCT run_id)",
+                "Distinct sync runs. The schedule starts four a day, at 00, 06, 12 and 18 UTC, "
+                "so a day with fewer missed a slot.",
+                "Runs",
+                ("run_id",),
+                synonyms=("sync runs", "number of runs"),
+            ),
+            Measure(
+                "source_runs",
+                "COUNT(1)",
+                "Source runs: one per source per run.",
+                "Source Runs",
+            ),
+            Measure(
+                "items_extracted",
+                "SUM(extracted)",
+                READ_SURFACE_COLUMN_COMMENTS["extracted"],
+                "Items Extracted",
+                ("extracted",),
+            ),
+            Measure(
+                "upserts",
+                "SUM(upserts)",
+                READ_SURFACE_COLUMN_COMMENTS["upserts"],
+                "Upserts",
+                ("upserts",),
+                synonyms=("changes", "updates"),
+            ),
+            Measure(
+                "deletes",
+                "SUM(deletes)",
+                READ_SURFACE_COLUMN_COMMENTS["deletes"],
+                "Deletes",
+                ("deletes",),
+            ),
+            Measure(
+                "stale_items",
+                "SUM(stale)",
+                "Items the sources stopped returning, within their 7 days.",
+                "Stale Items",
+                ("stale",),
+            ),
+            Measure(
+                "breaker_trips",
+                "COUNT(1) FILTER (WHERE breaker_tripped)",
+                "Source runs whose deletion breaker held back deletions.",
+                "Breaker Trips",
+                ("breaker_tripped",),
+                synonyms=("circuit breaker", "deletions held back"),
+            ),
+            Measure(
+                "breaker_trip_rate",
+                "MEASURE(breaker_trips) / MEASURE(source_runs)",
+                "Share of source runs whose deletion breaker tripped.",
+                "Breaker Trip Rate",
+                measures=("breaker_trips", "source_runs"),
+            ),
+            Measure(
+                "latest_run_date",
+                f"MAX({_RUN_DATE})",
+                "The newest day a run started; a gap from today means runs stopped.",
+                "Latest Run Date",
+                ("run_id",),
+                synonyms=("freshness", "last run"),
+            ),
+        ),
+    )
+
+
+class ReadModelPublisher:
+    """Writes the API's read model tables and keeps their views current."""
+
+    def __init__(
+        self,
+        client: SqlWarehouseClient,
+        store: DatabricksStore,
+        schema_name: str,
+        clock: Callable[[], datetime] = utc_now,
+        signing_keys: Sequence[str] = (),
+    ) -> None:
+        """``signing_keys`` are the keys the platform signs evidence with: an
+        envelope is published as ``signed`` only when its HMAC verifies with one."""
+        self._log = logging.getLogger(f"{__name__}.ReadModelPublisher")
+        self._audit = AuditLogger("ReadModelPublisher")
+        try:
+            self.schema_name = validate_schema_name(schema_name)
+        except ConfigurationError as e:
+            raise ValidationError(str(e)) from e
+        if not store.dbfs_base_path.startswith(VOLUMES_PREFIX):
+            raise ValidationError(
+                f"DBFS_BASE_PATH must be a Unity Catalog volume ({VOLUMES_PREFIX}...) "
+                "so the SQL warehouse can read the publish files."
+            )
+        self._client = client
+        self._semantics = UnityCatalogSemantics(client)
+        self._store = store
+        self._clock = clock
+        self._signing_keys = tuple(key for key in signing_keys if key)
+        self._objects_ready = False
+
+    def _name(self, obj: str) -> str:
+        return f"{self.schema_name}.{obj}"
+
+    def _quoted(self, obj: str) -> str:
+        catalog, schema = self.schema_name.split(".")
+        return f"`{catalog}`.`{schema}`.`{obj}`"
+
+    def _relation(self, obj: str) -> Relation:
+        catalog, schema = self.schema_name.split(".")
+        return Relation(catalog, schema, obj)
+
+    def _ensure_objects(self) -> None:
+        """Creates missing tables and views, evolves columns, and refreshes the views
+        whose body or comments changed; ALTER VIEW keeps the views' grants. The metric
+        view is refreshed last and never fails the publish."""
+        if self._objects_ready:
+            return
+        catalog, schema = self.schema_name.split(".")
+        for table, (columns, view) in TABLES.items():
+            self._client.execute(_create_table(table), {"table": self._name(table)})
+            evolve_table(self._client, catalog, schema, table, columns)
+            query = _view(table, self._quoted(table))
+            self._semantics.refresh_view(self._relation(view), query, view_semantics(table))
+        evidence = self._quoted(TABLE_EVIDENCE)
+        for typed in EVIDENCE_VIEWS:
+            self._semantics.refresh_view(
+                self._relation(typed.name),
+                typed.body(evidence),
+                typed.semantics(),
+            )
+        self._semantics.refresh_metric_view(
+            self._relation(METRIC_VIEW_SYNC_SLO),
+            platform_sync_slo(catalog, schema),
+        )
+        self._objects_ready = True
+
+    def _publish(
+        self,
+        table: str,
+        rows: List[Dict[str, Any]],
+        prepare: Optional[Callable[[], None]] = None,
+    ) -> int:
+        """Merges ``rows`` into ``table``; returns how many were sent, or -1 on failure."""
+        batch = f"read-model-{uuid.uuid4().hex}"
+        try:
+            self._ensure_objects()
+            if prepare is not None:
+                prepare()
+            if rows:
+                published_at = self._clock().isoformat()
+                path = self._store.write_publish_batch(
+                    batch, table, ({**row, "published_at": published_at} for row in rows)
+                )
+                self._client.execute(_merge(table), {"table": self._name(table), "path": path})
+        except (APIError, IntegrationError, SecurityError, ValidationError) as e:
+            self._log.error(
+                "Publishing %s to %s failed: %s", table, self.schema_name, sanitize_for_log(e)
+            )
+            self._audit.log("read_model.publish.failure", table=table, reason=type(e).__name__)
+            return -1
+        finally:
+            self._store.remove_publish_batch(batch)
+        if rows:
+            self._audit.log("read_model.publish.success", table=table, rows=len(rows))
+        return len(rows)
+
+    def publish_run_results(
+        self, run_id: str, request_id: Optional[str], results: Iterable[Mapping[str, Any]]
+    ) -> int:
+        """One row per source of a sync: counts, and whether its deletion breaker tripped."""
+        rows = [{"run_id": run_id, "request_id": request_id, **result} for result in results]
+        return self._publish(TABLE_RUN_RESULTS, rows)
+
+    def publish_enabled_sources(self, run_id: str, sources: Iterable[str]) -> int:
+        """Every source the run enabled, whether or not it published catalog items."""
+        rows = [{"run_id": run_id, "source_id": source} for source in sorted(set(sources))]
+        return self._publish(TABLE_ENABLED_SOURCES, rows)
+
+    def publish_environments(self, statuses: Sequence["EnvironmentStatus"]) -> int:
+        """Environments pushed in this process; a later push keeps an earlier last_push_at."""
+        rows = [
+            {
+                "env_id": status.env_id,
+                "label": status.label,
+                "role": status.role,
+                "host": status.host,
+                "drift_status": status.drift_status,
+                "last_push_at": status.last_push_at.isoformat() if status.last_push_at else None,
+            }
+            for status in statuses
+            if status.attempted
+        ]
+        return self._publish(TABLE_ENVIRONMENTS, rows)
+
+    def publish_backups(
+        self, describe: Callable[[Set[str]], Tuple[List[Dict[str, Any]], Set[str]]]
+    ) -> int:
+        """Adds new backups and drops those retention removed.
+
+        ``describe`` is ``BackupManager.describe_backups``: it gets the published IDs
+        and returns rows for the rest plus every ID still on the volume.
+        """
+        removed: List[str] = []
+        rows: List[Dict[str, Any]] = []
+
+        def prepare() -> None:
+            table = {"table": self._name(TABLE_BACKUPS)}
+            known = {
+                str(row[0])
+                for row in self._client.execute("SELECT backup_id FROM IDENTIFIER(:table)", table)
+                if row
+            }
+            new_rows, on_disk = describe(known)
+            rows.extend(new_rows)
+            removed.extend(sorted(known - on_disk))
+            for start in range(0, len(removed), BACKUP_DELETE_BATCH):
+                ids = removed[start : start + BACKUP_DELETE_BATCH]
+                batch = {f"id{position}": backup_id for position, backup_id in enumerate(ids)}
+                placeholders = ", ".join(f":{name}" for name in batch)
+                # The statement text holds only the generated parameter names.
+                self._client.execute(
+                    f"DELETE FROM IDENTIFIER(:table) WHERE backup_id IN ({placeholders})",  # noqa: S608
+                    {**table, **batch},
+                )
+
+        sent = self._publish(TABLE_BACKUPS, rows, prepare=prepare)
+        if removed and sent >= 0:
+            self._log.info("Removed %d expired backup(s) from the read model.", len(removed))
+        return sent
+
+    def publish_evidence(self) -> int:
+        """Adds evidence written since the newest published envelope, less an overlap."""
+        rows: List[Dict[str, Any]] = []
+
+        def prepare() -> None:
+            newest = self._client.execute(
+                "SELECT max(created_at) FROM IDENTIFIER(:table)",
+                {"table": self._name(TABLE_EVIDENCE)},
+            )
+            since: Optional[datetime] = None
+            if newest and newest[0] and newest[0][0]:
+                since = datetime.fromisoformat(str(newest[0][0]).replace("Z", "+00:00"))
+                if since.tzinfo is None:
+                    since = since.replace(tzinfo=timezone.utc)
+                since -= EVIDENCE_OVERLAP
+            for path in self._store.list_evidence(since):
+                row = self._evidence_row(path)
+                if row is not None:
+                    rows.append(row)
+
+        return self._publish(TABLE_EVIDENCE, rows, prepare=prepare)
+
+    def _skip_evidence(self, path: str, reason: str, detail: object) -> None:
+        """An envelope that is not published stays on the volume, and the API goes
+        on serving the one before it: logged, and audited so that it is seen."""
+        self._log.warning(
+            "Skipping evidence %s: %s", sanitize_for_log(path), sanitize_for_log(detail)
+        )
+        self._audit.log("read_model.evidence.skipped", file=os.path.basename(path), reason=reason)
+
+    def _verifies(self, envelope: Dict[str, Any]) -> bool:
+        """Whether the envelope's HMAC verifies with a key the platform signs with:
+        an HMAC that is present but does not verify is no signature."""
+        if envelope.get("hmacSha256") is None:
+            return False
+        for key in self._signing_keys:
+            try:
+                verify_envelope(envelope, signing_key=key)
+            except EvidenceError:
+                continue
+            return True
+        return False
+
+    def _evidence_row(self, path: str) -> Optional[Dict[str, Any]]:
+        try:
+            text = self._store.read_evidence(path)
+            envelope = json.loads(text)
+        except (IntegrationError, SecurityError, ValueError) as e:
+            self._skip_evidence(path, type(e).__name__, e)
+            return None
+        if not is_json_object(envelope):
+            self._skip_evidence(path, "NotAnEnvelope", "not a JSON object")
+            return None
+        try:
+            # Only evidence whose digest matches is published as evidence.
+            verify_envelope(envelope)
+        except EvidenceError as e:
+            self._skip_evidence(path, type(e).__name__, e)
+            return None
+        fault = intel_key_fault(envelope)
+        if fault is not None:
+            self._skip_evidence(path, fault, "the intel objects' keys cannot be read as a map")
+            return None
+        if len(json.dumps(text)) > MAX_INLINE_EVIDENCE_BYTES:
+            self._skip_evidence(
+                path, "ExceedsInlineResult", "too large for the API to read back in one result"
+            )
+            return None
+        evidence_id = os.path.splitext(os.path.basename(path))[0]
+        return {
+            "evidence_id": evidence_id,
+            "category": envelope.get("category"),
+            "source": envelope.get("source"),
+            "created_at": envelope.get("createdAt"),
+            "sha256": envelope.get("sha256"),
+            "signed": self._verifies(envelope),
+            "content": text,
+        }
+
+
+def build_read_model_publisher(
+    flags: Any,
+    store: DatabricksStore,
+    client_factory: Optional[Callable[[], SqlWarehouseClient]] = None,
+    settings: Optional["EngineSettings"] = None,
+) -> Optional[ReadModelPublisher]:
+    """The publisher when Unity Catalog publishing is on and configured, otherwise None.
+    ``client_factory`` gives the warehouse client, so callers can share one."""
+    from ardoq_sync.config import Config
+
+    active = settings or Config.current()
+    if not flags.is_enabled(FF_FEATURE_UNITY_CATALOG_PUBLISH, default=False):
+        return None
+    required = (
+        active.databricks_host,
+        active.databricks_sql_warehouse_id,
+        active.unity_catalog_catalog,
+        active.unity_catalog_schema,
+    )
+    if not all(required):
+        # build_publisher logs which setting is missing.
+        return None
+    client = client_factory() if client_factory else configured_warehouse_client(settings)
+    return ReadModelPublisher(
+        client,
+        store,
+        f"{active.unity_catalog_catalog}.{active.unity_catalog_schema}",
+        signing_keys=tuple(
+            key for key in (active.hmac_salt_key, active.canonical_evidence_signing_key) if key
+        ),
+    )
