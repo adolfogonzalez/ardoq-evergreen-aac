@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 2,
+  "pattern": {
+    "id": "resilient-web-api",
+    "name": "Resilient web API",
+    "version": "1.0.0",
+    "category": "Web",
+    "description": "An API gateway in front of one or more application services, with a cache and a managed relational database, on tier 1 multi-zone, encrypted infrastructure.",
+    "buildingBlocks": [
+      {
+        "role": "api_gateway",
+        "allowedC4Levels": ["Container", "Component"],
+        "allowedTechnologies": ["Envoy", "NGINX"],
+        "cardinality": "1"
+      },
+      {
+        "role": "app_service",
+        "allowedC4Levels": ["Container", "Component"],
+        "allowedTechnologies": ["FastAPI"],
+        "cardinality": "1..*"
+      },
+      {
+        "role": "cache",
+        "allowedC4Levels": ["Container", "Component"],
+        "allowedTechnologies": ["Redis"],
+        "cardinality": "1"
+      },
+      {
+        "role": "database",
+        "allowedC4Levels": ["Container"],
+        "allowedTechnologies": ["PostgreSQL"],
+        "cardinality": "1"
+      }
+    ],
+    "relationships": [
+      {"sourceRole": "api_gateway", "targetRole": "app_service", "relationshipType": "Uses"},
+      {"sourceRole": "app_service", "targetRole": "cache", "relationshipType": "Uses"},
+      {"sourceRole": "app_service", "targetRole": "database", "relationshipType": "Uses"}
+    ],
+    "minimumResiliency": {
+      "tier": 1,
+      "multiZone": true,
+      "encryptionAtRest": true,
+      "encryptionInTransit": true,
+      "monitored": true,
+      "minBackupRetentionDays": 30,
+      "maxRtoMinutes": 30,
+      "maxRpoMinutes": 5
+    }
+  }
+}

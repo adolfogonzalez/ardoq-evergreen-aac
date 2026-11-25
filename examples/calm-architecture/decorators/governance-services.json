@@ -1,0 +1,25 @@
+{
+  "$schema": "https://calm.finos.org/release/1.3/meta/decorators.json",
+  "unique-id": "governance-services",
+  "type": "ardoq-sync/governance",
+  "target": [
+    "architectures/payments.calm.json"
+  ],
+  "target-type": [
+    "architecture"
+  ],
+  "applies-to": [
+    "payments-gateway",
+    "payments-api",
+    "payments-cache",
+    "payments-db"
+  ],
+  "data": {
+    "owner": "payments-team@example.com",
+    "nfr": {
+      "tier": 1,
+      "rtoMinutes": 30,
+      "rpoMinutes": 5
+    }
+  }
+}

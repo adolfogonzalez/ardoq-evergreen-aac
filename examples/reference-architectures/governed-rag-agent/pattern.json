@@ -1,0 +1,134 @@
+{
+  "schemaVersion": 2,
+  "pattern": {
+    "id": "governed-rag-agent",
+    "name": "Governed retrieval-augmented agent",
+    "version": "1.0.0",
+    "category": "AI",
+    "status": "approved",
+    "description": "An AI agent that answers from a knowledge base through one model endpoint behind a guardrail, with the knowledge held in a vector store. Elements that implement it declare aiGovernance (ADR 0030), which the ai-governance policy rule checks against the FINOS AIGF mitigations.",
+    "buildingBlocks": [
+      {
+        "role": "agent",
+        "allowedC4Levels": [
+          "Container",
+          "Component"
+        ],
+        "cardinality": "1",
+        "resiliencyProfile": {
+          "tier": 1,
+          "multiZone": true,
+          "encryptionAtRest": true,
+          "encryptionInTransit": true,
+          "monitored": true,
+          "minBackupRetentionDays": 0,
+          "maxRtoMinutes": 60,
+          "maxRpoMinutes": 60
+        }
+      },
+      {
+        "role": "model_endpoint",
+        "allowedC4Levels": [
+          "Container",
+          "Component"
+        ],
+        "cardinality": "1..*",
+        "resiliencyProfile": {
+          "tier": 1,
+          "multiZone": true,
+          "encryptionAtRest": true,
+          "encryptionInTransit": true,
+          "monitored": true,
+          "minBackupRetentionDays": 0,
+          "maxRtoMinutes": 60,
+          "maxRpoMinutes": 60
+        }
+      },
+      {
+        "role": "guardrail",
+        "allowedC4Levels": [
+          "Container",
+          "Component"
+        ],
+        "cardinality": "1..*",
+        "resiliencyProfile": {
+          "tier": 1,
+          "multiZone": true,
+          "encryptionAtRest": true,
+          "encryptionInTransit": true,
+          "monitored": true,
+          "minBackupRetentionDays": 0,
+          "maxRtoMinutes": 60,
+          "maxRpoMinutes": 60
+        }
+      },
+      {
+        "role": "knowledge_base",
+        "allowedC4Levels": [
+          "Container",
+          "Component"
+        ],
+        "cardinality": "1..*",
+        "resiliencyProfile": {
+          "tier": 1,
+          "multiZone": true,
+          "encryptionAtRest": true,
+          "encryptionInTransit": true,
+          "monitored": true,
+          "minBackupRetentionDays": 30,
+          "maxRtoMinutes": 60,
+          "maxRpoMinutes": 15
+        }
+      },
+      {
+        "role": "vector_store",
+        "allowedC4Levels": [
+          "Container"
+        ],
+        "cardinality": "1",
+        "resiliencyProfile": {
+          "tier": 1,
+          "multiZone": true,
+          "encryptionAtRest": true,
+          "encryptionInTransit": true,
+          "monitored": true,
+          "minBackupRetentionDays": 30,
+          "maxRtoMinutes": 60,
+          "maxRpoMinutes": 15
+        }
+      }
+    ],
+    "relationships": [
+      {
+        "sourceRole": "agent",
+        "targetRole": "guardrail",
+        "relationshipType": "Uses"
+      },
+      {
+        "sourceRole": "agent",
+        "targetRole": "model_endpoint",
+        "relationshipType": "Uses"
+      },
+      {
+        "sourceRole": "agent",
+        "targetRole": "knowledge_base",
+        "relationshipType": "Uses"
+      },
+      {
+        "sourceRole": "knowledge_base",
+        "targetRole": "vector_store",
+        "relationshipType": "Uses"
+      }
+    ],
+    "minimumResiliency": {
+      "tier": 1,
+      "multiZone": true,
+      "encryptionAtRest": true,
+      "encryptionInTransit": true,
+      "monitored": true,
+      "minBackupRetentionDays": 0,
+      "maxRtoMinutes": 60,
+      "maxRpoMinutes": 60
+    }
+  }
+}

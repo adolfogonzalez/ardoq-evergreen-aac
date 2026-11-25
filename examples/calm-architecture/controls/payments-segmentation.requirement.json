@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "control-id": "PAY-SEG-01",
+  "name": "Payments network segmentation",
+  "description": "Traffic to card networks leaves through the payments egress only.",
+  "type": "object",
+  "required": ["egress"],
+  "properties": {
+    "egress": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

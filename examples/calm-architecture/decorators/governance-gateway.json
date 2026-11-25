@@ -1,0 +1,20 @@
+{
+  "$schema": "https://calm.finos.org/release/1.3/meta/decorators.json",
+  "unique-id": "governance-gateway",
+  "type": "ardoq-sync/governance",
+  "target": [
+    "architectures/payments.calm.json"
+  ],
+  "target-type": [
+    "architecture"
+  ],
+  "applies-to": [
+    "payments-gateway"
+  ],
+  "data": {
+    "exposure": "public",
+    "repositories": [
+      "example-org/payments-gateway"
+    ]
+  }
+}

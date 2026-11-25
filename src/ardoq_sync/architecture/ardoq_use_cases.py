@@ -1,0 +1,721 @@
+"""The Ardoq use cases the sync supplies data for, as data (ADR 0031).
+
+Each use case names the Ardoq solution it starts from, the workspace roles it
+reads, the fields it needs and the reports it expects. Beside them are the
+surveys, broadcasts, viewpoints and dashboards an administrator builds in Ardoq:
+Ardoq documents no API to create them, so they are described here and written to
+a setup guide instead.
+
+Every name is a recommendation an operator may override: a field or type name by
+publishing a registry entry, a report name in the platform parameters. This
+module imports nothing, so both sides of the trust boundary and the bootstrap
+script can read it.
+"""
+
+from dataclasses import dataclass
+from typing import Dict, Sequence, Tuple
+
+# The ServiceNow products a feature flag switches on (ADR 0032), as
+# ardoq_sync.default_registries names them. A use case or report that names
+# products is wanted only where one of them is on.
+HAM = "ham"
+SAM = "sam"
+VR = "vr"
+# Placement and rotation attestation is switched on the same way (ADR 0033).
+ROTATION = "rotation"
+SERVICENOW_PRODUCTS: Tuple[str, ...] = (HAM, SAM, VR, ROTATION)
+
+# Answered by people in Ardoq surveys; the sync never writes them.
+SURVEY_FIELDS: Tuple[str, ...] = (
+    "Architecture_Notes",
+    "Business_Criticality",
+    "DR_Plan_Verified",
+    "Data_Classification",
+)
+# The field the sync fills with a component's owner, which surveys and
+# broadcasts address.
+AUDIENCE_FIELD = "Survey_Owner_Email"
+# Fields the mapper works out itself rather than taking from a registry entry.
+DERIVED_FIELDS: Tuple[str, ...] = (AUDIENCE_FIELD, "Inherent_Risk_Score", "Residual_Risk_Score")
+
+
+@dataclass(frozen=True)
+class UseCase:
+    """``products``: the ServiceNow products of which one must be on for the use
+    case to be wanted; none, always."""
+
+    id: str
+    name: str
+    solution: str
+    audiences: Tuple[str, ...]
+    workspaces: Tuple[str, ...]
+    fields: Tuple[str, ...]
+    reports: Tuple[str, ...]
+    products: Tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Survey:
+    field: str
+    question: str
+    answer_type: str
+    workspace: str
+    use_case: str
+
+
+@dataclass(frozen=True)
+class Report:
+    name: str
+    workspace: str
+    columns: Tuple[str, ...]
+    products: Tuple[str, ...] = ()
+
+
+def wanted(needs: Tuple[str, ...], products: Sequence[str]) -> bool:
+    """Whether what needs one of ``needs`` is wanted with ``products`` on."""
+    return not needs or any(product in products for product in needs)
+
+
+@dataclass(frozen=True)
+class Broadcast:
+    name: str
+    use_case: str
+    workspace: str
+    field: str
+    operator: str
+    value: str
+    cadence: str
+
+
+@dataclass(frozen=True)
+class Viewpoint:
+    name: str
+    use_case: str
+    component_types: Tuple[str, ...]
+    reference_types: Tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Widget:
+    workspace: str
+    field: str
+    chart: str
+
+
+@dataclass(frozen=True)
+class Dashboard:
+    name: str
+    audience: str
+    use_cases: Tuple[str, ...]
+    widgets: Tuple[Widget, ...]
+
+
+ARB = "Architecture review board and data stewards"
+PRODUCT_OWNERS = "Product owners"
+BUSINESS_OWNERS = "Business owners"
+CIO = "CIO"
+CTO = "CTO"
+CISO = "CISO"
+CDO = "CDO"
+CFO = "CFO and VP FinOps"
+AUDIENCES: Tuple[str, ...] = (ARB, PRODUCT_OWNERS, BUSINESS_OWNERS, CIO, CTO, CISO, CDO, CFO)
+
+REPORTS: Tuple[Report, ...] = (
+    Report(
+        "Application Portfolio Health",
+        "servicenow",
+        ("CSDM_Lifecycle_Stage", "Application_Criticality", "Operational_Status", "Dog_Tag_Status"),
+    ),
+    Report(
+        "Business Capability Realization",
+        "servicenow",
+        ("CSDM_Class", "CSDM_Domain", "Business_Unit"),
+    ),
+    Report(
+        "Technology Lifecycle Radar",
+        "servicenow",
+        ("Vendor", "Version", "End_Of_Life_Date", "End_Of_Support_Date"),
+    ),
+    Report(
+        "Architecture Traceability",
+        "architecture",
+        ("C4_Level", "CALM_Unique_ID", "Technologies"),
+    ),
+    Report(
+        "Pattern Conformance",
+        "architecture",
+        (
+            "Reference_Pattern_ID",
+            "Resiliency_Compliance_Status",
+            "Resiliency_Score",
+            "Policy_Violation_Count",
+        ),
+    ),
+    Report(
+        "Runtime Drift",
+        "architecture",
+        ("Drift_Status", "Drift_Summary", "Runtime_Provider", "Runtime_Resource_ID"),
+    ),
+    Report("Integration Dependencies", "ace", ("Integration_Protocol",)),
+    Report("Data Sensitivity and Lineage", "collibra", ("Data_Sensitivity",)),
+    Report(
+        "Risk Register and Waivers",
+        "architecture",
+        (
+            "Risk_Category",
+            "Risk_Likelihood",
+            "Risk_Impact",
+            "Exception_Expires",
+            "Inherent_Risk_Score",
+            "Residual_Risk_Score",
+        ),
+    ),
+    Report(
+        "Active Exploit Exposure",
+        "architecture",
+        ("Exploitation_State", "Risk_Rating", "Exploit_Availability"),
+    ),
+    Report(
+        "Resiliency Readiness",
+        "architecture",
+        ("NFR_Tier", "NFR_RTO_Minutes", "NFR_RPO_Minutes", "RTO_Minutes"),
+    ),
+    Report(
+        "Technology Cost Attribution",
+        "servicenow",
+        ("TBM_Tower", "TBM_Cost_Pool", "TBM_Actual_Cost", "TBM_Budget_Cost", "Cost_Center"),
+    ),
+    Report(
+        "AI Governance Posture",
+        "servicenow",
+        ("AI_Governance_Posture", "AI_Risk_Tier", "AI_Approval_Status"),
+    ),
+    Report(
+        "Data Quality and Attestation",
+        "default",
+        ("Data_Quality_Score", "Data_Quality_Status", "Missing_Required_Fields", AUDIENCE_FIELD),
+    ),
+    Report(
+        "IT Asset Lifecycle",
+        "servicenow",
+        (
+            "Asset_Lifecycle_State",
+            "Warranty_Expiration_Date",
+            "Lifecycle_Posture",
+            "License_Compliance_Status",
+            "Unlicensed_Installs",
+        ),
+        (HAM, SAM),
+    ),
+    Report(
+        "Vulnerability Response Posture",
+        "servicenow",
+        (
+            "VR_Exposure_Posture",
+            "VR_Remediation_Status",
+            "VR_Critical_VIT_Count",
+            "VR_Overdue_SLA_Count",
+            "VR_Max_Risk_Score",
+        ),
+        (VR,),
+    ),
+    Report(
+        "Workload Rotation Posture",
+        "servicenow",
+        (
+            "Rotation_Compliance_Status",
+            "Active_Sites",
+            "Active_Hosts",
+            "Last_Rotation_At",
+            "Days_Since_Last_Rotation",
+        ),
+        (ROTATION,),
+    ),
+)
+
+_REPORT_COLUMNS: Dict[str, Tuple[str, ...]] = {report.name: report.columns for report in REPORTS}
+
+
+def _use_case(
+    number: int,
+    name: str,
+    solution: str,
+    audiences: Tuple[str, ...],
+    workspaces: Tuple[str, ...],
+    report: str,
+    more_fields: Tuple[str, ...] = (),
+    products: Tuple[str, ...] = (),
+) -> UseCase:
+    """A use case needs its report's columns and whatever else it names."""
+    fields = dict.fromkeys(_REPORT_COLUMNS[report] + more_fields)
+    return UseCase(
+        f"UC-{number:02d}",
+        name,
+        solution,
+        audiences,
+        workspaces,
+        tuple(fields),
+        (report,),
+        products,
+    )
+
+
+USE_CASES: Tuple[UseCase, ...] = (
+    _use_case(
+        1,
+        "Application Portfolio Management and Rationalization",
+        "Application Portfolio Management",
+        (CIO, BUSINESS_OWNERS, PRODUCT_OWNERS),
+        ("default", "servicenow"),
+        "Application Portfolio Health",
+        ("Dog_Tag_APM", "ServiceNow_SysID", "TBM_Actual_Cost"),
+    ),
+    _use_case(
+        2,
+        "Business Capability and CSDM 5.0 Service Realization",
+        "Business Capability Realization",
+        (CIO, BUSINESS_OWNERS),
+        ("default", "servicenow"),
+        "Business Capability Realization",
+        ("CSDM_Lifecycle_Stage", "CSDM_Lifecycle_Status"),
+    ),
+    _use_case(
+        3,
+        "Technology Portfolio Management, Lifecycle and Tech Radar",
+        "Technology Portfolio Management",
+        (CTO, ARB),
+        ("servicenow", "architecture", "github"),
+        "Technology Lifecycle Radar",
+        ("Technology_Status", "Technology_Replacement", "Dog_Tag_TRMP", "CPE"),
+    ),
+    _use_case(
+        4,
+        "Executable C4 and FINOS CALM Architecture Traceability",
+        "Application Portfolio Management",
+        (ARB, CTO),
+        ("architecture", "github", "lucidchart"),
+        "Architecture Traceability",
+    ),
+    _use_case(
+        5,
+        "Reference Architecture Pattern Conformance and ARB Fast-Track",
+        "Application Portfolio Management",
+        (ARB, CTO),
+        ("architecture",),
+        "Pattern Conformance",
+        ("Pattern_Role", "Pattern_Version", "Policy_Violations"),
+    ),
+    _use_case(
+        6,
+        "Cloud Migration, Hybrid Hosting and Runtime Drift Detection",
+        "Cloud Migration and Hosting",
+        (CTO, CIO, PRODUCT_OWNERS),
+        ("architecture", "azure", "aws", "gcp", "oci", "vmware"),
+        "Runtime Drift",
+        ("Runtime_Region", "Dog_Tag_Status"),
+    ),
+    _use_case(
+        7,
+        "Application Integration and B2B Partner Dependency Management",
+        "Application Integration",
+        (CTO, PRODUCT_OWNERS),
+        ("ace", "b2bi"),
+        "Integration Dependencies",
+    ),
+    _use_case(
+        8,
+        "Data Governance, Sensitivity Classification and Data Lineage",
+        "Data Lineage",
+        (CDO, ARB),
+        ("collibra", "servicenow"),
+        "Data Sensitivity and Lineage",
+    ),
+    _use_case(
+        9,
+        "Application Risk Management, Waivers and Regulatory Assurance",
+        "Application Risk and Compliance",
+        (CISO, ARB, BUSINESS_OWNERS),
+        ("architecture",),
+        "Risk Register and Waivers",
+        ("Risk_Owner", "Control_References", "Exception_Reason", "Exception_Approved_By"),
+    ),
+    _use_case(
+        10,
+        "Cyber Vulnerability, Threat Modeling and Active Exploit Exposure",
+        "Application Risk and Compliance",
+        (CISO,),
+        ("architecture", "iriusrisk", "github"),
+        "Active Exploit Exposure",
+        ("Threat_State", "Threat_Risk", "Dependabot_Open_Alerts", "Dependabot_Highest_Severity"),
+    ),
+    _use_case(
+        11,
+        "Operational Resiliency and Disaster Recovery Readiness",
+        "Application Risk and Compliance",
+        (CIO, CISO, BUSINESS_OWNERS),
+        ("architecture", "ansible"),
+        "Resiliency Readiness",
+        ("NFR_Multi_Zone", "Resiliency_Score", "Resiliency_Compliance_Status"),
+    ),
+    _use_case(
+        12,
+        "IT Cost Management and TBM / FinOps Attribution",
+        "IT Cost Management",
+        (CFO, CIO),
+        ("servicenow",),
+        "Technology Cost Attribution",
+        ("TBM_Sub_Tower", "TBM_Service_Category", "TBM_Currency", "TBM_Fiscal_Period"),
+    ),
+    _use_case(
+        13,
+        "Enterprise AI Governance, Shadow AI and FINOS AIGF",
+        "AI Lens",
+        (CISO, CDO, ARB),
+        ("servicenow", "architecture", "azure", "aws", "gcp"),
+        "AI Governance Posture",
+        (
+            "AI_Model_Family",
+            "AI_Hosting_Type",
+            "AI_Guardrails_Required",
+            "AI_Human_In_The_Loop",
+            "Declared_AIGF_Controls",
+        ),
+    ),
+    _use_case(
+        14,
+        "Owner Attestation Surveys, 6-Dimension DQ and Broadcasts",
+        "Application Portfolio Management",
+        (ARB, PRODUCT_OWNERS, BUSINESS_OWNERS),
+        ("default",),
+        "Data Quality and Attestation",
+    ),
+    # Each field of these two is required only where its own product is on
+    # (ardoq_sync.default_registries.PRODUCT_ATTRIBUTES), so with SAM alone the
+    # hardware fields of UC-15 are not looked for.
+    _use_case(
+        15,
+        "IT Asset Management, License Compliance and Hardware Refresh",
+        "Technology Portfolio Management",
+        (CIO, CFO, PRODUCT_OWNERS, BUSINESS_OWNERS),
+        ("servicenow",),
+        "IT Asset Lifecycle",
+        (
+            "Serial_Number",
+            "FQDN",
+            "IP_Address",
+            "Asset_Tag",
+            "End_Of_Extended_Support_Date",
+            "Entitlement_ID",
+            "Purchased_Rights",
+            "True_Up_Cost",
+        ),
+        (HAM, SAM),
+    ),
+    _use_case(
+        16,
+        "Unified Security Exposure Management and Vulnerability Response",
+        "Application Risk and Compliance",
+        (CISO, PRODUCT_OWNERS),
+        ("servicenow",),
+        "Vulnerability Response Posture",
+        ("VR_Open_VIT_Count", "VR_Deferred_VIT_Count", "VR_Expired_Deferral_Count"),
+        (VR,),
+    ),
+    # Where each application is active and when it last changed site (ADR 0033).
+    # DR_Plan_Verified stays a person's answer under UC-14; nothing here writes it.
+    _use_case(
+        17,
+        "Automated Site, Region and Host Rotation Governance",
+        "Application Risk and Compliance",
+        (CIO, CTO, CISO, PRODUCT_OWNERS),
+        ("servicenow",),
+        "Workload Rotation Posture",
+        ("Active_State", "Hosting_Site", "Hosting_Unit"),
+        (ROTATION,),
+    ),
+)
+
+SURVEYS: Tuple[Survey, ...] = (
+    Survey(
+        "Business_Criticality",
+        "How critical is this application to the business?",
+        "List",
+        "default",
+        "UC-14",
+    ),
+    Survey(
+        "Data_Classification",
+        "What is the most sensitive class of data this application holds?",
+        "List",
+        "default",
+        "UC-14",
+    ),
+    Survey(
+        "DR_Plan_Verified",
+        "Was the disaster recovery plan exercised in the last twelve months?",
+        "Checkbox",
+        "default",
+        "UC-14",
+    ),
+    Survey(
+        "Architecture_Notes",
+        "What should the architecture review board know about this application?",
+        "Text",
+        "default",
+        "UC-14",
+    ),
+)
+
+BROADCASTS: Tuple[Broadcast, ...] = (
+    Broadcast(
+        "Dog-tag missing or malformed",
+        "UC-01",
+        "servicenow",
+        "Dog_Tag_Status",
+        "is not",
+        "Valid",
+        "weekly",
+    ),
+    Broadcast(
+        "Technology end of life approaching",
+        "UC-03",
+        "servicenow",
+        "End_Of_Life_Date",
+        "within days",
+        "180",
+        "monthly",
+    ),
+    Broadcast(
+        "Runtime drift detected",
+        "UC-06",
+        "architecture",
+        "Drift_Status",
+        "is not",
+        "In Sync",
+        "daily",
+    ),
+    Broadcast(
+        "Risk waiver expiring",
+        "UC-09",
+        "architecture",
+        "Exception_Expires",
+        "within days",
+        "30",
+        "weekly",
+    ),
+    Broadcast(
+        "Unapproved AI",
+        "UC-13",
+        "servicenow",
+        "AI_Governance_Posture",
+        "is",
+        "Unapproved AI",
+        "daily",
+    ),
+    Broadcast(
+        "Shadow AI candidate on Azure",
+        "UC-13",
+        "azure",
+        "AI_Governance_Posture",
+        "is",
+        "Shadow AI Candidate",
+        "daily",
+    ),
+    Broadcast(
+        "Shadow AI candidate on AWS",
+        "UC-13",
+        "aws",
+        "AI_Governance_Posture",
+        "is",
+        "Shadow AI Candidate",
+        "daily",
+    ),
+    Broadcast(
+        "Shadow AI candidate on GCP",
+        "UC-13",
+        "gcp",
+        "AI_Governance_Posture",
+        "is",
+        "Shadow AI Candidate",
+        "daily",
+    ),
+    Broadcast(
+        "Required fields missing",
+        "UC-14",
+        "default",
+        "Missing_Required_Fields",
+        "is not empty",
+        "",
+        "weekly",
+    ),
+    Broadcast(
+        "Site rotation overdue",
+        "UC-17",
+        "servicenow",
+        "Rotation_Compliance_Status",
+        "is",
+        "OVERDUE",
+        "weekly",
+    ),
+)
+
+VIEWPOINTS: Tuple[Viewpoint, ...] = (
+    Viewpoint(
+        "Capability to Runtime",
+        "UC-02",
+        ("Business Capability", "Business Application", "Application Service", "Infrastructure CI"),
+        ("contains", "servicenowDogTagAppLink", "servicenowDiscoveryRuntimeLink"),
+    ),
+    Viewpoint(
+        "Technology Standard Usage",
+        "UC-03",
+        ("Technology Product Model", "Technology Standard", "Container"),
+        ("servicenowDogTagTechProductLink", "contains"),
+    ),
+    Viewpoint(
+        "C4 Traceability",
+        "UC-04",
+        ("Software System", "Container", "Component", "DeploymentNode", "InfrastructureNode"),
+        (
+            "contains",
+            "connects",
+            "calmUses",
+            "calmFlowsTo",
+            "repositoryLink",
+            "architectureRuntimeLink",
+        ),
+    ),
+    Viewpoint(
+        "Pattern Conformance",
+        "UC-05",
+        ("Reference Pattern", "Pattern Building Block", "Container"),
+        ("contains", "conformsTo"),
+    ),
+    Viewpoint(
+        "Integration Dependencies",
+        "UC-07",
+        (
+            "Technical Service Offering",
+            "Integration Application",
+            "Integration Flow",
+            "Trading Partner",
+        ),
+        ("contains", "connects"),
+    ),
+    Viewpoint(
+        "Data Lineage",
+        "UC-08",
+        ("Data Community", "Data Domain", "Data Store", "Data Object"),
+        ("contains", "connects"),
+    ),
+    Viewpoint(
+        "Threat Exposure",
+        "UC-10",
+        ("Vulnerability", "Threat Actor", "Container", "Threat Model", "Threat"),
+        ("affects", "targets", "uses", "threatLink", "threatEngineLink"),
+    ),
+    Viewpoint(
+        "AI Estate",
+        "UC-13",
+        ("AI Product Model", "AI Digital Asset", "AI Application", "AI Agent", "AI Service"),
+        ("contains", "servicenowDiscoveryRuntimeLink"),
+    ),
+)
+
+DASHBOARDS: Tuple[Dashboard, ...] = (
+    Dashboard(
+        "Architecture Review Board",
+        ARB,
+        ("UC-04", "UC-05", "UC-14"),
+        (
+            Widget("architecture", "Resiliency_Compliance_Status", "pie"),
+            Widget("architecture", "Policy_Violation_Count", "bar"),
+            Widget("default", "Data_Quality_Status", "pie"),
+        ),
+    ),
+    Dashboard(
+        "Product Owner",
+        PRODUCT_OWNERS,
+        ("UC-01", "UC-06", "UC-14"),
+        (
+            Widget("architecture", "Drift_Status", "pie"),
+            Widget("servicenow", "Dog_Tag_Status", "pie"),
+            Widget("default", "Missing_Required_Fields", "table"),
+        ),
+    ),
+    Dashboard(
+        "Business Owner",
+        BUSINESS_OWNERS,
+        ("UC-01", "UC-02", "UC-09"),
+        (
+            Widget("servicenow", "Application_Criticality", "bar"),
+            Widget("servicenow", "CSDM_Lifecycle_Stage", "bar"),
+            Widget("architecture", "Residual_Risk_Score", "bar"),
+        ),
+    ),
+    Dashboard(
+        "CIO Portfolio",
+        CIO,
+        ("UC-01", "UC-02", "UC-11", "UC-12"),
+        (
+            Widget("servicenow", "CSDM_Lifecycle_Stage", "pie"),
+            Widget("servicenow", "TBM_Actual_Cost", "number"),
+            Widget("architecture", "NFR_Tier", "bar"),
+        ),
+    ),
+    Dashboard(
+        "CTO Technology",
+        CTO,
+        ("UC-03", "UC-04", "UC-06", "UC-07"),
+        (
+            Widget("architecture", "Technology_Status", "pie"),
+            Widget("servicenow", "End_Of_Life_Date", "timeline"),
+            Widget("architecture", "Drift_Status", "bar"),
+        ),
+    ),
+    Dashboard(
+        "CISO Risk and Threat",
+        CISO,
+        ("UC-09", "UC-10", "UC-11", "UC-13"),
+        (
+            Widget("architecture", "Exploitation_State", "bar"),
+            Widget("architecture", "Inherent_Risk_Score", "bar"),
+            Widget("servicenow", "AI_Governance_Posture", "pie"),
+        ),
+    ),
+    Dashboard(
+        "CDO Data and AI",
+        CDO,
+        ("UC-08", "UC-13"),
+        (
+            Widget("collibra", "Data_Sensitivity", "pie"),
+            Widget("servicenow", "AI_Risk_Tier", "bar"),
+        ),
+    ),
+    Dashboard(
+        "FinOps Cost",
+        CFO,
+        ("UC-12",),
+        (
+            Widget("servicenow", "TBM_Tower", "bar"),
+            Widget("servicenow", "TBM_Actual_Cost", "number"),
+            Widget("servicenow", "TBM_Budget_Cost", "number"),
+        ),
+    ),
+)
+
+USE_CASE_IDS: Tuple[str, ...] = tuple(use_case.id for use_case in USE_CASES)
+
+
+def use_cases_for(products: Sequence[str]) -> Tuple[UseCase, ...]:
+    """The use cases wanted with ``products`` on, in the catalogue's order."""
+    return tuple(use_case for use_case in USE_CASES if wanted(use_case.products, products))
+
+
+def expected_report_names(products: Sequence[str] = ()) -> Tuple[str, ...]:
+    """The blueprint's report names wanted with ``products`` on."""
+    return tuple(report.name for report in REPORTS if wanted(report.products, products))
+
+
+# The report names wanted with no product on.
+EXPECTED_REPORT_NAMES: Tuple[str, ...] = expected_report_names()

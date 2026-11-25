@@ -1,0 +1,11 @@
+openapi: 3.0.3
+info:
+  title: Card Network Authorisation API
+  version: 1.0.0
+paths:
+  /authorisations:
+    post:
+      summary: Request a card authorisation
+      responses:
+        "200":
+          description: Authorised or declined

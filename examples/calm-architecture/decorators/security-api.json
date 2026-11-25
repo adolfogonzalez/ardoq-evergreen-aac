@@ -1,0 +1,36 @@
+{
+  "$schema": "https://calm.finos.org/release/1.3/meta/decorators.json",
+  "unique-id": "security-api",
+  "type": "ardoq-sync/security",
+  "target": [
+    "architectures/payments.calm.json"
+  ],
+  "target-type": [
+    "architecture"
+  ],
+  "applies-to": [
+    "payments-api"
+  ],
+  "data": {
+    "technologies": [
+      {
+        "name": "FastAPI",
+        "version": "0.115"
+      }
+    ],
+    "risks": [
+      {
+        "id": "RISK-0301",
+        "category": "data-protection",
+        "statement": "Card numbers could reach the payments API's logs.",
+        "likelihood": "medium",
+        "impact": "high",
+        "riskOwner": "payments-team",
+        "reviewCadence": "quarterly",
+        "controlRefs": [
+          "policy/no-card-data-in-logs"
+        ]
+      }
+    ]
+  }
+}

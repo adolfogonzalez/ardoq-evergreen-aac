@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 2,
+  "pattern": {
+    "id": "regulated-web",
+    "name": "Regulated web application",
+    "version": "1.0.0",
+    "category": "Web",
+    "status": "approved",
+    "extends": "three-tier-web",
+    "description": "A three-tier web application holding regulated data: shorter recovery objectives and longer backup retention than its parent.",
+    "minimumResiliency": {
+      "tier": 1,
+      "multiZone": true,
+      "encryptionAtRest": true,
+      "encryptionInTransit": true,
+      "monitored": true,
+      "minBackupRetentionDays": 35,
+      "maxRtoMinutes": 30,
+      "maxRpoMinutes": 5
+    }
+  }
+}

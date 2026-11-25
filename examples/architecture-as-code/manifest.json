@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "components": [
+    {
+      "id": "customer-portal",
+      "name": "Customer Portal",
+      "type": "Application",
+      "description": "Example application component.",
+      "fields": {
+        "Lifecycle": "Active"
+      }
+    },
+    {
+      "id": "customer-database",
+      "name": "Customer Database",
+      "type": "Database",
+      "description": "Example data store.",
+      "parentId": "customer-portal",
+      "fields": {
+        "Data Sensitivity": "Confidential"
+      }
+    }
+  ]
+}

@@ -1,0 +1,865 @@
+"""What each Ardoq workspace needs for the use cases (ADR 0031).
+
+The requirements are derived from the default registries, so the blueprint names
+exactly the component types and fields the sync sends when no registry entry is
+published. ``build_blueprint`` gives them as one document, ``render_guide`` as
+the steps an administrator follows. Whether a tenant has them is judged in the
+module beside this one.
+
+Nothing here makes a request. The module imports the standard library, the
+use-case catalogue and the default registries only.
+"""
+
+import json
+from dataclasses import dataclass
+from typing import (
+    Any,
+    Dict,
+    FrozenSet,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+)
+
+from ardoq_sync.architecture.ardoq_use_cases import (
+    AUDIENCE_FIELD,
+    BROADCASTS,
+    DASHBOARDS,
+    REPORTS,
+    SERVICENOW_PRODUCTS,
+    SURVEYS,
+    VIEWPOINTS,
+    UseCase,
+    expected_report_names,
+    use_cases_for,
+)
+from ardoq_sync.default_registries import (
+    CLOUD_TAGGED_SOURCES,
+    DEFAULT_ATTRIBUTE_REGISTRY,
+    DEFAULT_TYPE_REGISTRY,
+    DOG_TAGGED_TYPES,
+    PLACEMENT_ATTRIBUTES,
+    PRODUCT_ATTRIBUTES,
+    PRODUCT_TYPE_NAMES,
+    ROTATION_POSTURE,
+)
+
+BLUEPRINT_VERSION = 1
+# Each Ardoq environment by priority: the name the parameter file, the bootstrap
+# audit and the readiness evidence give it, and the label of the API's environment
+# list. One table, so a readiness check can be asked for by either.
+ENVIRONMENT_NAMES: Mapping[int, str] = {4: "production", 3: "uat", 2: "qa", 1: "development"}
+ENVIRONMENT_LABELS: Mapping[int, str] = {4: "PROD", 3: "UAT", 2: "QA", 1: "DEV"}
+_EXTRA_LABEL_PREFIX = "ENV-"
+
+
+def environment_name(priority: int) -> str:
+    """The name of the environment of ``priority``; past the four named ones,
+    ``env-<priority>``, as its label is ``ENV-<priority>``."""
+    return ENVIRONMENT_NAMES.get(priority, f"env-{priority}")
+
+
+def environment_label(priority: int) -> str:
+    """The API's label of the environment of ``priority``."""
+    return ENVIRONMENT_LABELS.get(priority, f"{_EXTRA_LABEL_PREFIX}{priority}")
+
+
+def environment_named(value: str) -> str:
+    """The environment name a filter means: a label of the API's environment list
+    (PROD, UAT, QA, DEV, ENV-<n>) stands for its environment's name; anything else
+    is taken as a name."""
+    for priority, label in ENVIRONMENT_LABELS.items():
+        if value == label:
+            return environment_name(priority)
+    number = value.removeprefix(_EXTRA_LABEL_PREFIX)
+    if number != value and number.isascii() and number.isdigit():
+        return environment_name(int(number))
+    return value
+
+
+@dataclass(frozen=True)
+class WorkspaceRole:
+    role: str
+    setting: str
+    expected_name: str
+    sources: Tuple[str, ...]
+
+
+# Threat intelligence is added to every tree whose components name technologies
+# or vulnerabilities, so its types and links land in the architecture, GitHub and
+# ServiceNow workspaces alike.
+_INTEL_SOURCE = "ThreatIntel"
+ROLES: Tuple[WorkspaceRole, ...] = (
+    WorkspaceRole("default", "ARDOQ_WORKSPACE_ID", "Application Portfolio", ("Entrio",)),
+    WorkspaceRole(
+        "architecture",
+        "ARCHITECTURE_AS_CODE_ARDOQ_WORKSPACE_ID",
+        "Architecture",
+        ("ArchitectureAsCode", _INTEL_SOURCE),
+    ),
+    WorkspaceRole("azure", "AZURE_ARDOQ_WORKSPACE_ID", "Azure", ("Azure",)),
+    WorkspaceRole("aws", "AWS_ARDOQ_WORKSPACE_ID", "AWS", ("AWS",)),
+    WorkspaceRole("gcp", "GCP_ARDOQ_WORKSPACE_ID", "GCP", ("GCP",)),
+    WorkspaceRole("oci", "OCI_ARDOQ_WORKSPACE_ID", "OCI", ("OCI",)),
+    WorkspaceRole("vmware", "VMWARE_ARDOQ_WORKSPACE_ID", "VMware", ("VMware",)),
+    WorkspaceRole("github", "GITHUB_ARDOQ_WORKSPACE_ID", "GitHub", ("GitHub", _INTEL_SOURCE)),
+    WorkspaceRole("collibra", "COLLIBRA_ARDOQ_WORKSPACE_ID", "Data Governance", ("Collibra",)),
+    WorkspaceRole("ace", "ACE_ARDOQ_WORKSPACE_ID", "Integration", ("IBM_ACE",)),
+    WorkspaceRole("b2bi", "B2BI_ARDOQ_WORKSPACE_ID", "B2B Integration", ("IBM_B2BI",)),
+    WorkspaceRole("ansible", "ANSIBLE_ARDOQ_WORKSPACE_ID", "Automation", ("Ansible",)),
+    WorkspaceRole(
+        "iriusrisk",
+        "IRIUSRISK_ARDOQ_WORKSPACE_ID",
+        "Threat Models",
+        ("IriusRisk", "IriusRiskLibrary"),
+    ),
+    WorkspaceRole(
+        "servicenow",
+        "SERVICENOW_ARDOQ_WORKSPACE_ID",
+        "ServiceNow CMDB",
+        ("ServiceNow", _INTEL_SOURCE),
+    ),
+    WorkspaceRole("lucidchart", "LUCIDCHART_ARDOQ_WORKSPACE_ID", "Diagrams", ("Lucidchart",)),
+)
+ROLE_NAMES: Tuple[str, ...] = tuple(role.role for role in ROLES)
+# The roles whose sources push to the default workspace when their own setting is
+# empty; any other role without a setting has no workspace.
+DEFAULT_WORKSPACE_ROLES: Tuple[str, ...] = ("architecture", "iriusrisk", "lucidchart")
+
+
+def workspace_of(role: str, workspace_ids: Mapping[str, Optional[str]]) -> Optional[str]:
+    """The workspace ID ``role`` uses, given each role's configured ID."""
+    own = workspace_ids.get(role)
+    if own or role not in DEFAULT_WORKSPACE_ROLES:
+        return own or None
+    return workspace_ids.get("default") or None
+
+
+ALL_SOURCES: Tuple[str, ...] = tuple(
+    dict.fromkeys(source for role in ROLES for source in role.sources)
+)
+
+_EVERY_ROLE = "*"
+
+
+@dataclass(frozen=True)
+class ReferenceType:
+    """A reference type setting: ``numeric`` when it must be a dedicated type's ID,
+    and the name the blueprint recommends and discovery looks for."""
+
+    key: str
+    numeric: bool
+    roles: Tuple[str, ...]
+    expected_name: str
+
+    def used_in(self, role: str) -> bool:
+        return _EVERY_ROLE in self.roles or role in self.roles
+
+
+_ARCH = ("architecture",)
+_INTEL_ROLES = tuple(role.role for role in ROLES if _INTEL_SOURCE in role.sources)
+# The reference types only the threat intelligence enrichment sends.
+_INTEL_REFERENCE_KEYS = ("affects", "targets", "uses")
+REFERENCE_TYPES: Tuple[ReferenceType, ...] = (
+    ReferenceType("contains", False, (_EVERY_ROLE,), "Contains"),
+    ReferenceType("connects", False, (_EVERY_ROLE,), "Connects"),
+    ReferenceType("conformsTo", False, _ARCH, "ConformsTo"),
+    ReferenceType("affects", False, _INTEL_ROLES, "Affects"),
+    ReferenceType("targets", False, _INTEL_ROLES, "Targets"),
+    ReferenceType("uses", False, _INTEL_ROLES, "Uses"),
+    ReferenceType("calmUses", False, _ARCH, "Uses"),
+    ReferenceType("calmFlowsTo", False, _ARCH, "Flows To"),
+    ReferenceType("repositoryLink", True, _ARCH, "Repository Link"),
+    ReferenceType("threatLink", True, _ARCH, "Threat Model Link"),
+    ReferenceType("architectureRuntimeLink", True, _ARCH, "Runtime Link"),
+    ReferenceType("threatEngineLink", True, ("iriusrisk",), "Threat Engine Link"),
+    ReferenceType("servicenowDiscoveryRuntimeLink", True, ("servicenow",), "Discovered As"),
+    ReferenceType("servicenowDogTagAppLink", True, ("servicenow",), "Dog-Tag Application"),
+    ReferenceType(
+        "servicenowDogTagTechProductLink", True, ("servicenow",), "Dog-Tag Technology Product"
+    ),
+)
+# What the sync uses for a reference type no setting names: the threat links fall
+# back to the connection type, and the CALM links to their own default names.
+_FALLBACK_KEYS: Mapping[str, str] = {
+    "affects": "connects",
+    "targets": "connects",
+    "uses": "connects",
+}
+_DEFAULT_NAMES: Mapping[str, str] = {
+    "contains": "Contains",
+    "connects": "Connects",
+    "calmUses": "Uses",
+    "calmFlowsTo": "Flows To",
+}
+
+
+def effective_reference_types(configured: Mapping[str, object]) -> Dict[str, object]:
+    """Each reference type key the sync will use, with the number or name it will
+    use: as configured, else its fallback, as the engine's settings resolve them.
+    A key with neither is left out, and is then not configured."""
+    resolved: Dict[str, object] = {
+        key: value
+        for key, value in configured.items()
+        if value is not None and value != "" and key in REFERENCE_TYPE_KEYS
+    }
+    for key, name in _DEFAULT_NAMES.items():
+        resolved.setdefault(key, name)
+    for key, fallback in _FALLBACK_KEYS.items():
+        resolved.setdefault(key, resolved[fallback])
+    return resolved
+
+
+REFERENCE_TYPE_KEYS: Tuple[str, ...] = tuple(entry.key for entry in REFERENCE_TYPES)
+
+_SERVICENOW = ("ServiceNow",)
+_ARCHITECTURE = ("ArchitectureAsCode",)
+# The sources whose nodes the technology product catalogue classifies after a
+# read, so each carries its product, product ID, category and vendor.
+_PRODUCT_CLASSIFIED = (
+    "AWS",
+    "Ansible",
+    "Azure",
+    "Collibra",
+    "GCP",
+    "GitHub",
+    "IBM_ACE",
+    "IBM_B2BI",
+    "IriusRisk",
+    "OCI",
+    "VMware",
+)
+# The sources whose nodes carry a free-form tag or label map. The mapper flattens
+# the map, so a tag named for a registry key supplies that key's field.
+TAG_MAPPED_SOURCES: Tuple[str, ...] = ("Azure", "AWS", "GCP", "OCI", "VMware", "Ansible")
+# The portfolio and cost keys a resource conventionally carries as a tag or label.
+# On a tag-mapped source's components the sync owns their fields, so a tag that is
+# removed empties its field; a tag named for any other key is written while it is
+# there and left alone when it goes, as a field of that name may be kept by hand.
+TAG_CARRIED_KEYS: Tuple[str, ...] = (
+    "business_unit",
+    "department",
+    "environment",
+    "application_criticality",
+    "data_sensitivity",
+    "cost_center",
+    "tbm_cost_pool",
+    "tbm_tower",
+    "tbm_sub_tower",
+    "tbm_service_category",
+)
+# The sources whose nodes may carry a dog-tag, and those that judge one.
+_TAGGED = (*CLOUD_TAGGED_SOURCES, *DOG_TAGGED_TYPES)
+_TAG_JUDGED = (*CLOUD_TAGGED_SOURCES, *(s for s, types in DOG_TAGGED_TYPES.items() if types))
+
+# Which sources' nodes carry each attribute. An attribute listed in more than one
+# group is carried by the sources of all of them.
+_ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
+    (
+        _SERVICENOW,
+        (
+            "sys_id",
+            "service_now_id",
+            "csdm_class",
+            "csdm_domain",
+            "csdm_lifecycle_stage",
+            "csdm_lifecycle_status",
+            "architecture_type",
+            "business_unit",
+            "department",
+            "environment",
+            "operational_status",
+            "last_discovered",
+            "discovery_source",
+            "vendor",
+            "version",
+            "edition",
+            "cpe",
+            "end_of_life_date",
+            "end_of_support_date",
+            "tbm_cost_pool",
+            "tbm_tower",
+            "tbm_sub_tower",
+            "cost_center",
+            "tbm_service_category",
+            "tbm_actual_cost",
+            "tbm_budget_cost",
+            "tbm_currency",
+            "tbm_fiscal_period",
+            "ai_asset_kind",
+        ),
+    ),
+    (
+        _ARCHITECTURE,
+        (
+            "calm_unique_id",
+            "pattern_id",
+            "pattern_role",
+            "pattern_conformance",
+            "pattern_resiliency_score",
+            "pattern_rto_minutes",
+            "pattern_version",
+            "pattern_category",
+            "cardinality",
+            "allowed_c4_levels",
+            "allowed_technologies",
+            "nfr_tier",
+            "nfr_rto_minutes",
+            "nfr_rpo_minutes",
+            "nfr_multi_zone",
+            "policy_violation_count",
+            "policy_violations",
+            "technology_status",
+            "technology_cpe",
+            "technology_replacement",
+            "technology_owner",
+            "technology_catalog_status",
+            "runtime_resource_name",
+            "runtime_region",
+            "Risk Category",
+            "Likelihood",
+            "Impact",
+            "Risk Owner",
+            "Review Cadence",
+            "Control References",
+            "Exception Reason",
+            "Exception Expires",
+            "Exception Approved By",
+            "ai_system_id",
+            "ai_guardrails_required",
+            "ai_human_in_the_loop",
+            "declared_aigf_controls",
+            "drift_status",
+            "drift_summary",
+        ),
+    ),
+    (
+        ("ThreatIntel",),
+        (
+            "Exploitation State",
+            "Risk Rating",
+            "Predicted Risk Rating",
+            "Exploit Availability",
+            "TLP",
+            "Intel Sources",
+        ),
+    ),
+    (("IriusRisk",), ("state", "risk", "priority")),
+    (("GitHub",), ("dependabot_open_alerts", "dependabot_highest_severity")),
+    (("IBM_ACE", "IBM_B2BI"), ("protocol_type",)),
+    (("ServiceNow", "Lucidchart"), ("application_criticality",)),
+    (("ServiceNow", "Collibra", "Lucidchart"), ("data_sensitivity",)),
+    (("ServiceNow", "Azure", "GCP"), ("location",)),
+    (("ArchitectureAsCode", "Lucidchart"), ("c4_level",)),
+    ((*_ARCHITECTURE, *_SERVICENOW), ("technologies",)),
+    (
+        (*_ARCHITECTURE, *_SERVICENOW, *_PRODUCT_CLASSIFIED),
+        (
+            "technology_product",
+            "technology_product_id",
+            "technology_category",
+            "technology_vendor",
+        ),
+    ),
+    (TAG_MAPPED_SOURCES, TAG_CARRIED_KEYS),
+    (
+        (*_ARCHITECTURE, *_SERVICENOW),
+        (
+            "runtime_provider",
+            "runtime_resource_id",
+            "ai_risk_tier",
+            "ai_approval_status",
+            "ai_model_family",
+            "ai_hosting_type",
+        ),
+    ),
+    (_TAGGED, ("dog_tag_apm", "dog_tag_trmp")),
+    (_TAG_JUDGED, ("dog_tag_status",)),
+    (("ServiceNow", "ArchitectureAsCode", "Azure", "AWS", "GCP"), ("ai_governance_posture",)),
+    (ALL_SOURCES, ("data_quality_score", "data_quality_status", "missing_required_fields")),
+    # Hardware and Software Asset Management and Vulnerability Response (ADR 0032).
+    # Each is required only with the product that needs it switched on.
+    (
+        _SERVICENOW,
+        tuple(name for name in PRODUCT_ATTRIBUTES if name not in ("serial_number", "fqdn")),
+    ),
+    (("ServiceNow", "Ansible"), ("serial_number", "fqdn")),
+    # Placement is read by every source that reports a state, and the ledger's
+    # summary is stamped on declared software systems too (ADR 0033).
+    ((*CLOUD_TAGGED_SOURCES, "VMware", "IBM_ACE", "Ansible", *_ARCHITECTURE), PLACEMENT_ATTRIBUTES),
+    (_ARCHITECTURE, ROTATION_POSTURE),
+)
+
+_DERIVED_FIELD_SOURCES: Mapping[str, Tuple[str, ...]] = {
+    AUDIENCE_FIELD: ALL_SOURCES,
+    "Inherent_Risk_Score": _ARCHITECTURE,
+    "Residual_Risk_Score": _ARCHITECTURE,
+}
+
+FIELD_TYPES: Tuple[str, ...] = ("Text", "Number", "Date", "List", "Checkbox", "Email")
+# The Ardoq field type to create a field with; a field not listed is Text.
+_FIELD_TYPE: Mapping[str, str] = {
+    AUDIENCE_FIELD: "Email",
+    "Inherent_Risk_Score": "Number",
+    "Residual_Risk_Score": "Number",
+    "Resiliency_Score": "Number",
+    "RTO_Minutes": "Number",
+    "NFR_RTO_Minutes": "Number",
+    "NFR_RPO_Minutes": "Number",
+    "Policy_Violation_Count": "Number",
+    "TBM_Actual_Cost": "Number",
+    "TBM_Budget_Cost": "Number",
+    "Dependabot_Open_Alerts": "Number",
+    "Data_Quality_Score": "Number",
+    "End_Of_Life_Date": "Date",
+    "End_Of_Support_Date": "Date",
+    "Last_Discovered": "Date",
+    "Exception_Expires": "Date",
+    "NFR_Multi_Zone": "Checkbox",
+    "AI_Guardrails_Required": "Checkbox",
+    "AI_Human_In_The_Loop": "Checkbox",
+    "Drift_Status": "List",
+    "Dog_Tag_Status": "List",
+    "AI_Governance_Posture": "List",
+    "AI_Risk_Tier": "List",
+    "AI_Approval_Status": "List",
+    "CSDM_Lifecycle_Stage": "List",
+    "CSDM_Lifecycle_Status": "List",
+    "Data_Quality_Status": "List",
+    "Technology_Status": "List",
+    "Resiliency_Compliance_Status": "List",
+    "Application_Criticality": "List",
+    "Data_Sensitivity": "List",
+    "NFR_Tier": "List",
+    "Warranty_Expiration_Date": "Date",
+    "Lease_End_Date": "Date",
+    "End_Of_Extended_Support_Date": "Date",
+    "Purchase_Date": "Date",
+    "Installed_Software_Count": "Number",
+    "Purchased_Rights": "Number",
+    "Unlicensed_Installs": "Number",
+    "License_Cost": "Number",
+    "True_Up_Cost": "Number",
+    "Reclamation_Savings": "Number",
+    "Subscription_Count": "Number",
+    "VR_Open_VIT_Count": "Number",
+    "VR_Critical_VIT_Count": "Number",
+    "VR_High_VIT_Count": "Number",
+    "VR_Max_Risk_Score": "Number",
+    "VR_Overdue_SLA_Count": "Number",
+    "VR_Deferred_VIT_Count": "Number",
+    "VR_Expired_Deferral_Count": "Number",
+    "VR_Open_Task_Count": "Number",
+    "Shadow_AI_Candidate": "Checkbox",
+    "Asset_Lifecycle_State": "List",
+    "Active_State": "List",
+    "Rotation_Compliance_Status": "List",
+    "Days_Since_Last_Rotation": "Number",
+    "License_Compliance_Status": "List",
+    "Lifecycle_Posture": "List",
+    "VR_Remediation_Status": "List",
+    "VR_Exposure_Posture": "List",
+}
+
+
+def _gated_names(products: Sequence[str]) -> Tuple[FrozenSet[str], FrozenSet[str]]:
+    """The component types and fields no product of ``products`` needs."""
+    types = frozenset(
+        name
+        for product, names in PRODUCT_TYPE_NAMES.items()
+        if product not in products
+        for name in names
+    )
+    fields = frozenset(
+        DEFAULT_ATTRIBUTE_REGISTRY[attribute]
+        for attribute, owners in PRODUCT_ATTRIBUTES.items()
+        if not any(owner in products for owner in owners)
+    )
+    return types, fields
+
+
+def field_sources() -> Dict[str, Tuple[str, ...]]:
+    """Each field the sync writes, with the sources whose nodes carry it."""
+    by_field: Dict[str, List[str]] = {}
+    for sources, attributes in _ATTRIBUTE_SOURCES:
+        for attribute in attributes:
+            field = DEFAULT_ATTRIBUTE_REGISTRY[attribute]
+            merged = by_field.setdefault(field, [])
+            merged.extend(source for source in sources if source not in merged)
+    for field, sources in _DERIVED_FIELD_SOURCES.items():
+        by_field[field] = list(sources)
+    return {field: tuple(sources) for field, sources in by_field.items()}
+
+
+def source_component_types(source: str, products: Sequence[str] = ()) -> Tuple[str, ...]:
+    """The default component type names of one source's nodes, without those only
+    a ServiceNow product that is not in ``products`` adds."""
+    prefix = f"{source}_"
+    gated = _gated_names(products)[0]
+    return tuple(
+        sorted(
+            {
+                name
+                for key, name in DEFAULT_TYPE_REGISTRY.items()
+                if key.startswith(prefix) and name not in gated
+            }
+        )
+    )
+
+
+@dataclass(frozen=True)
+class FieldRequirement:
+    name: str
+    type: str
+    component_types: Tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class WorkspaceRequirement:
+    role: str
+    setting: str
+    expected_name: str
+    sources: Tuple[str, ...]
+    component_types: Tuple[str, ...]
+    fields: Tuple[FieldRequirement, ...]
+    survey_fields: Tuple[str, ...]
+    reference_types: Tuple[ReferenceType, ...]
+    # The ServiceNow products that were on when the requirement was made: the
+    # judgement names only the use cases they let in.
+    products: Tuple[str, ...] = ()
+
+
+def products_on(products: Sequence[str]) -> Tuple[str, ...]:
+    """The known ServiceNow products of ``products``, once each, in their order."""
+    return tuple(product for product in SERVICENOW_PRODUCTS if product in products)
+
+
+def _role_requirement(
+    role: WorkspaceRole,
+    by_field: Mapping[str, Tuple[str, ...]],
+    threat_intel: bool,
+    products: Sequence[str] = (),
+) -> WorkspaceRequirement:
+    sources = tuple(source for source in role.sources if threat_intel or source != _INTEL_SOURCE)
+    types: Set[str] = set()
+    for source in sources:
+        types.update(source_component_types(source, products))
+    gated_fields = _gated_names(products)[1]
+    fields: List[FieldRequirement] = []
+    for name in sorted(by_field):
+        carried_by = [source for source in by_field[name] if source in sources]
+        if not carried_by or name in gated_fields:
+            continue
+        on_types: Set[str] = set()
+        for source in carried_by:
+            on_types.update(source_component_types(source, products))
+        fields.append(
+            FieldRequirement(name, _FIELD_TYPE.get(name, "Text"), tuple(sorted(on_types)))
+        )
+    surveyed = tuple(sorted(survey.field for survey in SURVEYS if survey.workspace == role.role))
+    return WorkspaceRequirement(
+        role.role,
+        role.setting,
+        role.expected_name,
+        sources,
+        tuple(sorted(types)),
+        tuple(fields),
+        surveyed,
+        tuple(
+            entry
+            for entry in REFERENCE_TYPES
+            if entry.used_in(role.role) and (threat_intel or entry.key not in _INTEL_REFERENCE_KEYS)
+        ),
+        products_on(products),
+    )
+
+
+def workspace_requirements(
+    threat_intel: bool = True, products: Sequence[str] = ()
+) -> Tuple[WorkspaceRequirement, ...]:
+    """What each of the fifteen workspace roles needs, in the roles' order. With no
+    threat intelligence provider configured (``threat_intel`` false), no role needs
+    what only the threat intelligence enrichment sends: its component types, its
+    fields and the Affects, Targets and Uses reference types. ``products`` names
+    the ServiceNow products that are switched on (ADR 0032): the types and fields
+    only another product's records carry are not needed."""
+    by_field = field_sources()
+    return tuple(_role_requirement(role, by_field, threat_intel, products) for role in ROLES)
+
+
+def requirement_for(role: str, products: Sequence[str] = ()) -> WorkspaceRequirement:
+    for requirement in workspace_requirements(products=products):
+        if requirement.role == role:
+            return requirement
+    raise KeyError(role)
+
+
+def build_blueprint(
+    workspace_names: Optional[Mapping[str, str]] = None,
+    expected_reports: Optional[Sequence[str]] = None,
+    products: Sequence[str] = (),
+) -> Dict[str, Any]:
+    """The blueprint as one JSON-ready document. ``workspace_names`` replaces a
+    role's expected workspace name and ``expected_reports`` the report names; with
+    neither, two builds are equal. ``products`` names the ServiceNow products
+    that are switched on: only their types, fields and use cases are included."""
+    names = dict(workspace_names or {})
+    workspaces: Dict[str, Any] = {}
+    for requirement in workspace_requirements(products=products):
+        workspaces[requirement.role] = {
+            "setting": requirement.setting,
+            "expectedName": names.get(requirement.role, requirement.expected_name),
+            "sources": list(requirement.sources),
+            "componentTypes": list(requirement.component_types),
+            "fields": [
+                {
+                    "name": field.name,
+                    "type": field.type,
+                    "componentTypes": list(field.component_types),
+                }
+                for field in requirement.fields
+            ],
+            "surveyFields": list(requirement.survey_fields),
+            "referenceTypes": [
+                {"key": entry.key, "numeric": entry.numeric, "expectedName": entry.expected_name}
+                for entry in requirement.reference_types
+            ],
+        }
+    reports = _report_entries(expected_reports, products)
+    kept = {name_key(report["name"]): report["name"] for report in reports}
+    use_cases: List[Dict[str, Any]] = []
+    for use_case in use_cases_for(products):
+        entry = use_case_entry(use_case)
+        # A use case names only the reports the blueprint expects, as listed.
+        entry["reports"] = [
+            kept[name_key(name)] for name in use_case.reports if name_key(name) in kept
+        ]
+        use_cases.append(entry)
+    return {
+        "version": BLUEPRINT_VERSION,
+        "useCases": use_cases,
+        "workspaces": workspaces,
+        "surveys": [
+            {
+                "field": survey.field,
+                "question": survey.question,
+                "answerType": survey.answer_type,
+                "workspace": survey.workspace,
+                "useCase": survey.use_case,
+                "audienceField": AUDIENCE_FIELD,
+            }
+            for survey in SURVEYS
+        ],
+        "broadcasts": [
+            {
+                "name": broadcast.name,
+                "useCase": broadcast.use_case,
+                "workspace": broadcast.workspace,
+                "filter": {
+                    "field": broadcast.field,
+                    "operator": broadcast.operator,
+                    "value": broadcast.value,
+                },
+                "audienceField": AUDIENCE_FIELD,
+                "cadence": broadcast.cadence,
+            }
+            for broadcast in BROADCASTS
+            if broadcast.use_case in {entry["id"] for entry in use_cases}
+        ],
+        "viewpoints": [
+            {
+                "name": viewpoint.name,
+                "useCase": viewpoint.use_case,
+                "componentTypes": list(viewpoint.component_types),
+                "referenceTypes": list(viewpoint.reference_types),
+            }
+            for viewpoint in VIEWPOINTS
+        ],
+        "dashboards": [
+            {
+                "name": dashboard.name,
+                "audience": dashboard.audience,
+                "useCases": list(dashboard.use_cases),
+                "widgets": [
+                    {"workspace": widget.workspace, "field": widget.field, "chart": widget.chart}
+                    for widget in dashboard.widgets
+                ],
+            }
+            for dashboard in DASHBOARDS
+        ],
+        "reports": reports,
+    }
+
+
+def render_blueprint(blueprint: Mapping[str, Any]) -> str:
+    """The blueprint's text: sorted keys, two-space indent, one trailing newline."""
+    return json.dumps(blueprint, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
+
+
+def _guide_workspace(role: str, workspace: Mapping[str, Any]) -> List[str]:
+    lines = [
+        f"### {role}",
+        "",
+        f"Workspace named `{workspace['expectedName']}`; its ID goes in `{workspace['setting']}`. "
+        f"Sources: {', '.join(workspace['sources'])}.",
+        "",
+        "Component types: " + ", ".join(f"`{name}`" for name in workspace["componentTypes"]) + ".",
+        "",
+        "| Field | Type | On component types |",
+        "| --- | --- | --- |",
+    ]
+    lines.extend(
+        f"| `{field['name']}` | {field['type']} | {', '.join(field['componentTypes'])} |"
+        for field in workspace["fields"]
+    )
+    if workspace["surveyFields"]:
+        lines += [
+            "",
+            "Survey answer fields, which the sync never writes: "
+            + ", ".join(f"`{name}`" for name in workspace["surveyFields"])
+            + ".",
+        ]
+    references = [
+        f"`{entry['key']}` named {entry['expectedName']}"
+        + (" (a dedicated type, set by its number)" if entry["numeric"] else "")
+        for entry in workspace["referenceTypes"]
+    ]
+    lines += ["", "Reference types: " + ", ".join(references) + ".", ""]
+    return lines
+
+
+def render_guide(blueprint: Mapping[str, Any]) -> str:
+    """The blueprint as the steps an Ardoq administrator follows."""
+    lines: List[str] = [
+        "# Ardoq use-case setup guide",
+        "",
+        "Generated from the sync's default registries. Create what is listed in each "
+        "Ardoq organisation, then run the readiness audit. A name that differs in your "
+        "tenant is not an error: publish a registry entry for it.",
+        "",
+        "## Use cases",
+        "",
+    ]
+    for use_case in blueprint["useCases"]:
+        lines += [
+            f"### {use_case['id']}: {use_case['name']}",
+            "",
+            f"- Ardoq solution: {use_case['solution']}",
+            f"- For: {', '.join(use_case['audiences'])}",
+            f"- Workspaces: {', '.join(use_case['workspaces'])}",
+            "- Fields: " + ", ".join(f"`{name}`" for name in use_case["fields"]),
+            f"- Reports: {', '.join(use_case['reports'])}",
+        ]
+        if use_case.get("products"):
+            lines.append(
+                "- Needs one of the ServiceNow products: " + ", ".join(use_case["products"])
+            )
+        lines.append("")
+    lines += ["## Workspaces", ""]
+    for role in ROLE_NAMES:
+        lines.extend(_guide_workspace(role, blueprint["workspaces"][role]))
+    lines += [
+        "## Surveys",
+        "",
+        "| Field | Question | Answer | Workspace | Sent to |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    lines.extend(
+        f"| `{survey['field']}` | {survey['question']} | {survey['answerType']} | "
+        f"{survey['workspace']} | `{survey['audienceField']}` |"
+        for survey in blueprint["surveys"]
+    )
+    lines += [
+        "",
+        "## Broadcasts",
+        "",
+        "| Name | Use case | Workspace | Filter | Sent to | Cadence |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for broadcast in blueprint["broadcasts"]:
+        rule = broadcast["filter"]
+        condition = f"`{rule['field']}` {rule['operator']} {rule['value']}".strip()
+        lines.append(
+            f"| {broadcast['name']} | {broadcast['useCase']} | {broadcast['workspace']} | "
+            f"{condition} | `{broadcast['audienceField']}` | {broadcast['cadence']} |"
+        )
+    lines += [
+        "",
+        "## Viewpoints",
+        "",
+        "| Name | Use case | Component types | Reference types |",
+        "| --- | --- | --- | --- |",
+    ]
+    lines.extend(
+        f"| {viewpoint['name']} | {viewpoint['useCase']} | "
+        f"{' > '.join(viewpoint['componentTypes'])} | {', '.join(viewpoint['referenceTypes'])} |"
+        for viewpoint in blueprint["viewpoints"]
+    )
+    lines += ["", "## Dashboards", ""]
+    for dashboard in blueprint["dashboards"]:
+        lines += [
+            f"### {dashboard['name']}",
+            "",
+            f"For {dashboard['audience']}; use cases {', '.join(dashboard['useCases'])}.",
+            "",
+        ]
+        lines.extend(
+            f"- `{widget['field']}` of the {widget['workspace']} workspace as a {widget['chart']}"
+            for widget in dashboard["widgets"]
+        )
+        lines.append("")
+    lines += ["## Reports", "", "| Name | Workspace | Columns |", "| --- | --- | --- |"]
+    lines.extend(
+        f"| {report['name']} | {report['workspace']} | "
+        f"{', '.join(f'`{column}`' for column in report['columns'])} |"
+        for report in blueprint["reports"]
+    )
+    return "\n".join(lines) + "\n"
+
+
+def name_key(name: str) -> str:
+    """A workspace or report name as the audit compares it: without regard to
+    case or the spaces around it."""
+    return name.strip().casefold()
+
+
+def _report_entries(
+    expected_reports: Optional[Sequence[str]], products: Sequence[str] = ()
+) -> List[Dict[str, Any]]:
+    """The blueprint's reports wanted with ``products`` on, or the operator's list
+    of names: a listed name the blueprint has keeps its workspace and columns; any
+    other is the operator's own, with neither."""
+    by_key = {name_key(report.name): report for report in REPORTS}
+    entries: List[Dict[str, Any]] = []
+    names = expected_report_names(products) if expected_reports is None else expected_reports
+    for name in names:
+        report = by_key.get(name_key(name))
+        entries.append(
+            {
+                "name": name,
+                "workspace": report.workspace if report else "",
+                "columns": list(report.columns) if report else [],
+            }
+        )
+    return entries
+
+
+def use_case_entry(use_case: UseCase) -> Dict[str, Any]:
+    """One use case as the blueprint and the read-only surfaces describe it; one
+    that needs a ServiceNow product also names the products, one of which must be
+    on."""
+    entry: Dict[str, Any] = {
+        "id": use_case.id,
+        "name": use_case.name,
+        "solution": use_case.solution,
+        "audiences": list(use_case.audiences),
+        "workspaces": list(use_case.workspaces),
+        "fields": list(use_case.fields),
+        "reports": list(use_case.reports),
+    }
+    if use_case.products:
+        entry["products"] = list(use_case.products)
+    return entry

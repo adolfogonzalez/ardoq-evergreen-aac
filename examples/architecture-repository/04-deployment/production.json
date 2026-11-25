@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 2,
+  "elements": [
+    {
+      "id": "prod-eu-west",
+      "name": "Production EU West",
+      "type": "Deployment Environment",
+      "description": "Production environment in the EU West region."
+    },
+    {
+      "id": "prod-aks-cluster",
+      "name": "Production AKS Cluster",
+      "type": "Kubernetes Cluster",
+      "parentId": "prod-eu-west",
+      "nfr": {
+        "tier": 1,
+        "multiZone": true,
+        "encryptionAtRest": true,
+        "encryptionInTransit": true,
+        "monitored": true,
+        "backupRetentionDays": 30,
+        "rtoMinutes": 30,
+        "rpoMinutes": 5
+      },
+      "runtime": {
+        "provider": "azure",
+        "resourceId": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-customer-prod/providers/Microsoft.ContainerService/managedClusters/aks-customer-prod",
+        "resourceType": "microsoft.containerservice/managedclusters"
+      }
+    }
+  ],
+  "deployments": [
+    {
+      "elementId": "customer-portal",
+      "nodeId": "prod-aks-cluster"
+    },
+    {
+      "elementId": "customer-api",
+      "nodeId": "prod-aks-cluster"
+    },
+    {
+      "elementId": "customer-database",
+      "nodeId": "azure-postgres-flexible"
+    }
+  ]
+}

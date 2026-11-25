@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 2,
+  "pattern": {
+    "id": "three-tier-web",
+    "name": "Three-tier web application",
+    "version": "1.0.0",
+    "category": "Web",
+    "description": "A web front end calling an application tier backed by one managed relational database.",
+    "buildingBlocks": [
+      {
+        "role": "web_frontend",
+        "allowedC4Levels": ["Container"],
+        "allowedTechnologies": ["nginx"],
+        "cardinality": "1"
+      },
+      {
+        "role": "application",
+        "allowedC4Levels": ["Container"],
+        "allowedTechnologies": ["Python"],
+        "cardinality": "1..*"
+      },
+      {
+        "role": "database",
+        "allowedC4Levels": ["Container"],
+        "allowedTechnologies": ["PostgreSQL"],
+        "cardinality": "1",
+        "resiliencyProfile": {
+          "tier": 1,
+          "multiZone": true,
+          "encryptionAtRest": true,
+          "encryptionInTransit": true,
+          "monitored": true,
+          "minBackupRetentionDays": 35,
+          "maxRtoMinutes": 60,
+          "maxRpoMinutes": 5
+        }
+      }
+    ],
+    "relationships": [
+      {"sourceRole": "web_frontend", "targetRole": "application", "relationshipType": "Uses"},
+      {"sourceRole": "application", "targetRole": "database", "relationshipType": "Uses"}
+    ],
+    "minimumResiliency": {
+      "tier": 1,
+      "multiZone": true,
+      "encryptionAtRest": true,
+      "encryptionInTransit": true,
+      "monitored": true,
+      "minBackupRetentionDays": 14,
+      "maxRtoMinutes": 60,
+      "maxRpoMinutes": 15
+    }
+  }
+}

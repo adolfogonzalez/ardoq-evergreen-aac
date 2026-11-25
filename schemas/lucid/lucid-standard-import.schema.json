@@ -1,0 +1,179 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ardoq-sync.example/schemas/lucid-standard-import.schema.json",
+  "title": "Lucid Standard Import document.json, as ardoq-sync writes it",
+  "description": "The part of Lucid's Standard Import format that the diagram generators write. Every key is one Lucid's reference documents (developer.lucid.co, Standard Import: Overview, Pages, Shapes, Container Library, Lines, Reference); a key outside this list fails validation, so a new key is added here, with its place in Lucid's reference, before a generator may write it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "pages"],
+  "properties": {
+    "version": {"const": 1},
+    "documentSettings": {"$ref": "#/$defs/documentSettings"},
+    "pages": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/page"}}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9._~-]{1,36}$"},
+    "color": {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$"},
+    "documentSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"units": {"enum": ["cm", "in", "pt", "px"]}}
+    },
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "shapes", "lines"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "title": {"type": "string"},
+        "shapes": {"type": "array", "items": {"$ref": "#/$defs/shape"}},
+        "lines": {"type": "array", "items": {"$ref": "#/$defs/line"}}
+      }
+    },
+    "shape": {
+      "oneOf": [
+        {"$ref": "#/$defs/rectangleShape"},
+        {"$ref": "#/$defs/rectangleContainerShape"}
+      ]
+    },
+    "rectangleShape": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "boundingBox"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "type": {"const": "rectangle"},
+        "boundingBox": {"$ref": "#/$defs/boundingBox"},
+        "style": {"$ref": "#/$defs/shapeStyle"},
+        "text": {"type": "string"},
+        "customData": {"$ref": "#/$defs/customData"},
+        "zIndex": {"type": "integer"}
+      }
+    },
+    "rectangleContainerShape": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "boundingBox"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "type": {"const": "rectangleContainer"},
+        "boundingBox": {"$ref": "#/$defs/boundingBox"},
+        "style": {"$ref": "#/$defs/containerStyle"},
+        "magnetize": {"type": "boolean"},
+        "containerTitle": {"$ref": "#/$defs/containerTitle"},
+        "customData": {"$ref": "#/$defs/customData"},
+        "zIndex": {"type": "integer"}
+      }
+    },
+    "boundingBox": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "w", "h"],
+      "properties": {
+        "x": {"type": "integer"},
+        "y": {"type": "integer"},
+        "w": {"type": "integer", "exclusiveMinimum": 0},
+        "h": {"type": "integer", "exclusiveMinimum": 0}
+      }
+    },
+    "shapeStyle": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fill": {"$ref": "#/$defs/colorFill"},
+        "stroke": {"$ref": "#/$defs/stroke"},
+        "rounding": {"type": "integer", "minimum": 0},
+        "textColor": {"$ref": "#/$defs/color"}
+      }
+    },
+    "containerStyle": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fill": {"$ref": "#/$defs/colorFill"},
+        "stroke": {"$ref": "#/$defs/stroke"},
+        "textColor": {"$ref": "#/$defs/color"}
+      }
+    },
+    "colorFill": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "color"],
+      "properties": {
+        "type": {"const": "color"},
+        "color": {"$ref": "#/$defs/color"}
+      }
+    },
+    "stroke": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "color": {"$ref": "#/$defs/color"},
+        "width": {"type": "integer", "minimum": 1},
+        "style": {"enum": ["solid", "dashed", "dotted"]}
+      }
+    },
+    "containerTitle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "properties": {"text": {"type": "string"}}
+    },
+    "customData": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "value"],
+        "properties": {
+          "key": {"type": "string"},
+          "value": {"type": "string"}
+        }
+      }
+    },
+    "line": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "lineType", "endpoint1", "endpoint2"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "lineType": {"const": "straight"},
+        "endpoint1": {"$ref": "#/$defs/shapeEndpoint"},
+        "endpoint2": {"$ref": "#/$defs/shapeEndpoint"},
+        "stroke": {"$ref": "#/$defs/stroke"},
+        "text": {"type": "array", "items": {"$ref": "#/$defs/lineText"}},
+        "zIndex": {"type": "integer"}
+      }
+    },
+    "shapeEndpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "style", "shapeId"],
+      "properties": {
+        "type": {"const": "shapeEndpoint"},
+        "style": {"enum": ["none", "arrow"]},
+        "shapeId": {"$ref": "#/$defs/id"},
+        "position": {"$ref": "#/$defs/relativePosition"}
+      }
+    },
+    "relativePosition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y"],
+      "properties": {
+        "x": {"type": "number", "minimum": 0, "maximum": 1},
+        "y": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    },
+    "lineText": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "position", "side"],
+      "properties": {
+        "text": {"type": "string"},
+        "position": {"type": "number", "minimum": 0, "maximum": 1},
+        "side": {"enum": ["top", "middle", "bottom"]}
+      }
+    }
+  }
+}

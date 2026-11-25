@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 2,
+  "risks": [
+    {
+      "id": "RISK-0101",
+      "category": "data-protection",
+      "statement": "Card data could leak through the payment adapter's logs.",
+      "likelihood": "medium",
+      "impact": "high",
+      "riskOwner": "customer-platform-team",
+      "reviewCadence": "quarterly",
+      "componentIds": [
+        "payment-adapter"
+      ],
+      "controlRefs": [
+        "policy/no-card-data-in-logs"
+      ]
+    }
+  ]
+}

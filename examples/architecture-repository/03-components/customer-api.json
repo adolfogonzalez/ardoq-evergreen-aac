@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 2,
+  "elements": [
+    {
+      "id": "api-gateway",
+      "name": "API Gateway",
+      "type": "Gateway",
+      "parentId": "customer-api",
+      "description": "Envoy edge proxy: routing, rate limits and TLS termination.",
+      "technologies": [
+        {
+          "name": "Envoy"
+        }
+      ],
+      "relationships": [
+        {
+          "target": "order-controller",
+          "typeId": "Uses"
+        }
+      ]
+    },
+    {
+      "id": "order-controller",
+      "name": "Order Controller",
+      "type": "Controller",
+      "parentId": "customer-api",
+      "description": "Handles order placement and history requests.",
+      "relationships": [
+        {
+          "target": "customer-database",
+          "typeId": "Uses"
+        },
+        {
+          "target": "order-cache",
+          "typeId": "Uses"
+        }
+      ],
+      "technologies": [
+        {
+          "name": "FastAPI"
+        }
+      ]
+    },
+    {
+      "id": "payment-adapter",
+      "name": "Payment Adapter",
+      "type": "Adapter",
+      "parentId": "customer-api",
+      "description": "Calls the payment provider's card API.",
+      "relationships": [
+        {
+          "target": "payment-provider",
+          "typeId": "Uses"
+        }
+      ]
+    },
+    {
+      "id": "order-cache",
+      "name": "Order Cache",
+      "type": "Cache",
+      "parentId": "customer-api",
+      "description": "Redis cache for order history reads.",
+      "technologies": [
+        {
+          "name": "Redis"
+        }
+      ]
+    }
+  ]
+}

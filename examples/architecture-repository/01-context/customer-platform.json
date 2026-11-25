@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 2,
+  "elements": [
+    {
+      "id": "customer",
+      "name": "Customer",
+      "type": "Person",
+      "description": "A retail customer using the online channels.",
+      "relationships": [
+        {
+          "target": "customer-portal",
+          "typeId": "Uses"
+        }
+      ]
+    },
+    {
+      "id": "customer-platform",
+      "name": "Customer Platform",
+      "type": "Software System",
+      "description": "Lets customers browse, order and track purchases.",
+      "implementsPattern": {
+        "id": "three-tier-web",
+        "roleBindings": {
+          "customer-portal": "web_frontend",
+          "customer-api": "application",
+          "customer-database": "database"
+        }
+      }
+    },
+    {
+      "id": "payment-provider",
+      "name": "Payment Provider",
+      "type": "External System",
+      "description": "Third-party card payment processor.",
+      "external": true
+    }
+  ]
+}

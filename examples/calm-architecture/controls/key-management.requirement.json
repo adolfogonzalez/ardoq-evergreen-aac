@@ -1,0 +1,5 @@
+{
+  "control-id": "CCC.Core.CN11",
+  "name": "Protect encryption keys",
+  "description": "Customer-managed keys live in a managed HSM-backed key vault and rotate yearly."
+}

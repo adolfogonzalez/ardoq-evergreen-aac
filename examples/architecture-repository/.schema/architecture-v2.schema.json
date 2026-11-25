@@ -1,0 +1,1229 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ardoq-sync:architecture:schema-version-2",
+  "title": "ardoq-sync architecture declarations, schema version 2",
+  "description": "One declaration file of a modular architecture repository, or a single-file schema version 2 manifest, in JSON or YAML. Which lists a folder accepts is checked by the loader; this schema closes every object so an editor flags an unknown or misspelt key as it is typed.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": 2,
+      "description": "Required in JSON and in single-file manifests; a modular YAML file may leave it out."
+    },
+    "components": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "#/$defs/element"
+      }
+    },
+    "elements": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "#/$defs/element"
+      }
+    },
+    "deployments": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "#/$defs/deployment"
+      }
+    },
+    "risks": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/risk"
+      }
+    },
+    "policyExceptions": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "#/$defs/policyException"
+      }
+    },
+    "interfaces": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "#/$defs/interface"
+      }
+    },
+    "technologies": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "#/$defs/catalogTechnology"
+      }
+    },
+    "policies": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "#/$defs/policy"
+      }
+    }
+  },
+  "$defs": {
+    "elementId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"
+    },
+    "referenceType": {
+      "description": "An Ardoq reference type: a numeric ID or a non-blank label.",
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "\\S"
+        }
+      ]
+    },
+    "isoDate": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "YYYY-MM-DD, quoted in YAML or not."
+    },
+    "relationship": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "typeId"
+      ],
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/elementId"
+        },
+        "typeId": {
+          "$ref": "#/$defs/referenceType"
+        }
+      }
+    },
+    "technology": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+/-]{0,99}$"
+        },
+        "cpe": {
+          "type": "string",
+          "pattern": "^cpe:2\\.3:[aho*-]:[^:\\s]+:[^:\\s]+(:[^\\s]*)?$"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        }
+      }
+    },
+    "nfr": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tier": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3
+        },
+        "rtoMinutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 525600
+        },
+        "rpoMinutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 525600
+        },
+        "backupRetentionDays": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3650
+        },
+        "multiZone": {
+          "type": "boolean"
+        },
+        "encryptionAtRest": {
+          "type": "boolean"
+        },
+        "encryptionInTransit": {
+          "type": "boolean"
+        },
+        "monitored": {
+          "type": "boolean"
+        }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "description": "DeploymentNode and InfrastructureNode only: the discovered resource the node is.",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "resourceId"
+      ],
+      "properties": {
+        "provider": {
+          "enum": [
+            "aws",
+            "azure",
+            "gcp",
+            "oci",
+            "vmware"
+          ]
+        },
+        "resourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "pattern": "^[^\\x00-\\x1f\\x7f]*\\S[^\\x00-\\x1f\\x7f]*$"
+        },
+        "resourceType": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$"
+        },
+        "properties": {
+          "type": "object",
+          "maxProperties": 50,
+          "propertyNames": {
+            "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$"
+          },
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "threatModelComponent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project",
+        "component"
+      ],
+      "properties": {
+        "project": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$"
+        },
+        "component": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$"
+        }
+      }
+    },
+    "implementsPattern": {
+      "type": "object",
+      "description": "Context and Container elements only: the reference pattern the solution implements.",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "roleBindings"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/elementId"
+        },
+        "roleBindings": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 1000,
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          }
+        }
+      }
+    },
+    "element": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/elementId"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000,
+          "pattern": "\\S"
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000,
+          "pattern": "\\S",
+          "description": "Mapped to an Ardoq component type through TYPE_REGISTRY."
+        },
+        "description": {
+          "type": "string"
+        },
+        "parentId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/elementId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fields": {
+          "type": "object",
+          "description": "Attributes passed through to Ardoq fields by ATTRIBUTE_REGISTRY; open by design."
+        },
+        "relationships": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/relationship"
+          }
+        },
+        "technologies": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/technology"
+          }
+        },
+        "knownVulnerabilities": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "string",
+            "pattern": "^CVE-\\d{4}-\\d{4,7}$"
+          }
+        },
+        "c4Level": {
+          "enum": [
+            "Context",
+            "Container",
+            "Component",
+            "Code",
+            "DeploymentNode",
+            "InfrastructureNode"
+          ]
+        },
+        "nfr": {
+          "$ref": "#/$defs/nfr"
+        },
+        "external": {
+          "type": "boolean"
+        },
+        "exposure": {
+          "enum": [
+            "internal",
+            "partner",
+            "public"
+          ]
+        },
+        "runtime": {
+          "$ref": "#/$defs/runtime"
+        },
+        "repositories": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+          }
+        },
+        "threatModelComponents": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/threatModelComponent"
+          }
+        },
+        "implementsPattern": {
+          "$ref": "#/$defs/implementsPattern"
+        },
+        "aiGovernance": {
+          "$ref": "#/$defs/aiGovernance"
+        },
+        "rotation": {
+          "$ref": "#/$defs/rotation"
+        }
+      }
+    },
+    "deployment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "elementId",
+        "nodeId"
+      ],
+      "properties": {
+        "elementId": {
+          "$ref": "#/$defs/elementId"
+        },
+        "nodeId": {
+          "$ref": "#/$defs/elementId"
+        },
+        "typeId": {
+          "$ref": "#/$defs/referenceType"
+        }
+      }
+    },
+    "interface": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "elementId",
+        "kind",
+        "exposure",
+        "protocol"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/elementId"
+        },
+        "elementId": {
+          "$ref": "#/$defs/elementId"
+        },
+        "kind": {
+          "enum": [
+            "api",
+            "event",
+            "protocol"
+          ]
+        },
+        "exposure": {
+          "enum": [
+            "internal",
+            "partner",
+            "public"
+          ]
+        },
+        "protocol": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+/:()-]{0,63}$"
+        },
+        "authentication": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+/:()-]{0,63}$"
+        },
+        "specPath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "tlp": {
+          "enum": [
+            "CLEAR",
+            "GREEN",
+            "AMBER",
+            "AMBER+STRICT",
+            "RED"
+          ]
+        }
+      }
+    },
+    "riskException": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reason",
+        "expires",
+        "approvedBy"
+      ],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "pattern": "\\S"
+        },
+        "expires": {
+          "$ref": "#/$defs/isoDate"
+        },
+        "approvedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "\\S"
+        }
+      }
+    },
+    "risk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "category",
+        "statement",
+        "likelihood",
+        "impact",
+        "riskOwner",
+        "reviewCadence",
+        "componentIds"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9]{0,15}-\\d{1,6}$"
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "\\S"
+        },
+        "statement": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "pattern": "\\S"
+        },
+        "likelihood": {
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ]
+        },
+        "impact": {
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ]
+        },
+        "riskOwner": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "\\S"
+        },
+        "reviewCadence": {
+          "enum": [
+            "monthly",
+            "quarterly",
+            "semi-annual",
+            "annual"
+          ]
+        },
+        "componentIds": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/elementId"
+          }
+        },
+        "controlRefs": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "\\S"
+          }
+        },
+        "exception": {
+          "$ref": "#/$defs/riskException"
+        }
+      }
+    },
+    "policyException": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rule",
+        "reason",
+        "expires",
+        "approvedBy"
+      ],
+      "properties": {
+        "rule": {
+          "$ref": "#/$defs/elementId"
+        },
+        "elementId": {
+          "$ref": "#/$defs/elementId"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "pattern": "\\S"
+        },
+        "expires": {
+          "$ref": "#/$defs/isoDate"
+        },
+        "approvedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "pattern": "\\S"
+        }
+      }
+    },
+    "catalogTechnology": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "status"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+/-]{0,99}$"
+        },
+        "status": {
+          "enum": [
+            "approved",
+            "deprecated",
+            "prohibited"
+          ]
+        },
+        "cpe": {
+          "type": "string",
+          "pattern": "^cpe:2\\.3:[aho*-]:[^:\\s]+:[^:\\s]+(:[^\\s]*)?$"
+        },
+        "replacement": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+/-]{0,99}$"
+        },
+        "owner": {
+          "description": "The team, person or e-mail address that owns the technology.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._@+/-]{0,99}$"
+        },
+        "trmp": {
+          "description": "The Technology Product key (TRMPnnnnn) the CMDB gives the standard; the canonical model joins the standard to its ServiceNow product by it.",
+          "type": "string",
+          "pattern": "^[Tt][Rr][Mm][Pp][0-9]{5,}$"
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    },
+    "policy": {
+      "description": "A policy rule override; the keys besides id, description, kind, severity and enabled are the rule's parameters.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "description",
+            "kind"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/elementId"
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "kind": {
+              "const": "c4-structure"
+            },
+            "severity": {
+              "enum": [
+                "error",
+                "warning"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "requireContainerContext": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "description",
+            "kind"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/elementId"
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "kind": {
+              "const": "naming-standards"
+            },
+            "severity": {
+              "enum": [
+                "error",
+                "warning"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "description",
+            "kind"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/elementId"
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "kind": {
+              "const": "approved-technology"
+            },
+            "severity": {
+              "enum": [
+                "error",
+                "warning"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "blockStatuses": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "deprecated",
+                  "prohibited"
+                ]
+              }
+            },
+            "requireCatalogued": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "description",
+            "kind"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/elementId"
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "kind": {
+              "const": "interface-security"
+            },
+            "severity": {
+              "enum": [
+                "error",
+                "warning"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "exposures": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "partner",
+                  "public"
+                ]
+              }
+            },
+            "requireAuthentication": {
+              "type": "boolean"
+            },
+            "requireSpec": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "description",
+            "kind"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/elementId"
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "kind": {
+              "const": "nfr-resiliency"
+            },
+            "severity": {
+              "enum": [
+                "error",
+                "warning"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "tiers": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  1,
+                  2,
+                  3
+                ]
+              }
+            },
+            "riskImpacts": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "high",
+                  "critical"
+                ]
+              }
+            },
+            "requires": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "multiZone",
+                  "encryptionAtRest",
+                  "encryptionInTransit",
+                  "monitored",
+                  "backup"
+                ]
+              }
+            },
+            "minBackupRetentionDays": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3650
+            },
+            "checkRecoveryObjectives": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "description",
+            "kind"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/elementId"
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "kind": {
+              "const": "adr-completeness"
+            },
+            "severity": {
+              "enum": [
+                "error",
+                "warning"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "requireElements": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "description",
+            "kind"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/elementId"
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "kind": {
+              "const": "pattern-conformance"
+            },
+            "severity": {
+              "enum": [
+                "error",
+                "warning"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "patternsDir": {
+              "type": "string",
+              "minLength": 1
+            },
+            "enforceOnTiers": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  1,
+                  2,
+                  3
+                ]
+              }
+            },
+            "blockStatuses": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "draft",
+                  "deprecated",
+                  "retired"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "description",
+            "kind"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/elementId"
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "kind": {
+              "const": "ai-governance"
+            },
+            "severity": {
+              "enum": [
+                "error",
+                "warning"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "guardrailTiers": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "Unacceptable",
+                  "High",
+                  "Medium",
+                  "Low"
+                ]
+              }
+            },
+            "humanInTheLoopTiers": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "Unacceptable",
+                  "High",
+                  "Medium",
+                  "Low"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "description",
+            "kind"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/elementId"
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "kind": {
+              "const": "workload-rotation"
+            },
+            "severity": {
+              "enum": [
+                "error",
+                "warning"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "tiers": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  1,
+                  2,
+                  3
+                ]
+              }
+            },
+            "maxRotationIntervalDaysByTier": {
+              "type": "object",
+              "additionalProperties": false,
+              "minProperties": 1,
+              "properties": {
+                "tier1": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3650
+                },
+                "tier2": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3650
+                },
+                "tier3": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3650
+                }
+              }
+            },
+            "allowedGranularities": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "region",
+                  "site",
+                  "host"
+                ]
+              }
+            },
+            "tier1Granularities": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "region",
+                  "site",
+                  "host"
+                ]
+              }
+            },
+            "minSoakHours": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 8760
+            },
+            "requireAlternateTarget": {
+              "type": "boolean"
+            }
+          }
+        }
+      ]
+    },
+    "aiGovernance": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "aiSystemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "\\S"
+        },
+        "modelProductTrmp": {
+          "type": "string",
+          "pattern": "^TRMP[0-9]{5,}$"
+        },
+        "aiRiskTier": {
+          "enum": [
+            "Unacceptable",
+            "High",
+            "Medium",
+            "Low"
+          ]
+        },
+        "approvalStatus": {
+          "enum": [
+            "Approved",
+            "Pending",
+            "Rejected",
+            "Unapproved"
+          ]
+        },
+        "guardrailsRequired": {
+          "type": "boolean"
+        },
+        "humanInTheLoop": {
+          "type": "boolean"
+        },
+        "groundingDatasets": {
+          "type": "array",
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/elementId"
+          }
+        },
+        "mcpServers": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "authentication"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "pattern": "\\S"
+              },
+              "authentication": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+/:()-]{0,63}$"
+              },
+              "elementId": {
+                "$ref": "#/$defs/elementId"
+              }
+            }
+          }
+        }
+      }
+    },
+    "rotation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rotationGranularity",
+        "maxRotationIntervalDays"
+      ],
+      "properties": {
+        "rotationGranularity": {
+          "enum": [
+            "region",
+            "site",
+            "host"
+          ]
+        },
+        "maxRotationIntervalDays": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3650
+        },
+        "minSoakHours": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8760
+        },
+        "rotationTargets": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/elementId"
+          }
+        }
+      }
+    }
+  }
+}

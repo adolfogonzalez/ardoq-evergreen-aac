@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 2,
+  "elements": [
+    {
+      "id": "customer-portal",
+      "name": "Customer Portal",
+      "type": "Web Application",
+      "parentId": "customer-platform",
+      "description": "Single-page web front end.",
+      "technologies": [
+        {
+          "name": "nginx"
+        }
+      ],
+      "exposure": "public",
+      "relationships": [
+        {
+          "target": "customer-api",
+          "typeId": "Uses"
+        }
+      ]
+    },
+    {
+      "id": "customer-api",
+      "name": "Customer API",
+      "type": "API",
+      "parentId": "customer-platform",
+      "description": "REST API behind the portal.",
+      "technologies": [
+        {
+          "name": "Python",
+          "version": "3.12"
+        }
+      ],
+      "nfr": {
+        "tier": 1,
+        "rtoMinutes": 60,
+        "rpoMinutes": 15
+      },
+      "rotation": {
+        "rotationGranularity": "site",
+        "maxRotationIntervalDays": 180,
+        "minSoakHours": 4,
+        "rotationTargets": [
+          "prod-eu-west"
+        ]
+      },
+      "exposure": "public",
+      "implementsPattern": {
+        "id": "resilient-web-api",
+        "roleBindings": {
+          "api-gateway": "api_gateway",
+          "order-controller": "app_service",
+          "order-cache": "cache",
+          "customer-database": "database"
+        }
+      }
+    },
+    {
+      "id": "customer-database",
+      "name": "Customer Database",
+      "type": "Database",
+      "parentId": "customer-platform",
+      "description": "Customer and order records.",
+      "fields": {
+        "Data Sensitivity": "Confidential"
+      },
+      "technologies": [
+        {
+          "name": "PostgreSQL",
+          "cpe": "cpe:2.3:a:postgresql:postgresql:16.4:*:*:*:*:*:*:*",
+          "version": "16.4"
+        }
+      ],
+      "nfr": {
+        "tier": 1,
+        "rtoMinutes": 60,
+        "rpoMinutes": 5,
+        "encryptionAtRest": true
+      }
+    }
+  ]
+}

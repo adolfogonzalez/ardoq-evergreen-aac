@@ -1,0 +1,23 @@
+{
+  "$schema": "https://calm.finos.org/release/1.3/meta/decorators.json",
+  "unique-id": "security-db",
+  "type": "ardoq-sync/security",
+  "target": [
+    "architectures/payments.calm.json"
+  ],
+  "target-type": [
+    "architecture"
+  ],
+  "applies-to": [
+    "payments-db"
+  ],
+  "data": {
+    "technologies": [
+      {
+        "name": "PostgreSQL",
+        "cpe": "cpe:2.3:a:postgresql:postgresql:16.4:*:*:*:*:*:*:*",
+        "version": "16.4"
+      }
+    ]
+  }
+}

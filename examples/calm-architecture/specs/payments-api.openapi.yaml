@@ -1,0 +1,11 @@
+openapi: 3.0.3
+info:
+  title: Payments API
+  version: 1.0.0
+paths:
+  /payments:
+    post:
+      summary: Submit a card payment
+      responses:
+        "202":
+          description: Accepted

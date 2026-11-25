@@ -1,0 +1,17 @@
+{
+  "$schema": "https://calm.finos.org/release/1.3/meta/decorators.json",
+  "unique-id": "governance-card-network",
+  "type": "ardoq-sync/governance",
+  "target": [
+    "architectures/card-network.calm.json"
+  ],
+  "target-type": [
+    "architecture"
+  ],
+  "applies-to": [
+    "card-network"
+  ],
+  "data": {
+    "external": true
+  }
+}

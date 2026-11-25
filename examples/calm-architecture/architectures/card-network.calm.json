@@ -1,0 +1,20 @@
+{
+  "$schema": "https://calm.finos.org/release/1.3/meta/calm.json",
+  "$id": "https://architecture.example.com/payments/card-network.calm.json",
+  "nodes": [
+    {
+      "unique-id": "card-network",
+      "node-type": "system",
+      "name": "Card Network",
+      "description": "The card scheme that authorises payments; run by a partner.",
+      "interfaces": [
+        {
+          "unique-id": "card-auth",
+          "definition-url": "specs/card-network.openapi.yaml",
+          "config": {}
+        }
+      ]
+    }
+  ],
+  "relationships": []
+}

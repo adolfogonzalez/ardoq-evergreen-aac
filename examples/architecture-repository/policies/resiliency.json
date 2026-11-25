@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 2,
+  "policies": [
+    {
+      "id": "critical-systems-resilient",
+      "description": "Critical systems must be multi-zone, encrypted, monitored and backed up.",
+      "kind": "nfr-resiliency",
+      "tiers": [1],
+      "riskImpacts": ["critical"],
+      "requires": ["multiZone", "encryptionAtRest", "encryptionInTransit", "monitored", "backup"],
+      "minBackupRetentionDays": 7
+    },
+    {
+      "id": "decisions-name-their-scope",
+      "description": "Accepted decisions name the elements they affect.",
+      "kind": "adr-completeness",
+      "requireElements": true
+    },
+    {
+      "id": "pattern-compliance",
+      "description": "Critical solutions must conform to an approved Reference Architecture pattern.",
+      "kind": "pattern-conformance",
+      "enforceOnTiers": [1]
+    }
+  ]
+}

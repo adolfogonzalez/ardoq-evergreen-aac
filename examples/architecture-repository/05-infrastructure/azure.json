@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 2,
+  "elements": [
+    {
+      "id": "azure-postgres-flexible",
+      "name": "Azure Database for PostgreSQL Flexible Server",
+      "type": "Managed Database",
+      "parentId": "prod-eu-west",
+      "nfr": {
+        "tier": 1,
+        "multiZone": true,
+        "encryptionAtRest": true,
+        "encryptionInTransit": true,
+        "monitored": true,
+        "backupRetentionDays": 35,
+        "rtoMinutes": 30,
+        "rpoMinutes": 5
+      },
+      "runtime": {
+        "provider": "azure",
+        "resourceId": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-customer-prod/providers/Microsoft.DBforPostgreSQL/flexibleServers/psql-customer-prod",
+        "resourceType": "microsoft.dbforpostgresql/flexibleservers"
+      }
+    }
+  ]
+}

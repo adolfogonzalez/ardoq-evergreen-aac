@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 2,
+  "interfaces": [
+    {
+      "id": "customer-rest-api",
+      "elementId": "customer-api",
+      "kind": "api",
+      "exposure": "public",
+      "protocol": "HTTPS",
+      "authentication": "OAuth2",
+      "specPath": "07-interfaces/customer-api.openapi.yaml",
+      "tlp": "GREEN"
+    },
+    {
+      "id": "customer-web",
+      "elementId": "customer-portal",
+      "kind": "protocol",
+      "exposure": "public",
+      "protocol": "HTTPS",
+      "authentication": "OIDC",
+      "tlp": "CLEAR"
+    },
+    {
+      "id": "payment-card-api",
+      "elementId": "payment-provider",
+      "kind": "api",
+      "exposure": "partner",
+      "protocol": "HTTPS",
+      "authentication": "mTLS",
+      "specPath": "07-interfaces/payment-provider.openapi.yaml"
+    }
+  ]
+}

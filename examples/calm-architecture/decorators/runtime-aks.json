@@ -1,0 +1,19 @@
+{
+  "$schema": "https://calm.finos.org/release/1.3/meta/decorators.json",
+  "unique-id": "runtime-aks",
+  "type": "ardoq-sync/runtime",
+  "target": [
+    "architectures/payments.calm.json"
+  ],
+  "target-type": [
+    "architecture"
+  ],
+  "applies-to": [
+    "aks-prod"
+  ],
+  "data": {
+    "provider": "azure",
+    "resourceId": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-payments-prod/providers/Microsoft.ContainerService/managedClusters/aks-payments-prod",
+    "resourceType": "microsoft.containerservice/managedclusters"
+  }
+}

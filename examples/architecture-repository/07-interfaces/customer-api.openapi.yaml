@@ -1,0 +1,11 @@
+openapi: 3.1.0
+info:
+  title: Customer API
+  version: 1.0.0
+paths:
+  /orders:
+    get:
+      summary: List the signed-in customer's orders
+      responses:
+        "200":
+          description: Orders

@@ -1,0 +1,8 @@
+{
+  "pinnedUrls": [
+    {
+      "url": "https://standards.example.com/payments/key-management",
+      "path": "controls/key-management.requirement.json"
+    }
+  ]
+}

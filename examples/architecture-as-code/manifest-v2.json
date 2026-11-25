@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 2,
+  "components": [
+    {
+      "id": "customer-portal",
+      "name": "Customer Portal",
+      "type": "Application",
+      "description": "Example application component.",
+      "fields": {
+        "Lifecycle": "Active"
+      },
+      "technologies": [
+        {
+          "name": "Apache Log4j",
+          "cpe": "cpe:2.3:a:apache:log4j:2.17.1:*:*:*:*:*:*:*",
+          "version": "2.17.1"
+        },
+        {
+          "name": "nginx"
+        }
+      ]
+    },
+    {
+      "id": "customer-database",
+      "name": "Customer Database",
+      "type": "Database",
+      "description": "Example data store.",
+      "parentId": "customer-portal",
+      "fields": {
+        "Data Sensitivity": "Confidential"
+      },
+      "technologies": [
+        {
+          "name": "PostgreSQL",
+          "cpe": "cpe:2.3:a:postgresql:postgresql:16.4:*:*:*:*:*:*:*",
+          "version": "16.4"
+        }
+      ],
+      "knownVulnerabilities": []
+    }
+  ],
+  "risks": [
+    {
+      "id": "RISK-0001",
+      "category": "data-protection",
+      "statement": "Exposure of confidential customer records through the portal.",
+      "likelihood": "medium",
+      "impact": "critical",
+      "riskOwner": "customer-platform-team",
+      "reviewCadence": "quarterly",
+      "componentIds": ["customer-portal", "customer-database"],
+      "controlRefs": ["policy/encryption-at-rest", "runbooks/credential-rotation"]
+    },
+    {
+      "id": "RISK-0002",
+      "category": "platform-resilience",
+      "statement": "Loss of the primary database region degrades the portal.",
+      "likelihood": "low",
+      "impact": "medium",
+      "riskOwner": "customer-platform-team",
+      "reviewCadence": "annual",
+      "componentIds": ["customer-database"]
+    }
+  ]
+}

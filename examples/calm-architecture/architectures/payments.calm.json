@@ -1,0 +1,348 @@
+{
+  "$schema": "https://calm.finos.org/release/1.3/meta/calm.json",
+  "$id": "https://architecture.example.com/payments/payments.calm.json",
+  "nodes": [
+    {
+      "unique-id": "customer",
+      "node-type": "actor",
+      "name": "Customer",
+      "description": "A card holder paying for an order."
+    },
+    {
+      "unique-id": "payments-platform",
+      "node-type": "system",
+      "name": "Payments Platform",
+      "description": "Takes card payments and records them."
+    },
+    {
+      "unique-id": "payments-gateway",
+      "node-type": "service",
+      "name": "Payments Gateway",
+      "description": "Public API gateway in front of the payments service.",
+      "interfaces": [
+        {
+          "unique-id": "gateway-https",
+          "definition-url": "specs/payments-api.openapi.yaml",
+          "config": {}
+        }
+      ]
+    },
+    {
+      "unique-id": "payments-api",
+      "node-type": "service",
+      "name": "Payments API",
+      "description": "Authorises, captures and records card payments.",
+      "interfaces": [
+        {
+          "unique-id": "api-http",
+          "type": "host-port-interface",
+          "name": "Payments service port",
+          "host": "payments-api.payments.svc.cluster.local",
+          "port": 8080
+        }
+      ]
+    },
+    {
+      "unique-id": "payments-cache",
+      "node-type": "service",
+      "name": "Payments Cache",
+      "description": "Idempotency keys and recent authorisations.",
+      "interfaces": [
+        {
+          "unique-id": "cache-tcp",
+          "type": "host-port-interface",
+          "host": "payments-cache.payments.svc.cluster.local",
+          "port": 6379,
+          "protocol": "TCP"
+        }
+      ]
+    },
+    {
+      "unique-id": "payments-db",
+      "node-type": "database",
+      "name": "Payments Database",
+      "description": "Payment and refund records.",
+      "interfaces": [
+        {
+          "unique-id": "db-jdbc",
+          "type": "host-port-interface",
+          "host": "psql-payments-prod.postgres.database.azure.com",
+          "port": 5432
+        }
+      ]
+    },
+    {
+      "unique-id": "prod-eu-west",
+      "node-type": "environment",
+      "name": "Production EU West",
+      "description": "The production environment in West Europe."
+    },
+    {
+      "unique-id": "aks-prod",
+      "node-type": "kubernetes-cluster",
+      "name": "AKS Payments Production",
+      "description": "Zone-redundant Kubernetes cluster running the payments services.",
+      "controls": {
+        "data-in-transit": {
+          "description": "Traffic to and inside the cluster is encrypted.",
+          "requirements": [
+            {
+              "requirement-url": "https://ccc.finos.org/catalogs/core/core/controls/v2025.10/CCC.Core.CN01",
+              "config": {}
+            }
+          ]
+        },
+        "data-at-rest": {
+          "description": "Node disks and persistent volumes are encrypted.",
+          "requirements": [
+            {
+              "requirement-url": "https://ccc.finos.org/catalogs/core/core/controls/v2025.10/CCC.Core.CN02",
+              "config": {}
+            }
+          ]
+        },
+        "access-logging": {
+          "description": "Control-plane and workload access is logged.",
+          "requirements": [
+            {
+              "requirement-url": "https://ccc.finos.org/catalogs/core/core/controls/v2025.10/CCC.Core.CN04",
+              "config": {}
+            }
+          ]
+        },
+        "zone-redundancy": {
+          "description": "The cluster spans three availability zones.",
+          "requirements": [
+            {
+              "requirement-url": "https://ccc.finos.org/catalogs/core/core/controls/v2025.10/CCC.Core.CN08",
+              "config": {}
+            }
+          ]
+        },
+        "backups": {
+          "description": "Cluster state and volumes are backed up.",
+          "requirements": [
+            {
+              "requirement-url": "https://ccc.finos.org/catalogs/core/core/controls/v2025.10/CCC.Core.CN14",
+              "config-url": "controls/backup-35-days.config.json"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "unique-id": "sql-prod",
+      "node-type": "managed-database",
+      "name": "PostgreSQL Flexible Server Payments Production",
+      "description": "Zone-redundant managed PostgreSQL server.",
+      "controls": {
+        "data-in-transit": {
+          "description": "Connections require TLS.",
+          "requirements": [
+            {
+              "requirement-url": "https://ccc.finos.org/catalogs/core/core/controls/v2025.10/CCC.Core.CN01",
+              "config": {}
+            }
+          ]
+        },
+        "data-at-rest": {
+          "description": "Storage is encrypted with a customer-managed key.",
+          "requirements": [
+            {
+              "requirement-url": "https://ccc.finos.org/catalogs/core/core/controls/v2025.10/CCC.Core.CN02",
+              "config": {}
+            },
+            {
+              "requirement-url": "https://standards.example.com/payments/key-management",
+              "config": {}
+            }
+          ]
+        },
+        "access-logging": {
+          "description": "Connections and changes are logged.",
+          "requirements": [
+            {
+              "requirement-url": "https://ccc.finos.org/catalogs/core/core/controls/v2025.10/CCC.Core.CN04",
+              "config": {}
+            }
+          ]
+        },
+        "zone-redundancy": {
+          "description": "A standby replica runs in another zone.",
+          "requirements": [
+            {
+              "requirement-url": "https://ccc.finos.org/catalogs/core/core/controls/v2025.10/CCC.Core.CN08",
+              "config": {}
+            }
+          ]
+        },
+        "backups": {
+          "description": "Point-in-time restore for 35 days.",
+          "requirements": [
+            {
+              "requirement-url": "https://ccc.finos.org/catalogs/core/core/controls/v2025.10/CCC.Core.CN14",
+              "config": {
+                "backupRetentionDays": 35
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "unique-id": "payments-vnet",
+      "node-type": "network",
+      "name": "Payments Virtual Network",
+      "description": "Private network the cluster and the database share."
+    }
+  ],
+  "relationships": [
+    {
+      "unique-id": "customer-uses-gateway",
+      "description": "Pays for an order.",
+      "relationship-type": {
+        "interacts": {
+          "actor": "customer",
+          "nodes": ["payments-gateway"]
+        }
+      }
+    },
+    {
+      "unique-id": "gateway-to-api",
+      "description": "Forwards authorised requests.",
+      "protocol": "HTTPS",
+      "relationship-type": {
+        "connects": {
+          "source": {"node": "payments-gateway"},
+          "destination": {"node": "payments-api", "interfaces": ["api-http"]}
+        }
+      }
+    },
+    {
+      "unique-id": "api-to-cache",
+      "description": "Reads and writes idempotency keys.",
+      "protocol": "TCP",
+      "relationship-type": {
+        "connects": {
+          "source": {"node": "payments-api"},
+          "destination": {"node": "payments-cache", "interfaces": ["cache-tcp"]}
+        }
+      }
+    },
+    {
+      "unique-id": "api-to-db",
+      "description": "Records payments.",
+      "protocol": "JDBC",
+      "relationship-type": {
+        "connects": {
+          "source": {"node": "payments-api"},
+          "destination": {"node": "payments-db", "interfaces": ["db-jdbc"]}
+        }
+      }
+    },
+    {
+      "unique-id": "api-to-card-network",
+      "description": "Requests card authorisations.",
+      "protocol": "mTLS",
+      "relationship-type": {
+        "connects": {
+          "source": {"node": "payments-api"},
+          "destination": {"node": "card-network", "interfaces": ["card-auth"]}
+        }
+      },
+      "controls": {
+        "network-segmentation": {
+          "description": "Card traffic leaves through the payments egress only.",
+          "requirements": [
+            {
+              "requirement-url": "controls/payments-segmentation.requirement.json",
+              "config": {
+                "egress": "payments-egress"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "unique-id": "platform-composition",
+      "description": "Containers composed into the Payments Platform system.",
+      "relationship-type": {
+        "composed-of": {
+          "container": "payments-platform",
+          "nodes": ["payments-gateway", "payments-api", "payments-cache", "payments-db"]
+        }
+      }
+    },
+    {
+      "unique-id": "environment-composition",
+      "description": "Runtime infrastructure composed into Production EU West.",
+      "relationship-type": {
+        "composed-of": {
+          "container": "prod-eu-west",
+          "nodes": ["aks-prod", "sql-prod", "payments-vnet"]
+        }
+      }
+    },
+    {
+      "unique-id": "aks-hosting",
+      "description": "Payments services deployed in AKS Payments Production.",
+      "relationship-type": {
+        "deployed-in": {
+          "container": "aks-prod",
+          "nodes": ["payments-gateway", "payments-api", "payments-cache"]
+        }
+      }
+    },
+    {
+      "unique-id": "sql-hosting",
+      "description": "Payments Database deployed on PostgreSQL Flexible Server.",
+      "relationship-type": {
+        "deployed-in": {
+          "container": "sql-prod",
+          "nodes": ["payments-db"]
+        }
+      }
+    }
+  ],
+  "flows": [
+    {
+      "unique-id": "card-payment",
+      "name": "Card payment",
+      "description": "A customer pays by card and the payment is recorded.",
+      "transitions": [
+        {
+          "relationship-unique-id": "customer-uses-gateway",
+          "sequence-number": 1,
+          "description": "Submit the card payment"
+        },
+        {
+          "relationship-unique-id": "gateway-to-api",
+          "sequence-number": 2,
+          "description": "Forward the authenticated request"
+        },
+        {
+          "relationship-unique-id": "api-to-card-network",
+          "sequence-number": 3,
+          "description": "Request authorisation"
+        },
+        {
+          "relationship-unique-id": "api-to-db",
+          "sequence-number": 4,
+          "description": "Record the authorised payment"
+        }
+      ],
+      "controls": {
+        "transport-encryption": {
+          "description": "Every hop of the payment is encrypted.",
+          "requirements": [
+            {
+              "requirement-url": "https://ccc.finos.org/catalogs/core/core/controls/v2025.10/CCC.Core.CN01",
+              "config": {}
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

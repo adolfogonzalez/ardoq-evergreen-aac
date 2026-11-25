@@ -1,0 +1,23 @@
+{
+  "$schema": "https://calm.finos.org/release/1.3/meta/decorators.json",
+  "unique-id": "pattern-binding-payments",
+  "type": "ardoq-sync/pattern-binding",
+  "target": [
+    "architectures/payments.calm.json"
+  ],
+  "target-type": [
+    "architecture"
+  ],
+  "applies-to": [
+    "payments-platform"
+  ],
+  "data": {
+    "id": "resilient-web-api",
+    "roleBindings": {
+      "payments-gateway": "api_gateway",
+      "payments-api": "app_service",
+      "payments-cache": "cache",
+      "payments-db": "database"
+    }
+  }
+}

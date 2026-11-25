@@ -1,0 +1,9 @@
+{
+  "unique-id": "observability-payments-api",
+  "type": "observability",
+  "target": ["architectures/payments.calm.json"],
+  "applies-to": ["payments-api"],
+  "data": {
+    "dashboard": "payments-overview"
+  }
+}

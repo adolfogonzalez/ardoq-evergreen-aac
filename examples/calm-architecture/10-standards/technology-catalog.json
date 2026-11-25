@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 2,
+  "technologies": [
+    {
+      "name": "Envoy",
+      "status": "approved",
+      "owner": "platform-team"
+    },
+    {
+      "name": "NGINX",
+      "status": "approved",
+      "owner": "platform-team"
+    },
+    {
+      "name": "FastAPI",
+      "status": "approved",
+      "owner": "platform-team"
+    },
+    {
+      "name": "Redis",
+      "status": "approved",
+      "owner": "data-team"
+    },
+    {
+      "name": "PostgreSQL",
+      "status": "approved",
+      "cpe": "cpe:2.3:a:postgresql:postgresql:*:*:*:*:*:*:*:*",
+      "owner": "data-team",
+      "trmp": "TRMP00108"
+    }
+  ]
+}
