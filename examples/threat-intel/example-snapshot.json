@@ -1,0 +1,36 @@
+{
+  "category": "threat_intel",
+  "content": {
+    "componentsConsidered": 0,
+    "errors": [],
+    "exposures": [],
+    "generatedAt": "2026-11-01T00:00:00+00:00",
+    "links": [],
+    "objects": [
+      {
+        "attributes": {
+          "exploitation_state": "None"
+        },
+        "cpes": [
+          "cpe:2.3:a:postgresql:postgresql:*:*:*:*:*:*:*:*"
+        ],
+        "cveId": "CVE-2099-0001",
+        "description": "Fictional vulnerability used to exercise the exposure check in CI.",
+        "key": "Example:vulnerability--example",
+        "kind": "vulnerability",
+        "name": "CVE-2099-0001",
+        "provider": "Example",
+        "providerId": "vulnerability--example"
+      }
+    ],
+    "providers": [
+      "Example"
+    ],
+    "runId": "example"
+  },
+  "createdAt": "2026-11-01T00:00:00+00:00",
+  "hmacSha256": null,
+  "schema": "ardoq-sync.evidence/v2",
+  "sha256": "b7c5d1705ea38a533357ef77e9761884a3487b2fbf2f4af2300304a780b7028c",
+  "source": "Example"
+}
