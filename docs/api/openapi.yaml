@@ -1,0 +1,2427 @@
+openapi: 3.1.0
+info:
+  title: ardoq-sync API
+  version: 1.0.0
+  summary: Control-plane API for the ardoq-sync inventory and architecture synchronisation service.
+  description: |
+    Resource-oriented control plane over the ardoq-sync engine (ADR 0007).
+    Conventions, including the idempotency collision rules, filter grammar,
+    job lifecycle and versioning policy, are specified in docs/api/README.md.
+
+    This API serves operations, application lookups and client aggregates.
+    Bulk, analytical and browse reads go to the governed Unity Catalog views
+    (`v_catalog_items`, `v_sources`, `v_sync_runs`); curated architecture lives
+    in Ardoq (ADR 0008).
+
+    Every operation is marked with `x-implementation-status`: `implemented`
+    operations exist in `src/ardoq_sync/api/`; `planned` operations are part
+    of the v1 contract but not yet built. `tests/test_openapi_contract.py`
+    keeps the contract and the implementation in step.
+  license:
+    name: Apache 2.0
+    identifier: Apache-2.0
+servers:
+  - url: https://{gateway_host}/ardoq-sync
+    description: Azure API Management gateway
+    variables:
+      gateway_host:
+        default: api.example.com
+security:
+  - entraId: [sync.read]
+tags:
+  - name: health
+  - name: sources
+  - name: workspaces
+  - name: sync-runs
+  - name: jobs
+  - name: architecture
+  - name: threat-intelligence
+  - name: governance
+  - name: bff
+  - name: mcp
+paths:
+  /healthz:
+    get:
+      tags: [health]
+      operationId: getHealth
+      summary: Liveness probe
+      description: Unauthenticated and unversioned so the platform and gateway can probe it.
+      x-implementation-status: implemented
+      security: []
+      responses:
+        '200':
+          description: The process is serving requests.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, const: ok}
+              example: {status: ok}
+  /readyz:
+    get:
+      tags: [health]
+      operationId: getReadiness
+      summary: Readiness probe
+      description: >-
+        Unauthenticated and unversioned. Ready when the job worker is running and
+        the idempotency store answers within two seconds; route traffic away from a
+        replica that is not ready. Failing checks are named, never explained.
+      x-implementation-status: implemented
+      security: []
+      responses:
+        '200':
+          description: The replica can accept requests, including writes.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Readiness'}
+              example: {status: ready, checks: {jobWorker: true, idempotencyStore: true}}
+        '503':
+          description: A dependency is unavailable; `detail` names the failing checks.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+              example:
+                type: urn:problem:ardoq-sync:not-ready
+                title: Not ready
+                status: 503
+                code: not-ready
+                detail: 'Unavailable: idempotencyStore'
+  /api/v1/sources:
+    get:
+      tags: [sources]
+      operationId: listSources
+      summary: List sources
+      description: |
+        Connectors and their sync state, Lucidchart (`kind` `diagramming`) among
+        them. A small, stable collection, so it uses
+        offset pagination. Filterable: `id`, `display_name`, `kind`, `sync_mode`
+        (string ops), `enabled` (eq), `catalog_item_count`, `stale_item_count`
+        (ordered ops). Sortable: `id`, `display_name`, `kind`,
+        `catalog_item_count`, `stale_item_count`. Default sort `id`.
+      x-implementation-status: implemented
+      security: [{entraId: [sync.read]}]
+      parameters:
+        - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/OffsetLimit'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/Fields'
+        - $ref: '#/components/parameters/FilterId'
+        - $ref: '#/components/parameters/FilterDisplayName'
+        - $ref: '#/components/parameters/FilterKind'
+        - $ref: '#/components/parameters/FilterSyncMode'
+        - $ref: '#/components/parameters/FilterEnabled'
+        - $ref: '#/components/parameters/FilterCatalogItemCount'
+        - $ref: '#/components/parameters/FilterStaleItemCount'
+      responses:
+        '200':
+          description: A page of sources.
+          headers:
+            X-Request-Id: {$ref: '#/components/headers/XRequestId'}
+            RateLimit: {$ref: '#/components/headers/RateLimit'}
+            RateLimit-Policy: {$ref: '#/components/headers/RateLimitPolicy'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SourceOffsetPage'}
+              example:
+                data:
+                  - id: azure
+                    display_name: Azure Resource Graph
+                    kind: cloud
+                    sync_mode: model_tree
+                    feature_flag: connector.azure.enabled
+                    enabled: true
+                    catalog_item_count: 18432
+                    stale_item_count: 112
+                meta: {request_id: 4f1c2b7e-8f0a-4c55-9d7e-1f2a3b4c5d6e, api_version: v1}
+                pagination: {limit: 50, offset: 0, total: 14}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/sources/{source_id}:
+    get:
+      tags: [sources]
+      operationId: getSource
+      summary: Get a source
+      x-implementation-status: implemented
+      security: [{entraId: [sync.read]}]
+      parameters:
+        - $ref: '#/components/parameters/SourceId'
+      responses:
+        '200':
+          description: The source.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SourceEnvelope'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/sources/{source_id}/catalog-items:
+    get:
+      tags: [sources]
+      operationId: listCatalogItems
+      summary: List a source's catalog items
+      description: |
+        Hundreds of thousands of items per source, rewritten on every run: cursor
+        pagination with a total order (`id` is appended to every sort).
+        Filterable: `id`, `name` (eq, ne, in, nin, prefix, contains), `type`, `region`,
+        `stale` (eq), and `last_seen_at` (eq, ne, gt, gte, lt, lte).
+        Sortable: `id`, `name`, `type`, `region`, `last_seen_at`. Served from the
+        Unity Catalog view `v_catalog_items` (ADR 0008); stale items carry only
+        `id`, `stale` and `last_seen_at`.
+      x-implementation-status: implemented
+      security: [{entraId: [sync.read]}]
+      parameters:
+        - $ref: '#/components/parameters/SourceId'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/Fields'
+        - $ref: '#/components/parameters/FilterId'
+        - $ref: '#/components/parameters/FilterName'
+        - $ref: '#/components/parameters/FilterType'
+        - $ref: '#/components/parameters/FilterRegion'
+        - $ref: '#/components/parameters/FilterStale'
+        - $ref: '#/components/parameters/FilterLastSeenAt'
+      responses:
+        '200':
+          description: A page of catalog items.
+          headers:
+            X-Request-Id: {$ref: '#/components/headers/XRequestId'}
+            RateLimit: {$ref: '#/components/headers/RateLimit'}
+            RateLimit-Policy: {$ref: '#/components/headers/RateLimitPolicy'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CatalogItemPage'}
+              example:
+                data:
+                  - id: azure-item-00017
+                    name: vm-payments-01
+                    region: westeurope
+                    last_seen_at: '2026-10-05T12:00:00Z'
+                meta: {request_id: 9b2e1d77-0c4f-4a8e-8d31-6f1e2d3c4b5a, api_version: v1}
+                pagination:
+                  limit: 50
+                  has_more: true
+                  next_cursor: eyJ2IjoxLCJxIjoiYjVlMSIsImEiOlsidm0tMDEiLCJpZCJdfQ.Qm9ndXNTaWduYXR1cmU
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/sources/{source_id}/resyncs:
+    post:
+      tags: [sources]
+      operationId: createSourceResync
+      summary: Force a full catalog resync for a native-delta source
+      description: |
+        Re-reads the source from the start instead of from its last run and
+        clears its alert dedup cache. Only native-delta sources (`sync_mode`
+        `native_delta`) can be resynced; others return 422
+        `source-not-resyncable`. Counts as a sync: one at a time, and none while
+        another engine operation is active or the sync job has an active run
+        (409 `sync-already-running`). Runs as the Databricks sync job (ADR 0011).
+      x-implementation-status: implemented
+      x-idempotency: required
+      security: [{entraId: [sync.operate]}]
+      parameters:
+        - $ref: '#/components/parameters/SourceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ReasonOnly'}
+      responses:
+        '202': {$ref: '#/components/responses/JobAccepted'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/UnprocessableContent'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/workspaces/{workspace_id}/backups:
+    get:
+      tags: [workspaces]
+      operationId: listBackups
+      summary: List a workspace's backups
+      description: |
+        Read from the backups the engine publishes to Unity Catalog after each
+        backup (ADR 0011). The workspace must be in the API's workspace list.
+        For a delta, `component_count` and `reference_count` count its changes.
+        Filterable: `kind` (string ops), `created_at` (date-time ops).
+        Sortable: `id`, `kind`, `created_at`. Default sort `-created_at,id`.
+      x-implementation-status: implemented
+      security: [{entraId: [sync.read]}]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/Fields'
+        - $ref: '#/components/parameters/FilterBackupKind'
+        - $ref: '#/components/parameters/FilterCreatedAt'
+      responses:
+        '200':
+          description: A page of backups.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BackupPage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    post:
+      tags: [workspaces]
+      operationId: createBackup
+      summary: Back up a workspace
+      description: |
+        `kind` `auto` takes a delta unless the last full backup is older than
+        the full-backup interval; `full` forces a full backup. The workspace must
+        be in the API's workspace list. One operation per workspace at a time
+        (409 `workspace-operation-in-progress`), and none while another engine
+        operation is active or the sync job has an active run (409
+        `engine-busy`). Runs as the Databricks sync job (ADR 0011).
+      x-implementation-status: implemented
+      x-idempotency: required
+      security: [{entraId: [sync.operate]}]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BackupCreate'}
+      responses:
+        '202': {$ref: '#/components/responses/JobAccepted'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/UnprocessableContent'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/workspaces/{workspace_id}/backups/{backup_id}:
+    get:
+      tags: [workspaces]
+      operationId: getBackup
+      summary: Get a backup
+      x-implementation-status: implemented
+      security: [{entraId: [sync.read]}]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+        - $ref: '#/components/parameters/BackupId'
+      responses:
+        '200':
+          description: The backup.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BackupEnvelope'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/workspaces/{workspace_id}/restores:
+    post:
+      tags: [workspaces]
+      operationId: createRestore
+      summary: Restore a workspace to a point in time
+      description: |
+        Destructive. Requires workspaces.admin and `confirm` equal to the
+        workspace ID, and the workspace must be in the API's purgeable list.
+        Reverts the workspace to the backup at `target` (default `latest`).
+        Components and references the workspace still holds are updated in
+        place by ID, missing ones are created again, and every backed-up field,
+        custom fields included, is restored. Up to 5,000 operations are applied
+        as one atomic request; larger restores run in bounded resumable phases,
+        splitting oversized subtrees into topological create slices resolved via
+        `GET /api/v2/components`, and reset sync state only after restoring the
+        primary environment. Same concurrency rules as
+        purges. Runs as the Databricks sync job (ADR 0011).
+      x-implementation-status: implemented
+      x-idempotency: required
+      security: [{entraId: [workspaces.admin]}]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RestoreCreate'}
+      responses:
+        '202': {$ref: '#/components/responses/JobAccepted'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/UnprocessableContent'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/workspaces/{workspace_id}/purges:
+    post:
+      tags: [workspaces]
+      operationId: createWorkspacePurge
+      summary: Archive and purge a workspace
+      description: |
+        Destructive. Archives the workspace and renders the HTML ledger, then
+        deletes every component. Requires workspaces.admin and `confirm` equal
+        to the workspace ID, and the workspace must be in the API's purgeable
+        list. One operation per workspace at a time (409
+        `workspace-operation-in-progress`), and none while another engine
+        operation is active or the sync job has an active run (409
+        `engine-busy`). Runs as the Databricks sync job (ADR 0009).
+      x-implementation-status: implemented
+      x-idempotency: required
+      security: [{entraId: [workspaces.admin]}]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WorkspacePurgeCreate'}
+            example: {confirm: ws-architecture, reason: Workspace decommissioned after migration}
+      responses:
+        '202': {$ref: '#/components/responses/JobAccepted'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '422': {$ref: '#/components/responses/UnprocessableContent'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/workspaces/{workspace_id}/deletions:
+    post:
+      tags: [workspaces]
+      operationId: createWorkspaceDeletion
+      summary: Archive and delete a workspace
+      description: |
+        Destructive. Same guards as purges: archives the workspace and renders
+        its ledger first, then deletes the workspace itself. Runs as the
+        Databricks sync job (ADR 0011).
+      x-implementation-status: implemented
+      x-idempotency: required
+      security: [{entraId: [workspaces.admin]}]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WorkspacePurgeCreate'}
+      responses:
+        '202': {$ref: '#/components/responses/JobAccepted'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/UnprocessableContent'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/workspaces/{workspace_id}/archives:
+    post:
+      tags: [workspaces]
+      operationId: createArchive
+      summary: Export a workspace to a legacy archive and HTML ledger
+      description: |
+        Changes nothing in Ardoq. The workspace must be in the API's workspace
+        list. Same concurrency rules as backups. Runs as the Databricks sync
+        job (ADR 0011).
+      x-implementation-status: implemented
+      x-idempotency: required
+      security: [{entraId: [sync.operate]}]
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ReasonOnly'}
+      responses:
+        '202': {$ref: '#/components/responses/JobAccepted'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/UnprocessableContent'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/sync-runs:
+    post:
+      tags: [sync-runs]
+      operationId: createSyncRun
+      summary: Start a sync run
+      description: |
+        Starts a full or per-source sync and returns 202 with the job to poll.
+        Only one engine operation may be active at a time (the engine keeps
+        unlocked state). A request while a sync or any other operation is
+        active, or while the Databricks sync job has an active run, scheduled or
+        requested, gets 409 `sync-already-running`, with a link when the run
+        was requested through the API (ADR 0009). A cancellation stops a run
+        that has not started; a started run finishes.
+      x-implementation-status: implemented
+      x-idempotency: required
+      security: [{entraId: [sync.operate]}]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SyncRunCreate'}
+            examples:
+              all-sources:
+                summary: Sync every enabled source
+                value: {}
+              selected:
+                summary: Sync two sources
+                value: {source_ids: [azure, github], reason: Post-incident reconciliation}
+      responses:
+        '202': {$ref: '#/components/responses/JobAccepted'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '422': {$ref: '#/components/responses/UnprocessableContent'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/sync-runs/{sync_run_id}:
+    get:
+      tags: [sync-runs]
+      operationId: getSyncRun
+      summary: Get a sync run's results
+      description: |
+        A sync or resync requested through the API, by its job ID. `counts` and
+        `circuit_breaker_tripped` appear once the engine has published the
+        run's results to Unity Catalog (ADR 0011); `upserts` and `deletes` are
+        the changes the run found for Ardoq.
+      x-implementation-status: implemented
+      security: [{entraId: [sync.read]}]
+      parameters:
+        - $ref: '#/components/parameters/SyncRunId'
+      responses:
+        '200':
+          description: The sync run.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SyncRunEnvelope'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/jobs:
+    get:
+      tags: [jobs]
+      operationId: listJobs
+      summary: List jobs
+      description: |
+        Filterable: `id`, `status`, `type`, `requested_by` (string ops), `created_at`,
+        `updated_at`, `started_at`, `completed_at` (ordered ops), `cancel_requested` (eq). Sortable:
+        `id`, `type`, `status`, `created_at`, `updated_at`, `started_at`, `completed_at`.
+        Default sort `-created_at,id`.
+      x-implementation-status: implemented
+      security: [{entraId: [sync.read]}]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/Fields'
+        - $ref: '#/components/parameters/FilterId'
+        - $ref: '#/components/parameters/FilterStatus'
+        - $ref: '#/components/parameters/FilterJobType'
+        - $ref: '#/components/parameters/FilterRequestedBy'
+        - $ref: '#/components/parameters/FilterCreatedAt'
+        - $ref: '#/components/parameters/FilterUpdatedAt'
+        - $ref: '#/components/parameters/FilterStartedAt'
+        - $ref: '#/components/parameters/FilterCompletedAt'
+        - $ref: '#/components/parameters/FilterCancelRequested'
+      responses:
+        '200':
+          description: A page of jobs.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/JobPage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/jobs/{job_id}:
+    get:
+      tags: [jobs]
+      operationId: getJob
+      summary: Poll a job's status
+      description: Non-terminal responses carry `Retry-After`; poll no faster than it says.
+      x-implementation-status: implemented
+      security: [{entraId: [sync.read]}]
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+      responses:
+        '200':
+          description: The job.
+          headers:
+            Retry-After:
+              description: Present while the job is pending or in progress.
+              schema: {type: integer, minimum: 1}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/JobEnvelope'}
+              examples:
+                pending: {$ref: '#/components/examples/JobPending'}
+                in_progress: {$ref: '#/components/examples/JobInProgress'}
+                completed: {$ref: '#/components/examples/JobCompleted'}
+                failed: {$ref: '#/components/examples/JobFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/UnprocessableContent'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/jobs/{job_id}/cancellation:
+    post:
+      tags: [jobs]
+      operationId: createJobCancellation
+      summary: Request cancellation of a job
+      description: |
+        Pending jobs are cancelled immediately. In production an in-progress
+        job cancels its Databricks run only while the run is still queued; a
+        run that has started finishes (ADR 0009). Allowed for the requester, or
+        callers with workspaces.admin. Finished jobs return 409
+        `job-not-cancellable`.
+      x-implementation-status: implemented
+      x-idempotency: required
+      security: [{entraId: [sync.operate]}]
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202': {$ref: '#/components/responses/JobAccepted'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/UnprocessableContent'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/manifest-validations:
+    post:
+      tags: [architecture]
+      operationId: createManifestValidation
+      summary: Validate a manifest without storing it
+      description: |
+        Synchronous computation over a bounded input; the stored result is
+        replayed on retry. Applies the schema and risk-policy validation the
+        sync applies; interface spec paths are not checked.
+      x-implementation-status: implemented
+      x-idempotency: required
+      security: [{entraId: [sync.read]}]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ManifestValidationRequest'}
+      responses:
+        '200':
+          description: Validation result.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManifestValidationEnvelope'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '422': {$ref: '#/components/responses/UnprocessableContent'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/mcp:
+    post:
+      tags: [mcp]
+      operationId: sendMcpMessage
+      summary: Send a Model Context Protocol message
+      description: |
+        The read-only Model Context Protocol server (ADR 0028), as the
+        Streamable HTTP transport. The body is one JSON-RPC 2.0 message or a
+        batch of them, for protocol version `2025-03-26` or `2024-11-05`:
+        `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`,
+        `resources/read`, `prompts/list` and `prompts/get`. Every tool reads;
+        none starts an operation or changes anything, so a POST here may be
+        sent again and takes no `Idempotency-Key`.
+
+        The route exists only when `ARDOQ_API_EXPOSE_MCP` is `true`; otherwise
+        the path answers 404. Every message needs the `sync.read` scope. The
+        `list_threat_exposures` tool, and an entity's exposures, also need
+        `intel.read`: without it the tool answers with `isError`, inside a 200,
+        and an entity is returned without its `exploitation_state` and
+        `inherent_risk_score`.
+        A JSON-RPC error is likewise returned in a 200. A request that holds
+        only notifications is answered 202 with no body. The server sends no
+        stream, so a GET is answered 405.
+
+        A batch costs the caller's rate limit one request for each message it
+        holds, and is refused whole with 429 when that many are not left; the
+        429 carries no `Retry-After` when the batch holds more messages than
+        the caller's whole limit. A request that sends an `Origin` is answered
+        403 unless the origin is the request's own `Host` on the scheme the
+        API is served on (https in production).
+      x-implementation-status: implemented
+      x-idempotency: read-only
+      security: [{entraId: [sync.read]}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                - type: array
+                  minItems: 1
+                  maxItems: 50
+                  items: {type: object}
+      responses:
+        '200':
+          description: The JSON-RPC response, or the responses of a batch.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                  - type: array
+                    items: {type: object}
+        '202':
+          description: Accepted; the body held no request to answer.
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/intel-enrichments:
+    post:
+      tags: [threat-intelligence]
+      operationId: createIntelEnrichment
+      summary: Run threat-intelligence enrichment
+      description: |
+        Re-pushes every model tree with fresh intelligence from `providers`
+        (every enabled provider when omitted) and records signed evidence; no
+        catalog is synced. A requested provider that is not enabled fails the
+        job. One enrichment at a time (409 `operation-in-progress`), and none
+        while another engine operation is active or the sync job has an active
+        run (409 `engine-busy`). Runs as the Databricks sync job (ADR 0011).
+      x-implementation-status: implemented
+      x-idempotency: required
+      security: [{entraId: [sync.operate]}]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/IntelEnrichmentCreate'}
+      responses:
+        '202': {$ref: '#/components/responses/JobAccepted'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/UnprocessableContent'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/exposure-checks:
+    post:
+      tags: [threat-intelligence]
+      operationId: createExposureCheck
+      summary: Check a manifest against an evidence snapshot
+      description: |
+        `evidence_id` must name threat-intel evidence (422
+        `evidence-not-a-snapshot`) whose digest verifies (422
+        `evidence-invalid`). `blocking` is true when `fail_on` is `exploited`
+        and any finding is exploited.
+      x-implementation-status: implemented
+      x-idempotency: required
+      security: [{entraId: [intel.read]}]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ExposureCheckRequest'}
+      responses:
+        '200':
+          description: Findings.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ExposureCheckEnvelope'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/UnprocessableContent'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/evidence:
+    get:
+      tags: [threat-intelligence]
+      operationId: listEvidence
+      summary: List signed evidence envelopes
+      description: |
+        Read from the evidence the engine publishes to Unity Catalog (ADR
+        0011). Envelopes over 16 MiB stay on the engine's volume and are not
+        listed. Filterable: `created_at` (date-time ops). Sortable: `id`,
+        `category`, `created_at`. Default sort `-created_at,id`.
+      x-implementation-status: implemented
+      security: [{entraId: [intel.read]}]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/Fields'
+        - $ref: '#/components/parameters/FilterCreatedAt'
+      responses:
+        '200':
+          description: A page of evidence records.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EvidencePage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/evidence/{evidence_id}:
+    get:
+      tags: [threat-intelligence]
+      operationId: getEvidence
+      summary: Get evidence metadata
+      description: |
+        Needs `intel.read`. An envelope of category `site_rotation`, the signed
+        proof of a move that `GET /api/v1/site-rotations` names by `evidence_id`,
+        holds no threat intelligence and is also read with `sync.read` (ADR
+        0033). Without `intel.read` every other ID is answered with 403, whether
+        or not an envelope has it.
+      x-implementation-status: implemented
+      security: [{entraId: [intel.read]}, {entraId: [sync.read]}]
+      parameters:
+        - $ref: '#/components/parameters/EvidenceId'
+      responses:
+        '200':
+          description: Evidence metadata.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EvidenceEnvelope'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/evidence/{evidence_id}/content:
+    get:
+      tags: [threat-intelligence]
+      operationId: getEvidenceContent
+      summary: Download the signed evidence envelope
+      description: |
+        Needs `intel.read`, or `sync.read` for an envelope of category
+        `site_rotation` (ADR 0033); without `intel.read` every other ID is
+        answered with 403.
+      x-implementation-status: implemented
+      security: [{entraId: [intel.read]}, {entraId: [sync.read]}]
+      parameters:
+        - $ref: '#/components/parameters/EvidenceId'
+      responses:
+        '200':
+          description: The envelope exactly as stored, for independent verification.
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/evidence/{evidence_id}/verifications:
+    post:
+      tags: [threat-intelligence]
+      operationId: createEvidenceVerification
+      summary: Verify an evidence envelope's digest server-side
+      description: |
+        Checks the SHA-256 digest. `signature_valid` is always null: the HMAC
+        key stays with the engine (ADR 0011), and signatures are verified
+        offline (Runbook 9; Runbook 31 for a `site_rotation` envelope, which is
+        signed with the canonical model's key). Needs `intel.read`, or
+        `sync.read` for an envelope of category `site_rotation` (ADR 0033);
+        without `intel.read` every other ID is answered with 403.
+      x-implementation-status: implemented
+      x-idempotency: required
+      security: [{entraId: [intel.read]}, {entraId: [sync.read]}]
+      parameters:
+        - $ref: '#/components/parameters/EvidenceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Verification result.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EvidenceVerificationEnvelope'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/UnprocessableContent'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/data-quality-exceptions:
+    get:
+      tags: [governance]
+      operationId: listDataQualityExceptions
+      summary: List data quality exceptions
+      description: |
+        One record per bad-data finding of the canonical model on the six DAMA
+        dimensions, read from the Gold view `vw_data_quality_exceptions` Task 5
+        refreshes (ADR 0023; ADR 0030 for the three AI governance codes
+        `SHADOW_AI_RESOURCE`, `UNAPPROVED_AI_IN_PROD` and
+        `RESTRICTED_DATA_TO_EXTERNAL_AI`; ADR 0032 for the six asset and exposure
+        codes `ZOMBIE_DISPOSED_HARDWARE`, `HARDWARE_ASSET_WITHOUT_CI`,
+        `UNLICENSED_SOFTWARE_EXPOSURE`, `EOL_ASSET_IN_PROD`,
+        `OVERDUE_CRITICAL_VULNERABILITY` and `EXPIRED_VULNERABILITY_DEFERRAL`; ADR 0033
+        for the three rotation codes `OVERDUE_APP_SITE_ROTATION`,
+        `OVERDUE_ESXI_HOST_ROTATION` and `UNCONFIRMED_SHORT_SOAK_ROTATION`): what is
+        wrong (`anomaly_code`, `issue_summary`),
+        where (the source, its record, the enterprise entity, the dog-tag and the
+        field), how bad (`severity`) and what to do (`remediation_action`). No
+        record holds a payload. Empty when the canonical Gold schema is not
+        configured. The two Vulnerability Response codes,
+        `OVERDUE_CRITICAL_VULNERABILITY` and `EXPIRED_VULNERABILITY_DEFERRAL`, say
+        that an entity has an exploitable weakness: a caller without `intel.read`
+        gets no record of either, whatever the filters, and an `anomaly_code` filter
+        of `eq` or `in` that names one is a 403 without `intel.read`.
+        Filterable: `severity`, `anomaly_code`, `dama_dimension`,
+        `source_system`, `run_id`, `enterprise_entity_id`, `dog_tag` (string ops).
+        Sortable: `id`, `run_id`, `dama_dimension`, `severity`, `anomaly_code`,
+        `source_system`. Default sort `anomaly_code,id`.
+      x-implementation-status: implemented
+      security: [{entraId: [sync.read]}]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/Fields'
+        - $ref: '#/components/parameters/FilterSeverity'
+        - $ref: '#/components/parameters/FilterAnomalyCode'
+        - $ref: '#/components/parameters/FilterDamaDimension'
+        - $ref: '#/components/parameters/FilterSourceSystem'
+        - $ref: '#/components/parameters/FilterRunId'
+        - $ref: '#/components/parameters/FilterEnterpriseEntityId'
+        - $ref: '#/components/parameters/FilterDogTag'
+      responses:
+        '200':
+          description: A page of data quality exceptions.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataQualityExceptionPage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/site-rotations:
+    get:
+      tags: [governance]
+      operationId: listSiteRotations
+      summary: List site, zone and host rotations
+      description: |
+        One record per recorded move of a Business Application's active workloads
+        (ADR 0033), read from the Gold view `vw_fact_app_site_rotations_current`
+        the canonical job keeps: a change of region (`REGION_FAILOVER`), of
+        datacenter (`DATACENTER_SWITCHOVER`), of availability zone
+        (`ZONE_ROTATION`) or of ESXi host (`ESXI_HOST_ROTATION`), from where to
+        where, when the sync first saw it, how long the application then ran at
+        its destination (`soak_duration_hours`, against `min_soak_hours`) and the
+        signed evidence envelope that holds the move (`evidence_id`,
+        `evidence_sha256`). `soak_open` is true while the soak may still grow.
+        A record names sites, zones and hosts as their sources name them; none
+        holds an address, a credential or a payload. Empty when the canonical Gold
+        schema is not configured, and while
+        `feature.site_rotation_attestation.enabled` has never been on.
+        Filterable: `dog_tag_apm`, `rotation_type`, `to_site`,
+        `enterprise_entity_id` (string ops); a `rotation_type` filter of `eq` or
+        `in` that names no rotation type is a 400. Sortable: `id`, `observed_at`,
+        `dog_tag_apm`, `rotation_type`, `to_site`. Default sort `-observed_at,id`.
+      x-implementation-status: implemented
+      security: [{entraId: [sync.read]}]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/Fields'
+        - $ref: '#/components/parameters/FilterDogTagApm'
+        - $ref: '#/components/parameters/FilterRotationType'
+        - $ref: '#/components/parameters/FilterToSite'
+        - $ref: '#/components/parameters/FilterEnterpriseEntityId'
+      responses:
+        '200':
+          description: A page of rotations.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SiteRotationPage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/site-rotation-compliance:
+    get:
+      tags: [governance]
+      operationId: listSiteRotationCompliance
+      summary: List the rotation compliance of each application
+      description: |
+        One record per Business Application the placement ledger holds (ADR
+        0033), read from the Gold view `vw_app_site_rotation_compliance`: where
+        its workloads are active now (`active_sites`, `active_hosts`), when it
+        last changed site, the interval and the soak that apply to it
+        (`sla_days`, `min_soak_hours`: what its architecture declares, else the
+        platform's setting for its tier) and its `rotation_compliance_status`,
+        the first that applies of `NO_ACTIVE_WORKLOAD`, `OVERDUE`,
+        `NEVER_ROTATED`, `SOAK_INSUFFICIENT`, `DUE_SOON` and `COMPLIANT`.
+        `in_rotation_scope` is true for a tier 1 or tier 2 application and for
+        one that declares an interval; only those are reported as findings. No
+        record holds an address, a credential or a payload. Empty when the
+        canonical Gold schema is not configured.
+        Filterable: `dog_tag_apm`, `rotation_compliance_status`,
+        `application_criticality`, `enterprise_entity_id` (string ops); a
+        `rotation_compliance_status` filter of `eq` or `in` that names no status
+        is a 400. Sortable: `id`, `dog_tag_apm`, `rotation_compliance_status`,
+        `application_criticality`, `days_since_last_rotation`. Default sort
+        `dog_tag_apm,id`.
+      x-implementation-status: implemented
+      security: [{entraId: [sync.read]}]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/Fields'
+        - $ref: '#/components/parameters/FilterDogTagApm'
+        - $ref: '#/components/parameters/FilterRotationComplianceStatus'
+        - $ref: '#/components/parameters/FilterApplicationCriticality'
+        - $ref: '#/components/parameters/FilterEnterpriseEntityId'
+      responses:
+        '200':
+          description: A page of applications with their rotation compliance.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SiteRotationCompliancePage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/ardoq-readiness:
+    get:
+      tags: [governance]
+      operationId: listArdoqReadinessChecks
+      summary: List the checks of the latest Ardoq use-case readiness result
+      description: |
+        The checks of the newest `ardoq_readiness` evidence envelope, read from the
+        Unity Catalog view `v_evidence_ardoq_readiness` (ADR 0031): for each Ardoq
+        environment, whether a workspace, component type, field, survey field,
+        reference type or report that the use-case blueprint asks for is `present`,
+        `missing`, `ambiguous`, `unreachable` or `not_configured`. `required` is true
+        when a use case needs the check, and for every expected report, also one the
+        operator's `ARDOQ_EXPECTED_REPORTS` adds that no use case names; a gap is a
+        required check that is
+        `missing`, `ambiguous` or `unreachable`. `result` names the envelope, when
+        it was written, whether it is signed, and its counts by status over every
+        check, whatever the filters. The API never calls Ardoq: the engine's
+        `ardoq_readiness` operation, or a sync with
+        `feature.ardoq_readiness_audit.enabled`, writes the evidence. Before any is
+        published, `data` is empty and `result` is null. `use_case` keeps the
+        checks one use case of the catalogue needs (`UC-01` to `UC-17`; `UC-15`,
+        `UC-16` and `UC-17` are checked only while a product they need is switched
+        on, ADR 0032 and ADR 0033); another
+        value is a 400. Filterable: `environment`, `workspace_role`, `kind`, `name`,
+        `status` (string ops), `required` (`eq`). An `environment` filter of `eq`,
+        `ne`, `in` or `nin` also takes the labels of `/api/v1/environments` (`PROD`,
+        `UAT`, `QA`, `DEV`, `ENV-<n>`) for the environments they stand for. Sortable: `id`, `environment`,
+        `workspace_role`, `kind`, `name`, `status`. Default sort
+        `environment,workspace_role,kind,name`.
+      x-implementation-status: implemented
+      security: [{entraId: [sync.read]}]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/Fields'
+        - $ref: '#/components/parameters/UseCase'
+        - $ref: '#/components/parameters/FilterEnvironment'
+        - $ref: '#/components/parameters/FilterWorkspaceRole'
+        - $ref: '#/components/parameters/FilterKind'
+        - $ref: '#/components/parameters/FilterName'
+        - $ref: '#/components/parameters/FilterStatus'
+        - $ref: '#/components/parameters/FilterRequired'
+      responses:
+        '200':
+          description: A page of the latest result's checks.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ArdoqReadinessPage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/iriusrisk-library-migrations:
+    post:
+      tags: [governance]
+      operationId: createIriusRiskLibraryMigration
+      summary: Migrate the IriusRisk threat library into Ardoq
+      description: |
+        One migration at a time (409 `operation-in-progress`), and none while
+        another engine operation is active or the sync job has an active run
+        (409 `engine-busy`). Runs as the Databricks sync job (ADR 0011).
+      x-implementation-status: implemented
+      x-idempotency: required
+      security: [{entraId: [workspaces.admin]}]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ReasonOnly'}
+      responses:
+        '202': {$ref: '#/components/responses/JobAccepted'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/UnprocessableContent'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/mobile/dashboard:
+    get:
+      tags: [bff]
+      operationId: getMobileDashboard
+      summary: Mobile on-call dashboard (aggregated)
+      description: |
+        Replaces five round trips (latest sync, active jobs, recent failures,
+        sources, exposures) with one response under 2 KiB, shaped for a phone
+        screen. Supports conditional requests: send the ETag back in
+        If-None-Match to receive 304 with no body. The response is built at
+        most once in 5 seconds and shared by every caller, so a change shows
+        up to 5 seconds late.
+      x-implementation-status: implemented
+      security: [{entraId: [sync.read]}]
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          schema: {type: string, maxLength: 128}
+      responses:
+        '200':
+          description: The dashboard.
+          headers:
+            ETag: {$ref: '#/components/headers/ETag'}
+            Cache-Control:
+              description: Always `private, max-age=15`.
+              schema: {type: string}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MobileDashboardEnvelope'}
+              example:
+                data:
+                  sync:
+                    status: completed
+                    job_id: job_7d3f0c2a9b8e4f1a0c2d3e4f5a6b7c8d
+                    completed_at: '2026-10-05T12:04:11Z'
+                    running: false
+                  active_jobs:
+                    - {id: job_0a1b2c3d4e5f60718293a4b5c6d7e8f9, type: workspace_purge, status: in_progress, percent: 50}
+                  attention: {failed_jobs_24h: 1, stale_items: 112, exploited_exposures: 3}
+                  sources: {enabled: 6, total: 6}
+                meta: {request_id: 2c1d0e9f-8a7b-4c6d-9e8f-0a1b2c3d4e5f, api_version: v1}
+        '304':
+          description: Not modified since the supplied ETag.
+          headers:
+            ETag: {$ref: '#/components/headers/ETag'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/web/operations-overview:
+    get:
+      tags: [bff]
+      operationId: getWebOperationsOverview
+      summary: Web console overview (aggregated)
+      description: |
+        The richer desktop counterpart: per-environment drift, the last ten runs
+        with counts, risk-policy status and exposures by exploitation state. It
+        trades payload size for fewer round trips on a wide screen.
+        Environments, recent runs, risk policy and exposures come from the read
+        model the engine publishes (ADR 0011); `risk_policy` and
+        `exposures_by_state` are omitted until their evidence exists.
+      x-implementation-status: implemented
+      security: [{entraId: [sync.read]}]
+      responses:
+        '200':
+          description: The overview.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WebOperationsOverviewEnvelope'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+components:
+  securitySchemes:
+    entraId:
+      type: oauth2
+      description: |
+        Microsoft Entra ID access tokens (RS256), validated by API Management
+        and again by the service. Delegated tokens carry scopes in `scp`, a
+        space-separated string; app-only tokens carry the same names as app
+        roles in `roles`, a list of strings. A claim in any other shape, or a
+        non-string role, grants nothing.
+      flows:
+        authorizationCode:
+          authorizationUrl: https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/oauth2/v2.0/authorize
+          tokenUrl: https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/oauth2/v2.0/token
+          scopes: &scopes
+            sync.read: Read sources, catalogs, jobs, workspaces and governance data.
+            sync.operate: Start and cancel non-destructive operations.
+            workspaces.admin: Destructive workspace operations and migrations.
+            intel.read: Read threat intelligence, exposures and evidence.
+        clientCredentials:
+          tokenUrl: https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/oauth2/v2.0/token
+          scopes: *scopes
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        Unique per logical operation; a UUID v4 is recommended. Scoped to the
+        caller, method and path; retained 24 hours. Same key and payload replays
+        the original response with `Idempotency-Replayed: true`; same key while
+        the first request runs returns 409; same key with a different payload
+        returns 422.
+      schema: {type: string, pattern: '^[A-Za-z0-9_-]{1,255}$'}
+      example: 3f0e8a52-6d5b-4c1e-9a7f-2b8c4d6e0f13
+    RequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      description: Correlation ID, echoed back. Replaced with a UUID unless it matches the pattern.
+      schema: {type: string, pattern: '^[A-Za-z0-9._-]{8,64}$'}
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: Opaque, signed, bound to the collection, filters and sort that produced it. Restart without it if they change.
+      schema: {type: string, maxLength: 2048}
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+    Offset:
+      name: offset
+      in: query
+      required: false
+      schema: {type: integer, minimum: 0, maximum: 10000, default: 0}
+    OffsetLimit:
+      name: limit
+      in: query
+      required: false
+      schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+    Sort:
+      name: sort
+      in: query
+      required: false
+      description: Comma-separated sortable fields, `-` for descending, at most five; `id` is always appended as a tiebreaker.
+      schema: {type: string, pattern: '^-?[a-z][a-z0-9_]*(,-?[a-z][a-z0-9_]*){0,4}$'}
+      example: -last_seen_at,name
+    Fields:
+      name: fields
+      in: query
+      required: false
+      description: Comma-separated fields to return; `id` is always included.
+      schema: {type: string, pattern: '^[a-z][a-z0-9_]*(,[a-z][a-z0-9_]*)*$'}
+      example: id,name,region
+    SourceId:
+      name: source_id
+      in: path
+      required: true
+      schema: {type: string, pattern: '^[a-z0-9_]{1,64}$'}
+    WorkspaceId:
+      name: workspace_id
+      in: path
+      required: true
+      schema: {type: string, pattern: '^[A-Za-z0-9_-]{1,128}$'}
+    JobId:
+      name: job_id
+      in: path
+      required: true
+      schema: {type: string, pattern: '^job_[0-9a-f]{32}$'}
+    SyncRunId:
+      name: sync_run_id
+      in: path
+      required: true
+      schema: {type: string, pattern: '^job_[0-9a-f]{32}$'}
+    BackupId:
+      name: backup_id
+      in: path
+      required: true
+      schema: {type: string, pattern: '^[A-Za-z0-9_-]{1,128}$'}
+    EvidenceId:
+      name: evidence_id
+      in: path
+      required: true
+      schema: {type: string, pattern: '^[0-9]{8}T[0-9]{12}Z_[0-9a-f]{12}$'}
+    FilterStatus:
+      name: status
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      description: 'Example: `status[eq]=failed`, `status[in]=pending,in_progress`.'
+      schema: {$ref: '#/components/schemas/StringFilter'}
+    FilterJobType:
+      name: type
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      schema: {$ref: '#/components/schemas/StringFilter'}
+    FilterType:
+      name: type
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      schema: {$ref: '#/components/schemas/StringFilter'}
+    FilterName:
+      name: name
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      schema: {$ref: '#/components/schemas/StringFilter'}
+    FilterRegion:
+      name: region
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      schema: {$ref: '#/components/schemas/StringFilter'}
+    FilterStale:
+      name: stale
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      schema: {$ref: '#/components/schemas/BooleanFilter'}
+    FilterLastSeenAt:
+      name: last_seen_at
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      schema: {$ref: '#/components/schemas/DateTimeFilter'}
+    FilterSeverity:
+      name: severity
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      description: 'Example: `severity[eq]=HIGH`.'
+      schema: {$ref: '#/components/schemas/StringFilter'}
+    FilterAnomalyCode:
+      name: anomaly_code
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      description: 'Example: `anomaly_code[in]=PHANTOM_CMDB_CI,MALFORMED_DOG_TAG`.'
+      schema: {$ref: '#/components/schemas/StringFilter'}
+    FilterDamaDimension:
+      name: dama_dimension
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      description: 'Example: `dama_dimension[eq]=accuracy`.'
+      schema: {$ref: '#/components/schemas/StringFilter'}
+    FilterSourceSystem:
+      name: source_system
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      description: 'Example: `source_system[eq]=ServiceNow`.'
+      schema: {$ref: '#/components/schemas/StringFilter'}
+    FilterCreatedAt:
+      name: created_at
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      description: 'Example: `created_at[gte]=2026-10-01T00:00:00Z`.'
+      schema: {$ref: '#/components/schemas/DateTimeFilter'}
+    FilterEnabled:
+      name: enabled
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      schema: {$ref: '#/components/schemas/BooleanFilter'}
+    FilterStaleItemCount:
+      name: stale_item_count
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      description: 'Example: `stale_item_count[gt]=0`.'
+      schema: {$ref: '#/components/schemas/IntegerFilter'}
+    FilterBackupKind:
+      name: kind
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      schema: {$ref: '#/components/schemas/StringFilter'}
+    FilterKind:
+      name: kind
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      schema: {$ref: '#/components/schemas/StringFilter'}
+    FilterId:
+      name: id
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      schema: {$ref: '#/components/schemas/StringFilter'}
+    FilterDisplayName:
+      name: display_name
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      schema: {$ref: '#/components/schemas/StringFilter'}
+    FilterSyncMode:
+      name: sync_mode
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      schema: {$ref: '#/components/schemas/StringFilter'}
+    FilterCatalogItemCount:
+      name: catalog_item_count
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      schema: {$ref: '#/components/schemas/IntegerFilter'}
+    FilterRequestedBy:
+      name: requested_by
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      schema: {$ref: '#/components/schemas/StringFilter'}
+    FilterUpdatedAt:
+      name: updated_at
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      schema: {$ref: '#/components/schemas/DateTimeFilter'}
+    FilterStartedAt:
+      name: started_at
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      schema: {$ref: '#/components/schemas/DateTimeFilter'}
+    FilterCompletedAt:
+      name: completed_at
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      schema: {$ref: '#/components/schemas/DateTimeFilter'}
+    FilterCancelRequested:
+      name: cancel_requested
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      schema: {$ref: '#/components/schemas/BooleanFilter'}
+    FilterRunId:
+      name: run_id
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      schema: {$ref: '#/components/schemas/StringFilter'}
+    FilterEnterpriseEntityId:
+      name: enterprise_entity_id
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      schema: {$ref: '#/components/schemas/StringFilter'}
+    FilterDogTag:
+      name: dog_tag
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      schema: {$ref: '#/components/schemas/StringFilter'}
+    FilterDogTagApm:
+      name: dog_tag_apm
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      schema: {$ref: '#/components/schemas/StringFilter'}
+    FilterRotationType:
+      name: rotation_type
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      schema: {$ref: '#/components/schemas/StringFilter'}
+    FilterToSite:
+      name: to_site
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      schema: {$ref: '#/components/schemas/StringFilter'}
+    FilterRotationComplianceStatus:
+      name: rotation_compliance_status
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      schema: {$ref: '#/components/schemas/StringFilter'}
+    FilterApplicationCriticality:
+      name: application_criticality
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      schema: {$ref: '#/components/schemas/StringFilter'}
+    FilterEnvironment:
+      name: environment
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      description: 'Example: `environment[eq]=production`.'
+      schema: {$ref: '#/components/schemas/StringFilter'}
+    FilterWorkspaceRole:
+      name: workspace_role
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      description: 'Example: `workspace_role[eq]=servicenow`.'
+      schema: {$ref: '#/components/schemas/StringFilter'}
+    FilterRequired:
+      name: required
+      in: query
+      required: false
+      style: deepObject
+      explode: true
+      description: 'Example: `required[eq]=true`.'
+      schema: {$ref: '#/components/schemas/BooleanFilter'}
+    UseCase:
+      name: use_case
+      in: query
+      required: false
+      description: An Ardoq use case of the catalogue, `UC-01` to `UC-17` (ADR 0031, ADR 0032, ADR 0033).
+      schema: {type: string, pattern: '^UC-[0-9]{2}$'}
+  headers:
+    XRequestId:
+      description: The request's correlation ID.
+      schema: {type: string}
+    Location:
+      description: The job to poll.
+      schema: {type: string, format: uri-reference}
+    RetryAfter:
+      description: Seconds to wait before polling or retrying.
+      schema: {type: integer, minimum: 0}
+    IdempotencyReplayed:
+      description: '`true` when this response is a stored replay of an earlier request with the same Idempotency-Key.'
+      schema: {type: string, enum: ['true']}
+    RateLimit:
+      description: 'Remaining quota and seconds to reset (draft-ietf-httpapi-ratelimit-headers), e.g. `"default";r=599;t=60`.'
+      schema: {type: string}
+    RateLimitPolicy:
+      description: 'Quota policy, e.g. `"default";q=600;w=60`.'
+      schema: {type: string}
+    ETag:
+      description: Weak validator for conditional requests.
+      schema: {type: string}
+    Deprecation:
+      description: RFC 9745. Date the resource or operation was or will be deprecated, e.g. `@1798761600`.
+      schema: {type: string}
+    Sunset:
+      description: RFC 8594. Date after which the resource or operation may stop working.
+      schema: {type: string}
+  responses:
+    JobAccepted:
+      description: Accepted. Poll the job at `Location` until it is terminal.
+      headers:
+        Location: {$ref: '#/components/headers/Location'}
+        Retry-After: {$ref: '#/components/headers/RetryAfter'}
+        Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        X-Request-Id: {$ref: '#/components/headers/XRequestId'}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/JobEnvelope'}
+          example:
+            data:
+              id: job_7d3f0c2a9b8e4f1a0c2d3e4f5a6b7c8d
+              type: sync_run
+              status: pending
+              requested_by: 8c1d2e3f-aaaa-bbbb-cccc-0123456789ab
+              request: {source_ids: [azure, github], reason: Post-incident reconciliation}
+              created_at: '2026-10-05T12:00:00Z'
+              updated_at: '2026-10-05T12:00:00Z'
+              started_at: null
+              completed_at: null
+              progress: {percent: 0, message: null}
+              result: null
+              error: null
+              cancel_requested: false
+              links:
+                self: /api/v1/jobs/job_7d3f0c2a9b8e4f1a0c2d3e4f5a6b7c8d
+                cancel: /api/v1/jobs/job_7d3f0c2a9b8e4f1a0c2d3e4f5a6b7c8d/cancellation
+            meta: {request_id: 4f1c2b7e-8f0a-4c55-9d7e-1f2a3b4c5d6e, api_version: v1}
+    BadRequest:
+      description: Malformed request, including invalid query grammar, cursors and Idempotency-Key.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          examples:
+            missing-key:
+              value:
+                type: urn:problem:ardoq-sync:idempotency-key-missing
+                title: Idempotency-Key header required
+                status: 400
+                detail: Send a unique Idempotency-Key (a UUID is recommended).
+                instance: /api/v1/sync-runs
+                code: idempotency-key-missing
+                request_id: 4f1c2b7e-8f0a-4c55-9d7e-1f2a3b4c5d6e
+            invalid-filter:
+              value:
+                type: urn:problem:ardoq-sync:invalid-query
+                title: Invalid query parameters
+                status: 400
+                detail: "'colour' is not a filterable field."
+                instance: /api/v1/sources/azure/catalog-items
+                code: invalid-query
+                request_id: 0d9c8b7a-6f5e-4d3c-2b1a-0f9e8d7c6b5a
+    Unauthorized:
+      description: Missing, malformed, expired or otherwise invalid bearer token.
+      headers:
+        WWW-Authenticate:
+          schema: {type: string}
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    Forbidden:
+      description: Authenticated but lacking the scope or resource-level permission.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    NotFound:
+      description: The resource does not exist.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    Conflict:
+      description: |
+        `idempotency-request-in-progress` (a request with this key is still
+        running; Retry-After), `sync-already-running`, `engine-busy`,
+        `workspace-operation-in-progress` or `operation-in-progress`
+        (links.running_job when the running job is an API job), or
+        `job-not-cancellable`.
+      headers:
+        Retry-After: {$ref: '#/components/headers/RetryAfter'}
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          examples:
+            in-flight:
+              value:
+                type: urn:problem:ardoq-sync:idempotency-request-in-progress
+                title: A request with this key is in progress
+                status: 409
+                detail: Retry after Retry-After seconds to receive the original response.
+                instance: /api/v1/sync-runs
+                code: idempotency-request-in-progress
+                request_id: 7e6d5c4b-3a29-4180-9f7e-6d5c4b3a2918
+            sync-running:
+              value:
+                type: urn:problem:ardoq-sync:sync-already-running
+                title: A conflicting operation is already running
+                status: 409
+                detail: Poll the running job; retry after it finishes.
+                instance: /api/v1/sync-runs
+                code: sync-already-running
+                request_id: 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d
+                links: {running_job: /api/v1/jobs/job_7d3f0c2a9b8e4f1a0c2d3e4f5a6b7c8d}
+    PayloadTooLarge:
+      description: Request body exceeds the configured limit (1 MiB by default).
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    UnprocessableContent:
+      description: |
+        `validation-failed` (with `errors`), `idempotency-key-reused` (same key,
+        different payload), `confirmation-mismatch`, `unknown-source`,
+        `source-not-resyncable`, `invalid-manifest`, `evidence-invalid`,
+        `evidence-not-a-snapshot`.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          examples:
+            key-reused:
+              value:
+                type: urn:problem:ardoq-sync:idempotency-key-reused
+                title: Idempotency-Key reused with a different request
+                status: 422
+                detail: Each Idempotency-Key may be used for one request payload only.
+                instance: /api/v1/sync-runs
+                code: idempotency-key-reused
+                request_id: 5d4c3b2a-1908-4f7e-a6d5-c4b3a2918f7e
+            validation:
+              value:
+                type: urn:problem:ardoq-sync:validation-failed
+                title: Request validation failed
+                status: 422
+                instance: /api/v1/sync-runs
+                code: validation-failed
+                request_id: 2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e
+                errors:
+                  - {field: sources, code: extra_forbidden, message: Extra inputs are not permitted}
+    TooManyRequests:
+      description: Rate limit exceeded.
+      headers:
+        Retry-After: {$ref: '#/components/headers/RetryAfter'}
+        RateLimit: {$ref: '#/components/headers/RateLimit'}
+        RateLimit-Policy: {$ref: '#/components/headers/RateLimitPolicy'}
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    InternalError:
+      description: Unexpected server error. Internals are never echoed; quote request_id to support.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+  examples:
+    JobPending:
+      value:
+        data:
+          id: job_7d3f0c2a9b8e4f1a0c2d3e4f5a6b7c8d
+          type: sync_run
+          status: pending
+          requested_by: 8c1d2e3f-aaaa-bbbb-cccc-0123456789ab
+          request: {source_ids: [azure]}
+          created_at: '2026-10-05T12:00:00Z'
+          updated_at: '2026-10-05T12:00:00Z'
+          progress: {percent: 0}
+          cancel_requested: false
+          links:
+            self: /api/v1/jobs/job_7d3f0c2a9b8e4f1a0c2d3e4f5a6b7c8d
+            cancel: /api/v1/jobs/job_7d3f0c2a9b8e4f1a0c2d3e4f5a6b7c8d/cancellation
+        meta: {api_version: v1}
+    JobInProgress:
+      value:
+        data:
+          id: job_7d3f0c2a9b8e4f1a0c2d3e4f5a6b7c8d
+          type: sync_run
+          status: in_progress
+          requested_by: 8c1d2e3f-aaaa-bbbb-cccc-0123456789ab
+          request: {source_ids: [azure, github]}
+          created_at: '2026-10-05T12:00:00Z'
+          updated_at: '2026-10-05T12:01:30Z'
+          started_at: '2026-10-05T12:00:01Z'
+          progress: {percent: 49, message: Synced azure}
+          cancel_requested: false
+          links:
+            self: /api/v1/jobs/job_7d3f0c2a9b8e4f1a0c2d3e4f5a6b7c8d
+            cancel: /api/v1/jobs/job_7d3f0c2a9b8e4f1a0c2d3e4f5a6b7c8d/cancellation
+        meta: {api_version: v1}
+    JobCompleted:
+      value:
+        data:
+          id: job_7d3f0c2a9b8e4f1a0c2d3e4f5a6b7c8d
+          type: sync_run
+          status: completed
+          requested_by: 8c1d2e3f-aaaa-bbbb-cccc-0123456789ab
+          request: {source_ids: [azure, github]}
+          created_at: '2026-10-05T12:00:00Z'
+          updated_at: '2026-10-05T12:04:11Z'
+          started_at: '2026-10-05T12:00:01Z'
+          completed_at: '2026-10-05T12:04:11Z'
+          progress: {percent: 100, message: Completed}
+          result: {sources: [azure, github], items_extracted: 18921, upserts: 412, deletes: 3}
+          cancel_requested: false
+          links: {self: /api/v1/jobs/job_7d3f0c2a9b8e4f1a0c2d3e4f5a6b7c8d}
+        meta: {api_version: v1}
+    JobFailed:
+      value:
+        data:
+          id: job_0a1b2c3d4e5f60718293a4b5c6d7e8f9
+          type: workspace_purge
+          status: failed
+          requested_by: 8c1d2e3f-aaaa-bbbb-cccc-0123456789ab
+          request: {workspace_id: ws-architecture, reason: Workspace decommissioned}
+          created_at: '2026-10-05T12:00:00Z'
+          updated_at: '2026-10-05T12:00:42Z'
+          started_at: '2026-10-05T12:00:01Z'
+          completed_at: '2026-10-05T12:00:42Z'
+          progress: {percent: 50, message: Archived workspace and rendered ledger}
+          error: {code: job-failed, title: The job failed, detail: Ardoq push failed (status 503)}
+          cancel_requested: false
+          links: {self: /api/v1/jobs/job_0a1b2c3d4e5f60718293a4b5c6d7e8f9}
+        meta: {api_version: v1}
+  schemas:
+    Readiness:
+      type: object
+      required: [status, checks]
+      properties:
+        status: {type: string, const: ready}
+        checks:
+          type: object
+          required: [jobWorker, idempotencyStore]
+          properties:
+            jobWorker: {type: boolean}
+            idempotencyStore: {type: boolean}
+    Problem:
+      type: object
+      description: RFC 9457 problem details (obsoletes RFC 7807), with ardoq-sync extensions.
+      required: [type, title, status, code]
+      properties:
+        type: {type: string, format: uri-reference, description: 'urn:problem:ardoq-sync:{code}'}
+        title: {type: string}
+        status: {type: integer, minimum: 400, maximum: 599}
+        detail: {type: string}
+        instance: {type: string}
+        code: {type: string, description: Stable machine-readable code; switch on this, not on title.}
+        request_id: {type: string}
+        errors:
+          type: array
+          items: {$ref: '#/components/schemas/FieldError'}
+        links:
+          type: object
+          additionalProperties: {type: string}
+    FieldError:
+      type: object
+      required: [field, code, message]
+      properties:
+        field: {type: string}
+        code: {type: string}
+        message: {type: string}
+    Meta:
+      type: object
+      required: [api_version]
+      properties:
+        request_id: {type: string}
+        api_version: {type: string, const: v1}
+    CursorPagination:
+      type: object
+      required: [limit, has_more]
+      properties:
+        limit: {type: integer}
+        has_more: {type: boolean}
+        next_cursor: {type: [string, 'null']}
+    OffsetPagination:
+      type: object
+      required: [limit, offset, total]
+      properties:
+        limit: {type: integer}
+        offset: {type: integer}
+        total: {type: integer}
+    StringFilter:
+      type: object
+      description: '`in` and `nin` take comma-separated values (at most 100).'
+      additionalProperties: false
+      properties:
+        eq: {type: string}
+        ne: {type: string}
+        in: {type: string}
+        nin: {type: string}
+        prefix: {type: string}
+        contains: {type: string}
+    DateTimeFilter:
+      type: object
+      additionalProperties: false
+      properties:
+        eq: {type: string, format: date-time}
+        ne: {type: string, format: date-time}
+        gt: {type: string, format: date-time}
+        gte: {type: string, format: date-time}
+        lt: {type: string, format: date-time}
+        lte: {type: string, format: date-time}
+    IntegerFilter:
+      type: object
+      additionalProperties: false
+      properties:
+        eq: {type: integer}
+        ne: {type: integer}
+        in: {type: string}
+        nin: {type: string}
+        gt: {type: integer}
+        gte: {type: integer}
+        lt: {type: integer}
+        lte: {type: integer}
+    BooleanFilter:
+      type: object
+      additionalProperties: false
+      properties:
+        eq: {type: boolean}
+    JobStatus:
+      type: string
+      enum: [pending, in_progress, completed, failed, cancelled]
+      description: pending -> in_progress -> completed | failed; cancelled from pending or in_progress. Terminal states never change.
+    JobType:
+      type: string
+      description: New types may be added in v1; clients must tolerate unknown values.
+      examples: [sync_run, workspace_backup, workspace_restore, workspace_purge, workspace_deletion, workspace_archive, intel_enrichment, iriusrisk_migration, source_resync]
+    Job:
+      type: object
+      required: [id, type, status, requested_by, request, created_at, updated_at, progress, cancel_requested, links]
+      properties:
+        id: {type: string, pattern: '^job_[0-9a-f]{32}$'}
+        type: {$ref: '#/components/schemas/JobType'}
+        status: {$ref: '#/components/schemas/JobStatus'}
+        requested_by:
+          type: string
+          description: |
+            The subject that requested the job; `***REDACTED***` unless the caller
+            requested it or holds `sync.operate` or `workspaces.admin`.
+        request:
+          type: object
+          additionalProperties: true
+          description: The request body; `{}` when `requested_by` is withheld.
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        started_at: {type: [string, 'null'], format: date-time}
+        completed_at: {type: [string, 'null'], format: date-time}
+        progress:
+          type: object
+          required: [percent]
+          properties:
+            percent: {type: integer, minimum: 0, maximum: 100}
+            message: {type: [string, 'null']}
+        result: {type: [object, 'null'], additionalProperties: true}
+        error:
+          type: [object, 'null']
+          description: |
+            Set when the job failed. Codes: `job-failed`, `unsupported-job-type`,
+            `unknown-source`, `engine-busy` (another run of the sync job was
+            active), `databricks-run-failed` and `databricks-run-cancelled` (the
+            run was cancelled in Databricks without a cancellation request).
+          properties:
+            code: {type: string}
+            title: {type: string}
+            detail: {type: [string, 'null']}
+        cancel_requested: {type: boolean}
+        links:
+          type: object
+          required: [self]
+          properties:
+            self: {type: string}
+            cancel: {type: string, description: Present while the job can be cancelled.}
+    JobEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: {$ref: '#/components/schemas/Job'}
+        meta: {$ref: '#/components/schemas/Meta'}
+    JobPage:
+      type: object
+      required: [data, meta, pagination]
+      properties:
+        data: {type: array, items: {$ref: '#/components/schemas/Job'}}
+        meta: {$ref: '#/components/schemas/Meta'}
+        pagination: {$ref: '#/components/schemas/CursorPagination'}
+    Source:
+      type: object
+      required: [id, display_name, kind, sync_mode, enabled]
+      properties:
+        id: {type: string}
+        display_name: {type: string}
+        kind: {type: string, examples: [cloud, virtualization, cmdb, sdlc, governance, middleware, threat, manifest, diagramming]}
+        sync_mode: {type: string, examples: [model_tree, model_tree_only, full_diff, native_delta]}
+        feature_flag: {type: string}
+        enabled: {type: boolean}
+        catalog_item_count: {type: integer}
+        stale_item_count: {type: integer}
+    SourceEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: {$ref: '#/components/schemas/Source'}
+        meta: {$ref: '#/components/schemas/Meta'}
+    SourceOffsetPage:
+      type: object
+      required: [data, meta, pagination]
+      properties:
+        data: {type: array, items: {$ref: '#/components/schemas/Source'}}
+        meta: {$ref: '#/components/schemas/Meta'}
+        pagination: {$ref: '#/components/schemas/OffsetPagination'}
+    CatalogItem:
+      type: object
+      required: [id]
+      description: Every property except id may be omitted when `fields` is used.
+      properties:
+        id: {type: string}
+        source_id: {type: string}
+        name: {type: string}
+        type: {type: string}
+        region: {type: string}
+        content_hash: {type: string, pattern: '^[0-9a-f]{16}$'}
+        first_seen_at:
+          type: string
+          format: date-time
+          deprecated: true
+          description: Not recorded by the sync; never returned.
+        last_seen_at: {type: string, format: date-time}
+        stale: {type: boolean}
+    CatalogItemPage:
+      type: object
+      required: [data, meta, pagination]
+      properties:
+        data: {type: array, items: {$ref: '#/components/schemas/CatalogItem'}}
+        meta: {$ref: '#/components/schemas/Meta'}
+        pagination: {$ref: '#/components/schemas/CursorPagination'}
+    Environment:
+      type: object
+      required: [id, label, role]
+      properties:
+        id: {type: integer, minimum: 1, maximum: 10}
+        label: {type: string, examples: [PROD, UAT, QA, DEV]}
+        role: {type: string, enum: [primary, secondary]}
+        host: {type: string}
+        drift_status: {type: string, enum: [in_sync, drifted, unknown]}
+        last_push_at: {type: [string, 'null'], format: date-time}
+    ReasonOnly:
+      type: object
+      additionalProperties: false
+      properties:
+        reason: {type: string, maxLength: 500}
+    SyncRunCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        source_ids:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items: {type: string, pattern: '^[a-z0-9_]{1,64}$'}
+          description: Omit to sync every enabled source.
+        reason: {type: string, maxLength: 500}
+    SyncRun:
+      type: object
+      required: [id, status, job]
+      properties:
+        id: {type: string}
+        status: {$ref: '#/components/schemas/JobStatus'}
+        source_ids: {type: array, items: {type: string}}
+        counts:
+          type: object
+          properties:
+            extracted: {type: integer}
+            upserts: {type: integer}
+            deletes: {type: integer}
+            stale: {type: integer}
+        circuit_breaker_tripped: {type: array, items: {type: string}, description: Sources whose deletion guard stopped them.}
+        job: {type: [string, 'null'], description: 'Link to the job; null for a scheduled run.'}
+    SyncRunEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: {$ref: '#/components/schemas/SyncRun'}
+        meta: {$ref: '#/components/schemas/Meta'}
+    BackupCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        kind: {type: string, enum: [auto, full], default: auto}
+    Backup:
+      type: object
+      required: [id, workspace_id, kind, created_at]
+      properties:
+        id: {type: string}
+        workspace_id: {type: string}
+        kind: {type: string, enum: [full, delta]}
+        created_at: {type: string, format: date-time}
+        base_backup_id: {type: [string, 'null']}
+        component_count: {type: integer}
+        reference_count: {type: integer}
+    BackupEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: {$ref: '#/components/schemas/Backup'}
+        meta: {$ref: '#/components/schemas/Meta'}
+    BackupPage:
+      type: object
+      required: [data, meta, pagination]
+      properties:
+        data: {type: array, items: {$ref: '#/components/schemas/Backup'}}
+        meta: {$ref: '#/components/schemas/Meta'}
+        pagination: {$ref: '#/components/schemas/CursorPagination'}
+    RestoreCreate:
+      type: object
+      additionalProperties: false
+      required: [confirm, reason]
+      properties:
+        confirm: {type: string, maxLength: 128, description: Must equal the workspace ID.}
+        target: {type: string, description: 'Backup stamp YYYYMMDDThhmmssZ, or "latest".', pattern: '^([0-9]{8}T[0-9]{6}Z|latest)$'}
+        environment: {type: integer, minimum: 1, maximum: 10, description: 'Priority of the Ardoq environment to restore, from its own backups; omit for the highest priority. An environment the engine does not have fails the job.'}
+        reason: {type: string, minLength: 10, maxLength: 500}
+    WorkspacePurgeCreate:
+      type: object
+      additionalProperties: false
+      required: [confirm, reason]
+      properties:
+        confirm: {type: string, maxLength: 128, description: Must equal the workspace ID.}
+        reason: {type: string, minLength: 10, maxLength: 500}
+    ManifestValidationRequest:
+      type: object
+      additionalProperties: false
+      required: [manifest]
+      properties:
+        manifest: {type: object, additionalProperties: true, description: 'A schema version 1 or 2 manifest, or a CALM 1.2 or 1.3 document, within the API body limit (ARDOQ_API_MAX_BODY_BYTES, 1 MiB by default).'}
+    ManifestValidationResult:
+      type: object
+      required: [valid]
+      properties:
+        valid: {type: boolean}
+        schema_version: {type: [integer, string, 'null']}
+        component_count: {type: integer}
+        risk_count: {type: integer}
+        errors: {type: array, items: {$ref: '#/components/schemas/FieldError'}}
+    ManifestValidationEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: {$ref: '#/components/schemas/ManifestValidationResult'}
+        meta: {$ref: '#/components/schemas/Meta'}
+    IntelEnrichmentCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        providers:
+          type: array
+          minItems: 1
+          maxItems: 2
+          items: {type: string, enum: [gti, sentinel]}
+          description: Omit to use every enabled provider.
+        reason: {type: string, maxLength: 500}
+    ExposureCheckRequest:
+      type: object
+      additionalProperties: false
+      required: [manifest, evidence_id]
+      properties:
+        manifest: {type: object, additionalProperties: true}
+        evidence_id: {type: string}
+        fail_on: {type: string, enum: [none, exploited], default: none}
+    ExposureCheckResult:
+      type: object
+      required: [blocking, findings]
+      properties:
+        blocking: {type: boolean}
+        snapshot_age_days: {type: number}
+        findings:
+          type: array
+          items:
+            type: object
+            properties:
+              component: {type: string}
+              vulnerability: {type: string}
+              match: {type: string}
+              matched_on: {type: string}
+              exploitation_state: {type: string}
+    ExposureCheckEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: {$ref: '#/components/schemas/ExposureCheckResult'}
+        meta: {$ref: '#/components/schemas/Meta'}
+    Evidence:
+      type: object
+      required: [id, category, created_at, sha256, signed]
+      properties:
+        id: {type: string}
+        category: {type: string}
+        source: {type: string}
+        created_at: {type: string, format: date-time}
+        sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        signed: {type: boolean}
+        links:
+          type: object
+          properties:
+            content: {type: string}
+            verifications: {type: string}
+    EvidenceEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: {$ref: '#/components/schemas/Evidence'}
+        meta: {$ref: '#/components/schemas/Meta'}
+    DataQualityException:
+      type: object
+      required: [id, run_id, dama_dimension, severity, anomaly_code, issue_summary, remediation_action]
+      properties:
+        id: {type: string, pattern: '^[0-9a-f]{64}$', description: Digest of the code, source, record, entity, field and dog-tag.}
+        run_id: {type: string}
+        dama_dimension: {type: string, enum: [completeness, validity, uniqueness, consistency, accuracy, timeliness]}
+        severity: {type: string, enum: [HIGH, MEDIUM, LOW]}
+        anomaly_code:
+          type: string
+          enum: [QUARANTINED_RECORD, QUARANTINED_ENTITY, MALFORMED_DOG_TAG, MISSING_DOG_TAG, ORPHAN_APM_DOG_TAG, ORPHAN_TRMP_DOG_TAG, DOG_TAG_CMDB_REL_CONFLICT, PHANTOM_CMDB_CI, UNTRACKED_CLOUD_RESOURCE, INVALID_CSDM_LIFECYCLE, UNALLOCATED_FINOPS_COST, STALE_DISCOVERY_CI, DUPLICATE_BUSINESS_KEY, CROSS_SOURCE_ATTRIBUTE_CONFLICT, CRITICAL_COMPLETENESS_GAP, SHADOW_AI_RESOURCE, UNAPPROVED_AI_IN_PROD, RESTRICTED_DATA_TO_EXTERNAL_AI, ZOMBIE_DISPOSED_HARDWARE, HARDWARE_ASSET_WITHOUT_CI, UNLICENSED_SOFTWARE_EXPOSURE, EOL_ASSET_IN_PROD, OVERDUE_CRITICAL_VULNERABILITY, EXPIRED_VULNERABILITY_DEFERRAL, OVERDUE_APP_SITE_ROTATION, OVERDUE_ESXI_HOST_ROTATION, UNCONFIRMED_SHORT_SOAK_ROTATION]
+        source_system: {type: string, description: The source at fault, or the sources of the entity, comma separated.}
+        source_record_id: {type: string}
+        enterprise_entity_id: {type: string}
+        canonical_name: {type: string}
+        dog_tag: {type: string, description: The APMnnnnn or TRMPnnnnn concerned, or the malformed tokens.}
+        field_name: {type: string}
+        issue_summary: {type: string}
+        remediation_action: {type: string}
+    DataQualityExceptionPage:
+      type: object
+      required: [data, meta, pagination]
+      properties:
+        data: {type: array, items: {$ref: '#/components/schemas/DataQualityException'}}
+        meta: {$ref: '#/components/schemas/Meta'}
+        pagination: {$ref: '#/components/schemas/CursorPagination'}
+    SiteRotation:
+      type: object
+      required: [id, rotation_type, dog_tag_apm, to_site, observed_at, soak_duration_hours, min_soak_hours, soak_met, soak_open]
+      properties:
+        id: {type: string, pattern: '^[0-9a-f]{64}$', description: 'Digest of the application, the rotation type, where it moved from and to, and the batch that saw it.'}
+        rotation_type: {type: string, enum: [REGION_FAILOVER, DATACENTER_SWITCHOVER, ZONE_ROTATION, ESXI_HOST_ROTATION]}
+        dog_tag_apm: {type: string, description: The APMnnnnn of the application.}
+        enterprise_entity_id: {type: string, description: The Business Application as the canonical model knows it now.}
+        from_site: {type: string, description: 'The region or datacenter left; absent when a site was added and none left.'}
+        to_site: {type: string, description: The region or datacenter the application is active in after the move.}
+        from_unit: {type: string, description: 'The zone or ESXi host left, for a zone or host rotation.'}
+        to_unit: {type: string, description: 'The zone or ESXi host moved to, for a zone or host rotation.'}
+        site_kind: {type: string, enum: [REGION, DATACENTER]}
+        batch_id: {type: string, description: The run that first saw the move.}
+        prior_batch_id: {type: string, description: The run whose placement it was compared with.}
+        observed_at: {type: string, format: date-time, description: 'When the sync first saw the move, not when the switchover happened.'}
+        active_workload_count: {type: integer, minimum: 0}
+        last_confirmed_at: {type: string, format: date-time, description: The last run that still saw the application at the destination.}
+        soak_duration_hours: {type: number, minimum: 0, description: 'Hours between observed_at and last_confirmed_at.'}
+        soak_batch_count: {type: integer, minimum: 0}
+        soak_frozen_at: {type: string, format: date-time, description: 'When the soak stopped growing: the application left the destination or moved again.'}
+        min_soak_hours: {type: integer, minimum: 0}
+        soak_met: {type: boolean}
+        soak_open: {type: boolean}
+        evidence_id: {type: string, description: 'The signed envelope that holds the move, at /api/v1/evidence.'}
+        evidence_sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        soak_evidence_id: {type: string, description: The signed envelope that holds the final soak, once it is frozen.}
+    SiteRotationPage:
+      type: object
+      required: [data, meta, pagination]
+      properties:
+        data: {type: array, items: {$ref: '#/components/schemas/SiteRotation'}}
+        meta: {$ref: '#/components/schemas/Meta'}
+        pagination: {$ref: '#/components/schemas/CursorPagination'}
+    SiteRotationCompliance:
+      type: object
+      required: [id, dog_tag_apm, active_workload_count, has_esxi_workload, sla_days, min_soak_hours, in_rotation_scope, rotation_compliance_status]
+      properties:
+        id: {type: string, description: 'The APMnnnnn of the application; the same value as dog_tag_apm.'}
+        enterprise_entity_id: {type: string, description: The Business Application in the canonical model.}
+        canonical_name: {type: string}
+        dog_tag_apm: {type: string}
+        owner_email: {type: string}
+        application_criticality: {type: string}
+        active_sites: {type: string, description: 'The sites its workloads are active in, sorted and joined by a comma and a space.'}
+        active_hosts: {type: string, description: 'The ESXi hosts its workloads run on, sorted and joined by a comma and a space.'}
+        active_site_kind: {type: string, enum: [REGION, DATACENTER, MIXED]}
+        active_workload_count: {type: integer, minimum: 0}
+        first_observed_at: {type: string, format: date-time}
+        last_rotation_at: {type: string, format: date-time}
+        last_rotation_type: {type: string, enum: [REGION_FAILOVER, DATACENTER_SWITCHOVER]}
+        last_rotation_soak_hours: {type: number, minimum: 0}
+        days_since_last_rotation: {type: integer, description: 'Since the last change of site, or since the first placement when there is none.'}
+        last_host_rotation_at: {type: string, format: date-time, description: The last move of any kind.}
+        days_since_last_host_rotation: {type: integer}
+        has_esxi_workload: {type: boolean}
+        sla_days: {type: integer, minimum: 1}
+        min_soak_hours: {type: integer, minimum: 0}
+        in_rotation_scope: {type: boolean}
+        rotation_compliance_status: {type: string, enum: [NO_ACTIVE_WORKLOAD, OVERDUE, NEVER_ROTATED, SOAK_INSUFFICIENT, DUE_SOON, COMPLIANT]}
+    SiteRotationCompliancePage:
+      type: object
+      required: [data, meta, pagination]
+      properties:
+        data: {type: array, items: {$ref: '#/components/schemas/SiteRotationCompliance'}}
+        meta: {$ref: '#/components/schemas/Meta'}
+        pagination: {$ref: '#/components/schemas/CursorPagination'}
+    ArdoqReadinessCheck:
+      type: object
+      required: [id, environment, workspace_role, kind, name, status, required, use_cases]
+      properties:
+        id: {type: string, pattern: '^[0-9a-f]{64}$', description: Digest of the environment, workspace role, kind and name; one check of a result has it.}
+        environment: {type: string, pattern: '^(production|uat|qa|development|env-([5-9]|10))$', description: 'The environment by its parameter-file name; priorities 4 to 1 are production, uat, qa and development (PROD, UAT, QA and DEV in /api/v1/environments), and a priority from 5 to 10 is env-<priority> (ENV-<priority>).'}
+        workspace_role: {type: string, description: 'The blueprint workspace role checked (default, architecture, azure and so on); empty for a report.'}
+        kind: {type: string, enum: [workspace, component_type, field, survey_field, reference_type, report]}
+        name: {type: string, description: The workspace, component type, field, reference type or report name looked for.}
+        status: {type: string, enum: [present, missing, ambiguous, unreachable, not_configured]}
+        required: {type: boolean, description: "Whether a use case of the catalogue needs it. Every expected report is required, also one the operator's list adds that no use case names."}
+        use_cases: {type: array, items: {type: string, pattern: '^UC-[0-9]{2}$'}}
+        message: {type: string, maxLength: 300, description: One sentence on the status; never a token, a URL query or an Ardoq response body.}
+    ArdoqReadinessSummary:
+      type: object
+      required: [present, missing, ambiguous, unreachable, not_configured]
+      additionalProperties: false
+      properties:
+        present: {type: integer, minimum: 0}
+        missing: {type: integer, minimum: 0}
+        ambiguous: {type: integer, minimum: 0}
+        unreachable: {type: integer, minimum: 0}
+        not_configured: {type: integer, minimum: 0}
+    ArdoqReadinessResult:
+      type: object
+      required: [evidence_id, generated_at, signed, summary]
+      properties:
+        evidence_id: {type: string, description: The envelope in /api/v1/evidence these checks come from.}
+        generated_at: {type: string, format: date-time}
+        signed: {type: boolean}
+        summary: {$ref: '#/components/schemas/ArdoqReadinessSummary'}
+    ArdoqReadinessPage:
+      type: object
+      required: [data, result, meta, pagination]
+      properties:
+        data: {type: array, items: {$ref: '#/components/schemas/ArdoqReadinessCheck'}}
+        result:
+          oneOf:
+            - {$ref: '#/components/schemas/ArdoqReadinessResult'}
+            - {type: 'null'}
+        meta: {$ref: '#/components/schemas/Meta'}
+        pagination: {$ref: '#/components/schemas/CursorPagination'}
+    EvidencePage:
+      type: object
+      required: [data, meta, pagination]
+      properties:
+        data: {type: array, items: {$ref: '#/components/schemas/Evidence'}}
+        meta: {$ref: '#/components/schemas/Meta'}
+        pagination: {$ref: '#/components/schemas/CursorPagination'}
+    EvidenceVerificationEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          required: [digest_valid]
+          properties:
+            digest_valid: {type: boolean}
+            signature_valid: {type: [boolean, 'null'], description: 'Always null: the API holds no signing key, so signatures are verified offline (Runbook 9).'}
+            verified_at: {type: string, format: date-time}
+        meta: {$ref: '#/components/schemas/Meta'}
+    MobileDashboard:
+      type: object
+      required: [sync, active_jobs, attention, sources]
+      properties:
+        sync:
+          type: object
+          required: [status, running]
+          properties:
+            status: {type: [string, 'null']}
+            job_id: {type: [string, 'null']}
+            completed_at: {type: [string, 'null'], format: date-time}
+            running: {type: boolean}
+        active_jobs:
+          type: array
+          maxItems: 3
+          items:
+            type: object
+            required: [id, type, status, percent]
+            properties:
+              id: {type: string}
+              type: {type: string}
+              status: {$ref: '#/components/schemas/JobStatus'}
+              percent: {type: integer}
+        attention:
+          type: object
+          required: [failed_jobs_24h, stale_items, exploited_exposures]
+          properties:
+            failed_jobs_24h: {type: integer}
+            stale_items: {type: integer}
+            exploited_exposures:
+              type: [integer, 'null']
+              description: Components exposed to an exploited vulnerability in the newest threat-intel evidence; null when none has been published.
+        sources:
+          type: object
+          required: [enabled, total]
+          properties:
+            enabled: {type: integer}
+            total: {type: integer}
+    MobileDashboardEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: {$ref: '#/components/schemas/MobileDashboard'}
+        meta: {$ref: '#/components/schemas/Meta'}
+    WebOperationsOverviewEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          properties:
+            environments: {type: array, items: {$ref: '#/components/schemas/Environment'}}
+            recent_sync_runs: {type: array, maxItems: 10, items: {$ref: '#/components/schemas/SyncRun'}}
+            risk_policy:
+              type: object
+              properties:
+                elevated: {type: integer}
+                exceptions_expiring_30d: {type: integer}
+            exposures_by_state: {type: object, additionalProperties: {type: integer}}
+        meta: {$ref: '#/components/schemas/Meta'}

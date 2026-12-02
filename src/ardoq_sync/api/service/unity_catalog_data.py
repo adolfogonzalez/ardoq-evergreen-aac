@@ -1,0 +1,750 @@
+"""Production data for the API: the Unity Catalog consumer views (ADR 0008).
+
+The API identity needs only SELECT on ``v_sources`` and ``v_catalog_items``.
+Every value reaches SQL as a named parameter; statement text is assembled only
+from the column expressions and parameter names defined here.
+
+Ordering matches ``InMemoryRepository``: nulls sort last ascending and first
+descending, and keyset pagination compares a null flag before each value.
+"""
+
+import asyncio
+import collections
+import contextlib
+import inspect
+import math
+import threading
+import time
+import weakref
+from datetime import datetime, timezone
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+    TypeVar,
+)
+
+import anyio
+
+from ardoq_sync.api.core.expiring import ExpiringValues
+from ardoq_sync.api.core.querying import (
+    FieldType,
+    Filter,
+    InMemoryRepository,
+    Op,
+    Query,
+    Repository,
+)
+from ardoq_sync.api.service import site_rotations, source_catalog
+from ardoq_sync.api.service.data import (
+    READINESS_CATEGORY,
+    as_published,
+    decode_envelope,
+    readiness_counts,
+)
+from ardoq_sync.api.settings import validate_gold_schema
+from ardoq_sync.architecture.ardoq_judgement import READINESS_VIEW, status_counts
+from ardoq_sync.store.databricks import DatabricksStore
+from ardoq_sync.store.sql_warehouse import SqlWarehouseClient, validate_schema_name
+from ardoq_sync.sync.read_model import (
+    VIEW_BACKUPS,
+    VIEW_ENABLED_SOURCES,
+    VIEW_ENVIRONMENTS,
+    VIEW_EVIDENCE,
+    VIEW_RUN_RESULTS,
+)
+from ardoq_sync.sync.unity_catalog import VIEW_CATALOG_ITEMS, VIEW_SOURCES
+
+SOURCE_CACHE_SECONDS = 60.0
+# How long the newest evidence envelope of a category is served without reading
+# it again, and how many categories are kept: there are a handful.
+EVIDENCE_CACHE_SECONDS = 15.0
+EVIDENCE_CACHE_ENTRIES = 8
+# After a load of the sources that failed: how long the failure is answered again
+# without another load. Every waiter otherwise ran the failing statement in turn.
+SOURCE_FAILURE_SECONDS = 5.0
+# Warehouse statements in flight at once. They take their threads from a limit of
+# their own: a slow warehouse then fills these, never the default pool that token
+# checks, job handlers and health checks share.
+WAREHOUSE_THREADS = 16
+# How many unverified readiness results are remembered; one is rare.
+MAX_UNVERIFIED_READINESS = 64
+_T = TypeVar("_T")
+_limiters: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, anyio.CapacityLimiter]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def accepts_cancel_event(call: Callable[..., Any]) -> bool:
+    try:
+        parameters = inspect.signature(call).parameters
+    except (TypeError, ValueError):
+        return False
+    return "cancel_event" in parameters or any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values()
+    )
+
+
+_accepts_cancel_event = accepts_cancel_event
+
+
+async def in_warehouse_thread(call: Callable[..., _T], *args: Any) -> _T:
+    """Runs a blocking warehouse ``call`` in a worker thread, at most
+    WAREHOUSE_THREADS of them at once for the running event loop.
+
+    A caller that is cancelled, by its task or by a cancel scope, stops waiting at
+    once and the call's ``cancel_event`` is set, so the statement is cancelled
+    while it runs. The thread keeps its place in the limit until the call returns:
+    a place given back when the caller left would let more than WAREHOUSE_THREADS
+    statements run while the abandoned ones were still ending."""
+    loop = asyncio.get_running_loop()
+    limiter = _limiters.get(loop)
+    if limiter is None:
+        limiter = _limiters[loop] = anyio.CapacityLimiter(WAREHOUSE_THREADS)
+    cancel_event = threading.Event()
+    use_cancel = _accepts_cancel_event(call)
+    place = object()
+    # Whether the thread took the call, or the caller left before it could.
+    handover = threading.Lock()
+    taken = abandoned = False
+
+    def give_back() -> None:
+        limiter.release_on_behalf_of(place)
+
+    def invoke() -> _T:
+        nonlocal taken
+        with handover:
+            if abandoned:
+                raise asyncio.CancelledError
+            taken = True
+        try:
+            if use_cancel:
+                return call(*args, cancel_event=cancel_event)
+            return call(*args)
+        finally:
+            # A loop that has closed has no limit left to give the place back to.
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(give_back)
+
+    await limiter.acquire_on_behalf_of(place)
+    try:
+        # The place above is the bound; anyio's own would be given back on cancel.
+        return await anyio.to_thread.run_sync(
+            invoke, abandon_on_cancel=True, limiter=anyio.CapacityLimiter(math.inf)
+        )
+    except BaseException:
+        cancel_event.set()
+        with handover:
+            abandoned = not taken
+        if abandoned:
+            give_back()
+        raise
+
+
+# API field -> (SQL expression over v_catalog_items, type). Stale rows carry no
+# name, type or region; their last sighting is when they went missing.
+CATALOG_COLUMNS: Dict[str, Tuple[str, FieldType]] = {
+    "id": ("item_id", FieldType.STRING),
+    "name": ("name", FieldType.STRING),
+    "type": ("item_type", FieldType.STRING),
+    "region": ("region", FieldType.STRING),
+    "content_hash": ("content_hash", FieldType.STRING),
+    "stale": ("stale", FieldType.BOOLEAN),
+    "last_seen_at": (
+        "coalesce(CASE WHEN stale THEN stale_since END, last_published_at)",
+        FieldType.DATETIME,
+    ),
+}
+BACKUP_COLUMNS: Dict[str, Tuple[str, FieldType]] = {
+    "id": ("backup_id", FieldType.STRING),
+    "kind": ("kind", FieldType.STRING),
+    "created_at": ("created_at", FieldType.DATETIME),
+    "base_backup_id": ("base_backup_id", FieldType.STRING),
+    "component_count": ("component_count", FieldType.INTEGER),
+    "reference_count": ("reference_count", FieldType.INTEGER),
+}
+EVIDENCE_COLUMNS: Dict[str, Tuple[str, FieldType]] = {
+    "id": ("evidence_id", FieldType.STRING),
+    "category": ("category", FieldType.STRING),
+    "source": ("source", FieldType.STRING),
+    "created_at": ("created_at", FieldType.DATETIME),
+    "sha256": ("sha256", FieldType.STRING),
+    "signed": ("signed", FieldType.BOOLEAN),
+}
+RUN_RESULT_COLUMNS: Dict[str, Tuple[str, FieldType]] = {
+    "run_id": ("run_id", FieldType.STRING),
+    "request_id": ("request_id", FieldType.STRING),
+    "source_id": ("source_id", FieldType.STRING),
+    "extracted": ("extracted", FieldType.INTEGER),
+    "upserts": ("upserts", FieldType.INTEGER),
+    "deletes": ("deletes", FieldType.INTEGER),
+    "stale": ("stale", FieldType.INTEGER),
+    "breaker_tripped": ("breaker_tripped", FieldType.BOOLEAN),
+}
+ENVIRONMENT_COLUMNS: Dict[str, Tuple[str, FieldType]] = {
+    "id": ("env_id", FieldType.INTEGER),
+    "label": ("label", FieldType.STRING),
+    "role": ("role", FieldType.STRING),
+    "host": ("host", FieldType.STRING),
+    "drift_status": ("drift_status", FieldType.STRING),
+    "last_push_at": ("last_push_at", FieldType.DATETIME),
+}
+# The checks of a readiness envelope, from v_evidence_ardoq_readiness (ADR 0031).
+# The ID is the digest ardoq_sync.api.service.data.readiness_check_id computes, and
+# the use cases arrive joined: their IDs (UC-01 to UC-14) hold no comma.
+READINESS_COLUMNS: Dict[str, Tuple[str, FieldType]] = {
+    "id": (
+        "sha2(to_json(named_struct('environment', environment, 'workspace_role', "
+        "workspace_role, 'kind', check_kind, 'name', name)), 256)",
+        FieldType.STRING,
+    ),
+    "environment": ("environment", FieldType.STRING),
+    "workspace_role": ("workspace_role", FieldType.STRING),
+    "kind": ("check_kind", FieldType.STRING),
+    "name": ("name", FieldType.STRING),
+    "status": ("status", FieldType.STRING),
+    "required": ("required", FieldType.BOOLEAN),
+    "use_cases": ("array_join(use_cases, ',')", FieldType.STRING),
+    "message": ("message", FieldType.STRING),
+}
+# The key the newest readiness result is cached under, beside the categories.
+READINESS_RESULT_KEY = f"{READINESS_CATEGORY}:result"
+# The Gold view of the canonical model's bad-data findings (ADR 0023), in the
+# schema ARDOQ_API_CANONICAL_GOLD_SCHEMA names; its columns are
+# ardoq_sync.canonical.dq_exceptions.EXCEPTION_COLUMNS.
+VIEW_DATA_QUALITY_EXCEPTIONS = "vw_data_quality_exceptions"
+EXCEPTION_COLUMNS: Dict[str, Tuple[str, FieldType]] = {
+    "id": ("exception_id", FieldType.STRING),
+    **{
+        name: (name, FieldType.STRING)
+        for name in (
+            "run_id",
+            "dama_dimension",
+            "severity",
+            "anomaly_code",
+            "source_system",
+            "source_record_id",
+            "enterprise_entity_id",
+            "canonical_name",
+            "dog_tag",
+            "field_name",
+            "issue_summary",
+            "remediation_action",
+        )
+    },
+}
+_SQL_TYPES = {
+    FieldType.BOOLEAN: "BOOLEAN",
+    FieldType.DATETIME: "TIMESTAMP",
+    FieldType.INTEGER: "BIGINT",
+}
+
+
+def _to_text(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return str(value)
+
+
+def _from_text(value: Optional[str], field_type: FieldType) -> Any:
+    if value is None:
+        return None
+    if field_type is FieldType.BOOLEAN:
+        return value == "true"
+    if field_type is FieldType.DATETIME:
+        parsed = datetime.fromisoformat(value)
+        # The engine writes UTC. A value without an offset would not compare with
+        # the aware datetimes of filters, cursors and jobs.
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    if field_type is FieldType.INTEGER:
+        return int(value)
+    return value
+
+
+class _Statement:
+    """Collects named parameters while a statement is assembled."""
+
+    def __init__(self) -> None:
+        self.parameters: Dict[str, str] = {}
+
+    def bind(self, value: Any, field_type: FieldType = FieldType.STRING) -> str:
+        name = f"p{len(self.parameters)}"
+        self.parameters[name] = _to_text(value)
+        sql_type = _SQL_TYPES.get(field_type)
+        return f"CAST(:{name} AS {sql_type})" if sql_type else f":{name}"
+
+
+ColumnMap = Mapping[str, Tuple[str, FieldType]]
+
+
+def _filter_sql(statement: _Statement, condition: Filter, columns: ColumnMap) -> str:
+    expression, field_type = columns[condition.field]
+    op = condition.op
+    if op in (Op.IN, Op.NIN):
+        values = ", ".join(statement.bind(v, field_type) for v in condition.value)
+        if op is Op.IN:
+            return f"{expression} IN ({values})"
+        return f"({expression} IS NULL OR {expression} NOT IN ({values}))"
+    bound = statement.bind(condition.value, field_type)
+    if op is Op.NE:
+        return f"NOT ({expression} <=> {bound})"
+    if op is Op.PREFIX:
+        return f"startswith({expression}, {bound})"
+    if op is Op.CONTAINS:
+        return f"contains(lower({expression}), lower({bound}))"
+    comparison = {Op.EQ: "=", Op.GT: ">", Op.GTE: ">=", Op.LT: "<", Op.LTE: "<="}[op]
+    return f"{expression} {comparison} {bound}"
+
+
+def _keyset_sql(statement: _Statement, query: Query, columns: ColumnMap) -> str:
+    """Rows strictly after ``query.after`` in ``query.sort`` order, null flags first."""
+    if query.after is None:
+        return "TRUE"
+    components: List[Tuple[str, Optional[str], bool]] = []
+    for key, value in zip(query.sort, query.after, strict=True):
+        expression, field_type = columns[key.field]
+        components.append(
+            (
+                f"({expression} IS NULL)",
+                statement.bind(value is None, FieldType.BOOLEAN),
+                key.descending,
+            )
+        )
+        bound = None if value is None else statement.bind(value, field_type)
+        components.append((expression, bound, key.descending))
+
+    alternatives: List[str] = []
+    for index, (expression, bound, descending) in enumerate(components):
+        if bound is None:
+            continue  # Nothing sorts strictly after null within an equal null flag.
+        equal_prefix = [
+            f"{prior} <=> {prior_bound}" if prior_bound is not None else f"{prior} IS NULL"
+            for prior, prior_bound, _ in components[:index]
+        ]
+        strict = f"{expression} {'<' if descending else '>'} {bound}"
+        alternatives.append(" AND ".join([*equal_prefix, strict]))
+    return "(" + " OR ".join(alternatives) + ")" if alternatives else "FALSE"
+
+
+class UnityCatalogRepository:
+    """Records of one view, limited to the rows ``scope`` selects (column -> value).
+
+    ``columns`` maps each API field to its SQL expression and type; ``constants``
+    are added to every record. ``conditions`` are predicates over the view's own
+    columns that every read carries: text written in this package, never a value.
+    ``members`` limits the rows to those whose array column (column -> value)
+    holds the value, which is bound like the scope's.
+    """
+
+    def __init__(
+        self,
+        execute: Callable[[str, Dict[str, str]], List[List[Any]]],
+        view: str,
+        columns: ColumnMap,
+        scope: Optional[Mapping[str, str]] = None,
+        constants: Optional[Mapping[str, Any]] = None,
+        conditions: Sequence[str] = (),
+        members: Optional[Mapping[str, str]] = None,
+    ) -> None:
+        self._execute = execute
+        self._view = view
+        self._columns = columns
+        self._scope = dict(scope or {})
+        self._constants = dict(constants or {})
+        self._conditions = tuple(conditions)
+        self._members = dict(members or {})
+
+    def build(self, query: Query) -> Tuple[str, Dict[str, str]]:
+        statement = _Statement()
+        view = statement.bind(self._view)
+        where = [f"{column} = {statement.bind(value)}" for column, value in self._scope.items()]
+        where += [
+            f"array_contains({column}, {statement.bind(value)})"
+            for column, value in self._members.items()
+        ]
+        where += self._conditions
+        where += [_filter_sql(statement, condition, self._columns) for condition in query.filters]
+        if query.after is not None:
+            where.append(_keyset_sql(statement, query, self._columns))
+        order: List[str] = []
+        for key in query.sort:
+            expression = self._columns[key.field][0]
+            direction = "DESC" if key.descending else "ASC"
+            order += [f"({expression} IS NULL) {direction}", f"{expression} {direction}"]
+        selected = ", ".join(f"{expr} AS {name}" for name, (expr, _) in self._columns.items())
+        # Text comes only from the column map, the scope's column names and generated
+        # parameter names; the limit is an integer bounded by the query parser.
+        sql = (
+            f"SELECT {selected} FROM IDENTIFIER({view}) "  # noqa: S608
+            f"WHERE {' AND '.join(where or ['TRUE'])} ORDER BY {', '.join(order)} "
+            f"LIMIT {int(query.limit) + 1}"
+        )
+        return sql, statement.parameters
+
+    async def fetch(self, query: Query) -> List[Dict[str, Any]]:
+        sql, parameters = self.build(query)
+        rows = await in_warehouse_thread(self._execute, sql, parameters)
+        return [record_from_row(row, self._columns, self._constants) for row in rows]
+
+
+class _ReadinessChecks:
+    """A readiness envelope's checks, each with its use cases as a list."""
+
+    def __init__(self, rows: UnityCatalogRepository) -> None:
+        self._rows = rows
+
+    async def fetch(self, query: Query) -> List[Dict[str, Any]]:
+        records = await self._rows.fetch(query)
+        for record in records:
+            joined = record.get("use_cases")
+            record["use_cases"] = [case for case in str(joined or "").split(",") if case]
+        return records
+
+
+def record_from_row(
+    row: Sequence[Any], columns: ColumnMap, constants: Optional[Mapping[str, Any]] = None
+) -> Dict[str, Any]:
+    """An API record from a row in ``columns`` order; null columns are omitted."""
+    record: Dict[str, Any] = dict(constants or {})
+    for (name, (_, field_type)), value in zip(columns.items(), row, strict=True):
+        parsed = _from_text(value, field_type)
+        if parsed is not None:
+            record[name] = parsed
+    return record
+
+
+class _CachedSources:
+    """Every known source joined with ``v_sources``; refreshed at most once a minute."""
+
+    def __init__(self, load: Callable[[], List[Dict[str, Any]]]) -> None:
+        self._load = load
+        self._records: List[Dict[str, Any]] = []
+        self._loaded_at = float("-inf")
+        self._failure: Optional[Exception] = None
+        self._failed_at = float("-inf")
+        self._lock = asyncio.Lock()
+
+    async def records(self) -> List[Dict[str, Any]]:
+        async with self._lock:
+            now = time.monotonic()
+            if self._failure is not None and now - self._failed_at < SOURCE_FAILURE_SECONDS:
+                raise self._failure
+            if now - self._loaded_at >= SOURCE_CACHE_SECONDS:
+                try:
+                    self._records = await in_warehouse_thread(self._load)
+                except Exception as error:
+                    self._failure, self._failed_at = error, time.monotonic()
+                    raise
+                self._failure = None
+                self._loaded_at = time.monotonic()
+            return [dict(record) for record in self._records]
+
+    async def fetch_offset(self, query: Query) -> Tuple[List[Dict[str, Any]], int]:
+        return await InMemoryRepository(await self.records()).fetch_offset(query)
+
+
+class UnityCatalogData:
+    def __init__(
+        self, client: SqlWarehouseClient, schema: str, gold_schema: Optional[str] = None
+    ) -> None:
+        """``gold_schema`` holds the canonical model's Gold views; without it the API
+        reports no data quality exceptions."""
+        self._client = client
+        self._schema = validate_schema_name(schema)
+        self._gold_schema = validate_gold_schema(gold_schema) if gold_schema else None
+        self._sources = _CachedSources(self._load_sources)
+        self.evidence_cache = ExpiringValues(
+            EVIDENCE_CACHE_SECONDS, EVIDENCE_CACHE_ENTRIES, failure_seconds=SOURCE_FAILURE_SECONDS
+        )
+        # The readiness envelopes whose digest or category did not match: none of
+        # their checks is served, as the in-memory source serves none. Kept by ID,
+        # so a request that read a newer result cannot clear the verdict on the one
+        # a concurrent request is still serving.
+        self._unverified_readiness: collections.deque[str] = collections.deque(
+            maxlen=MAX_UNVERIFIED_READINESS
+        )
+
+    def _view(self, name: str) -> str:
+        return f"{self._schema}.{name}"
+
+    def _execute_sql(
+        self,
+        statement: str,
+        parameters: Mapping[str, str],
+        cancel_event: Optional[threading.Event] = None,
+    ) -> List[List[Any]]:
+        if cancel_event is not None and _accepts_cancel_event(self._client.execute):
+            return self._client.execute(statement, parameters, cancel_event=cancel_event)
+        return self._client.execute(statement, parameters)
+
+    def _load_sources(self, cancel_event: Optional[threading.Event] = None) -> List[Dict[str, Any]]:
+        """Every known source: enabled when the newest run enabled it, with counts from
+        the catalog view. Tree-only sources publish no catalog items, so enablement
+        cannot come from the catalog, except before any run has published it."""
+        enabled = {
+            row[0]
+            for row in self._execute_sql(
+                "SELECT source_id FROM IDENTIFIER(:view)",
+                {"view": self._view(VIEW_ENABLED_SOURCES)},
+                cancel_event,
+            )
+            if row and row[0]
+        }
+        rows = self._execute_sql(
+            "SELECT source_id, item_count, stale_count FROM IDENTIFIER(:view)",
+            {"view": self._view(VIEW_SOURCES)},
+            cancel_event,
+        )
+        published = {row[0]: row for row in rows if row and row[0]}
+        if not enabled:
+            # No run has published its enabled sources yet (the first run after an
+            # upgrade): sources with catalog rows are the best evidence until then.
+            enabled = set(published)
+        records: List[Dict[str, Any]] = []
+        for source in source_catalog.SOURCES:
+            row = published.get(source["source_name"])
+            records.append(
+                {
+                    **source_catalog.metadata(source),
+                    "enabled": source["source_name"] in enabled,
+                    "catalog_item_count": int(row[1] or 0) if row else 0,
+                    "stale_item_count": int(row[2] or 0) if row else 0,
+                }
+            )
+        return records
+
+    @property
+    def sources(self) -> _CachedSources:
+        return self._sources
+
+    async def source_records(self) -> List[Dict[str, Any]]:
+        return await self._sources.records()
+
+    def catalog(self, source_id: str) -> Optional[Repository]:
+        source = source_catalog.by_id(source_id)
+        if source is None:
+            return None
+        return UnityCatalogRepository(
+            self._client.execute,
+            self._view(VIEW_CATALOG_ITEMS),
+            CATALOG_COLUMNS,
+            scope={"source_id": source["source_name"]},
+            constants={"source_id": source_id},
+        )
+
+    async def _rows(
+        self,
+        columns: ColumnMap,
+        view: str,
+        where: str,
+        parameters: Dict[str, str],
+        suffix: str = "",
+    ) -> List[Dict[str, Any]]:
+        # Text comes from the column maps and the fixed clauses of the callers below.
+        sql = (
+            f"SELECT {_select(columns)} FROM IDENTIFIER(:view) "  # noqa: S608
+            f"WHERE {where} {suffix}"
+        )
+        rows = await in_warehouse_thread(
+            self._client.execute, sql, {"view": self._view(view), **parameters}
+        )
+        return [record_from_row(row, columns) for row in rows]
+
+    def backups(self, workspace_id: str) -> Repository:
+        """A workspace's backups; the read model keys them by the store's workspace name."""
+        return UnityCatalogRepository(
+            self._client.execute,
+            self._view(VIEW_BACKUPS),
+            BACKUP_COLUMNS,
+            scope={"workspace_key": DatabricksStore.workspace_key(workspace_id)},
+            constants={"workspace_id": workspace_id},
+        )
+
+    async def backup(self, workspace_id: str, backup_id: str) -> Optional[Dict[str, Any]]:
+        rows = await self._rows(
+            BACKUP_COLUMNS,
+            VIEW_BACKUPS,
+            "workspace_key = :key AND backup_id = :id",
+            {"key": DatabricksStore.workspace_key(workspace_id), "id": backup_id},
+        )
+        return {**rows[0], "workspace_id": workspace_id} if rows else None
+
+    def evidence(self) -> Repository:
+        return UnityCatalogRepository(
+            self._client.execute, self._view(VIEW_EVIDENCE), EVIDENCE_COLUMNS
+        )
+
+    async def evidence_record(self, evidence_id: str) -> Optional[Tuple[Dict[str, Any], str]]:
+        """The evidence's metadata and its envelope text exactly as stored."""
+        columns = {**EVIDENCE_COLUMNS, "content": ("content", FieldType.STRING)}
+        rows = await self._rows(columns, VIEW_EVIDENCE, "evidence_id = :id", {"id": evidence_id})
+        if not rows:
+            return None
+        content = rows[0].pop("content", "")
+        return rows[0], content
+
+    async def latest_evidence(self, category: str) -> Optional[Dict[str, Any]]:
+        """The newest envelope of ``category``, decoded, or None. An envelope may be
+        megabytes, and a dashboard and several tools ask for the same one, so the
+        answer is kept for EVIDENCE_CACHE_SECONDS: a run's new evidence is served
+        that much later at most."""
+        found: Optional[Dict[str, Any]] = await self.evidence_cache.get(
+            category, lambda: self._read_latest_evidence(category)
+        )
+        return found
+
+    async def _read_latest_evidence(self, category: str) -> Optional[Dict[str, Any]]:
+        rows = await self._rows(
+            {"content": ("content", FieldType.STRING), "signed": ("signed", FieldType.BOOLEAN)},
+            VIEW_EVIDENCE,
+            "category = :category",
+            {"category": category},
+            "ORDER BY created_at DESC LIMIT 1",
+        )
+        if not rows:
+            return None
+        envelope = await asyncio.to_thread(decode_envelope, rows[0].get("content"), category)
+        return as_published(envelope, rows[0].get("signed"))
+
+    async def run_results(self, request_id: str) -> List[Dict[str, Any]]:
+        return await self._rows(
+            RUN_RESULT_COLUMNS, VIEW_RUN_RESULTS, "request_id = :request", {"request": request_id}
+        )
+
+    async def recent_run_results(self, limit: int) -> List[Dict[str, Any]]:
+        """Every source row of the ``limit`` most recent runs.
+
+        The view leaves out the publish time; a run ID starts with the run's UTC start,
+        so the greatest IDs are the newest runs.
+        """
+        bounded_limit = max(1, min(int(limit), 1000))
+        return await self._rows(
+            RUN_RESULT_COLUMNS,
+            VIEW_RUN_RESULTS,
+            # The limit is an integer; nothing else here comes from a caller.
+            "run_id IN (SELECT DISTINCT run_id FROM IDENTIFIER(:view) "  # noqa: S608
+            f"ORDER BY run_id DESC LIMIT {bounded_limit})",
+            {},
+        )
+
+    async def environments(self) -> List[Dict[str, Any]]:
+        return await self._rows(
+            ENVIRONMENT_COLUMNS, VIEW_ENVIRONMENTS, "TRUE", {}, "ORDER BY env_id DESC"
+        )
+
+    async def ardoq_readiness(self) -> Optional[Dict[str, Any]]:
+        """The newest readiness result, kept for EVIDENCE_CACHE_SECONDS like an
+        envelope: each page of its checks names it."""
+        found: Optional[Dict[str, Any]] = await self.evidence_cache.get(
+            READINESS_RESULT_KEY, self._read_ardoq_readiness
+        )
+        return found
+
+    async def _read_ardoq_readiness(self) -> Optional[Dict[str, Any]]:
+        # Which envelope is newest comes from the evidence metadata: the typed view
+        # would expand every envelope's checks to find it.
+        latest = await self._rows(
+            {
+                "evidence_id": ("evidence_id", FieldType.STRING),
+                "generated_at": ("created_at", FieldType.DATETIME),
+                "signed": ("signed", FieldType.BOOLEAN),
+                "content": ("content", FieldType.STRING),
+            },
+            VIEW_EVIDENCE,
+            "category = :category",
+            {"category": READINESS_CATEGORY},
+            "ORDER BY created_at DESC, evidence_id DESC LIMIT 1",
+        )
+        if not latest:
+            return None
+        evidence_id = str(latest[0]["evidence_id"])
+        # The view reads the stored content as it is; the envelope is checked here,
+        # as every other reader of evidence checks it.
+        envelope = await asyncio.to_thread(
+            decode_envelope, latest[0].get("content"), READINESS_CATEGORY
+        )
+        if envelope is None and evidence_id not in self._unverified_readiness:
+            self._unverified_readiness.append(evidence_id)
+        summary = status_counts(())
+        by_environment = await self.ardoq_readiness_counts(evidence_id, None)
+        for counts in by_environment.values():
+            for status, checks in counts.items():
+                summary[status] += checks
+        return {
+            "evidence_id": latest[0]["evidence_id"],
+            "generated_at": latest[0].get("generated_at"),
+            "signed": bool(latest[0].get("signed")),
+            "summary": summary,
+        }
+
+    def ardoq_readiness_checks(self, evidence_id: str, use_case: Optional[str]) -> Repository:
+        if evidence_id in self._unverified_readiness:
+            return InMemoryRepository([])
+        return _ReadinessChecks(
+            UnityCatalogRepository(
+                self._client.execute,
+                self._view(READINESS_VIEW),
+                READINESS_COLUMNS,
+                scope={"evidence_id": evidence_id},
+                members={"use_cases": use_case} if use_case else None,
+            )
+        )
+
+    async def ardoq_readiness_counts(
+        self, evidence_id: str, use_case: Optional[str]
+    ) -> Dict[str, Dict[str, int]]:
+        if evidence_id in self._unverified_readiness:
+            return {}
+        where = "evidence_id = :id"
+        parameters = {"id": evidence_id}
+        if use_case:
+            where += " AND array_contains(use_cases, :use_case)"
+            parameters["use_case"] = use_case
+        rows = await self._rows(
+            {
+                "environment": ("environment", FieldType.STRING),
+                "status": ("status", FieldType.STRING),
+                "checks": ("COUNT(*)", FieldType.INTEGER),
+            },
+            READINESS_VIEW,
+            where,
+            parameters,
+            "GROUP BY environment, status",
+        )
+        return readiness_counts(
+            (row.get("environment"), row.get("status"), int(row.get("checks", 0))) for row in rows
+        )
+
+    def _gold_view(self, view: str, columns: ColumnMap) -> Optional[UnityCatalogRepository]:
+        """The records of a Gold view, or None when no Gold schema is configured."""
+        if self._gold_schema is None:
+            return None
+        # Quoted: a canonical schema may begin with digits. Each part was validated.
+        catalog, schema = self._gold_schema.split(".")
+        return UnityCatalogRepository(
+            self._client.execute, f"`{catalog}`.`{schema}`.`{view}`", columns
+        )
+
+    def data_quality_exceptions(self) -> Repository:
+        return self._gold_view(
+            VIEW_DATA_QUALITY_EXCEPTIONS, EXCEPTION_COLUMNS
+        ) or InMemoryRepository([])
+
+    def site_rotations(self) -> Repository:
+        rows = self._gold_view(site_rotations.VIEW_ROTATIONS, site_rotations.ROTATION_COLUMNS)
+        return site_rotations.WithHours(rows) if rows else InMemoryRepository([])
+
+    def site_rotation_compliance(self) -> Repository:
+        rows = self._gold_view(site_rotations.VIEW_COMPLIANCE, site_rotations.COMPLIANCE_COLUMNS)
+        return site_rotations.WithHours(rows) if rows else InMemoryRepository([])
+
+
+def _select(columns: ColumnMap) -> str:
+    return ", ".join(f"{expr} AS {name}" for name, (expr, _) in columns.items())
