@@ -1,0 +1,45 @@
+# Copy to <environment>.tfvars (ignored by git) and fill in. No value here is a
+# secret: the sync's client secret stays in the Databricks secret scope and the
+# API authenticates with its managed identity.
+
+environment = "dev"
+tags        = { cost_centre = "enterprise-architecture" }
+
+subscription_id            = "00000000-0000-0000-0000-000000000000"
+location                   = "westeurope"
+resource_group_name        = "rg-ardoq-sync-dev"
+private_endpoint_subnet_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-network-dev/providers/Microsoft.Network/virtualNetworks/vnet-dev/subnets/private-endpoints"
+redis_private_dns_zone_id  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-dns/providers/Microsoft.Network/privateDnsZones/privatelink.redis.azure.net"
+redis_high_availability    = false
+
+apim_name                = "apim-ardoq-sync-dev"
+apim_resource_group_name = "rg-apim-dev"
+
+aks_cluster_name        = "aks-platform-dev"
+aks_resource_group_name = "rg-aks-dev"
+kube_context            = "aks-platform-dev"
+ingress_namespace       = "ingress-nginx"
+api_image               = "acrplatformdev.azurecr.io/ardoq-sync-api@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+api_replicas            = 2
+# TCP ports the API's pods may connect out to; add the port of anything else it calls.
+# api_egress_tcp_ports  = [443, 10000]
+
+tenant_id               = "00000000-0000-0000-0000-000000000000"
+api_jwt_audience        = "api://ardoq-sync"
+api_hostname            = "ardoq-sync-api.dev.example.com"
+ingress_class_name      = "nginx"
+ingress_tls_secret_name = "ardoq-sync-api-tls"
+api_trusted_proxies     = "10.240.0.0/16"
+workspace_ids           = []
+purgeable_workspace_ids = []
+
+databricks_host       = "https://adb-0000000000000000.0.azuredatabricks.net"
+unity_catalog_catalog = "arch"
+unity_catalog_schema  = "inventory"
+wheel_path            = "/Volumes/arch/inventory/sync/artifacts/ardoq_sync-1.0.0-py3-none-any.whl"
+spark_version         = "16.4.x-scala2.12"
+
+sync_service_principal_application_id = "00000000-0000-0000-0000-000000000000"
+secret_scope                          = "ardoq-sync"
+job_admin_group                       = "ardoq-sync-admins"
+failure_notification_emails           = ["ea-platform@example.com"]

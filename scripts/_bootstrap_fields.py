@@ -1,0 +1,553 @@
+"""The parameter sections and the environment, Azure, Ardoq and registry fields
+for scripts/bootstrap_platform.py. Standard library only, like the script.
+"""
+
+# One script split by responsibility: underscore names are private to the
+# bootstrap package, not to each file.
+# pyright: reportPrivateUsage=false
+
+import re
+from dataclasses import dataclass
+from typing import Any, List, Optional, Tuple
+
+from _bootstrap_validators import (
+    _AKS_NAME,
+    _APIM_NAME,
+    _ENVIRONMENT,
+    _LOCATION,
+    _ORG_LABEL,
+    _RESOURCE_GROUP,
+    _SAFE_ID,
+    _WORKSPACE_ID,
+    ENVIRONMENT_PRIORITIES,
+    Check,
+    guid,
+    https_url,
+    id_list,
+    key_vault_secret,
+    match_registry,
+    numeric_reference_type,
+    pattern,
+    reference_type,
+    registry,
+    survivorship_registry,
+    tags,
+)
+
+# --- Parameter schema -------------------------------------------------------
+
+KeyPath = Tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Section:
+    """A group of parameters; an optional section is configured only when present."""
+
+    key: str
+    title: str
+    path: KeyPath
+    optional: bool = False
+
+
+@dataclass(frozen=True)
+class Field:
+    section: str
+    path: KeyPath
+    prompt: str
+    check: Check
+    required: bool = True
+    default: Any = None
+    kind: str = "text"  # text, int, bool, list, secret, registry, tags
+    named_value: Optional[str] = None
+    tfvar: Optional[str] = None
+
+
+def secret_field(
+    section: str, path: KeyPath, prompt: str, named_value: str, required: bool = True
+) -> Field:
+    return Field(
+        section,
+        path,
+        f"{prompt}: Key Vault secret identifier",
+        key_vault_secret,
+        required,
+        kind="secret",
+        named_value=named_value,
+    )
+
+
+SECTIONS: Tuple[Section, ...] = (
+    Section("environment", "Environment", ()),
+    Section("azure", "Azure and API Management", ("azure",)),
+    Section("production", "Ardoq PROD (priority 4)", ("ardoq", "environments", "production")),
+    Section("uat", "Ardoq UAT (priority 3)", ("ardoq", "environments", "uat"), True),
+    Section("qa", "Ardoq QA (priority 2)", ("ardoq", "environments", "qa"), True),
+    Section(
+        "development", "Ardoq DEV (priority 1)", ("ardoq", "environments", "development"), True
+    ),
+    Section("workspaces", "Ardoq workspaces and component types", ("ardoq",)),
+    *(
+        Section(
+            f"{name}Workspaces",
+            f"Ardoq {label} workspace IDs that differ (priority {priority})",
+            ("ardoq", "environments", name, "workspaces"),
+            True,
+        )
+        for name, label, priority in (
+            ("production", "PROD", 4),
+            ("uat", "UAT", 3),
+            ("qa", "QA", 2),
+            ("development", "DEV", 1),
+        )
+    ),
+    Section("referenceTypes", "Ardoq reference types", ("ardoq", "referenceTypes")),
+    Section(
+        "readiness",
+        "Ardoq use-case readiness: names to look for",
+        ("ardoq", "readiness"),
+        True,
+    ),
+    Section("registries", "Ardoq registries", ("registries",), True),
+    Section("databricks", "Databricks and Unity Catalog", ("databricks",)),
+    Section("network", "Network for Redis", ("network",)),
+    Section("kubernetes", "AKS and ingress", ("kubernetes",)),
+    Section("api", "Control-plane API", ("api",)),
+    Section("featureFlags", "Feature flags", ("featureFlags",)),
+    Section("entrio", "Entrio source", ("sources", "entrio")),
+    Section("github", "GitHub source", ("sources", "github"), True),
+    Section("collibra", "Collibra source", ("sources", "collibra"), True),
+    Section("ace", "IBM ACE source", ("sources", "ace"), True),
+    Section("b2bi", "IBM B2Bi source", ("sources", "b2bi"), True),
+    Section("ansible", "Ansible AWX source", ("sources", "ansible"), True),
+    Section("aws", "AWS source", ("sources", "aws"), True),
+    Section("vmware", "VMware vSphere source", ("sources", "vmware"), True),
+    Section("servicenow", "ServiceNow CMDB source", ("sources", "servicenow"), True),
+    Section("iriusrisk", "IriusRisk source", ("sources", "iriusrisk"), True),
+    Section("lucidchart", "Lucidchart source", ("sources", "lucidchart"), True),
+    Section("architecture", "Architecture-as-code source", ("sources", "architectureAsCode"), True),
+    Section("gti", "Google Threat Intelligence", ("threatIntel", "gti"), True),
+    Section("sentinel", "Microsoft Sentinel", ("threatIntel", "sentinel"), True),
+    Section(
+        "threatIntelLimits", "Threat intelligence lookup limits", ("threatIntel", "limits"), True
+    ),
+    Section("cribl", "Cribl log forwarding", ("observability", "cribl"), True),
+    Section("governance", "Governance and circuit breakers", ("governance",)),
+    Section("scaffold", "Scaffolding", ("scaffold",), True),
+)
+_SECTIONS_BY_KEY = {section.key: section for section in SECTIONS}
+
+
+def _environment_fields(name: str, required: bool) -> List[Field]:
+    priority = ENVIRONMENT_PRIORITIES[name]
+    base = ("ardoq", "environments", name)
+    label = _SECTIONS_BY_KEY[name].title.split(" (")[0]
+    return [
+        Field(
+            name,
+            (*base, "baseUrl"),
+            f"{label} base URL (https://<tenant>.ardoq.com)",
+            https_url,
+            required,
+            named_value=f"ARDOQ_BASE_URL_{priority}",
+        ),
+        Field(
+            name,
+            (*base, "orgLabel"),
+            f"{label} organisation label (X-org header)",
+            pattern(_ORG_LABEL, "an Ardoq organisation label"),
+            False,
+            named_value=f"ARDOQ_ORG_LABEL_{priority}",
+        ),
+        Field(
+            name,
+            (*base, "apiToken"),
+            f"{label} API token: Key Vault secret identifier",
+            key_vault_secret,
+            required,
+            kind="secret",
+            named_value=f"ARDOQ_API_TOKEN_{priority}",
+        ),
+    ]
+
+
+# Each workspace: its parameter key, named value and label. default is required; a
+# source without its own workspace uses it (ardoq_sync.config.WORKSPACE_ID_SETTINGS).
+WORKSPACES: Tuple[Tuple[str, str, str], ...] = (
+    ("default", "ARDOQ_WORKSPACE_ID", "Default"),
+    ("architecture", "ARCHITECTURE_AS_CODE_ARDOQ_WORKSPACE_ID", "Architecture"),
+    ("azure", "AZURE_ARDOQ_WORKSPACE_ID", "Azure inventory"),
+    ("aws", "AWS_ARDOQ_WORKSPACE_ID", "AWS inventory"),
+    ("gcp", "GCP_ARDOQ_WORKSPACE_ID", "GCP inventory"),
+    ("oci", "OCI_ARDOQ_WORKSPACE_ID", "OCI inventory"),
+    ("vmware", "VMWARE_ARDOQ_WORKSPACE_ID", "VMware inventory"),
+    ("github", "GITHUB_ARDOQ_WORKSPACE_ID", "GitHub"),
+    ("collibra", "COLLIBRA_ARDOQ_WORKSPACE_ID", "Collibra"),
+    ("ace", "ACE_ARDOQ_WORKSPACE_ID", "IBM ACE"),
+    ("b2bi", "B2BI_ARDOQ_WORKSPACE_ID", "IBM B2Bi"),
+    ("ansible", "ANSIBLE_ARDOQ_WORKSPACE_ID", "Ansible"),
+    ("iriusrisk", "IRIUSRISK_ARDOQ_WORKSPACE_ID", "IriusRisk"),
+    ("servicenow", "SERVICENOW_ARDOQ_WORKSPACE_ID", "ServiceNow"),
+    ("lucidchart", "LUCIDCHART_ARDOQ_WORKSPACE_ID", "Lucidchart"),
+)
+
+
+def _workspace(key: str, named_value: str, label: str) -> Field:
+    return Field(
+        "workspaces",
+        ("ardoq", "workspaces", key),
+        f"{label} workspace ID",
+        pattern(_WORKSPACE_ID, "1-128 letters, digits, '-' or '_'"),
+        False,
+        named_value=named_value,
+    )
+
+
+def _environment_workspace_fields(name: str) -> List[Field]:
+    """An environment's own ID for each workspace, where it differs from
+    ardoq.workspaces: <named value>_<priority>, read by ardoq_sync.config."""
+    priority = ENVIRONMENT_PRIORITIES[name]
+    label = _SECTIONS_BY_KEY[name].title.split(" (")[0]
+    return [
+        Field(
+            f"{name}Workspaces",
+            ("ardoq", "environments", name, "workspaces", key),
+            f"{workspace_label} workspace ID in {label} (blank: as in ardoq.workspaces)",
+            pattern(_WORKSPACE_ID, "1-128 letters, digits, '-' or '_'"),
+            False,
+            named_value=f"{named_value}_{priority}",
+        )
+        for key, named_value, workspace_label in WORKSPACES
+    ]
+
+
+_SOURCES = ("sources",)
+# A workspace or report name as Ardoq shows it: printable, at most 255
+# characters, and no comma, since the report names are deployed comma-separated.
+_DISPLAY_NAME = re.compile(r"^[^,\x00-\x1f\x7f]{1,255}$")
+_DISPLAY_NAME_TEXT = "a name of at most 255 characters"
+MAX_EXPECTED_REPORTS = 100
+# The ServiceNow products of ADR 0032 and the rotation attestation of ADR 0033,
+# as ardoq_sync.default_registries names them.
+_SERVICENOW_PRODUCT = re.compile(r"^(ham|sam|vr|rotation)$")
+MAX_SERVICENOW_PRODUCTS = 4
+_WORKSPACE_ID_TEXT = "1-128 letters, digits, '-' or '_'"
+
+# The environment, Azure and Ardoq fields and the registries, in wizard order.
+PLATFORM_FIELDS: Tuple[Field, ...] = (
+    Field(
+        "environment",
+        ("environment",),
+        "Environment name (2-10 lowercase, e.g. dev)",
+        pattern(_ENVIRONMENT, "2-10 lowercase letters or digits, starting with a letter"),
+        default="dev",
+        tfvar="environment",
+    ),
+    Field(
+        "environment",
+        ("tags",),
+        "Azure tags (key=value, comma-separated)",
+        tags,
+        False,
+        kind="tags",
+        tfvar="tags",
+    ),
+    Field("azure", ("azure", "tenantId"), "Entra ID tenant ID", guid, tfvar="tenant_id"),
+    Field(
+        "azure", ("azure", "subscriptionId"), "Azure subscription ID", guid, tfvar="subscription_id"
+    ),
+    Field(
+        "azure",
+        ("azure", "location"),
+        "Azure region",
+        pattern(_LOCATION, "an Azure region"),
+        default="westeurope",
+        tfvar="location",
+    ),
+    Field(
+        "azure",
+        ("azure", "resourceGroupName"),
+        "Resource group for Redis and the identity",
+        pattern(_RESOURCE_GROUP, "an Azure resource group name"),
+        tfvar="resource_group_name",
+    ),
+    Field(
+        "azure",
+        ("azure", "apimServiceName"),
+        "API Management instance name",
+        pattern(_APIM_NAME, "an API Management service name"),
+        tfvar="apim_name",
+    ),
+    Field(
+        "azure",
+        ("azure", "apimResourceGroupName"),
+        "API Management resource group",
+        pattern(_RESOURCE_GROUP, "an Azure resource group name"),
+        tfvar="apim_resource_group_name",
+    ),
+    Field(
+        "azure",
+        ("azure", "aksClusterName"),
+        "AKS cluster name",
+        pattern(_AKS_NAME, "an AKS cluster name"),
+        tfvar="aks_cluster_name",
+    ),
+    Field(
+        "azure",
+        ("azure", "aksResourceGroupName"),
+        "AKS resource group",
+        pattern(_RESOURCE_GROUP, "an Azure resource group name"),
+        tfvar="aks_resource_group_name",
+    ),
+    Field(
+        "azure",
+        ("azure", "keyVaultIdentityClientId"),
+        "Client ID of APIM's user-assigned identity for Key Vault (blank: system-assigned)",
+        guid,
+        False,
+    ),
+    *_environment_fields("production", True),
+    *_environment_fields("uat", True),
+    *_environment_fields("qa", True),
+    *_environment_fields("development", True),
+    Field(
+        "workspaces",
+        ("ardoq", "workspaces", "default"),
+        "Default workspace ID",
+        pattern(_WORKSPACE_ID, _WORKSPACE_ID_TEXT),
+        named_value="ARDOQ_WORKSPACE_ID",
+    ),
+    *(_workspace(key, named_value, label) for key, named_value, label in WORKSPACES[1:]),
+    *(field for name in ENVIRONMENT_PRIORITIES for field in _environment_workspace_fields(name)),
+    Field(
+        "workspaces",
+        ("ardoq", "componentTypeId"),
+        "General component type ID",
+        pattern(_SAFE_ID, "an Ardoq identifier"),
+        named_value="ARDOQ_COMPONENT_TYPE_ID",
+    ),
+    Field(
+        "workspaces",
+        ("ardoq", "fallbackComponentTypeId"),
+        "Fallback component type ID (blank: the general type)",
+        pattern(_SAFE_ID, "an Ardoq identifier"),
+        False,
+        named_value="ARDOQ_FALLBACK_COMPONENT_TYPE_ID",
+    ),
+    Field(
+        "referenceTypes",
+        ("ardoq", "referenceTypes", "contains"),
+        "Containment reference type",
+        reference_type,
+        default="Contains",
+        kind="reftype",
+        named_value="ARDOQ_REFERENCE_TYPE_CONTAINS",
+    ),
+    Field(
+        "referenceTypes",
+        ("ardoq", "referenceTypes", "connects"),
+        "Connection reference type",
+        reference_type,
+        default="Connects",
+        kind="reftype",
+        named_value="ARDOQ_REFERENCE_TYPE_CONNECTS",
+    ),
+    Field(
+        "referenceTypes",
+        ("ardoq", "referenceTypes", "conformsTo"),
+        "Pattern conformance reference type",
+        reference_type,
+        False,
+        default="ConformsTo",
+        kind="reftype",
+        named_value="ARDOQ_REFERENCE_TYPE_CONFORMS_TO",
+    ),
+    Field(
+        "referenceTypes",
+        ("ardoq", "referenceTypes", "affects"),
+        "Threat 'affects' reference type (blank: connection type)",
+        reference_type,
+        False,
+        kind="reftype",
+        named_value="THREAT_INTEL_REFERENCE_TYPE_AFFECTS",
+    ),
+    Field(
+        "referenceTypes",
+        ("ardoq", "referenceTypes", "targets"),
+        "Threat 'targets' reference type (blank: connection type)",
+        reference_type,
+        False,
+        kind="reftype",
+        named_value="THREAT_INTEL_REFERENCE_TYPE_TARGETS",
+    ),
+    Field(
+        "referenceTypes",
+        ("ardoq", "referenceTypes", "uses"),
+        "Threat 'uses' reference type (blank: connection type)",
+        reference_type,
+        False,
+        kind="reftype",
+        named_value="THREAT_INTEL_REFERENCE_TYPE_USES",
+    ),
+    Field(
+        "referenceTypes",
+        ("ardoq", "referenceTypes", "calmUses"),
+        "CALM default relationship reference type (blank: Uses)",
+        reference_type,
+        False,
+        kind="reftype",
+        named_value="CALM_REFERENCE_TYPE_USES",
+    ),
+    Field(
+        "referenceTypes",
+        ("ardoq", "referenceTypes", "calmFlowsTo"),
+        "CALM flow transition reference type (blank: Flows To)",
+        reference_type,
+        False,
+        kind="reftype",
+        named_value="CALM_REFERENCE_TYPE_FLOWS_TO",
+    ),
+    Field(
+        "referenceTypes",
+        ("ardoq", "referenceTypes", "repositoryLink"),
+        "Numeric reference type used only for element-to-repository links",
+        numeric_reference_type,
+        False,
+        kind="int",
+        named_value="ARCHITECTURE_REPOSITORY_REFERENCE_TYPE",
+    ),
+    Field(
+        "referenceTypes",
+        ("ardoq", "referenceTypes", "threatLink"),
+        "Numeric reference type used only for element-to-threat-model links",
+        numeric_reference_type,
+        False,
+        kind="int",
+        named_value="ARCHITECTURE_THREAT_MODEL_REFERENCE_TYPE",
+    ),
+    Field(
+        "referenceTypes",
+        ("ardoq", "referenceTypes", "architectureRuntimeLink"),
+        "Numeric reference type used only for node-to-runtime-resource links",
+        numeric_reference_type,
+        False,
+        kind="int",
+        named_value="ARCHITECTURE_RUNTIME_REFERENCE_TYPE",
+    ),
+    Field(
+        "referenceTypes",
+        ("ardoq", "referenceTypes", "threatEngineLink"),
+        "Numeric reference type used only for threat-to-resource links",
+        numeric_reference_type,
+        False,
+        kind="int",
+        named_value="THREAT_ENGINE_REFERENCE_TYPE",
+    ),
+    *(
+        Field(
+            "referenceTypes",
+            ("ardoq", "referenceTypes", key),
+            f"Numeric reference type used only for {what} links",
+            numeric_reference_type,
+            False,
+            kind="int",
+            named_value=named_value,
+        )
+        for key, what, named_value in (
+            (
+                "servicenowDiscoveryRuntimeLink",
+                "ServiceNow Discovery CI-to-component",
+                "SERVICENOW_DISCOVERY_RUNTIME_REFERENCE_TYPE",
+            ),
+            (
+                "servicenowDogTagAppLink",
+                "Business Application dog-tag",
+                "SERVICENOW_DOG_TAG_APP_REFERENCE_TYPE",
+            ),
+            (
+                "servicenowDogTagTechProductLink",
+                "Technology Product dog-tag",
+                "SERVICENOW_DOG_TAG_TECH_PRODUCT_REFERENCE_TYPE",
+            ),
+        )
+    ),
+    # What discovery and the readiness audit look for, where a tenant's names
+    # differ from the blueprint's (ADR 0031). The report names are also the
+    # engine's, so its readiness check expects the same reports.
+    *(
+        Field(
+            "readiness",
+            ("ardoq", "readiness", "workspaceNames", key),
+            f"Name of the {label} workspace discovery looks for (blank: the blueprint's)",
+            pattern(_DISPLAY_NAME, _DISPLAY_NAME_TEXT),
+            False,
+        )
+        for key, _, label in WORKSPACES
+    ),
+    Field(
+        "readiness",
+        ("ardoq", "readiness", "expectedReports"),
+        "Report names the readiness audit expects (comma-separated; blank: the blueprint's)",
+        id_list(_DISPLAY_NAME, _DISPLAY_NAME_TEXT + " without a comma", MAX_EXPECTED_REPORTS),
+        False,
+        kind="list",
+        named_value="ARDOQ_EXPECTED_REPORTS",
+    ),
+    # The engine reads each product's own flag; the parameter file says which are
+    # on, so the export and the audit want what the engine's check wants.
+    Field(
+        "readiness",
+        ("ardoq", "readiness", "servicenowProducts"),
+        "Products whose flags are on: ham, sam, vr, rotation (comma-separated; blank: none)",
+        id_list(_SERVICENOW_PRODUCT, "ham, sam, vr or rotation", MAX_SERVICENOW_PRODUCTS),
+        False,
+        kind="list",
+    ),
+    Field(
+        "registries",
+        ("registries", "typeRegistry"),
+        "TYPE_REGISTRY JSON file",
+        registry,
+        False,
+        kind="registry",
+        named_value="TYPE_REGISTRY",
+    ),
+    Field(
+        "registries",
+        ("registries", "attributeRegistry"),
+        "ATTRIBUTE_REGISTRY JSON file",
+        registry,
+        False,
+        kind="registry",
+        named_value="ATTRIBUTE_REGISTRY",
+    ),
+    Field(
+        "registries",
+        ("registries", "threatRegistry"),
+        "THREAT_REGISTRY JSON file",
+        registry,
+        False,
+        kind="registry",
+        named_value="THREAT_REGISTRY",
+    ),
+    # Also Terraform's: the canonical job reads them from its environment (ADR 0015).
+    Field(
+        "registries",
+        ("registries", "canonicalSurvivorshipRegistry"),
+        "CANONICAL_SURVIVORSHIP_REGISTRY JSON file",
+        survivorship_registry,
+        False,
+        kind="registry",
+        named_value="CANONICAL_SURVIVORSHIP_REGISTRY",
+        tfvar="canonical_survivorship_registry",
+    ),
+    Field(
+        "registries",
+        ("registries", "canonicalMatchRegistry"),
+        "CANONICAL_MATCH_REGISTRY JSON file",
+        match_registry,
+        False,
+        kind="registry",
+        named_value="CANONICAL_MATCH_REGISTRY",
+        tfvar="canonical_match_registry",
+    ),
+)

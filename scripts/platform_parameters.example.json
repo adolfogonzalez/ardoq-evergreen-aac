@@ -1,0 +1,339 @@
+{
+  "$comment": "Input for scripts/bootstrap_platform.py --config. Copy it outside the repository or to a git-ignored path, replace every example value, then run with --dry-run first. A $comment key is allowed in any object and ignored. No value in this file is a secret: each secret is named by its Key Vault secret identifier, and API Management resolves it at run time. A literal string where a secret belongs is rejected.",
+  "schemaVersion": 1,
+  "environment": "dev",
+  "tags": {
+    "$comment": "Applied to every Azure resource Terraform creates.",
+    "cost_centre": "enterprise-architecture",
+    "owner": "ea-platform"
+  },
+  "azure": {
+    "$comment": "tenantId and subscriptionId are GUIDs. resourceGroupName holds Redis and the API identity; apimResourceGroupName is the API Management instance's group and becomes RESOURCE_GROUP_NAME in .bootstrap/ardoq-sync.env. keyVaultIdentityClientId is the client ID of the user-assigned identity API Management uses to read Key Vault; omit it when API Management uses its system-assigned identity.",
+    "tenantId": "11111111-2222-3333-4444-555555555555",
+    "subscriptionId": "66666666-7777-8888-9999-000000000000",
+    "location": "westeurope",
+    "resourceGroupName": "rg-ardoq-sync-dev",
+    "apimServiceName": "apim-ardoq-sync-dev",
+    "apimResourceGroupName": "rg-apim-dev",
+    "aksClusterName": "aks-platform-dev",
+    "aksResourceGroupName": "rg-aks-dev",
+    "keyVaultIdentityClientId": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+  },
+  "ardoq": {
+    "environments": {
+      "$comment": "Priority 4 (production) is mandatory and authoritative: its failure aborts a run. uat (3), qa (2) and development (1) are optional mirrors, retried three times and reported as drift if they still fail. Each becomes ARDOQ_BASE_URL_<priority>, ARDOQ_ORG_LABEL_<priority> and ARDOQ_API_TOKEN_<priority>. An environment that is its own Ardoq organisation has its own workspace IDs: its optional workspaces object gives, per key of ardoq.workspaces, the ID it knows that workspace by, and each becomes <named value>_<priority> (for example ARDOQ_WORKSPACE_ID_3). A key left out uses the ID in ardoq.workspaces.",
+      "production": {
+        "baseUrl": "https://acme.ardoq.com",
+        "orgLabel": "acme",
+        "apiToken": {
+          "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/ardoq-token-production"
+        }
+      },
+      "uat": {
+        "baseUrl": "https://acme-uat.ardoq.com",
+        "orgLabel": "acme-uat",
+        "apiToken": {
+          "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/ardoq-token-uat"
+        },
+        "workspaces": {
+          "$comment": "UAT is a separate organisation whose default and architecture workspaces have IDs of their own; its other workspaces use the IDs in ardoq.workspaces.",
+          "default": "3a4b5c6d7e8f9a0b1c2d3e4f",
+          "architecture": "4b5c6d7e8f9a0b1c2d3e4f5a"
+        }
+      },
+      "qa": {
+        "baseUrl": "https://acme-qa.ardoq.com",
+        "orgLabel": "acme-qa",
+        "apiToken": {
+          "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/ardoq-token-qa"
+        }
+      },
+      "development": {
+        "baseUrl": "https://acme-dev.ardoq.com",
+        "orgLabel": "acme-dev",
+        "apiToken": {
+          "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/ardoq-token-development"
+        }
+      }
+    },
+    "workspaces": {
+      "$comment": "Workspace IDs per source, as production knows them; the sync works with these IDs throughout (state, backups, the API) and each environment's client sends its own ID where ardoq.environments.<name>.workspaces gives one. default is ARDOQ_WORKSPACE_ID and is required; a source without its own workspace uses it. architecture holds the C4 model, pattern conformance and threat intelligence.",
+      "default": "a1b2c3d4e5f6a7b8c9d0e1f2",
+      "architecture": "b2c3d4e5f6a7b8c9d0e1f2a3",
+      "azure": "c3d4e5f6a7b8c9d0e1f2a3b4",
+      "aws": "d4e5f6a7b8c9d0e1f2a3b4c5",
+      "gcp": "e5f6a7b8c9d0e1f2a3b4c5d6",
+      "oci": "f6a7b8c9d0e1f2a3b4c5d6e7",
+      "vmware": "a3b4c5d6e7f8a9b0c1d2e3f4",
+      "github": "a7b8c9d0e1f2a3b4c5d6e7f8",
+      "collibra": "b8c9d0e1f2a3b4c5d6e7f8a9",
+      "ace": "c9d0e1f2a3b4c5d6e7f8a9b0",
+      "b2bi": "d0e1f2a3b4c5d6e7f8a9b0c1",
+      "ansible": "e1f2a3b4c5d6e7f8a9b0c1d2",
+      "iriusrisk": "f2a3b4c5d6e7f8a9b0c1d2e3",
+      "servicenow": "e2f3a4b5c6d7e8f9a0b1c2d3",
+      "lucidchart": "f3a4b5c6d7e8f9a0b1c2d3e4"
+    },
+    "componentTypeId": "p1234567890abcdef",
+    "fallbackComponentTypeId": "p0fedcba987654321",
+    "referenceTypes": {
+      "$comment": "A number is a reference type id from the workspace model; text is a reference type name. contains and connects are used in every workspace. conformsTo links pattern-bound elements to their building blocks. affects, targets and uses link threat intelligence, in the architecture workspace and, with threatIntel configured, the GitHub and ServiceNow workspaces, and fall back to connects when omitted. repositoryLink, threatLink, architectureRuntimeLink, threatEngineLink and the three ServiceNow links (servicenowDiscoveryRuntimeLink, servicenowDogTagAppLink and servicenowDogTagTechProductLink, used in the ServiceNow workspace, ADR 0022) must be different numeric types used for nothing else, because links of those types that the model no longer declares are deleted. --verify-connectivity checks each one against GET /api/v2/workspaces/{id}/context.",
+      "contains": "Contains",
+      "connects": "Connects",
+      "conformsTo": "ConformsTo",
+      "affects": "Affects",
+      "targets": "Targets",
+      "uses": "Uses",
+      "repositoryLink": 7,
+      "threatLink": 8,
+      "architectureRuntimeLink": 10,
+      "threatEngineLink": 9,
+      "servicenowDiscoveryRuntimeLink": 11,
+      "servicenowDogTagAppLink": 12,
+      "servicenowDogTagTechProductLink": 13
+    },
+    "readiness": {
+      "$comment": "Optional (ADR 0031). The names --export-ardoq-blueprint writes, --discover-ardoq matches workspaces by and --audit-ardoq-readiness looks for. workspaceNames.<role> replaces a workspace's expected name for one of the fifteen roles of ardoq.workspaces; omit a role to keep the blueprint's name. expectedReports replaces the blueprint's report names (fourteen, and one more for each ServiceNow product report wanted) and is deployed as the ARDOQ_EXPECTED_REPORTS named value the engine's readiness check reads; omit it to keep the blueprint's. A listed blueprint name keeps its use cases; any other name is required and under no use case. servicenowProducts lists the products whose flags are on (ham, sam and vr of ADR 0032; rotation, the site rotation attestation of ADR 0033), so the export and the audit want the types, fields, use cases (UC-15 with ham or sam, UC-16 with vr, UC-17 with rotation) and reports they add, as the engine's check does from the flags themselves; omit it while none is on. Names only: no ID, URL or secret.",
+      "workspaceNames": {
+        "lucidchart": "Diagrams"
+      }
+    }
+  },
+  "registries": {
+    "$comment": "Each registry becomes one API Management named value of compact JSON, at most 4096 characters. String keys and string values only (ardoq_sync.utils.registry_validator), except the two canonical registries: canonicalSurvivorshipRegistry maps an attribute to its sources, most trusted first, and canonicalMatchRegistry a match rule to its priority and enabled flag. Omit a registry to keep the platform's built-in defaults.",
+    "typeRegistry": {
+      "$comment": "Overrides only. The built-in registry gives every node type the sources emit a component type name (ADR 0031), so an entry is needed only where a workspace uses another name. Key: <source>_<resource type>_<depth>, then for a C4 element <source>_<c4Level>_<depth> and <source>_<c4Level> (for example ArchitectureAsCode_Container), then <source>_<depth>, then <source>_<resource type>, exactly as the connector emits them: a key no node produces maps nothing. Value: an Ardoq component type name or id. The two entries below restate the built-in values as an example.",
+      "Entrio_Application_0": "Business Application",
+      "ArchitectureAsCode_Container": "Container"
+    },
+    "attributeRegistry": {
+      "$comment": "Overrides only. The built-in registry maps every attribute the sources carry to a field of the standard name, sent only where the workspace has that field on the component's type (ADR 0024, ADR 0031). Key: a source or ResourceNode attribute. Value: the Ardoq field it is published as. The entry below restates the built-in value as an example.",
+      "sys_id": "ServiceNow_SysID"
+    },
+    "threatRegistry": {
+      "$comment": "Key: a resource-type keyword. Value: the IriusRisk threat library ID mapped to resources of that kind. CVE matching and severity come from threat intelligence, not from this registry.",
+      "s3": "iriusrisk_threat_s3_misconfiguration",
+      "ec2": "iriusrisk_threat_unpatched_ec2",
+      "virtualmachine": "iriusrisk_threat_unpatched_vm",
+      "vmwarevirtualmachine": "iriusrisk_threat_unpatched_vm",
+      "sql": "iriusrisk_threat_sql_injection_db",
+      "rds": "iriusrisk_threat_sql_injection_db"
+    },
+    "canonicalSurvivorshipRegistry": {
+      "$comment": "Attribute: its sources, most trusted first. Each attribute named replaces its default list (docs/ardoq_sync_config_management.md, section 3.4).",
+      "owner_email": ["Collibra", "ArchitectureAsCode", "Entrio"]
+    },
+    "canonicalMatchRegistry": {
+      "$comment": "Match rule: the settings replaced (section 3.5).",
+      "FUZZY_NAME_REGION": {"enabled": false}
+    }
+  },
+  "databricks": {
+    "$comment": "host is the Azure Databricks workspace URL. dbfsBasePath holds state, Bronze and Silver catalogues, backups and evidence; prefer a Unity Catalog volume. sqlWarehouseId enables publishing the v_catalog_items, v_sources and v_sync_runs views to unityCatalog.catalog.unityCatalog.schema. The sync job is created by Terraform with max_concurrent_runs = 1 and is the distributed lock; its ID reaches the API as ARDOQ_API_SYNC_JOB_ID, so it is not an input here.",
+    "host": "https://adb-1234567890123456.7.azuredatabricks.net",
+    "dbfsBasePath": "/Volumes/arch/inventory/sync/ardoq-sync",
+    "sqlWarehouseId": "abcdef0123456789",
+    "unityCatalog": {
+      "catalog": "arch",
+      "schema": "inventory"
+    },
+    "wheelPath": "/Volumes/arch/inventory/artifacts/ardoq_sync-1.0.0-py3-none-any.whl",
+    "sparkVersion": "16.4.x-scala2.12",
+    "nodeTypeId": "Standard_D4ds_v5",
+    "servicePrincipalApplicationId": "12345678-90ab-cdef-1234-567890abcdef",
+    "secretScope": "ardoq-sync",
+    "clientSecretKey": "sync-client-secret",
+    "jobAdminGroup": "ardoq-sync-admins",
+    "failureNotificationEmails": ["ea-platform@example.com"],
+    "schedulePaused": false,
+    "canonical": {
+      "$comment": "The canonical data model (ADR 0015, Runbook 19). jobEnabled provisions its identity, warehouse, schemas, pipeline, job and grants with Terraform; the sync then only stages records for the job. stagePath gives the canonical staging folder a Unity Catalog volume of its own, separate from wheelPath and dbfsBasePath, so the canonical identity never gets WRITE_VOLUME over the wheel or the sync's state and backups. The job runs as servicePrincipalApplicationId, a service principal of its own with no API Management access, whose client secret, evidence signing key (signingKeyKey, never the sync's hmacSaltKey) and Cribl token (criblTokenKey) sit in secretScope, a scope holding nothing of the sync's. Schema names default to the medallion names and must match Terraform's canonical_schemas.",
+      "jobEnabled": false,
+      "stagePath": "/Volumes/arch/inventory/canonical_stage/ardoq-sync",
+      "survivorshipOnPipeline": true,
+      "schemas": {
+        "bronze": "01_bronze_raw",
+        "silverCleansed": "02_silver_cleansed",
+        "silverIdentity": "02b_silver_identity",
+        "silverCanonical": "03_silver_canonical",
+        "gold": "04_gold_architecture"
+      },
+      "rotation": {
+        "$comment": "Optional (ADR 0033, Runbook 31). The limits of the placement and rotation ledgers, read under the same names by the sync and the canonical job: retentionDays is how long a row is kept (365 to 3650, default 2555, seven years), slaDays how often an application must change site (30 to 730, default 365), tier1SlaDays the same for a tier 1 or critical application (30 to 730, default 180), and minSoakHours how long a rotation must hold to count (0 to 720, default 4). Omit any to keep its default.",
+        "retentionDays": 2555,
+        "slaDays": 365,
+        "tier1SlaDays": 180,
+        "minSoakHours": 4
+      },
+      "consumerGroups": ["architecture-readers"],
+      "exposureReaderGroups": ["security-analysts"],
+      "stewardGroups": ["architecture-stewards"],
+      "servicePrincipalApplicationId": "fedcba09-8765-4321-fedc-ba0987654321",
+      "secretScope": "ardoq-sync-canonical",
+      "clientSecretKey": "canonical-client-secret",
+      "criblTokenKey": "canonical-cribl-token",
+      "signingKeyKey": "canonical-evidence-signing-key"
+    },
+    "genie": {
+      "$comment": "Groups of each persona's Genie space (ADR 0021, Runbook 22). Each is granted SELECT on exactly what its space reads; product owner groups read the exposure views too.",
+      "arbGroups": ["architecture-review-board"],
+      "productOwnerGroups": ["product-owners"],
+      "businessOwnerGroups": ["business-owners"],
+      "cSuiteGroups": ["executives"]
+    }
+  },
+  "network": {
+    "$comment": "Redis is reachable only through its private endpoint, with TLS and Entra ID authentication.",
+    "privateEndpointSubnetId": "/subscriptions/66666666-7777-8888-9999-000000000000/resourceGroups/rg-network-dev/providers/Microsoft.Network/virtualNetworks/vnet-dev/subnets/private-endpoints",
+    "redisPrivateDnsZoneId": "/subscriptions/66666666-7777-8888-9999-000000000000/resourceGroups/rg-dns/providers/Microsoft.Network/privateDnsZones/privatelink.redis.azure.net",
+    "redisSkuName": "Balanced_B0",
+    "redisHighAvailability": false
+  },
+  "kubernetes": {
+    "kubeContext": "aks-platform-dev",
+    "kubeconfigPath": "~/.kube/config",
+    "namespace": "ardoq-sync",
+    "ingressNamespace": "ingress-nginx",
+    "ingressClassName": "nginx",
+    "ingressTlsSecretName": "ardoq-sync-api-tls"
+  },
+  "api": {
+    "$comment": "The control-plane API on AKS. image must be pinned by digest. purgeableWorkspaceIds must be a subset of workspaceIds.",
+    "image": "acrplatformdev.azurecr.io/ardoq-sync-api@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "hostname": "ardoq-sync-api.dev.example.com",
+    "jwtAudience": "api://ardoq-sync",
+    "trustedProxies": "10.240.0.0/16",
+    "replicas": 2,
+    "rateLimitPerMinute": 600,
+    "jobPollSeconds": 15,
+    "forwardLogs": false,
+    "exposeMcp": false,
+    "workspaceIds": ["a1b2c3d4e5f6a7b8c9d0e1f2", "f2a3b4c5d6e7f8a9b0c1d2e3"],
+    "purgeableWorkspaceIds": ["f2a3b4c5d6e7f8a9b0c1d2e3"]
+  },
+  "featureFlags": {
+    "$comment": "Each connector and feature is gated by a LaunchDarkly flag; without the SDK key no sync runs.",
+    "launchDarklySdkKey": {
+      "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/launchdarkly-sdk-key"
+    }
+  },
+  "sources": {
+    "$comment": "entrio is required. Every other source is optional: leave its object out to skip it.",
+    "entrio": {
+      "baseUrl": "https://api.entrio.example.com",
+      "apiKey": {
+        "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/entrio-api-key"
+      }
+    },
+    "github": {
+      "orgName": "acme-platform",
+      "apiToken": {
+        "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/github-api-token"
+      }
+    },
+    "collibra": {
+      "$comment": "sensitivityAttributeTypeIds are the attribute types (UUIDs) that hold an asset's data sensitivity or classification; each table's and system's most sensitive value is published as Data_Sensitivity. dogTagAttributeTypeIds hold an asset's dog-tag (APMnnnnn or TRMPnnnnn, ADR 0022). Leave either out to read none.",
+      "baseUrl": "https://acme.collibra.com",
+      "apiKey": {
+        "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/collibra-api-key"
+      },
+      "sensitivityAttributeTypeIds": ["12345678-aaaa-bbbb-cccc-1234567890ab"],
+      "dogTagAttributeTypeIds": ["23456789-aaaa-bbbb-cccc-1234567890ab"]
+    },
+    "iriusrisk": {
+      "baseUrl": "https://acme.iriusrisk.com",
+      "apiToken": {
+        "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/iriusrisk-api-token"
+      },
+      "projects": ["customer-platform", "payments"]
+    },
+    "aws": {
+      "$comment": "Optional (ADR 0033). additionalRegions are the AWS regions read beside the primary one (AWS_REGION, set with the AWS credentials), at most ten; each becomes a tree root of its own, so a workload that moves between regions is seen in both. Omit it to read the primary region alone, as before.",
+      "additionalRegions": ["eu-west-2"]
+    },
+    "vmware": {
+      "$comment": "A session token or a user and password: the connector opens a vCenter session with the user and password when no token is set.",
+      "vcenterUrl": "https://vcenter.example.com",
+      "apiUser": "svc-ardoq-sync@vsphere.local",
+      "apiPassword": {
+        "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/vmware-api-password"
+      }
+    },
+    "servicenow": {
+      "$comment": "Business Applications, Technology Products, the CSDM services and the discovered CIs of ciClasses (the CSDM defaults when left out), their relationships and dog-tags, and the Apptio or Cloudability rows of tbmCostTable when one is named (ADR 0022, ADR 0023). Give clientId and clientSecret for OAuth, or apiToken, or apiUser and apiPassword. With feature.servicenow_ai_control_tower.enabled on, the AI Control Tower tables of aiProductModelTables, aiDigitalAssetTables and aiCiClasses (their defaults when left out, at most 20 each, [\"none\"] to read none of a layer) and the asset-to-CI links of aiAssetCiTable when one is named (ADR 0030). With feature.servicenow_ham.enabled, feature.servicenow_sam.enabled or feature.servicenow_vr.enabled on, the Hardware Asset Management (ham*), Software Asset Management (sam*) and Vulnerability Response (vr*) tables (their defaults when left out, at most 20 in each list, [\"none\"] or \"none\" to read none); vrTaskTables, vrAppVitTables, vrExceptionTables and hamContractAssetTable have no default and are read only when named. samAiProductKeywords (at most 50 words) marks a SaaS subscription as an AI product, and assetCostCurrency is the currency of a cost whose row names none (ADR 0032). Confirm each table name on the instance.",
+      "instanceUrl": "https://acme.service-now.com",
+      "clientId": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+      "clientSecret": {
+        "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/servicenow-client-secret"
+      },
+      "tbmCostTable": "u_tbm_cost_allocation",
+      "aiCiClasses": [
+        "cmdb_ci_function_ai",
+        "cmdb_ci_appl_ai_application"
+      ],
+      "hamContractAssetTable": "u_contract_asset",
+      "samAiProductKeywords": [
+        "copilot",
+        "openai"
+      ],
+      "vrAppVitTables": [
+        "sn_vul_app_vulnerable_item"
+      ],
+      "assetCostCurrency": "USD"
+    },
+    "lucidchart": {
+      "$comment": "Every Lucidchart document the key's owner can read, as documents, pages, groups and shapes with their lines, dog-tags and C4 custom data (ADR 0026). apiKey is a static Lucid API key with the DocumentReadonly grant; baseUrl defaults to https://api.lucid.co.",
+      "apiKey": {
+        "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/lucidchart-api-key"
+      }
+    },
+    "architectureAsCode": {
+      "$comment": "Paths the sync reads at run time: a manifest file or a modular C4 repository, and the reference pattern library.",
+      "manifestPath": "examples/architecture-repository",
+      "referencePatternsPath": "examples/reference-architectures"
+    }
+  },
+  "threatIntel": {
+    "gti": {
+      "$comment": "requestBudget caps Google Threat Intelligence API calls per run (1-5000).",
+      "apiKey": {
+        "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/gti-api-key"
+      },
+      "threatProfileId": "acme-financial-services",
+      "requestBudget": 300
+    },
+    "sentinel": {
+      "$comment": "The Log Analytics workspace (GUID) behind Microsoft Sentinel; TLP:RED objects are excluded by default.",
+      "logAnalyticsWorkspaceId": "0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d",
+      "lookbackDays": 90
+    },
+    "limits": {
+      "$comment": "What one enrichment looks up, at most: maxTechnologies 1-2000 (default 50) and maxCves 1-5000 (default 200); the rest is reported as partial (ADR 0032).",
+      "maxTechnologies": 75,
+      "maxCves": 400
+    }
+  },
+  "observability": {
+    "cribl": {
+      "$comment": "Logs are forwarded only when both ingestUrl and authToken are set. ingestUrl is the HTTP Source base URL without a query string.",
+      "ingestUrl": "https://cribl.example.com:10080",
+      "authToken": {
+        "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/cribl-auth-token"
+      },
+      "logLevel": "INFO"
+    }
+  },
+  "governance": {
+    "$comment": "hmacSaltKey signs every evidence envelope (HMAC-SHA256). The other three values are platform constants: the file may restate them, and any other value is rejected because changing one needs a specification change.",
+    "hmacSaltKey": {
+      "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/evidence-hmac-key"
+    },
+    "deletionCircuitBreakerPercent": 20,
+    "softDeleteRetentionDays": 7,
+    "syncScheduleUtcHours": [0, 6, 12, 18]
+  },
+  "scaffold": {
+    "$comment": "Relative to --target-dir. The baseline C4 repository is seeded only when this directory is absent or empty.",
+    "architectureRepositoryPath": "examples/architecture-repository"
+  }
+}

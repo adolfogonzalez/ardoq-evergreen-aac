@@ -1,0 +1,291 @@
+"""The ServiceNow source fields for scripts/bootstrap_platform.py: the instance,
+its credentials and every table the connector reads, the AI Control Tower's
+(ADR 0030) and the Hardware Asset Management, Software Asset Management and
+Vulnerability Response tables (ADR 0032). Then what placement and rotation
+attestation adds (ADR 0033): the AWS regions read beside the primary one and the
+four limits of the ledgers. Standard library only, like the script.
+"""
+
+# One script split by responsibility: underscore names are private to the
+# bootstrap package, not to each file.
+# pyright: reportPrivateUsage=false
+
+from typing import Tuple
+
+from _bootstrap_fields import _SOURCES, Field, secret_field
+from _bootstrap_validators import (
+    _CURRENCY_CODE,
+    _SAFE_ID,
+    _SERVICENOW_AI_KEYWORD,
+    _SERVICENOW_TABLE,
+    _USER_NAME,
+    AWS_REGION_NAME,
+    MAX_AWS_ADDITIONAL_REGIONS,
+    MAX_SERVICENOW_AI_KEYWORDS,
+    MAX_SERVICENOW_AI_TABLES,
+    ROTATION_BOUNDS,
+    https_url,
+    id_list,
+    integer,
+    pattern,
+)
+
+# As the engine reads them; "none", or ["none"], reads none of a table or layer.
+_TABLE = pattern(_SERVICENOW_TABLE, "a ServiceNow table name")
+_TABLES = id_list(_SERVICENOW_TABLE, "a ServiceNow table name", MAX_SERVICENOW_AI_TABLES)
+# (parameter key, what it names, what a blank reads, named value)
+_Choice = Tuple[str, str, str, str]
+
+
+def _one_table(key: str, what: str, default: str, named_value: str) -> Field:
+    return Field(
+        "servicenow",
+        (*_SOURCES, "servicenow", key),
+        f"{what} table (blank: {default})",
+        _TABLE,
+        False,
+        named_value=named_value,
+    )
+
+
+def _table_list(key: str, what: str, default: str, named_value: str) -> Field:
+    return Field(
+        "servicenow",
+        (*_SOURCES, "servicenow", key),
+        f"{what} (comma-separated tables, blank: {default})",
+        _TABLES,
+        False,
+        kind="list",
+        named_value=named_value,
+    )
+
+
+_CMDB_TABLES: Tuple[_Choice, ...] = (
+    (
+        "businessAppTable",
+        "Business Application",
+        "cmdb_ci_business_app",
+        "SERVICENOW_BUSINESS_APP_TABLE",
+    ),
+    ("techProductTable", "Technology Product", "sn_tech_product", "SERVICENOW_TECH_PRODUCT_TABLE"),
+    ("keyValueTable", "CI key-value tag", "cmdb_key_value", "SERVICENOW_KEY_VALUE_TABLE"),
+    ("relationshipTable", "CI relationship", "cmdb_rel_ci", "SERVICENOW_RELATIONSHIP_TABLE"),
+    (
+        "tbmCostTable",
+        "Apptio or Cloudability TBM cost",
+        "none read",
+        "SERVICENOW_TBM_COST_TABLE",
+    ),
+)
+# AI Control Tower (ADR 0030): read only with its feature flag on.
+_AI_CONTROL_TOWER_TABLES: Tuple[_Choice, ...] = (
+    (
+        "aiProductModelTables",
+        "AI Control Tower AI product model tables",
+        "the defaults",
+        "SERVICENOW_AI_PRODUCT_MODEL_TABLES",
+    ),
+    (
+        "aiDigitalAssetTables",
+        "AI Control Tower AI digital asset tables",
+        "the defaults",
+        "SERVICENOW_AI_DIGITAL_ASSET_TABLES",
+    ),
+    (
+        "aiCiClasses",
+        "AI Control Tower runtime AI CI classes",
+        "the defaults",
+        "SERVICENOW_AI_CI_CLASSES",
+    ),
+)
+# Hardware Asset Management, Software Asset Management and Vulnerability Response
+# (ADR 0032): each read only with its feature flag on. A table the product
+# documentation did not confirm has no default.
+_ASSET_AND_VULNERABILITY_TABLES: Tuple[_Choice, ...] = (
+    ("hamAssetTables", "HAM hardware asset", "alm_hardware", "SERVICENOW_HAM_ASSET_TABLES"),
+    (
+        "hamModelTables",
+        "HAM hardware model",
+        "cmdb_hardware_product_model",
+        "SERVICENOW_HAM_MODEL_TABLES",
+    ),
+    (
+        "hamLifecycleTables",
+        "HAM hardware model life cycle",
+        "cmdb_hardware_model_lifecycle",
+        "SERVICENOW_HAM_LIFECYCLE_TABLES",
+    ),
+    ("hamContractTables", "HAM contract", "ast_contract", "SERVICENOW_HAM_CONTRACT_TABLES"),
+    (
+        "hamCiClasses",
+        "HAM hardware CI classes",
+        "the server, rack and chassis classes",
+        "SERVICENOW_HAM_CI_CLASSES",
+    ),
+    (
+        "samModelTables",
+        "SAM software model",
+        "cmdb_software_product_model",
+        "SERVICENOW_SAM_MODEL_TABLES",
+    ),
+    (
+        "samLifecycleTables",
+        "SAM software model life cycle",
+        "sam_sw_product_lifecycle",
+        "SERVICENOW_SAM_LIFECYCLE_TABLES",
+    ),
+    ("samEntitlementTables", "SAM entitlement", "alm_license", "SERVICENOW_SAM_ENTITLEMENT_TABLES"),
+    (
+        "samResultTables",
+        "SAM compliance result",
+        "samp_product_result",
+        "SERVICENOW_SAM_RESULT_TABLES",
+    ),
+    (
+        "samSaasTables",
+        "SAM SaaS subscription",
+        "samp_sw_subscription",
+        "SERVICENOW_SAM_SAAS_TABLES",
+    ),
+    ("vrVitTables", "VR vulnerable item", "sn_vul_vulnerable_item", "SERVICENOW_VR_VIT_TABLES"),
+    ("vrTaskTables", "VR remediation task", "none read", "SERVICENOW_VR_TASK_TABLES"),
+    (
+        "vrAppVitTables",
+        "VR application vulnerable item",
+        "none read",
+        "SERVICENOW_VR_APP_VIT_TABLES",
+    ),
+    ("vrExceptionTables", "VR deferral request", "none read", "SERVICENOW_VR_EXCEPTION_TABLES"),
+)
+_ASSET_AND_VULNERABILITY_TABLE: Tuple[_Choice, ...] = (
+    (
+        "hamContractAssetTable",
+        "HAM contract to asset link",
+        "none read",
+        "SERVICENOW_HAM_CONTRACT_ASSET_TABLE",
+    ),
+    (
+        "samInstallTable",
+        "SAM software install",
+        "cmdb_sam_sw_install",
+        "SERVICENOW_SAM_INSTALL_TABLE",
+    ),
+    (
+        "samReclamationTable",
+        "SAM reclamation candidate",
+        "samp_sw_reclamation_candidate",
+        "SERVICENOW_SAM_RECLAMATION_TABLE",
+    ),
+)
+
+SERVICENOW_FIELDS: Tuple[Field, ...] = (
+    Field(
+        "servicenow",
+        (*_SOURCES, "servicenow", "instanceUrl"),
+        "ServiceNow instance URL (https://<instance>.service-now.com)",
+        https_url,
+        named_value="SERVICENOW_INSTANCE_URL",
+    ),
+    # OAuth client credentials, a token, or a user and password: none is required
+    # here on its own (_bootstrap_schema checks one is given).
+    Field(
+        "servicenow",
+        (*_SOURCES, "servicenow", "clientId"),
+        "ServiceNow OAuth client ID (blank: token or basic auth)",
+        pattern(_SAFE_ID, "an OAuth client ID"),
+        False,
+        named_value="SERVICENOW_CLIENT_ID",
+    ),
+    secret_field(
+        "servicenow",
+        (*_SOURCES, "servicenow", "clientSecret"),
+        "ServiceNow OAuth client secret",
+        "SERVICENOW_CLIENT_SECRET",
+        required=False,
+    ),
+    secret_field(
+        "servicenow",
+        (*_SOURCES, "servicenow", "apiToken"),
+        "ServiceNow API token",
+        "SERVICENOW_API_TOKEN",
+        required=False,
+    ),
+    Field(
+        "servicenow",
+        (*_SOURCES, "servicenow", "apiUser"),
+        "ServiceNow API user",
+        pattern(_USER_NAME, "a user name"),
+        False,
+        named_value="SERVICENOW_API_USER",
+    ),
+    secret_field(
+        "servicenow",
+        (*_SOURCES, "servicenow", "apiPassword"),
+        "ServiceNow API password",
+        "SERVICENOW_API_PASSWORD",
+        required=False,
+    ),
+    *(_one_table(*choice) for choice in _CMDB_TABLES),
+    Field(
+        "servicenow",
+        (*_SOURCES, "servicenow", "ciClasses"),
+        "CSDM service and CI classes to read (comma-separated tables, blank: the defaults)",
+        id_list(_SERVICENOW_TABLE, "a ServiceNow table name", 50),
+        False,
+        kind="list",
+        named_value="SERVICENOW_CI_CLASSES",
+    ),
+    *(_table_list(*choice) for choice in _AI_CONTROL_TOWER_TABLES),
+    _one_table(
+        "aiAssetCiTable",
+        "AI digital asset to CI link",
+        "none read",
+        "SERVICENOW_AI_ASSET_CI_TABLE",
+    ),
+    *(_table_list(*choice) for choice in _ASSET_AND_VULNERABILITY_TABLES),
+    *(_one_table(*choice) for choice in _ASSET_AND_VULNERABILITY_TABLE),
+    Field(
+        "servicenow",
+        (*_SOURCES, "servicenow", "samAiProductKeywords"),
+        "Words that mark a SaaS subscription as an AI product (comma-separated, blank: none)",
+        id_list(_SERVICENOW_AI_KEYWORD, "a word of 2 to 40 characters", MAX_SERVICENOW_AI_KEYWORDS),
+        False,
+        kind="list",
+        named_value="SERVICENOW_SAM_AI_PRODUCT_KEYWORDS",
+    ),
+    Field(
+        "servicenow",
+        (*_SOURCES, "servicenow", "assetCostCurrency"),
+        "Currency of an asset or licence cost whose row names none (blank: none)",
+        pattern(_CURRENCY_CODE, "a three-letter currency code"),
+        False,
+        named_value="SERVICENOW_ASSET_COST_CURRENCY",
+    ),
+)
+
+# The engine and the canonical job read each limit under the same name, so each is
+# a named value and a Terraform variable.
+ROTATION_FIELDS: Tuple[Field, ...] = (
+    Field(
+        "aws",
+        (*_SOURCES, "aws", "additionalRegions"),
+        "AWS regions read beside the primary one (comma-separated, blank: none)",
+        id_list(AWS_REGION_NAME, "an AWS region name", MAX_AWS_ADDITIONAL_REGIONS),
+        False,
+        kind="list",
+        named_value="AWS_ADDITIONAL_REGIONS",
+    ),
+    *(
+        Field(
+            "databricks",
+            ("databricks", "canonical", "rotation", key),
+            prompt,
+            integer(low, high),
+            False,
+            kind="int",
+            named_value=named_value,
+            tfvar=tfvar,
+        )
+        for key, named_value, tfvar, low, high, prompt in ROTATION_BOUNDS
+    ),
+)
