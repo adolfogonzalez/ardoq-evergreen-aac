@@ -1,0 +1,554 @@
+"""The governed metric views and the Genie ontology: every column they read exists in
+the relation they read it from, every word names one thing the platform publishes,
+and every persona space is a serialized_space Genie accepts."""
+
+import io
+import json
+import re
+import sqlite3
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from typing import Any, Dict, Iterable, List, Set, cast
+
+import yaml
+
+from ardoq_sync.canonical.ai_governance import VIEW_AI_GOVERNANCE_CURRENT
+from ardoq_sync.canonical.classification import (
+    CLASS_RULES,
+    SOFTWARE_SYSTEM,
+    TECHNOLOGY_STANDARD,
+)
+from ardoq_sync.canonical.data_quality import VIEW_DQ_DIMENSIONS
+from ardoq_sync.canonical.dq_dimensions import DIMENSION_COLUMNS
+from ardoq_sync.canonical.exposure_and_assets import (
+    VIEW_IT_ASSET_LIFECYCLE_CURRENT,
+    VIEW_VR_EXPOSURE_CURRENT,
+)
+from ardoq_sync.canonical.finops import VIEW_FINOPS_CURRENT
+from ardoq_sync.canonical.genie_metric_views import (
+    ACTIVE_EXPLOITATION_STATES,
+    METRIC_VIEW_CONFORMANCE,
+    METRIC_VIEW_ESTATE_HEALTH,
+    METRIC_VIEW_IT_ASSET_LIFECYCLE,
+    METRIC_VIEW_RISK_POSTURE,
+    METRIC_VIEW_SITE_ROTATION,
+    METRIC_VIEW_VR_EXPOSURE,
+    METRIC_VIEWS,
+    canonical_metric_views,
+)
+from ardoq_sync.canonical.genie_ontology import (
+    C4_SYNONYMS,
+    DRIFT_SYNONYMS,
+    EXPLOITATION_SYNONYMS,
+    MAX_SPACE_TABLES,
+    MAX_TEXT_INSTRUCTIONS,
+    PERSONAS,
+    SERIALIZED_SPACE_VERSION,
+    build_genie_ontology_spec,
+    entity_class_filters,
+    genie_space,
+    main,
+    metric_view_yaml,
+)
+from ardoq_sync.canonical.gold_reconciliation import VIEW_COLUMNS, VIEW_ENTITY_CURRENT
+from ardoq_sync.canonical.layout import CanonicalSchemas
+from ardoq_sync.canonical.site_rotation import VIEW_SEMANTICS as ROTATION_VIEW_SEMANTICS
+from ardoq_sync.canonical.site_rotation_views import VIEW_COMPLIANCE
+from ardoq_sync.intel.gti import EXPLOITATION_SEVERITY
+from ardoq_sync.models import C4Level
+from ardoq_sync.store.uc_semantics import METRIC_VIEW_VERSION, MetricView
+from ardoq_sync.sync.evidence_views import DRIFT_FINDINGS_VIEW
+from ardoq_sync.sync.read_model import RUN_RESULT_COLUMNS, VIEW_RUN_RESULTS, platform_sync_slo
+from ardoq_sync.utils.exceptions import ConfigurationError
+
+CATALOG = "arch"
+READ_SCHEMA = "inventory"
+SCHEMAS = CanonicalSchemas()
+HEX_ID = re.compile(r"^[0-9a-f]{32}$")
+WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+LITERAL = re.compile(r"'[^']*'")
+MEASURE_REF = re.compile(r"MEASURE\((\w+)\)")
+RELATIONSHIP_TAG = re.compile(
+    r"^--rt=FROM_RELATIONSHIP_TYPE_(MANY_TO_ONE|ONE_TO_MANY|ONE_TO_ONE)--$"
+)
+
+
+def all_metric_views() -> List[MetricView]:
+    views = [view for _, view in canonical_metric_views(CATALOG, SCHEMAS)]
+    return [*views, platform_sync_slo(CATALOG, READ_SCHEMA)]
+
+
+def columns_read(view: MetricView) -> Set[str]:
+    """Every source column a metric view declares it reads: its filter's and each
+    dimension's and measure's."""
+    read = set(view.filter_columns)
+    for field in view.fields():
+        read.update(field.columns)
+    return read
+
+
+def source_columns(view: MetricView) -> Set[str]:
+    if view.source.name == VIEW_ENTITY_CURRENT:
+        return set(VIEW_COLUMNS[VIEW_ENTITY_CURRENT])
+    if view.source.name == VIEW_DQ_DIMENSIONS:
+        return set(DIMENSION_COLUMNS)
+    if view.source.name in (
+        VIEW_FINOPS_CURRENT,
+        VIEW_AI_GOVERNANCE_CURRENT,
+        VIEW_IT_ASSET_LIFECYCLE_CURRENT,
+        VIEW_VR_EXPOSURE_CURRENT,
+    ):
+        return set(VIEW_COLUMNS[view.source.name])
+    if view.source.name == VIEW_COMPLIANCE:
+        return {name for name, _ in ROTATION_VIEW_SEMANTICS[VIEW_COMPLIANCE].columns}
+    if view.source.name == VIEW_RUN_RESULTS:
+        # The view leaves out the table's publish time.
+        return {name for name, _ in RUN_RESULT_COLUMNS if name != "published_at"}
+    raise AssertionError(f"Unexpected metric view source {view.source.name}")
+
+
+def space(persona: str) -> Dict[str, Any]:
+    return genie_space(persona, CATALOG, SCHEMAS, READ_SCHEMA)
+
+
+def ids_in(document: Any) -> List[str]:
+    """Every ``id`` anywhere in a serialized space."""
+    found: List[str] = []
+    if isinstance(document, dict):
+        mapping = cast(Dict[str, Any], document)
+        if "id" in mapping:
+            found.append(str(mapping["id"]))
+        for value in mapping.values():
+            found.extend(ids_in(value))
+    elif isinstance(document, list):
+        for item in cast(Iterable[Any], document):
+            found.extend(ids_in(item))
+    return found
+
+
+class TestMetricViews(unittest.TestCase):
+    def test_the_governed_views_are_declared(self) -> None:
+        self.assertEqual(tuple(v.name for v in all_metric_views()), METRIC_VIEWS)
+        sources: List[str] = []
+        for relation, view in canonical_metric_views(CATALOG, SCHEMAS):
+            self.assertEqual(relation.name, view.name)
+            self.assertEqual(relation.schema, SCHEMAS.gold)
+            sources.append(view.source.name)
+        self.assertEqual(
+            sources,
+            [VIEW_ENTITY_CURRENT] * 3
+            + [
+                VIEW_DQ_DIMENSIONS,
+                VIEW_FINOPS_CURRENT,
+                VIEW_AI_GOVERNANCE_CURRENT,
+                VIEW_IT_ASSET_LIFECYCLE_CURRENT,
+                VIEW_VR_EXPOSURE_CURRENT,
+                VIEW_COMPLIANCE,
+            ],
+        )
+
+    def test_the_asset_view_is_in_four_spaces_and_the_exposure_view_in_two(self) -> None:
+        def spaces_of(name: str) -> List[str]:
+            return [
+                persona
+                for persona in PERSONAS
+                if any(
+                    m["identifier"].endswith(f".{name}")
+                    for m in space(persona)["data_sources"]["metric_views"]
+                )
+            ]
+
+        self.assertEqual(
+            spaces_of(METRIC_VIEW_IT_ASSET_LIFECYCLE),
+            ["arb", "product_owner", "business_owner", "c_suite"],
+        )
+        self.assertEqual(spaces_of(METRIC_VIEW_VR_EXPOSURE), ["product_owner", "c_suite"])
+        self.assertEqual(
+            METRIC_VIEWS[-4:-2], (METRIC_VIEW_IT_ASSET_LIFECYCLE, METRIC_VIEW_VR_EXPOSURE)
+        )
+
+    def test_the_rotation_view_is_the_tenth_and_in_every_space(self) -> None:
+        self.assertEqual(len(METRIC_VIEWS), 10)
+        self.assertEqual(METRIC_VIEWS[-2], METRIC_VIEW_SITE_ROTATION)
+        view = dict((v.name, v) for v in all_metric_views())[METRIC_VIEW_SITE_ROTATION]
+        self.assertEqual(
+            [d.name for d in view.dimensions],
+            ["rotation_compliance_status", "application_criticality", "active_site_kind"],
+        )
+        self.assertEqual(
+            {m.name: m.expr for m in view.measures},
+            {
+                "applications": "COUNT(1)",
+                "overdue_applications": (
+                    "COUNT(1) FILTER (WHERE rotation_compliance_status = 'OVERDUE')"
+                ),
+                "compliant_applications": (
+                    "COUNT(1) FILTER (WHERE rotation_compliance_status = 'COMPLIANT')"
+                ),
+                "never_rotated_applications": (
+                    "COUNT(1) FILTER (WHERE rotation_compliance_status = 'NEVER_ROTATED')"
+                ),
+                "average_days_since_last_rotation": "AVG(days_since_last_rotation)",
+            },
+        )
+        for persona in PERSONAS:
+            sources = space(persona)["data_sources"]
+            with self.subTest(persona=persona):
+                self.assertTrue(
+                    any(
+                        m["identifier"].endswith(f".{METRIC_VIEW_SITE_ROTATION}")
+                        for m in sources["metric_views"]
+                    )
+                )
+                self.assertLessEqual(
+                    len(sources["tables"]) + len(sources["metric_views"]), MAX_SPACE_TABLES
+                )
+
+    def test_every_column_a_view_reads_is_a_column_of_its_source(self) -> None:
+        for view in all_metric_views():
+            with self.subTest(view=view.name):
+                self.assertEqual(sorted(columns_read(view) - source_columns(view)), [])
+
+    def test_each_expression_reads_exactly_the_columns_it_declares(self) -> None:
+        for view in all_metric_views():
+            known = source_columns(view)
+            expressions = [(f.name, f.expr, f.columns) for f in view.fields()]
+            expressions.append(("filter", view.filter or "", view.filter_columns))
+            for name, expr, declared in expressions:
+                with self.subTest(view=view.name, field=name):
+                    code = LITERAL.sub("''", expr)
+                    read = {w for w in WORD.findall(code) if w in known}
+                    self.assertEqual(read, set(declared))
+
+    def test_a_composed_measure_names_the_measures_it_composes(self) -> None:
+        for view in all_metric_views():
+            for measure in view.measures:
+                with self.subTest(view=view.name, measure=measure.name):
+                    self.assertEqual(set(MEASURE_REF.findall(measure.expr)), set(measure.measures))
+
+    def test_every_canonical_view_counts_one_row_per_current_entity(self) -> None:
+        for view in all_metric_views()[:3]:
+            with self.subTest(view=view.name):
+                self.assertIn(
+                    "enterprise_entity_id = current_enterprise_entity_id", view.filter or ""
+                )
+        conformance = dict((v.name, v) for v in all_metric_views())[METRIC_VIEW_CONFORMANCE]
+        self.assertIn("pattern_id IS NOT NULL", conformance.filter or "")
+
+    def test_the_yaml_is_complete_and_parses(self) -> None:
+        for name in METRIC_VIEWS:
+            with self.subTest(view=name):
+                document = yaml.safe_load(metric_view_yaml(name, CATALOG, SCHEMAS, READ_SCHEMA))
+                self.assertEqual(document["version"], METRIC_VIEW_VERSION)
+                self.assertTrue(document["comment"])
+                self.assertRegex(document["source"], r"^`arch`\.`[0-9a-z_]+`\.`v\w+`$")
+                for field in (*document["dimensions"], *document["measures"]):
+                    self.assertTrue(field["comment"] and field["display_name"], field["name"])
+
+    def test_active_exploitation_is_the_two_most_severe_states(self) -> None:
+        self.assertEqual(ACTIVE_EXPLOITATION_STATES, ("Confirmed", "Wide"))
+        risk = dict((v.name, v) for v in all_metric_views())[METRIC_VIEW_RISK_POSTURE]
+        exploited = next(m for m in risk.measures if m.name == "exploited_entities")
+        self.assertIn("'Confirmed', 'Wide'", exploited.expr)
+
+    def test_estate_health_reads_provenance_by_attribute(self) -> None:
+        estate = dict((v.name, v) for v in all_metric_views())[METRIC_VIEW_ESTATE_HEALTH]
+        exprs = {d.name: d.expr for d in estate.dimensions}
+        self.assertEqual(exprs["owner_provenance"], "_attr_provenance['owner_email']")
+
+
+class TestVocabulary(unittest.TestCase):
+    def test_every_c4_level_has_synonyms(self) -> None:
+        self.assertEqual(set(C4_SYNONYMS), {level.value for level in C4Level})
+
+    def test_drift_words_name_the_kinds_the_typed_view_emits(self) -> None:
+        kinds = {array.select["drift_kind"].strip("'") for array in DRIFT_FINDINGS_VIEW.arrays}
+        self.assertEqual(set(DRIFT_SYNONYMS), kinds)
+
+    def test_exploitation_words_name_every_reported_state(self) -> None:
+        self.assertEqual(set(EXPLOITATION_SYNONYMS), set(EXPLOITATION_SEVERITY))
+
+    def test_entity_classes_come_from_the_classification_rules(self) -> None:
+        filters = entity_class_filters()
+        named = {rule.entity_class for rules in CLASS_RULES.values() for rule in rules}
+        self.assertLessEqual(set(filters), named)
+        # A declared Context element, or a system Collibra registers.
+        self.assertEqual(
+            filters[SOFTWARE_SYSTEM],
+            f"({VIEW_ENTITY_CURRENT}.c4_level = 'Context') OR "
+            f"({VIEW_ENTITY_CURRENT}.entity_type IN ('collibrasystem'))",
+        )
+        self.assertIn("'technology standard'", filters[TECHNOLOGY_STANDARD])
+        self.assertEqual(list(filters), sorted(filters))
+
+    def test_every_filter_is_valid_sql_over_the_entity_view(self) -> None:
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        columns = ", ".join(VIEW_COLUMNS[VIEW_ENTITY_CURRENT])
+        db.execute(f"CREATE TABLE {VIEW_ENTITY_CURRENT} ({columns})")
+        db.execute(
+            f"INSERT INTO {VIEW_ENTITY_CURRENT} (c4_level, entity_type) "  # noqa: S608
+            "VALUES ('Context', 'system'), (NULL, 'technology standard')"
+        )
+        counts = {
+            name: db.execute(
+                f"SELECT count(*) FROM {VIEW_ENTITY_CURRENT} WHERE {condition}"  # noqa: S608
+            ).fetchone()[0]
+            for name, condition in entity_class_filters().items()
+        }
+        self.assertEqual(counts[SOFTWARE_SYSTEM], 1)
+        self.assertEqual(counts[TECHNOLOGY_STANDARD], 1)
+
+
+class TestGenieSpaces(unittest.TestCase):
+    def test_each_space_is_serialized_space_version_2(self) -> None:
+        for persona in PERSONAS:
+            document = space(persona)
+            with self.subTest(persona=persona):
+                self.assertEqual(document["version"], SERIALIZED_SPACE_VERSION)
+                self.assertEqual(
+                    set(document), {"version", "config", "data_sources", "instructions"}
+                )
+                ids = ids_in(document)
+                self.assertTrue(all(HEX_ID.fullmatch(i) for i in ids))
+                self.assertEqual(len(ids), len(set(ids)))
+
+    def test_every_list_is_in_the_order_genie_requires(self) -> None:
+        for persona in PERSONAS:
+            document = space(persona)
+            instructions = document["instructions"]
+            with self.subTest(persona=persona):
+                for items in (
+                    document["config"]["sample_questions"],
+                    instructions["text_instructions"],
+                    instructions["example_question_sqls"],
+                    instructions["join_specs"],
+                    instructions["sql_snippets"]["measures"],
+                    instructions["sql_snippets"]["filters"],
+                ):
+                    self.assertEqual([i["id"] for i in items], sorted(i["id"] for i in items))
+                for kind in ("tables", "metric_views"):
+                    names = [t["identifier"] for t in document["data_sources"][kind]]
+                    self.assertEqual(names, sorted(names))
+                for table in document["data_sources"]["tables"]:
+                    columns = [c["column_name"] for c in table["column_configs"]]
+                    self.assertEqual(columns, sorted(columns))
+
+    def test_each_space_stays_within_genie_limits(self) -> None:
+        for persona in PERSONAS:
+            document = space(persona)
+            sources = document["data_sources"]
+            text = document["instructions"]["text_instructions"]
+            with self.subTest(persona=persona):
+                self.assertLessEqual(
+                    len(sources["tables"]) + len(sources["metric_views"]), MAX_SPACE_TABLES
+                )
+                self.assertEqual(len(text), 1)
+                self.assertLess(
+                    sum(len(part) for part in text[0]["content"]), MAX_TEXT_INSTRUCTIONS
+                )
+
+    def test_every_source_is_certified(self) -> None:
+        spec = build_genie_ontology_spec(CATALOG, SCHEMAS, READ_SCHEMA)
+        certified = {o["identifier"]: o["kind"] for o in spec["certifiedObjects"]}
+        for persona in PERSONAS:
+            sources = space(persona)["data_sources"]
+            with self.subTest(persona=persona):
+                for table in sources["tables"]:
+                    self.assertEqual(certified[table["identifier"]], "view")
+                for view in sources["metric_views"]:
+                    self.assertEqual(certified[view["identifier"]], "metric_view")
+
+    def test_joins_name_tables_in_the_space_and_carry_one_relationship_tag(self) -> None:
+        for persona in PERSONAS:
+            document = space(persona)
+            tables = {t["identifier"] for t in document["data_sources"]["tables"]}
+            for join in document["instructions"]["join_specs"]:
+                with self.subTest(persona=persona, join=join["sql"][0]):
+                    self.assertIn(join["left"]["identifier"], tables)
+                    self.assertIn(join["right"]["identifier"], tables)
+                    condition, tag = join["sql"]
+                    self.assertRegex(tag, RELATIONSHIP_TAG)
+                    self.assertIn(f"`{join['left']['alias']}`.", condition)
+                    self.assertIn(f"`{join['right']['alias']}`.", condition)
+        product = space("product_owner")["instructions"]["join_specs"]
+        # Exposures, both ends of a relationship, and the cost records.
+        self.assertEqual(len(product), 4)
+        self.assertEqual(space("arb")["instructions"]["join_specs"], [])
+
+    def test_snippets_qualify_columns_with_tables_in_the_space(self) -> None:
+        for persona in PERSONAS:
+            document = space(persona)
+            short = {t["identifier"].rsplit(".", 1)[1] for t in document["data_sources"]["tables"]}
+            snippets = document["instructions"]["sql_snippets"]
+            for item in (*snippets["measures"], *snippets["filters"]):
+                with self.subTest(persona=persona, snippet=item["display_name"]):
+                    for sql in item["sql"]:
+                        qualifiers = set(re.findall(r"\b(\w+)\.\w+", sql))
+                        self.assertTrue(qualifiers)
+                        self.assertLessEqual(qualifiers, short)
+
+    def test_each_filter_has_one_condition_and_each_word_one_meaning(self) -> None:
+        for persona in PERSONAS:
+            filters = space(persona)["instructions"]["sql_snippets"]["filters"]
+            conditions = [f["sql"][0] for f in filters]
+            meaning: Dict[str, str] = {}
+            with self.subTest(persona=persona):
+                self.assertEqual(len(conditions), len(set(conditions)))
+                for item in filters:
+                    self.assertTrue(item["synonyms"], item["display_name"])
+                    for word in item["synonyms"]:
+                        self.assertEqual(
+                            meaning.setdefault(word.lower(), item["sql"][0]), item["sql"][0]
+                        )
+
+    def test_the_guardrail_measure_counts_active_current_entities_once(self) -> None:
+        for persona in PERSONAS:
+            measures = space(persona)["instructions"]["sql_snippets"]["measures"]
+            guardrail = next(m for m in measures if m["alias"] == "active_entities")
+            self.assertIn("COUNT(DISTINCT", guardrail["sql"][0])
+            self.assertIn(".current_enterprise_entity_id END", guardrail["sql"][0])
+
+    def test_examples_query_a_measure_of_a_metric_view_in_the_space(self) -> None:
+        views = {v.name: v for v in all_metric_views()}
+        for persona in PERSONAS:
+            document = space(persona)
+            in_space = {m["identifier"] for m in document["data_sources"]["metric_views"]}
+            for example in document["instructions"]["example_question_sqls"]:
+                sql = example["sql"][0]
+                with self.subTest(persona=persona, sql=sql):
+                    source = re.search(r" FROM (`\w+`\.`\w+`\.`\w+`) ", sql)
+                    assert source is not None
+                    identifier = source.group(1).replace("`", "")
+                    self.assertIn(identifier, in_space)
+                    view = views[identifier.rsplit(".", 1)[1]]
+                    measure = re.search(r"MEASURE\((\w+)\)", sql)
+                    assert measure is not None
+                    self.assertIn(measure.group(1), {m.name for m in view.measures})
+                    by = sql.split(" ", 2)[1].rstrip(",")
+                    self.assertIn(by, {d.name for d in view.dimensions})
+
+    def test_the_drift_vocabulary_is_only_in_spaces_holding_drift_findings(self) -> None:
+        for persona in PERSONAS:
+            document = space(persona)
+            tables = " ".join(t["identifier"] for t in document["data_sources"]["tables"])
+            filters = document["instructions"]["sql_snippets"]["filters"]
+            has_drift = any(f["display_name"].startswith("Drift ") for f in filters)
+            with self.subTest(persona=persona):
+                self.assertEqual(has_drift, "v_evidence_drift_findings" in tables)
+
+    def test_each_space_fits_the_payload_limits(self) -> None:
+        def strings(value: Any) -> List[str]:
+            if isinstance(value, str):
+                return [value]
+            if isinstance(value, dict):
+                return [t for v in cast(Dict[str, Any], value).values() for t in strings(v)]
+            if isinstance(value, list):
+                return [t for v in cast(Iterable[Any], value) for t in strings(v)]
+            return []
+
+        for persona in PERSONAS:
+            document = space(persona)
+            with self.subTest(persona=persona):
+                self.assertLess(len(json.dumps(document).encode("utf-8")), 3_500_000)
+                self.assertLessEqual(max(len(t) for t in strings(document)), 25_000)
+
+    def test_an_unknown_persona_is_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            genie_space("cfo", CATALOG, SCHEMAS, READ_SCHEMA)
+
+
+class TestOntologySpec(unittest.TestCase):
+    def spec(self) -> Dict[str, Any]:
+        return build_genie_ontology_spec(CATALOG, SCHEMAS, READ_SCHEMA)
+
+    def test_it_certifies_every_view_and_metric_view_once(self) -> None:
+        certified = self.spec()["certifiedObjects"]
+        kinds = [o["kind"] for o in certified]
+        self.assertEqual(kinds.count("metric_view"), len(METRIC_VIEWS))
+        # The read model's views, v_evidence_ardoq_readiness (ADR 0031) and
+        # v_evidence_site_rotations among them, and the three rotation views (ADR 0033).
+        self.assertEqual(kinds.count("view"), 19)
+        identifiers = [o["identifier"] for o in certified]
+        self.assertEqual(identifiers, sorted(set(identifiers)))
+        self.assertTrue(all(o["description"] for o in certified))
+
+    def test_every_space_carries_every_guardrail(self) -> None:
+        spec = self.spec()
+        self.assertEqual(list(spec["spaces"]), list(PERSONAS))
+        for persona, entry in spec["spaces"].items():
+            text = entry["serialized_space"]["instructions"]["text_instructions"][0]["content"][0]
+            with self.subTest(persona=persona):
+                self.assertTrue(entry["title"] and entry["description"])
+                for rule in spec["guardrails"]:
+                    self.assertIn(rule, text)
+
+    def test_each_space_states_the_grants_its_readers_need(self) -> None:
+        for persona, entry in self.spec()["spaces"].items():
+            grants = entry["grants"]
+            sources = entry["serialized_space"]["data_sources"]
+            identifiers = sorted(s["identifier"] for k in sources.values() for s in k)
+            with self.subTest(persona=persona):
+                self.assertEqual(grants["select"], identifiers)
+                self.assertEqual(grants["useCatalog"], [CATALOG])
+                self.assertEqual(
+                    grants["useSchema"], sorted({i.rsplit(".", 1)[0] for i in identifiers})
+                )
+        restricted = {p: e["grants"]["restricted"] for p, e in self.spec()["spaces"].items()}
+        self.assertEqual(
+            restricted["product_owner"],
+            [
+                f"{CATALOG}.{SCHEMAS.gold}.vw_fact_entity_exposures_current",
+                f"{CATALOG}.{READ_SCHEMA}.v_evidence_threat_exposures",
+            ],
+        )
+        for persona in ("arb", "business_owner", "c_suite"):
+            self.assertEqual(restricted[persona], [])
+
+    def test_it_is_deterministic_and_serializable(self) -> None:
+        self.assertEqual(json.dumps(self.spec()), json.dumps(self.spec()))
+
+    def test_unsafe_or_clashing_names_are_refused(self) -> None:
+        for catalog, read_schema in (("arch`x", READ_SCHEMA), (CATALOG, "inv entory")):
+            with self.subTest(catalog=catalog, read_schema=read_schema):
+                with self.assertRaises(ValueError):
+                    build_genie_ontology_spec(catalog, SCHEMAS, read_schema)
+        with self.assertRaises(ConfigurationError):
+            build_genie_ontology_spec(CATALOG, SCHEMAS, SCHEMAS.gold)
+
+
+class TestCommandLine(unittest.TestCase):
+    BASE = ["--catalog", CATALOG, "--read-schema", READ_SCHEMA]
+
+    def run_main(self, *args: str) -> str:
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(main([*self.BASE, *args]), 0)
+        return out.getvalue()
+
+    def test_it_prints_the_specification_by_default(self) -> None:
+        self.assertEqual(
+            json.loads(self.run_main()),
+            json.loads(json.dumps(build_genie_ontology_spec(CATALOG, SCHEMAS, READ_SCHEMA))),
+        )
+
+    def test_it_prints_one_persona_space(self) -> None:
+        self.assertEqual(json.loads(self.run_main("--persona", "c_suite")), space("c_suite"))
+
+    def test_it_prints_one_metric_view_yaml(self) -> None:
+        document = yaml.safe_load(self.run_main("--metric-view", METRIC_VIEW_RISK_POSTURE))
+        self.assertEqual(document["version"], METRIC_VIEW_VERSION)
+
+    def test_a_bad_name_or_two_choices_exit_with_usage(self) -> None:
+        for args in (
+            ["--catalog", "bad name", "--read-schema", READ_SCHEMA],
+            [*self.BASE, "--persona", "arb", "--metric-view", METRIC_VIEW_RISK_POSTURE],
+        ):
+            with self.subTest(args=args), redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as raised:
+                    main(args)
+                self.assertEqual(raised.exception.code, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

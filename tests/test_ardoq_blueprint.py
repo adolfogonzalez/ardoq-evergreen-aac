@@ -1,0 +1,802 @@
+"""The use-case catalogue, the blueprint built from it and the judgement of a
+tenant against it (ADR 0031)."""
+
+import ast
+import unittest
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Set, Tuple
+
+from ardoq_sync.architecture import ardoq_blueprint, ardoq_judgement, ardoq_use_cases
+from ardoq_sync.architecture.ardoq_blueprint import (
+    FIELD_TYPES,
+    REFERENCE_TYPES,
+    ROLE_NAMES,
+    ROLES,
+    build_blueprint,
+    effective_reference_types,
+    field_sources,
+    render_blueprint,
+    render_guide,
+    requirement_for,
+    source_component_types,
+    workspace_requirements,
+)
+from ardoq_sync.architecture.ardoq_judgement import (
+    KIND_COMPONENT_TYPE,
+    KIND_FIELD,
+    KIND_REFERENCE_TYPE,
+    KIND_REPORT,
+    KIND_SURVEY_FIELD,
+    KIND_WORKSPACE,
+    KINDS,
+    STATUS_AMBIGUOUS,
+    STATUS_MISSING,
+    STATUS_NOT_CONFIGURED,
+    STATUS_PRESENT,
+    STATUS_UNREACHABLE,
+    STATUSES,
+    ReadinessCheck,
+    judge_reports,
+    judge_workspace,
+    summarise,
+    unconfigured_workspace,
+    unreachable_reports,
+    unreachable_workspace,
+)
+from ardoq_sync.architecture.ardoq_use_cases import (
+    AUDIENCE_FIELD,
+    AUDIENCES,
+    BROADCASTS,
+    DASHBOARDS,
+    DERIVED_FIELDS,
+    EXPECTED_REPORT_NAMES,
+    REPORTS,
+    SURVEY_FIELDS,
+    SURVEYS,
+    USE_CASE_IDS,
+    USE_CASES,
+    VIEWPOINTS,
+    expected_report_names,
+    use_cases_for,
+)
+from ardoq_sync.default_registries import (
+    DEFAULT_ATTRIBUTE_REGISTRY,
+    DEFAULT_TYPE_REGISTRY,
+    PRODUCT_ATTRIBUTES,
+    PRODUCT_HAM,
+    PRODUCT_ROTATION,
+    PRODUCT_SAM,
+    PRODUCT_TYPE_NAMES,
+    PRODUCT_VR,
+    SERVICENOW_PRODUCTS,
+)
+from ardoq_sync.setting_parsers import WORKSPACE_ID_SETTINGS, WORKSPACE_SETTING_SOURCES
+from ardoq_sync.sync.field_model import workspace_fields
+from ardoq_sync.sync.mapper import MAPPER_FIELDS, OWNER_EMAIL_FIELD, SURVEY_ANSWER_FIELDS
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+TYPE_NAMES = set(DEFAULT_TYPE_REGISTRY.values())
+FIELD_NAMES = set(DEFAULT_ATTRIBUTE_REGISTRY.values()) | set(MAPPER_FIELDS)
+ASSET_REPORT = "IT Asset Lifecycle"
+ROTATION_REPORT = "Workload Rotation Posture"
+EXPOSURE_REPORT = "Vulnerability Response Posture"
+CI_FIELDS = {"Serial_Number", "FQDN", "IP_Address"}
+
+
+def owned_fields(product: str) -> Set[str]:
+    """The fields of the attributes ``product`` needs."""
+    return {
+        DEFAULT_ATTRIBUTE_REGISTRY[name]
+        for name, owners in PRODUCT_ATTRIBUTES.items()
+        if product in owners
+    }
+
+
+def role_fields(role: str) -> Set[str]:
+    return {field.name for field in requirement_for(role, SERVICENOW_PRODUCTS).fields}
+
+
+def full_context(role: str, products: Tuple[str, ...] = ()) -> Dict[str, Any]:
+    """A workspace context that holds everything ``role`` needs."""
+    requirement = requirement_for(role, products)
+    keys = [field.name for field in requirement.fields] + list(requirement.survey_fields)
+    return {
+        "customFields": [{"apiKey": key} for key in keys],
+        "componentTypes": [
+            {"typeId": f"p{index}", "name": name, "customFields": keys}
+            for index, name in enumerate(requirement.component_types)
+        ],
+        "referenceTypes": [
+            {"type": index, "name": entry.key}
+            for index, entry in enumerate(requirement.reference_types)
+        ],
+    }
+
+
+def configured(role: str) -> Dict[str, object]:
+    return {
+        entry.key: (index if entry.numeric else entry.key)
+        for index, entry in enumerate(requirement_for(role).reference_types)
+    }
+
+
+def by_kind(checks: List[ReadinessCheck], kind: str) -> Dict[str, ReadinessCheck]:
+    return {check.name: check for check in checks if check.kind == kind}
+
+
+class CatalogueTest(unittest.TestCase):
+    def test_there_are_seventeen_use_cases_with_distinct_ids(self) -> None:
+        self.assertEqual(len(USE_CASES), 17)
+        self.assertEqual(list(USE_CASE_IDS), [f"UC-{n:02d}" for n in range(1, 18)])
+        self.assertEqual(len({use_case.name for use_case in USE_CASES}), 17)
+
+    def test_each_use_case_is_rendered_in_the_setup_guide(self) -> None:
+        guide = render_guide(build_blueprint(products=SERVICENOW_PRODUCTS))
+        for use_case in USE_CASES:
+            with self.subTest(use_case=use_case.id):
+                self.assertIn(use_case.id, guide)
+
+    def test_each_use_case_reads_known_roles_fields_and_reports(self) -> None:
+        reports = {report.name: report for report in REPORTS}
+        for use_case in USE_CASES:
+            with self.subTest(use_case=use_case.id):
+                self.assertTrue(use_case.solution)
+                self.assertTrue(set(use_case.audiences) <= set(AUDIENCES))
+                self.assertTrue(set(use_case.workspaces) <= set(ROLE_NAMES))
+                available: Set[str] = set()
+                for role in use_case.workspaces:
+                    available |= role_fields(role)
+                self.assertEqual(set(use_case.fields) - available, set())
+                for name in use_case.reports:
+                    self.assertIn(reports[name].workspace, use_case.workspaces)
+
+    def test_every_audience_has_a_use_case_and_a_dashboard(self) -> None:
+        self.assertEqual(len(AUDIENCES), 8)
+        served = {audience for use_case in USE_CASES for audience in use_case.audiences}
+        self.assertEqual(served, set(AUDIENCES))
+        self.assertEqual({dashboard.audience for dashboard in DASHBOARDS}, set(AUDIENCES))
+
+    def test_the_survey_fields_are_the_ones_the_mapper_never_writes(self) -> None:
+        self.assertEqual(set(SURVEY_FIELDS), set(SURVEY_ANSWER_FIELDS))
+        self.assertEqual({survey.field for survey in SURVEYS}, set(SURVEY_ANSWER_FIELDS))
+        self.assertEqual(AUDIENCE_FIELD, OWNER_EMAIL_FIELD)
+        self.assertEqual(set(DERIVED_FIELDS), set(MAPPER_FIELDS))
+        self.assertEqual(FIELD_NAMES & set(SURVEY_FIELDS), set())
+        for survey in SURVEYS:
+            self.assertIn(survey.answer_type, FIELD_TYPES)
+            self.assertIn(survey.use_case, USE_CASE_IDS)
+            self.assertIn(survey.workspace, ROLE_NAMES)
+
+    def test_reports_broadcasts_and_dashboards_name_fields_their_workspace_holds(self) -> None:
+        for report in REPORTS:
+            with self.subTest(report=report.name):
+                self.assertEqual(set(report.columns) - role_fields(report.workspace), set())
+        for broadcast in BROADCASTS:
+            with self.subTest(broadcast=broadcast.name):
+                self.assertIn(broadcast.field, role_fields(broadcast.workspace))
+                self.assertIn(broadcast.use_case, USE_CASE_IDS)
+        for dashboard in DASHBOARDS:
+            self.assertTrue(set(dashboard.use_cases) <= set(USE_CASE_IDS))
+            for widget in dashboard.widgets:
+                with self.subTest(dashboard=dashboard.name, field=widget.field):
+                    self.assertIn(widget.field, role_fields(widget.workspace))
+        self.assertEqual(len({report.name for report in REPORTS}), len(REPORTS))
+
+    def test_viewpoints_traverse_default_types_and_configured_reference_types(self) -> None:
+        keys = {entry.key for entry in REFERENCE_TYPES}
+        for viewpoint in VIEWPOINTS:
+            with self.subTest(viewpoint=viewpoint.name):
+                self.assertEqual(set(viewpoint.component_types) - TYPE_NAMES, set())
+                self.assertEqual(set(viewpoint.reference_types) - keys, set())
+                self.assertIn(viewpoint.use_case, USE_CASE_IDS)
+
+    def test_the_three_modules_import_nothing_of_the_engine(self) -> None:
+        allowed = {
+            "json",
+            "dataclasses",
+            "typing",
+            "ardoq_sync.architecture.ardoq_use_cases",
+            "ardoq_sync.architecture.ardoq_blueprint",
+            "ardoq_sync.default_registries",
+            "ardoq_sync.csdm",
+            "ardoq_sync.sync.field_model",
+            "ardoq_sync.utils.json_types",
+        }
+        for module in (ardoq_use_cases, ardoq_blueprint, ardoq_judgement):
+            tree = ast.parse(Path(str(module.__file__)).read_text(encoding="utf-8"))
+            imported: Set[str] = set()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module:
+                    imported.add(node.module)
+                elif isinstance(node, ast.Import):
+                    imported.update(alias.name for alias in node.names)
+            with self.subTest(module=module.__name__):
+                self.assertEqual(imported - allowed, set())
+
+
+class RequirementTest(unittest.TestCase):
+    def test_the_fifteen_roles_are_the_configured_workspace_settings(self) -> None:
+        self.assertEqual(len(ROLES), 15)
+        self.assertEqual(tuple(role.setting for role in ROLES), WORKSPACE_ID_SETTINGS)
+        for role in ROLES:
+            with self.subTest(role=role.role):
+                pushed = set(WORKSPACE_SETTING_SOURCES[role.setting])
+                self.assertEqual(pushed - set(role.sources), set())
+        self.assertEqual(len({role.expected_name for role in ROLES}), 15)
+
+    def test_every_source_with_a_default_type_feeds_one_role(self) -> None:
+        sources = [source for role in ROLES for source in role.sources]
+        # Threat intelligence is added to the trees it enriches, and only those.
+        shared = {source for source in sources if sources.count(source) > 1}
+        self.assertEqual(shared, {"ThreatIntel"})
+        self.assertEqual(
+            {role.role for role in ROLES if "ThreatIntel" in role.sources},
+            {"architecture", "github", "servicenow"},
+        )
+        for key in DEFAULT_TYPE_REGISTRY:
+            self.assertTrue(any(key.startswith(f"{source}_") for source in sources), key)
+
+    def test_there_are_fifteen_reference_types_and_seven_are_numeric(self) -> None:
+        self.assertEqual(len(REFERENCE_TYPES), 15)
+        self.assertEqual(sum(entry.numeric for entry in REFERENCE_TYPES), 7)
+        every = {entry.key for entry in requirement_for("vmware").reference_types}
+        self.assertEqual(every, {"contains", "connects"})
+        intel = {"affects", "targets", "uses"}
+        github = {entry.key for entry in requirement_for("github").reference_types}
+        self.assertEqual(github, every | intel)
+        self.assertEqual(len(requirement_for("architecture").reference_types), 11)
+        self.assertEqual(len(requirement_for("iriusrisk").reference_types), 3)
+        self.assertEqual(len(requirement_for("servicenow").reference_types), 8)
+
+    def test_every_type_and_field_is_a_value_of_the_default_registries(self) -> None:
+        seen_types: Set[str] = set()
+        seen_fields: Set[str] = set()
+        for requirement in workspace_requirements(products=SERVICENOW_PRODUCTS):
+            seen_types |= set(requirement.component_types)
+            for field in requirement.fields:
+                seen_fields.add(field.name)
+                self.assertIn(field.type, FIELD_TYPES)
+                self.assertTrue(field.component_types, field.name)
+                self.assertTrue(set(field.component_types) <= set(requirement.component_types))
+        self.assertEqual(seen_types, TYPE_NAMES)
+        self.assertEqual(seen_fields, FIELD_NAMES)
+
+    def test_without_threat_intelligence_no_role_needs_what_it_alone_sends(self) -> None:
+        intel_types = set(source_component_types("ThreatIntel"))
+        intel_keys = {"affects", "targets", "uses"}
+        sources = field_sources()
+        for full, bare in zip(workspace_requirements(), workspace_requirements(False), strict=True):
+            with self.subTest(role=full.role):
+                self.assertNotIn("ThreatIntel", bare.sources)
+                self.assertFalse({entry.key for entry in bare.reference_types} & intel_keys)
+                dropped_types = set(full.component_types) - set(bare.component_types)
+                self.assertLessEqual(dropped_types, intel_types)
+                dropped_fields = {f.name for f in full.fields} - {f.name for f in bare.fields}
+                for name in dropped_fields:
+                    self.assertIn("ThreatIntel", sources[name])
+                if "ThreatIntel" in full.sources:
+                    self.assertTrue(dropped_types)
+                    self.assertTrue(intel_keys <= {entry.key for entry in full.reference_types})
+                else:
+                    self.assertEqual(full, bare)
+
+    def test_every_default_attribute_has_its_sources(self) -> None:
+        self.assertEqual(set(field_sources()), FIELD_NAMES)
+        known = {source for role in ROLES for source in role.sources}
+        for field, sources in field_sources().items():
+            self.assertTrue(sources and set(sources) <= known, field)
+
+
+class EffectiveReferenceTypesTest(unittest.TestCase):
+    def test_unset_keys_take_the_fallbacks_the_engine_uses(self) -> None:
+        resolved = effective_reference_types({"connects": 5, "repositoryLink": 7, "other": 1})
+        self.assertEqual(resolved["contains"], "Contains")
+        self.assertEqual(resolved["connects"], 5)
+        self.assertEqual((resolved["affects"], resolved["targets"], resolved["uses"]), (5, 5, 5))
+        self.assertEqual((resolved["calmUses"], resolved["calmFlowsTo"]), ("Uses", "Flows To"))
+        self.assertEqual(resolved["repositoryLink"], 7)
+        self.assertNotIn("other", resolved)
+        self.assertNotIn("threatLink", resolved)
+        self.assertNotIn("conformsTo", effective_reference_types({"conformsTo": ""}))
+
+    def test_an_explicit_setting_wins_over_its_fallback(self) -> None:
+        resolved = effective_reference_types({"affects": "Affects", "calmUses": 3})
+        self.assertEqual((resolved["affects"], resolved["targets"]), ("Affects", "Connects"))
+        self.assertEqual(resolved["calmUses"], 3)
+
+    def test_every_key_has_an_expected_name(self) -> None:
+        for entry in REFERENCE_TYPES:
+            self.assertTrue(entry.expected_name and entry.expected_name.isascii(), entry.key)
+
+
+class BlueprintTest(unittest.TestCase):
+    def test_two_builds_are_byte_identical(self) -> None:
+        first = render_blueprint(build_blueprint())
+        self.assertEqual(first, render_blueprint(build_blueprint()))
+        self.assertTrue(first.endswith("}\n"))
+        self.assertTrue(first.isascii())
+        self.assertEqual(render_guide(build_blueprint()), render_guide(build_blueprint()))
+
+    def test_the_blueprint_holds_the_keys_of_the_data_model(self) -> None:
+        blueprint = build_blueprint()
+        self.assertEqual(
+            sorted(blueprint),
+            [
+                "broadcasts",
+                "dashboards",
+                "reports",
+                "surveys",
+                "useCases",
+                "version",
+                "viewpoints",
+                "workspaces",
+            ],
+        )
+        self.assertEqual(blueprint["version"], 1)
+        self.assertEqual(len(blueprint["useCases"]), 14)
+        self.assertEqual(list(blueprint["workspaces"]), list(ROLE_NAMES))
+        architecture = blueprint["workspaces"]["architecture"]
+        self.assertEqual(architecture["setting"], "ARCHITECTURE_AS_CODE_ARDOQ_WORKSPACE_ID")
+        self.assertIn(
+            {"key": "threatLink", "numeric": True, "expectedName": "Threat Model Link"},
+            architecture["referenceTypes"],
+        )
+        self.assertEqual(blueprint["workspaces"]["default"]["surveyFields"], sorted(SURVEY_FIELDS))
+
+    def test_overrides_replace_names_and_reports(self) -> None:
+        blueprint = build_blueprint({"aws": "Cloud AWS"}, ["Only One"])
+        self.assertEqual(blueprint["workspaces"]["aws"]["expectedName"], "Cloud AWS")
+        self.assertEqual(blueprint["workspaces"]["gcp"]["expectedName"], "GCP")
+        self.assertEqual(
+            blueprint["reports"], [{"name": "Only One", "workspace": "", "columns": []}]
+        )
+        self.assertEqual({len(entry["reports"]) for entry in blueprint["useCases"]}, {0})
+
+    def test_a_listed_blueprint_report_keeps_its_detail_and_use_cases(self) -> None:
+        drift = next(report for report in REPORTS if report.name == "Runtime Drift")
+        blueprint = build_blueprint(None, ["runtime drift", "Board Pack"])
+        self.assertEqual(
+            blueprint["reports"][0],
+            {"name": "runtime drift", "workspace": drift.workspace, "columns": list(drift.columns)},
+        )
+        listed = {report["name"] for report in blueprint["reports"]}
+        for entry in blueprint["useCases"]:
+            with self.subTest(use_case=entry["id"]):
+                self.assertLessEqual(set(entry["reports"]), listed)
+        uc06 = next(entry for entry in blueprint["useCases"] if entry["id"] == "UC-06")
+        self.assertEqual(uc06["reports"], ["runtime drift"])
+
+    def test_every_use_case_report_is_a_blueprint_report(self) -> None:
+        blueprint = build_blueprint()
+        listed = {report["name"] for report in blueprint["reports"]}
+        for entry in blueprint["useCases"]:
+            self.assertLessEqual(set(entry["reports"]), listed)
+
+    def test_the_guide_has_a_section_for_each_part(self) -> None:
+        guide = render_guide(build_blueprint())
+        self.assertTrue(guide.isascii())
+        for heading in (
+            "## Use cases",
+            "## Workspaces",
+            "## Surveys",
+            "## Broadcasts",
+            "## Viewpoints",
+            "## Dashboards",
+            "## Reports",
+        ):
+            self.assertIn(heading, guide)
+        for use_case in use_cases_for(()):
+            self.assertIn(f"### {use_case.id}: {use_case.name}", guide)
+        for role in ROLE_NAMES:
+            self.assertIn(f"### {role}\n", guide)
+        self.assertNotIn("### UC-15", guide)
+        every = render_guide(build_blueprint(products=SERVICENOW_PRODUCTS))
+        self.assertIn("- Needs one of the ServiceNow products: ham, sam", every)
+        self.assertIn("### UC-16", every)
+
+
+class JudgeWorkspaceTest(unittest.TestCase):
+    def test_a_complete_workspace_gives_one_present_check_per_requirement(self) -> None:
+        for role in ROLE_NAMES:
+            requirement = requirement_for(role)
+            checks = judge_workspace(
+                "production", requirement, full_context(role), configured(role)
+            )
+            expected = (
+                1
+                + len(requirement.component_types)
+                + len(requirement.fields)
+                + len(requirement.survey_fields)
+                + len(requirement.reference_types)
+            )
+            with self.subTest(role=role):
+                self.assertEqual(len(checks), expected)
+                self.assertEqual({check.status for check in checks}, {STATUS_PRESENT})
+                self.assertEqual({check.environment for check in checks}, {"production"})
+                self.assertEqual({check.workspace_role for check in checks}, {role})
+                self.assertTrue({check.kind for check in checks} <= set(KINDS))
+
+    def test_the_judgement_of_a_field_agrees_with_the_mapper(self) -> None:
+        def variant(label: str, change: Callable[[Dict[str, Any]], None]) -> Tuple[str, Any]:
+            context = full_context("servicenow")
+            change(context)
+            return label, context
+
+        def flag(name: str) -> Callable[[Dict[str, Any]], None]:
+            def change(context: Dict[str, Any]) -> None:
+                for entry in context["customFields"]:
+                    entry[name] = entry["apiKey"] == "Dog_Tag_Status"
+
+            return change
+
+        def off_every_type(context: Dict[str, Any]) -> None:
+            for entry in context["componentTypes"]:
+                entry["customFields"] = [k for k in entry["customFields"] if k != "Dog_Tag_Status"]
+
+        def by_id_only(context: Dict[str, Any]) -> None:
+            for entry in context["componentTypes"]:
+                del entry["name"]
+
+        requirement = requirement_for("servicenow")
+        variants = (
+            variant("complete", lambda context: None),
+            variant("readOnly", flag("readOnly")),
+            variant("calculated", flag("calculated")),
+            variant("on no type", off_every_type),
+            variant("types keyed by ID only", by_id_only),
+        )
+        expected_present = {
+            "complete": True,
+            "readOnly": False,
+            "calculated": False,
+            "on no type": False,
+            "types keyed by ID only": True,
+        }
+        for label, context in variants:
+            fields = workspace_fields(context)
+            assert fields is not None
+            checks = by_kind(judge_workspace("uat", requirement, context, {}), KIND_FIELD)
+            with self.subTest(context=label):
+                present = checks["Dog_Tag_Status"].status == STATUS_PRESENT
+                self.assertEqual(present, expected_present[label])
+            for field in requirement.fields:
+                named = [name for name in field.component_types if name in fields.by_type]
+                writable = any(
+                    field.name in fields.writable(name) for name in named or fields.by_type
+                )
+                with self.subTest(context=label, field=field.name):
+                    self.assertEqual(checks[field.name].status == STATUS_PRESENT, writable)
+
+    def test_a_missing_type_field_survey_field_and_reference_type_are_each_reported(self) -> None:
+        context = full_context("default")
+        context["componentTypes"] = []
+        context["customFields"] = [
+            entry for entry in context["customFields"] if entry["apiKey"] != "DR_Plan_Verified"
+        ]
+        context["referenceTypes"] = [{"type": 0, "name": "contains"}]
+        checks = judge_workspace(
+            "qa", requirement_for("default"), context, {"contains": "contains", "connects": 9}
+        )
+        self.assertEqual(by_kind(checks, KIND_WORKSPACE)["Application Portfolio"].status, "present")
+        self.assertEqual(
+            by_kind(checks, KIND_COMPONENT_TYPE)["Business Application"].status, STATUS_MISSING
+        )
+        self.assertEqual(by_kind(checks, KIND_FIELD)["Data_Quality_Score"].status, STATUS_MISSING)
+        surveys = by_kind(checks, KIND_SURVEY_FIELD)
+        self.assertEqual(surveys["DR_Plan_Verified"].status, STATUS_MISSING)
+        self.assertEqual(surveys["Business_Criticality"].status, STATUS_PRESENT)
+        self.assertEqual(surveys["DR_Plan_Verified"].use_cases, ("UC-14",))
+        references = by_kind(checks, KIND_REFERENCE_TYPE)
+        self.assertEqual(references["contains"].status, STATUS_PRESENT)
+        self.assertEqual(references["connects"].status, STATUS_MISSING)
+
+    def test_a_field_that_is_not_writable_on_its_type_is_missing(self) -> None:
+        for flag in ("readOnly", "calculated"):
+            context = full_context("github")
+            for entry in context["customFields"]:
+                if entry["apiKey"] == "Dependabot_Open_Alerts":
+                    entry[flag] = True
+            checks = by_kind(
+                judge_workspace("production", requirement_for("github"), context, {}), KIND_FIELD
+            )
+            with self.subTest(flag=flag):
+                self.assertEqual(checks["Dependabot_Open_Alerts"].status, STATUS_MISSING)
+                self.assertIn("calculated, read-only", checks["Dependabot_Open_Alerts"].message)
+                self.assertEqual(checks["Dog_Tag_APM"].status, STATUS_PRESENT)
+        context = full_context("github")
+        for entry in context["componentTypes"]:
+            entry["customFields"] = []
+        checks = by_kind(
+            judge_workspace("production", requirement_for("github"), context, {}), KIND_FIELD
+        )
+        self.assertEqual(checks["Dependabot_Open_Alerts"].status, STATUS_MISSING)
+
+    def test_a_field_is_looked_for_on_any_type_when_the_workspace_renamed_its_types(self) -> None:
+        context = full_context("github")
+        for entry in context["componentTypes"]:
+            entry["name"] = "Renamed " + entry["name"]
+        checks = judge_workspace("production", requirement_for("github"), context, {})
+        self.assertEqual(by_kind(checks, KIND_FIELD)["Dog_Tag_APM"].status, STATUS_PRESENT)
+        self.assertEqual(
+            by_kind(checks, KIND_COMPONENT_TYPE)["SDLC Component"].status, STATUS_MISSING
+        )
+
+    def test_only_a_field_a_use_case_names_is_required(self) -> None:
+        context = full_context("servicenow")
+        context["customFields"] = []
+        checks = by_kind(
+            judge_workspace("production", requirement_for("servicenow"), context, {}), KIND_FIELD
+        )
+        self.assertTrue(checks["TBM_Tower"].required)
+        self.assertEqual(checks["TBM_Tower"].use_cases, ("UC-12",))
+        self.assertTrue(checks["TBM_Tower"].is_gap)
+        self.assertFalse(checks["Edition"].required)
+        self.assertEqual(checks["Edition"].use_cases, ())
+        self.assertFalse(checks["Edition"].is_gap)
+
+    def test_a_reference_type_is_matched_by_number_or_name_and_may_be_unconfigured(self) -> None:
+        context = full_context("iriusrisk")
+        context["referenceTypes"] = [{"type": 7, "name": "Threat Engine"}, {"type": True}, "x"]
+        requirement = requirement_for("iriusrisk")
+        for wanted, status in (
+            (7, STATUS_PRESENT),
+            ("7", STATUS_PRESENT),
+            ("Threat Engine", STATUS_PRESENT),
+            (8, STATUS_MISSING),
+            (True, STATUS_MISSING),
+            ("", STATUS_NOT_CONFIGURED),
+            (None, STATUS_NOT_CONFIGURED),
+        ):
+            checks = by_kind(
+                judge_workspace("production", requirement, context, {"threatEngineLink": wanted}),
+                KIND_REFERENCE_TYPE,
+            )
+            with self.subTest(wanted=wanted):
+                self.assertEqual(checks["threatEngineLink"].status, status)
+                self.assertEqual(checks["contains"].status, STATUS_NOT_CONFIGURED)
+
+    def test_a_context_without_the_documented_lists_is_unreachable(self) -> None:
+        contexts: List[object] = [
+            None,
+            [],
+            {"componentTypes": []},
+            {"customFields": {}, "componentTypes": []},
+        ]
+        for context in contexts:
+            checks = judge_workspace("production", requirement_for("aws"), context, {})
+            with self.subTest(context=context):
+                self.assertEqual([check.status for check in checks], [STATUS_UNREACHABLE])
+
+    def test_a_role_without_configuration_and_an_unreachable_one(self) -> None:
+        requirement = requirement_for("oci")
+        missing = unconfigured_workspace("development", requirement)
+        self.assertEqual(missing.status, STATUS_NOT_CONFIGURED)
+        self.assertIn("OCI_ARDOQ_WORKSPACE_ID", missing.message)
+        failed = unreachable_workspace("development", requirement, "HTTP 403")
+        self.assertEqual((failed.kind, failed.status), (KIND_WORKSPACE, STATUS_UNREACHABLE))
+        self.assertIn("HTTP 403", failed.message)
+        self.assertEqual(failed.use_cases, ("UC-06",))
+
+    def test_a_check_serialises_with_a_bounded_message(self) -> None:
+        check = unreachable_workspace("production", requirement_for("aws"), "x" * 1000)
+        row = check.as_dict()
+        self.assertEqual(
+            sorted(row),
+            [
+                "environment",
+                "kind",
+                "message",
+                "name",
+                "required",
+                "status",
+                "use_cases",
+                "workspace_role",
+            ],
+        )
+        self.assertEqual(len(row["message"]), ardoq_judgement.MAX_MESSAGE_LENGTH)
+        self.assertEqual(row["use_cases"], ["UC-06", "UC-13"])
+
+
+class JudgeReportsTest(unittest.TestCase):
+    def test_a_report_is_present_missing_or_ambiguous(self) -> None:
+        names = [" runtime drift ", "Pattern Conformance", "pattern conformance", "Other"]
+        checks = by_kind(judge_reports("production", names), KIND_REPORT)
+        self.assertEqual(len(checks), len(EXPECTED_REPORT_NAMES))
+        self.assertEqual(checks["Runtime Drift"].status, STATUS_PRESENT)
+        self.assertEqual(checks["Runtime Drift"].use_cases, ("UC-06",))
+        self.assertEqual(checks["Pattern Conformance"].status, STATUS_AMBIGUOUS)
+        self.assertIn("2 reports", checks["Pattern Conformance"].message)
+        self.assertEqual(checks["AI Governance Posture"].status, STATUS_MISSING)
+        self.assertEqual(checks["Runtime Drift"].workspace_role, "")
+
+    def test_expected_names_may_be_replaced(self) -> None:
+        checks = judge_reports("uat", ["Mine"], ["Mine", "Theirs"])
+        self.assertEqual([check.status for check in checks], [STATUS_PRESENT, STATUS_MISSING])
+        self.assertEqual(checks[0].use_cases, ())
+        self.assertEqual({check.required for check in checks}, {True})
+
+    def test_a_listed_blueprint_report_keeps_its_use_cases(self) -> None:
+        checks = judge_reports("uat", ["Runtime Drift"], [" runtime drift ", "Board Pack"])
+        self.assertEqual(checks[0].use_cases, ("UC-06",))
+        self.assertEqual(checks[0].status, STATUS_PRESENT)
+        self.assertEqual(checks[1].use_cases, ())
+        self.assertTrue(checks[1].required)
+
+    def test_an_unreadable_report_list_marks_every_report(self) -> None:
+        checks = unreachable_reports("qa", "HTTP 403")
+        self.assertEqual(len(checks), len(EXPECTED_REPORT_NAMES))
+        self.assertEqual({check.status for check in checks}, {STATUS_UNREACHABLE})
+        self.assertEqual(len(unreachable_reports("qa", "HTTP 403", ["A"])), 1)
+
+    def test_the_summary_counts_every_status(self) -> None:
+        checks = judge_reports("production", ["Runtime Drift"])
+        summary = summarise(checks)
+        self.assertEqual(list(summary), list(STATUSES))
+        self.assertEqual(summary[STATUS_PRESENT], 1)
+        self.assertEqual(summary[STATUS_MISSING], len(EXPECTED_REPORT_NAMES) - 1)
+        self.assertEqual(summary[STATUS_NOT_CONFIGURED], 0)
+
+
+class ProductTest(unittest.TestCase):
+    """UC-15 and UC-16 and what the ServiceNow products of ADR 0032 add."""
+
+    def test_the_catalogue_names_the_products_of_the_registries(self) -> None:
+        self.assertEqual(ardoq_use_cases.SERVICENOW_PRODUCTS, SERVICENOW_PRODUCTS)
+        named = {p for entry in USE_CASES for p in entry.products}
+        named |= {p for report in REPORTS for p in report.products}
+        self.assertEqual(named, set(SERVICENOW_PRODUCTS))
+        by_id = {use_case.id: use_case for use_case in USE_CASES}
+        self.assertEqual(by_id["UC-15"].products, (PRODUCT_HAM, PRODUCT_SAM))
+        self.assertEqual(by_id["UC-16"].products, (PRODUCT_VR,))
+        self.assertEqual(by_id["UC-17"].products, (PRODUCT_ROTATION,))
+        self.assertEqual(by_id["UC-17"].reports, (ROTATION_REPORT,))
+        self.assertEqual(by_id["UC-15"].reports, (ASSET_REPORT,))
+        self.assertEqual(by_id["UC-16"].reports, (EXPOSURE_REPORT,))
+        for use_case in USE_CASES[:14]:
+            self.assertEqual(use_case.products, ())
+
+    def test_uc15_needs_ham_or_sam_and_uc16_needs_vr(self) -> None:
+        def ids(*products: str) -> List[str]:
+            return [use_case.id for use_case in use_cases_for(products)]
+
+        first = [f"UC-{n:02d}" for n in range(1, 15)]
+        self.assertEqual(ids(), first)
+        self.assertEqual(ids(PRODUCT_HAM), [*first, "UC-15"])
+        self.assertEqual(ids(PRODUCT_SAM), [*first, "UC-15"])
+        self.assertEqual(ids(PRODUCT_VR), [*first, "UC-16"])
+        self.assertEqual(ids(*SERVICENOW_PRODUCTS), list(USE_CASE_IDS))
+        self.assertEqual(ids("unknown"), first)
+
+    def test_with_no_product_nothing_a_product_owns_is_required_or_described(self) -> None:
+        types = {name for names in PRODUCT_TYPE_NAMES.values() for name in names}
+        fields: Set[str] = set()
+        for product in SERVICENOW_PRODUCTS:
+            fields |= owned_fields(product)
+        for requirement in workspace_requirements():
+            with self.subTest(role=requirement.role):
+                self.assertEqual(requirement.products, ())
+                self.assertFalse(set(requirement.component_types) & types)
+                self.assertFalse({field.name for field in requirement.fields} & fields)
+        self.assertEqual(len(EXPECTED_REPORT_NAMES), 14)
+        self.assertEqual(expected_report_names(), EXPECTED_REPORT_NAMES)
+        blueprint = build_blueprint()
+        ids = [entry["id"] for entry in blueprint["useCases"]]
+        self.assertEqual(ids, list(USE_CASE_IDS[:14]))
+        self.assertEqual(
+            [report["name"] for report in blueprint["reports"]], list(EXPECTED_REPORT_NAMES)
+        )
+        # The entries of UC-01 to UC-14 keep the keys they had.
+        for entry in blueprint["useCases"]:
+            self.assertNotIn("products", entry)
+
+    def test_each_product_adds_only_its_own_types_fields_and_report(self) -> None:
+        reports = {
+            PRODUCT_HAM: ASSET_REPORT,
+            PRODUCT_SAM: ASSET_REPORT,
+            PRODUCT_VR: EXPOSURE_REPORT,
+            PRODUCT_ROTATION: ROTATION_REPORT,
+        }
+        added_use_case = {PRODUCT_VR: "UC-16", PRODUCT_ROTATION: "UC-17"}
+        for product in SERVICENOW_PRODUCTS:
+            with self.subTest(product=product):
+                added_types: Set[str] = set()
+                added_fields: Set[str] = set()
+                pairs = zip(
+                    workspace_requirements(),
+                    workspace_requirements(products=(product,)),
+                    strict=True,
+                )
+                for bare, full in pairs:
+                    self.assertEqual(full.products, (product,))
+                    self.assertLessEqual(set(bare.component_types), set(full.component_types))
+                    added_types |= set(full.component_types) - set(bare.component_types)
+                    added_fields |= {f.name for f in full.fields} - {f.name for f in bare.fields}
+                self.assertEqual(added_types, set(PRODUCT_TYPE_NAMES[product]))
+                self.assertTrue(added_fields)
+                self.assertLessEqual(added_fields, owned_fields(product))
+                added_reports = set(expected_report_names((product,))) - set(EXPECTED_REPORT_NAMES)
+                self.assertEqual(added_reports, {reports[product]})
+                blueprint = build_blueprint(products=(product,))
+                listed = [report["name"] for report in blueprint["reports"]]
+                self.assertEqual(listed, [*EXPECTED_REPORT_NAMES, reports[product]])
+                entries = {entry["id"]: entry for entry in blueprint["useCases"]}
+                added = added_use_case.get(product, "UC-15")
+                self.assertEqual(set(entries) - set(USE_CASE_IDS[:14]), {added})
+                self.assertEqual(entries[added]["reports"], [reports[product]])
+                self.assertIn(product, entries[added]["products"])
+                # A broadcast is listed only with its use case (ADR 0033).
+                broadcasts = {b["useCase"] for b in blueprint["broadcasts"]}
+                self.assertEqual("UC-17" in broadcasts, product == PRODUCT_ROTATION)
+
+    def test_rotation_leaves_the_survey_and_the_other_use_cases_alone(self) -> None:
+        # ADR 0033: DR_Plan_Verified stays a person's answer under UC-14.
+        bare = build_blueprint()
+        full = build_blueprint(products=(PRODUCT_ROTATION,))
+        self.assertEqual(full["surveys"], bare["surveys"])
+        self.assertIn("DR_Plan_Verified", [survey["field"] for survey in full["surveys"]])
+        self.assertEqual(full["useCases"][:-1], bare["useCases"])
+        self.assertEqual(full["useCases"][-1]["id"], "UC-17")
+        self.assertEqual(
+            full["useCases"][-1]["name"], "Automated Site, Region and Host Rotation Governance"
+        )
+        self.assertEqual(
+            [b for b in full["broadcasts"] if b["useCase"] != "UC-17"], bare["broadcasts"]
+        )
+        rotation_fields = owned_fields(PRODUCT_ROTATION)
+        self.assertEqual(len(rotation_fields), 8)
+        self.assertFalse(rotation_fields & set(ardoq_use_cases.SURVEY_FIELDS))
+        for requirement in workspace_requirements():
+            self.assertFalse({f.name for f in requirement.fields} & rotation_fields)
+
+    def test_serial_number_fqdn_and_ip_address_are_required_only_with_ham(self) -> None:
+        for products in ((), (PRODUCT_SAM,), (PRODUCT_VR,), (PRODUCT_SAM, PRODUCT_VR)):
+            with self.subTest(products=products):
+                fields = {f.name for f in requirement_for("servicenow", products).fields}
+                self.assertFalse(fields & CI_FIELDS)
+        ham = (PRODUCT_HAM,)
+        context = full_context("servicenow", ham)
+        context["customFields"] = []
+        checks = by_kind(
+            judge_workspace("production", requirement_for("servicenow", ham), context, {}),
+            KIND_FIELD,
+        )
+        for name in CI_FIELDS:
+            with self.subTest(field=name):
+                self.assertTrue(checks[name].required)
+                self.assertEqual(checks[name].use_cases, ("UC-15",))
+                self.assertTrue(checks[name].is_gap)
+        # Ansible sends a serial number and an FQDN too; no use case reads them there.
+        ansible = by_kind(
+            judge_workspace("production", requirement_for("ansible", ham), {**context}, {}),
+            KIND_FIELD,
+        )
+        self.assertFalse(ansible["Serial_Number"].required)
+
+    def test_the_judgement_names_uc15_and_uc16_only_where_their_products_are_on(self) -> None:
+        def use_cases(checks: List[ReadinessCheck]) -> Set[str]:
+            return {name for check in checks for name in check.use_cases}
+
+        bare = requirement_for("servicenow")
+        checks = judge_workspace("production", bare, full_context("servicenow"), {})
+        self.assertFalse(use_cases(checks) & {"UC-15", "UC-16"})
+        self.assertFalse(use_cases([unconfigured_workspace("qa", bare)]) & {"UC-15", "UC-16"})
+        vr = requirement_for("servicenow", (PRODUCT_VR,))
+        checks = judge_workspace("production", vr, full_context("servicenow", (PRODUCT_VR,)), {})
+        self.assertIn("UC-16", use_cases(checks))
+        self.assertNotIn("UC-15", use_cases(checks))
+        self.assertIn("UC-16", unreachable_workspace("qa", vr, "HTTP 500").use_cases)
+        reports = by_kind(judge_reports("uat", [], products=(PRODUCT_VR,)), KIND_REPORT)
+        self.assertEqual(reports[EXPOSURE_REPORT].use_cases, ("UC-16",))
+        self.assertTrue(reports[EXPOSURE_REPORT].is_gap)
+        self.assertNotIn(ASSET_REPORT, reports)
+        unread = unreachable_reports("uat", "HTTP 403", products=(PRODUCT_HAM,))
+        self.assertIn(ASSET_REPORT, {check.name for check in unread})
+        # A product's report the operator lists while the product is off is the
+        # operator's own: required, under no use case.
+        listed = judge_reports("uat", [ASSET_REPORT], [ASSET_REPORT])
+        self.assertEqual(listed[0].use_cases, ())
+        self.assertTrue(listed[0].required)
+
+
+if __name__ == "__main__":
+    unittest.main()

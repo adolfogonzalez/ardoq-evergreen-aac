@@ -1,0 +1,246 @@
+import ast
+import re
+import unittest
+from pathlib import Path
+from typing import Any, List
+from unittest.mock import MagicMock, patch
+
+from ardoq_sync.utils import feature_flags as ff
+from ardoq_sync.utils.exceptions import ConfigurationError
+
+SDK_KEY = "sdk-test-key"  # noqa: S105 - dummy value, not a credential
+REPO_ROOT = Path(__file__).resolve().parent.parent
+CONFIG_DOC = REPO_ROOT / "docs" / "ardoq_sync_config_management.md"
+
+
+class FeatureFlagTestCase(unittest.TestCase):
+    """Builds a client against stubbed SDKs so no network call is ever made."""
+
+    def _patch_sdks(
+        self, initialized: bool = True, boolean_value: bool = True, evaluation_error: Any = None
+    ):
+        provider = MagicMock()
+        provider.client.is_initialized.return_value = initialized
+
+        of_client = MagicMock()
+        if evaluation_error is not None:
+            of_client.get_boolean_value.side_effect = evaluation_error
+        else:
+            of_client.get_boolean_value.return_value = boolean_value
+
+        api = MagicMock()
+        api.get_client.return_value = of_client
+
+        patches = [
+            patch.object(ff, "LaunchDarklyProvider", MagicMock(return_value=provider)),
+            patch.object(ff, "LDConfig", MagicMock()),
+            patch.object(ff, "openfeature_api", api),
+            patch.object(ff, "EvaluationContext", MagicMock()),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        return api, provider, of_client
+
+
+class TestInitialisation(FeatureFlagTestCase):
+    def test_missing_sdk_key_aborts(self):
+        for key in (None, ""):
+            with self.assertRaises(ConfigurationError):
+                ff.FeatureFlagClient(key)
+
+    def test_uninitialised_provider_aborts(self):
+        # Fail-safe: an unreachable LaunchDarkly must stop the sync rather than
+        # let every flag silently fall back to its default.
+        self._patch_sdks(initialized=False)
+        with self.assertRaises(ConfigurationError) as ctx:
+            ff.FeatureFlagClient(SDK_KEY)
+        self.assertIn("failed to initialize", str(ctx.exception))
+
+    def test_provider_construction_failure_aborts_with_a_useful_message(self):
+        self._patch_sdks()
+        with patch.object(ff, "LaunchDarklyProvider", MagicMock(side_effect=RuntimeError())):
+            with self.assertRaises(ConfigurationError) as ctx:
+                ff.FeatureFlagClient(SDK_KEY)
+        # Several SDK errors stringify to "", so the type name must survive.
+        self.assertIn("RuntimeError", str(ctx.exception))
+
+    def test_failed_initialisation_shuts_the_provider_down(self):
+        api, _, _ = self._patch_sdks(initialized=False)
+        with self.assertRaises(ConfigurationError):
+            ff.FeatureFlagClient(SDK_KEY)
+        # Its own domain is given a provider that does nothing, which stops the
+        # one it replaces; the providers of other domains are left running.
+        api.set_provider.assert_called_once()
+        api.shutdown.assert_not_called()
+
+    def test_successful_initialisation_waits_for_the_provider(self):
+        api, _, _ = self._patch_sdks()
+        ff.FeatureFlagClient(SDK_KEY)
+        api.set_provider_and_wait.assert_called_once()
+
+
+class TestEvaluation(FeatureFlagTestCase):
+    def test_returns_the_provider_value(self):
+        self._patch_sdks(boolean_value=True)
+        self.assertTrue(ff.FeatureFlagClient(SDK_KEY).is_enabled("connector.aws.enabled"))
+
+    def test_returns_false_when_the_provider_says_so(self):
+        self._patch_sdks(boolean_value=False)
+        client = ff.FeatureFlagClient(SDK_KEY)
+        self.assertFalse(client.is_enabled("connector.aws.enabled", default=True))
+
+    def test_targeting_key_and_default_are_forwarded(self):
+        _, _, of_client = self._patch_sdks()
+        ff.FeatureFlagClient(SDK_KEY).is_enabled("flag.x", default=True)
+        args = of_client.get_boolean_value.call_args.args
+        self.assertEqual(args[0], "flag.x")
+        self.assertIs(args[1], True)
+
+    def test_evaluation_failure_aborts_rather_than_defaulting(self):
+        self._patch_sdks(evaluation_error=RuntimeError("stream lost"))
+        client = ff.FeatureFlagClient(SDK_KEY)
+        with self.assertRaises(ConfigurationError):
+            client.is_enabled("connector.aws.enabled", default=False)
+
+    def test_closed_client_fails_closed(self):
+        self._patch_sdks()
+        client = ff.FeatureFlagClient(SDK_KEY)
+        client.close()
+        with self.assertRaises(ConfigurationError):
+            client.is_enabled("flag.x", default=True)
+
+
+class TestShutdown(FeatureFlagTestCase):
+    def test_close_is_idempotent(self):
+        self._patch_sdks()
+        client = ff.FeatureFlagClient(SDK_KEY)
+        client.close()
+        client.close()
+
+    def test_close_swallows_shutdown_errors(self):
+        api, _, _ = self._patch_sdks()
+        client = ff.FeatureFlagClient(SDK_KEY)
+        api.set_provider.side_effect = RuntimeError("already gone")
+        client.close()  # must not raise
+
+    def test_close_stops_only_this_client_s_provider(self):
+        api, provider, _ = self._patch_sdks()
+        stops: List[str] = []
+        provider.shutdown = lambda: stops.append("stopped")
+        first = ff.FeatureFlagClient(SDK_KEY)
+        second = ff.FeatureFlagClient(SDK_KEY)
+        domains = [call.args[1] for call in api.set_provider_and_wait.call_args_list]
+        self.assertEqual(len(set(domains)), 2)
+        self.assertEqual([c.args[0] for c in api.get_client.call_args_list], domains)
+
+        def replace(replacement: Any, domain: str) -> None:
+            # As OpenFeature does: the provider the domain held is shut down.
+            self.assertEqual(domain, domains[0])
+            first_provider.shutdown()
+
+        first_provider = api.set_provider_and_wait.call_args_list[0].args[0]
+        api.set_provider.side_effect = replace
+        with patch.object(ff, "PROVIDER_STOP_WAIT_SECONDS", 0.5):
+            first.close()
+        self.assertEqual(stops, ["stopped"])
+        self.assertTrue(first._stopped.is_set())
+        api.shutdown.assert_not_called()
+        # The other client still answers.
+        self.assertTrue(second.is_enabled("flag.x"))
+        first.close()
+        api.set_provider.assert_called_once()
+
+
+class TestFlagKeys(unittest.TestCase):
+    def test_keys_are_unique_and_namespaced(self):
+        keys = [
+            value
+            for name, value in vars(ff).items()
+            if name.startswith(("FF_CONNECTOR_", "FF_FEATURE_"))
+        ]
+        self.assertEqual(len(keys), len(set(keys)))
+        for key in keys:
+            self.assertRegex(key, r"^(connector|feature)\.[a-z0-9_]+\.enabled$")
+
+    def test_the_ai_flags_are_off_unless_set(self):
+        # ADR 0030: a table or type the tenant lacks fails its whole source.
+        self.assertEqual(
+            ff.FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER,
+            "feature.servicenow_ai_control_tower.enabled",
+        )
+        self.assertEqual(ff.FF_FEATURE_AWS_AI_DISCOVERY, "feature.aws_ai_discovery.enabled")
+        documented = CONFIG_DOC.read_text(encoding="utf-8")
+        for key in (ff.FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER, ff.FF_FEATURE_AWS_AI_DISCOVERY):
+            self.assertIn(f"| `{key}` | Off |", documented)
+
+    def test_the_three_servicenow_products_are_off_unless_set(self):
+        # ADR 0032: each product is licensed apart, and a table the instance lacks
+        # fails the whole source.
+        keys = {
+            ff.FF_FEATURE_SERVICENOW_HAM: "feature.servicenow_ham.enabled",
+            ff.FF_FEATURE_SERVICENOW_SAM: "feature.servicenow_sam.enabled",
+            ff.FF_FEATURE_SERVICENOW_VR: "feature.servicenow_vr.enabled",
+        }
+        documented = CONFIG_DOC.read_text(encoding="utf-8")
+        for key, expected in keys.items():
+            self.assertEqual(key, expected)
+            self.assertIn(f"| `{key}` | Off |", documented)
+        self.assertEqual(len(set(keys)), 3)
+
+    def test_rotation_attestation_is_off_unless_set(self):
+        # ADR 0033: off, no connector reads a state and no tree changes.
+        self.assertEqual(
+            ff.FF_FEATURE_SITE_ROTATION_ATTESTATION, "feature.site_rotation_attestation.enabled"
+        )
+        documented = CONFIG_DOC.read_text(encoding="utf-8")
+        self.assertIn(f"| `{ff.FF_FEATURE_SITE_ROTATION_ATTESTATION}` | Off |", documented)
+        keys = [
+            value
+            for name, value in vars(ff).items()
+            if name.startswith(("FF_CONNECTOR_", "FF_FEATURE_"))
+        ]
+        self.assertEqual(len(keys), 39)
+
+    def test_the_readiness_audit_is_off_unless_set(self):
+        # ADR 0031: the check adds read requests to every run, so a tenant opts in.
+        self.assertEqual(
+            ff.FF_FEATURE_ARDOQ_READINESS_AUDIT, "feature.ardoq_readiness_audit.enabled"
+        )
+        documented = CONFIG_DOC.read_text(encoding="utf-8")
+        self.assertIn(f"| `{ff.FF_FEATURE_ARDOQ_READINESS_AUDIT}` | Off |", documented)
+
+    def test_documented_defaults_match_the_code(self):
+        documented = dict(
+            re.findall(
+                r"^\| `((?:connector|feature)\.[a-z0-9_]+\.enabled)` \| (On|Off) \|",
+                CONFIG_DOC.read_text(encoding="utf-8"),
+                re.MULTILINE,
+            )
+        )
+        keys = {
+            name: value
+            for name, value in vars(ff).items()
+            if name.startswith(("FF_CONNECTOR_", "FF_FEATURE_"))
+        }
+        self.assertEqual(sorted(documented), sorted(keys.values()))
+        # Flags read through a variable (the link flags) are passed default=False.
+        for path in sorted((REPO_ROOT / "src" / "ardoq_sync").rglob("*.py")):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if not (
+                    isinstance(node, ast.Call)
+                    and getattr(node.func, "attr", "") == "is_enabled"
+                    and node.args
+                    and isinstance(node.args[0], ast.Name)
+                    and node.args[0].id in keys
+                ):
+                    continue
+                default = next((k.value for k in node.keywords if k.arg == "default"), None)
+                with self.subTest(flag=node.args[0].id, file=path.name):
+                    assert isinstance(default, ast.Constant)
+                    expected = "On" if default.value else "Off"
+                    self.assertEqual(documented[keys[node.args[0].id]], expected)
+
+
+if __name__ == "__main__":
+    unittest.main()

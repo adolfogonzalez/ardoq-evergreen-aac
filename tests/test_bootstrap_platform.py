@@ -1,0 +1,1183 @@
+"""scripts/bootstrap_platform.py: parameter loading, the wizard, dry runs, scaffolding,
+path and identifier guards, and the script's modules. What it writes and its parity
+with the platform are in test_bootstrap_outputs.py, connectivity in
+test_bootstrap_connectivity.py."""
+
+import ast
+import importlib.util
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+import unittest.mock
+from datetime import date
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from ardoq_sync.architecture.policy_engine import evaluate
+from ardoq_sync.connectors.architecture_as_code import ArchitectureAsCodeConnector
+from ardoq_sync.setting_parsers import (
+    MAX_AWS_ADDITIONAL_REGIONS,
+    ROTATION_BOUND_SETTINGS,
+    RotationBounds,
+    parse_aws_regions,
+)
+from ardoq_sync.utils.exceptions import ConfigurationError
+from ardoq_sync.utils.security import validate_url
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = REPO_ROOT / "scripts" / "bootstrap_platform.py"
+EXAMPLE = REPO_ROOT / "scripts" / "platform_parameters.example.json"
+VARIABLES_TF = REPO_ROOT / "infra" / "terraform" / "variables.tf"
+
+_spec = importlib.util.spec_from_file_location("bootstrap_platform", SCRIPT)
+assert _spec is not None and _spec.loader is not None
+bootstrap = importlib.util.module_from_spec(_spec)
+sys.modules["bootstrap_platform"] = bootstrap
+_spec.loader.exec_module(bootstrap)
+# The script's siblings, loaded with it: tests read their names from them.
+artefacts = sys.modules["_bootstrap_artefacts"]
+validators = sys.modules["_bootstrap_validators"]
+field_specs = sys.modules["_bootstrap_fields"]
+
+FAKE_TOKEN = "fake-ardoq-token-value-0123456789abcdef"
+
+
+def example() -> Dict[str, Any]:
+    return json.loads(EXAMPLE.read_text(encoding="utf-8"))
+
+
+def tree(root: Path) -> List[str]:
+    return sorted(str(p.relative_to(root)) for p in root.rglob("*"))
+
+
+def context_response(reference_types: List[Dict[str, Any]]) -> bytes:
+    return json.dumps({"rootWorkspace": "ws", "referenceTypes": reference_types}).encode()
+
+
+EVERY_TYPE = [
+    {"type": 1, "name": "Contains"},
+    {"type": 2, "name": "Connects"},
+    {"type": 3, "name": "ConformsTo"},
+    {"type": 4, "name": "Affects"},
+    {"type": 5, "name": "Targets"},
+    {"type": 6, "name": "Uses"},
+    {"type": 7, "name": "Repository"},
+    {"type": 8, "name": "Threat model"},
+    {"type": 9, "name": "Threatens"},
+    {"type": 10, "name": "Realized by"},
+    {"type": 11, "name": "Discovered as"},
+    {"type": 12, "name": "Supported by"},
+    {"type": 13, "name": "Standardized on"},
+    {"type": 14, "name": "Flows To"},
+]
+
+
+class FakeOpener:
+    """Records requests and answers each with ``body`` (or raises ``error``)."""
+
+    def __init__(
+        self, body: bytes = context_response(EVERY_TYPE), error: Optional[Exception] = None
+    ) -> None:
+        self.body = body
+        self.error = error
+        self.requests: List[Any] = []
+
+    def __call__(self, request: Any, timeout: float) -> io.BytesIO:
+        self.requests.append((request, timeout))
+        if self.error is not None:
+            raise self.error
+        return io.BytesIO(self.body)
+
+
+class BootstrapCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.out = io.StringIO()
+        self.err = io.StringIO()
+
+    def write_params(self, document: Any) -> Path:
+        handle, name = tempfile.mkstemp(suffix="-params.json")
+        os.close(handle)
+        path = Path(name)
+        self.addCleanup(path.unlink, missing_ok=True)
+        text = document if isinstance(document, str) else json.dumps(document)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def unwrapped_report(self) -> str:
+        """The report with wrapped box rows joined back into single lines."""
+        return re.sub(r"\s*\|\n\|\s+", " ", self.out.getvalue())
+
+    def run_script(
+        self,
+        *args: str,
+        inputs: Optional[Any] = None,
+        environ: Optional[Dict[str, str]] = None,
+        opener: Optional[FakeOpener] = None,
+    ) -> int:
+        def no_input(prompt: str) -> str:
+            raise AssertionError(f"unexpected prompt {prompt!r}")
+
+        result: int = bootstrap.run(
+            ["--target-dir", str(self.root), *args],
+            input_fn=inputs or no_input,
+            out=self.out,
+            err=self.err,
+            environ=environ if environ is not None else {},
+            opener=opener,
+        )
+        return result
+
+    def run_config(self, document: Any, *args: str, **kwargs: Any) -> int:
+        return self.run_script("--config", str(self.write_params(document)), *args, **kwargs)
+
+    def validated(self, document: Optional[Dict[str, Any]] = None) -> Any:
+        return bootstrap.validate_parameters(document or example())
+
+
+class TestParameterFile(BootstrapCase):
+    def test_the_example_is_valid_and_names_every_secret_by_key_vault(self):
+        parameters = self.validated()
+        entries = bootstrap.named_values(parameters)
+        names = {name for name, _, _ in entries}
+        self.assertLessEqual(
+            {
+                "ARDOQ_BASE_URL_4",
+                "ARDOQ_API_TOKEN_4",
+                "ARDOQ_BASE_URL_1",
+                "ARDOQ_WORKSPACE_ID",
+                "ARDOQ_COMPONENT_TYPE_ID",
+                "DBFS_BASE_PATH",
+                "ENTRIO_BASE_URL",
+                "ENTRIO_API_KEY",
+                "LAUNCHDARKLY_SDK_KEY",
+                "HMAC_SALT_KEY",
+                "TYPE_REGISTRY",
+            },
+            names,
+        )
+        for name, value, from_key_vault in entries:
+            with self.subTest(name=name):
+                self.assertEqual(
+                    from_key_vault,
+                    value.startswith("https://")
+                    and ".vault.azure." in value
+                    and "/secrets/" in value,
+                )
+
+    def test_a_valid_file_writes_every_artefact(self):
+        self.assertEqual(self.run_config(example()), 0, self.err.getvalue())
+        for relative in (bootstrap.NAMED_VALUES_FILE, bootstrap.ENV_FILE, bootstrap.TFVARS_FILE):
+            with self.subTest(relative=relative):
+                path = self.root / relative
+                self.assertTrue(path.is_file())
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertFalse((self.root / bootstrap.SAVED_PARAMETERS_FILE).exists())
+
+    def test_malformed_json_fails_with_its_position_and_writes_nothing(self):
+        self.assertEqual(self.run_config('{"schemaVersion": 1,,}'), 1)
+        self.assertIn("not valid JSON (line 1, column", self.err.getvalue())
+        self.assertEqual(tree(self.root), [])
+
+    def test_structural_problems_are_rejected(self):
+        for label, text, message in (
+            ("not an object", "[1, 2]", "must be a JSON object"),
+            ("duplicate key", '{"schemaVersion": 1, "schemaVersion": 1}', "Duplicate key"),
+            ("wrong version", '{"schemaVersion": 2}', "schemaVersion must be 1"),
+        ):
+            with self.subTest(label):
+                self.err = io.StringIO()
+                self.assertEqual(self.run_config(text), 1)
+                self.assertIn(message, self.err.getvalue())
+
+    def test_a_file_that_is_not_utf8_is_rejected(self):
+        path = self.write_params("")
+        path.write_bytes(b'{"schemaVersion": "\xff"}')
+        with self.assertRaisesRegex(bootstrap.ParameterError, "is not UTF-8"):
+            bootstrap.load_parameter_file(path)
+
+    def test_an_oversized_file_is_rejected_before_parsing(self):
+        path = self.write_params(" " * (validators.MAX_PARAMETER_FILE_BYTES + 1))
+        with self.assertRaisesRegex(bootstrap.ParameterError, "larger than"):
+            bootstrap.load_parameter_file(path)
+
+    def test_a_directory_is_not_a_parameter_file(self):
+        with self.assertRaisesRegex(bootstrap.ParameterError, "not a regular file"):
+            bootstrap.load_parameter_file(self.root)
+
+    def test_unknown_keys_are_rejected_and_comments_allowed(self):
+        document = example()
+        document["ardoq"]["$comment"] = "allowed anywhere"
+        self.validated(document)
+        document["ardoq"]["workspace"] = {"default": "typo"}
+        with self.assertRaisesRegex(bootstrap.ParameterError, "Unknown parameter ardoq.workspace"):
+            self.validated(document)
+
+    def test_every_problem_is_reported_at_once(self):
+        document = example()
+        del document["sources"]["entrio"]["baseUrl"]
+        document["azure"]["tenantId"] = "not-a-guid"
+        with self.assertRaises(bootstrap.ParameterError) as caught:
+            self.validated(document)
+        message = str(caught.exception)
+        self.assertIn("sources.entrio.baseUrl is required.", message)
+        self.assertIn("azure.tenantId must be a GUID.", message)
+
+    def test_a_literal_secret_is_rejected_without_being_echoed(self):
+        document = example()
+        document["ardoq"]["environments"]["production"]["apiToken"] = FAKE_TOKEN
+        self.assertEqual(self.run_config(document), 1)
+        self.assertIn("holds a literal value. Store the secret in Key Vault", self.err.getvalue())
+        self.assertNotIn(FAKE_TOKEN, self.err.getvalue() + self.out.getvalue())
+        self.assertEqual(tree(self.root), [])
+
+    def test_a_secret_must_be_a_key_vault_secret_identifier(self):
+        for secret_id in (
+            "https://evil.example.com/secrets/x",
+            "http://kv-ok.vault.azure.net/secrets/x",
+            "https://kv-ok.vault.azure.net/keys/x",
+            "https://kv-ok.vault.azure.net/secrets/x/notahexversion",
+        ):
+            with self.subTest(secret_id=secret_id):
+                document = example()
+                document["governance"]["hmacSaltKey"] = {"keyVaultSecretId": secret_id}
+                with self.assertRaisesRegex(bootstrap.ParameterError, "keyVaultSecretId must be"):
+                    self.validated(document)
+
+    def test_platform_constants_may_be_restated_but_not_changed(self):
+        for key, value in (
+            ("deletionCircuitBreakerPercent", 25),
+            ("softDeleteRetentionDays", 30),
+            ("syncScheduleUtcHours", [0, 12]),
+        ):
+            with self.subTest(key=key):
+                document = example()
+                document["governance"][key] = value
+                with self.assertRaisesRegex(bootstrap.ParameterError, "fixed at .* platform"):
+                    self.validated(document)
+
+    def test_optional_sections_may_be_left_out(self):
+        document = example()
+        for section in ("github", "iriusrisk", "architectureAsCode"):
+            del document["sources"][section]
+        del document["threatIntel"], document["observability"], document["registries"]
+        del document["ardoq"]["environments"]["qa"]
+        names = {name for name, _, _ in bootstrap.named_values(self.validated(document))}
+        self.assertNotIn("GTI_API_KEY", names)
+        self.assertNotIn("ARDOQ_BASE_URL_2", names)
+        self.assertNotIn("TYPE_REGISTRY", names)
+
+    def test_production_is_required(self):
+        document = example()
+        del document["ardoq"]["environments"]["production"]
+        with self.assertRaisesRegex(
+            bootstrap.ParameterError, "ardoq.environments.production.baseUrl is required"
+        ):
+            self.validated(document)
+
+    def canonical_problems(self, document: Dict[str, Any]) -> str:
+        with self.assertRaises(bootstrap.ParameterError) as caught:
+            self.validated(document)
+        return str(caught.exception)
+
+    def test_the_canonical_schemas_differ_and_are_not_the_syncs_own(self):
+        document = example()
+        document["databricks"]["canonical"]["schemas"]["gold"] = "01_bronze_raw"
+        self.assertIn(
+            "The five databricks.canonical.schemas must differ.", self.canonical_problems(document)
+        )
+        document = example()
+        document["databricks"]["canonical"]["schemas"]["gold"] = document["databricks"][
+            "unityCatalog"
+        ]["schema"]
+        self.assertIn("databricks.unityCatalog.schema", self.canonical_problems(document))
+
+    def test_the_canonical_job_needs_a_volume_and_an_identity_of_its_own(self):
+        document = example()
+        canonical = document["databricks"]["canonical"]
+        canonical["jobEnabled"] = True
+        self.validated(document)
+        document["databricks"]["dbfsBasePath"] = "/mnt/ardoq-sync"
+        canonical.pop("stagePath", None)
+        canonical["servicePrincipalApplicationId"] = document["databricks"][
+            "servicePrincipalApplicationId"
+        ].upper()
+        canonical["secretScope"] = document["databricks"]["secretScope"]
+        problems = self.canonical_problems(document)
+        for expected in (
+            "databricks.dbfsBasePath under /Volumes/",
+            "databricks.canonical.servicePrincipalApplicationId",
+            "databricks.canonical.secretScope",
+        ):
+            self.assertIn(expected, problems)
+
+    def test_cross_field_rules(self):
+        document = example()
+        document["api"]["purgeableWorkspaceIds"] = ["notlisted"]
+        document["ardoq"]["environments"]["uat"]["baseUrl"] = "https://acme.ardoq.com"
+        with self.assertRaises(bootstrap.ParameterError) as caught:
+            self.validated(document)
+        self.assertIn("must also be listed in api.workspaceIds: notlisted", str(caught.exception))
+        self.assertIn("needs its own baseUrl", str(caught.exception))
+
+    def problems_of(self, document: Dict[str, Any]) -> str:
+        with self.assertRaises(bootstrap.ParameterError) as caught:
+            self.validated(document)
+        return str(caught.exception)
+
+    def test_vmware_needs_a_token_or_a_whole_user_and_password(self) -> None:
+        secret = {"keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/vm"}
+        vmware = example()["sources"]["vmware"]
+        for label, given, expected in (
+            ("password alone", {"apiPassword": secret}, "must be given together"),
+            ("user alone", {"apiUser": "svc-ardoq"}, "must be given together"),
+            ("neither", {}, "needs apiToken, or apiUser and apiPassword"),
+            (
+                "user and token",
+                {"apiUser": "svc-ardoq", "apiToken": secret},
+                "must be given together",
+            ),
+        ):
+            with self.subTest(label):
+                document = example()
+                document["sources"]["vmware"] = {"vcenterUrl": vmware["vcenterUrl"], **given}
+                self.assertIn(expected, self.problems_of(document))
+        for given in ({"apiToken": secret}, {"apiUser": "svc-ardoq", "apiPassword": secret}):
+            document = example()
+            document["sources"]["vmware"] = {"vcenterUrl": vmware["vcenterUrl"], **given}
+            self.validated(document)
+
+    def test_dedicated_link_types_must_differ(self) -> None:
+        document = example()
+        document["ardoq"]["referenceTypes"]["threatEngineLink"] = document["ardoq"][
+            "referenceTypes"
+        ]["repositoryLink"]
+        self.assertIn(
+            "repositoryLink, threatLink, architectureRuntimeLink, threatEngineLink, "
+            "servicenowDiscoveryRuntimeLink, servicenowDogTagAppLink, "
+            "servicenowDogTagTechProductLink must each be a different",
+            self.problems_of(document),
+        )
+
+    def test_the_servicenow_link_types_are_dedicated_too(self) -> None:
+        document = example()
+        types = document["ardoq"]["referenceTypes"]
+        types["servicenowDogTagAppLink"] = types["servicenowDiscoveryRuntimeLink"]
+        self.assertIn("must each be a different", self.problems_of(document))
+
+    def test_servicenow_needs_whole_credentials(self) -> None:
+        cases = (
+            ({"clientSecret": None}, "clientId and clientSecret must be given together"),
+            ({"clientId": None, "clientSecret": None}, "needs clientId and clientSecret"),
+            (
+                {"clientId": None, "clientSecret": None, "apiUser": "svc"},
+                "apiUser and apiPassword must be given together",
+            ),
+        )
+        for changes, message in cases:
+            with self.subTest(message=message):
+                document = example()
+                source = document["sources"]["servicenow"]
+                for key, value in changes.items():
+                    if value is None:
+                        source.pop(key, None)
+                    else:
+                        source[key] = value
+                self.assertIn(message, self.problems_of(document))
+
+    def test_servicenow_settings_are_named_values(self) -> None:
+        values = {name: value for name, value, _ in bootstrap.named_values(self.validated())}
+        self.assertEqual(values["SERVICENOW_INSTANCE_URL"], "https://acme.service-now.com")
+        self.assertEqual(values["SERVICENOW_TBM_COST_TABLE"], "u_tbm_cost_allocation")
+        self.assertEqual(values["SERVICENOW_DOG_TAG_APP_REFERENCE_TYPE"], "12")
+
+    def test_the_ai_control_tower_tables_are_named_values(self) -> None:
+        # ADR 0030: each layer of AI Control Tower tables is a setting of its own.
+        values = {name: value for name, value, _ in bootstrap.named_values(self.validated())}
+        self.assertEqual(
+            values["SERVICENOW_AI_CI_CLASSES"], "cmdb_ci_function_ai,cmdb_ci_appl_ai_application"
+        )
+        document = example()
+        document["sources"]["servicenow"].update(
+            {
+                "aiProductModelTables": ["cmdb_ai_content_product_model"],
+                "aiDigitalAssetTables": ["none"],
+                "aiAssetCiTable": "u_ai_asset_ci",
+            }
+        )
+        values = {
+            name: value for name, value, _ in bootstrap.named_values(self.validated(document))
+        }
+        self.assertEqual(
+            values["SERVICENOW_AI_PRODUCT_MODEL_TABLES"], "cmdb_ai_content_product_model"
+        )
+        self.assertEqual(values["SERVICENOW_AI_DIGITAL_ASSET_TABLES"], "none")
+        self.assertEqual(values["SERVICENOW_AI_ASSET_CI_TABLE"], "u_ai_asset_ci")
+        for key, bad in (
+            ("aiProductModelTables", ["cmdb_ai;drop"]),
+            ("aiDigitalAssetTables", [f"alm_ai_{n}" for n in range(21)]),
+            ("aiCiClasses", "cmdb_ci_function_ai"),
+            ("aiAssetCiTable", "u ai asset"),
+        ):
+            with self.subTest(key=key):
+                document = example()
+                document["sources"]["servicenow"][key] = bad
+                self.assertIn(f"sources.servicenow.{key}", self.problems_of(document))
+
+    def test_the_asset_and_vulnerability_settings_are_named_values(self) -> None:
+        # ADR 0032: each table of the three products is a setting of its own.
+        values = {name: value for name, value, _ in bootstrap.named_values(self.validated())}
+        self.assertEqual(values["SERVICENOW_ASSET_COST_CURRENCY"], "USD")
+        self.assertEqual(values["SERVICENOW_HAM_CONTRACT_ASSET_TABLE"], "u_contract_asset")
+        self.assertEqual(values["SERVICENOW_SAM_AI_PRODUCT_KEYWORDS"], "copilot,openai")
+        self.assertEqual(values["SERVICENOW_VR_APP_VIT_TABLES"], "sn_vul_app_vulnerable_item")
+        self.assertNotIn("SERVICENOW_VR_TASK_TABLES", values)
+        self.assertEqual(values["THREAT_INTEL_MAX_TECHNOLOGIES"], "75")
+        self.assertEqual(values["THREAT_INTEL_MAX_CVES"], "400")
+        document = example()
+        document["sources"]["servicenow"].update(
+            {
+                "hamAssetTables": ["alm_hardware", "u_alm_rack"],
+                "samReclamationTable": "none",
+                "vrExceptionTables": ["none"],
+            }
+        )
+        values = {
+            name: value for name, value, _ in bootstrap.named_values(self.validated(document))
+        }
+        self.assertEqual(values["SERVICENOW_HAM_ASSET_TABLES"], "alm_hardware,u_alm_rack")
+        self.assertEqual(values["SERVICENOW_SAM_RECLAMATION_TABLE"], "none")
+        self.assertEqual(values["SERVICENOW_VR_EXCEPTION_TABLES"], "none")
+        for section, key, bad in (
+            ("servicenow", "hamModelTables", ["cmdb;drop"]),
+            ("servicenow", "samEntitlementTables", [f"alm_license_{n}" for n in range(21)]),
+            ("servicenow", "vrVitTables", "sn_vul_vulnerable_item"),
+            ("servicenow", "samInstallTable", "cmdb sam"),
+            ("servicenow", "assetCostCurrency", "usd"),
+            ("servicenow", "samAiProductKeywords", ["copilot", "x"]),
+            ("servicenow", "samAiProductKeywords", [f"word{n}" for n in range(51)]),
+        ):
+            with self.subTest(key=key, bad=bad):
+                document = example()
+                document["sources"][section][key] = bad
+                self.assertIn(f"sources.{section}.{key}", self.problems_of(document))
+        for key, limit in (("maxTechnologies", 0), ("maxCves", 5001)):
+            with self.subTest(key=key):
+                document = example()
+                document["threatIntel"]["limits"][key] = limit
+                self.assertIn(f"threatIntel.limits.{key}", self.problems_of(document))
+
+    def test_the_rotation_settings_are_named_values_with_the_engine_s_limits(self) -> None:
+        values = {name: value for name, value, _ in bootstrap.named_values(self.validated())}
+        self.assertEqual(values["AWS_ADDITIONAL_REGIONS"], "eu-west-2")
+        defaults = RotationBounds()
+        bounds = {key: (name, low, high) for key, name, low, high in ROTATION_BOUND_SETTINGS}
+        self.assertEqual(len(validators.ROTATION_BOUNDS), 4)
+        for key, named, tfvar, low, high, _ in validators.ROTATION_BOUNDS:
+            name, engine_low, engine_high = bounds[named]
+            with self.subTest(setting=named):
+                self.assertEqual((low, high), (engine_low, engine_high))
+                self.assertEqual(tfvar, f"canonical_rotation_{name}")
+                # The example states each default.
+                self.assertEqual(values[named], str(getattr(defaults, name)))
+                for bad in (low - 1, high + 1, "30", 30.5, True):
+                    document = example()
+                    document["databricks"]["canonical"]["rotation"][key] = bad
+                    self.assertIn(
+                        f"databricks.canonical.rotation.{key}", self.problems_of(document)
+                    )
+                for edge in (low, high):
+                    document = example()
+                    document["databricks"]["canonical"]["rotation"][key] = edge
+                    named_values = dict(
+                        (n, v) for n, v, _ in bootstrap.named_values(self.validated(document))
+                    )
+                    self.assertEqual(named_values[named], str(edge))
+                    self.assertRegex(
+                        bootstrap.tfvars(self.validated(document)), rf"{tfvar}\s+= {edge}\n"
+                    )
+
+    def test_the_rotation_settings_may_be_left_out(self) -> None:
+        document = example()
+        del document["sources"]["aws"]
+        del document["databricks"]["canonical"]["rotation"]
+        parameters = self.validated(document)
+        names = {name for name, _, _ in bootstrap.named_values(parameters)}
+        self.assertFalse({n for n in names if "ROTATION" in n or n == "AWS_ADDITIONAL_REGIONS"})
+        self.assertNotIn("canonical_rotation", bootstrap.tfvars(parameters))
+
+    def test_the_additional_aws_regions_are_region_names_and_at_most_ten(self) -> None:
+        self.assertEqual(validators.MAX_AWS_ADDITIONAL_REGIONS, MAX_AWS_ADDITIONAL_REGIONS)
+        for regions in (["eu-west-2", "us-gov-west-1"], ["ap-southeast-2"]):
+            document = example()
+            document["sources"]["aws"]["additionalRegions"] = regions
+            values = dict((n, v) for n, v, _ in bootstrap.named_values(self.validated(document)))
+            self.assertEqual(values["AWS_ADDITIONAL_REGIONS"], ",".join(regions))
+            self.assertEqual(
+                parse_aws_regions(values["AWS_ADDITIONAL_REGIONS"], "AWS_ADDITIONAL_REGIONS"),
+                tuple(regions),
+            )
+        too_many = [f"eu-west-{n}" for n in range(1, 10)] + ["us-east-1", "us-east-2"]
+        for bad in (["EU-WEST-2"], ["eu west 2"], ["https://x"], "eu-west-2", too_many):
+            with self.subTest(bad=bad):
+                document = example()
+                document["sources"]["aws"]["additionalRegions"] = bad
+                self.assertIn("sources.aws.additionalRegions", self.problems_of(document))
+
+    def test_rotation_is_a_product_the_parameter_file_may_name(self) -> None:
+        document = example()
+        document["ardoq"]["readiness"]["servicenowProducts"] = ["ham", "sam", "vr", "rotation"]
+        parameters = self.validated(document)
+        self.assertEqual(
+            parameters.get(("ardoq", "readiness", "servicenowProducts")),
+            ["ham", "sam", "vr", "rotation"],
+        )
+        for bad in (["Rotation"], ["rotations"], ["dr"]):
+            with self.subTest(bad=bad):
+                document = example()
+                document["ardoq"]["readiness"]["servicenowProducts"] = bad
+                self.assertIn("ardoq.readiness.servicenowProducts", self.problems_of(document))
+
+    def test_lucidchart_settings_are_named_values(self) -> None:
+        named = {
+            name: (value, kind) for name, value, kind in bootstrap.named_values(self.validated())
+        }
+        self.assertEqual(named["LUCIDCHART_ARDOQ_WORKSPACE_ID"][0], "f3a4b5c6d7e8f9a0b1c2d3e4")
+        self.assertEqual(named["LUCIDCHART_BASE_URL"][0], "https://api.lucid.co")
+        self.assertEqual(
+            named["LUCIDCHART_API_KEY"][0],
+            "https://kv-ardoq-sync-dev.vault.azure.net/secrets/lucidchart-api-key",
+        )
+        self.assertNotEqual(named["LUCIDCHART_API_KEY"][1], named["LUCIDCHART_BASE_URL"][1])
+
+    def test_lucidchart_base_url_defaults_and_is_checked(self) -> None:
+        from ardoq_sync.setting_parsers import DEFAULT_LUCIDCHART_BASE_URL
+
+        self.assertEqual(validators.DEFAULT_LUCIDCHART_BASE_URL, DEFAULT_LUCIDCHART_BASE_URL)
+        document = example()
+        document["sources"]["lucidchart"]["baseUrl"] = "https://lucid.example.com"
+        values = {
+            name: value for name, value, _ in bootstrap.named_values(self.validated(document))
+        }
+        self.assertEqual(values["LUCIDCHART_BASE_URL"], "https://lucid.example.com")
+        document["sources"]["lucidchart"]["baseUrl"] = "http://api.lucid.co"
+        self.assertIn("sources.lucidchart.baseUrl", self.problems_of(document))
+
+    def test_lucidchart_needs_its_api_key_and_is_optional(self) -> None:
+        document = example()
+        del document["sources"]["lucidchart"]["apiKey"]
+        self.assertIn("sources.lucidchart.apiKey is required", self.problems_of(document))
+        document = example()
+        del document["sources"]["lucidchart"]
+        names = {name for name, _, _ in bootstrap.named_values(self.validated(document))}
+        self.assertNotIn("LUCIDCHART_API_KEY", names)
+        self.assertNotIn("LUCIDCHART_BASE_URL", names)
+
+    def test_the_threat_engine_link_type_is_a_named_value(self) -> None:
+        values = {name: value for name, value, _ in bootstrap.named_values(self.validated())}
+        self.assertEqual(values["THREAT_ENGINE_REFERENCE_TYPE"], "9")
+
+    def test_the_canonical_job_s_cribl_needs_the_token_key(self) -> None:
+        document = example()
+        document["databricks"]["canonical"]["jobEnabled"] = True
+        del document["databricks"]["canonical"]["criblTokenKey"]
+        self.assertIn("needs databricks.canonical.criblTokenKey", self.problems_of(document))
+
+    def test_the_canonical_job_needs_a_signing_key_of_its_own(self) -> None:
+        for given in (None, "canonical-client-secret", "canonical-cribl-token"):
+            document = example()
+            document["databricks"]["canonical"]["jobEnabled"] = True
+            if given is None:
+                del document["databricks"]["canonical"]["signingKeyKey"]
+            else:
+                document["databricks"]["canonical"]["signingKeyKey"] = given
+            with self.subTest(signing_key_key=given):
+                self.assertIn(
+                    "needs databricks.canonical.signingKeyKey", self.problems_of(document)
+                )
+
+    def test_the_signing_key_and_the_genie_groups_reach_terraform(self) -> None:
+        written = bootstrap.tfvars(self.validated())
+        self.assertRegex(written, r'canonical_signing_key_key\s+= "canonical-evidence-signing-key"')
+        for persona in ("arb", "product_owner", "business_owner", "c_suite"):
+            with self.subTest(persona=persona):
+                self.assertRegex(written, rf"genie_{persona}_groups\s+= \[")
+
+    def test_the_sync_takes_the_canonical_key_from_key_vault_only_when_given(self) -> None:
+        names = {name for name, _, _ in bootstrap.named_values(self.validated())}
+        self.assertNotIn("CANONICAL_EVIDENCE_SIGNING_KEY", names)
+        document = example()
+        document["governance"]["canonicalEvidenceSigningKey"] = {
+            "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/canonical-key"
+        }
+        entries = {n: (v, kv) for n, v, kv in bootstrap.named_values(self.validated(document))}
+        self.assertTrue(entries["CANONICAL_EVIDENCE_SIGNING_KEY"][1])
+
+    def test_the_canonical_cribl_url_reaches_terraform_only_with_its_token_key(self) -> None:
+        with_key = bootstrap.tfvars(self.validated())
+        self.assertIn("canonical_cribl_ingest_url", with_key)
+        document = example()
+        del document["databricks"]["canonical"]["criblTokenKey"]
+        without_key = bootstrap.tfvars(self.validated(document))
+        self.assertNotIn("canonical_cribl_ingest_url", without_key)
+        self.assertNotIn("canonical_cribl_token_key", without_key)
+
+    def test_canonical_registries_take_lists_and_rule_settings(self) -> None:
+        check = validators.structured_registry
+        self.assertEqual(
+            check({"owner_email": ["Collibra"], "$comment": "x"}, "r"),
+            {"owner_email": ["Collibra"]},
+        )
+        self.assertEqual(
+            check({"SINGLETON": {"priority": 6, "enabled": True}}, "r"),
+            {"SINGLETON": {"priority": 6, "enabled": True}},
+        )
+        invalid: List[Any] = [
+            [],
+            {"a": "text"},
+            {"a": [""]},
+            {"a": [1]},
+            {"a": {"p": None}},
+            {"a": ["x" * 5000]},
+        ]
+        for bad in invalid:
+            with self.subTest(bad=bad), self.assertRaises(bootstrap.ParameterError):
+                check(bad, "r")
+
+    def test_a_registry_must_fit_one_named_value(self):
+        document = example()
+        document["registries"]["typeRegistry"] = {f"Key_{i}_0": "x" * 40 for i in range(100)}
+        with self.assertRaisesRegex(bootstrap.ParameterError, "4096 characters"):
+            self.validated(document)
+        document["registries"]["typeRegistry"] = {"Key_0": 1}
+        with self.assertRaisesRegex(bootstrap.ParameterError, "must be a non-empty string"):
+            self.validated(document)
+
+
+class TestWizard(BootstrapCase):
+    ANSWERS = {
+        "Entra ID tenant ID": "11111111-2222-3333-4444-555555555555",
+        "Azure subscription ID": "66666666-7777-8888-9999-000000000000",
+        "Resource group for Redis": "rg-ardoq-sync-dev",
+        "API Management instance name": "apim-ardoq-sync-dev",
+        "API Management resource group": "rg-apim-dev",
+        "AKS cluster name": "aks-dev",
+        "AKS resource group": "rg-aks-dev",
+        "Ardoq PROD base URL": "https://acme.ardoq.com",
+        "Ardoq PROD API token": "https://kv-ardoq.vault.azure.net/secrets/ardoq-prod",
+        "Default workspace ID": "ws-default",
+        "General component type ID": "p123",
+        "Workspace URL": "https://adb-1.2.azuredatabricks.net",
+        "State, catalogue and evidence path": "/Volumes/arch/inventory/sync/ardoq-sync",
+        "Unity Catalog catalog": "arch",
+        "Unity Catalog schema": "inventory",
+        "ardoq-sync wheel": "/Volumes/arch/inventory/sync/a/ardoq_sync-1.0.0-py3-none-any.whl",
+        "Sync service principal": "12345678-90ab-cdef-1234-567890abcdef",
+        "Workspace group": "ardoq-sync-admins",
+        "Subnet ID": "/subscriptions/66666666-7777-8888-9999-000000000000/resourceGroups/rg"
+        "/providers/Microsoft.Network/virtualNetworks/v/subnets/s",
+        "private DNS zone ID": "/subscriptions/66666666-7777-8888-9999-000000000000/"
+        "resourceGroups/rg/providers/Microsoft.Network/privateDnsZones/"
+        "privatelink.redis.azure.net",
+        "Kubeconfig context": "aks-dev",
+        "API image": "acr.example.io/ardoq-sync-api@sha256:" + "0" * 64,
+        "Host name the ingress": "api.dev.example.com",
+        "Trusted proxy": "10.240.0.0/16",
+        "LaunchDarkly SDK key": "https://kv-ardoq.vault.azure.net/secrets/ld-key",
+        "Entrio API base URL": "https://api.entrio.example.com",
+        "Entrio API key": "https://kv-ardoq.vault.azure.net/secrets/entrio-key",
+        "Evidence signing key": "https://kv-ardoq.vault.azure.net/secrets/hmac",
+        "Configure Ardoq UAT": "y",
+        "Ardoq UAT base URL": "https://acme-uat.ardoq.com",
+        "Ardoq UAT API token": "https://kv-ardoq.vault.azure.net/secrets/ardoq-uat",
+    }
+
+    def scripted(self, overrides: Optional[Dict[str, List[str]]] = None):
+        queued = {key: list(values) for key, values in (overrides or {}).items()}
+        self.prompts: List[str] = []
+
+        def answer(prompt: str) -> str:
+            self.prompts.append(prompt)
+            for key, values in queued.items():
+                if key in prompt and values:
+                    return values.pop(0)
+            for key, value in self.ANSWERS.items():
+                if key in prompt:
+                    return value
+            return ""
+
+        return answer
+
+    def test_a_reference_type_is_a_number_only_when_int_can_read_it(self):
+        field = next(item for item in bootstrap.FIELDS if item.kind == "reftype")
+        self.assertEqual(bootstrap._parse_answer(field, "12", self.root), 12)
+        self.assertEqual(bootstrap._parse_answer(field, "Contains", self.root), "Contains")
+        # str.isdigit() is true for these, and int() used to raise on them.
+        for text in ("\u00b2", "1\u00b2"):
+            self.assertEqual(bootstrap._parse_answer(field, text, self.root), text)
+
+    def test_the_wizard_collects_a_valid_configuration_and_saves_it(self):
+        self.assertEqual(self.run_script(inputs=self.scripted()), 0, self.err.getvalue())
+        saved = json.loads((self.root / bootstrap.SAVED_PARAMETERS_FILE).read_text())
+        parameters = bootstrap.validate_parameters(saved)
+        self.assertEqual(parameters.get(("environment",)), "dev")
+        self.assertIn("uat", parameters.sections)
+        self.assertNotIn("qa", parameters.sections)
+        names = {name for name, _, _ in bootstrap.named_values(parameters)}
+        self.assertIn("ARDOQ_BASE_URL_3", names)
+        self.assertTrue((self.root / bootstrap.TFVARS_FILE).is_file())
+
+    def test_the_wizard_only_ever_asks_for_key_vault_identifiers_for_secrets(self):
+        self.run_script(inputs=self.scripted())
+        secret_prompts = [
+            p
+            for p in self.prompts
+            if "token" in p.lower() or "key:" in p.lower() or "password" in p.lower()
+        ]
+        self.assertTrue(secret_prompts)
+        for prompt in secret_prompts:
+            with self.subTest(prompt=prompt):
+                self.assertIn("Key Vault secret identifier", prompt)
+
+    def test_an_invalid_answer_is_asked_again(self):
+        inputs = self.scripted({"Entra ID tenant ID": ["nope"]})
+        self.assertEqual(self.run_script(inputs=inputs), 0, self.err.getvalue())
+        self.assertIn("azure.tenantId must be a GUID.", self.out.getvalue())
+        self.assertEqual(sum("Entra ID tenant ID" in p for p in self.prompts), 2)
+
+    def test_three_invalid_answers_stop_the_wizard_without_writing(self):
+        inputs = self.scripted({"Entra ID tenant ID": ["a", "b", "c"]})
+        self.assertEqual(self.run_script(inputs=inputs), 1)
+        self.assertIn("No valid value for azure.tenantId", self.err.getvalue())
+        self.assertEqual(tree(self.root), [])
+
+    def test_end_of_input_points_at_unattended_mode(self):
+        def eof(prompt: str) -> str:
+            raise EOFError
+
+        self.assertEqual(self.run_script(inputs=eof), 1)
+        self.assertIn("use --config", self.err.getvalue())
+
+    def test_a_registry_answer_is_read_from_a_json_file(self):
+        registry_file = self.root / "types.json"
+        registry_file.write_text('{"GitHub_GitHubRepository_1": "SDLC Component"}')
+        inputs = self.scripted(
+            {"Configure Ardoq registries": ["y"], "TYPE_REGISTRY JSON file": ["types.json"]}
+        )
+        self.assertEqual(self.run_script(inputs=inputs), 0, self.err.getvalue())
+        template = json.loads((self.root / bootstrap.NAMED_VALUES_FILE).read_text())
+        values = {
+            r["properties"]["displayName"]: r["properties"].get("value")
+            for r in template["resources"]
+        }
+        self.assertEqual(values["TYPE_REGISTRY"], '{"GitHub_GitHubRepository_1":"SDLC Component"}')
+
+
+class TestDryRun(BootstrapCase):
+    def test_a_dry_run_validates_and_writes_nothing(self):
+        self.assertEqual(self.run_config(example(), "--dry-run"), 0, self.err.getvalue())
+        self.assertEqual(tree(self.root), [])
+        report = self.out.getvalue()
+        self.assertIn("dry run: nothing written", report)
+        self.assertIn("would create   .bootstrap/apim-named-values.json", report)
+
+    def test_a_dry_run_still_rejects_invalid_parameters(self):
+        document = example()
+        document["azure"]["apimServiceName"] = "-bad"
+        self.assertEqual(self.run_config(document, "--dry-run"), 1)
+        self.assertIn("azure.apimServiceName", self.err.getvalue())
+
+    def test_a_dry_run_with_connectivity_checks_writes_nothing(self):
+        environ = {f"ARDOQ_API_TOKEN_{p}": FAKE_TOKEN for p in (1, 2, 3, 4)}
+        code = self.run_config(
+            example(), "--dry-run", "--verify-connectivity", environ=environ, opener=FakeOpener()
+        )
+        self.assertEqual(code, 0, self.err.getvalue())
+        self.assertEqual(tree(self.root), [])
+
+
+class TestScaffolding(BootstrapCase):
+    def test_directories_and_a_baseline_repository_are_created(self):
+        self.assertEqual(self.run_config(example()), 0, self.err.getvalue())
+        for directory in artefacts.SCAFFOLD_DIRECTORIES:
+            with self.subTest(directory=directory):
+                self.assertTrue((self.root / directory).is_dir())
+        for directory in ("src", "tests", "schemas", "docs", "examples/reference-architectures"):
+            with self.subTest(directory=directory):
+                self.assertFalse((self.root / directory).exists())
+        repository = self.root / bootstrap.DEFAULT_ARCHITECTURE_REPOSITORY
+        for section in (
+            "01-context",
+            "02-containers",
+            "03-components",
+            "04-deployment",
+            "05-infrastructure",
+            "06-security",
+            "07-interfaces",
+            "08-requirements",
+            "09-decisions",
+            "10-standards",
+            "policies",
+        ):
+            with self.subTest(section=section):
+                self.assertTrue(any((repository / section).iterdir()))
+
+    def test_the_baseline_loads_and_passes_every_policy(self):
+        self.run_config(example())
+        repository = self.root / bootstrap.DEFAULT_ARCHITECTURE_REPOSITORY
+        parsed = ArchitectureAsCodeConnector(str(repository), "bootstrap").load_manifest()
+        report = evaluate(parsed, date(2026, 11, 7))
+        self.assertEqual(report.errors, [])
+        self.assertEqual(report.warnings, [])
+        self.assertTrue(report.passed)
+
+    def test_a_repository_with_content_is_not_seeded(self):
+        existing = self.root / bootstrap.DEFAULT_ARCHITECTURE_REPOSITORY
+        existing.mkdir(parents=True)
+        (existing / "mine.json").write_text("{}")
+        self.assertEqual(self.run_config(example()), 0, self.err.getvalue())
+        self.assertEqual(sorted(p.name for p in existing.iterdir()), ["mine.json"])
+        self.assertIn(
+            "already has content; the C4 baseline was not seeded", self.unwrapped_report()
+        )
+
+    def test_existing_files_are_kept_unless_overwrite_is_given(self):
+        tfvars = self.root / bootstrap.TFVARS_FILE
+        tfvars.parent.mkdir(parents=True)
+        tfvars.write_text("hand-edited\n")
+        self.run_config(example())
+        self.assertEqual(tfvars.read_text(), "hand-edited\n")
+        self.assertIn("kept (exists; --overwrite replaces it)", self.out.getvalue())
+        self.run_config(example(), "--overwrite")
+        self.assertIn("environment", tfvars.read_text())
+        self.assertEqual(tfvars.stat().st_mode & 0o777, 0o600)
+        self.assertEqual([p.name for p in tfvars.parent.iterdir() if p.name.startswith(".")], [])
+
+    def test_a_failed_write_leaves_no_partial_file(self):
+        writer = bootstrap.Writer(self.root, dry_run=False, overwrite=False)
+        with unittest.mock.patch("os.fdopen", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                writer.file("out.json", "{}")
+        self.assertFalse((self.root / "out.json").exists())
+
+    def test_the_architecture_repository_path_is_configurable(self):
+        document = example()
+        document["scaffold"]["architectureRepositoryPath"] = "architecture"
+        self.assertEqual(self.run_config(document), 0, self.err.getvalue())
+        self.assertTrue((self.root / "architecture" / "01-context" / "system.json").is_file())
+
+    def test_a_missing_target_directory_is_reported(self):
+        self.assertEqual(
+            bootstrap.run(
+                ["--config", str(EXAMPLE), "--target-dir", str(self.root / "absent")],
+                out=self.out,
+                err=self.err,
+                environ={},
+            ),
+            1,
+        )
+        self.assertIn("does not exist", self.err.getvalue())
+
+
+class TestPathContainment(BootstrapCase):
+    def test_traversal_is_rejected(self):
+        for relative in ("../etc/passwd", "a/../../etc/passwd", "/etc/passwd", ""):
+            with self.subTest(relative=relative):
+                with self.assertRaises(ValueError):
+                    bootstrap.contained_path(self.root, relative)
+
+    def test_a_symlink_out_of_the_target_is_rejected(self):
+        outside = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside, ignore_errors=True)
+        (self.root / "link").symlink_to(outside)
+        with self.assertRaisesRegex(ValueError, "resolves outside"):
+            bootstrap.contained_path(self.root, "link/file.json")
+
+    def test_a_contained_path_resolves_inside_the_target(self):
+        resolved = bootstrap.contained_path(self.root, "a/./b/../c.json")
+        self.assertEqual(resolved, Path(os.path.realpath(self.root)) / "a" / "c.json")
+
+    def test_a_traversing_repository_path_is_rejected_before_any_write(self):
+        for value in ("../outside", "/abs/path", "a/~/b", "repo*"):
+            with self.subTest(value=value):
+                document = example()
+                document["scaffold"]["architectureRepositoryPath"] = value
+                self.err = io.StringIO()
+                self.assertEqual(self.run_config(document), 1)
+                self.assertIn("scaffold.architectureRepositoryPath", self.err.getvalue())
+                self.assertEqual(tree(self.root), [])
+
+    def test_a_symlinked_output_file_is_not_followed(self):
+        outside = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside, ignore_errors=True)
+        (self.root / ".bootstrap").mkdir()
+        os.symlink(outside / "stolen.env", self.root / bootstrap.ENV_FILE)
+        self.assertEqual(self.run_config(example(), "--overwrite"), 1)
+        self.assertIn("Unsafe path", self.err.getvalue())
+        self.assertFalse((outside / "stolen.env").exists())
+
+
+class TestIdentifierWhitelists(BootstrapCase):
+    INVALID = {
+        ("environment",): ["Prod", "d", "dev-1", "toolongenvname"],
+        ("azure", "tenantId"): ["not-a-guid", "11111111-2222-3333-4444-55555555555"],
+        ("azure", "resourceGroupName"): ["rg.", "rg/../x", "rg;rm"],
+        ("azure", "apimServiceName"): ["-bad", "bad-", "a" * 51, "has space"],
+        ("azure", "aksClusterName"): ["-aks", "aks!"],
+        ("ardoq", "workspaces", "default"): ["ws/../x", "ws id", "w" * 129, "ws\n"],
+        ("ardoq", "componentTypeId"): ["p 1", "p/1", "p;1"],
+        ("ardoq", "referenceTypes", "contains"): ["Contains;DROP", "1Contains", -1, True],
+        ("ardoq", "referenceTypes", "repositoryLink"): ["Repository", -1],
+        ("ardoq", "environments", "production", "orgLabel"): ["acme org", "-acme"],
+        ("databricks", "unityCatalog", "catalog"): ["Arch", "arch-1", "1arch"],
+        ("databricks", "sqlWarehouseId"): ["abc-123", "a" * 65],
+        ("databricks", "host"): ["https://example.com", "https://adb-1.azuredatabricks.net/x"],
+        ("databricks", "wheelPath"): ["/opt/a.whl", "/Volumes/a/b/c/../x.whl"],
+        ("databricks", "dbfsBasePath"): ["relative/path", "/Volumes/../etc"],
+        ("api", "image"): ["acr.io/api:latest", "acr.io/api@sha256:abc"],
+        ("api", "trustedProxies"): ["10.0.0.0/33", "proxy.example.com"],
+        ("api", "hostname"): ["Api.Example.com", "localhost", "a..b.com"],
+        ("sources", "github", "orgName"): ["-org", "org/name"],
+        ("sources", "iriusrisk", "projects"): [["bad id"], "not-a-list"],
+        ("threatIntel", "sentinel", "logAnalyticsWorkspaceId"): ["workspace"],
+        ("threatIntel", "gti", "requestBudget"): [0, 5001, "300"],
+        ("observability", "cribl", "logLevel"): ["TRACE"],
+        ("network", "privateEndpointSubnetId"): ["/subscriptions/x/subnets/y"],
+    }
+
+    def test_every_listed_identifier_rejects_malformed_values(self):
+        invalid_cases: dict[tuple[str, ...], list[object]] = self.INVALID  # type: ignore[assignment]
+        for path, values in invalid_cases.items():
+            for value in values:
+                with self.subTest(path=".".join(path), value=value):
+                    document = example()
+                    target = document
+                    for key in path[:-1]:
+                        target = target[key]
+                    target[path[-1]] = value
+                    with self.assertRaisesRegex(
+                        bootstrap.ParameterError, re.escape(".".join(path))
+                    ):
+                        self.validated(document)
+
+    def test_every_text_field_rejects_control_characters(self):
+        for item in bootstrap.FIELDS:
+            if item.kind != "text":
+                continue
+            with self.subTest(field=".".join(item.path)):
+                with self.assertRaises(bootstrap.ParameterError):
+                    item.check("value\nwith-newline", ".".join(item.path))
+
+    def test_urls_are_https_without_credentials_or_internal_hosts(self):
+        for url in (
+            "http://acme.ardoq.com",
+            "https://user:pw@acme.ardoq.com",
+            "https://127.0.0.1",
+            "https://localhost",
+            "https://10.0.0.5",
+            "https://169.254.169.254",
+            "https://[::1]",
+            "https://2130706433",
+            "https://127.1",
+            "https://acme.ardoq.com/?a=1",
+            "https://acme.ardoq.com/#x",
+            "https://acme.ardoq.com/a/../b",
+            "ftp://acme.ardoq.com",
+            "https://acme.ardoq.com:99999",
+            "https://[fec0::1]",
+            "https://168.63.129.16",
+            "https://exa\u00dfmple.com",
+            "https://b\u00fccher.example.com",
+        ):
+            with self.subTest(url=url):
+                with self.assertRaises(bootstrap.ParameterError):
+                    validators.https_url(url, "url")
+
+    def test_the_url_guard_rejects_everything_the_platform_rejects(self):
+        for url in (
+            "https://user:pw@acme.ardoq.com",
+            "https://127.0.0.1",
+            "https://localhost",
+            "https://10.0.0.5",
+            "https://[::1]",
+            "https://2130706433",
+            "https://127.1",
+            "https://acme.ardoq.com/a/../b",
+            "https://acme.ardoq.com/%2e%2e/b",
+        ):
+            with self.subTest(url=url):
+                with self.assertRaises(ConfigurationError):
+                    validate_url(url, "url")
+                with self.assertRaises(bootstrap.ParameterError):
+                    validators.https_url(url, "url")
+
+    def test_valid_identifiers_are_accepted(self):
+        document = example()
+        document["ardoq"]["referenceTypes"]["contains"] = 12
+        document["ardoq"]["workspaces"]["default"] = "ws_default-01"
+        self.validated(document)
+
+
+SIBLING_MODULES = (
+    "_bootstrap_validators",
+    "_bootstrap_fields",
+    "_bootstrap_runtime_fields",
+    "_bootstrap_servicenow_fields",
+    "_bootstrap_schema",
+    "_bootstrap_artefacts",
+)
+# The Ardoq use-case commands (ADR 0031): imported only when one of them runs, and
+# reading the use-case catalogue from the package.
+ARDOQ_SIBLING_MODULES = ("_bootstrap_blueprint", "_bootstrap_readiness")
+SCRIPT_FILES = [SCRIPT] + [REPO_ROOT / "scripts" / f"{name}.py" for name in SIBLING_MODULES]
+ARDOQ_SCRIPT_FILES = [REPO_ROOT / "scripts" / f"{name}.py" for name in ARDOQ_SIBLING_MODULES]
+# The catalogue modules the Ardoq commands import, which import nothing outside
+# the standard library and one another.
+CATALOGUE_MODULES = (
+    "ardoq_sync.architecture.ardoq_blueprint",
+    "ardoq_sync.architecture.ardoq_judgement",
+    "ardoq_sync.architecture.ardoq_use_cases",
+    "ardoq_sync.default_registries",
+    "ardoq_sync.csdm",
+    # The mapper's reading of a workspace context, which the judgement shares.
+    "ardoq_sync.sync.field_model",
+    "ardoq_sync.utils.json_types",
+)
+
+
+def _imported_modules(path: Path, top_level_only: bool) -> List[str]:
+    """The modules ``path`` imports: everywhere, or only in its module body."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    nodes: List[ast.AST] = list(tree.body) if top_level_only else list(ast.walk(tree))
+    imported: List[str] = []
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            imported.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported.append(node.module)
+    return imported
+
+
+class TestScriptModules(unittest.TestCase):
+    """The script is split into nine files; the seven that build the environment
+    still run before the package is installed."""
+
+    def test_every_sibling_is_held_to_the_strict_flags(
+        self,
+    ) -> None:
+        on_disk = sorted(path.stem for path in (REPO_ROOT / "scripts").glob("_bootstrap_*.py"))
+        self.assertEqual(on_disk, sorted(SIBLING_MODULES + ARDOQ_SIBLING_MODULES))
+        pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        strict = {
+            module
+            for override in pyproject["tool"]["mypy"]["overrides"]
+            if override.get("disallow_untyped_defs")
+            for module in override["module"]
+        }
+        for name in on_disk:
+            with self.subTest(module=name):
+                self.assertIn(name, strict)
+
+    def test_the_script_and_its_siblings_import_only_the_standard_library(self) -> None:
+        for path in SCRIPT_FILES:
+            imported = _imported_modules(path, top_level_only=False)
+            # The script imports the Ardoq siblings inside the command that runs them.
+            allowed = SIBLING_MODULES + (ARDOQ_SIBLING_MODULES if path == SCRIPT else ())
+            with self.subTest(path=path.name):
+                foreign = sorted(
+                    name
+                    for name in {module.split(".")[0] for module in imported}
+                    if name not in sys.stdlib_module_names and name not in allowed
+                )
+                self.assertEqual(foreign, [])
+
+    def test_the_ardoq_siblings_import_only_the_catalogue(self) -> None:
+        allowed = set(SIBLING_MODULES + ARDOQ_SIBLING_MODULES + CATALOGUE_MODULES)
+        for path in ARDOQ_SCRIPT_FILES:
+            with self.subTest(path=path.name):
+                foreign = sorted(
+                    module
+                    for module in set(_imported_modules(path, top_level_only=False))
+                    if module.split(".")[0] not in sys.stdlib_module_names and module not in allowed
+                )
+                self.assertEqual(foreign, [])
+
+    def test_the_catalogue_imports_only_the_standard_library(self) -> None:
+        for module in CATALOGUE_MODULES:
+            path = REPO_ROOT / "src" / Path(*module.split(".")).with_suffix(".py")
+            with self.subTest(module=module):
+                foreign = sorted(
+                    name
+                    for name in set(_imported_modules(path, top_level_only=False))
+                    if name.split(".")[0] not in sys.stdlib_module_names
+                    and name not in CATALOGUE_MODULES
+                )
+                self.assertEqual(foreign, [])
+
+    def test_the_script_imports_the_ardoq_siblings_only_inside_their_command(self) -> None:
+        top_level = _imported_modules(SCRIPT, top_level_only=True)
+        everywhere = _imported_modules(SCRIPT, top_level_only=False)
+        for name in ARDOQ_SIBLING_MODULES:
+            with self.subTest(module=name):
+                self.assertNotIn(name, top_level)
+                self.assertIn(name, everywhere)
+
+    def test_the_script_imports_only_what_it_uses(self) -> None:
+        # A 164-line block re-exported every sibling name.
+        tree = ast.parse(SCRIPT.read_text(encoding="utf-8"))
+        used = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+        imported = [
+            alias.asname or alias.name
+            for node in tree.body
+            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("_bootstrap_")
+            for alias in node.names
+        ]
+        self.assertEqual(sorted(set(imported) - used), [])
+        self.assertTrue(all(alias == name for alias, name in self._aliases(tree)))
+
+    @staticmethod
+    def _aliases(tree: ast.Module) -> List[Tuple[str, str]]:
+        return [
+            (alias.asname or alias.name, alias.name)
+            for node in tree.body
+            if isinstance(node, ast.ImportFrom)
+            for alias in node.names
+        ]
+
+    def test_a_dry_run_needs_neither_the_package_nor_the_working_directory(self) -> None:
+        # -S leaves out site-packages, where ardoq_sync is installed; -I leaves the
+        # working directory and the script's own directory to the script.
+        target = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, target, True)
+        result = subprocess.run(  # noqa: S603
+            [
+                sys.executable,
+                "-I",
+                "-S",
+                str(SCRIPT),
+                "--config",
+                str(EXAMPLE),
+                "--dry-run",
+                "--target-dir",
+                str(target),
+            ],
+            capture_output=True,
+            text=True,
+            cwd=target,
+            check=False,
+            timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(tree(target), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
