@@ -99,7 +99,7 @@ dev = [
     # Pinned with pyright: later stubs import _typeshed names (FloatInt) that the
     # typeshed bundled in pyright 1.1.414 lacks, which leaves yaml.safe_dump
     # partially unknown under strict checking. Move the two together.
-    "types-PyYAML==6.0.12.20261113",
+    "types-PyYAML==6.0.12.20261122",
     # Validates the published architecture JSON Schema and the examples against it.
     "jsonschema>=4.18,<5",
     "build>=1.2,<2",
