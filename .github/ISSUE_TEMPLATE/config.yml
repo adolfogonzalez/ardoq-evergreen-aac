@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability Disclosure
+    url: https://github.com/adolfogonzalez/ardoq-evergreen-aac/blob/main/SECURITY.md
+    about: Report a security vulnerability privately in accordance with SECURITY.md (do not open a public issue).
+  - name: Architect Operating & Modeling Guide
+    url: https://github.com/adolfogonzalez/ardoq-evergreen-aac/blob/main/docs/architect_operating_guide.md
+    about: Read workspace ownership, CSDM 5.0 alignment, survivorship rules, and operational guardrails.

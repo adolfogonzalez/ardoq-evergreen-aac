@@ -1,0 +1,802 @@
+# Ardoq Sync Module: Developer & Architectural Reference Guide
+
+This guide describes how `ardoq_sync` is built: its layers, data flow, design patterns, security controls and testing strategy.
+
+---
+
+## 1. Purpose
+
+The `ardoq_sync` module synchronizes inventories and optional Git-authored architecture definitions into Ardoq. It is an integration service, not a fixed C4, ArchiMate, TOGAF, or CSDM implementation; the target model is configured through the Ardoq workspace metamodel and APIM registries.
+
+### The problem
+An architecture model drawn by hand goes out of date as the estate it describes changes. Three gaps follow:
+1. **Drift:** what was designed and what runs differ, and nobody is told.
+2. **Untracked risk:** vulnerabilities and trust boundaries exist in code and cloud accounts but not in the model.
+3. **Unconnected records:** nothing links a repository, a database, a middleware flow and the machine they run on.
+
+### What `ardoq_sync` does
+`ardoq_sync` ingests operational inventory from Azure, AWS, GCP, OCI, VMware vSphere, IBM ACE, IBM B2Bi, Ansible, GitHub, Collibra, Entrio, IriusRisk and ServiceNow, and the drawings architects keep in Lucidchart. An opt-in Architecture-as-Code connector also reads the declared architecture, as a versioned JSON manifest or a modular C4 repository, from a path mounted in the sync runtime. Policy rules are evaluated on every sync and on every pull request. Both tree sources map through `ResourceNode` and the configured Ardoq metamodel. `architecture/drift.py` compares the declared deployment layer with the cloud inventory the sync has already written to Bronze; the service does not publish directly on a Git merge.
+
+---
+
+## 2. High-Level System Architecture
+
+Data flows one way: from the source systems, through the sync, to the Ardoq workspaces.
+
+```mermaid
+graph TD
+    %% Two ingestion paths: discovered operational inventory and declared architecture
+    subgraph "Operational inventory (as-built, run concurrently)"
+        A[Azure / AWS / GCP / OCI / VMware] --> |Resource Graph, Cloud Control, Asset Inventory, Search, vCenter REST| RN[ResourceNode trees]
+        D[IBM ACE / B2Bi / Ansible] --> |Integration and automation| RN
+        E[Collibra / GitHub / Entrio / IriusRisk] --> |Data, repos, alerts, vendors, threats| RN
+    end
+    subgraph "Declared architecture (target, from Git)"
+        G[C4 repository<br/>01-context ... 10-standards, policies] --> |repository.py: one v2 manifest| AAC[ArchitectureAsCodeConnector]
+        G2[Single JSON or YAML manifest] --> AAC
+        AAC --> RN
+    end
+
+    %% Sync core
+    subgraph "Core orchestration"
+        SM[SyncManager<br/>run_id per run] -->|1. Invokes| RN
+        SM -->|2. Bronze raw trees| DS[DatabricksStore]
+        SM -->|3. Cleansing + ThreatEngine| LO[LifecycleOrchestrator<br/>diff, 20% breaker, 7-day soft delete]
+    end
+
+    %% Governance
+    subgraph "Policy and drift engine"
+        AAC -->|every sync, non-blocking| PE[policy_engine.py<br/>seven rules + exceptions]
+        DS -->|Bronze cloud trees| DR[drift.py<br/>phantom, shadow, configuration]
+        AAC --> DR
+        PE --> DG[diagrams.py<br/>Mermaid + Structurizr + Lucid]
+        DS -->|staged trees| PD[product_diagrams.py<br/>technology products]
+    end
+
+    %% Threat intelligence
+    subgraph "Threat intelligence"
+        RN -->|technologies, CVEs| EN[ThreatIntelEnricher]
+        GTI[Google Threat Intelligence] --> EN
+        SEN[Sentinel STIX via Log Analytics<br/>TLP:RED withheld] --> EN
+    end
+
+    %% Evidence and storage
+    subgraph "State, evidence and storage"
+        DS -->|Atomic JSONL| DBFS[(DBFS / UC volume)]
+        LO --> DBFS
+        EN -->|signed threat_intel evidence| EV[Write-once evidence<br/>SHA-256 + HMAC, run_id]
+        PE -->|signed architecture_policy evidence| EV
+        DR -->|signed architecture_drift evidence| EV
+        EV --> DBFS
+    end
+
+    %% Delivery
+    subgraph "Fail-safe delivery"
+        LO -->|ops| AM[ArdoqModelMapper<br/>prunes dangling references]
+        EN -->|Threat Intelligence branch| AM
+        AM -->|documented batch body| AMC[ArdoqMultiClient]
+        AMC -->|primary first| AP[Ardoq PROD]
+        AP -->|then concurrently| AUQD[Ardoq UAT / QA / DEV]
+    end
+
+    %% Read surface and observability
+    subgraph "Governed read surface and audit"
+        DBFS -->|INSERT ... REPLACE WHERE| UCV[(Unity Catalog v_ views)]
+        SM -.->|run.*, policy.violation, drift.report| CR[Cribl Stream]
+    end
+
+    classDef orange fill:#f96,stroke:#333,stroke-width:2px;
+    classDef blue fill:#69c,stroke:#333,stroke-width:2px;
+    classDef green fill:#9c6,stroke:#333,stroke-width:2px;
+    class SM,LO,AM orange;
+    class DS,DBFS,EV blue;
+    class PE,DR,DG,PD green;
+```
+
+---
+
+## 3. Components
+
+### 3.1. Ingestion Layer (`ardoq_sync/connectors/`)
+Every source system is a connector behind one provider-neutral interface.
+
+- **Base Interface (`base.py`):** Defines the `SourceConnector` abstract contract (`fetch_data()`, `get_ardoq_workspace_id()`, `create()`), plus the optional `fetch_resource_tree()` for hierarchical sources and `close()`, which releases the connector's HTTP session or connection pool and which `SyncManager` calls when a run ends, however it ends. Entrio, the one source with a native change feed, also satisfies the `EntrioDeltaSource` protocol of `sync/native_delta.py`, which `SyncManager` checks before taking the alert-driven delta path. Each connector gates itself behind its own OpenFeature/LaunchDarkly flag.
+- **One model (`models.py` - `ResourceNode`):** Every connector translates its inventory into `ResourceNode` objects, so the sync engine knows nothing of any one source.
+  - `ResourceNode` uses a `depth` property instead of fixed level constants (`depth=0` for Root/Project/Subscription, `depth=1` for Regions/Groups, `depth=2+` for specific VMs, databases, or S3 buckets). A new source adds levels without a change to the mapper.
+- **Connector discovery (`connector_discovery.discover_connectors`):** `SyncManager` finds the connectors by walking the `connectors` package with `pkgutil` and `inspect`, and keeps those whose factory returns one.
+  - A new connector needs no change to `SyncManager` or `main.py`: add a module with a `SourceConnector` subclass under `connectors/`.
+  - A factory that finds its settings missing leaves the source out of the run. A factory whose lookup API Management could not answer (section 5.3), or that refuses a setting as unsafe (`ConfigurationError`), stops the run instead, so an outage or a dangerous setting never looks like a source that was switched off.
+- **Whole reads only:** a connector that cannot read its whole inventory raises, and the source fails for that run. A failed or malformed page, a pagination link to another host and a page limit reached all count, because the pages read would make the rest look deleted. `run.complete` names the sources that failed.
+- **Azure (`azure.py`):** Queries Azure Resource Graph and pages by skip token, 1,000 records per page, until the result set is complete; more than 1,000 pages fails the source. The `kind` column is kept, so a Function App is told from a web app. Node IDs use a digest of the ARM resource ID because full IDs exceed the 128-character batch ID limit. The resource group is a field rather than a tree level, so node IDs stay stable; AWS VPCs, OCI compartments and Collibra domains follow the same rule.
+- **GitHub (`github.py`):** Lists organisation repositories with their topics, primary language, `package.json` dependencies and contributors. With `feature.github_dependabot_alerts.enabled`, open Dependabot alerts add their CVE IDs to the repository's `known_vulnerabilities`, so threat-intel enrichment covers them, plus `dependabot_open_alerts` and `dependabot_highest_severity` fields. Alert paging follows the `Link` header only on the API host, skips an entry that is not an object, and stops at a next link that is not a string. Alerts are kept all or none: a failed or malformed page, a link to another host or the page limit leaves the run with no alerts, because some of them would understate every count.
+- **ServiceNow (`servicenow.py`, `servicenow_records.py`):** Reads the Table API with OAuth client credentials, a token or basic authentication, never following a redirect: Business Applications, Technology Products, each configured CI class from its own table, `cmdb_key_value` dog-tags, `cmdb_rel_ci` relationships and, optionally, the Apptio or Cloudability TBM cost table. ServiceNow applies a page's limit before its access rules, so only an empty page ends a table; more than `MAX_PAGES` pages fails the source. The tree is the instance, a group per kind, then the records, each with its CSDM 5.0 class, life cycle, dog-tag, runtime bindings and typed relationships (ADR 0022). With `feature.servicenow_ai_control_tower.enabled`, `servicenow_ai.py` reads the AI Control Tower product model, digital asset and runtime AI CI tables through the same reader, whole or not at all, links an asset `DEPLOYED_AS` its CIs and `INSTANCE_OF` its product model, and gives a CI without a tier or status the most severe tier and least favourable status of its assets (ADR 0030). Three more readers follow the same rule, each behind its own flag and calling the connector's `read_table` (ADR 0032): `servicenow_ham.py` folds a hardware asset onto the CI it names and makes hardware models, and assets naming no CI read, nodes of their own; `servicenow_sam.py` rolls installs up onto their CI, reads software models as Technology Products and SaaS subscriptions as one node per product, and `servicenow_licensing.py` reads entitlements, compliance results and reclamation candidates and derives cost rows in the TBM shape, never requesting a licence key; `servicenow_vr.py` rolls active vulnerable items up into counts, a remediation status and CVE IDs on the CI or Business Application, creating no threat component. Before enrichment, `sync/runtime_resources.py` copies an item's technologies and CVE IDs onto the runtime and architecture nodes bound to it.
+- **Lucidchart (`lucidchart.py`):** Reads every Lucidchart document a static Lucid API key (`DocumentReadonly` grant) can see: `POST /documents/search` paged through the `Link` header on the configured host only, then `GET /documents/{id}/contents` by four workers, each with its own session. A document that vanished after the search (404) is skipped; any other failure fails the source. The tree is document, page, then groups and shapes under the innermost container or group; lines become connections, and shape custom data supplies the dog-tag, C4 level, owner, criticality and sensitivity (ADR 0026). Separately, `architecture/lucid_import.py` writes the generated C4 and product views as reproducible Lucid Standard Import packages.
+- **The dog-tag (`utils/dog_tag.py`):** Every connector stamps the `APMnnnnn` and `TRMPnnnnn` keys a record's tag, label, topic, host variable or field names, and keeps a malformed token as `dog_tag_invalid` for data quality to report.
+- **VMware (`vmware.py`):** Reads the vCenter REST API (vSphere 7.0 U2 and later) with a configured session token, or a session it opens with a user and password and ends in `close()`. Lists are scoped per datacenter, cluster and host, below the sizes at which vCenter refuses an unscoped list. The tree is datacenter, then cluster or the datacenter's standalone group, then hosts, virtual machines, datastores and networks; each virtual machine connects to its host and the datastores and networks it uses. More than 50,000 items of one kind fails the source.
+- **Architecture-as-Code (`architecture_as_code.py`):** The opt-in connector reads schema-versioned JSON or strict YAML (`architecture/yaml_loader.py`: JSON's data model only, no anchors, aliases or tags, closed key lists at every level) from `ARCHITECTURE_AS_CODE_MANIFEST_PATH`, validates component IDs, links, parent cycles, payload size, and hierarchy depth, then emits `ResourceNode` objects. Schema version 2 adds declared `technologies` and `knownVulnerabilities` per component and a top-level `risks` register; the risk model and its mitigation policy live in `ardoq_sync/architecture/risk.py`, technology and CPE handling in `ardoq_sync/architecture/technology.py`. When the path is a directory, `ardoq_sync/architecture/repository.py` reads it as a modular C4 repository (`01-context/` to `10-standards/`, `policies/`) and folds it into one version 2 manifest for the same validation, and `ardoq_sync/architecture/c4.py` adds C4 parent rules, NFRs, deployment mappings and interface declarations. It uses the existing tree publisher; it does not add a separate Ardoq API client or CI deployment path.
+
+---
+
+### 3.2. Sync Orchestration Engine (`ardoq_sync/sync/`)
+This is the central execution processor that coordinates operations across all systems.
+
+`manager.py` holds `SyncManager`: extraction on worker threads, the run itself and the native-delta path. It is composed of two collaborators, not inherited from them: `manager.trees`, a `TreeSyncRunner` (`manager_trees.py`), builds each source's tree, adds threat intelligence, pushes it through the aligner and reconciles the links between trees, and `manager.handoff`, a `SyncHandoffPublisher` (`manager_handoff.py`), publishes the read model and the Unity Catalog catalogue, stages the canonical model's records and signs the evidence. The three work on one `SyncRunState` (`manager_handoff.py`, `manager.state`): the clients and publishers the manager builds, and what the run has read, pushed and failed at. Each collaborator is given that object and names what it reads and changes, where the mixins this replaced reached into the manager's private attributes. It finds its connectors with `connector_discovery.py`, builds Batch API operations with `catalog_ops.py`, reads Entrio's alerts with `native_delta.py` and builds the run's canonical records and evidence with `run_records.py`. Cross-workspace links, from architecture elements to repositories and threat models, from runtime-bound deployment and infrastructure nodes to the cloud and VMware components they are, and from IriusRisk threats to the cloud resources that matched them, are reconciled by `CrossWorkspaceLinkReconciler` (`link_reconciler.py`), which keeps no state: the manager builds one per call from its client, flags, connectors and logger. Trees are pushed with the architecture tree last: each pushed tree's nodes are stamped with their technology product (`technology_products.enrich_resource_nodes`), the cloud and VMware trees are indexed by resource ID (`runtime_resources.py`), and the architecture tree's runtime-bound nodes are hydrated from that index before it is pushed. Bronze holds every tree as read, before any of this. So does the canonical model: its copy of each tree is written to a temporary file as the tree is read and streamed from it when the run stages it (`canonical_handoff.SpilledRecords`), so a run holds one copy of each estate in memory, the tree it pushes; once pushed, a tree is kept only as the link views the reconcilers read (`run_records.link_view`), and each connector drops what it kept of the read (`SourceConnector.release_run_data`). `client.py` holds `ArdoqClient`, one environment's Batch API transport, and `multi_client.py` holds `ArdoqMultiClient`, the fan-out across environments (3.4.2), whose drift alerts are logged by `ardoq_sync.sync.multi_client.ArdoqMultiClient`.
+
+#### 3.2.1. Concurrency Model (`SyncManager`)
+- **Multithreading:** Extraction waits on the network, so `SyncManager` runs the connectors concurrently in a `concurrent.futures.ThreadPoolExecutor`, at most `MAX_PARALLEL_SOURCES` (6) at once: each source holds its estate in memory while it is read and pushed.
+  - A run takes about as long as its slowest connector, not the sum of all of them.
+- **Day Rollover & Deduplication:** `SyncManager` clears the alert deduplication cache (`processed_alert_ids`) at each calendar-day rollover, so the cache cannot grow without bound.
+- **Source filter:** `SyncManager(flags, sources)` (`ardoq-sync --sources`) runs only the named connectors; a requested source that is not enabled stops the run. Entrio reads its alerts since `last_run_timestamp`, so a run that skips a native-delta source leaves that timestamp, `last_processed_date` and `processed_alert_ids` unchanged.
+- **Alert window:** an alert is added to `processed_alert_ids` only once the company it names has been read and merged into the stored catalogue. If the source fails, or a company cannot be read, `last_run_timestamp` stays where it was, so the next run reads the same window again and the alerts already processed are skipped. An alert whose company ID cannot be sent in a request is logged and settled, because it could never be read.
+
+#### 3.2.2. Generator-Based Diffing (`LifecycleOrchestrator`)
+Catalogues can hold hundreds of thousands of items, so diffs stream them instead of loading them.
+- **JSONL Streaming:** To avoid loading hundreds of thousands of historical components into memory, `LifecycleOrchestrator` streams the previous catalog line-by-line as a JSON Lines (`.jsonl`) stream from the Databricks Store.
+- **Memory Optimization Hashing:** The engine computes custom SHA-256 hashes of the item payloads and truncates the hexadecimal digest to **16 characters** (64-bit entropy).
+  - A 16-character digest is a quarter the length of a full SHA-256 hex digest, which shrinks the in-memory comparison maps.
+- **Garbage Collection (GC) Mass Deletion Circuit Breaker:**
+  > [!CAUTION]
+  > If a cloud provider's API experiences an outage, a naive sync engine might interpret the lack of returned data as a deletion event and wipe out the entire target workspace in Ardoq.
+
+  `LifecycleOrchestrator` implements a strict safety circuit breaker:
+  $$\text{Drop Ratio} = \frac{\text{Newly Missing}}{\text{Previously Active}}$$
+  Previously active items are those in the stored catalog that were not already stale; newly missing items are those among them absent from this fetch. If the drop ratio exceeds **20%** (`GC_SAFETY_THRESHOLD_PERCENT = 0.20`), including an empty fetch (100%), the engine stops the sync for that connector, leaves the Ardoq workspace and catalog unchanged, and emits the `lifecycle.deletion_breaker.tripped` audit event.
+- **Stale-Item Soft Deletion Grace Period:** Resources that disappear from the source are not immediately purged from Ardoq. Instead, they are logged in `sync_state.json` as `stale_items`. Only after remaining missing for **7 continuous days** (`GC_STALE_DAYS_LIMIT = 7`) will the orchestrator issue a hard delete command to Ardoq. This eliminates noise from transient cloud API failures. Stale items stay in the Silver catalog until they return or are deleted, which is what lets the next run find them, and what Unity Catalog's `stale` and `stale_since` columns show.
+- **Catalogue commit:** a diff stages its new catalogue in memory. `LifecycleOrchestrator.commit_catalogs` writes the staged catalogues only after `sync_state.json` has been saved with the run's buffered updates, deletes and stale markers. A run that stops between the two finds the same changes again; written the other way round, the next diff would see nothing to push and the changes would be lost. The Entrio alert path writes its catalogue as it merges, which is safe because its window does not move until the state is saved.
+
+---
+
+### 3.3. State & Persistence Layer (`ardoq_sync/store/`)
+The persistence layer is where a run's data reaches storage.
+
+- **Bronze Layer (Raw Archive):** `DatabricksStore.write_source_raw` archives the JSON payload returned by each external source as `<source>_raw.json`, with credential-named values redacted, and each tree as `<source>_tree_raw.json`, which drift and the product diagrams read. They are what an operator reads after a failed run. These files are not the canonical model's Bronze layer, which is a Unity Catalog schema of its own (section 3.9).
+- **Silver Layer (Normalized Catalog):** One `.jsonl` file per source, one item per line, so a catalogue is streamed and never loaded whole.
+- **Gold Layer (Governed Read Surface):** When enabled, each run publishes the catalogs to Unity Catalog Delta tables, which consumers read through views (section 3.8).
+- **Atomic file writes:** A write to Databricks storage (a Unity Catalog volume or a DBFS mount) can be interrupted. `DatabricksStore` writes to a temporary file in the same directory (`tempfile.NamedTemporaryFile`, mode `0o600`) and then replaces the target with `os.replace`.
+  - A crash, pod eviction or network interruption leaves either the old file or the new one, never a partial file.
+- **File names:** `safe_name` files a source, an evidence category or a run ID under its lower-case form (`Azure` becomes `azure_catalog.jsonl`). A workspace ID is filed under `workspace_key`: an ID that is already a lower-case token of at most 96 characters is its own key, and any other ID gets a readable prefix plus 16 hex digits of the SHA-256 of the exact ID. Two IDs that differ only in case, or only after the length limit, therefore never share a backup chain or an archive, and backups are listed by their whole key, never by prefix.
+
+---
+
+### 3.4. Transformation & Delivery Layer (`ArdoqModelMapper` & `ArdoqMultiClient`)
+
+#### 3.4.1. `ArdoqModelMapper` (Dynamic Schema-on-Read)
+The mapper translates physical nodes to Ardoq's graph structure (Upsert Components and Upsert References).
+- **Dynamic Configuration Registries:** `ArdoqModelMapper` reads component-type and attribute mappings (`TYPE_REGISTRY`, `ATTRIBUTE_REGISTRY`); `ThreatEngine` reads threat rules (`THREAT_REGISTRY`). These registries are loaded from APIM named values.
+  - Type, attribute and threat mappings change through APIM without a code deployment.
+- **Pre-Flight Metamodel Validation:** Before pushing batch requests, the client fetches Ardoq's target workspace metamodel. The mapper matches proposed type IDs against this schema. If a type is missing or altered, the mapper falls back to `Config.ARDOQ_FALLBACK_COMPONENT_TYPE_ID` instead of failing the batch. `componentTypes` is read as a list of type objects or as an object keyed by type ID whose values are type objects or names, and type names are indexed in both forms, so a registry that maps to a type name resolves either way.
+- **Names within a workspace:** Ardoq matches an upserted component on its name within the workspace. Before a tree is pushed, and once for all environments, `qualify_duplicate_names` renames nodes that share a name to `<name> (<parent's name>)`, adding eight hex digits of a digest of the node ID when that is still not unique (two roots, two children of one parent). The result depends only on the tree, so it is the same on every run.
+- **Batch IDs:** a node ID is its own `batchId` when it has at most 128 characters and no space. A longer ID is sent as its first 115 characters and 12 hex digits of its SHA-256, so siblings whose IDs differ only at the end keep different batch IDs.
+- **Calculated Inherent Risk Engine:** The mapper dynamically computes an `Inherent_Risk_Score` on a scale of 1 to 3 by combining business context (Application Criticality from Entrio) with compliance context (Data Sensitivity from Collibra):
+  - *High Criticality* or *High Data Sensitivity* $\rightarrow$ **High Risk (Score 3)**
+  - *Medium Criticality* or *Medium Data Sensitivity* $\rightarrow$ **Medium Risk (Score 2)**
+  - Else $\rightarrow$ **Low Risk (Score 1)**
+- **Owner Fields:** The mapper writes owner emails from cloud tags that pass a strict pattern check into configured Ardoq fields. Survey campaigns that use those fields are configured in Ardoq.
+- **Typed Manifest Relationships:** Architecture-as-Code entries carry an Ardoq reference type value and are emitted as typed references. Component types and custom fields remain governed by `TYPE_REGISTRY` and `ATTRIBUTE_REGISTRY`; the manifest does not prescribe an enterprise metamodel.
+
+#### 3.4.2. `ArdoqMultiClient` (Fail-Safe Multi-Tenancy / Priority Promotion, `sync/multi_client.py`)
+To prevent inconsistencies across environments, the multi-client coordinates delivery based on environment priority: **Prod (4) > UAT (3) > QA (2) > Dev (1)**.
+
+```
+                  [Sync Event Triggered]
+                            |
+                            v
+               +--------------------------+
+               |   Sync to Primary PROD   |
+               |      (Synchronous)       |
+               +------------+-------------+
+                            |
+               +------------+------------+
+               |    Did Prod Sync OK?    |
+               +------------+------------+
+                            +--------------------------+
+                           Yes                         No
+                            |                          |
+                            v                          v
+               +--------------------------+   +------------------+
+               |   Launch Thread Pool    |   |  FATAL EXCEPTION |
+               | (UAT, QA, DEV Secondary) |   | (Circuit Breaker |
+               +------------+-------------+   |  Sync Aborted)   |
+                            |                 +------------------+
+                            v
+               +--------------------------+
+               |  3x Retries + Backoff    |
+               |   on Minor Environments  |
+               +------------+-------------+
+                            |
+                +-----------+-----------+
+                |   Did Retry Succeed?  |
+                +-----------+-----------+
+                            +--------------------------+
+                           Yes                         No
+                            |                          |
+                            v                          v
+               +--------------------------+   +------------------+
+               |      Sync Complete       |   |  DRIFT WARNING   |
+               |       (No Drift)         |   |   (Alert Logged) |
+               +--------------------------+   +------------------+
+```
+
+- **Fail-Safe Circuit Breaker:** The primary sync to Production must complete successfully. If it fails, a fatal exception prevents lower-priority Ardoq environments from updating in that sync run.
+- **Asynchronous Fan-Out:** Secondary environments (UAT, QA, Dev) are processed concurrently in a thread pool.
+- **Secondary failures:** A push to a secondary environment that fails is tried three times in all (`SECONDARY_SYNC_ATTEMPTS`), waiting 1 and then 2 seconds between attempts. If the third fails, a `DRIFT ALERT` is logged and the environment is recorded as drifted; the primary's sync is not failed.
+
+---
+
+### 3.5. Threat Modeling & Model Alignment
+
+- **Threat Modeling as Code (`ThreatEngine`):** Cloud infrastructure nodes are scanned against the `THREAT_REGISTRY` mapping. Each match, a resource and a threat ID such as `iriusrisk_threat_s3_misconfiguration`, is returned rather than added to the tree. With `feature.threat_engine_links.enabled`, a numeric `THREAT_ENGINE_REFERENCE_TYPE` and the IriusRisk connector enabled, `SyncManager` resolves each threat ID against the knowledge-base nodes the IriusRisk library migration publishes and reconciles one cross-workspace reference from the threat to the resource. An unresolved threat blocks stale-link deletion in that workspace (NFR-REL-24). Only the cloud sources whose tree this run pushed are reconciled, and only the links to their own resources: a source with no matches left loses its last links, while a source that was filtered out, failed or was not pushed keeps its links, also in a workspace it shares with a reconciled source.
+- **Model Alignment (`ModelAligner`):** Before pushing a tree, the aligner logs the components the workspace holds that the tree lacks. A component is the source's own when the last `Source: <source> | Type: ...` line of its description names that source (or the retired `ThreatEngine`). Own orphans are marked in sync state (`aligner_orphans`) and deleted by ID in every environment once missing for `GC_STALE_DAYS_LIMIT` days; a returning component is unmarked. If more than `GC_SAFETY_THRESHOLD_PERCENT` of the source's own unmarked components go missing in one run, nothing is deleted. The components it held back are kept in sync state (`aligner_withheld`); an operator who confirms the removal was deliberate runs `--operation accept_orphans`, which marks them so they are deleted after the grace period. Other sources' and hand-made components are never deleted. `feature.aligner_orphan_deletion.enabled` turns deletion off. The IriusRisk knowledge base is published under the source `IriusRiskLibrary`, so the threat-model tree (`IriusRisk`) that shares its workspace never takes library components for its orphans; components an earlier release published as `IriusRisk` with a `Threat`, `Weakness` or `Countermeasure` type are recognised as the library's. Threat-intelligence components (`ThreatIntel`) are removed with a tree's orphans only when every enabled provider was asked and none reported an error, and no other connector pushes a tree to the same workspace.
+- **Deletion records:** `ArdoqClient.push_batch`, the path every deletion takes, audits each successfully deleted component or reference with its environment, workspace, item, `reason` and `trigger`; `delete_workspace` audits the workspace (section 5.10).
+
+---
+
+### 3.5.1. Threat-Intelligence Enrichment (`ardoq_sync/intel/`)
+
+After `ThreatEngine`, `SyncManager` passes each model tree to `ThreatIntelEnricher` when at least one provider is enabled. Design decisions are in ADR 0002 and ADR 0003.
+
+- **Providers.** `GTIClient` reads Google Threat Intelligence (the VirusTotal v3 API) with a per-run request budget. `SentinelClient` reads the STIX 2.1 objects that Microsoft Sentinel's TAXII connector stored in the `ThreatIntelObjects` Log Analytics table. Both return provider-neutral `IntelObject` records named after STIX kinds (`intel/models.py`).
+- **Matching.** Components that declare technologies or CVEs are looked up. A CPE match requires the same part, vendor and product; a name-only match is kept but labelled weaker.
+- **Output.** A "Threat Intelligence" branch in the same workspace: vulnerabilities reference the components they affect; actors, intrusion sets, campaigns and malware reference the vulnerabilities they target; vulnerabilities reference the ATT&CK techniques used to exploit them. Records for the same CVE or named actor merge into one component.
+- **Failure model.** Enrichment never fails a tree push. Provider errors, budget exhaustion and the lookup cap are logged, audit-logged and recorded in the evidence.
+- **Evidence (`store/evidence.py`).** Each run that checked components writes a signed, write-once envelope under `evidence/threat_intel/` (section 5.9). An enrichment limited to some of the enabled providers (`--operation intel_enrich --providers`) writes under `evidence/threat_intel_partial/` instead, because readers take the newest `threat_intel` envelope as the whole picture.
+- **Pull-request tooling.** `intel/exposure_check.py` compares a manifest with the last evidence snapshot; `architecture/pr_policy.py` requires manifest changes to cite risk IDs.
+
+---
+
+### 3.6. Decommissioning & Safe Migrations (`migration.py`)
+To archive and purge or delete selected legacy workspaces in every configured Ardoq environment ([ADR 0014](adr/0014-destructive-operations-cover-every-environment.md)), `MigrationManager` exposes a command-line wizard (`--migrate`) and, for API-requested purges, `purge_workspace(workspace_id, confirm)` (`--operation purge`), which takes the typed confirmation as an argument instead of a prompt. It does not convert workspace content to a specific target metamodel; subsequent syncs use the configured registries and target workspace schema:
+
+1. **Snapshot Ledger:** Before running any destructive action in an environment, the manager fetches that environment's components and references and writes them, with the environment's priority, label and host, to `archives/<priority>/<workspace>_<stamp>.json` in the Databricks Store. Archives are created exclusively, made read-only and kept. If the archive cannot be written, that environment is left unchanged and the step is audited as a `failure`.
+   - **Order:** PROD goes first and alone; a PROD failure stops the operation. A deletion rerun after PROD succeeded skips PROD when PROD no longer holds the workspace and its PROD archive is on record, so the lower environments can be finished. The lower environments then run concurrently with three attempts each, and an environment that lacks the workspace is skipped. The operation fails, naming each failed environment, if any failed.
+2. **HTML Legacy Ledger Generation:** Generates a standalone, static, self-contained HTML ledger beside the archive (same name, `.html`) using Python's `string.Template`.
+   - The ledger stays readable after the workspace is deleted and is searchable in a browser without a server.
+3. **Workspace Purging & Wiping:** Programmatically clears all components inside the workspace via batch deletion operations (`purge_workspace`), maintaining the workspace structure and metadata definitions.
+4. **State Reset:** Resets `sync_state.json` and the stored catalogues, so the next run pushes every item again. Queued deletions, stale markers with the catalogue rows they refer to, orphan marks and the archive record are kept, so nothing that was leaving Ardoq is forgotten. The reset is audit-logged as `state.reset`.
+5. **Audit Trail:** Archive, purge and delete steps emit `migration.<action>.start`, `.success`, `.failure` and `.cancelled` audit events.
+
+### 3.7. Control-Plane API (`ardoq_sync/api/`)
+An HTTP API over the engine ([ADR 0007](adr/0007-api-control-plane.md)). The contract is `docs/api/openapi.yaml`, and the [API guide](api/README.md) holds the conventions. It has three layers, and each depends only on the one beneath it:
+
+- **`gateway/`**: ASGI middleware for request IDs, security headers, JWT authentication and per-caller rate limiting, counted per replica in a bounded number of buckets. Azure API Management enforces authentication and rate limiting first in production; the service repeats them. Handlers receive a verified `Principal` and nothing else from this layer.
+- **`core/`**: mechanisms with no domain knowledge:
+  - `IdempotencyMiddleware`, with in-memory and Redis stores; a store that fails is answered as a `503` problem, and a request cancelled by a disconnecting client releases its claim;
+  - the declarative query parser, signed cursor codec (bound to the collection's path, the filters and the sort), and keyset and offset paginators over a `Repository` protocol;
+  - the job state machine with `JobWorker`, cooperative cancellation, and a `JobStore` protocol with in-memory and Redis (`redis_jobs.py`) implementations. Redis changes are optimistic transactions; a worker owns a running job through a lease it renews in the background while the handler runs, and a recovery sweep re-queues jobs whose lease lapsed. Every change a worker makes names its lease token and is refused (`LeaseLost`) once that token no longer holds the lease, so a worker that was blocked past its lease cannot end, or unlock, a job another replica has resumed. A job is stored, locked and queued in one transaction; a job that never ends, and the keys it holds, expire seven days after its last change; the sweep reads a set of active jobs, not the 1,000-job index the list is served from.
+- **`service/`**: routers and business rules, covering scope checks, the one-sync and one-operation-per-workspace guards, the `engine` key every operation also takes when its job is created (so only one engine operation of any kind is active), the engine lock, the destructive-operation confirmation, the workspace allowlists (`workspaces.py`, ADR 0011) and the mobile BFF aggregate.
+
+`app.create_app` wires the layers together, with every dependency injectable for tests. `ARDOQ_API_DATABRICKS_HOST` selects production ([ADR 0009](adr/0009-run-api-operations-as-a-databricks-job.md)):
+
+- **Jobs** live in Redis and run as the Databricks sync job (`store/databricks_jobs.py`): syncs, resyncs, backups, restores, purges, deletions, archives, the IriusRisk migration and enrichment, each as one `ardoq-sync --operation` ([ADR 0011](adr/0011-complete-the-api-operations.md)). Each API job calls `run-now` with its ID as the idempotency token and follows the run, so a replica that resumes the job reattaches to the same run. The job's `max_concurrent_runs` of 1 is the lock shared with the schedule; start-up refuses a job configured otherwise, and requests return `409` while the job has an active run.
+- **Reads** come from `v_sources`, `v_enabled_sources` (the sources the engine's newest run enabled; until a run has published them, sources with catalog rows), `v_catalog_items`, the read-model views, `v_evidence` and the readiness checks' `v_evidence_ardoq_readiness` (`service/unity_catalog_data.py`), with every value a named parameter and the same null ordering and keyset pagination as the in-memory repository. `service/records.py` serves backups, sync runs and evidence; `service/assessments.py` validates manifests and checks exposures in-process; the dashboard and web overview derive exposure and risk figures from the newest evidence (`service/evidence_summary.py`).
+
+Without that setting the API starts only when `ARDOQ_API_DEV_SEEDED=true` asks for development: the in-memory store, stand-in handlers and seeded data, with a warning at start-up.
+
+**Deployment** ([ADR 0010](adr/0010-provision-with-terraform-on-aks.md)): `infra/terraform/` provisions the sync job, the API on AKS, Azure Managed Redis and the API's access. The API's workload identity reaches Databricks and Redis (`ARDOQ_API_REDIS_AUTH=entra`), so it holds no stored credential. Terraform also sets `SYNC_SCHEDULE_OWNER=databricks` in APIM, which stops `--continuous` before its next cycle. `api/acceptance.py` (`ardoq-sync-acceptance`) checks a deployed API end to end. In API Management the API has three kinds of operation: `GET` and `POST` under `/api/`, which need an Entra ID token, and `GET /healthz` and `GET /readyz`, which the policy admits without one and limits per client address.
+
+### 3.8. Unity Catalog Read Surface (`sync/unity_catalog.py`, `store/sql_warehouse.py`)
+The organisation reads inventory from governed Unity Catalog views, not from the engine's files or the API ([ADR 0008](adr/0008-unity-catalog-read-surface.md)).
+
+1. **Normalise.** After Ardoq and the state file are saved, `UnityCatalogPublisher` streams each source's catalog. Every item becomes one row with a fixed schema: `source_id`, `item_id`, `name`, `item_type`, `region`, `content_hash`, `stale`, `stale_since`, `payload`, `run_id` and `published_at`.
+   - Identity and hash use the same rules as the diff (`catalog_item_id`, `catalog_content_hash`).
+   - Stale items still inside the GC window become rows with `stale = true`.
+   - Payloads over 64 KiB are dropped from the row.
+2. **Load atomically.** The rows are written as JSONL under `publish/<run_id>/` on the volume. One `INSERT INTO catalog_items REPLACE WHERE source_id = :source_id SELECT ... FROM read_files(:path, ...)` statement swaps that source's rows, so readers never see a partial load. A source with no rows is cleared with `DELETE`. A `sync_runs` row records the counts and `ardoq_pending`, the source's items still buffered for Ardoq after this run's push.
+3. **Run through the warehouse.** `SqlWarehouseClient` calls the Statement Execution API with an Entra ID token for the Azure Databricks resource. It polls until the statement is terminal and cancels it after 15 minutes, so Unity Catalog privileges apply to the sync identity. A result the warehouse split into chunks is read to its last chunk by index, and a truncated result is an error. Each calling thread has its own HTTP session, and the Entra ID token is refreshed by one thread at a time.
+4. **Expose views, not tables.** `v_catalog_items` (no payload), `v_sources` (with the latest `ardoq_pending`) and `v_sync_runs` are the only objects granted to consumers. Definitions are refreshed with `ALTER VIEW ... AS`, which keeps grants. Setup never alters an existing table, so a column change needs a migration.
+5. **Follow the schedule.** Publishing is the last step of every run.
+   - In continuous mode the views refresh after each 00, 06, 12 and 18 UTC slot, so data is under 12 h old while runs stay within NFR-SLO-01. On-demand runs refresh them too.
+   - A run that fails before publishing leaves the previous slot's rows in place.
+   - A source whose Ardoq push failed is still published, with its lag visible in `ardoq_pending`.
+6. **Isolate failures.** Each source is independent. A failure keeps that source's previous rows and is audited as `unity_catalog.publish.failure`; success is audited as `unity_catalog.publish.success`. A source's items are loaded first and its `sync_runs` row, a `MERGE` keyed by run and source, is written after them, so a run in `sync_runs` always has its items; a failure of the row alone is audited with `stage=run_record`. Publishing never fails the sync. Publish files are removed at the end of every run.
+7. **Publish the API's read model** ([ADR 0011](adr/0011-complete-the-api-operations.md), `sync/read_model.py`). `ReadModelPublisher` writes four more tables, each read through a `v_` view:
+   - `sync_run_results`: one row per source of each sync, with `request_id`, the items extracted, the upserts and deletes found, stale items and whether the deletion breaker tripped.
+   - `environments`: each Ardoq environment the run pushed to, with its role, host, `drift_status` and last successful push.
+   - `backups`: one row per backup file, keyed by the store's `workspace_key` for the workspace. It is reconciled with the volume after every backup, so expired backups disappear (100 IDs per `DELETE`) and missed ones are caught up.
+   - `evidence`: every evidence envelope up to 16 MiB, stored as written (compact JSON), with its category, digest and whether it is signed. It is reconciled from the newest published envelope, less a day. An envelope that is not published (too large, unreadable, not an envelope, or a threat intelligence envelope in which two intel objects share a key) is audited as `read_model.evidence.skipped`, because the API then goes on serving the one before it.
+
+   Rows load with `MERGE ... USING read_files(...)`, so a repeated publish adds nothing. A failure is audited as `read_model.publish.failure` and never fails the operation; success as `read_model.publish.success`. Architecture-policy evidence also carries a risk summary (elevated risks and exceptions expiring within 30 days) for the web overview.
+
+---
+
+### 3.9. Canonical Data Model (`ardoq_sync/canonical/`)
+
+Optional, behind `feature.canonical_data_model.enabled`
+([ADR 0015](adr/0015-canonical-data-model-and-provenance.md)). It gives each
+real-world element one enterprise ID across sources, and keeps every source's
+record and key beside it. Five schemas in `UNITY_CATALOG_CATALOG` hold its
+tables, apart from `UNITY_CATALOG_SCHEMA`, which it never reads or writes:
+
+| Layer | Schema (default) | Tables |
+| :--- | :--- | :--- |
+| Bronze | `01_bronze_raw` | `<source>_raw`, append-only |
+| Cleansed Silver | `02_silver_cleansed` | `<source>_clean`, `exposures_clean`, `canonical_batches_clean` (every exposure batch loaded, empty ones too, so each source's newest is known), `quarantine_items` |
+| Identity Silver | `02b_silver_identity` | `entity_match_candidates`, `entity_match_exclusions`, `entity_match_keys`, and the work tables `entity_match_scope` and `entity_merge_event_scope`, written once a run so their pages read one table |
+| Canonical Silver | `03_silver_canonical` | `entity_xref`, `entity_merge_history`, `canonical_entity`, `canonical_relationship`, the survivorship snapshot and its quarantine |
+| Gold | `04_gold_architecture` | `dim_entity`, `fact_entity_exposures`, `fact_entity_relationships`, and the `vw_` redirect views |
+
+After Unity Catalog publishing, `SyncManager` hands each accepted source's
+records to `CanonicalPipelineOrchestrator` (`canonical/orchestrator.py`). Tree
+nodes are copied before Entrio renames them; the hand-over also covers
+Entrio's whole stored catalogue and threat-intelligence exposures. With `job`
+execution the sync holds a `CanonicalStager`, which only stages files and
+needs no SQL warehouse. The orchestrator stages
+them under `<DBFS_BASE_PATH>/canonical_stage/`. `CANONICAL_EXECUTION` then
+decides who runs the five tasks: `sync` runs them inside the sync, and `job`
+leaves them to the canonical Lakeflow job (`infra/terraform/databricks.tf`).
+That job's file-arrival trigger starts it, and each step is
+`ardoq-sync --operation canonical_*`. The job and its pipeline run as a service
+principal of their own, on a warehouse of their own. That identity owns the
+five layers and cannot read API Management, so each step reads its settings
+from the job cluster's environment (`canonical/settings.py`):
+
+1. **Cleanse** (`bronze_silver.py`): Bronze once per run, typed and
+   deduplicated cleansed rows, exposures, quarantine with a `failure_reason`,
+   and 35-day retention.
+2. **Identity** (`identity_resolution.py`, `identity_clustering.py`):
+   - match rules from `CANONICAL_MATCH_REGISTRY`;
+   - entity classes (`classification.py`) that keep risk, reference-pattern
+     and knowledge-base records out of every match;
+   - steward exclusions;
+   - a union-find that keeps the least existing ID;
+   - `MERGE` and `SPLIT` events;
+   - one stateful `MERGE` into `entity_xref`.
+3. **Tombstones** (`tombstone.py`): retired IDs `MERGED` with redirect chains
+   collapsed, `STALE` after 7 days absent, never deleted.
+4. **Survivorship** (`survivorship.py`, `dlt_pipeline.py`):
+   - each attribute is won by the first source in `CANONICAL_SURVIVORSHIP_REGISTRY`
+     order that holds a value, and `_attr_provenance` names that source;
+   - the snapshot is computed on the SQL warehouse or by a Lakeflow pipeline;
+   - expectations quarantine the rows they drop.
+5. **Gold** (`gold_reconciliation.py`):
+   - a type 2 `dim_entity`;
+   - facts that keep the original enterprise ID and reconcile the current one
+     through the merge history;
+   - views that compute the same `COALESCE` on read;
+   - comments on every relation and column, `canonical_entity_pk` and the facts'
+     `NORELY` foreign keys, and the governed metric views (ADR 0019);
+   - the data quality views of `data_quality.py`, `dq_dimensions.py` and
+     `dq_exceptions.py`, read, audited as `data_quality.evaluated` and signed as
+     `canonical_data_quality` evidence with the canonical model's own key (ADR 0020,
+     ADR 0021), exception counts by anomaly code and dimension included (ADR 0023);
+   - `fact_data_quality_exceptions`, rewritten once a run after the views with
+     `INSERT OVERWRITE`; `vw_data_quality_exceptions` reads it, so an API page
+     scans one table, not every cleansed table;
+   - the TBM cost fact of `finops.py`, each cost row allocated to the entity of its
+     CI, cloud resource or dog-tag, or kept unallocated (ADR 0023).
+
+ServiceNow is a source like the others (ADR 0022). A Discovery CI and the
+resource it names are one entity by `EXACT_NATURAL_KEY`; `EXACT_DOG_TAG` joins an
+application or product only to the records whose own key it is, and every record
+that merely carries a tag is related to it (`REALIZED_BY`, `SUPPORTED_BY`,
+`STANDARDIZED_ON`, in `relationships.py`). Each entity's CSDM class and domain
+come from `csdm.py`, the same in SQL and Python.
+
+AI systems are entities like the others (ADR 0030). `canonical/ai_governance.py`
+holds what makes a record or an entity an AI one, the vocabulary of the four
+survived attributes (`ai_risk_tier`, `ai_approval_status`, `ai_model_family`,
+`ai_hosting_type`), the predicates of the three AI findings and the Gold view
+`vw_ai_governance_current`, which `mv_ai_governance_posture` reads. On the
+architecture side, `architecture/aigf_controls.py` pins the FINOS AIGF release,
+`architecture/ai_governance.py` validates an element's `aiGovernance`, and
+`architecture/ai_policy.py` is the `ai-governance` rule; all three read only the
+parsed model. The API and the MCP server see AI only through the Gold and
+evidence views.
+
+Assets, licences and vulnerabilities are attributes of the entity, not entities
+of their own (ADR 0032). `canonical/exposure_and_assets.py` holds the twelve
+attributes, added to an existing `canonical_entity` by `ALTER TABLE`, their
+vocabularies and quarantine rules, the six findings' predicates and the Gold
+views `vw_it_asset_lifecycle_current` and `vw_vr_exposure_current`, which the
+two metric views read. A hardware serial number (`utils/serial_numbers.py`, the
+same rule in SQL through `identity_keys.py`) is a natural key, so the CMDB's
+record of a server and the Ansible record of the same machine resolve to one
+entity. The five `vr_*` columns are left out of `dim_entity`'s row hash, so a
+count that moves with a scan opens no version.
+
+Where a workload is active is an attribute too, and its history is a ledger
+(ADR 0033). `canonical/site_rotation.py` appends to `fact_app_active_placement`
+and `fact_app_site_rotations` in Task 5, after the entity table is settled:
+it reads the newest batch's active workloads by application, compares each
+application with the last earlier batch that held it
+(`canonical/site_rotation_moves.py`), signs the moves and the soaks it froze as
+`site_rotation` envelopes and only then writes rows, the placement rows last, so
+a batch that fails part-way is done again whole. The canonical key signs them;
+without it, or without an evidence store, neither ledger is written.
+`canonical/site_rotation_views.py` holds the three views and the findings'
+predicates. `active_state`, `hosting_site` and `hosting_unit` are left out of
+`dim_entity`'s row hash, so a failover opens no version. The sync reads
+`vw_app_site_rotation_compliance` by name (`sync/rotation_posture.py`) and the
+API names the two views it serves itself (`api/service/site_rotations.py`):
+neither imports the canonical package.
+
+Every statement takes table names through `IDENTIFIER(:name)` and values as
+parameters. The tables that consumers follow incrementally have Change Data
+Feed, and each task fails at setup when one of its own lacks it. Consumers
+read only the four redirect views and the four data quality views; the API
+identity reads `vw_data_quality_exceptions` alone. Stewards write only
+`entity_match_exclusions`.
+
+## 4. Design Principles
+
+How the code is divided, and what each division buys:
+
+- **Single Responsibility Principle (SRP):**
+  - `settings_sources.py` only handles credential retrieval. `setting_parsers.py` names and parses the settings, `engine_settings.py` builds them into one immutable `EngineSettings` that the entry point passes to what it constructs, and `config.py` is the `Config` facade over the value in force, for code that is not handed any (ADR 0027).
+  - `DatabricksStore` only manages file I/O under the configured storage path.
+  - `LifecycleOrchestrator` only handles delta calculations.
+  - `ArdoqModelMapper` only structures payloads into Ardoq Batch operations.
+- **Open/Closed Principle (OCP):** The `SourceConnector` base class defines a standard interface, allowing developers to write new connectors (e.g., OCI, GCP, Ansible) without modifying the orchestrator core.
+- **Liskov Substitution Principle (LSP):** Every class inheriting from `SourceConnector` can run in the `SyncManager` pool without changes to the orchestrator.
+- **Dependency Inversion (DIP):** Major components depend on abstractions. `SyncManager` does not instantiate specific cloud APIs directly; it acts on list collections of the `SourceConnector` interface, and it is handed its configuration: the entry point builds one immutable `EngineSettings` per run and passes it to the manager, which passes it to the clients, the mapper, the publishers and the connectors (ADR 0027). The `Config` facade serves only code that is handed none. `SyncManager`, `ArdoqMultiClient` and the CLI read flags through the `FeatureFlags` protocol, which `FeatureFlagClient` implements for LaunchDarkly.
+- **API layering:** the API's gateway middleware, core mechanisms and domain routers are separate packages. Routers depend on `Repository` and `OffsetRepository` protocols and on an injected `ServiceContainer`, not on concrete stores.
+- **Static Typing:** The package passes mypy's strict flag set, and the whole repository passes pyright (the Pylance engine) at the strict level, both enforced in CI and pre-commit. Decoded JSON is narrowed through the type guards in `utils/json_types.py`, and dependencies that ship no type information get a stub under `typings/`.
+
+---
+
+## 5. Security Controls
+
+These controls apply across the service:
+
+### 5.1. SSRF (Server-Side Request Forgery) Protection
+> [!IMPORTANT]
+> Because this sync module executes inside an enterprise boundary, an attacker with configuration access could manipulate URLs to perform internal port scans or metadata extraction attacks.
+
+The `validate_url` utility in `utils/security.py` blocks SSRF attacks by:
+1. Accepting `https` only, and parsing the target URL host.
+2. Hard-blocking loopback entries: `localhost`, `127.0.0.1`, `::1`, and `0.0.0.0`, ignoring case and a trailing dot (`localhost.` resolves to the same host).
+3. Validating the IP address using Python's `ipaddress` module and rejecting any private, link-local, loopback, reserved, multicast or unspecified address, including IPv4-mapped IPv6 forms.
+4. Rejecting IPv4 literals in any notation other than dotted-quad. The system resolver accepts integer, hex, octal and short forms (`2130706433`, `0x7f000001`, `017700000001`, `127.1`) that all mean 127.0.0.1 but that `ipaddress` does not parse; any host `socket.inet_aton` accepts must therefore be in canonical form before it is range-checked.
+5. Hard-blocking embedded credentials (e.g., `https://user:password@domain.com`) to prevent leakage of credentials in transit or logs.
+6. Rejecting names under `.localhost`, `.local` and `.internal`, which resolve only inside a private network (loopback aliases, multicast DNS, private-use zones and Kubernetes services).
+
+Address literals and those name suffixes are checked. Any other DNS name that
+resolves to an internal address passes, because resolving at validation time
+would not bind the later request (DNS rebinding); network egress rules are the
+control for that case. A source that is reachable only over plain HTTP or by an
+internal name needs a TLS endpoint with a public name in front of it.
+
+### 5.2. Path Traversal
+To prevent directory traversal attacks that try to read sensitive host files:
+- **Storage Protection:** `DatabricksStore._resolve_within_base` resolves every path with `os.path.realpath` and requires it to equal the base directory or start with the base plus a path separator, so a sibling such as `<base>-evil` is also rejected:
+  ```python
+  resolved = os.path.realpath(path)
+  if resolved != self._base_real and not resolved.startswith(self._base_real + os.sep):
+      raise SecurityError(...)
+  ```
+- **URL Protection:** `validate_url` rejects any URL path containing parent directory markers (`..`), including percent-encoded and double-encoded forms such as `%2e%2e` and `%252e%252e`.
+
+### 5.3. APIM Named Values and Secrets
+- **APIM Integration:** All secrets are read from **Azure API Management (APIM)** named values at runtime through `DefaultAzureCredential`.
+- **Least privilege:** The identity needs only `Microsoft.ApiManagement/service/namedValues/read` and `.../namedValues/listValue/action`; the built-in reader role cannot read secret values (see the configuration guide).
+- **Fail closed:** Errors are classified by Azure SDK exception type. Only a named value API Management does not hold (404) may fall back to a default. A credential failure or a 401/403 stops the run and is audited as `secrets.access.denied`; throttling, a server error or a timeout stops it too, because a default in place of a value that exists would change the schedule owner, the Ardoq environments, the registries or the evidence signing key. Connector factories and connector discovery let those failures through instead of dropping the source.
+- **No plaintext on disk:** Credentials and tokens are never written to disk or configuration files.
+- **File permissions:** Temporary and state files are restricted to `0o600`, and evidence to `0o400`, where the storage supports POSIX permissions. Unity Catalog volumes may not; there, access is governed by Unity Catalog privileges.
+- **Bootstrapping a new environment:** `scripts/bootstrap_platform.py`, with its parameter schema in `_bootstrap_validators.py`, `_bootstrap_fields.py`, `_bootstrap_runtime_fields.py`, `_bootstrap_servicenow_fields.py` and `_bootstrap_schema.py` and its artefacts and connectivity checks in `_bootstrap_artefacts.py` beside it, generates the named values as an ARM template in which every secret is a Key Vault reference, so no secret value passes through the script, its parameter file or its output. It never asks for a secret value, resolves every output path with `os.path.realpath` inside the target directory, and checks Ardoq connectivity only with a token read from `ARDOQ_API_TOKEN_<priority>` for that call, with redirects refused (ADR 0013, Runbook 00).
+
+### 5.4. Hashed State Integrity (HMAC-SHA256)
+- **Content fingerprints:** Catalogue diffs compare a SHA-256 digest of each item, cut to 64 bits, with its identity keys left out; alert IDs fall back to a SHA-256 digest. Neither is keyed, and neither signs `sync_state.json`, so the state file is not tamper-evident. `HMAC_SALT_KEY` signs threat-intelligence and drift evidence (5.9).
+- **Credentials redacted:** a value whose key names a credential (`password`, `secret`, `token`, `api_key`, `private_key`, `connection_string` and similar, or a name ending in one) is written as `***REDACTED***` to Bronze, quarantine, the cleansed tables, the Unity Catalog payload and the raw extraction files. Change detection still uses the value as read.
+
+### 5.5. String Sanitization and Log Injection
+- **Control Character Stripping:** The `sanitize_for_log` and `sanitize_dict_strings` functions remove control characters matching `[\x00-\x1f\x7f]` to prevent log injection or console manipulation.
+- **String Capping:** String inputs are automatically truncated to standard maximum lengths (`MAX_STRING_LENGTH = 1024`) to guard against buffer or memory exhaustion vectors.
+- **Owner email validation:** The mapper accepts an owner value only if it matches a pragmatic subset of RFC 5322, so free text never reaches an Ardoq owner field:
+  ```python
+  re.match(r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$", owner_val)
+  ```
+
+### 5.6. HTTP Transport Protections
+The HTTP session built by `create_session_with_retries` hardens the outbound transport:
+- **TLS Verification Enforced:** `verify = True` keeps certificate validation active on every request.
+- **HTTPS only:** the plain-HTTP adapter `requests` mounts by default is removed, so no request and no redirect can leave TLS.
+- **No redirects:** `max_redirects = 0`, so a redirect raises `requests.TooManyRedirects`. A redirect target has not passed `validate_url`, and `requests` strips only the `Authorization` header on a cross-origin redirect, so the API keys connectors send as custom headers would follow one.
+- **One session per thread:** `PerThreadSession` hands each calling thread its own session, because a `requests.Session` is not thread-safe; the SQL warehouse and Databricks Jobs clients use it.
+- **Bounded Retries:** three attempts with exponential backoff on `429` and `5xx`, honouring
+  `Retry-After`.
+- **POST is retried only where that is safe** (`PostRetry`). By default it is not:
+  retrying an Ardoq batch that contains delete operations could apply them twice against a
+  response that in fact succeeded server-side. POSTs that only read or carry an idempotency
+  key (Sentinel queries, IriusRisk query endpoints, Databricks `run-now`) are retried as GET
+  is (`IDEMPOTENT`). SQL statements are retried only on `429` and `503` and never after a
+  read error, when the warehouse may have run them (`UNPROCESSED`). The VMware session
+  request is not retried.
+
+> **Note:** earlier revisions attached `X-Frame-Options`, `Strict-Transport-Security`,
+> `X-Content-Type-Options` and `Cache-Control` to every outbound request. Those are HTTP
+> *response* headers -- a server sends them to a browser. Sending them on a client request
+> has no security effect, and they have been removed.
+
+### 5.7. Query and Filter Injection
+Threat-intel lookups embed values in provider queries, so only constrained values are embedded:
+- **GTI search filters** contain only technology names matching a restricted character set (no quotes, colons, parentheses) or exact CVE IDs; both are re-validated in the client immediately before use. GTI collection and profile IDs pass `validate_id` and are URL-quoted before they enter a path.
+- **Sentinel KQL** interpolates only validated CVE IDs, STIX IDs and integers, rendered as JSON string literals inside `dynamic([...])`. Feed content and configuration cannot alter the query.
+- **Databricks SQL** binds every value, including source IDs and file paths, as a named parameter, and every table or view name through `IDENTIFIER(:name)`. View bodies cannot hold parameters, so the catalog and schema names they embed must match `^[a-z_][a-z0-9_]{0,254}$` and are backtick-quoted. The workspace URL must be HTTPS on `*.azuredatabricks.net`, and the warehouse and statement IDs are checked against strict patterns before they enter a URL.
+- **GitHub workflow commands** emitted by the exposure check escape `%`, `\r` and `\n`, so feed text cannot inject a second annotation or command. The pull-request description reaches the risk-link policy through an environment variable, never through shell interpolation.
+
+### 5.8. Threat-Intelligence Data Handling
+- **TLP:** Sentinel objects marked TLP:RED are withheld before anything reaches Ardoq; the withheld count is audit-logged (`sentinel.tlp.withheld`).
+- **Data minimisation:** raw indicators (IPs, domains, hashes) are never requested. Only the technology names and CVE IDs declared in manifests are sent to GTI.
+- **Untrusted content:** provider text is stripped of control characters and length-capped when an `IntelObject` is built; malformed objects and rows are skipped with a warning.
+- **Bounded consumption:** GTI requests per run are capped by `GTI_REQUEST_BUDGET`, the technologies and CVE IDs one enrichment looks up by `THREAT_INTEL_MAX_TECHNOLOGIES` and `THREAT_INTEL_MAX_CVES` and the exposure rows of one tree by 100,000 (the rest is reported as capped, and what was found is still staged), a ServiceNow table by 1,000 pages or, where it holds a row for each install or finding and is read a page at a time, 20,000, Sentinel rows by `take`, and the exposure-check snapshot by a 20 MiB read limit.
+- **Vulnerability Response data:** what ServiceNow says about an entity's open vulnerabilities is threat information too. The `vr_*` attributes, their provenance and the two Vulnerability Response findings reach only a caller holding `intel.read`, on the API and through the MCP tools alike, and a search summary never carries them (ADR 0032).
+
+### 5.9. Evidence Integrity
+- Envelopes carry a SHA-256 digest of the canonical JSON content and an HMAC-SHA256 signature keyed with `HMAC_SALT_KEY`; verification uses constant-time comparison.
+- Files are created with `O_EXCL` inside the DBFS base path, made read-only, and removed if a write fails part-way, so a partial file is never left to fail verification later.
+- Pull-request jobs check the digest only and never receive the key; signature checks run in trusted jobs. WORM retention is a storage-account control (Jira EA-505).
+
+### 5.10. Logging, Audit and Log Forwarding
+- **Naming.** Every class logs through `logging.getLogger(f"{__name__}.ClassName")`; module-level functions use `logging.getLogger(__name__)`. The CLI names its logger `ardoq_sync.main` explicitly, because `python -m` sets `__name__` to `__main__`.
+- **Messages.** Use %-style arguments, never f-strings, and pass external values through `sanitize_for_log`, including exception objects, whose text often comes from remote APIs. Log text is ASCII only. `tests/test_logging_conventions.py` enforces the logger names, the %-style arguments and sanitised exceptions, including in messages built before they are logged; other external values are sanitised by convention and checked in review.
+- **Audit events.** Classes create `self._audit = AuditLogger("ClassName")` once and emit dotted lowercase events such as `migration.purge.start` or `evidence.written`. Every destructive or security-relevant action is audited: migrations, restores, backups, state resets, evidence writes, secrets verification, APIM access denials, threat-intel provider errors and TLP withholding. Each sync emits `run.start` and then `run.complete` or, if it raises, `run.failure`, all carrying one `run_id`. The same ID is the evidence envelope's `runId` and the `run_id` of the run's Unity Catalog `sync_runs` rows, so the three can be joined. Policy failures emit `policy.violation` with a `policy` field: `risk-mitigation` when a manifest's risk breaks the mitigation policy, `pr-risk-link` when a pull request fails the risk-link check, the rule name (for example `nfr-resiliency`) for a policy-engine error, `policy-config` for an invalid `policies/` file, and `architecture-load` when a changed source fails to load in the pull-request gate. Other events from this work: `lifecycle.deletion_breaker.tripped`, `drift.report` and `cross_workspace_links.reconciled`. Module functions create their audit logger once at module level.
+- **Event catalogue.** Every event the code emits, checked against `src/` by `tests/test_logging_conventions.py`:
+
+  | Event | Emitted by | When |
+  |---|---|---|
+  | `run.start`, `run.complete`, `run.failure` | `sync/manager.py` | A sync starts, finishes, or raises; all carry `run_id`, `run.start` also carries `request_id` and `sources` for an API-requested or filtered run, and `run.complete` carries `connectors` and `failed_sources` (comma-separated, or `none`) |
+  | `lifecycle.deletion_breaker.tripped` | `sync/lifecycle.py` | Newly missing items exceed 20% of a source's active items |
+  | `cross_workspace_links.reconciled` | `sync/client.py` | Repository, threat-model, runtime or threat-engine links reconciled in one environment |
+  | `ardoq.component.deleted`, `ardoq.reference.deleted`, `ardoq.workspace.deleted` | `sync/client.py` | Every deletion the platform makes, once per item and environment: `environment` (host), `workspace_id`, `item`, `reason` (`sync`, `orphan`, `catalog_gc`, `stale_link`, `purge`, `restore`, `workspace_delete`) and `trigger` (`automatic` or `operator`) |
+  | `ardoq.readiness.completed`, `ardoq.readiness.failed` | `sync/ardoq_readiness.py` | A readiness check of the Ardoq environments against the use-case blueprint signed its result: `run_id`, `environments`, `checks`, `gaps` and the count of each status; or, run after a sync's pushes, failed and left the sync's result unchanged: `run_id`, `error` (the exception's type) (ADR 0031) |
+  | `posture.failed` | `sync/posture.py`, `sync/rotation_posture.py` | A posture (dog-tag status, AI governance posture, AI declarations or drift status) could not be worked out for a source's tree, or the rotation compliance view could not be read for the run (`tree_source` is then `all` and `posture` is `rotation posture`); no node is given it, and the mapper keeps the values Ardoq holds for its fields rather than empty them: `tree_source`, `posture`, `error` (the exception's type) (ADR 0031, ADR 0033) |
+  | `aligner.orphans.marked`, `aligner.deletion_breaker.tripped` | `sync/aligner.py` | A source's orphans marked and due for deletion; orphan deletion withheld because more than 20% of the source's own components went missing in one run |
+  | `aligner.foreign_names.qualified` | `sync/aligner.py` | Tree nodes pushed under `<name> (<source>)` because a component of another source, or one made by hand, already held their name |
+  | `ardoq.calm.renamed` | `sync/calm_identity.py` | A component of a FINOS CALM source renamed in place because its `unique-id` moved to a new name, once per component and environment: `environment` (host), `workspace_id`, `item` (the component ID) and `name` (the new name) (ADR 0029) |
+  | `ardoq.calm.foreign_carrier` | `sync/calm_identity.py` | Components of another source, or made by hand, that carry a `unique-id` this source pushes; they are logged and left untouched: `environment`, `workspace_id`, `count` |
+  | `ardoq.calm.name_taken_over` | `sync/calm_identity.py` | CALM elements whose name a component of the same source keeps while carrying another `unique-id` (one the model still declares, or one no exchange could free); the upsert by name takes that component over: `environment`, `workspace_id`, `count` |
+  | `aligner.calm_rename.failed` | `sync/aligner.py` | The in-place rename of a CALM tree's components failed in the primary environment, or a pending rename could not be planned because the workspace's field model could not be read; the tree is not pushed this run and its orphan marks are kept, so nothing is created or deleted by name in its place: `workspace_id` |
+  | `aligner.orphans.accepted`, `aligner.orphans.acceptance_cancelled` | `main.py` | An operator accepted what a tripped deletion breaker held back (`--operation accept_orphans`): `workspace_id`, `source`, `accepted` (the aligner's components), `accepted_items` (the catalogue items of the lifecycle breaker), `trigger` (`operator`); or the acceptance was refused because its confirmation did not match |
+  | `policy.violation` | `connectors/architecture_as_code.py`, `architecture/pr_policy.py` | A risk, policy-engine, policy-file, load or risk-link failure, or changed paths outside the working tree (`changed-paths`) |
+  | `policy.pattern_conformance.evaluated` | `architecture/policy_engine.py` | A solution declaring `implementsPattern` was evaluated: `solution`, `pattern`, `status` (`Compliant`, `Non-Compliant` or `Exempt`), `violations`, `waived` |
+  | `drift.report` | `architecture/drift.py` | Drift metrics published |
+  | `evidence.written` | `store/databricks.py` | A signed evidence envelope is written |
+  | `state.reset` | `store/databricks.py` | Sync state and stored catalogues reset so the next run pushes every item again; queued deletions, stale markers, orphan marks and the archive record are kept |
+  | `run.restore_pending` | `sync/manager.py` | Sources were left out of a run because a phased restore of their workspace started and has not finished: `run_id`, `sources` |
+  | `run.native_catalog.failure` | `sync/manager.py` | A catalogue a connector keeps natively in Delta could not be written after the pushes; the alert ids of the run are not recorded, so the next run reads the same alerts again: `run_id`, `catalogs` |
+  | `canonical.schema.unreadable` | `canonical/statements.py` | The information schema showed no column of a canonical table the task had just created, so the table's columns could not be checked against the release's: `catalog`, `schema`, `table` |
+  | `state.merged` | `sync/manager.py` | The sync state changed on disk while a run was going (an `accept_orphans` or an archive record); the run saved its state joined with those changes: `run_id`, `keys` |
+  | `store.orphans.swept` | `store/databricks.py` | A sync run removed temporary files, publish folders or uncommitted staging folders a stopped process left on the volume more than a day earlier: `removed` |
+  | `state.corrupt` | `store/databricks.py` | The sync state file is not valid JSON or not a JSON object; the run stops, a copy is kept as `sync_state.json.corrupt`, and a state reset starts over; carries the `problem` |
+  | `threat_intel.enrich.complete`, `threat_intel.provider.error` | `intel/enricher.py` | Enrichment finished; a provider failed and was skipped |
+  | `gti.threat_profile.read` | `intel/gti.py` | Recommendations read from a GTI threat profile |
+  | `sentinel.tlp.withheld` | `intel/sentinel.py` | TLP:RED objects withheld from a query result |
+  | `unity_catalog.publish.success`, `unity_catalog.publish.failure` | `sync/unity_catalog.py` | A Unity Catalog publish finished or failed |
+  | `unity_catalog.publish.run_records_batch_failure` | `sync/unity_catalog.py` | The one `MERGE` that writes the `sync_runs` rows of every loaded source failed: `run_id`, `sources`, `reason` (the error's class) and `retried_each`, true when each source's row was then written on its own |
+  | `unity_catalog.semantics.applied`, `unity_catalog.semantics.failure` | `store/uc_semantics.py` | A view, table or metric view was given its comments, informational keys or YAML because its `ardoq_sync.semantics_sha256` fingerprint changed, with the `relation` and its `kind` (`VIEW`, `TABLE` or `METRIC_VIEW`); or applying them failed, with `what` (`comments` or `metric view`) and the error type. Never fails the publish or task it describes |
+  | `read_model.publish.success`, `read_model.publish.failure` | `sync/read_model.py` | The API's read model (backups, evidence, run results, environments) was published to Unity Catalog, or a table's publish failed; both carry `table` |
+  | `read_model.evidence.skipped` | `sync/read_model.py` | An evidence envelope was left out of the read model, so the API keeps serving the one before it; carries the `file` and the `reason` (the error type, `NotAnEnvelope`, `DuplicateIntelKey`, `IntelKeyNotText` or `ExceedsInlineResult`) |
+  | `canonical.ingest.success`, `canonical.ingest.failure` | `canonical/bronze_silver.py` | One source's records of one run reached the canonical Bronze, quarantine and cleansed Silver tables, with the counts and whether Bronze was appended; or the ingest failed, with the `stage` (`validate`, `prepare`, `setup`, `bronze`, `quarantine`, `silver`) and the error type |
+  | `canonical.cleanse.quarantined` | `canonical/bronze_silver.py` | Records of a source's run were quarantined; carries the count per `failure_reason` |
+  | `canonical.exposures.success`, `canonical.exposures.failure` | `canonical/bronze_silver.py` | One source's threat-intelligence exposures of one run replaced its rows in `exposures_clean`, with the count kept and the count skipped for naming no component, key or known provider; or the load failed, with its `stage` |
+  | `canonical.finops.success`, `canonical.finops.failure` | `canonical/finops.py` | One source's TBM cost rows of one run replaced its rows in `finops_costs_clean`, with the counts cleansed and quarantined and the quarantine `reasons` (such as `INVALID_CURRENCY=2`); or the load failed, with its `stage` (ADR 0023) |
+  | `canonical.cleanse.retention` | `canonical/bronze_silver.py`, `canonical/finops.py` | Rows of runs older than 35 days were deleted from a Bronze table, `quarantine_items`, a cleansed table, `exposures_clean` or `canonical_batches_clean`, or cost rows past their 400 days; carries the table, the cutoff and the rows deleted, which is null when the warehouse answered no count |
+  | `canonical.cleanse.retention_failure` | `canonical/bronze_silver.py`, `canonical/orchestrator.py` | Retention failed: for one table (`table` and the error's `reason`), after which the other tables are still cleared, or as a whole after Task 1 (`reason`); the batches loaded stand and Tasks 2 to 5 run on them, and retention runs again next time |
+  | `canonical.identity.success`, `canonical.identity.failure` | `canonical/identity_resolution.py` | A run's identity resolution wrote its candidates' outcomes, its `MERGE` and `SPLIT` events and the crosswalk, with the counts and the number of steward exclusions; or it failed, with the `stage` (`validate`, `setup`, `candidates`, `read`, `cluster`, `write`) and the error type |
+  | `canonical.identity.bound_exceeded`, `canonical.identity.block_skipped`, `canonical.identity.id_collision` | `canonical/identity_resolution.py` | More candidates, exclusions or records than the bound (the run fails); match keys shared by too many records to join anything, per rule; minted IDs already held by another record, which were minted again |
+  | `canonical.tombstone.success`, `canonical.tombstone.failure` | `canonical/tombstone.py` | Canonical statuses and collapsed redirects written, with the merged IDs and chains collapsed; or the sync failed, with its `stage`, before writing anything |
+  | `canonical.survivorship.success`, `canonical.survivorship.failure` | `canonical/survivorship.py` | Survived attributes and `_attr_provenance` applied to `canonical_entity` and the canonical relationships refreshed, with the `mode` (`warehouse` or `pipeline`); or the publish failed, with the `stage` (`validate`, `setup`, `snapshot`, `quarantine`, `entities`, `relationships`) and the error type |
+  | `canonical.gold.success`, `canonical.gold.failure` | `canonical/gold_reconciliation.py` | Task 5 kept `dim_entity` and the Gold facts in step with the canonical layer, reconciled their current enterprise IDs through the recent merge history and refreshed the three redirect views, with the history watermark it reached; or it failed, with the `stage` (`validate`, `setup`, `watermark`, `dimension`, `exposures`, `relationships`, `reconcile`, `retention`, `views`, `log`) and the error type |
+  | `canonical.survivorship.evolved`, `canonical.gold.evolved` | `canonical/survivorship.py`, `canonical/gold_reconciliation.py` | A table created by an earlier release lacked attributes added since, such as the dog-tag, CSDM and TBM columns, and `ALTER TABLE ... ADD COLUMNS` added them; with the `table` and the `columns` added (ADR 0022) |
+  | `canonical.rotation.recorded`, `canonical.rotation.skipped` | `canonical/site_rotation.py` | Task 5 recorded a batch in the placement and rotation ledgers: `run_id`, the `applications` placed, the `rotations` written, the `envelopes` signed, the soaks `frozen` and the rotations `confirmed`; or it left the ledgers as they were, with the `reason`: `unsigned` (no canonical signing key or evidence store is set, so no rotation could be proved) or `late` (a later batch was already placed, and placement is read from the entities as they are now) (ADR 0033) |
+  | `data_quality.evaluated` | `canonical/data_quality.py` | Task 5 read its data quality views: `sources`, `overall_dq_score` and each of `completeness_pct`, `validity_pct`, `uniqueness_pct`, `consistency_pct`, `accuracy_pct` and `timeliness_pct` averaged over sources, the `active_entities`, `missing_owner_entities`, `unclassified_entities` and `incomplete_entities`, and the run's `quarantined` records with their `reasons`. A failed read is logged and never fails Task 5 |
+  | `canonical.publish.success`, `canonical.publish.failure` | `canonical/orchestrator.py`, `sync/manager.py` | After Unity Catalog publishing, a sync staged its accepted sources' records for the canonical model and, in `sync` execution, ran Tasks 1 to 5, with the `execution`, files staged and tasks run; or staging or a task failed, with the `stage` (`stage`, the task, or `unexpected`) and the reason. Never fails the sync |
+  | `canonical.stage.refused` | `canonical/orchestrator.py` | A source outside the canonical allowlist was not staged |
+  | `canonical.stage.unmarked_batch` | `store/stage_batches.py` | A staged batch folder holds no commit marker, as one whose writer died does, so none of its files is loaded; the folder is removed once it is a day old: `batch_id` |
+  | `canonical.task.start`, `canonical.task.success`, `canonical.task.failure` | `canonical/orchestrator.py` | One canonical task ran, from the sync or as a step of the canonical job (`--operation canonical_*`), with its `task` and run ID; Task 1 adds the staged files it `loaded` and those `left` for a later run; a failure carries the `stage` |
+  | `backup.start`, `backup.workspaces_found`, `backup.workspace_success`, `backup.workspace_failure`, `backup.complete`, `backup.failure` | `sync/backup.py` | Workspace backup progress |
+  | `cleanup.run`, `cleanup.complete` | `sync/backup.py` | Expired backup chains removed under the retention period |
+  | `restore.start`, `restore.success`, `restore.failure`, `restore.phase` | `sync/backup.py` | A workspace restore; a restore too large for one request audits each phase it sent, with its name and operation count |
+  | `restore.cancelled` | `main.py` | A non-interactive restore (`--operation restore`) whose confirmation does not match |
+  | `migration.archive.complete`, `migration.archive.failure` | `migration.py` | A workspace archived before a destructive operation |
+  | `migration.<action>.start`, `migration.<action>.success`, `migration.<action>.failure`, `migration.<action>.cancelled`, `migration.<action>.skipped` | `migration.py` | A purge or delete (`<action>` is `purge` or `delete`), per environment with an `environment` field; an archive failure is a `failure` and that environment is left unchanged; `skipped` is a lower environment that lacks the workspace |
+  | `migration.purge.cancelled`, `migration.delete.cancelled` | `migration.py` | A non-interactive purge or delete (`--operation purge` or `delete`) whose confirmation does not match |
+  | `iriusrisk.migrate.start`, `iriusrisk.migrate.complete` | `main.py` | The IriusRisk threat-library migration |
+  | `connector.discovery.failure` | `sync/connector_discovery.py` | A connector module could not be imported or its factory raised an unexpected error; carries `module` or `connector` and `reason` |
+  | `intel_enrichment.start`, `intel_enrichment.complete`, `intel_enrichment.failure` | `sync/manager.py` | A threat-intel enrichment run (`--operation intel_enrich`); all carry `run_id`, and `start` carries the providers and `request_id` |
+  | `scheduler.continuous.refused` | `main.py` | `--continuous` stopped because `SYNC_SCHEDULE_OWNER` hands the schedule to the Databricks sync job |
+  | `secrets.verify.start`, `secrets.verify.complete`, `secrets.verify.failure` | `main.py` | `--verify-secrets` |
+  | `secrets.access.denied` | `settings_sources.py` | APIM refused the Azure identity (401 or 403) |
+  | `gateway.auth.denied`, `gateway.rate_limit.exceeded` | `api/gateway/` | A token was refused; a caller exceeded its rate limit |
+  | `api.authorization.denied` | `api/service/authorization.py` | A caller lacked a scope or the destructive-operation confirmation |
+  | `idempotency.key.reused` | `api/core/idempotency.py` | An idempotency key was reused with a different payload |
+  | `sync_run.requested`, `source_resync.requested`, `job.cancellation.requested` | `api/service/` | A sync, resync or cancellation requested through the API |
+  | `workspace.<action>.requested` | `api/service/operations.py` | A workspace purge, deletion, restore, backup or archive requested through the API (`<action>` is `purge`, `deletion`, `restore`, `backup` or `archive`); carries `destructive` |
+  | `iriusrisk_migration.requested`, `intel_enrichment.requested` | `api/service/operations.py` | An IriusRisk library migration or threat-intel enrichment requested through the API |
+  | `job.completed`, `job.failed`, `job.cancelled` | `api/core/jobs.py` | An API job finished; `job.failed` carries `code`, `unsupported-job-type` when no handler exists for the job's type |
+
+- **Forwarding.** `CriblLogHandler` (`utils/cribl.py`) ships records to a Cribl Stream HTTP/S (Bulk API) Source as gzipped NDJSON. It never blocks callers, retries only when Cribl cannot have accepted a batch, refuses redirects, does not forward its own or the HTTP stack's records (a handler filter, which runs before the handler lock is taken, so shutdown cannot deadlock with the sending thread), and sends exceptions as type and message without tracebacks. Audit events arrive as structured fields under sourcetype `ardoq-sync:audit` ([ADR 0006](adr/0006-forward-logs-to-cribl.md)). `ardoq-sync-api` attaches the same handler with `CRIBL_*` settings from its own environment, never from APIM, so API audit events are forwarded too without the API holding the sync's secrets.
+
+### 5.11. Control-Plane API
+- **Authentication.** `JwtVerifier` accepts RS256 only, so `none` and HS256 algorithm-confusion tokens fail. It requires `exp`, `iat`, `iss`, `aud` and `sub`, allows 30 s of clock skew, and resolves keys from the HTTPS JWKS endpoint off the event loop, with a 5 s fetch timeout. PyJWT 2.14 or later is required: it serialises key lookups and refetches the key set for an unknown key ID at most once per 60 s cooldown, so tokens naming made-up key IDs cannot drive fetches. Tokens over 8 KiB are refused before parsing, and tokens are never logged. Denials are audited as `gateway.auth.denied`.
+- **Authorisation.** Scopes come only from the claim shapes Entra ID issues: `scp`, a space-separated string, for delegated tokens and `roles`, a list of strings, for application tokens. A claim in any other shape, or a role that is not a string, grants nothing. Handlers declare scopes through `require_scopes`. Destructive operations need `workspaces.admin` plus a `confirm` value equal to the workspace ID, and only the requester or an admin may cancel a job. Denials are audited as `api.authorization.denied`.
+- **Abuse limits.** Per-caller token buckets (`429` with `Retry-After`, audited as `gateway.rate_limit.exceeded`; a bucket idle for a window is dropped and at most 100,000 are kept, least recently used first out), a 1 MiB body cap, `limit` at most 200, `offset` at most 10 000, at most 100 `in` values, at most five sort keys, and 2 KiB cursors.
+- **Integrity.** Cursors are HMAC-SHA256 signed and bound to the collection, filters and sort that produced them. Idempotency claims and completions use token compare-and-set, so a lapsed request cannot overwrite a newer one. Reusing a key with a different payload is refused and audited (`idempotency.key.reused`).
+- **Untrusted headers.** `X-Request-Id` is reused only if it matches a safe pattern. `X-Forwarded-*` is trusted only from `ARDOQ_API_TRUSTED_PROXIES`.
+- **Error hygiene.** Every error is an RFC 9457 problem with `Cache-Control: no-store`. Unexpected exceptions are logged sanitised, with the request ID, and the client receives a generic `500`. Responses carry `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. The interactive docs are off, and the schema is served only when `ARDOQ_API_EXPOSE_DOCS=true`.
+- **Least privilege.** In production the API's identity holds `CAN_MANAGE_RUN` on the sync job, `CAN_USE` on its own SQL warehouse, `SELECT` on the consumer views (`consumer_views` in `infra/terraform/main.tf`, `v_evidence_ardoq_readiness` among them) and data access to its Redis, and nothing else: no APIM, Ardoq or source credentials, and no stored secret except the cursor-signing key. It can back up and archive only workspaces listed in `ARDOQ_API_WORKSPACE_IDS` or `ARDOQ_API_PURGEABLE_WORKSPACE_IDS`, and purge, delete or restore only those in the second, and Databricks job parameters carry only validated source names, workspace IDs, backup kinds, restore targets, provider names and the job ID; the CLI validates them again. Run state messages and SQL errors are sanitised before they reach a job's `error.detail` or the logs.
+
+---
+
+### 5.12. Read-Only MCP Server
+
+`src/ardoq_sync/mcp/` lets an assistant read the estate through the Model Context Protocol (ADR 0028). It sits on the API's side of the trust boundary and is read-only by construction:
+
+- **What it reads.** Tools over the API's `DataSource` (the Unity Catalog read model, or seeded data in development) and over repositories on the canonical model's Gold views. Findings of drift, policy and exposure are read from the newest signed evidence envelope of each category, in the columns of the `v_evidence_` views.
+- **What it cannot do.** No module of the package imports the sync manager, an Ardoq client, the secrets manager, the store or the Databricks jobs client, and no statement it sends writes; `tests/test_mcp_server.py` fails otherwise. Every tool is listed with `readOnlyHint` true.
+- **Statements.** Gold reads go through `UnityCatalogRepository`: the view is named with `IDENTIFIER(:view)` and every value a caller sends is a bound parameter.
+- **One server, two transports.** `McpServer` keeps no session. `ardoq-sync-mcp` serves it on stdin and stdout, one message per line, at most 1 MiB, with logs on stderr. `POST /api/v1/mcp` serves it on the API only when `ARDOQ_API_EXPOSE_MCP` is true, behind the gateway's authentication and rate limit, with the body bounded and `sync.read` required.
+- **Scopes.** The caller's scopes travel into the tools. Threat exposures need `intel.read`, from the token over HTTP and from `ARDOQ_MCP_ALLOW_EXPOSURES=true` locally.
+- **No dependency.** JSON-RPC 2.0 and the handshake are implemented on the standard library and pydantic.
+
+## 6. Testing Strategy
+
+The suite is the primary guard against regression in a codebase where most defects are
+silent: a malformed batch, a dropped catalog, a restore that does not converge.
+
+The suite covers the sync pipeline, connectors, security controls, backups, and live-contract assumptions. Run the current tests and coverage report rather than relying on a hardcoded test count.
+
+```
+tests/
+|-- _testsupport.py               # Config sandbox, fakes, node builders
+|-- _fake_ardoq.py                # Stateful in-memory Ardoq behind a requests adapter
+|
+|-- test_backup.py                # Chains, delta computation, restore ops, retention
+|-- test_migration.py             # Archival, HTML ledger escaping, destructive-op guards
+|-- test_manager.py               # Orchestration, buffering, push scheduling, model trees
+|-- test_manager_reads.py         # Native-delta window, source filter, one read per provider
+|-- test_manager_threats.py       # Threat links, threat intel, policy evidence, intel orphans
+|-- test_client.py                # Batching, pagination, auth, multi-environment fan-out
+|-- test_link_reconciler.py       # Cross-workspace links, delegated to by the manager
+|-- test_runtime_resources.py     # Runtime index, hydration and runtime links
+|-- test_yaml_loader.py           # Strict YAML: JSON's data model only
+|-- test_architecture_yaml.py     # YAML repositories and manifests, as their JSON twins
+|-- test_architecture_schema.py   # The published JSON Schema, held to the loader
+|-- test_batch_chunking.py        # Self-contained request construction
+|-- test_integration_pipeline.py  # End-to-end: mapper -> batch -> state -> backup -> restore
+|-- test_contract_ardoq.py        # Live contract verification (skipped unless configured)
+|-- test_contract_lucid.py        # Live Lucid contract verification (skipped unless configured)
+|
+|-- test_config.py                # APIM retrieval, registries, environment map
+|-- test_engine_settings.py       # Immutable settings, the Config facade, two settings in one process
+|-- test_mapper.py                # Type resolution, field mapping, risk scoring
+|-- test_lifecycle.py             # Diffing, GC grace period, safety threshold
+|-- test_aligner.py               # Drift reporting and reconciled push
+|-- test_threat_engine.py         # Automated threat association rules
+|-- test_main.py                  # CLI dispatch and secret verification
+|
+|-- test_security_utils.py        # SSRF, masking, sanitisation, session hardening
+|-- test_azure_auth.py            # Entra ID token cache shared between threads
+|-- test_databricks_store.py      # Atomic writes, path containment, JSONL streaming
+|-- test_logging.py               # Deduplication and audit-record integrity
+|-- test_feature_flags.py         # Fail-safe initialisation and evaluation
+|-- test_registry_validator.py    # Registry schema enforcement
+|-- test_connector_architecture_as_code.py # Manifest validation and tree mapping
+|-- test_connector_lucidchart.py  # Lucid search and contents, fail-safe reads, the drawing tree
+|-- test_architecture_manifest_v2.py      # Technologies, CVEs, risk register and policy
+|-- test_intel_gti.py             # GTI requests, filter safety, budget, relationships
+|-- test_intel_sentinel.py        # Log Analytics queries, KQL safety, TLP, STIX links
+|-- test_intel_enricher.py        # Matching, merging, node building, failure handling
+|-- test_evidence.py              # Envelope signing and write-once evidence files
+|-- test_evidence_views.py        # Typed evidence views read what the platform writes
+|-- test_data_quality.py          # Node stamps, the signed summary and the Gold dimensions
+|-- test_genie_ontology.py        # Metric views, vocabulary and persona Genie spaces
+|-- test_uc_semantics.py          # Comments, keys and metric views, by fingerprint
+|-- test_exposure_check.py        # Snapshot verification and PR exposure findings
+|-- test_pr_policy.py             # Risk-link policy for manifest pull requests
+|-- test_product_diagrams.py      # Technology products: classification, roll-up, views, packages, --products
+|-- test_control_matrix.py        # Control mapping matrix stays in step with the repo
+|-- test_packaging.py             # requirements*.txt match pyproject.toml
+|-- test_timeutils.py             # Timestamp normalisation
+|-- test_cribl.py                 # Cribl batching, retries, drops, redirects refused
+|-- test_unity_catalog.py         # SQL warehouse client, row normalisation, atomic per-source loads
+|-- test_non_functional_requirements.py # NFR document cites only paths that exist
+|-- test_source_hygiene.py        # Source, tests and build files are ASCII only
+|-- test_logging_conventions.py   # Logger naming, %-style messages, sanitised exceptions
+|
+|-- _api_support.py               # Signed test tokens, API app and ASGI client
+|-- test_api_gateway.py           # JWT rejection, scopes, request IDs, headers, rate limits
+|-- test_api_idempotency.py       # Mandatory keys, replay, collisions, double-submit race
+|-- test_api_pagination.py        # Filter grammar, signed cursors, keyset and offset paging
+|-- test_api_jobs.py              # 202 and polling, conflicts, cancellation, purge guards
+|-- test_api_bff.py               # Mobile dashboard size, ETag and 304
+|-- test_api_settings.py          # ARDOQ_API_* parsing and rejection of unsafe values
+|-- test_api_server.py            # API log forwarding to Cribl from the API's own environment
+|-- test_api_redis_jobs.py        # Redis job store: leases, fenced changes, recovery, one run per job
+|-- test_api_unity_catalog_data.py # Unity Catalog reads paged against the in-memory repository
+|-- test_api_production.py        # Engine lock, start-up guard, production wiring, Redis auth
+|-- test_api_acceptance.py        # DEV acceptance check against a scripted API
+|-- test_api_operations.py        # Resync, backup, restore, delete, archive, migration, enrichment routes
+|-- test_api_records.py           # Backups, sync runs, evidence, manifest and exposure checks, web overview
+|-- test_read_model.py            # Read-model publishing: reconciliation, merges, failures
+|-- test_infra_terraform.py       # Terraform job parameters, lock and hardening match the code
+|-- test_databricks_jobs.py       # Databricks Jobs client and run-following handlers
+|-- test_openapi_contract.py      # Contract validity, design rules, routes match contract
+|-- test_mcp_server.py           # The read-only MCP server: protocol, tools, statements, boundaries
+|-- test_mcp_http.py             # POST /api/v1/mcp and the stdio process
+|
+`-- test_connector*.py            # Per-connector extraction and tree building
+```
+
+### 6.1. What the layers prove
+
+**Unit tests** pin individual behaviours, including the security guards: SSRF rejection of
+loopback, private and link-local ranges, internal names, plain HTTP and redirects; path containment that also rejects a sibling
+directory sharing the base prefix; secret masking that never reveals a short value; HTML
+escaping in the migration ledger; log-forging resistance in the audit logger; and the
+refusal to let a registry-mapped field overwrite `typeId`, `name` or `rootWorkspace`.
+
+**Integration tests** (`test_integration_pipeline.py`) run mapper -> client -> chunked batch ->
+server state -> backup -> restore as one system against `_fake_ardoq.py`, a stateful
+in-memory Ardoq served through a real `requests` transport adapter. These prove properties
+no unit test reaches:
+
+- a tree larger than one batch lands intact, with no dangling references;
+- repeated pushes converge rather than accumulate duplicates;
+- a restore returns a corrupted workspace to the backed-up state, custom fields included,
+  keeps components that share a name apart, and is idempotent;
+- a full backup plus its deltas reconstructs to exactly the live state.
+
+### 6.2. Assumptions, and the one test that can settle them
+
+`_fake_ardoq.py` encodes our *assumptions* about the Ardoq v2 API -- batch shape, upsert
+matching, create and update, and the request-scoped lifetime of a `batchId`. They are
+listed as A1-A9 in that file's docstring. Tests against the fake prove the pipeline is **internally consistent**;
+they cannot prove the assumptions match what Ardoq implements.
+
+The batch shape follows the [Batch API guide](https://developer.ardoq.com/api-guides/batch/about/):
+`{"components": {"create", "update", "upsert", "delete"}, "references": {...}}`, with
+`uniqueBy` and `body` on upserts, `body` on creates, `id`, `ifVersionMatch` and `body` on
+updates, and `{"id"}` or `{"match"}` on deletes. A sync sends upserts and deletes; a
+restore sends creates, updates and deletes in one request, because Ardoq refuses a request
+that mixes upserts with creates or updates. Internally the
+mapper, chunker and restore diff still build `{"op", "type", "match", "data"}` operations;
+`sync/client.py:to_batch_request` converts each chunk at the wire. Until November 2026 the
+client posted `{"operations": [...]}`, which matches no documented version of the endpoint,
+so production pushes made before then are unlikely to have been accepted.
+
+`test_contract_ardoq.py` is the only module that can. It is skipped unless pointed at a real
+instance, and it reports what it observes:
+
+```bash
+export ARDOQ_CONTRACT_URL=https://your-org.ardoq.com
+export ARDOQ_CONTRACT_TOKEN=...
+export ARDOQ_CONTRACT_WORKSPACE=<a scratch workspace id>
+export ARDOQ_CONTRACT_ALLOW_WRITES=yes        # only for the write checks
+pytest tests/test_contract_ardoq.py -v
+```
+
+It settles whether a reference `type` is a numeric model id or a named label, whether
+upsert matching deduplicates, whether a `batchId` survives into a later request, and
+whether one request may create components and update others by ID (A9, which a restore
+depends on and which has not yet been run against a tenant). The
+write checks create components prefixed `contract-test-`; **point them at a scratch
+workspace, never production.**
+
+### 6.3. Running the suite
+
+```bash
+pip install -e '.[dev]'
+
+pytest                                   # whole suite
+pytest tests/test_backup.py -v      # one module
+pytest -k "restore or chunking"          # by name
+pytest --cov=ardoq_sync --cov-report=term-missing # with coverage
+
+python -m unittest discover -s tests   # also supported
+```
+
+`ruff check .`, `mypy` and `pyright` must all pass; configuration for all four lives in
+`pyproject.toml`.
+
+---
+
+## 7. Operational Guidelines for Developers
+
+When modifying or expanding the `ardoq_sync` Python module, strictly follow these implementation practices:
+
+1. **Keep Connectors Thin:** Do not put transformation or Ardoq API logic inside individual connectors. Connectors should strictly handle data retrieval, credentials, and packaging raw records into uniform `ResourceNode` structures.
+2. **Never Store Plaintext Credentials:** Do not add environment-variable fallback lookups that read from local files or unencrypted storage. Use the APIM-based static `Config.get()` wrapper.
+3. **Validate All Dynamic Registries:** When adding new mappings or component visual types, register them in the corresponding APIM registry value. Each registry is a JSON object (the type, attribute and threat registries map string keys to string values); anything else makes `RegistryValidator` raise `RegistryValidationError` at start-up.
+4. **Maintain Test Coverage:** Any change to core logic (such as `LifecycleOrchestrator`, `ArdoqModelMapper`, or `DatabricksStore`) **must** be accompanied by corresponding test coverage updates in `tests/`. Run the test suite before submitting any merge requests.
+5. **Keep Both Type Checkers Clean:** narrow decoded JSON with `utils/json_types.py` instead of bare `isinstance` checks, annotate empty collections and helper parameters, and stub an untyped dependency under `typings/` rather than silencing it. mypy and pyright must report nothing.

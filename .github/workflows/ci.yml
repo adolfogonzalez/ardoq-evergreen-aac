@@ -1,0 +1,213 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    # "edited" re-runs the risk-link policy when only the description changes.
+    types: [opened, synchronize, reopened, edited]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    # Every CI job runs on an ephemeral GitHub-hosted runner (ADR 0004, ADR 0025).
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13", "3.14"]
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Full history so the risk-link policy can diff against the base branch.
+          fetch-depth: 0
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install
+        run: |
+          python --version
+          python -m pip install --upgrade pip
+          pip install -e '.[dev]'
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Format
+        run: ruff format --check src tests scripts
+
+      # Every flake8-bandit rule on production code and bootstrap scripts, including S101.
+      - name: Security scan (flake8-bandit)
+        run: ruff check --select S src scripts
+
+      # pyproject.toml applies the strict flag set to the package.
+      - name: Type check
+        run: mypy
+
+      # Pylance's engine at the strict level [tool.pyright] sets, over src, tests and scripts.
+      - name: Type check (pyright)
+        run: pyright
+
+      # The live contract module is skipped: it needs a real Ardoq instance.
+      - name: Test
+        run: pytest -v --cov=ardoq_sync --cov-report=term --cov-fail-under=90
+
+      - name: Build sdist and wheel
+        run: python -m build --sdist --wheel
+
+      # The wheel as an operator installs it: a virtual environment of its own,
+      # run from outside the checkout, so nothing is imported from the source tree.
+      # The core install has no pydantic, so its MCP command must say which extra
+      # to install and exit 1.
+      - name: Wheel smoke test (core install)
+        shell: bash
+        run: |
+          wheel="$(ls "$PWD"/dist/ardoq_sync-*.whl)"
+          model="$PWD/examples/architecture-repository"
+          python -m venv "$RUNNER_TEMP/wheel-core"
+          "$RUNNER_TEMP/wheel-core/bin/pip" install --quiet "$wheel"
+          cd "$RUNNER_TEMP"
+          wheel-core/bin/ardoq-sync --help > /dev/null
+          status=0
+          wheel-core/bin/ardoq-sync-mcp --architecture-path "$model" < /dev/null 2> mcp-core.err || status=$?
+          cat mcp-core.err >&2
+          test "$status" -eq 1
+          grep -F "pip install 'ardoq-sync[api]'" mcp-core.err
+          status=0
+          wheel-core/bin/ardoq-sync-api 2> api-core.err || status=$?
+          cat api-core.err >&2
+          test "$status" -eq 1
+          grep -F "pip install 'ardoq-sync[api]'" api-core.err
+
+      - name: Wheel smoke test (api extra)
+        shell: bash
+        run: |
+          wheel="$(ls "$PWD"/dist/ardoq_sync-*.whl)"
+          model="$PWD/examples/architecture-repository"
+          calm="$PWD/examples/calm-architecture"
+          python -m venv "$RUNNER_TEMP/wheel-api"
+          "$RUNNER_TEMP/wheel-api/bin/pip" install --quiet "${wheel}[api]"
+          cd "$RUNNER_TEMP"
+          wheel-api/bin/ardoq-sync --help > /dev/null
+          wheel-api/bin/ardoq-sync-api --help > /dev/null
+          wheel-api/bin/ardoq-sync-acceptance --help > /dev/null
+          initialize='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"wheel-smoke","version":"1"}}}'
+          echo "$initialize" | wheel-api/bin/ardoq-sync-mcp --architecture-path "$model" \
+            | grep -F '"serverInfo"'
+          echo "$initialize" | wheel-api/bin/ardoq-sync-mcp --architecture-path "$calm" \
+            | grep -F '"serverInfo"'
+          echo "$initialize" | wheel-api/bin/ardoq-sync-mcp --dev-seeded | grep -F '"serverInfo"'
+
+      # Offline: validates the parameter template and writes nothing.
+      - name: Validate the bootstrap parameter template
+        run: python scripts/bootstrap_platform.py --config scripts/platform_parameters.example.json --dry-run
+
+      - name: Validate architecture manifest examples
+        shell: bash
+        run: |
+          shopt -s nullglob
+          for manifest in examples/architecture-as-code/*.json examples/architecture-as-code/*.yaml examples/architecture-as-code/*.yml; do
+            python -m ardoq_sync.connectors.architecture_as_code "$manifest"
+          done
+          python -m ardoq_sync.connectors.architecture_as_code examples/architecture-repository
+          python -m ardoq_sync.connectors.architecture_as_code examples/calm-architecture
+
+      - name: Architecture policy gates
+        shell: bash
+        run: |
+          shopt -s nullglob
+          python -m ardoq_sync.architecture.policy_engine --github \
+            --patterns examples/reference-architectures \
+            examples/architecture-as-code/*.json \
+            examples/architecture-as-code/*.yaml \
+            examples/architecture-as-code/*.yml \
+            examples/architecture-repository \
+            examples/calm-architecture
+
+      - name: C4 diagrams match the model
+        run: |
+          python -m ardoq_sync.architecture.diagrams examples/architecture-repository \
+            --out examples/architecture-repository/11-diagrams --name "Customer Platform" --check
+          python -m ardoq_sync.architecture.diagrams examples/calm-architecture \
+            --out examples/calm-architecture/11-diagrams --name "Payments Platform" --check
+
+      # Exercises the offline exposure gate on every Python version with a fictional snapshot.
+      - name: Threat-intel exposure check (example snapshot)
+        shell: bash
+        run: |
+          shopt -s nullglob
+          for manifest in examples/architecture-as-code/*.json examples/architecture-as-code/*.yaml examples/architecture-as-code/*.yml examples/architecture-repository examples/calm-architecture; do
+            python -m ardoq_sync.intel.exposure_check "$manifest" \
+              --snapshot examples/threat-intel/example-snapshot.json \
+              --fail-on exploited --max-age-days 36500
+          done
+
+      # Policy checks run once, not per Python version.
+      - name: Pull-request risk links
+        if: github.event_name == 'pull_request' && matrix.python-version == '3.14'
+        env:
+          # Passed through the environment, never interpolated into the script.
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_REF: ${{ github.base_ref }}
+        # Explicit bash runs with pipefail, so a failed diff fails the step. --no-renames
+        # lists a renamed file under its old path too, so a moved decorator is gated.
+        shell: bash
+        run: |
+          git -c core.quotePath=false diff --name-only --no-renames "origin/${BASE_REF}...HEAD" \
+            | python -m ardoq_sync.architecture.pr_policy --body-env PR_BODY \
+                --patterns examples/reference-architectures
+
+      # Compares manifests with the last signed intel snapshot written by the sync.
+      # Set the INTEL_SNAPSHOT_PATH repository variable to enable it. The HMAC key
+      # is deliberately not given to this job; the digest is still verified. An
+      # exploited vulnerability fails the build, as the example check does.
+      - name: Threat-intel exposure check
+        if: matrix.python-version == '3.14' && contains(toJSON(vars), '"INTEL_SNAPSHOT_PATH"')
+        env:
+          REPO_VARS_JSON: ${{ toJSON(vars) }}
+        shell: bash
+        run: |
+          shopt -s nullglob
+          snapshot_path="$(python -c 'import json, os; print(json.loads(os.environ.get("REPO_VARS_JSON", "{}")).get("INTEL_SNAPSHOT_PATH", "").strip())')"
+          if [ -z "$snapshot_path" ]; then
+            exit 0
+          fi
+          for manifest in examples/architecture-as-code/*.json examples/architecture-as-code/*.yaml examples/architecture-as-code/*.yml examples/architecture-repository examples/calm-architecture; do
+            python -m ardoq_sync.intel.exposure_check "$manifest" --snapshot "$snapshot_path" \
+              --fail-on exploited
+          done
+
+  # Formats and validates infra/terraform against the locked providers. No
+  # backend and no credentials: nothing is planned or applied here.
+  terraform:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
+        with:
+          terraform_version: 1.17.1
+          terraform_wrapper: false
+
+      - name: Format
+        run: terraform fmt -check -recursive
+
+      - name: Validate
+        run: |
+          terraform init -backend=false -input=false -lockfile=readonly
+          terraform validate

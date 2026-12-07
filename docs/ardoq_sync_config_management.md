@@ -1,0 +1,880 @@
+# Ardoq Sync Module: Configuration Management Guide
+
+This document defines the configuration architecture for the `ardoq_sync` platform. The system uses a **Registry-Based, APIM-First** configuration strategy, where all sensitive keys and business logic mappings are managed in Azure API Management (APIM).
+
+---
+
+## 1. Configuration Architecture
+The module does **not** use local `.env` files or hardcoded dictionaries. Configuration is tiered into two categories:
+1.  **Secrets:** Flat key-value pairs (API Keys, Tokens, Base URLs).
+2.  **Registries:** Structured JSON objects (type/attribute mappings and threat logic).
+
+`scripts/bootstrap_platform.py` (with its sibling `scripts/_bootstrap_*.py`
+modules) generates an ARM template of every named value
+below from one parameter file, with each secret as a Key Vault reference rather
+than a value; see Runbook 00 and `scripts/platform_parameters.example.json`.
+
+The read-only MCP server (ADR 0028) reads none of these named values: it never
+reads API Management. It takes the API's `ARDOQ_API_DATABRICKS_HOST`,
+`ARDOQ_API_SQL_WAREHOUSE_ID`, `ARDOQ_API_UNITY_CATALOG_SCHEMA` and
+`ARDOQ_API_CANONICAL_GOLD_SCHEMA` from its environment, with
+`ARDOQ_MCP_ARCHITECTURE_PATH` and `ARDOQ_MCP_ALLOW_EXPOSURES` for the local
+process and `ARDOQ_API_EXPOSE_MCP` for the route on the API (Runbook 26).
+
+A run reads every setting once. `Config.load()` calls
+`EngineSettings.from_sources`, which validates them all and returns one immutable
+value, or raises before any value exists; the entry point passes that value to
+everything the run builds (ADR 0027). A setting that is refused therefore stops
+the run before it starts, and a reload in `--continuous` mode replaces the whole
+value between two syncs, never part of it.
+
+---
+
+## 2. Mandatory APIM Named Values (Secrets)
+These keys must be present in the Azure APIM 'Named Values' section.
+
+| Key | Description | Required |
+| :--- | :--- | :--- |
+| `ENTRIO_API_KEY` | API Key for Entrio Catalog. | Yes |
+| `ENTRIO_BASE_URL` | Base URL for Entrio API. | Yes |
+| `ARDOQ_API_TOKEN` | Global Fallback Ardoq API Token. | No |
+| `ARDOQ_BASE_URL` | Global Fallback Ardoq Base URL. | No |
+| `ARDOQ_WORKSPACE_ID` | Default Ardoq Workspace ID. | Yes |
+| `ARDOQ_BATCH_SIZE` | Operations per Batch API request, 10-5000 (default 500). Larger batches mean fewer requests for a large estate; Ardoq's request size limit bounds them. A request of more than 100 operations is given 300 seconds to answer, as a restore is, where a smaller one is given 30. | No |
+| `ARDOQ_BATCH_DELAY_MS` | Pause between two Batch API requests in milliseconds, 0-10000 (default 200), to stay under Ardoq's rate limit. Raise it if Ardoq answers 429. | No |
+| `DBFS_BASE_PATH` | Local file path for state, catalogues, backups and evidence. Prefer a Unity Catalog volume, e.g. `/Volumes/<catalog>/<schema>/<volume>/ardoq-sync`; DBFS root and mounts (`/dbfs/...`) are deprecated and unavailable in new Azure Databricks workspaces. | Yes |
+| `HMAC_SALT_KEY` | Key that signs threat-intel and drift evidence (HMAC-SHA256). At least 32 characters; a shorter key stops start-up. | Yes |
+| `CANONICAL_EVIDENCE_SIGNING_KEY` | At least 32 characters. The canonical model's own key, which signs Task 5's `canonical_data_quality` evidence when the sync runs the canonical tasks (`CANONICAL_EXECUTION` `sync`); never the same as `HMAC_SALT_KEY`. The canonical job takes its key from its own secret scope instead. | No |
+| `LAUNCHDARKLY_SDK_KEY` | SDK key for feature flagging. | Yes |
+
+**URL values.** Every URL named value (`ENTRIO_BASE_URL`, `ARDOQ_BASE_URL` and
+`ARDOQ_BASE_URL_N`, `COLLIBRA_BASE_URL`, `ACE_BASE_URL`, `ANSIBLE_AWX_URL`,
+`VMWARE_VCENTER_URL`, `IRIUSRISK_BASE_URL`, `LUCIDCHART_BASE_URL`, `CRIBL_INGEST_URL`,
+`DATABRICKS_HOST`) is validated when the configuration loads, and an invalid one
+stops the run:
+
+- the scheme must be `https`; plain `http` is refused;
+- the host may not be an internal address literal, `localhost`, or a name under
+  `.localhost`, `.local` or `.internal`;
+- embedded credentials and `..` path segments are refused.
+
+Requests follow no redirect, so give each service's final URL. A source that is
+reachable only over plain HTTP or by an internal name needs a TLS endpoint with
+a public DNS name in front of it.
+
+**Lookups that fail.** A named value API Management does not hold uses its
+default when it has one. Any other failed lookup (a denied identity, throttling,
+a server error, a timeout) stops the run; it never falls back to a default.
+
+### Optional Architecture-as-Code Settings
+
+These are APIM named values, not secrets. They are read only when
+`ArchitectureAsCodeConnector` is enabled:
+
+| Key | Description | Required |
+| :--- | :--- | :--- |
+| `ARCHITECTURE_AS_CODE_MANIFEST_PATH` | Path to the versioned JSON or YAML manifest (`.yaml` and `.yml` are read as YAML), or to the root of a modular C4 architecture repository, mounted or checked out on the sync runtime. | When enabled |
+| `REFERENCE_PATTERNS_PATH` | Directory of reference pattern files (`{"schemaVersion": 2, "pattern": {...}}`, at most 200), mounted on the sync runtime, against which `implementsPattern` declarations are checked, and whose role profiles raise `--drift` expectations. Unset: the `patternsDir` of the model's `pattern-conformance` policy is used, resolved against the architecture repository's root, wherever the engine runs, and required to stay inside it without passing through a symlink; with neither, every declared `implementsPattern` fails `pattern-conformance`, and drift checks node declarations only. Set it when the library lives outside the architecture repository. An invalid library is logged and audited at sync time (policies are not evaluated for that run) and fails `--drift`. | When any element declares `implementsPattern` |
+| `ARDOQ_REFERENCE_TYPE_CONFORMS_TO` | Reference type, numeric id or label, for `ConformsTo` references from a solution to its reference pattern and from each bound element to its building block. Unset or blank: those references are skipped with one warning per batch and the rest of the batch is pushed. | For pattern references |
+| `CALM_REFERENCE_TYPE_USES`, `CALM_REFERENCE_TYPE_FLOWS_TO` | Reference types, numeric id or label, of the references a FINOS CALM `connects` or `interacts` relationship and a flow transition become when no governance decorator names another. Default `Uses` and `Flows To`. Read by the sync only; the offline gates use the defaults. | No |
+| `ARCHITECTURE_REPOSITORY_REFERENCE_TYPE` | Numeric id of a reference type in the architecture workspace used only for element-to-repository links. Links are deleted when undeclared, so never reuse a type with other meaning. Non-numeric values leave links off. | For repository links |
+| `ARCHITECTURE_THREAT_MODEL_REFERENCE_TYPE` | Numeric id of a reference type used only for element-to-IriusRisk-component links, under the same rules. | For threat-model links |
+| `ARCHITECTURE_RUNTIME_REFERENCE_TYPE` | Numeric id of a reference type in the architecture workspace used only for runtime links, from a deployment or infrastructure node with a `runtime` binding to the AWS, Azure, GCP, OCI or VMware component it is, under the same rules; it must differ from the other link types. The bootstrap reads it from `ardoq.referenceTypes.architectureRuntimeLink`. | For runtime links |
+| `THREAT_ENGINE_REFERENCE_TYPE` | Numeric id of a reference type used only for threat-engine links, from an IriusRisk knowledge-base threat to the cloud resource that matched it, under the same rules; it must differ from the two above. The bootstrap reads it from `ardoq.referenceTypes.threatEngineLink`. | For threat-engine links |
+| `IRIUSRISK_PROJECTS` | Comma-separated IriusRisk project referenceIds (up to 200) whose threat models are synced as a tree through API v2. Empty: no tree. Invalid entries stop the run. | For the IriusRisk tree |
+| `ARCHITECTURE_AS_CODE_ARDOQ_WORKSPACE_ID` | Target workspace; falls back to `ARDOQ_WORKSPACE_ID`. | No |
+
+The connector is disabled by default through LaunchDarkly flag
+`connector.architecture_as_code.enabled`. The file must be readable by the
+runtime. CI validates source content but does not publish to Ardoq.
+
+### Optional Threat-Intelligence Settings
+
+Read on every `Config.load()`, used only when the matching LaunchDarkly flag is
+on. Numeric values are validated at load time; an out-of-range value aborts the
+load with a `ConfigurationError` that names the key.
+
+| Key | Description | Required |
+| :--- | :--- | :--- |
+| `GTI_API_KEY` | Google Threat Intelligence API key (secret). | When GTI is enabled |
+| `GTI_THREAT_PROFILE_ID` | GTI threat profile whose recommendations are added. Needs Enterprise or Enterprise Plus. | No |
+| `GTI_REQUEST_BUDGET` | Maximum GTI requests per sync run, 1 to 5000. Default 300. | No |
+| `THREAT_INTEL_MAX_TECHNOLOGIES` | The most technologies one resource tree has looked up in a run, 1 to 2000, taken in a stable order; what is left out is logged. Default 50. | No |
+| `THREAT_INTEL_MAX_CVES` | The most CVE IDs one resource tree has looked up in a run, 1 to 5000, taken in a stable order; what is left out is logged. Default 200. | No |
+| `SENTINEL_LOG_ANALYTICS_WORKSPACE_ID` | GUID of the Log Analytics workspace behind Microsoft Sentinel. | When Sentinel is enabled |
+| `SENTINEL_LOOKBACK_DAYS` | How far back to read STIX objects, 1 to 3650. Default 90. | No |
+| `THREAT_INTEL_REFERENCE_TYPE_AFFECTS` | Reference type for Vulnerability -> Component. Defaults to the Connects type. | No |
+| `THREAT_INTEL_REFERENCE_TYPE_TARGETS` | Reference type for Actor, Campaign or Malware -> Vulnerability. Defaults to the Connects type. | No |
+| `THREAT_INTEL_REFERENCE_TYPE_USES` | Reference type for Vulnerability -> Attack Technique. Defaults to the Connects type. | No |
+
+Sentinel authenticates with the same `DefaultAzureCredential` chain as the rest
+of the service. Grant that identity read access (for example Log Analytics
+Reader) on the Sentinel workspace; it needs no Sentinel write role.
+
+`HMAC_SALT_KEY` signs threat-intel evidence. Rotating it invalidates
+signature checks on evidence written before the rotation, so keep the previous
+key available to auditors for the evidence retention period. The read model
+records whether an envelope's signature verified when it first publishes the
+envelope, with the keys the engine holds then, and never works it out again. So
+rotate after the read model has published the evidence signed with the old key:
+an envelope it publishes later, or every envelope of a rebuilt read model, is
+verified with the current keys only, and one signed with a retired key is served
+as unsigned by `signed` in the API and the MCP server (ADR 0031).
+`CANONICAL_EVIDENCE_SIGNING_KEY` signs only `canonical_data_quality` evidence,
+so an auditor checks that category with it and every other category with
+`HMAC_SALT_KEY` (ADR 0021). The same retention rule applies to its rotation.
+
+### Optional VMware vSphere Settings
+
+Read on every `Config.load()`, used only when `connector.vmware.enabled` is on.
+The connector reads vCenter 7.0 Update 2 or later through its REST API.
+
+| Key | Description | Required |
+| :--- | :--- | :--- |
+| `VMWARE_VCENTER_URL` | vCenter base URL, for example `https://vcenter.example.com`. HTTPS with a DNS name: an IP address literal, or a name under `.local` or `.internal`, stops the load. | When enabled |
+| `VMWARE_ARDOQ_WORKSPACE_ID` | Target workspace. Without it the connector stays off. | When enabled |
+| `VMWARE_API_TOKEN` | A vCenter session token (secret), sent as the `vmware-api-session-id` header. When set, the user and password are not used. | This, or the user and password |
+| `VMWARE_API_USER` | vCenter user the connector opens a session as (`POST /api/session`); the session is ended after the run. | With the password |
+| `VMWARE_API_PASSWORD` | That user's password (secret). | With the user |
+
+With neither a token nor both the user and the password, the connector logs a
+warning and stays off. The account needs read access to the inventory only:
+the built-in Read-only role on the vCenter, propagated to its children. A
+session token expires when vCenter ends the session, so a long-lived
+deployment uses the user and password.
+
+### Optional ServiceNow CMDB Settings
+
+Read on every `Config.load()`, used only when `connector.servicenow.enabled` is on
+(ADR 0022). The connector reads the Table API; every table is read whole or the
+source fails for the run.
+
+| Key | Description | Required |
+| :--- | :--- | :--- |
+| `SERVICENOW_INSTANCE_URL` | Instance base URL, for example `https://example.service-now.com`; checked by `validate_url`. | When enabled |
+| `SERVICENOW_ARDOQ_WORKSPACE_ID` | Target workspace. Without it the connector stays off. | When enabled |
+| `SERVICENOW_CLIENT_ID`, `SERVICENOW_CLIENT_SECRET` | OAuth client credentials (the secret is secret); a token is requested from `/oauth_token.do` without following redirects. | These, a token, or the user and password |
+| `SERVICENOW_API_TOKEN` | A bearer token (secret), used when no client credentials are set. | As above |
+| `SERVICENOW_API_USER`, `SERVICENOW_API_PASSWORD` | Basic authentication (the password is secret). | As above |
+| `SERVICENOW_BUSINESS_APP_TABLE`, `SERVICENOW_TECH_PRODUCT_TABLE`, `SERVICENOW_KEY_VALUE_TABLE`, `SERVICENOW_RELATIONSHIP_TABLE` | Table names; default `cmdb_ci_business_app`, `sn_tech_product`, `cmdb_key_value` and `cmdb_rel_ci`. Lowercase letters, digits and underscores only. | No |
+| `SERVICENOW_CI_CLASSES` | Comma-separated CI classes, at most 50, each read from its own table; default the CSDM service classes and the infrastructure classes. | No |
+| `SERVICENOW_TBM_COST_TABLE` | The table of Apptio or Cloudability TBM cost rows (ADR 0023); unset, no cost is read. | No |
+| `SERVICENOW_AI_PRODUCT_MODEL_TABLES` | Comma-separated AI product model tables of AI Control Tower, at most 20, read only with `feature.servicenow_ai_control_tower.enabled` on (ADR 0030); default `cmdb_ai_system_component_product_model,cmdb_ai_content_product_model`; `none` reads none. | No |
+| `SERVICENOW_AI_DIGITAL_ASSET_TABLES` | Comma-separated AI digital asset tables, at most 20, under the same flag; default the four `alm_ai_*_digital_asset` tables; `none` reads none. | No |
+| `SERVICENOW_AI_CI_CLASSES` | Comma-separated runtime AI CI classes, at most 20, read with the CI classes under the same flag; default `cmdb_ci_function_ai,cmdb_ci_appl_ai_application`; `none` reads none. | No |
+| `SERVICENOW_AI_ASSET_CI_TABLE` | The table linking an AI digital asset to its configuration items; unset or `none`, only an asset's own `ci` reference is read. The name is the instance's: confirm it there. | No |
+| `SERVICENOW_HAM_ASSET_TABLES`, `SERVICENOW_HAM_MODEL_TABLES`, `SERVICENOW_HAM_LIFECYCLE_TABLES`, `SERVICENOW_HAM_CONTRACT_TABLES` | Comma-separated tables of Hardware Asset Management, at most 20 each, read only with `feature.servicenow_ham.enabled` on (ADR 0032); defaults `alm_hardware`, `cmdb_hardware_product_model`, `cmdb_hardware_model_lifecycle` and `ast_contract`; `none` reads none of that layer. The names are the instance's: confirm them there. | No |
+| `SERVICENOW_HAM_CI_CLASSES` | Comma-separated hardware CI classes, at most 20, read with the CI classes as Infrastructure CI under the same flag; default `cmdb_ci_esx_server,cmdb_ci_rack,cmdb_ci_chassis_server`; `none` reads none. | No |
+| `SERVICENOW_HAM_CONTRACT_ASSET_TABLE` | The table linking a contract to the assets it covers; unset or `none`, no lease end date is set and a contract's cost names no asset. | No |
+| `SERVICENOW_SAM_MODEL_TABLES`, `SERVICENOW_SAM_LIFECYCLE_TABLES`, `SERVICENOW_SAM_ENTITLEMENT_TABLES`, `SERVICENOW_SAM_RESULT_TABLES`, `SERVICENOW_SAM_SAAS_TABLES` | Comma-separated tables of Software Asset Management, at most 20 each, read only with `feature.servicenow_sam.enabled` on (ADR 0032); defaults `cmdb_software_product_model`, `sam_sw_product_lifecycle`, `alm_license`, `samp_product_result` and `samp_sw_subscription`; `none` reads none of that layer. No licence key and no subscription user is requested. | No |
+| `SERVICENOW_SAM_INSTALL_TABLE`, `SERVICENOW_SAM_RECLAMATION_TABLE` | The software install table and the reclamation candidate table; defaults `cmdb_sam_sw_install` and `samp_sw_reclamation_candidate`; `none` reads none. | No |
+| `SERVICENOW_SAM_AI_PRODUCT_KEYWORDS` | Comma-separated words, at most 50 of 2 to 40 letters, digits, spaces and hyphens, that mark a subscribed product as an AI product. None by default, and with none no subscription is a Shadow AI candidate. | No |
+| `SERVICENOW_ASSET_COST_CURRENCY` | The three-letter currency of a contract, licence or reclamation amount whose row names none. Unset, such a row is left out of the spend and counted. | No |
+| `SERVICENOW_VR_VIT_TABLES` | Comma-separated vulnerable item tables of Vulnerability Response, at most 20, read with `active=true` only with `feature.servicenow_vr.enabled` on (ADR 0032); default `sn_vul_vulnerable_item`. | No |
+| `SERVICENOW_VR_TASK_TABLES`, `SERVICENOW_VR_APP_VIT_TABLES`, `SERVICENOW_VR_EXCEPTION_TABLES` | Opt-in tables of remediation tasks, application vulnerable items and deferral requests, at most 20 each; none by default. The names are the instance's: confirm them there. | No |
+| `SERVICENOW_DISCOVERY_RUNTIME_REFERENCE_TYPE`, `SERVICENOW_DOG_TAG_APP_REFERENCE_TYPE`, `SERVICENOW_DOG_TAG_TECH_PRODUCT_REFERENCE_TYPE` | The ServiceNow workspace's numeric reference types of the Discovered as, Supported by and Standardized on links. | With their link flags |
+
+The account needs read access to the tables named. A malformed table name or
+instance URL stops the load.
+
+### Optional Lucidchart Settings
+
+Read on every `Config.load()`, used only when `connector.lucidchart.enabled` is on
+(ADR 0026). The connector finds every Lucidchart document the key's owner can read
+with Search Documents and reads each one's contents; a read is whole or the source
+fails for the run, a document deleted after the search (404) aside.
+
+| Key | Description | Required |
+| :--- | :--- | :--- |
+| `LUCIDCHART_API_KEY` | A static Lucid API key (secret) with the `DocumentReadonly` grant, or `DocumentAdmin`, which includes it. Sent as `Authorization: Bearer` with `Lucid-Api-Version: 1`, only to `LUCIDCHART_BASE_URL`. Without it the connector stays off. | When enabled |
+| `LUCIDCHART_BASE_URL` | Lucid REST API base URL; default `https://api.lucid.co`, checked by `validate_url` without a query or fragment. | No |
+| `LUCIDCHART_ARDOQ_WORKSPACE_ID` | Target workspace; without it, `ARDOQ_WORKSPACE_ID`. | No |
+
+There is no document or folder filter: the key reads as its owner, so create it
+for a dedicated integration user whose shared folders are the scope. Revoking the
+key fails the source at its next run; nothing is deleted.
+
+### Optional Ardoq Use-Case Readiness
+
+Read on every `Config.load()`, used by the `ardoq_readiness` operation and by the
+check a sync runs after its pushes when `feature.ardoq_readiness_audit.enabled` is
+on (ADR 0031). The check sends only GET requests: each configured workspace's
+context, under the ID each environment knows it by, and the list of reports.
+
+| Key | Description | Required |
+| :--- | :--- | :--- |
+| `ARDOQ_EXPECTED_REPORTS` | Comma-separated names of the Ardoq reports the check expects, up to 100 of at most 255 characters each, none holding a comma or a control character. Blank: the reports of the use-case blueprint, fourteen, and with `feature.servicenow_ham.enabled` or `feature.servicenow_sam.enabled` on also "IT Asset Lifecycle", with `feature.servicenow_vr.enabled` on also "Vulnerability Response Posture" (ADR 0032). A listed name that is a blueprint report's, compared without regard to case or surrounding spaces, keeps that report's use cases; any other is the operator's own report, required and under no use case. The bootstrap writes it from `ardoq.readiness.expectedReports`. An invalid entry stops the run. | No |
+
+Every check is `present`, `missing`, `ambiguous` (two or more matches),
+`unreachable` (the workspace or report list could not be read) or
+`not_configured` (no workspace is configured for the role). A workspace without
+a role of its own is checked under the default workspace when one is configured.
+Each environment is read by a worker of its own. After an environment's first
+failed request, or once the check has run for `CHECK_DEADLINE_SECONDS` (300),
+nothing more is sent to it, not even the next page of its report list, and the
+rest of its checks are `unreachable`. The three ServiceNow product flags add
+their use case, report, component types and fields: UC-15 with HAM or SAM, UC-16
+with VR, each field required only where its own product is on (ADR 0032); with
+none on, the checks are the fourteen use cases' alone. The bootstrap's own audit
+takes the products from `ardoq.readiness.servicenowProducts` instead, which is
+written to no named value. The threat intelligence enrichment's
+component types, fields and the `affects`, `targets` and `uses` reference types
+are checked only when a provider is enabled and configured (a GTI or Sentinel
+flag on with its `GTI_API_KEY` or `SENTINEL_LOG_ANALYTICS_WORKSPACE_ID`). The
+result keeps every check, about 400 per environment, and holds no token, URL or
+response body. It is signed with `HMAC_SALT_KEY` and published as
+`ardoq_readiness` evidence, which `v_evidence_ardoq_readiness` reads one row per
+check, `GET /api/v1/ardoq-readiness` (scope `sync.read`) serves with the newest
+result's counts, and the MCP tool `get_ardoq_use_case_readiness` reads by use
+case. Gaps are the result: the operation exits `0` unless the check could not run.
+
+### Optional Unity Catalog Publishing
+
+Read on every `Config.load()`, used only when
+`feature.unity_catalog_publish.enabled` is on ([ADR 0008](adr/0008-unity-catalog-read-surface.md)).
+Publishing also requires `DBFS_BASE_PATH` to be a Unity Catalog volume
+(`/Volumes/...`), because the SQL warehouse reads the publish files from it.
+
+| Key | Description | Required |
+| :--- | :--- | :--- |
+| `DATABRICKS_HOST` | Workspace URL, for example `https://adb-1234567890123456.7.azuredatabricks.net`. HTTPS on `*.azuredatabricks.net` only, without a path; validated at load. | When enabled |
+| `DATABRICKS_SQL_WAREHOUSE_ID` | ID of the SQL warehouse that runs the load statements (the part after `/sql/1.0/warehouses/` in its HTTP path). | When enabled |
+| `UNITY_CATALOG_CATALOG` | Catalog that holds the schema. Lowercase letters, digits and underscores. | When enabled |
+| `UNITY_CATALOG_SCHEMA` | Schema for the `catalog_items` and `sync_runs` tables and the `v_` views. Same rules. | When enabled |
+
+A missing key disables publishing with a warning. An invalid catalog or schema
+name, or a base path outside `/Volumes/`, disables it with an error. In both
+cases the sync itself continues.
+
+### Optional Canonical Data Model
+
+Read on every `Config.load()`, used only when
+`feature.canonical_data_model.enabled` is on
+([ADR 0015](adr/0015-canonical-data-model-and-provenance.md)). The model also
+needs a `DBFS_BASE_PATH` under `/Volumes/`. With `CANONICAL_EXECUTION` `sync`
+it also needs `DATABRICKS_HOST`, `DATABRICKS_SQL_WAREHOUSE_ID` and
+`UNITY_CATALOG_CATALOG`, as Unity Catalog publishing does; with `job` the sync
+only stages files, and the job reads its own warehouse from its environment.
+The schemas live in `UNITY_CATALOG_CATALOG`.
+
+| Key | Description | Default |
+| :--- | :--- | :--- |
+| `CANONICAL_SCHEMA_BRONZE` | Schema of the append-only raw tables, one per source | `01_bronze_raw` |
+| `CANONICAL_SCHEMA_SILVER_CLEANSED` | Schema of the cleansed tables, one per source, and `quarantine_items` | `02_silver_cleansed` |
+| `CANONICAL_SCHEMA_SILVER_IDENTITY` | Schema of the match candidates and the steward-managed exclusions | `02b_silver_identity` |
+| `CANONICAL_SCHEMA_SILVER_CANONICAL` | Schema of the canonical entities, crosswalk, merge history and relationships | `03_silver_canonical` |
+| `CANONICAL_SCHEMA_GOLD` | Schema of the Gold dimension, facts and redirect views | `04_gold_architecture` |
+| `CANONICAL_EXECUTION` | Who runs Tasks 1 to 5. `sync`: the sync runs them itself, after it publishes to Unity Catalog. `job`: the sync only stages each accepted source's records under `<DBFS_BASE_PATH>/canonical_stage/`, and the canonical Lakeflow job runs the tasks. Terraform sets `job` when it provisions that job | `sync` |
+| `CANONICAL_STALE_DISCOVERY_DAYS` | Days since ServiceNow Discovery last saw a CI after which data quality calls it stale (`STALE_DISCOVERY_CI`, timeliness); a whole number from 1 to 3650. Terraform sets the canonical job's from `canonical_stale_discovery_days` (ADR 0023) | 14 |
+| `CANONICAL_ROTATION_RETENTION_DAYS` | Days a row of the placement and rotation ledgers (`fact_app_active_placement`, `fact_app_site_rotations`) is kept before Task 5 deletes it; a whole number from 365 to 3650. While an application has a placement within it, its first placement, newest site rotation and newest rotation are kept past it; one with none is removed whole. The 35-day and 400-day windows do not apply to these two tables. Terraform sets the canonical job's from `canonical_rotation_retention_days` (ADR 0033) | 2555 |
+| `CANONICAL_ROTATION_SLA_DAYS` | Days within which an application must have changed site before `vw_app_site_rotation_compliance` calls it overdue, where it declares no interval of its own; a whole number from 30 to 730. Terraform: `canonical_rotation_sla_days` | 365 |
+| `CANONICAL_ROTATION_TIER1_SLA_DAYS` | The same for an application whose criticality is tier 1 or critical; a whole number from 30 to 730. Terraform: `canonical_rotation_tier1_sla_days` | 180 |
+| `CANONICAL_ROTATION_MIN_SOAK_HOURS` | Hours a rotation must be seen to hold before it counts, where the application declares none; a whole number from 0 to 720. Terraform: `canonical_rotation_min_soak_hours` | 4 |
+| `DATABRICKS_DLT_PIPELINE_ID` | ID of the Lakeflow pipeline that computes the survivorship snapshot; a UUID, stored in lower case. When set, Task 4 applies the pipeline's snapshot to `canonical_entity`; when unset, Task 4 computes the snapshot on the SQL warehouse. Needs `CANONICAL_EXECUTION` `job`, because only the canonical job runs the pipeline before Task 4. Terraform sets it with the pipeline | None |
+
+Each schema name is 1-255 lowercase letters, digits and underscores, and not
+only digits; a leading digit is allowed. The five must differ, and none may be
+`UNITY_CATALOG_SCHEMA`, so the publishers' tables never share a schema with a
+canonical layer. An invalid name, execution or pipeline ID, or a pipeline ID
+with `sync` execution, stops `Config.load()`.
+
+Each task can also run on its own, as the canonical job's steps do:
+`ardoq-sync --operation canonical_cleanse`, `canonical_identity_xref`,
+`canonical_tombstone_sync`, `canonical_survivorship` or
+`canonical_gold_reconcile`. They take no other option. Tasks 2 to 5 run as of
+the latest batch in the cleansed tables, and the command exits 1 when its task
+fails or the model is off.
+
+The canonical job runs as an identity of its own that cannot read API
+Management, so its steps never call `Config.load()`. Terraform sets
+`ARDOQ_SYNC_CANONICAL_SETTINGS=environment` on the job cluster, and each step
+reads its settings from environment variables named like the keys above
+(`ardoq_sync.canonical.settings`). Any other value of that variable stops the
+step, so a mistyped one never sends it to API Management. A step that reads its
+environment reads no feature flag: provisioning the job turns the model on
+for it.
+
+| Environment variable | Description |
+| :--- | :--- |
+| `DATABRICKS_HOST`, `DATABRICKS_SQL_WAREHOUSE_ID`, `UNITY_CATALOG_CATALOG`, `DBFS_BASE_PATH` | As the named values; the warehouse is the canonical identity's own. Required |
+| `UNITY_CATALOG_SCHEMA` | The sync's schema, which no canonical layer may be |
+| `CANONICAL_SCHEMA_*`, `CANONICAL_EXECUTION`, `CANONICAL_STALE_DISCOVERY_DAYS`, `CANONICAL_ROTATION_RETENTION_DAYS`, `CANONICAL_ROTATION_SLA_DAYS`, `CANONICAL_ROTATION_TIER1_SLA_DAYS`, `CANONICAL_ROTATION_MIN_SOAK_HOURS`, `DATABRICKS_DLT_PIPELINE_ID` | As the named values above, checked the same way |
+| `CANONICAL_SURVIVORSHIP_REGISTRY`, `CANONICAL_MATCH_REGISTRY` | Overrides as JSON, merged with the defaults as the named values are (sections 3.4 and 3.5) |
+| `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` | The canonical service principal, for the warehouse's Entra ID token; the secret is a reference into its own scope |
+| `CRIBL_INGEST_URL`, `CRIBL_AUTH_TOKEN`, `CRIBL_LOG_LEVEL` | Log and audit forwarding, as the named values; off unless the URL and token are set |
+
+A missing required variable, or one that fails its check, stops the step with
+the names of what is wrong.
+
+The pipeline does not read API Management. Its source file calls
+`ardoq_sync.canonical.dlt_pipeline.register(spark)`, which reads these keys
+from the pipeline's `configuration`:
+
+| Pipeline configuration key | Description | Default |
+| :--- | :--- | :--- |
+| `ardoq_sync.canonical.catalog` | The catalog, as `UNITY_CATALOG_CATALOG` | Required |
+| `ardoq_sync.canonical.schema.bronze`, `.silver_cleansed`, `.silver_identity`, `.silver_canonical`, `.gold` | The schemas, as the `CANONICAL_SCHEMA_*` keys above | The medallion names |
+| `ardoq_sync.canonical.survivorship_registry` | Overrides of `CANONICAL_SURVIVORSHIP_REGISTRY` (section 3.4), as JSON of at most 64 KiB | None |
+
+The pipeline names its two datasets without catalog or schema, so it publishes
+them to its own `catalog` and `schema`. Terraform sets those to the canonical
+catalog and Canonical Silver, where Task 4 reads the snapshot; a pipeline created
+by hand must do the same. A qualified name would put a schema that begins with
+digits, such as `03_silver_canonical`, through Spark's parser, which reads `.03_`
+as the start of a number.
+
+Terraform provisions the canonical job and pipeline when
+`enable_canonical_medallion_dag` is true (Runbook 19):
+
+| Terraform variable | Description | Default |
+| :--- | :--- | :--- |
+| `enable_canonical_medallion_dag` | The canonical identity's warehouse and grants, the five schemas, the pipeline, the canonical job and the readers' and stewards' grants; also sets `CANONICAL_EXECUTION` to `job` | `false` |
+| `canonical_service_principal_application_id` | Application (client) ID of the job's own service principal, which runs the job and the pipeline; not the sync's | Required with the job |
+| `canonical_secret_scope` | Secret scope holding only that service principal's secrets; not `secret_scope`, because `READ` on a scope reads every secret in it | Required with the job |
+| `canonical_client_secret_key` | Key of its client secret in that scope | `canonical-client-secret` |
+| `canonical_signing_key_key` | Key in that scope of the job's own evidence signing key (`CANONICAL_EVIDENCE_SIGNING_KEY`); not its client secret's or Cribl token's key | Required with the job |
+| `canonical_cribl_ingest_url`, `canonical_cribl_token_key` | Cribl forwarding for the job, with the token's key in that scope; set both or neither | Empty |
+| `canonical_survivorship_on_pipeline` | Task 4's snapshot on a serverless Lakeflow pipeline (sets `DATABRICKS_DLT_PIPELINE_ID`); `false` computes it on the SQL warehouse | `true` |
+| `dbfs_base_path` | The sync's `DBFS_BASE_PATH`; the job watches its `canonical_stage/` folder | Required with the job |
+| `canonical_schemas` | The five schema names, equal to the `CANONICAL_SCHEMA_*` named values | The medallion names |
+| `canonical_survivorship_registry` | Overrides of `CANONICAL_SURVIVORSHIP_REGISTRY` for the job and the pipeline, as JSON | Empty |
+| `canonical_match_registry` | Overrides of `CANONICAL_MATCH_REGISTRY` for the job, as JSON | Empty |
+| `canonical_consumer_groups` | Groups that read `vw_canonical_entity_current` and `vw_fact_entity_relationships_current` | `[]` |
+| `canonical_exposure_reader_groups` | Groups that read `vw_fact_entity_exposures_current`; product owner Genie groups read it too | `[]` |
+| `genie_arb_groups`, `genie_product_owner_groups`, `genie_business_owner_groups`, `genie_c_suite_groups` | Groups of each persona's Genie space, each granted `SELECT` on exactly what its space reads (`python -m ardoq_sync.canonical.genie_ontology`), in Gold and the read schema. Product owner groups are exposure readers | `[]` |
+| `canonical_steward_groups` | Groups that write `entity_match_exclusions` (Runbook 19, B) and read the tables they review: `quarantine_items`, `entity_match_candidates`, `entity_merge_history` and `canonical_entity_survivorship_quarantine` | `[]` |
+
+The schema values must match the named values the sync reads, or the sync
+would stage for tables the job does not write. With the job, the registries
+the job and the pipeline use are Terraform's; the sync's named values apply
+only with `CANONICAL_EXECUTION` `sync`. `scripts/bootstrap_platform.py` writes
+both from the same registry files, and writes `canonical_schemas` from the same
+names as the `CANONICAL_SCHEMA_*` named values. It refuses five schema names
+that are not distinct or include `UNITY_CATALOG_SCHEMA`, and, with the job, a
+`dbfsBasePath` outside `/Volumes/` or a canonical service principal or secret
+scope that is the sync's. Terraform refuses a canonical schema that is
+`unity_catalog_schema` too. A missing catalog, an invalid name or an
+invalid registry stops the pipeline update before it defines a dataset.
+
+### Optional Log Forwarding (Cribl Stream)
+
+Forwarding starts when both the URL and the token are set; it needs no feature
+flag, so it also covers commands that never contact LaunchDarkly
+([ADR 0006](adr/0006-forward-logs-to-cribl.md)). The control-plane API never reads
+these named values: it reads `CRIBL_INGEST_URL`, `CRIBL_AUTH_TOKEN` and
+`CRIBL_LOG_LEVEL` from its own environment, because an identity that can read API
+Management reads every engine secret. With `forward_api_logs`, Terraform sets the
+URL from `canonical_cribl_ingest_url` and the level from `api_cribl_log_level`
+(`DEBUG`, `INFO`, `WARNING` or `ERROR`; default `INFO`), and takes the token from
+the `CRIBL_AUTH_TOKEN` key of the Kubernetes Secret `api_cribl_token_secret`
+names (default `ardoq-sync-api-cribl`), which the operator creates.
+
+| Key | Description | Required |
+| :--- | :--- | :--- |
+| `CRIBL_INGEST_URL` | Base URL of a Cribl Stream HTTP/S (Bulk API) Source, for example `https://cribl.example.com:10080`. HTTPS only; no query string; use a DNS name, because internal IP literals are rejected. `/cribl/_bulk` is appended. | To enable forwarding |
+| `CRIBL_AUTH_TOKEN` | Auth token configured on the Cribl source (secret). Sent as `Authorization: <token>`. | To enable forwarding |
+| `CRIBL_LOG_LEVEL` | Minimum level forwarded: `DEBUG`, `INFO`, `WARNING` or `ERROR`. Default `INFO`. | No |
+
+### Schedule Ownership
+
+| Key | Description | Required |
+| :--- | :--- | :--- |
+| `SYNC_SCHEDULE_OWNER` | Who runs the 00/06/12/18 UTC schedule: `continuous` (default when unset) or `databricks`. `ardoq-sync --continuous` reads it before every cycle and stops, with exit code 1 and the audit event `scheduler.continuous.refused`, when it is `databricks`. It also stops, with exit code 1, when the value cannot be read: an owner API Management could not return is never taken for `continuous`. Terraform sets it once it has created the Databricks sync job ([ADR 0010](adr/0010-provision-with-terraform-on-aks.md)). | No |
+
+### Control-Plane API Settings
+
+The API (`ardoq-sync-api`) reads its settings from environment variables set by
+the hosting platform, not from APIM. Its only secret, `ARDOQ_API_CURSOR_SECRET`,
+signs pagination cursors over data the caller may already read, so exposure
+grants no access; inject it from the platform's secret store (on AKS, the
+Kubernetes secret Terraform creates), never from a file in the repository. With
+`ARDOQ_API_REDIS_AUTH=entra` the API authenticates to Redis with its workload
+identity, so the Redis URL carries no password. The [API guide](api/README.md#configuration) lists every
+`ARDOQ_API_*` variable with its default and allowed range. Values outside a
+range, a non-https JWKS URL, a cursor secret under 32 bytes, or a Redis URL
+without TLS stop start-up with a configuration error. So does a pod with neither
+`ARDOQ_API_DATABRICKS_HOST` nor `ARDOQ_API_DEV_SEEDED=true`: seeded data is
+served only when asked for, and never alongside the production settings.
+`ARDOQ_API_CANONICAL_GOLD_SCHEMA` (`<catalog>.<schema>`, optional) names the canonical
+Gold schema `GET /api/v1/data-quality-exceptions` reads; Terraform sets it when the
+canonical job is provisioned, and without it the collection is empty (ADR 0023).
+
+### Feature Flags
+
+The default applies when the flag does not exist in LaunchDarkly. An unreachable LaunchDarkly service or a failed evaluation stops the run instead of using the default.
+
+| Flag | Default | Gates |
+| :--- | :--- | :--- |
+| `connector.azure.enabled` | On | Azure Resource Graph connector |
+| `connector.entrio.enabled` | On | Entrio connector |
+| `connector.aws.enabled` | Off | AWS Cloud Control connector |
+| `connector.gcp.enabled` | Off | GCP Cloud Asset Inventory connector |
+| `connector.oci.enabled` | Off | OCI Resource Search connector |
+| `connector.vmware.enabled` | Off | VMware vSphere connector |
+| `connector.collibra.enabled` | Off | Collibra connector |
+| `connector.iriusrisk.enabled` | Off | IriusRisk connector |
+| `connector.ansible.enabled` | Off | Ansible AWX connector |
+| `connector.ibm_ace.enabled` | Off | IBM ACE connector |
+| `connector.b2bi.enabled` | Off | IBM Sterling B2Bi connector |
+| `connector.github.enabled` | Off | GitHub connector |
+| `connector.architecture_as_code.enabled` | Off | Architecture manifest and repository connector |
+| `connector.servicenow.enabled` | Off | ServiceNow CMDB connector: Business Applications, Technology Products, Discovery CIs, their relationships and, when `SERVICENOW_TBM_COST_TABLE` is set, the TBM cost records (ADR 0022, ADR 0023) |
+| `connector.lucidchart.enabled` | Off | Lucidchart connector: every document the API key can read, its pages, groups, shapes and lines (ADR 0026) |
+| `feature.model_tree.enabled` | On | Pushing source hierarchies as model trees, and the cross-workspace links that follow them |
+| `feature.entrio_cleansing.enabled` | On | Entrio name cleansing of model-tree root nodes |
+| `feature.model_aligner.enabled` | On | Orphan reporting before each model-tree push |
+| `feature.multi_url_sync.enabled` | On | Delivery to the lower Ardoq environments after PROD |
+| `feature.threat_intel_gti.enabled` | Off | GTI enrichment |
+| `feature.threat_intel_sentinel.enabled` | Off | Sentinel STIX enrichment |
+| `feature.unity_catalog_publish.enabled` | Off | Publishing catalogs to Unity Catalog |
+| `feature.github_dependabot_alerts.enabled` | Off | Open Dependabot alert CVEs on GitHub repository nodes |
+| `feature.architecture_repository_links.enabled` | Off | References from architecture elements to the GitHub repositories they declare; also needs `ARCHITECTURE_REPOSITORY_REFERENCE_TYPE` |
+| `feature.architecture_threat_model_links.enabled` | Off | References from architecture elements to the IriusRisk components they declare; also needs `ARCHITECTURE_THREAT_MODEL_REFERENCE_TYPE` |
+| `feature.architecture_runtime_links.enabled` | Off | References from runtime-bound deployment and infrastructure nodes to the cloud and VMware components they are, per target workspace, for the providers whose tree the run pushed; also needs `ARCHITECTURE_RUNTIME_REFERENCE_TYPE` |
+| `feature.clear_unsourced_fields.enabled` | On | Each push sends as empty the fields the sync owns (every published `ATTRIBUTE_REGISTRY` target, a target only a built-in default maps to on the components of a source that carries it, `Survey_Owner_Email` and the two risk scores) that the component's type holds in the workspace model and its source no longer supplies; off, a field keeps its last value until the source supplies another. Applies only when the workspace context could be read (ADR 0024) |
+| `feature.aligner_orphan_deletion.enabled` | On | The model aligner deletes the components its own source pushed that the tree no longer contains, after 7 days missing and under the 20% deletion breaker, in every environment; off, orphans are only logged |
+| `feature.threat_engine_links.enabled` | Off | References from IriusRisk knowledge-base threats to the cloud resources that match `THREAT_REGISTRY`; also needs `THREAT_ENGINE_REFERENCE_TYPE` and the IriusRisk connector |
+| `feature.servicenow_runtime_links.enabled` | Off | References from ServiceNow Discovery CIs to the cloud, VMware and Ansible components they are, by the provider IDs, VMware instance UUID, AWS ARN, FQDN or address the CI names, per target workspace, for the sources whose tree the run pushed; also needs `SERVICENOW_DISCOVERY_RUNTIME_REFERENCE_TYPE` and the ServiceNow connector |
+| `feature.dog_tag_links.enabled` | Off | References from ServiceNow Business Applications and Technology Products to every pushed component whose dog-tag names their APMnnnnn or TRMPnnnnn, per target workspace; also needs `SERVICENOW_DOG_TAG_APP_REFERENCE_TYPE` or `SERVICENOW_DOG_TAG_TECH_PRODUCT_REFERENCE_TYPE` and the ServiceNow connector |
+| `feature.servicenow_ai_control_tower.enabled` | Off | Reads the AI Control Tower tables through the ServiceNow connector: AI product models, AI digital assets with their links, and the runtime AI CI classes (ADR 0030). A configured table the instance lacks fails the ServiceNow source for the run |
+| `feature.servicenow_ham.enabled` | Off | Reads Hardware Asset Management through the ServiceNow connector: hardware product models with their support dates, hardware assets, contracts and the hardware CI classes (ADR 0032). An asset that names a configuration item the run read adds no component: its facts are set on that item. A configured table the instance lacks fails the ServiceNow source. |
+| `feature.servicenow_sam.enabled` | Off | Reads Software Asset Management through the ServiceNow connector: software models and their life cycle, installs, entitlements, compliance results, reclamation candidates and subscriptions (ADR 0032). No licence key and no subscription user is read. A configured table the instance lacks fails the ServiceNow source. |
+| `feature.servicenow_vr.enabled` | Off | Reads the active vulnerable items of Vulnerability Response and sets counts, one remediation status and CVE IDs on the configuration item or Business Application each names (ADR 0032). It creates no component; the CVE IDs are an input of threat intelligence, which stays behind its own flags. A configured table the instance lacks fails the ServiceNow source. |
+| `feature.aws_ai_discovery.enabled` | Off | Adds `AWS::Bedrock::Agent`, `AWS::Bedrock::Guardrail` and `AWS::Bedrock::KnowledgeBase` to the types the AWS connector lists (ADR 0030). A type Cloud Control does not support in the region fails the AWS source for the run |
+| `feature.site_rotation_attestation.enabled` | Off | Each connector reads, from the responses it already fetches, whether a resource is active, standing by or stopped and where it is hosted (`active_state`, `hosting_site`, `hosting_unit`), and ServiceNow binds vCenter hosts, clusters and datacenters and reads six more relationship types. Task 5 of the canonical job then records where each application is active and every move between sites, zones and ESXi hosts, each move with a signed `site_rotation` envelope, and the readiness check adds `UC-17` (ADR 0033). No request is added for a resource and no node ID changes. Off, every request, tree, blueprint and readiness result is as before, and the sync neither writes nor empties the eight rotation fields; the ledger rows already written stay |
+| `feature.ardoq_readiness_audit.enabled` | Off | After a sync's pushes, checks every configured Ardoq environment against the use-case blueprint with GET requests only (workspace contexts and the report list) and signs the result as `ardoq_readiness` evidence, read through `v_evidence_ardoq_readiness`, `GET /api/v1/ardoq-readiness` and the MCP tool `get_ardoq_use_case_readiness` (ADR 0031). A check that fails is logged and audited as `ardoq.readiness.failed`; the sync's result is unchanged |
+| `feature.canonical_data_model.enabled` | Off | The canonical data model: each run hands its accepted sources' records over, and runs Tasks 1 to 5 itself with `CANONICAL_EXECUTION` `sync` or stages them for the canonical job with `job`; also needs the settings under Optional Canonical Data Model. The canonical job's own steps read no flag |
+
+---
+
+### Azure Access
+
+Every Azure call uses `DefaultAzureCredential`. Grant the identity only what it needs:
+
+| Call | Scope | Role |
+| :--- | :--- | :--- |
+| Read APIM named values (all configuration) | The API Management instance | A custom role with `Microsoft.ApiManagement/service/namedValues/read` and `Microsoft.ApiManagement/service/namedValues/listValue/action`. The sync lists the named values once with `read`, so a setting APIM does not hold costs no call; without `read` it looks each one up and logs a warning. The built-in API Management Service Reader Role cannot read secret values; Contributor can but is broader than needed. |
+| Azure Resource Graph inventory | Each subscription to sync | Reader |
+| Sentinel threat intelligence | The Sentinel Log Analytics workspace | Log Analytics Reader |
+| Unity Catalog publishing | The Azure Databricks workspace | Add the identity as a workspace service principal with the Databricks SQL entitlement and `CAN USE` on the SQL warehouse. In Unity Catalog grant `USE CATALOG`; `USE SCHEMA`, `CREATE TABLE` and `MODIFY` on the schema; `READ VOLUME` and `WRITE VOLUME` on the volume. With the canonical job, Terraform also grants `USE SCHEMA` on the Gold schema and `SELECT` on `vw_app_site_rotation_compliance`, which the rotation posture step reads (ADR 0033). No Azure RBAC role is needed. |
+
+APIM named values are looked up by their **Name** (identifier), which must equal
+the key in this guide. Names may contain letters, digits, periods, dashes and
+underscores.
+
+On Azure Databricks, give the cluster a service principal through the
+`AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET` environment
+variables, sourced from Databricks secrets; `DefaultAzureCredential` reads them.
+Elsewhere, a managed identity works without environment variables.
+
+A credential failure or a 401/403 from APIM stops the run with an
+authentication error, and throttling, a server error or a timeout stops it with
+an API error; none of them falls back to default values. Only a named value
+that does not exist (404) does.
+
+When `AZURE_SUBSCRIPTION_ID` is set, Resource Graph queries that subscription;
+results are paged 1,000 records at a time until complete, and more than 1,000
+pages fails the source.
+
+### Source Access Beyond Azure
+
+| Connector | Reads | Grant |
+| :--- | :--- | :--- |
+| AWS | Cloud Control `ListResources` for `AWS::EC2::Instance`, `AWS::S3::Bucket`, `AWS::RDS::DBInstance`, `AWS::Lambda::Function` | The permissions in each type's `handlers.list.permissions` (its CloudFormation registry schema), for example `rds:DescribeDBInstances` and `lambda:ListFunctions`. A type the role cannot list fails the source for that run, since the others alone would read as its resources deleted. |
+| GitHub | Organisation repositories, their contributors and `package.json`; with `feature.github_dependabot_alerts.enabled`, open Dependabot alerts | Repository metadata and contents read; a repository whose contributors or contents the token cannot read fails the source for that run. For alerts, add "Dependabot alerts: read" (fine-grained token) or the `security_events` scope. Without it the connector logs a warning and syncs repositories without alerts. |
+| Ansible AWX | `/api/v2/hosts/` and `/api/v2/job_templates/` | Read access to the inventories and job templates. Templates AWX refuses the token for (401 or 403) are logged and skipped, and hosts still sync; any other failure fails the source. |
+| VMware vSphere | `/api/vcenter/datacenter`, `cluster`, `host`, `vm` and each virtual machine's detail, `datastore`, `network`; `/api/session` | The Read-only role on the vCenter, propagated to its children. |
+| Lucidchart | `POST /documents/search` (`{"product": ["lucidchart"]}`) and `GET /documents/{id}/contents` | An API key with the `DocumentReadonly` grant, whose owner can read the documents to sync. Search Documents allows 300 requests and Document Contents 100 requests per 5 seconds per account; the connector keeps at most four contents reads in flight. A 403, including Lucid's answer for a document deleted mid-run, fails the source for that run. |
+| ServiceNow | `/api/now/table/<table>` for the Business Application, Technology Product, CI class, key-value, relationship and TBM cost tables | Read (ACL `read`) on those tables; rows the ACLs hide are not read, and a page the instance refuses fails the source for that run. |
+| Collibra | `/rest/2.0/assets`, `/relations` and `/domains`; with `COLLIBRA_SENSITIVITY_ATTRIBUTE_TYPE_IDS`, `/rest/2.0/attributes` filtered by those types, paged by cursor (by offset on a server without cursors) | Read access to the communities and domains to be synced, and to the attributes of those types. The Core API filters attributes by type and by one asset only, so every asset's attributes of those types are paged and those of assets outside the tree are dropped as each page is read. A failed attribute page fails the source for that run. |
+
+New hierarchy information is recorded as fields, never as new tree levels, so
+existing node IDs and `TYPE_REGISTRY` depths do not change: Azure
+`resource_group` and `kind`, AWS `region` and `vpc_id` (when Cloud Control returns it),
+OCI `compartment_id` and `compartment`, and Collibra `domain` and `community`.
+Collibra communities and domains are also synced as their own branch, with each
+asset referencing its domain.
+
+**Collibra data sensitivity.** `COLLIBRA_SENSITIVITY_ATTRIBUTE_TYPE_IDS` lists up
+to 20 attribute type IDs (UUIDs, comma-separated) that hold an asset's data
+sensitivity or classification; they are your organisation's own, found under the
+asset model's attribute types. The connector reads them by type, sorted by ID,
+and gives each table and system its most sensitive value (restricted, secret or
+high, then confidential or medium, then internal, then public or low) as
+`Data_Sensitivity` and `data_sensitivity`; a system takes the most sensitive of
+its own and its tables'. Rich text loses its markup. Without the setting no
+attribute is read. The built-in `ATTRIBUTE_REGISTRY` maps `data_sensitivity` to
+`Data_Sensitivity` (ADR 0031); the canonical model ranks Collibra first for
+`data_sensitivity`.
+
+Unity Catalog volumes do not support appends or random writes; the store only
+writes whole files sequentially. Whether file replacement is atomic on volumes
+is not documented, so crash safety of state writes on volumes is unverified.
+
+## 3. JSON Registries (Business Logic)
+Registries allow you to update architectural mapping without code changes. These are stored as JSON strings in APIM.
+
+An absent or empty registry uses the built-in defaults, which cover every
+workspace's sources (`src/ardoq_sync/default_registries.py`, ADR 0031), so a
+published registry need hold only a tenant's overrides and stays well inside the
+4,096-character limit of an APIM named value. A published registry is
+merged over its defaults, its own entries winning: `TYPE_REGISTRY` and
+`THREAT_REGISTRY` key by key, `ATTRIBUTE_REGISTRY` as section 3.2 describes, and
+the canonical registries as sections 3.4 and 3.5 do. Publishing one type or threat
+mapping therefore keeps every other default mapping, the ServiceNow CSDM types among
+them; to change a default, publish its key with the new value (a default cannot be
+removed, only remapped). Earlier releases replaced the type and threat defaults with
+the published registry, so a registry written for them still works, its keys
+winning over the defaults. A registry that is not
+valid JSON, is not a JSON object, or breaks its own format (non-string values in
+the three Ardoq registries; unknown attributes, sources or rules in the two
+canonical registries) stops the run with a `RegistryValidationError`, so a typo
+can never sync components with the default mappings.
+
+### 3.1 `TYPE_REGISTRY`
+Maps source resource types to Ardoq Component Type IDs or Names.
+- **Key Format:** tried in this order, the first present winning:
+  `Source_ResourceType_Depth`; for an architecture element with a C4 level,
+  `Source_C4Level_Depth` and `Source_C4Level` (for example
+  `ArchitectureAsCode_Container_1` and `ArchitectureAsCode_Container`); then
+  `Source_Depth`. Keys are matched exactly as the connector emits them, case
+  included. A key no node produces maps nothing, and the node takes
+  `ARDOQ_COMPONENT_TYPE_ID`. Azure Resource
+  Graph reports resource types in lower case, and the depth is the node's level
+  in its tree (an Azure resource is at depth 2, under its subscription and
+  region).
+- **Example Value:**
+```json
+{
+  "Azure_microsoft.compute/virtualmachines_2": "Infrastructure CI",
+  "AWS_AWS-EC2-Instance_2": "Infrastructure CI",
+  "GitHub_GitHubRepository_1": "SDLC Component",
+  "IBM_ACE_IntegrationServer_0": "Technical Service Offering",
+  "IriusRiskLibrary_Threat_0": "Manage Technical",
+  "Collibra_CollibraCommunity_0": "Data Community",
+  "Collibra_CollibraDomain_1": "Data Domain",
+  "Ansible_AWXJobTemplate_2": "Automation Template",
+  "ArchitectureAsCode_Risk Register_0": "Risk Register",
+  "ArchitectureAsCode_Risk_1": "Risk",
+  "ArchitectureAsCode_Technology Catalogue_0": "Technology Catalogue",
+  "ArchitectureAsCode_Technology Standard_1": "Technology Standard",
+  "ThreatIntel_Threat Intelligence_0": "Threat Intelligence",
+  "ThreatIntel_Vulnerability_1": "Vulnerability",
+  "ThreatIntel_Threat Actor_1": "Threat Actor",
+  "ThreatIntel_Attack Technique_1": "Attack Technique"
+}
+```
+
+Lucidchart defaults map `Lucidchart_LucidchartDocument_0` to `Diagram`,
+`Lucidchart_LucidchartPage_1` to `Diagram Page`, and `Lucidchart_LucidchartShape`
+and `Lucidchart_LucidchartGroup` to `Diagram Element`. Shapes and groups nest to
+any depth, so they are keyed by their type alone. That key, `<source>_<type>`, is
+the last one tried for any node, so a `Lucidchart_<C4 level>` entry, such as
+`Lucidchart_Container`, or a `Lucidchart_<depth>` entry gives shapes a type of
+their own.
+
+The IriusRisk knowledge base (`Threat`, `Weakness`, `Countermeasure`) is
+published under the source `IriusRiskLibrary`. A registry that still has the
+earlier `IriusRisk_Threat_0`, `IriusRisk_Countermeasure_0` or
+`IriusRisk_Weakness_0` keys keeps working: each is read as its
+`IriusRiskLibrary_` key, with a warning to rename it in APIM.
+
+### 3.2 `ATTRIBUTE_REGISTRY`
+Maps metadata from the source (Azure tags, GitHub labels) to Ardoq fields.
+- **Format:** `Source_Field_Name`: `Ardoq_Internal_ID`, the field's API key in
+  Ardoq. Each value is sent in the component body's `customFields`, as Ardoq's
+  Batch API takes custom fields (ADR 0024).
+- **Merged with the defaults.** The built-in entries
+  (`DEFAULT_ATTRIBUTE_REGISTRY` in `src/ardoq_sync/default_registries.py`) map
+  every attribute a connector, the architecture model, the enrichers and the
+  sync's own posture produce, across all fifteen workspaces: identity and
+  dog-tags, CSDM, portfolio, TBM cost, C4 and patterns, NFRs and policy findings,
+  the technology catalogue, runtime bindings, risk and threat intelligence,
+  Dependabot, data quality, AI governance and posture (ADR 0031; the architect
+  operating guide lists every field). They sit under the published registry,
+  whose entry wins for the same source key, so a published registry names only
+  what a tenant renames. A default entry's field is
+  published only where the workspace model has it: when the workspace's fields
+  cannot be read, it is held back with one warning per batch. A target only a
+  default maps to is emptied only on the components of a source that carries
+  it; on any other component a field of that name is left as people keep it.
+- **Checked against the workspace model.** Before each push the client reads the
+  workspace context (`GET /api/v2/workspaces/{id}/context`) once per run. A field
+  is published only where the component's type holds it and it is neither
+  calculated nor read-only; any other is left out with one warning per batch
+  naming it. When the context cannot be read (an older Ardoq, a failed request),
+  published entries are sent unchecked, as before, and the defaults are held
+  back.
+- **Sync-owned fields are emptied when their source stops.** Every field this
+  registry maps, and `Survey_Owner_Email`, `Inherent_Risk_Score` and
+  `Residual_Risk_Score`, belong to the sync. Where the workspace model gives the
+  component's type such a field and the node no longer supplies a value for it,
+  the push sends it as `null`, so a stale value or a hand edit does not outlive its
+  source. `feature.clear_unsourced_fields.enabled` turns this off; the survey
+  answer fields below are never sent.
+```json
+{
+  "tags.cost_center": "ardoq_field_cost_center_id",
+  "properties.version": "ardoq_field_version_id",
+  "sys_id": "ServiceNow_SysID"
+}
+```
+- **Reference patterns.** Architecture elements bound to a pattern carry
+  `pattern_id`, `pattern_role` and `pattern_conformance` (`Compliant`,
+  `Non-Compliant` or `Exempt`); published pattern components carry
+  `pattern_id`, `pattern_version`, `pattern_category`, and building blocks
+  `pattern_role`, `cardinality`, `allowed_c4_levels` and
+  `allowed_technologies`. The built-in registry maps them to the fields
+  below; a published entry renames one:
+  ```json
+  {
+    "pattern_id": "Reference_Pattern_ID",
+    "pattern_role": "Pattern_Role",
+    "pattern_conformance": "Resiliency_Compliance_Status",
+    "pattern_resiliency_score": "Resiliency_Score",
+    "pattern_rto_minutes": "RTO_Minutes"
+  }
+  ```
+  `pattern_resiliency_score` (0 to 100) and `pattern_rto_minutes` are set on the
+  solution only.
+  A pattern attribute a published registry maps to nothing is left out, with
+  one warning per batch.
+- **C4 and runtime.** Architecture elements carry `c4_level` and
+  `technologies` (their declared names, sorted and comma-joined). Every
+  discovered node that is an instance of a technology product carries
+  `technology_product`, `technology_product_id`, `technology_category` and
+  `technology_vendor`; a runtime-bound deployment or infrastructure node
+  carries `runtime_provider` and `runtime_resource_id` and, when the run
+  discovered its resource, `runtime_resource_name`, `runtime_region` and the
+  resource's technology fields. An extra field of the same name wins. The
+  built-in registry maps each to the field of its own name in title case
+  (`c4_level` to `C4_Level`, `technologies` to `Technologies`); a published
+  entry renames one, for example:
+  ```json
+  {
+    "c4_level": "C4_Level",
+    "technologies": "Technology_Stack",
+    "technology_product": "Technology_Product",
+    "technology_category": "Technology_Category",
+    "technology_vendor": "Technology_Vendor",
+    "runtime_region": "Runtime_Region"
+  }
+  ```
+- **Governance facts.** An architecture element's own declared `nfr` offers
+  `nfr_tier`, `nfr_rto_minutes`, `nfr_rpo_minutes` and `nfr_multi_zone`; an
+  element that declares technologies, when the repository has a `10-standards/`
+  catalogue, offers `technology_catalog_status` (the worst of `approved`,
+  `uncatalogued`, `deprecated` and `prohibited` among them); and once the
+  policies were evaluated, every element offers `policy_violation_count` and
+  `policy_violations` (its findings no exception waived, as `<severity> <rule>:
+  <message>` joined with `; `, at most 2,000 characters; 0 and empty when it has
+  none). Each published `Technology Standard` carries `technology_status`,
+  `technology_cpe`, `technology_replacement` and `technology_owner`, empty when
+  unset. An extra field of the same name wins, and the built-in registry maps
+  each to the field of its own name in title case.
+- **Posture.** Each run works out, from what the run itself found, a posture on
+  each node it applies to: `drift_status` (`In Sync`, `Phantom`,
+  `Configuration Drift`, `Resiliency Drift` or `Not Observable`) and
+  `drift_summary` (at most 500 characters) on an architecture element;
+  `dog_tag_status` (`Valid`, `Missing` or `Malformed`) on a cloud resource below
+  the grouping tiers and on the node types another source tags; and
+  `ai_governance_posture` (`Governed`, `Shadow AI Candidate`, `Unapproved AI` or
+  `High Risk Review`) on a node with an approval status or risk tier, or on a
+  cloud AI resource the ServiceNow AI inventory does not list. They map by default
+  to `Drift_Status`, `Drift_Summary`, `Dog_Tag_Status` and
+  `AI_Governance_Posture`; an architecture element's `aiGovernance` adds
+  `ai_guardrails_required` and `ai_human_in_the_loop` (checkboxes) and
+  `declared_aigf_controls`. A posture that could not be worked out is left unset,
+  and Ardoq keeps the value it holds (ADR 0031).
+- **Survey answers.** `Business_Criticality`, `Data_Classification`,
+  `DR_Plan_Verified` and `Architecture_Notes` are the fields an Ardoq survey asks
+  people to fill in. An entry that maps onto one is ignored with one warning per
+  batch, so a sync never overwrites an answer.
+
+### 3.3 `THREAT_REGISTRY`
+Maps infrastructure types to automated threat vectors for Security Architecture.
+- **Format:** `Substring_Match`: `Ardoq_Threat_Component_ID`
+```json
+{
+  "s3": "iriusrisk_threat_s3_misconfiguration",
+  "sql": "iriusrisk_threat_sql_injection_db",
+  "vm": "iriusrisk_threat_unpatched_vm"
+}
+```
+Only AWS, Azure, GCP, OCI and VMware nodes are matched.
+
+### 3.4 `CANONICAL_SURVIVORSHIP_REGISTRY`
+Decides which source supplies each attribute of `canonical_entity`. The first
+source in the attribute's list whose record holds a value wins, and
+`_attr_provenance` records which source that was.
+- **Format:** `canonical_attribute`: `[source, source, ...]`, most trusted
+  first, at most 32 sources, none named twice.
+- **Attributes:** `canonical_name`, `entity_type`, `c4_level`, `region`,
+  `owner_email`, `application_criticality`, `data_sensitivity`, `pattern_id`,
+  `pattern_role`, `pattern_conformance`, `exploitation_state`, `dog_tag_apm`,
+  `dog_tag_trmp`, `csdm_class`, `csdm_lifecycle_stage`, `csdm_lifecycle_status`,
+  `tbm_cost_pool`, `tbm_tower`, `tbm_sub_tower` and `cost_center`.
+  `inherent_risk_score` and `csdm_domain` are computed from the survived values,
+  not chosen, so the registry cannot name them.
+- **Sources:** the names the connectors publish under (`ArchitectureAsCode`,
+  `Ansible`, `AWS`, `Azure`, `Collibra`, `Entrio`, `GCP`, `GitHub`,
+  `IBM_ACE`, `IBM_B2BI`, `IriusRisk`, `IriusRiskLibrary`, `Lucidchart`, `OCI`, `ServiceNow`, `VMware`) and the
+  threat-intelligence providers (`GTI`, `Sentinel`). A source that cannot
+  supply an attribute is skipped for it: only `GTI` and `Sentinel` supply
+  `exploitation_state`, and they supply nothing else.
+
+| Attribute | Default precedence | Where a record holds it |
+| :--- | :--- | :--- |
+| `canonical_name` | `Entrio`, `ArchitectureAsCode`, `ServiceNow`, `Collibra`, `IriusRisk`, `GitHub`, `IBM_ACE`, `IBM_B2BI`, `Ansible`, the clouds, `Lucidchart` | Its natural name; for Entrio, `normalizedName` first |
+| `entity_type` | The clouds (`Azure`, `AWS`, `GCP`, `OCI`, `VMware`), `Ansible`, `IBM_ACE`, `IBM_B2BI`, `ArchitectureAsCode`, `ServiceNow`, `GitHub`, `Collibra`, `IriusRisk`, `Entrio` | Its cleansed type |
+| `c4_level` | `ArchitectureAsCode`, `Lucidchart` | Its C4 level; a Lucidchart shape's from its custom data |
+| `region` | The clouds, `Ansible`, `IBM_ACE`, `IBM_B2BI`, `ArchitectureAsCode` | Its cleansed region |
+| `owner_email` | `ArchitectureAsCode`, `ServiceNow`, `Entrio`, `Collibra`, `GitHub`, the clouds, `Lucidchart` | The field `owner_email`, `ownerEmail`, `Owner`, `OwnerEmail`, `tags.Owner` or `tags.owner_email`, lower-cased, when it is an e-mail address (as the Ardoq mapper requires of an owner) |
+| `application_criticality` | `Entrio`, `ServiceNow`, `ArchitectureAsCode`, `Lucidchart` | The field `application_criticality`, `applicationCriticality` or `Application_Criticality`, upper-cased; for an architecture element without it, `TIER_` and its `nfr_requirements.tier`, when it has one |
+| `data_sensitivity` | `Collibra`, `ServiceNow`, `ArchitectureAsCode`, `Lucidchart` | The field `data_sensitivity`, `dataSensitivity`, `Data_Sensitivity` or `data_classification`, upper-cased |
+| `pattern_id`, `pattern_role`, `pattern_conformance` | `ArchitectureAsCode` | Its reference-pattern binding |
+| `exploitation_state` | `GTI`, `Sentinel` | The most severe state among the entity's exposures from that provider: `Wide`, then `Confirmed`, `Suspected`, `Reported` |
+| `dog_tag_apm`, `dog_tag_trmp` | `ServiceNow`, `ArchitectureAsCode`, `Entrio`, `GitHub`, the clouds, `Ansible`, `Collibra`, `IBM_ACE`, `Lucidchart` | The well-formed primary key the connector stamped; for Entrio, the first parsed from its raw `dog_tag`, `dogtag` or `u_dog_tag` |
+| `csdm_class` | `ServiceNow`, `ArchitectureAsCode`, `Collibra`, `GitHub`, `IBM_ACE`, `IBM_B2BI`, the clouds, `Ansible` | The declared `csdm_class` when it is a CSDM 5.0 class, else the class the record's entity class stands for |
+| `csdm_lifecycle_stage`, `csdm_lifecycle_status` | `ServiceNow`, `ArchitectureAsCode` | The field of the same name |
+| `tbm_cost_pool`, `tbm_tower`, `tbm_sub_tower` | `ServiceNow`, `ArchitectureAsCode`, the clouds | The field of the same name, or the tag |
+| `cost_center` | `ServiceNow`, `Entrio`, `ArchitectureAsCode`, the clouds | The field `cost_center` or `costCenter`, or the tag `cost_center` or `CostCenter` |
+
+A field is read at a record's top level or in its `extra_fields`, under any of
+those spellings, which are the ones the Ardoq mapper reads. A blank value is no
+value, and a record its source no longer holds supplies nothing while its
+entity has one that the source still holds. Architecture manifests' `fields`,
+ServiceNow records and Lucidchart shape custom data supply `owner_email`,
+`application_criticality` and `data_sensitivity`, and Collibra
+`data_sensitivity`; otherwise they stay empty.
+
+When no source has a value, `application_criticality` is `UNSPECIFIED` and
+`data_sensitivity` is `UNCLASSIFIED`, with provenance `DEFAULT_POLICY`; any
+other attribute stays null, with provenance `NONE`. `inherent_risk_score`, with
+provenance `DERIVED`, adds 40, 30, 20 or 10 for criticality `TIER_1` or
+`CRITICAL`, `TIER_2` or `HIGH`, `TIER_3` or `MEDIUM`, `TIER_4` or `LOW`; 30, 20
+or 10 for sensitivity `RESTRICTED` or `SECRET`, `CONFIDENTIAL`, `INTERNAL`; and
+30 for any GTI exploitation state. It is at most 100.
+
+Each attribute the registry names replaces that attribute's default list; the
+others keep theirs. An unknown attribute or source stops the run. When
+`DATABRICKS_DLT_PIPELINE_ID` is set, the pipeline reads the same overrides from
+its configuration key `ardoq_sync.canonical.survivorship_registry` and merges
+them the same way.
+```json
+{
+  "owner_email": ["Collibra", "ArchitectureAsCode", "Entrio"]
+}
+```
+
+### 3.5 `CANONICAL_MATCH_REGISTRY`
+Sets which identity-resolution rules apply and in what order.
+- **Format:** `RULE`: `{"priority": 1-100, "enabled": true|false}`; priority 1
+  is applied first.
+- **Rules and defaults:**
+
+| Rule | Priority | Enabled |
+| :--- | :--- | :--- |
+| `EXACT_NATURAL_KEY` | 1 | Yes |
+| `EXACT_DOG_TAG` | 2 | Yes |
+| `EXACT_CPE` | 3 | No |
+| `EXACT_CLEANSED_NAME_TYPE` | 4 | Yes |
+| `CROSS_WORKSPACE_LINK` | 5 | No |
+| `FUZZY_NAME_REGION` | 6 | No |
+| `SINGLETON` | 7 | Yes |
+
+What each rule joins. Records of one source are never joined. Records of the
+classes `KNOWLEDGE_BASE`, `RISK` and `REFERENCE_PATTERN` (the IriusRisk
+knowledge base, and an architecture's risk register, risks and reference
+patterns) are never matched, so each stays its own entity even when another
+source has a record of the same name and type. The classes are decided in
+`ardoq_sync.canonical.classification`
+([ADR 0015](adr/0015-canonical-data-model-and-provenance.md)).
+An architecture element's `runtime`, `repositories` and `threatModelComponents`
+come from its manifest, which the sync adds to its staged record:
+
+| Rule | Joins two records when |
+| :--- | :--- |
+| `EXACT_NATURAL_KEY` | A cloud node's provider ID (`azure_id`, `identifier`, `full_name`, `oci_id` or `vmware_id` in its fields), a VMware machine's `instance_uuid` or an AWX host's `fqdn` equals, case aside, the `runtime` binding of an architecture node or a runtime binding a ServiceNow Discovery CI names |
+| `EXACT_DOG_TAG` | Both records hold the same `APMnnnnn` as their own key (a ServiceNow Business Application, a declared software system, a Collibra system or an Entrio application) or the same `TRMPnnnnn` (a Technology Product or a technology standard); a record that only carries a tag is related to the application or product instead (ADR 0022) |
+| `EXACT_CPE` | Both records name the same CPE as their own `cpe`; CPEs a record lists under `technologies`, what it runs, never match |
+| `EXACT_CLEANSED_NAME_TYPE` | Their cleansed names and entity types are equal |
+| `CROSS_WORKSPACE_LINK` | An architecture element declares a GitHub repository (`repositories`) or an IriusRisk component (`threatModelComponents`) that the other record is |
+| `FUZZY_NAME_REGION` | Same entity type and region, and cleansed names at least 90% alike by edit distance; a second key adds the name's first three letters, so a type and region held by more than 50 records still compares the names that start alike |
+| `SINGLETON` | Never; it is the rule of a record nothing joined |
+
+A key shared by more than 100 records (50 for fuzzy names) is too generic and
+joins nothing. `EXACT_CPE`, `CROSS_WORKSPACE_LINK` and `FUZZY_NAME_REGION`
+stay off by default: no source yet gives a record its own CPE, a linked
+repository or threat model is usually related to an element rather than the
+same thing, and a near name can join different things. Each setting the
+registry gives replaces that setting of the rule; the merged rules must give
+enabled rules different priorities and apply `SINGLETON` last, and
+`SINGLETON` cannot be disabled. Otherwise the run stops.
+
+Stewards separate records that were wrongly joined by adding a row to
+`entity_match_exclusions` (`node_id_a`, `node_id_b`, `reason`, `excluded_by`,
+`excluded_at`), where a node ID is `<source>:<source record ID>` and the pair
+may be written either way round. The next run keeps the two apart, even through
+other records, and logs a `SPLIT`.
+```json
+{
+  "FUZZY_NAME_REGION": {"enabled": true}
+}
+```
+
+---
+
+## 4. Multi-Environment Configuration
+The module supports up to 10 environments. Priority is determined by the numeric suffix (4=Prod, 1=Dev).
+
+| Key Pattern | Priority | Default Label |
+| :--- | :--- | :--- |
+| `ARDOQ_BASE_URL_4` | Highest | PROD |
+| `ARDOQ_BASE_URL_3` | High | UAT |
+| `ARDOQ_BASE_URL_2` | Medium | QA |
+| `ARDOQ_BASE_URL_1` | Low | DEV |
+
+**Requirements per Environment:**
+- `ARDOQ_BASE_URL_N`: The URL of the environment.
+- `ARDOQ_API_TOKEN_N`: The token for that specific environment (falls back to `ARDOQ_API_TOKEN`).
+- `ARDOQ_ORG_LABEL_N`: (Optional) The X-org header if using Ardoq Multi-tenancy.
+- `<workspace setting>_N`: (Optional) The ID environment `N` knows a workspace by,
+  for an environment that is its own Ardoq organisation: `ARDOQ_WORKSPACE_ID_3`,
+  `ARCHITECTURE_AS_CODE_ARDOQ_WORKSPACE_ID_3`, `AZURE_ARDOQ_WORKSPACE_ID_3` and so
+  on for every workspace setting. Unset means the configured ID.
+
+**Per-environment workspace IDs.** The sync keeps the configured IDs throughout:
+sync state, backups, the API and Unity Catalog name a workspace by them. Each
+environment's client resolves them to its own in every request it makes (reads,
+batches, trees, links, purges, deletions), and a workspace listed from an
+environment is filed under its configured ID, so a restore finds its backups. An
+override is read only for a workspace setting that is set; a source without its
+own workspace follows the default workspace's override. The run stops before any
+push when an override is not 1-128 letters, digits, `-` or `_`, when one workspace
+is given two IDs in one environment, when an override is another configured
+workspace's ID, or when two workspaces resolve to one ID. A workspace ID that is
+not a workspace setting, such as one given to `--purge`, is sent unchanged to
+every environment. The bootstrap writes these from
+`ardoq.environments.<name>.workspaces` and refuses the same configurations.
+
+---
+
+## 5. Registry Validation Rules
+The `RegistryValidator` utility performs a pre-flight check on all JSON strings.
+1.  **JSON Syntax:** Must be valid JSON (no trailing commas).
+2.  **Size Limit:** each registry is one API Management named value, at most 4,096 characters. The bootstrap refuses a registry longer than that as compact JSON; the sync reads registries only from API Management, so keep each one within the limit.
+3.  **Type Mapping:** An unmatched source type uses `ARDOQ_COMPONENT_TYPE_ID`;
+  add explicit `TYPE_REGISTRY` entries when a source type needs a distinct
+  component type. Architecture-as-Code keys use
+  `ArchitectureAsCode_<type>_<depth>`; risks use `Risk Register` (depth 0) and
+  `Risk` (depth 1). Threat-intel keys use `ThreatIntel_<type>_<depth>` with
+  `Threat Intelligence` at depth 0 and `Vulnerability`, `Threat Actor`,
+  `Intrusion Set`, `Campaign`, `Malware` or `Attack Technique` at depth 1.
+
+---
+
+## 6. Working with the Registries
+1.  **Registry Versioning:** API Management does not version named values, so keep each environment's registries in its bootstrap parameter file (`registries.typeRegistry`, `attributeRegistry` and `threatRegistry`) under version control and regenerate the named values from it (Runbook 00), rather than editing them in the portal.
+2.  **Drift Prevention:** Always update registries in **DEV (Priority 1)** first. Once verified, promote the JSON string to UAT and then to PROD.
+3.  **Naming Convention:** Use `snake_case` for source keys and `PascalCase` or `kebab-case` for Ardoq IDs to maintain visual distinction in the configuration.

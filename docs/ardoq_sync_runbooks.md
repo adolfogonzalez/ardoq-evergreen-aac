@@ -1,0 +1,2394 @@
+# Ardoq Sync Module: Operational Runbooks
+
+This document contains step-by-step instructions for performing key operational tasks with the `ardoq_sync` module. These runbooks are designed for developers, architects, and security engineers maintaining the platform.
+
+---
+
+## Runbook 00: Full-Platform Bootstrap and Environment Setup
+
+Use this runbook once per environment (DEV, UAT, PROD), before Runbook 0 on a
+new machine and before Runbook 15. It turns one parameter file into the API
+Management named values, the Terraform variables and a baseline architecture
+repository. The [full-platform implementation guide](full_platform_implementation_guide.md)
+explains every component it configures. The script keeps its parameter schema in
+`scripts/_bootstrap_validators.py`, `scripts/_bootstrap_fields.py`, `scripts/_bootstrap_runtime_fields.py`, `scripts/_bootstrap_servicenow_fields.py` and `scripts/_bootstrap_schema.py`, and writes its files through
+`scripts/_bootstrap_artefacts.py`; run it from a checkout of this repository,
+because the baseline repository's `.schema/architecture-v2.schema.json` is
+copied from `examples/`.
+
+**Inputs:** [`scripts/platform_parameters.example.json`](../scripts/platform_parameters.example.json),
+copied outside the repository or to a git-ignored path. Its `$comment` keys
+document each parameter.
+
+**Before you start:**
+
+1. Store every secret in Key Vault: the Ardoq token of each environment, the
+   LaunchDarkly SDK key, the Entrio key, the evidence HMAC key, and the keys of
+   each optional source you enable. Give the parameter file each secret's
+   identifier **without a version**, so API Management picks up rotations
+   (within four hours).
+2. Give the API Management instance's managed identity **Key Vault Secrets User**
+   on the vault (or Get and List secret permissions under access policies). If
+   the Key Vault firewall is on, API Management must use its system-assigned
+   identity: leave `azure.keyVaultIdentityClientId` out.
+3. The identity that runs step 4 needs permission to deploy to the API
+   Management resource group and to list secrets in the vault.
+
+**Steps:**
+
+1. Validate without writing anything:
+   ```bash
+   python scripts/bootstrap_platform.py --config ../dev.parameters.json --dry-run
+   ```
+   Every problem is listed at once, by parameter path. A literal secret value,
+   a non-Key Vault reference, an identifier outside its whitelist, a URL that is
+   not `https`, carries credentials or points at a private address, a path with
+   `..` or one that resolves outside the target directory, and any change to
+   the 20% deletion breaker, the 7-day soft deletion or the 00/06/12/18 UTC
+   schedule are all rejected.
+2. Check each Ardoq environment and its reference types. The token is read
+   from `ARDOQ_API_TOKEN_<priority>` (4 PROD, 3 UAT, 2 QA, 1 DEV) for this call
+   only; it is never written or printed:
+   ```bash
+   export ARDOQ_API_TOKEN_4="$(az keyvault secret show --vault-name <vault> \
+     --name <prod-token-secret> --query value -o tsv)"
+   python scripts/bootstrap_platform.py --config ../dev.parameters.json --dry-run \
+     --verify-connectivity
+   unset ARDOQ_API_TOKEN_4
+   ```
+   A missing reference type names the workspace and the type: create it in the
+   workspace model, or correct `ardoq.referenceTypes`.
+3. Generate the files:
+   ```bash
+   python scripts/bootstrap_platform.py --config ../dev.parameters.json
+   ```
+   The report lists every file as `created` or `kept`. Existing files are kept;
+   add `--overwrite` to regenerate them. Without `--config`, the same checks run
+   as an interactive wizard that asks for Key Vault identifiers, never secret
+   values, and saves the answers to `.bootstrap/platform_parameters.json`.
+4. Create the named values:
+   ```bash
+   az deployment group create --resource-group <apim-resource-group> \
+     --template-file .bootstrap/apim-named-values.json
+   ```
+5. Confirm the engine can read them (Runbook 1):
+   ```bash
+   set -a; . ./.bootstrap/ardoq-sync.env; set +a
+   python -m ardoq_sync.main --verify-secrets
+   ```
+6. Provision the sync job and the API with the generated
+   `infra/terraform/terraform.tfvars` (Runbook 15).
+7. If the baseline architecture repository was seeded, replace its example
+   elements and check it (Runbook 13):
+   ```bash
+   python -m ardoq_sync.architecture.policy_engine \
+     --patterns examples/reference-architectures examples/architecture-repository
+   ```
+
+**Rollback:** delete the named values the template created (each has the
+display name shown in `.bootstrap/apim-named-values.json`) and remove the
+`.bootstrap/` directory and `terraform.tfvars`. Nothing is written to Ardoq.
+
+---
+
+## Runbook 0: Installation
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -e .                      # core runtime
+pip install -e '.[all-connectors]'    # plus every connector SDK
+```
+
+Only the APIM coordinates come from the environment; every other secret is an APIM
+named value:
+
+```bash
+export AZURE_SUBSCRIPTION_ID=...
+export RESOURCE_GROUP_NAME=...
+export APIM_SERVICE_NAME=...
+```
+
+Once installed, `ardoq-sync <flags>` and `python -m ardoq_sync.main <flags>` are
+equivalent; the runbooks below use the module form.
+
+---
+
+## Runbook 1: Verifying Secrets & Connectivity
+Use this runbook to verify that the module can successfully retrieve secrets from Azure APIM and that all URLs are valid.
+
+**When to use:**
+- After rotating API keys in APIM.
+- When setting up a new environment.
+- If the sync is failing with `AuthenticationError`.
+
+**Steps:**
+1. Open the Databricks terminal or your local execution environment.
+2. Run the following command:
+   ```bash
+   python -m ardoq_sync.main --verify-secrets
+   ```
+3. **Validation:** Review the output.
+   - Ensure all critical keys (ENTRIO_API_KEY, ARDOQ_API_TOKEN, etc.) show `[OK]` and the masked value matches the expected suffix.
+   - If any show `[FAIL] ... NOT FOUND`, verify a named value with exactly that **Name** exists in the APIM service.
+4. **Authentication errors** stop the run and are audit-logged as `secrets.access.denied`:
+   - `Could not authenticate to Azure`: no usable identity. On Databricks, check that `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET` are set from Databricks secrets.
+   - `APIM access denied`: the identity lacks `Microsoft.ApiManagement/service/namedValues/listValue/action`. Assign the custom role described in the configuration guide; the built-in API Management Service Reader Role is not enough.
+5. **Other lookup failures** stop the run too. `APIM lookup failed` means API
+   Management throttled the request, returned a server error or timed out. A
+   value it could not return is never replaced by its default, so the run does
+   not continue with the wrong schedule owner, Ardoq environments or
+   registries. Run the command again once API Management answers.
+6. **URL errors** name the key: `Invalid <KEY>: Scheme must be https.` or
+   `Internal host names are not allowed.` Give the service's HTTPS endpoint
+   under a public DNS name (configuration guide, "URL values").
+
+---
+
+## Runbook 2: Archiving or Purging a Legacy Workspace
+Use this runbook to archive a legacy Ardoq workspace before retaining, purging, or deleting it. The wizard does not convert data to a particular target metamodel.
+
+**When to use:**
+- Transitioning from the legacy ServiceNow custom-table integration.
+- Preparing a workspace for a separately configured target schema.
+- Clearing every component from a workspace while keeping the workspace.
+
+**Steps:**
+1. Execute the Migration Wizard:
+   ```bash
+   python -m ardoq_sync.main --migrate
+   ```
+2. **Select workspaces.** The wizard lists every workspace with its ID, then
+   asks for the IDs to **purge** (remove the data, keep the workspace;
+   recommended) and the IDs to **delete** (remove the workspace), each as a
+   comma-separated list. Press Enter to skip either. Workspaces you leave out
+   are kept.
+3. **Confirm.** For each list the wizard asks you to type the action word
+   (`purge` or `delete`). Anything else cancels it.
+4. **Legacy snapshot.** In every configured Ardoq environment, the workspace is
+   archived to `$DBFS_BASE_PATH/archives/<priority>/<id>_<stamp>.json` with its
+   HTML ledger beside it as `.html`, before anything is removed there. The files
+   are read-only and kept; nothing cleans them up. PROD (priority 4, the
+   highest) goes first and alone: if its archive or change fails, no other
+   environment is touched.
+   The lower environments then run concurrently, three attempts each, and an
+   environment without the workspace is skipped. If one fails, the run names it;
+   rerun the same purge or delete to finish it. A rerun purge purges PROD again,
+   which is harmless; a rerun delete skips PROD, which no longer holds the
+   workspace, because its PROD archive is on record.
+5. **Deletion records.** Each deleted component is audited as
+   `ardoq.component.deleted` with `reason=purge`, `trigger=operator`, and a
+   deleted workspace as `ardoq.workspace.deleted`. Search Cribl for these
+   events to see what was removed and where.
+6. **Validation.** Sync state and the stored catalogs are reset, so the next
+   sync pushes every item again with the configured `TYPE_REGISTRY` and the
+   target workspace's metamodel. Deletions already queued, stale markers and
+   orphan marks are kept, so nothing that was leaving Ardoq is forgotten.
+
+**Through the API** ([ADR 0011](adr/0011-complete-the-api-operations.md)): with
+`workspaces.admin`, `POST /api/v1/workspaces/{id}/purges` or `.../deletions`
+with `{"confirm": "<id>", "reason": "..."}`. The workspace must be in
+`ARDOQ_API_PURGEABLE_WORKSPACE_IDS`. `POST .../archives` (`sync.operate`) only
+archives and renders the ledger, in every environment; the workspace must be in
+`ARDOQ_API_WORKSPACE_IDS` or the purgeable list.
+
+---
+
+## Runbook 3: Backup and Restore
+Use this runbook to manage point-in-time snapshots of your Ardoq workspaces.
+
+**When to use:**
+- Before making significant metamodel changes.
+- To recover from an accidental deletion or corrupted sync.
+
+**To Backup All Workspaces:**
+```bash
+python -m ardoq_sync.main --backup
+```
+Every configured environment that holds the workspace is backed up. PROD's
+backups stay in `$DBFS_BASE_PATH/backups/`; each lower environment's go to
+`$DBFS_BASE_PATH/backups/env-<priority>/`. The command exits 1 when any
+workspace of any environment was not backed up, so a scheduler sees a partial
+backup as a failure; the log names each one. A backup taken in the same second
+as the last one is stamped one second later, so a delta never shares a stamp
+with its full backup.
+
+**To Restore a Specific Workspace:**
+1. Identify the `Workspace ID` in Ardoq.
+2. Run the restore command (replaces existing data with the latest backup):
+   ```bash
+   python -m ardoq_sync.main --restore <workspace_id> latest
+   ```
+3. To restore to a specific point in time, use the backup stamp format
+   `YYYYMMDDThhmmssZ` (UTC) exactly as it appears in the backup filename --
+   any other format is rejected and the restore aborts:
+   ```bash
+   python -m ardoq_sync.main --restore <workspace_id> 20260428T120000Z
+   ```
+   List the available stamps with:
+   ```bash
+   ls "$DBFS_BASE_PATH/backups/" | grep "^<workspace_id>_backup_"
+   ```
+   A workspace ID with upper-case letters, other characters or more than 96
+   characters is filed under a key that ends in 16 hex digits; print it with:
+   ```bash
+   python -c "from ardoq_sync.store.databricks import DatabricksStore; print(DatabricksStore.workspace_key('<workspace_id>'))"
+   ```
+4. To restore a lower environment, add its priority (3 UAT, 2 QA, 1 DEV). The
+   stamps come from that environment's directory (`backups/env-<priority>/`); a
+   priority that is not configured fails the run with exit code 1:
+   ```bash
+   python -m ardoq_sync.main --restore <workspace_id> latest --environment 2
+   ```
+   Deletes the restore makes are audited with `reason=restore`,
+   `trigger=operator`.
+
+**What a restore changes.** The difference between the backup and the live
+workspace is sent to Ardoq as one request, applied as a whole or not at all,
+while it is at most 5,000 operations:
+
+- components and references the workspace still holds are updated in place, by
+  ID, with every backed-up field (name, description, parent, custom fields);
+- those it has lost are created again, and what was added since is deleted;
+- nothing is matched by name, so components that share a name stay apart;
+- a component whose type changed after the backup keeps its current type,
+  because Ardoq cannot change a type in an update; the run logs how many.
+
+A restore that fails leaves the workspace as it was; the `restore.failure`
+audit event carries the reason, and the command exits 1.
+
+**A larger restore** goes in bounded resumable phases of at most 5,000
+operations, each sent with `atomic=True` and audited as `restore.phase`:
+reference deletes, then updates, then component creates (subtrees that fit in
+5,000 operations include their references in one batch; larger subtrees are
+split topologically parents-before-children, with real Ardoq `_id` values
+resolved after each slice via `GET /api/v2/components` rather than relying on
+an undocumented batch response body, followed by bounded reference-create
+slices), then component deletes, the deepest first. A failed phase stops the
+restore with the earlier phases applied and exits 1; run the same restore again
+and it computes what still differs and carries on. Once every phase is sent,
+the workspace is compared with the backup by each component's name path and
+type and each reference's ends; any difference left fails the restore. The
+comparison allows for what a restore cannot do: a component whose type changed
+after the backup keeps its current type, since Ardoq does not change a type in
+an update, and a backed-up component without a name is never sent. From its
+first phase until a restore of the workspace succeeds, the primary
+environment's workspace is marked in the sync state (`restores_in_progress`),
+and the sync leaves the sources of that workspace out of its runs, audited as
+`run.restore_pending`, so it never pushes into a workspace that is partly the
+backup. Run the restore again to finish it; a state reset also clears the mark.
+A restore of the primary (highest-priority) environment resets the sync state
+of the sources configured to push to the restored workspace, so only they push
+everything again on the next run; the sources of every other workspace keep
+their state. A workspace no configured source pushes to resets every source
+("Sync state reset: the next run pushes every source again"). Restoring a lower
+environment leaves the sync state untouched so production catalogues are not
+wiped.
+
+A backup and an archive hold no credential-named value: each is redacted as it
+is taken. A restore gives a redacted field the value the live record holds
+now, and leaves it out of a record it has to create again, so a field that
+held a credential is empty on a re-created record until its source is synced.
+
+**If a run stops with "Sync state file ... reset it to start over".** The state
+file (`$DBFS_BASE_PATH/sync_state.json`) is not valid JSON or not a JSON object.
+The run refuses to start from empty state, which would forget stale markers and
+queued deletions, audits `state.corrupt`, and keeps a copy beside the file as
+`sync_state.json.corrupt`. Either:
+
+1. repair the copy, if the damage is small (a truncated write), check it with
+   `python -m json.tool sync_state.json.corrupt`, and move it back over
+   `sync_state.json`; or
+2. start over. Nothing can be read back from a damaged file, so its stale
+   markers and queued deletions are lost; the catalogues are emptied and the next
+   run is a full sync. Prefer the repair when the copy is recoverable:
+   ```bash
+   python -c "from ardoq_sync.store.databricks import DatabricksStore; DatabricksStore('$DBFS_BASE_PATH', '$DBFS_BASE_PATH/sync_state.json').reset_state()"
+   ```
+   `state.reset` is audited.
+
+**Through the API** ([ADR 0011](adr/0011-complete-the-api-operations.md)):
+- Back up one workspace with `POST /api/v1/workspaces/{id}/backups` and
+  `{"kind": "auto"}` (a delta unless the full backup is due) or
+  `{"kind": "full"}`. It needs `sync.operate`, and the workspace must be in
+  `ARDOQ_API_WORKSPACE_IDS` or the purgeable list.
+- Restore with `POST /api/v1/workspaces/{id}/restores` and
+  `{"confirm": "<id>", "target": "latest", "reason": "..."}`, plus
+  `"environment": <priority>` to restore a lower environment. It needs
+  `workspaces.admin`, and the workspace must be in
+  `ARDOQ_API_PURGEABLE_WORKSPACE_IDS`.
+- Both return a job to poll. The job fails with `databricks-run-failed` when the
+  backup or restore failed; the run's `backup.failure` or `restore.failure`
+  audit event says why.
+
+---
+
+## Runbook 4: IriusRisk Threat Library Migration
+Use this runbook to decommission IriusRisk and move your security threat intelligence into Ardoq.
+
+**Steps:**
+1. Archive the final state of IriusRisk for audit (written to
+   `$DBFS_BASE_PATH/archives/iriusrisk/`):
+   ```bash
+   python -m ardoq_sync.main --archive-iriusrisk
+   ```
+2. Ingest the Threat Libraries into the Ardoq Security Knowledge Base:
+   ```bash
+   python -m ardoq_sync.main --migrate-iriusrisk
+   ```
+3. **Verification:** Check the 'Security Knowledge Base' workspace in Ardoq to ensure all Threats and Countermeasures are present.
+   They are published under the source `IriusRiskLibrary`, so the IriusRisk
+   threat-model sync, which may share the workspace, never removes them as its
+   orphans. Map their types with `IriusRiskLibrary_Threat_0`,
+   `IriusRiskLibrary_Countermeasure_0` and `IriusRiskLibrary_Weakness_0` in
+   `TYPE_REGISTRY`; the earlier `IriusRisk_` keys still work, with a warning.
+   Records of different libraries that share a name are told apart by a short
+   digest added to the name.
+4. **Optional: threat-engine links.** To link each cloud resource the threat
+   engine matches to its knowledge-base threat, set the numeric
+   `THREAT_ENGINE_REFERENCE_TYPE` named value to a reference type that only these
+   links use, keep the IriusRisk connector enabled, and turn on
+   `feature.threat_engine_links.enabled`. If a threat in `THREAT_REGISTRY` is not
+   in the libraries, the run logs it and keeps that workspace's stale links.
+   Links are reconciled only for the cloud sources whose tree the run pushed: a
+   resource that no longer matches loses its link, and a `--sources` run leaves
+   the other sources' links alone.
+
+**Through the API:** step 2 is `POST /api/v1/iriusrisk-library-migrations`
+with `workspaces.admin` ([ADR 0011](adr/0011-complete-the-api-operations.md)).
+
+---
+
+## Runbook 5: Troubleshooting Environment Drift
+Use this runbook if you receive a "DRIFT ALERT" in the logs: a secondary Ardoq
+environment has fallen behind PROD. For drift between the declared architecture
+and the cloud, see Runbook 14.
+
+**When to use:**
+- When a secondary environment (UAT, QA, Dev) fails to sync after 3 retries.
+
+**Steps:**
+1. Check the logs to identify which environment failed (e.g., `UAT sync definitively failed`).
+   Drift alerts are logged by `ardoq_sync.sync.multi_client.ArdoqMultiClient`, so a
+   Cribl route or a log search on that logger finds them.
+2. Verify the `ARDOQ_BASE_URL_N` and `ARDOQ_API_TOKEN_N` for that environment in APIM.
+3. Manually trigger a sync to clear the drift:
+   ```bash
+   python -m ardoq_sync.main
+   ```
+4. If drift persists, check the Ardoq **Audit Log** for that environment to see if any manual metamodel changes are blocking the sync.
+
+The run that reaches a drifted environment again sends it every flat catalogue
+whole and deletes there the components a flat source no longer has, since the
+environment missed those deletes too. When more than a fifth of a source's
+components there would go at once, none are deleted and the run logs it:
+compare the environment with PROD before accepting that many removals.
+
+---
+
+## Runbook 6: Registry Schema Validation
+Use this runbook to troubleshoot component-type or attribute mapping issues.
+
+**Steps:**
+1. If resources are mapped to the wrong type or field, check the `RegistryValidator` logs.
+2. The system automatically validates registries on load. If a registry is malformed, look for the `RegistryValidationError` in your Databricks logs.
+3. Common fix: Ensure every registry in APIM is a valid JSON object (no trailing commas, not a list or a string) and its keys follow the `Source_ResourceType_Depth` naming convention.
+4. A `TYPE_REGISTRY` key must equal what the connector emits, case and depth
+   included: `Azure_microsoft.compute/virtualmachines_2`, not
+   `Azure_VirtualMachine_0`. A key no node produces maps nothing and raises no
+   error; the node takes `ARDOQ_COMPONENT_TYPE_ID`. To see the keys a source
+   emits, read `resource_type` and `depth` in its
+   `$DBFS_BASE_PATH/<source>_tree_raw.json`.
+5. An architecture element is also tried under its C4 level, after its own type
+   and before its depth: `ArchitectureAsCode_Container_1`, then
+   `ArchitectureAsCode_Container`. Add those keys to give each C4 level its own
+   component type; existing keys keep their meaning.
+
+---
+
+## Runbook 7: Validate and Sync an Architecture Manifest
+
+Use this runbook when changing the Git-authored Architecture-as-Code manifest or
+repository, in JSON or YAML.
+
+1. Validate the manifest locally or in CI without Ardoq credentials:
+   ```bash
+   python -m ardoq_sync.connectors.architecture_as_code path/to/manifest.json
+   python -m ardoq_sync.connectors.architecture_as_code path/to/manifest.yaml
+   ```
+   YAML is read as JSON would be: an anchor, alias, tag or duplicate key fails,
+   naming the line, and `yes`, `on` or a bare date stay strings. Every object's
+   keys are closed, so a misspelt key fails naming the file, the element and the
+   keys allowed; Ardoq attributes belong in `fields`. After upgrading, a JSON
+   file that carried extra keys fails until they are moved into `fields` or
+   removed.
+2. Confirm the sync runtime can read the same file at the path stored in APIM as
+   `ARCHITECTURE_AS_CODE_MANIFEST_PATH`.
+3. Confirm the target workspace has the component and reference types used by the
+   manifest, and configure component types in `TYPE_REGISTRY`.
+4. Enable LaunchDarkly flag `connector.architecture_as_code.enabled` in the
+   intended environment, then run the standard sync. Use a non-production
+   workspace first.
+5. Check the run logs and workspace for the expected components, containment, and
+   typed relationships. The offline validator cannot verify that a reference
+   type ID exists in the tenant; use the live contract test for that check.
+
+The CI validation step never publishes pull-request content to Ardoq. Git merge
+promotion is not currently implemented by this repository.
+
+For schema version 2 manifests, the validator also enforces the risk mitigation
+policy. If CI fails with "relies on an exception that expired", either add a
+`controlRefs` entry for the risk or have the risk owner renew the exception with
+a new `expires` date and `approvedBy`. Pull requests that change a manifest must
+cite an affected risk ID, or include a line starting `No risk impact:` with the
+reason.
+
+**Runtime links.** To link each runtime-bound deployment or infrastructure node
+to the cloud or VMware component it is:
+
+1. Create a reference type in the architecture workspace used for nothing else,
+   and set its numeric ID as `ARCHITECTURE_RUNTIME_REFERENCE_TYPE` (bootstrap key
+   `ardoq.referenceTypes.architectureRuntimeLink`; `--verify-connectivity`
+   checks it exists).
+2. Turn on `feature.architecture_runtime_links.enabled` in a non-production
+   environment first, with the providers' connectors enabled.
+3. After a sync, check `cross_workspace_links.reconciled` for each provider
+   workspace. A binding whose resource the provider's tree lacks is listed as
+   unresolved and stops stale runtime links being deleted there; fix the
+   binding's `resourceId` or the provider's read. A provider left out of a run
+   keeps its links.
+
+---
+
+## Runbook 8: Enable Threat-Intelligence Enrichment
+
+Use this runbook to turn on Google Threat Intelligence (GTI), Microsoft Sentinel,
+or both. Enable one provider at a time, in DEV first.
+
+**Prerequisites:**
+- Components in the manifest declare `technologies` (preferably with `cpe`) or
+  `knownVulnerabilities`; without them nothing is looked up.
+- `TYPE_REGISTRY` has the `ThreatIntel_*` entries listed in the configuration
+  guide, and the three `THREAT_INTEL_REFERENCE_TYPE_*` values name reference
+  types that exist in the workspace.
+
+**GTI:**
+1. Confirm the GTI licence. Threat actors, campaigns and threat profiles need
+   Enterprise or Enterprise Plus; vulnerability lookups work on lower tiers.
+2. Store `GTI_API_KEY` in APIM. Optionally store `GTI_THREAT_PROFILE_ID`, and
+   set `GTI_REQUEST_BUDGET` so that the budget times the number of daily runs
+   stays inside the licence quota.
+3. Enable `feature.threat_intel_gti.enabled` and run a sync, or run only the
+   enrichment (below).
+
+**Sentinel:**
+1. Confirm the TAXII feeds of interest are connected in Sentinel and that
+   `ThreatIntelObjects` has rows:
+   ```kusto
+   ThreatIntelObjects | summarize count() by StixType
+   ```
+2. Grant the sync's Azure identity Log Analytics Reader on the Sentinel
+   workspace.
+3. Store `SENTINEL_LOG_ANALYTICS_WORKSPACE_ID` (the workspace GUID) in APIM, and
+   optionally `SENTINEL_LOOKBACK_DAYS`.
+4. Enable `feature.threat_intel_sentinel.enabled` and run a sync.
+
+**Enrichment only:** `ardoq-sync --operation intel_enrich --providers gti` (or
+`POST /api/v1/intel-enrichments` with `{"providers": ["gti"]}` and
+`sync.operate`) re-pushes the model trees with fresh intelligence and records
+evidence, without syncing any catalog. Omit `--providers` to use every enabled
+provider; one that is not enabled and configured stops the run. It emits
+`intel_enrichment.start` and `intel_enrichment.complete`.
+
+**Verify:**
+1. Look for these log lines from the run:
+   ```text
+   ardoq_sync.sync.manager.SyncManager - INFO - Threat-intel enrichment enabled: GTI, Sentinel.
+   ardoq_sync.intel.enricher.ThreatIntelEnricher - INFO - Threat intelligence: <n> object(s), <n> exposure(s), <n> error(s).
+   ```
+   and the audit events `threat_intel.enrich.complete` and
+   `threat_intel.evidence.written`.
+2. In Ardoq, open the "Threat Intelligence" branch of the architecture
+   workspace and confirm vulnerabilities reference the components they affect.
+3. Any `threat_intel.provider.error` audit event means intel is partial for that
+   run; the message says whether a lookup failed or the budget ran out.
+
+**Disable:** turn the flag off. Existing intel components stay in Ardoq until
+removed; later runs add no new intel.
+
+---
+
+## Runbook 9: Verify Threat-Intelligence Evidence
+
+Evidence files live under `<DBFS_BASE_PATH>/evidence/threat_intel/`, one per run,
+named `<UTC timestamp>_<digest prefix>.json` and read-only.
+
+1. Verify a file's digest and signature in a trusted environment. Load
+   `HMAC_SALT_KEY` into the `EVIDENCE_KEY` environment variable from your secret
+   store; don't type it on the command line, where shell history keeps it.
+   ```bash
+   python -m ardoq_sync.intel.exposure_check path/to/manifest.json \
+     --snapshot path/to/evidence.json --signing-key-env EVIDENCE_KEY
+   ```
+   An invalid digest or signature exits with status 2 and an explanation.
+
+   Through the API, with `intel.read`: `GET /api/v1/evidence` lists published
+   envelopes, `GET /api/v1/evidence/{id}/content` returns one exactly as stored,
+   and `POST /api/v1/evidence/{id}/verifications` checks its digest. The API
+   never checks signatures (`signature_valid` is `null`): run step 1 on the
+   downloaded envelope for that ([ADR 0011](adr/0011-complete-the-api-operations.md)).
+2. To feed pull-request checks, copy the latest evidence file to a path the CI
+   runner can read and set the repository variable `INTEL_SNAPSHOT_PATH` to it.
+   Pull-request jobs verify the digest only; they are never given the key.
+3. For retention, apply an immutability (WORM) policy to the storage behind the
+   evidence directory. Write-once file creation prevents accidental overwrites
+   but not deliberate deletion by an administrator.
+
+---
+
+## Runbook 10: Forward Logs to Cribl Stream
+
+1. In Cribl Stream, add an HTTP/S (Bulk API) Source with TLS enabled and an auth
+   token. Note its host and port (default 10080).
+2. Store `CRIBL_INGEST_URL` (for example `https://cribl.example.com:10080`) and
+   `CRIBL_AUTH_TOKEN` in APIM. Optionally set `CRIBL_LOG_LEVEL`.
+3. Run any command, for example `ardoq-sync --verify-secrets`. The log shows:
+   ```text
+   ardoq_sync.utils.cribl - INFO - Forwarding logs to Cribl at cribl.example.com.
+   ```
+4. In Cribl, confirm events arrive with `source=ardoq-sync`. Audit events have
+   `sourcetype=ardoq-sync:audit` and their fields under `audit`, for example
+   `audit.event=migration.purge.start`.
+
+**Troubleshooting:** forwarding problems are logged locally by
+`ardoq_sync.utils.cribl.CriblLogHandler` and never forwarded. "Cribl rejected a
+batch ... status 401" means the token is wrong; "Cribl is throttling" means the
+source returned 429 or 503 and the batch is being retried. At shutdown the handler
+logs how many events it dropped, if any.
+
+`ardoq-sync-api` does not read these named values; the API is never given API
+Management. To forward its logs:
+
+1. Create a Kubernetes Secret in the API namespace (`namespace`, default
+   `ardoq-sync`) with a `CRIBL_AUTH_TOKEN` key holding the API's Cribl token:
+   ```bash
+   kubectl -n ardoq-sync create secret generic ardoq-sync-api-cribl \
+     --from-literal=CRIBL_AUTH_TOKEN=<token>
+   ```
+2. Set `forward_api_logs = true` and `canonical_cribl_ingest_url` in
+   `terraform.tfvars`, and `api_cribl_token_secret` if the Secret has another
+   name; optionally set `api_cribl_log_level`. Apply.
+3. Without `CRIBL_INGEST_URL` the API logs "CRIBL_INGEST_URL is not set; API logs
+   are not forwarded to Cribl" at start-up and keeps its logs local.
+
+To stop forwarding, remove `CRIBL_INGEST_URL` or `CRIBL_AUTH_TOKEN` from APIM.
+
+---
+
+## Runbook 11: Run the Control-Plane API
+
+1. Register an application in Microsoft Entra ID for the API. Expose the scopes
+   `sync.read`, `sync.operate`, `workspaces.admin` and `intel.read`
+   (delegated), and define the same names as app roles for service callers.
+2. Install with `pip install -e '.[api]'`. Provide the settings from the
+   [API guide](api/README.md#configuration) through the hosting platform's
+   secret store; `ARDOQ_API_CURSOR_SECRET` must be at least 32 random bytes.
+3. With more than one replica, set `ARDOQ_API_REDIS_URL` to a `rediss://`
+   endpoint shared by all replicas. With password authentication the URL
+   carries the password (`rediss://:<password>@host:port`), and it takes no
+   query string in either mode: both are refused at start-up. Without it, the start-up log shows:
+   ```text
+   ardoq_sync.api.app - WARNING - Using the in-memory idempotency store; it is only correct with a single replica.
+   ```
+4. For production, provision the job and the API with Terraform (Runbook 15):
+   it runs the API on AKS and sets every production setting. Without
+   `ARDOQ_API_DATABRICKS_HOST` the API refuses to start, unless
+   `ARDOQ_API_DEV_SEEDED=true` asks for development mode, with stand-in
+   handlers and seeded data; it then logs:
+   ```text
+   ardoq_sync.api.app - WARNING - Development mode: jobs use stand-in handlers and reads use seeded data. Set ARDOQ_API_DATABRICKS_HOST and the production settings for real runs.
+   ```
+5. Start it with `ardoq-sync-api`. It takes no arguments (`--help` says so
+   without reading a setting); a setting that is missing or refused is logged in
+   one error line and the command exits 2. Without the `api` extra installed it
+   names the extra and exits 1. Set `ARDOQ_API_HOST=0.0.0.0` only inside a
+   container (the image does), and `ARDOQ_API_TRUSTED_PROXIES` to the addresses
+   or networks of the proxy in front of it: on AKS, the ingress controller's
+   pod network.
+6. In APIM, route `/ardoq-sync/api/*` to the backend, validate Entra ID
+   tokens for the same audience, and rate-limit by the token's subject. Publish
+   `GET /healthz` and `GET /readyz` as operations of their own that need no
+   token and are limited per client address, so monitors and the acceptance
+   check can call them through the gateway. On AKS, Terraform does this
+   (Runbook 15) with `validate-azure-ad-token`, `rate-limit-by-key` and a
+   `choose` on the operation ID. Point the backend health probe at `/healthz` (liveness) and route
+   traffic only to replicas whose `/readyz` returns `200`. `/readyz` returns a
+   `503` problem naming the failing check when the job worker is stopped or the
+   idempotency store does not answer within two seconds.
+7. Verify: `GET /healthz` returns `{"status": "ok"}`; `GET /readyz` returns
+   `{"status": "ready", ...}`; `GET /api/v1/sources` without a token returns
+   `401` with `application/problem+json`.
+
+**Troubleshooting:** every error carries `request_id`; search the logs for it.
+`401` with `invalid_token` means the issuer, audience or signing key did not
+match. `403 insufficient-scope` means the token lacks the operation's scope in
+`scp` (a space-separated string) or `roles` (a list of strings); a claim in any
+other shape grants nothing.
+Repeated `409 idempotency-request-in-progress` means the client is retrying
+faster than the original request completes; it should honour `Retry-After`.
+`409 engine-busy` means an engine operation of another kind is active, or the
+sync job has a run; poll `links.running_job` and retry when it ends.
+`400 cursor-mismatch` means the cursor was issued for another collection,
+filter or sort, or before an upgrade; restart the listing without it.
+Denials are audited as `gateway.auth.denied` and `api.authorization.denied`.
+
+---
+
+## Runbook 12: Publish Catalogs to Unity Catalog
+
+Do this once per environment. Afterwards, access is managed by group
+membership, with no per-person grants ([ADR 0008](adr/0008-unity-catalog-read-surface.md)).
+
+1. **Create the objects.** As a catalog owner, create the schema and a volume
+   for the sync's storage, and point `DBFS_BASE_PATH` inside it:
+   ```sql
+   CREATE SCHEMA IF NOT EXISTS arch.inventory;
+   CREATE VOLUME IF NOT EXISTS arch.inventory.sync;
+   ```
+   Then set `DBFS_BASE_PATH` to `/Volumes/arch/inventory/sync/ardoq-sync`.
+2. **Grant the sync identity** (here the service principal `ardoq-sync-sp`):
+   ```sql
+   GRANT USE CATALOG ON CATALOG arch TO `ardoq-sync-sp`;
+   GRANT USE SCHEMA, CREATE TABLE, MODIFY, SELECT ON SCHEMA arch.inventory TO `ardoq-sync-sp`;
+   GRANT READ VOLUME, WRITE VOLUME ON VOLUME arch.inventory.sync TO `ardoq-sync-sp`;
+   ```
+   Also give it `CAN USE` on the SQL warehouse.
+3. **Configure the sync.** Store `DATABRICKS_HOST`, `DATABRICKS_SQL_WAREHOUSE_ID`,
+   `UNITY_CATALOG_CATALOG` and `UNITY_CATALOG_SCHEMA` in APIM, then turn on
+   `feature.unity_catalog_publish.enabled`.
+4. **Run and check.** Run `ardoq-sync`. The log shows:
+   ```text
+   ardoq_sync.sync.unity_catalog.UnityCatalogPublisher - INFO - Published 6 source(s) to arch.inventory: 18432 items, 112 stale.
+   ```
+   The first run creates `catalog_items`, `sync_runs` and the three `v_` views.
+   In continuous mode, the views refresh after every 00, 06, 12 and 18 UTC slot.
+   Check freshness with `SELECT source_id, last_published_at, ardoq_pending
+   FROM arch.inventory.v_sources`. A non-zero `ardoq_pending` means that
+   source's Ardoq push failed and is retried at the next slot.
+5. **Grant consumers the views only.** Use an Entra ID group synced to the
+   Databricks account; the base tables hold raw payloads and stay private:
+   ```sql
+   GRANT USE CATALOG ON CATALOG arch TO `architecture-data-readers`;
+   GRANT USE SCHEMA ON SCHEMA arch.inventory TO `architecture-data-readers`;
+   GRANT SELECT ON VIEW arch.inventory.v_catalog_items TO `architecture-data-readers`;
+   GRANT SELECT ON VIEW arch.inventory.v_sources TO `architecture-data-readers`;
+   GRANT SELECT ON VIEW arch.inventory.v_sync_runs TO `architecture-data-readers`;
+   ```
+   The read-model views (`v_backups`, `v_evidence`, `v_sync_run_results`,
+   `v_environments`) serve the API ([ADR 0011](adr/0011-complete-the-api-operations.md));
+   Terraform grants them to its identity. Grant `v_evidence` to people only if
+   they may read threat-intelligence content.
+   Also grant the group `CAN USE` on a SQL warehouse for querying, separate from
+   the sync's.
+6. **Hand membership to an owner.** Manage the group through an Entra ID access
+   package with a named approver, and set the schema's access request
+   destination to that approver. New readers then ask the approver, not you.
+7. **Share outside the workspace** only through Delta Sharing of the views.
+
+**Troubleshooting:**
+- `unity_catalog.publish.failure` with `stage=setup` means the sync identity
+  lacks a schema privilege or `CAN USE` on the warehouse.
+- `stage=load` names the failing source, which keeps its previous rows.
+- `stage=run_record` means the source's items were loaded but its `sync_runs`
+  row could not be written: the catalogue is current and the run is missing
+  from `sync_runs` for that source. The next run writes its own row; a publish
+  repeated for the same run replaces the row and never adds a second one.
+- "must be a Unity Catalog volume" means `DBFS_BASE_PATH` is not under
+  `/Volumes/`.
+- Readers who get `PERMISSION_DENIED` on a view are missing `USE CATALOG` or
+  `USE SCHEMA`, not `SELECT` on the tables.
+
+---
+
+## Runbook 13: Architecture Policy Gates
+
+**When to use:** a pull request fails `Architecture policy gates`, `Pull-request
+risk links` or `C4 diagrams match the model`, or Cribl shows `policy.violation`.
+
+**Steps:**
+1. Reproduce locally; each line names the rule and the file that declares the
+   element:
+   ```bash
+   python -m ardoq_sync.architecture.policy_engine \
+     --patterns <pattern-library> <repository-or-manifest>
+   ```
+2. Fix the model where the rule is right: add the deployment mapping, NFR,
+   interface `specPath` or authentication, or move off a deprecated technology.
+3. Where the rule is right but the fix must wait, add a time-boxed exception to
+   `06-security/` with a reason, an expiry and an approver, and get it reviewed:
+   ```json
+   {"policyExceptions": [{"rule": "nfr-resiliency", "elementId": "legacy-billing",
+     "reason": "Zone-redundant SKU migration in Q1.", "expires": "2027-03-31",
+     "approvedBy": "architecture-review-board"}]}
+   ```
+   An expired exception fails the gate again; renew it deliberately or fix the model.
+   For `pattern-conformance` failures, and `nfr-resiliency` messages ending
+   "only an unexpired exception naming ...", follow
+   [Runbook 16](#runbook-16-authoring-reference-architecture-patterns-and-investigating-resiliency-drift),
+   part B.
+4. To change a rule for everyone, edit its policy in `policies/` (severity,
+   parameters or `enabled`) in its own reviewed pull request.
+5. For `Pull-request risk links`, cite a declared risk ID in the description or
+   add a `No risk impact:` line with a reason.
+6. For stale diagrams, regenerate and commit them:
+   ```bash
+   python -m ardoq_sync.architecture.diagrams <repository> \
+     --out <repository>/11-diagrams --name "<workspace name>"
+   ```
+7. For `Changed paths`, the gate was given a changed path outside the working
+   directory. Run it from the root of the checkout, on the output of
+   `git -c core.quotePath=false diff --name-only --no-renames origin/main...HEAD`,
+   as CI does; without `--no-renames` a moved file is listed only under its new
+   path and the gate misses the old one. `--repository must be inside the working directory`
+   means the same for a repository root.
+8. For `patternsDir ... passes through a symlink` or `resolves outside the
+   repository`, the policy names a library that is not a real directory inside
+   its own repository. Move the library into the repository, or pass it with
+   `--patterns` (the gate and the engine) or `REFERENCE_PATTERNS_PATH` (the
+   sync).
+
+**At sync time** the same rules run without blocking ingestion. Each error is
+audited as `policy.violation`, and the report is written as signed evidence
+under `evidence/architecture_policy/`. `policy=policy-config` means a file in
+`policies/` is invalid, or the pattern library at `REFERENCE_PATTERNS_PATH`
+cannot be read, and no rule results were recorded for that run. Each solution
+that declares `implementsPattern` is audited as
+`policy.pattern_conformance.evaluated` with its `status`.
+
+---
+
+## Runbook 14: Architecture Drift Detection
+
+**When to use:** after a sync, to compare the declared deployment layer with the
+cloud resources the sync discovered.
+
+**Prerequisites:** deployment and infrastructure nodes carry `runtime` bindings
+(see `docs/architecture_as_code.md`), and the cloud connectors have run, so
+`aws_tree_raw.json`, `azure_tree_raw.json`, `gcp_tree_raw.json`,
+`oci_tree_raw.json` or `vmware_tree_raw.json` exist under `DBFS_BASE_PATH`. A
+VMware binding names the vCenter identifier (`vm-101`, `host-10`, `domain-c8`).
+
+**Steps:**
+1. Run it in the sync runtime:
+   ```bash
+   ardoq-sync --drift --fail-on-drift
+   ```
+   Exit `0` means no drift or no `--fail-on-drift`; `3` means phantom, shadow or
+   configuration drift, or a high resiliency finding; `1` means the run failed,
+   including an unreadable pattern library at `REFERENCE_PATTERNS_PATH`. The full report is written as signed evidence under
+   `evidence/architecture_drift/`, and the counts are audited as `drift.report`.
+2. Triage the report:
+   - **phantom**: declared but not discovered. Either the resource was removed
+     or renamed, or the binding's `resourceId` is wrong.
+   - **shadow**: discovered but unclaimed. Model it and bind it, or confirm it
+     is out of scope. Only the first 500 are listed; `summary.shadow` counts all.
+   - **configuration**: the bound resource's type or a reported property
+     differs from the declaration.
+   - **resiliencyDrift**: the resource is single-zone, unencrypted or keeps
+     backups for fewer days than the node's `nfr` or a hosted pattern role
+     requires; `evidenceField` names the provider field read. Fix the resource,
+     or correct the declaration in a reviewed pull request. `high` findings
+     (critical elements or tier 1 pattern roles) fail `--fail-on-drift`.
+   - **resiliencyNotObservable**: a declared capability no verified provider
+     field shows. It is neither drift nor compliance; confirm it by other means.
+
+     Runbook 16, part C, covers investigating both.
+   - **notEvaluated**: no inventory for that provider; enable its connector.
+3. Schedule it after each regional sync and alert in Cribl when
+   `drift.report` phantom or shadow counts grow, or `resiliency_high` is above
+   zero (EA-205).
+
+Open ports are not compared: no connector collects network rules.
+
+---
+
+## Runbook 15: Provision the Sync Job and the API (Terraform)
+
+**When to use:** to create or change an environment's Databricks sync job and
+the control-plane API on AKS ([ADR 0009](adr/0009-run-api-operations-as-a-databricks-job.md),
+[ADR 0010](adr/0010-provision-with-terraform-on-aks.md)). `infra/terraform/`
+creates the job, the API's identity and access, Azure Managed Redis and the
+API's AKS workload, and hands the schedule from `--continuous` to the job.
+
+**Prerequisites:**
+- Unity Catalog publishing works (Runbook 12): the grants need the consumer views.
+- The sync's service principal exists in Entra ID and the Databricks workspace,
+  has APIM access (Runbook 1) and the grants of Runbook 12, and its client
+  secret is in a Databricks secret scope:
+  ```bash
+  databricks secrets create-scope ardoq-sync
+  databricks secrets put-secret ardoq-sync sync-client-secret
+  ```
+- The API's Entra ID app registration exists with its scopes and app roles
+  (Runbook 11, step 1); Terraform takes its Application ID URI.
+- The AKS cluster has the OIDC issuer and workload identity enabled, and an
+  ingress controller that API Management reaches. The certificate for
+  `api_hostname` is a TLS secret in the API's namespace.
+- A `privatelink.redis.azure.net` private DNS zone is linked to the cluster's
+  virtual network, and a subnet is free for the private endpoint.
+- The person or pipeline applying Terraform can create the Azure resources,
+  manage the APIM named value, administer the Databricks workspace (including
+  using the sync service principal as run-as identity), and write to the
+  cluster.
+
+**Steps:**
+1. **Build and upload the wheel.** Upload it to a Unity Catalog volume the sync
+   principal can read:
+   ```bash
+   python -m pip install build && python -m build --wheel
+   databricks fs cp dist/ardoq_sync-1.0.0-py3-none-any.whl \
+     dbfs:/Volumes/arch/inventory/sync/artifacts/
+   ```
+2. **Build and push the API image**, then note its digest:
+   ```bash
+   docker build -t acrplatformdev.azurecr.io/ardoq-sync-api:1.0.0 .
+   docker push acrplatformdev.azurecr.io/ardoq-sync-api:1.0.0
+   az acr repository show --name acrplatformdev --image ardoq-sync-api:1.0.0 \
+     --query digest -o tsv
+   ```
+3. **Fill in the variables.** Copy `infra/terraform/terraform.tfvars.example` to
+   `dev.tfvars` (git ignores it) and set `api_image` to
+   `<registry>/ardoq-sync-api@<digest>`. Set `schedule_paused = true` if the job
+   must not run on schedule yet.
+4. **Plan.** Keep state in an access-restricted, encrypted storage container: it
+   holds the cursor-signing key.
+   ```bash
+   cd infra/terraform
+   az aks get-credentials -g rg-aks-dev -n aks-platform-dev
+   kubelogin convert-kubeconfig -l azurecli
+   terraform init -backend-config="resource_group_name=rg-tfstate" \
+     -backend-config="storage_account_name=sttfstatedev" \
+     -backend-config="container_name=tfstate" -backend-config="key=ardoq-sync-dev.tfstate" \
+     -backend-config="use_azuread_auth=true"
+   terraform plan -var-file=dev.tfvars -out=dev.plan
+   ```
+   Check the plan: the job has `max_concurrent_runs = 1` and queueing; the
+   API's service principal gets only `CAN_MANAGE_RUN`, `CAN_USE` on its own
+   warehouse, and the catalog, schema and view grants; the API Management API
+   has `GET` and `POST` operations for `/api/*` and `GET` operations for
+   `/healthz` and `/readyz`, and its policy validates the token for every
+   operation but those two.
+5. **Apply** with `terraform apply dev.plan`. Applying sets
+   `SYNC_SCHEDULE_OWNER=databricks` in APIM: every `ardoq-sync --continuous`
+   process stops before its next cycle and logs:
+   ```text
+   ardoq_sync.main - ERROR - SYNC_SCHEDULE_OWNER is 'databricks': the Databricks sync job runs the schedule under its lock (ADR 0010). Stopping --continuous.
+   ```
+   Each stopped process emits `scheduler.continuous.refused` in Cribl. Remove
+   `--continuous` from those hosts' service managers so it does not restart.
+   The API's pods also get an egress policy: DNS to the cluster's CoreDNS pods
+   (`kube-system`, `k8s-app=kube-dns`) and to the addresses in
+   `api_dns_resolver_cidrs` (the two AKS LocalDNS addresses by default; set it
+   to the cluster's node-local resolver, or to an empty list), and the TCP ports in
+   `api_egress_tcp_ports` (443 for Entra ID, Databricks and log shipping, and
+   10000 for Azure Managed Redis by default). Apply it in a non-production
+   cluster first and check the API's readiness and a sync request: a port the
+   API is configured to call and the list lacks, such as a Cribl endpoint on
+   another port, is refused until it is added.
+6. **Run the job once** with its defaults (Run now). It backs up and then syncs:
+   `run.start` and `run.complete` reach Cribl, `v_sync_runs` gains a row, and
+   the read-model views (`v_backups`, `v_evidence`, `v_sync_run_results`,
+   `v_environments`) are created. On a first apply, the grants on those views
+   fail until this run has created them; apply again afterwards.
+7. **Acceptance (EA-804).** Once the pods are ready, as a caller with
+   `sync.operate`:
+   ```bash
+   az login
+   ardoq-sync-acceptance --base-url "https://<gateway>/$(terraform output -raw api_gateway_path)" \
+     --scope api://ardoq-sync/.default
+   ```
+   It checks health, readiness and token enforcement, starts a sync, confirms a
+   concurrent sync gets `409 sync-already-running`, and waits for the job to
+   complete as a Databricks run. It ends with:
+   ```text
+   ardoq_sync.api.acceptance - INFO - Acceptance passed: job job_... ran as Databricks run ... Compare the Ardoq result with the last scheduled run (Runbook 15, step 7).
+   ```
+   Then compare the run's Ardoq result with the last scheduled run's.
+
+**Changing an environment:** edit the variables or the module in a pull
+request; CI checks the format and validates it. Plan and apply as in steps 4
+and 5. A new API image is a new `api_image` digest.
+
+**Failure modes:**
+- API start-up fails with "must set max_concurrent_runs to 1": someone changed
+  the job outside Terraform; `terraform apply` restores it.
+- Pods are not ready and log Redis authentication errors: the access policy
+  assignment or the federated credential is still propagating, or the pod lacks
+  the `azure.workload.identity/use` label.
+- A grant fails with "does not exist": the views are not published yet
+  (Runbook 12).
+- APIM returns `401` for a valid token: the token's audience is not
+  `api_jwt_audience`, or it was issued by another tenant.
+- The acceptance check fails with `GET /healthz returned 401`: the gateway
+  still has the policy that asked every request for a token; apply the current
+  module.
+- APIM returns `404` for a path outside `/api/`, `/healthz` and `/readyz`: the
+  API publishes nothing else.
+- A job fails with `engine-busy`: queueing was turned off outside Terraform.
+- A job fails with `databricks-run-failed`: open the run in Databricks; its
+  `run.failure` audit event carries the same `request_id` as the API job.
+- `--operation purge` or `delete` exits 1 without deleting anything when the
+  archive could not be written (`migration.purge.failure` or
+  `migration.delete.failure`, "archive failed").
+- A resync or enrichment job fails with `databricks-run-failed` and the run logs
+  "Only native-delta sources can be resynced" or "providers not enabled or
+  configured": the API and the engine disagree on the source or the provider
+  flags; check LaunchDarkly.
+
+---
+
+## Runbook 16: Authoring Reference Architecture Patterns and Investigating Resiliency Drift
+
+**When to use:** to add or change a reference pattern; when a pull request
+fails `pattern-conformance`, or an `nfr-resiliency` check on a pattern-bound
+element; or when `ardoq-sync --drift` reports `resiliencyDrift`. Background:
+[Reference Architectures & Resiliency Patterns](architecture_as_code.md#reference-architectures--resiliency-patterns)
+and [ADR 0012](adr/0012-reference-architecture-patterns.md).
+
+**Prerequisites:** a checkout with the pattern library
+(`examples/reference-architectures/` here) and the architecture repository; for
+part C, the sync runtime with `REFERENCE_PATTERNS_PATH` set to the mounted
+library and the cloud connectors enabled.
+
+### A. Author or change a pattern
+
+1. Copy an existing pattern folder, for example
+   `examples/reference-architectures/resilient-web-api/`, to
+   `<library>/<pattern-id>/pattern.json`. The folder may hold only
+   `pattern.json` and a `README.md`.
+2. Set `id`, `name`, `version`, `category`, `description` and `status`
+   (`draft` while it is reviewed, then `approved`). Raise `version` on every
+   change that can make a conforming solution fail. To specialise an existing
+   pattern, set `extends` to its `id` and declare only what changes: a child may
+   only tighten its parent, and the library refuses to load otherwise, naming the
+   child's file and the loosened key.
+3. Declare the building blocks (role, `allowedC4Levels`,
+   `allowedTechnologies`, `cardinality`), the relationships between roles with
+   the reference type the models use, and `minimumResiliency` with every key.
+   Add a block `resiliencyProfile` only where one role needs more.
+4. Use only technologies the `10-standards/` catalogue approves, or the
+   solutions will fail `approved-technology` too.
+5. Validate the library and every model that uses it:
+   ```bash
+   python -m ardoq_sync.architecture.policy_engine \
+     --patterns examples/reference-architectures examples/architecture-repository
+   ```
+   A load error names the file and key. `[pattern] ... not in the reference
+   pattern library` means the solution names an `id` the library does not hold.
+6. Open a pull request with the architecture review board as reviewer. CI
+   re-checks every source when a library file changes; list any solution the
+   change breaks and how it will be fixed or waived.
+7. After merge, make sure the sync runtime's mounted library
+   (`REFERENCE_PATTERNS_PATH`) is updated before the next run.
+8. To retire a pattern, set `status` to `retired` and give solutions a
+   successor first: every solution still implementing it then fails the gate,
+   and no pattern may extend it.
+
+### B. Fix a failed conformance gate
+
+1. Reproduce with the command in A.5. Each message starts with the check:
+
+   | Check | Meaning | Fix |
+   |---|---|---|
+   | `[cardinality]` | A mandatory role is unbound, or a single role is bound twice. | Bind the role in `roleBindings`, or remove the extra element. |
+   | `[c4Level]` | The bound element's level is not allowed for the role. | Bind the right element, or move it to the right folder. |
+   | `[role]` | `roleBindings` names a role the pattern does not have. | Fix the role name. |
+   | `[relationship]` | A required relationship between two roles is missing. | Add it to the source element (or one of its components) with the pattern's reference type. |
+   | `[technology]` | A bound element uses a technology the role does not allow. | Change the technology, or the pattern in a reviewed change. |
+   | `[resiliency]` | The node the element runs on falls short of the role's profile, including its tier ("tier is not stated" or "less strict"). | Raise the node's `nfr` or `tier` (after the infrastructure really meets it), or deploy the element elsewhere. A tier on a parent node is inherited. |
+   | `[pattern]` | The pattern is not in the library, no library was found, or an `enforceOnTiers` system declares none. | Fix the `id`, pass `--patterns`, or declare `implementsPattern`. |
+   | `[scope]` | A bound element is outside the solution's software system and is not a node it runs on. | Bind an element of the same system, or move the declaration to the system that owns both. |
+   | `[status]` | The pattern is retired (error) or draft or deprecated (warning). | Move to the pattern's successor, or ask the board to approve it. |
+
+2. An `nfr-resiliency` message ending "only an unexpired exception naming ..."
+   concerns a pattern-bound element that is tier 1 or named by a
+   critical-impact risk. Policy settings cannot relax it; fix the node, or add
+   an exception with that element's `elementId`, a reason, an expiry and an
+   approver.
+3. Where the fix must wait, add a time-boxed exception in `06-security/` for
+   `pattern-conformance` and the element (or the solution, for a missing role
+   or relationship). The solution then reports `Exempt` in the policy evidence
+   and in Ardoq until the exception expires and the gate fails again.
+
+### C. Investigate resiliency drift
+
+1. Run drift in the sync runtime:
+   ```bash
+   ardoq-sync --drift --fail-on-drift
+   ```
+   Exit `3` means at least one `high` finding (a node hosting a tier 1 element,
+   an element named by a critical-impact risk, or a tier 1 pattern role), or
+   phantom, shadow or configuration drift. Exit `1` with "Cannot run drift"
+   means the pattern library could not be read: fix `REFERENCE_PATTERNS_PATH`.
+2. Open the newest evidence under `evidence/architecture_drift/` and verify its
+   digest and signature in a trusted environment, with `HMAC_SALT_KEY` loaded
+   into `EVIDENCE_KEY` from your secret store (never typed on the command line):
+   ```bash
+   python -c 'import json, os, sys
+   from ardoq_sync.store.evidence import verify_envelope
+   verify_envelope(json.load(open(sys.argv[1])), signing_key=os.environ["EVIDENCE_KEY"])
+   print("valid")' path/to/evidence.json
+   ```
+   An invalid digest or signature raises `EvidenceError`. Each `resiliencyDrift` entry names the node (`elementId`), the
+   cloud resource (`resourceId`), the `property`, the `expected` and `actual`
+   values, the provider field read (`evidenceField`) and any pattern roles the
+   node hosts.
+3. Confirm the value at the provider, read-only:
+   - AWS RDS: `aws rds describe-db-instances --db-instance-identifier <id>`
+     (`MultiAZ`, `StorageEncrypted`, `BackupRetentionPeriod`).
+   - Azure: `az resource show --ids <resourceId>` (`zones`, and
+     `properties.encryption.services` or `properties.backupPolicy`).
+   - GCP Cloud SQL: `gcloud sql instances describe <name>`
+     (`settings.availabilityType`).
+4. If the provider agrees, the estate is out of line with the model: raise a
+   change to make the resource zone-redundant, encrypted or retain backups for
+   longer, with the owner of the element named in the finding. Until it lands,
+   the model is wrong, so either keep the finding visible or lower the
+   declaration in a reviewed pull request, which may then fail the conformance
+   gate and need an exception (part B.3).
+5. If the provider disagrees, the inventory is stale or the connector did not
+   report the field: rerun the cloud sync, then drift. A field that is never
+   reported shows as `resiliencyNotObservable` instead.
+6. `resiliencyNotObservable` entries are capabilities no verified field shows
+   (for example Cosmos DB continuous backup, GCP default disk encryption, or
+   any OCI resource). They are not compliant: confirm them by other means and
+   record the result with the change that relies on them.
+7. Alert in Cribl when `drift.report` has `resiliency_high` above zero.
+
+---
+
+## Runbook 17: Orphaned Components and Deletion Records
+
+When a model tree no longer contains a component, the model aligner logs it
+and, if the component is the source's own (its description's last line is
+`Source: <source> | Type: ...`), marks it. A component still missing 7 days
+later is deleted in every environment and audited as `ardoq.component.deleted`
+with `reason=orphan`, `trigger=automatic`; no manual clean-up is needed.
+Components of other sources and components added by hand are never deleted.
+
+- **Breaker.** If more than 20% of a source's own unmarked components go
+  missing in one run, nothing is deleted and `aligner.deletion_breaker.tripped`
+  is audited. Check the connector's read (credentials, scope, pagination)
+  before the next run; the orphans are marked again once the read is complete.
+- **Accepting a deliberate removal.** If the removal is real (a subscription
+  or account was decommissioned), the breaker trips on every run until you
+  accept it. The components it held back are kept in sync state. Accept them
+  with the source name and the workspace ID typed twice:
+  ```bash
+  python -m ardoq_sync.main --operation accept_orphans --workspace-id <id> \
+    --sources AWS --confirm <id>
+  ```
+  or run the Databricks sync job with `operation=accept_orphans` and the same
+  parameters. The run audits `aligner.orphans.accepted`; the next sync marks
+  nothing new, and the components are deleted 7 days later unless they return.
+  It fails with exit code 1 if nothing is withheld for that workspace and
+  source, or if the confirmation does not match (audited as
+  `aligner.orphans.acceptance_cancelled`). Run it when no sync is running where
+  you can; the Databricks job's single concurrent run guarantees that. If a sync
+  is running, its state is joined with the acceptance when it saves
+  (`state.merged`), so the acceptance is not lost.
+- **The catalogue breaker.** The sync also compares each source's items with
+  its stored catalogue, before any tree is built. If more than 20% of them go
+  missing in one run, `lifecycle.deletion_breaker.tripped` is audited and that
+  run keeps the source's Bronze tree, canonical batch and cross-workspace links
+  as they were, and does not publish it; its tree is still pushed, and the
+  aligner's breaker guards its components. The items held back are kept in sync
+  state under `lifecycle_withheld`. The same `accept_orphans` command accepts
+  them, with the aligner's components when both tripped: the items are marked
+  stale from then, the next run publishes the source again, and they leave the
+  catalogue 7 days later unless they return. The audit event carries
+  `accepted_items`. Until you accept, the breaker trips on every run.
+- **A source that returns nothing.** A tree source that returns no tree at all
+  is still aligned: every component it left in the workspace is an orphan, so
+  the aligner's breaker trips and names them. Accept them as above when the
+  source was decommissioned.
+- **Components that shared a name.** Nodes of one tree that share a name are
+  pushed as `<name> (<parent's name>)`, with a short digest when that is still
+  not unique. Earlier releases wrote them all to one component; that component
+  is now an orphan of its source and is deleted after 7 days. If the renamed
+  components are more than 20% of the source's own, the breaker trips once;
+  accept the removal as above.
+- **Threat intelligence.** A `Threat Intelligence` component the tree no
+  longer carries is removed with the tree's orphans only when every enabled
+  provider answered without an error and no other connector pushes a tree to
+  the same workspace. Otherwise it stays until those conditions hold.
+- **The IriusRisk knowledge base** belongs to the source `IriusRiskLibrary`,
+  not to the IriusRisk threat-model tree, so the tree's sync never marks it.
+- **Stopping deletion.** Turn `feature.aligner_orphan_deletion.enabled` off.
+  Orphans are still logged; marks are kept and resume when the flag is on.
+- **Restoring a deleted component.** Restore the workspace from the backup
+  before the deletion (Runbook 3), in the environment concerned.
+- **Finding what was deleted.** Every deletion the platform makes, automatic or
+  operator-requested, is one audit event per item: `ardoq.component.deleted`,
+  `ardoq.reference.deleted` or `ardoq.workspace.deleted`, with the environment's
+  host, `workspace_id`, `item`, `reason` (`sync`, `orphan`, `catalog_gc`,
+  `stale_link`, `purge`, `restore`, `workspace_delete`) and `trigger`
+  (`automatic` or `operator`). A purge emits one event per component.
+
+---
+
+## Runbook 18: Upgrading to Hardened URL Validation, Registry Keys and Atomic Restores
+
+**When to use:** the first deployment of the URL, registry-key and single-request restore hardening release.
+
+**Before deploying:**
+1. **URLs.** Every URL named value must be `https` under a public DNS name
+   (configuration guide, "URL values"). Plain `http` URLs and hosts under
+   `.localhost`, `.local` or `.internal` now stop the configuration load, and
+   sessions follow no redirect, so give each service's final URL. Check with
+   `python -m ardoq_sync.main --verify-secrets`, which names the key at fault.
+2. **Registries.** If `TYPE_REGISTRY` is set in APIM, check its keys against
+   what the connectors emit (Runbook 6, step 4), and rename
+   `IriusRisk_Threat_0`, `IriusRisk_Countermeasure_0` and `IriusRisk_Weakness_0`
+   to `IriusRiskLibrary_...`.
+3. **Pattern library.** A policy's `patternsDir` is now relative to its
+   architecture repository and must stay inside it. For a library kept outside
+   the repository, pass `--patterns` to the gate, the engine and the drift CLI,
+   and set `REFERENCE_PATTERNS_PATH` for the sync.
+4. **Gateway.** Apply Terraform (Runbook 15). The catch-all operations become
+   `/api/*`, and `/healthz` and `/readyz` become public operations.
+5. **API image.** Rebuild it; the package now requires PyJWT 2.14 or later.
+6. **Ardoq contract.** A restore now sends creates and updates in one request.
+   Confirm that shape against a sandbox tenant before relying on a restore:
+   ```bash
+   export ARDOQ_CONTRACT_URL=https://<sandbox>.ardoq.com ARDOQ_CONTRACT_TOKEN=...
+   export ARDOQ_CONTRACT_WORKSPACE=<scratch workspace id> ARDOQ_CONTRACT_ALLOW_WRITES=yes
+   export ARDOQ_CONTRACT_COMPONENT_TYPE=<component type id>
+   pytest tests/test_contract_ardoq.py -v -k Restore
+   ```
+
+**After the first run:**
+7. **Renamed components.** Search the audit log for
+   `aligner.deletion_breaker.tripped`. If it tripped because same-named
+   components were renamed, accept the removal (Runbook 17).
+8. **Backups.** A workspace whose ID is not a lower-case token of at most 96
+   characters starts a new backup chain under its new key, with a full backup.
+   Its earlier files stay in storage under the old name and are no longer
+   listed for it, because the old name could not tell two such workspaces
+   apart. If one must stay restorable and you know which workspace wrote it,
+   rename it to start with the key Runbook 3 prints.
+9. **API clients.** A cursor issued before the upgrade is refused once with
+   `400 cursor-mismatch`; restart the listing. A conflict between operations of
+   different kinds is `409 engine-busy`.
+10. **`--continuous` hosts.** The process now exits with code 1 when
+    `SYNC_SCHEDULE_OWNER` cannot be read; let the service manager restart it.
+
+**Rollback:** let active API jobs finish, then redeploy the previous wheel and
+image. The state file and the catalogs are read by both releases. The previous
+release does not list backups filed under a digest key, and it treats a job
+this release created as holding no concurrency key.
+
+## Runbook 19: The Canonical Data Model
+
+**When to use:** to turn on the canonical data model, provision its job, correct
+a false match, replay a batch, or recover the pipeline
+([ADR 0015](adr/0015-canonical-data-model-and-provenance.md)).
+
+**Pending:** the job's own identity still has to pass CI and run in a
+workspace. Read section F before the next Terraform apply with
+`enable_canonical_medallion_dag = true`.
+
+### A. Turn it on
+
+1. `DBFS_BASE_PATH` must be under `/Volumes/`. To run the tasks inside the
+   sync, Unity Catalog publishing must also work (Runbook 12):
+   `DATABRICKS_HOST`, `DATABRICKS_SQL_WAREHOUSE_ID` and `UNITY_CATALOG_CATALOG`.
+   With the job, the sync only stages files and needs no warehouse of its own.
+2. To run the tasks inside the sync, leave `CANONICAL_EXECUTION` unset (`sync`).
+   The five schemas must exist, and the sync identity needs `USE_SCHEMA`,
+   `CREATE_TABLE`, `MODIFY` and `SELECT` on them.
+3. To run them in the canonical job instead, give the job an identity of its
+   own first. It reads no API Management value, so it needs no access there.
+   1. Create an Entra ID application and service principal for the job, apart
+      from the sync's, with no Azure role. Create a client secret for it.
+   2. Create a Databricks secret scope that holds only this identity's secrets,
+      for example `databricks secrets create-scope ardoq-sync-canonical`. Put
+      the client secret in it with
+      `databricks secrets put-secret ardoq-sync-canonical canonical-client-secret`.
+      Never use the sync's scope: `READ` on a scope reads every secret in it.
+      With Cribl forwarding, put a Cribl token in this scope too. Put the job's
+      own evidence signing key there as well, a new random value and never the
+      sync's `HMAC_SALT_KEY`:
+      `databricks secrets put-secret ardoq-sync-canonical canonical-evidence-signing-key`.
+   3. Apply Terraform (Runbook 15) with:
+      - `enable_canonical_medallion_dag = true`;
+      - `canonical_service_principal_application_id` and
+        `canonical_secret_scope`, and `canonical_client_secret_key` unless the
+        key is `canonical-client-secret`;
+      - `dbfs_base_path` set to the sync's `DBFS_BASE_PATH`;
+      - the reader groups in `canonical_consumer_groups` and
+        `canonical_exposure_reader_groups`, the stewards in
+        `canonical_steward_groups`;
+      - `canonical_signing_key_key`, the signing key's key in that scope;
+      - with Cribl, `canonical_cribl_ingest_url` and `canonical_cribl_token_key`;
+      - any rule overrides in `canonical_match_registry` and
+        `canonical_survivorship_registry`. `scripts/bootstrap_platform.py`
+        writes both from the same files as the named values.
+
+   Terraform adds the service principal to the workspace and creates:
+   - its warehouse (2X-Small, serverless) and `READ` on its scope;
+   - the five schemas, with its grants on them;
+   - its grants on the staging volume (read and write) and the wheel's
+     volume (read);
+   - the pipeline and the job, both run as it;
+   - the readers' and stewards' grants.
+
+   Terraform also sets `CANONICAL_EXECUTION` to `job` and
+   `DATABRICKS_DLT_PIPELINE_ID` for the sync. The job's tasks read their
+   settings from the cluster's environment
+   (`ARDOQ_SYNC_CANONICAL_SETTINGS=environment`), never from API Management.
+   They read no feature flag: provisioning the job turns the model on for it.
+   Keep `canonical_schemas` equal to any `CANONICAL_SCHEMA_*` named values. A
+   plan stops when the service principal is the sync's or the scope is
+   `secret_scope`. If the service principal is already in the workspace,
+   import it first:
+   `terraform import 'databricks_service_principal.canonical[0]' <its Databricks ID>`.
+4. Turn on `feature.canonical_data_model.enabled`. The next sync stages its
+   records, and audits `canonical.publish.success` or
+   `canonical.publish.failure`.
+5. With the job, the first apply cannot make two kinds of grant, because the
+   job has not yet created their tables. These are the grants on the three
+   views (Task 5 creates them) and the stewards' table grants (Tasks 1, 2
+   and 4 create those tables). Apply again after the job's first successful
+   run.
+
+### B. Keep two records apart (stewards)
+
+A false match joins two records that are different things. Insert one row
+into `<catalog>.02b_silver_identity.entity_match_exclusions`:
+`node_id_a` and `node_id_b` are the two records as `<source>:<record ID>`
+(either order), with `reason`, `excluded_by` and `excluded_at`. The next
+identity run splits the entity:
+
+- the side holding the record that minted the ID keeps it;
+- the other side gets its own ID, its earlier one if it had one;
+- a `SPLIT` event is recorded in `entity_merge_history`.
+
+The exclusion also holds through third records. To allow the join again,
+delete the row; the next run merges them and records a `MERGE`.
+
+With the job, the groups in `canonical_steward_groups` may write this table
+only. They may also read what they review: `quarantine_items`,
+`entity_match_candidates`, `entity_merge_history` and
+`canonical_entity_survivorship_quarantine`. They run the statement on a
+warehouse they may use.
+
+### C. Replay a batch or re-run a task
+
+- **Inside the sync.** Rerun the sync; files a failed load left in
+  `canonical_stage/` load first.
+- **What is loaded.** A run's files are staged under
+  `canonical_stage/.staging-<run>/`, renamed to `canonical_stage/<run>/` and
+  then marked with an empty `_COMMITTED` file. Only a marked folder is loaded.
+  A folder without the marker, left by a commit that stopped between the
+  rename and the marker, is never loaded: each run logs it, audits
+  `canonical.stage.unmarked_batch` with its `batch_id`, and removes it once it
+  is a day old. The source's next run stages its records again.
+- **A batch older than what is loaded.** When a batch is replayed after a newer
+  one was loaded, Tasks 2 to 5 run as of the newest batch the warehouse holds,
+  never of the replayed one.
+- **In the job.** Run the canonical job, or one step with
+  `ardoq-sync --operation canonical_<task>`. Tasks 2 to 5 run as of the latest
+  batch in the cleansed tables. Running one again repeats its work and adds no
+  duplicate: Bronze takes a run once, history keeps an event once, and the
+  crosswalk and facts are `MERGE`d.
+- **A step that fails** with `canonical.task.failure` stops the steps after it
+  and leaves its tables as they were. Read the `stage` in the event and the
+  error in the step's log.
+- **A task that names a table lacking `delta.enableChangeDataFeed`** fails at
+  `setup`. Set it with
+  `ALTER TABLE <table> SET TBLPROPERTIES ('delta.enableChangeDataFeed' = 'true')`,
+  then rerun.
+
+### D. Full refresh of the pipeline
+
+A full refresh is safe. The pipeline owns only
+`canonical_entity_survivorship` and its quarantine, and rebuilds both from
+the cleansed tables and the crosswalk. `canonical_entity`, its history in
+`dim_entity`, and the Gold facts are job tables, so a refresh does not touch
+them. The job's own `pipeline_task` never asks for one.
+
+### E. Move an existing job to its own identity
+
+A canonical job provisioned before the dedicated-identity layout ran as the sync's service
+principal, which owns the tables and views its runs created.
+
+1. Apply Terraform as in A.3. The job and the pipeline then run as the
+   canonical identity, and the sync identity loses its grants on the five
+   schemas.
+2. As a metastore admin or the current owner, make the canonical identity the
+   owner of every table and view in the five schemas. Task 5 alters the Gold
+   views, which only their owner may do. List the objects with
+   `SHOW TABLES IN <catalog>.<schema>`, then transfer each one:
+   ``ALTER TABLE <catalog>.<schema>.<table> OWNER TO `<application ID>` ``
+   (`ALTER VIEW` for a view). A non-production workspace can instead drop the
+   tables and let the job recreate them. That loses the crosswalk's IDs, so
+   never do it in production.
+3. Run the canonical job and check that every step audits
+   `canonical.task.success`. A step that fails on a permission names its table
+   in the step's log; check that table's owner with `DESCRIBE TABLE EXTENDED`.
+
+### F. Confirming the dedicated canonical identity in a live workspace
+
+**Status:** Terraform for the dedicated canonical service principal passed `terraform fmt -check` and `terraform validate` in CI on 2026-11-20. Until steps 4 to 9 below are executed in a target workspace, control P21 stays Partial.
+
+**Until then:**
+- The wheel can ship on its own. A job cluster without
+  `ARDOQ_SYNC_CANONICAL_SETTINGS`, such as an earlier single-identity job,
+  still loads its settings from API Management and reads the feature flag.
+- With `enable_canonical_medallion_dag = true`, a Terraform plan
+  stops at its precondition until `canonical_service_principal_application_id`
+  and `canonical_secret_scope` are set. Don't set the flag to `false` to get
+  past it: that destroys the job and the pipeline. Apply unrelated
+  infrastructure changes before enabling the dedicated identity, or finish steps 1 and 2
+  first.
+
+**Steps**, in a non-production workspace first:
+1. **Identity and scope.** Create the service principal, its client secret and
+   a secret scope holding only its secrets (section A.3, steps 1 and 2).
+2. **Variables.** Set `canonical_service_principal_application_id`,
+   `canonical_secret_scope` and `canonical_steward_groups`, and with Cribl
+   `canonical_cribl_ingest_url` and `canonical_cribl_token_key`. With
+   `scripts/bootstrap_platform.py`, add them to the parameter file's
+   `databricks.canonical` section and regenerate `terraform.tfvars`.
+3. **CI.** `terraform fmt -check` and `terraform validate` must pass. Check these canonical identity resources during validation:
+   - `databricks_service_principal.canonical`;
+   - `databricks_secret_acl.canonical`;
+   - `databricks_sql_endpoint.canonical` and
+     `databricks_permissions.canonical_warehouse`;
+   - the `databricks_grant` resources `canonical_identity_*`, one of them on a
+     `volume`;
+   - `canonical_steward_*`.
+4. **Plan, then apply.** The plan should:
+   - add the identity, its secret ACL, its warehouse, and the grants of
+     step 3;
+   - change the job and the pipeline to run as the identity, with the job's
+     new environment;
+   - destroy `databricks_grant.sync_canonical_schemas`, the sync identity's
+     grants on the five schemas.
+
+   If it replaces the pipeline rather than updating it, the next update
+   rebuilds the snapshot, which loses nothing (section D). Optionally, turn off
+   `feature.canonical_data_model.enabled` first, so no sync stages files until
+   step 6. A job run that starts before step 5 fails at Gold and leaves its
+   tables as they were.
+5. **Ownership.** Transfer the tables and views the sync identity created to
+   the new identity (section E, step 2). Only the Gold views strictly need it:
+   Task 5 runs `ALTER VIEW`, which only an owner may run. Transfer the rest
+   too, so that one identity owns the whole model.
+6. **Run the job.** Run it manually. Every step must audit
+   `canonical.task.success`, and each step's log must say
+   `runs on the settings of its environment`. The pipeline update must also
+   succeed. This run is also the first on a warehouse for the canonical SQL statements: the pivot's window
+   aggregate, `LEFT ANTI JOIN` and `sha2` in Task 2's resolved records, and
+   `RLIKE` on the owner.
+7. **Apply again.** The second apply makes the grants on the three views and
+   the stewards' table grants, now that the job has created those tables.
+8. **Check the grants.**
+   - For each of the five schemas, `` SHOW GRANTS `<sync application ID>` ON SCHEMA <catalog>.<schema> ``
+     lists nothing.
+   - `SHOW GRANTS ON TABLE <catalog>.02b_silver_identity.entity_match_exclusions`
+     shows `SELECT` and `MODIFY` for the steward groups only, beside the
+     owner.
+9. **Production.** Repeat steps 1 to 8 there.
+
+**When it passes, record it:**
+- [control matrix](control_mapping_matrix.md): update P21's note and status;
+- [ADR 0015](adr/0015-canonical-data-model-and-provenance.md): add a dated verification note;
+- `CHANGELOG.md`: add the verification note.
+
+**If it fails:** fix the Terraform and apply again; a canonical failure never
+fails a sync. To go back to the sync identity, apply the previous single-identity Terraform configuration. The objects the new identity owns then need their
+ownership transferred back, as in section E.
+
+**Rollback:**
+1. Turn off `feature.canonical_data_model.enabled`. Syncs stop staging, and
+   behave as before.
+2. Set `enable_canonical_medallion_dag = false` to remove the job, the
+   pipeline, the canonical identity's warehouse and its grants. The schemas and
+   their data stay until an operator drops them.
+
+---
+
+## Runbook 20: Connect a VMware vCenter
+
+**When to use:** to add a vSphere estate (vCenter 7.0 Update 2 or later) to the
+sync.
+
+**Steps:**
+1. Create a vCenter account for the sync and give it the **Read-only** role on
+   the vCenter, propagated to its children. Store its password, or a session
+   token, in Key Vault.
+2. Add a `sources.vmware` section to the bootstrap parameter file
+   (`vcenterUrl`, and `apiUser` with `apiPassword`, or `apiToken`), and the
+   `ardoq.workspaces.vmware` workspace ID, then regenerate and deploy the named
+   values (Runbook 00). `vcenterUrl` must be `https` with a DNS name: an IP
+   address, or a name under `.local` or `.internal`, stops the configuration
+   load. Put a TLS endpoint with a public DNS name in front of a vCenter that
+   has neither.
+3. Turn on `connector.vmware.enabled` in LaunchDarkly.
+4. Run one sync of the source and check its log:
+   ```bash
+   python -m ardoq_sync.main --sources VMware
+   ```
+   `Fetched <n> VMware inventory items` and `Built resource tree` mean it read
+   the estate. `VMware Fetch Failed` means the source failed for that run and
+   nothing of it was pushed or deleted; `run.complete` names it under
+   `failed_sources`. A `401` is the account or token; `more than 50000 <kind>
+   items` is an estate above the per-kind bound.
+5. Check `vmware_tree_raw.json` under `DBFS_BASE_PATH`, which drift
+   (Runbook 14) and the product diagrams (Runbook 21) read.
+
+**Rollback:** turn off `connector.vmware.enabled`. The components already
+pushed stay until the model aligner finds them orphaned (Runbook 17).
+
+---
+
+## Runbook 21: Draw the Technology-Product Diagrams
+
+**When to use:** to see which technology products the estate runs, how many
+instances each has and how they relate, as C4 diagrams.
+
+**Steps:**
+1. Copy the sync's staged files (`<source>_tree_raw.json` and
+   `<source>_raw.json` under `DBFS_BASE_PATH`) to a directory, or point at the
+   volume path.
+2. Draw them, with the architecture model when you want its declared
+   relationships too:
+   ```bash
+   python -m ardoq_sync.architecture.diagrams --products \
+     --inventory <dir> --out <out-dir> [<repository-or-manifest>]
+   ```
+   The output is `c4-products-landscape.mmd`, one
+   `c4-products-container-<vendor>.mmd` per vendor, one
+   `c4-product-<product>.mmd` per product, `products-workspace.dsl`, and
+   `products-workspace.lucid`, a Lucid Standard Import package of the landscape
+   and one page per vendor (Runbook 25).
+3. To keep them under review, commit the output and run the same command with
+   `--check` in CI; it exits 1 when the inventory has changed.
+
+**If it fails:** `holds no technology products` means the directory has no
+staged file, or only context such as accounts and regions. `exceeds the
+268435456-byte limit`, `is not a list of records` and `resolves outside the
+inventory directory` name the file to replace. More than 5,000 products stops
+the command; draw a subset of the sources' files. `Standard Import packages are
+limited here to 1572864` means the Lucid package of so many products would be too
+large for Lucid; draw a subset of the sources' files.
+
+---
+
+## Runbook 22: Genie Spaces and Data Quality Remediation
+
+**When to use:** to give the Architecture Review Board, product owners, business
+owners or the C-suite a Databricks Genie space, or to find and chase the
+attributes sources are missing (ADR 0019, ADR 0020).
+
+**Steps:**
+1. Check the warehouse runs Databricks Runtime 17.3 or later; without it the
+   metric views are absent and each publish audits
+   `unity_catalog.semantics.failure`.
+2. Print a persona's space and the grants its readers need:
+   ```bash
+   python -m ardoq_sync.canonical.genie_ontology --catalog <catalog> \
+     --read-schema <UNITY_CATALOG_SCHEMA> --persona arb
+   ```
+   Personas are `arb`, `product_owner`, `business_owner` and `c_suite`; without
+   `--persona` the command prints the whole ontology, with each space's
+   `grants`.
+3. Put each persona's groups in `databricks.genie` of the parameter file
+   (`genie_<persona>_groups` in Terraform) and apply: Terraform grants each group
+   `USE CATALOG`, `USE SCHEMA` and `SELECT` on exactly the objects in its
+   space's `grants.select`, because Genie runs each question with the asker's own
+   permissions. Product owner groups are exposure readers, so they read the
+   objects in `grants.restricted` (ADR 0021). The grants fail until Task 5 and
+   the read model have created the objects; apply again afterwards.
+4. Create the space with `databricks genie create-space --json`, passing
+   `warehouse_id`, `title`, `description`, `parent_path` and the printed
+   `serialized_space` as a string.
+5. For data quality, map `data_quality_score`, `data_quality_status` and
+   `missing_required_fields` in `ATTRIBUTE_REGISTRY`; the next sync stamps every
+   scored node. In Ardoq, broadcast to `Survey_Owner_Email` where the score is
+   below 100 (ARDOQ-918).
+6. Read the scores: `vw_data_quality_dimension_scores` per source in Gold, the
+   entities to fix in `vw_data_quality_entity_scorecard`, and each run's pushed
+   nodes and signed dimensions in `v_evidence_data_quality`. To check a
+   `canonical_data_quality` envelope's HMAC, use the canonical key; every other
+   category uses `HMAC_SALT_KEY`.
+
+**If it fails:** an empty scorecard means Task 5 has not run since the upgrade.
+A Genie answer that names a missing table means the group lacks `SELECT` on it.
+`data_quality.evaluated` missing from the audit trail with a logged `Could not
+read data quality` means the views exist but the read failed; Task 5 still
+published.
+
+## Runbook 23: Connect ServiceNow, Dog-Tags, TBM FinOps and Data Quality Exceptions
+
+**When:** the CMDB, the dog-tag and TBM spend are to reach Ardoq and the
+canonical model ([ADR 0022](adr/0022-servicenow-cmdb-dog-tag-and-csdm-alignment.md),
+[ADR 0023](adr/0023-apptio-cloudability-tbm-finops-and-dq-exceptions.md)).
+
+**Steps:**
+
+1. In ServiceNow, create an OAuth application (client credentials) or a service
+   account with read access to `cmdb_ci_business_app`, `sn_tech_product`, the CI
+   class tables, `cmdb_key_value`, `cmdb_rel_ci` and, for FinOps, the TBM cost
+   table. Rows the ACLs hide are not read.
+2. Put `SERVICENOW_INSTANCE_URL`, `SERVICENOW_ARDOQ_WORKSPACE_ID` and the
+   credentials in API Management (the bootstrap's `sources.servicenow` section
+   writes them as Key Vault references). Set `SERVICENOW_TBM_COST_TABLE` for
+   FinOps, and `SERVICENOW_CI_CLASSES` only to read other classes.
+3. In Ardoq, build the ServiceNow workspace's metamodel (ARDOQ-809): the CSDM
+   component types `TYPE_REGISTRY` names and the three reference types. Put
+   their numbers in `SERVICENOW_DISCOVERY_RUNTIME_REFERENCE_TYPE`,
+   `SERVICENOW_DOG_TAG_APP_REFERENCE_TYPE` and
+   `SERVICENOW_DOG_TAG_TECH_PRODUCT_REFERENCE_TYPE`; the bootstrap checks they
+   exist.
+4. Turn on `connector.servicenow.enabled`, then
+   `feature.servicenow_runtime_links.enabled` and `feature.dog_tag_links.enabled`
+   when the links are wanted.
+5. Tag the estate: put the dog-tag (`dog-tag`, `dog_tag`, `dogtag`, `u_dog_tag`
+   or the `-apm` and `-trmp` forms) on cloud resources, vSphere objects, AWX host
+   variables, GitHub topics (`dog-tag-apm12345`) and manifest `fields`.
+6. With the canonical model on, the first Task 4 and Task 5 after the upgrade
+   add the new columns to existing tables (`canonical.survivorship.evolved`,
+   `canonical.gold.evolved`) and open a new `dim_entity` version of every entity.
+7. Set `canonical_stale_discovery_days` (Terraform) or
+   `CANONICAL_STALE_DISCOVERY_DAYS` (inside the sync) when 14 days is not the
+   right threshold for a stale Discovery CI.
+8. Read the findings: `vw_data_quality_exceptions` in Gold, or
+   `GET /api/v1/data-quality-exceptions?severity[eq]=HIGH`; each row names the
+   source, record, entity, dog-tag and field, and what to do. Spend is in
+   `mv_finops_tbm_posture`; sum amounts per `currency_code`.
+
+**If it fails:** a ServiceNow source that fails every run with a redirect means
+the instance URL or the OAuth endpoint sends to a login page: check the URL and
+the client's grant type. Unresolved dog-tag links mean a tag names an
+`APMnnnnn` no Business Application holds (`ORPHAN_APM_DOG_TAG`). A run log
+`Column ... already exists` after the upgrade means another process altered the
+table between the read of its columns and the `ALTER TABLE`; run the task again.
+A `PHANTOM_CMDB_CI` for every CI of one provider means that provider's connector
+read nothing this run.
+
+---
+
+## Runbook 24: Ardoq Custom Fields, Workspace Field Checks and Catalogue Keys
+
+Since ADR 0024 every field the sync publishes travels in the component body's
+`customFields`, is checked against the fields the workspace context gives the
+component's type, and is emptied when its source stops supplying it.
+
+1. **Confirm the contract on each Ardoq organisation.** The checks passed against
+   a sandbox tenant on 2026-11-22 (ADR 0024); repeat them before the first sync to
+   another organisation and after an Ardoq upgrade. In a scratch workspace whose
+   component type carries two Text fields, run:
+   ```bash
+   export ARDOQ_CONTRACT_URL=https://<tenant>.ardoq.com ARDOQ_CONTRACT_TOKEN=...
+   export ARDOQ_CONTRACT_WORKSPACE=<scratch workspace> ARDOQ_CONTRACT_ALLOW_WRITES=yes
+   export ARDOQ_CONTRACT_COMPONENT_TYPE=<type id>
+   export ARDOQ_CONTRACT_TEXT_FIELD=<api key> ARDOQ_CONTRACT_SECOND_TEXT_FIELD=<api key>
+   pytest tests/test_contract_ardoq.py -v -k CustomField
+   ```
+   All three checks must pass: the context lists the type's fields, an upsert
+   leaves the fields it does not name (Survey answers) as they were, and a null
+   empties a field. If the second fails, do not release: a sync would erase
+   Survey answers. If the third fails, turn
+   `feature.clear_unsourced_fields.enabled` off until it is resolved.
+2. **Give every type the fields it should carry.** A run log
+   `Field(s) [...] are not writable fields of their component type in the model of
+   workspace '<id>'` names fields a type's model lacks, or holds calculated or
+   read-only; they were not published. Add them to the type in Ardoq (ARDOQ-807),
+   or stop mapping them.
+3. **Expect stale values to be emptied.** The first run after the upgrade sends as
+   empty every sync-owned field (every `ATTRIBUTE_REGISTRY` target,
+   `Survey_Owner_Email`, the two risk scores) that a type holds and the source no
+   longer supplies, hand edits included. Survey answer fields and fields no registry
+   maps are never sent.
+4. **Default mappings.** A published `ATTRIBUTE_REGISTRY` no longer removes the
+   built-in mappings (dog-tag, CSDM and TBM fields). A run log `The fields of
+   workspace '<id>' could not be read, so the default-mapped field(s) [...] were
+   not published` means the context read failed: check the token's access to
+   `GET /api/v2/workspaces/{id}/context`.
+5. **Catalogue keys.** Add a `trmp` column (Markdown) or key (JSON, YAML) to
+   `10-standards/` with each standard's ServiceNow Technology Product key; the
+   canonical model then joins the standard to its product.
+
+**If it fails:** a pull request failing with `trmp must be a Technology Product
+key` has a value that is not `TRMP` and five or more digits; one failing with
+`is given to ... each standard has its own` gives one key to two standards.
+
+---
+
+## Runbook 25: Connect Lucidchart and Import the Generated Diagrams
+
+**When to use:** to bring the Lucidchart documents architects draw into Ardoq, or
+to open the generated C4 and product views in Lucidchart (ADR 0026).
+
+**Steps to connect Lucidchart:**
+1. Sign in to Lucid as the integration user whose documents, and documents shared
+   with it, should be synced, and create an API key with the `DocumentReadonly`
+   grant (`DocumentAdmin` includes it). The key reads exactly what that user can
+   read; there is no document or folder filter. Store it in Key Vault.
+2. Add a `sources.lucidchart` section to the bootstrap parameter file with
+   `apiKey`, and `baseUrl` only when Lucid gives you an endpoint other than
+   `https://api.lucid.co`; add `ardoq.workspaces.lucidchart`, or leave it out to
+   use the default workspace. Regenerate and deploy the named values (Runbook 00).
+3. In each Ardoq environment, give the Lucidchart workspace the component types
+   `Diagram`, `Diagram Page` and `Diagram Element`, or map
+   `Lucidchart_LucidchartDocument_0`, `Lucidchart_LucidchartPage_1`,
+   `Lucidchart_LucidchartShape` and `Lucidchart_LucidchartGroup` to types of
+   your own in `TYPE_REGISTRY`. To give shapes that declare a C4 level their own
+   types, add keys such as `Lucidchart_Container`; to type one nesting depth,
+   `Lucidchart_<depth>`. Both are tried before the type-only keys.
+4. Turn on `connector.lucidchart.enabled` in LaunchDarkly.
+5. Run one sync of the source and check its log:
+   ```bash
+   python -m ardoq_sync.main --sources Lucidchart
+   ```
+   `Found <n> Lucidchart documents`, `Read <n> Lucidchart documents` and `Built
+   Lucidchart tree` mean it read them. `Lucidchart document <id> vanished after
+   the search; skipping it` is a document deleted while the run read the others.
+   Any `Lucidchart ... failed` message means the source failed for that run and
+   nothing of it was pushed, deleted or staged: `status 401` is the key, `status
+   403` a document the key's user cannot read (or one deleted mid-run, which the
+   next run no longer lists), `status 429` Lucid's rate limit after retries,
+   `pointed its next search page at another host` a pagination link the sync
+   refused to follow with the key.
+6. In Lucidchart, give shapes that stand for architecture elements custom data:
+   `c4_level` (`Context`, `Container`, `Component`, `Code`, `DeploymentNode` or
+   `InfrastructureNode`), `owner_email`, `application_criticality`,
+   `data_sensitivity` and `dog-tag` (`APMnnnnn`, `TRMPnnnnn`). The next run
+   carries them.
+
+**Steps to import a generated package:**
+1. Regenerate the views (Runbook 7 or 21); `workspace.lucid` and
+   `products-workspace.lucid` are written beside the Mermaid and Structurizr
+   files, without contacting Lucid.
+2. Import a package as a new Lucidchart document, with `product=lucidchart` as a
+   form field of the request:
+   ```bash
+   curl https://api.lucid.co/documents \
+     --header "Authorization: Bearer $LUCID_TOKEN" \
+     --header 'Lucid-Api-Version: 1' \
+     --form 'file=@workspace.lucid;type=x-application/vnd.lucid.standardImport' \
+     --form 'title=Customer Platform C4' \
+     --form 'product=lucidchart'
+   ```
+   The import needs a key or token allowed to create documents (`DocumentEdit`),
+   which the sync's read-only key is not; use your own.
+3. Treat the imported document as a view: change the model in Git and
+   regenerate. A pull request whose `11-diagrams/workspace.lucid` changes carries
+   a `No risk impact:` line, as any architecture repository change does.
+
+**If it fails:** `--check` reporting `workspace.lucid does not match the model`
+means the model changed; regenerate and commit. A package from another platform's
+zlib holding the same `document.json` is reported current. `Standard Import
+packages are limited here to 1572864` means the views do not fit one package.
+
+**Rollback:** turn off `connector.lucidchart.enabled`. The components already
+pushed stay until the model aligner finds them orphaned (Runbook 17).
+
+## Runbook 26: Run and Secure the Read-Only MCP Server
+
+**When to use:** to let an assistant that speaks the Model Context Protocol read
+the estate: the sources, the canonical entities, the findings of the signed
+evidence and the data quality exceptions (ADR 0028). The server reads only. It
+holds no Ardoq token and no connector secret, and no tool starts an operation.
+
+**Steps to try it locally:**
+1. Install the package with the `api` extra, then start the server over seeded
+   data and send it a handshake:
+   ```bash
+   pip install -e '.[api]'
+   printf '%s\n' \
+     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"shell","version":"1"}}}' \
+     '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+     '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+     | ardoq-sync-mcp --dev-seeded
+   ```
+   Each answer is one line of JSON on stdout. Logs are on stderr.
+2. To inspect a C4 repository offline, add `--architecture-path <path>` or set
+   `ARDOQ_MCP_ARCHITECTURE_PATH`. With only that, the server offers the one tool
+   `inspect_architecture_model`.
+
+**Steps to read a deployed environment from a workstation:**
+1. Sign in so that `DefaultAzureCredential` finds your identity (`az login`). The
+   server reads as you: you need `CAN USE` on the SQL warehouse and `SELECT` on
+   the read schema's views and, for the canonical tools, on the Gold views. It
+   holds no credential of its own.
+2. Set the API's own settings and start it:
+   ```bash
+   export ARDOQ_API_DATABRICKS_HOST=https://adb-<id>.<n>.azuredatabricks.net
+   export ARDOQ_API_SQL_WAREHOUSE_ID=<warehouse id>
+   export ARDOQ_API_UNITY_CATALOG_SCHEMA=<catalog>.<read schema>
+   export ARDOQ_API_CANONICAL_GOLD_SCHEMA=<catalog>.<gold schema>   # optional
+   ardoq-sync-mcp
+   ```
+3. Register the command with your assistant as a stdio MCP server, with those
+   variables in its environment.
+4. Threat exposures stay withheld unless you also set
+   `ARDOQ_MCP_ALLOW_EXPOSURES=true`. Set it only for people who may read the
+   threat-intelligence evidence.
+
+**Steps to serve it from the API:**
+1. Set `api_expose_mcp = true` in `terraform.tfvars` and apply; the bootstrap
+   writes it from `api.exposeMcp` in the parameter file. Terraform sets
+   `ARDOQ_API_EXPOSE_MCP=true` on the API and, with the canonical model on,
+   grants the API identity `SELECT` on the six Gold views the tools read. Those
+   grants fail until the canonical job has created the views; apply again after
+   its first run.
+2. Give callers the `sync.read` scope, and `intel.read` only to those who may
+   read exposures. Publish `POST /api/v1/mcp` through API Management as the other
+   routes are.
+3. Point the assistant at `https://<gateway>/api/v1/mcp` as a Streamable HTTP
+   server with a bearer token. No `Idempotency-Key` is needed. A batch costs the
+   caller's rate limit one request for each message it holds. A browser client
+   must be served from the API's own host over https: any other `Origin` is
+   answered 403.
+4. Check it:
+   ```bash
+   curl -sS https://<gateway>/api/v1/mcp \
+     --header "Authorization: Bearer $TOKEN" --header 'Content-Type: application/json' \
+     --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+   ```
+
+**If it fails:** `Cannot start the MCP server: ardoq-sync-mcp needs pydantic`
+means the package was installed without the `api` extra. `Nothing to serve`
+means none of `--dev-seeded`, the Databricks
+settings or a model path was given. `404` on the route means
+`ARDOQ_API_EXPOSE_MCP` is not `true` on that deployment. `403` with
+`insufficient-scope` means the token lacks `sync.read`. A tool answering
+`The canonical model's Gold schema is not configured` needs
+`ARDOQ_API_CANONICAL_GOLD_SCHEMA`; one answering `The tool could not read its
+data` usually lacks `SELECT` on a view, and the server's log names the statement
+that failed. `insufficient-scope` inside a tool result means exposures were
+asked for without `intel.read`; without it an entity is also returned without
+its `exploitation_state` and `inherent_risk_score`. `429` on a batch means the
+caller has fewer requests left than the batch holds messages; `Retry-After`
+says when to send it again, and its absence means the batch holds more
+messages than the caller's whole limit and must be made smaller.
+`403` with an `Origin` header means the origin is not the API's own host on
+https.
+
+**Rollback:** set `api_expose_mcp = false` and apply: the route stops existing
+and the Gold grants are removed. Locally, stop the process. Nothing else changes,
+because the server wrote nothing.
+
+---
+
+## Runbook 27: Upgrading to 500-Operation Batch Chunking, Compact Evidence and Per-Message MCP Rate Limits
+
+**When to use:** the first deployment of the 500-operation batch pacing, compact 16 MiB evidence publishing and per-message MCP rate-limiting release ([ADR 0027](adr/0027-immutable-engine-settings-and-composed-sync-manager.md)).
+No named value has to change. Three defaults did, and one audit event is new.
+
+**Before deploying:**
+1. **Batches.** A push now sends 500 operations in a request, 200 ms apart, where
+   it sent 100 a second apart. If `ARDOQ_BATCH_SIZE` or `ARDOQ_BATCH_DELAY_MS`
+   is set in APIM, that value still applies; `ARDOQ_BATCH_SIZE` now accepts up
+   to 5000. To keep the old pace, set `ARDOQ_BATCH_SIZE=100` and
+   `ARDOQ_BATCH_DELAY_MS=1000`. The new defaults were confirmed against a live
+   Ardoq tenant by manual test on 2026-12-02. A tenant with a lower rate limit
+   may still answer `429`: watch the first run's log, and raise the delay or
+   lower the size if it appears.
+2. **Evidence.** Envelopes are written as compact JSON and published up to
+   16 MiB. Anything that reads evidence files must parse JSON, not rely on its
+   layout. Digests and signatures are computed over the content as before, so
+   Runbook 9 verifies old and new files alike.
+3. **MCP.** `ardoq-sync-mcp` needs the `api` extra. A client that sent a batch
+   to `POST /api/v1/mcp` is now charged one request for each message. A browser
+   client must be served from the API's own host over https.
+
+**After deploying:**
+1. Alert on the audit event `read_model.evidence.skipped`. It carries the `file`
+   and the `reason`: `IntegrationError` for an envelope over 16 MiB or
+   unreadable, `EvidenceError` for one whose digest does not match,
+   a JSON error's type (`JSONDecodeError`) for one that does not parse,
+   `SecurityError` for a path outside the evidence folder, `NotAnEnvelope`,
+   `DuplicateIntelKey` or `IntelKeyNotText` for a threat intelligence envelope
+   in which two intel objects share a key or a key is not text, and
+   `ExceedsInlineResult` for one over 24 MiB once it is a JSON string, which the
+   API could not read back. While it fires, the API serves the envelope before
+   the one that was skipped.
+2. Cross-workspace links are reconciled for all the workspaces a source
+   workspace links to in one pass. A target workspace that cannot be read is
+   logged as `Cross-workspace links to '<workspace>' were not reconciled` and
+   left out, in every environment, while the rest are written. The pass then
+   fails: a secondary environment retries it and is marked as drifted, and for
+   the primary the log says `reconciling each alone` and each workspace is tried
+   by itself, so one workspace's failure is named and the others still
+   reconcile.
+3. To let the bootstrap own the MCP switch, set `api.exposeMcp` in the parameter
+   file; it is written to `terraform.tfvars` as `api_expose_mcp`.
+
+**Rollback:** deploy the previous wheel. Evidence written as compact JSON stays
+readable by it. Envelopes between 5 and 16 MiB that were published stay in the
+`evidence` table; the previous release would not have published them, and reads
+them as it reads any other row.
+
+## Runbook 28: AI Control Tower, Shadow AI, AI Governance and the AI Gateway
+
+**When to use:** to bring AI systems into the sync
+([ADR 0030](adr/0030-servicenow-ai-control-tower-and-finos-aigf-governance.md)). Every
+step is optional and independent; with neither flag on, a sync reads and pushes
+what it did before; the canonical model still classes a CI of an AI class the
+CMDB read returns as an AI entity.
+
+**Roll out in this order.** First run the canonical job on the new wheel
+(Runbook 19): it adds the four `ai_*` columns and refreshes the Gold and
+evidence views. Then deploy the API and MCP image, whose entity reads select
+those columns and fail on a view that lacks them. Then apply Terraform. The
+first canonical run rewrites every `canonical_entity` row once, because each
+row's provenance gains the four attributes; allow for that in its duration and
+in what reads the change data feed. The three AI findings do not wait for a
+flag: once ServiceNow has records, a discovered Azure or GCP AI resource it does
+not hold is reported as `SHADOW_AI_RESOURCE` from the first canonical run.
+
+**Not confirmed by the platform.** The AI Control Tower table names, the
+asset-to-CI table, the field names for risk tier and approval status, the
+Bedrock listing in a given region, the new registry defaults against an Ardoq
+workspace, the new statements on a Databricks SQL warehouse and the AI Gateway
+registration were written from public descriptions and run only against the
+test warehouse. Confirm each in a non-production environment and record what you
+find as a dated note on ADR 0030.
+
+**A. Read AI Control Tower from ServiceNow.**
+1. On the instance, confirm each table the connector will ask for. A table the
+   instance lacks fails the whole ServiceNow source for the run, and its
+   workspace is left as it was.
+
+   | Setting | Default | Confirm |
+   |---|---|---|
+   | `SERVICENOW_AI_PRODUCT_MODEL_TABLES` | `cmdb_ai_system_component_product_model,cmdb_ai_content_product_model` | An instance on the older model has `cmdb_ai_system_product_model` instead |
+   | `SERVICENOW_AI_DIGITAL_ASSET_TABLES` | the four `alm_ai_*_digital_asset` tables | Each exists and the sync's account may read it |
+   | `SERVICENOW_AI_CI_CLASSES` | `cmdb_ci_function_ai,cmdb_ci_appl_ai_application` | A subclass of either is read through its parent and classed as it. Another class added here is read with its tier and status but is not classed as a running AI system: it gets no hosting type and raises no `UNAPPROVED_AI_IN_PROD` |
+   | `SERVICENOW_AI_ASSET_CI_TABLE` | none | The table that links a digital asset to its CIs; unset, only an asset's own `ci` reference is read |
+
+   Set a layer to `none` to read none of it. In the bootstrap parameter file
+   these are `sources.servicenow.aiProductModelTables`, `aiDigitalAssetTables`,
+   `aiCiClasses` and `aiAssetCiTable` (Runbook 00).
+2. In the ServiceNow workspace, create the component types AI Product Model, AI
+   Digital Asset, AI Function and AI Application and the fields `AI_Risk_Tier`,
+   `AI_Approval_Status`, `AI_Model_Family`, `AI_Hosting_Type`, `AI_System_ID`
+   and `AI_Asset_Kind` (Runbook 24).
+3. Turn `feature.servicenow_ai_control_tower.enabled` on in DEV and run a sync.
+   Check that the log names no failed table, that the AI records carry a tier
+   and a status, and that no AI record took the fallback component type. A tier
+   the connector does not know is not stamped, and the run logs a warning with
+   the count: correct the value in ServiceNow, or raise it. An approval status
+   the connector does not know is kept as written and ranks as less favourable
+   than `PENDING`; only `REJECTED` and `UNAPPROVED`, and the values read as
+   them (Denied, Declined, Revoked, Not Approved, Not Requested, Cancelled,
+   Withdrawn), raise `UNAPPROVED_AI_IN_PROD`. The AI tables are read before
+   the CI classes, so a wrong table name fails the source early.
+
+**B. Discover Bedrock resources.** Confirm in the AWS console that Cloud Control
+lists `AWS::Bedrock::Agent`, `AWS::Bedrock::Guardrail` and
+`AWS::Bedrock::KnowledgeBase` in each synced region and that the sync's role may
+list them, then turn `feature.aws_ai_discovery.enabled` on. A type the region
+does not support fails the AWS source for the run. Azure and GCP AI resources
+are already read; they are now named as AI products.
+
+**C. Declare AI governance in the architecture.** Add `aiGovernance` to each
+element that is an AI system, or the decorator `ardoq-sync/ai-governance` in a
+CALM source, and a policy of kind `ai-governance` in `policies/`
+([Architecture as code](architecture_as_code.md)). Run the gate:
+
+```bash
+python -m ardoq_sync.architecture.policy_engine --patterns examples/reference-architectures <repository>
+```
+
+A violation names the FINOS AIGF mitigations it gives evidence for. A
+time-boxed `policyExceptions` entry waives one, as for any rule; the pull
+request then needs its `Policy change:` line. In a model with a runtime layer,
+map every AI element and every dataset it is grounded on to a node: one mapped
+to none fails the rule. Do not write `ai_risk_tier`, `ai_approval_status`,
+`ai_system_id`, `ai_model_family` or `ai_hosting_type` in an element's `fields`
+without a declaration behind it: the manifest is refused.
+
+**D. Read the findings and the posture.** After the next canonical run
+(Runbook 19):
+1. `GET /api/v1/data-quality-exceptions?anomaly_code[in]=SHADOW_AI_RESOURCE,UNAPPROVED_AI_IN_PROD,RESTRICTED_DATA_TO_EXTERNAL_AI`
+   lists the AI findings. `SHADOW_AI_RESOURCE` appears only once ServiceNow has
+   staged records: before that every discovered resource would be one.
+2. Apply Terraform so the persona groups may read `vw_ai_governance_current`
+   and `mv_ai_governance_posture`, then ask Genie, for example, "How many AI
+   systems are shadow AI, by model family?" Sum spend per `currency_code`
+   (Runbook 22). The shadow and unapproved measures count what the findings of
+   the same name report. A count sliced by fiscal period leaves out the
+   entities with no cost in that period.
+3. An entity quarantined under `known_ai_risk_tier` has a tier that is none of
+   UNACCEPTABLE, HIGH, MEDIUM and LOW: correct it at its source.
+
+**E. Put the MCP server behind ServiceNow's AI Gateway.** The server is the one
+of Runbook 26: read-only, `POST /api/v1/mcp` published through API Management
+with `api_expose_mcp = true`, callers holding the `sync.read` scope, and
+`intel.read` for exposures. Nothing in its transport or authentication changes
+for the gateway.
+1. In ServiceNow, an administrator registers `https://<gateway>/api/v1/mcp` as
+   an MCP server in AI Gateway, with a client whose tokens the API accepts as it
+   accepts any caller's (Runbook 11).
+2. Grant that client `sync.read` only, unless its agents must read exposures.
+3. From the gateway, call `tools/list`, then `search_canonical_entities` with
+   `ai_risk_tier` set to `HIGH`. A tier outside UNACCEPTABLE, HIGH, MEDIUM and
+   LOW is refused as an invalid argument, and no statement is sent.
+
+**Rollback:** turn the two flags off. The next sync reads no AI table and lists
+no Bedrock type; the AI components age out as orphans of their source after the
+7-day grace period (Runbook 17), and the four canonical columns stay, empty for
+entities no source describes.
+
+---
+
+## Runbook 29: Ardoq Use Cases, the Setup Blueprint and the Readiness Audit
+
+**When to use:** to set a tenant up for Ardoq's Enterprise Architecture use
+cases, fourteen and the two of Runbook 30 where their ServiceNow products are
+on, and to check, in every environment, that what they need is there
+([ADR 0031](adr/0031-automated-ardoq-use-case-enablement-and-readiness-governance.md)). Ardoq's
+REST API v2 documents no way to create workspaces, fields, surveys, broadcasts,
+viewpoints or dashboards, so nothing here writes to Ardoq: people build what the
+blueprint lists, and the platform checks it with GET requests only.
+
+**Not confirmed by the platform.** The shape of Ardoq's report list, report and
+report run, the workspace list's `values` and `_links`, and the field entries of
+the workspace context were written from Ardoq's public descriptions and run only
+against the test double. Run the report contract checks (`docs/testing.md`) in a
+non-production tenant and record what you find as a dated note on ADR 0031.
+
+**A. Write the blueprint.**
+
+```bash
+python scripts/bootstrap_platform.py --config params.json --export-ardoq-blueprint
+```
+
+It writes `.bootstrap/ardoq-use-case-blueprint.json` and
+`.bootstrap/ardoq-use-case-setup-guide.md`: for each workspace its expected name,
+component types and the fields each type should hold; the fifteen reference
+types; and for each use case its reports, broadcasts, dashboards, surveys and
+viewpoints. Both files hold names only, no secret, Key Vault identifier, URL or
+ID, and are the same bytes on every run. An existing file is kept unless you add
+`--overwrite`. Build what they list in Ardoq, then verify with the readiness audit below.
+
+**B. Discover the workspace IDs.** Export each environment's token for the
+length of the command only, as for `--verify-connectivity` (Runbook 00):
+
+```bash
+export ARDOQ_API_TOKEN_4=...   # production; 3 uat, 2 qa, 1 development
+python scripts/bootstrap_platform.py --config params.json --discover-ardoq --out ardoq-block.json
+unset ARDOQ_API_TOKEN_4
+```
+
+It prints a candidate `ardoq.workspaces` block, each environment's own IDs under
+`ardoq.environments.<name>.workspaces` where they differ, and the reference types
+whose names match. A role whose expected name matches no workspace, or more than
+one, is listed as unmapped and left out: a wrong ID would send a source's tree
+to another workspace. If your workspaces carry other names, set
+`ardoq.readiness.workspaceNames.<role>` first. Review the block and copy it into the parameter file
+yourself; the command changes no file but `--out`.
+
+**C. Audit readiness before go-live.**
+
+```bash
+python scripts/bootstrap_platform.py --config params.json --audit-ardoq-readiness
+```
+
+One line per check, each `present`, `missing`, `ambiguous`, `unreachable` or
+`not_configured`, by environment, workspace role and name. It exits `1` when a
+required check is not present or an environment could not be audited, so it can
+gate a release. A role with no workspace configured is `not_configured`, which
+is not a gap. An environment whose token is not exported is reported as not
+verified, which fails the command too. Set `ardoq.readiness.expectedReports` to check report names of your
+own; blank checks the blueprint's. Threat intelligence's component types and
+the `affects`, `targets` and `uses` reference types are checked only when the
+parameter file has a `threatIntel.gti` or `threatIntel.sentinel` section.
+
+**D. Keep checking from the job.** Set `ARDOQ_EXPECTED_REPORTS` if you changed
+the report names, then either run the operation on demand:
+
+```bash
+python -m ardoq_sync.main --operation ardoq_readiness
+```
+
+or turn `feature.ardoq_readiness_audit.enabled` on in LaunchDarkly so every sync
+checks after its pushes. Either writes signed `ardoq_readiness` evidence; the
+flag's check is advisory, and a failure is logged and audited as
+`ardoq.readiness.failed` without changing the sync's result. Each environment
+is read by a worker of its own; after its first failed request, or once the
+check has run for five minutes, nothing more is sent to it, not even the next
+page of its report list, and the rest of its checks are `unreachable`. The job
+checks threat intelligence's types only when a GTI or Sentinel provider is
+enabled and configured. Fix its token or network and run the check again
+before reading its other gaps. Read the newest result with:
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" \
+  "https://<gateway>/api/v1/ardoq-readiness?status[in]=missing,ambiguous,unreachable&use_case=UC-03"
+```
+
+(scope `sync.read`), or ask an assistant through the MCP tool
+`get_ardoq_use_case_readiness` with a use case and an environment (Runbook 26).
+Both read `v_evidence_ardoq_readiness`; neither reaches Ardoq.
+
+**E. Keep the registries small.** The built-in type and attribute registries
+cover all fifteen workspaces (`src/ardoq_sync/default_registries.py`). Publish
+only the keys you rename in `TYPE_REGISTRY` and `ATTRIBUTE_REGISTRY`; the
+example parameter file shows overrides only. A default field is still published
+only where the workspace context confirms the type holds it (Runbook 24), and
+emptied only on the components of a source that supplies it, so a field of the
+same name that people keep elsewhere is left alone. A cloud tag named for a
+portfolio or cost key is the sync's: removing the tag empties the field. To make
+the sync own a field another tag fills, publish its `ATTRIBUTE_REGISTRY` entry.
+
+**Rollback:** turn `feature.ardoq_readiness_audit.enabled` off and stop running
+the operation. The evidence already written stays, and the route and the tool
+go on serving the newest result until a newer one replaces it.
+
+---
+
+## Runbook 30: ServiceNow Hardware Asset Management, Software Asset Management and Vulnerability Response
+
+**When to use:** to read one or more of the three ServiceNow products into the
+sync ([ADR 0032](adr/0032-servicenow-ham-sam-and-vulnerability-response.md)). Each product
+has its own flag and is licensed separately, so switch on only what the instance
+has. With all three flags off no ServiceNow request differs from before, and
+the use-case blueprint and readiness checks are the fourteen use cases' alone.
+
+**Roll out in this order.** First run the canonical job on the new wheel
+(Runbook 19): it adds the twelve asset, licence and vulnerability columns to
+`canonical_entity` with `ALTER TABLE`, and creates `vw_it_asset_lifecycle_current`,
+`vw_vr_exposure_current` and the two metric views. Then deploy the API and MCP
+image, whose entity reads select the new columns. Then apply Terraform, which
+shares the asset view with the canonical readers, grants
+`vw_vr_exposure_current` to the exposure groups only
+(`canonical_exposure_groups`, as for the exposure facts) and gives the Genie
+spaces their metric views. If a reader of `mv_vr_exposure_posture` cannot query
+it, add that reader's group to the exposure groups: whether a metric view needs
+SELECT on its source view is not confirmed. The first canonical run rewrites every `canonical_entity`
+row once, because each row's provenance gains the twelve attributes.
+
+**Not confirmed by the platform.** The default table names, the opt-in table
+names, the field names read from candidate lists, the two bounding queries,
+`sysparm_no_count`, the words of a target status, a deferral request's state
+and a contract's state, the currency field's stored value, the registry defaults against an Ardoq
+workspace and the new statements on a Databricks SQL warehouse were written
+from ServiceNow's public documentation and run only against recorded pages and
+the test warehouse ([testing](testing.md#assumptions-and-how-to-settle-them)).
+Confirm each in a non-production environment and record what you find as a
+dated note on ADR 0032.
+
+**A. Hardware Asset Management (`feature.servicenow_ham.enabled`).**
+1. On the instance, confirm each table. A table the instance lacks fails the
+   whole ServiceNow source for the run, and its workspace is left as it was.
+
+   | Setting | Default | Parameter |
+   |---|---|---|
+   | `SERVICENOW_HAM_ASSET_TABLES` | `alm_hardware` | `hamAssetTables` |
+   | `SERVICENOW_HAM_MODEL_TABLES` | `cmdb_hardware_product_model` | `hamModelTables` |
+   | `SERVICENOW_HAM_LIFECYCLE_TABLES` | `cmdb_hardware_model_lifecycle` | `hamLifecycleTables` |
+   | `SERVICENOW_HAM_CONTRACT_TABLES` | `ast_contract` | `hamContractTables` |
+   | `SERVICENOW_HAM_CI_CLASSES` | `cmdb_ci_esx_server,cmdb_ci_rack,cmdb_ci_chassis_server` | `hamCiClasses` |
+   | `SERVICENOW_HAM_CONTRACT_ASSET_TABLE` | none: no lease end date is read and no contract spend row is derived | `hamContractAssetTable` |
+
+   The parameters sit under `sources.servicenow` (Runbook 00). A list holds at
+   most 20 tables; set one to `none` to read none of it.
+2. In the ServiceNow workspace, create the component types Hardware Product
+   Model and Hardware Asset and the fields listed in the Ardoq use-case blueprint (Runbook 29). An asset that names a
+   configuration item the run read is folded onto that item; only an asset that
+   names none becomes a Hardware Asset component. An asset whose item is of a
+   class the sync does not read (a laptop, a monitor) is counted in the log and
+   not published. A lease end is the latest end of a lease contract that is
+   neither a draft nor cancelled, and a contract is hardware spend only when
+   the link table shows it to cover a hardware asset.
+3. Turn the flag on in DEV and run a sync. Check that the log names no failed
+   table and that servers carry `Serial_Number`, `Asset_Lifecycle_State` and
+   `Lifecycle_Posture`. A serial number now joins a ServiceNow server to the
+   Ansible record of the same machine under `EXACT_NATURAL_KEY`. Whatever the
+   three flags say, this version maps `Serial_Number`, `FQDN`, `IP_Address`
+   and `Lifecycle_Posture` by default: if the workspace already holds a field
+   of one of those names that something else maintains, publish a registry
+   entry for it before upgrading, or the sync will write and clear it. The VMware
+   connector reads no serial number.
+
+**B. Software Asset Management (`feature.servicenow_sam.enabled`).**
+1. Confirm `SERVICENOW_SAM_MODEL_TABLES` (`cmdb_software_product_model`),
+   `SERVICENOW_SAM_LIFECYCLE_TABLES` (`sam_sw_product_lifecycle`),
+   `SERVICENOW_SAM_INSTALL_TABLE` (`cmdb_sam_sw_install`),
+   `SERVICENOW_SAM_ENTITLEMENT_TABLES` (`alm_license`),
+   `SERVICENOW_SAM_RESULT_TABLES` (`samp_product_result`),
+   `SERVICENOW_SAM_RECLAMATION_TABLE` (`samp_sw_reclamation_candidate`) and
+   `SERVICENOW_SAM_SAAS_TABLES` (`samp_sw_subscription`). Installs are read
+   only where they name an item and a normalised product, a page at a time:
+   the install, subscription and reclamation tables may hold up to 20,000
+   pages of 1,000 rows before the source fails, where other tables may hold
+   1,000. No licence key and no
+   subscription user is requested.
+2. To mark SaaS subscriptions to AI products that AI Control Tower does not
+   hold, list the words in `SERVICENOW_SAM_AI_PRODUCT_KEYWORDS` (at most 50);
+   with none, nothing is marked.
+3. Name `SERVICENOW_ASSET_COST_CURRENCY` (a three-letter code) if entitlement or
+   contract rows hold no currency: a derived cost row without one is left out
+   and counted. While `SERVICENOW_TBM_COST_TABLE` is set, no derived spend row is
+   staged; the true-up and reclamation rows are staged either way, one for each
+   currency a product's amounts are in, and a product whose amounts are in
+   several currencies shows no single `True_Up_Cost`. Derived rows that the
+   newest ServiceNow cost batch no longer holds are deleted from the FinOps
+   facts by the next canonical run.
+4. Create the component types Software Entitlement and SaaS Subscription and
+   the fields listed in the Ardoq use-case blueprint (Runbook 29), turn the flag on in DEV and run a sync.
+
+**C. Vulnerability Response (`feature.servicenow_vr.enabled`).**
+1. Confirm `SERVICENOW_VR_VIT_TABLES` (`sn_vul_vulnerable_item`). Only active
+   items are read. Name the optional tables only once confirmed:
+   `SERVICENOW_VR_TASK_TABLES`, `SERVICENOW_VR_APP_VIT_TABLES` (for example
+   `sn_vul_app_vulnerable_item`) and `SERVICENOW_VR_EXCEPTION_TABLES`. `CLEAN` is stamped on configuration
+   items only while a vulnerable item table is set, and on Business
+   Applications only while an application vulnerable item table is. A deferral
+   request counts only when granted, and the latest date wins.
+2. Create the `VR_*` fields listed in the Ardoq use-case blueprint (Runbook 29) on the configuration item and Business
+   Application types. Vulnerability Response creates no `Vulnerability`
+   component: an item's CVE IDs join its node's known vulnerabilities, which the
+   threat-intelligence enrichment looks up.
+3. Grant `intel.read` to whoever should see exposure. Without it, the MCP tools
+   withhold the `vr_*` attributes, and `GET /api/v1/data-quality-exceptions`
+   leaves out `OVERDUE_CRITICAL_VULNERABILITY` and `EXPIRED_VULNERABILITY_DEFERRAL`
+   and refuses a filter that names either with 403.
+4. Turn the flag on in DEV and run a sync.
+
+**D. Bound the enrichment.** With servers now carrying technologies and CVE
+IDs, one enrichment looks up at most `THREAT_INTEL_MAX_TECHNOLOGIES` (default
+50, at most 2000) technologies and `THREAT_INTEL_MAX_CVES` (default 200, at most
+5000) CVE IDs, taken in turn across the tree's components; the rest is reported as
+capped, in the log and under `capped` in the threat-intelligence evidence, and
+what was found is still staged. What the limit left out is not in Ardoq or
+the exposure facts: if a tree outgrows a limit, the `Vulnerability`
+components of the CVE IDs that fall outside it are removed until the limit is
+raised. Set them under `threatIntel.limits` in the
+parameter file, and keep `GTI_REQUEST_BUDGET` in step: a warning at startup
+says when the two limits exceed it. One tree stages at most 100,000 exposure
+rows.
+
+If ServiceNow fails, is held back or is excluded from a run while SAM or VR is
+on, the cloud, VMware, Ansible and architecture trees are enriched as partial:
+their exposure rows are not restaged and the log says that the software inputs
+were missing. The next run with ServiceNow restores them.
+
+**E. Readiness.** Name the products switched on in
+`ardoq.readiness.servicenowProducts` (`ham`, `sam`, `vr`) so that
+`--export-ardoq-blueprint` and `--audit-ardoq-readiness` add UC-15 or UC-16
+(Runbook 29); the engine's audit follows the three flags. Each field is looked
+for only where its own product is on.
+
+**Rollback:** turn the flag off. The next sync reads none of that product's
+tables, and its components and fields are handled as for any source that stops
+supplying them: the deletion breaker and orphan ownership apply unchanged. The
+canonical columns stay, empty where no source supplies them.
+
+The cost rows derived from HAM and SAM are removed by the canonical run only
+when a later ServiceNow cost batch exists. With both products off and no
+`SERVICENOW_TBM_COST_TABLE`, no batch follows, and the rows stay in
+`fact_entity_finops_costs` and the FinOps views until the 400-day retention.
+To remove them at once, run on the SQL warehouse, as a principal that may
+write the Gold schema:
+
+```sql
+DELETE FROM <catalog>.<gold schema>.fact_entity_finops_costs
+WHERE source_system = 'ServiceNow'
+  AND (cost_record_id LIKE 'ham-%' OR cost_record_id LIKE 'sam-%');
+```
+
+## Runbook 31: Active Site, Region and Host Placement and Rotation Attestation
+
+**When to use:** to record where each Business Application is active and to keep
+signed proof that it moved between regions, datacenters, zones and ESXi hosts
+([ADR 0033](adr/0033-active-site-and-host-rotation-attestation.md)).
+With `feature.site_rotation_attestation.enabled` off no request, tree, blueprint,
+readiness check or drift report differs from before; the two Gold ledgers and
+their views exist and stay empty.
+
+**Not confirmed by the platform.** The response fields each connector reads for
+a state and a zone, the words vCenter and IBM ACE use for a state, the
+`operational_status` choices, the rack and high-availability field names and the
+six relationship type names of a ServiceNow instance, the identifier shapes
+Discovery stores for hosts, clusters and datacenters, the ledger statements, the
+three views and the metric view on a Databricks SQL warehouse, and the `UC-17`
+fields and report in an Ardoq tenant were written from public documentation and
+run only against recorded responses and the test warehouse
+([testing](testing.md#assumptions-and-how-to-settle-them)). Confirm each in a
+non-production environment and record what you find as a dated note on ADR 0033.
+Whether 2,555 days meets the retention a firm is held to is for its compliance
+function.
+
+**A. Switch it on, in this order.**
+1. Set the canonical evidence key (`CANONICAL_EVIDENCE_SIGNING_KEY`, Runbook 19).
+   Without it neither ledger is written: Task 5 logs that it skipped them and
+   audits `canonical.rotation.skipped` with `reason=unsigned`. Nothing is lost
+   by setting the key later; the first batch after it is the baseline.
+2. Run the canonical job on the new wheel (Runbook 19). It adds five columns to
+   `canonical_entity` with `ALTER TABLE` (`active_state`, `hosting_site`,
+   `hosting_unit`, `rotation_max_interval_days`, `rotation_min_soak_hours`),
+   creates `fact_app_active_placement` and `fact_app_site_rotations`, the views
+   `vw_fact_app_active_placement_current`, `vw_fact_app_site_rotations_current`
+   and `vw_app_site_rotation_compliance`, and the metric view
+   `mv_app_site_rotation_posture`. This first run rewrites every
+   `canonical_entity` row once and opens one new version of every `dim_entity`
+   row, because the row hash now leaves the placement attributes out of the
+   provenance it covers.
+3. Deploy the API and MCP image, then apply Terraform. It shares the three views
+   with the canonical readers, grants the API principal `SELECT` on them and on
+   the metric view, grants the sync principal `USE SCHEMA` on the Gold schema
+   and `SELECT` on `vw_app_site_rotation_compliance` alone (the view its
+   posture step reads), lists them for the Genie spaces and carries the four
+   limits to the canonical job.
+4. Set the limits where the defaults do not fit, under
+   `databricks.canonical.rotation` in the parameter file (Runbook 00):
+
+   | Setting | Default | Range | Parameter |
+   |---|---|---|---|
+   | `CANONICAL_ROTATION_RETENTION_DAYS` | 2555 | 365 to 3650 | `retentionDays` |
+   | `CANONICAL_ROTATION_SLA_DAYS` | 365 | 30 to 730 | `slaDays` |
+   | `CANONICAL_ROTATION_TIER1_SLA_DAYS` | 180 | 30 to 730 | `tier1SlaDays` |
+   | `CANONICAL_ROTATION_MIN_SOAK_HOURS` | 4 | 0 to 720 | `minSoakHours` |
+
+   A value outside its range stops the sync and the canonical job at startup,
+   naming the setting.
+5. If an application's alternate site is another AWS region, list it under
+   `sources.aws.additionalRegions` (`AWS_ADDITIONAL_REGIONS`, at most ten). Each
+   region is read in the same run under its own root `aws-<region>`, with the
+   same credentials and resource types; a region whose read fails fails the AWS
+   source for the run. A resource that more than one region lists, as a global
+   type may be, is read once, under the first that listed it. The setting does
+   not depend on the flag.
+6. In Ardoq, create the eight fields of ARDOQ-814 and the report "Workload
+   Rotation Posture" (ARDOQ-923), and add `rotation` to
+   `ardoq.readiness.servicenowProducts` so that `--export-ardoq-blueprint` and
+   `--audit-ardoq-readiness` cover `UC-17` (Runbook 29). The list's name is
+   historical: `rotation` is not a ServiceNow product.
+7. Turn the flag on in DEV and run a sync, then the canonical job. Check that
+   resources carry `Active_State`, and that the audit trail holds
+   `canonical.rotation.recorded` with the `applications`, `rotations`,
+   `envelopes`, `frozen` and `confirmed` of the batch. The first batch records
+   placement and no rotation: there is nothing earlier to compare it with.
+
+   A resource whose response held no state is `UNKNOWN` and is counted in no
+   placement. A site, zone or host name that is an IP address is dropped; a
+   vCenter host named by its address is named by its ID. An application none of whose workloads reports a state has no
+   placement row and no row in the compliance view.
+
+**B. Record a switchover shorter than the schedule.** The sync runs every six
+hours, and a move is seen only by a run. To record an exercise that begins and
+ends between two scheduled runs:
+
+1. After cutover, start a run of the affected sources, with `sync.operate`:
+   ```bash
+   curl -sS -X POST "$API/api/v1/sync-runs" \
+     -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: cutover-$(date -u +%Y%m%dT%H%M)" \
+     -H "Content-Type: application/json" \
+     -d '{"source_ids": ["azure", "servicenow"], "reason": "Cutover"}'
+   ```
+2. Let the canonical job finish for that run before the next step. Placement is
+   read from the entities as they are when Task 5 runs, so only the newest batch
+   can be placed; a batch reconciled after a later one is left as it was and
+   audited as `canonical.rotation.skipped` with `reason=late`.
+3. Just before failback, start a second run the same way and let the canonical
+   job finish. It moves the rotation's `last_confirmed_at` to that run's time.
+4. After failback, the next run, scheduled or started, freezes the first
+   rotation's soak and records the failback as a rotation of its own.
+
+The soak is the time between the run that first saw the move and the last run
+that still saw the application at its destination: a lower bound of what
+happened, never more. A switchover with no run between cutover and failback is
+not seen, and no row is invented for it.
+
+**C. Read the proof.** With `sync.read`:
+
+- `GET /api/v1/site-rotations?dog_tag_apm[eq]=APM00142` lists the application's
+  moves, newest first, each with `soak_duration_hours`, `soak_met`, `soak_open`,
+  `evidence_id` and `evidence_sha256`.
+- `GET /api/v1/site-rotation-compliance?dog_tag_apm[eq]=APM00142` gives its
+  active sites, its last rotation and its status.
+- `GET /api/v1/evidence/{evidence_id}/content` returns the signed envelope that
+  holds the move, exactly as stored. `sync.read` reads envelopes of category
+  `site_rotation` by ID and no other; the list of evidence still needs
+  `intel.read`.
+- The MCP tools `list_app_site_rotations` and `get_app_site_rotation_compliance`
+  read the same views.
+
+**D. Verify an envelope offline.** The API checks a digest and never a
+signature. In a trusted environment, load the canonical evidence key into an
+environment variable from your secret store (don't type it on a command line)
+and run:
+
+```python
+import json, os, sys
+from ardoq_sync.store.evidence import verify_envelope
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    envelope = json.load(handle)
+content = verify_envelope(
+    envelope, signing_key=os.environ["EVIDENCE_KEY"], expected_category="site_rotation"
+)
+print(len(content["rotations"]), "rotations,", len(content["soak_confirmations"]), "final soaks")
+```
+
+A digest or signature that does not match raises `EvidenceError`. Compare the
+envelope's `sha256` with the `evidence_sha256` of the ledger row, and the row's
+`rotation_id`, sites and times with the entry of that ID under `rotations`. A
+frozen soak is under `soak_confirmations` of the envelope the row names in
+`soak_evidence_id`. `v_evidence_site_rotations` in the read model gives the same
+entries as rows. For retention that an administrator cannot shorten, apply an
+immutability (WORM) policy to the storage behind the evidence directory
+(Runbook 9, step 3) for at least `CANONICAL_ROTATION_RETENTION_DAYS`.
+
+**E. Declare the obligation in the model (optional).** A schema v2 element, or a
+CALM `ardoq-sync/governance` decorator, may declare:
+
+```json
+"rotation": {
+  "rotationGranularity": "region",
+  "maxRotationIntervalDays": 180,
+  "minSoakHours": 8,
+  "rotationTargets": ["prod-eastus2", "prod-westus2"]
+}
+```
+
+The interval and the soak then apply to that application in place of the
+settings. To make the declaration mandatory, add a rule of kind
+`workload-rotation` to the policy file and name the tiers it applies to
+(Runbook 13); with no tiers it checks nothing. A waiver is a time-boxed
+`policyExceptions` entry, and the pull request that adds one carries a
+`Policy change:` line.
+
+**F. Findings.** `vw_data_quality_exceptions` and
+`GET /api/v1/data-quality-exceptions` report, for an application of tier 1 or 2
+or with a declared interval: `OVERDUE_APP_SITE_ROTATION` (no site rotation
+within its interval), `OVERDUE_ESXI_HOST_ROTATION` (an active ESXi-hosted
+workload and no move of any kind within its interval) and, for any rotation,
+`UNCONFIRMED_SHORT_SOAK_ROTATION` (a soak frozen below its minimum). All three
+are read with `sync.read`.
+
+**If it fails:** `canonical.rotation.skipped` with `reason=unsigned` means the
+key or the evidence store is missing. A Task 5 failure at stage `rotation`
+leaves what was written; reconciling the batch again (Runbook 19, C) writes the
+rest and nothing twice, and if the next batch runs first it finds the moves
+already recorded and writes each once. Application components whose five rotation fields did
+not change, with a logged `The rotation compliance view could not be read`,
+mean the sync's warehouse identity lacks `SELECT` on
+`vw_app_site_rotation_compliance`; Ardoq keeps the values it holds.
+
+**Rollback:** turn the flag off. The next sync sends the requests and builds the
+trees it did before. The eight rotation fields are then none of the sync's
+defaults, so it neither writes nor empties them and Ardoq keeps their last
+values; a published `ATTRIBUTE_REGISTRY` entry for one is still the sync's to
+write. The ledger rows and the envelopes stay, and the canonical job goes on
+removing rows past the retention setting, keeping, for each application that
+still has a placement within it, its first placement, newest site rotation and
+newest rotation, which the compliance view counts days from. An application
+with no placement within the retention is removed whole.

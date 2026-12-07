@@ -1,0 +1,32 @@
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      # One PR for routine dev-tool bumps instead of one per package.
+      dev-tools:
+        patterns: ["pytest*", "ruff", "mypy", "pre-commit"]
+      # pyright bundles its own typeshed: stubs newer than it can import names it
+      # lacks, so the checker and the stubs only ever move together.
+      type-checking:
+        patterns: ["pyright", "types-*"]
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+
+  # The API image's base is pinned by digest in the Dockerfile.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # Only the digest of the pinned tag is refreshed. The image runs an
+      # interpreter the test matrix in ci.yml covers, and it changes with that
+      # matrix, not with a base image bump.
+      - dependency-name: "python"
+        versions: [">= 3.13"]

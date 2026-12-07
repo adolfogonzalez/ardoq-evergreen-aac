@@ -1,0 +1,1779 @@
+# Ardoq Sync: Capability Reference
+
+This document lists everything the application does, traced through the code
+from each entry point to the calls it makes. It was written against commit
+`f4c6e67` (2026-11-08) and updated for the fixes of
+[ADR 0014](adr/0014-destructive-operations-cover-every-environment.md), [ADR 0016](adr/0016-fail-a-source-on-a-truncated-read.md) and the
+strict-typing change (pull request #35). Where it
+describes behaviour, it describes what the code does, not what the design
+documents intend; section 17 lists the behaviour that remains as it is by
+decision.
+
+For why the platform is built this way, read the
+[architecture guide](ardoq_sync_architecture.md) and the
+[decision records](adr/README.md). For how to operate it, read the
+[runbooks](ardoq_sync_runbooks.md).
+
+## Contents
+
+1. [Entry points](#1-entry-points)
+2. [Configuration](#2-configuration)
+3. [Feature flags](#3-feature-flags)
+4. [A sync run, step by step](#4-a-sync-run-step-by-step)
+5. [Source connectors](#5-source-connectors)
+6. [Mapping to Ardoq and pushing](#6-mapping-to-ardoq-and-pushing)
+7. [Catalog lifecycle and the deletion breaker](#7-catalog-lifecycle-and-the-deletion-breaker)
+8. [Threat engine](#8-threat-engine)
+9. [Threat intelligence](#9-threat-intelligence)
+10. [Architecture as Code](#10-architecture-as-code)
+11. [Backup, restore and workspace migration](#11-backup-restore-and-workspace-migration)
+12. [Storage, evidence and Unity Catalog](#12-storage-evidence-and-unity-catalog)
+13. [Logging, audit and Cribl](#13-logging-audit-and-cribl)
+14. [Control-plane API](#14-control-plane-api)
+15. [Deployment and CI](#15-deployment-and-ci)
+16. [Platform bootstrap](#16-platform-bootstrap)
+17. [Observed behaviour to be aware of](#17-observed-behaviour-to-be-aware-of)
+18. [Limits](#18-limits)
+
+## 1. Entry points
+
+| Command | Defined in | What it runs |
+|---|---|---|
+| `ardoq-sync` | `src/ardoq_sync/main.py` | The sync engine and its operations (below) |
+| `ardoq-sync-api` | `src/ardoq_sync/api/server.py` | The control-plane API under uvicorn |
+| `ardoq-sync-acceptance` | `src/ardoq_sync/api/acceptance.py` | An end-to-end check of a deployed API |
+| `ardoq-sync-mcp` | `src/ardoq_sync/mcp/__init__.py` (`main`), then `src/ardoq_sync/mcp/server.py` | A read-only Model Context Protocol server on stdin and stdout; `--dev-seeded`, `--architecture-path`. Needs the `api` extra: without pydantic it says so and exits 1 |
+| `python -m ardoq_sync.connectors.architecture_as_code <path>` | `src/ardoq_sync/connectors/architecture_as_code.py` | Validates a manifest or C4 repository and prints its counts |
+| `python -m ardoq_sync.architecture.policy_engine <paths>` | `src/ardoq_sync/architecture/policy_engine.py` | Runs the policy rules; `--json`, `--github`, `--patterns` |
+| `python -m ardoq_sync.architecture.pr_policy` | `src/ardoq_sync/architecture/pr_policy.py` | The pull-request gate; changed paths on stdin |
+| `python -m ardoq_sync.architecture.diagrams <path> --out <dir>` | `src/ardoq_sync/architecture/diagrams.py` | Generates C4 diagrams; `--check` compares only |
+| `python -m ardoq_sync.architecture.diagrams [<path>] --products --inventory <dir> --out <dir>` | `src/ardoq_sync/architecture/product_diagrams.py` | C4 diagrams of the discovered technology products; `--check` compares only |
+| `python -m ardoq_sync.architecture.drift <path> --inventory <dir>` | `src/ardoq_sync/architecture/drift.py` | Drift against saved cloud inventory, without APIM |
+| `python -m ardoq_sync.intel.exposure_check <path> --snapshot <file>` | `src/ardoq_sync/intel/exposure_check.py` | Exposure check against a threat-intel evidence file |
+| `python scripts/bootstrap_platform.py` | `scripts/bootstrap_platform.py` | Generates a new environment's configuration |
+
+### `ardoq-sync` modes
+
+Exactly one mode runs. With none, the command runs one sync.
+
+| Flag | Behaviour |
+|---|---|
+| *(none)* | One sync of every enabled source. `--sources A,B` limits it (at most 20 names, letters, digits and `_`); naming a source that is not enabled is an error. |
+| `--verify-secrets` | Loads configuration and prints `ENTRIO_API_KEY`, `ARDOQ_API_TOKEN`, `ENTRIO_BASE_URL` and `ARDOQ_BASE_URL` masked (at most the last 4 characters, and only when the value is longer than 8). |
+| `--continuous` | Before each cycle reads `SYNC_SCHEDULE_OWNER`; stops with exit 1 once it is `databricks`, or when it cannot be read. Otherwise backs up every workspace, then syncs, then sleeps until the next of 00, 06, 12, 18 UTC. A failed backup does not stop the sync. |
+| `--backup` | Backs up every workspace (section 11), then deletes expired backups. |
+| `--restore WS TS` | Restores a workspace to `TS` (`YYYYMMDDThhmmssZ`) or `latest`. |
+| `--migrate` | The interactive purge and delete wizard (section 11). |
+| `--migrate-iriusrisk` | Pushes the IriusRisk threat libraries into Ardoq. |
+| `--archive-iriusrisk` | Saves every non-archived IriusRisk project to storage. |
+| `--drift [--fail-on-drift]` | Drift against the last synced cloud inventory; writes signed evidence; exit 3 on drift with `--fail-on-drift`. |
+| `--operation OP` | What the Databricks job runs. `OP` is one of `scheduled`, `sync`, `resync`, `purge`, `delete`, `archive`, `backup`, `restore`, `iriusrisk_migrate`, `intel_enrich`, `accept_orphans`, or a canonical data model task: `canonical_cleanse`, `canonical_identity_xref`, `canonical_tombstone_sync`, `canonical_survivorship`, `canonical_gold_reconcile` (the canonical job's steps; they take no other argument). |
+
+`--operation` takes these arguments, and rejects each one where it does not apply:
+
+| Argument | Used by | Rule |
+|---|---|---|
+| `--sources` | `sync`, `resync`, `accept_orphans`, plain sync | `resync` requires it; `accept_orphans` requires exactly one |
+| `--workspace-id` | `purge`, `delete`, `archive`, `backup`, `restore`, `accept_orphans` | Required by these; 1-128 letters, digits, `-`, `_` |
+| `--confirm` | `purge`, `delete`, `restore`, `accept_orphans` | Required; must equal `--workspace-id` |
+| `--backup-kind` | `backup` | `auto` (default) or `full` |
+| `--target` | `restore` | `YYYYMMDDThhmmssZ` or `latest` (default) |
+| `--environment` | `restore`, `--restore` | An Ardoq environment priority, 1-10; default the highest |
+| `--providers` | `intel_enrich` | `gti`, `sentinel`; empty means every enabled provider |
+| `--request-id` | every operation except `scheduled` and the canonical tasks | `job_` and 32 hex digits |
+
+Empty values count as unset, because the Databricks job always passes every
+parameter. `scheduled` is one `--continuous` cycle: backup, then sync.
+
+Exit codes: 0 success, 1 failure (including Ctrl+C and SIGTERM), 2 invalid
+arguments, 3 drift found with `--fail-on-drift`. A sync that finishes still
+exits 1 when Ardoq refused a push, when every source failed, or when a run for
+named sources (`--sources`) lost one of them. `--backup` exits 1 when any
+workspace of any environment was not backed up, and a restore exits 1 when it
+did not complete.
+
+## 2. Configuration
+
+### Environment
+
+The engine reads three environment variables, and only to find API
+Management: `AZURE_SUBSCRIPTION_ID`, `RESOURCE_GROUP_NAME`, `APIM_SERVICE_NAME`.
+Everything else is an APIM named value read through `DefaultAzureCredential`
+with `namedValues/listValue` (`src/ardoq_sync/settings_sources.py`).
+
+- A missing named value falls back to its default, or stops the run if it is
+  required.
+- An authentication or authorisation failure (401, 403, no usable identity)
+  always stops the run and is audited as `secrets.access.denied`.
+- Any other lookup API Management could not answer (throttling, a server error,
+  a timeout) stops the run too. Only a named value it does not hold (404) takes
+  its default. Connector factories and connector discovery pass these failures
+  on instead of leaving the source out.
+- Values are cached for the life of the process.
+
+### Named values
+
+Required: `ENTRIO_API_KEY`, `ENTRIO_BASE_URL`, `ARDOQ_WORKSPACE_ID`,
+`ARDOQ_COMPONENT_TYPE_ID`, `DBFS_BASE_PATH`, `LAUNCHDARKLY_SDK_KEY`, and at
+least one Ardoq environment.
+
+| Group | Named values | Notes |
+|---|---|---|
+| Ardoq environments | `ARDOQ_BASE_URL_<n>`, `ARDOQ_API_TOKEN_<n>`, `ARDOQ_ORG_LABEL_<n>` for `n` 1-10 | Priority 4 PROD, 3 UAT, 2 QA, 1 DEV. Per-environment token and org label fall back to `ARDOQ_API_TOKEN` and `ARDOQ_ORG_LABEL`. Without any `_n` URL, `ARDOQ_BASE_URL` becomes environment 4. |
+| Ardoq model | `ARDOQ_COMPONENT_TYPE_ID`, `ARDOQ_FALLBACK_COMPONENT_TYPE_ID`, `ARDOQ_REFERENCE_TYPE_CONTAINS`, `ARDOQ_REFERENCE_TYPE_CONNECTS`, `ARDOQ_REFERENCE_TYPE_CONFORMS_TO`, `CALM_REFERENCE_TYPE_USES`, `CALM_REFERENCE_TYPE_FLOWS_TO` | Reference types are a numeric ID or a label; defaults `Contains`, `Connects`, `Uses` and `Flows To`. Without `CONFORMS_TO`, pattern references are skipped. The two CALM types are what a FINOS CALM relationship and flow become when no decorator names another. |
+| Workspaces | `ARDOQ_WORKSPACE_ID` and one `<SOURCE>_ARDOQ_WORKSPACE_ID` per connector | A connector is built only with its own workspace ID. Architecture as code, IriusRisk and Lucidchart use `ARDOQ_WORKSPACE_ID` when theirs is not set; Entrio always does. |
+| Storage | `DBFS_BASE_PATH` | State is `<base>/sync_state.json`. |
+| Registries | `TYPE_REGISTRY`, `ATTRIBUTE_REGISTRY`, `THREAT_REGISTRY` | JSON objects of string to string. Absent or empty uses the built-in defaults, which cover the sources of all fifteen workspaces (`src/ardoq_sync/default_registries.py`, ADR 0031); a published registry is merged over them, its own entries winning (ADR 0024, ADR 0025), so it holds only overrides; malformed JSON stops the run. |
+| Ardoq readiness | `ARDOQ_EXPECTED_REPORTS` | Up to 100 comma-separated report names the readiness check expects; blank uses the use-case blueprint's: fourteen, and one more for each of the ServiceNow products of ADR 0032 that is on (ADR 0031). |
+| Connectors | `GITHUB_*`, `COLLIBRA_*`, `ACE_*`, `B2BI_*`, `ANSIBLE_*`, `IRIUSRISK_*`, `AWS_*`, `GCP_SERVICE_ACCOUNT_JSON`, `OCI_CONFIG_*`, `VMWARE_*`, `SERVICENOW_*`, `LUCIDCHART_*`, `AZURE_SUBSCRIPTION_ID` | See section 5. Base URLs pass the SSRF check; `LUCIDCHART_BASE_URL` defaults to `https://api.lucid.co`. |
+| Architecture as Code | `ARCHITECTURE_AS_CODE_MANIFEST_PATH`, `REFERENCE_PATTERNS_PATH`, `ARCHITECTURE_AS_CODE_ARDOQ_WORKSPACE_ID` | |
+| Cross-workspace links | `ARCHITECTURE_REPOSITORY_REFERENCE_TYPE`, `ARCHITECTURE_THREAT_MODEL_REFERENCE_TYPE`, `ARCHITECTURE_RUNTIME_REFERENCE_TYPE` | Numeric only; anything else leaves those links off. |
+| Threat intel | `GTI_API_KEY`, `GTI_THREAT_PROFILE_ID`, `GTI_REQUEST_BUDGET` (1-5000, default 300), `SENTINEL_LOG_ANALYTICS_WORKSPACE_ID`, `SENTINEL_LOOKBACK_DAYS` (1-3650, default 90), `THREAT_INTEL_REFERENCE_TYPE_AFFECTS`, `_TARGETS`, `_USES` | The three reference types default to the Connects type. |
+| Unity Catalog | `DATABRICKS_HOST`, `DATABRICKS_SQL_WAREHOUSE_ID`, `UNITY_CATALOG_CATALOG`, `UNITY_CATALOG_SCHEMA` | `DATABRICKS_HOST` must be `https://*.azuredatabricks.net` with no path. |
+| Logs | `CRIBL_INGEST_URL`, `CRIBL_AUTH_TOKEN`, `CRIBL_LOG_LEVEL` | Forwarding needs both URL and token. Level is `DEBUG`, `INFO`, `WARNING` or `ERROR`. |
+| Evidence | `HMAC_SALT_KEY`, `CANONICAL_EVIDENCE_SIGNING_KEY` | The first signs the sync's evidence; the second, the canonical model's own, signs only `canonical_data_quality` when the sync runs the canonical tasks. Content hashes are not keyed. |
+| Schedule | `SYNC_SCHEDULE_OWNER` | `continuous` (default) or `databricks`. Terraform sets it. |
+
+### Built-in registry defaults
+
+These apply only when the named value is absent or empty.
+
+- `TYPE_REGISTRY` maps `<source>_<resourceType>_<depth>` or `<source>_<depth>`
+  to an Ardoq component type name or ID: for example
+  `GitHub_GitHubRepository_1` to `SDLC Component`, and `AWS_AWS-EC2-Instance_2`
+  and `VMware_VMwareVirtualMachine_2` to `Infrastructure CI`. Keys are matched exactly as the connectors emit them
+  (Azure Resource Graph types are lower case); a key no node produces maps
+  nothing. Lucidchart documents map to `Diagram`, pages to `Diagram Page`, and
+  shapes and groups at any depth, by the keys `Lucidchart_LucidchartShape` and
+  `Lucidchart_LucidchartGroup`, to `Diagram Element`. The earlier `IriusRisk_Threat_0`, `IriusRisk_Countermeasure_0` and
+  `IriusRisk_Weakness_0` keys are read as their `IriusRiskLibrary_` keys, with
+  a warning.
+- `ATTRIBUTE_REGISTRY` maps `sys_id` and `service_now_id` to `ServiceNow_SysID`,
+  `dog_tag_apm` and `dog_tag_trmp` to `Dog_Tag_APM` and `Dog_Tag_TRMP`, the four
+  `csdm_*` and three `tbm_*` keys to their `CSDM_*` and `TBM_*` fields,
+  `cost_center` to `Cost_Center` and `calm_unique_id` to `CALM_Unique_ID`. A
+  published registry overrides a key it names; the rest are published only where
+  a workspace's model holds the field.
+- `THREAT_REGISTRY` maps resource-type substrings `s3`, `ec2`,
+  `virtualmachine`, `vmwarevirtualmachine`, `sql` and `rds` to IriusRisk threat
+  IDs. A VMware virtual machine matches both of its keys, which name the same
+  threat, so it records one match.
+
+### URL validation
+
+Every outbound URL that comes from configuration passes `validate_url` in
+`src/ardoq_sync/utils/security.py`. It rejects:
+
+- every scheme but `https`;
+- URLs longer than 2048 characters;
+- embedded credentials;
+- loopback, private, link-local, reserved, multicast and unspecified literal
+  addresses, including integer, hex, octal and short IPv4 forms;
+- `localhost` and names under `.localhost`, `.local` and `.internal`;
+- `..` in the path after up to three rounds of percent-decoding.
+
+Other DNS names are not resolved. Every HTTP session speaks HTTPS only (the
+plain-HTTP adapter is removed), retries GET only, three times, on 429 and 5xx,
+honours `Retry-After`, verifies TLS and follows no redirect: a redirect raises
+an error, because its target was never validated and API keys sent as custom
+headers would follow it. Clients called from several threads use one session
+per thread.
+
+## 3. Feature flags
+
+Flags are evaluated through OpenFeature with the LaunchDarkly provider
+(`src/ardoq_sync/utils/feature_flags.py`). Both SDKs are core dependencies, so
+the sync cannot start without them. The run stops if the SDK key is missing,
+LaunchDarkly cannot be reached at start-up, or any single flag evaluation fails.
+
+| Flag | Default | Effect |
+|---|---|---|
+| `connector.entrio.enabled` | on | Entrio connector |
+| `connector.azure.enabled` | on | Azure connector |
+| `connector.aws.enabled`, `.gcp.`, `.oci.`, `.vmware.`, `.ansible.`, `.github.`, `.collibra.`, `.ibm_ace.`, `.b2bi.`, `.iriusrisk.`, `.architecture_as_code.`, `.servicenow.`, `.lucidchart.` | off | The other connectors |
+| `feature.model_tree.enabled` | on | Model-tree pushes and link reconciliation |
+| `feature.entrio_cleansing.enabled` | on | Entrio name cleansing of tree roots |
+| `feature.model_aligner.enabled` | on | Push trees through the aligner |
+| `feature.multi_url_sync.enabled` | on | Push to the lower-priority environments |
+| `feature.threat_intel_gti.enabled` | off | GTI enrichment |
+| `feature.threat_intel_sentinel.enabled` | off | Sentinel enrichment |
+| `feature.unity_catalog_publish.enabled` | off | Unity Catalog catalogs and the API read model |
+| `feature.github_dependabot_alerts.enabled` | off | Dependabot CVEs on repositories |
+| `feature.architecture_repository_links.enabled` | off | Element to GitHub repository links |
+| `feature.architecture_threat_model_links.enabled` | off | Element to IriusRisk component links |
+| `feature.architecture_runtime_links.enabled` | off | Runtime-bound node to discovered cloud and VMware component links |
+| `feature.threat_engine_links.enabled` | off | Threat-engine matches as references from knowledge-base threats |
+| `feature.aligner_orphan_deletion.enabled` | on | The aligner deletes its source's own orphans after 7 days |
+| `feature.servicenow_ai_control_tower.enabled` | off | The ServiceNow connector also reads the AI Control Tower product model, digital asset and runtime AI CI tables (ADR 0030) |
+| `feature.aws_ai_discovery.enabled` | off | The AWS connector also lists `AWS::Bedrock::Agent`, `AWS::Bedrock::Guardrail` and `AWS::Bedrock::KnowledgeBase` (ADR 0030) |
+| `feature.servicenow_ham.enabled` | off | The ServiceNow connector also reads Hardware Asset Management, and the readiness check adds UC-15's hardware fields (ADR 0032) |
+| `feature.servicenow_sam.enabled` | off | The ServiceNow connector also reads Software Asset Management, and the readiness check adds UC-15's licence fields (ADR 0032) |
+| `feature.servicenow_vr.enabled` | off | The ServiceNow connector also reads Vulnerability Response's active vulnerable items, and the readiness check adds UC-16 (ADR 0032) |
+| `feature.site_rotation_attestation.enabled` | off | Connectors read each resource's active state, site and unit from the responses they already fetch, the canonical job keeps the placement and rotation ledgers, the sync stamps the rotation fields and the readiness check adds UC-17 (ADR 0033) |
+
+A connector is enabled only when its flag is on **and** its workspace and
+credentials are configured **and** its SDK is installed.
+
+## 4. A sync run, step by step
+
+`SyncManager` in `src/ardoq_sync/sync/manager.py` runs these steps.
+
+1. **Start.** Every module in `connectors/` is imported and each connector's
+   `create()` returns it or `None`. A failure in one connector is logged and
+   skipped, except a lookup API Management could not answer or a setting the
+   connector refuses as unsafe (a B2Bi connection string naming a file database
+   or a local host), which stops the run. `--sources` then narrows the list. A run ID
+   (`YYYYMMDDThhmmssZ-xxxxxxxx`) joins this run's audit events, evidence and
+   Unity Catalog rows; `run.start` is audited.
+2. **State.** The state file is loaded: last-run time, the day's processed
+   Entrio alert IDs, pending upserts and deletes per source, stale markers and
+   the last push time. On a new UTC day the alert cache is cleared. A full
+   resync also clears the window and the cache.
+3. **Extract**, every connector on its own thread:
+   - A native-delta source (Entrio) takes the delta path (section 5).
+   - Every other connector calls `fetch_data()`. The result is saved as
+     `<source>_raw.json` (Bronze) and diffed against its catalog (section 7).
+     The diff stages the new catalog; step 7 writes it.
+   - A connector that raises is logged and skipped for the run, and step 9
+     names it in `failed_sources`.
+   Results are merged on the main thread into the pending buffers.
+4. **Flat push.** Buffers are sent when there are 500 or more pending items, 15
+   minutes have passed since the last push, or nothing has been pushed yet. Each
+   source pushes to its own workspace. Flat items match on workspace and name
+   (the first of `normalizedName`, `name`, `display_name`, `displayName`), all
+   use `ARDOQ_COMPONENT_TYPE_ID`, and are described as
+   `Synced from <source>. Type: <type>`. A failed push keeps that source's buffer
+   for the next run. Garbage-collected deletes are recorded with reason
+   `catalog_gc` (section 13).
+5. **Model trees** (unless `feature.model_tree.enabled` is off). For each
+   connector with `fetch_resource_tree`:
+   1. Build the tree from the records step 3 extracted, so each provider is read
+      once per run; a connector whose extraction failed builds no tree. Tree-only
+      connectors read their tree here. Save it as `<source>_tree_raw.json`
+      (drift and the product diagrams read these), with each architecture
+      element's runtime binding and declared links. A tree that comes back empty
+      while its catalogue does not, as IriusRisk's does without
+      `IRIUSRISK_PROJECTS`, leaves the catalogue for the canonical model.
+   2. For an Architecture-as-Code source, write its policy report as signed
+      `architecture_policy` evidence.
+   3. Stamp each node that is an instance of a technology product with its
+      product, product ID, category and vendor. The Architecture-as-Code tree
+      is built last, and its runtime-bound nodes take their resource's name,
+      region and product from the cloud and VMware trees this run pushed
+      (section 10). Bronze, saved in step 1, keeps the trees as read.
+   4. Rewrite the names of depth-0 nodes through Entrio cleansing.
+   5. Record threat-engine matches (section 8).
+   6. Add threat-intel nodes and write `threat_intel` evidence (section 9).
+   7. Push through the model aligner, or push directly. Nodes that share a
+      name are renamed first. The aligner logs up to 10 orphaned component
+      names and removes the source's own orphans after 7 days (section 6).
+   A failure in one tree is logged and does not stop the others.
+6. **Links.** Repository, threat-model, runtime and threat-engine links are
+   reconciled (section 6).
+7. **Save state.** If a native-delta source was left out of this run, its time
+   window and alert cache are left where they were. If one failed, or could not
+   read a company an alert names, the alert cache is saved and the window stays,
+   so the next run reads the rest again. The aligner's orphan marks are saved
+   under `aligner_orphans`. The catalogs staged in step 3 are written only after
+   the state file, so a run that stops in between repeats its changes instead of
+   losing them.
+8. **Publish.** Catalogs go to Unity Catalog, then the API read model: every
+   source this run enabled, one row per source (items read, upserts, deletes,
+   stale count, breaker tripped), the environments pushed, and new evidence.
+   Neither can fail the run.
+9. `run.complete` is audited with `failed_sources`: the sources whose
+   extraction or tree failed, comma-separated, or `none`. An exception anywhere
+   above audits `run.failure` and re-raises. Either way, every connector's session or connection pool is
+   closed.
+
+### Intel enrichment run
+
+`--operation intel_enrich` runs step 5 only, reading each tree afresh and
+deleting no orphans. It refuses to run if model trees
+are disabled or no threat-intel provider is enabled and configured, and can be
+limited to named providers. A run limited to some of the enabled providers
+writes its evidence under `threat_intel_partial`, so the newest `threat_intel`
+envelope always covers every provider. It is audited as
+`intel_enrichment.start`, `.complete` and `.failure`.
+
+## 5. Source connectors
+
+Every connector lives in `src/ardoq_sync/connectors/`. The source name is
+what `--sources` accepts and what Unity Catalog records.
+
+| Source name | Needs | Reads | Tree it builds |
+|---|---|---|---|
+| `Azure` | `AZURE_ARDOQ_WORKSPACE_ID`; `azure-mgmt-resourcegraph` (without it the connector is off) | One Resource Graph query: `Resources \| project id, name, type, kind, location, resourceGroup, tags, properties, zones`, 1000 per page, scoped to the `AZURE_SUBSCRIPTION_ID` named value; more than 1000 pages fails the source | Subscription, then region, then resource. A resource's node ID is a 12-hex digest of its ARM ID. Extra fields: `azure_id`, `resource_group`, `tags`, `kind` when the resource has one (`functionapp,linux` tells a Function App from a web app), and resiliency fields (section 10). |
+| `AWS` | `AWS_ARDOQ_WORKSPACE_ID`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, optional `AWS_REGION`; `boto3` | Cloud Control `list_resources` for `AWS::EC2::Instance`, `AWS::S3::Bucket`, `AWS::RDS::DBInstance` and `AWS::Lambda::Function` only, one region; a type the credentials cannot list, or more than 1,000 pages of one, fails the source | Account and region, then resource type and CloudFormation stack, then resource. A resource connects to its stack (from the `aws:cloudformation:stack-name` tag). Extra fields: `identifier`, `region`, `vpc_id`, and `properties`: the scalar properties a runtime binding could expect (text of at most 256 characters, numbers, booleans) and `Arn`; nested documents and longer text are not kept. |
+| `GCP` | `GCP_ARDOQ_WORKSPACE_ID`, `GCP_SERVICE_ACCOUNT_JSON`; `google-cloud-asset` | Cloud Asset `search_all_resources` in the service account's project, with `versionedResources`; more than 100,000 resources fails the source | Project, then location, then asset. Extra fields: `labels`, `full_name`, resiliency fields. |
+| `OCI` | `OCI_ARDOQ_WORKSPACE_ID`, `OCI_CONFIG_TENANCY`, `OCI_CONFIG_KEY_CONTENT`, `_USER`, `_FINGERPRINT`, `_REGION`; `oci` | Resource Search, `query all resources`, following `next_page`; more than 1000 pages fails the source | Tenancy, then availability domain, then resource. A resource's node ID ends in 12 hex digits of a digest of its OCID. Extra fields: `oci_id`, `compartment_id`, the compartment's name, `tags`. |
+| `VMware` | `VMWARE_VCENTER_URL`, `VMWARE_ARDOQ_WORKSPACE_ID`, and `VMWARE_API_TOKEN` or both `VMWARE_API_USER` and `VMWARE_API_PASSWORD`; vCenter 7.0 Update 2 or later | The vCenter REST API under `/api/vcenter`: the datacenters, then for each its clusters (and each cluster's hosts), datastores, networks and hosts, then each host's virtual machines and each machine's detail. Lists are scoped this way because vCenter answers an unscoped list with an error above 4,000 virtual machines, 2,500 hosts or 1,000 networks. A token is sent as the `vmware-api-session-id` header; without one, the connector opens a session with the user and password (`POST /api/session`, retried on 429 and 5xx) and ends it after the run, dropping the header either way. A list, detail or identifier that cannot be read, a list of 4,000 items or more, or more than 50,000 items of one kind fails the source | Datacenter, then cluster, or the datacenter's standalone group for hosts outside a cluster and for its datastores and networks, then hosts, virtual machines, datastores and networks. A virtual machine connects to its host and to the datastores and networks its disks and network adapters use; a disk on a datastore name two datastores of the datacenter share links to neither. A record without its ID, name, datacenter or, for a virtual machine, host is skipped. Extra fields: `vmware_id`, `datacenter` and `cluster` names, and each kind's own: power and connection state, CPU count, memory, guest OS, instance UUID, datastore type and capacity, network type, HA and DRS, and the dog-tag of the item's vSphere tags. |
+| `Ansible` | `ANSIBLE_AWX_URL`, `ANSIBLE_ARDOQ_WORKSPACE_ID`, `ANSIBLE_AWX_TOKEN` | `/api/v2/hosts/` and `/api/v2/job_templates/`, following `next` links. A failed or malformed page, a `next` link to another host or more than 1000 pages fails the source; templates alone are skipped when AWX refuses the token for them (401 or 403) | Inventory, then inventory group, then hosts and job templates (with `playbook`). |
+| `GitHub` | `GITHUB_ARDOQ_WORKSPACE_ID`, `GITHUB_ORG_NAME`, `GITHUB_API_TOKEN` | `/orgs/<org>/repos` (pages of 100; a failed or malformed page, or more than 100 pages, fails the source), each repository's contributors (only from an https URL on the API host, since the request carries the token; another URL, a failed or refused read, or a body that is not a list fails the source, and 204 or 404 means none) and, for a repository whose primary language is JavaScript, TypeScript, Vue, Svelte, HTML, CSS or unknown, its `package.json` (a failed or refused read fails the source; 404 means none, and a file that cannot be parsed gives no libraries), and open Dependabot alerts when that flag is on (pages of 100, following `next` links; an entry that is not an object is skipped and a missing or non-string link ends the read, while a failed or malformed page, a link to another host or more than 100 pages leaves the run with no alerts, since some of them would understate every count) | Organisation, then repository, with contributors, the primary language and npm dependencies as nodes the repository connects to. Repository fields: `html_url`, `default_branch`, `last_commit_date`, `open_issues_count`, `topics`, and with alerts `dependabot_open_alerts`, `dependabot_highest_severity` and up to 200 CVEs as known vulnerabilities. |
+| `Collibra` | `COLLIBRA_BASE_URL`, `COLLIBRA_ARDOQ_WORKSPACE_ID`, `COLLIBRA_API_KEY` | `/rest/2.0/assets`, `domains`, `relations`; assets are read only of the types the connector maps, by the IDs `/rest/2.0/assetTypes` gives them (`typeIds`, confirmed against a live Collibra on 2026-11-23), or unfiltered when Collibra names none of those types, sorted by ID; a failed or malformed page, or more than 200 pages of one, fails the source | Communities and domains; System and Application assets; Table and Data Set assets parented under their system by `Contains` relations in either direction. Table-to-table `Flows To` relations become connections, and are also rolled up into system-to-system lineage. With `COLLIBRA_SENSITIVITY_ATTRIBUTE_TYPE_IDS`, `/rest/2.0/attributes` of those types is read in pages of 1000 sorted by ID (a failed or malformed page fails the source), and each table and system carries its most sensitive value as `Data_Sensitivity` and `data_sensitivity`, a system the most sensitive of its own and its tables'. |
+| `IBM_ACE` | `ACE_BASE_URL`, `ACE_ARDOQ_WORKSPACE_ID`, `ACE_API_USER` and `ACE_API_PASSWORD`; without the credentials the source is off and the log says so, because the administration API is never read anonymously | The administration API from `/apiv2/servers` down; a level that cannot be read fails the source, except a 404 below the server list, which means the parent went away between reads | Server, then application, then message flow (with `runState`), then message node, labelled with a protocol (HTTP/HTTPS, SOAP, MQSuite or TCP/IP) from its node type. |
+| `IBM_B2BI` | `B2BI_DB_CONNECTION_STRING`, `B2BI_ARDOQ_WORKSPACE_ID`; `SQLAlchemy` | Four fixed read-only queries: `SI_SERVICE_INSTANCE`, `WFD`, `TP_PROFILE`, `MAP_VERSION`, at most 100,000 rows each; a query that fails or exceeds the cap fails the source. The connection string may not name a file database (`sqlite`) or a loopback, link-local or unspecified host, which stops the run, nor carry an option that turns TLS or the server certificate check off (`sslmode` of `disable`, `allow` or `prefer`, `encrypt=no`, `TrustServerCertificate=yes`, `ssl=false`). A PostgreSQL URL for `psycopg2` or `psycopg` without `sslmode` is given `sslmode=require`; for the other databases, whether an unset option means TLS is the driver's and the server's default, so set it in the string; pooled connections are checked before use | Adapters, business processes, trading partners and maps, without parents. |
+| `Entrio` | `ENTRIO_BASE_URL` (required by configuration) | `getAllMyOrgCatalog` (more than 10,000 pages fails the read), `getAlerts`, `getCompanyByID`, `getCleanNames` | No tree. Flat catalog only, through the delta path below. |
+| `IriusRisk` | `IRIUSRISK_BASE_URL`, `IRIUSRISK_API_TOKEN`, optional `IRIUSRISK_ARDOQ_WORKSPACE_ID`, `IRIUSRISK_PROJECTS` | API v2 projects; for each project in `IRIUSRISK_PROJECTS`, its components, threats and countermeasures, in pages of 500; a failed or malformed page, or more than 50 pages of one collection, fails the source | Flat catalog: non-archived projects by name. Tree: project, then component, then threat and countermeasure, with names that carry their component and project, for the listed projects only. |
+| `ArchitectureAsCode` | `ARCHITECTURE_AS_CODE_MANIFEST_PATH` | A manifest file or a C4 repository directory | Section 10. |
+| `Lucidchart` | `LUCIDCHART_API_KEY` (a static Lucid API key with the `DocumentReadonly` grant), optional `LUCIDCHART_BASE_URL` (default `https://api.lucid.co`) and `LUCIDCHART_ARDOQ_WORKSPACE_ID` (else `ARDOQ_WORKSPACE_ID`) | Every request carries the key as a bearer token, `Lucid-Api-Version: 1` and `Accept: application/json`, with redirects refused. `POST /documents/search` with `{"product": ["lucidchart"]}`, following the `Link` header's `next` URL only on the configured host, for at most 500 pages; trashed documents and other products are skipped. Then `GET /documents/{id}/contents` for each document, the ID percent-encoded, by at most four workers. A document that answers 404 after the search is skipped with a warning; any other status (403 included, which Lucid also gives for a deleted document), a network error after retries, a malformed body, an off-host link or the page limit fails the source | Document, then page, then groups and shapes, each under the innermost container shape or group that holds it, else the page; a containment cycle fails the read. A shape is named by its text with markup stripped, else its class and ID. Lines between two shapes of a page become connections. Extra fields: the document's `view_url`, `edit_url`, `version`, `last_modified`, `page_count` and `custom_tags`; a shape's `shape_class`, `text`, `custom_data` and, from custom data, `owner_email`, `application_criticality`, `data_sensitivity`, `c4_level` (set on the node when it is a C4 level) and the dog-tag; the document's dog-tag from its custom attributes (ADR 0026) |
+| `ServiceNow` | `SERVICENOW_INSTANCE_URL`, `SERVICENOW_ARDOQ_WORKSPACE_ID`, and `SERVICENOW_CLIENT_ID` and `SERVICENOW_CLIENT_SECRET`, or `SERVICENOW_API_TOKEN`, or `SERVICENOW_API_USER` and `SERVICENOW_API_PASSWORD` | The Table API, pages of 1,000 ordered by `sys_id`: Business Applications, Technology Products, each `SERVICENOW_CI_CLASSES` class from its own table, `cmdb_key_value` dog-tags, `cmdb_rel_ci` relationships of the canonical types and, with `SERVICENOW_TBM_COST_TABLE`, TBM cost rows. A non-200 or malformed page, a redirect or more than 1,000 pages fails the source; only an empty page ends a table. With `feature.servicenow_ai_control_tower.enabled`, also the AI Control Tower tables of `SERVICENOW_AI_PRODUCT_MODEL_TABLES`, `SERVICENOW_AI_DIGITAL_ASSET_TABLES` and `SERVICENOW_AI_CI_CLASSES` and the links of `SERVICENOW_AI_ASSET_CI_TABLE`, read the same way (ADR 0030); their names are not confirmed against a live instance. With `feature.servicenow_ham.enabled`, `feature.servicenow_sam.enabled` or `feature.servicenow_vr.enabled`, also the tables of Hardware Asset Management, Software Asset Management or Vulnerability Response that their settings name, read the same way; installs only where they name an item and a normalised product, vulnerable items only while active, and no licence key or subscription user (ADR 0032); their names are not confirmed against a live instance | The instance, a group per kind, then each record with its CSDM class and domain, life cycle, owner, TBM placement, dog-tag, runtime bindings and `cmdb_relationships` (ADR 0022); AI product models, AI digital assets and AI CIs with their risk tier, approval status, model family and hosting type, an asset `DEPLOYED_AS` its CIs and `INSTANCE_OF` its product model; with HAM, hardware product models, a hardware asset folded onto the CI it names or a node of its own, and serial number, warranty and support dates; with SAM, installed software on its CI, software entitlements, licence compliance on each product and SaaS subscriptions; with VR, counts, a remediation status and CVE IDs on each CI or Business Application and no threat component |
+
+A connector that cannot read its whole inventory raises, and the source fails
+for that run: it pushes nothing, deletes nothing and stages nothing for the
+canonical model. A partial inventory would read as resources deleted. A record
+without its identifier is skipped and counted in a warning, never filed under a
+made-up one. A connector that could only read nothing (Azure without its SDK;
+Collibra, Entrio and Ansible without their key) is off for the run.
+Messages raised from a failed read carry the cause through `sanitize_for_log`.
+
+Every connector but IBM B2Bi stamps the dog-tag (`utils/dog_tag.py`, ADR 0022);
+B2Bi's fixed metadata queries select no tag column. A connector stamps the
+`APMnnnnn` and `TRMPnnnnn` keys its tags, labels, topics, host variables or
+fields name, as `dog_tag_apm`, `dog_tag_apm_all`, `dog_tag_trmp`,
+`dog_tag_trmp_all` and `dog_tag_raw`, and any token that is no key as
+`dog_tag_invalid`. vSphere tags are read with their category names as keys; a
+refused tag read is logged and the tree syncs without tags.
+
+Entrio's delta path, in order:
+
+1. Fetch the full catalog if there was no previous run or the last one was more
+   than 5 days ago. The full catalog replaces the stored one, clears the alert
+   cache, and every item becomes an upsert.
+2. Otherwise read alerts between the last run and now (`dd-mm-yyyy`), skip
+   alert IDs already seen today, and refetch each affected `companyId`. An
+   alert counts as seen only once its company has been read. A company that
+   cannot be read leaves its alerts unseen and keeps the window where it was,
+   so the next run reads them again.
+3. Merge the refetched companies into the stored catalog by `entrioID`.
+
+Entrio reports no deletions through this path.
+
+Entrio cleansing sends tree root names in batches of 50 to `getCleanNames` and
+renames the depth-0 nodes of every source's tree. Names it cannot resolve keep
+their original value.
+
+## 6. Mapping to Ardoq and pushing
+
+`ArdoqModelMapper` (`src/ardoq_sync/sync/mapper.py`) turns a tree into batch
+operations.
+
+- **Once each:** a batchId is defined by one component operation; a node the
+  tree holds twice is skipped with a warning, though the references only it
+  declares are kept. A reference is sent once per source, target and type, and
+  a node never references itself.
+
+- **Component type:** `TYPE_REGISTRY["<source>_<resource_type>_<depth>"]`, then
+  for a node with a C4 level `["<source>_<c4Level>_<depth>"]` and
+  `["<source>_<c4Level>"]`, then `["<source>_<depth>"]`. A type name is converted to an ID through the live
+  metamodel. With no match, `ARDOQ_COMPONENT_TYPE_ID` is used. A type the
+  workspace metamodel does not contain is replaced by
+  `ARDOQ_FALLBACK_COMPONENT_TYPE_ID`. If the metamodel cannot be read, the push
+  goes ahead without the check. The metamodel's `componentTypes` may be a list
+  of type objects or an object keyed by type ID; type names resolve in both.
+- **Fields:**
+  - Extra fields are flattened one level, so `tags.Owner` and `Owner` both
+    resolve, and mapped through `ATTRIBUTE_REGISTRY`.
+  - The built-in `ATTRIBUTE_REGISTRY` maps every attribute below to a field
+    (`src/ardoq_sync/default_registries.py`, ADR 0031); a published entry
+    renames one, and a pattern attribute a published entry maps to nothing is
+    left out.
+  - `c4_level`, `technologies` (declared names, sorted and joined), the stamped
+    `technology_product`, `technology_product_id`, `technology_category` and
+    `technology_vendor`, and the hydrated `runtime_provider`,
+    `runtime_resource_id`, `runtime_resource_name` and `runtime_region` are
+    registry sources too; an extra field of the same name wins.
+  - An architecture element's own `nfr_tier`, `nfr_rto_minutes`,
+    `nfr_rpo_minutes` and `nfr_multi_zone`, its `technology_catalog_status`, and,
+    once its policies were evaluated, `policy_violation_count` and
+    `policy_violations` (0 and empty without findings) are registry sources too,
+    behind an extra field of the same name (section 10).
+  - Every node except an architecture repository's risks, patterns and
+    technology catalogue offers `data_quality_score` (0 to 100: the share of its
+    expected attributes present, an UNSPECIFIED criticality or UNCLASSIFIED
+    sensitivity counting as missing), `data_quality_status` (`Complete`,
+    `Incomplete` from 50, `Critical Gap` below) and `missing_required_fields`
+    (the missing names, sorted), behind an extra field of the same name. A node
+    is expected to have an owner, a criticality and a sensitivity; a cloud or
+    VMware node, or a deployment or infrastructure node, a region too; an
+    architecture element its C4 level and technologies
+    (`src/ardoq_sync/sync/node_quality.py`, ADR 0020).
+  - Each run stamps posture on the nodes it pushes, after the Bronze copy and
+    never over a field the node already carries (`src/ardoq_sync/sync/posture.py`,
+    ADR 0031): `drift_status` (`In Sync`, `Phantom`, `Configuration Drift`,
+    `Resiliency Drift`, `Not Observable`) and `drift_summary` (at most 500
+    characters) on runtime-bound architecture nodes, compared with the run's own
+    cloud and VMware trees; `dog_tag_status` (`Valid`, `Missing`, `Malformed`) on
+    types that carry an APMnnnnn or TRMPnnnnn tag; `ai_governance_posture`
+    (`Governed`, `Shadow AI Candidate`, `Unapproved AI`, `High Risk Review`) on
+    AI components, a cloud AI product being a shadow candidate only in a run whose
+    ServiceNow tree holds AI records and none of them names it;
+    `lifecycle_posture` (`Supported`, `Approaching End of Support`, `Past End of
+    Support`, `Past End of Life`, `Disposed`) on a node with an end-of-life or
+    end-of-support date, and `vr_exposure_posture` (`Clean`, `Managed Within SLA`,
+    `SLA Breached`, `Deferred Risk`, `Critical Unpatched Exposure`) on a node with
+    a Vulnerability Response remediation status (ADR 0032). A posture that
+    cannot be worked out is logged and left unset.
+  - `Survey_Owner_Email` is the first of `Owner`, `OwnerEmail` and `tags.Owner`
+    that is a valid email address.
+  - `Business_Criticality`, `Data_Classification`, `DR_Plan_Verified` and
+    `Architecture_Notes`, the fields an Ardoq survey asks people for, are never
+    published, whatever the registry maps; one warning per batch names them.
+  - `Inherent_Risk_Score` and `Residual_Risk_Score` are 3 if
+    `Application_Criticality` or `Data_Sensitivity` contains "high", tier 1 or
+    restricted, 2 if either contains "medium", tier 2 or confidential,
+    otherwise 1. A tier counts as a whole number (not "tier 10") and a
+    classification as a word no prefix negates (not "unrestricted").
+  - Registry fields that collide with `rootWorkspace`, `typeId`, `name`,
+    `description` or `parent` are dropped.
+  - Every field is sent in the component body's `customFields`, as Ardoq's Batch
+    API takes custom fields (ADR 0024).
+  - Before a push the client reads the workspace context
+    (`GET /api/v2/workspaces/{id}/context`) once per run
+    (`src/ardoq_sync/sync/field_model.py`). A field is sent only where the
+    component's type holds it and it is neither calculated nor read-only; any
+    other is left out with one warning per batch. Every `ATTRIBUTE_REGISTRY`
+    target and `Survey_Owner_Email` and the two risk scores are the sync's own:
+    where the type holds one and the node supplies no value, it is sent as null,
+    so Ardoq empties it, unless `feature.clear_unsourced_fields.enabled` is off.
+    Survey answer fields are never sent.
+  - When the context cannot be read, fields are sent unchecked and nothing is
+    emptied, except the built-in default `ATTRIBUTE_REGISTRY` entries a published
+    registry does not restate: their fields wait until a workspace model confirms
+    them, with one warning per batch.
+- **Description:** the node's description followed by
+  `Source: <source> | Type: <type>`. That provenance line is how the aligner
+  knows a component is its source's own.
+- **Identity:** a component matches on workspace and name. Nodes of one tree
+  that share a name are renamed before the push to `<name> (<parent's name>)`,
+  with `[<8 hex digits>]` of a digest of the node ID added when that is still
+  not unique; the names depend only on the tree, so they are the same on every
+  run. The batch ID is the node ID. An ID longer than 128 characters, or one
+  with a space, is sent as its first 115 characters and 12 hex digits of its
+  SHA-256, so IDs that differ only at the end stay distinct.
+- **References:**
+  - Contains, from each parent to its child.
+  - Connects, for each entry in `connections`.
+  - The declared type, for each entry in `relationships`.
+  - ConformsTo, from an element bound to a pattern to its building-block node.
+  References whose other end is outside the tree are dropped and logged. All
+  components are sent before any reference.
+
+The Ardoq client (`src/ardoq_sync/sync/client.py`) sends the batch to one
+environment; `ArdoqMultiClient` (`src/ardoq_sync/sync/multi_client.py`) fans it
+out to every environment, and `CrossWorkspaceLinkReconciler`
+(`src/ardoq_sync/sync/link_reconciler.py`) plans the cross-workspace links.
+
+- **Batch requests.** Requests go to `/api/v2/batch` in chunks of 100. A chunk
+  repeats the defining operation of any batch ID it refers to that an earlier
+  chunk defined. Chunks are 1 second apart.
+- **Reads.** Components, references and workspaces are read 1000 per page, up
+  to 1000 pages. The metamodel comes from `/api/v2/models/<id>`, falling back to
+  `/api/model/<id>`, and is cached per workspace.
+- **Mapper per environment.** Each environment builds its operations with a new
+  mapper and its own metamodel, so parallel environments never mix type IDs.
+- **Workspace IDs per environment.** An environment that is its own Ardoq
+  organisation knows each workspace by its own ID, `<setting>_<priority>`. The
+  sync keeps the configured IDs; each environment's client resolves them in every
+  request, on copies of the operations, and a conflicting override stops the run
+  at start-up (`docs/ardoq_sync_config_management.md`, section 4).
+- **Fan-out.** The highest-priority environment is pushed first and alone; if it
+  fails, the run fails. The others are then pushed in parallel, three attempts
+  each with 1 s and 2 s waits. An environment that fails all three logs `DRIFT
+  ALERT` and is reported as `drifted`. Reads always go to the primary.
+- **Cross-workspace links.**
+  - Each environment matches both ends by lower-cased name and component type.
+  - It creates the missing references and keeps existing ones.
+  - It deletes stale references only when every declared link matched exactly
+    one component at each end.
+  - Repository links must name a repository in the synced GitHub organisation.
+  - Threat-model links must name a component that IriusRisk returned in this run.
+  - Threat-engine links run from an IriusRisk knowledge-base threat to the
+    matched resource; the managed targets are the components the reconciled
+    cloud sources pushed, so links to another source's resources in the same
+    workspace are left alone (section 8).
+  - Runtime links run from a runtime-bound deployment or infrastructure node to
+    the AWS, Azure, GCP, OCI or VMware component it is, with
+    `feature.architecture_runtime_links.enabled` and a numeric
+    `ARCHITECTURE_RUNTIME_REFERENCE_TYPE`. Only providers whose tree the run
+    pushed are reconciled, and only to their own components; a binding the
+    provider's tree lacks blocks stale deletion in that workspace, and a run
+    whose architecture tree was not pushed changes none (section 10).
+  - The result is audited as `cross_workspace_links.reconciled`.
+- **Orphans.** The model aligner logs every component the tree lacks. A
+  component is the source's own when its last provenance line names the source,
+  or the retired `ThreatEngine`. IriusRisk knowledge-base components belong to
+  `IriusRiskLibrary`, including those an earlier release published as
+  `IriusRisk` with a `Threat`, `Weakness` or `Countermeasure` type, so the
+  IriusRisk threat-model tree in the same workspace never deletes them.
+  - An own orphan is marked in sync state and deleted, by ID in every
+    environment, once it has been missing for 7 days; a returning one is
+    unmarked.
+  - If more than 20% of the source's own unmarked components go missing in one
+    run, nothing is deleted and `aligner.deletion_breaker.tripped` is audited.
+  - Other sources' components in a shared workspace, and components people
+    added, are never deleted.
+  - Threat-intelligence components (`ThreatIntel`) the tree no longer carries
+    are removed with the source's orphans only when every enabled provider was
+    asked and none reported an error, and no other connector pushes a tree to
+    that workspace.
+  - The components a tripped breaker held back are kept in sync state. If the
+    removal was deliberate, `--operation accept_orphans` with the workspace, the
+    source and the confirmation marks them, audits `aligner.orphans.accepted`,
+    and they are deleted 7 days later unless they return.
+  - `feature.aligner_orphan_deletion.enabled` (on) can turn deletion off.
+
+## 7. Catalog lifecycle and the deletion breaker
+
+`LifecycleOrchestrator` (`src/ardoq_sync/sync/lifecycle.py`) handles every
+source that takes the full-fetch path.
+
+1. **Identity.** An item's identity is the first non-empty `id`, `Identifier`,
+   `identifier` or `name`, or else a content hash. Records of one fetch that share
+   an identity, as overlapping pages return them, collapse to the last one read,
+   with an info line giving the count, so the catalog, the upserts and the
+   breaker each see the item once.
+2. **Changes.** An item is an upsert when its content hash (16 hex of SHA-256,
+   ignoring the identity keys) differs from the stored one.
+3. **Breaker.** If more than 20% of the items that were active last time are now
+   missing (an empty fetch counts as 100%), the source's changes for this run are
+   discarded, its stale markers are kept, and
+   `lifecycle.deletion_breaker.tripped` is audited.
+4. **Stale and delete.** A newly missing item is marked stale. It is
+   hard-deleted once it has been stale for 7 days. Stale items stay in the stored
+   catalog until they return or are deleted.
+5. **Save.** A catalog that changed is staged, and written after the sync state
+   has been saved (section 4, step 7).
+
+## 8. Threat engine
+
+For nodes from AWS, Azure, GCP, OCI and VMware, every `THREAT_REGISTRY` key that appears
+in the lower-cased resource type records one match per resource and threat
+(`src/ardoq_sync/sync/threat_engine.py`). No node is added.
+
+With `feature.threat_engine_links.enabled` on, a numeric
+`THREAT_ENGINE_REFERENCE_TYPE` and the IriusRisk connector enabled, each match
+becomes a `Threatens` reference from the knowledge-base threat (the
+`iriusrisk_threat_<ref>` node the IriusRisk library migration publishes) to the
+resource. A threat missing from the libraries is unresolved and blocks stale-link
+deletion in that workspace. Only cloud sources whose tree this run pushed are
+reconciled: one with no matches left has its links removed, and one that was
+left out of the run, failed or was not pushed keeps them. Without one of the
+three, the run logs why, once.
+Earlier versions pushed matches as `Threatens: <resource>` components; the
+aligner removes those (section 6).
+
+## 9. Threat intelligence
+
+`ThreatIntelEnricher` (`src/ardoq_sync/intel/enricher.py`) considers nodes that
+declare technologies or known CVEs. A provider that fails or runs out of budget
+leaves a partial result and an error in the report; it never fails the push.
+
+**Google Threat Intelligence** (`src/ardoq_sync/intel/gti.py`, VirusTotal v3
+API with `X-Apikey`):
+
+- **Requests.** Every request counts against the per-run budget (default 300).
+  One enricher serves every source in the run, so they share the budget.
+- **Technologies.** Up to 50 distinct technologies are searched per run, with
+  5 results each. A technology with a CPE matches a vulnerability only when the
+  CPE part, vendor and product are equal; without a CPE it matches by name.
+- **Declared CVEs.** Each is looked up exactly.
+- **Related threats.** For a vulnerability whose `exploitation_state` is
+  Reported, Suspected, Confirmed or Wide, the enricher fetches related threat
+  actors, campaigns, malware families and ATT&CK techniques.
+- **Threat profile.** With `GTI_THREAT_PROFILE_ID`, the profile's recommended
+  threats are added as well.
+
+**Microsoft Sentinel** (`src/ardoq_sync/intel/sentinel.py`, Log Analytics
+`ThreatIntelObjects` table, Entra token):
+
+- **Vulnerabilities.** STIX vulnerability objects named by the CVEs collected
+  so far, both declared CVEs and GTI matches.
+- **Related objects.** `targets` and `exploits` relationships to those
+  vulnerabilities, and the threat actors, intrusion sets, campaigns, malware and
+  attack patterns at their other end.
+- **Limits.** The lookback window defaults to 90 days and each query returns at
+  most 500 rows.
+- **TLP:RED.** Objects marked TLP:RED, by `TLPLevel` or by either STIX TLP:RED
+  marking definition, are withheld and audited as `sentinel.tlp.withheld`.
+
+**Output:**
+
+- **Merged nodes.** Records from both providers are merged by identity: CVE ID
+  for vulnerabilities, kind and name otherwise.
+- **Placement.** They are published under a `Threat Intelligence` root in the
+  source's own workspace.
+- **References.** Vulnerability to component uses the Affects type, actor to
+  vulnerability the Targets type, vulnerability to technique the Uses type.
+- **Fields.** Provider IDs, exploitation state, risk ratings, exploit
+  availability, TLP and the contributing sources.
+- **Evidence.** Each tree that had something to check writes `threat_intel`
+  evidence: objects, links, exposures, errors and what a limit cut (`capped`).
+  An enrichment limited to some of the enabled providers, or one that ran
+  without the ServiceNow software inputs its tree takes (ADR 0032), writes
+  `threat_intel_partial` instead.
+
+**Exposure check** (`src/ardoq_sync/intel/exposure_check.py`) makes no provider
+calls.
+
+- It verifies a snapshot's digest, and its HMAC when `--signing-key-env` names a
+  variable holding the key.
+- It matches each component's CPE technologies, name matches recorded in the
+  snapshot, and declared CVEs.
+- `--fail-on exploited` exits 1 if any match is exploited.
+- A snapshot older than `--max-age-days` (default 7), or with no date, produces
+  a warning, not a failure.
+
+## 10. Architecture as Code
+
+### Inputs
+
+A **manifest** is a JSON or YAML file (`.yaml`, `.yml`) of at most 5 MiB with
+`schemaVersion` 1 or 2 and up to 10,000 `components`. Duplicate keys are
+rejected. YAML is read by `src/ardoq_sync/architecture/yaml_loader.py`: JSON's
+data model only, with anchors, aliases, tags, non-string keys and extra
+documents refused, and YAML 1.1 booleans, dates and prefixed numbers kept as
+strings. Every object's keys are closed: an unknown key fails, naming the file,
+the element and the allowed keys; `fields` is the open map for Ardoq attributes.
+The contract is also published as a JSON Schema,
+`examples/architecture-repository/.schema/architecture-v2.schema.json`.
+
+- **Every component:** `id` (up to 100 letters, digits, `.`, `_`, `-`), `name`,
+  `type`, optional `description`, `fields`, `parentId`, `relationships`
+  (`target`, `typeId`).
+- **Schema 2 only:** `technologies`, `knownVulnerabilities`, `c4Level`, `nfr`,
+  `external`, `exposure`, `runtime`, `repositories`, `threatModelComponents`,
+  `implementsPattern`, and at the top level `risks`, `deployments`,
+  `interfaces`, `policyExceptions`.
+
+A **repository** is a directory folded into one schema 2 manifest
+(`src/ardoq_sync/architecture/repository.py`):
+
+| Section | Holds |
+|---|---|
+| `01-context/` | Context elements |
+| `02-containers/` | Container elements |
+| `03-components/` | Component and Code elements |
+| `04-deployment/` (or `04-deployments/`) | DeploymentNode elements and `deployments` |
+| `05-infrastructure/` | InfrastructureNode elements |
+| `06-security/` | `risks` and `policyExceptions` |
+| `07-interfaces/` | `interfaces.json` or `*.interfaces.json` (or `.yaml`, `.yml`), and the spec files they point to |
+| `08-requirements/` | Markdown requirements with `id`, `title`, `status`, `elements` front matter |
+| `09-decisions/` | MADR files named `NNNN-title.md` with a `# Title` heading |
+| `10-standards/` | The technology catalogue, as JSON or a Markdown table (`name`, `status`, `cpe`, `replacement`) |
+| `policies/` | Policy overrides (below) |
+
+Declaration files are JSON with `schemaVersion: 2`, or YAML, where
+`schemaVersion` may be left out; one path holds one file, so `orders.json`
+beside `orders.yaml` fails. An element's `c4Level`
+defaults to its section's level. The reader refuses symlinks, skips dotfiles,
+and stops at 5000 files, 50 MiB, a 5 MiB file or 10 directory levels.
+
+A **FINOS CALM** source (ADR 0029) is a JSON or YAML document with a pinned CALM
+1.2 or 1.3 `$schema`, or a directory holding `architectures/`, `decorators/` and
+`controls/` beside the optional `08-requirements/`, `09-decisions/`,
+`10-standards/` and `policies/`. `src/ardoq_sync/architecture/calm_loader.py`
+reads it through the repository reader and projects it onto a schema 2 manifest
+(`calm_model.py`, `calm_decorators.py`, `calm_projection.py`), which the same
+validation rules below then check:
+
+- CALM's keys only, on every object; `unique-id`s follow the element ID pattern
+  and are unique across the source; every reference resolves; a node has at most
+  one `composed-of` container and containment has no cycle.
+- Every URI resolves without a request: the two CALM `$schema` values, the
+  decorator `$schema` `https://ardoq-sync.internal/calm/decorator/v1/<type>.json`
+  or the published `https://calm.finos.org/release/1.3/meta/decorators.json`,
+  CCC control URIs of release v2025.10, URLs listed in `controls/pinned-urls.json`,
+  or relative paths to files inside the root. `$id` and `adrs` are labels and are
+  never resolved.
+- C4 levels follow a fixed table (`network` InfrastructureNode, a `deployed-in`
+  host DeploymentNode, `actor`, `system` and `ecosystem` Context, others
+  Container, Component or Code by parent); `connects` and `interacts` become
+  `Uses` references, flows `Flows To` references and `flow-<id>.mmd` sequence
+  diagrams; interfaces become interface declarations.
+- `ardoq-sync/governance`, `runtime`, `security` and `pattern-binding`
+  decorators carry the schema 2 keys CALM has no place for. A decorator of another
+  type is skipped and logged once per type, after only its `unique-id`, `type`
+  and `$schema` are checked. `fields` and `nfr` hold at most 100 keys each, and a
+  source's decorators set at most 1,000,000 element keys.
+- Node controls naming `CCC.Core.CN01`, `CN02`, `CN04`, `CN08` or `CN14` imply
+  `encryptionInTransit`, `encryptionAtRest`, `monitored`, `multiZone` and
+  `backupRetentionDays` (`calm_controls.py`); a contradiction with a declared NFR
+  fails. On a runtime node `nfr-resiliency` trusts the implied values and drift
+  compares CN02, CN08 and CN14 with the provider; elsewhere they are published
+  only. Policy violations and drift findings carry `cccControlIds`, the controls
+  of the capabilities they compared; the policy report adds
+  `declaredCccControlIds`, every control the model declares.
+- The decorator `ardoq-sync/ai-governance` carries the schema 2 key
+  `aiGovernance` (ADR 0030): `aiSystemId`, `modelProductTrmp`, `aiRiskTier`
+  (Unacceptable, High, Medium, Low), `approvalStatus` (Approved, Pending,
+  Rejected, Unapproved), `guardrailsRequired`, `humanInTheLoop`,
+  `groundingDatasets` and `mcpServers`, at most 100 of each list, every dataset
+  and MCP server element declared in the model. A control requirement may be a
+  mitigation of the pinned FINOS AIGF release v3: its page under
+  `https://air-governance-framework.finos.org/mitigations/`, with or without
+  `.html`, or a bundle document whose `control-id` is `AIGF.MI-01` to
+  `AIGF.MI-25` (`aigf_controls.py`). An unknown page or identifier fails, and
+  nothing is fetched. The policy report adds `aigfControlIds` and
+  `declaredAigfControlIds`.
+- Each element carries its `unique-id` as `calm_unique_id`; before the upsert,
+  `src/ardoq_sync/sync/calm_identity.py` renames in place, per environment and by
+  component ID, a component whose `unique-id` moved to a new name, when
+  `CALM_Unique_ID` is writable on its type, exactly one component of the source
+  carries it and the new name is free once the run's renames are made. A
+  component whose `unique-id` the model dropped takes the old name in exchange;
+  a component of the source that carries another `unique-id` and keeps the name
+  is taken over by the upsert and audited as
+  `ardoq.calm.name_taken_over`. When the primary environment's rename fails, or
+  a pending rename cannot be planned because the field model cannot be read,
+  the workspace's tree is not pushed that run.
+
+Validation rules:
+
+- **C4 parents.**
+  - Context: none or Context.
+  - Container: none or Context.
+  - Component: Container.
+  - Code: Component.
+  - DeploymentNode: none or DeploymentNode.
+  - InfrastructureNode: none, DeploymentNode or InfrastructureNode.
+  Hierarchies may be at most 100 deep and must have no cycles.
+- **NFRs.** `multiZone`, `encryptionAtRest`, `encryptionInTransit` and
+  `monitored` are booleans. `tier` is 1-3. `rtoMinutes` and `rpoMinutes` are
+  0-525,600. `backupRetentionDays` is 0-3650.
+- **Deployments.** A deployment maps a Container or Component onto a
+  DeploymentNode or InfrastructureNode, with an optional reference type.
+- **Interfaces.** Each has `kind` (api, event, protocol), `exposure` (internal,
+  partner, public), `protocol`, and optionally `authentication`, `tlp` and
+  `specPath`. A spec path must resolve to a file inside the source.
+- **`runtime`.** Allowed on deployment and infrastructure nodes only. It names
+  a `provider` (aws, azure, gcp, oci, vmware) and a `resourceId`, with an optional
+  `resourceType` and up to 50 `properties`. Two nodes cannot bind the same
+  resource.
+- **`repositories`.** 1-20 `owner/name` entries.
+- **`threatModelComponents`.** 1-50 `{project, component}` IriusRisk
+  referenceIds.
+- **`implementsPattern`.** Allowed on Context or Container elements. It names a
+  pattern `id` and `roleBindings` from element ID to snake_case role.
+- **Risks** (`src/ardoq_sync/architecture/risk.py`).
+  - Required fields: an ID like `RISK-0047`, `category`, `statement`,
+    `likelihood` and `impact` (low to critical), `riskOwner`, `reviewCadence`
+    (monthly to annual), and `componentIds`.
+  - Optional: `controlRefs` and an `exception` with `reason`, `expires` and
+    `approvedBy`.
+  - A high or critical risk must cite a control or carry an unexpired
+    exception. Every loader except the sync and drift fails on a breach (the
+    pull-request gate, the policy CLI, manifest validation, diagrams, the
+    exposure check). During a sync and in drift, each breach is audited as
+    `policy.violation` with `policy=risk-mitigation` and recorded as
+    `riskPolicyViolations` in the evidence, and the model is still published.
+
+### Publishing
+
+The tree has one node per element, plus:
+
+- a `Risk Register` root with one node per risk, connected to the components
+  each risk affects;
+- one node per implemented pattern, with one child per building block;
+- with a `10-standards/` catalogue, a `Technology Catalogue` root with one
+  `Technology Standard` per entry (`technology_status`, `technology_cpe`,
+  `technology_replacement`, `technology_owner`, empty when unset). Each element
+  that declares technologies connects to the standards they resolve to (by CPE
+  product, then by name, as the `approved-technology` rule resolves them) and
+  carries `technology_catalog_status`, the worst of approved, uncatalogued,
+  deprecated and prohibited. The canonical model never matches catalogue records.
+
+Each element also carries its own declared NFRs and, when the policies were
+evaluated, its findings that no exception waived, as registry sources (section 6).
+
+Each element carries its pattern, its role, the solution's conformance status
+(Compliant, Non-Compliant or Exempt) and, on the solution itself, the resiliency
+score and effective RTO. Where solutions overlap, the innermost binding wins.
+
+### Policy rules
+
+`evaluate()` in `src/ardoq_sync/architecture/policy_engine.py` runs these rules.
+A policy file in `policies/` selects a rule by `kind` and may set `severity`,
+`enabled` and that rule's parameters. Values are plain, never expressions.
+
+| Rule | Default severity | Checks | Parameters (default) |
+|---|---|---|---|
+| `c4-structure` | error | Containers have a Context parent; nothing is modelled inside an external system | `requireContainerContext` (true) |
+| `naming-standards` | warning | Element IDs are kebab-case; no two siblings share a name | none |
+| `approved-technology` | error | Each declared technology is catalogued, matched by CPE then name, and not blocked | `blockStatuses` (deprecated, prohibited), `requireCatalogued` (true) |
+| `interface-security` | error | Partner, public and external elements declare interfaces; those interfaces name an authentication protocol; their APIs and events have a `specPath` | `exposures` (partner, public), `requireAuthentication`, `requireSpec` (true) |
+| `nfr-resiliency` | error | Critical elements are deployed, and their nodes (with inherited NFRs) provide the required capabilities, retention and RTO/RPO | `tiers` (1), `riskImpacts` (critical), `requires` (all five), `minBackupRetentionDays` (1), `checkRecoveryObjectives` (true) |
+| `adr-completeness` | warning | Decision statuses are MADR statuses | `requireElements` (false) |
+| `pattern-conformance` | error | Each `implementsPattern` conforms (below) | `patternsDir` (none), `enforceOnTiers` (none), `blockStatuses` (retired) |
+| `ai-governance` | error | Each element that declares `aiGovernance`: guardrails required for a guardrail tier or a public, partner or external exposure; a human in the loop for a human-in-the-loop tier; no Unacceptable element Approved; every MCP server authenticated; hosting nodes of the element and its grounding datasets encrypted at rest and monitored, and each mapped to a node where the model has a runtime layer; no external element grounded on restricted or secret data. Violations carry `aigfControlIds` (ADR 0030) | `guardrailTiers` (High, Unacceptable), `humanInTheLoopTiers` (High, Unacceptable) |
+
+- **Protected elements.** A pattern-bound element that is tier 1, or named by a
+  critical-impact risk, is always checked for multi-zone and both kinds of
+  encryption, even when `nfr-resiliency` is disabled or configured otherwise.
+  Only an unexpired exception naming that element can waive those failures.
+- **Exceptions.** An unexpired exception waives a violation of its rule, for one
+  element or for the whole model. An expired exception, or one naming an unknown
+  rule, is itself an error.
+- **Evidence.** During a sync, policy errors are audited as `policy.violation`
+  and written as evidence; they do not block the push. CI is what blocks
+  merges.
+
+### Reference patterns and conformance
+
+**A library** (`src/ardoq_sync/architecture/patterns.py`) is a directory of
+`<id>.json` files or `<id>/pattern.json` folders, each
+`{"schemaVersion": 2, "pattern": {...}}`. Limits: up to 200 patterns, 50 MiB, 5
+MiB per file, no symlinks. It comes from `--patterns` or
+`REFERENCE_PATTERNS_PATH`, or else from the `pattern-conformance` policy's
+`patternsDir`: a relative path resolved against the architecture repository's
+root, wherever the engine runs, that must stay inside the repository and pass
+through no symlink.
+
+**A pattern** has:
+
+- `id`, `name`, `version`, `category`, and a `status` of draft, approved,
+  deprecated or retired;
+- `buildingBlocks`: each a role with allowed C4 levels, allowed technologies, a
+  cardinality (`1`, `1..*`, `0..1`) and an optional resiliency profile;
+- `relationships`: required or permitted;
+- `minimumResiliency`.
+
+**Inheritance.** A pattern may `extends` one other, up to 5 levels. A child may
+only narrow what it inherits. Adding C4 levels or technologies, widening a
+cardinality, loosening a resiliency profile, or making a required relationship
+optional is rejected. A pattern cannot extend a retired one.
+
+**Conformance** (`src/ardoq_sync/architecture/conformance.py`) checks each
+solution for:
+
+- **Roles.** Every role it binds exists in the pattern.
+- **Cardinality.** Each role has the right number of elements, counting only
+  elements at an allowed C4 level.
+- **Relationships.** Each required relationship exists. Relationships are rolled
+  up from descendants, so one declared by a child counts.
+- **Technologies.** Bound elements use technologies the role allows.
+- **Resiliency.** The infrastructure each bound element runs on meets the role's
+  profile: tier, multi-zone, both encryptions, monitoring, retention, RTO and
+  RPO. A hosting node's tier, inherited down its runtime parents, must be at
+  most the profile's tier; a node with no tier fails.
+- **Scope.** Every bound element is inside the solution's software system or is
+  a node it runs on.
+- **Status.** The pattern's status (not approved is a warning; blocked statuses
+  are errors).
+- **Catalogue.** With a technology catalogue, every technology a role allows is
+  approved.
+
+Each solution gets a resiliency score (the share of resiliency checks passed)
+and an effective RTO (the largest RTO stated by its nodes).
+
+### Drift
+
+`--drift` and `python -m ardoq_sync.architecture.drift` compare runtime
+bindings with the saved `<provider>_tree_raw.json` files
+(`src/ardoq_sync/architecture/drift.py`). A provider with no file is listed as
+not evaluated.
+
+| Finding | Meaning |
+|---|---|
+| Phantom | A binding with no discovered resource |
+| Shadow | A discovered resource no binding claims (counted in full, at most 500 listed) |
+| Configuration | The bound resource's type or a declared property differs, or the property is not reported. Types compare case-insensitively with `::` read as `-`, so `AWS::RDS::DBInstance` equals `AWS-RDS-DBInstance` |
+| Resiliency | The bound resource shows less multi-zone, encryption at rest or backup retention than the node declares or the pattern roles it hosts require |
+| Not observable | A required capability no verified provider field shows |
+
+Resiliency is observed only from these fields
+(`src/ardoq_sync/architecture/resiliency_evidence.py`):
+
+- **AWS RDS instances:** `MultiAZ`, `StorageEncrypted`, `BackupRetentionPeriod`.
+- **Azure, any resource:** `zones`. Two or more zones is multi-zone, exactly one
+  is single-zone, none is not observable.
+- **Azure storage accounts:** each encryption service's `enabled` flag.
+- **Azure Cosmos DB:** retention from a Periodic backup policy.
+- **GCP Cloud SQL:** `availabilityType`.
+- **GCP disks:** a customer-managed or customer-supplied key.
+
+OCI and VMware inventory shows no resiliency field, so every capability a node
+bound to them requires is not observable. A VMware binding's `resourceId` is
+the vCenter identifier, such as `vm-101` or `domain-c8`; it is unique within one
+vCenter only. VMware datacenters and clusters carry it too, unlike the other
+clouds' accounts and regions, so a deployment node can bind a cluster; an
+unbound datacenter or cluster, like an OCI compartment, is never counted as
+shadow. An inventory file that resolves outside the directory, through a
+symlink, fails the command.
+
+A resiliency finding is high severity when the node hosts a tier 1 element, an
+element named by a critical-impact risk, or a tier 1 pattern role. Phantom,
+shadow, configuration and high resiliency findings count as drift; open ports
+are not checked. The engine's `--drift` audits `drift.report` and writes
+`architecture_drift` evidence.
+
+### Diagrams
+
+`src/ardoq_sync/architecture/diagrams.py` generates diagrams from the model.
+
+- **Mermaid views:** a system context view, a container view per system, a
+  component view per container, and a deployment view per runtime root.
+- **Structurizr:** one DSL workspace with the same views. It leaves out Code
+  elements, which Structurizr does not support.
+- **Lucid Standard Import:** `workspace.lucid`, a ZIP holding only
+  `document.json`, one page per Mermaid view in their order
+  (`src/ardoq_sync/architecture/lucid_import.py`, ADR 0026). Elements are
+  rectangles laid out on a fixed grid, boundaries and deployment nodes rectangle
+  containers drawn behind what they hold, external elements grey, and every line
+  attached to a shape at both ends; each element carries its ID, C4 level, type,
+  technology and dog-tags as custom data. `document.json` holds only documented
+  keys; `product=lucidchart` goes with the import request. A `document.json`
+  over 1.5 MiB stops the command before anything is written.
+- **Relationships:** each end is rolled up to the nearest visible ancestor.
+- **Reproducibility:** output is ordered by ID, so an unchanged model produces
+  identical files. The package's one member has a fixed time (1980-01-01),
+  system and attributes, `ZIP_DEFLATED` at level 9, and sorted ASCII JSON, so
+  its bytes are identical on every run and Python version on one platform.
+- **Writing:** `--check` writes nothing and fails on stale files; a package is
+  current when it holds the same `document.json`, however another platform's
+  zlib compressed it, and such a package is not rewritten either. Writing
+  refuses symlinks; packages are read and written as bytes, the other views as
+  UTF-8 text.
+
+`--products --inventory <dir>` draws the technology products of the sync's
+staged inventory instead (`src/ardoq_sync/architecture/technology_products.py`
+classifies, `src/ardoq_sync/architecture/product_diagrams.py` draws),
+with or without a manifest path; a manifest adds the relationships it declares.
+
+- **Inventory:** each source's `<source>_tree_raw.json` in the directory, else
+  its `<source>_raw.json`, whose records are classified by their own identity,
+  name, type and place fields (CloudFormation `TypeName` and `Identifier`, Cloud
+  Asset `assetType`, Resource Graph `kind` and `location`). Hierarchy, links,
+  runtime bindings and resiliency come from the trees, which every tree-building
+  connector stages; a raw record gives none of them.
+  Records are kept per source, so two sources that use one ID do not collide. A file over 256 MiB, one that is not a JSON list, or
+  one that resolves outside the directory fails the command.
+- **Products:** a node is an instance of a named product (for example
+  `product-aws-s3-bucket`, `product-azure-functions` for a site of kind
+  `functionapp`, `product-vmware-virtual-machine`), of
+  `product-<source>-<type>` for another resource type of a cloud, VMware,
+  Ansible or IBM source, or of none. Accounts, regions, datacenters, clusters
+  and other depth 0 and 1 tiers are context unless the tier is itself the
+  product (an ACE integration server, a GitHub repository, an IriusRisk
+  component, a Collibra system). People, findings, declared elements, Entrio
+  entries and Lucidchart shapes are not products. More than 5,000 products fails the command.
+- **Per product:** the instance count, the regions (a `region`, `location` or
+  `datacenter` field, else the nearest context tier above), up to five sample
+  names, the distinct CVEs and the resiliency capabilities observed as present.
+- **Relationships:** parents, connections, typed relationships and Collibra
+  lineage between instances are rolled up to their products, as are an
+  architecture element's relationships, repositories and threat-model
+  components. An element stands for the product its runtime binding names, or
+  that of the node it is deployed on. Two instances of one product draw no
+  relationship.
+- **Views:** `c4-products-landscape.mmd` (one boundary per vendor, each product
+  labelled with its instance count), `c4-products-container-<vendor>.mmd`,
+  `c4-product-<product>.mmd` with the product's upstream and downstream
+  products, the Structurizr workspace `products-workspace.dsl`, and its Lucid
+  package `products-workspace.lucid`: the landscape and one page per vendor,
+  each product with its ID, vendor, category, instance count and shape as
+  custom data.
+
+### Pull-request gate
+
+`src/ardoq_sync/architecture/pr_policy.py` reads changed paths on stdin and the
+PR description from an environment variable. Its defaults are the example
+manifests and the example repository. Changed paths, manifest globs and
+directories are compared in one normal form, so `./arch`, `arch/` and an
+absolute path to it name the same repository. A `--repository` outside the
+working directory is refused. It fails when:
+
+- a changed path points outside the working directory;
+- a changed source does not load (an expired risk exception included);
+- the description cites no risk declared in the changed sources and has no
+  `No risk impact:` line followed by at least 10 characters;
+- a changed source breaks a rule at error severity;
+- a changed policy has no `Policy change:` line followed by at least 10
+  characters: a file in `policies/`, a `06-security/` file that declares or
+  removes `policyExceptions`, a manifest declaring them, a changed CALM security
+  decorator, or a CALM decorator deleted or unreadable.
+
+`examples/calm-architecture` is among the default repositories. A change inside the pattern library (`--patterns`) re-checks every source.
+Findings are printed as escaped GitHub workflow annotations.
+
+## 11. Backup, restore and workspace migration
+
+**Backup** (`src/ardoq_sync/sync/backup.py`) reads every component and
+reference of a workspace. Backups run against every configured environment that
+holds the workspace.
+
+- **Full or delta.** A full backup is taken when none exists or the last full
+  one is 7 days old. Otherwise a delta records upserts and deletes against the
+  rebuilt previous state; no changes means no file.
+- **Storage.** Files are `backups/<key>_backup_<full|delta>_<stamp>.json` for
+  the highest-priority environment and `backups/env-<priority>/...` for each
+  lower one, at most 50 MiB each. Retention runs per directory.
+- **Configured IDs.** A workspace an environment lists under its own ID
+  (`<setting>_<priority>`) is filed under its configured ID, as restores and
+  API-requested backups look it up.
+- **Workspace key.** A workspace ID made only of lower-case letters, digits,
+  `_` and `-`, up to 96 characters, is its own key. Any other ID is filed under
+  a readable prefix and 16 hex digits of the SHA-256 of the exact ID, so two IDs
+  that differ only in case, or only after the length limit, never share a
+  chain. A workspace's backups are the files whose whole key is its key.
+- **Retention.** After a backup of every workspace (`--backup`, `--continuous`
+  or `--operation scheduled`), full backups older than 14 days and their deltas
+  are deleted, but only when a newer full backup exists. The newest chain is
+  never deleted. A single-workspace backup does not run retention.
+
+**Restore** runs against one environment: the highest-priority one by default,
+or the priority given by `--environment N`, the `environment` job parameter or
+the API request. An unconfigured priority fails the run.
+
+1. Rebuild the target state from the last full backup at or before the target,
+   plus its deltas.
+2. Compare it with the live workspace.
+3. Up to 5,000 operations, send the difference as one request, which Ardoq
+   applies as a single transaction so a failed restore leaves the workspace as
+   it was: reference deletes, component deletes, creates for the components the
+   workspace no longer holds (parents first), updates by ID for those it still
+   holds, then reference creates and updates. Above 5,000 operations, send
+   bounded resumable `atomic=True` phases (`src/ardoq_sync/sync/restore_phases.py`),
+   splitting oversized subtrees into topological create slices resolved via
+   `GET /api/v2/components` and verifying post-restore parity; reset sync state
+   only when restoring the primary environment.
+
+Every writable field in the backup is restored: name, description, parent,
+custom fields, colour, icon, image and shape for a component; source, target,
+description, display text and custom fields for a reference. Nothing is matched
+by name, so components that share a name stay apart and a renamed component is
+renamed back. A re-created component takes its backed-up ID as batch ID, so its
+children and references resolve within the request. Ardoq cannot change a
+component's type in an update, so a component whose type changed after the
+backup keeps its current type, with a warning; a reference whose type changed
+is deleted and created again. Deletes are recorded with reason `restore`,
+trigger `operator`.
+
+**Migration** (`src/ardoq_sync/migration.py`) runs on every configured
+environment. The highest-priority one goes first and alone; if its archive or
+change fails, nothing else is touched. The others then run concurrently, three
+attempts each; an environment without the workspace is skipped. The operation
+fails, naming each failed environment, if any failed.
+
+- **Wizard.** `--migrate` lists workspaces, asks for IDs to purge and to delete,
+  and requires the action word typed back for each list.
+- **Archive first.** In each environment, the workspace is archived (components
+  and references, with the environment's priority, label and host) to
+  `archives/<priority>/<ws>_<stamp>.json` in storage, with an escaped HTML
+  ledger beside it as `.html`, before anything is changed there. Both files are
+  created exclusively, made read-only and never deleted; state records their
+  paths per environment. An environment that cannot be archived is left alone.
+- **Rerunning a deletion.** If a lower environment failed, rerunning the same
+  deletion finishes it: PROD, which no longer holds the workspace, is skipped
+  because its archive is on record. Without that archive a missing PROD
+  workspace still fails the operation.
+- **Purge or delete.** A purge deletes every component (reason `purge`). A
+  delete removes the workspace and its metamodel (`ardoq.workspace.deleted`).
+- **Afterwards.** Sync state and the stored catalogs are reset, so the next run
+  pushes every item again. Queued deletions, stale markers with the catalog
+  rows they refer to, orphan marks and the archive record are kept.
+- **API path.** API-requested purges and deletes go through the same steps
+  without prompting; `confirm` must equal the workspace ID.
+
+Events are audited as `migration.<action>.start`, `.success`, `.failure` and
+`.cancelled`. `--archive-iriusrisk` writes to `archives/iriusrisk/`.
+
+**IriusRisk migration** reads `/api/v1/libraries` and each library's detail. It
+flattens risk patterns into Threat, Weakness and Countermeasure nodes, all at
+depth 0, under the source `IriusRiskLibrary`, and pushes them to the IriusRisk
+workspace. Records of different libraries that share a name are told apart as
+in section 6. It ignores the IriusRisk connector flag.
+
+## 12. Storage, evidence and Unity Catalog
+
+`DatabricksStore` (`src/ardoq_sync/store/databricks.py`) keeps everything under
+`DBFS_BASE_PATH`.
+
+- **Paths.** Every path is resolved and must stay inside the base directory.
+- **Names.** A source, an evidence category or a run ID is filed under its
+  lower-case form; a workspace under its workspace key (section 11).
+- **Writes.** Files are written to a temporary file, synced and swapped in.
+  Permissions are set where the mount allows (0700 directories, 0600 files).
+- **Size limits.** The state file is capped at 50 MiB and a backup at 512 MiB, on
+  read and write. Backups are written compact, and each has a small
+  `.counts.json` beside it, so listing backups never reads a whole one.
+- **Catalogs.** `<source>_catalog.jsonl` is streamed line by line. Lines over
+  1 MiB or invalid JSON are skipped, and string values are sanitised.
+- **Damaged state.** A state file that is not valid JSON, or not a JSON object,
+  stops the run: starting empty would forget stale markers and queued deletions
+  while the catalogues still remember their items. A copy is kept as
+  `sync_state.json.corrupt`, `state.corrupt` is audited, and Runbook 3 says how
+  to start over. Containers of the wrong type inside a valid file are reset.
+
+**Evidence** (`src/ardoq_sync/store/evidence.py`) is
+`{schema, category, source, createdAt, sha256, hmacSha256, content}`, with schema
+`ardoq-sync.evidence/v2`. The digest covers canonical JSON of the schema,
+category, source, creation time and content, so an envelope cannot pass for
+another category or a newer run, and the HMAC of the same payload uses
+`HMAC_SALT_KEY` (at least 32 characters), or is null without one. Version 1
+envelopes, whose digest covers the content alone, still verify, but are refused
+where a caller needs their category. Files go to `evidence/<category>/<stamp>_<digest12>.json`.
+They are created exclusively, then made read-only. Verification compares in
+constant time; without a key it checks only the digest.
+
+**Unity Catalog** (`src/ardoq_sync/sync/unity_catalog.py`, behind its flag)
+requires `DBFS_BASE_PATH` to be a `/Volumes/` path.
+
+- **Catalog rows.** For each source the publisher writes normalised rows (one
+  per item, one per stale item; payloads over 64 KiB are dropped) to
+  `publish/<run>/`. It then replaces that source's rows in `catalog_items` with
+  one `INSERT ... REPLACE WHERE`, and appends a `sync_runs` row.
+- **Views.** Consumers query `v_catalog_items`, `v_sources` and `v_sync_runs`.
+- **Enabled sources.** Every run appends one `enabled_sources` row per
+  connector it created, including those `--sources` left out;
+  `v_enabled_sources` shows the newest run's rows.
+- **Statements.** They run through the SQL Statement Execution API as the
+  engine's Entra identity. Every value is a named parameter, and statements are
+  cancelled after 15 minutes. A result split into chunks is read to its last
+  chunk; a result the warehouse truncated is an error.
+
+**The API read model** (`src/ardoq_sync/sync/read_model.py`) merges four more
+tables, each with its own view:
+
+- `sync_run_results`: one row per source per run;
+- `environments`: updated in place, keeping the last successful push time;
+- `backups`: new backups are added and backups that retention removed are
+  dropped, 100 IDs per statement;
+- `evidence`: everything written since the newest published envelope, less a
+  one-day overlap. Envelopes over 16 MiB are not published; each one left out
+  is audited as `read_model.evidence.skipped` with its file and the reason.
+
+It also publishes typed views over `evidence`, one row per finding, each with its
+envelope's ID, time, digest and signature flag: `v_evidence_drift_findings` and
+`v_evidence_policy_violations` (each with the finding's `ccc_control_ids`, null
+where it names none), `v_evidence_threat_exposures` and
+`v_evidence_data_quality` (one row per source of each `data_quality` envelope the
+sync signs each run: scored nodes, their mean score, how many are complete,
+incomplete or a critical gap, missing an owner or a classification, and the
+cross-workspace link declarations the run could not resolve), and
+`v_evidence_ardoq_readiness` (one row per check of each `ardoq_readiness`
+envelope: environment, workspace role, kind, name, status, whether it is
+required, the use cases that need it and its message; ADR 0031). The metric view
+`mv_platform_sync_slo` measures runs, changes and breaker trips per source and
+day.
+
+**Descriptions in Unity Catalog** (`src/ardoq_sync/store/uc_semantics.py`, ADR
+0019). Every published relation and column carries a comment. A view is altered,
+commented and fingerprinted (`ardoq_sync.semantics_sha256`) only when its body or
+comments change, so grants survive and an unchanged view costs two statements.
+Comments, keys and metric views never fail a publish; a failure is audited as
+`unity_catalog.semantics.failure`.
+
+### Canonical data model
+
+With `feature.canonical_data_model.enabled` on and the Unity Catalog settings
+present, the sync takes its records further, into one canonical entity per
+real-world element ([ADR 0015](adr/0015-canonical-data-model-and-provenance.md),
+[ADR 0015](adr/0015-canonical-data-model-and-provenance.md),
+`src/ardoq_sync/canonical/`). Nothing it does changes Ardoq, the sync state or
+`UNITY_CATALOG_SCHEMA`, and no failure of it fails a sync.
+
+- **Hand-over.** After Unity Catalog publishing, the sync stages the records of
+  each source it accepted under `<DBFS_BASE_PATH>/canonical_stage/<run ID>/`:
+  each tree source's nodes as extracted, and Entrio's whole stored catalogue.
+  A tree source whose tree was not built stages nothing, and Entrio is left
+  out of a run that left alerts unread. It also stages each tree source's
+  threat-intelligence exposures. A threat-intel enrichment with every provider
+  stages its trees and exposures too; one with only some providers stages
+  nothing, because its exposures would replace the others'.
+- **Who runs it.** With `CANONICAL_EXECUTION` `sync`, the sync runs the five
+  tasks itself. With `job`, the canonical Lakeflow job runs them, started when
+  staged files arrive. The job runs as a service principal of its own, on a
+  warehouse of its own. That identity cannot read API Management and takes its
+  settings from the job's environment.
+- **Cleanse.**
+  - Every record reaches Bronze once per run.
+  - A record that cannot be cleansed goes to `quarantine_items` with its
+    reason and payload.
+  - The rest become typed rows, one per record ID.
+  - Rows older than 35 days leave Bronze, quarantine, `exposures_clean` and `canonical_batches_clean`.
+  - An entity's exploitation state comes from each source's newest exposure batch only; a clean intelligence check stages an empty batch, which clears what earlier batches found.
+- **Identity.**
+  - Records of different sources join on their provider IDs, an architecture
+    element through the runtime binding its manifest declares, and on equal
+    cleansed names and types.
+  - An architecture's risk register, risks and reference patterns, and the
+    IriusRisk knowledge base, are never joined to anything.
+  - A steward's row in `entity_match_exclusions` keeps two records apart for
+    good.
+  - An entity keeps the least ID its records hold; a merge or a split is
+    recorded in `entity_merge_history`.
+- **ServiceNow, dog-tags and CSDM (ADR 0022).** ServiceNow is a source like the
+  others. A Discovery CI joins the cloud, VMware or AWX record it names
+  (`EXACT_NATURAL_KEY`); `EXACT_DOG_TAG`, priority 2, joins a Business
+  Application to its declared system, Collibra system or Entrio application,
+  and a Technology Product to its technology standard. A record that only
+  carries a tag stays its own entity and is related: `REALIZED_BY`,
+  `SUPPORTED_BY`, `STANDARDIZED_ON`. CMDB relationships keep their types. Every
+  entity gets a CSDM class and domain, and the dog-tag, life cycle, TBM and cost
+  center attributes.
+- **TBM FinOps (ADR 0023).** Cost rows staged as `<token>-finops` are checked in
+  Task 1 (`finops_costs_clean`, 35 days; failures quarantined under
+  `<source>-finops` with their reason) and allocated in Task 5
+  (`fact_entity_finops_costs`, `vw_fact_entity_finops_current`, 400 days) to the
+  entity of their CI, cloud resource or dog-tag, or kept unallocated.
+- **Tombstones.** A retired ID stays in `canonical_entity` as `MERGED` and
+  names its final survivor. An entity whose records have all been gone 7 days
+  is `STALE`.
+- **Survivorship.**
+  - Each attribute comes from the first source in its precedence list that
+    holds a value: Entrio names, Azure, AWS, GCP, OCI and VMware place and type,
+    Collibra classifies, and GTI and Sentinel report exploitation.
+  - `_attr_provenance` names that source, `DEFAULT_POLICY`, `NONE` or
+    `DERIVED`.
+  - A row that breaks an expectation is quarantined, not applied.
+- **Gold.** `vw_canonical_entity_current`, `vw_fact_entity_exposures_current`
+  and `vw_fact_entity_relationships_current` resolve every ID to its current
+  entity. Readers get those views and the data quality views, and nothing under
+  them. `canonical_entity` has the informational primary key
+  `canonical_entity_pk` (`RELY`); the facts have `NOT ENFORCED NORELY` foreign
+  keys to it.
+- **Data quality** (`src/ardoq_sync/canonical/data_quality.py`, ADR 0020). Task 5
+  refreshes `vw_data_quality_entity_scorecard` (each active entity's missing and
+  defaulted attributes, completeness score and band), `vw_data_quality_quarantine_summary`
+  (records and entities set aside by run, source, layer and reason, without
+  payloads) and `vw_data_quality_dimension_scores` (per source: completeness,
+  validity, uniqueness, consistency, accuracy and timeliness from 0 to 100 and
+  their mean), audits `data_quality.evaluated` and writes every source's
+  scores as `canonical_data_quality` evidence, signed with the canonical model's
+  own key (`CANONICAL_EVIDENCE_SIGNING_KEY`, from the job's own scope), never
+  `HMAC_SALT_KEY`. Accuracy is the share of declared runtime bindings whose
+  resource was discovered.
+- **Metric views and Genie.** Task 5 refreshes `mv_enterprise_risk_posture`,
+  `mv_pattern_and_resiliency_conformance`, `mv_estate_and_provenance_health` and
+  `mv_data_quality_six_dimensions`; they need Databricks Runtime 17.3. `python -m
+  ardoq_sync.canonical.genie_ontology` prints the Genie ontology and one
+  `serialized_space` per persona (ARB, product owner, business owner, C-suite)
+  with the grants its readers need, which Terraform applies to the persona
+  groups; product owner groups are exposure readers (ADR 0019, ADR 0021,
+  Runbook 22).
+- **AI governance (ADR 0030).** The canonical entity carries `ai_risk_tier`,
+  `ai_approval_status`, `ai_model_family` and `ai_hosting_type`, ServiceNow
+  ahead of the declared architecture and Azure last for the model family; an
+  entity whose tier is none of UNACCEPTABLE, HIGH, MEDIUM and LOW is quarantined
+  under `known_ai_risk_tier`. An element is `GROUNDED_ON` the datasets its
+  declaration names, and a ServiceNow AI digital asset is `DEPLOYED_AS` its CIs
+  and `INSTANCE_OF` its product model. `vw_data_quality_exceptions` reports
+  `SHADOW_AI_RESOURCE` (a discovered AI resource whose entity has no ServiceNow
+  record, once ServiceNow has staged records), `UNAPPROVED_AI_IN_PROD` (a
+  running AI system that is rejected, unapproved or of the unacceptable tier)
+  and `RESTRICTED_DATA_TO_EXTERNAL_AI` (an externally hosted AI system reading
+  restricted or secret data), each HIGH and without a payload.
+  `vw_ai_governance_current` holds each active AI entity once per fiscal period
+  and currency of its allocated cost, and `mv_ai_governance_posture` measures
+  the active, shadow, unapproved and high-risk AI entities and their spend in
+  the four Genie spaces. To be verified on a Databricks SQL warehouse.
+- **Active placement and rotation (ADR 0033).** With
+  `feature.site_rotation_attestation.enabled`, the canonical entity carries
+  `active_state`, `hosting_site` and `hosting_unit` from the platform that runs
+  it, and `rotation_max_interval_days` and `rotation_min_soak_hours` from a
+  declared `rotation` block. Task 5 appends each batch's active workloads by
+  application, site and ESXi host to `fact_app_active_placement`, and each
+  change of site, zone or host to `fact_app_site_rotations` as a
+  `REGION_FAILOVER`, `DATACENTER_SWITCHOVER`, `ZONE_ROTATION` or
+  `ESXI_HOST_ROTATION` with the hours it was seen to hold. Each batch's moves
+  are signed as `site_rotation` evidence with the canonical key before a row is
+  written; without the key neither ledger is written. Rows are kept for
+  `CANONICAL_ROTATION_RETENTION_DAYS`, and past it, while an application has a
+  placement within it, its first placement, newest site rotation and newest
+  rotation stay. `vw_app_site_rotation_compliance` gives
+  each application one of `NO_ACTIVE_WORKLOAD`, `OVERDUE`, `NEVER_ROTATED`,
+  `SOAK_INSUFFICIENT`, `DUE_SOON` or `COMPLIANT`;
+  `vw_data_quality_exceptions` reports `OVERDUE_APP_SITE_ROTATION`,
+  `OVERDUE_ESXI_HOST_ROTATION` and `UNCONFIRMED_SHORT_SOAK_ROTATION`; and
+  `mv_app_site_rotation_posture` measures them in the four Genie spaces. A
+  switchover shorter than the interval between two runs is seen only when a
+  sync is run during it (Runbook 31). To be verified on live providers, a
+  Databricks SQL warehouse and an Ardoq tenant.
+- **Assets, licences and vulnerabilities (ADR 0032).** The canonical entity
+  carries `asset_tag`, `serial_number`, `asset_lifecycle_state`,
+  `end_of_life_date`, `end_of_support_date`, `warranty_expiration_date`,
+  `license_compliance_status`, `vr_remediation_status` and the counts
+  `vr_open_vit_count`, `vr_critical_vit_count`, `vr_overdue_sla_count` and
+  `vr_max_risk_score`, ServiceNow first; a serial number also from Ansible, and
+  a support date also from the declared architecture. A serial number is a
+  natural key under `EXACT_NATURAL_KEY`, so the CMDB's record of a server and
+  the machine Ansible reports become one entity. A status
+  outside its vocabulary or a risk score outside 0 to 100 quarantines the
+  entity. `vw_data_quality_exceptions` reports `ZOMBIE_DISPOSED_HARDWARE`,
+  `HARDWARE_ASSET_WITHOUT_CI`, `UNLICENSED_SOFTWARE_EXPOSURE`,
+  `EOL_ASSET_IN_PROD`, `OVERDUE_CRITICAL_VULNERABILITY` and
+  `EXPIRED_VULNERABILITY_DEFERRAL`, each without a payload;
+  `vw_it_asset_lifecycle_current` and `vw_vr_exposure_current` feed
+  `mv_it_asset_lifecycle_posture` (four Genie spaces) and `mv_vr_exposure_posture`
+  (product owner and C-suite only); Unity Catalog grants `vw_vr_exposure_current`
+  to the exposure groups only. To be verified on a Databricks SQL warehouse.
+
+## 13. Logging, audit and Cribl
+
+- **Console.** One handler writes to stdout and collapses consecutive identical
+  messages into a repeat count (`src/ardoq_sync/utils/logging.py`).
+- **Audit.** Events are JSON on the `ardoq_sync.audit` logger: a timestamp, a
+  dotted event name, the source, and sanitised context values of at most 200
+  characters.
+- **Cribl.** Forwarding (`src/ardoq_sync/utils/cribl.py`) posts gzipped NDJSON
+  to `<url>/cribl/_bulk`.
+  - URL: https only, with no query string, and redirects refused.
+  - Batching: up to 200 events or every 5 seconds, from a queue of 10,000.
+  - Retries: three attempts on connection errors, 429 and 503; anything else
+    drops the batch.
+  - Shutdown: the queue is flushed for up to 10 seconds and dropped events are
+    reported.
+  - Exclusions: logs from the forwarder, `urllib3` and `requests` are never
+    sent. A handler filter refuses them before the handler lock is taken, so
+    the sending thread never waits on the lock that shutdown holds.
+- **Deletion records.** Every platform deletion in Ardoq is audited once per
+  item, automatic or operator-requested: `ardoq.component.deleted`,
+  `ardoq.reference.deleted` or `ardoq.workspace.deleted`, with the environment's
+  host, workspace, item, `reason` and `trigger`.
+
+  | Reason | Trigger | Caller |
+  |---|---|---|
+  | `sync` | automatic | a push with deletes and no other reason |
+  | `orphan` | automatic | the model aligner |
+  | `catalog_gc` | automatic | the flat-catalog push |
+  | `stale_link` | automatic | link reconciliation |
+  | `purge` | operator | purge |
+  | `restore` | operator | restore |
+  | `workspace_delete` | operator | workspace deletion |
+- **API logs.** The API forwards its own logs with the same settings, located
+  through `APIM_SERVICE_NAME`.
+
+## 14. Control-plane API
+
+### Settings and modes
+
+`ApiSettings.from_env` (`src/ardoq_sync/api/settings.py`) reads `ARDOQ_API_*`
+variables.
+
+- **Required:** `ARDOQ_API_JWT_ISSUER`, `ARDOQ_API_JWT_AUDIENCE`,
+  `ARDOQ_API_JWKS_URL` (https) and `ARDOQ_API_CURSOR_SECRET` (at least 32 bytes).
+- **Redis:** `ARDOQ_API_REDIS_URL` must be `rediss://`. Authentication is by
+  password or Entra ID (`ARDOQ_API_REDIS_AUTH`). In password mode the URL must
+  carry the password; in neither mode may it carry a query string.
+- **Defaults:**
+  - rate limit 600 per minute;
+  - body limit 1 MiB;
+  - idempotency records kept 24 hours, with a 60-second in-flight lock;
+  - Databricks polled every 15 seconds;
+  - OpenAPI document hidden;
+  - listens on 127.0.0.1:8080.
+
+**Production mode** is on when `ARDOQ_API_DATABRICKS_HOST` is set. It also
+requires `ARDOQ_API_SYNC_JOB_ID`, `ARDOQ_API_SQL_WAREHOUSE_ID`,
+`ARDOQ_API_UNITY_CATALOG_SCHEMA` and Redis. In this mode:
+
+- jobs are stored in Redis;
+- each job runs as the Databricks sync job;
+- reads come from the Unity Catalog views;
+- the operable workspaces are `ARDOQ_API_WORKSPACE_IDS` plus
+  `ARDOQ_API_PURGEABLE_WORKSPACE_IDS`, and only the purgeable ones can be
+  purged, deleted or restored.
+
+At start-up the API refuses to run unless the Databricks job allows exactly one
+concurrent run.
+
+**Development mode** uses in-memory jobs, seeded sources, catalogs, backups and
+unsigned evidence, and handlers that only report progress. It runs only when
+`ARDOQ_API_DEV_SEEDED=true`, which production refuses; with neither setting the
+API does not start. It logs a warning at start-up.
+
+### Request pipeline
+
+From the outside in:
+
+1. **Request ID.** A safe client `X-Request-Id` (8-64 characters) is kept;
+   otherwise one is generated.
+2. **Security headers.** `nosniff`, `no-store`, `no-referrer`.
+3. **Authentication.** An RS256 bearer token of at most 8 KB, verified against
+   the issuer's signing keys (JWKS) for issuer, audience, `exp`, `iat` and
+   `sub`, with 30 seconds of clock skew. Scopes come from `scp`, a
+   space-separated string, and `roles`, a list of strings; a claim in any other
+   shape, or a non-string role, grants nothing.
+   `/healthz` and `/readyz` are public. Signing keys are fetched with a
+   5-second timeout, and a key ID the cache does not hold causes at most one
+   refetch per 60 seconds (PyJWT 2.14 or later).
+4. **Rate limit.** A token bucket per caller, with `RateLimit` and
+   `RateLimit-Policy` headers; 429 with `Retry-After`. A bucket idle for a
+   minute is dropped, and each replica keeps at most 100,000.
+5. **Idempotency.** Every POST, PUT, PATCH or DELETE to a known route must send
+   an `Idempotency-Key` (1-255 characters). The first request claims the key
+   for that caller, method and path. Its response (any status below 500) is
+   replayed with `Idempotency-Replayed: true`. A duplicate in flight gets 409.
+   The same key with a different body gets 422. A 5xx, an exception or a
+   client that disconnects releases the key. If the idempotency store cannot
+   be reached, the request gets a 503 problem.
+
+Errors are RFC 9457 problem details with a stable `code`; unexpected errors
+never expose internals.
+
+### Routes
+
+All routes are under `/api/v1` except the probes.
+
+| Route | Scope | Behaviour |
+|---|---|---|
+| `GET /healthz` | none | Liveness |
+| `GET /readyz` | none | 503 unless the job worker is running and the idempotency store answers within 2 s |
+| `GET /sources` | `sync.read` | Offset pagination of the 14 known sources with `enabled` (from `v_enabled_sources` in production; until a run has published it, sources with catalog rows), item and stale counts |
+| `GET /sources/{id}` | `sync.read` | One source |
+| `GET /sources/{id}/catalog-items` | `sync.read` | Cursor pagination over `v_catalog_items` |
+| `POST /sync-runs` | `sync.operate` | Sync the named enabled sources; without `source_ids`, an empty `sources` parameter runs every enabled source and reconciles links; 409 while a sync job or Databricks run is active |
+| `POST /sources/{id}/resyncs` | `sync.operate` | Full resync; native-delta sources only (Entrio) |
+| `POST /workspaces/{id}/backups` | `sync.operate` | `kind` auto or full |
+| `POST /workspaces/{id}/archives` | `sync.operate` | Archive without changes |
+| `POST /workspaces/{id}/purges` | `workspaces.admin` | `confirm` equal to the ID; a `reason` of 10-500 characters |
+| `POST /workspaces/{id}/deletions` | `workspaces.admin` | As purges |
+| `POST /workspaces/{id}/restores` | `workspaces.admin` | As purges, plus `target` and an optional `environment` priority (1-10) |
+| `POST /iriusrisk-library-migrations` | `workspaces.admin` | IriusRisk library migration |
+| `POST /intel-enrichments` | `sync.operate` | `providers` gti and/or sentinel |
+| `GET /jobs`, `GET /jobs/{id}` | `sync.read` | Every caller's jobs |
+| `POST /jobs/{id}/cancellation` | `sync.operate` | The requester, or a caller with `workspaces.admin` |
+| `GET /workspaces/{id}/backups`, `.../{backup_id}` | `sync.read` | Backups from `v_backups` |
+| `GET /sync-runs/{id}` | `sync.read` | Results of an API-requested sync, with counts and tripped breakers |
+| `GET /evidence` | `intel.read` | Evidence metadata |
+| `GET /evidence/{id}`, `/evidence/{id}/content` | `intel.read`, or `sync.read` for a `site_rotation` envelope | The metadata and the envelope exactly as stored. Without `intel.read` every ID that is not a `site_rotation` envelope's is refused with 403, whether or not an envelope has it (ADR 0033) |
+| `POST /evidence/{id}/verifications` | `intel.read`, or `sync.read` for a `site_rotation` envelope | Digest check only; `signature_valid` is always null |
+| `POST /manifest-validations` | `sync.read` | Schema and risk validation of a submitted manifest (no policy rules, no spec paths) |
+| `POST /exposure-checks` | `intel.read` | A submitted manifest against a stored `threat_intel` envelope |
+| `GET /mobile/dashboard` | `sync.read` | Latest sync, up to 3 active jobs, failures in 24 h, stale items, exploited components, source counts; weak ETag, `private, max-age=15`; built at most once in 5 seconds for all callers |
+| `GET /web/operations-overview` | `sync.read` | Environments, the last 10 runs, risk-policy summary and exposures by state |
+| `GET /data-quality-exceptions` | `sync.read` | Cursor pagination over `vw_data_quality_exceptions` in `ARDOQ_API_CANONICAL_GOLD_SCHEMA`, filterable by severity, anomaly code, dimension, source, run, entity and dog-tag; empty without the schema (ADR 0023). `OVERDUE_CRITICAL_VULNERABILITY` and `EXPIRED_VULNERABILITY_DEFERRAL` only with `intel.read` as well: left out otherwise, and a filter naming either is a 403 (ADR 0032) |
+| `GET /site-rotations`, `GET /site-rotation-compliance` | `sync.read` | Cursor pagination over `vw_fact_app_site_rotations_current` and `vw_app_site_rotation_compliance` in `ARDOQ_API_CANONICAL_GOLD_SCHEMA` (ADR 0033): each recorded rotation with its evidence ID and digest, filterable by dog-tag, rotation type, destination site and entity; and one status for each application, filterable by dog-tag, status, criticality and entity. An unknown type or status is a 400; empty without the schema |
+| `GET /ardoq-readiness` | `sync.read` | The newest `ardoq_readiness` result's checks, read through `v_evidence_ardoq_readiness`, with the result's ID, time, whether its HMAC verified when it was published, and counts by status; filterable by environment (its parameter-file name or its `/environments` label, `PROD` to `DEV`), workspace role, kind, name and status, and by `use_case` (`UC-01` to `UC-14`); cursor pagination. A result whose envelope fails its digest is named with no checks; an empty page and a null result before the first check (ADR 0031) |
+
+Workspace routes answer 404 for a workspace that is not configured, so callers
+cannot tell unknown from forbidden.
+
+**Queries.** Collections accept these parameters:
+
+- `field[op]=value` filters. Operators are `eq`, `ne`, `in`, `nin`, `gt`,
+  `gte`, `lt`, `lte`, `prefix` and `contains`, by field type.
+- `sort=-a,b`, up to 5 keys, with `id` always added last.
+- `fields=` to select fields.
+- `limit`, up to 200.
+- `cursor`: HMAC-signed and bound to the collection (the request path), the
+  filters and the sort that produced it.
+
+Unknown or repeated parameters are rejected.
+
+### Read-only MCP server
+
+`src/ardoq_sync/mcp/` serves the Model Context Protocol, versions `2025-03-26`
+and `2024-11-05`, over the same data the routes read (ADR 0028). It is
+implemented on the standard library and pydantic; no MCP SDK is installed.
+
+| Tool | Reads |
+|---|---|
+| `list_sources`, `search_catalog_items`, `get_sync_health` | The API's data source: sources, one source's catalogue (by type, region, staleness, name prefix), environments and recent run results |
+| `search_canonical_entities`, `get_canonical_entity`, `get_finops_allocation` | `vw_canonical_entity_current`, `vw_fact_entity_relationships_current`, `vw_fact_entity_finops_current`, `vw_fact_entity_exposures_current` |
+| `list_drift_findings`, `list_policy_violations`, `list_threat_exposures` | The newest `architecture_drift`, `architecture_policy` and `threat_intel` envelope, in the columns of the `v_evidence_` views |
+| `get_data_quality_summary`, `list_data_quality_exceptions`, `list_identity_review_queue` | `vw_data_quality_dimension_scores`, `vw_data_quality_quarantine_summary`, `vw_data_quality_exceptions` |
+| `list_app_site_rotations`, `get_app_site_rotation_compliance` | `vw_fact_app_site_rotations_current`, `vw_app_site_rotation_compliance` (ADR 0033); `sync.read` alone, nothing withheld |
+| `get_ardoq_use_case_readiness` | The use-case catalogue and, through the API's data source, the newest `ardoq_readiness` result: per use case its audiences, workspaces, fields and reports; the result's counts by environment and status; up to `limit` of the checks not present. An unknown use case is a tool error, a malformed one an invalid argument (ADR 0031) |
+| `inspect_architecture_model` | A local C4 model, only when a path is configured |
+
+- Every tool is listed with `readOnlyHint` true, `destructiveHint` false,
+  `idempotentHint` true and `openWorldHint` false. None starts an operation.
+- A tool returns at most 200 rows (100 for `list_identity_review_queue`) and
+  says when more match. Credential-named fields are redacted in every result.
+- Arguments are validated against a closed schema; an unknown argument, tool or
+  prompt is JSON-RPC error `-32602`.
+- Resources: `ardoq-sync://ontology/genie`, `ardoq-sync://governance/dq-anomalies`
+  and `ardoq-sync://governance/survivorship-and-csdm`, each built from the code
+  when read. Prompts: `architecture_qa`, `triage_drift_and_resiliency` and
+  `steward_dq_review`.
+- `list_threat_exposures`, an entity's exposures and its `exploitation_state`
+  and `inherent_risk_score` (with those attributes' provenance) need
+  `intel.read`, and so do the five `vr_*` attributes with their provenance, a
+  search's `vr_remediation_status` filter and the two Vulnerability Response
+  findings (ADR 0032); a search summary never carries a `vr_*` value. Searches
+  also filter by `license_compliance_status` and `asset_lifecycle_state`. An
+  entity looked up by a retired ID is returned with the facts of the entity that
+  survived it.
+- Entity searches filter by `ai_risk_tier` and `ai_approval_status`, and the
+  drift and policy finding tools by one AIGF mitigation (`MI-01` to `MI-25`); a
+  value outside those vocabularies is refused before any statement is sent.
+  `inspect_architecture_model` returns each element's `aiGovernance`, the
+  count of AI-governed elements and the model's `declaredAigfControlIds`
+  (ADR 0030).
+- A search returns a merged entity once, as the entity that survived. The
+  statements name only columns the Gold views define; each is run against those
+  definitions in DuckDB by `tests/test_sql_databricks_dialect.py`.
+- `inspect_architecture_model` parses the model once and again only when a
+  file's path, size or modification time changes, including a file a CALM
+  source's URIs named outside the walked folders, and does not keep a model
+  whose files changed while it was being read; its policy report is kept
+  for the day. For a CALM source it adds `flows` and `controls` sections and the
+  summary's `calm_version`; the `flows` section shows at most `limit` flows
+  and `limit` messages in all, each flow with `message_count` and
+  `messages_truncated`.
+- `ardoq-sync-mcp` reads one message per line (at most 1 MiB) from stdin, writes
+  only messages to stdout and logs to stderr. It serves seeded data with
+  `--dev-seeded`, the read model named by the `ARDOQ_API_DATABRICKS_HOST`
+  settings as the identity `DefaultAzureCredential` finds, or a local model alone.
+- `POST /api/v1/mcp` exists only with `ARDOQ_API_EXPOSE_MCP=true`. It needs
+  `sync.read`, takes no `Idempotency-Key`, answers a body of notifications with
+  202 and a GET with 405, and keeps no session. A batch costs one request of
+  the caller's rate limit for each message, or is refused whole with 429,
+  audited as any refused request is. An
+  `Origin` must be the request's `Host` on the scheme the API is served on
+  (https in production).
+- Only `http_transport.py` imports FastAPI or Starlette itself; a server over a
+  local model alone loads neither. Over the read model the API's query layer
+  loads Starlette.
+- Without a Gold schema the canonical tools answer with an error result; in
+  production, seeded Gold rows never stand in for one.
+
+### Jobs
+
+- **Lifecycle.** A job is `pending`, then `in_progress`, then `completed`,
+  `failed` or `cancelled`. A request returns 202 with `Location` and
+  `Retry-After: 2`.
+- **Concurrency.**
+  - One engine operation at a time, whatever its kind. Every job takes the key
+    of its kind (sync, its workspace, the IriusRisk migration, enrichment) and
+    the shared `engine` key in the step that creates it, so two requests sent
+    together cannot both start.
+  - A second request of the same kind gets 409 with that kind's code
+    (`sync-already-running`, `workspace-operation-in-progress`,
+    `operation-in-progress`). A request of another kind gets 409 `engine-busy`,
+    or `sync-already-running` on the sync and resync routes.
+  - Every new operation is refused with 409 while the Databricks job has an
+    active run.
+- **Workers.** Each replica runs two worker tasks and a recovery sweep every 30
+  seconds. A worker holds a 60-second lease, renewed every 20 seconds. Jobs
+  queued for more than 60 seconds, or whose lease lapsed, are re-queued, and
+  only one replica can claim each. Every change a worker makes names its lease
+  and is refused once it no longer holds it, so a worker that outlived its
+  lease cannot end, or unlock, a job another replica resumed. A job is stored,
+  locked and queued in one transaction. Redis keeps terminal jobs for 30 days;
+  a job that never ends, and the keys it holds, expire 7 days after its last
+  change. A job whose type has no handler is failed as `unsupported-job-type`.
+- **In production.** A job triggers one Databricks `run-now`, with the job ID as
+  idempotency token so a resumed job reattaches to the same run. Its result
+  carries `databricks_run_id`.
+- **Cancellation.** A cancel before the run starts cancels it. Once started, the
+  run is left to finish. A run cancelled outside the API, or skipped because
+  another was active, fails the job with a specific code. A cancellation that
+  arrives as the job ends reports the state the job ended in.
+
+### Acceptance check
+
+`ardoq-sync-acceptance --base-url https://... --scope <app-id-uri>/.default`
+runs these steps:
+
+1. Checks `/healthz` and `/readyz`, and that an unauthenticated request gets 401.
+2. Starts a sync.
+3. Checks that a second sync is refused with 409 `sync-already-running`.
+4. Polls until the job completes with a Databricks run ID.
+
+## 15. Deployment and CI
+
+**Terraform** (`infra/terraform/`) provisions:
+
+- **The Databricks job.**
+  - Schedule: 00, 06, 12, 18 UTC, optionally paused.
+  - Concurrency: one run at a time, with queueing.
+  - Runs as: the sync service principal, on a single-node cluster that installs
+    the wheel and the connector packages.
+  - Parameters: one per `--operation` argument, mapped to the CLI flags.
+- **API access in Databricks.** A SQL warehouse for the API, permissions on the
+  job and the warehouse, and grants on the catalog, schema and views.
+- **The API on AKS.** Namespace, service account with workload identity, config
+  map, secret, deployment, service, ingress, pod disruption budget and network
+  policy.
+- **Azure.** Azure Managed Redis with a private endpoint and an access policy;
+  the APIM API; the `SYNC_SCHEDULE_OWNER` named value; and a generated cursor
+  secret. The APIM API has `GET` and `POST` operations under `/api/` and public
+  `GET /healthz` and `GET /readyz` operations. Its policy validates the Entra ID
+  token and limits calls per token subject for everything but the two probes,
+  which it tells apart by operation ID and limits per client address.
+
+**The API image** (`Dockerfile`) builds the wheel, installs it with the `api`
+extra on `python:3.12-slim-bookworm`, and runs as UID 10001 on port 8080.
+
+**CI** (`.github/workflows/ci.yml`) runs:
+
+- lint, the security lint and type checking (mypy, and pyright at the strict
+  level Pylance uses);
+- the tests;
+- a dry run of the bootstrap parameter template;
+- validation of the example manifests and repository;
+- the policy gates, and a check that the diagrams match the model;
+- exposure checks against the example snapshot;
+- the pull-request risk-link gate;
+- Terraform format and validate.
+
+## 16. Platform bootstrap
+
+`scripts/bootstrap_platform.py` uses only the standard library, so it runs
+before the package is installed. Its constants and validators are in
+`scripts/_bootstrap_validators.py`, its fields in `scripts/_bootstrap_fields.py`,
+`scripts/_bootstrap_runtime_fields.py` and `scripts/_bootstrap_servicenow_fields.py`
+(the ServiceNow source and every table it reads, ADR 0032), loading and the cross-field checks in
+`scripts/_bootstrap_schema.py`, and its generated files and connectivity check in
+`scripts/_bootstrap_artefacts.py`; it imports from them only what it uses. The four dedicated
+link types (`repositoryLink`, `threatLink`, `architectureRuntimeLink`,
+`threatEngineLink`) must differ, and the baseline repository it seeds carries
+`.schema/architecture-v2.schema.json`.
+
+- **Input.** It runs as a wizard, or from a parameter file with `--config` (a
+  UTF-8 JSON object of at most 1 MiB with `schemaVersion: 1`). Every parameter
+  is validated and every problem reported at once by its path.
+- **Secrets.** Secrets must be Key Vault references and are never asked for.
+  The deletion breaker, soft-deletion period and schedule may be restated but
+  not changed.
+- **Outputs.**
+  - An ARM template of the APIM named values, with secrets as Key Vault
+    references;
+  - a `.env` file holding only the three APIM variables;
+  - `infra/terraform/terraform.tfvars`;
+  - the repository skeleton, and into an empty directory a baseline C4
+    repository that passes every policy rule.
+  Every output path must stay inside the target directory.
+- **Flags.**
+  - `--dry-run` writes nothing.
+  - Existing files are kept unless `--overwrite` is given.
+  - `--verify-connectivity` checks each Ardoq environment's reference types,
+    using tokens from `ARDOQ_API_TOKEN_<priority>`.
+  - The Ardoq use-case commands (ADR 0031), in `scripts/_bootstrap_blueprint.py`
+    and `scripts/_bootstrap_readiness.py`, imported only when one runs and
+    reading the catalogue from the checkout's `src`: `--export-ardoq-blueprint`
+    writes the setup blueprint and guide under `.bootstrap/`, names only;
+    `--discover-ardoq [--out <file>]` prints a candidate block of each
+    environment's workspace IDs and reference types; `--audit-ardoq-readiness`
+    checks every environment against the blueprint and exits 1 on a gap. All
+    three send GET requests only.
+- **Exit codes.** 0 success, 1 invalid input or a failure, 2 invalid arguments.
+
+The details are in [ADR 0013](adr/0013-bootstrap-environments-from-a-parameter-file.md) and Runbook 00.
+
+## 17. Observed behaviour to be aware of
+
+The trace at commit `f4c6e67` found fourteen behaviours.
+Eleven of those early findings were resolved, and sections 4 to 14 describe the fixed behaviour. These three remain as
+they are by decision:
+
+1. **Rate limits are per replica.** The token buckets are in process memory
+   (`src/ardoq_sync/api/gateway/rate_limit.py`), so the effective limit grows
+   with the replica count. The limiter bounds bucket memory at 100,000 idle-evicted entries; the counting
+   is unchanged, and the gateway's limit is the one replicas share.
+2. **Entrio cleansing renames tree roots only**
+   (`src/ardoq_sync/connectors/entrio.py`). Depth-0 nodes in every source
+   (subscriptions, accounts, organisations, servers, B2Bi adapters) pass through
+   Entrio's name normaliser; deeper nodes do not.
+3. **The exposure check's age limit warns rather than fails**
+   (`src/ardoq_sync/intel/exposure_check.py`).
+
+Two consequences of the fixes are worth knowing when upgrading:
+
+- **Old threat-engine components go.** The `Threatens: <resource>` components
+  earlier versions pushed are the aligner's own orphans, so they are deleted 7
+  days after the first run of this version, subject to the deletion breaker.
+- **Runtime nodes need tiers.** Conformance now fails a pattern role whose
+  hosting node declares no tier, so models with pattern bindings must give
+  their runtime nodes a `tier`.
+
+Additional hardening notes when upgrading from early pre-1.0 builds:
+
+- **URLs.** Plain `http` URLs and hosts under `.localhost`, `.local` or
+  `.internal` now stop the configuration load, and no session follows a
+  redirect.
+- **Registry keys.** The built-in `TYPE_REGISTRY` keys changed to the keys the
+  connectors emit; a custom registry copied from the old defaults maps nothing
+  for those sources until its keys are corrected.
+- **Renamed components.** Tree nodes that shared a name were written to one
+  component. They now get distinct names, so the merged component becomes an
+  orphan of its source and is deleted after 7 days. If that is more than 20% of
+  the source's components, the aligner breaker holds them back until
+  `--operation accept_orphans` is run.
+- **Backups.** A workspace whose ID is not a lower-case token starts a new
+  backup chain under its new key; its earlier files stay in storage under the
+  old name.
+- **Restore.** Up to 5,000 operations is one atomic request of creates, updates
+  and deletes, and larger restores use bounded resumable phases; the restore
+  create and update shapes have not yet been confirmed against a sandbox tenant
+  (section 6.2 of the architecture guide).
+- **API.** Cursors issued before the upgrade are refused once with
+  `cursor-mismatch`; a conflict between operations of different kinds is
+  `engine-busy`; PyJWT 2.14 or later is required.
+- **Pattern library.** `patternsDir` is resolved against the architecture
+  repository, not the working directory; a library outside the repository
+  needs `--patterns` or `REFERENCE_PATTERNS_PATH`.
+- **Gateway.** The APIM catch-all operations cover `/api/*` only.
+
+The resiliency pass that added the VMware connector has these consequences when
+upgrading:
+
+- **Truncated reads fail.** Azure, OCI, Ansible, GitHub, Collibra, IriusRisk
+  and the Entrio full catalog used to keep the pages read when they reached
+  their page limit, and Ansible kept them when a `next` link pointed at another
+  host. Each now fails the source for that run instead, as a failed page does,
+  so the unread rest is never taken as deleted. An estate larger than a limit in
+  section 18 needs the limit raised.
+- **Ansible templates.** Job templates are skipped only when AWX refuses the
+  token (401 or 403); a timeout or server error now fails the source.
+- **Dependabot alerts.** Alerts are kept all or none: a malformed page, a link
+  to another host or the page limit leaves the run with no alerts.
+- **Unsafe B2Bi settings stop the run.** A connection string that names a file
+  database or a local host now stops the run, as section 4 described; it used
+  to drop the source with an error.
+- **`run.complete`.** The event carries `failed_sources`, so a run that
+  finished without some sources can be alerted on.
+
+The strict-typing change (pull request #35) has one consequence when upgrading:
+
+- **Token scopes.** A token whose `scp` is not a string, or whose `roles` is not
+  a list, now grants no scopes from that claim, and a non-string entry in
+  `roles` is ignored. Tokens Entra ID issues are unaffected.
+
+## 18. Limits
+
+| What | Limit |
+|---|---|
+| Ardoq batch chunk | 500 operations, 200 ms apart by default; 10 to 5,000 with `ARDOQ_BATCH_SIZE` |
+| Ardoq reads | 1000 per page, 1000 pages |
+| Flat push trigger | 500 pending items or 15 minutes |
+| Deletion breaker | More than 20% of active items missing |
+| Hard delete | 7 days stale (catalog items and aligner orphans) |
+| Aligner deletion breaker | More than 20% of the source's own unmarked components missing |
+| Source pages | Ardoq 1000 of 1000 per collection and 1000 workspace pages; AWS 1000 per type; GCP 100,000 resources; Azure Resource Graph 1000 of 1000; OCI Resource Search 1000; Ansible AWX 1000 per list; GitHub 100 of 100 repositories and of 100 alerts; Collibra 200 per collection; IriusRisk 50 of 500 per collection; Lucidchart search 500 of up to 200; Entrio catalog 10,000. More fails the source |
+| VMware vCenter | 50,000 items of each kind; fewer than 4,000 per list; 30 s per request |
+| Lucidchart | 4 contents reads in flight; 64 MiB per response; 30 s per request; 100 custom data pairs per item, 1,024 characters per value and per shape's text; node IDs over 128 characters digested |
+| Lucid Standard Import package | `document.json` 1.5 MiB; item IDs 36 characters |
+| Product diagrams | 5000 products; 256 MiB per inventory file; 5 sample instances per product |
+| Entrio full refresh | Every 5 days |
+| Secondary environments | 3 attempts, 1 s and 2 s waits |
+| State file, Bronze trees and backups | State 50 MiB; Bronze tree inventory 256 MiB; backups 512 MiB |
+| Storage name, workspace key | 96 characters; longer or non-token names end in 16 hex digits of a digest |
+| Restore | One atomic request up to 5,000 operations; bounded resumable phases above 5,000; 300 s timeout per batch |
+| Component name built for a duplicate | 250 characters |
+| Catalog line | 1 MiB |
+| Manifest | 5 MiB, 10,000 components, depth 100 |
+| Repository | 5000 files, 50 MiB, 5 MiB per file, 10 levels |
+| CALM source | As a repository; across all its documents 10,000 nodes, 50,000 relationships, 1,000 flows and 100,000 flow messages; 1,000 transitions a flow, 1,000 `adrs` a document, 1,000 pinned URLs, 100 keys in a decorator's `fields` or `nfr`, 1,000,000 element keys set by decorators, 10,000 policy exceptions after copying |
+| Pattern library | 200 patterns, 50 MiB, 5 levels of inheritance |
+| AI governance declaration | 100 grounding datasets and 100 MCP servers an element; text of 200 characters |
+| ServiceNow AI Control Tower tables | 20 names in each of the three settings |
+| ServiceNow HAM, SAM and VR tables | 20 names in each list setting; 50 AI product keywords |
+| Technologies per component | 50; 200 CVE IDs |
+| Risks | 1000 |
+| GTI | 300 requests per run (up to 5000), 5 results; one enrichment looks up 50 technologies (up to 2000) and 200 CVE IDs (up to 5000) |
+| Sentinel | 90-day lookback (up to 3650), 500 rows per query |
+| Unity Catalog payload | 64 KiB per item; statements cancelled after 15 minutes; 10,000 result chunks |
+| Published evidence | 16 MiB |
+| Canonical model | Staged line 16 MiB; Bronze payload 1 MiB; cleansed payload 64 KiB; 500,000 pending match candidates; 1,000,000 records clustered per run; 100 records per match key; 64 redirect hops; Bronze, quarantine and exposure retention 35 days; Gold facts 400 days |
+| Drift inventory file | 256 MiB; 500 shadow resources listed |
+| Cribl | 200 events per batch, queue of 10,000, 3 attempts |
+| API body | 1 MiB (up to 10 MiB) |
+| API rate | 600 requests per minute per caller per replica; 100,000 buckets per replica |
+| Signing keys (JWKS) | 5 s fetch timeout; one refetch per 60 s for an unknown key ID |
+| API page | 200 items; 5 sort keys; 100 `in` values |
+| Idempotency | 24 h records (1 h to 7 days), 60 s in-flight lock |
+| Job lease | 60 s, renewed every 20 s; terminal jobs kept 30 days; active jobs and their keys expire 7 days after their last change |

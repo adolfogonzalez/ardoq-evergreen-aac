@@ -1,0 +1,36 @@
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+  categories:
+    - title: Breaking Changes
+      labels:
+        - breaking
+    - title: Architecture-as-Code, FINOS CALM & Policy Gates
+      labels:
+        - architecture
+        - calm
+        - policy
+    - title: Source Connectors & Ardoq Sync Engine
+      labels:
+        - connectors
+        - sync
+    - title: Canonical Data Model, FinOps & Data Quality
+      labels:
+        - canonical
+        - finops
+    - title: Security, Threat Intelligence & Control-Plane API
+      labels:
+        - security
+        - api
+        - mcp
+    - title: Infrastructure, Bootstrap & Operations
+      labels:
+        - terraform
+        - operations
+    - title: Documentation
+      labels:
+        - documentation
+    - title: Dependency Updates
+      labels:
+        - dependencies

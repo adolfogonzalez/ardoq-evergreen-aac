@@ -1,0 +1,45 @@
+# Architecture Decision Records
+
+Each record captures one significant decision: its context, the choice made,
+and the consequences we accept. Records are immutable once accepted; a later
+decision supersedes an earlier one rather than editing it.
+
+| ADR | Title | Status |
+|---|---|---|
+| [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
+| [0002](0002-threat-intel-in-the-architecture-workspace.md) | Publish threat intelligence into the architecture workspace | Accepted; notes 2026-10-06, 2026-11-16 |
+| [0003](0003-read-sentinel-stix-through-log-analytics.md) | Read Sentinel STIX intelligence through Log Analytics | Accepted; note 2026-11-01 |
+| [0004](0004-self-hosted-ci-runner.md) | Run CI on a self-hosted macOS runner | Accepted; amended by 0025 |
+| [0005](0005-unprotected-main-branch.md) | Accept an unprotected main branch | Accepted |
+| [0006](0006-forward-logs-to-cribl.md) | Forward logs and audit events to Cribl Stream | Accepted; notes 2026-10-06, 2026-11-16, 2026-11-23 |
+| [0007](0007-api-control-plane.md) | Expose the sync engine through a versioned control-plane API | Accepted; read scope amended by 0008, execution by 0009; notes 2026-10-06, 2026-11-02, 2026-11-16, 2026-11-19 |
+| [0008](0008-unity-catalog-read-surface.md) | Serve reads from Unity Catalog; keep the API for operations and applications | Accepted; notes 2026-10-06, 2026-11-16, 2026-11-20 |
+| [0009](0009-run-api-operations-as-a-databricks-job.md) | Run API operations as the Databricks sync job | Accepted; set-up amended by 0010, operations extended by 0011; notes 2026-11-02, 2026-11-16, 2026-11-20 |
+| [0010](0010-provision-with-terraform-on-aks.md) | Provision the sync job and the API with Terraform, and run the API on AKS | Accepted; note 2026-11-16 |
+| [0011](0011-complete-the-api-operations.md) | Complete the planned API operations without engine credentials | Accepted; note 2026-12-02 |
+| [0012](0012-reference-architecture-patterns.md) | Govern solutions against a reference pattern library | Accepted; note 2026-11-16 |
+| [0013](0013-bootstrap-environments-from-a-parameter-file.md) | Bootstrap environments from a parameter file with Key Vault references | Accepted; note 2026-11-08 |
+| [0014](0014-destructive-operations-cover-every-environment.md) | Keep archives and apply destructive operations to every environment | Accepted; note 2026-11-16 |
+| [0015](0015-canonical-data-model-and-provenance.md) | Model canonical entities with provenance in a five-schema medallion layout | Accepted; notes 2026-11-20, 2026-11-22 (0022, 0023), 2026-12-01 (0026) |
+| [0016](0016-fail-a-source-on-a-truncated-read.md) | Fail a source on a truncated read | Accepted; note 2026-11-20 |
+| [0017](0017-yaml-architecture-and-ardoq-c4-enrichment.md) | Accept strict YAML architecture files and enrich Ardoq with C4 and runtime data | Accepted |
+| [0018](0018-ardoq-environments-own-workspace-ids-and-published-governance-data.md) | Let each Ardoq environment use its own workspace IDs, and publish the governance data Ardoq dashboards need | Accepted |
+| [0019](0019-unity-catalog-semantics-and-the-genie-ontology.md) | Describe every published relation in Unity Catalog, and model a governed Genie ontology over it | Accepted; amended by 0021 |
+| [0020](0020-six-dimension-data-quality-and-ardoq-remediation.md) | Automated six-dimension data quality scoring, Gold scorecards and Ardoq remediation broadcasts | Accepted; amended by 0021 and 0023 |
+| [0021](0021-genie-persona-grants-and-the-canonical-signing-key.md) | Grant Genie persona groups in Terraform, make product owners exposure readers, and sign canonical evidence with the canonical job's own key | Accepted |
+| [0022](0022-servicenow-cmdb-dog-tag-and-csdm-alignment.md) | Read the ServiceNow CMDB, align every connector on the dog-tag, and classify the estate in CSDM 5.0 | Accepted; note 2026-11-22 (0024) |
+| [0023](0023-apptio-cloudability-tbm-finops-and-dq-exceptions.md) | Bring Apptio and Cloudability TBM costs into the canonical model, and report bad data as exceptions | Accepted; note 2026-11-23 |
+| [0024](0024-ardoq-custom-fields-checked-against-the-workspace-model.md) | Send Ardoq custom fields in customFields, check them against the workspace model, and empty the ones a source stops supplying | Accepted; note 2026-11-22 (contract confirmed) |
+| [0025](0025-pull-requests-on-ephemeral-runners-and-pinned-actions.md) | Run pull requests on ephemeral GitHub-hosted runners, pin every action to a commit, and fail on an exploited exposure | Accepted |
+| [0026](0026-lucidchart-connector-and-standard-import-diagrams.md) | Read Lucidchart with a static API key, and write the C4 views as Lucid Standard Import packages | Accepted; notes 2026-12-01, 2026-12-02 |
+| [0027](0027-immutable-engine-settings-and-composed-sync-manager.md) | Pass the sync engine its settings as one immutable value and compose the sync manager | Accepted; note 2026-12-02 |
+| [0028](0028-read-only-mcp-server-over-governed-views.md) | Serve a read-only Model Context Protocol server over the read model and the Gold views | Accepted; note 2026-12-02 |
+| [0029](0029-finos-calm-decorators-and-ccc-alignment.md) | Read FINOS CALM through the manifest validator, carry enterprise data in decorators, and map controls to the CCC catalogue | Accepted |
+| [0030](0030-servicenow-ai-control-tower-and-finos-aigf-governance.md) | Read ServiceNow AI Control Tower behind a flag, recognise cloud AI services, and govern declared AI against a pinned FINOS AIGF catalogue | Accepted |
+| [0031](0031-automated-ardoq-use-case-enablement-and-readiness-governance.md) | Fill the default registries, stamp posture on components, and govern Ardoq readiness by blueprint, audit and signed evidence | Accepted |
+| [0032](0032-servicenow-ham-sam-and-vulnerability-response.md) | Read ServiceNow HAM, SAM and Vulnerability Response as facts folded onto the records the estate already has | Accepted |
+| [0033](0033-active-site-and-host-rotation-attestation.md) | Record where each application is active and keep signed proof that it rotated | Accepted |
+
+New records copy the structure of 0001 and take the next number. A correction
+that does not change a decision is added as a dated note at the end of the
+record; a changed decision gets a new record that amends or supersedes it.

@@ -1,0 +1,46 @@
+name: Bug Report
+description: Report a reproducible defect in a connector, mapper, policy rule, canonical task, API route, or Terraform module.
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: subsystem
+    attributes:
+      label: Subsystem
+      options:
+        - Sync Engine, Aligner & Ardoq Batch Mapper
+        - Source Connectors (Cloud, VMware, ServiceNow, GitHub, Collibra, ACE/B2Bi, Ansible, IriusRisk, Entrio, Lucidchart)
+        - Architecture-as-Code (C4 Manifests, Strict YAML, FINOS CALM 1.2/1.3, Diagrams)
+        - Policy Engine, Common Cloud Controls, FINOS AIGF & Drift Detection
+        - Threat Intelligence (GTI / Microsoft Sentinel STIX) & Signed Evidence
+        - Canonical Medallion Pipeline (Unity Catalog, TBM FinOps, Data Quality, Site Rotation, Genie)
+        - Control-Plane FastAPI Service & Read-Only MCP Server
+        - Bootstrap CLI & Terraform Provisioning
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Problem Summary
+      description: Concise description of the defect and its operational or architectural impact.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to Reproduce
+      description: Minimal command, manifest/decorator snippet, or test case reproducing the issue (redact all secrets and tenant IDs).
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs. Observed Behaviour
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: "Python 3.13, release v1.2.0, Ubuntu 24.04 / Databricks Runtime"
+    validations:
+      required: true

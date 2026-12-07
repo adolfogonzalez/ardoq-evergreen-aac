@@ -1,0 +1,1498 @@
+# Architect Operating and Modeling Guide
+
+How Enterprise, Solution, Infrastructure and Data Architects model in Ardoq,
+Git and the source systems so that the fifteen synced Ardoq workspaces stay
+evergreen, and how the same estate becomes governed answers for the
+Architecture Review Board (ARB) and the C-suite.
+
+> **How to read this guide.** Every statement about what `ardoq-sync` does is
+> taken from the code on `main` and names the file that does it. Ardoq product
+> behaviour (Scenarios, permissions, Surveys and Broadcasts) is configured in
+> Ardoq, outside this repository; where a practice depends on it, the guide says
+> so, and an Ardoq administrator should confirm it in your organisation before
+> you rely on it.
+
+## Contents
+
+1. [Purpose, operating system overview and role-based navigation](#1-purpose-operating-system-overview-and-role-based-navigation)
+2. [Keeping Ardoq mainline evergreen as sources change](#2-keeping-ardoq-mainline-evergreen-as-sources-change)
+3. [The 15-workspace ownership, CSDM 5.0, survivorship and metamodel matrix](#3-the-15-workspace-ownership-csdm-50-survivorship-and-metamodel-matrix)
+4. [Discipline-by-discipline architect playbooks](#4-discipline-by-discipline-architect-playbooks)
+5. [C-suite architectural insights playbook](#5-c-suite-architectural-insights-playbook)
+6. [Architecture Review Board operating model and pre-flight checklist](#6-architecture-review-board-operating-model-and-pre-flight-checklist)
+7. [End-to-end worked walkthrough and cheat sheet](#7-end-to-end-worked-walkthrough-and-cheat-sheet)
+8. [Reference: commands, settings and flags](#8-reference-commands-settings-and-flags)
+
+---
+
+## 1. Purpose, Operating System Overview and Role-Based Navigation
+
+### 1.1 One operating system, many sources
+
+Architecture here is not a set of diagrams someone keeps up to date. It is one
+loop that reads the estate as it is, compares it with what was designed, and
+tells each owner what to fix at the source. Each part has one job:
+
+| Part | Its job in the loop | Where it is implemented |
+|---|---|---|
+| `ardoq-sync` | Reads every enabled source, whole or not at all ([ADR 0016](adr/0016-fail-a-source-on-a-truncated-read.md)), and pushes each source's tree into its Ardoq workspace in every environment, every six hours | `src/ardoq_sync/sync/manager.py` |
+| Ardoq, 15 workspaces in each of 4 environments | The navigable model architects, owners and the ARB use every day | `scripts/_bootstrap_fields.py` |
+| Git-authored Architecture-as-Code | The declared and target architecture: a modular C4 repository (`01-context/` to `10-standards/`, `policies/`) or a FINOS CALM document or bundle ([ADR 0029](adr/0029-finos-calm-decorators-and-ccc-alignment.md)), checked by policy gates on every pull request | `src/ardoq_sync/connectors/architecture_as_code.py`, [Architecture-as-Code](architecture_as_code.md) |
+| ServiceNow CMDB in CSDM 5.0 | The portfolio of record: Business Applications (`APMnnnnn`), Technology Product Models (`TRMPnnnnn`), services and offerings, and the CIs ServiceNow Discovery finds | `src/ardoq_sync/connectors/servicenow.py`, `src/ardoq_sync/csdm.py` |
+| The dog-tag | The one key every source shares: the `APMnnnnn` a resource belongs to and the `TRMPnnnnn` it is built on | `src/ardoq_sync/utils/dog_tag.py` |
+| Apptio and Cloudability TBM | IT spend on the TBM taxonomy, fed through a ServiceNow cost table and allocated to the entities that own it | `src/ardoq_sync/canonical/finops.py` |
+| Collibra | Data domains, data sets, systems, `Flows To` lineage and the most authoritative data sensitivity | `src/ardoq_sync/connectors/collibra.py` |
+| Lucidchart | What architects draw: every document the integration's key can read, its pages, groups and shapes, and the lines between them; and the generated C4 views as Standard Import packages ([ADR 0026](adr/0026-lucidchart-connector-and-standard-import-diagrams.md)) | `src/ardoq_sync/connectors/lucidchart.py`, `src/ardoq_sync/architecture/lucid_import.py` |
+| IriusRisk, GTI and Sentinel | Design-time threat models, and the vulnerabilities and techniques being exploited now | `src/ardoq_sync/connectors/iriusrisk.py`, `src/ardoq_sync/intel/enricher.py` |
+| Unity Catalog Gold and Databricks Genie | One canonical entity per real-world element across sources, governed metric views and four persona Genie spaces | `src/ardoq_sync/canonical/`, `src/ardoq_sync/canonical/genie_ontology.py` |
+
+The dog-tag is a tag, label, topic, host variable or field whose value names the
+`APMnnnnn` Business Application and `TRMPnnnnn` Technology Product a resource
+belongs to. A key is `APM` or `TRMP` followed by five or more digits, read
+without regard to case and upper-cased (`APM_PATTERN`, `TRMP_PATTERN`). A value
+may hold several keys separated by commas, semicolons, bars, spaces or the
+double underscore GCP labels need; the key may be named `dog-tag`, `dog_tag`,
+`dogtag`, `dog-tag-apm`, `dog-tag-trmp`, `dog_tag_apm`, `dog_tag_trmp` or
+`u_dog_tag` (`DOG_TAG_SOURCE_KEYS`), and a GitHub topic carries it as
+`dog-tag-apm00421`. A malformed token is kept as `dog_tag_invalid`, never
+dropped, so data quality reports it ([ADR 0022](adr/0022-servicenow-cmdb-dog-tag-and-csdm-alignment.md)).
+
+### 1.2 The closed loop
+
+```mermaid
+flowchart LR
+    subgraph SRC["Source systems"]
+        SN["ServiceNow CMDB<br/>APMnnnnn, TRMPnnnnn<br/>CSDM 5.0, TBM cost rows"]
+        RUN["Azure, AWS, GCP, OCI<br/>VMware vSphere, Ansible AWX"]
+        GIT["Git C4 repository<br/>01-context/ to 10-standards/, policies/"]
+        GOV["Collibra, IriusRisk<br/>GTI, Sentinel"]
+        DLV["GitHub, IBM ACE<br/>IBM B2Bi, Entrio"]
+    end
+    SRC --> SYNC["ardoq-sync<br/>00, 06, 12, 18 UTC"]
+    SYNC --> PROD["Ardoq PROD<br/>priority 4"]
+    PROD -->|"only after PROD succeeds"| LOWER["Ardoq UAT 3, QA 2, DEV 1"]
+    SYNC --> UC["Unity Catalog Gold<br/>metric views, Genie spaces"]
+    PROD --> ARCH["Architects<br/>EA, SA, IA, DA"]
+    UC --> ARCH
+    ARCH --> ARB["ARB and C-suite"]
+    ARB -->|"approved design as a pull request"| GIT
+    ARB -->|"portfolio and dog-tag remediation"| SN
+    ARCH -->|"dog-tags in Terraform, Ansible, tags"| RUN
+```
+
+Nothing in the loop is edited in two places. A fact is changed where it
+originates (a source system or Git), the next sync carries it into every Ardoq
+environment and the canonical model, and the ARB and the C-suite read the
+result rather than a copy someone maintains.
+
+### 1.3 Quick navigation by role
+
+| You are | Read first | Then |
+|---|---|---|
+| Enterprise Architect (EA) | [2.2 What happens when](#22-what-happens-when-the-exact-matrix) and [4.1](#41-enterprise-architects-ea) | [3.4 Survivorship](#34-canonical-survivorship-who-wins-each-attribute), [5.7 CFO](#57-cfo-and-vp-finops-ea-and-ia) |
+| Solution Architect (SA) | [2.4 Safe modeling patterns](#24-the-three-safe-modeling-patterns-and-the-closed-loop-convergence-workflow) and [4.2](#42-solution-architects-sa) | [6. ARB](#6-architecture-review-board-operating-model-and-pre-flight-checklist), [7. Walkthrough](#7-end-to-end-worked-walkthrough-and-cheat-sheet) |
+| Infrastructure and Cloud Architect (IA) | [4.3](#43-infrastructure-and-cloud-architects-ia) | [2.3 Guardrail 4](#guardrail-4-automated-rogue-component-and-drift-monitoring), [5.4 CTO](#54-cto-sa-and-ia) |
+| Data Architect (DA) | [4.4](#44-data-architects-da) | [3.5 Identity](#35-identity-when-records-become-one-entity), [5.6 CDO](#56-cdo-da) |
+| ARB chair or member | [6. ARB operating model](#6-architecture-review-board-operating-model-and-pre-flight-checklist) | [2.2](#22-what-happens-when-the-exact-matrix), [5.2 Genie](#52-genie-spaces-and-their-guardrails) |
+| Product Owner (PO) or Business Owner (BO) | [5.8 Product Owners and Business Owners](#58-product-owners-and-business-owners) | [5.2 Genie](#52-genie-spaces-and-their-guardrails), [6.2 Pre-ARB checklist](#62-mandatory-pre-arb-automated-checklist) |
+| Ardoq administrator | [2.3 Guardrails](#23-keeping-ardoq-clean-when-architects-do-not-always-follow-directions) | [3.2 Metamodels](#32-csdm-50-classes-and-workspace-metamodels), [Runbook 17](ardoq_sync_runbooks.md#runbook-17-orphaned-components-and-deletion-records) |
+| Executive sponsor | [5. C-suite playbook](#5-c-suite-architectural-insights-playbook) | [1.2 The closed loop](#12-the-closed-loop) |
+
+---
+
+## 2. Keeping Ardoq Mainline Evergreen as Sources Change
+
+This is the section every architect must know. The sync owns the fifteen
+workspaces it writes; knowing exactly what it overwrites, preserves, re-creates
+and deletes is what keeps your work from being lost and the model from rotting.
+
+### 2.1 How the 6-hour sync reconciles mainline
+
+**Schedule.** The Databricks sync job runs `--operation scheduled` at 00, 06,
+12 and 18 UTC (`quartz_cron_expression = "0 0 0,6,12,18 * * ?"` in
+`infra/terraform/databricks.tf`), one run at a time, with requests from the
+control-plane API queued behind it. Each scheduled cycle backs up every
+workspace first and then syncs every enabled source (`run_scheduled` in
+`src/ardoq_sync/main.py`); a failed backup is logged and does not stop the sync.
+
+**Promotion order.** `ArdoqMultiClient` (`src/ardoq_sync/sync/multi_client.py`)
+holds one client per configured environment, highest priority first:
+
+| Environment | Priority | Role | When it is pushed | If it fails |
+|---|---|---|---|---|
+| PROD | 4 | Primary, authoritative | First and alone | The run fails (`FATAL: Primary sync to PROD failed`) |
+| UAT | 3 | Secondary | Only after PROD succeeded, in parallel with the other secondaries | Tried 3 times (`SECONDARY_SYNC_ATTEMPTS`), then `DRIFT ALERT` and `drifted` in `v_environments`; the run carries on |
+| QA | 2 | Secondary | As UAT | As UAT |
+| DEV | 1 | Secondary | As UAT | As UAT |
+
+The priorities come from `ENVIRONMENT_PRIORITIES` (`production=4`, `uat=3`,
+`qa=2`, `development=1`) in `scripts/_bootstrap_validators.py`, which
+`scripts/_bootstrap_fields.py` uses to name each environment's settings. The
+model aligner reads existing components from PROD only, so orphans are found in
+PROD and deleted by name in every environment; each environment validates a push
+against its own workspace metamodel and resolves links against its own
+component IDs.
+
+**Workspace routing.** Each Ardoq organisation generates its own workspace IDs.
+The sync always speaks of a workspace by its configured ID (for example
+`ARDOQ_WORKSPACE_ID`), and each environment's client resolves it to that
+environment's own ID, `<NAMED_VALUE>_<priority>` (for example
+`SERVICENOW_ARDOQ_WORKSPACE_ID_3` in UAT), when one is set
+([ADR 0018](adr/0018-ardoq-environments-own-workspace-ids-and-published-governance-data.md)).
+
+**Field checks.** Before each push, each environment's client reads the
+workspace context (`GET /api/v2/workspaces/{id}/context`) once per run
+(`fetch_workspace_fields` in `src/ardoq_sync/sync/client.py`, parsed by
+`src/ardoq_sync/sync/field_model.py`): which custom fields each component type
+may carry, and which of them are calculated or read-only. When it cannot be read,
+fields are sent unchecked, nothing is emptied, and the built-in default
+`ATTRIBUTE_REGISTRY` entries are held back until a workspace model confirms them.
+A field only a built-in default maps to is emptied only on the components of a
+source that carries it, so a `Location` or `Vendor` kept by hand on another
+component stays as it is. A cloud, VMware or Ansible resource carries its tags:
+a tag named for a portfolio or cost key (`business_unit`, `department`,
+`environment`, `application_criticality`, `data_sensitivity`, `cost_center`
+or a TBM placement) fills its field and empties it when the tag is removed; a
+tag named for another key fills its field but never empties it (ADR 0031).
+
+**Component identity.** Every component is an Ardoq Batch API v2 upsert matched
+on `{"rootWorkspace": workspace_id, "name": node.name}`
+(`ArdoqModelMapper._build_component_op` in `src/ardoq_sync/sync/mapper.py`).
+Before the push, nodes of one tree that share a name are renamed to
+`<name> (<parent's name>)`, with a short digest when that is still not unique
+(`qualify_duplicate_names`). The name is therefore the identity: rename
+something at its source and Ardoq gets a new component.
+
+**Provenance.** Every synced component's `description` ends with the line
+`Source: <source> | Type: <resource_type>`. `owner_of(description)` in
+`src/ardoq_sync/sync/client.py` reads the last such line to decide which source
+owns a component. Everything about orphan deletion follows from that one line.
+
+**What one push writes on each component.** Ardoq's own keys sit in the body;
+every field goes in its `customFields` object, as Ardoq's Batch API takes custom
+fields ([ADR 0024](adr/0024-ardoq-custom-fields-checked-against-the-workspace-model.md)):
+
+| Field | Written | Note |
+|---|---|---|
+| `name` | Always | The match key |
+| `typeId` | Always | From `TYPE_REGISTRY`, validated against the live workspace metamodel |
+| `description` | Always | The source description plus the provenance line |
+| `parent` | When the node's parent is in the same tree | The `Contains` reference is upserted with it |
+| Every `ATTRIBUTE_REGISTRY` field the source has a value for | Where the component's type holds the field in the workspace model | A field the type lacks, or holds calculated or read-only, is left out and named in a warning |
+| A sync-owned field the source no longer supplies | Sent empty (null) where the type holds it | Behind `feature.clear_unsourced_fields.enabled` (default on); only when the workspace context could be read |
+| `Survey_Owner_Email` | When `Owner`, `OwnerEmail` or `tags.Owner` is a valid e-mail address; emptied when none is | |
+| `Inherent_Risk_Score`, `Residual_Risk_Score` | Always | 3, 2 or 1 from `Application_Criticality` and `Data_Sensitivity`; the residual score is a baseline an Ardoq calculated field may override |
+| `RESERVED_PAYLOAD_KEYS` (`rootWorkspace`, `typeId`, `name`, `description`, `parent`) | Never from a registry | A registry entry that names one is dropped with a warning |
+| `SURVEY_ANSWER_FIELDS` (`Business_Criticality`, `Data_Classification`, `DR_Plan_Verified`, `Architecture_Notes`) | Never | Stripped even when a registry maps onto them |
+
+**References.** The tree push upserts the references a tree declares
+(`Contains` for parents, `Connects` for connections, typed relationships and
+`ConformsTo` for pattern bindings), matched on source, target and type. It never
+deletes a reference. Only the cross-workspace link reconcilers delete
+references, and only of their own dedicated numeric types
+([2.2, case 7](#case-7-an-architect-draws-a-manual-reference-and-merges-it-to-mainline)).
+
+### 2.2 What happens when: the exact matrix
+
+`ardoq-sync` writes only the configured mainline workspace IDs of
+`WORKSPACES` (`scripts/_bootstrap_fields.py`) and their per-environment routes;
+it never reads or writes an Ardoq Scenario. What it does to mainline is decided
+by the upsert key, the provenance line, `SURVEY_ANSWER_FIELDS` and the link
+reconcilers. The defaults assumed below are `feature.model_aligner.enabled` and
+`feature.aligner_orphan_deletion.enabled` on (both default on).
+
+| # | Situation | Result on the next sync | Mechanism |
+|---|---|---|---|
+| 1 | Modeling inside an open, unmerged Ardoq Scenario | **Never touched or overwritten** | The sync addresses only mainline workspace IDs |
+| 2 | Editing a mapped field, `typeId`, `parent` or `description` of a synced component (same `name`) and merging it to mainline | **Overwritten** back to the source's values, or **emptied** where the source supplies none | Upsert on `(rootWorkspace, name)` rewrites every field the sync owns |
+| 3 | Updating `SURVEY_ANSWER_FIELDS` or an unmapped custom field of a synced component | **Preserved** | The mapper strips survey fields; the upsert omits unmapped fields |
+| 4 | Deleting a synced component or a managed cross-workspace reference and merging it to mainline | **Re-created** | The tree is re-upserted; the link reconcilers re-create declared links |
+| 5 | Renaming a synced component and merging it to mainline | **A duplicate for 7 days, then the renamed copy is deleted** | The original name is re-created; the renamed copy is an orphan of its source (`GC_STALE_DAYS_LIMIT = 7`) |
+| 6 | Creating a brand-new component by hand in a synced workspace (no provenance line) | **Neither overwritten nor deleted**; it lingers | `owner_of` returns `None`, so `_remove_own_orphans` never deletes it |
+| 7 | Drawing a manual reference and merging it to mainline | **Deleted** if it uses one of the 7 managed numeric reference types and the conditions below hold; **kept** otherwise | `CrossWorkspaceLinkReconciler` makes each managed type equal what the sources declare |
+
+#### Case 1: modeling inside an open Ardoq Scenario (unmerged)
+
+- **Result:** never touched or overwritten by `ardoq-sync`.
+- **Why:** every operation the sync sends names a configured mainline workspace
+  ID from `WORKSPACES`, resolved per environment; reads go to the same IDs. A
+  Scenario is Ardoq's own branch of the model, so its edits stay out of what the
+  sync reads and writes until someone merges them.
+- **Operational note:** mainline keeps changing every six hours while your
+  Scenario stays as you left it. Before the ARB compares the two, bring the
+  Scenario up to date with Ardoq's own scenario tools (Ardoq behaviour; confirm
+  in your organisation).
+
+#### Case 2: editing mapped fields, `typeId`, `parent` or `description` of a synced component and merging it
+
+- **Result:** overwritten on the next sync, back to the source's values.
+- **Why:** `ArdoqModelMapper._build_component_op` upserts on
+  `{"rootWorkspace": workspace_id, "name": node.name}` and sends `typeId`, the
+  `description` with its `Source: <source> | Type: <resource_type>` line,
+  `parent` (when the parent is in the tree), `Inherent_Risk_Score`,
+  `Residual_Risk_Score`, `Survey_Owner_Email` when an owner e-mail is found, and
+  every `ATTRIBUTE_REGISTRY` field the source has a value for, all in
+  `customFields`: with the default mappings `ServiceNow_SysID`, `Dog_Tag_APM`,
+  `Dog_Tag_TRMP`, `CSDM_Class`, `CSDM_Domain`, `CSDM_Lifecycle_Stage`,
+  `CSDM_Lifecycle_Status`, `TBM_Cost_Pool`, `TBM_Tower`, `TBM_Sub_Tower`,
+  `Cost_Center`, `CALM_Unique_ID` and, for AI systems (ADR 0030), `AI_Risk_Tier`,
+  `AI_Approval_Status`, `AI_Model_Family`, `AI_Hosting_Type`, `AI_System_ID` and
+  `AI_Asset_Kind`, and whatever else the published registry maps, such as
+  `data_quality_score`, `data_quality_status` and `missing_required_fields`.
+- **Operational notes:**
+  - Every field the sync owns (each `ATTRIBUTE_REGISTRY` target,
+    `Survey_Owner_Email` and the two risk scores) that the component's type holds
+    and the source no longer supplies is sent empty, so an edit to such a field is
+    erased on the next sync even when the source has no value for it
+    (`ArdoqModelMapper.owned_fields` in `src/ardoq_sync/sync/mapper.py`; the
+    flag `feature.clear_unsourced_fields.enabled` turns this off).
+  - A published `ATTRIBUTE_REGISTRY` is merged over the built-in default
+    mappings, its own entries winning (`RegistryManager.merged_attributes` in
+    `src/ardoq_sync/registries.py`). A default mapping's field is published only
+    where the workspace model has it.
+  - The fix for a wrong value is at its source: ServiceNow for CSDM and TBM
+    fields, the resource's tags for the dog-tag and owner, Git for architecture
+    fields.
+
+#### Case 3: updating `SURVEY_ANSWER_FIELDS` or unmapped custom fields
+
+- **Result:** preserved across every resync.
+- **Why:** `ArdoqModelMapper` removes `SURVEY_ANSWER_FIELDS`
+  (`Business_Criticality`, `Data_Classification`, `DR_Plan_Verified`,
+  `Architecture_Notes`) from every upsert, even when someone adds them to
+  `ATTRIBUTE_REGISTRY`, and warns that "the answers people gave stay"; they are
+  never sent, not even empty. A field that no registry entry maps is never in
+  the payload either, so the upsert leaves it as it is. This rests on Ardoq
+  changing only the custom fields an upsert names, which the live contract check
+  `tests/test_contract_ardoq.py` confirms against a tenant (ADR 0024).
+- **Operational note:** human attestations collected through Ardoq Surveys and
+  Broadcasts (ARDOQ-912, ARDOQ-918) are therefore durable on mainline. Keep
+  human-owned facts in these fields, and never map a source attribute onto one.
+
+#### Case 4: deleting a synced component or a managed reference and merging it
+
+- **Result:** re-created on the next sync.
+- **Why:** `ModelAligner.align_workspace` (`src/ardoq_sync/sync/aligner.py`)
+  re-upserts every node of the source's tree, with the references the tree
+  declares. `CrossWorkspaceLinkReconciler` (`src/ardoq_sync/sync/link_reconciler.py`)
+  and `ServiceNowLinks` (`src/ardoq_sync/sync/servicenow_links.py`) re-create
+  every declared link of the seven managed numeric reference types, in every
+  environment, when that link kind is enabled:
+
+| # | Named value (numeric type) | Description | From workspace | To workspace | Enabled by (default off) |
+|---|---|---|---|---|---|
+| 1 | `ARCHITECTURE_REPOSITORY_REFERENCE_TYPE` | `Implemented by repository` | `architecture` element | `github` repository | `feature.architecture_repository_links.enabled` |
+| 2 | `ARCHITECTURE_THREAT_MODEL_REFERENCE_TYPE` | `Threat-modelled by` | `architecture` element | `iriusrisk` component | `feature.architecture_threat_model_links.enabled` |
+| 3 | `ARCHITECTURE_RUNTIME_REFERENCE_TYPE` | `Realized by runtime resource` | `architecture` deployment or infrastructure node | `azure`, `aws`, `gcp`, `oci` or `vmware` resource | `feature.architecture_runtime_links.enabled` |
+| 4 | `THREAT_ENGINE_REFERENCE_TYPE` | `Threatens` | `iriusrisk` knowledge-base threat | cloud or VMware resource it matched | `feature.threat_engine_links.enabled` |
+| 5 | `SERVICENOW_DISCOVERY_RUNTIME_REFERENCE_TYPE` | `Discovered as` | `servicenow` Discovery CI | the cloud, VMware or Ansible component it names | `feature.servicenow_runtime_links.enabled` |
+| 6 | `SERVICENOW_DOG_TAG_APP_REFERENCE_TYPE` | `Supported by` | `servicenow` Business Application (`APMnnnnn`) | every pushed component whose dog-tag names it | `feature.dog_tag_links.enabled` |
+| 7 | `SERVICENOW_DOG_TAG_TECH_PRODUCT_REFERENCE_TYPE` | `Standardized on` | `servicenow` Technology Product (`TRMPnnnnn`) | every pushed component whose dog-tag names it | `feature.dog_tag_links.enabled` |
+
+- **Operational notes:**
+  - A re-created component is a new Ardoq component with a new ID. References
+    people drew to the deleted one, and its Survey answers, do not come back.
+  - Each link kind also needs its numeric type configured; a flag that is on
+    without its type is logged and skipped.
+  - The three ServiceNow kinds (`Discovered as`, `Supported by`,
+    `Standardized on`) all start in the ServiceNow workspace, so their
+    reference types need exist only in that workspace's model (ARDOQ-809).
+
+#### Case 5: renaming a synced component and merging it
+
+- **Result:** a duplicate for 7 days, then the renamed copy is deleted.
+- **Why:** because the upsert matches on `(rootWorkspace, name)`, the next sync
+  finds no component of the source's name and creates one. The renamed copy
+  still ends with `Source: <source> | Type: <type>`, so
+  `ModelAligner._remove_own_orphans` counts it as the source's own, marks it as
+  an orphan and, once it has been missing for 7 days (`GC_STALE_DAYS_LIMIT = 7`
+  in `src/ardoq_sync/sync/lifecycle.py`), deletes it in every environment,
+  audited as `ardoq.component.deleted` with `reason=orphan`.
+- **The circuit breaker:** if more than 20% (`GC_SAFETY_THRESHOLD_PERCENT = 0.20`)
+  of a source's own unmarked components go missing in one run, nothing is
+  deleted and `aligner.deletion_breaker.tripped` is audited. A mass rename trips
+  it on every run until an operator accepts the removal with
+  `--operation accept_orphans` ([Runbook 17](ardoq_sync_runbooks.md#runbook-17-orphaned-components-and-deletion-records)).
+- **Operational notes:**
+  - The renamed copy is not updated during its 7 days; it shows stale values.
+  - References and Survey answers on the renamed copy are lost with it.
+  - If someone also removes the provenance line from the copy's description, it
+    becomes a rogue component (case 6) and is never deleted.
+  - The same mechanism applies to a rename at the source: renaming an element in
+    Git or a record in ServiceNow re-creates the component, and the old one is
+    deleted 7 days later.
+  - **The exception: a FINOS CALM element.** An element read from CALM carries
+    its `unique-id` in `CALM_Unique_ID`. Before the upsert, each environment
+    renames in place, by its own component ID, the component that carries that
+    `unique-id` under its old name (`src/ardoq_sync/sync/calm_identity.py`),
+    so its references, Survey answers and Scenarios stay. It does so only when
+    the workspace's field model can be read and lists `CALM_Unique_ID` as a
+    writable field of the component's type, exactly one component of the source
+    carries the `unique-id`, and no other component of the workspace holds the
+    new name once the run's renames are made. Renames go in one batch, so a
+    chain or a swap of names keeps every component. A component of the source
+    whose `unique-id` the model dropped, and which holds the new name, takes the
+    element's old name in exchange and ages out under it. Otherwise the rename
+    behaves as above. Each rename is audited as `ardoq.calm.renamed`. A
+    component of another source, or one made by hand, that carries the
+    `unique-id` is left alone and audited as `ardoq.calm.foreign_carrier`; a
+    component of the source that carries another `unique-id` and keeps the
+    name is taken over by the upsert and audited as
+    `ardoq.calm.name_taken_over`. Add the field to the Architecture-as-Code
+    workspace's component types to turn this on.
+  - **If the rename request fails** in the primary environment, or a rename is
+    pending that cannot be planned because the workspace's field model cannot
+    be read, the workspace's tree is not pushed that run and
+    `aligner.calm_rename.failed` is audited: the rename may have been made, and
+    a push by name could then create a second component. The next run plans the
+    rename again. The old name stays marked as an orphan even when a push after
+    a rename fails or the deletion breaker trips. A failure that persists holds
+    the workspace's sync; removing `CALM_Unique_ID` from the component types
+    turns renaming off and lets the push go on by name. Removing
+    `calm_unique_id` from the published attribute registry does not: the
+    default mapping is merged back in.
+
+#### Case 6: creating a brand-new component by hand in a synced workspace
+
+- **Result:** neither overwritten nor deleted. It lingers indefinitely as an
+  un-backed rogue component. A source that later emits a node with exactly the
+  same name does not take it over: the node is pushed as `<name> (<source>)`
+  instead, and the hand-made component keeps its name, fields and references.
+- **Why:** `component_owner(description)` returns `None` when a description has
+  no `Source: <source> | Type: <type>` line (or the older `Synced from <source>`
+  line of the flat catalogue). `ModelAligner._log_orphans` logs
+  `Workspace '<id>': N orphaned component(s) found` on every run, but
+  `_remove_own_orphans` deletes only components whose owner is the source being
+  synced (or a retired source), never one whose owner is `None`. An upsert
+  matches on the name, so `ModelAligner._avoid_foreign_names` renames, before
+  the push, every node whose name a component of another source or a hand-made
+  one already holds; the run log names them and `aligner.foreign_names.qualified`
+  is audited with their count. Two architects' copies of one system therefore
+  show up as two components to reconcile, not as one silently rewritten.
+- **Call-out:** relying on connector overwrites alone will **not** clean up
+  rogue, manually created components if architects merge Scenarios into
+  connector-owned workspaces. They accumulate, they look authoritative, and
+  nothing removes them. [Guardrail 2](#guardrail-2-enforce-mainline-read-only-and-scenario-only-rbac-on-all-15-synced-workspaces)
+  prevents them; [Guardrail 4](#guardrail-4-automated-rogue-component-and-drift-monitoring) finds them.
+- **Never** paste a `Source: ... | Type: ...` line into a hand-made component:
+  it then belongs to that source and is deleted 7 days later.
+
+#### Case 7: an architect draws a manual reference and merges it to mainline
+
+- **Result:** deleted on the next sync if it uses one of the seven managed
+  numeric reference types above; kept if it uses an intra-workspace type
+  (`Contains`, `Connects`, `ConformsTo`) or any other reference type.
+- **Why:** each managed type is reconciled by
+  `ArdoqClient.reconcile_cross_workspace_links` (`src/ardoq_sync/sync/client.py`),
+  which makes the references of that type equal the links the sources declare
+  and deletes the rest. A manual reference of a managed type is stale when all
+  of these hold, and kept otherwise:
+  1. its link kind is enabled and its numeric type configured;
+  2. it starts in that kind's source workspace (the "From workspace" column);
+  3. its target is a component that kind manages: for repository and
+     threat-model links, any component of the GitHub repository or IriusRisk
+     component type in the target workspace; for the other five kinds, a
+     component pushed by a source whose tree this run pushed;
+  4. every declaration of that kind for that target workspace resolved in this
+     run; an unresolved one stops every stale deletion there.
+- **Operational note:** the tree push never deletes a reference, so a manual
+  `Contains` or `Connects` stays until one of its ends is deleted. Use the
+  managed types for nothing but the sync: Ardoq administrators create them as
+  dedicated numeric types, and the bootstrap refuses two link settings that
+  share a type (ARDOQ-802).
+
+### 2.3 Keeping Ardoq clean when architects do not always follow directions
+
+Written instructions are not enough at enterprise scale. Hundreds of people
+edit the model, Scenarios get merged in a hurry, and a rogue component looks
+exactly like a real one. The four guardrails below make the wrong action hard
+or impossible, so the right one does not depend on everyone remembering this
+guide. They are Ardoq configuration (EPIC-08, ARDOQ-801 to ARDOQ-809) plus the
+platform's own monitoring.
+
+#### Guardrail 1: lock workspace metamodels strictly
+
+- Configure each of the 15 workspaces so its metamodel permits only the
+  component types, directed reference types (valid source type to target type
+  pairs) and custom fields mapped for that workspace in `TYPE_REGISTRY` and
+  `ATTRIBUTE_REGISTRY` (defaults `DEFAULT_TYPE_REGISTRY` and
+  `DEFAULT_ATTRIBUTE_REGISTRY` in `src/ardoq_sync/registries.py`; the full list
+  per workspace is in [3.2](#32-csdm-50-classes-and-workspace-metamodels)).
+- A Scenario edits the same workspaces, under their models, so a locked
+  metamodel stops ad-hoc types (an AWS compute node in `collibra`, an unapproved
+  reference direction) inside Scenarios too (Ardoq behaviour; confirm in your
+  organisation).
+- The sync holds itself to the same models. Before every push,
+  `ArdoqClient.push_qualified_tree` fetches the target workspace metamodel and
+  `ArdoqModelMapper.set_metamodel` indexes its component types. A node no
+  registry key maps takes `ARDOQ_COMPONENT_TYPE_ID`; a mapped type missing from
+  the workspace model falls back to `ARDOQ_FALLBACK_COMPONENT_TYPE_ID` with the
+  warning `not in target workspace metamodel`. Keeping the EPIC-08 metamodels and
+  the published `TYPE_REGISTRY` aligned (ARDOQ-808) means that warning never
+  appears, for human Scenarios and automated pushes alike.
+- Fields are held to the model the same way: the client reads the workspace
+  context and the mapper publishes a field only where the component's type holds
+  it, warning `not writable fields of their component type` for any other. A
+  field missing from a type's model is therefore not published at all, so the
+  warning is the signal to add it to the metamodel (ARDOQ-807).
+
+#### Guardrail 2: enforce mainline read-only and Scenario-only RBAC on all 15 synced workspaces
+
+- Grant Writer or Administrator on the 15 synced mainline workspaces only to the
+  `ardoq-sync` service account whose tokens are `ARDOQ_API_TOKEN_4`,
+  `ARDOQ_API_TOKEN_3`, `ARDOQ_API_TOKEN_2` and `ARDOQ_API_TOKEN_1`.
+- Grant human architect groups Reader on mainline plus the right to create and
+  contribute to Scenarios, with merging a Scenario into mainline disabled for
+  the 15 connector-owned workspaces: `default`, `architecture`, `servicenow`,
+  `azure`, `aws`, `gcp`, `oci`, `vmware`, `ansible`, `github`, `collibra`, `ace`,
+  `b2bi`, `iriusrisk` and `lucidchart`. Merging writes to mainline, so Reader on mainline
+  should prevent it; confirm with your Ardoq administrator how your
+  organisation's permission model enforces this.
+- Ardoq Surveys and Broadcasts are answered through their own respondent
+  permissions, so owners and architects can still update
+  `SURVEY_ANSWER_FIELDS` (`Business_Criticality`, `Data_Classification`,
+  `DR_Plan_Verified`, `Architecture_Notes`) without mainline write access
+  (ARDOQ-912). Configure the surveys so, and verify it before you remove write
+  access.
+- With this guardrail in place, cases 2, 4, 5, 6 and 7 of the matrix cannot
+  happen by accident.
+
+#### Guardrail 3: an optional 16th human-authored Strategy workspace
+
+- If Enterprise Architects need to author purely strategic objects (Business
+  Capability, Value Stream, Strategic Initiative, Architecture Principle) in
+  Ardoq rather than in ServiceNow (`cmdb_ci_business_capability`, which the
+  ServiceNow connector reads by default) or in Git, isolate them in a separate
+  15th workspace that no connector writes, with its own locked strategic
+  metamodel.
+- Allow Scenario merges only in that workspace. Link outbound from it with
+  reference types the sync does not manage (for example `Realized by` or
+  `Invests in`) to synced Business Applications in `servicenow` and Context
+  elements in `architecture`, so the 15 synced workspaces stay entirely
+  machine-reconciled.
+- The sync never reads or writes the 15th workspace, so nothing there is
+  overwritten or deleted. One caveat: a link to a synced component is lost when
+  that component is re-created (a rename at the source, case 4 or case 5), so
+  link to components whose names are stable, such as ServiceNow Business
+  Applications.
+
+#### Guardrail 4: automated rogue-component and drift monitoring
+
+- **Rogue components.** Alert in Cribl or the platform logs on the
+  `ModelAligner` warning `orphaned component(s) found`. A count that rises
+  without a source change is an out-of-band mainline edit, usually a hand-made
+  component (case 6). An Ardoq report over the 15 synced workspaces for
+  components whose description lacks `| Type:` lists them.
+- **Deletions and breakers.** Alert on the audit events
+  `aligner.deletion_breaker.tripped`, `aligner.orphans.marked` and
+  `ardoq.component.deleted`; `breaker_trips` in `mv_platform_sync_slo` counts
+  the source runs whose deletion breaker held back deletions.
+- **Link health.** `cross_workspace_links.reconciled` is audited for every link
+  kind with created, deleted and unresolved counts; unresolved links also count
+  in the run's signed data quality evidence (`v_evidence_data_quality`).
+- **Drift.** Run `ardoq-sync --drift --fail-on-drift` after each sync. It
+  compares the declared runtime bindings with the discovered inventory and exits
+  `3` on `phantom` (declared, not running), `shadow` (running, not declared) or
+  `configuration` drift, or any high `resiliency` finding. Each finding lands in
+  `v_evidence_drift_findings` ([Runbook 14](ardoq_sync_runbooks.md#runbook-14-architecture-drift-detection)).
+
+### 2.4 The three safe modeling patterns and the closed-loop convergence workflow
+
+Architects model target, transitional and as-is architecture in three places,
+each for what it is good at. Mainline then converges by itself as reality
+changes.
+
+**Pattern A: visual design and stakeholder collaboration in Ardoq Scenarios.**
+Branch the relevant workspaces into a Scenario to model target states, compare
+options and run dependency and blast-radius analysis for the ARB. A Scenario is
+a workbench, not a delivery mechanism: never merge Scenario edits into the 15
+synced mainlines. Its outcome is a decision and a pull request.
+
+**Pattern B: authoritative target and as-designed architecture in Git.**
+Graduate an ARB-approved design by opening a pull request to the modular C4
+repository (`01-context/` to `10-standards/`, plus `policies/`), validated against
+`examples/architecture-repository/.schema/architecture-v2.schema.json`. Declare
+`implementsPattern` on the Context or Container element, `repositories`
+(GitHub `owner/name`), `threatModelComponents` (IriusRisk `project` and
+`component`) and `runtime` bindings (`azure`, `aws`, `gcp`, `oci` or `vmware`)
+on deployment and infrastructure nodes, and the dog-tag in `fields`. Once
+merged, the next sync publishes it to the `architecture` workspace. Until the
+resources exist, `ardoq-sync --drift` reports each unbuilt runtime binding as
+`phantom` drift, which is a live delivery burndown.
+
+**Pattern C: automatic mainline convergence through ServiceNow and the
+dog-tag.** Register the Business Application in `cmdb_ci_business_app`
+(`APMnnnnn`) and the Technology Product in `sn_tech_product` (`TRMPnnnnn`), and
+apply the dog-tag in Terraform, Ansible, cloud tags, vSphere tags, GitHub topics
+and middleware fields. As delivery teams deploy, the 6-hour sync discovers the
+resources, stamps their CSDM 5.0 class, links them (`Supported by`,
+`Standardized on`, `Discovered as`, `Implemented by repository`,
+`Threat-modelled by`, `Realized by runtime resource`), allocates their
+Apptio and Cloudability cost (`vw_fact_entity_finops_current`) and drives
+`phantom`, `shadow`, `configuration` and `resiliency` drift to zero. Then close
+or archive the Scenario.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant ARC as Architect
+    participant SC as Ardoq Scenario
+    participant ARB as ARB
+    participant GIT as Git C4 repository
+    participant SN as ServiceNow CMDB
+    participant IAC as Terraform and Ansible
+    participant SYNC as ardoq-sync every 6 hours
+    participant ML as Ardoq mainline PROD then UAT QA DEV
+    ARC->>SC: Branch the synced workspaces and model the target state
+    ARC->>ARB: Present options with blast radius and Genie evidence
+    ARB-->>ARC: Approve, with conditions or exceptions
+    ARC->>SN: Register APMnnnnn and TRMPnnnnn
+    ARC->>GIT: Pull request with C4 YAML, implementsPattern and runtime bindings
+    GIT->>GIT: Seven policy rules, risk link and exposure check
+    GIT-->>ARC: Merge to main
+    SYNC->>ML: Publish the architecture tree
+    Note over SYNC,ML: The drift check reports unbuilt bindings as phantom drift
+    ARC->>IAC: Provision with the dog-tag on every resource
+    SYNC->>ML: Discover resources, stamp CSDM, reconcile the managed links
+    SYNC->>ML: Allocate TBM cost and score data quality
+    Note over SYNC,ML: Phantom, shadow, configuration and resiliency drift reach zero
+    ARC->>SC: Close or archive the Scenario without merging it
+```
+
+---
+
+## 3. The 15-Workspace Ownership, CSDM 5.0, Survivorship and Metamodel Matrix
+
+### 3.1 Ownership and source of truth
+
+Each workspace's configured ID is the named value below; an environment whose
+Ardoq organisation uses a different ID sets `<named value>_4` (PROD), `_3`
+(UAT), `_2` (QA) or `_1` (DEV). All 15 come from `WORKSPACES` in
+`scripts/_bootstrap_fields.py`. IriusRisk, Lucidchart and Architecture-as-Code
+fall back to `default` when their own ID is blank; the other connectors are not
+created without their own workspace ID.
+
+| Workspace key | APIM named value | Source and connector flag | Primary owner | Consuming disciplines | Where changes must originate |
+|---|---|---|---|---|---|
+| `default` | `ARDOQ_WORKSPACE_ID` | `Entrio`, `connector.entrio.enabled` (default on) | EA | SA, DA, business owners | The Entrio catalogue |
+| `architecture` | `ARCHITECTURE_AS_CODE_ARDOQ_WORKSPACE_ID` | `ArchitectureAsCode`, `connector.architecture_as_code.enabled`; GTI and Sentinel intelligence is published here ([ADR 0002](adr/0002-threat-intel-in-the-architecture-workspace.md)) | SA (EA for context, patterns and `10-standards/`) | IA, DA, ARB | Pull requests to the Git C4 repository |
+| `azure` | `AZURE_ARDOQ_WORKSPACE_ID` | `Azure`, `connector.azure.enabled` (default on) | IA | SA, DA, CISO | Azure, through Terraform and tags |
+| `aws` | `AWS_ARDOQ_WORKSPACE_ID` | `AWS`, `connector.aws.enabled` | IA | SA, DA, CISO | AWS, through Terraform and tags |
+| `gcp` | `GCP_ARDOQ_WORKSPACE_ID` | `GCP`, `connector.gcp.enabled` | IA | SA, DA, CISO | GCP, through Terraform and labels |
+| `oci` | `OCI_ARDOQ_WORKSPACE_ID` | `OCI`, `connector.oci.enabled` | IA | SA, DA, CISO | OCI, through Terraform and freeform or defined tags |
+| `vmware` | `VMWARE_ARDOQ_WORKSPACE_ID` | `VMware`, `connector.vmware.enabled` | IA | SA, CISO | vCenter, through vSphere tags |
+| `github` | `GITHUB_ARDOQ_WORKSPACE_ID` | `GitHub`, `connector.github.enabled` | SA | IA, CISO | GitHub repositories, topics and custom properties |
+| `collibra` | `COLLIBRA_ARDOQ_WORKSPACE_ID` | `Collibra`, `connector.collibra.enabled` | DA | SA, CDO | Collibra |
+| `ace` | `ACE_ARDOQ_WORKSPACE_ID` | `IBM_ACE`, `connector.ibm_ace.enabled` | SA (integration) | IA, DA | IBM App Connect Enterprise |
+| `b2bi` | `B2BI_ARDOQ_WORKSPACE_ID` | `IBM_B2BI`, `connector.b2bi.enabled` | SA (integration) | DA, CISO | IBM Sterling B2Bi |
+| `ansible` | `ANSIBLE_ARDOQ_WORKSPACE_ID` | `Ansible`, `connector.ansible.enabled` | IA | SA | AWX inventories, groups and host variables |
+| `iriusrisk` | `IRIUSRISK_ARDOQ_WORKSPACE_ID` | `IriusRisk` and `IriusRiskLibrary`, `connector.iriusrisk.enabled` | SA (security architecture) | IA, CISO | IriusRisk projects in `IRIUSRISK_PROJECTS`; the knowledge base by `--migrate-iriusrisk` |
+| `servicenow` | `SERVICENOW_ARDOQ_WORKSPACE_ID` | `ServiceNow`, `connector.servicenow.enabled` | EA (portfolio) and IA (Discovery CIs) | All, CFO | ServiceNow CMDB |
+| `lucidchart` | `LUCIDCHART_ARDOQ_WORKSPACE_ID` | `Lucidchart`, `connector.lucidchart.enabled`; a static Lucid API key (`LUCIDCHART_API_KEY`, `DocumentReadonly` grant) whose owner's access is the scope | SA (drawings) | EA, IA, ARB | Lucidchart documents; C4 shapes declare `c4_level`, owners and the dog-tag as shape custom data |
+
+Connectors other than Azure and Entrio default off; each is turned on by its
+flag once its settings are in API Management ([Configuration](ardoq_sync_config_management.md)).
+
+### 3.2 CSDM 5.0 classes and workspace metamodels
+
+`src/ardoq_sync/csdm.py` defines the five CSDM 5.0 domains and nineteen classes, four of them the AI
+classes of ServiceNow AI Control Tower (ADR 0030) and four the hardware, entitlement
+and subscription classes of ServiceNow HAM and SAM (ADR 0032):
+
+| CSDM 5.0 domain | Classes |
+|---|---|
+| Foundation | Technology Product Model, AI Product Model, Hardware Product Model |
+| Design and Planning | Business Capability, Business Application, Information Object |
+| Build and Integration | SDLC Component, AI Digital Asset, Software Entitlement, SaaS Subscription |
+| Service Delivery | Application Service, Technical Service, Technical Service Offering, Infrastructure CI, AI Function, AI Application, Hardware Asset |
+| Service Consumption | Business Service, Business Service Offering |
+
+ServiceNow records carry their own class. For every other source, the canonical
+model derives the class from the entity class (`ENTITY_CLASS_CSDM` in
+`src/ardoq_sync/canonical/csdm.py`), and the domain always from the class.
+
+| Workspace | Component types the connector emits, by depth (enforce these in the metamodel) | CSDM class the canonical model derives |
+|---|---|---|
+| `default` | Entrio `Application` (registry key `Entrio_Application_0`, default type `Business Application`) | None of its own: Entrio records are organisation-level; once `EXACT_DOG_TAG` joins one to its ServiceNow Business Application, the entity takes that class |
+| `architecture` | The six C4 levels (Context, Container, Component, Code, DeploymentNode, InfrastructureNode), `Reference Pattern` and `Pattern Building Block`, `Risk Register` and `Risk`, `Technology Catalogue` and `Technology Standard`, `Threat Intelligence` with `Vulnerability`, `Threat Actor`, `Intrusion Set`, `Campaign`, `Malware`, `Attack Technique` (ARDOQ-803) | Context: Business Application; Container: Application Service; Component and Code: SDLC Component; deployment and infrastructure nodes: Infrastructure CI; Technology Standard: Technology Product Model; risks and patterns: none |
+| `azure` | `Subscription` (0), `Region` (1), each resource under its lower-case Resource Graph type (2) | Resources: Infrastructure CI |
+| `aws` | `AWSAccount` (0), resource type and CloudFormation stack (1), resources such as `AWS-EC2-Instance` (2) | Resources: Infrastructure CI |
+| `gcp` | `GCPProject` (0), `GCPLocation` (1), each Cloud Asset (2) | Resources: Infrastructure CI |
+| `oci` | `OCITenancy` (0), `AvailabilityDomain` (1), each resource (2) | Resources: Infrastructure CI |
+| `vmware` | `VMwareDatacenter` (0), `VMwareCluster` or `VMwareStandaloneGroup` (1), `VMwareESXiHost`, `VMwareVirtualMachine`, `VMwareDatastore`, `VMwareNetwork` (2) | Resources: Infrastructure CI |
+| `github` | `GitHubOrganization` (0), `GitHubRepository` (1), `GitHubUser` (2), `ProgrammingLanguage` and `SoftwareLibrary` (3) | Repositories: SDLC Component |
+| `collibra` | `CollibraSystem` (0) with `CollibraDataset` (1); `CollibraCommunity` (0) with `CollibraDomain` (1); `Flows To` lineage as connections | `CollibraSystem`: Business Application; domains and data sets: Information Object |
+| `ace` | `IntegrationServer` (0), `ACEApplication` (1), `ACEMessageFlow` (2), `ACEMessageNode` (3) | Integration flows: Application Service |
+| `b2bi` | `B2BiAdapter`, `B2BiBusinessProcess`, `B2BiTradingPartner`, `B2BiDataMap` | Integration: Application Service |
+| `ansible` | `AWXInventory` (0), `AWXGroup` (1), `AWXHost` and `AWXJobTemplate` (2) | Hosts: Infrastructure CI |
+| `iriusrisk` | `IriusRiskProject` (0), `IriusRiskComponent` (1), `IriusRiskThreat` and `IriusRiskCountermeasure` (2); knowledge base `Threat`, `Weakness`, `Countermeasure` | None (threat models) |
+| `lucidchart` | `LucidchartDocument` (0, default type `Diagram`), `LucidchartPage` (1, `Diagram Page`), `LucidchartGroup` and `LucidchartShape` (2 and below, `Diagram Element` by the keys `Lucidchart_LucidchartShape` and `Lucidchart_LucidchartGroup`); a shape whose custom data declares `c4_level` can take a type of its own through `Lucidchart_<C4 level>`; lines as `Connects` | Shapes declared at a C4 level: that level's class, as in `architecture`; documents, pages and other shapes: none (`DIAGRAM`, `DIAGRAM_PAGE`, `DIAGRAM_ELEMENT`) |
+| `servicenow` | The CSDM classes, by `TYPE_REGISTRY` keys `ServiceNow_<resource type>_2`: `BusinessApplication`, `TechnologyProduct`, `BusinessServiceOffering`, `TechnicalServiceOffering` and each CI class (`cmdb_ci_business_capability`, `cmdb_ci_information_object`, `cmdb_ci_sdlc_component`, `cmdb_ci_service_discovered`, `cmdb_ci_service_auto`, `cmdb_ci_service_technical`, `cmdb_ci_service_business`, `cmdb_ci_vm_instance`, `cmdb_ci_server`, `cmdb_ci_linux_server`, `cmdb_ci_win_server`, `cmdb_ci_db_instance`, `cmdb_ci_storage_volume`, `cmdb_ci_appl`) (ARDOQ-809); with HAM or SAM on, `HardwareProductModel`, `HardwareAsset` (an asset that names no CI read in the run), `SoftwareEntitlement` and `SaaSSubscription` (ARDOQ-813, ADR 0032) | Its own, from `SERVICENOW_CLASS_CSDM` |
+
+Every workspace that receives a tree also needs `ARDOQ_COMPONENT_TYPE_ID` and
+`ARDOQ_FALLBACK_COMPONENT_TYPE_ID` in its model, the `Contains` and `Connects`
+reference types, and the fields of ARDOQ-807. The seven managed reference types
+of [case 4](#case-4-deleting-a-synced-component-or-a-managed-reference-and-merging-it)
+live in the workspace their links start from: `architecture`, `iriusrisk` and
+`servicenow`.
+
+The fields a workspace may hold come with built-in defaults for all fifteen
+workspaces (`DEFAULT_ATTRIBUTE_REGISTRY` in `src/ardoq_sync/default_registries.py`,
+ADR 0031), so a published `ATTRIBUTE_REGISTRY` names only what a tenant changes.
+A default field is still published only where the workspace context confirms the
+component type holds it and the API may write it (ADR 0024), and no default ever
+names one of the `SURVEY_ANSWER_FIELDS`. Run
+`python scripts/bootstrap_platform.py --config <file> --export-ardoq-blueprint` to
+write, for each workspace, the fields each component type should hold.
+
+| Group | Fields |
+|---|---|
+| Identity | `ServiceNow_SysID`, `Dog_Tag_APM`, `Dog_Tag_TRMP`, `CSDM_Class`, `CSDM_Domain`, `CSDM_Lifecycle_Stage`, `CSDM_Lifecycle_Status`, `CALM_Unique_ID`, `Serial_Number`, `FQDN`, `IP_Address` |
+| Portfolio | `Architecture_Type`, `Business_Unit`, `Department`, `Application_Criticality`, `Data_Sensitivity`, `Environment`, `Location`, `Operational_Status`, `Last_Discovered`, `Discovery_Source`, `Vendor`, `Version`, `Edition`, `CPE`, `End_Of_Life_Date`, `End_Of_Support_Date` |
+| Cost | `TBM_Cost_Pool`, `TBM_Tower`, `TBM_Sub_Tower`, `Cost_Center`, `TBM_Service_Category`, `TBM_Actual_Cost`, `TBM_Budget_Cost`, `TBM_Currency`, `TBM_Fiscal_Period` |
+| Architecture | `C4_Level`, `Technologies`, `Reference_Pattern_ID`, `Pattern_Role`, `Resiliency_Compliance_Status`, `Resiliency_Score`, `RTO_Minutes`, `Pattern_Version`, `Pattern_Category`, `Pattern_Cardinality`, `Allowed_C4_Levels`, `Allowed_Technologies`, `NFR_Tier`, `NFR_RTO_Minutes`, `NFR_RPO_Minutes`, `NFR_Multi_Zone`, `Policy_Violation_Count`, `Policy_Violations` |
+| Technology catalogue | `Technology_Status`, `Technology_CPE`, `Technology_Replacement`, `Technology_Owner`, `Technology_Catalog_Status`, `Technology_Product`, `Technology_Product_ID`, `Technology_Category`, `Technology_Vendor` |
+| Runtime binding | `Runtime_Provider`, `Runtime_Resource_ID`, `Runtime_Resource_Name`, `Runtime_Region` |
+| Risk register | `Risk_Category`, `Risk_Likelihood`, `Risk_Impact`, `Risk_Owner`, `Risk_Review_Cadence`, `Control_References`, `Exception_Reason`, `Exception_Expires`, `Exception_Approved_By` |
+| Threat intelligence and threat models | `Exploitation_State`, `Risk_Rating`, `Predicted_Risk_Rating`, `Exploit_Availability`, `TLP`, `Intel_Sources`, `Threat_State`, `Threat_Risk`, `Threat_Priority` |
+| Engineering and data quality | `Dependabot_Open_Alerts`, `Dependabot_Highest_Severity`, `Integration_Protocol`, `Data_Quality_Score`, `Data_Quality_Status`, `Missing_Required_Fields` |
+| AI (ADR 0030) | `AI_Risk_Tier`, `AI_Approval_Status`, `AI_Model_Family`, `AI_Hosting_Type`, `AI_System_ID`, `AI_Asset_Kind`, `AI_Guardrails_Required` and `AI_Human_In_The_Loop` (checkboxes), `Declared_AIGF_Controls` |
+| Hardware assets, HAM (ADR 0032) | `Asset_Tag`, `Asset_Lifecycle_State`, `Warranty_Expiration_Date`, `Lease_End_Date`, `Model_Number`; with HAM or SAM, `End_Of_Extended_Support_Date` |
+| Software licences, SAM (ADR 0032) | `Installed_Software_Count`, `EOL_Software`, `Entitlement_ID`, `License_Number`, `License_Metric`, `License_Cost`, `Purchase_Date`, `Purchased_Rights`, `License_Compliance_Status`, `Unlicensed_Installs`, `True_Up_Cost`, `Reclamation_Savings`, `Subscription_Count`, `Shadow_AI_Candidate` (no licence key is read or written) |
+| Vulnerability Response, VR (ADR 0032) | `VR_Open_VIT_Count`, `VR_Critical_VIT_Count`, `VR_High_VIT_Count`, `VR_Max_Risk_Score`, `VR_Overdue_SLA_Count`, `VR_Deferred_VIT_Count`, `VR_Expired_Deferral_Count`, `VR_Open_Task_Count`, `VR_Remediation_Status`, `VR_Scanner_Sources` |
+| Placement and rotation (ADR 0033) | `Active_State`, `Hosting_Site`, `Hosting_Unit` on a resource; `Active_Sites`, `Active_Hosts`, `Last_Rotation_At`, `Rotation_Compliance_Status`, `Days_Since_Last_Rotation` on a Business Application and a declared software system, from the compliance view as the last canonical run left it |
+| Posture the sync works out | `Drift_Status`, `Drift_Summary`, `Dog_Tag_Status`, `AI_Governance_Posture`; with HAM or SAM, `Lifecycle_Posture`; with VR, `VR_Exposure_Posture` |
+
+The four posture fields are set by the sync on each run, from what the run itself
+found (`src/ardoq_sync/sync/posture.py`): `Drift_Status` is one of `In Sync`,
+`Phantom`, `Configuration Drift`, `Resiliency Drift` and `Not Observable`, with
+`Drift_Summary` saying why in at most 500 characters; `Dog_Tag_Status` is
+`Valid`, `Missing` or `Malformed`; `AI_Governance_Posture` is `Governed`,
+`Shadow AI Candidate`, `Unapproved AI` or `High Risk Review`. A cloud AI product
+is a shadow AI candidate only in a run whose ServiceNow tree holds AI records and
+none of them is bound to it; a run without that inventory empties the field until
+the next run that has it. `Lifecycle_Posture` is `Supported`, `Approaching End of
+Support` (within 180 days), `Past End of Support`, `Past End of Life` or
+`Disposed`, from a node's own end-of-life and end-of-support dates and asset
+state; `VR_Exposure_Posture` is `Clean`, `Managed Within SLA`, `SLA Breached`,
+`Deferred Risk` or `Critical Unpatched Exposure` (a critical item on a product or
+hardware whose vendor support has ended, for which no patch will come), from its
+remediation status. A product's fields are required, and its posture written, only
+where that product's flag is on. Like every field the sync owns, an edit to them is
+overwritten on the next sync.
+
+### 3.3 Which reference types belong to whom
+
+| Reference type | Owned by | May an architect draw it by hand? |
+|---|---|---|
+| `Contains`, `Connects` | The tree push, from parents and connections | Yes, but it is never removed by the sync; prefer declaring it at the source |
+| `ConformsTo` | The tree push, from `implementsPattern` | No: declare `implementsPattern` in Git |
+| Threat intelligence `affects`, `targets`, `uses` | The enricher | No |
+| The seven managed numeric types | The link reconcilers | **Never**: it is deleted on the next sync |
+| Any other type (in the 15th workspace, for example) | People | Yes |
+
+### 3.4 Canonical survivorship: who wins each attribute
+
+Ardoq shows each source's own view in its own workspace. The canonical model in
+Unity Catalog merges them: one enterprise entity per real-world element, each
+attribute taken from the most trusted source that has a value, with
+`_attr_provenance` naming that source, `DEFAULT_POLICY` for a default (an
+`UNSPECIFIED` criticality, an `UNCLASSIFIED` sensitivity) or `NONE`. The
+defaults are `DEFAULT_CANONICAL_SURVIVORSHIP_REGISTRY` in
+`src/ardoq_sync/registries.py`; operators override one attribute at a time
+through `CANONICAL_SURVIVORSHIP_REGISTRY`.
+
+| Attribute | Most trusted first | Why |
+|---|---|---|
+| `canonical_name` | Entrio, ArchitectureAsCode, ServiceNow, Collibra, IriusRisk, GitHub, IBM_ACE, IBM_B2BI, Ansible, Azure, AWS, GCP, OCI, VMware, Lucidchart | Business names before technical ones; a drawing's last |
+| `entity_type`, `region` | The clouds and VMware, Ansible, IBM_ACE, IBM_B2BI, ArchitectureAsCode (then ServiceNow, GitHub, Collibra, IriusRisk, Entrio for `entity_type`) | What runs is what the platform reports |
+| `c4_level` | ArchitectureAsCode, Lucidchart | Git declares C4; a drawn shape's level counts only where Git gives none |
+| `pattern_id`, `pattern_role`, `pattern_conformance` | ArchitectureAsCode | Only Git declares patterns |
+| `owner_email` | ArchitectureAsCode, ServiceNow, Entrio, Collibra, GitHub, then the clouds, then Lucidchart | A declared owner beats a resource tag |
+| `application_criticality` | Entrio, ServiceNow, ArchitectureAsCode, Lucidchart | The portfolio sets criticality |
+| `data_sensitivity` | Collibra, ServiceNow, ArchitectureAsCode, Lucidchart | Collibra is the data-governance authority |
+| `exploitation_state` | GTI, Sentinel | Threat intelligence reports exploitation; IriusRisk models design-time threats |
+| `dog_tag_apm`, `dog_tag_trmp` | ServiceNow, ArchitectureAsCode, Entrio, GitHub, the clouds, Ansible, Collibra, IBM_ACE, IBM_B2BI, Lucidchart | The CMDB issues the keys |
+| `csdm_class` | ServiceNow, ArchitectureAsCode, Collibra, GitHub, IBM_ACE, IBM_B2BI, the clouds, Ansible | A declared class before a derived one; `csdm_domain` is derived from the class |
+| `csdm_lifecycle_stage`, `csdm_lifecycle_status` | ServiceNow, ArchitectureAsCode | The CMDB owns the life cycle |
+| `tbm_cost_pool`, `tbm_tower`, `tbm_sub_tower` | ServiceNow, ArchitectureAsCode, the clouds | TBM placement comes from the CMDB |
+| `cost_center` | ServiceNow, Entrio, ArchitectureAsCode, the clouds | Finance placement from the CMDB first |
+| `ai_risk_tier`, `ai_approval_status`, `ai_hosting_type` | ServiceNow, ArchitectureAsCode | AI Control Tower records the tier and approval; a declared `aiGovernance` counts only where it gives none (ADR 0030) |
+| `ai_model_family` | ServiceNow, ArchitectureAsCode, Azure | As above; an Azure AI account's kind is the last resort |
+| `serial_number` | ServiceNow, Ansible | The asset register first; a discovered serial number joins records under `EXACT_NATURAL_KEY` (ADR 0032) |
+| `asset_tag`, `asset_lifecycle_state`, `warranty_expiration_date` | ServiceNow | Only Hardware Asset Management holds them |
+| `end_of_life_date`, `end_of_support_date` | ServiceNow, ArchitectureAsCode | The model life cycle the CMDB records, then a declared one |
+| `license_compliance_status` | ServiceNow | Only Software Asset Management works it out |
+| `active_state`, `hosting_site`, `hosting_unit` | The clouds, VMware, Ansible, IBM_ACE, ServiceNow | Where a workload runs is what its platform reports; the CMDB's location is the last resort. Left out of the row hash of `dim_entity`, so a move adds no version (ADR 0033) |
+| `rotation_max_interval_days`, `rotation_min_soak_hours` | ArchitectureAsCode | Only a declared `rotation` block sets them (ADR 0033) |
+| `vr_remediation_status`, `vr_open_vit_count`, `vr_critical_vit_count`, `vr_overdue_sla_count`, `vr_max_risk_score` | ServiceNow | Only Vulnerability Response holds them; served only to callers with `intel.read` |
+
+### 3.5 Identity: when records become one entity
+
+Identity resolution applies the match rules in priority order
+(`DEFAULT_CANONICAL_MATCH_REGISTRY`; override with `CANONICAL_MATCH_REGISTRY`):
+
+| Priority | Rule | Default | Joins |
+|---|---|---|---|
+| 1 | `EXACT_NATURAL_KEY` | On | Provider IDs, runtime bindings, a Discovery CI's bindings, VMware instance UUIDs, AWX host FQDNs |
+| 2 | `EXACT_DOG_TAG` | On | `APMnnnnn` of Business Applications, declared software systems, Collibra systems and Entrio applications; `TRMPnnnnn` of Technology Products and technology standards |
+| 3 | `EXACT_CPE` | Off | A record's own CPE |
+| 4 | `EXACT_CLEANSED_NAME_TYPE` | On | Cleansed name and type |
+| 5 | `CROSS_WORKSPACE_LINK` | Off | Declared repositories and threat models |
+| 6 | `FUZZY_NAME_REGION` | Off | Similar names in one type and region |
+| 7 | `SINGLETON` | On | Every other record |
+
+A dog-tag on a machine names what it supports, not what it is: fifty virtual
+machines tagged `APM00421` are fifty machines. Every other tagged record keeps
+its own entity and is related instead: `REALIZED_BY` from the application to
+software so tagged, `SUPPORTED_BY` to anything else, and `STANDARDIZED_ON` to
+the product. CMDB relationships keep their types (`RUNS_ON`, `DEPENDS_ON`,
+`CONTAINS`, `CONSUMES`, `REALIZES`) ([ADR 0022](adr/0022-servicenow-cmdb-dog-tag-and-csdm-alignment.md)).
+Data stewards correct identity through `quarantine_items` and
+`entity_match_exclusions`, and every merge and split is kept in
+`entity_merge_history` ([ADR 0015](adr/0015-canonical-data-model-and-provenance.md),
+[Runbook 19](ardoq_sync_runbooks.md#runbook-19-the-canonical-data-model)).
+
+---
+
+## 4. Discipline-by-Discipline Architect Playbooks
+
+Each playbook covers the same five things: scope, the daily workflow, the
+dog-tag and governance duties, what to look at, and what to bring to the ARB.
+
+### 4.1 Enterprise Architects (EA)
+
+**1. Workspaces and CSDM 5.0 scope.** `servicenow` (Business Applications
+`APMnnnnn`, Technology Product Models `TRMPnnnnn`, Business Capabilities,
+Business Services and Business Service Offerings), `default` (Entrio),
+`architecture` (`01-context/`, the reference pattern library and
+`10-standards/technology-catalog.md`, where each standard carries its
+`TRMPnnnnn`), the optional 15th Strategy workspace, and
+the TBM placement fields `TBM_Tower`, `TBM_Sub_Tower`, `TBM_Cost_Pool` and
+`Cost_Center` (with `business_unit` a dimension of `mv_finops_tbm_posture`).
+CSDM domains: Foundation, Design and Planning and Service Consumption.
+
+**2. Daily workflow.**
+- Portfolio facts (a new application, a retired product, a capability) are
+  entered in ServiceNow, never in Ardoq mainline; they reach Ardoq in six hours.
+- Options and target states are explored in Ardoq Scenarios (Pattern A).
+- Standards and patterns are changed by pull request: a catalogue row in
+  `10-standards/` (`approved`, `deprecated` or `prohibited`, with an optional
+  CPE, replacement and owner) or a pattern in the library
+  (`<library>/<pattern-id>/pattern.json` with roles, relationships and a
+  `minimumResiliency` profile; status `draft`, `approved`, `deprecated` or
+  `retired`). A change to the library re-checks every solution
+  ([Runbook 16](ardoq_sync_runbooks.md#runbook-16-authoring-reference-architecture-patterns-and-investigating-resiliency-drift)).
+- Run TIME and 6R rationalisation from the governed measures: criticality and
+  risk (`mv_enterprise_risk_posture`), run cost and budget variance
+  (`mv_finops_tbm_posture`) and conformance (`mv_pattern_and_resiliency_conformance`).
+
+**3. Dog-tag, policy, lineage and data quality duties.**
+- Every Business Application has its `APMnnnnn` and every product its
+  `TRMPnnnnn` in ServiceNow, with a valid CSDM life cycle pair (a stage and a
+  status, neither `TBD`) and a TBM tower: the completeness check of
+  `src/ardoq_sync/sync/node_quality.py` expects `Dog_Tag_APM`,
+  `CSDM_Lifecycle_Stage`, `CSDM_Lifecycle_Status` and `TBM_Tower` on an
+  application, and `Dog_Tag_TRMP`, `CSDM_Lifecycle_Stage` and `TBM_Tower` on a
+  product.
+- Each Context element in Git carries its application's `APMnnnnn` in `fields`
+  (`dog_tag`), so `EXACT_DOG_TAG` joins the declared system to the ServiceNow
+  application.
+- Watch `ORPHAN_APM_DOG_TAG` and `ORPHAN_TRMP_DOG_TAG` (a tag naming no active
+  application or product) and `DUPLICATE_BUSINESS_KEY` (one key on two records)
+  in `vw_data_quality_exceptions`: each is a portfolio defect only the EA can fix.
+- Give every catalogued standard its ServiceNow `TRMPnnnnn` in the `trmp` column
+  (or key) of `10-standards/`. The connector stamps it as the standard's dog-tag,
+  so `EXACT_DOG_TAG` makes the standard and its Technology Product one canonical
+  entity. A value that is not `TRMP` and five or more digits, or one two standards
+  share, fails the repository's validation in the pull request:
+
+```text
+| Name | Status | CPE | Replacement | Owner | TRMP |
+|---|---|---|---|---|---|
+| PostgreSQL | approved | cpe:2.3:a:postgresql:postgresql:*:*:*:*:*:*:*:* | | data-team | TRMP00108 |
+```
+
+**4. Dashboards and queries.** ARDOQ-901 (ARB pattern conformance and resiliency
+scoreboard), ARDOQ-903 (policy findings and risk exception expiry), ARDOQ-904
+(technology radar, lifecycle compliance and unclaimed technology), ARDOQ-915
+(multi-cloud footprint and technology rationalisation), ARDOQ-916 (Tier 1
+resiliency, environment parity and platform health) and ARDOQ-919 (TBM spend and
+bad-data exceptions). In Genie, the `arb` and `business_owner` spaces:
+
+```text
+Which reference patterns have the lowest conformance rate?
+Which TBM towers carry the most unallocated spend?
+Which of my Business Applications spend most over budget?
+```
+
+```sql
+SELECT tbm_tower, currency_code,
+       MEASURE(actual_spend) AS actual_spend,
+       MEASURE(budget_variance) AS budget_variance
+FROM `<catalog>`.`04_gold_architecture`.mv_finops_tbm_posture
+GROUP BY tbm_tower, currency_code
+ORDER BY budget_variance DESC
+```
+
+**5. ARB duties and executive deliverables.** Owns the pattern library and the
+technology catalogue, decides Track 3 exceptions with the ARB chair, and
+produces the quarterly rationalisation pack (portfolio by TIME disposition, spend
+against budget per tower, conformance trend) for the CIO and CFO.
+
+### 4.2 Solution Architects (SA)
+
+**1. Workspaces and CSDM 5.0 scope.** `architecture` (`01-context/`,
+`02-containers/`, `03-components/`, `07-interfaces/`, `08-requirements/`,
+`09-decisions/`), linked to `github` (`GitHubRepository`, CSDM SDLC Component,
+`Implemented by repository`), `ace` and `b2bi` (integration flows and trading
+partners), `iriusrisk` (`Threat-modelled by`), `servicenow` (the Business
+Application `APMnnnnn` and its Application Services) and `collibra` (data sets,
+Information Objects). CSDM domains: Design and Planning, Build and Integration
+and Service Delivery.
+
+**2. Daily workflow.**
+- Prototype in an Ardoq Scenario; never merge it into a synced mainline.
+- Author the design as strict YAML or JSON in the C4 repository. YAML is read as
+  JSON would be: no anchors, aliases, tags or duplicate keys, every object's keys
+  closed, so a misspelt key fails with its file, line and column.
+- Open the pull request. It must pass the seven policy rules of
+  `src/ardoq_sync/architecture/policy_engine.py`:
+
+| Rule (`kind`) | Default severity | Checks |
+|---|---|---|
+| `c4-structure` | error | Containers sit in a Context; nothing inside an `external` system |
+| `naming-standards` | warning | Kebab-case IDs; distinct sibling names |
+| `approved-technology` | error | Every technology catalogued in `10-standards/` and not `deprecated` or `prohibited` |
+| `interface-security` | error | Partner, public and external elements document authenticated interfaces with a `specPath` |
+| `nfr-resiliency` | error | Critical elements deployed on nodes that provide the required capabilities, RTO and RPO |
+| `pattern-conformance` | error | Every `implementsPattern` binds its roles, relationships, technologies and resiliency profile |
+| `adr-completeness` | warning | Decisions in `09-decisions/` have a MADR status |
+
+  The pull-request gate (`src/ardoq_sync/architecture/pr_policy.py`) also fails
+  when the description cites no declared risk ID and has no `No risk impact:`
+  line, or when a risk or policy exception has expired; the loader enforces the
+  mitigation policy (a `high` or `critical` risk cites a control or an unexpired
+  exception). CI checks that generated diagrams are current
+  (`python -m ardoq_sync.architecture.diagrams <repository> --out <dir> --check`)
+  and, with `INTEL_SNAPSHOT_PATH`, annotates exposure to exploited CVEs.
+- Open the generated views in Lucidchart from `11-diagrams/workspace.lucid`, a
+  Standard Import package with one page per Mermaid view (import it with
+  `product=lucidchart`; [ADR 0026](adr/0026-lucidchart-connector-and-standard-import-diagrams.md)).
+  Edit the model in Git, not the imported copy: the package is regenerated and a
+  pull request that changes it carries a `No risk impact:` line. To bring a
+  drawing's elements into Ardoq instead, give its shapes `c4_level`, owner and
+  dog-tag custom data; the Lucidchart connector reads them into `lucidchart`.
+- Remediate any GTI or Sentinel exploited CVE (`Wide` or `Confirmed`) on a
+  declared technology before merge, or record a time-boxed exception.
+- After merge, check the next sync: no `not in target workspace metamodel`
+  warning, links created, `phantom` drift for what is not yet built.
+
+**3. Dog-tag, policy, lineage and data quality duties.** Put the `APMnnnnn` (and
+`TRMPnnnnn` where one product implements the element) in each element's
+`fields`; declare `repositories`, `threatModelComponents` and `runtime`; keep
+the GitHub repository topic `dog-tag-apmnnnnn` aligned; and map every interface
+that carries `RESTRICTED` or `SECRET` data to its Collibra data set. A Container
+tagged with an application's `APMnnnnn` is related to it by `REALIZED_BY` in
+the canonical model, not merged into it.
+
+For an element that is an AI system, declare `aiGovernance` (in a CALM source,
+the decorator `ardoq-sync/ai-governance`): its risk tier and approval status,
+whether guardrails and a human in the loop are required, the datasets it is
+grounded on and the MCP servers it calls. The `ai-governance` policy rule then
+checks, in the pull request and offline, that a High or Unacceptable system or
+one exposed outside the organisation requires guardrails, that a High or
+Unacceptable one keeps a human in the loop, that no Unacceptable system is
+Approved, that every MCP server is authenticated, that the nodes hosting the
+system and its datasets are encrypted at rest and monitored, and that an
+external system is grounded on no `RESTRICTED` or `SECRET` dataset. Each
+violation names the FINOS AIGF mitigations it gives evidence for
+(`aigfControlIds`, ADR 0030,
+[Architecture as code](architecture_as_code.md)). A mitigation a model only
+cites is declared, not checked: it appears under `declaredAigfControlIds`.
+
+**4. Dashboards and queries.** ARDOQ-906 (end-to-end C4 traceability
+viewpoint), ARDOQ-907 (vulnerability and active exploit exposure), ARDOQ-908
+(threat model and countermeasure backlog) and ARDOQ-912 (attestation survey and
+broadcast campaign). In Genie, the `product_owner` and `arb` spaces:
+
+```text
+What does my software system contain, level by level?
+Which components of my system are exposed to actively exploited vulnerabilities?
+Which of my containers do not conform to their reference pattern?
+```
+
+**5. ARB duties and executive deliverables.** Presents Track 2 designs with the
+Scenario, the pull request and its gate results side by side; owns the
+`phantom` drift burndown after approval; and reports pattern conformance and
+exposure of the solution to the product owner.
+
+### 4.3 Infrastructure and Cloud Architects (IA)
+
+**1. Workspaces and CSDM 5.0 scope.** `azure`, `aws`, `gcp`, `oci`, `vmware` and
+`ansible`, reconciled against `architecture` (`04-deployment/` and
+`05-infrastructure/` `runtime` bindings, `Realized by runtime resource`) and
+`servicenow` (Infrastructure CIs, Technical Services and Technical Service
+Offerings, `Discovered as` from Discovery CIs, `Standardized on` from
+Technology Products). CSDM domain: Service Delivery.
+
+**2. Daily workflow.**
+- The estate is changed in Terraform, Ansible and vCenter, never in Ardoq.
+- Every runtime binding names the identifier its connector records: the AWS
+  Cloud Control identifier, the Azure ARM ID, the GCP asset name, the OCID, or
+  the vCenter ID (`vm-101`, `host-10`, `domain-c8`).
+- After each sync, run `ardoq-sync --drift --fail-on-drift` and work the
+  findings by kind:
+
+| Drift kind | Meaning | Fix |
+|---|---|---|
+| `phantom` | A binding whose resource is not in the inventory | Build it, or remove the binding |
+| `shadow` | A discovered resource no binding claims | Declare it in `04-deployment/` or `05-infrastructure/`, or decommission it |
+| `configuration` | Type or reported property differs from the binding | Align the resource or the binding |
+| `resiliency` | Observed multi-zone, encryption at rest or backup retention short of the node's `nfr` or its pattern's profile | Fix the resource; a high finding fails `--fail-on-drift` |
+| `not_observable` | No verified provider field shows the capability | Record evidence another way, or accept the gap |
+
+- Review the technology-product diagrams drawn from the staged inventory
+  (`python -m ardoq_sync.architecture.diagrams <repository> --products --inventory <dir> --out <dir>`,
+  [Runbook 21](ardoq_sync_runbooks.md#runbook-21-draw-the-technology-product-diagrams)).
+
+**3. Dog-tag, policy, lineage and data quality duties.** Enforce the dog-tag in
+every provisioning path: Azure and AWS tags, GCP labels (`apm00421__trmp00108`,
+since a label value cannot hold a comma or a space), OCI freeform and defined
+tags, a vSphere tag in a category named `dog-tag`, and an AWX host variable.
+Every discovered resource below its account and region should carry an
+`APMnnnnn`: without one it is scored `Dog_Tag` missing (`MISSING_DOG_TAG`), and
+its spend stays unallocated (`UNALLOCATED_FINOPS_COST`). Clear
+`PHANTOM_CMDB_CI` (a CI naming a resource no connector found),
+`UNTRACKED_CLOUD_RESOURCE` (a resource no CI names) and `STALE_DISCOVERY_CI`
+(not seen within `CANONICAL_STALE_DISCOVERY_DAYS`, default 14) with the
+ServiceNow Discovery team. Remediate `Threatens` matches from the threat engine
+(for example S3 misconfiguration or an unpatched VM) on the resource.
+
+**4. Dashboards and queries.** ARDOQ-902 (declared-versus-discovered runtime and
+unclaimed infrastructure), ARDOQ-909 (resiliency and recovery readiness),
+ARDOQ-913 (regulatory compliance and signed evidence), ARDOQ-914 (enterprise
+cyber and architectural risk posture), ARDOQ-915 (multi-cloud footprint) and
+ARDOQ-919 (TBM spend: rightsizing and commitment coverage). In Genie, the `arb`
+space and `mv_finops_tbm_posture`:
+
+```text
+Which elements have phantom or shadow drift in the latest drift report?
+What is our rightsizing savings opportunity by TBM tower?
+What is our average commitment coverage by FinOps platform?
+```
+
+```sql
+SELECT drift_kind, provider, count(1) AS findings
+FROM `<catalog>`.`<read_schema>`.v_evidence_drift_findings
+WHERE created_at = (SELECT max(created_at) FROM `<catalog>`.`<read_schema>`.v_evidence_drift_findings)
+GROUP BY drift_kind, provider
+ORDER BY findings DESC
+```
+
+**5. ARB duties and executive deliverables.** Certifies the deployment layer of
+every Track 2 design, owns the drift and resiliency findings of Tier 1 systems,
+and reports rightsizing savings, commitment coverage and environment parity to
+the CTO and CFO.
+
+### 4.4 Data Architects (DA)
+
+**1. Workspaces and CSDM 5.0 scope.** `collibra` (`CollibraCommunity`,
+`CollibraDomain`, `CollibraSystem`, `CollibraDataset`, `Flows To` lineage and
+`Data_Sensitivity`), `servicenow` (Information Objects), `architecture` (data
+stores, event topics, sensitive interfaces) and the Unity Catalog canonical
+model (Bronze, Silver, Gold in `01_bronze_raw`, `02_silver_cleansed`,
+`02b_silver_identity`, `03_silver_canonical` and `04_gold_architecture`). CSDM
+domain: Design and Planning (Information Object).
+
+**2. Daily workflow.**
+- Classifications are set in Collibra, which wins `data_sensitivity` in the
+  canonical model; Collibra attribute types holding sensitivity are configured as
+  `COLLIBRA_SENSITIVITY_ATTRIBUTE_TYPE_IDS`, and those holding the dog-tag as
+  `COLLIBRA_DOG_TAG_ATTRIBUTE_TYPE_IDS`.
+- Lineage is verified end to end: a Collibra data set flows to the cloud storage
+  or database in `azure`, `aws`, `gcp` or `oci` that holds it.
+- Steward identity: review `quarantine_items`, split wrong merges with
+  `entity_match_exclusions`, and read `entity_merge_history` before reversing a
+  merge (ARDOQ-905, [Runbook 19](ardoq_sync_runbooks.md#runbook-19-the-canonical-data-model)).
+
+**3. Dog-tag, policy, lineage and data quality duties.** Govern the six DAMA
+dimensions, each scored per source in `vw_data_quality_dimension_scores` and
+`mv_data_quality_six_dimensions`, and every finding in
+`vw_data_quality_exceptions`:
+
+| Dimension | Anomaly codes (severity) |
+|---|---|
+| Completeness | `MISSING_DOG_TAG` (MEDIUM), `CRITICAL_COMPLETENESS_GAP` (HIGH), `UNALLOCATED_FINOPS_COST` (MEDIUM), `HARDWARE_ASSET_WITHOUT_CI` (MEDIUM) |
+| Validity | `QUARANTINED_RECORD` (MEDIUM), `QUARANTINED_ENTITY` (HIGH), `MALFORMED_DOG_TAG` (MEDIUM), `INVALID_CSDM_LIFECYCLE` (MEDIUM), `UNAPPROVED_AI_IN_PROD` (HIGH), `UNLICENSED_SOFTWARE_EXPOSURE` (HIGH), `EXPIRED_VULNERABILITY_DEFERRAL` (HIGH), `UNCONFIRMED_SHORT_SOAK_ROTATION` (MEDIUM) |
+| Uniqueness | `QUARANTINED_RECORD` duplicates (MEDIUM), `DUPLICATE_BUSINESS_KEY` (HIGH) |
+| Consistency | `ORPHAN_APM_DOG_TAG` (HIGH), `ORPHAN_TRMP_DOG_TAG` (HIGH), `DOG_TAG_CMDB_REL_CONFLICT` (HIGH), `CROSS_SOURCE_ATTRIBUTE_CONFLICT` (MEDIUM), `RESTRICTED_DATA_TO_EXTERNAL_AI` (HIGH) |
+| Accuracy | `PHANTOM_CMDB_CI` (HIGH), `UNTRACKED_CLOUD_RESOURCE` (LOW), `SHADOW_AI_RESOURCE` (HIGH), `ZOMBIE_DISPOSED_HARDWARE` (HIGH) |
+| Timeliness | `STALE_DISCOVERY_CI` (LOW), `EOL_ASSET_IN_PROD` (HIGH), `OVERDUE_CRITICAL_VULNERABILITY` (HIGH), `OVERDUE_APP_SITE_ROTATION` (HIGH), `OVERDUE_ESXI_HOST_ROTATION` (MEDIUM) |
+
+Each row names the source, record, enterprise entity, dog-tag and field, with a
+`remediation_action` for the owner, and holds no payload. The same findings are
+served by `GET /api/v1/data-quality-exceptions` (scope `sync.read`), filterable
+by `severity`, `anomaly_code`, `dama_dimension`, `source_system`, `run_id`,
+`enterprise_entity_id` and `dog_tag`. The two Vulnerability Response codes,
+`OVERDUE_CRITICAL_VULNERABILITY` and `EXPIRED_VULNERABILITY_DEFERRAL`, reach only a
+caller that also holds `intel.read`; without it they are left out, and a filter
+that names one is refused with 403 (ADR 0032):
+
+```text
+GET /api/v1/data-quality-exceptions?severity[eq]=HIGH&dama_dimension[in]=consistency,accuracy&sort=anomaly_code&limit=100
+```
+
+In Ardoq, each scored component carries `data_quality_score` (0 to 100),
+`data_quality_status` (`Complete`, `Incomplete` below 100, `Critical Gap` below
+50) and `missing_required_fields` once they are mapped in `ATTRIBUTE_REGISTRY`;
+a Broadcast to `Survey_Owner_Email` asks each owner for what is missing until the
+score reaches 100 (ARDOQ-918, [Runbook 22](ardoq_sync_runbooks.md#runbook-22-genie-spaces-and-data-quality-remediation)).
+
+**4. Dashboards and queries.** ARDOQ-905 (canonical identity stewardship and
+quarantine review), ARDOQ-910 (application criticality and risk heatmap),
+ARDOQ-911 (data governance, sensitivity and Collibra lineage) and ARDOQ-918
+(data quality scorecard and missing-attribute broadcasts). In Genie, the `arb`
+and `business_owner` spaces:
+
+```text
+Which sources have the lowest data quality, and on which dimension?
+Which high-severity data quality exceptions are open, by anomaly code?
+Which of my applications are missing an owner or a classification?
+```
+
+```sql
+SELECT source_system,
+       MEASURE(overall_data_quality) AS overall_data_quality,
+       MEASURE(completeness_score) AS completeness_score,
+       MEASURE(consistency_score) AS consistency_score
+FROM `<catalog>`.`04_gold_architecture`.mv_data_quality_six_dimensions
+GROUP BY source_system
+ORDER BY overall_data_quality
+```
+
+**5. ARB duties and executive deliverables.** Confirms classification and
+lineage for every `RESTRICTED` or `SECRET` data flow in Track 2, signs off zero
+HIGH exceptions on the entities a design touches, and reports data quality,
+unclassified exposure and corroboration to the CDO and CIO.
+
+---
+
+## 5. C-Suite Architectural Insights Playbook
+
+Architects deliver executive insight from two places that agree because they
+are fed by the same sync: Ardoq executive dashboards (EPIC-09) for navigation,
+and certified Unity Catalog metric views queried through Databricks Genie for
+the numbers.
+
+### 5.1 The ten governed metric views
+
+| Metric view | Over | Governed measures |
+|---|---|---|
+| `mv_enterprise_risk_posture` | Active current entities | `active_entities`, `average_inherent_risk`, `highest_inherent_risk` (0 to 100), `exploited_entities`, `tier_one_entities` (`TIER_1` or `CRITICAL`), `restricted_data_entities` (`RESTRICTED` or `SECRET`), `exploited_share`; dimensions include `dog_tag_apm`, `dog_tag_trmp`, `csdm_class`, `csdm_domain`, `csdm_lifecycle_stage`, `owner_email` |
+| `mv_pattern_and_resiliency_conformance` | Active pattern-bound elements | `bound_elements`, `compliant_elements`, `non_compliant_elements`, `exempt_elements`, `conformance_rate`; dimensions include `pattern_id`, `pattern_role`, `pattern_conformance`, `dog_tag_apm`, `dog_tag_trmp`, `csdm_class`, `owner_email` |
+| `mv_estate_and_provenance_health` | Current entities, active or stale | `entities`, `stale_entities`, `multi_source_entities`, `entities_without_owner`, `unclassified_entities`, `multi_source_share`, `stale_share`; dimensions include `owner_provenance`, `sensitivity_provenance`, `dog_tag_apm`, `dog_tag_trmp`, `csdm_class`, `csdm_domain`, `csdm_lifecycle_stage`, `owner_email` |
+| `mv_data_quality_six_dimensions` | Dimension scores per source | `sources`, `overall_data_quality`, `completeness_score`, `validity_score`, `uniqueness_score`, `consistency_score`, `accuracy_score`, `timeliness_score`, `quarantined_records` |
+| `mv_finops_tbm_posture` | `vw_fact_entity_finops_current` | `cost_records`, `actual_spend`, `budget`, `forecast`, `budget_variance`, `unallocated_spend`, `unallocated_share`, `rightsizing_savings`, `average_commitment_coverage`; dimensions include `currency_code`, `fiscal_period`, `tbm_tower`, `tbm_sub_tower`, `tbm_cost_pool`, `cost_center`, `business_unit`, `source_platform`, `allocation_method`, `dog_tag_apm`, `dog_tag_trmp` |
+| `mv_ai_governance_posture` | `vw_ai_governance_current`: each active AI entity once per fiscal period and currency of its cost | `active_ai_entities`, `shadow_ai_entities` (discovered cloud AI resources with no ServiceNow record, as `SHADOW_AI_RESOURCE` reports them), `unapproved_ai_entities` (running AI systems that are rejected, unapproved or of the unacceptable tier, as `UNAPPROVED_AI_IN_PROD` reports them), `high_risk_ai_entities`, `ai_actual_spend` (per `currency_code`); dimensions include `ai_risk_tier`, `ai_approval_status`, `ai_model_family`, `ai_hosting_type`, `csdm_class`, `owner_email`, `dog_tag_apm`, `dog_tag_trmp`, `fiscal_period`, `currency_code` |
+| `mv_it_asset_lifecycle_posture` | `vw_it_asset_lifecycle_current`: each active entity that carries an asset attribute (ADR 0032) | `tracked_assets`, `assets_past_end_of_life`, `assets_past_end_of_support`, `assets_with_expired_warranty`, `disposed_assets_still_discovered` (as `ZOMBIE_DISPOSED_HARDWARE` reports them), `non_compliant_software_products`; dimensions include `asset_lifecycle_state`, `license_compliance_status`, `csdm_class`, `owner_email`, `dog_tag_apm`, `dog_tag_trmp` |
+| `mv_vr_exposure_posture` | `vw_vr_exposure_current`: each active entity with a Vulnerability Response remediation status (ADR 0032) | `entities_with_open_vulnerable_items`, `open_vulnerable_items`, `critical_vulnerable_items`, `entities_past_remediation_target`, `entities_with_expired_deferral`, `unpatchable_exposures` (a critical item open past end of life or support); dimensions include `vr_remediation_status`, `csdm_class`, `owner_email`, `dog_tag_apm`, `exploitation_state` |
+| `mv_app_site_rotation_posture` | `vw_app_site_rotation_compliance`: each Business Application the rotation ledger places, once (ADR 0033) | `applications`, `overdue_applications`, `compliant_applications`, `never_rotated_applications`, `average_days_since_last_rotation`; dimensions `rotation_compliance_status`, `application_criticality`, `active_site_kind`. Empty until rotation attestation is on |
+| `mv_platform_sync_slo` | Sync run results | `runs`, `source_runs`, `items_extracted`, `upserts`, `deletes`, `stale_items`, `breaker_trips`, `breaker_trip_rate`, `latest_run_date` |
+
+Print any of them with
+`python -m ardoq_sync.canonical.genie_ontology --catalog <catalog> --read-schema <schema> --metric-view <name>`.
+
+### 5.2 Genie spaces and their guardrails
+
+| Space | For | Certified views | Metric views |
+|---|---|---|---|
+| `arb` | Architecture Review Board | `vw_canonical_entity_current`, `v_evidence_drift_findings`, `v_evidence_policy_violations`, `vw_data_quality_entity_scorecard`, `vw_data_quality_quarantine_summary`, `vw_data_quality_dimension_scores`, `vw_data_quality_exceptions`, `vw_app_site_rotation_compliance`, `vw_fact_app_site_rotations_current` | `mv_pattern_and_resiliency_conformance`, `mv_estate_and_provenance_health`, `mv_data_quality_six_dimensions`, `mv_finops_tbm_posture`, `mv_ai_governance_posture`, `mv_it_asset_lifecycle_posture`, `mv_app_site_rotation_posture` |
+| `product_owner` | Product owners | `vw_canonical_entity_current`, `vw_fact_entity_exposures_current`, `vw_fact_entity_relationships_current`, `v_evidence_threat_exposures`, `v_evidence_drift_findings`, `v_evidence_policy_violations`, `vw_data_quality_exceptions`, `vw_fact_entity_finops_current`, `vw_app_site_rotation_compliance`, `vw_fact_app_site_rotations_current` | `mv_enterprise_risk_posture`, `mv_pattern_and_resiliency_conformance`, `mv_finops_tbm_posture`, `mv_ai_governance_posture`, `mv_it_asset_lifecycle_posture`, `mv_vr_exposure_posture`, `mv_app_site_rotation_posture` |
+| `business_owner` | Business owners | `vw_canonical_entity_current`, `v_evidence_policy_violations`, `vw_data_quality_entity_scorecard`, `vw_fact_entity_finops_current`, `vw_app_site_rotation_compliance` | `mv_enterprise_risk_posture`, `mv_estate_and_provenance_health`, `mv_data_quality_six_dimensions`, `mv_finops_tbm_posture`, `mv_ai_governance_posture`, `mv_it_asset_lifecycle_posture`, `mv_app_site_rotation_posture` |
+| `c_suite` | CIO, CTO, CISO, CDO, CFO | `vw_canonical_entity_current`, `v_environments`, `v_sync_run_results`, `v_evidence_drift_findings`, `v_evidence_policy_violations`, `vw_fact_entity_finops_current` | All ten: `mv_enterprise_risk_posture`, `mv_pattern_and_resiliency_conformance`, `mv_estate_and_provenance_health`, `mv_data_quality_six_dimensions`, `mv_finops_tbm_posture`, `mv_ai_governance_posture`, `mv_it_asset_lifecycle_posture`, `mv_vr_exposure_posture`, `mv_app_site_rotation_posture`, `mv_platform_sync_slo` |
+
+Every space carries the same rules (`_SHARED_RULES` in
+`src/ardoq_sync/canonical/genie_ontology.py`), and architects should hold
+hand-written answers to them too:
+
+- **Count an entity once.** `vw_canonical_entity_current` holds every enterprise
+  ID ever issued, and a merged ID repeats its survivor; count only rows where
+  `enterprise_entity_id = current_enterprise_entity_id`, and only active ones
+  unless asked about stale or merged ones. The metric views already filter so.
+- **Say when a value is a default.** An `UNSPECIFIED` criticality or an
+  `UNCLASSIFIED` sensitivity is a default no source gave; `_attr_provenance`
+  names `DEFAULT_POLICY` for it. Report it as a gap, not an answer.
+- **Never add currencies.** Sum amounts per `currency_code`. Unallocated spend
+  (`is_unallocated`) is a finding to report, not a row to drop.
+- **Prefer a governed measure** to a hand-written count or rate, and read the
+  newest evidence envelope (`created_at`) for the current state of `v_evidence_`
+  views.
+
+Create or refresh the spaces from
+`python -m ardoq_sync.canonical.genie_ontology --catalog <catalog> --read-schema <schema> --persona <persona>`
+([Runbook 22](ardoq_sync_runbooks.md#runbook-22-genie-spaces-and-data-quality-remediation));
+Terraform grants each persona group what its space reads
+([ADR 0021](adr/0021-genie-persona-grants-and-the-canonical-signing-key.md)).
+
+### 5.3 CIO (EA and DA)
+
+- **Questions:** Is the portfolio rationalising? Is it covered in CSDM? Who owns
+  what? Can we trust the data and the platform?
+- **Measures:** `active_entities` by `entity_type`; `entities_without_owner` and
+  `owner_provenance` (`mv_estate_and_provenance_health`); `overall_data_quality`
+  and the six dimension scores (`mv_data_quality_six_dimensions`); `runs`,
+  `breaker_trip_rate` and `latest_run_date` (`mv_platform_sync_slo`).
+- **Ardoq:** ARDOQ-910, ARDOQ-915, ARDOQ-916, ARDOQ-918.
+- **Genie (`c_suite`):**
+
+```text
+How complete and consistent is our architecture data?
+Did every scheduled sync run this week?
+How many active entities have no owner, by entity type?
+```
+
+### 5.4 CTO (SA and IA)
+
+- **Questions:** Are we building to our patterns? Is technology sprawl
+  shrinking? Does what runs match what we designed, in every cloud?
+- **Measures:** `conformance_rate` and `non_compliant_elements` by `pattern_id`
+  (`mv_pattern_and_resiliency_conformance`); spend by `dog_tag_trmp` for
+  sprawl against the standard products (`mv_finops_tbm_posture`); drift by kind
+  from `v_evidence_drift_findings` (through the `c_suite`, `product_owner` and
+  `arb` spaces).
+- **Ardoq:** ARDOQ-901, ARDOQ-902, ARDOQ-904, ARDOQ-915, ARDOQ-916.
+- **Genie (`c_suite`, `arb`):**
+
+```text
+What is our reference pattern conformance rate?
+Which reference patterns have the lowest conformance rate?
+Which elements have phantom or shadow drift in the latest drift report?
+```
+
+### 5.5 CISO (SA, IA and DA)
+
+- **Questions:** Where are the crown jewels, how exposed are they, and is
+  anything being exploited now?
+- **Measures:** `tier_one_entities`, `restricted_data_entities`,
+  `average_inherent_risk`, `highest_inherent_risk`, `exploited_entities` and
+  `exploited_share` (exploitation `Wide` or `Confirmed`) in
+  `mv_enterprise_risk_posture`.
+- **Ardoq:** ARDOQ-907 (exploit exposure), ARDOQ-908 (threat models and
+  countermeasures), ARDOQ-909 (resiliency and recovery), ARDOQ-903 (time-bound
+  risk exceptions and their expiry), ARDOQ-914 (enterprise risk posture).
+- **Genie (`c_suite`):**
+
+```text
+What share of our active estate is exploited in the wild?
+What share of entities is reported exploited, by criticality?
+How many tier 1 entities hold restricted data?
+```
+
+### 5.6 CDO (DA)
+
+- **Questions:** How much data is unclassified? Is lineage complete? Do sources
+  agree? What is broken, and who fixes it?
+- **Measures:** `unclassified_entities` and `sensitivity_provenance`
+  (`mv_estate_and_provenance_health`); `multi_source_share` for corroboration;
+  `consistency_score` and `accuracy_score`; open findings in
+  `vw_data_quality_exceptions`, which the `arb` space and
+  `GET /api/v1/data-quality-exceptions` serve.
+- **Ardoq:** ARDOQ-911 (Collibra lineage), ARDOQ-918, ARDOQ-919.
+- **Genie (`c_suite` for measures, `arb` for exceptions):**
+
+```text
+How many entities are unclassified, and which source would classify them?
+What share of our entities is corroborated by more than one source?
+Which high-severity data quality exceptions are open, by anomaly code?
+```
+
+### 5.7 CFO and VP FinOps (EA and IA)
+
+- **Questions:** What do we spend, against budget and forecast? How much spend
+  does nobody own? Where is the waste?
+- **Measures (`mv_finops_tbm_posture`, always by `currency_code`):**
+  `actual_spend`, `budget`, `forecast` and `budget_variance` by `tbm_tower`,
+  `tbm_cost_pool`, `cost_center` or `business_unit`; `unallocated_spend` and
+  `unallocated_share`, which the dog-tag eliminates: a cost row is allocated to
+  the entity of its CI, else of its cloud resource, else of the Business
+  Application or Technology Product its dog-tag names, and is kept unallocated
+  otherwise; `rightsizing_savings`; `average_commitment_coverage`.
+- **Ardoq:** ARDOQ-919, ARDOQ-915.
+- **Genie (`c_suite`):**
+
+```text
+What is our IT spend by TBM tower, and how much of it is unallocated?
+What is actual spend against budget by TBM tower?
+Which Business Applications carry the most rightsizing savings?
+```
+
+```sql
+SELECT currency_code, tbm_tower,
+       MEASURE(unallocated_spend) AS unallocated_spend,
+       MEASURE(unallocated_share) AS unallocated_share
+FROM `<catalog>`.`04_gold_architecture`.mv_finops_tbm_posture
+GROUP BY currency_code, tbm_tower
+ORDER BY unallocated_spend DESC
+```
+
+### 5.8 Product Owners and Business Owners
+
+- **Questions:** Is my application (`dog_tag_apm`) or platform product
+  (`dog_tag_trmp`) exposed to exploited CVEs, breaking policies, drifting from
+  its reference pattern, carrying open data-quality exceptions, or exceeding
+  its TBM budget? Are Survey attestations (`Business_Criticality`,
+  `Data_Classification`, `DR_Plan_Verified`) current?
+- **Measures and views:** `exploited_entities`, `average_inherent_risk` and
+  `tier_one_entities` sliced by `dog_tag_apm`, `dog_tag_trmp` or `owner_email`
+  (`mv_enterprise_risk_posture`); `conformance_rate` and
+  `non_compliant_elements` by `dog_tag_apm` (`mv_pattern_and_resiliency_conformance`);
+  `actual_spend`, `budget_variance` and `rightsizing_savings` by `dog_tag_apm`
+  and `currency_code` (`mv_finops_tbm_posture`); blast radius, exposures, drift,
+  policy findings and actionable exceptions in `vw_fact_entity_relationships_current`,
+  `vw_fact_entity_exposures_current`, `v_evidence_drift_findings`,
+  `v_evidence_policy_violations` and `vw_data_quality_exceptions` (`product_owner`),
+  plus entity completeness and provenance in `vw_data_quality_entity_scorecard`
+  and `mv_estate_and_provenance_health` (`business_owner`).
+- **Ardoq:** ARDOQ-903, ARDOQ-906, ARDOQ-907, ARDOQ-912 (attestation surveys),
+  ARDOQ-918, ARDOQ-919.
+- **Genie (`product_owner`, `business_owner`):**
+
+```text
+Which exploited CVEs, policy violations or drift findings affect APM00421?
+Which open data quality exceptions block my application's ARB fast-track?
+How does actual spend compare with budget for my applications this quarter?
+```
+
+---
+
+## 6. Architecture Review Board Operating Model and Pre-Flight Checklist
+
+The ARB reviews evidence, not slides: an Ardoq Scenario for the picture, the
+Git pull request and its gate results for the declaration, and the `arb` Genie
+space for the numbers.
+
+### 6.1 Three review tracks
+
+| Track | Qualifies when | Review |
+|---|---|---|
+| **1. Automated fast-track** | The solution implements an `approved` pattern (`implementsPattern`) and conforms; every technology is `approved` in `10-standards/` with a registered `TRMPnnnnn`; a valid `APMnnnnn`; zero policy violations at error severity; zero `Wide` or `Confirmed` exploited CVEs; an IriusRisk threat model linked (`threatModelComponents`) | Asynchronous: the pull request's gates and one ARB approver |
+| **2. Standard ARB review** | A new Context or Business Application; an external or B2B integration (`ace`, `b2bi`); an uncatalogued technology or a `draft` pattern; a cross-cloud or hybrid topology; a `RESTRICTED` or `SECRET` data flow | Live, with the Ardoq Scenario and the Git C4 pull request |
+| **3. Exception and waiver review** | Pattern non-conformance; a `deprecated` technology in transition; a resiliency gap; a `high` or `critical` risk | A time-boxed exception: a `policyExceptions` entry in `06-security/` with `rule`, `elementId`, `reason`, `expires` and `approvedBy`, or a risk `exception`. An expired exception fails the gate |
+
+### 6.2 Mandatory pre-ARB automated checklist
+
+- [ ] The seven policy rules pass at error severity
+      (`python -m ardoq_sync.architecture.policy_engine --patterns <library> <repository>`).
+- [ ] The pull request cites a declared risk ID or a `No risk impact:` reason, and
+      no risk or policy exception has expired.
+- [ ] Generated diagrams are current
+      (`python -m ardoq_sync.architecture.diagrams <repository> --out <dir> --check`).
+- [ ] The exposure check against the last evidence snapshot shows no exploited
+      CVE (`python -m ardoq_sync.intel.exposure_check <manifest> --snapshot <evidence> --fail-on exploited`).
+- [ ] The Business Application `APMnnnnn` and each Technology Product
+      `TRMPnnnnn` are registered in ServiceNow, with a valid CSDM life cycle pair
+      and a TBM tower.
+- [ ] Zero HIGH exceptions on the target entities
+      (`GET /api/v1/data-quality-exceptions?severity[eq]=HIGH&dog_tag[eq]=<APMnnnnn>`).
+- [ ] Every sensitive data set is classified in Collibra.
+- [ ] Each element is linked to its IriusRisk threat model.
+- [ ] TBM cost attribution is in place: the resources will carry the dog-tag.
+
+### 6.3 In-meeting live review protocol
+
+1. Open the Ardoq Scenario beside the PROD mainline dependency view
+   (ARDOQ-906) and walk the blast radius.
+2. Query the `arb` space live: conformance of the pattern
+   (`mv_pattern_and_resiliency_conformance`), drift on the systems touched
+   (`v_evidence_drift_findings`), open findings (`v_evidence_policy_violations`),
+   bad data on the entities (`vw_data_quality_exceptions`) and run cost
+   (`mv_finops_tbm_posture`).
+3. Record the decision as a MADR record in `09-decisions/` within the same pull
+   request, naming the elements it affects.
+
+### 6.4 Post-ARB graduation
+
+1. Merge the Git C4 pull request.
+2. Close or archive the Ardoq Scenario; never merge it into the synced
+   mainlines.
+3. Track the `phantom` drift burndown until every binding has its
+   `Realized by runtime resource` link.
+4. Let the 6-hour sync enforce the decision from then on: conformance,
+   drift and data quality are re-measured on every run.
+
+---
+
+## 7. End-to-End Worked Walkthrough and Cheat Sheet
+
+### 7.1 Modernising Order Management (`APM00421`) onto cloud PostgreSQL on AKS (`TRMP00108`)
+
+Order Management is a Tier 1 Business Application, today on VMware virtual
+machines with a self-managed database. The target is the standard cloud
+PostgreSQL and AKS platform, Technology Product `TRMP00108`.
+
+**Step 1: EA frames it.** In ServiceNow, `APM00421` exists in
+`cmdb_ci_business_app` with its CSDM life cycle pair and TBM tower; `TRMP00108`
+exists in `sn_tech_product`, and the PostgreSQL row of `10-standards/` carries
+`TRMP00108` in its `trmp` column. The EA opens an Ardoq Scenario on `servicenow`,
+`architecture`, `vmware` and `azure`, models the target and asks the `arb`
+space: "Which TBM towers carry the most unallocated spend?" to size the cost
+case.
+
+**Step 2: ARB, Track 2.** A Tier 1 system moving hosting. The SA presents the
+Scenario next to the PROD dependency view; the DA confirms the order data set
+is `CONFIDENTIAL` in Collibra; the board approves on condition of
+`resilient-web-api` conformance.
+
+**Step 3: SA declares it in Git.** `01-context/order-management.yaml` declares
+the software system `order-management` with `fields: {dog_tag: APM00421}`, so
+`EXACT_DOG_TAG` will join it to the ServiceNow application, and
+`implementsPattern: {id: resilient-web-api, ...}`. Its containers go in
+`02-containers/order-management.yaml`:
+
+```yaml
+# yaml-language-server: $schema=../.schema/architecture-v2.schema.json
+elements:
+  - id: order-api
+    name: Order API
+    type: API
+    parentId: order-management
+    fields:
+      dog_tag: APM00421
+      Owner: order-team@example.com
+    technologies:
+      - name: Python
+    nfr:
+      tier: 1
+      rtoMinutes: 60
+      rpoMinutes: 15
+    repositories:
+      - example-org/order-api
+    threatModelComponents:
+      - project: order-management
+        component: order-api
+  - id: order-database
+    name: Order Database
+    type: Database
+    parentId: order-management
+    fields:
+      dog_tag: APM00421 TRMP00108
+    technologies:
+      - name: PostgreSQL
+```
+
+`04-deployment/` maps both containers onto the AKS and database nodes, and
+`05-infrastructure/azure.yaml` declares the database node with its `runtime`
+binding to the flexible server's ARM ID and its `nfr` (multi-zone, encryption,
+backup retention, RTO and RPO). The pull request cites the programme's risk ID
+and passes the seven rules.
+
+**Step 4: IA provisions with the dog-tag.**
+
+```hcl
+resource "azurerm_postgresql_flexible_server" "orders" {
+  name = "psql-orders-prod"
+  # ...
+  tags = {
+    "dog-tag" = "APM00421 TRMP00108"
+    Owner     = "order-team@example.com"
+  }
+}
+```
+
+The AKS node pools carry the same tags, and the Ansible hosts that remain carry
+`dog_tag: APM00421` as a host variable.
+
+**Step 5: DA registers the data.** The order data set in Collibra carries its
+classification and the `APM00421` attribute; its `Flows To` lineage ends on the
+new server.
+
+**Step 6: the sync converges mainline.** Within six hours of each change:
+
+- the `architecture` tree shows the new containers and nodes, with
+  `phantom` drift until the server exists, then `Realized by runtime resource`;
+- the `azure` tree shows the server, stamped `Dog_Tag_APM = APM00421` and
+  `Dog_Tag_TRMP = TRMP00108`, and ServiceNow's Business Application links to it
+  `Supported by`, its Technology Product `Standardized on`, and its Discovery CI
+  `Discovered as`;
+- the canonical model joins the declared system and the ServiceNow application,
+  and the PostgreSQL standard and the `TRMP00108` product, through
+  `EXACT_DOG_TAG`, relates the containers by `REALIZED_BY` and the server
+  by `SUPPORTED_BY` and `STANDARDIZED_ON`, and allocates each Cloudability cost
+  row to the entity of its CI, cloud resource or dog-tag (`allocation_method`),
+  so the spend leaves `unallocated_spend`;
+- the old VMware machines drop out of vCenter: their components are deleted 7
+  days after they disappear (if the decommission is more than 20% of the VMware
+  components, the breaker holds it back until an operator accepts it), and any
+  `PHANTOM_CMDB_CI` exception remains until ServiceNow retires their CIs.
+
+**Step 7: the C-suite sees it.** In the `c_suite` space, Order Management's
+spend appears under its TBM tower in its currency, `conformance_rate` for
+`resilient-web-api` counts its bound elements, and `exploited_entities` shows
+none of its entities. The SA closes the Scenario; nothing was merged by hand.
+
+### 7.2 Do this / never do this
+
+| Topic | Do this | Never do this |
+|---|---|---|
+| Scenarios | Model options and target states in a Scenario; present it to the ARB | Merge a Scenario into any of the 15 synced mainlines |
+| Mainline RBAC | Give write access only to the `ardoq-sync` service account | Give architects write access to synced mainlines "just for a quick fix" |
+| Metamodels | Lock each workspace to its registry types and reference directions | Add an ad-hoc component type to make a diagram look right |
+| `SURVEY_ANSWER_FIELDS` | Collect `Business_Criticality`, `Data_Classification`, `DR_Plan_Verified` and `Architecture_Notes` through Surveys and Broadcasts | Map a source attribute onto one in `ATTRIBUTE_REGISTRY`, or hand-edit a mapped field: the next sync overwrites or empties it |
+| Renames | Rename at the source and expect a new component plus a 7-day orphan, unless the element comes from CALM and keeps its `unique-id` (case 5) | Rename a synced component in Ardoq |
+| Hand-made components | Put human-authored strategy objects in the 15th workspace | Create components in a synced workspace, or paste a `Source: ... \| Type: ...` line into one |
+| References | Draw human references with types the sync does not manage | Draw a reference with one of the 7 managed numeric types |
+| dog-tag | Tag every resource with its `APMnnnnn` and `TRMPnnnnn` at provisioning | Invent keys, or tag a machine with a key not registered in ServiceNow |
+| C4 YAML | Declare elements, bindings, links and the dog-tag in Git, and pass the gates | Hand-edit the `architecture` workspace |
+| Collibra | Classify data in Collibra, where `data_sensitivity` is decided | Override sensitivity on an Ardoq component |
+| ARB | Decide from the gates, the Scenario and the `arb` Genie space; record a MADR decision | Approve from slides, or waive without an `expires` date |
+
+---
+
+## 8. Reference: Commands, Settings and Flags
+
+| Command | What it does |
+|---|---|
+| `python -m ardoq_sync.main --operation scheduled` | One cycle: back up every workspace, then sync every source |
+| `ardoq-sync --drift --fail-on-drift` | Compare declared runtime bindings with the inventory; exit `3` on drift |
+| `python -m ardoq_sync.main --operation accept_orphans --workspace-id <id> --sources <Source> --confirm <id>` | Accept a deliberate removal the deletion breaker withheld |
+| `python -m ardoq_sync.architecture.policy_engine --patterns <library> <repository>` | Run the seven policy rules |
+| `python -m ardoq_sync.architecture.diagrams <repository> --out <dir> --check` | Fail if checked-in C4 diagrams (Mermaid, Structurizr and `workspace.lucid`) differ from the model |
+| `python -m ardoq_sync.intel.exposure_check <manifest> --snapshot <evidence> --fail-on exploited` | Block on exploited vulnerabilities |
+| `python -m ardoq_sync.canonical.genie_ontology --catalog <c> --read-schema <s> --persona arb` | Print a Genie space's `serialized_space` |
+| `python scripts/bootstrap_platform.py --config <file> --export-ardoq-blueprint` | Write the use-case setup blueprint and guide under `.bootstrap/`: workspaces, fields, reference types, reports, broadcasts, dashboards, surveys and viewpoints (ADR 0031) |
+| `python scripts/bootstrap_platform.py --config <file> --discover-ardoq [--out <file>]` | Read each environment's workspaces and print a candidate `ardoq.workspaces` block, holding no secret |
+| `python scripts/bootstrap_platform.py --config <file> --audit-ardoq-readiness` | Check every environment against the blueprint with read requests only, and print what is present, missing, ambiguous, unreachable or not configured |
+| `python -m ardoq_sync.main --operation ardoq_readiness` | The same check run by the job, signed as `ardoq_readiness` evidence and read by `GET /api/v1/ardoq-readiness` and the MCP tool `get_ardoq_use_case_readiness` |
+| `ardoq-sync-mcp` | Let an assistant read the canonical entities, findings and data quality exceptions through the Model Context Protocol; it cannot change Ardoq, a source or a record (ADR 0028, Runbook 26) |
+
+| Flag | Default | Controls |
+|---|---|---|
+| `feature.model_aligner.enabled` | On | Orphan detection and the aligned push |
+| `feature.aligner_orphan_deletion.enabled` | On | Deleting a source's own orphans after 7 days |
+| `feature.clear_unsourced_fields.enabled` | On | Emptying the sync's own fields a source no longer supplies |
+| `feature.multi_url_sync.enabled` | On | Fan-out to UAT, QA and DEV after PROD |
+| `feature.architecture_repository_links.enabled` | Off | `Implemented by repository` |
+| `feature.architecture_threat_model_links.enabled` | Off | `Threat-modelled by` |
+| `feature.architecture_runtime_links.enabled` | Off | `Realized by runtime resource` |
+| `feature.threat_engine_links.enabled` | Off | `Threatens` |
+| `feature.servicenow_runtime_links.enabled` | Off | `Discovered as` |
+| `feature.dog_tag_links.enabled` | Off | `Supported by` and `Standardized on` |
+| `feature.servicenow_ai_control_tower.enabled` | Off | Reading the AI Control Tower tables through the ServiceNow connector (ADR 0030); confirm the table names on the instance first |
+| `feature.servicenow_ham.enabled` | Off | Reading Hardware Asset Management (assets, models, life cycles, contracts and hardware CI classes) through the ServiceNow connector, and UC-15's hardware checks (ADR 0032); confirm the table names on the instance first |
+| `feature.servicenow_sam.enabled` | Off | Reading Software Asset Management (software models, installs, entitlements, compliance results, reclamation and SaaS subscriptions), and UC-15's licence checks (ADR 0032); confirm the table names first |
+| `feature.servicenow_vr.enabled` | Off | Reading Vulnerability Response's vulnerable items, and those named of remediation tasks, application items and deferrals, and UC-16's checks (ADR 0032); confirm the table names first |
+| `feature.aws_ai_discovery.enabled` | Off | Listing the three Bedrock resource types in the AWS connector |
+| `feature.ardoq_readiness_audit.enabled` | Off | The readiness check after every sync's pushes (ADR 0031); a failure is logged and the sync goes on |
+| `feature.canonical_data_model.enabled` | Off | The canonical model, metric views and exceptions |
+
+Further reading: [Architecture-as-Code](architecture_as_code.md),
+[Configuration](ardoq_sync_config_management.md),
+[Runbooks](ardoq_sync_runbooks.md),
+[Capability reference](ardoq_sync_capabilities.md),
+[Non-functional requirements](non_functional_requirements.md),
+[Testing](testing.md),
+[ADR 0015](adr/0015-canonical-data-model-and-provenance.md) to
+[ADR 0023](adr/0023-apptio-cloudability-tbm-finops-and-dq-exceptions.md),
+[ADR 0031](adr/0031-automated-ardoq-use-case-enablement-and-readiness-governance.md),
+[API guide](api/README.md).

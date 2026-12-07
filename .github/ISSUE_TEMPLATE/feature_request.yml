@@ -1,0 +1,31 @@
+name: Architectural Proposal / Feature Request
+description: Propose a new source connector, policy-as-code rule, CALM decorator, canonical match rule, or Ardoq use case.
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Capability Area
+      options:
+        - New Source Connector or Resource Class
+        - Architecture-as-Code / FINOS CALM / Policy Rule
+        - Ardoq Use-Case Blueprint, Readiness Audit, or Diagram Generator
+        - Canonical Identity, Survivorship, FinOps, or Data Quality
+        - Control-Plane API or Read-Only MCP Tool
+        - Terraform / Bootstrap / Operational Runbook
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Operational or Governance Problem
+      description: What architectural drift, governance gap, or manual toil does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Design & Trust-Boundary Impact
+      description: Describe the proposed behaviour, configuration surface, and how it preserves read/write trust boundaries.
+    validations:
+      required: true
