@@ -293,7 +293,7 @@ The organisation reads inventory from governed Unity Catalog views, not from the
    - `sync_run_results`: one row per source of each sync, with `request_id`, the items extracted, the upserts and deletes found, stale items and whether the deletion breaker tripped.
    - `environments`: each Ardoq environment the run pushed to, with its role, host, `drift_status` and last successful push.
    - `backups`: one row per backup file, keyed by the store's `workspace_key` for the workspace. It is reconciled with the volume after every backup, so expired backups disappear (100 IDs per `DELETE`) and missed ones are caught up.
-   - `evidence`: every evidence envelope up to 16 MiB, stored as written (compact JSON), with its category, digest and whether it is signed. It is reconciled from the newest published envelope, less a day. An envelope that is not published (too large, unreadable, not an envelope, or a threat intelligence envelope in which two intel objects share a key) is audited as `read_model.evidence.skipped`, because the API then goes on serving the one before it.
+   - `evidence`: every evidence envelope up to 16 MiB, stored as written (compact JSON), with its category, digest and whether it is signed: a `site_rotation` or `canonical_data_quality` envelope only when the canonical evidence key verifies it, any other only when the sync's key does. Envelopes are listed from the sync's volume and, when `CANONICAL_STAGE_PATH` names another, from the canonical stage. It is reconciled from the newest published envelope, less a day. An envelope that is not published (too large, unreadable, not an envelope, or a threat intelligence envelope in which two intel objects share a key) is audited as `read_model.evidence.skipped`, because the API then goes on serving the one before it.
 
    Rows load with `MERGE ... USING read_files(...)`, so a repeated publish adds nothing. A failure is audited as `read_model.publish.failure` and never fails the operation; success as `read_model.publish.success`. Architecture-policy evidence also carries a risk summary (elevated risks and exceptions expiring within 30 days) for the web overview.
 
@@ -400,9 +400,24 @@ and `fact_app_site_rotations` in Task 5, after the entity table is settled:
 it reads the newest batch's active workloads by application, compares each
 application with the last earlier batch that held it
 (`canonical/site_rotation_moves.py`), signs the moves and the soaks it froze as
-`site_rotation` envelopes and only then writes rows, the placement rows last, so
-a batch that fails part-way is done again whole. The canonical key signs them;
-without it, or without an evidence store, neither ledger is written.
+`site_rotation` envelopes and only then writes rows. The batch's placement is
+written first, and the next batch first finishes, oldest first, every placed
+batch since the last one the reconciliation log holds, so a batch that fails
+part-way loses no move. A change only the reach of the sources explains is no
+move: each placement row holds the sources and sites that gave a state for the
+application's workloads, the workload's own state and the entity it was
+written for. One read in a transitional state is placed at the source and
+place of its own active row of the newest batch before, for one batch; a
+workload counts as active in both batches only as the same source read it, so a
+merge or a change of source is no move; and the zone and host follow the source
+of the unit. `canonical/site_rotation_upkeep.py` confirms and freezes the soaks,
+re-points merged IDs and, as of the newest batch only, applies the retention. The canonical key signs the envelopes;
+without it, or without an evidence store, neither ledger is written. The read
+model lists the canonical stage's evidence too, when the stage is a directory
+it can open, and calls a `site_rotation` or
+`canonical_data_quality` envelope signed only when the canonical key verifies
+it. What of this is still to be verified on a live system is listed in
+Runbook 31 and ADR 0033.
 `canonical/site_rotation_views.py` holds the three views and the findings'
 predicates. `active_state`, `hosting_site` and `hosting_unit` are left out of
 `dim_entity`'s row hash, so a failover opens no version. The sync reads
@@ -578,7 +593,7 @@ Threat-intel lookups embed values in provider queries, so only constrained value
   | `canonical.survivorship.success`, `canonical.survivorship.failure` | `canonical/survivorship.py` | Survived attributes and `_attr_provenance` applied to `canonical_entity` and the canonical relationships refreshed, with the `mode` (`warehouse` or `pipeline`); or the publish failed, with the `stage` (`validate`, `setup`, `snapshot`, `quarantine`, `entities`, `relationships`) and the error type |
   | `canonical.gold.success`, `canonical.gold.failure` | `canonical/gold_reconciliation.py` | Task 5 kept `dim_entity` and the Gold facts in step with the canonical layer, reconciled their current enterprise IDs through the recent merge history and refreshed the three redirect views, with the history watermark it reached; or it failed, with the `stage` (`validate`, `setup`, `watermark`, `dimension`, `exposures`, `relationships`, `reconcile`, `retention`, `views`, `log`) and the error type |
   | `canonical.survivorship.evolved`, `canonical.gold.evolved` | `canonical/survivorship.py`, `canonical/gold_reconciliation.py` | A table created by an earlier release lacked attributes added since, such as the dog-tag, CSDM and TBM columns, and `ALTER TABLE ... ADD COLUMNS` added them; with the `table` and the `columns` added (ADR 0022) |
-  | `canonical.rotation.recorded`, `canonical.rotation.skipped` | `canonical/site_rotation.py` | Task 5 recorded a batch in the placement and rotation ledgers: `run_id`, the `applications` placed, the `rotations` written, the `envelopes` signed, the soaks `frozen` and the rotations `confirmed`; or it left the ledgers as they were, with the `reason`: `unsigned` (no canonical signing key or evidence store is set, so no rotation could be proved) or `late` (a later batch was already placed, and placement is read from the entities as they are now) (ADR 0033) |
+  | `canonical.rotation.recorded`, `canonical.rotation.skipped` | `canonical/site_rotation.py` | Task 5 recorded a batch in the placement and rotation ledgers, or finished an earlier batch the reconciliation log does not hold before it (then logged under that batch's `run_id`): `run_id`, the `applications` placed, the `rotations` written, the `envelopes` signed, the soaks `frozen` and the rotations `confirmed`; or it left the ledgers as they were, with the `reason`: `unsigned` (no canonical signing key or evidence store is set, so no rotation could be proved) or `late` (a later batch was already placed, and placement is read from the entities as they are now) (ADR 0033) |
   | `data_quality.evaluated` | `canonical/data_quality.py` | Task 5 read its data quality views: `sources`, `overall_dq_score` and each of `completeness_pct`, `validity_pct`, `uniqueness_pct`, `consistency_pct`, `accuracy_pct` and `timeliness_pct` averaged over sources, the `active_entities`, `missing_owner_entities`, `unclassified_entities` and `incomplete_entities`, and the run's `quarantined` records with their `reasons`. A failed read is logged and never fails Task 5 |
   | `canonical.publish.success`, `canonical.publish.failure` | `canonical/orchestrator.py`, `sync/manager.py` | After Unity Catalog publishing, a sync staged its accepted sources' records for the canonical model and, in `sync` execution, ran Tasks 1 to 5, with the `execution`, files staged and tasks run; or staging or a task failed, with the `stage` (`stage`, the task, or `unexpected`) and the reason. Never fails the sync |
   | `canonical.stage.refused` | `canonical/orchestrator.py` | A source outside the canonical allowlist was not staged |

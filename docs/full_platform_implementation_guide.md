@@ -1820,47 +1820,307 @@ def _state(
     return UNKNOWN
 ```
 
-In Task 5, `src/ardoq_sync/canonical/site_rotation.py` appends where each
+In Task 5, `src/ardoq_sync/canonical/site_rotation.py` first appends where each
 application's active workloads ran in the batch to `fact_app_active_placement`,
-and each move to `fact_app_site_rotations`. A move is a change in the set of
-active sites since the last earlier batch that held the application; zones are
-compared when no site moved, and ESXi hosts when neither did
-(`src/ardoq_sync/canonical/site_rotation_moves.py`). An application active in
-the same sites in both batches records nothing, however many there are:
+with each source and site that gave a known state for its workloads, active or
+not, and each workload's own state, and then records each move in
+`fact_app_site_rotations`. A workload read in a transitional state (`UNKNOWN`)
+is placed at the source, site, zone and host of its own active row of the
+newest batch before, for one batch, and each row keeps the entity it was written
+for. Every batch placed since the
+last one finished is finished first, oldest first and as of its own placement,
+so a failback is never lost to a failure:
 
 ```python
-# --- IN FILE: src/ardoq_sync/canonical/site_rotation_moves.py :: changes ---
-def changes(cur: Mapping[Member, int], prev: Mapping[Member, int]) -> List[Tuple[Member, Member]]:
-    """The moves between two sets, as (from, to). A new member is a move to it, from
+# --- IN FILE: src/ardoq_sync/canonical/site_rotation.py :: SiteRotationLedger.reconcile ---
+    def reconcile(self, run_id: str, now: datetime) -> None:
+        """Records the placement, the moves and the soaks of batch ``run_id``. Raises
+        IntegrationError for a warehouse or storage failure; whatever was written is
+        left, and reconciling the batch again writes the rest and no row twice. An
+        envelope an attempt that failed signed stays: the one a row names records it."""
+        canonical = self._schemas.silver_canonical
+        entity = quoted(self._catalog, canonical, CANONICAL_ENTITY_TABLE)
+        if self._store is None or not self._signing_key:
+            # With the feature off no source supplies a state, and nothing is missed.
+            if not self._run(ANY_STATE, {"canonical": entity}):
+                return
+            self._log.error(
+                "The placement and rotation ledgers were not written for run %s: a rotation "
+                "is proof only when it is signed, and no canonical signing key or store is set.",
+                sanitize_for_log(run_id, 64),
+            )
+            self._audit.log("canonical.rotation.skipped", run_id=run_id, reason="unsigned")
+            return
+        values = self._values(run_id, now)
+        # Placement is read from the entities as they are now, so only the newest
+        # batch can be placed: one replayed after a later one is left as it was.
+        seen, later = self._run(BATCH_STATE, values)[0]
+        if int(later) and not int(seen):
+            self._audit.log("canonical.rotation.skipped", run_id=run_id, reason="late")
+            return
+        # First, so a batch that fails after it is still compared with.
+        if not int(seen):
+            self._run(PLACEMENT_APPEND, values)
+        # As of the newest batch only: retention as of an earlier one removes rows
+        # the later batches still count from.
+        for statement in UPKEEP if not int(later) else ():
+            self._run(statement, values)
+        # An earlier batch whose moves may not all have been written is finished
+        # as of its own placement, so this one is compared with all it recorded.
+        for (earlier,) in self._run(PENDING, values):
+            counts = self._record(self._values(str(earlier), now))
+            self._audit.log("canonical.rotation.recorded", run_id=str(earlier), **counts)
+        counts = self._record(values)
+        self._audit.log("canonical.rotation.recorded", run_id=run_id, **counts)
+```
+
+A move is a change in the set of active sites since the last earlier batch that
+held the application; zones are compared when no site moved, and ESXi hosts when
+neither did (`src/ardoq_sync/canonical/site_rotation_moves.py`). A change that only
+the reach of the sources explains is none: a connector switched on, a region added
+or a source that failed in one batch moves nothing, and a site no source reached
+before is a destination only when every earlier site was left. A workload counts
+as active in both batches only as the same source read it, and one the other batch
+holds as another source read it leaves or reaches no site through a source's state,
+so a merge, a source connected or one that stops listing a workload is no move. A
+site a cloud source places is a region whichever row comes first. An application
+active in the same sites in both batches records nothing, however many there are:
+
+```python
+# --- IN FILE: src/ardoq_sync/canonical/site_rotation_moves.py :: _seen, changes ---
+def _seen(app: Placed, level: int, member: Member, other: Placed) -> bool:
+    """Whether the move of ``member`` is more than a change in what the sources reach
+    or in which source reads a workload: a workload ``app`` has there is active in
+    ``other`` too as the same source read it, or one ``other`` holds as no other
+    source read it is there and a source of them gave a state at its site in
+    ``other``."""
+    sources = app.sources[level].get(member, set[str]())
+    return app.carried[level].get(member, 0) > 0 or (
+        app.clean[level].get(member, 0) > 0
+        and any((source, member[0]) in other.stated for source in sources)
+    )
+
+
+def changes(cur: Placed, prev: Placed, level: int) -> List[Tuple[Member, Member]]:
+    """The moves between the sets of ``level``, as (from, to). Below the sites, only
+    the sites active in both are compared. A member that left counts when it is
+    seen to (``_seen``); a new member counts when it is seen to, or when every
+    earlier member left and one that left counts. A new member is a move to it, from
     the member that left with the most workloads, else from the earlier member with
-    the most. With no new member, each that left is a move to the one with the most
-    that remains. Either set empty is no move: there is nothing to compare."""
-    if not cur or not prev:
+    the most. With no new member, each that left is a move to the earlier member with
+    the most that remains. Either set empty is no move: there is nothing to compare."""
+    shared = {member[0] for member in cur.levels[0]} & {member[0] for member in prev.levels[0]}
+    now, before = (
+        {member: n for member, n in app.levels[level].items() if not level or member[0] in shared}
+        for app in (cur, prev)
+    )
+    if not now or not before:
         return []
-    gone = {member: count for member, count in prev.items() if member not in cur}
-    new = sorted(member for member in cur if member not in prev)
+    gone = {m: n for m, n in before.items() if m not in now and _seen(prev, level, m, cur)}
+    kept = {m: n for m, n in now.items() if m in before}
+    new = sorted(
+        m
+        for m in now
+        if m not in before and (_seen(cur, level, m, prev) or bool(gone and not kept))
+    )
     if new:
-        origin = _most(gone or prev)
+        origin = _most(gone or before)
         return [(origin, member) for member in new]
-    return [(member, _most(cur)) for member in sorted(gone)]
+    return [(member, _most(kept)) for member in sorted(gone)]
 ```
 
 Every `site_rotation` envelope of a batch is signed with the canonical evidence
 key and written before any row, in parts of 500; without the key or a store
 neither ledger is written, and `canonical.rotation.skipped` is audited. A move
-starts with a soak of 0.0 hours, grows with each later batch that still finds its
-destination active, and is frozen by the first that does not.
+starts with a soak of 0.0 hours and grows with each later batch in which a
+workload of known state keeps its destination active; a batch that runs the
+application nowhere neither confirms nor ends it, and a drain at any level
+supersedes no soak whose destination is still active.
+`src/ardoq_sync/canonical/site_rotation_upkeep.py` holds everything that changes
+a row once written: the soaks, the re-pointing of merged enterprise IDs, and,
+as of the newest batch only, the retention, which keeps each soak longer than every later one and every soak that
+may still grow, so the compliance view reads the same after it as before:
+
+```python
+# --- IN FILE: src/ardoq_sync/canonical/site_rotation_upkeep.py :: soaks ---
+def soaks(
+    open_rows: Sequence[Sequence[Any]], cur: Mapping[str, Placed], moved: Mapping[str, Moved]
+) -> Tuple[List[Dict[str, Any]], List[str], List[str]]:
+    """The soaks a batch freezes, with their final figures; the rotations it
+    confirms; and those of the frozen it confirms first. ``open_rows`` are the rows
+    of ``OPEN_ROTATIONS``; ``moved`` is where each application moved in the batch.
+
+    A batch in which the application runs nowhere does nothing to its soaks. A
+    soak is superseded by a move at a higher level, or at its own level to a
+    destination other than its own: a drain moves to every member that remains, so
+    at any level it supersedes no soak whose destination is still active. A
+    soak that is not superseded is confirmed while a workload of known state keeps
+    its destination active, left while only workloads of unknown state do or while
+    the sources give no state at its site, and frozen once they see it is not
+    active. A superseded soak is frozen, after the batch confirms it if a workload
+    of known state keeps its destination active."""
+    frozen: List[Dict[str, Any]] = []
+    confirmed: List[str] = []
+    held: List[str] = []
+    for row in open_rows:
+        rotation, kind, dog_tag, site, unit, at, last, hours, count, now_hours, now, due = row
+        app = cur.get(str(dog_tag))
+        if not int(due) or app is None:
+            continue
+        level = v.ROTATION_LEVELS[str(kind)]
+        reached = destination(level, site, unit)
+        active = reached in app.levels[level]
+        sure = app.sure[level].get(reached, 0) > 0
+        at_level, targets, drain = moved.get(str(dog_tag), (NO_MOVE, frozenset[Member](), False))
+        superseded = (at_level < level and not (drain and active)) or (
+            at_level == level and reached not in targets
+        )
+        if active and not superseded:
+            if sure:
+                confirmed.append(str(rotation))
+            continue
+        if not (superseded or str(site) in {stated for _, stated in app.stated}):
+            continue
+        if sure:
+            held.append(str(rotation))
+        final = (now, now_hours, int(count) + 1) if sure else (last, hours, int(count))
+        figures = (str(rotation), str(dog_tag), str(at), str(final[0]), float(final[1]), final[2])
+        frozen.append(dict(zip(SOAK_NAMES, figures, strict=True)))
+    return frozen, confirmed, held
+```
+
 `src/ardoq_sync/canonical/site_rotation_views.py` holds
 `vw_fact_app_active_placement_current`, `vw_fact_app_site_rotations_current` and
-`vw_app_site_rotation_compliance`, which gives each application one status, and
-the three findings read from them. `src/ardoq_sync/sync/rotation_posture.py`
-reads that view once a run and stamps five fields on the application in Ardoq;
-when it cannot be read they are marked unsettled, so Ardoq keeps what it holds.
+`vw_app_site_rotation_compliance`, which gives each application one status, the
+first of these that holds:
+
+```python
+# --- IN FILE: src/ardoq_sync/canonical/site_rotation_views.py :: compliance_body ---
+def compliance_body(
+    canonical: str,
+    placement: str,
+    rotations: str,
+    sla_days: int,
+    tier1_sla_days: int,
+    min_soak_hours: int,
+) -> str:
+    """One row per application with a placement row. The three settings are whole
+    numbers written into the body: a view takes no parameter."""
+    site = f"rotation_type IN ({sql_list(SITE_ROTATIONS)})"
+    since = _days_since("coalesce(s.last_rotation_at, h.first_observed_at)")
+    since_any = _days_since("coalesce(s.last_move_at, h.first_observed_at)")
+    statuses = (
+        (NO_ACTIVE_WORKLOAD, "n.dog_tag_apm IS NULL"),
+        (OVERDUE, f"{since} > b.sla_days"),
+        (NEVER_ROTATED, "s.last_rotation_at IS NULL"),
+        (SOAK_INSUFFICIENT, "coalesce(k.soak_hours < b.min_soak_hours, true)"),
+        (DUE_SOON, f"{since} >= b.sla_days - {DUE_SOON_DAYS}"),
+    )
+    status = " ".join(f"WHEN {condition} THEN '{name}'" for name, condition in statuses)
+```
+
 `src/ardoq_sync/architecture/rotation_policy.py` validates a declared `rotation`
-block and evaluates the `workload-rotation` rule, and
+block and evaluates the `workload-rotation` rule:
+
+```python
+# --- IN FILE: src/ardoq_sync/architecture/rotation_policy.py :: check_workload_rotation ---
+def check_workload_rotation(
+    model: "RuleModel", config: "RuleConfig"
+) -> Tuple[List["Violation"], Optional[str]]:
+    """Every software system and container of a named tier declares a rotation the
+    policy accepts. Until a policy names a tier the rule checks nothing."""
+    tiers = config.params["tiers"]
+    if not tiers:
+        return [], "no policy names the tiers it applies to"
+    violations: List["Violation"] = []
+    for element_id in sorted(model.records):
+        tier = model.parsed.nfr.get(element_id, {}).get("tier")
+        if model.level(element_id) not in _WORKLOAD_LEVELS:
+            continue
+        if type(tier) is not int or tier not in tiers:
+            continue
+        declared = model.parsed.rotation.get(element_id)
+        for message in _element_violations(config.params, element_id, tier, declared):
+            violations.append(model.violation(config, f"[rotation] {message}", element_id))
+    return violations, None
+```
+
+`src/ardoq_sync/sync/rotation_posture.py` reads the compliance view once a run and
+stamps five fields on the application in Ardoq; when it cannot be read they are
+marked unsettled, so Ardoq keeps what it holds. The run reads the feature flag
+once, so the connectors and the fields the sync owns agree on it:
+
+```python
+# --- IN FILE: src/ardoq_sync/sync/rotation_posture.py :: PinnedRotationFlag, stamp_rotation_posture ---
+class PinnedRotationFlag:
+    """``flags`` with the site rotation flag read once: the connectors, the fields
+    the mapper owns and the posture step of one run then agree on it, though the
+    flag changes while the run goes on. Every other flag is read as ``flags`` reads it."""
+
+    def __init__(self, flags: FeatureFlags) -> None:
+        self._flags = flags
+        self._on = bool(flags.is_enabled(FF_FEATURE_SITE_ROTATION_ATTESTATION, default=False))
+
+    def is_enabled(self, flag_key: str, default: bool = False) -> bool:
+        if flag_key == FF_FEATURE_SITE_ROTATION_ATTESTATION:
+            return self._on
+        return self._flags.is_enabled(flag_key, default)
+
+    def close(self) -> None:
+        self._flags.close()
+
+
+def stamp_rotation_posture(
+    nodes: Sequence[ResourceNode], posture: Optional[RotationPosture]
+) -> int:
+    """Gives each node that takes one its rotation posture and returns how many
+    were given it. ``posture`` is None while the feature is off: nothing is read
+    and no node changes. The view is read only when a node needs it."""
+    if posture is None:
+        return 0
+    wanted: List[ResourceNode] = [node for node in nodes if takes_rotation_posture(node)]
+    if not wanted:
+        return 0
+    summaries = posture.summaries()
+    stamped = 0
+    for node in wanted:
+        summary = (summaries or {}).get(str(node.extra_fields[DOG_TAG_APM_FIELD]))
+        if summary is None:
+            _keep_unsettled(node)
+            continue
+        for name in ROTATION_POSTURE:
+            node.extra_fields.pop(name, None)
+        node.extra_fields.update(summary)
+        stamped += 1
+    return stamped
+```
+
 `src/ardoq_sync/api/service/site_rotations.py` serves the history and the
-compliance under `sync.read`. None of it was run against a live provider,
-warehouse or tenant (Runbook 31).
+compliance under `sync.read`, and refuses a filter that can match nothing:
+
+```python
+# --- IN FILE: src/ardoq_sync/api/service/site_rotations.py :: within_vocabulary ---
+def within_vocabulary(query: Query, name: str, known: Sequence[str]) -> Query:
+    """``query``, refused with a 400 when an ``eq`` or ``in`` filter on ``name``
+    gives a value outside ``known``: such a filter can match nothing, and a caller
+    who mistyped a status would read an empty page as a clean estate."""
+    for condition in query.filters:
+        if condition.field != name or condition.op not in (Op.EQ, Op.IN):
+            continue
+        # parse_query gives an IN filter a tuple of strings and an EQ filter one string.
+        given: object = condition.value
+        values = cast(Tuple[object, ...], given) if isinstance(given, tuple) else (given,)
+        if any(str(value) not in known for value in values):
+            raise ApiProblem(
+                400,
+                "invalid-query",
+                "Invalid query parameters",
+                detail=f"'{name}' must be one of {', '.join(known)}.",
+            )
+    return query
+```
+
+None of it was run against a live provider, warehouse or tenant (Runbook 31).
 
 **Verify:** `pytest tests/test_connector_active_placement.py tests/test_connector_servicenow_placement.py tests/test_canonical_site_rotation.py tests/test_rotation_posture.py tests/test_architecture_rotation_policy.py tests/test_api_site_rotations.py`.
 

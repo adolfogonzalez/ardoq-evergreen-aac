@@ -341,12 +341,15 @@ the fields `rotation_granularity`, `rotation_max_interval_days`,
 `rotation_min_soak_hours` and `rotation_targets`, and the interval and the soak
 replace the platform's defaults for that application when the rotation ledger
 judges it. The four names are reserved whatever
-`feature.site_rotation_attestation.enabled` says: a model whose element sets one
-of them under `fields` is refused, naming the element, as a free-form value would
-reach the canonical model without the checks above. The block states an
-obligation; whether it was met is read from the estate, never from the model. `nfr`, resiliency profiles and drift detection do
-not read it. The `workload-rotation` rule checks the declaration
-([Policy as code](#policy-as-code)).
+`feature.site_rotation_attestation.enabled` says, though the block's fields
+reach the tree only with it on: a model whose element sets one of them under
+`fields` is refused, naming the element, as a free-form value would reach the
+canonical model without the checks above. The block states an obligation;
+whether it was met is read from the estate, never from the model. `nfr`,
+resiliency profiles and drift detection do not read it. The `workload-rotation`
+rule checks the declaration ([Policy as code](#policy-as-code)). The ledger
+statements and the views that judge the declaration are still to be verified on
+a live system; Runbook 31 and ADR 0033 list what.
 
 ### Policy exceptions
 

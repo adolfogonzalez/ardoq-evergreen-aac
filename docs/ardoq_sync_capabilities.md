@@ -304,7 +304,7 @@ what `--sources` accepts and what Unity Catalog records.
 | Source name | Needs | Reads | Tree it builds |
 |---|---|---|---|
 | `Azure` | `AZURE_ARDOQ_WORKSPACE_ID`; `azure-mgmt-resourcegraph` (without it the connector is off) | One Resource Graph query: `Resources \| project id, name, type, kind, location, resourceGroup, tags, properties, zones`, 1000 per page, scoped to the `AZURE_SUBSCRIPTION_ID` named value; more than 1000 pages fails the source | Subscription, then region, then resource. A resource's node ID is a 12-hex digest of its ARM ID. Extra fields: `azure_id`, `resource_group`, `tags`, `kind` when the resource has one (`functionapp,linux` tells a Function App from a web app), and resiliency fields (section 10). |
-| `AWS` | `AWS_ARDOQ_WORKSPACE_ID`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, optional `AWS_REGION`; `boto3` | Cloud Control `list_resources` for `AWS::EC2::Instance`, `AWS::S3::Bucket`, `AWS::RDS::DBInstance` and `AWS::Lambda::Function` only, one region; a type the credentials cannot list, or more than 1,000 pages of one, fails the source | Account and region, then resource type and CloudFormation stack, then resource. A resource connects to its stack (from the `aws:cloudformation:stack-name` tag). Extra fields: `identifier`, `region`, `vpc_id`, and `properties`: the scalar properties a runtime binding could expect (text of at most 256 characters, numbers, booleans) and `Arn`; nested documents and longer text are not kept. |
+| `AWS` | `AWS_ARDOQ_WORKSPACE_ID`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, optional `AWS_REGION`; `boto3` | Cloud Control `list_resources` for `AWS::EC2::Instance`, `AWS::S3::Bucket`, `AWS::RDS::DBInstance` and `AWS::Lambda::Function` only, in `AWS_REGION` and each region of `AWS_ADDITIONAL_REGIONS` (at most ten, each under a root `aws-<region>`; a bucket two regions list is read once); a type or a region the credentials cannot list, or more than 1,000 pages of one type, fails the source | Account and region, then resource type and CloudFormation stack, then resource. A resource connects to its stack (from the `aws:cloudformation:stack-name` tag). Extra fields: `identifier`, `region`, `vpc_id`, and `properties`: the scalar properties a runtime binding could expect (text of at most 256 characters, numbers, booleans) and `Arn`; nested documents and longer text are not kept. |
 | `GCP` | `GCP_ARDOQ_WORKSPACE_ID`, `GCP_SERVICE_ACCOUNT_JSON`; `google-cloud-asset` | Cloud Asset `search_all_resources` in the service account's project, with `versionedResources`; more than 100,000 resources fails the source | Project, then location, then asset. Extra fields: `labels`, `full_name`, resiliency fields. |
 | `OCI` | `OCI_ARDOQ_WORKSPACE_ID`, `OCI_CONFIG_TENANCY`, `OCI_CONFIG_KEY_CONTENT`, `_USER`, `_FINGERPRINT`, `_REGION`; `oci` | Resource Search, `query all resources`, following `next_page`; more than 1000 pages fails the source | Tenancy, then availability domain, then resource. A resource's node ID ends in 12 hex digits of a digest of its OCID. Extra fields: `oci_id`, `compartment_id`, the compartment's name, `tags`. |
 | `VMware` | `VMWARE_VCENTER_URL`, `VMWARE_ARDOQ_WORKSPACE_ID`, and `VMWARE_API_TOKEN` or both `VMWARE_API_USER` and `VMWARE_API_PASSWORD`; vCenter 7.0 Update 2 or later | The vCenter REST API under `/api/vcenter`: the datacenters, then for each its clusters (and each cluster's hosts), datastores, networks and hosts, then each host's virtual machines and each machine's detail. Lists are scoped this way because vCenter answers an unscoped list with an error above 4,000 virtual machines, 2,500 hosts or 1,000 networks. A token is sent as the `vmware-api-session-id` header; without one, the connector opens a session with the user and password (`POST /api/session`, retried on 429 and 5xx) and ends it after the run, dropping the header either way. A list, detail or identifier that cannot be read, a list of 4,000 items or more, or more than 50,000 items of one kind fails the source | Datacenter, then cluster, or the datacenter's standalone group for hosts outside a cluster and for its datastores and networks, then hosts, virtual machines, datastores and networks. A virtual machine connects to its host and to the datastores and networks its disks and network adapters use; a disk on a datastore name two datastores of the datacenter share links to neither. A record without its ID, name, datacenter or, for a virtual machine, host is skipped. Extra fields: `vmware_id`, `datacenter` and `cluster` names, and each kind's own: power and connection state, CPU count, memory, guest OS, instance UUID, datastore type and capacity, network type, HA and DRS, and the dog-tag of the item's vSphere tags. |
@@ -1280,8 +1280,20 @@ real-world element ([ADR 0015](adr/0015-canonical-data-model-and-provenance.md),
   are signed as `site_rotation` evidence with the canonical key before a row is
   written; without the key neither ledger is written. Rows are kept for
   `CANONICAL_ROTATION_RETENTION_DAYS`, and past it, while an application has a
-  placement within it, its first placement, newest site rotation and newest
-  rotation stay. `vw_app_site_rotation_compliance` gives
+  placement within it, its first placement, newest rotation, newest site
+  rotation, each site rotation with a longer soak than every later one and
+  every soak that may still grow stay. A change only the reach of the sources
+  explains, as a source connected or a region added, is no move; nor is a
+  workload read in a transitional state, which keeps for one batch the source
+  and place of its own active row of the newest batch before, a workload the
+  other batch holds as another source read it (a merge, a source connected or
+  one that stops listing it), or a machine of Ansible or IBM ACE, or a CMDB item in another rack,
+  added or replaced at a site. A soak grows only while a workload of known
+  state keeps its destination active; a batch that runs the application
+  nowhere neither confirms nor ends it, and a drain supersedes no soak whose
+  destination is still active. A warm standby that
+  runs while it waits counts as active, so a switchover by routing alone is
+  not seen. `vw_app_site_rotation_compliance` gives
   each application one of `NO_ACTIVE_WORKLOAD`, `OVERDUE`, `NEVER_ROTATED`,
   `SOAK_INSUFFICIENT`, `DUE_SOON` or `COMPLIANT`;
   `vw_data_quality_exceptions` reports `OVERDUE_APP_SITE_ROTATION`,
@@ -1437,7 +1449,7 @@ All routes are under `/api/v1` except the probes.
 | `GET /workspaces/{id}/backups`, `.../{backup_id}` | `sync.read` | Backups from `v_backups` |
 | `GET /sync-runs/{id}` | `sync.read` | Results of an API-requested sync, with counts and tripped breakers |
 | `GET /evidence` | `intel.read` | Evidence metadata |
-| `GET /evidence/{id}`, `/evidence/{id}/content` | `intel.read`, or `sync.read` for a `site_rotation` envelope | The metadata and the envelope exactly as stored. Without `intel.read` every ID that is not a `site_rotation` envelope's is refused with 403, whether or not an envelope has it (ADR 0033) |
+| `GET /evidence/{id}`, `/evidence/{id}/content` | `intel.read`, or `sync.read` for a `site_rotation` envelope | The metadata and the envelope exactly as stored. Without `intel.read` the read keeps to `site_rotation` envelopes, and every other ID is refused with 403, whether or not an envelope has it (ADR 0033) |
 | `POST /evidence/{id}/verifications` | `intel.read`, or `sync.read` for a `site_rotation` envelope | Digest check only; `signature_valid` is always null |
 | `POST /manifest-validations` | `sync.read` | Schema and risk validation of a submitted manifest (no policy rules, no spec paths) |
 | `POST /exposure-checks` | `intel.read` | A submitted manifest against a stored `threat_intel` envelope |

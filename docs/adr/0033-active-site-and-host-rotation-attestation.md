@@ -272,3 +272,238 @@ release; none changes the decision above.
   exactly that. `last_rotation_type` breaks a tie between two site moves at
   one time by kind. The four rotation field names stay reserved in an
   element's `fields` whatever the flag says.
+
+## Second note, 2026-12-07
+
+A second convergence review changed what the ledger counts as a move and how a
+soak ends; the rest of the decision above stands. This note supersedes the
+decision above and the first note where they differ.
+
+- **The reach of the sources is not a move.** Each placement row now holds the
+  sources and sites that gave a state, active or not, for the application's
+  workloads (`stated_sites`). A site no source of those workloads reported on
+  in the earlier batch is not a move to it, and one none reports on now is not
+  a move from it, unless one of its workloads was active in both. A connector
+  switched on, a region added, a source that failed for a batch, or the flag
+  turned off and on, records nothing. Below the sites only sites active in both
+  batches are compared.
+- **A staged failover is one rotation.** A move to the destination of a
+  rotation still soaking at its level, as the drain after the destination took
+  over, completes that rotation and adds no row; a switchover and its failback
+  are two rows however they are staged.
+- **A soak ends only on evidence.** A batch in which the application runs
+  nowhere, or no source reports on the destination's site, leaves the soak as
+  it is. A superseded soak whose destination is still active is confirmed by
+  the batch before it is frozen. Every move a batch finds counts for the soaks,
+  recorded before or not, so a retried batch freezes what it froze the first
+  time.
+- **Placement first.** A batch's placement is appended before its envelopes
+  and rows, and the next batch first finishes the newest earlier batch the
+  reconciliation log does not hold, so a failure part way loses no failback.
+- **Retention keeps the soaks the view reads.** Beyond the rows the first note
+  names, each site rotation whose soak is longer than that of every later one
+  is kept, so the compliance status is the same after the retention as before,
+  whatever the retention and the interval.
+- **Buckets only.** AWS reads once only a bucket two regions list; any other
+  type is named within its region, so two same-named resources in two regions
+  are two resources.
+- **One flag value a run.** A sync run reads the flag once
+  (`PinnedRotationFlag`), so its connectors, the fields it owns and the posture
+  step agree. A declared `rotation` block reaches the tree only with the flag
+  on. A vCenter host named by an address is named by its ID in
+  `esxi_host_name` too, and a long unit is cut before it is composed so it ends
+  with the host ID.
+- **Evidence where the canonical job writes it.** The read model lists the
+  canonical stage as well as the sync's volume, and marks a `site_rotation` or
+  `canonical_data_quality` envelope signed only when the canonical key verifies
+  it.
+- **An eighth module.** What changes a ledger row once written (the soaks, the
+  re-pointing and the retention) is `canonical/site_rotation_upkeep.py`.
+
+Consequences this review adds:
+
+- Compute that runs while it stands by, behind a router that sends it nothing,
+  is active: a warm-standby switchover by routing alone is not seen. Only
+  power, run and replication state are read.
+- An application deleted at its origin and rebuilt at a site its sources never
+  reported on records no rotation.
+- A source that newly reaches more of a site an application serves from, as a
+  subscription added in its region, can show a new zone as a zone rotation.
+- The placement views list active sites only, so they do not show that a
+  backup site exists; alternate storage is not tracked.
+- Write-once rests on the writer's exclusive create; the read-only mode is
+  best effort on a Unity Catalog volume, the sync identity can write to the
+  volume that holds the envelopes, and no retention lock is provisioned. The
+  soak of an open rotation is updated unsigned; its final figures are signed
+  in the envelope of the batch that freezes it.
+- Not verified against a live system, beyond the list above: the identifier
+  Cloud Control gives each type and whether a bucket is listed by every region,
+  a `ROWS` window frame and `collect_set` on a Databricks SQL warehouse, and
+  the volume layout and grants of a deployment whose canonical stage is its
+  own volume. Each is listed in Runbook 31.
+
+## Third note, 2026-12-07
+
+A third convergence review closed false moves the second left open and two
+ways a batch could be lost; the rest of the decision stands. This note
+supersedes the decision above and the two notes before it where they differ.
+
+- **A state the sources could not read is no move.** A workload whose state is
+  `UNKNOWN`, as a database read during its backup or a machine read while it
+  starts, keeps the place it had while the application's last earlier batch
+  held it active. The placement row says so in a new column, `active_state`.
+  Such a workload gives no site a state, and a destination it alone keeps
+  active neither confirms nor freezes a soak.
+- **Only zones are zones.** An availability zone of Azure, AWS, GCP or OCI and a
+  VMware cluster are zones; a machine of Ansible or IBM ACE and a CMDB item's
+  rack are not, so such a machine added or replaced at a site where the
+  application runs is no move.
+- **A drain stays with the sites that remain.** A site no source reached is a
+  destination only when every earlier site was left, so a drain in the batch a
+  region is first reported goes to the site that remains. A drain moves the
+  application to every site that remains, so it freezes no soak whose
+  destination is still active, however many sites a failover went to.
+- **A staged failover is the drain in the next batch.** Only the drain found by
+  the batch right after the one that recorded a move from the drained site,
+  while that move's destination is still active, completes it. A later drain is
+  a move of its own, so each isolation exercise of an active-active
+  application is two rows. Which drain completes a move is told from the
+  rotations the compared batch recorded, so a batch finished again after a
+  later one, or retried part way through its rows, reads the same.
+- **Placement before anything.** A batch's placement is appended before the
+  upkeep, and every earlier batch placed since the last one the reconciliation
+  log holds is finished, oldest first. Only a batch whose very first write
+  failed, and that a later batch overtook, is lost.
+- **Retention keeps what is still soaking.** A rotation whose soak may still
+  grow is never removed while its application is placed within the retention,
+  and that is judged on the placement before the batch, so a returning
+  application still starts a new baseline.
+- **Twenty names.** The compliance view names the first 20 sites and hosts,
+  sorted, and the posture step takes the lists whole, as a site's name may
+  hold a comma.
+- **The stage is listed, not made.** The read model lists the canonical stage
+  only when it is a directory the sync can open, and never creates it, so a
+  deployment whose sync cannot reach the stage publishes its own evidence as
+  before.
+- **A rotation envelope read keeps to its category.** For a caller without
+  `intel.read` the evidence read by ID asks the warehouse for `site_rotation`
+  envelopes only, so no other envelope is fetched for it.
+
+Consequences this review adds:
+
+- An application active-active across two sites whose isolation exercise
+  drains a site in the batch right after the restoration of the other reads
+  as the end of that restoration, not as a new exercise: two consecutive runs
+  cannot tell the two apart.
+- A rotation table gains no row from a scale-out at a datacenter, and a host
+  rotation is only a VMware host's.
+- Not verified against a live system, beyond the lists above: the words each
+  provider returns for a transitional state, which decide how often a workload
+  keeps its place as `UNKNOWN`; `slice` and a `ROWS` frame on a Databricks SQL
+  warehouse; and `os.path.isdir` over a Unity Catalog volume the sync may not
+  read.
+
+## Fourth note, 2026-12-07
+
+A fourth convergence review found that a reading the sources could not trust
+could still move a workload, and that two sentences above claim more than the
+ledger does. This note supersedes the decision and the three notes before it
+where they differ.
+
+- **An unreadable workload stays where it was.** A workload whose state is
+  `UNKNOWN` is placed at the source, site, zone and host of the row that held
+  it `ACTIVE` in the application's last earlier batch, not where the
+  unreadable reading puts it, and only for that batch: a second batch in a row
+  that reads it `UNKNOWN` places it nowhere, so an application whose
+  workloads stay unreadable has no placement row in that batch. A move it made while
+  unreadable is told by the batch that next finds it active.
+- **A merge is no move.** Each placement row keeps the entity it was written
+  for, `original_workload_enterprise_entity_id`, which a merge never re-points.
+  A workload of which a merge re-pointed a row in either batch neither counts
+  as active in both nor makes a site, zone or host left or reached through a
+  source's state, so two entities placed at different sites that turn out to
+  be one workload record nothing, whichever survives.
+- **A zone is the unit's source's.** The zone and the host follow the source of
+  `hosting_unit`, not the source of the state, so a CMDB rack on a cloud
+  workload that has no zone of its own is no zone.
+- **A drain at any level keeps what is still active.** A drain of a site
+  supersedes no zone or host soak whose destination is still active, as a
+  drain of its own level already did not.
+- **The soak is not a lower bound.** A run in which the application ran nowhere
+  neither confirms nor ends a soak, so a soak can span such a run and is
+  confirmed again once the application is back at its destination. The
+  sentence "The soak is a lower bound" in the consequences above is withdrawn;
+  `soak_batch_count` and the placement ledger show the runs a soak spans.
+- **A host scale-out is a host rotation.** A VMware machine added on another
+  host of an application's cluster changes the set of active hosts, which
+  the ledger records as an `ESXI_HOST_ROTATION`. The third note's "A rotation table
+  gains no row from a scale-out at a datacenter" holds for sites and zones
+  only.
+- **Each evidence volume from its own newest.** The read model lists the
+  canonical stage from the newest envelope published of the canonical job's
+  categories and the sync's volume from the newest of every other, so a stage
+  that could not be listed for a while is read again from where it stopped.
+
+Consequences this review adds:
+
+- An envelope a failed attempt signed stays on the volume; the envelope a row
+  names is the one that records it, and `v_evidence_site_rotations` may list
+  a rotation under both.
+- A cloud workload read `UNKNOWN` outranks a CMDB item read `ACTIVE` for the
+  same merged entity, so such a workload is not placed until a source reads
+  it again.
+- An IBM ACE integration server's site is its endpoint's host, so a changed
+  endpoint URL reads as a `DATACENTER_SWITCHOVER`.
+- While a stage after the rotation stage keeps failing, the batches it leaves
+  unlogged are finished again by every run, so the statements a run sends
+  grow with them until the stage succeeds.
+- The `gold_reconciliation.py` edits are the ledger hook and the row hash
+  that leaves the placement attributes out of `dim_entity` versions.
+
+## Fifth note, 2026-12-07
+
+A fifth convergence review found that the merge rule of the fourth note
+missed the commoner way a workload changes who reads it, and that a workload
+read `UNKNOWN` could still take the place of another entity's row. This note
+supersedes the decision and the four notes before it where they differ.
+
+- **A change of source is no move.** A workload counts as active in both
+  batches only as the same source read it, and one the other batch holds as
+  another source read it makes no site, zone or host left or reached through
+  a source's state. A CMDB item bound to its cloud instance, vCenter
+  connected, or vCenter no longer listing a machine whose CMDB item still
+  reads it active changes the source and records nothing. This replaces the
+  fourth note's merge rule: a merge of entities placed at different sites
+  records nothing because it changes the source, and a move the same source
+  reads in the batch of a merge is recorded.
+- **An unreadable workload keeps its own row's place only.** The batch before
+  must be the newest the ledger holds, and the workload must have had one row
+  there, written for the entity it is now: one with a row a merge re-pointed,
+  or whose row names an entity a merge has since retired, keeps no place.
+- **One move, one row.** A batch finished again after a merge or a change of
+  source gave one of its moves another other end records nothing new: a drain
+  is known by the member it left and any other move by the member it reached.
+- **A site a cloud source places is a region**, whatever other source places
+  it too and whatever order the rows come in, so the kind and the rotation ID
+  do not depend on that order.
+- **Only the newest batch keeps the ledgers.** A batch reconciled again after
+  a later one re-points and removes nothing: the retention as of its time
+  would remove rows the later batches count from.
+
+Consequences this review adds:
+
+- A move that a source other than the one before reads, in the batch of the
+  change, is not recorded; the next move the same source reads is.
+- A site renamed in its source, as a ServiceNow location, a vCenter
+  datacenter or an Ansible `site` variable, reads as a
+  `DATACENTER_SWITCHOVER`, as a changed IBM ACE endpoint does.
+- With `CANONICAL_SURVIVORSHIP_REGISTRY` ranking the sources of
+  `hosting_site` apart from those of `active_state`, a change of the site's
+  source alone is not seen as a change of source.
+- The ledger knows a batch by its placement rows only, so a run that placed
+  no application at all does not keep a workload of unknown state from
+  keeping its place across it.
+- The fourth note's consequence that a cloud workload read `UNKNOWN` on a
+  merged entity "is not placed until a source reads it again" is withdrawn:
+  like any workload it keeps its own row's place for one batch, unless a
+  merge joined another entity's row to it there.

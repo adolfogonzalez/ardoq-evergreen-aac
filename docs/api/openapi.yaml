@@ -828,8 +828,9 @@ paths:
         Needs `intel.read`. An envelope of category `site_rotation`, the signed
         proof of a move that `GET /api/v1/site-rotations` names by `evidence_id`,
         holds no threat intelligence and is also read with `sync.read` (ADR
-        0033). Without `intel.read` every other ID is answered with 403, whether
-        or not an envelope has it.
+        0033). Without `intel.read` the read asks only for that category, so
+        no other envelope is fetched, and every other ID is answered with 403,
+        whether or not an envelope has it.
       x-implementation-status: implemented
       security: [{entraId: [intel.read]}, {entraId: [sync.read]}]
       parameters:
@@ -2241,11 +2242,11 @@ components:
       type: object
       required: [id, rotation_type, dog_tag_apm, to_site, observed_at, soak_duration_hours, min_soak_hours, soak_met, soak_open]
       properties:
-        id: {type: string, pattern: '^[0-9a-f]{64}$', description: 'Digest of the application, the rotation type, where it moved from and to, and the batch that saw it.'}
+        id: {type: string, pattern: '^[0-9a-f]{64}$', description: 'Digest of the application, the rotation type, where it moved from and to, and the earlier batch it was compared with (prior_batch_id).'}
         rotation_type: {type: string, enum: [REGION_FAILOVER, DATACENTER_SWITCHOVER, ZONE_ROTATION, ESXI_HOST_ROTATION]}
         dog_tag_apm: {type: string, description: The APMnnnnn of the application.}
         enterprise_entity_id: {type: string, description: The Business Application as the canonical model knows it now.}
-        from_site: {type: string, description: 'The region or datacenter left; absent when a site was added and none left.'}
+        from_site: {type: string, description: 'The region or datacenter left or, when a site was added and none left, the earlier site with the most workloads; for a zone or host rotation, the site it stayed in.'}
         to_site: {type: string, description: The region or datacenter the application is active in after the move.}
         from_unit: {type: string, description: 'The zone or ESXi host left, for a zone or host rotation.'}
         to_unit: {type: string, description: 'The zone or ESXi host moved to, for a zone or host rotation.'}
@@ -2254,7 +2255,7 @@ components:
         prior_batch_id: {type: string, description: The run whose placement it was compared with.}
         observed_at: {type: string, format: date-time, description: 'When the sync first saw the move, not when the switchover happened.'}
         active_workload_count: {type: integer, minimum: 0}
-        last_confirmed_at: {type: string, format: date-time, description: The last run that still saw the application at the destination.}
+        last_confirmed_at: {type: string, format: date-time, description: The last run in which a workload of known state kept the destination active.}
         soak_duration_hours: {type: number, minimum: 0, description: 'Hours between observed_at and last_confirmed_at.'}
         soak_batch_count: {type: integer, minimum: 0}
         soak_frozen_at: {type: string, format: date-time, description: 'When the soak stopped growing: the application left the destination or moved again.'}
@@ -2281,8 +2282,8 @@ components:
         dog_tag_apm: {type: string}
         owner_email: {type: string}
         application_criticality: {type: string}
-        active_sites: {type: string, description: 'The sites its workloads are active in, sorted and joined by a comma and a space.'}
-        active_hosts: {type: string, description: 'The ESXi hosts its workloads run on, sorted and joined by a comma and a space.'}
+        active_sites: {type: string, description: 'The first 20 sites its workloads are active in, sorted and joined by a comma and a space.'}
+        active_hosts: {type: string, description: 'The first 20 ESXi hosts its workloads run on, sorted and joined by a comma and a space.'}
         active_site_kind: {type: string, enum: [REGION, DATACENTER, MIXED]}
         active_workload_count: {type: integer, minimum: 0}
         first_observed_at: {type: string, format: date-time}

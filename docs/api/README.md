@@ -24,7 +24,7 @@ The API is not the organisation's read path ([ADR 0008](../adr/0008-unity-catalo
 
 The API keeps:
 - operations, and the jobs they create
-- lookups that applications depend on, with a contract that outlives table changes: sources, catalog items, sync run results, evidence, data quality exceptions, and the rotations of an application with their compliance ([ADR 0033](../adr/0033-active-site-and-host-rotation-attestation.md)). A rotation names the signed `site_rotation` envelope that proves it, and that envelope is read by its ID with `sync.read`; every other evidence ID still needs `intel.read`, and is refused alike whether or not it exists
+- lookups that applications depend on, with a contract that outlives table changes: sources, catalog items, sync run results, evidence, data quality exceptions, and the rotations of an application with their compliance ([ADR 0033](../adr/0033-active-site-and-host-rotation-attestation.md)). A rotation names the signed `site_rotation` envelope that proves it, and that envelope is read by its ID with `sync.read`; every other evidence ID still needs `intel.read`, and is refused alike whether or not it exists. The views behind these collections are still to be verified on a live warehouse (Runbook 31, ADR 0033)
 - the client aggregates
 
 It does not offer browse or reporting collections. A request for one is answered with a view or a Databricks SQL query, not a new endpoint.

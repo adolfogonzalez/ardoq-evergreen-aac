@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.1 - 2026-12-07
+
+### Highlights
+
+- **Placement & Site/Host Rotation Ledger Hardening (ADR 0033):** Split ledger upkeep (`soaks`, enterprise-ID merge re-pointing, and retention) into `canonical/site_rotation_upkeep.py`; append batch placement first and replay any unfinished placed batches oldest-first before the current batch; filter out apparent moves caused solely by source reach changes (connector onboarding, added AWS regions, or transient source failures) or source-reader handoffs/merges; preserve single-batch `UNKNOWN` transitional placement from the workload's own prior active row without confirming or freezing open soaks; restrict zone classification to cloud availability zones and VMware clusters by `hosting_unit` source; and retain open or high-water soak rows across `CANONICAL_ROTATION_RETENTION_DAYS` so compliance posture remains invariant.
+- **Dual-Volume Canonical Evidence & Category-Scoped Reads:** List signed `site_rotation` and `canonical_data_quality` envelopes from `CANONICAL_STAGE_PATH` when configured separately from `DBFS_BASE_PATH` (verifying `signed` strictly against `CANONICAL_EVIDENCE_SIGNING_KEY`), pin `feature.site_rotation_attestation.enabled` once per sync run (`PinnedRotationFlag`), deduplicate multi-region AWS Cloud Control reads exclusively for `AWS::S3::Bucket`, and scope `sync.read` evidence-by-ID queries directly to the `site_rotation` category.
+- **Runtime Trust-Boundary & Tracked-File Hygiene Guards:** Add isolated-subprocess import verification ensuring `ardoq_sync.api.app` loads no sync-engine or connector client modules, expand `SmallModuleSizeTest` (<400 lines) across all 12 ServiceNow asset/VR and placement/rotation modules, and check 100% of git-tracked text/config files for strict ASCII compliance.
+
 ## 1.2.0 - 2026-12-07
 
 ### Highlights

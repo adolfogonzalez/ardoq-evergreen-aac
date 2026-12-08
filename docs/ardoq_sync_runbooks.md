@@ -2218,13 +2218,22 @@ a state and a zone, the words vCenter and IBM ACE use for a state, the
 `operational_status` choices, the rack and high-availability field names and the
 six relationship type names of a ServiceNow instance, the identifier shapes
 Discovery stores for hosts, clusters and datacenters, the ledger statements, the
-three views and the metric view on a Databricks SQL warehouse, and the `UC-17`
+three views and the metric view on a Databricks SQL warehouse (with their
+`ROWS` window frame, `collect_set` and `slice`), the words each provider returns
+for a transitional state, the identifier Cloud Control gives each
+AWS type and whether a bucket is listed by every region, the volume layout and
+grants when the canonical stage is a volume of its own, and the `UC-17`
 fields and report in an Ardoq tenant were written from public documentation and
 run only against recorded responses and the test warehouse
 ([testing](testing.md#assumptions-and-how-to-settle-them)). Confirm each in a
 non-production environment and record what you find as a dated note on ADR 0033.
 Whether 2,555 days meets the retention a firm is held to is for its compliance
 function.
+
+**Roll out in this order, whether or not the flag is on.** Run the canonical job
+on the new wheel before you deploy the API and MCP image. The MCP tool
+`get_entity` reads the five columns that job adds to `canonical_entity`, and
+fails until it has run.
 
 **A. Switch it on, in this order.**
 1. Set the canonical evidence key (`CANONICAL_EVIDENCE_SIGNING_KEY`, Runbook 19).
@@ -2263,11 +2272,13 @@ function.
    `sources.aws.additionalRegions` (`AWS_ADDITIONAL_REGIONS`, at most ten). Each
    region is read in the same run under its own root `aws-<region>`, with the
    same credentials and resource types; a region whose read fails fails the AWS
-   source for the run. A resource that more than one region lists, as a global
-   type may be, is read once, under the first that listed it. The setting does
-   not depend on the flag.
-6. In Ardoq, create the eight fields of ARDOQ-814 and the report "Workload
-   Rotation Posture" (ARDOQ-923), and add `rotation` to
+   source for the run. A bucket that more than one region lists is read once,
+   under the first that listed it; any other type is named within its region,
+   so the same name in two regions is two resources. The setting does not
+   depend on the flag: with it set, the AWS source sends the requests of each
+   region and builds its root even while the flag is off.
+6. In Ardoq, create the eight `UC-17` fields listed in the Ardoq use-case blueprint (Runbook 29) and the report "Workload
+   Rotation Posture", and add `rotation` to
    `ardoq.readiness.servicenowProducts` so that `--export-ardoq-blueprint` and
    `--audit-ardoq-readiness` cover `UC-17` (Runbook 29). The list's name is
    historical: `rotation` is not a ServiceNow product.
@@ -2276,11 +2287,54 @@ function.
    `canonical.rotation.recorded` with the `applications`, `rotations`,
    `envelopes`, `frozen` and `confirmed` of the batch. The first batch records
    placement and no rotation: there is nothing earlier to compare it with.
+   A sync run reads the flag once, when it starts, so a change takes effect at
+   the next run.
 
-   A resource whose response held no state is `UNKNOWN` and is counted in no
-   placement. A site, zone or host name that is an IP address is dropped; a
-   vCenter host named by its address is named by its ID. An application none of whose workloads reports a state has no
-   placement row and no row in the compliance view.
+   Each placement row also holds the sources and sites that gave a state for
+   the application's workloads, active or not. A site that no source of those
+   workloads reported on in the earlier batch is not a move to it, and one that
+   none reports on now is not a move from it. So connecting a new source,
+   adding a region or a subscription, or a source failing for a batch, records
+   no rotation: onboarding is a baseline, and a new region is reached, not
+   moved to. Three limits follow. Compute that runs while it stands by is
+   active, so a warm-standby switchover by routing alone is not seen. An
+   application deleted and rebuilt at a site its sources never reported on
+   records no rotation. A subscription added in a region the application
+   already serves from can show a zone there that no source reached before as
+   a zone rotation, because the reach of the sources is judged by site.
+
+   A resource whose response held no state, or a state its connector does not
+   know (a database during its backup, a machine while it starts), is
+   `UNKNOWN`. It is counted in no placement, unless its own row in the batch
+   before, the newest the ledger holds, was active: then it is placed where
+   that row placed it (source, site, zone and host), for that batch only, with
+   `active_state` `UNKNOWN` on its placement row, and is no move and confirms
+   no soak. A second batch in a row that reads it `UNKNOWN` places it nowhere,
+   nor does a batch after one that did not place it, nor one in which a merge
+   joined another entity's row to it; a move it made meanwhile is told by the
+   batch that next finds it active. A cloud workload read `UNKNOWN` outranks
+   a CMDB item read `ACTIVE` for the same merged entity, so after that one
+   batch it is not placed until a source reads it again. Only availability zones of a cloud and VMware clusters are zones,
+   decided by the source of the unit, so a machine of Ansible or IBM ACE, or a
+   CMDB item's rack, added or replaced at a site, or a rack changed on a cloud
+   workload, is no move. A workload counts as active in both batches only as
+   the same source read it, so a change of the source that reads it is no
+   move: two entities placed at different sites that a merge finds to be one
+   workload, whichever survives, a CMDB item bound to its cloud instance,
+   vCenter connected, or vCenter no longer listing a machine whose CMDB item
+   still reads it active. A move that another source reads in the batch of
+   the change is not recorded; a move the same source reads is, merge or not.
+   Each placement row keeps the entity it was written for. An IBM ACE
+   integration server's site is its endpoint's host, so a changed endpoint URL
+   reads as a `DATACENTER_SWITCHOVER`, and so does a site renamed in its
+   source: a ServiceNow location, a vCenter datacenter or an Ansible `site`
+   variable. A ranking of `CANONICAL_SURVIVORSHIP_REGISTRY` that gives
+   `hosting_site` other sources than `active_state` hides a change of the
+   site's source alone. A site, zone or host name that is an IP address is
+   dropped; a vCenter host named by its address is named by its ID. An
+   application none of whose workloads reports a state has no placement row and
+   no row in the compliance view, which names the first 20 sites and hosts of
+   an application.
 
 **B. Record a switchover shorter than the schedule.** The sync runs every six
 hours, and a move is seen only by a run. To record an exercise that begins and
@@ -2296,16 +2350,27 @@ ends between two scheduled runs:
 2. Let the canonical job finish for that run before the next step. Placement is
    read from the entities as they are when Task 5 runs, so only the newest batch
    can be placed; a batch reconciled after a later one is left as it was and
-   audited as `canonical.rotation.skipped` with `reason=late`.
+   audited as `canonical.rotation.skipped` with `reason=late`. One already
+   placed that is reconciled again after a later one finishes its moves and
+   soaks only: the retention and the re-pointing are the newest batch's.
 3. Just before failback, start a second run the same way and let the canonical
    job finish. It moves the rotation's `last_confirmed_at` to that run's time.
 4. After failback, the next run, scheduled or started, freezes the first
    rotation's soak and records the failback as a rotation of its own.
 
 The soak is the time between the run that first saw the move and the last run
-that still saw the application at its destination: a lower bound of what
-happened, never more. A switchover with no run between cutover and failback is
-not seen, and no row is invented for it.
+in which a workload of known state kept its destination active. A run in which the
+application ran nowhere neither confirms nor ends it, so a soak can span such
+a run; `soak_batch_count` and the placement ledger show the runs it spans. A
+drain of another site, zone or host leaves it running while its destination is
+still active. A switchover with no run between cutover and failback is not
+seen, and no row is invented for it.
+
+A staged switchover, the destination brought up by one run and the origin
+drained by the next, is one rotation. A drain found by any later run, as when
+an active-active application is isolated to one site, is a rotation of its
+own, and so is the restoration: two runs in a row cannot tell an isolation
+right after a restoration from the end of that restoration.
 
 **C. Read the proof.** With `sync.read`:
 
@@ -2316,8 +2381,8 @@ not seen, and no row is invented for it.
   active sites, its last rotation and its status.
 - `GET /api/v1/evidence/{evidence_id}/content` returns the signed envelope that
   holds the move, exactly as stored. `sync.read` reads envelopes of category
-  `site_rotation` by ID and no other; the list of evidence still needs
-  `intel.read`.
+  `site_rotation` by ID and no other, and the read itself asks only for that
+  category; the list of evidence still needs `intel.read`.
 - The MCP tools `list_app_site_rotations` and `get_app_site_rotation_compliance`
   read the same views.
 
@@ -2376,19 +2441,46 @@ are read with `sync.read`.
 
 **If it fails:** `canonical.rotation.skipped` with `reason=unsigned` means the
 key or the evidence store is missing. A Task 5 failure at stage `rotation`
-leaves what was written; reconciling the batch again (Runbook 19, C) writes the
-rest and nothing twice, and if the next batch runs first it finds the moves
-already recorded and writes each once. Application components whose five rotation fields did
+leaves what was written, the batch's placement before anything else;
+reconciling the batch again (Runbook 19, C) writes the rest and no row twice.
+If a later batch runs first, it finishes every batch placed since the last one
+Task 5 finished, oldest first and each as of its own placement, before it
+compares itself, so a failback in any of them is recorded and none twice. The
+audit trail then holds `canonical.rotation.recorded` for each run ID. Only a
+batch whose very first write, its placement, failed, and that a later batch
+overtook, is lost: the later batch is compared with the one before it, and a
+move between them is dated to the later batch. While a stage after `rotation`
+keeps failing, the batches it leaves unlogged are finished again by every run,
+which finds their rows recorded and writes nothing more but sends more
+statements with each; fix the failing stage. An envelope the failed attempt
+wrote stays: the rows name the envelope of the attempt that wrote them, and
+`v_evidence_site_rotations` can list a rotation under both. The envelope a
+row names is the one that records it. With
+`CANONICAL_STAGE_PATH` set, the canonical job writes its envelopes on the
+stage, and the sync's read model lists them from there when the stage is a
+directory the sync identity can open; it never creates it. If
+`v_evidence_site_rotations` stays empty, check the sync identity can read the
+stage's `evidence` directory; a stage that exists but cannot be used is logged
+as `The canonical stage is not listed for evidence`, and the sync's own
+evidence is published as before. Each volume is listed from the newest
+envelope published of its own categories, less a day, so once the stage can
+be listed again the next sync publishes the envelopes written on it meanwhile. Application components whose five rotation fields did
 not change, with a logged `The rotation compliance view could not be read`,
 mean the sync's warehouse identity lacks `SELECT` on
 `vw_app_site_rotation_compliance`; Ardoq keeps the values it holds.
 
 **Rollback:** turn the flag off. The next sync sends the requests and builds the
-trees it did before. The eight rotation fields are then none of the sync's
-defaults, so it neither writes nor empties them and Ardoq keeps their last
-values; a published `ATTRIBUTE_REGISTRY` entry for one is still the sync's to
-write. The ledger rows and the envelopes stay, and the canonical job goes on
-removing rows past the retention setting, keeping, for each application that
-still has a placement within it, its first placement, newest site rotation and
-newest rotation, which the compliance view counts days from. An application
-with no placement within the retention is removed whole.
+trees it did before (apart from `AWS_ADDITIONAL_REGIONS`, step 5), and a
+declared `rotation` block no longer reaches the tree. The eight rotation fields
+are then none of the sync's defaults, so it neither writes nor empties them and
+Ardoq keeps their last values; a published `ATTRIBUTE_REGISTRY` entry for one
+is still the sync's to write. The ledger rows and the envelopes stay. The
+canonical job places nothing while no source gives a state, and no rotation,
+freeze or envelope comes of the flag being off, a source failing, or the flag
+being turned on again. It goes on removing
+rows past the retention setting, keeping, for each application that still has
+a placement within it, its first placement, newest rotation, newest site
+rotation, each site rotation whose soak is longer than every later one and
+every rotation whose soak may still grow, which is what the compliance view
+reads. An application with no placement within the retention before the batch
+is removed whole.

@@ -98,16 +98,16 @@ against a live estate.
 
 | Control | What it asks | What answers it |
 |---|---|---|
-| SEC Regulation SCI 17 CFR 242.1001(a)(2)(v) | Geographically diverse backup and recovery | `vw_fact_app_active_placement_current`: the sites an application is active in |
-| SEC Regulation SCI 17 CFR 242.1004 | Yearly test of continuity plans, backup sites included | `fact_app_site_rotations`: a `REGION_FAILOVER` or `DATACENTER_SWITCHOVER` within the interval; `OVERDUE_APP_SITE_ROTATION` when not |
+| SEC Regulation SCI 17 CFR 242.1001(a)(2)(v) | Geographically diverse backup and recovery | `vw_fact_app_active_placement_current`: the sites an application is active in. Partial: standby and stopped sites are left out by design, so it does not show that a backup site exists |
+| SEC Regulation SCI 17 CFR 242.1004 | Yearly test of continuity plans, backup sites included | `fact_app_site_rotations`: a `REGION_FAILOVER` or `DATACENTER_SWITCHOVER` within the interval; `OVERDUE_APP_SITE_ROTATION` when not. Partial: a move is what the sync runs observed, dated to the run that saw it. A switchover with no run between cutover and failback is not seen, a warm-standby switchover by routing alone is not seen, and an isolation exercise that drains a site in the run right after the restoration of the other reads as the end of that restoration |
 | SEC Regulation SCI 17 CFR 242.1005 | Records kept five years | `CANONICAL_ROTATION_RETENTION_DAYS`, default 2555 |
 | SR 20-24 and the FFIEC Business Continuity Management booklet | Recovery proved across sites, zones and hosts | The four kinds of move; `OVERDUE_ESXI_HOST_ROTATION` |
-| NIST SP 800-53 CP-4 | Contingency plan testing | Rotation rows with their soak |
-| NIST SP 800-53 CP-6 and CP-7 | Alternate storage and processing site | Placement at the alternate site while the primary is drained |
-| NIST SP 800-53 AU-9 | Protection of audit information | Write-once `site_rotation` envelopes with a digest and an HMAC under the canonical model's own key |
+| NIST SP 800-53 CP-4 | Contingency plan testing | Rotation rows with their soak. The soak of an open rotation is updated unsigned; its final figures are signed when it is frozen |
+| NIST SP 800-53 CP-6 and CP-7 | Alternate storage and processing site | CP-7: placement at the alternate site while the primary is drained. Partial: compute that runs while it stands by counts as active, so a warm-standby switchover by routing alone is not seen. CP-6: alternate storage is not tracked |
+| NIST SP 800-53 AU-9 | Protection of audit information | Write-once `site_rotation` envelopes with a digest and an HMAC under the canonical model's own key. Partial: write-once rests on the writer's exclusive create and the read-only mode is best effort on a volume; the sync identity can write to the volume, and a retention lock is set on the storage, not by the platform (P11) |
 | NIST SP 800-53 AU-11 | Audit record retention | The retention setting |
 | DORA Articles 11 and 12 | Response, recovery and backup | Placement and rotation history |
-| DORA Articles 24 and 25, Delegated Regulation (EU) 2024/1774 Article 25 | Yearly switchover to redundant capacity, for long enough, and failback | A move, its soak against the minimum, and the failback as a row of its own; `UNCONFIRMED_SHORT_SOAK_ROTATION` |
+| DORA Articles 24 and 25, Delegated Regulation (EU) 2024/1774 Article 25 | Yearly switchover to redundant capacity, for long enough, and failback | A move, its soak against the minimum, and the failback as a row of its own; `UNCONFIRMED_SHORT_SOAK_ROTATION`. Partial: the soak is the time from the run that first saw the destination active to the last that did, and spans a run in which the application ran nowhere, which neither confirms nor ends it; a destination held active only by workloads whose state could not be read neither extends nor ends it; redundant capacity that runs while it stands by is not seen to switch, as for CP-7, and the limits of the SCI 242.1004 row apply |
 | NIS2 Article 21(2)(c), EBA/GL/2019/04 | Continuity and crisis management tested and auditable | `vw_app_site_rotation_compliance`, the three findings, and the read-only API collections and MCP tools under `sync.read` |
 
 The declared side is the `rotation` block of a model element and the
