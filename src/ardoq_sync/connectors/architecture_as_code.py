@@ -423,6 +423,8 @@ class ArchitectureAsCodeConnector(SourceConnector):
         usage = catalogue_usage(parsed)
         findings = element_policy_findings(report) if report is not None else None
         depths = component_depths(parsed.records)
+        # A declared rotation block reaches the tree only with the feature on (ADR 0033).
+        rotation = parsed.rotation if self.placement_on() else {}
         deployed_on: Dict[str, List[DeploymentMapping]] = {}
         for mapping in parsed.deployments:
             deployed_on.setdefault(mapping.element_id, []).append(mapping)
@@ -471,7 +473,7 @@ class ArchitectureAsCodeConnector(SourceConnector):
                         record.get("fields", {}),
                         parsed.ai_governance.get(component_id),
                         component_id in parsed.external,
-                        parsed.rotation.get(component_id),
+                        rotation.get(component_id),
                     ),
                     relationships=relationships,
                     technologies=[t.to_dict() for t in parsed.technologies.get(component_id, [])],

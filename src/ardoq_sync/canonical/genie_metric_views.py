@@ -744,7 +744,7 @@ def site_rotation_metric_view(
         Measure(
             "applications",
             "COUNT(1)",
-            "Business Applications with an active placement, each counted once.",
+            "Business Applications with a placement in the ledger, each counted once.",
             "Applications",
             synonyms=("placed applications", "applications with a placement"),
         ),

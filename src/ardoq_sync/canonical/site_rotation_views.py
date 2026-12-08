@@ -161,6 +161,7 @@ COMPLIANCE_STATUSES: Tuple[str, ...] = (
     COMPLIANT,
 )
 DUE_SOON_DAYS = 30
+MAX_LISTED = 20  # sites, and hosts, a row names: the first, sorted
 OVERDUE_APP_SITE_ROTATION = "OVERDUE_APP_SITE_ROTATION"
 OVERDUE_ESXI_HOST_ROTATION = "OVERDUE_ESXI_HOST_ROTATION"
 UNCONFIRMED_SHORT_SOAK_ROTATION = "UNCONFIRMED_SHORT_SOAK_ROTATION"
@@ -188,8 +189,8 @@ VIEW_COLUMN_COMMENTS: Mapping[str, str] = {
     "canonical_name": "The name of the application.",
     "owner_email": "Who owns the application.",
     "application_criticality": "The business criticality of the application.",
-    "active_sites": "The sites its workloads are active in, in the latest run the ledger holds.",
-    "active_hosts": "The ESXi hosts its workloads are active on, in that run. Empty without one.",
+    "active_sites": "The first 20 sites its workloads are active in, in the latest run held.",
+    "active_hosts": "The first 20 ESXi hosts its workloads are active on then. Empty without one.",
     "active_site_kind": "REGION, DATACENTER, or MIXED when its active sites are of both kinds.",
     "first_observed_at": "The first run that found a workload of the application active.",
     "last_rotation_at": "Its last move between sites. Empty when it has never made one.",
@@ -372,8 +373,9 @@ def compliance_body(
         f"FROM {placement} GROUP BY dog_tag_apm), "
         # The latest batch the ledger holds, whichever applications it placed.
         "placed AS (SELECT p.dog_tag_apm, "
-        "array_join(array_sort(collect_set(p.site_id)), ', ') AS active_sites, "
-        "nullif(array_join(array_sort(collect_set(p.esxi_host_name)), ', '), '') AS active_hosts, "
+        f"array_join(slice(array_sort(collect_set(p.site_id)), 1, {MAX_LISTED}), ', ') "
+        "AS active_sites, nullif(array_join(slice(array_sort(collect_set(p.esxi_host_name)), "
+        f"1, {MAX_LISTED}), ', '), '') AS active_hosts, "
         f"CASE WHEN count(DISTINCT p.site_kind) > 1 THEN '{MIXED}' ELSE min(p.site_kind) END "
         "AS active_site_kind, count(DISTINCT p.workload_enterprise_entity_id) "
         "AS active_workload_count, count(p.esxi_host_id) > 0 AS has_esxi_workload "

@@ -78,6 +78,12 @@ TABLE_EVIDENCE = "evidence"
 TABLE_RUN_RESULTS = "sync_run_results"
 TABLE_ENVIRONMENTS = "environments"
 TABLE_ENABLED_SOURCES = "enabled_sources"
+# The categories the canonical job writes and signs with its own key, named here as
+# the sync never imports the canonical model: only that key makes one ``signed``.
+CANONICAL_EVIDENCE_CATEGORIES = frozenset({"canonical_data_quality", "site_rotation"})
+# The state file a store rooted at the canonical stage is built with, as the canonical
+# job builds it; reading evidence never opens it.
+CANONICAL_STATE_FILE = "canonical_state.json"
 VIEW_BACKUPS = "v_backups"
 VIEW_EVIDENCE = "v_evidence"
 VIEW_RUN_RESULTS = "v_sync_run_results"
@@ -353,9 +359,14 @@ class ReadModelPublisher:
         schema_name: str,
         clock: Callable[[], datetime] = utc_now,
         signing_keys: Sequence[str] = (),
+        canonical_signing_keys: Sequence[str] = (),
+        evidence_stores: Sequence[DatabricksStore] = (),
     ) -> None:
-        """``signing_keys`` are the keys the platform signs evidence with: an
-        envelope is published as ``signed`` only when its HMAC verifies with one."""
+        """``signing_keys`` are the keys the sync signs evidence with, and
+        ``canonical_signing_keys`` the keys the canonical job signs its categories
+        with: an envelope is published as ``signed`` only when its HMAC verifies with
+        a key of the process that writes its category. Evidence is listed from
+        ``store`` and from each of ``evidence_stores``, as the canonical stage."""
         self._log = logging.getLogger(f"{__name__}.ReadModelPublisher")
         self._audit = AuditLogger("ReadModelPublisher")
         try:
@@ -372,6 +383,8 @@ class ReadModelPublisher:
         self._store = store
         self._clock = clock
         self._signing_keys = tuple(key for key in signing_keys if key)
+        self._canonical_keys = tuple(key for key in canonical_signing_keys if key)
+        self._evidence_stores = (store, *evidence_stores)
         self._objects_ready = False
 
     def _name(self, obj: str) -> str:
@@ -505,26 +518,43 @@ class ReadModelPublisher:
         return sent
 
     def publish_evidence(self) -> int:
-        """Adds evidence written since the newest published envelope, less an overlap."""
+        """Adds the evidence each store wrote since the newest of it published, less an
+        overlap. With a canonical stage, the stage is measured by the canonical job's
+        categories and the sync's volume by every other, so a stage that could not be
+        listed for a while is read again from where it stopped."""
         rows: List[Dict[str, Any]] = []
 
         def prepare() -> None:
-            newest = self._client.execute(
-                "SELECT max(created_at) FROM IDENTIFIER(:table)",
-                {"table": self._name(TABLE_EVIDENCE)},
-            )
-            since: Optional[datetime] = None
-            if newest and newest[0] and newest[0][0]:
-                since = datetime.fromisoformat(str(newest[0][0]).replace("Z", "+00:00"))
-                if since.tzinfo is None:
-                    since = since.replace(tzinfo=timezone.utc)
-                since -= EVIDENCE_OVERLAP
-            for path in self._store.list_evidence(since):
-                row = self._evidence_row(path)
-                if row is not None:
-                    rows.append(row)
+            own, *stages = self._evidence_stores
+            marks = (None,) if not stages else (False, *(True for _ in stages))
+            for store, canonical in zip((own, *stages), marks, strict=True):
+                for path in store.list_evidence(self._evidence_since(canonical)):
+                    row = self._evidence_row(store, path)
+                    if row is not None:
+                        rows.append(row)
 
         return self._publish(TABLE_EVIDENCE, rows, prepare=prepare)
+
+    def _evidence_since(self, canonical: Optional[bool]) -> Optional[datetime]:
+        """When the newest published envelope was created, less the overlap: of the
+        canonical job's categories when ``canonical`` is true, of every other when it
+        is false, of any when it is None. None when there is none."""
+        where, parameters = "", {"table": self._name(TABLE_EVIDENCE)}
+        if canonical is not None:
+            names = sorted(CANONICAL_EVIDENCE_CATEGORIES)
+            parameters.update({f"c{i}": name for i, name in enumerate(names)})
+            listed = ", ".join(f":c{i}" for i in range(len(names)))
+            where = f" WHERE category {'IN' if canonical else 'NOT IN'} ({listed})"
+        newest = self._client.execute(
+            f"SELECT max(created_at) FROM IDENTIFIER(:table){where}",  # noqa: S608
+            parameters,
+        )
+        if not (newest and newest[0] and newest[0][0]):
+            return None
+        since = datetime.fromisoformat(str(newest[0][0]).replace("Z", "+00:00"))
+        if since.tzinfo is None:
+            since = since.replace(tzinfo=timezone.utc)
+        return since - EVIDENCE_OVERLAP
 
     def _skip_evidence(self, path: str, reason: str, detail: object) -> None:
         """An envelope that is not published stays on the volume, and the API goes
@@ -535,11 +565,12 @@ class ReadModelPublisher:
         self._audit.log("read_model.evidence.skipped", file=os.path.basename(path), reason=reason)
 
     def _verifies(self, envelope: Dict[str, Any]) -> bool:
-        """Whether the envelope's HMAC verifies with a key the platform signs with:
-        an HMAC that is present but does not verify is no signature."""
+        """Whether the envelope's HMAC verifies with a key its writer signs with: an
+        HMAC that is present but does not verify is no signature."""
         if envelope.get("hmacSha256") is None:
             return False
-        for key in self._signing_keys:
+        canonical = envelope.get("category") in CANONICAL_EVIDENCE_CATEGORIES
+        for key in self._canonical_keys if canonical else self._signing_keys:
             try:
                 verify_envelope(envelope, signing_key=key)
             except EvidenceError:
@@ -547,9 +578,9 @@ class ReadModelPublisher:
             return True
         return False
 
-    def _evidence_row(self, path: str) -> Optional[Dict[str, Any]]:
+    def _evidence_row(self, store: DatabricksStore, path: str) -> Optional[Dict[str, Any]]:
         try:
-            text = self._store.read_evidence(path)
+            text = store.read_evidence(path)
             envelope = json.loads(text)
         except (IntegrationError, SecurityError, ValueError) as e:
             self._skip_evidence(path, type(e).__name__, e)
@@ -607,11 +638,30 @@ def build_read_model_publisher(
         # build_publisher logs which setting is missing.
         return None
     client = client_factory() if client_factory else configured_warehouse_client(settings)
+    stage = active.canonical_stage_path
+    stages = _stage_stores(stage) if stage and stage != store.dbfs_base_path else ()
     return ReadModelPublisher(
         client,
         store,
         f"{active.unity_catalog_catalog}.{active.unity_catalog_schema}",
-        signing_keys=tuple(
-            key for key in (active.hmac_salt_key, active.canonical_evidence_signing_key) if key
+        signing_keys=tuple(key for key in (active.hmac_salt_key,) if key),
+        canonical_signing_keys=tuple(
+            key for key in (active.canonical_evidence_signing_key,) if key
         ),
+        evidence_stores=stages,
     )
+
+
+def _stage_stores(stage: str) -> Tuple[DatabricksStore, ...]:
+    """The canonical stage, to list its evidence, when it is a directory the sync
+    can open. It is never created from here, and one that cannot be opened leaves
+    the read model publishing the sync's own evidence."""
+    if not os.path.isdir(stage):
+        return ()
+    try:
+        return (DatabricksStore(stage, os.path.join(stage, CANONICAL_STATE_FILE)),)
+    except IntegrationError as error:
+        logger.warning(
+            "The canonical stage is not listed for evidence: %s", sanitize_for_log(error)
+        )
+        return ()

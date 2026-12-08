@@ -4,45 +4,52 @@ files keep local state out of git and out of the image's build context."""
 
 import fnmatch
 import re
+import shutil
+import subprocess  # noqa: S404
 import unittest
 from pathlib import Path
 from typing import Iterator, List, Set
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-CHECKED = ("src", "tests", "scripts", ".github", "docs", "schemas", "infra", "examples")
-CHECKED_FILES = (
-    "pyproject.toml",
-    ".pre-commit-config.yaml",
-    "requirements.txt",
-    "requirements-connectors.txt",
-    "requirements-api.txt",
-    "Dockerfile",
-    ".dockerignore",
-    ".gitignore",
-    "README.md",
-    "CHANGELOG.md",
-    "CONTRIBUTING.md",
-    "SECURITY.md",
-)
 SUFFIXES = {".py", ".toml", ".yml", ".yaml", ".txt", ".json", ".md", ".tf"}
+# Tracked files of no such suffix that are checked as well.
+CHECKED_FILES = frozenset(
+    {"Dockerfile", ".dockerignore", ".gitignore", ".github/CODEOWNERS", "schemas/calm/SHA256SUMS"}
+)
 # Generated, untracked caches: a local terraform init's providers and Python bytecode.
 SKIPPED_PARTS = frozenset({"__pycache__", ".terraform"})
 
 
-def _files():
-    for directory in CHECKED:
-        for path in (REPO_ROOT / directory).rglob("*"):
-            if (
-                path.is_file()
-                and path.suffix in SUFFIXES
-                and not SKIPPED_PARTS.intersection(path.parts)
-            ):
-                yield path
-    for name in CHECKED_FILES:
-        yield REPO_ROOT / name
+def _tracked() -> List[str]:
+    """Every file git tracks, relative to the root."""
+    git = shutil.which("git")
+    if git is None:
+        raise unittest.SkipTest("git is not installed, so the tracked files are not known.")
+    listed = subprocess.run(  # noqa: S603
+        [git, "ls-files", "-z"], cwd=REPO_ROOT, capture_output=True, check=True, timeout=60
+    )
+    return [name for name in listed.stdout.decode("utf-8").split("\0") if name]
+
+
+def _checked(name: str) -> bool:
+    """Whether the ASCII rule covers tracked file ``name``."""
+    return Path(name).suffix in SUFFIXES or name in CHECKED_FILES
+
+
+def _files() -> Iterator[Path]:
+    for name in _tracked():
+        if _checked(name) and (REPO_ROOT / name).is_file():
+            yield REPO_ROOT / name
 
 
 class SourceIsAsciiTest(unittest.TestCase):
+    def test_every_tracked_file_of_the_named_types_is_checked(self) -> None:
+        names = ["NOTES.md", "tools/x.py", ".github/x.yml", "Dockerfile", "schemas/calm/SHA256SUMS"]
+        self.assertTrue(all(_checked(name) for name in names))
+        binary = ["diagrams/workspace.lucid", "assets/diagram.png"]
+        self.assertFalse(any(_checked(name) for name in binary))
+        self.assertIn(REPO_ROOT / "CONTRIBUTING.md", set(_files()))
+
     def test_no_non_ascii_characters(self) -> None:
         offenders: List[str] = []
         for path in _files():
@@ -69,35 +76,46 @@ class ModuleSizeTest(unittest.TestCase):
         self.assertEqual(oversized, {})
 
 
-# Placement and rotation are split by responsibility, each part small enough to
-# read whole (ADR 0033).
+# The ServiceNow asset, software and vulnerability modules (ADR 0032), and placement
+# and rotation (ADR 0033), are split by responsibility, each part small enough to
+# read whole.
+SERVICENOW_PRODUCT_MODULES = (
+    "connectors/servicenow_ham.py",
+    "connectors/servicenow_sam.py",
+    "connectors/servicenow_vr.py",
+    "canonical/exposure_and_assets.py",
+)
 ROTATION_MODULES = (
     "connectors/active_placement.py",
     "architecture/rotation_policy.py",
     "sync/rotation_posture.py",
     "canonical/site_rotation.py",
     "canonical/site_rotation_moves.py",
+    "canonical/site_rotation_upkeep.py",
     "canonical/site_rotation_views.py",
     "api/service/site_rotations.py",
 )
-MAX_ROTATION_MODULE_LINES = 400
+MAX_SMALL_MODULE_LINES = 400
 
 
-class RotationModuleSizeTest(unittest.TestCase):
-    def test_each_rotation_module_stays_under_four_hundred_lines(self) -> None:
-        for name in ROTATION_MODULES:
+class SmallModuleSizeTest(unittest.TestCase):
+    def test_each_product_and_rotation_module_stays_under_four_hundred_lines(self) -> None:
+        for name in (*SERVICENOW_PRODUCT_MODULES, *ROTATION_MODULES):
             path = REPO_ROOT / "src" / "ardoq_sync" / name
             with self.subTest(module=name):
                 lines = len(path.read_text(encoding="utf-8").splitlines())
-                self.assertLess(lines, MAX_ROTATION_MODULE_LINES)
+                self.assertLess(lines, MAX_SMALL_MODULE_LINES)
 
 
-# Ephemeral requirement and ticket IDs mean nothing to a reader of the code and go
+# Ephemeral task, requirement and ticket IDs mean nothing to a reader of the code and go
 # stale over time; the code states the behaviour directly.
 PROCESS_REFERENCES = re.compile(
-    r"\bN?FR-[A-Z0-9-]+\b"
+    r"\btask T\d{3}\b"
+    r"|\bT\d{3}\b"
+    r"|\bN?FR-[A-Z0-9-]+\b"
     r"|\bSC-\d{3}\b"
     r"|\b(?:EA|ARDOQ)-\d{3}\b"
+    r"|\b(?i:data-model section) \d+\b"
 )
 
 
@@ -111,7 +129,7 @@ def _product_files() -> Iterator[Path]:
 
 
 def process_references(text: str) -> List[int]:
-    """Lines of ``text`` that name an ephemeral requirement or backlog ticket ID."""
+    """Lines of ``text`` that name an ephemeral task, requirement or backlog ticket ID."""
     return [
         number
         for number, line in enumerate(text.splitlines(), 1)
@@ -133,10 +151,13 @@ class NoProcessReferencesTest(unittest.TestCase):
 
     def test_each_kind_of_reference_is_caught(self) -> None:
         caught = [
+            "# Staged by the exposure ingest (task T009).",
             "# Bounded paging (NFR-REL-06).",
             "# Canonical attributes, most trusted first (FR-016).",
             "# Latency target (SC-004).",
             "# Tracked under ticket (ARDOQ-104).",
+            "# Kept 400 days (data-model section 15).",
+            "# Data-model section 1: the tables stewards review.",
         ]
         for line in caught:
             with self.subTest(line=line):

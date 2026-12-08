@@ -1,7 +1,10 @@
 import contextlib
 import io
+import json
 import os
 import secrets
+import subprocess  # noqa: S404
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -9,6 +12,30 @@ from _testsupport import ConfigSandbox
 
 from ardoq_sync.api import server
 from ardoq_sync.engine_settings import EngineSettings
+
+
+class TestWhatTheApiLoads(unittest.TestCase):
+    def test_the_app_loads_no_connector_client_and_no_engine(self) -> None:
+        # In a process of its own, so this one's imports do not count. The API reads
+        # two connector vocabularies through the canonical names it keeps; neither
+        # holds a client or makes a request.
+        script = (
+            "import json, sys\n"
+            "import ardoq_sync.api.app\n"
+            "vocabulary = ('ardoq_sync.connectors', 'ardoq_sync.connectors.servicenow_records',\n"
+            "              'ardoq_sync.connectors.active_placement')\n"
+            "engine = ('ardoq_sync.sync.client', 'ardoq_sync.sync.multi_client',\n"
+            "          'ardoq_sync.sync.manager', 'ardoq_sync.config',\n"
+            "          'ardoq_sync.settings_sources')\n"
+            "loaded = sorted(m for m in sys.modules if sys.modules[m] is not None and (\n"
+            "    m in engine or (m.startswith('ardoq_sync.connectors') and m not in vocabulary)))\n"
+            "print(json.dumps(loaded))\n"
+        )
+        done = subprocess.run(  # noqa: S603
+            [sys.executable, "-c", script], capture_output=True, text=True, timeout=120, check=False
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout.strip().splitlines()[-1]), [])
 
 
 class TestLogForwarding(ConfigSandbox):

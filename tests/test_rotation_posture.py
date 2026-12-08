@@ -25,8 +25,8 @@ from ardoq_sync.sync import rotation_posture
 from ardoq_sync.sync.rotation_posture import (
     COMPLIANCE_READ,
     MAX_APPLICATIONS,
-    MAX_LISTED,
     VIEW_COMPLIANCE,
+    PinnedRotationFlag,
     RotationPosture,
     build_rotation_posture,
     stamp_rotation_posture,
@@ -155,14 +155,15 @@ class TestTheSummary(unittest.TestCase):
         )
         self.assertLessEqual(set(fields), set(ROTATION_POSTURE))
 
-    def test_at_most_twenty_sites_and_twenty_hosts_are_named(self) -> None:
-        sites = ", ".join(f"site-{n:02d}" for n in range(30))
-        hosts = ", ".join(f"esx-{n:02d}" for n in range(25))
-        _, fields = summary_of([APP, sites, hosts, None, "NEVER_ROTATED", 3])
-        self.assertEqual(MAX_LISTED, 20)
-        self.assertEqual(fields["active_sites"].split(", "), [f"site-{n:02d}" for n in range(20)])
-        self.assertEqual(fields["active_hosts"].split(", "), [f"esx-{n:02d}" for n in range(20)])
+    def test_the_sites_and_hosts_the_view_names_are_taken_whole(self) -> None:
+        # The view names at most 20 of each; a site's name may hold a comma.
+        sites = ", ".join(f"Site{n:02d}, TX" for n in range(15))
+        _, fields = summary_of([APP, f" {sites} ", "esx-01, esx-02", None, "NEVER_ROTATED", 3])
+        self.assertEqual(fields["active_sites"], sites)
+        self.assertEqual(fields["active_hosts"], "esx-01, esx-02")
         self.assertNotIn("last_rotation_at", fields)
+        _, empty = summary_of([APP, "  ", None, None, "NEVER_ROTATED", 3])
+        self.assertNotIn("active_sites", empty)
 
     def test_days_are_a_whole_number_or_left_out(self) -> None:
         for held, expected in (("16", 16), (16.0, 16), (0, 0), (None, None), ("soon", None)):
@@ -318,6 +319,19 @@ class TestTheFlag(ConfigSandbox):
         app = application()
         stamp_rotation_posture([app], posture)
         self.assertEqual(app.extra_fields[UNSETTLED_POSTURE_FIELDS], sorted(ROTATION_POSTURE))
+
+    def test_a_run_reads_it_once_however_it_changes(self) -> None:
+        live = MagicMock()
+        live.is_enabled.side_effect = [True, False]
+        pinned = PinnedRotationFlag(live)
+        self.assertTrue(pinned.is_enabled(FF_FEATURE_SITE_ROTATION_ATTESTATION))
+        self.assertTrue(pinned.is_enabled(FF_FEATURE_SITE_ROTATION_ATTESTATION, default=False))
+        # Any other flag is read as it stands.
+        self.assertFalse(pinned.is_enabled(FF_FEATURE_MODEL_ALIGNER, default=True))
+        live.is_enabled.assert_called_with(FF_FEATURE_MODEL_ALIGNER, True)
+        self.assertEqual(live.is_enabled.call_count, 2)
+        pinned.close()
+        live.close.assert_called_once_with()
 
     def test_no_field_it_stamps_is_a_survey_answer(self) -> None:
         written = {DEFAULT_ATTRIBUTE_REGISTRY[name] for name in ROTATION_POSTURE}

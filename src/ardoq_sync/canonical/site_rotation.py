@@ -2,10 +2,12 @@
 
 Each batch Task 5 appends where every application's active workloads run, compares
 that with the last earlier batch that held the application and records each move:
-between sites, else between zones, else between ESXi hosts. A move starts with a
-soak of nothing; every later batch that still finds its destination active moves
-the soak forward, and the first that does not, or that records a later move,
-freezes it for good.
+between sites, else between zones, else between ESXi hosts. The placement is
+written first, and each batch placed since the last Task 5 finished is finished,
+oldest first and as of its own placement, before a later one is compared. A move
+starts with a soak of nothing; every later batch that still finds its destination
+active moves the soak forward, and the first that sees it is not, or that finds a
+later move, freezes it for good.
 
 A move is proof only when it is signed, so the moves and the frozen soaks of a
 batch are written to a signed ``site_rotation`` envelope before any row is, and
@@ -19,32 +21,40 @@ Statement text is built only from constants; every value is a named parameter.
 import json
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Protocol, Tuple
 
 from ardoq_sync.canonical import site_rotation_views as v
+from ardoq_sync.canonical.gold_reconciliation import RECONCILIATION_LOG_TABLE
 from ardoq_sync.canonical.identity_tables import CANONICAL_ENTITY_TABLE, HISTORY_TABLE
 from ardoq_sync.canonical.layout import CanonicalSchemas
-from ardoq_sync.canonical.redirects import REDIRECTS, redirects
+from ardoq_sync.canonical.redirects import redirects
 from ardoq_sync.canonical.site_rotation_moves import (
     AT,
-    BATCH_STATE,
     DECLARED_SOAK,
     LEDGER_COLUMN_COMMENTS,
     MOVE_NAMES,
     PLACEMENT_APPEND,
     PLACEMENT_NAMES,
-    PLACEMENT_RETENTION,
-    RECORDED,
-    ROTATIONS_RETENTION,
     SETS_BEFORE,
-    SETS_NOW,
     SETS_OF_BATCH,
     Moved,
-    Placed,
-    moved_to,
     moves,
     placed,
+)
+from ardoq_sync.canonical.site_rotation_upkeep import (
+    BATCH_STATE,
+    OPEN_ROTATIONS,
+    PENDING,
+    RECORDED,
+    ROTATION_COLUMN_COMMENTS,
+    SOAK_CONFIRM,
+    SOAK_FREEZE,
+    UPKEEP,
+    destination,
+    moved_to,
     soaks,
+    staged,
+    told,
 )
 from ardoq_sync.canonical.statements import Columns, bind, column_list, create_table, quoted
 from ardoq_sync.setting_parsers import RotationBounds
@@ -75,6 +85,7 @@ def _typed(names: str) -> Columns:
 
 
 PLACEMENT_COLUMNS = _typed(" ".join(PLACEMENT_NAMES))
+COLUMN_COMMENTS: Mapping[str, str] = {**LEDGER_COLUMN_COMMENTS, **ROTATION_COLUMN_COMMENTS}
 # A move, as the envelope holds it and as its row is inserted from it.
 MOVE_FIELDS = _typed(" ".join(MOVE_NAMES))
 ROTATION_COLUMNS = _typed(
@@ -89,14 +100,14 @@ PLACEMENT_SEMANTICS = semantics_for(
     "Where the active workloads of each application ran in each sync run: one row for each run, "
     "application, workload, site and host. Append-only, kept for the rotation retention.",
     [name for name, _ in PLACEMENT_COLUMNS],
-    LEDGER_COLUMN_COMMENTS,
+    COLUMN_COMMENTS,
 )
 ROTATIONS_SEMANTICS = semantics_for(
     "Each move of an application between sites, zones or ESXi hosts, with how long it then "
     "ran at its destination and the signed envelope that recorded it. Append-only apart "
     "from the soak, kept for the rotation retention.",
     [name for name, _ in ROTATION_COLUMNS],
-    LEDGER_COLUMN_COMMENTS,
+    COLUMN_COMMENTS,
 )
 
 # The rotation view is the ledger without its upkeep column, with two flags after
@@ -104,7 +115,7 @@ ROTATIONS_SEMANTICS = semantics_for(
 _AFTER = [name for name, _ in ROTATION_COLUMNS].index("min_soak_hours") + 1
 _ROTATION_NAMES = tuple(name for name, _ in ROTATION_COLUMNS[:-1])
 VIEW_COLUMNS: Mapping[str, Tuple[str, ...]] = {
-    v.VIEW_PLACEMENT_CURRENT: PLACEMENT_NAMES[:-1],
+    v.VIEW_PLACEMENT_CURRENT: PLACEMENT_NAMES[:-3],
     v.VIEW_ROTATIONS_CURRENT: (
         *_ROTATION_NAMES[:_AFTER],
         "soak_met",
@@ -113,18 +124,26 @@ VIEW_COLUMNS: Mapping[str, Tuple[str, ...]] = {
     ),
     v.VIEW_COMPLIANCE: v.COMPLIANCE_COLUMNS,
 }
+# The compliance view counts the workloads of the latest run, not those of a move.
+_COMPLIANCE_COMMENTS: Mapping[str, str] = {
+    "active_workload_count": (
+        "Its workloads placed in that run, those kept in place while their state was unknown "
+        "included."
+    ),
+}
 VIEW_SEMANTICS: Mapping[str, Semantics] = {
     name: semantics_for(
-        v.VIEW_COMMENTS[name], columns, {**LEDGER_COLUMN_COMMENTS, **v.VIEW_COLUMN_COMMENTS}
+        v.VIEW_COMMENTS[name],
+        columns,
+        {
+            **COLUMN_COMMENTS,
+            **v.VIEW_COLUMN_COMMENTS,
+            **(_COMPLIANCE_COMMENTS if name == v.VIEW_COMPLIANCE else {}),
+        },
     )
     for name, columns in VIEW_COLUMNS.items()
 }
 ANY_STATE = f"SELECT 1 FROM IDENTIFIER(:canonical) WHERE {v.ACTIVE_STATE} IS NOT NULL LIMIT 1"  # noqa: S608
-OPEN_SOAKS = (
-    "SELECT rotation_id, rotation_type, dog_tag_apm, to_site, to_unit, observed_at, "  # noqa: S608
-    "last_confirmed_at, soak_duration_hours, soak_batch_count FROM IDENTIFIER(:rotations) "
-    f"WHERE soak_frozen_at IS NULL AND last_confirmed_at < {AT}"
-)
 _MOVE_TYPE = ", ".join(f"{name}: {kind}" for name, kind in MOVE_FIELDS)
 _INSERTED: Mapping[str, str] = {
     "batch_id": ":run_id",
@@ -144,49 +163,6 @@ ROTATIONS_INSERT = (
     + f" FROM (SELECT explode(from_json(:rows, 'ARRAY<STRUCT<{_MOVE_TYPE}>>')) AS r) s "  # noqa: S608
     "WHERE NOT EXISTS (SELECT 1 FROM IDENTIFIER(:rotations) t "
     "WHERE t.rotation_id = s.r.rotation_id)"
-)
-_LISTED = "array_contains(from_json(:ids, 'ARRAY<STRING>'), rotation_id)"
-# A frozen row is never written again; a confirmation never moves a soak back.
-SOAK_FREEZE = (
-    f"UPDATE IDENTIFIER(:rotations) SET soak_frozen_at = {AT}, "  # noqa: S608
-    f"soak_evidence_id = :evidence_id WHERE soak_frozen_at IS NULL AND {_LISTED}"
-)
-SOAK_CONFIRM = (
-    f"UPDATE IDENTIFIER(:rotations) SET last_confirmed_at = {AT}, "  # noqa: S608
-    f"soak_duration_hours = timestampdiff(SECOND, observed_at, {AT}) / 3600.0, "
-    "soak_batch_count = soak_batch_count + 1 "
-    f"WHERE soak_frozen_at IS NULL AND last_confirmed_at < {AT} AND {_LISTED}"
-)
-
-
-def _repoint(table: str, key: str, columns: Sequence[str]) -> str:
-    joins = " ".join(
-        f"LEFT JOIN ({REDIRECTS}) m{i} ON m{i}.retired_enterprise_id = f.{name}"
-        for i, name in enumerate(columns)
-    )
-    return (
-        f"MERGE INTO IDENTIFIER(:{table}) t USING (SELECT f.{key}, "  # noqa: S608
-        + ", ".join(
-            f"coalesce(m{i}.surviving_enterprise_id, f.{name}) AS {name}"
-            for i, name in enumerate(columns)
-        )
-        + f" FROM IDENTIFIER(:{table}) f {joins} WHERE "
-        + " OR ".join(f"m{i}.retired_enterprise_id IS NOT NULL" for i in range(len(columns)))
-        + f") s ON t.{key} = s.{key} WHEN MATCHED THEN UPDATE SET "
-        + ", ".join(f"{name} = s.{name}" for name in columns)
-        + ", reconciled_at = CAST(:reconciled_at AS TIMESTAMP)"
-    )
-
-
-PLACEMENT_REPOINT = _repoint(
-    "placement", "placement_id", ("app_enterprise_entity_id", "workload_enterprise_entity_id")
-)
-ROTATIONS_REPOINT = _repoint("rotations", "rotation_id", ("app_enterprise_entity_id",))
-UPKEEP: Tuple[str, ...] = (
-    PLACEMENT_REPOINT,
-    ROTATIONS_REPOINT,
-    PLACEMENT_RETENTION,
-    ROTATIONS_RETENTION,
 )
 
 
@@ -267,7 +243,8 @@ class SiteRotationLedger:
     def reconcile(self, run_id: str, now: datetime) -> None:
         """Records the placement, the moves and the soaks of batch ``run_id``. Raises
         IntegrationError for a warehouse or storage failure; whatever was written is
-        left, and reconciling the batch again writes the rest and nothing twice."""
+        left, and reconciling the batch again writes the rest and no row twice. An
+        envelope an attempt that failed signed stays: the one a row names records it."""
         canonical = self._schemas.silver_canonical
         entity = quoted(self._catalog, canonical, CANONICAL_ENTITY_TABLE)
         if self._store is None or not self._signing_key:
@@ -281,11 +258,37 @@ class SiteRotationLedger:
             )
             self._audit.log("canonical.rotation.skipped", run_id=run_id, reason="unsigned")
             return
+        values = self._values(run_id, now)
+        # Placement is read from the entities as they are now, so only the newest
+        # batch can be placed: one replayed after a later one is left as it was.
+        seen, later = self._run(BATCH_STATE, values)[0]
+        if int(later) and not int(seen):
+            self._audit.log("canonical.rotation.skipped", run_id=run_id, reason="late")
+            return
+        # First, so a batch that fails after it is still compared with.
+        if not int(seen):
+            self._run(PLACEMENT_APPEND, values)
+        # As of the newest batch only: retention as of an earlier one removes rows
+        # the later batches still count from.
+        for statement in UPKEEP if not int(later) else ():
+            self._run(statement, values)
+        # An earlier batch whose moves may not all have been written is finished
+        # as of its own placement, so this one is compared with all it recorded.
+        for (earlier,) in self._run(PENDING, values):
+            counts = self._record(self._values(str(earlier), now))
+            self._audit.log("canonical.rotation.recorded", run_id=str(earlier), **counts)
+        counts = self._record(values)
+        self._audit.log("canonical.rotation.recorded", run_id=run_id, **counts)
+
+    def _values(self, run_id: str, now: datetime) -> Dict[str, str]:
+        """The parameters of the statements for batch ``run_id``, reconciled at ``now``."""
+        gold, canonical = self._schemas.gold, self._schemas.silver_canonical
         observed = datetime.strptime(run_id[:16], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
-        values = {
-            "placement": quoted(self._catalog, self._schemas.gold, v.PLACEMENT_TABLE),
-            "rotations": quoted(self._catalog, self._schemas.gold, v.ROTATIONS_TABLE),
-            "canonical": entity,
+        return {
+            "placement": quoted(self._catalog, gold, v.PLACEMENT_TABLE),
+            "rotations": quoted(self._catalog, gold, v.ROTATIONS_TABLE),
+            "log": quoted(self._catalog, gold, RECONCILIATION_LOG_TABLE),
+            "canonical": quoted(self._catalog, canonical, CANONICAL_ENTITY_TABLE),
             "history": quoted(self._catalog, canonical, HISTORY_TABLE),
             "run_id": run_id,
             "observed_at": observed.isoformat(),
@@ -294,25 +297,15 @@ class SiteRotationLedger:
                 now - timedelta(days=self._bounds.retention_days)
             ).isoformat(),
         }
-        # First, so a batch is never compared with what retention removes.
-        for statement in UPKEEP:
-            self._run(statement, values)
-        # Placement is read from the entities as they are now, so only the newest
-        # batch can be placed: one replayed after a later one is left as it was.
-        seen, later = (int(cell) for cell in self._run(BATCH_STATE, values)[0])
-        if seen or not later:
-            cur = placed(self._run(SETS_OF_BATCH if seen else SETS_NOW, values))
-            counts = self._record(values, cur)
-            # Last, so a batch whose moves were not written is not compared with.
-            if not seen:
-                self._run(PLACEMENT_APPEND, values)
-            self._audit.log("canonical.rotation.recorded", run_id=run_id, **counts)
-        else:
-            self._audit.log("canonical.rotation.skipped", run_id=run_id, reason="late")
 
-    def _record(self, values: Mapping[str, str], cur: Mapping[str, Placed]) -> Dict[str, int]:
-        """Writes the moves of the batch and the soaks it freezes or confirms."""
-        prev = placed(self._run(SETS_BEFORE, values)) if cur else {}
+    def _record(self, values: Mapping[str, str]) -> Dict[str, int]:
+        """Writes the moves of the placed batch and the soaks it freezes or confirms."""
+        cur = placed(self._run(SETS_OF_BATCH, values))
+        if not cur:
+            return dict.fromkeys(
+                ("applications", "rotations", "envelopes", "frozen", "confirmed"), 0
+            )
+        prev = placed(self._run(SETS_BEFORE, values))
         declared = {str(r[0]): int(r[1]) for r in self._run(DECLARED_SOAK, values)} if prev else {}
         found: Dict[str, Tuple[int, List[Dict[str, Any]]]] = {}
         for dog_tag in sorted(set(cur) & set(prev)):
@@ -321,20 +314,26 @@ class SiteRotationLedger:
             if level is not None:
                 found[dog_tag] = (level, rows)
         oldest = min((prev[dog_tag].batch for dog_tag in found), default="")
-        recorded = (
-            {str(row[0]) for row in self._run(RECORDED, {**values, "oldest_prior": oldest})}
-            if found
-            else set[str]()
-        )
-        # A move recorded by an earlier batch is not a move of this one.
+        near: Dict[str, List[List[Any]]] = {}
+        for hit in self._run(RECORDED, {**values, "oldest_prior": oldest}) if found else []:
+            near.setdefault(str(hit[2]), []).append(hit)
+        recorded = {str(hit[0]) for hits in near.values() for hit in hits}
+        ends = told([hit for hits in near.values() for hit in hits], values["run_id"])
         levels: Dict[str, Moved] = {}
         new: List[Dict[str, Any]] = []
         for dog_tag, (level, rows) in found.items():
-            fresh = [row for row in rows if row["rotation_id"] not in recorded]
-            if fresh:
-                levels[dog_tag] = moved_to(level, fresh)
-                new += fresh
-        frozen, confirmed = soaks(self._run(OPEN_SOAKS, values), cur, levels)
+            now, before = cur[dog_tag], prev[dog_tag]
+            levels[dog_tag] = moved_to(level, rows, now, before)
+            going = staged(level, near.get(dog_tag, []), now, before)
+            for row in rows:
+                target = destination(level, row["to_site"], row["to_unit"])
+                drain = target in before.levels[level]
+                origin = destination(level, row["from_site"], row["from_unit"])
+                end = (dog_tag, level, not drain, target if not drain else origin)
+                if row["rotation_id"] in recorded or end in ends or (drain and origin in going):
+                    continue
+                new.append(row)
+        frozen, confirmed, held = soaks(self._run(OPEN_ROTATIONS, values), cur, levels)
         # Every envelope first: a row is never written without the proof it names.
         size = max(len(new), len(frozen))
         parts = [
@@ -347,8 +346,9 @@ class SiteRotationLedger:
             if rotations:
                 self._run(ROTATIONS_INSERT, {**proof, "rows": json.dumps(rotations)})
             if ended:
-                ids = json.dumps([row["rotation_id"] for row in ended])
-                self._run(SOAK_FREEZE, {**proof, "ids": ids})
+                ending = [row["rotation_id"] for row in ended]
+                kept = json.dumps([rotation for rotation in held if rotation in ending])
+                self._run(SOAK_FREEZE, {**proof, "ids": json.dumps(ending), "held": kept})
         for i in range(0, len(confirmed), CHUNK_ROWS):
             ids = json.dumps(confirmed[i : i + CHUNK_ROWS])
             self._run(SOAK_CONFIRM, {**values, "ids": ids})

@@ -10,13 +10,14 @@ active workloads, the moves told from two placements, the soak of each move, the
 signed envelope written before its rows, retention and re-pointing."""
 
 import importlib
+import itertools
 import json
 import re
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Tuple, cast
+from typing import Any, Dict, List, Mapping, Optional, Set, Tuple, cast
 from unittest import mock
 
 from _fakewarehouse import eval_cleansed_sql
@@ -28,12 +29,13 @@ from test_canonical_survivorship import PLAN, pivot_row, snapshot_row
 from ardoq_sync import csdm, default_registries
 from ardoq_sync.canonical import site_rotation as ledger
 from ardoq_sync.canonical import site_rotation_moves as told
+from ardoq_sync.canonical import site_rotation_upkeep as upkeep
 from ardoq_sync.canonical import site_rotation_views as rotation
 from ardoq_sync.canonical.bronze_silver import BronzeSilverIngestor
 from ardoq_sync.canonical.data_quality import GoldDataQuality
 from ardoq_sync.canonical.dq_exceptions import DQ_EXCEPTIONS_TABLE
 from ardoq_sync.canonical.genie_metric_views import site_rotation_metric_view
-from ardoq_sync.canonical.gold_reconciliation import DIM_ENTITY_TABLE, GoldReconciler
+from ardoq_sync.canonical.gold_reconciliation import DIM_ENTITY_TABLE, LOG_MERGE, GoldReconciler
 from ardoq_sync.canonical.identity_resolution import IdentityResolver
 from ardoq_sync.canonical.identity_tables import EVOLVED_ATTRIBUTES
 from ardoq_sync.canonical.layout import CANONICAL_ATTRIBUTES, EXECUTION_SYNC
@@ -605,7 +607,7 @@ class TestPlacement(unittest.TestCase):
             table = quoted("arch", SCHEMAS.gold, name)
             self.assertEqual(self.scenario.warehouse.columns[table], [c for c, _ in columns])
             for column, _ in columns:
-                self.assertIn(column, told.LEDGER_COLUMN_COMMENTS)
+                self.assertIn(column, ledger.COLUMN_COMMENTS)
 
     def test_each_active_workload_of_the_application_has_one_row(self) -> None:
         rows = self.rows()
@@ -638,6 +640,8 @@ class TestPlacement(unittest.TestCase):
         )
 
     def test_the_zone_and_the_host_are_read_from_the_unit(self) -> None:
+        # A rack, like a machine of Ansible or IBM ACE, is no zone: one added or
+        # replaced is not a move.
         rows = self.rows()
         found = {
             name: (row["zone_id"], row["esxi_host_id"], row["esxi_host_name"])
@@ -649,9 +653,10 @@ class TestPlacement(unittest.TestCase):
                 "w1": ("eu-west-1a", None, None),
                 "vmware-vm-1": ("cluster-a", "host-11", "esx-01.corp"),
                 "vmware-vm-2": (None, "host-12", "esx-02.corp"),
-                "servicenow-rack-host": ("Rack 12", None, None),
+                "servicenow-rack-host": (None, None, None),
             },
         )
+        self.assertEqual({row["active_state"] for row in rows.values()}, {"ACTIVE"})
 
     def test_a_batch_reconciled_again_adds_no_row(self) -> None:
         before = len(self.scenario.placement())
@@ -664,26 +669,128 @@ class TestPlacement(unittest.TestCase):
 A, B, C = ("eu-west-1",), ("eu-west-2",), ("eu-west-3",)
 
 
+def stated(*sites: str, source: str = "aws") -> str:
+    """A ``stated_sites`` value: ``source`` gave a state at each of ``sites``."""
+    return json.dumps({"sites": [f"{source}|{site}" for site in sites]})
+
+
+def regions(
+    counts: Mapping[Tuple[str, ...], int],
+    held: Mapping[Tuple[str, ...], int] = {},
+    sites: Tuple[str, ...] = ("eu-west-1", "eu-west-2", "eu-west-3"),
+    unknown: Mapping[Tuple[str, ...], int] = {},
+    switched: Mapping[Tuple[str, ...], int] = {},
+) -> told.Placed:
+    """An application active at the regions ``counts`` names, with the workloads of
+    each the other batch also held, those of each whose state is not known, those of
+    each the other batch holds as another source read them, and the regions the
+    sources gave a state at."""
+    rows = [
+        [APP, "ENT-app", "b0", site, "REGION", None, None, "aws", n, held.get((site,), 0)]
+        + [n - unknown.get((site,), 0), n - switched.get((site,), 0), stated(*sites)]
+        for (site,), n in counts.items()
+    ]
+    return told.placed(rows).get(APP, told.Placed())
+
+
+def changes(cur: Mapping[Tuple[str, ...], int], prev: Mapping[Tuple[str, ...], int]) -> Any:
+    return told.changes(regions(cur), regions(prev), 0)
+
+
 class TestTellingMoves(unittest.TestCase):
     def test_an_unchanged_set_and_a_first_or_an_empty_one_are_no_move(self) -> None:
-        self.assertEqual(told.changes({A: 2, B: 1}, {A: 1, B: 5}), [])
-        self.assertEqual(told.changes({A: 2}, {}), [])
-        self.assertEqual(told.changes({}, {A: 2}), [])
+        self.assertEqual(changes({A: 2, B: 1}, {A: 1, B: 5}), [])
+        self.assertEqual(changes({A: 2}, {}), [])
+        self.assertEqual(changes({}, {A: 2}), [])
 
     def test_a_new_member_is_a_move_from_the_one_that_left(self) -> None:
-        self.assertEqual(told.changes({B: 1}, {A: 1}), [(A, B)])
+        self.assertEqual(changes({B: 1}, {A: 1}), [(A, B)])
         # Two left: from the one that held the most workloads, then by name.
-        self.assertEqual(told.changes({C: 1}, {A: 1, B: 4}), [(B, C)])
-        self.assertEqual(told.changes({C: 1}, {A: 2, B: 2}), [(A, C)])
+        self.assertEqual(changes({C: 1}, {A: 1, B: 4}), [(B, C)])
+        self.assertEqual(changes({C: 1}, {A: 2, B: 2}), [(A, C)])
 
     def test_a_new_member_with_none_gone_is_a_move_from_the_fullest(self) -> None:
-        self.assertEqual(told.changes({A: 1, B: 3, C: 1}, {A: 1, B: 3}), [(B, C)])
+        self.assertEqual(changes({A: 1, B: 3, C: 1}, {A: 1, B: 3}), [(B, C)])
 
     def test_a_drain_is_a_move_to_the_fullest_that_remains(self) -> None:
-        self.assertEqual(told.changes({B: 2, C: 5}, {A: 1, B: 2, C: 1}), [(A, C)])
+        self.assertEqual(changes({B: 2, C: 5}, {A: 1, B: 2, C: 1}), [(A, C)])
 
-    def placed(self, *rows: Tuple[str, str, Optional[str], Optional[str], int]) -> told.Placed:
-        return told.placed([[APP, "ENT-app", "b0", *row] for row in rows])[APP]
+    def test_a_site_the_sources_only_now_reach_is_no_move(self) -> None:
+        # A region, an account, a source or a source that failed: read for the first time.
+        before = regions({A: 1}, sites=("eu-west-1",))
+        self.assertEqual(told.changes(regions({A: 1, B: 1}), before, 0), [])
+        self.assertEqual(told.changes(regions({B: 1}, sites=("eu-west-2",)), before, 0), [])
+        # Seen to leave the region it held, it moved: the new region counts with it.
+        self.assertEqual(told.changes(regions({B: 1}), before, 0), [(A, B)])
+        # Once a source gave a state there, standby or stopped, reaching it is a move.
+        self.assertEqual(told.changes(regions({A: 1, B: 1}), regions({A: 1}), 0), [(A, B)])
+
+    def test_a_site_the_sources_no_longer_state_is_not_left(self) -> None:
+        # The flag off for a source read again, or a source that lost its states.
+        after = regions({A: 1}, sites=("eu-west-1",))
+        self.assertEqual(told.changes(after, regions({A: 1, B: 1}), 0), [])
+        self.assertEqual(told.changes(regions({A: 1}), regions({A: 1, B: 1}), 0), [(B, A)])
+
+    def test_a_site_only_now_reached_beside_a_drain_is_not_its_destination(self) -> None:
+        # One region drains while a source reports another for the first time: the
+        # drain goes to the region that remains, not to the one only now reached.
+        before = regions({A: 1, B: 1}, sites=("eu-west-1", "eu-west-2"))
+        self.assertEqual(told.changes(regions({B: 1, C: 1}), before, 0), [(A, B)])
+        # With every earlier region left, the one only now reached is where it went.
+        self.assertEqual(told.changes(regions({C: 1}), before, 0), [(A, C)])
+
+    def test_a_workload_that_moved_is_a_move_whatever_the_sources_reach(self) -> None:
+        cur = regions({B: 1}, held={B: 1}, sites=("eu-west-2",))
+        prev = regions({A: 1}, held={A: 1}, sites=("eu-west-1",))
+        self.assertEqual(told.changes(cur, prev, 0), [(A, B)])
+
+    def test_a_site_held_only_by_workloads_another_source_read_is_neither_left_nor_reached(
+        self,
+    ) -> None:
+        # Two entities placed apart turned out to be one, read by another source now:
+        # the site it is not at is not left, though a source still gives a state there.
+        prev = regions({A: 1, B: 1}, switched={A: 1, B: 1})
+        self.assertEqual(told.changes(regions({B: 1}, switched={B: 1}), prev, 0), [])
+        self.assertEqual(
+            told.changes(regions({A: 1, B: 1}, switched={B: 1}), regions({A: 1}), 0), []
+        )
+        # A workload the same source reads leaves it as before.
+        self.assertEqual(
+            told.changes(regions({B: 1}), regions({A: 1, B: 1}, switched={B: 1}), 0), [(A, B)]
+        )
+
+    def test_a_site_two_sources_place_is_a_region_whichever_row_comes_first(self) -> None:
+        sites = stated("eu-west-1", "eu-west-2")
+        first = [APP, "ENT-app", "b1", "eu-west-1", "REGION", None, None, "aws", 1, 1, 1, 1, sites]
+        second = [*first[:4], "DATACENTER", None, None, "ServiceNow", *first[8:]]
+        prior = [APP, "ENT-app", "b0", "eu-west-2", "REGION", None, None, "aws", 2, 2, 2, 2, sites]
+        before = told.placed([prior])[APP]
+        found: Set[Tuple[str, str]] = set()
+        for order in ((first, second), (second, first)):
+            _, rows = told.moves(APP, told.placed(list(order))[APP], before, 4)
+            found |= {(r["rotation_type"], r["rotation_id"]) for r in rows}
+        self.assertEqual([kind for kind, _ in found], ["REGION_FAILOVER"])
+
+    def test_below_the_sites_only_the_sites_active_in_both_are_compared(self) -> None:
+        before = self.placed(("DC1", "DATACENTER", "cluster-a", "host-11", 2), sites=("DC1",))
+        # A datacenter only now reached, with its own cluster and host: no move at all.
+        after = self.placed(
+            ("DC1", "DATACENTER", "cluster-a", "host-11", 2),
+            ("DC2", "DATACENTER", "cluster-b", "host-21", 1),
+        )
+        self.assertEqual(told.moves(APP, after, before, 4), (None, []))
+
+    def placed(
+        self,
+        *rows: Tuple[str, str, Optional[str], Optional[str], int],
+        sites: Tuple[str, ...] = ("DC1", "DC2", "eu-west-1"),
+    ) -> told.Placed:
+        held = [
+            [APP, "ENT-app", "b0", *row[:4], "vmware", row[4], 0, row[4], row[4]]
+            + [stated(*sites, source="vmware")]
+            for row in rows
+        ]
+        return told.placed(held)[APP]
 
     def test_only_the_first_level_that_changed_is_told(self) -> None:
         before = self.placed(("DC1", "DATACENTER", "cluster-a", "host-11", 2))
@@ -715,70 +822,202 @@ class TestTellingMoves(unittest.TestCase):
         self.assertEqual((rows[0]["site_kind"], rows[0]["min_soak_hours"]), ("REGION", 0))
 
     def test_the_row_id_is_a_digest_of_the_move_and_the_batch_it_is_told_from(self) -> None:
-        before = self.placed(("eu-west-1", "REGION", None, None, 1))
-        after = self.placed(("eu-west-2", "REGION", None, None, 1))
+        before = regions({A: 1})
+        after = regions({B: 1})
         first = told.moves(APP, after, before, 4)[1][0]["rotation_id"]
         self.assertRegex(first, "^[0-9a-f]{64}$")
         # Whichever batch finds it, a move from the same placement is the same move.
         self.assertEqual(told.moves(APP, after, before, 4)[1][0]["rotation_id"], first)
-        earlier = told.placed([[APP, "ENT-app", "b9", "eu-west-1", "REGION", None, None, 1]])
-        self.assertNotEqual(told.moves(APP, after, earlier[APP], 4)[1][0]["rotation_id"], first)
-        other = told.placed([["APM00002", "ENT-app", "b0", "eu-west-1", "REGION", None, None, 1]])
-        self.assertNotEqual(
-            told.moves("APM00002", after, other["APM00002"], 4)[1][0]["rotation_id"], first
-        )
+        earlier = regions({A: 1})
+        earlier.batch = "b9"
+        self.assertNotEqual(told.moves(APP, after, earlier, 4)[1][0]["rotation_id"], first)
+        self.assertNotEqual(told.moves("APM00002", after, before, 4)[1][0]["rotation_id"], first)
+
+    def test_a_stated_sites_value_that_cannot_be_read_states_nothing(self) -> None:
+        for value in (None, "not json", "[]", '{"sites": "eu-west-1"}', '{"other": []}'):
+            with self.subTest(value=value):
+                row = [APP, "ENT-app", "b0", "eu-west-1", "REGION", None, None, "aws", 1, 0, 1, 1]
+                row.append(value)
+                self.assertEqual(told.placed([row])[APP].stated, frozenset())
 
 
 class TestRecordedMoves(unittest.TestCase):
-    def test_a_site_a_drain_and_its_restoration_are_each_one_move(self) -> None:
+    def test_a_site_its_drain_and_its_restoration_are_two_moves(self) -> None:
         scenario = RotationScenario()
         one, two = "eu-west-1", "eu-west-2"
         scenario.run(0, workload("w1", one), workload("w2", one))
         self.assertEqual(scenario.moved(), [])
         scenario.run(4, workload("w1", one), workload("w2", one))
         self.assertEqual(scenario.moved(), [])
-        # A second site beside the first, the first drained, then restored.
+        # A second site beside the first, the first drained, then restored: the
+        # drain is the first move going on, not a move of its own.
         scenario.run(8, workload("w1", two), workload("w2", one))
         scenario.run(12, workload("w1", two), workload("w2", two))
         scenario.run(16, workload("w1", two), workload("w2", one))
         kind = "REGION_FAILOVER"
-        self.assertEqual(scenario.moved(), [(kind, one, two), (kind, one, two), (kind, two, one)])
+        self.assertEqual(scenario.moved(), [(kind, one, two), (kind, two, one)])
         rows = scenario.rotations()
-        self.assertEqual([r["active_workload_count"] for r in rows], [1, 2, 1])
-        self.assertEqual([r["batch_id"] for r in rows], [batch(8), batch(12), batch(16)])
-        self.assertEqual([r["prior_batch_id"] for r in rows], [batch(4), batch(8), batch(12)])
+        self.assertEqual([r["active_workload_count"] for r in rows], [1, 1])
+        self.assertEqual([r["batch_id"] for r in rows], [batch(8), batch(16)])
+        self.assertEqual([r["prior_batch_id"] for r in rows], [batch(4), batch(12)])
+        # The first ran at its destination until the second: confirmed, then frozen.
+        self.assertEqual((rows[0]["soak_duration_hours"], rows[0]["soak_batch_count"]), (8.0, 3))
+        self.assertEqual(rows[0]["soak_frozen_at"], when(16))
         app = scenario.entity("ServiceNow", f"servicenow-app-{APP}")
         self.assertEqual({r["app_enterprise_entity_id"] for r in rows}, {app})
         self.assertEqual({r["dog_tag_apm"] for r in rows}, {APP})
 
-    def test_a_move_whose_placement_failed_is_recorded_once(self) -> None:
-        scenario = ComplianceScenario()
-        scenario.run(0, workload("w1", "eu-west-1"))
+    def failing(self, scenario: RotationScenario, failed: str) -> Any:
         real = scenario.warehouse.execute
 
-        def failing(statement: str, *args: Any, **kwargs: Any) -> Any:
-            if statement == told.PLACEMENT_APPEND:
+        def execute(statement: str, *args: Any, **kwargs: Any) -> Any:
+            if statement == failed:
                 raise IntegrationError("Warehouse Error: the statement timed out.")
             return real(statement, *args, **kwargs)
 
-        moved = {"ServiceNow": [application()], "AWS": [workload("w1", "eu-west-2")]}
+        return mock.patch.object(scenario.warehouse, "execute", side_effect=execute)
+
+    def test_a_batch_whose_moves_failed_is_finished_before_the_next_is_compared(self) -> None:
+        one, two = "eu-west-1", "eu-west-2"
+        kind = "REGION_FAILOVER"
+        for later, expected in (
+            (two, [(kind, one, two)]),
+            (one, [(kind, one, two), (kind, two, one)]),
+        ):
+            with self.subTest(later=later):
+                scenario = ComplianceScenario()
+                scenario.run(0, workload("w1", one))
+                moved = {"ServiceNow": [application()], "AWS": [workload("w1", two)]}
+                with (
+                    self.failing(scenario, ledger.ROTATIONS_INSERT),
+                    self.assertLogs("ardoq_sync.canonical.gold_reconciliation", "ERROR"),
+                ):
+                    self.assertFalse(scenario.at(4, moved).ok)
+                # The placement is written first: the batch is held, its move is not.
+                self.assertEqual((len(scenario.placement(4)), scenario.rotations()), (1, []))
+                scenario.run(8, workload("w1", later))
+                rows = scenario.rotations()
+                self.assertEqual(scenario.moved(), expected)
+                self.assertEqual(rows[0]["batch_id"], batch(4))
+                if later == two:
+                    self.assertEqual(
+                        (rows[0]["soak_duration_hours"], rows[0]["soak_frozen_at"]), (4.0, None)
+                    )
+                    self.assertEqual(
+                        [
+                            f
+                            for f in scenario.findings()
+                            if f[0] == rotation.UNCONFIRMED_SHORT_SOAK_ROTATION
+                        ],
+                        [],
+                    )
+                else:
+                    # The failback is a row of its own, told from the failed batch.
+                    self.assertEqual(
+                        (rows[1]["batch_id"], rows[1]["prior_batch_id"]), (batch(8), batch(4))
+                    )
+                    self.assertEqual(
+                        (rows[0]["soak_duration_hours"], rows[0]["soak_frozen_at"]), (0.0, when(8))
+                    )
+
+    def test_every_batch_placed_since_the_last_finished_is_finished_oldest_first(
+        self,
+    ) -> None:
+        scenario = RotationScenario()
+        one, two = "eu-west-1", "eu-west-2"
+        scenario.run(0, workload("w1", one))
+        for hours, site in ((4, two), (8, one)):
+            moved = {"ServiceNow": [application()], "AWS": [workload("w1", site)]}
+            with (
+                self.failing(scenario, ledger.ROTATIONS_INSERT),
+                self.assertLogs("ardoq_sync.canonical.gold_reconciliation", "ERROR"),
+            ):
+                self.assertFalse(scenario.at(hours, moved).ok)
+        self.assertEqual((len(scenario.placement(8)), scenario.rotations()), (1, []))
+        scenario.run(12, workload("w1", one))
+        kind = "REGION_FAILOVER"
+        # Both failed batches are finished, each as of its own placement: the
+        # switchover and the failback are both kept.
+        self.assertEqual(scenario.moved(), [(kind, one, two), (kind, two, one)])
+        rows = scenario.rotations()
+        self.assertEqual([r["batch_id"] for r in rows], [batch(4), batch(8)])
+        self.assertEqual([r["prior_batch_id"] for r in rows], [batch(0), batch(4)])
+        self.assertEqual(
+            (rows[0]["soak_duration_hours"], rows[0]["soak_frozen_at"]), (0.0, when(8))
+        )
+        self.assertEqual((rows[1]["soak_duration_hours"], rows[1]["soak_frozen_at"]), (4.0, None))
+
+    def test_a_workload_read_in_a_transitional_state_keeps_its_place(self) -> None:
+        scenario = ComplianceScenario()
+        one, two = "eu-west-1", "eu-west-2"
+        # A standby beside it makes the region one a source gives a state at.
+        spare = workload("s1", one, state="standby")
+        scenario.run(0, workload("w1", one), workload("w2", two), spare)
+        # A database during its backup, or a machine while it starts.
+        scenario.run(4, workload("w1", one, state="unknown"), workload("w2", two), spare)
+        held = {(r["site_id"], r["active_state"]) for r in scenario.placement(4)}
+        self.assertEqual(held, {(one, "UNKNOWN"), (two, "ACTIVE")})
+        scenario.run(8, workload("w1", one), workload("w2", two), spare)
+        # Unknown where the batch before did not hold it: it takes no place.
+        found = workload("w3", "eu-west-3", state="unknown")
+        scenario.run(12, workload("w1", one), workload("w2", two), spare, found)
+        self.assertEqual(len(scenario.placement(12)), 2)
+        self.assertEqual(scenario.moved(), [])
+        self.assertEqual(scenario.compliance()[APP]["rotation_compliance_status"], "NEVER_ROTATED")
+
+    def test_a_cmdb_item_added_or_replaced_in_another_rack_is_no_move(self) -> None:
+        def server(record: str, unit: str) -> ResourceNode:
+            return snow(
+                record,
+                "cmdb_ci_server",
+                dog_tag_apm=APP,
+                active_state="ACTIVE",
+                hosting_site="London DC1",
+                hosting_unit=unit,
+            )
+
+        scenario = RotationScenario()
+        scenario.run(0, server("s1", "Rack 12"))
+        scenario.run(4, server("s1", "Rack 12"), server("s2", "Rack 14"))
+        scenario.run(8, server("s2", "Rack 15"))
+        self.assertEqual({r["zone_id"] for r in scenario.placement()}, {None})
+        self.assertEqual(scenario.moved(), [])
+
+    def test_each_isolation_exercise_of_an_active_active_application_is_two_rows(self) -> None:
+        scenario = RotationScenario()
+        one, two = "eu-west-1", "eu-west-2"
+        isolated = (workload("w1", one, state="stopped"), workload("w2", two))
+        both = (workload("w1", one), workload("w2", two))
+        for hours, placed in enumerate((both, isolated, both, isolated, both)):
+            scenario.run(4 * hours, *placed)
+        kind = "REGION_FAILOVER"
+        self.assertEqual(
+            scenario.moved(),
+            [(kind, one, two), (kind, two, one), (kind, one, two), (kind, two, one)],
+        )
+
+    def test_a_soak_whose_freeze_failed_is_frozen_when_the_batch_is_finished(self) -> None:
+        scenario = RotationScenario()
+        scenario.run(0, workload("w1", "eu-west-1"))
+        scenario.run(4, workload("w1", "eu-west-2"))
+        moved = {"ServiceNow": [application()], "AWS": [workload("w1", "eu-west-3")]}
         with (
-            mock.patch.object(scenario.warehouse, "execute", side_effect=failing),
+            self.failing(scenario, upkeep.SOAK_FREEZE),
             self.assertLogs("ardoq_sync.canonical.gold_reconciliation", "ERROR"),
         ):
-            self.assertFalse(scenario.at(4, moved).ok)
-        self.assertEqual(scenario.placement(4), [])
-        # The next batch finds the same move from the same placement: one row.
-        scenario.run(8, workload("w1", "eu-west-2"))
-        scenario.run(12, workload("w1", "eu-west-2"))
-        rows = scenario.rotations()
-        self.assertEqual(scenario.moved(), [("REGION_FAILOVER", "eu-west-1", "eu-west-2")])
-        self.assertEqual((rows[0]["batch_id"], rows[0]["soak_frozen_at"]), (batch(4), None))
-        self.assertEqual(rows[0]["soak_duration_hours"], 8.0)
-        self.assertEqual(
-            [f for f in scenario.findings() if f[0] == rotation.UNCONFIRMED_SHORT_SOAK_ROTATION],
-            [],
-        )
+            self.assertFalse(scenario.at(8, moved).ok)
+        scenario.run(12, workload("w1", "eu-west-3"))
+        rows = {r["to_site"]: r for r in scenario.rotations()}
+        first, second = rows["eu-west-2"], rows["eu-west-3"]
+        self.assertEqual((first["soak_duration_hours"], first["soak_frozen_at"]), (0.0, when(8)))
+        self.assertEqual((second["soak_duration_hours"], second["soak_frozen_at"]), (4.0, None))
+        # Every envelope that froze the first holds the figures the ledger keeps.
+        held = [
+            (s["rotation_id"], s["last_confirmed_at"], s["soak_duration_hours"])
+            for e in scenario.files.envelopes()
+            for s in e["content"]["soak_confirmations"]
+        ]
+        self.assertEqual(set(held), {(first["rotation_id"], when(4), 0.0)})
 
     def test_a_staged_failover_keeps_the_soak_of_its_first_move(self) -> None:
         scenario = RotationScenario()
@@ -789,12 +1028,26 @@ class TestRecordedMoves(unittest.TestCase):
         scenario.run(8, workload("w1", two), workload("w2", two))
         scenario.run(12, workload("w1", two), workload("w2", two))
         rows = scenario.rotations()
-        self.assertEqual([r["to_site"] for r in rows], [two, two])
-        self.assertEqual([r["soak_frozen_at"] for r in rows], [None, None])
-        self.assertEqual([r["soak_duration_hours"] for r in rows], [8.0, 4.0])
-        # A move away from the destination freezes both.
+        self.assertEqual([r["to_site"] for r in rows], [two])
+        self.assertEqual([r["soak_frozen_at"] for r in rows], [None])
+        self.assertEqual([r["soak_duration_hours"] for r in rows], [8.0])
+        # A move away from the destination freezes it.
         scenario.run(16, workload("w1", one), workload("w2", one))
-        self.assertTrue(all(r["soak_frozen_at"] for r in scenario.rotations()[:2]))
+        self.assertEqual([r["soak_frozen_at"] for r in scenario.rotations()], [when(16), None])
+
+    def test_a_staged_switchover_and_a_staged_failback_are_two_rows(self) -> None:
+        scenario = RotationScenario()
+        one, two = "eu-west-1", "eu-west-2"
+        for hours, first, second in ((0, one, one), (4, two, one), (8, two, two), (12, one, two)):
+            scenario.run(hours, workload("w1", first), workload("w2", second))
+        scenario.run(16, workload("w1", one), workload("w2", one))
+        scenario.run(20, workload("w1", one), workload("w2", one))
+        kind = "REGION_FAILOVER"
+        self.assertEqual(scenario.moved(), [(kind, one, two), (kind, two, one)])
+        rows = scenario.rotations()
+        # The switchover held until the failback took over beside it.
+        self.assertEqual([r["soak_duration_hours"] for r in rows], [8.0, 8.0])
+        self.assertEqual([r["soak_frozen_at"] for r in rows], [when(12), None])
 
     def test_a_datacenter_a_zone_and_a_host_each_have_their_kind(self) -> None:
         scenario = RotationScenario()
@@ -864,6 +1117,455 @@ class TestRecordedMoves(unittest.TestCase):
         self.assertEqual(scenario.placement(4), [])
         self.assertEqual(len(scenario.rotations()), 1)
 
+    def test_a_batch_whose_upkeep_failed_is_finished_by_the_next_and_only_once(self) -> None:
+        scenario = RotationScenario()
+        one, two = "eu-west-1", "eu-west-2"
+        scenario.run(0, workload("w1", one))
+        moved = {"ServiceNow": [application()], "AWS": [workload("w1", two)]}
+        with (
+            self.failing(scenario, upkeep.PLACEMENT_REPOINT),
+            self.assertLogs("ardoq_sync.canonical.gold_reconciliation", "ERROR"),
+        ):
+            self.assertFalse(scenario.at(4, moved).ok)
+        self.assertEqual((len(scenario.placement(4)), scenario.rotations()), (1, []))
+        scenario.run(8, workload("w1", one))
+        kind = "REGION_FAILOVER"
+        self.assertEqual(scenario.moved(), [(kind, one, two), (kind, two, one)])
+        self.assertEqual([r["batch_id"] for r in scenario.rotations()], [batch(4), batch(8)])
+        # The batch that finished it was logged: the next finishes only itself.
+        with mock.patch("ardoq_sync.canonical.site_rotation.AuditLogger") as audit:
+            scenario.run(12, workload("w1", one))
+        recorded = [
+            call.kwargs["run_id"]
+            for call in audit.return_value.log.call_args_list
+            if call.args[0] == "canonical.rotation.recorded"
+        ]
+        self.assertEqual(recorded, [batch(12)])
+
+    def test_a_batch_finished_again_after_a_merge_records_its_move_once(self) -> None:
+        one, two, three = "eu-west-1", "eu-west-2", "eu-central-1"
+
+        def estate(site: str, state: str, bound: bool) -> Records:
+            extra: Dict[str, Any] = {"runtime_bindings": ["aws|i-w9"]} if bound else {}
+            item = snow(
+                "s3",
+                "cmdb_ci_vm_instance",
+                dog_tag_apm=APP,
+                active_state=state,
+                hosting_site=three,
+                **extra,
+            )
+            spare = workload("w9", three, state="stopped", tag=None)
+            return {"ServiceNow": [application(), item], "AWS": [workload("w1", site), spare]}
+
+        scenario = RotationScenario()
+        self.assertTrue(scenario.at(0, estate(one, "ACTIVE", False)).ok)
+        # The moves are written; the run fails before it is logged.
+        with (
+            self.failing(scenario, LOG_MERGE),
+            self.assertLogs("ardoq_sync.canonical.gold_reconciliation", "ERROR"),
+        ):
+            self.assertFalse(scenario.at(4, estate(two, "STOPPED", False)).ok)
+        self.assertEqual(scenario.moved(), [("REGION_FAILOVER", three, two)])
+        # The next run merges the item with an instance, then finishes batch 4.
+        self.assertTrue(scenario.at(8, estate(two, "STOPPED", True)).ok)
+        self.assertEqual(scenario.moved(), [("REGION_FAILOVER", three, two)])
+        self.assertEqual(len(scenario.files.envelopes()), 1)
+
+    def test_a_move_a_merge_gives_another_origin_before_it_is_finished_is_not_told_twice(
+        self,
+    ) -> None:
+        one, two, three = "eu-west-1", "eu-west-2", "eu-west-3"
+
+        def estate(bound: bool) -> Records:
+            extra: Dict[str, Any] = {"runtime_bindings": ["aws|i-w1"]} if bound else {}
+            item = snow(
+                "s3",
+                "cmdb_ci_vm_instance",
+                dog_tag_apm=APP,
+                active_state="ACTIVE",
+                hosting_site=two,
+                **extra,
+            )
+            aws = [workload("w1", one, state="stopped"), workload("w2", two)]
+            return {"ServiceNow": [application(), item], "AWS": aws}
+
+        scenario = RotationScenario()
+        first = {"ServiceNow": [application()], "AWS": [workload("w1", one), workload("w2", three)]}
+        self.assertTrue(scenario.at(0, first).ok)
+        # Both regions are left; the move is told from the first of them.
+        with (
+            self.failing(scenario, LOG_MERGE),
+            self.assertLogs("ardoq_sync.canonical.gold_reconciliation", "ERROR"),
+        ):
+            self.assertFalse(scenario.at(4, estate(False)).ok)
+        self.assertEqual(scenario.moved(), [("REGION_FAILOVER", one, two)])
+        # The next run merges the item with w1, so w1 is read by another source in
+        # batch 4 and its region no longer counts as left: the move batch 4 finds
+        # again comes from the other region, and is the one it recorded.
+        self.assertTrue(scenario.at(8, estate(True)).ok)
+        self.assertEqual(scenario.moved(), [("REGION_FAILOVER", one, two)])
+        self.assertEqual(len(scenario.files.envelopes()), 1)
+
+    def test_each_soak_a_batch_freezes_is_confirmed_by_its_own_statement(self) -> None:
+        tags = ("APM00001", "APM00002")
+
+        def estate(hours: int) -> Records:
+            zone = "eu-west-1a" if hours == 0 else "eu-west-1b"
+            state = "stopped" if hours < 8 else "active"
+            aws = [
+                node
+                for tag in tags
+                for node in (
+                    workload(f"w-{tag}", "eu-west-1", zone, tag=tag),
+                    workload(f"x-{tag}", "eu-west-2", state=state, tag=tag),
+                )
+            ]
+            return {"ServiceNow": [application(tag) for tag in tags], "AWS": aws}
+
+        scenario = RotationScenario()
+        for hours in (0, 4):
+            self.assertTrue(scenario.at(hours, estate(hours)).ok)
+        sent: List[Mapping[str, str]] = []
+        real = scenario.warehouse.execute
+
+        def execute(statement: str, *args: Any, **kwargs: Any) -> Any:
+            if statement == upkeep.SOAK_FREEZE:
+                sent.append(args[0])
+            return real(statement, *args, **kwargs)
+
+        with (
+            mock.patch.object(ledger, "CHUNK_ROWS", 1),
+            mock.patch.object(scenario.warehouse, "execute", side_effect=execute),
+        ):
+            self.assertTrue(scenario.at(8, estate(8)).ok)
+        # Each of the two zone soaks the site moves end is confirmed, then frozen,
+        # by the statement that names it and by no other.
+        self.assertEqual(len(sent), 2)
+        for parameters in sent:
+            self.assertEqual(json.loads(parameters["held"]), json.loads(parameters["ids"]))
+        frozen = [r["soak_duration_hours"] for r in scenario.rotations() if r["soak_frozen_at"]]
+        self.assertEqual(frozen, [4.0, 4.0])
+
+    def test_a_drain_beside_an_open_soak_leaves_it_open(self) -> None:
+        scenario = RotationScenario()
+        one, two, three = "eu-west-1", "eu-west-2", "eu-west-3"
+        first = (workload("w1", one), workload("w2", one))
+        scenario.run(0, *first, workload("w3", two), workload("w4", three, state="standby"))
+        scenario.run(4, *first, workload("w3", two), workload("w4", three))
+        for hours in (8, 12):
+            scenario.run(hours, *first, workload("w3", two, state="stopped"), workload("w4", three))
+        kind = "REGION_FAILOVER"
+        self.assertEqual(scenario.moved(), [(kind, one, three), (kind, two, one)])
+        figures = [(r["soak_duration_hours"], r["soak_frozen_at"]) for r in scenario.rotations()]
+        self.assertEqual(figures, [(8.0, None), (4.0, None)])
+
+    def test_a_drain_of_another_site_leaves_the_soak_of_a_zone_open(self) -> None:
+        scenario = RotationScenario()
+        one, two = "eu-west-1", "eu-west-2"
+        other = workload("w2", two, "eu-west-2a")
+        scenario.run(0, workload("w1", one, "eu-west-1a"), other)
+        scenario.run(4, workload("w1", one, "eu-west-1b"), other)
+        stopped = workload("w2", two, "eu-west-2a", state="stopped")
+        for hours in (5, 9):
+            scenario.run(hours, workload("w1", one, "eu-west-1b"), stopped)
+        found = [
+            (r["rotation_type"], r["to_unit"], r["soak_duration_hours"], r["soak_frozen_at"])
+            for r in scenario.rotations()
+        ]
+        self.assertEqual(
+            found,
+            [("ZONE_ROTATION", "eu-west-1b", 5.0, None), ("REGION_FAILOVER", None, 4.0, None)],
+        )
+
+    def test_a_drain_of_a_moves_origin_is_a_move_once_its_destination_left_too(self) -> None:
+        scenario = RotationScenario()
+        one, two, three = "eu-west-1", "eu-west-2", "eu-west-3"
+        origin = (workload("w1", one), workload("w2", one), workload("w3", three))
+        scenario.run(0, *origin, workload("w4", two, state="standby"))
+        scenario.run(4, *origin, workload("w4", two))
+        gone = [
+            workload(record, site, state="stopped")
+            for record, site in (("w1", one), ("w2", one), ("w4", two))
+        ]
+        scenario.run(8, *gone, workload("w3", three))
+        kind = "REGION_FAILOVER"
+        self.assertEqual(
+            scenario.moved(), [(kind, one, two), (kind, one, three), (kind, two, three)]
+        )
+
+    def test_the_moves_of_one_application_stage_nothing_for_another(self) -> None:
+        scenario = RotationScenario()
+        other = "APM00002"
+        one, two, three = "eu-west-1", "eu-west-2", "eu-west-3"
+        both = [workload("w1", one), workload("w2", two)]
+        isolated = [workload("w1", one, state="stopped"), workload("w2", two)]
+        stopped = workload("x1", one, state="stopped", tag=other)
+        steps = (
+            (both, workload("x1", one, tag=other)),
+            (isolated, stopped),
+            (both, stopped),
+            (isolated, workload("x1", three, tag=other)),
+        )
+        spare = workload("x9", three, state="standby", tag=other)
+        for step, (first, second) in enumerate(steps):
+            batches: Records = {
+                "ServiceNow": [application(), application(other)],
+                "AWS": [*first, second, spare],
+            }
+            self.assertTrue(scenario.at(4 * step, batches).ok)
+        found = [
+            (r["dog_tag_apm"], r["from_site"], r["to_site"], r["prior_batch_id"])
+            for r in scenario.rotations()
+        ]
+        self.assertEqual(
+            found,
+            [
+                (APP, one, two, batch(0)),
+                (APP, two, one, batch(4)),
+                (APP, one, two, batch(8)),
+                (other, one, three, batch(0)),
+            ],
+        )
+
+
+def vm_item(record: str, state: str = "ACTIVE", bound: bool = True) -> ResourceNode:
+    """The CMDB item of a virtual machine in London DC1, bound or not to instance w1."""
+    extra: Dict[str, Any] = {"runtime_bindings": ["aws|i-w1"]} if bound else {}
+    return snow(
+        record,
+        "cmdb_ci_vm_instance",
+        dog_tag_apm=APP,
+        active_state=state,
+        hosting_site="London DC1",
+        **extra,
+    )
+
+
+class TestTheHeldPlace(unittest.TestCase):
+    """A workload whose state is not known keeps the place of its own row in the
+    batch before, where it was active, for that one batch."""
+
+    def test_it_keeps_the_zone_it_was_active_in(self) -> None:
+        one = "eu-west-1"
+        for later, expected in (("eu-west-1a", []), ("eu-west-1b", [("ZONE_ROTATION", one, one)])):
+            with self.subTest(later=later):
+                scenario = RotationScenario()
+                scenario.run(0, workload("w1", one, "eu-west-1a"))
+                # Read while it fails over to another zone: it is where it was active.
+                scenario.run(4, workload("w1", one, "eu-west-1b", state="unknown"))
+                held = [(r["zone_id"], r["active_state"]) for r in scenario.placement(4)]
+                self.assertEqual(held, [("eu-west-1a", "UNKNOWN")])
+                scenario.run(8, workload("w1", one, later))
+                self.assertEqual(scenario.moved(), expected)
+        # The move is told by the batch that found it active there.
+        (row,) = scenario.rotations()
+        self.assertEqual(
+            (row["from_unit"], row["to_unit"], row["batch_id"]),
+            ("eu-west-1a", "eu-west-1b", batch(8)),
+        )
+
+    def test_a_cmdb_item_keeps_the_datacenter_it_was_active_in(self) -> None:
+        def server(record: str, site: str, state: str) -> ResourceNode:
+            return snow(
+                record, "cmdb_ci_server", dog_tag_apm=APP, active_state=state, hosting_site=site
+            )
+
+        scenario = RotationScenario()
+        scenario.run(0, server("s1", "DC1", "ACTIVE"), server("s2", "DC2", "ACTIVE"))
+        scenario.run(4, server("s1", "DC2", "UNKNOWN"), server("s2", "DC2", "ACTIVE"))
+        held = sorted((r["site_id"], r["active_state"]) for r in scenario.placement(4))
+        self.assertEqual(held, [("DC1", "UNKNOWN"), ("DC2", "ACTIVE")])
+        self.assertEqual(scenario.moved(), [])
+
+    def test_it_keeps_the_source_and_the_kind_of_its_own_row(self) -> None:
+        # The instance gives no state; the CMDB item of it reads it unknown.
+        stateless = cloud("w1", "i-w1", dog_tag_apm=APP, hosting_site="eu-west-1")
+        for record in ("ec2", "vm6"):
+            with self.subTest(record=record):
+                scenario = RotationScenario()
+                scenario.run(0, workload("w1", "eu-west-1"), vm_item(record))
+                scenario.run(4, stateless, vm_item(record, "UNKNOWN"))
+                held = [
+                    (r["source_system"], r["site_kind"], r["site_id"], r["active_state"])
+                    for r in scenario.placement(4)
+                ]
+                self.assertEqual(held, [("AWS", "REGION", "eu-west-1", "UNKNOWN")])
+                self.assertEqual(scenario.moved(), [])
+
+    def test_one_a_batch_between_did_not_place_takes_no_place(self) -> None:
+        scenario = ComplianceScenario()
+        other = "APM00002"
+        for hours, state in ((0, "active"), (4, "stopped"), (8, "unknown")):
+            batches: Records = {
+                "ServiceNow": [application(), application(other)],
+                "AWS": [
+                    workload("w1", "eu-west-1", state=state),
+                    workload("x1", "eu-west-1", tag=other),
+                ],
+            }
+            self.assertTrue(scenario.at(hours, batches).ok)
+        self.assertEqual([r for r in scenario.placement(8) if r["dog_tag_apm"] == APP], [])
+        status = scenario.compliance()[APP]["rotation_compliance_status"]
+        self.assertEqual(status, rotation.NO_ACTIVE_WORKLOAD)
+
+    def test_one_a_merge_joined_to_another_entity_keeps_only_its_own_place(self) -> None:
+        # Placed apart from its CMDB item, or not at all, then bound to it while it
+        # cannot be read: it keeps the place of a row of its own and of no other.
+        expected = {
+            ("active", "ec2"): [],
+            ("active", "vm6"): [],
+            ("stopped", "ec2"): [],
+            ("stopped", "vm6"): [("ServiceNow", "London DC1")],
+        }
+        for (first, record), held in expected.items():
+            with self.subTest(instance=first, record=record):
+                scenario = RotationScenario()
+                scenario.run(
+                    0, workload("w1", "eu-west-1", state=first), vm_item(record, bound=False)
+                )
+                scenario.run(4, workload("w1", "eu-west-1", state="unknown"), vm_item(record))
+                kept = [(r["source_system"], r["site_id"]) for r in scenario.placement(4)]
+                self.assertEqual(kept, held)
+                for hours in (8, 12):
+                    scenario.run(hours, workload("w1", "eu-west-1"), vm_item(record))
+                self.assertEqual(scenario.moved(), [])
+
+    def test_a_second_batch_of_unknown_state_in_a_row_takes_no_place(self) -> None:
+        scenario = ComplianceScenario()
+        other = "APM00002"
+        one = "eu-west-1"
+        for hours, state in ((0, "active"), (4, "unknown"), (8, "unknown")):
+            batches: Records = {
+                "ServiceNow": [application(), application(other)],
+                "AWS": [workload("w1", one, state=state), workload("x1", one, tag=other)],
+            }
+            self.assertTrue(scenario.at(hours, batches).ok)
+        placed = [
+            [r["active_state"] for r in scenario.placement(hours) if r["dog_tag_apm"] == APP]
+            for hours in (0, 4, 8)
+        ]
+        self.assertEqual(placed, [["ACTIVE"], ["UNKNOWN"], []])
+        self.assertEqual(scenario.moved(), [])
+        status = scenario.compliance()[APP]["rotation_compliance_status"]
+        self.assertEqual(status, rotation.NO_ACTIVE_WORKLOAD)
+
+    def test_one_the_batch_before_held_standing_by_takes_no_place(self) -> None:
+        scenario = RotationScenario()
+        one, two = "eu-west-1", "eu-west-2"
+        scenario.run(0, workload("w1", one), workload("w2", two))
+        scenario.run(4, workload("w1", one), workload("w2", two, state="standby"))
+        scenario.run(8, workload("w1", one), workload("w2", two, state="unknown"))
+        self.assertEqual([r["site_id"] for r in scenario.placement(8)], [one])
+        self.assertEqual(scenario.moved(), [("REGION_FAILOVER", two, one)])
+
+    def test_a_site_only_one_of_unknown_state_was_read_at_was_not_reached(self) -> None:
+        scenario = RotationScenario()
+        one, two = "eu-west-1", "eu-west-2"
+        scenario.run(0, workload("w1", one), workload("w2", two, state="unknown"))
+        scenario.run(4, workload("w1", one), workload("w2", two))
+        self.assertEqual(scenario.moved(), [])
+
+    def test_a_destination_kept_only_by_one_of_unknown_state_is_not_confirmed(self) -> None:
+        scenario = RotationScenario()
+        one, two = "eu-west-1", "eu-west-2"
+        scenario.run(0, workload("w1", one))
+        scenario.run(4, workload("w1", two))
+        scenario.run(8, workload("w1", two, state="unknown"))
+        (row,) = scenario.rotations()
+        self.assertEqual(
+            (row["soak_duration_hours"], row["soak_batch_count"], row["soak_frozen_at"]),
+            (0.0, 1, None),
+        )
+
+
+class TestMergedWorkloads(unittest.TestCase):
+    """Sources that turn out to describe one workload, and a source that starts or
+    stops reading it, change who reads it, not where it runs."""
+
+    item = {"dog_tag_apm": APP, "active_state": "ACTIVE", "hosting_site": "London DC1"}
+
+    def test_entities_placed_at_two_sites_that_merge_are_no_move(self) -> None:
+        # A server stopped in the datacenter keeps it one a source gives a state at.
+        stopped = snow(
+            "s2",
+            "cmdb_ci_server",
+            dog_tag_apm=APP,
+            active_state="STOPPED",
+            hosting_site="London DC1",
+        )
+        # The entity with the lower ID survives: first the instance's, then the item's.
+        for (record, survivor), others in itertools.product(
+            (("ec2", "AWS"), ("vm6", "ServiceNow")), ((), (stopped,))
+        ):
+            with self.subTest(survivor=survivor, stated=bool(others)):
+                scenario = RotationScenario()
+                apart = snow(record, "cmdb_ci_vm_instance", **self.item)
+                bound = snow(
+                    record, "cmdb_ci_vm_instance", runtime_bindings=["aws|i-w1"], **self.item
+                )
+                for hours, item in ((0, apart), (4, apart), (8, bound), (12, bound)):
+                    scenario.run(hours, workload("w1", "eu-west-1"), item, *others)
+                entity = scenario.entity("AWS", "w1")
+                self.assertEqual(entity, scenario.entity("ServiceNow", f"servicenow-{record}"))
+                self.assertEqual(scenario.moved(), [])
+                rows = scenario.placement(0)
+                self.assertEqual({r["workload_enterprise_entity_id"] for r in rows}, {entity})
+                # Each row keeps the entity it was written for.
+                originals = {r["original_workload_enterprise_entity_id"] for r in rows}
+                self.assertEqual(len(originals), 2)
+                self.assertIn(entity, originals)
+
+    def test_a_source_that_starts_or_stops_reading_a_workload_moves_nothing(self) -> None:
+        # The CMDB placed the item alone; then the instance it names is read.
+        for record in ("ec2", "vm6"):
+            with self.subTest(record=record):
+                scenario = RotationScenario()
+                scenario.run(0, vm_item(record, bound=False))
+                for hours in (4, 8):
+                    scenario.run(hours, workload("w1", "eu-west-1"), vm_item(record))
+                self.assertEqual(scenario.moved(), [])
+        # vCenter connected, then no longer listing the machine the item names.
+        bound = snow("vm7", "cmdb_ci_vm_instance", runtime_bindings=["vmware|vm-7"], **self.item)
+        guest = machine("vm-7", "cluster-a/esx-01.corp (host-11)")
+        other = machine("vm-8", "cluster-a/esx-02.corp (host-12)", tag="APM00009")
+        scenario = RotationScenario()
+        for hours, read in ((0, ()), (4, (guest, other)), (8, (other,))):
+            scenario.run(hours, bound, *read)
+        sources = [
+            {r["source_system"] for r in scenario.placement(h) if r["dog_tag_apm"] == APP}
+            for h in (0, 4, 8)
+        ]
+        self.assertEqual(sources, [{"ServiceNow"}, {"VMware"}, {"ServiceNow"}])
+        self.assertEqual(scenario.moved(), [])
+
+    def test_a_move_the_same_source_reads_in_the_batch_of_a_merge_is_told(self) -> None:
+        for record in ("ec2", "vm6"):
+            with self.subTest(record=record):
+                # Placed apart from its CMDB item, then bound to it as it moves.
+                scenario = RotationScenario()
+                scenario.run(0, workload("w1", "eu-west-1"), vm_item(record, bound=False))
+                scenario.run(4, workload("w1", "eu-west-2"), vm_item(record))
+                entity = scenario.entity("AWS", "w1")
+                self.assertEqual(entity, scenario.entity("ServiceNow", f"servicenow-{record}"))
+                moved = [("REGION_FAILOVER", "eu-west-1", "eu-west-2")]
+                self.assertEqual(scenario.moved(), moved)
+
+    def test_a_rack_the_cmdb_gives_a_cloud_workload_is_no_zone(self) -> None:
+        scenario = RotationScenario()
+        for hours, rack in ((0, "Rack 12"), (4, "Rack 14")):
+            bound = snow(
+                "ec2",
+                "cmdb_ci_vm_instance",
+                runtime_bindings=["aws|i-w1"],
+                hosting_unit=rack,
+                **self.item,
+            )
+            scenario.run(hours, workload("w1", "eu-west-1"), bound)
+        placed = {(r["site_id"], r["zone_id"]) for r in scenario.placement()}
+        self.assertEqual(placed, {("eu-west-1", None)})
+        self.assertEqual(scenario.moved(), [])
+
 
 class TestSoak(unittest.TestCase):
     scenario: RotationScenario
@@ -910,14 +1612,15 @@ class TestSoak(unittest.TestCase):
         self.assertEqual(frozen["soak_evidence_id"], self.states[3]["eu-west-1"]["evidence_id"])
         self.assertNotEqual(frozen["soak_evidence_id"], frozen["evidence_id"])
 
-    def test_a_destination_that_is_no_longer_active_freezes_the_soak(self) -> None:
+    def test_a_batch_in_which_the_application_runs_nowhere_leaves_the_soak(self) -> None:
         self.assertEqual(self.soak(4, "eu-west-1"), (4.0, 2, when(14), None))
-        self.assertEqual(self.soak(5, "eu-west-1"), (4.0, 2, when(14), when(18)))
+        self.assertEqual(self.soak(5, "eu-west-1"), (4.0, 2, when(14), None))
+        # Back at its destination, the next batch confirms it again.
+        self.assertEqual(self.soak(6, "eu-west-1"), (12.0, 3, when(22), None))
 
     def test_a_frozen_row_never_changes_again(self) -> None:
-        for site, frozen_at in (("eu-west-2", 3), ("eu-west-1", 5)):
-            for later in self.states[frozen_at + 1 :]:
-                self.assertEqual(later[site], self.states[frozen_at][site])
+        for later in self.states[4:]:
+            self.assertEqual(later["eu-west-2"], self.states[3]["eu-west-2"])
         # Coming back to the same site is no move: the set was only empty between.
         self.assertEqual(len(self.states[6]), 2)
 
@@ -947,6 +1650,61 @@ class TestSoak(unittest.TestCase):
         app = scenario.entity("ServiceNow", f"servicenow-app-{APP}")
         self.assertEqual({r["app_enterprise_entity_id"] for r in scenario.rotations()}, {app})
         self.assertEqual([r["min_soak_hours"] for r in scenario.rotations()], [12, 0])
+
+
+class TestSoakRules(unittest.TestCase):
+    """``soaks`` on one open rotation to eu-west-2, observed at t0 and confirmed at t4,
+    by a batch at t8 that would make its soak 8 hours."""
+
+    def told(self, cur: Mapping[str, told.Placed], moved: Any = None, due: int = 1) -> Any:
+        row = ("r1", "REGION_FAILOVER", APP, "eu-west-2", None, "t0", "t4", 4.0, 2, 8.0, "t8", due)
+        return upkeep.soaks([row], cur, moved or {})
+
+    def frozen(self, last: str, hours: float, count: int) -> List[Dict[str, Any]]:
+        return [
+            {
+                "rotation_id": "r1",
+                "dog_tag_apm": APP,
+                "observed_at": "t0",
+                "last_confirmed_at": last,
+                "soak_duration_hours": hours,
+                "soak_batch_count": count,
+            }
+        ]
+
+    def test_a_soak_is_confirmed_while_its_destination_is_active(self) -> None:
+        self.assertEqual(self.told({APP: regions({B: 1})}), ([], ["r1"], []))
+        # Staged: a move at its level to the same destination; or one at a lower level.
+        for moved in (
+            (0, frozenset({B}), False),
+            (1, frozenset({("eu-west-2", "b")}), False),
+        ):
+            self.assertEqual(self.told({APP: regions({B: 1})}, {APP: moved}), ([], ["r1"], []))
+
+    def test_a_batch_that_confirmed_it_or_runs_the_application_nowhere_leaves_it(self) -> None:
+        self.assertEqual(self.told({APP: regions({B: 1})}, due=0), ([], [], []))
+        self.assertEqual(self.told({}), ([], [], []))
+
+    def test_a_destination_the_sources_give_no_state_at_leaves_it(self) -> None:
+        self.assertEqual(self.told({APP: regions({A: 1}, sites=("eu-west-1",))}), ([], [], []))
+
+    def test_a_destination_held_only_by_workloads_of_unknown_state_confirms_nothing(
+        self,
+    ) -> None:
+        self.assertEqual(self.told({APP: regions({B: 1}, unknown={B: 1})}), ([], [], []))
+        # Superseded, it is frozen at its last confirmation, not confirmed first.
+        here = {APP: regions({B: 1, C: 1}, unknown={B: 1})}
+        moved = {APP: (0, frozenset({C}), False)}
+        self.assertEqual(self.told(here, moved), (self.frozen("t4", 4.0, 2), [], []))
+
+    def test_a_destination_seen_to_be_no_longer_active_freezes_it(self) -> None:
+        self.assertEqual(self.told({APP: regions({A: 1})}), (self.frozen("t4", 4.0, 2), [], []))
+
+    def test_a_superseded_soak_is_confirmed_first_when_still_active(self) -> None:
+        here, elsewhere = {APP: regions({B: 1, C: 1})}, {APP: regions({C: 1})}
+        moved = {APP: (0, frozenset({C}), False)}
+        self.assertEqual(self.told(here, moved), (self.frozen("t8", 8.0, 3), [], ["r1"]))
+        self.assertEqual(self.told(elsewhere, moved), (self.frozen("t4", 4.0, 2), [], []))
 
 
 class TestEnvelope(unittest.TestCase):
@@ -1001,20 +1759,20 @@ class TestEnvelope(unittest.TestCase):
         statements = scenario.warehouse.executed
         inserted = statements.index(ledger.ROTATIONS_INSERT)
         self.assertLessEqual(written_after, inserted)
-        # The placement of the batch is appended last of all.
+        # The placement of the batch is appended first of all, before its proof.
         placed = max(i for i, text in enumerate(statements) if text == told.PLACEMENT_APPEND)
-        self.assertLess(inserted, placed)
+        self.assertLess(placed, written_after)
         scenario.run(8, workload("w1", "eu-west-1"))
-        self.assertLessEqual(scenario.files.written_after[1], statements.index(ledger.SOAK_FREEZE))
+        self.assertLessEqual(scenario.files.written_after[1], statements.index(upkeep.SOAK_FREEZE))
 
     def test_a_frozen_soak_is_held_with_its_final_figures(self) -> None:
         scenario = self.moved()
         scenario.run(8, workload("w1", "eu-west-2"))
-        scenario.run(12, workload("w1", "eu-west-2", state="stopped"))
+        scenario.run(12, workload("w1", "eu-west-1"))
         self.assertEqual(len(scenario.files.envelopes()), 2)
         content = scenario.files.envelopes()[1]["content"]
-        self.assertEqual(content["rotations"], [])
-        (row,) = scenario.rotations()
+        row, back = scenario.rotations()
+        self.assertEqual([r["rotation_id"] for r in content["rotations"]], [back["rotation_id"]])
         self.assertEqual(
             content["soak_confirmations"],
             [
@@ -1091,9 +1849,10 @@ class TestEnvelope(unittest.TestCase):
             outcome = scenario.at(4, moved)
         self.assertFalse(outcome.ok)
         self.assertIn("failed at rotation", "\n".join(logs.output))
-        self.assertEqual((scenario.rotations(), scenario.placement(4)), ([], []))
+        # The placement was written first; no row of a move is written without its proof.
+        self.assertEqual((scenario.rotations(), len(scenario.placement(4))), ([], 1))
         scenario.files.failing = False
-        # The same batch again, or the next one: either records the move.
+        # The same batch again, or the next one, finishes it: the move is its own.
         for again, hours in ((True, 4), (False, 8)):
             with self.subTest(again=again):
                 retried = RotationScenario()
@@ -1108,8 +1867,8 @@ class TestEnvelope(unittest.TestCase):
                     retried.run(8, workload("w1", "eu-west-2"))
                 (row,) = retried.rotations()
                 self.assertEqual(
-                    (row["from_site"], row["to_site"], row["batch_id"]),
-                    ("eu-west-1", "eu-west-2", batch(hours)),
+                    (row["from_site"], row["to_site"], row["batch_id"], row["soak_duration_hours"]),
+                    ("eu-west-1", "eu-west-2", batch(4), hours - 4.0),
                 )
 
     def test_an_envelope_that_cannot_be_read_back_fails_the_stage(self) -> None:
@@ -1204,13 +1963,51 @@ class TestRetentionAndRepointing(unittest.TestCase):
         self.assertEqual(scenario.placement(), [])
         self.assertEqual(scenario.rotations(), [])
 
+    def test_a_batch_reconciled_again_after_later_ones_removes_nothing(self) -> None:
+        scenario = RotationScenario(bounds=RotationBounds(retention_days=365))
+        one, two = "eu-west-1", "eu-west-2"
+        for days, site, state in ((0, one, "active"), (10, two, "active"), (11, two, "stopped")):
+            scenario.run(24 * days, workload("w1", site, state=state))
+        for days in (200, 500):
+            scenario.run(24 * days, workload("w1", two))
+        before = (scenario.placement(), scenario.rotations())
+        # Day 200 replayed on day 501: retention as of day 200 would remove the first
+        # placement and the soak the later batches count from.
+        scenario.ledger().reconcile(batch(24 * 200), START + timedelta(days=501))
+        self.assertEqual((scenario.placement(), scenario.rotations()), before)
+
     def test_the_default_retention_is_seven_years(self) -> None:
         self.assertEqual(RotationBounds().retention_days, 2555)
-        self.assertIn(":rotation_retain_after", told.PLACEMENT_RETENTION)
-        self.assertIn(":rotation_retain_after", told.ROTATIONS_RETENTION)
+        self.assertIn(":rotation_retain_after", upkeep.PLACEMENT_RETENTION)
+        self.assertIn(":rotation_retain_after", upkeep.ROTATIONS_RETENTION)
         self.assertNotIn(
-            ":retain_after", "".join(ledger.UPKEEP).replace(":rotation_retain_after", "")
+            ":retain_after", "".join(upkeep.UPKEEP).replace(":rotation_retain_after", "")
         )
+
+    def test_a_longer_soak_than_every_later_one_is_kept_past_the_retention(self) -> None:
+        scenario = RotationScenario(bounds=RotationBounds(retention_days=1))
+        steps = ((0, "eu-west-1"), (4, "eu-west-2"), (28, "eu-west-2"), (29, "eu-west-1"))
+        for hours, site in (*steps, (30, "eu-west-2"), (31, "eu-west-3"), (54, "eu-west-3")):
+            scenario.run(hours, workload("w1", site))
+        # Older than a day: the 24-hour soak stays, as no later one is as long; the
+        # move back at 29, whose soak is shorter than one after it, goes. What is
+        # within the day stays.
+        kept = [(r["to_site"], r["soak_duration_hours"]) for r in scenario.rotations()]
+        self.assertEqual(kept, [("eu-west-2", 24.0), ("eu-west-2", 0.0), ("eu-west-3", 23.0)])
+
+    def test_a_soak_that_may_still_grow_is_kept_past_the_retention(self) -> None:
+        scenario = RotationScenario(bounds=RotationBounds(retention_days=1))
+        scenario.run(0, machine("vm", "cl-a/esx-1 (host-1)"))
+        scenario.run(4, machine("vm", "cl-b/esx-1 (host-1)"))
+        scenario.run(20, machine("vm", "cl-b/esx-1 (host-1)"))
+        # A later move of host, below the zone, leaves the zone's soak open.
+        scenario.run(30, machine("vm", "cl-b/esx-2 (host-2)"))
+        scenario.run(31, machine("vm", "cl-b/esx-2 (host-2)"))
+        kept = [
+            (r["rotation_type"], r["soak_duration_hours"], r["soak_frozen_at"])
+            for r in scenario.rotations()
+        ]
+        self.assertEqual(kept, [("ZONE_ROTATION", 27.0, None), ("ESXI_HOST_ROTATION", 1.0, None)])
 
     def test_rows_that_name_a_merged_entity_follow_it_to_the_survivor(self) -> None:
         scenario = RotationScenario()
@@ -1236,7 +2033,7 @@ class TestRetentionAndRepointing(unittest.TestCase):
     def test_nothing_else_updates_or_deletes_a_ledger_row(self) -> None:
         changing = [
             name
-            for module in (ledger, told)
+            for module in (ledger, told, upkeep)
             for name, value in vars(module).items()
             if isinstance(value, str)
             and name.isupper()
@@ -1253,9 +2050,9 @@ class TestRetentionAndRepointing(unittest.TestCase):
                 "SOAK_FREEZE",
             ],
         )
-        self.assertIn("soak_frozen_at IS NULL", ledger.SOAK_FREEZE)
-        self.assertIn("soak_frozen_at IS NULL", ledger.SOAK_CONFIRM)
-        for statement in (ledger.PLACEMENT_REPOINT, ledger.ROTATIONS_REPOINT):
+        self.assertIn("soak_frozen_at IS NULL", upkeep.SOAK_FREEZE)
+        self.assertIn("soak_frozen_at IS NULL", upkeep.SOAK_CONFIRM)
+        for statement in (upkeep.PLACEMENT_REPOINT, upkeep.ROTATIONS_REPOINT):
             updated = statement.split("UPDATE SET ", 1)[1]
             self.assertRegex(updated, r"^(\w*enterprise_entity_id = s\.\w+, )+reconciled_at = ")
 
@@ -1373,6 +2170,12 @@ class TestComplianceAndFindings(unittest.TestCase):
             self.assertEqual(tuple(row), rotation.COMPLIANCE_COLUMNS)
         app = self.scenario.entity("ServiceNow", f"servicenow-app-{DECLARED_APP}")
         self.assertEqual(self.rows[DECLARED_APP]["enterprise_entity_id"], app)
+        # Its workload count is of the latest run, not of a move as the ledger's is.
+        comments = dict(ledger.VIEW_SEMANTICS[rotation.VIEW_COMPLIANCE].columns)
+        self.assertIn("placed in that run", comments["active_workload_count"])
+        self.assertNotEqual(
+            comments["active_workload_count"], ledger.COLUMN_COMMENTS["active_workload_count"]
+        )
 
     def test_each_status_is_the_first_that_applies(self) -> None:
         self.assertEqual(
@@ -1484,6 +2287,10 @@ class TestComplianceAndFindings(unittest.TestCase):
     def test_the_placement_view_holds_the_latest_batch_of_each_application(self) -> None:
         rows = self.scenario.gold(rotation.VIEW_PLACEMENT_CURRENT)
         self.assertEqual(tuple(rows[0]), ledger.VIEW_COLUMNS[rotation.VIEW_PLACEMENT_CURRENT])
+        # The upkeep columns of the ledger stay out of the view.
+        upkeep_only = {"stated_sites", "reconciled_at", "original_workload_enterprise_entity_id"}
+        names = tuple(name for name, _ in ledger.PLACEMENT_COLUMNS if name not in upkeep_only)
+        self.assertEqual(tuple(rows[0]), names)
         latest = {r["dog_tag_apm"]: r["batch_id"] for r in rows}
         self.assertEqual(len(rows), 10)
         self.assertEqual(latest[IDLE_APP], batch(ago(*STEPS[4])))
@@ -1559,6 +2366,17 @@ class TestComplianceAndFindings(unittest.TestCase):
 
 
 class TestASoakThatIsMet(unittest.TestCase):
+    def test_a_row_names_the_first_twenty_sites_and_hosts_sorted(self) -> None:
+        scenario = ComplianceScenario()
+        clouds = [workload(f"w{n}", f"site-{n:02d}") for n in range(24, -1, -1)]
+        machines = [machine(f"vm{n}", f"cl-a/esx-{n:02d} (host-{n:02d})") for n in range(22)]
+        scenario.run(ago(2), *clouds, *machines)
+        row = scenario.compliance()[APP]
+        sites = ["DC1", *(f"site-{n:02d}" for n in range(19))]
+        self.assertEqual(row["active_sites"], ", ".join(sites))
+        self.assertEqual(row["active_hosts"], ", ".join(f"esx-{n:02d}" for n in range(20)))
+        self.assertEqual(row["active_workload_count"], 47)
+
     def test_it_turns_soak_insufficient_into_compliant(self) -> None:
         scenario = ComplianceScenario()
         scenario.run(ago(40), workload("w1", "eu-west-1"))

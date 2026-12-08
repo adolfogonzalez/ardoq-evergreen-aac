@@ -4,6 +4,7 @@ The extractors are pure; the connectors call them only with the flag on, from
 the responses they already hold, and change no node's ID, parent or depth.
 """
 
+import json
 import unittest
 from types import SimpleNamespace
 from typing import Any, Dict, List, Mapping, Optional
@@ -20,6 +21,7 @@ from ardoq_sync.connectors.gcp import SEARCH_READ_MASK, GCPConnector
 from ardoq_sync.connectors.oci import RESOURCE_SEARCH_QUERY, OCIConnector
 from ardoq_sync.connectors.vmware import VMwareConnector
 from ardoq_sync.csdm import ACTIVE, ACTIVE_STATES, STANDBY, STOPPED, UNKNOWN
+from ardoq_sync.default_registries import HOSTING_UNIT
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.exceptions import APIError
@@ -236,6 +238,13 @@ class ExtractorTest(unittest.TestCase):
                 )
                 self.assertEqual(placement.vmware_unit(address, "esx01", "h"), "esx01 (h)")
         self.assertEqual(placement.vmware_unit("Prod", None, "host-9"), "Prod/host-9 (host-9)")
+        # Long names are cut before they are joined: the host's ID always ends the unit.
+        for cluster, host in (("c" * 200, "h" * 200), ("", "h" * 300), ("c" * 300, "esx01")):
+            with self.subTest(cluster=len(cluster), host=len(host)):
+                unit = placement.vmware_unit(cluster, host, "vmware-host-host-9")
+                self.assertLessEqual(len(unit), placement.MAX_TEXT)
+                self.assertTrue(unit.endswith("h (vmware-host-host-9)") or "esx01 (" in unit)
+                self.assertEqual(placement.vmware(ACTIVE, "DC", unit)[HOSTING_UNIT], unit)
 
     def test_ace_ansible_and_servicenow(self) -> None:
         for run_state, expected in (
@@ -565,11 +574,33 @@ class AwsRegionsTest(ConfigSandbox):
             buckets,
             ["aws-eu-north-1#AWS-S3-Bucket#eu-only", "aws-us-east-1#AWS-S3-Bucket#logs-bucket"],
         )
-        self.assertTrue(any("Skipped 2 AWS resources" in line for line in logs.output))
+        self.assertTrue(any("Skipped 2 AWS buckets" in line for line in logs.output))
         instances = sorted(node.id for node in nodes if "#AWS-EC2-Instance#" in node.id)
         self.assertEqual(
             instances,
             ["aws-us-east-1#AWS-EC2-Instance#i-1", "aws-us-west-2#AWS-EC2-Instance#i-2"],
+        )
+
+    def test_a_name_two_regions_list_for_a_regional_type_is_two_resources(self) -> None:
+        function = {"Identifier": "orders-api", "Properties": '{"State": "Active"}'}
+        database = {**REPLICA, "Identifier": "orders-db"}
+        listed = {"AWS::Lambda::Function": [function], "AWS::RDS::DBInstance": [database]}
+        west = cloud_control(listed)
+        connector = AWSConnector(
+            cloud_control(listed),
+            "us-east-1",
+            flags=flags(),
+            additional_clients={"us-west-2": west},
+        )
+        ids = sorted(node.id for node in connector.fetch_resource_tree() if node.depth == 2)
+        self.assertEqual(
+            ids,
+            [
+                "aws-us-east-1#AWS-Lambda-Function#orders-api",
+                "aws-us-east-1#AWS-RDS-DBInstance#orders-db",
+                "aws-us-west-2#AWS-Lambda-Function#orders-api",
+                "aws-us-west-2#AWS-RDS-DBInstance#orders-db",
+            ],
         )
 
     def test_additional_regions_are_read_whatever_the_flag(self) -> None:
@@ -697,6 +728,20 @@ class VMwareTest(ConfigSandbox):
             MagicMock(), "https://vcenter.example.com", token="t", flags=flags(on)
         )
         return {node.name: node for node in connector.resource_tree_from(vmware_records())}
+
+    def test_a_host_named_by_its_address_is_named_by_its_id(self) -> None:
+        records = [
+            {**record, "name": "10.20.30.40"} if record["id"] == "host-10" else record
+            for record in vmware_records()
+        ]
+        connector = VMwareConnector(
+            MagicMock(), "https://vcenter.example.com", token="t", flags=flags(True)
+        )
+        nodes = {node.id: node for node in connector.resource_tree_from(records)}
+        web = next(node for node in nodes.values() if node.name == "web").extra_fields
+        self.assertEqual(web["esxi_host_name"], "vmware-host-host-10")
+        self.assertEqual(web[HOSTING_UNIT], "Prod/vmware-host-host-10 (vmware-host-host-10)")
+        self.assertNotIn("10.20.30.40", json.dumps(web))
 
     def test_a_machine_names_its_host_and_its_tree_is_unchanged(self) -> None:
         off, on = self.tree(False), self.tree(True)

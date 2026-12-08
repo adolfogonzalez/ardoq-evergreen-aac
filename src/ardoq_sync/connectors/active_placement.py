@@ -33,7 +33,7 @@ def _text(value: object) -> str:
     return _CONTROL.sub(" ", value).strip()[:MAX_TEXT]
 
 
-def _named(value: object) -> str:
+def named(value: object) -> str:
     """``value`` as a site, unit or host name, or nothing when it is an IP address:
     the ledgers and their evidence hold names, never an address."""
     text = _text(value)
@@ -100,7 +100,7 @@ def _state(
 def _placement(state: str, site: object = None, unit: object = None) -> Dict[str, str]:
     placed = {ACTIVE_STATE: state}
     for key, value in ((HOSTING_SITE, site), (HOSTING_UNIT, unit)):
-        text = _named(value)
+        text = named(value)
         if text:
             placed[key] = text
     return placed
@@ -308,10 +308,14 @@ def vmware_vm_state(power_state: object, host: Optional[Mapping[str, Any]]) -> s
 def vmware_unit(cluster_name: object, host_name: object, host_id: str) -> str:
     """``<cluster>/<host> (<host id>)``: the ledger reads the zone before the first
     ``/`` and the host from what follows, so a cluster's name may hold neither. A
-    host named by its address, or not named, is named by its ID."""
-    host = f"{(_named(host_name) or host_id).replace('/', '_')} ({host_id})"
-    cluster = _named(cluster_name).replace("/", "_")
-    return f"{cluster}/{host}" if cluster else host
+    host named by its address, or not named, is named by its ID. Long names are cut
+    before they are joined, so the host's ID always ends the unit."""
+    suffix = f" ({host_id})"
+    room = MAX_TEXT - len(suffix)
+    cluster = named(cluster_name).replace("/", "_")[: room // 2].strip()
+    prefix = f"{cluster}/" if cluster else ""
+    host = (named(host_name) or host_id).replace("/", "_")[: room - len(prefix)].strip()
+    return f"{prefix}{host}{suffix}"
 
 
 def vmware(state: str, datacenter_name: object, unit: str) -> Dict[str, str]:
@@ -345,7 +349,7 @@ def ansible(
         state = STANDBY if _role(variables.get("ha_role"), variables.get("role")) else ACTIVE
     else:
         state = UNKNOWN
-    name, number = _named(fqdn), _text(serial)
+    name, number = named(fqdn), _text(serial)
     unit = f"{name} ({number})" if name and number else name
     return _placement(state, variables.get("site") or variables.get("datacenter"), unit)
 

@@ -1638,11 +1638,14 @@ class TestConfiguration(unittest.TestCase):
             "          'ardoq_sync.sync.manager', 'ardoq_sync.sync.backup',\n"
             "          'ardoq_sync.connectors.architecture_as_code',\n"
             "          'ardoq_sync.config', 'ardoq_sync.settings_sources')\n"
-            "# The connector and its product readers; servicenow_records is the\n"
-            "# vocabulary the canonical model has always read, and holds no client.\n"
+            "# Any connector module but the package and two vocabularies that hold no\n"
+            "# client: servicenow_records, which the canonical model has always read,\n"
+            "# and active_placement, whose state words servicenow_records reads.\n"
+            "vocabulary = ('ardoq_sync.connectors', 'ardoq_sync.connectors.servicenow_records',\n"
+            "              'ardoq_sync.connectors.active_placement')\n"
             "readers = [m for m in sys.modules\n"
-            "           if m.startswith('ardoq_sync.connectors.servicenow')\n"
-            "           and m != 'ardoq_sync.connectors.servicenow_records']\n"
+            "           if m.startswith('ardoq_sync.connectors')\n"
+            "           and m not in vocabulary and sys.modules[m] is not None]\n"
             "print(json.dumps(sorted([m for m in sys.modules if m in engine] + readers)))\n"
         )
         done = subprocess.run(  # noqa: S603

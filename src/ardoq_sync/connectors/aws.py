@@ -42,6 +42,10 @@ CLOUDFORMATION_STACK_TYPE = "AWS-CloudFormation-Stack"
 
 # Set on a resource read from a region other than the primary one.
 REGION_KEY = "Region"
+# A bucket's name is unique across every account and region of its partition, so a
+# bucket two regions list is one bucket. Every other listed type is named within its
+# region: the same name listed by two regions is two resources.
+ACCOUNT_WIDE_TYPES = frozenset({"AWS::S3::Bucket"})
 
 DEPTH_ACCOUNT = 0
 DEPTH_TYPE = 1
@@ -166,8 +170,8 @@ class AWSConnector(SourceConnector):
             return []
 
         results = self._fetch_region(self.client)
-        # A resource more than one region lists, as a global type may be, is read
-        # once, under the first that listed it: else it would be active in each.
+        # A bucket more than one region lists is read once, under the first that
+        # listed it: else it would be active in each.
         seen = {self._listed(item) for item in results}
         repeated = 0
         for region, client in self._additional_clients.items():
@@ -180,18 +184,22 @@ class AWSConnector(SourceConnector):
                 seen.add(key)
                 results.append({**item, REGION_KEY: region})
         if repeated:
-            self._log.info("Skipped %d AWS resources an earlier region listed.", repeated)
+            self._log.info("Skipped %d AWS buckets an earlier region listed.", repeated)
         self._log.info("Fetched %d AWS resources.", len(results))
         return results
 
     @staticmethod
     def _listed(item: Mapping[str, Any]) -> Optional[Tuple[str, str]]:
-        """A listed resource's type and identifier; None without an identifier, as
-        such a resource is never placed in a tree."""
+        """A listed resource's type and identifier when its type is named across
+        regions; None for any other, and for one without an identifier, which is
+        never placed in a tree."""
         identifier = item.get("Identifier")
+        type_name = item.get("TypeName")
+        if type_name not in ACCOUNT_WIDE_TYPES:
+            return None
         if not isinstance(identifier, str) or not identifier.strip():
             return None
-        return str(item.get("TypeName") or ""), identifier
+        return str(type_name), identifier
 
     def _fetch_region(self, client: Any) -> List[Dict[str, Any]]:
         """Every listed type of the region ``client`` answers for."""

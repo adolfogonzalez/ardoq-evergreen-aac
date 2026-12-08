@@ -34,15 +34,10 @@ from ardoq_sync.utils.json_types import is_json_array
 from ardoq_sync.utils.logging import AuditLogger
 from ardoq_sync.utils.security import sanitize_for_log
 
-logger = logging.getLogger(__name__)
-
 VIEW_COMPLIANCE = "vw_app_site_rotation_compliance"
 SERVICENOW_SOURCE = "ServiceNow"
 ARCHITECTURE_SOURCE = "ArchitectureAsCode"
 SOFTWARE_SYSTEM_TYPE = "Software System"
-# A component names at most this many sites, and this many hosts.
-MAX_LISTED = 20
-SEPARATOR = ", "
 # More applications than this is not an estate the view was built for: the read
 # fails and every node keeps what Ardoq holds, rather than take part of a result.
 MAX_APPLICATIONS = 50_000
@@ -55,10 +50,28 @@ COMPLIANCE_READ = (
 Summary = Mapping[str, Any]
 
 
-def _listed(value: object) -> Optional[str]:
-    """The first ``MAX_LISTED`` names of a list the view joined, or None."""
-    names = [part.strip() for part in str(value or "").split(",") if part.strip()]
-    return SEPARATOR.join(names[:MAX_LISTED]) or None
+class PinnedRotationFlag:
+    """``flags`` with the site rotation flag read once: the connectors, the fields
+    the mapper owns and the posture step of one run then agree on it, though the
+    flag changes while the run goes on. Every other flag is read as ``flags`` reads it."""
+
+    def __init__(self, flags: FeatureFlags) -> None:
+        self._flags = flags
+        self._on = bool(flags.is_enabled(FF_FEATURE_SITE_ROTATION_ATTESTATION, default=False))
+
+    def is_enabled(self, flag_key: str, default: bool = False) -> bool:
+        if flag_key == FF_FEATURE_SITE_ROTATION_ATTESTATION:
+            return self._on
+        return self._flags.is_enabled(flag_key, default)
+
+    def close(self) -> None:
+        self._flags.close()
+
+
+def _text(value: object) -> Optional[str]:
+    """A list the view joined, taken whole: the view names at most 20, and a name may
+    hold a comma. None when empty."""
+    return str(value or "").strip() or None
 
 
 def _whole(value: object) -> Optional[int]:
@@ -73,8 +86,8 @@ def summary_of(row: Sequence[Any]) -> Tuple[str, Summary]:
     field the view leaves empty is left out, so the mapper empties it in Ardoq."""
     tag, sites, hosts, rotated, status, days = row[:6]
     fields: Dict[str, Any] = {
-        "active_sites": _listed(sites),
-        "active_hosts": _listed(hosts),
+        "active_sites": _text(sites),
+        "active_hosts": _text(hosts),
         "last_rotation_at": str(rotated) if rotated is not None else None,
         "rotation_compliance_status": str(status) if status is not None else None,
         "days_since_last_rotation": _whole(days),

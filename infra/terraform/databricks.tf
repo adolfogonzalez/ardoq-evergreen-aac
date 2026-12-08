@@ -386,7 +386,7 @@ locals {
     local.canonical_reader_groups, local.canonical_steward_groups, local.genie_read_groups
   )
 
-  # Data-model section 1: the tables stewards review, each with its schema.
+  # The tables stewards review, each with its schema.
   # They write only the exclusions.
   canonical_steward_reads = {
     quarantine_items                         = local.canonical_schemas.silver_cleansed

@@ -10,7 +10,7 @@ import hashlib
 import json
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Protocol, Tuple
+from typing import AbstractSet, Any, Dict, Iterable, List, Mapping, Optional, Protocol, Tuple
 
 from ardoq_sync.api.core.querying import InMemoryRepository, OffsetRepository, Repository
 from ardoq_sync.api.service import source_catalog
@@ -119,8 +119,12 @@ class DataSource(Protocol):
         """Evidence metadata, without the envelopes."""
         ...
 
-    async def evidence_record(self, evidence_id: str) -> Optional[Tuple[Dict[str, Any], str]]:
-        """Metadata and the envelope text exactly as stored, or None."""
+    async def evidence_record(
+        self, evidence_id: str, categories: Optional[AbstractSet[str]] = None
+    ) -> Optional[Tuple[Dict[str, Any], str]]:
+        """Metadata and the envelope text exactly as stored, or None; with
+        ``categories``, None too for an envelope of any other category, whose text is
+        then never read."""
         ...
 
     async def latest_evidence(self, category: str) -> Optional[Dict[str, Any]]:
@@ -616,12 +620,15 @@ class ServiceData:
     def evidence(self) -> Repository:
         return InMemoryRepository([dict(record) for record, _ in self.evidence_records])
 
-    async def evidence_record(self, evidence_id: str) -> Optional[Tuple[Dict[str, Any], str]]:
+    async def evidence_record(
+        self, evidence_id: str, categories: Optional[AbstractSet[str]] = None
+    ) -> Optional[Tuple[Dict[str, Any], str]]:
         return next(
             (
                 (dict(record), text)
                 for record, text in self.evidence_records
                 if record["id"] == evidence_id
+                and (categories is None or record.get("category") in categories)
             ),
             None,
         )

@@ -427,6 +427,24 @@ class TestUnityCatalogData(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((record["signed"], content), (True, envelope))
         self.assertNotIn("content", record)
         self.assertEqual(warehouse.calls[-1][1]["id"], "id-1")
+        self.assertNotIn("category IN", warehouse.calls[-1][0])
+        # Kept to some categories, the query itself keeps to them.
+        await data.evidence_record("id-1", frozenset({"site_rotation", "drift"}))
+        sql, parameters = warehouse.calls[-1]
+        self.assertIn("evidence_id = :id AND category IN (:c0, :c1)", sql)
+        self.assertEqual((parameters["c0"], parameters["c1"]), ("drift", "site_rotation"))
+        # Kept to none, nothing is read.
+        reads = len(warehouse.calls)
+        self.assertIsNone(await data.evidence_record("id-1", frozenset()))
+        self.assertEqual(len(warehouse.calls), reads)
+        from ardoq_sync.api.service.data import ServiceData
+
+        seeded = ServiceData.seeded()
+        held = next(r for r, _ in seeded.evidence_records if r["category"] == "site_rotation")
+        self.assertIsNone(await seeded.evidence_record(str(held["id"]), frozenset()))
+        self.assertIsNotNone(
+            await seeded.evidence_record(str(held["id"]), frozenset({"site_rotation"}))
+        )
 
         warehouse.rows = [[envelope, "true"]]
         self.assertEqual(await data.latest_evidence("threat_intel"), built)

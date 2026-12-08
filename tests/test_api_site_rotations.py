@@ -6,6 +6,7 @@ import json
 import re
 import unittest
 from typing import Any, Dict, List
+from unittest.mock import patch
 
 from _api_support import INTEL, OPERATE, READ, ApiTestCase, auth
 
@@ -208,6 +209,27 @@ class TestTheProofOfARotation(RotationApiCase):
         # With intel.read an unknown ID is still said to be unknown.
         missing = await self.page(f"/api/v1/evidence/{unknown}", INTEL)
         self.assertEqual(missing.status_code, 404)
+
+    async def test_sync_read_never_reads_another_envelope(self) -> None:
+        # The read keeps to the rotation category, so no other envelope's text is
+        # fetched for a caller who may not see it.
+        other = next(
+            record["id"]
+            for record, _ in self.container.data.evidence_records
+            if record["category"] != "site_rotation"
+        )
+        asked: List[Any] = []
+        held = self.container.data.evidence_record
+
+        async def spy(evidence_id: str, categories: Any = None) -> Any:
+            asked.append(categories)
+            return await held(evidence_id, categories)
+
+        with patch.object(self.container.data, "evidence_record", spy):
+            refused = await self.page(f"/api/v1/evidence/{other}", READ)
+            allowed = await self.page(f"/api/v1/evidence/{other}", INTEL)
+        self.assertEqual((refused.status_code, allowed.status_code), (403, 200))
+        self.assertEqual(asked, [frozenset({"site_rotation"}), None])
 
     async def test_the_list_of_evidence_still_needs_intel_read(self) -> None:
         self.assertEqual((await self.page("/api/v1/evidence", READ)).status_code, 403)

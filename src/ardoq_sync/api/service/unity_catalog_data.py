@@ -18,6 +18,7 @@ import time
 import weakref
 from datetime import datetime, timezone
 from typing import (
+    AbstractSet,
     Any,
     Callable,
     Dict,
@@ -581,10 +582,21 @@ class UnityCatalogData:
             self._client.execute, self._view(VIEW_EVIDENCE), EVIDENCE_COLUMNS
         )
 
-    async def evidence_record(self, evidence_id: str) -> Optional[Tuple[Dict[str, Any], str]]:
-        """The evidence's metadata and its envelope text exactly as stored."""
+    async def evidence_record(
+        self, evidence_id: str, categories: Optional[AbstractSet[str]] = None
+    ) -> Optional[Tuple[Dict[str, Any], str]]:
+        """The evidence's metadata and its envelope text exactly as stored. With
+        ``categories`` the query itself keeps to them, so no other envelope is read;
+        with none of them, nothing is."""
+        if categories is not None and not categories:
+            return None
         columns = {**EVIDENCE_COLUMNS, "content": ("content", FieldType.STRING)}
-        rows = await self._rows(columns, VIEW_EVIDENCE, "evidence_id = :id", {"id": evidence_id})
+        where, parameters = "evidence_id = :id", {"id": evidence_id}
+        if categories is not None:
+            names = sorted(categories)
+            where += " AND category IN (" + ", ".join(f":c{i}" for i in range(len(names))) + ")"
+            parameters.update({f"c{i}": name for i, name in enumerate(names)})
+        rows = await self._rows(columns, VIEW_EVIDENCE, where, parameters)
         if not rows:
             return None
         content = rows[0].pop("content", "")

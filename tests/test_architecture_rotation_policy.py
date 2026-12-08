@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Tuple
 from unittest.mock import patch
 
 from _calm_support import CalmCase, architecture, decorator, node
+from _testsupport import FakeFlags
 from jsonschema import Draft202012Validator
 from test_policy_engine import PolicyTestCase, element, policy, system
 
@@ -34,6 +35,8 @@ from ardoq_sync.architecture.policy_config import (
 from ardoq_sync.architecture.policy_engine import evaluate
 from ardoq_sync.connectors.architecture_as_code import ArchitectureAsCodeConnector
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.models import ResourceNode
+from ardoq_sync.utils.feature_flags import FF_FEATURE_SITE_ROTATION_ATTESTATION
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA: Dict[str, Any] = json.loads(
@@ -188,12 +191,23 @@ class RotationBlockTest(CalmCase):
                 self.assertIn(name, str(raised.exception))
                 self.assertIn("Component 'pay'", str(raised.exception))
 
-    def test_the_fields_reach_the_element_s_node(self) -> None:
+    def tree(self, on: bool) -> Dict[str, ResourceNode]:
         path = self.write("manifest.json", manifest(FULL))
         connector = ArchitectureAsCodeConnector(
-            path, "ws", enforce_risk_policy=False, settings=EngineSettings()
+            path,
+            "ws",
+            flags=FakeFlags(**{FF_FEATURE_SITE_ROTATION_ATTESTATION: on}),
+            enforce_risk_policy=False,
+            settings=EngineSettings(),
         )
-        tree = {n.id: n for n in connector.fetch_resource_tree()}
+        return {n.id: n for n in connector.fetch_resource_tree()}
+
+    def test_with_the_feature_off_no_field_reaches_a_node(self) -> None:
+        for built in self.tree(False).values():
+            self.assertFalse(set(rotation.ROTATION_FIELDS) & set(built.extra_fields))
+
+    def test_the_fields_reach_the_element_s_node(self) -> None:
+        tree = self.tree(True)
         fields = tree[component_node_id("pay")].extra_fields
         self.assertEqual(fields["rotation_granularity"], "region")
         self.assertEqual(fields["rotation_max_interval_days"], 180)

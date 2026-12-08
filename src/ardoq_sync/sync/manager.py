@@ -46,7 +46,11 @@ from ardoq_sync.sync.native_delta import (
     alert_window,
 )
 from ardoq_sync.sync.read_model import ReadModelPublisher, build_read_model_publisher
-from ardoq_sync.sync.rotation_posture import ardoq_settings, build_rotation_posture
+from ardoq_sync.sync.rotation_posture import (
+    PinnedRotationFlag,
+    ardoq_settings,
+    build_rotation_posture,
+)
 from ardoq_sync.sync.run_records import (
     OPERATOR_STATE_KEYS,
     merge_operator_state,
@@ -134,6 +138,7 @@ class SyncManager:
         """``sources`` limits the run to those connectors (source names, any case).
         ``settings`` are the run's, handed on to everything the manager builds;
         without them each part reads the settings in force."""
+        flags = PinnedRotationFlag(flags)
         active = settings or Config.current()
         self._source_filter = {s.lower() for s in sources} if sources else None
         self.state = SyncRunState(

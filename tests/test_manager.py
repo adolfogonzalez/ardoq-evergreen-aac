@@ -26,7 +26,7 @@ from ardoq_sync.sync.manager import SyncManager
 from ardoq_sync.sync.manager_handoff import SyncHandoffPublisher, SyncRunState
 from ardoq_sync.sync.manager_trees import TreeSyncRunner
 from ardoq_sync.sync.native_delta import MAX_PROCESSED_ALERT_IDS, EntrioAlertReader, alert_id
-from ardoq_sync.sync.rotation_posture import ardoq_settings
+from ardoq_sync.sync.rotation_posture import PinnedRotationFlag, ardoq_settings
 from ardoq_sync.utils.exceptions import (
     APIError,
     AuthenticationError,
@@ -659,7 +659,10 @@ class TestConstruction(ConfigSandbox):
         # The Ardoq clients take those in force, without the eight rotation fields
         # while the feature is off, so the sync neither writes nor empties them.
         handed = seams["ArdoqMultiClient"].call_args
-        self.assertEqual(handed.args, (flags,))
+        # Every part reads the site rotation flag as the run first found it.
+        (pinned,) = handed.args
+        self.assertIsInstance(pinned, PinnedRotationFlag)
+        self.assertIs(seams["discover_connectors"].call_args.args[0], pinned)
         self.assertEqual(handed.kwargs["settings"], ardoq_settings(flags, Config.current()))
         self.assertNotIn("active_state", handed.kwargs["settings"].attribute_registry)
         # Two publishers asked for the warehouse; one client was built.

@@ -329,6 +329,104 @@ class TestReadModelPublisher(unittest.TestCase):
                 self.assertEqual(publisher.publish_evidence(), 1)
                 self.assertIs(self.store.written[TABLE_EVIDENCE][0]["signed"], signed)
 
+    def test_a_canonical_category_is_signed_only_with_the_canonical_key(self):
+        other = "c" * 32
+        cases: Tuple[Tuple[str, List[str], List[str], bool], ...] = (
+            ("site_rotation", [KEY], [], False),
+            ("site_rotation", [], [KEY], True),
+            ("canonical_data_quality", [KEY], [other], False),
+            ("canonical_data_quality", [other], [KEY], True),
+            ("threat_intel", [other], [KEY], False),
+        )
+        for category, sync_keys, canonical_keys, signed in cases:
+            with self.subTest(category=category, signed=signed):
+                self.store.written = {}
+                self.store.evidence = {
+                    f"{VOLUME}/evidence/{category}/{EVIDENCE_ID}.json": envelope(category)
+                }
+                publisher = ReadModelPublisher(
+                    self.warehouse,
+                    self.store,
+                    "arch.inventory",
+                    clock=lambda: NOW,
+                    signing_keys=sync_keys,
+                    canonical_signing_keys=canonical_keys,
+                )
+                publisher._audit = MagicMock()
+                self.assertEqual(publisher.publish_evidence(), 1)
+                self.assertIs(self.store.written[TABLE_EVIDENCE][0]["signed"], signed)
+
+    def test_the_canonical_categories_are_those_the_canonical_job_writes(self):
+        from ardoq_sync.canonical.data_quality import CANONICAL_DATA_QUALITY_CATEGORY
+        from ardoq_sync.canonical.site_rotation import EVIDENCE_CATEGORY
+
+        self.assertEqual(
+            read_model.CANONICAL_EVIDENCE_CATEGORIES,
+            {CANONICAL_DATA_QUALITY_CATEGORY, EVIDENCE_CATEGORY},
+        )
+
+    def test_evidence_on_the_canonical_stage_is_published_too(self):
+        stage = FakeStore("/Volumes/arch/inventory/stage")
+        stage_id = "20261102T113000000000Z_abcdef012345"
+        stage.evidence = {
+            f"{stage.dbfs_base_path}/evidence/site_rotation/{stage_id}.json": envelope(
+                "site_rotation"
+            )
+        }
+        self.store.evidence = {f"{VOLUME}/evidence/threat_intel/{EVIDENCE_ID}.json": envelope()}
+        publisher = ReadModelPublisher(
+            self.warehouse,
+            self.store,
+            "arch.inventory",
+            clock=lambda: NOW,
+            signing_keys=[KEY],
+            canonical_signing_keys=[KEY],
+            evidence_stores=[stage],
+        )
+        publisher._audit = MagicMock()
+        self.assertEqual(publisher.publish_evidence(), 2)
+        rows = {row["evidence_id"]: row for row in self.store.written[TABLE_EVIDENCE]}
+        self.assertEqual(set(rows), {EVIDENCE_ID, stage_id})
+        self.assertEqual(rows[stage_id]["category"], "site_rotation")
+        # With nothing published yet, both volumes are listed whole.
+        self.assertEqual((stage.since, self.store.since), (None, None))
+        # The publish file is written on the sync's own volume, which the warehouse reads.
+        self.assertEqual(stage.written, {})
+
+    def test_each_volume_is_listed_from_the_newest_of_its_own_evidence(self):
+        # The stage could not be listed for days while the sync went on publishing:
+        # it is read again from where it stopped, not from the sync's newest.
+        newest = "SELECT max(created_at) FROM IDENTIFIER(:table) WHERE category"
+        self.warehouse.answers = {
+            f"{newest} IN": [["2026-10-20T00:00:00.000Z"]],
+            f"{newest} NOT IN": [["2026-11-02T10:00:00.000Z"]],
+        }
+        stage = FakeStore("/Volumes/arch/inventory/stage")
+        publisher = ReadModelPublisher(
+            self.warehouse,
+            self.store,
+            "arch.inventory",
+            clock=lambda: NOW,
+            signing_keys=[KEY],
+            canonical_signing_keys=[KEY],
+            evidence_stores=[stage],
+        )
+        publisher._audit = MagicMock()
+        publisher.publish_evidence()
+        self.assertEqual(stage.since, datetime(2026, 10, 19, tzinfo=timezone.utc))
+        self.assertEqual(self.store.since, datetime(2026, 11, 1, 10, tzinfo=timezone.utc))
+        asked = [p for s, p in self.warehouse.statements if s.startswith(newest)]
+        self.assertEqual(
+            [sorted(v for k, v in p.items() if k != "table") for p in asked],
+            [sorted(read_model.CANONICAL_EVIDENCE_CATEGORIES)] * 2,
+        )
+        # Without a stage, the sync's volume is listed from the newest of any category.
+        self.warehouse.statements.clear()
+        self.warehouse.answers = {"SELECT max(created_at)": [["2026-11-02T10:00:00.000Z"]]}
+        self.publisher.publish_evidence()
+        (only,) = [s for s, _ in self.warehouse.statements if s.startswith("SELECT max")]
+        self.assertNotIn("WHERE", only)
+
     def test_evidence_whose_digest_does_not_match_is_not_published(self):
         # Evidence was published without checking its digest.
         tampered = json.loads(envelope())
@@ -439,10 +537,59 @@ class TestBuildReadModelPublisher(ConfigSandbox):
         Config.UNITY_CATALOG_SCHEMA = "inventory"
         Config.HMAC_SALT_KEY = "s" * 32
         Config.CANONICAL_EVIDENCE_SIGNING_KEY = "c" * 32
+        store = FakeStore()
+        with patch("azure.identity.DefaultAzureCredential"):
+            publisher = build_read_model_publisher(flags, store)
+        assert publisher is not None
+        self.assertEqual(publisher._signing_keys, ("s" * 32,))
+        self.assertEqual(publisher._canonical_keys, ("c" * 32,))
+        self.assertEqual(publisher._evidence_stores, (store,))
+
+    def test_the_publisher_lists_the_canonical_stage_when_it_is_elsewhere(self):
+        flags = FakeFlags(**{"feature.unity_catalog_publish.enabled": True})
+        Config.DATABRICKS_HOST = "https://adb-1.2.azuredatabricks.net"
+        Config.DATABRICKS_SQL_WAREHOUSE_ID = "abc123"
+        Config.UNITY_CATALOG_CATALOG = "arch"
+        Config.UNITY_CATALOG_SCHEMA = "inventory"
+        elsewhere = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, elsewhere, ignore_errors=True)
+        for stage, listed in ((VOLUME, [VOLUME]), (elsewhere, [VOLUME, elsewhere])):
+            with self.subTest(stage=stage):
+                Config.CANONICAL_STAGE_PATH = stage
+                with patch("azure.identity.DefaultAzureCredential"):
+                    publisher = build_read_model_publisher(flags, FakeStore())
+                assert publisher is not None
+                roots = [store.dbfs_base_path for store in publisher._evidence_stores]
+                self.assertEqual(roots, listed)
+
+    def test_a_stage_that_is_missing_or_cannot_be_opened_is_not_listed(self):
+        # The flag aside, the stage is never created from the read path, and one the
+        # sync cannot open leaves the publisher listing the sync's own evidence.
+        flags = FakeFlags(**{"feature.unity_catalog_publish.enabled": True})
+        Config.DATABRICKS_HOST = "https://adb-1.2.azuredatabricks.net"
+        Config.DATABRICKS_SQL_WAREHOUSE_ID = "abc123"
+        Config.UNITY_CATALOG_CATALOG = "arch"
+        Config.UNITY_CATALOG_SCHEMA = "inventory"
+        parent = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, parent, ignore_errors=True)
+        missing = os.path.join(parent, "stage")
+        Config.CANONICAL_STAGE_PATH = missing
         with patch("azure.identity.DefaultAzureCredential"):
             publisher = build_read_model_publisher(flags, FakeStore())
         assert publisher is not None
-        self.assertEqual(publisher._signing_keys, ("s" * 32, "c" * 32))
+        self.assertEqual([s.dbfs_base_path for s in publisher._evidence_stores], [VOLUME])
+        self.assertFalse(os.path.exists(missing))
+        Config.CANONICAL_STAGE_PATH = parent
+        refused = IntegrationError("Storage access failed.")
+        with (
+            patch("azure.identity.DefaultAzureCredential"),
+            patch.object(read_model, "DatabricksStore", side_effect=refused),
+            self.assertLogs("ardoq_sync.sync.read_model", level="WARNING") as logs,
+        ):
+            publisher = build_read_model_publisher(flags, FakeStore())
+        assert publisher is not None
+        self.assertEqual([s.dbfs_base_path for s in publisher._evidence_stores], [VOLUME])
+        self.assertIn("not listed for evidence", logs.output[0])
 
 
 class TestEvidenceFiles(unittest.TestCase):

@@ -209,12 +209,13 @@ async def _evidence(
     request: Request, principal: Principal, evidence_id: str
 ) -> Tuple[Dict[str, Any], str]:
     """The envelope ``principal`` may read. Without ``intel.read`` that is a
-    rotation envelope alone, and any other ID, held or not, is refused alike, so
-    the answer does not say which IDs exist."""
-    found = await container_of(request).data.evidence_record(evidence_id)
-    if SCOPE_INTEL not in principal.scopes and (
-        found is None or found[0].get("category") not in READ_SCOPE_CATEGORIES
-    ):
+    rotation envelope alone: the read keeps to that category, so no other envelope
+    is read for it, and any other ID, held or not, is refused alike, so the answer
+    does not say which IDs exist."""
+    intel = SCOPE_INTEL in principal.scopes
+    categories = None if intel else READ_SCOPE_CATEGORIES
+    found = await container_of(request).data.evidence_record(evidence_id, categories)
+    if not intel and found is None:
         ensure_scopes(request, principal, SCOPE_INTEL)
     if found is None:
         raise _not_found("evidence", evidence_id)

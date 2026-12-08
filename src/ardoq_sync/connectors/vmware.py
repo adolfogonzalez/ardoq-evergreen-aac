@@ -625,7 +625,7 @@ class VMwareConnector(SourceConnector):
             named = {
                 "esxi_host_id": node_id(HOST, host_key),
                 "esxi_host_moref": host_key,
-                "esxi_host_name": str(host_name or ""),
+                "esxi_host_name": active_placement.named(host_name) or node_id(HOST, host_key),
                 "datacenter_id": node_id(DATACENTER, str(record["datacenter"])),
                 "cluster_id": node_id(CLUSTER, str(record["cluster"]))
                 if record.get("cluster")
