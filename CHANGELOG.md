@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.2 - 2026-12-09
+
+### Highlights
+
+- **Cross-Source Rotation Attestation Convergence (ADR 0033):** Group all moves of an application within a batch into a single envelope and SQL statement (freezing replayed batches to their originally recorded application moves even across subsequent entity merges); classify workloads omitted from a newer cleansed batch of their `active_state` source (via batch log and crosswalk checks) as `UNKNOWN` for one batch without confirming open soaks, while retaining active CMDB-backed cloud workloads at their prior row's site/source when unlocated; count only `ACTIVE`-read destination workloads in `active_workload_count`; initialize `last_confirmed_at` at `observed_at`; and classify cloud-placed sites as `REGION` in `vw_app_site_rotation_compliance` even when co-reported by ServiceNow.
+- **OpenAPI 3.1 Pre-Handler Refusal Contracts & Idempotency Recovery Logging:** Declare `422 UnprocessableContent` on all parameterized `GET` endpoints and `413 PayloadTooLarge` on all `POST` endpoints in `docs/api/openapi.yaml` (verified end-to-end by `TestRefusalsAreDeclared`), and log failed idempotency commit-hook recoveries via `sanitize_for_log` before releasing the key.
+- **Class-Scoped Logger Discipline & MCP/Read-Model Isolation Guards:** Enforce AST checks in `test_logging_conventions.py` ensuring classes never log through module-level or root loggers (`EngineSettings`, `CanonicalSettings`, `RegistryValidator`, `_Poller`, `StoreProbe`), verify `ardoq-sync-mcp` serves seeded rotation tools in a clean subprocess without importing engine/client modules, prevent duplicate listing when `CANONICAL_STAGE_PATH` equals `DBFS_BASE_PATH`, and fail closed in `SourceIsAsciiTest` if git cannot enumerate tracked files.
+
 ## 1.2.1 - 2026-12-07
 
 ### Highlights

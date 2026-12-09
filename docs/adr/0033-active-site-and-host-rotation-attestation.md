@@ -507,3 +507,139 @@ Consequences this review adds:
   merged entity "is not placed until a source reads it again" is withdrawn:
   like any workload it keeps its own row's place for one batch, unless a
   merge joined another entity's row to it there.
+
+## Sixth note, 2026-12-08
+
+A sixth convergence review found that a change of source could still make a
+site look reached, and corrected a reason this record gave. This note
+supersedes the decision and the five notes before it where they differ.
+
+- **A site is reached only through a workload that was not there by another
+  name.** A site no source reached before is a destination only when every
+  earlier site was seen to be left, and only through a workload the earlier
+  batch held as no other source read it. vCenter connected, or no longer
+  listing a machine, in the batch another workload of the application moves,
+  records only that workload's move, at the site and the zone level alike.
+- **A workload of unknown state keeps a place only where it had one row.** A
+  row of any state that a merge joined to it in the batch before, an `UNKNOWN`
+  one held there included, means it keeps none.
+- **One level a batch.** A batch finished again after a merge that makes its
+  move look like one at another level writes nothing more: the move it
+  recorded stands, and its soaks follow that move.
+- **A site a cloud source places is a region in the compliance view too.**
+  `active_site_kind` is `REGION` when every active site is one, `DATACENTER`
+  when none is and `MIXED` otherwise; before, a site the CMDB also placed read
+  as `MIXED`.
+- **`last_confirmed_at` starts at the run that observed the move,** whatever
+  the state of the workloads at its destination, and later runs move it only
+  while a workload of known state keeps the destination active.
+- **Correction.** The consequences of the decision say the first canonical run
+  on this version opens one new version of each `dim_entity` row "because the
+  provenance part of the row hash now leaves the placement attributes out".
+  The new version opens because the row hash now covers the two declared
+  rotation attributes, as columns and as provenance entries; leaving the
+  placement attributes out is what keeps them from opening further versions.
+
+Consequences this review adds:
+
+- A failover to a site no source reached before, in a batch in which another
+  site's workloads changed source or left unseen, is not recorded; the next
+  move the sources see is.
+- The sync process holds the canonical key as well as the sync's own, to
+  verify what it publishes, and an HMAC does not tell the signer from the
+  verifier: the identity that can write the evidence volume can also write a
+  `site_rotation` envelope the read model calls signed. The control mapping
+  says so for AU-9.
+
+## Seventh note, 2026-12-08
+
+A seventh convergence review found that a batch finished again after a merge
+could still write a move it had not recorded, that a workload deleted at its
+source went on confirming a soak, and that two claims of the notes before
+were wider than the code. This note supersedes the decision and the six
+notes before it where they differ.
+
+- **An application's moves in a batch are written together, once.** They go
+  in one envelope and one statement, so an application the batch recorded a
+  move for has them all. A batch finished again writes it no other row,
+  whatever a merge or a change of source since makes of its placement:
+  another other end, another level, a drain from a site the move never
+  named, or no move at all. The move it recorded stands, and the soaks that
+  move ended are frozen as it ended them. This replaces the fifth note's
+  matching of a drain by the member it left and of any other move by the
+  member it reached, which missed a drain from a second site that left. An
+  application with more than 500 moves in one batch has an envelope and a
+  statement of its own, larger than the others.
+- **A workload its source lists no more is not read.** An entity none of whose
+  records the source of its state listed, in a later batch of records that
+  source logged, is read as `UNKNOWN`: it keeps its place for one batch, as
+  any workload of unknown state does, gives no site a state and confirms no
+  soak. Before, its entity stayed `ACTIVE` at its last site until it went
+  stale after 7 days, and each run in that time confirmed the soak of a
+  rotation to that site. A source that failed or was not synced logged no
+  batch, so its entities keep their state, as the decision says.
+- **Correction to the fourth note.** It says a move a workload made while
+  unreadable "is told by the batch that next finds it active". That holds
+  when the batch before that one held the workload, or held the application
+  nowhere. When that batch held the application elsewhere only, the site the
+  workload comes back at is a destination as any site newly reached is, and
+  a site no source gave a state at is not one.
+- **One level a batch, not one kind.** At the site level each row's kind is
+  that of its destination, so one batch can record a `REGION_FAILOVER` and a
+  `DATACENTER_SWITCHOVER` for an application.
+
+Consequences this review adds:
+
+- The soak of a rotation whose only workload at the destination was deleted
+  at its source stays open at its last figure: no source sees the
+  destination inactive, so nothing freezes it. The compliance view reads the
+  figure it has.
+- A workload a source lists no more for one run, and lists again, is of
+  unknown state for that run and confirms no soak in it.
+- Task 5 reads the batch log of the cleansed schema and the crosswalk, which
+  it did not before: the state's own source is the one that must have listed
+  the entity, whatever another source of it lists.
+- A drain to a site that only a workload of unknown state keeps is still
+  recorded, to that site.
+
+## Eighth note, 2026-12-08
+
+Two further convergence reviews found that the seventh note's rule for a
+workload its source lists no more held only for an entity one source reads.
+This note supersedes the decision and the seven notes before it where they
+differ.
+
+- **Listed no more is told by the state's own source.** The seventh note's
+  rule compares the latest batch of records the source of the state logged
+  with the newest batch that held a record of the entity from that source,
+  read from the crosswalk, not with the entity's newest record. An entity
+  survivorship quarantines is still listed, and one another source still
+  lists is not read through that source.
+- **A workload no source gives a state for is of unknown state.** When the
+  source that gave its state lists it no more and a record of another source
+  keeps the entity without one, it keeps its place for one batch, as any
+  workload of unknown state does. Before, it was placed nowhere at once.
+- **A workload a source reads active and none gives a site for stays where
+  it was.** When the source that gave its site lists it no more and a CMDB
+  item without a location still reads it active, it keeps the site, zone and
+  host of its own row in the batch before, under the source of that row,
+  for as long as that lasts: under the name of the source that reads it now,
+  its return at another site would be a change of source, and a location
+  that source is given later would be a move. Before, it left placement at once, and
+  a sibling whose source still gave a state at the site made that a signed
+  move no workload made.
+- **A rotation counts the workloads read active at its destination.**
+  `active_workload_count` leaves out a workload kept there while its state
+  was unknown.
+
+Consequences this review adds:
+
+- A workload kept at its last site because a CMDB item reads it active and
+  gives no location confirms a soak there, on the CMDB's word, until a
+  source gives it a site or a state other than active. If it moved
+  meanwhile, the move is told when the source of its row next lists it;
+  a location the CMDB item is given instead reads as a change of source,
+  so a move the CMDB alone reports that way is not recorded.
+- Where the canonical evidence key and an evidence store are set, Task 5
+  runs the ledger's statements on every run whatever the flag says, before
+  the Gold views and the reconciliation log.

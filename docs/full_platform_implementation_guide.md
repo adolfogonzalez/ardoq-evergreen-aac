@@ -528,7 +528,6 @@ resolved before the comparison:
 
 ```python
 # --- CREATE FILE: src/ardoq_sync/utils/registry_validator.py ---
-# Why: Registries map source types to Ardoq types and decide canonical survivorship and matching; a malformed one would publish components under the wrong type or let an unknown source win, so the shape is checked before use.
 import logging
 from typing import Any, Dict, List, NoReturn, cast
 
@@ -564,6 +563,8 @@ def _reject(message: str) -> NoReturn:
 class RegistryValidator:
     """Validates the shape of the JSON registries sourced from APIM named values."""
 
+    _log = logging.getLogger(f"{__name__}.RegistryValidator")
+
     @staticmethod
     def validate(registry_name: str, data: Any) -> None:
         if not isinstance(data, dict):
@@ -592,7 +593,7 @@ class RegistryValidator:
         elif registry_name == MATCH_REGISTRY:
             RegistryValidator._validate_match_rules(entries)
 
-        logger.debug("Registry %s schema validation passed.", registry_name)
+        RegistryValidator._log.debug("Registry %s schema validation passed.", registry_name)
 
     @staticmethod
     def _validate_survivorship(entries: Dict[str, object]) -> None:
@@ -1879,10 +1880,12 @@ held the application; zones are compared when no site moved, and ESXi hosts when
 neither did (`src/ardoq_sync/canonical/site_rotation_moves.py`). A change that only
 the reach of the sources explains is none: a connector switched on, a region added
 or a source that failed in one batch moves nothing, and a site no source reached
-before is a destination only when every earlier site was left. A workload counts
+before is a destination only when every earlier site is seen to be left, and only
+through a workload that was not there under another source's name. A workload counts
 as active in both batches only as the same source read it, and one the other batch
 holds as another source read it leaves or reaches no site through a source's state,
-so a merge, a source connected or one that stops listing a workload is no move. A
+so a merge, a source connected or one that stops listing a workload is no move. An
+entity the source of its state lists no more is read as `UNKNOWN`. A
 site a cloud source places is a region whichever row comes first. An application
 active in the same sites in both batches records nothing, however many there are:
 
@@ -1905,10 +1908,11 @@ def changes(cur: Placed, prev: Placed, level: int) -> List[Tuple[Member, Member]
     """The moves between the sets of ``level``, as (from, to). Below the sites, only
     the sites active in both are compared. A member that left counts when it is
     seen to (``_seen``); a new member counts when it is seen to, or when every
-    earlier member left and one that left counts. A new member is a move to it, from
-    the member that left with the most workloads, else from the earlier member with
-    the most. With no new member, each that left is a move to the earlier member with
-    the most that remains. Either set empty is no move: there is nothing to compare."""
+    earlier member is seen to have left and it holds a workload the other batch
+    holds as no other source read it. A new member is a move to it, from the member
+    that left with the most workloads, else from the earlier member with the most.
+    With no new member, each that left is a move to the earlier member with the most
+    that remains. Either set empty is no move: there is nothing to compare."""
     shared = {member[0] for member in cur.levels[0]} & {member[0] for member in prev.levels[0]}
     now, before = (
         {member: n for member, n in app.levels[level].items() if not level or member[0] in shared}
@@ -1918,19 +1922,23 @@ def changes(cur: Placed, prev: Placed, level: int) -> List[Tuple[Member, Member]
         return []
     gone = {m: n for m, n in before.items() if m not in now and _seen(prev, level, m, cur)}
     kept = {m: n for m, n in now.items() if m in before}
+    # A member only a change of source left or reached was neither left nor reached.
+    left = len(gone) == len(before)
     new = sorted(
         m
         for m in now
-        if m not in before and (_seen(cur, level, m, prev) or bool(gone and not kept))
+        if m not in before
+        and (_seen(cur, level, m, prev) or (left and cur.clean[level].get(m, 0) > 0))
     )
     if new:
         origin = _most(gone or before)
         return [(origin, member) for member in new]
-    return [(member, _most(kept)) for member in sorted(gone)]
+    return [(member, _most(kept)) for member in sorted(gone)] if kept else []
 ```
 
 Every `site_rotation` envelope of a batch is signed with the canonical evidence
-key and written before any row, in parts of 500; without the key or a store
+key and written before any row, in parts of 500 that never split an
+application's moves; without the key or a store
 neither ledger is written, and `canonical.rotation.skipped` is audited. A move
 starts with a soak of 0.0 hours and grows with each later batch in which a
 workload of known state keeps its destination active; a batch that runs the
@@ -2017,6 +2025,68 @@ def compliance_body(
         (DUE_SOON, f"{since} >= b.sla_days - {DUE_SOON_DAYS}"),
     )
     status = " ".join(f"WHEN {condition} THEN '{name}'" for name, condition in statuses)
+    select = {
+        "enterprise_entity_id": "b.app_enterprise_entity_id",
+        "canonical_name": "b.canonical_name",
+        "dog_tag_apm": "b.dog_tag_apm",
+        "owner_email": "b.owner_email",
+        "application_criticality": "b.application_criticality",
+        "active_sites": "n.active_sites",
+        "active_hosts": "n.active_hosts",
+        "active_site_kind": "n.active_site_kind",
+        "active_workload_count": "coalesce(n.active_workload_count, 0)",
+        "first_observed_at": "h.first_observed_at",
+        "last_rotation_at": "s.last_rotation_at",
+        "last_rotation_type": "s.last_rotation_type",
+        "last_rotation_soak_hours": "k.soak_hours",
+        "days_since_last_rotation": since,
+        "last_host_rotation_at": "s.last_move_at",
+        "days_since_last_host_rotation": since_any,
+        "has_esxi_workload": "coalesce(n.has_esxi_workload, false)",
+        "sla_days": "b.sla_days",
+        "min_soak_hours": "b.min_soak_hours",
+        "in_rotation_scope": "b.in_rotation_scope",
+        "rotation_compliance_status": f"CASE {status} ELSE '{COMPLIANT}' END",
+    }
+    tier_one = f"coalesce(c.application_criticality IN ({sql_list(TIER_ONE)}), false)"
+    in_scope = sql_list((*TIER_ONE, *TIER_TWO))
+    return (
+        "WITH bounds AS (SELECT a.dog_tag_apm, a.app_enterprise_entity_id, c.canonical_name, "  # noqa: S608
+        "c.owner_email, c.application_criticality, coalesce(a.declared_interval_days, "
+        f"CASE WHEN {tier_one} THEN {int(tier1_sla_days)} ELSE {int(sla_days)} END) AS sla_days, "
+        f"coalesce(a.min_soak_hours, {int(min_soak_hours)}) AS min_soak_hours, "
+        f"coalesce(c.application_criticality IN ({in_scope}), false) "
+        "OR a.declared_interval_days IS NOT NULL AS in_rotation_scope "
+        f"FROM ({applications(canonical)}) a "
+        f"JOIN {canonical} c ON c.enterprise_entity_id = a.app_enterprise_entity_id), "
+        "held AS (SELECT dog_tag_apm, min(observed_at) AS first_observed_at "
+        f"FROM {placement} GROUP BY dog_tag_apm), "
+        # The latest batch the ledger holds, whichever applications it placed.
+        "placed AS (SELECT p.dog_tag_apm, "
+        f"array_join(slice(array_sort(collect_set(p.site_id)), 1, {MAX_LISTED}), ', ') "
+        "AS active_sites, nullif(array_join(slice(array_sort(collect_set(p.esxi_host_name)), "
+        f"1, {MAX_LISTED}), ', '), '') AS active_hosts, "
+        f"CASE count(DISTINCT CASE WHEN p.site_kind = '{REGION}' THEN p.site_id END) WHEN 0 "
+        f"THEN '{DATACENTER}' WHEN count(DISTINCT p.site_id) THEN '{REGION}' ELSE '{MIXED}' END "
+        "AS active_site_kind, count(DISTINCT p.workload_enterprise_entity_id) "
+        "AS active_workload_count, count(p.esxi_host_id) > 0 AS has_esxi_workload "
+        f"FROM {placement} p WHERE p.observed_at = (SELECT max(observed_at) FROM {placement}) "
+        "GROUP BY p.dog_tag_apm), "
+        # The newest site move's kind; of two at one time, the later named.
+        f"moved AS (SELECT dog_tag_apm, max(CASE WHEN {site} THEN observed_at END) "
+        f"AS last_rotation_at, max(CASE WHEN {site} THEN named_struct('at', observed_at, "
+        "'kind', rotation_type) END).kind AS last_rotation_type, "
+        f"max(observed_at) AS last_move_at FROM {rotations} GROUP BY dog_tag_apm), "
+        "soaked AS (SELECT b.dog_tag_apm, max(r.soak_duration_hours) AS soak_hours "
+        f"FROM bounds b JOIN {rotations} r ON r.dog_tag_apm = b.dog_tag_apm AND r.{site} "
+        f"AND {_days_since('r.observed_at')} <= b.sla_days GROUP BY b.dog_tag_apm) "
+        "SELECT "
+        + ", ".join(f"{select[name]} AS {name}" for name in COMPLIANCE_COLUMNS)
+        + " FROM bounds b JOIN held h ON h.dog_tag_apm = b.dog_tag_apm "
+        "LEFT JOIN placed n ON n.dog_tag_apm = b.dog_tag_apm "
+        "LEFT JOIN moved s ON s.dog_tag_apm = b.dog_tag_apm "
+        "LEFT JOIN soaked k ON k.dog_tag_apm = b.dog_tag_apm"
+    )
 ```
 
 `src/ardoq_sync/architecture/rotation_policy.py` validates a declared `rotation`

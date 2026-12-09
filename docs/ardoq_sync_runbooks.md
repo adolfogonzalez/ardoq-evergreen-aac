@@ -2248,8 +2248,8 @@ fails until it has run.
    and `vw_app_site_rotation_compliance`, and the metric view
    `mv_app_site_rotation_posture`. This first run rewrites every
    `canonical_entity` row once and opens one new version of every `dim_entity`
-   row, because the row hash now leaves the placement attributes out of the
-   provenance it covers.
+   row, because the row hash now covers the two declared rotation attributes;
+   it leaves the placement attributes out, so they open no further versions.
 3. Deploy the API and MCP image, then apply Terraform. It shares the three views
    with the canonical readers, grants the API principal `SELECT` on them and on
    the metric view, grants the sync principal `USE SCHEMA` on the Gold schema
@@ -2296,7 +2296,13 @@ fails until it has run.
    none reports on now is not a move from it. So connecting a new source,
    adding a region or a subscription, or a source failing for a batch, records
    no rotation: onboarding is a baseline, and a new region is reached, not
-   moved to. Three limits follow. Compute that runs while it stands by is
+   moved to. A site no source reported on before is a destination only when
+   every earlier site is seen to be left, and only through a workload that was
+   not there under another source's name, so vCenter connected in the batch
+   another workload fails over records only the failover, and a failover to
+   such a site while another site's workloads change source, or leave unseen
+   (deleted, or no longer listed), is not seen.
+   Three limits follow. Compute that runs while it stands by is
    active, so a warm-standby switchover by routing alone is not seen. An
    application deleted and rebuilt at a site its sources never reported on
    records no rotation. A subscription added in a region the application
@@ -2311,8 +2317,19 @@ fails until it has run.
    `active_state` `UNKNOWN` on its placement row, and is no move and confirms
    no soak. A second batch in a row that reads it `UNKNOWN` places it nowhere,
    nor does a batch after one that did not place it, nor one in which a merge
-   joined another entity's row to it; a move it made meanwhile is told by the
-   batch that next finds it active. A cloud workload read `UNKNOWN` outranks
+   joined another row to it there, of any state; a move it made meanwhile is told by the
+   batch that next finds it active when the batch before that one held it, or
+   held the application nowhere, and otherwise only as a site newly reached
+   is told. A workload its source is synced and lists no more is read the
+   same way: `UNKNOWN`, placed for one batch, confirming no soak, so the soak
+   of a rotation only it kept active stays open at its last figure. "Its
+   source" is the source of its state: a record of another source does not
+   keep it read. A cloud workload whose source lists it no more while its
+   CMDB item, with no location, still reads it active stays at its last
+   site under the source of its last row, and confirms a soak there, until a source
+   gives it a site or another state. A move it makes meanwhile is recorded
+   when that source lists it again; a location given to the CMDB item
+   instead reads as a change of source and records none. A cloud workload read `UNKNOWN` outranks
    a CMDB item read `ACTIVE` for the same merged entity, so after that one
    batch it is not placed until a source reads it again. Only availability zones of a cloud and VMware clusters are zones,
    decided by the source of the unit, so a machine of Ansible or IBM ACE, or a
@@ -2324,7 +2341,9 @@ fails until it has run.
    vCenter connected, or vCenter no longer listing a machine whose CMDB item
    still reads it active. A move that another source reads in the batch of
    the change is not recorded; a move the same source reads is, merge or not.
-   Each placement row keeps the entity it was written for. An IBM ACE
+   Each placement row keeps the entity it was written for, and a batch
+   finished again after a merge keeps the move it recorded and writes the
+   application no other, whatever it finds now; the soaks follow that move. An IBM ACE
    integration server's site is its endpoint's host, so a changed endpoint URL
    reads as a `DATACENTER_SWITCHOVER`, and so does a site renamed in its
    source: a ServiceNow location, a vCenter datacenter or an Ansible `site`

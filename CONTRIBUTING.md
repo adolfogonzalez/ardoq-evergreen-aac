@@ -46,6 +46,9 @@ Follow the existing pattern; reviewers will ask for it.
 
 - One logger per class: `self._log = logging.getLogger(f"{__name__}.ClassName")`.
   Module-level functions use `logger = logging.getLogger(__name__)`.
+- A collaborator its owner hands a logger logs through that one, never the
+  module's. Nothing logs through the root logger: no `logging.error(...)`,
+  `logging.getLogger().error(...)` or `logging.root`.
 - %-style arguments, not f-strings: `self._log.info("Fetched %d hosts.", count)`.
 - Pass any value from outside the process through `sanitize_for_log` first,
   including caught exceptions: `self._log.error("Fetch failed: %s", sanitize_for_log(e))`.
@@ -54,7 +57,7 @@ Follow the existing pattern; reviewers will ask for it.
   (`_audit = AuditLogger("name")`) for module functions, with a dotted lowercase
   event name such as `migration.purge.start`.
 - Keep log text ASCII; a test enforces ASCII across source, tests and scripts.
-- `tests/test_logging_conventions.py` enforces logger naming, %-style messages,
+- `tests/test_logging_conventions.py` enforces logger naming, the root logger left alone, %-style messages,
   sanitised exceptions and audit event names across `src/` and `scripts/`.
 
 ## Architecture input
