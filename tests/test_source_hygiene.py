@@ -23,12 +23,16 @@ SKIPPED_PARTS = frozenset({"__pycache__", ".terraform"})
 def _tracked() -> List[str]:
     """Every file git tracks, relative to the root."""
     git = shutil.which("git")
+    # Without git the rule is not checked at all, so the check fails rather than skips.
     if git is None:
-        raise unittest.SkipTest("git is not installed, so the tracked files are not known.")
+        raise AssertionError("git is needed to list the tracked files the rules cover.")
     listed = subprocess.run(  # noqa: S603
         [git, "ls-files", "-z"], cwd=REPO_ROOT, capture_output=True, check=True, timeout=60
     )
-    return [name for name in listed.stdout.decode("utf-8").split("\0") if name]
+    names = [name for name in listed.stdout.decode("utf-8").split("\0") if name]
+    if "CONTRIBUTING.md" not in names:
+        raise AssertionError("git lists no CONTRIBUTING.md: the tracked files could not be read.")
+    return names
 
 
 def _checked(name: str) -> bool:
@@ -44,11 +48,16 @@ def _files() -> Iterator[Path]:
 
 class SourceIsAsciiTest(unittest.TestCase):
     def test_every_tracked_file_of_the_named_types_is_checked(self) -> None:
+        self.assertEqual(len(SUFFIXES), 8)
+        named = {REPO_ROOT / name for name in _tracked() if Path(name).suffix in SUFFIXES}
+        unchecked = sorted(
+            str(path.relative_to(REPO_ROOT)) for path in named - set(_files()) if path.is_file()
+        )
+        self.assertEqual(unchecked, [])
         names = ["NOTES.md", "tools/x.py", ".github/x.yml", "Dockerfile", "schemas/calm/SHA256SUMS"]
         self.assertTrue(all(_checked(name) for name in names))
         binary = ["diagrams/workspace.lucid", "assets/diagram.png"]
         self.assertFalse(any(_checked(name) for name in binary))
-        self.assertIn(REPO_ROOT / "CONTRIBUTING.md", set(_files()))
 
     def test_no_non_ascii_characters(self) -> None:
         offenders: List[str] = []

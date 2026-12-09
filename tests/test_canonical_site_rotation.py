@@ -506,7 +506,9 @@ class RotationScenario(ServiceNowScenario):
             client, "arch", SCHEMAS, self.store, self.signing_key, self.bounds
         )
 
-    def at(self, hours: float, batches: Records) -> PublishOutcome:
+    def at(
+        self, hours: float, batches: Records, finops: Optional[Records] = None
+    ) -> PublishOutcome:
         self.now = START + timedelta(hours=hours)
         client = cast(SqlWarehouseClient, self.warehouse)
         store = cast(DatabricksStore, self.volume)
@@ -535,7 +537,7 @@ class RotationScenario(ServiceNowScenario):
             ),
             execution=EXECUTION_SYNC,
         )
-        return orchestrator.publish(batch(hours), batches)
+        return orchestrator.publish(batch(hours), batches, finops=finops)
 
     def run(self, hours: float, *workloads: ResourceNode) -> None:
         """A batch of the application and ``workloads``, by their sources."""
@@ -1207,6 +1209,259 @@ class TestRecordedMoves(unittest.TestCase):
         self.assertEqual(scenario.moved(), [("REGION_FAILOVER", one, two)])
         self.assertEqual(len(scenario.files.envelopes()), 1)
 
+    def test_a_batch_finished_again_after_a_merge_tells_no_move_at_another_level(self) -> None:
+        def estate(zone: str, state: str, bound: bool) -> Records:
+            extra: Dict[str, Any] = {"runtime_bindings": ["aws|i-w1"]} if bound else {}
+            item = snow(
+                "s3",
+                "cmdb_ci_vm_instance",
+                dog_tag_apm=APP,
+                active_state=state,
+                hosting_site="London DC1",
+                **extra,
+            )
+            return {"ServiceNow": [application(), item], "AWS": [workload("w1", "eu-west-1", zone)]}
+
+        scenario = RotationScenario()
+        self.assertTrue(scenario.at(0, estate("eu-west-1a", "ACTIVE", False)).ok)
+        with (
+            self.failing(scenario, LOG_MERGE),
+            self.assertLogs("ardoq_sync.canonical.gold_reconciliation", "ERROR"),
+        ):
+            self.assertFalse(scenario.at(4, estate("eu-west-1b", "STOPPED", False)).ok)
+        told = [("REGION_FAILOVER", "London DC1", "eu-west-1")]
+        self.assertEqual(scenario.moved(), told)
+        # Once the item is w1, batch 4 left no site but moved zone: the move it
+        # recorded stands, and it is not told at a second level.
+        self.assertTrue(scenario.at(8, estate("eu-west-1b", "STOPPED", True)).ok)
+        self.assertEqual(
+            scenario.entity("AWS", "w1"), scenario.entity("ServiceNow", "servicenow-s3")
+        )
+        self.assertEqual(scenario.moved(), told)
+        self.assertEqual(len(scenario.files.envelopes()), 1)
+
+    def test_a_move_found_again_as_a_drain_from_where_it_came_is_told_once(self) -> None:
+        def estate(gone: bool, bound: bool) -> Records:
+            extra: Dict[str, Any] = {"runtime_bindings": ["aws|i-w1"]} if bound else {}
+            item = snow(
+                "s3",
+                "cmdb_ci_vm_instance",
+                dog_tag_apm=APP,
+                active_state="ACTIVE" if gone else "STOPPED",
+                hosting_site="eu-west-2",
+                **extra,
+            )
+            state = "stopped" if gone else "active"
+            left = [workload(name, "eu-west-1", state=state) for name in ("w1", "w5")]
+            return {
+                "ServiceNow": [application(), item],
+                "AWS": [*left, workload("w2", "eu-west-3")],
+            }
+
+        scenario = RotationScenario()
+        self.assertTrue(scenario.at(0, estate(False, False)).ok)
+        with (
+            self.failing(scenario, LOG_MERGE),
+            self.assertLogs("ardoq_sync.canonical.gold_reconciliation", "ERROR"),
+        ):
+            self.assertFalse(scenario.at(4, estate(True, False)).ok)
+        told = [("DATACENTER_SWITCHOVER", "eu-west-1", "eu-west-2")]
+        self.assertEqual(scenario.moved(), told)
+        # Once the item is w1, batch 4 finds a drain from eu-west-1 to eu-west-3: the
+        # move it recorded from there.
+        self.assertTrue(scenario.at(8, estate(True, True)).ok)
+        self.assertEqual(scenario.moved(), told)
+        self.assertEqual(len(scenario.files.envelopes()), 1)
+
+    def test_a_batch_finished_again_after_a_merge_writes_no_move_it_did_not_record(self) -> None:
+        def estate(gone: bool, bound: bool) -> Records:
+            extra: Dict[str, Any] = {"runtime_bindings": ["aws|i-w1"]} if bound else {}
+            item = snow(
+                "s3",
+                "cmdb_ci_vm_instance",
+                dog_tag_apm=APP,
+                active_state="ACTIVE" if gone else "STOPPED",
+                hosting_site="eu-west-2",
+                **extra,
+            )
+            state = "stopped" if gone else "active"
+            return {
+                "ServiceNow": [application(), item],
+                "AWS": [
+                    workload("w1", "eu-west-1", state=state),
+                    workload("w5", "eu-west-4", state=state),
+                    workload("w2", "eu-west-3"),
+                ],
+            }
+
+        scenario = RotationScenario()
+        self.assertTrue(scenario.at(0, estate(False, False)).ok)
+        with (
+            self.failing(scenario, LOG_MERGE),
+            self.assertLogs("ardoq_sync.canonical.gold_reconciliation", "ERROR"),
+        ):
+            self.assertFalse(scenario.at(4, estate(True, False)).ok)
+        told = [("DATACENTER_SWITCHOVER", "eu-west-1", "eu-west-2")]
+        self.assertEqual(scenario.moved(), told)
+        # Once the item is w1, batch 4 finds a drain from eu-west-4, which its move
+        # never named: it recorded the application's move, and writes it no other.
+        self.assertTrue(scenario.at(8, estate(True, True)).ok)
+        self.assertEqual(scenario.moved(), told)
+        self.assertEqual(len(scenario.files.envelopes()), 1)
+        self.assertEqual(scenario.rotations()[0]["soak_duration_hours"], 0.0)
+
+    def test_the_soaks_of_a_batch_finished_again_after_a_merge_follow_its_move(self) -> None:
+        def estate(third: str, gone: bool, bound: bool) -> Records:
+            extra: Dict[str, Any] = {"runtime_bindings": ["aws|i-w1"]} if bound else {}
+            item = snow(
+                "s3",
+                "cmdb_ci_vm_instance",
+                dog_tag_apm=APP,
+                active_state="ACTIVE" if gone else "STOPPED",
+                hosting_site="eu-west-2",
+                **extra,
+            )
+            state = "stopped" if gone else "active"
+            left = [workload(name, "eu-west-1", state=state) for name in ("w1", "w5")]
+            return {
+                "ServiceNow": [application(), item],
+                "AWS": [*left, workload("w2", "eu-west-3", state=third)],
+            }
+
+        scenario = RotationScenario()
+        self.assertTrue(scenario.at(0, estate("standby", False, False)).ok)
+        for hours in (4, 8):
+            self.assertTrue(scenario.at(hours, estate("active", False, False)).ok)
+        # Batch 12 records the move to eu-west-2 and fails before it freezes the
+        # soak of the move to eu-west-3.
+        with (
+            self.failing(scenario, upkeep.SOAK_FREEZE),
+            self.assertLogs("ardoq_sync.canonical.gold_reconciliation", "ERROR"),
+        ):
+            self.assertFalse(scenario.at(12, estate("active", True, False)).ok)
+        # Once the item is w1, batch 12 finds a drain to eu-west-3 in place of the
+        # move it recorded: the soak ends as that move ended it.
+        self.assertTrue(scenario.at(16, estate("active", True, True)).ok)
+        first, second = scenario.rotations()
+        self.assertEqual((first["to_site"], second["to_site"]), ("eu-west-3", "eu-west-2"))
+        self.assertEqual((first["soak_duration_hours"], first["soak_frozen_at"]), (8.0, when(12)))
+        self.assertIsNotNone(first["soak_evidence_id"])
+
+    def test_a_soak_ends_when_a_batch_finished_again_finds_its_move_no_more(self) -> None:
+        one, three = "eu-west-1", "eu-west-3"
+        spare = snow(
+            "s9", "cmdb_ci_server", dog_tag_apm=APP, active_state="STOPPED", hosting_site="Paris DC"
+        )
+
+        def estate(hours: int) -> Records:
+            state = "stopped" if hours >= 8 else "active"
+            extra: Dict[str, Any] = {"runtime_bindings": ["aws|i-w2"]} if hours >= 12 else {}
+            item = snow(
+                "s3",
+                "cmdb_ci_vm_instance",
+                dog_tag_apm=APP,
+                active_state="ACTIVE",
+                hosting_site="Paris DC",
+                **extra,
+            )
+            return {
+                "ServiceNow": [application(), spare, *([item] if hours >= 8 else [])],
+                "AWS": [
+                    workload("w1", one, state=state),
+                    workload("w2", one, state=state),
+                    workload("w3", three, state="standby" if hours == 0 else "active"),
+                ],
+            }
+
+        scenario = RotationScenario()
+        for hours in (0, 4):
+            self.assertTrue(scenario.at(hours, estate(hours)).ok)
+        with (
+            self.failing(scenario, upkeep.SOAK_FREEZE),
+            self.assertLogs("ardoq_sync.canonical.gold_reconciliation", "ERROR"),
+        ):
+            self.assertFalse(scenario.at(8, estate(8)).ok)
+        # Once the item is w2, which is stopped, batch 8 finds a drain to
+        # eu-west-3: the move to Paris DC it recorded still ends the soak before it.
+        self.assertTrue(scenario.at(12, estate(12)).ok)
+        first = scenario.rotations()[0]
+        self.assertEqual((first["from_site"], first["to_site"]), (one, three))
+        self.assertEqual((first["soak_duration_hours"], first["soak_frozen_at"]), (4.0, when(8)))
+
+    def test_a_soak_ends_when_a_batch_finished_again_finds_no_move_at_all(self) -> None:
+        one, three = "eu-west-1", "eu-west-3"
+        spare = snow(
+            "s9", "cmdb_ci_server", dog_tag_apm=APP, active_state="STOPPED", hosting_site="Paris DC"
+        )
+
+        def estate(hours: int) -> Records:
+            extra: Dict[str, Any] = {"runtime_bindings": ["aws|i-w3"]} if hours >= 12 else {}
+            item = snow(
+                "s3",
+                "cmdb_ci_vm_instance",
+                dog_tag_apm=APP,
+                active_state="ACTIVE",
+                hosting_site="Paris DC",
+                **extra,
+            )
+            return {
+                "ServiceNow": [application(), spare, *([item] if hours >= 8 else [])],
+                "AWS": [
+                    workload("w1", one),
+                    workload("w3", three, state="standby" if hours == 0 else "active"),
+                ],
+            }
+
+        scenario = RotationScenario()
+        for hours in (0, 4):
+            self.assertTrue(scenario.at(hours, estate(hours)).ok)
+        with (
+            self.failing(scenario, upkeep.SOAK_FREEZE),
+            self.assertLogs("ardoq_sync.canonical.gold_reconciliation", "ERROR"),
+        ):
+            self.assertFalse(scenario.at(8, estate(8)).ok)
+        told = [("REGION_FAILOVER", one, three), ("DATACENTER_SWITCHOVER", one, "Paris DC")]
+        self.assertEqual(scenario.moved(), told)
+        # Once the item is w3, which AWS reads at eu-west-3, batch 8 reached no
+        # site: the move to Paris DC it recorded still ends the soak before it.
+        self.assertTrue(scenario.at(12, estate(12)).ok)
+        self.assertEqual(
+            scenario.entity("AWS", "w3"), scenario.entity("ServiceNow", "servicenow-s3")
+        )
+        self.assertEqual(scenario.moved(), told)
+        first = scenario.rotations()[0]
+        self.assertEqual((first["soak_duration_hours"], first["soak_frozen_at"]), (4.0, when(8)))
+
+    def test_a_move_a_batch_recorded_and_finds_no_more_is_still_its_move(self) -> None:
+        here = {APP: regions({B: 1})}
+        row = ["r9", batch(4), APP, "REGION_FAILOVER", "eu-west-1", None, "Paris DC", None]
+        levels, new = upkeep.recorded_moves({}, {APP: [row]}, batch(4), here, here)
+        self.assertEqual((levels, new), ({APP: (0, frozenset({("Paris DC",)}), False)}, []))
+        # A row another batch recorded, or an application the batch holds nowhere,
+        # is no move of this one.
+        self.assertEqual(upkeep.recorded_moves({}, {APP: [row]}, batch(8), here, here), ({}, []))
+        self.assertEqual(upkeep.recorded_moves({}, {APP: [row]}, batch(4), {}, here), ({}, []))
+
+    def test_the_moves_of_an_application_are_never_split(self) -> None:
+        def row(tag: str, number: int) -> Dict[str, Any]:
+            return {"dog_tag_apm": tag, "rotation_id": f"{tag}-{number}"}
+
+        new = [row("a", 1), row("b", 1), row("b", 2), row("c", 1), row("c", 2), row("c", 3)]
+        ends = [{"rotation_id": str(number)} for number in range(5)]
+        split = upkeep.parts(new, ends, 2)
+        self.assertEqual(
+            [[r["rotation_id"] for r in part] for part, _ in split],
+            [
+                ["a-1"],
+                ["b-1", "b-2"],
+                ["c-1", "c-2", "c-3"],
+            ],
+        )
+        self.assertEqual([len(ended) for _, ended in split], [2, 2, 1])
+        self.assertEqual(upkeep.parts(new[:1], [], 2), [(new[:1], [])])
+        self.assertEqual(upkeep.parts([], ends[:1], 2), [([], ends[:1])])
+        self.assertEqual(upkeep.parts([], [], 2), [])
+
     def test_each_soak_a_batch_freezes_is_confirmed_by_its_own_statement(self) -> None:
         tags = ("APM00001", "APM00002")
 
@@ -1431,6 +1686,289 @@ class TestTheHeldPlace(unittest.TestCase):
                     scenario.run(hours, workload("w1", "eu-west-1"), vm_item(record))
                 self.assertEqual(scenario.moved(), [])
 
+    def test_one_its_source_lists_no_more_keeps_its_place_for_one_batch(self) -> None:
+        one, two, other = "eu-west-1", "eu-west-2", "APM00002"
+        scenario = RotationScenario()
+
+        def run(hours: int, *mine: ResourceNode) -> List[Tuple[str, str]]:
+            estate: Records = {
+                "ServiceNow": [application(), application(other)],
+                "AWS": [*mine, workload("x1", one, tag=other)],
+            }
+            self.assertTrue(scenario.at(hours, estate).ok)
+            return [
+                (r["site_id"], r["active_state"])
+                for r in scenario.placement(hours)
+                if r["dog_tag_apm"] == APP
+            ]
+
+        self.assertEqual(run(0, workload("w1", one)), [(one, "ACTIVE")])
+        self.assertEqual(run(4, workload("w1", two)), [(two, "ACTIVE")])
+        # AWS is synced and lists w1 no more: the entity keeps the state it last
+        # had, which the batch did not read.
+        self.assertEqual(run(8), [(two, "UNKNOWN")])
+        self.assertEqual(run(12), [])
+        (moved,) = [r for r in scenario.rotations() if r["dog_tag_apm"] == APP]
+        self.assertEqual((moved["soak_duration_hours"], moved["soak_batch_count"]), (0.0, 1))
+        self.assertIsNone(moved["soak_frozen_at"])
+
+    def test_one_its_source_lists_no_more_is_not_read_through_another_source(self) -> None:
+        one, two, other = "eu-west-1", "eu-west-2", "APM00002"
+        scenario = RotationScenario()
+        beside = workload("x1", one, tag=other)
+
+        def run(hours: int, aws: Optional[List[object]], items: List[object]) -> None:
+            estate: Dict[str, List[object]] = {
+                "ServiceNow": [application(), application(other), *items]
+            }
+            if aws is not None:
+                estate["AWS"] = aws
+            self.assertTrue(scenario.at(hours, estate).ok)
+
+        run(0, [workload("w1", two), beside], [vm_item("vm6")])
+        run(4, [workload("w1", one), beside], [vm_item("vm6")])
+        # AWS is synced and lists w1 no more; the CMDB item bound to it is listed.
+        run(8, [beside], [vm_item("vm6")])
+        # AWS is not synced and the CMDB lists the item no more: the entity has
+        # the state AWS last gave it again, and the CMDB's newer batch.
+        for hours in (12, 16):
+            run(hours, None, [])
+        mine = [
+            (r["batch_id"], r["site_id"], r["active_state"])
+            for r in scenario.placement()
+            if r["dog_tag_apm"] == APP and r["batch_id"] > batch(8)
+        ]
+        self.assertNotIn("ACTIVE", [state for _, _, state in mine])
+        (moved,) = [r for r in scenario.rotations() if r["dog_tag_apm"] == APP]
+        self.assertEqual((moved["soak_duration_hours"], moved["soak_batch_count"]), (0.0, 1))
+
+    def test_one_survivorship_quarantines_is_still_listed(self) -> None:
+        one, two = "eu-west-1", "eu-west-2"
+        scenario = RotationScenario()
+        aws = (workload("w1", one), workload("w1s", one, state="stopped"), workload("w2", two))
+
+        def item(**extra: Any) -> ResourceNode:
+            return snow(
+                "ec2",
+                "cmdb_ci_vm_instance",
+                runtime_bindings=["aws|i-w1"],
+                dog_tag_apm=APP,
+                **extra,
+            )
+
+        # The item bound to w1 holds a value survivorship refuses in two batches,
+        # so the entity keeps the batch it last survived in while AWS lists it on.
+        for hours, extra in ((0, {}), (4, {}), (8, {"vr_remediation_status": "Open"})):
+            scenario.run(hours, *aws, item(**extra))
+        scenario.run(12, *aws, item(vr_remediation_status="Open"))
+        scenario.run(16, *aws, item())
+        for hours in (8, 12, 16):
+            self.assertEqual(
+                sorted((r["site_id"], r["active_state"]) for r in scenario.placement(hours)),
+                [(one, "ACTIVE"), (two, "ACTIVE")],
+            )
+        self.assertEqual(scenario.rotations(), [])
+        self.assertEqual(scenario.files.envelopes(), [])
+
+    def test_one_its_source_lists_no_more_gives_its_site_no_state(self) -> None:
+        one, two, other = "eu-west-1", "eu-west-2", "APM00002"
+        scenario = RotationScenario()
+        kept = workload("w2", two)
+
+        def run(hours: int, *mine: ResourceNode) -> None:
+            estate: Records = {
+                "ServiceNow": [application(), application(other)],
+                "AWS": [*mine, workload("x1", one, tag=other)],
+            }
+            self.assertTrue(scenario.at(hours, estate).ok)
+
+        for hours in (0, 4):
+            run(hours, workload("w1", one), kept)
+        # AWS lists w1 no more: no source gives a state at its site, so the site
+        # is not seen to be left and no drain is told.
+        for hours in (8, 12, 16):
+            run(hours, kept)
+        (row,) = [r for r in scenario.placement(12) if r["dog_tag_apm"] == APP]
+        self.assertEqual(json.loads(row["stated_sites"]), {"sites": [f"AWS|{two}"]})
+        self.assertEqual([r for r in scenario.rotations() if r["dog_tag_apm"] == APP], [])
+
+    def test_a_batch_of_costs_a_source_logged_is_no_batch_of_records(self) -> None:
+        one = "eu-west-1"
+        scenario = RotationScenario()
+        for hours in (0, 4):
+            scenario.run(hours, workload("w1", one))
+        # AWS's records were not synced; only its costs were.
+        for hours in (8, 12):
+            estate: Records = {"ServiceNow": [application()]}
+            self.assertTrue(scenario.at(hours, estate, finops={"AWS": []}).ok)
+            self.assertEqual(
+                [(r["site_id"], r["active_state"]) for r in scenario.placement(hours)],
+                [(one, "ACTIVE")],
+            )
+
+    def test_one_kept_at_a_destination_is_not_counted_active_there(self) -> None:
+        one, two = "eu-west-1", "eu-west-2"
+        scenario = RotationScenario()
+        scenario.run(0, workload("w1", one), workload("w2", two), workload("w3", two))
+        held = workload("w2", two, state="unknown")
+        scenario.run(4, workload("w1", one, state="stopped"), held, workload("w3", two))
+        (moved,) = scenario.rotations()
+        self.assertEqual((moved["from_site"], moved["to_site"]), (one, two))
+        self.assertEqual(moved["active_workload_count"], 1)
+        (signed,) = scenario.files.envelopes()
+        self.assertEqual(signed["content"]["rotations"][0]["active_workload_count"], 1)
+
+    def test_one_a_source_reads_active_and_none_gives_a_site_for_stays(self) -> None:
+        site = "eu-west-1"
+        item = snow(
+            "ec2",
+            "cmdb_ci_vm_instance",
+            runtime_bindings=["aws|i-w1"],
+            dog_tag_apm=APP,
+            active_state="ACTIVE",
+        )
+        first, second = workload("w1", site, "eu-west-1a"), workload("w3", site, "eu-west-1b")
+        # AWS lists w1 no more, for one batch or for good; the item bound to it has
+        # no location and still reads it active.
+        for back in (True, False):
+            scenario = RotationScenario()
+            for hours in (0, 4):
+                scenario.run(hours, first, second, item)
+            scenario.run(8, second, item)
+            for hours in (12, 16):
+                scenario.run(hours, *((first,) if back else ()), second, item)
+            self.assertEqual(
+                sorted(
+                    (r["source_system"], r["zone_id"], r["active_state"])
+                    for r in scenario.placement(8)
+                ),
+                [("AWS", "eu-west-1a", "ACTIVE"), ("AWS", "eu-west-1b", "ACTIVE")],
+            )
+            self.assertEqual(len(scenario.placement(16)), 2)
+            self.assertEqual(scenario.rotations(), [])
+            self.assertEqual(scenario.files.envelopes(), [])
+
+    def test_one_kept_without_a_site_is_kept_under_the_source_of_its_row(self) -> None:
+        one, two, other = "eu-west-1", "eu-west-2", "APM00002"
+
+        def item(**extra: Any) -> ResourceNode:
+            return snow(
+                "ec2",
+                "cmdb_ci_vm_instance",
+                runtime_bindings=["aws|i-w1"],
+                dog_tag_apm=APP,
+                active_state="ACTIVE",
+                **extra,
+            )
+
+        def run(scenario: RotationScenario, hours: int, *nodes: ResourceNode) -> None:
+            estate: Dict[str, List[object]] = {
+                "ServiceNow": [application(), application(other)],
+                "AWS": [workload("x1", one, "eu-west-1c", tag=other)],
+            }
+            for node in nodes:
+                estate[node.source].append(node)
+            self.assertTrue(scenario.at(hours, estate).ok)
+
+        def moved(scenario: RotationScenario) -> List[Tuple[str, Optional[str], Optional[str]]]:
+            return [
+                (r["rotation_type"], r["from_site"], r["to_site"])
+                for r in scenario.rotations()
+                if r["dog_tag_apm"] == APP
+            ]
+
+        # AWS lists w1 no more for a batch and then lists it in another region: a
+        # failover, told from the site its own row held.
+        scenario = RotationScenario()
+        for hours in (0, 4):
+            run(scenario, hours, workload("w1", one, "eu-west-1a"), item())
+        run(scenario, 8, item())
+        for hours in (12, 16):
+            run(scenario, hours, workload("w1", two, "eu-west-2a"), item())
+        self.assertEqual(moved(scenario), [("REGION_FAILOVER", one, two)])
+        # The item is given a location while AWS lists w1 no more: the CMDB reads
+        # it now, which is a change of source and no move.
+        scenario = RotationScenario()
+        for hours in (0, 4):
+            run(scenario, hours, workload("w1", one, "eu-west-1a"), item())
+        run(scenario, 8, item())
+        for hours in (12, 16):
+            run(scenario, hours, item(hosting_site="London DC1"))
+        self.assertEqual(moved(scenario), [])
+        self.assertEqual(scenario.files.envelopes(), [])
+
+    def test_one_no_source_gives_a_state_for_keeps_its_place_for_one_batch(self) -> None:
+        one, two = "eu-west-1", "eu-west-2"
+        # The item bound to w1 gives no state; with or without a site of its own.
+        for extra in ({}, {"hosting_site": "London DC1"}):
+            item = snow(
+                "ec2",
+                "cmdb_ci_vm_instance",
+                runtime_bindings=["aws|i-w1"],
+                dog_tag_apm=APP,
+                **extra,
+            )
+            idle = workload("w1s", one, state="stopped")
+            scenario = RotationScenario()
+            for hours in (0, 4):
+                scenario.run(hours, workload("w1", one), idle, workload("w2", two), item)
+            for hours in (8, 12):
+                scenario.run(hours, idle, workload("w2", two), item)
+            held = [r for r in scenario.placement(8) if r["active_state"] == "UNKNOWN"]
+            self.assertEqual([(r["source_system"], r["site_id"]) for r in held], [("AWS", one)])
+            self.assertEqual([r["site_id"] for r in scenario.placement(12)], [two])
+
+    def test_one_whose_site_another_source_gives_keeps_its_state_unsynced(self) -> None:
+        item = snow(
+            "vm6",
+            "cmdb_ci_vm_instance",
+            dog_tag_apm=APP,
+            hosting_site="London DC1",
+            runtime_bindings=["aws|i-w1"],
+        )
+        scenario = RotationScenario()
+        for hours in (0, 4):
+            scenario.run(hours, workload("w1", None), item)
+        # AWS, which gives the state, is not synced; the CMDB, which gives the site, is.
+        for hours in (8, 12):
+            self.assertTrue(scenario.at(hours, {"ServiceNow": [application(), item]}).ok)
+            self.assertEqual(
+                [
+                    (r["source_system"], r["site_id"], r["active_state"])
+                    for r in scenario.placement(hours)
+                ],
+                [("AWS", "London DC1", "ACTIVE")],
+            )
+
+    def test_one_of_a_source_that_was_not_synced_keeps_its_state(self) -> None:
+        one, two = "eu-west-1", "eu-west-2"
+        scenario = RotationScenario()
+        scenario.run(0, workload("w1", one))
+        scenario.run(4, workload("w1", two))
+        self.assertTrue(scenario.at(8, {"ServiceNow": [application()]}).ok)
+        self.assertEqual(
+            [(r["site_id"], r["active_state"]) for r in scenario.placement(8)], [(two, "ACTIVE")]
+        )
+        self.assertEqual(scenario.rotations()[0]["soak_duration_hours"], 4.0)
+
+    def test_one_a_merge_joined_a_row_of_unknown_state_to_keeps_no_place(self) -> None:
+        # The item was held where it was active; then bound to w1 while w1 cannot be
+        # read: the batch before holds two rows of the entity, so it keeps neither.
+        for record in ("ec2", "vm6"):
+            with self.subTest(record=record):
+                scenario = RotationScenario()
+                for hours, first, state, bound in (
+                    (0, "active", "ACTIVE", False),
+                    (4, "active", "UNKNOWN", False),
+                    (8, "unknown", "UNKNOWN", True),
+                ):
+                    item = vm_item(record, state, bound=bound)
+                    scenario.run(hours, workload("w1", "eu-west-1", state=first), item)
+                held = [(r["source_system"], r["active_state"]) for r in scenario.placement(4)]
+                self.assertIn(("ServiceNow", "UNKNOWN"), held)
+                self.assertEqual(scenario.placement(8), [])
+                self.assertEqual(scenario.moved(), [])
+
     def test_a_second_batch_of_unknown_state_in_a_row_takes_no_place(self) -> None:
         scenario = ComplianceScenario()
         other = "APM00002"
@@ -1538,6 +2076,68 @@ class TestMergedWorkloads(unittest.TestCase):
         ]
         self.assertEqual(sources, [{"ServiceNow"}, {"VMware"}, {"ServiceNow"}])
         self.assertEqual(scenario.moved(), [])
+
+    def test_a_change_of_source_beside_a_move_of_another_workload_reaches_nothing(self) -> None:
+        # The machine is read by another source, under another name of its site, in
+        # the batch another workload of the application moves: only that move is told.
+        bound = snow("vm7", "cmdb_ci_vm_instance", runtime_bindings=["vmware|vm-7"], **self.item)
+        guest = machine("vm-7", "cluster-a/esx-01.corp (host-11)")
+        for case, (first, then) in {
+            "connected": ((bound,), (bound, guest)),
+            "no longer listed": ((bound, guest), (bound,)),
+        }.items():
+            with self.subTest(case=case):
+                scenario = RotationScenario()
+                scenario.run(0, workload("w1", "eu-west-1"), *first)
+                scenario.run(4, workload("w1", "eu-west-2"), *then)
+                moved = [("REGION_FAILOVER", "eu-west-1", "eu-west-2")]
+                self.assertEqual(scenario.moved(), moved)
+
+        def server(site: str) -> ResourceNode:
+            return snow(
+                "srv2", "cmdb_ci_server", dog_tag_apm=APP, active_state="ACTIVE", hosting_site=site
+            )
+
+        # An application only the CMDB placed: one item now read by vCenter, one moved.
+        scenario = RotationScenario()
+        scenario.run(0, bound, server("Paris DC"))
+        scenario.run(4, bound, server("Frankfurt DC"), guest)
+        moved = [("DATACENTER_SWITCHOVER", "Paris DC", "Frankfurt DC")]
+        self.assertEqual(scenario.moved(), moved)
+
+    def test_a_site_only_a_change_of_source_reaches_is_none_when_the_rest_stop(self) -> None:
+        # Every other workload stops, and the machine still running is read by vCenter
+        # under its own name of the datacenter: the application went nowhere.
+        bound = snow("vm7", "cmdb_ci_vm_instance", runtime_bindings=["vmware|vm-7"], **self.item)
+        guest = machine("vm-7", "cluster-a/esx-01.corp (host-11)")
+
+        def server(state: str) -> ResourceNode:
+            return snow(
+                "srv2",
+                "cmdb_ci_server",
+                dog_tag_apm=APP,
+                active_state=state,
+                hosting_site="London DC1",
+            )
+
+        scenario = RotationScenario()
+        scenario.run(0, workload("w1", "eu-west-1"), bound, server("ACTIVE"))
+        scenario.run(
+            4, workload("w1", "eu-west-1", state="stopped"), bound, server("STOPPED"), guest
+        )
+        self.assertEqual({r["site_id"] for r in scenario.placement(4)}, {"DC1"})
+        self.assertEqual(scenario.moved(), [])
+
+    def test_a_change_of_source_beside_a_move_of_another_cluster_reaches_none(self) -> None:
+        item = {**self.item, "hosting_site": "DC1"}
+        bound = snow("vm2", "cmdb_ci_vm_instance", runtime_bindings=["vmware|vm-2"], **item)
+        scenario = RotationScenario()
+        scenario.run(0, machine("vm-1", "cl-a/esx-1 (host-1)"), bound)
+        scenario.run(
+            4, machine("vm-1", "cl-c/esx-5 (host-5)"), machine("vm-2", "cl-b/esx-3 (host-3)"), bound
+        )
+        moved = [(r["rotation_type"], r["from_unit"], r["to_unit"]) for r in scenario.rotations()]
+        self.assertEqual(moved, [("ZONE_ROTATION", "cl-a", "cl-c")])
 
     def test_a_move_the_same_source_reads_in_the_batch_of_a_merge_is_told(self) -> None:
         for record in ("ec2", "vm6"):
@@ -1908,6 +2508,14 @@ class TestEnvelope(unittest.TestCase):
             self.assertEqual(row["evidence_sha256"], by_envelope[row["evidence_id"]]["sha256"])
 
 
+class TestSigningWithoutAStore(unittest.TestCase):
+    def test_an_envelope_is_refused_rather_than_written_nowhere(self) -> None:
+        scenario = RotationScenario()
+        scenario.store = None
+        with self.assertRaises(IntegrationError):
+            scenario.ledger()._sign({"run_id": "b1"}, [], [])
+
+
 class TestRetentionAndRepointing(unittest.TestCase):
     def test_only_rows_older_than_the_rotation_retention_are_deleted(self) -> None:
         scenario = RotationScenario(bounds=RotationBounds(retention_days=365))
@@ -2060,10 +2668,14 @@ class TestRetentionAndRepointing(unittest.TestCase):
 # --- The views, the findings and the metric view --------------------------
 
 
+# Read once: a run that crosses the hour still places and expects the same batches.
+_NOW = datetime.now(timezone.utc)
+
+
 def ago(days: float, hours: float = 0) -> float:
     """The hour of a batch ``days`` before today: the compliance view counts its
     days from the current date, so its batches are placed against the real one."""
-    since = (datetime.now(timezone.utc) - START).total_seconds() / 3600
+    since = (_NOW - START).total_seconds() / 3600
     return float(int(since - days * 24 + hours))
 
 
@@ -2176,6 +2788,21 @@ class TestComplianceAndFindings(unittest.TestCase):
         self.assertNotEqual(
             comments["active_workload_count"], ledger.COLUMN_COMMENTS["active_workload_count"]
         )
+
+    def test_a_site_a_cloud_source_places_is_a_region_whatever_else_places_it(self) -> None:
+        scenario = ComplianceScenario()
+        item = snow(
+            "s9", "cmdb_ci_server", dog_tag_apm=APP, active_state="ACTIVE", hosting_site="eu-west-1"
+        )
+        for hours in (0, 4):
+            records: Records = {
+                "ServiceNow": [application(), item],
+                "AWS": [workload("w1", "eu-west-1")],
+            }
+            self.assertTrue(scenario.at(hours, records).ok)
+        self.assertEqual({r["site_kind"] for r in scenario.placement(4)}, {"REGION", "DATACENTER"})
+        row = scenario.compliance()[APP]
+        self.assertEqual((row["active_sites"], row["active_site_kind"]), ("eu-west-1", "REGION"))
 
     def test_each_status_is_the_first_that_applies(self) -> None:
         self.assertEqual(

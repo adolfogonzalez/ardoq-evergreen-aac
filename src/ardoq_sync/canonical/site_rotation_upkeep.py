@@ -5,14 +5,15 @@ rotation, which each batch confirms or freezes; the enterprise IDs a row names,
 which follow a merge to its survivor; and the retention, which removes what is
 older than ``CANONICAL_ROTATION_RETENTION_DAYS`` and keeps what the compliance view
 counts from. The batch statements tell which batches are placed and finished and
-which rotations were recorded. ``moved_to`` and ``staged`` tell where a batch moved
-an application and which of its drains go on a rotation recorded before; ``soaks``
-tells which soaks a batch confirms and which it freezes. They read and write nothing.
+which rotations were recorded. ``recorded_moves`` tells where a batch moved each
+application and which moves it has yet to write, ``parts`` how they are split;
+``soaks`` tells which soaks a batch confirms and which it freezes. They read and write nothing.
 
 Statement text is built only from constants; every value is a named parameter.
 """
 
-from typing import Any, Dict, FrozenSet, List, Mapping, Sequence, Set, Tuple
+from itertools import groupby
+from typing import AbstractSet, Any, Dict, FrozenSet, List, Mapping, Sequence, Set, Tuple
 
 from ardoq_sync.canonical import site_rotation_views as v
 from ardoq_sync.canonical.ai_governance import sql_list
@@ -25,6 +26,45 @@ from ardoq_sync.canonical.site_rotation_moves import (
     Moved,
     Placed,
 )
+
+# The level of the moves a batch recorded for an application and the members they
+# reached.
+Told = Tuple[int, Set[Member]]
+LEDGER_COLUMN_COMMENTS: Mapping[str, str] = {
+    "placement_id": "The row: a digest of its batch, application, workload, site, zone and host.",
+    "batch_id": "The sync run in which the placement or the rotation was observed.",
+    "observed_at": "When that run started, in UTC.",
+    "dog_tag_apm": "The application, by its APMnnnnn.",
+    "app_enterprise_entity_id": "The Business Application entity of the application.",
+    "workload_enterprise_entity_id": "The entity of the active workload.",
+    "source_system": (
+        "The source that said the workload is active, or for one kept where its own row of "
+        "the run before placed it, the source of that row."
+    ),
+    "active_state": (
+        "ACTIVE, or UNKNOWN for a workload whose state the run could not read, or that its "
+        "source lists no more, and that was "
+        "active in the run before: it keeps the source, site, zone and host of its own row "
+        "of that run and confirms no soak."
+    ),
+    "site_id": "The region or datacenter the workload is active in.",
+    "site_kind": "REGION when a cloud source supplied the state, DATACENTER otherwise.",
+    "zone_id": (
+        "The availability zone of a cloud workload, or the cluster of a VMware workload, "
+        "as the source of its unit gives it. Empty for any other."
+    ),
+    "esxi_host_id": "The ESXi host of a VMware workload, by its ID. Empty for any other.",
+    "esxi_host_name": "The ESXi host of a VMware workload, by its name. Empty for any other.",
+    "stated_sites": (
+        "Each source and site that gave a known state, active or not, for a workload of the "
+        'application in the run, as {"sites": ["<source>|<site>", ...]}.'
+    ),
+    "reconciled_at": "When a merge last re-pointed the row to a surviving entity.",
+    "original_workload_enterprise_entity_id": (
+        "The entity of the workload when the row was written. A merge never re-points it, "
+        "so a row of another entity is never the place a workload of unknown state keeps."
+    ),
+}
 
 # The columns of a rotation row that the placement ledger does not share.
 ROTATION_COLUMN_COMMENTS: Mapping[str, str] = {
@@ -40,9 +80,13 @@ ROTATION_COLUMN_COMMENTS: Mapping[str, str] = {
     "from_unit": "The zone or the host they left. Empty for a move between sites.",
     "to_unit": "The zone or the host they became active in. Empty for a move between sites.",
     "prior_batch_id": "The earlier run whose placement this one was compared with.",
-    "active_workload_count": "Active workloads at the destination when the move was observed.",
+    "active_workload_count": (
+        "Workloads read active at the destination when the move was observed; one kept there "
+        "while its state was unknown is not counted."
+    ),
     "last_confirmed_at": (
-        "The last run in which a workload of known state kept the destination active."
+        "The run that observed the move, then the last later run in which a workload of known "
+        "state kept the destination active."
     ),
     "soak_duration_hours": (
         "Hours between the observation and the last confirmation. A run in which the "
@@ -186,14 +230,13 @@ def destination(level: int, site: Any, unit: Any) -> Member:
     return (str(site),) if level == 0 else (str(site), str(unit))
 
 
-def moved_to(level: int, rows: Sequence[Mapping[str, Any]], cur: Placed, prev: Placed) -> Moved:
-    """``level``, where the moves ``rows`` hold took the application, and whether
-    they were drains: their destinations, or after a drain every member it is still
-    active in."""
-    reached = frozenset(destination(level, row["to_site"], row["to_unit"]) for row in rows)
+def moved_to(level: int, reached: AbstractSet[Member], cur: Placed, prev: Placed) -> Moved:
+    """``level``, where the moves that reached ``reached`` took the application, and
+    whether they were drains: their destinations, or after a drain every member it
+    is still active in."""
     if reached <= prev.levels[level].keys():
         return level, frozenset(cur.levels[level]), True
-    return level, reached, False
+    return level, frozenset(reached), False
 
 
 def staged(
@@ -212,18 +255,76 @@ def staged(
     )
 
 
-def told(rows: Sequence[Sequence[Any]], run_id: str) -> Set[Tuple[str, int, bool, Member]]:
-    """What the moves batch ``run_id`` recorded left and reached, by application and
-    level, from ``RECORDED`` rows: a drain is named by the member it left, any other
-    move by the one it reached, so a move the batch finds again after a merge or a
-    change of source gave it another other end is the one it recorded."""
-    out: Set[Tuple[str, int, bool, Member]] = set()
+def told(rows: Sequence[Sequence[Any]], run_id: str) -> Dict[str, Told]:
+    """The moves batch ``run_id`` recorded, by application, from ``RECORDED`` rows:
+    their level and the members they reached. A batch moves an application at one
+    level."""
+    out: Dict[str, Told] = {}
     for row in rows:
         if str(row[1]) == run_id:
             level = v.ROTATION_LEVELS[str(row[3])]
-            out.add((str(row[2]), level, False, destination(level, row[4], row[5])))
-            out.add((str(row[2]), level, True, destination(level, row[6], row[7])))
+            out.setdefault(str(row[2]), (level, set()))[1].add(destination(level, row[6], row[7]))
     return out
+
+
+def recorded_moves(
+    found: Mapping[str, Tuple[int, List[Dict[str, Any]]]],
+    near: Mapping[str, Sequence[Sequence[Any]]],
+    run_id: str,
+    cur: Mapping[str, Placed],
+    prev: Mapping[str, Placed],
+) -> Tuple[Dict[str, Moved], List[Dict[str, Any]]]:
+    """Where batch ``run_id`` moved each application, and the moves it has yet to
+    write. ``found`` are the moves it finds now, by application with their level;
+    ``near`` the rows of ``RECORDED``, by application.
+
+    The rows of an application are written together, so one the batch recorded a
+    move for has them all: finished again, the batch writes it no other, and the
+    move it recorded stands, for its soaks too, whatever a merge or a change of
+    source since makes of the placement, another other end, another level or no
+    move at all."""
+    done = told([row for rows in near.values() for row in rows], run_id)
+    recorded = {str(row[0]) for rows in near.values() for row in rows}
+    levels: Dict[str, Moved] = {}
+    new: List[Dict[str, Any]] = []
+    for dog_tag in sorted(set(found) | set(done)):
+        now, before = cur.get(dog_tag), prev.get(dog_tag)
+        if now is None or before is None:
+            continue
+        if dog_tag in done:
+            levels[dog_tag] = moved_to(*done[dog_tag], now, before)
+            continue
+        level, rows = found[dog_tag]
+        targets = [destination(level, row["to_site"], row["to_unit"]) for row in rows]
+        levels[dog_tag] = moved_to(level, set(targets), now, before)
+        going = staged(level, near.get(dog_tag, []), now, before)
+        for row, target in zip(rows, targets, strict=True):
+            origin = destination(level, row["from_site"], row["from_unit"])
+            drain = target in before.levels[level]
+            if row["rotation_id"] not in recorded and not (drain and origin in going):
+                new.append(row)
+    return levels, new
+
+
+def parts(
+    new: Sequence[Dict[str, Any]], frozen: Sequence[Dict[str, Any]], size: int
+) -> List[Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]]:
+    """The moves and the frozen soaks of a batch, split so that one envelope and one
+    statement carry about ``size`` rows of each. The moves of an application are
+    never split, so they are written together or not at all: an application with
+    more than ``size`` has a part of its own."""
+    packs: List[List[Dict[str, Any]]] = []
+    for _, group in groupby(new, key=lambda row: str(row["dog_tag_apm"])):
+        rows = list(group)
+        if packs and len(packs[-1]) + len(rows) <= size:
+            packs[-1].extend(rows)
+        else:
+            packs.append(rows)
+    ends = [list(frozen[i : i + size]) for i in range(0, len(frozen), size)]
+    return [
+        (packs[i] if i < len(packs) else [], ends[i] if i < len(ends) else [])
+        for i in range(max(len(packs), len(ends)))
+    ]
 
 
 def soaks(

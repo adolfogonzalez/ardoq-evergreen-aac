@@ -171,6 +171,7 @@ class _Poller:
     never retried."""
 
     def __init__(self, job_id: str) -> None:
+        self._log = logging.getLogger(f"{__name__}._Poller")
         self.job_id = job_id
         self.failures = 0
 
@@ -184,7 +185,7 @@ class _Poller:
             self.failures += 1
             if self.failures >= MAX_CONSECUTIVE_POLL_FAILURES:
                 raise
-            logger.warning(
+            self._log.warning(
                 "Job %s: poll %d of %d failed, retrying: %s",
                 self.job_id,
                 self.failures,

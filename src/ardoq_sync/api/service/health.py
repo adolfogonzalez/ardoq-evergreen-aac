@@ -26,7 +26,6 @@ READY_TIMEOUT_SECONDS = 2.0
 READY_CACHE_SECONDS = 1.0
 
 router = APIRouter(tags=["health"])
-_log = logging.getLogger(__name__)
 _NO_STORE = {"Cache-Control": "no-store"}
 
 
@@ -40,6 +39,7 @@ class StoreProbe:
     that arrive while a ping runs wait for it rather than send their own."""
 
     def __init__(self) -> None:
+        self._log = logging.getLogger(f"{__name__}.StoreProbe")
         self._lock = asyncio.Lock()
         self._checked_at: Optional[float] = None
         self._ok = False
@@ -55,7 +55,9 @@ class StoreProbe:
                 await asyncio.wait_for(ping(), READY_TIMEOUT_SECONDS)
                 self._ok = True
             except Exception as e:
-                _log.warning("Readiness: idempotency store unavailable: %s", sanitize_for_log(e))
+                self._log.warning(
+                    "Readiness: idempotency store unavailable: %s", sanitize_for_log(e)
+                )
                 self._ok = False
             self._checked_at = time.monotonic()
             return self._ok

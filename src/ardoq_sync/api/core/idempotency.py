@@ -560,7 +560,11 @@ class IdempotencyMiddleware:
                     nonlocal attempted_complete
                     try:
                         recovered = await typed_hook()
-                    except Exception:
+                    except Exception as e:
+                        # The request is failing already; its key is released below.
+                        self._log.warning(
+                            "Could not recover a committed response: %s", sanitize_for_log(e)
+                        )
                         return
                     if (
                         not isinstance(recovered, StoredResponse)

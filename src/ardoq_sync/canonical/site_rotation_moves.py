@@ -3,7 +3,8 @@
 An application's placement in a batch is three sets, each member with the
 workloads it holds: its sites, its zones by site and its ESXi hosts by site; with
 each source and site that gave a known state, active or not, for any of its
-workloads. A workload whose state the batch could not read keeps the site, zone
+workloads. A workload whose state the batch could not read, one its source is
+synced and lists no more included, keeps the site, zone
 and host of its own row in the ledger's newest earlier batch, where it was active,
 for that batch only, so an unknown state is no move; one that has a row there a
 merge re-pointed, or none of its own, keeps none. A change of the source that
@@ -34,6 +35,7 @@ from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set,
 
 from ardoq_sync.canonical import site_rotation_views as v
 from ardoq_sync.canonical.ai_governance import sql_list
+from ardoq_sync.canonical.cleanse_tables import KIND_RECORDS
 from ardoq_sync.canonical.layout import ACTIVE
 from ardoq_sync.canonical.redirects import REDIRECTS
 from ardoq_sync.csdm import BUSINESS_APPLICATION, UNKNOWN
@@ -74,38 +76,6 @@ MOVE_NAMES: Tuple[str, ...] = (
 )
 NO_MOVE = len(v.ROTATION_LEVELS)
 
-LEDGER_COLUMN_COMMENTS: Mapping[str, str] = {
-    "placement_id": "The row: a digest of its batch, application, workload, site, zone and host.",
-    "batch_id": "The sync run in which the placement or the rotation was observed.",
-    "observed_at": "When that run started, in UTC.",
-    "dog_tag_apm": "The application, by its APMnnnnn.",
-    "app_enterprise_entity_id": "The Business Application entity of the application.",
-    "workload_enterprise_entity_id": "The entity of the active workload.",
-    "source_system": "The source that said the workload is active.",
-    "active_state": (
-        "ACTIVE, or UNKNOWN for a workload whose state the run could not read and that was "
-        "active in the run before: it keeps the source, site, zone and host of its own row "
-        "of that run and confirms no soak."
-    ),
-    "site_id": "The region or datacenter the workload is active in.",
-    "site_kind": "REGION when a cloud source supplied the state, DATACENTER otherwise.",
-    "zone_id": (
-        "The availability zone of a cloud workload, or the cluster of a VMware workload, "
-        "as the source of its unit gives it. Empty for any other."
-    ),
-    "esxi_host_id": "The ESXi host of a VMware workload, by its ID. Empty for any other.",
-    "esxi_host_name": "The ESXi host of a VMware workload, by its name. Empty for any other.",
-    "stated_sites": (
-        "Each source and site that gave a known state, active or not, for a workload of the "
-        'application in the run, as {"sites": ["<source>|<site>", ...]}.'
-    ),
-    "reconciled_at": "When a merge last re-pointed the row to a surviving entity.",
-    "original_workload_enterprise_entity_id": (
-        "The entity of the workload when the row was written. A merge never re-points it, "
-        "so a row of another entity is never the place a workload of unknown state keeps."
-    ),
-}
-
 AT = "CAST(:observed_at AS TIMESTAMP)"
 
 
@@ -114,6 +84,23 @@ def _source(alias: str, attribute: str = v.ACTIVE_STATE) -> str:
 
 
 _SOURCE = _source("w")
+# The entities, each with the state the batch read: not known for one the source of
+# its state logged a later batch of records than the last that held a record of it
+# from that source, since that source listed it no more, whatever another source
+# lists; nor for one no source gives a state. A source that failed or was not synced
+# logged none, so its entities keep theirs.
+_STATE = "read_state"
+_READ = (
+    f"(SELECT e.*, CASE WHEN x.seen < g.latest THEN '{UNKNOWN}' "  # noqa: S608
+    f"ELSE coalesce(e.{v.ACTIVE_STATE}, '{UNKNOWN}') END AS {_STATE} "
+    "FROM IDENTIFIER(:canonical) e LEFT JOIN ("
+    "SELECT enterprise_entity_id, source_system, max(last_seen_batch_id) AS seen "
+    "FROM IDENTIFIER(:xref) GROUP BY enterprise_entity_id, source_system) x "
+    f"ON x.enterprise_entity_id = e.enterprise_entity_id AND x.source_system = {_source('e')} "
+    "LEFT JOIN (SELECT source_system, max(_ingest_batch_id) AS latest "
+    f"FROM IDENTIFIER(:batch_log) WHERE kind = '{KIND_RECORDS}' GROUP BY source_system) g "
+    f"ON g.source_system = {_source('e')})"
+)
 # The zone and the host are read from the unit only as the source of the unit gives
 # it: a rack or a host name another source supplied is no zone.
 _UNIT = _source("w", v.HOSTING_UNIT)
@@ -131,7 +118,7 @@ _NOW: Mapping[str, str] = {
     "app_enterprise_entity_id": "a.app_enterprise_entity_id",
     "workload_enterprise_entity_id": "w.enterprise_entity_id",
     "source_system": _SOURCE,
-    "active_state": f"w.{v.ACTIVE_STATE}",
+    "active_state": f"w.{_STATE}",
     "site_id": f"w.{v.HOSTING_SITE}",
     "site_kind": (
         f"CASE WHEN {_SOURCE} IN ({sql_list(v.REGION_SOURCES)}) "
@@ -156,26 +143,27 @@ _NOW: Mapping[str, str] = {
     "reconciled_at": "CAST(NULL AS TIMESTAMP)",
     "original_workload_enterprise_entity_id": "w.enterprise_entity_id",
 }
-# Where a workload whose state is unknown is placed: where it was held.
+# Where a workload whose state is unknown is placed: where it was held. One a
+# source reads active and none gives a site for stays there too, under the source
+# of that row: the source that gave its site lists it no more, and it has not
+# moved; under the name of the source that reads it now, its return elsewhere
+# would be a change of source and a site that source names later a move.
 _HELD_PLACE = ("source_system", "site_id", "site_kind", "zone_id", "esxi_host_id", "esxi_host_name")
+_NOWHERE = f"w.{_STATE} = '{UNKNOWN}' OR w.{v.HOSTING_SITE} IS NULL"
 _PLACED: Mapping[str, str] = {
-    name: f"CASE WHEN w.{v.ACTIVE_STATE} = '{UNKNOWN}' THEN k.{name} ELSE {held} END"
-    if name in _HELD_PLACE
-    else held
+    name: f"CASE WHEN {_NOWHERE} THEN k.{name} ELSE {held} END" if name in _HELD_PLACE else held
     for name, held in _NOW.items()
 }
 _APPLICATIONS = v.applications("IDENTIFIER(:canonical)")
-_WORKLOAD = (
-    f"record_status = '{ACTIVE}' AND {{0}}.{v.HOSTING_SITE} IS NOT NULL "
-    f"AND NOT ({{0}}.csdm_class <=> '{BUSINESS_APPLICATION}')"
-)
+_CURRENT = f"record_status = '{ACTIVE}' AND NOT ({{0}}.csdm_class <=> '{BUSINESS_APPLICATION}')"
+_WORKLOAD = f"{_CURRENT} AND {{0}}.{v.HOSTING_SITE} IS NOT NULL"
 # What the batch could see of each application: the sources and sites of its
 # workloads with a known state.
 _STATED = (
     "SELECT s.dog_tag_apm, to_json(named_struct('sites', array_sort(collect_set("  # noqa: S608
     f"concat_ws('|', coalesce({_source('s')}, ''), s.{v.HOSTING_SITE}))))) AS stated_sites "
-    f"FROM IDENTIFIER(:canonical) s WHERE s.{_WORKLOAD.format('s')} "
-    f"AND s.{v.ACTIVE_STATE} <> '{UNKNOWN}' AND s.dog_tag_apm IS NOT NULL GROUP BY s.dog_tag_apm"
+    f"FROM {_READ} s WHERE s.{_WORKLOAD.format('s')} "
+    f"AND s.{_STATE} <> '{UNKNOWN}' AND s.dog_tag_apm IS NOT NULL GROUP BY s.dog_tag_apm"
 )
 RETAIN_AFTER = "CAST(:rotation_retain_after AS TIMESTAMP)"
 # The rows of the last earlier batch that holds each application, within the
@@ -187,31 +175,34 @@ _BEFORE = (
     "ON l.dog_tag_apm = b.dog_tag_apm AND l.observed_at = b.observed_at"
 )
 # The workloads each application held active in that batch, when it is the newest
-# the ledger holds, as the entities they are now: each that had one row there, its
-# own, which no merge re-pointed and which names no entity a merge retired since.
+# the ledger holds, as the entities they are now: each that had one row there of any
+# state, its own, which no merge re-pointed and which names no entity a merge
+# retired since.
 _SURVIVOR = "coalesce(kr.surviving_enterprise_id, kb.workload_enterprise_entity_id)"
 _HELD_BEFORE = (
     f"SELECT h.* FROM (SELECT kb.dog_tag_apm, {_SURVIVOR} AS workload, "  # noqa: S608
     + ", ".join(f"kb.{name}" for name in _HELD_PLACE)
     + f", count(1) OVER (PARTITION BY kb.dog_tag_apm, {_SURVIVOR}) AS n, "  # noqa: S608
-    f"kb.original_workload_enterprise_entity_id <=> {_SURVIVOR} AS own "
-    f"FROM ({_BEFORE}) kb LEFT JOIN ({REDIRECTS}) kr "
+    f"kb.original_workload_enterprise_entity_id <=> {_SURVIVOR} AS own, "
+    f"kb.active_state FROM ({_BEFORE}) kb LEFT JOIN ({REDIRECTS}) kr "
     "ON kr.retired_enterprise_id = kb.workload_enterprise_entity_id "
-    f"WHERE kb.active_state = '{ACTIVE}' AND kb.observed_at = (SELECT max(observed_at) "
-    f"FROM IDENTIFIER(:placement) WHERE observed_at < {AT})) h WHERE h.n = 1 AND h.own"
+    "WHERE kb.observed_at = (SELECT max(observed_at) "
+    f"FROM IDENTIFIER(:placement) WHERE observed_at < {AT})) h "
+    f"WHERE h.n = 1 AND h.own AND h.active_state = '{ACTIVE}'"
 )
-# The current, active workloads of each application, and those whose state is not
-# known that it held active in that batch, where it held them: never the
-# application itself.
+# The current, active workloads of each application, and those whose state or
+# site is not known that it held active in that batch, where it held them: never
+# the application itself.
 _WORKLOADS = (
     "SELECT "  # noqa: S608
     + ", ".join(f"{_PLACED[name]} AS {name}" for name in PLACEMENT_NAMES[1:])
-    + f" FROM IDENTIFIER(:canonical) w JOIN ({_APPLICATIONS}) a "
+    + f" FROM {_READ} w JOIN ({_APPLICATIONS}) a "
     f"ON a.dog_tag_apm = w.dog_tag_apm LEFT JOIN ({_STATED}) c "
     f"ON c.dog_tag_apm = w.dog_tag_apm LEFT JOIN ({_HELD_BEFORE}) k "
     "ON k.dog_tag_apm = w.dog_tag_apm AND k.workload = w.enterprise_entity_id "
-    f"WHERE w.{_WORKLOAD.format('w')} AND (w.{v.ACTIVE_STATE} = '{ACTIVE}' "
-    f"OR (w.{v.ACTIVE_STATE} = '{UNKNOWN}' AND k.workload IS NOT NULL))"
+    f"WHERE w.{_CURRENT.format('w')} AND ((w.{_STATE} = '{ACTIVE}' "
+    f"AND w.{v.HOSTING_SITE} IS NOT NULL) OR (w.{_STATE} IN ('{ACTIVE}', '{UNKNOWN}') "
+    "AND k.workload IS NOT NULL))"
 )
 _PLACEMENT_ID = (
     "sha2(concat_ws('|', p.batch_id, p.dog_tag_apm, p.workload_enterprise_entity_id, p.site_id, "
@@ -341,10 +332,11 @@ def changes(cur: Placed, prev: Placed, level: int) -> List[Tuple[Member, Member]
     """The moves between the sets of ``level``, as (from, to). Below the sites, only
     the sites active in both are compared. A member that left counts when it is
     seen to (``_seen``); a new member counts when it is seen to, or when every
-    earlier member left and one that left counts. A new member is a move to it, from
-    the member that left with the most workloads, else from the earlier member with
-    the most. With no new member, each that left is a move to the earlier member with
-    the most that remains. Either set empty is no move: there is nothing to compare."""
+    earlier member is seen to have left and it holds a workload the other batch
+    holds as no other source read it. A new member is a move to it, from the member
+    that left with the most workloads, else from the earlier member with the most.
+    With no new member, each that left is a move to the earlier member with the most
+    that remains. Either set empty is no move: there is nothing to compare."""
     shared = {member[0] for member in cur.levels[0]} & {member[0] for member in prev.levels[0]}
     now, before = (
         {member: n for member, n in app.levels[level].items() if not level or member[0] in shared}
@@ -354,15 +346,18 @@ def changes(cur: Placed, prev: Placed, level: int) -> List[Tuple[Member, Member]
         return []
     gone = {m: n for m, n in before.items() if m not in now and _seen(prev, level, m, cur)}
     kept = {m: n for m, n in now.items() if m in before}
+    # A member only a change of source left or reached was neither left nor reached.
+    left = len(gone) == len(before)
     new = sorted(
         m
         for m in now
-        if m not in before and (_seen(cur, level, m, prev) or bool(gone and not kept))
+        if m not in before
+        and (_seen(cur, level, m, prev) or (left and cur.clean[level].get(m, 0) > 0))
     )
     if new:
         origin = _most(gone or before)
         return [(origin, member) for member in new]
-    return [(member, _most(kept)) for member in sorted(gone)]
+    return [(member, _most(kept)) for member in sorted(gone)] if kept else []
 
 
 def moves(
@@ -383,7 +378,7 @@ def moves(
             units = (origin[1], target[1]) if level else (None, None)
             identity = (dog_tag, rotation, origin[0], units[0], target[0], units[1], prev.batch)
             digest = hashlib.sha256(json.dumps(identity).encode("utf-8")).hexdigest()
-            count = cur.levels[level][target]
+            count = cur.sure[level].get(target, 0)
             where = (origin[0], target[0], *units, kind, prev.batch, count)
             values = (digest, rotation, dog_tag, cur.entity, *where, min_soak_hours)
             out.append(dict(zip(MOVE_NAMES, values, strict=True)))

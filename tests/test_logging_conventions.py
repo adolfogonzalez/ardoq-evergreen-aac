@@ -16,7 +16,7 @@ LOG_METHODS = {"debug", "info", "warning", "error", "critical", "exception"}
 EXCEPTION_NAMES = {"e", "err", "error", "exc"}
 _LOGGER_TARGET = re.compile(r"(_log|logger|log)$")
 _AUDIT_TARGET = re.compile(r"(_audit|audit)$")
-_CLASS_LOGGER = re.compile(r"f['\"]\{__name__\}\.[A-Z]\w*['\"]")
+_CLASS_LOGGER = re.compile(r"f['\"]\{__name__\}\._*[A-Z]\w*['\"]")
 _AUDIT_EVENT = re.compile(r"[a-z_]+(\.([a-z_]+|<\w+>))+")
 # Explicit name: under `python -m ardoq_sync.main`, __name__ is "__main__".
 _ALLOWED_LOGGER_ARGS = {
@@ -47,6 +47,20 @@ def _log_calls():
             and node.args
         ):
             yield path, node
+
+
+_ROOT_LOGGERS = frozenset(
+    {"logging", "logging.root", "logging.getLogger()", "logging.getLogger(None)"}
+)
+
+
+def _is_root_logger_call(node: ast.Call) -> bool:
+    """A log call on the ``logging`` module or on the root logger it hands out."""
+    return (
+        isinstance(node.func, ast.Attribute)
+        and node.func.attr in LOG_METHODS | {"log"}
+        and ast.unparse(node.func.value) in _ROOT_LOGGERS
+    )
 
 
 def _is_logger(target: ast.expr) -> bool:
@@ -158,6 +172,49 @@ def _prebuilt_templates(function: ast.AST) -> List[int]:
     return lines
 
 
+def _module_loggers(tree: ast.Module) -> Set[str]:
+    """The names a module binds to a logger at its top level."""
+    names: Set[str] = set()
+    for node in tree.body:
+        targets = node.targets if isinstance(node, ast.Assign) else []
+        if isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+        value = getattr(node, "value", None)
+        if isinstance(value, ast.Call) and ast.unparse(value.func) == "logging.getLogger":
+            names |= {target.id for target in targets if isinstance(target, ast.Name)}
+    return names
+
+
+def _foreign_class_loggers(tree: ast.Module) -> List[Tuple[int, str]]:
+    """(line, class) of each place a class reads its module's logger, under any
+    name it gives it, or gets a logger named after neither itself nor the audit
+    trail. A logger a class is handed by the one that owns it is not seen here."""
+    module = _module_loggers(tree)
+    found: List[Tuple[int, str]] = []
+    for cls in (node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)):
+        own = f"f'{{__name__}}.{cls.name}'"
+        inner = {
+            node
+            for child in cls.body
+            if isinstance(child, ast.ClassDef)
+            for node in ast.walk(child)
+        }
+        for node in ast.walk(cls):
+            if node in inner:
+                continue
+            if isinstance(node, ast.Name) and node.id in module:
+                found.append((node.lineno, cls.name))
+            elif (
+                isinstance(node, ast.Call)
+                and ast.unparse(node.func) == "logging.getLogger"
+                and node.args
+            ):
+                arg = ast.unparse(node.args[0])
+                if arg != own and arg != "AUDIT_LOG_NAME" and "type(self)" not in arg:
+                    found.append((node.lineno, cls.name))
+    return sorted(found)
+
+
 def _interpolates_exception(value: ast.expr, names: Set[str]) -> bool:
     return isinstance(value, ast.JoinedStr) and any(
         isinstance(part, ast.FormattedValue)
@@ -181,6 +238,35 @@ class LoggingConventionsTest(unittest.TestCase):
             ):
                 offenders.append(f"{path}:{node.lineno} {arg}")
         self.assertEqual(offenders, [])
+
+    def test_nothing_logs_through_the_root_logger(self) -> None:
+        # logging.error(...) names no module or class and no check above sees it.
+        offenders = [
+            f"{path}:{node.lineno}" for path, node in _calls() if _is_root_logger_call(node)
+        ]
+        self.assertEqual(offenders, [], "Log through a named logger, never logging.<level>().")
+
+    def test_a_call_on_the_root_logger_is_caught(self) -> None:
+        tree = ast.parse(
+            "logging.error('Failed.')\n"
+            "logging.getLogger(__name__).info('Ran.')\n"
+            "logging.getLogger().error('Failed.')\n"
+            "logging.root.warning('Late.')\n"
+            "logging.getLogger(None).log(40, 'Failed.')\n"
+            "logging.getLogger().addHandler(handler)\n"
+        )
+        calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
+        self.assertEqual(
+            sorted({node.lineno for node in calls if _is_root_logger_call(node)}), [1, 3, 4, 5]
+        )
+
+    def test_a_class_logs_through_a_logger_named_after_it(self) -> None:
+        offenders = [
+            f"{path.relative_to(REPO_ROOT)}:{line} {name}"
+            for path in _source_files()
+            for line, name in _foreign_class_loggers(ast.parse(path.read_text(encoding="utf-8")))
+        ]
+        self.assertEqual(offenders, [], "Log through logging.getLogger(f'{__name__}.ClassName').")
 
     def test_messages_use_percent_style_arguments(self):
         offenders = [
@@ -265,6 +351,28 @@ def _function(source: str) -> ast.AST:
 
 
 class TheChecksCatchWhatTheyClaim(unittest.TestCase):
+    def test_a_class_logging_through_another_logger_is_caught(self) -> None:
+        tree = ast.parse(
+            "logger = logging.getLogger(__name__)\n"
+            "class Ledger:\n"
+            "    def __init__(self):\n"
+            "        self._log = logging.getLogger(f'{__name__}.Ledger')\n"
+            "        self._other = logging.getLogger(__name__)\n"
+            "    def run(self):\n"
+            "        logger.info('Ran.')\n"
+            "        self._log.info('Ran.')\n"
+            "def run():\n"
+            "    logger.info('Ran.')\n"
+            "class Alias:\n"
+            "    def __init__(self):\n"
+            "        self._log = logger\n"
+            "    def run(self):\n"
+            "        self._log.info('Ran.')\n"
+        )
+        self.assertEqual(
+            _foreign_class_loggers(tree), [(5, "Ledger"), (7, "Ledger"), (13, "Alias")]
+        )
+
     def test_an_exception_of_any_name_logged_raw_is_caught(self) -> None:
         function = _function(
             "def f(self):\n"

@@ -14,7 +14,7 @@ import logging
 import os
 from dataclasses import dataclass, field, fields
 from types import MappingProxyType
-from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Set, Tuple, TypeGuard
+from typing import Any, ClassVar, Dict, FrozenSet, List, Mapping, Optional, Set, Tuple, TypeGuard
 
 from ardoq_sync.canonical.layout import EXECUTION_SYNC, CanonicalSchemas
 from ardoq_sync.intel.gti import DEFAULT_REQUEST_BUDGET as DEFAULT_GTI_REQUEST_BUDGET
@@ -63,8 +63,6 @@ from ardoq_sync.store.sql_warehouse import validate_workspace_url
 from ardoq_sync.utils.cribl import bulk_endpoint
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.security import validate_url
-
-logger = logging.getLogger(__name__)
 
 # Optional base URLs, each validated when it is set.
 _OPTIONAL_BASE_URLS: Tuple[str, ...] = (
@@ -190,6 +188,8 @@ def thawed(value: object) -> Any:
 @dataclass(frozen=True)
 class EngineSettings:
     """Every setting of one sync run. Built by ``from_sources``; never changed."""
+
+    _log: ClassVar[logging.Logger] = logging.getLogger(f"{__name__}.EngineSettings")
 
     entrio_api_key: str = field(default="", repr=False)
     entrio_base_url: str = ""
@@ -384,7 +384,7 @@ class EngineSettings:
         values.update(_threat_intel_settings(s, values["ardoq_reference_type_connects"]))
         values.update(_canonical_settings(s, values["unity_catalog_schema"]))
         values.update(_log_forwarding_settings(s))
-        logger.info("Engine settings loaded - all secrets read from APIM.")
+        cls._log.info("Engine settings loaded - all secrets read from APIM.")
         return cls(**values)
 
     @classmethod

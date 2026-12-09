@@ -553,10 +553,20 @@ class TestBuildReadModelPublisher(ConfigSandbox):
         Config.UNITY_CATALOG_SCHEMA = "inventory"
         elsewhere = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, elsewhere, ignore_errors=True)
+
+        def opened(base: str, state: str) -> DatabricksStore:
+            return FakeStore(base)
+
         for stage, listed in ((VOLUME, [VOLUME]), (elsewhere, [VOLUME, elsewhere])):
             with self.subTest(stage=stage):
                 Config.CANONICAL_STAGE_PATH = stage
-                with patch("azure.identity.DefaultAzureCredential"):
+                # The sync's own volume opens as a directory too, so only the path
+                # keeps it from being listed twice.
+                with (
+                    patch("azure.identity.DefaultAzureCredential"),
+                    patch("os.path.isdir", return_value=True),
+                    patch.object(read_model, "DatabricksStore", opened),
+                ):
                     publisher = build_read_model_publisher(flags, FakeStore())
                 assert publisher is not None
                 roots = [store.dbfs_base_path for store in publisher._evidence_stores]

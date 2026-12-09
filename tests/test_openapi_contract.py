@@ -5,10 +5,12 @@ Also checks that the FastAPI implementation and the contract agree.
 
 import re
 import unittest
+import uuid
 from pathlib import Path
 from typing import Any, Dict, Iterator, Tuple
 
 import yaml
+from _api_support import ADMIN, INTEL, OPERATE, READ, ApiTestCase, auth
 from fastapi.routing import APIRoute
 from openapi_spec_validator import validate
 
@@ -385,6 +387,39 @@ class TestImplementationMatchesContract(unittest.TestCase):
         for path, method, operation in _operations():
             with self.subTest(path=path, method=method):
                 self.assertIn(operation.get("x-implementation-status"), ("implemented", "planned"))
+
+
+class TestRefusalsAreDeclared(ApiTestCase):
+    """What the API answers a request it refuses before any handler runs is a
+    status the contract declares for that operation."""
+
+    @staticmethod
+    def _url(path: str, value: str) -> str:
+        return re.sub(r"{[a-z_]+}", value, path)
+
+    async def test_a_malformed_identifier_is_answered_as_the_contract_says(self) -> None:
+        for path, method, operation in _operations():
+            if method != "get" or "{" not in path:
+                continue
+            with self.subTest(path=path):
+                answer = await self.client.get(self._url(path, "not an id"), headers=auth(READ))
+                self.assertEqual(answer.status_code, 422, answer.text)
+                self.assertIn("422", operation["responses"])
+
+    async def test_a_body_past_the_bound_is_answered_as_the_contract_says(self) -> None:
+        body = b'{"padding": "' + b"x" * (2 * 1024 * 1024) + b'"}'
+        headers = {**auth(READ, OPERATE, ADMIN, INTEL), "Content-Type": "application/json"}
+        for path, method, operation in _operations():
+            # The MCP route is mounted only when it is enabled; its own tests hold its bound.
+            if method != "post" or path in READ_ONLY_POSTS:
+                continue
+            with self.subTest(path=path):
+                headers["Idempotency-Key"] = uuid.uuid4().hex
+                url = self._url(path, "job_" + "0" * 32 if "job_id" in path else "unknown")
+                answer = await self.client.post(url, headers=headers, content=body)
+                self.assertEqual(answer.status_code, 413, answer.text)
+                self.assertIn("413", operation["responses"])
+                self.assertEqual(answer.headers["content-type"], PROBLEM_JSON)
 
 
 if __name__ == "__main__":

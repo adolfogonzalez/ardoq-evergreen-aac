@@ -12,7 +12,7 @@ Either way an invalid setting raises ConfigurationError, as it would for the syn
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, ClassVar, Dict, List, Mapping, Optional
 
 from ardoq_sync.canonical.layout import CanonicalSchemas
 from ardoq_sync.config import Config
@@ -28,8 +28,6 @@ from ardoq_sync.settings_sources import EnvironmentSettings
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient, validate_workspace_url
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.registry_validator import MATCH_REGISTRY, SURVIVORSHIP_REGISTRY
-
-logger = logging.getLogger(__name__)
 
 # Set by Terraform on the canonical job's cluster.
 SETTINGS_SOURCE_VARIABLE = "ARDOQ_SYNC_CANONICAL_SETTINGS"
@@ -52,6 +50,8 @@ REQUIRED_SETTINGS = (
 class CanonicalSettings:
     """What the five tasks need: the warehouse, the layout, the rules and the
     folder the sync stages its records in."""
+
+    _log: ClassVar[logging.Logger] = logging.getLogger(f"{__name__}.CanonicalSettings")
 
     host: str
     warehouse_id: str
@@ -82,7 +82,7 @@ class CanonicalSettings:
         }
         missing = sorted(key for key, value in values.items() if not value)
         if missing:
-            logger.warning(
+            cls._log.warning(
                 "The canonical data model is enabled but %s is not configured - skipping.",
                 ", ".join(missing),
             )

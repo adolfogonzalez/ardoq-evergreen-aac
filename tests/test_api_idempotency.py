@@ -606,6 +606,26 @@ class TestCancellationWhileAClaimIsSettled(unittest.IsolatedAsyncioTestCase):
         assert entry.response is not None
         self.assertEqual(entry.response.body, b'{"id":"job_1"}')
 
+    async def test_a_commit_that_cannot_be_recovered_is_logged_and_releases_its_key(self):
+        from ardoq_sync.api.core.idempotency import IDEMPOTENCY_COMMIT_SCOPE_KEY
+
+        store = InMemoryIdempotencyStore()
+
+        async def app(scope: Any, receive: Any, send: Any) -> None:
+            async def recover() -> StoredResponse:
+                raise RuntimeError("the job store went away\nforged line")
+
+            scope[IDEMPOTENCY_COMMIT_SCOPE_KEY] = recover
+            raise ValueError("the handler failed")
+
+        with self.assertLogs("ardoq_sync.api.core.idempotency", "WARNING") as logs:
+            with self.assertRaises(ValueError):
+                await self.middleware(app, store)(self.scope(), self.receive, self.sink)
+        (line,) = logs.output
+        self.assertIn("the job store went away", line)
+        self.assertNotIn("\n", line)
+        self.assertEqual(len(store._entries), 0)
+
     async def test_a_request_cancelled_before_it_commits_releases_its_key(self):
         store = InMemoryIdempotencyStore()
 

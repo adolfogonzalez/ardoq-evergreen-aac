@@ -33,6 +33,8 @@ def _reject(message: str) -> NoReturn:
 class RegistryValidator:
     """Validates the shape of the JSON registries sourced from APIM named values."""
 
+    _log = logging.getLogger(f"{__name__}.RegistryValidator")
+
     @staticmethod
     def validate(registry_name: str, data: Any) -> None:
         if not isinstance(data, dict):
@@ -61,7 +63,7 @@ class RegistryValidator:
         elif registry_name == MATCH_REGISTRY:
             RegistryValidator._validate_match_rules(entries)
 
-        logger.debug("Registry %s schema validation passed.", registry_name)
+        RegistryValidator._log.debug("Registry %s schema validation passed.", registry_name)
 
     @staticmethod
     def _validate_survivorship(entries: Dict[str, object]) -> None:

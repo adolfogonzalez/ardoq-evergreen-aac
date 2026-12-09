@@ -24,25 +24,25 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Mapping, Optional, Protocol, Tuple
 
 from ardoq_sync.canonical import site_rotation_views as v
+from ardoq_sync.canonical.cleanse_tables import batch_log_table
 from ardoq_sync.canonical.gold_reconciliation import RECONCILIATION_LOG_TABLE
-from ardoq_sync.canonical.identity_tables import CANONICAL_ENTITY_TABLE, HISTORY_TABLE
+from ardoq_sync.canonical.identity_tables import CANONICAL_ENTITY_TABLE, HISTORY_TABLE, XREF_TABLE
 from ardoq_sync.canonical.layout import CanonicalSchemas
 from ardoq_sync.canonical.redirects import redirects
 from ardoq_sync.canonical.site_rotation_moves import (
     AT,
     DECLARED_SOAK,
-    LEDGER_COLUMN_COMMENTS,
     MOVE_NAMES,
     PLACEMENT_APPEND,
     PLACEMENT_NAMES,
     SETS_BEFORE,
     SETS_OF_BATCH,
-    Moved,
     moves,
     placed,
 )
 from ardoq_sync.canonical.site_rotation_upkeep import (
     BATCH_STATE,
+    LEDGER_COLUMN_COMMENTS,
     OPEN_ROTATIONS,
     PENDING,
     RECORDED,
@@ -50,11 +50,9 @@ from ardoq_sync.canonical.site_rotation_upkeep import (
     SOAK_CONFIRM,
     SOAK_FREEZE,
     UPKEEP,
-    destination,
-    moved_to,
+    parts,
+    recorded_moves,
     soaks,
-    staged,
-    told,
 )
 from ardoq_sync.canonical.statements import Columns, bind, column_list, create_table, quoted
 from ardoq_sync.setting_parsers import RotationBounds
@@ -67,8 +65,8 @@ from ardoq_sync.utils.security import sanitize_for_log
 EVIDENCE_CATEGORY = "site_rotation"
 EVIDENCE_SOURCE = "GoldSiteRotation"
 CONTENT_SCHEMA = "ardoq-sync.site_rotation/v1"
-# Rows one envelope or one statement carries: a busy batch is split, so neither a
-# file nor a statement parameter grows with the estate.
+# Rows one envelope or one statement carries: a busy batch is split, between
+# applications, so neither a file nor a statement parameter grows with the estate.
 CHUNK_ROWS = 500
 
 _TYPES: Mapping[str, str] = {
@@ -288,8 +286,10 @@ class SiteRotationLedger:
             "placement": quoted(self._catalog, gold, v.PLACEMENT_TABLE),
             "rotations": quoted(self._catalog, gold, v.ROTATIONS_TABLE),
             "log": quoted(self._catalog, gold, RECONCILIATION_LOG_TABLE),
+            "batch_log": batch_log_table(self._catalog, self._schemas),
             "canonical": quoted(self._catalog, canonical, CANONICAL_ENTITY_TABLE),
             "history": quoted(self._catalog, canonical, HISTORY_TABLE),
+            "xref": quoted(self._catalog, canonical, XREF_TABLE),
             "run_id": run_id,
             "observed_at": observed.isoformat(),
             "reconciled_at": now.isoformat(),
@@ -313,35 +313,16 @@ class SiteRotationLedger:
             level, rows = moves(dog_tag, cur[dog_tag], prev[dog_tag], soak)
             if level is not None:
                 found[dog_tag] = (level, rows)
-        oldest = min((prev[dog_tag].batch for dog_tag in found), default="")
+        oldest = min((prev[dog_tag].batch for dog_tag in found), default=values["run_id"])
         near: Dict[str, List[List[Any]]] = {}
-        for hit in self._run(RECORDED, {**values, "oldest_prior": oldest}) if found else []:
+        for hit in self._run(RECORDED, {**values, "oldest_prior": oldest}):
             near.setdefault(str(hit[2]), []).append(hit)
-        recorded = {str(hit[0]) for hits in near.values() for hit in hits}
-        ends = told([hit for hits in near.values() for hit in hits], values["run_id"])
-        levels: Dict[str, Moved] = {}
-        new: List[Dict[str, Any]] = []
-        for dog_tag, (level, rows) in found.items():
-            now, before = cur[dog_tag], prev[dog_tag]
-            levels[dog_tag] = moved_to(level, rows, now, before)
-            going = staged(level, near.get(dog_tag, []), now, before)
-            for row in rows:
-                target = destination(level, row["to_site"], row["to_unit"])
-                drain = target in before.levels[level]
-                origin = destination(level, row["from_site"], row["from_unit"])
-                end = (dog_tag, level, not drain, target if not drain else origin)
-                if row["rotation_id"] in recorded or end in ends or (drain and origin in going):
-                    continue
-                new.append(row)
+        levels, new = recorded_moves(found, near, values["run_id"], cur, prev)
         frozen, confirmed, held = soaks(self._run(OPEN_ROTATIONS, values), cur, levels)
         # Every envelope first: a row is never written without the proof it names.
-        size = max(len(new), len(frozen))
-        parts = [
-            (new[i : i + CHUNK_ROWS], frozen[i : i + CHUNK_ROWS])
-            for i in range(0, size, CHUNK_ROWS)
-        ]
-        signed = [self._sign(values, *part) for part in parts]
-        for (rotations, ended), (evidence_id, digest) in zip(parts, signed, strict=True):
+        chunks = parts(new, frozen, CHUNK_ROWS)
+        signed = [self._sign(values, *part) for part in chunks]
+        for (rotations, ended), (evidence_id, digest) in zip(chunks, signed, strict=True):
             proof = {**values, "evidence_id": evidence_id, "evidence_sha256": digest}
             if rotations:
                 self._run(ROTATIONS_INSERT, {**proof, "rows": json.dumps(rotations)})
@@ -355,7 +336,7 @@ class SiteRotationLedger:
         return {
             "applications": len(cur),
             "rotations": len(new),
-            "envelopes": len(parts),
+            "envelopes": len(chunks),
             "frozen": len(frozen),
             "confirmed": len(confirmed),
         }
@@ -371,7 +352,8 @@ class SiteRotationLedger:
     ) -> Tuple[str, str]:
         """Writes one envelope and returns its ID, which is its file's name, and the
         digest the file holds."""
-        assert self._store is not None  # noqa: S101 - reconcile returned without one
+        if self._store is None:
+            raise IntegrationError("A site rotation envelope needs a store to be written to.")
         content: Dict[str, Any] = {
             "schema": CONTENT_SCHEMA,
             "batch_id": values["run_id"],

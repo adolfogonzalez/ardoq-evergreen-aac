@@ -255,7 +255,10 @@ EVIDENCE_VIEW_COLUMN_COMMENTS: Mapping[str, str] = {
     "to_unit": "The zone or the ESXi host they became active in; empty for a move between sites.",
     "site_kind": "REGION when a cloud source said so, DATACENTER otherwise.",
     "prior_batch_id": "The earlier run whose placement this one was compared with.",
-    "active_workload_count": "Active workloads at the destination when the move was observed.",
+    "active_workload_count": (
+        "Workloads read active at the destination when the move was observed; one kept there "
+        "while its state was unknown is not counted."
+    ),
     "min_soak_hours": "The minimum soak that applied when the move was recorded.",
     "aigf_control_ids": (
         f"The FINOS AI Governance Framework mitigations, {AIGF_ID_RANGE}, the finding is "

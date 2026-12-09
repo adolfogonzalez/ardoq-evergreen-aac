@@ -1665,6 +1665,47 @@ class TestConfiguration(unittest.TestCase):
         self.assertIn("pip install 'ardoq-sync[api]'", refused)
         self.assertEqual(loaded, "[]")
 
+    def test_seeded_data_is_served_without_the_engine(self) -> None:
+        # In a process of its own, so what the data tools load is all that is loaded.
+        script = (
+            "import asyncio, json, sys\n"
+            "from ardoq_sync.mcp import server\n"
+            "from ardoq_sync.mcp.protocol import Caller\n"
+            "built, _ = server.configured_server({}, True, None)\n"
+            "caller = Caller('local', frozenset({'sync.read'}))\n"
+            "failed = []\n"
+            "for name in ('list_app_site_rotations', 'get_app_site_rotation_compliance'):\n"
+            "    call = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',\n"
+            "            'params': {'name': name, 'arguments': {}}}\n"
+            "    failed.append(asyncio.run(built.handle(call, caller))['result']['isError'])\n"
+            "print(json.dumps(failed))\n"
+            "engine = ('ardoq_sync.main', 'ardoq_sync.config', 'ardoq_sync.settings_sources',\n"
+            "          'ardoq_sync.engine_settings', 'ardoq_sync.utils.secrets',\n"
+            "          'ardoq_sync.canonical.settings', 'ardoq_sync.canonical.orchestrator',\n"
+            "          'ardoq_sync.sync.manager', 'ardoq_sync.sync.client',\n"
+            "          'ardoq_sync.sync.multi_client', 'ardoq_sync.sync.backup',\n"
+            "          'ardoq_sync.sync.aligner', 'ardoq_sync.sync.calm_identity',\n"
+            "          'ardoq_sync.sync.rotation_posture')\n"
+            "vocabulary = ('ardoq_sync.connectors', 'ardoq_sync.connectors.servicenow_records',\n"
+            "              'ardoq_sync.connectors.active_placement')\n"
+            "loaded = [m for m in sys.modules if sys.modules[m] is not None and (\n"
+            "    m in engine\n"
+            "    or (m.startswith('ardoq_sync.connectors') and m not in vocabulary))]\n"
+            "print(json.dumps(sorted(loaded)))\n"
+        )
+        done = subprocess.run(  # noqa: S603
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        failed, loaded = done.stdout.strip().splitlines()
+        self.assertEqual(failed, "[false, false]")
+        # Not even indirectly: the data tools load no engine setting, secret or Ardoq client.
+        self.assertEqual(loaded, "[]")
+
     def test_the_command_names_the_extra_when_pydantic_is_missing(self) -> None:
         with self.assertRaises(ConfigurationError) as refused:
             mcp_package.require_api_extra(("pydantic", "no_such_module_of_the_api_extra"))
