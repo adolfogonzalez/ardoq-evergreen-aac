@@ -436,7 +436,7 @@ def resolve(*raw_patterns: Dict[str, Any]):
 
 
 class TestInheritance(unittest.TestCase):
-    """spec.md US1: resolution, tightening, loosening, cycles and depth."""
+    """Resolution, tightening, loosening, cycles and depth."""
 
     def test_a_child_inherits_everything_it_does_not_redeclare(self):
         resolved = resolve(pattern(), child())["regulated"]

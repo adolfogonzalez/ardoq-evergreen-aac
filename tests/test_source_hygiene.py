@@ -14,7 +14,13 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SUFFIXES = {".py", ".toml", ".yml", ".yaml", ".txt", ".json", ".md", ".tf"}
 # Tracked files of no such suffix that are checked as well.
 CHECKED_FILES = frozenset(
-    {"Dockerfile", ".dockerignore", ".gitignore", ".github/CODEOWNERS", "schemas/calm/SHA256SUMS"}
+    {
+        "Dockerfile",
+        ".dockerignore",
+        ".gitignore",
+        ".github/CODEOWNERS",
+        "schemas/calm/SHA256SUMS",
+    }
 )
 # Generated, untracked caches: a local terraform init's providers and Python bytecode.
 SKIPPED_PARTS = frozenset({"__pycache__", ".terraform"})
@@ -54,7 +60,13 @@ class SourceIsAsciiTest(unittest.TestCase):
             str(path.relative_to(REPO_ROOT)) for path in named - set(_files()) if path.is_file()
         )
         self.assertEqual(unchecked, [])
-        names = ["NOTES.md", "tools/x.py", ".github/x.yml", "Dockerfile", "schemas/calm/SHA256SUMS"]
+        names = [
+            "NOTES.md",
+            "tools/x.py",
+            ".github/x.yml",
+            "Dockerfile",
+            "schemas/calm/SHA256SUMS",
+        ]
         self.assertTrue(all(_checked(name) for name in names))
         binary = ["diagrams/workspace.lucid", "assets/diagram.png"]
         self.assertFalse(any(_checked(name) for name in binary))

@@ -8,9 +8,8 @@ from typing import Any, Dict, List
 
 from jsonschema import Draft202012Validator
 
-SCHEMA_PATH = (
-    Path(__file__).resolve().parents[1] / "schemas" / "lucid" / "lucid-standard-import.schema.json"
-)
+_FOLDER = Path(__file__).resolve().parents[1] / "schemas/lucid"
+SCHEMA_PATH = _FOLDER / "lucid-standard-import.schema.json"
 SCHEMA: Dict[str, Any] = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
 
 

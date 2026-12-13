@@ -1,7 +1,5 @@
 # Contract: the generated Standard Import package
 
-**Feature**: [../spec.md](../spec.md) | **Data model**: [../data-model.md](../data-model.md)
-
 A `.lucid` file is a ZIP archive whose only member is `document.json` at its root. It is imported with Lucid's Create from Standard Import File request:
 
 ```text

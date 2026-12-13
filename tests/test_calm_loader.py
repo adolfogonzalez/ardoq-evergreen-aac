@@ -509,7 +509,7 @@ class OfflineTest(CalmCase):
                 self.load()
 
     def test_the_limits_are_the_documented_ones(self) -> None:
-        # The tests below patch each limit; these are the values FR-003 and NFR-PERF-24 give.
+        # The tests below patch each limit; these are the values NFR-PERF-24 gives.
         self.assertEqual(
             (
                 calm_model.MAX_NODES,

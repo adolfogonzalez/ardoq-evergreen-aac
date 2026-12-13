@@ -39,7 +39,7 @@ def load() -> ParsedManifest:
     return connector.load_manifest()
 
 
-CONTRACTS = REPO_ROOT / "schemas" / "calm"
+CONTRACTS = REPO_ROOT / "schemas/calm"
 
 
 def contract_validator(release: str, reference: str) -> Any:

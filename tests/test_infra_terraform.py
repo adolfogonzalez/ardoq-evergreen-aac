@@ -361,7 +361,7 @@ class ApiPrivilegeTerraformTest(unittest.TestCase):
 
 
 class CanonicalTerraformTest(unittest.TestCase):
-    """The canonical data model's job, pipeline and grants (ADR 0015, FR-024, FR-025)."""
+    """The canonical data model's job, pipeline and grants (ADR 0015)."""
 
     def test_each_canonical_task_is_retried_once(self):
         # One transient warehouse failure failed the whole DAG.

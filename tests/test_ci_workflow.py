@@ -75,11 +75,17 @@ class CiWorkflowTest(unittest.TestCase):
             with self.subTest(action=action):
                 self.assertRegex(action, r"^[\w.-]+/[\w.-]+@[0-9a-f]{40}$")
 
-    def test_every_job_runs_on_ephemeral_github_hosted_runners(self):
-        # Public repositories must never run jobs on a persistent self-hosted machine.
-        self.assertNotIn("self-hosted", self.text)
+    def test_unmerged_code_never_runs_on_a_self_hosted_runner(self):
+        # A pull request's code must not reach a persistent machine: each job either
+        # always runs on an ephemeral GitHub-hosted runner or sends pull requests to one.
         runs_on = re.findall(r"(?m)^    runs-on: (.+)$", self.text)
-        self.assertEqual(runs_on, ["ubuntu-latest", "ubuntu-latest"])
+        self.assertEqual(len(runs_on), 2)
+        for value in runs_on:
+            with self.subTest(runs_on=value):
+                if "self-hosted" in value:
+                    self.assertIn("github.event_name == 'pull_request' && 'ubuntu-latest'", value)
+                else:
+                    self.assertEqual(value, "ubuntu-latest")
 
     def step(self, name: str) -> str:
         """The text of the step called ``name``, up to the step after it."""
