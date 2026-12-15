@@ -321,7 +321,10 @@ class MetricView:
 
     def yaml(self) -> str:
         """The YAML definition, as ``CREATE VIEW ... WITH METRICS LANGUAGE YAML`` takes it."""
-        text = yaml.safe_dump(self.document(), sort_keys=False, width=1000, allow_unicode=False)
+        # The stubs leave ``width`` partly unknown, which makes the whole overload so.
+        text = yaml.safe_dump(  # pyright: ignore[reportUnknownMemberType]
+            self.document(), sort_keys=False, width=1000, allow_unicode=False
+        )
         if "$$" in text:
             raise ValueError(f"Metric view {self.name} YAML may not contain $$.")
         return text

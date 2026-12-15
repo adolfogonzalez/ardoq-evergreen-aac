@@ -44,7 +44,10 @@ DECLARATION_FOLDERS = (
 
 def as_yaml(document: Dict[str, Any], keep_version: bool = False) -> str:
     body = {k: v for k, v in document.items() if keep_version or k != "schemaVersion"}
-    return yaml.safe_dump(body, sort_keys=False, default_flow_style=False, allow_unicode=False)
+    # The stubs leave ``width`` partly unknown, which makes the whole overload so.
+    return yaml.safe_dump(  # pyright: ignore[reportUnknownMemberType]
+        body, sort_keys=False, default_flow_style=False, allow_unicode=False
+    )
 
 
 def convert_to_yaml(root: str, suffix: str = ".yaml") -> int:
