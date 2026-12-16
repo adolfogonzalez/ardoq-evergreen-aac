@@ -3,10 +3,12 @@ AI digital assets with the configuration items and product models they are linke
 to, and the governance fields of runtime AI configuration items.
 
 Every table is read by the connector's own keyset reader, so a page that is not
-whole fails the ServiceNow source as it does for the CMDB (ADR 0016). Table and
-field names come from public descriptions, not a live instance: tables are
-settings, and a governance field is read from the first of several candidate
-names that holds a value. ServiceNow ignores a requested field a table lacks.
+whole fails the ServiceNow source as it does for the CMDB (ADR 0016). The default
+table names, and an asset's ``model`` and ``ci`` references, were read on a live
+instance; each layer stays a setting. That instance's tables hold no risk tier
+or approval status, so a governance field is read from the first of several
+candidate names that holds a value, a customer's own ``u_`` column among them.
+ServiceNow ignores a requested field a table lacks.
 """
 
 import logging

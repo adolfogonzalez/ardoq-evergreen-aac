@@ -1478,7 +1478,7 @@ none of its entities. The SA closes the Scenario; nothing was merged by hand.
 | `feature.threat_engine_links.enabled` | Off | `Threatens` |
 | `feature.servicenow_runtime_links.enabled` | Off | `Discovered as` |
 | `feature.dog_tag_links.enabled` | Off | `Supported by` and `Standardized on` |
-| `feature.servicenow_ai_control_tower.enabled` | Off | Reading the AI Control Tower tables through the ServiceNow connector (ADR 0030); confirm the table names on the instance first |
+| `feature.servicenow_ai_control_tower.enabled` | Off | Reading the AI Control Tower tables through the ServiceNow connector (ADR 0030); the default table names were read on a live instance, and an instance without the product lacks them, so confirm them on yours first |
 | `feature.servicenow_ham.enabled` | Off | Reading Hardware Asset Management (assets, models, life cycles, contracts and hardware CI classes) through the ServiceNow connector, and UC-15's hardware checks (ADR 0032); confirm the table names on the instance first |
 | `feature.servicenow_sam.enabled` | Off | Reading Software Asset Management (software models, installs, entitlements, compliance results, reclamation and SaaS subscriptions), and UC-15's licence checks (ADR 0032); confirm the table names first |
 | `feature.servicenow_vr.enabled` | Off | Reading Vulnerability Response's vulnerable items, and those named of remediation tasks, application items and deferrals, and UC-16's checks (ADR 0032); confirm the table names first |

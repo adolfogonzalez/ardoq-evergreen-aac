@@ -217,3 +217,27 @@ AWS source now reads each resource of the three types by identifier
 with none present, so their property names stay unverified, as does everything
 above that needs a ServiceNow instance or an Ardoq tenant. The canonical job
 created `mv_ai_governance_posture` on a Databricks SQL warehouse.
+
+## Note, 2026-12-16
+
+The ServiceNow read was run against a developer instance with the flag on. The
+six default tables exist there, `cmdb_ai_system_component_product_model`,
+`cmdb_ai_content_product_model` and the four `alm_ai_*_digital_asset` tables,
+as do the two AI CI classes. `cmdb_ai_prompt_product_model` and
+`cmdb_ci_ai_model_deployment` also exist; each extends a table already read, so
+its rows are returned by that read. Over one seeded product model, two digital
+assets and two AI CIs, each asset was read with its kind, its owner, its
+dog-tag and its links to the product model and to its CI.
+
+No table of the instance holds a risk tier or an approval status: AI Control
+Tower's own governance is not installed on a developer instance. The two were
+read from columns added to `alm_ai_digital_asset`, `u_ai_risk_tier` and
+`u_ai_approval_status`, which are among the candidate names. `High` read as
+`HIGH`, `Limited` as `MEDIUM`, `Approved` as `APPROVED` and `Not yet requested`
+as `UNAPPROVED`, and each AI CI took the tier and status of its asset.
+ServiceNow names an asset after its model, so two assets of one model share a
+name and differ by identifier and kind.
+
+Bedrock agents and knowledge bases stay unverified. Bedrock Agents is in
+maintenance mode and refuses a new agent to an account that has not used it,
+and the test account may not create a knowledge base.

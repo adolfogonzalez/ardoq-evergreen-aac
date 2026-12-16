@@ -299,6 +299,26 @@ class TestRollup(VrCase):
             vr.item_status(row(state="Deferred"), TODAY, "2026-01-01"), csdm.EXPIRED_DEFERRAL
         )
 
+    def test_the_labels_a_live_instance_gives_a_target_status(self) -> None:
+        # The choices of ttr_status and risk_rating on a developer instance.
+        soon, past = "2026-12-08 00:00:00", "2026-11-01 00:00:00"
+        for label, target, expected in (
+            ("Target Missed", "", csdm.PAST_DUE_TTR),
+            ("Approaching Target", "", csdm.APPROACHING_TTR),
+            ("Target Met", "", csdm.WITHIN_TTR),
+            # Neither says how the item stands: its date does.
+            ("In-flight", soon, csdm.APPROACHING_TTR),
+            ("In-flight", past, csdm.PAST_DUE_TTR),
+            ("No Target", "", csdm.WITHIN_TTR),
+        ):
+            with self.subTest(label=label, target=target):
+                item = row(ttr_status=label, ttr_target_date=target)
+                self.assertEqual(vr.item_status(item, TODAY), expected)
+        counted = vr._Rollup()
+        for rating in ("1 - Critical", "2 - High", "3 - Medium", "4 - Low", "5 - None"):
+            vr._count(counted, row(risk_rating=rating), csdm.WITHIN_TTR)
+        self.assertEqual((counted.open, counted.critical, counted.high), (5, 1, 1))
+
     def test_the_first_status_met_is_the_record_s(self) -> None:
         for found, expected in (
             ({csdm.DEFERRED, csdm.WITHIN_TTR}, csdm.WITHIN_TTR),

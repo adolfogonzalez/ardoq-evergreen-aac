@@ -1856,12 +1856,18 @@ in what reads the change data feed. The three AI findings do not wait for a
 flag: once ServiceNow has records, a discovered Azure or GCP AI resource it does
 not hold is reported as `SHADOW_AI_RESOURCE` from the first canonical run.
 
-**Not confirmed by the platform.** The AI Control Tower table names, the
-asset-to-CI table, the field names for risk tier and approval status, the
-Bedrock listing in a given region, the new registry defaults against an Ardoq
-workspace, the new statements on a Databricks SQL warehouse and the AI Gateway
-registration were written from public descriptions and run only against the
-test warehouse. Confirm each in a non-production environment and record what you
+**Confirmed on a live instance, 2026-12-16.** The default AI product model,
+digital asset and AI CI tables exist on a ServiceNow developer instance and are
+read, with an asset's links to its product model and its CI
+(`docs/testing.md`). Those tables hold no risk tier and no approval status: on
+that instance the two were read from columns added to the asset table,
+`u_ai_risk_tier` and `u_ai_approval_status`.
+
+**Not confirmed by the platform.** The asset-to-CI table, the names AI Control
+Tower itself gives risk tier and approval status where it is licensed, Bedrock
+agents and knowledge bases, the new registry defaults against an Ardoq
+workspace and the AI Gateway registration were written from public
+descriptions. Confirm each in a non-production environment and record what you
 find as a dated note on ADR 0030.
 
 **A. Read AI Control Tower from ServiceNow.**

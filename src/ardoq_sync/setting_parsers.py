@@ -154,7 +154,8 @@ DEFAULT_SERVICENOW_CI_CLASSES: Tuple[str, ...] = (
 
 
 # AI Control Tower tables (ADR 0030), read only with their feature flag on. The
-# names come from public descriptions of the product, so each layer is a setting.
+# defaults are the names a live instance holds; an instance may lack a product or
+# extend a table, so each layer is a setting.
 MAX_SERVICENOW_AI_TABLES = 20
 SERVICENOW_LAYER_OFF = "none"
 DEFAULT_SERVICENOW_AI_PRODUCT_MODEL_TABLES: Tuple[str, ...] = (
