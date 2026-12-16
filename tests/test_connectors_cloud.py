@@ -10,6 +10,7 @@ from _testsupport import ConfigSandbox, FakeFlags
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.aws import (
     AI_RESOURCE_TYPES,
+    DETAIL_READ_TYPES,
     TARGET_RESOURCE_TYPES,
     AWSConnector,
     comparable_properties,
@@ -380,6 +381,216 @@ class TestAWSConnector(ConfigSandbox):
         self.assertNotIn("\n", str(raised.exception))
 
 
+class _ClientError(Exception):
+    """An SDK client error: its code is under ``response``."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.response = {"Error": {"Code": code}}
+
+
+class TestAWSDetailReads(ConfigSandbox):
+    """Cloud Control lists a bucket by its name alone and a function without its
+    tags, so each is read again by identifier."""
+
+    BUCKET_ARN = "arn:aws:s3:::assets"
+    FUNCTION_ARN = "arn:aws:lambda:eu-west-1:123456789012:function:resize"
+    DATABASE_ARN = "arn:aws:rds:eu-west-1:123456789012:db:orders"
+
+    def client(self, details: Dict[str, Any]) -> MagicMock:
+        listed: Dict[str, List[Dict[str, Any]]] = {
+            "AWS::EC2::Instance": [
+                {"Identifier": "i-1", "Properties": json.dumps({"InstanceId": "i-1"})}
+            ],
+            "AWS::S3::Bucket": [
+                {"Identifier": "assets", "Properties": json.dumps({"BucketName": "assets"})},
+                {"Identifier": "logs", "Properties": json.dumps({"BucketName": "logs"})},
+            ],
+            "AWS::RDS::DBInstance": [
+                {
+                    "Identifier": "orders",
+                    "Properties": json.dumps({"DBInstanceArn": self.DATABASE_ARN}),
+                }
+            ],
+            "AWS::Lambda::Function": [
+                {"Identifier": "resize", "Properties": json.dumps({"Arn": self.FUNCTION_ARN})}
+            ],
+        }
+
+        def paginate(TypeName: str, **_: Any) -> List[Dict[str, Any]]:
+            return [{"TypeName": TypeName, "ResourceDescriptions": listed[TypeName]}]
+
+        def get_resource(TypeName: str, Identifier: str) -> Any:
+            answer = details.get(Identifier, {})
+            if isinstance(answer, Exception):
+                raise answer
+            if isinstance(answer, dict):
+                return {
+                    "TypeName": TypeName,
+                    "ResourceDescription": {
+                        "Identifier": Identifier,
+                        "Properties": json.dumps(answer),
+                    },
+                }
+            return answer
+
+        client = MagicMock()
+        client.get_paginator.return_value.paginate.side_effect = paginate
+        client.get_resource.side_effect = get_resource
+        return client
+
+    def read(self, details: Dict[str, Any]) -> Tuple[MagicMock, Dict[str, Dict[str, Any]]]:
+        client = self.client(details)
+        data = AWSConnector(client, "eu-west-1").fetch_data()
+        return client, {item["Identifier"]: item for item in data}
+
+    def test_a_bucket_and_a_function_are_read_by_identifier(self):
+        client, items = self.read(
+            {
+                "assets": {
+                    "BucketName": "assets",
+                    "Arn": self.BUCKET_ARN,
+                    "Tags": [{"Key": "dog-tag", "Value": "APM10001 TRMP20001"}],
+                },
+                "resize": {"Tags": [{"Key": STACK_TAG, "Value": "web"}]},
+            }
+        )
+        self.assertEqual(
+            sorted(
+                (call.kwargs["TypeName"], call.kwargs["Identifier"])
+                for call in client.get_resource.call_args_list
+            ),
+            [
+                ("AWS::Lambda::Function", "resize"),
+                ("AWS::S3::Bucket", "assets"),
+                ("AWS::S3::Bucket", "logs"),
+            ],
+        )
+        self.assertEqual(items["assets"]["Properties"]["Arn"], self.BUCKET_ARN)
+        self.assertEqual(
+            items["assets"]["Properties"]["Tags"],
+            [{"Key": "dog-tag", "Value": "APM10001 TRMP20001"}],
+        )
+        # What the list returned stays where the read names no value for it.
+        self.assertEqual(items["resize"]["Properties"]["Arn"], self.FUNCTION_ARN)
+        self.assertEqual(items["resize"]["TypeName"], "AWS::Lambda::Function")
+
+    def test_only_the_types_the_list_leaves_bare_are_read_again(self):
+        bare = {"AWS::S3::Bucket", "AWS::Lambda::Function"}
+        self.assertEqual(DETAIL_READ_TYPES, bare | set(AI_RESOURCE_TYPES))
+        client, items = self.read({})
+        read = {call.kwargs["TypeName"] for call in client.get_resource.call_args_list}
+        self.assertEqual(read, bare)
+        self.assertEqual(list(items), ["i-1", "assets", "logs", "orders", "resize"])
+
+    def test_the_read_tags_reach_the_tree_as_a_dog_tag_and_a_stack_link(self):
+        client = self.client(
+            {
+                "assets": {
+                    "Arn": self.BUCKET_ARN,
+                    "Tags": [
+                        {"Key": "dog-tag", "Value": "APM10001 TRMP20001"},
+                        {"Key": STACK_TAG, "Value": "web"},
+                    ],
+                }
+            }
+        )
+        nodes = AWSConnector(client, "eu-west-1").fetch_resource_tree()
+        bucket = next(n for n in nodes if n.name == "assets")
+        self.assertEqual(bucket.extra_fields["dog_tag_apm"], "APM10001")
+        self.assertEqual(bucket.extra_fields["dog_tag_trmp"], "TRMP20001")
+        self.assertEqual(bucket.connections, ["aws-eu-west-1#stack#web"])
+        self.assertEqual(resource_keys("aws", bucket), ("assets", self.BUCKET_ARN))
+
+    def test_a_database_is_indexed_by_the_arn_rds_names_after_it(self):
+        nodes = AWSConnector(self.client({}), "eu-west-1").fetch_resource_tree()
+        database = next(n for n in nodes if n.name == "orders")
+        self.assertEqual(database.extra_fields["properties"]["Arn"], self.DATABASE_ARN)
+        self.assertEqual(resource_keys("aws", database), ("orders", self.DATABASE_ARN))
+
+    def test_a_guardrail_is_read_for_the_tags_its_listing_leaves_out(self):
+        arn = "arn:aws:bedrock:eu-west-1:123456789012:guardrail/kg1"
+        listed = {"GuardrailId": "kg1", "GuardrailArn": arn, "Name": "claims"}
+
+        def paginate(TypeName: str, **_: Any) -> List[Dict[str, Any]]:
+            found = (
+                [{"Identifier": arn, "Properties": json.dumps(listed)}]
+                if TypeName == "AWS::Bedrock::Guardrail"
+                else []
+            )
+            return [{"TypeName": TypeName, "ResourceDescriptions": found}]
+
+        client = MagicMock()
+        client.get_paginator.return_value.paginate.side_effect = paginate
+        client.get_resource.return_value = {
+            "ResourceDescription": {
+                "Properties": json.dumps(
+                    {**listed, "Tags": [{"Key": "dog-tag", "Value": "APM10001"}]}
+                )
+            }
+        }
+        flags = FakeFlags(**{FF_FEATURE_AWS_AI_DISCOVERY: True})
+        nodes = AWSConnector(client, "eu-west-1", flags=flags).fetch_resource_tree()
+        client.get_resource.assert_called_once_with(
+            TypeName="AWS::Bedrock::Guardrail", Identifier=arn
+        )
+        guardrail = by_depth(nodes, 2)[0]
+        self.assertEqual(guardrail.extra_fields["dog_tag_apm"], "APM10001")
+        self.assertEqual(guardrail.extra_fields["properties"]["Arn"], arn)
+
+    def test_a_resource_deleted_since_the_list_is_kept_as_listed(self):
+        _, items = self.read({"assets": _ClientError("ResourceNotFoundException")})
+        self.assertEqual(items["assets"]["Properties"], {"BucketName": "assets"})
+        self.assertEqual(len(items), 5)
+
+    def test_a_read_that_fails_fails_the_source(self):
+        for error in (_ClientError("ThrottlingException"), RuntimeError("timed out")):
+            with self.subTest(error=error):
+                connector = AWSConnector(self.client({"logs": error}), "eu-west-1")
+                with self.assertLogs("ardoq_sync.connectors.aws.AWSConnector", "ERROR"):
+                    with self.assertRaises(APIError) as raised:
+                        connector.fetch_data()
+                self.assertIn("AWS::S3::Bucket", str(raised.exception))
+
+    def test_an_answer_without_properties_keeps_the_listed_ones(self):
+        answers: List[Any] = [
+            None,
+            {},
+            {"ResourceDescription": None},
+            {"ResourceDescription": {"Properties": "[]"}},
+        ]
+        for answer in answers:
+            with self.subTest(answer=answer):
+                client = self.client({})
+                client.get_resource.side_effect = None
+                client.get_resource.return_value = answer
+                data = AWSConnector(client, "eu-west-1").fetch_data()
+                bucket = next(item for item in data if item["Identifier"] == "assets")
+                self.assertEqual(bucket["Properties"], {"BucketName": "assets"})
+
+    def test_properties_that_cannot_be_parsed_keep_the_listed_ones(self):
+        client = self.client({})
+        client.get_resource.side_effect = None
+        client.get_resource.return_value = {"ResourceDescription": {"Properties": "{not json"}}
+        with self.assertLogs("ardoq_sync.connectors.aws.AWSConnector", "WARNING"):
+            data = AWSConnector(client, "eu-west-1").fetch_data()
+        bucket = next(item for item in data if item["Identifier"] == "assets")
+        self.assertEqual(bucket["Properties"], {"BucketName": "assets"})
+
+    def test_a_resource_without_an_identifier_is_not_read(self):
+        bare = [{"Identifier": " ", "Properties": "{}"}]
+
+        def paginate(TypeName: str, **_: Any) -> List[Dict[str, Any]]:
+            found = bare if TypeName == "AWS::S3::Bucket" else []
+            return [{"TypeName": TypeName, "ResourceDescriptions": found}]
+
+        client = MagicMock()
+        client.get_paginator.return_value.paginate.side_effect = paginate
+        data = AWSConnector(client, "eu-west-1").fetch_data()
+        self.assertEqual(len(data), 1)
+        client.get_resource.assert_not_called()
+
+
 class TestAzureConnector(ConfigSandbox):
     def setUp(self):
         super().setUp()
@@ -688,6 +899,91 @@ CloudConnector = Union[AzureConnector, AWSConnector, GCPConnector, OCIConnector]
 def _search_details(**fields: Any) -> Dict[str, Any]:
     """Stands in for the OCI SDK's StructuredSearchDetails, which the tests do not install."""
     return fields
+
+
+class _StrictSigner:
+    """A signer with the parameters the OCI SDK's own requires."""
+
+    def __init__(
+        self,
+        tenancy: str,
+        user: str,
+        fingerprint: str,
+        private_key_file_location: Optional[str],
+        pass_phrase: Optional[str] = None,
+        private_key_content: Optional[str] = None,
+    ) -> None:
+        self.tenancy = tenancy
+        self.user = user
+        self.fingerprint = fingerprint
+        self.private_key_file_location = private_key_file_location
+        self.pass_phrase = pass_phrase
+        self.private_key_content = private_key_content
+
+
+class _ValidatingSearchClient:
+    """A search client that refuses a configuration as the OCI SDK's does."""
+
+    def __init__(self, config: Dict[str, Any], signer: Any) -> None:
+        missing = [k for k in ("user", "tenancy", "fingerprint", "region") if not config.get(k)]
+        if not config.get("key_file") and not config.get("key_content"):
+            missing.append("key_file")
+        if missing:
+            raise ValueError(f"InvalidConfig: {missing}")
+        self.config = config
+        self.signer = signer
+
+
+class TestOCIClientConstruction(ConfigSandbox):
+    """The SDK's own signature and validation, which a bare mock accepts anything for."""
+
+    SETTINGS = {
+        "OCI_CONFIG_TENANCY": "ocid1.tenancy.oc1..aaaa1234",
+        "OCI_CONFIG_USER": "ocid1.user.oc1..bbbb5678",
+        "OCI_CONFIG_FINGERPRINT": "aa:bb:cc:dd",
+        "OCI_CONFIG_REGION": "us-ashburn-1",
+        "OCI_CONFIG_KEY_CONTENT": "key-content",
+    }
+
+    def _create(self, settings: Dict[str, str]) -> Any:
+        Config.OCI_ARDOQ_WORKSPACE_ID = "ws-oci"
+        sdk = SimpleNamespace(
+            resource_search=SimpleNamespace(ResourceSearchClient=_ValidatingSearchClient)
+        )
+
+        def setting(name: str, default: Optional[str] = None) -> Optional[str]:
+            return settings.get(name, default)
+
+        with (
+            patch.multiple("ardoq_sync.connectors.oci", oci=sdk, OciSigner=_StrictSigner),
+            patch.object(EngineSettings, "get", side_effect=setting),
+        ):
+            return OCIConnector.create(FakeFlags(**{"connector.oci.enabled": True}))
+
+    def test_the_signer_is_built_from_the_key_and_no_key_file(self):
+        created = self._create(self.SETTINGS)
+        self.assertIsInstance(created, OCIConnector)
+        signer = created.client.signer
+        self.assertIsNone(signer.private_key_file_location)
+        self.assertEqual(signer.private_key_content, "key-content")
+        self.assertIsNone(signer.pass_phrase)
+        self.assertEqual(signer.tenancy, "ocid1.tenancy.oc1..aaaa1234")
+        self.assertEqual(signer.user, "ocid1.user.oc1..bbbb5678")
+        self.assertEqual(signer.fingerprint, "aa:bb:cc:dd")
+
+    def test_the_configuration_names_the_key_the_sdk_validates(self):
+        created = self._create(self.SETTINGS)
+        config = created.client.config
+        self.assertEqual(config["key_content"], "key-content")
+        self.assertNotIn("key_file", config)
+        self.assertEqual(config["region"], "us-ashburn-1")
+        self.assertEqual(created.region, "us-ashburn-1")
+
+    def test_no_tenancy_or_key_builds_no_source(self):
+        for absent in ("OCI_CONFIG_TENANCY", "OCI_CONFIG_KEY_CONTENT"):
+            with self.subTest(absent=absent):
+                settings = {k: v for k, v in self.SETTINGS.items() if k != absent}
+                self.assertIsNone(self._create(settings))
 
 
 class TestOCIConnector(ConfigSandbox):

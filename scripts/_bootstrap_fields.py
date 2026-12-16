@@ -120,6 +120,8 @@ SECTIONS: Tuple[Section, ...] = (
     Section("b2bi", "IBM B2Bi source", ("sources", "b2bi"), True),
     Section("ansible", "Ansible AWX source", ("sources", "ansible"), True),
     Section("aws", "AWS source", ("sources", "aws"), True),
+    Section("gcp", "GCP source", ("sources", "gcp"), True),
+    Section("oci", "OCI source", ("sources", "oci"), True),
     Section("vmware", "VMware vSphere source", ("sources", "vmware"), True),
     Section("servicenow", "ServiceNow CMDB source", ("sources", "servicenow"), True),
     Section("iriusrisk", "IriusRisk source", ("sources", "iriusrisk"), True),
@@ -252,8 +254,15 @@ PLATFORM_FIELDS: Tuple[Field, ...] = (
         tfvar="tags",
     ),
     Field("azure", ("azure", "tenantId"), "Entra ID tenant ID", guid, tfvar="tenant_id"),
+    # A named value as well: the Azure source reads only this subscription. Without
+    # it the source would read every subscription the sync's identity can see.
     Field(
-        "azure", ("azure", "subscriptionId"), "Azure subscription ID", guid, tfvar="subscription_id"
+        "azure",
+        ("azure", "subscriptionId"),
+        "Azure subscription ID",
+        guid,
+        named_value="AZURE_SUBSCRIPTION_ID",
+        tfvar="subscription_id",
     ),
     Field(
         "azure",

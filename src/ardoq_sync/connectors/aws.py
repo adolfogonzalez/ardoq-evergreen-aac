@@ -1,5 +1,6 @@
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 
 from ardoq_sync.architecture.c4 import MAX_RUNTIME_PROPERTY_CHARS
@@ -34,9 +35,18 @@ AI_RESOURCE_TYPES = (
     "AWS::Bedrock::Guardrail",
     "AWS::Bedrock::KnowledgeBase",
 )
-# Bedrock names a resource's ARN after the resource. It is kept under Arn as well,
-# where runtime links, drift, identity matching and cost allocation read it.
-ARN_PROPERTIES = ("Arn", "AgentArn", "GuardrailArn", "KnowledgeBaseArn")
+# Bedrock and RDS name a resource's ARN after the resource. It is kept under Arn as
+# well, where runtime links, drift, identity matching and cost allocation read it.
+ARN_PROPERTIES = ("Arn", "AgentArn", "GuardrailArn", "KnowledgeBaseArn", "DBInstanceArn")
+# Cloud Control lists these types by the properties that identify them: a bucket by
+# its name alone, a function and a guardrail without their tags. Each resource of
+# them is read again by identifier, for the tags, the ARN and the configuration
+# the list leaves out. The Bedrock types are few, and all three are read.
+DETAIL_READ_TYPES = frozenset({"AWS::S3::Bucket", "AWS::Lambda::Function", *AI_RESOURCE_TYPES})
+# Reads of one type in flight at once; the SDK retries a throttled one.
+DETAIL_READ_WORKERS = 4
+# What Cloud Control answers for a resource deleted since it was listed.
+RESOURCE_NOT_FOUND = "ResourceNotFoundException"
 CLOUDFORMATION_STACK_TAG = "aws:cloudformation:stack-name"
 CLOUDFORMATION_STACK_TYPE = "AWS-CloudFormation-Stack"
 
@@ -82,6 +92,14 @@ def comparable_properties(properties: Mapping[str, Any]) -> Dict[str, Any]:
         or isinstance(value, (bool, int, float))
         or (isinstance(value, str) and len(value) <= MAX_RUNTIME_PROPERTY_CHARS)
     }
+
+
+def _error_code(error: BaseException) -> str:
+    """The AWS error code of an SDK client error; "" for any other exception."""
+    response: object = getattr(error, "response", None)
+    details = response.get("Error") if is_json_object(response) else None
+    code = details.get("Code") if is_json_object(details) else None
+    return code if isinstance(code, str) else ""
 
 
 class AWSConnector(SourceConnector):
@@ -206,47 +224,10 @@ class AWSConnector(SourceConnector):
         results: List[Dict[str, Any]] = []
         for type_name in self.resource_types():
             try:
-                paginator = client.get_paginator("list_resources")
-                pages = paginator.paginate(
-                    TypeName=type_name, PaginationConfig={"PageSize": CLOUD_CONTROL_PAGE_SIZE}
-                )
-                for page_count, page in enumerate(pages, 1):
-                    if page_count > self.MAX_PAGES_PER_TYPE:
-                        self._log.error(
-                            "More than %d pages of %s.",
-                            self.MAX_PAGES_PER_TYPE,
-                            sanitize_for_log(type_name, 120),
-                        )
-                        raise APIError(
-                            f"AWS Fetch Failed: more than {self.MAX_PAGES_PER_TYPE} pages of "
-                            f"{sanitize_for_log(type_name, 120)}."
-                        )
-                    for resource in page.get("ResourceDescriptions", []):
-                        try:
-                            properties: object = json.loads(resource.get("Properties") or "{}")
-                        except (json.JSONDecodeError, TypeError):
-                            # Kept without properties: a dropped resource would read as
-                            # deleted.
-                            self._log.warning(
-                                "Keeping %s resource with unparseable Properties without them.",
-                                sanitize_for_log(type_name, 120),
-                            )
-                            properties = {}
-                        if not is_json_object(properties):
-                            properties = {}
-                        # Copied rather than mutated: the caller's page payload
-                        # stays untouched, so re-reading a page stays idempotent.
-                        # Cloud Control gives the type once per page, not per
-                        # resource; without it every resource would be untyped.
-                        results.append(
-                            {
-                                **resource,
-                                "TypeName": resource.get("TypeName")
-                                or page.get("TypeName")
-                                or type_name,
-                                "Properties": with_arn(properties),
-                            }
-                        )
+                listed = self._list_type(client, type_name)
+                if type_name in DETAIL_READ_TYPES:
+                    listed = self._with_details(client, type_name, listed)
+                results.extend(listed)
             except APIError:
                 raise
             except Exception as e:
@@ -262,6 +243,87 @@ class AWSConnector(SourceConnector):
                     f"{sanitize_for_log(e)}"
                 ) from e
         return results
+
+    def _list_type(self, client: Any, type_name: str) -> List[Dict[str, Any]]:
+        """Every resource of ``type_name`` as Cloud Control lists it."""
+        results: List[Dict[str, Any]] = []
+        paginator = client.get_paginator("list_resources")
+        pages = paginator.paginate(
+            TypeName=type_name, PaginationConfig={"PageSize": CLOUD_CONTROL_PAGE_SIZE}
+        )
+        for page_count, page in enumerate(pages, 1):
+            if page_count > self.MAX_PAGES_PER_TYPE:
+                self._log.error(
+                    "More than %d pages of %s.",
+                    self.MAX_PAGES_PER_TYPE,
+                    sanitize_for_log(type_name, 120),
+                )
+                raise APIError(
+                    f"AWS Fetch Failed: more than {self.MAX_PAGES_PER_TYPE} pages of "
+                    f"{sanitize_for_log(type_name, 120)}."
+                )
+            for resource in page.get("ResourceDescriptions", []):
+                # Copied rather than mutated: the caller's page payload stays
+                # untouched, so re-reading a page stays idempotent. Cloud Control
+                # gives the type once per page, not per resource; without it every
+                # resource would be untyped.
+                results.append(
+                    {
+                        **resource,
+                        "TypeName": resource.get("TypeName") or page.get("TypeName") or type_name,
+                        "Properties": with_arn(self._properties(resource, type_name)),
+                    }
+                )
+        return results
+
+    def _properties(self, description: Mapping[str, Any], type_name: str) -> Dict[str, Any]:
+        """The Properties document of a resource description, which Cloud Control
+        returns as JSON text."""
+        try:
+            properties: object = json.loads(description.get("Properties") or "{}")
+        except (json.JSONDecodeError, TypeError):
+            # Kept without properties: a dropped resource would read as deleted.
+            self._log.warning(
+                "Keeping %s resource with unparseable Properties without them.",
+                sanitize_for_log(type_name, 120),
+            )
+            return {}
+        return dict(properties) if is_json_object(properties) else {}
+
+    def _with_details(
+        self, client: Any, type_name: str, listed: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        """``listed`` in its order, each resource with the properties its own read
+        returns. A read that fails fails the type, as its listing does."""
+        if not listed:
+            return listed
+
+        def read(resource: Dict[str, Any]) -> Dict[str, Any]:
+            return self._detailed(client, type_name, resource)
+
+        with ThreadPoolExecutor(max_workers=DETAIL_READ_WORKERS) as pool:
+            return list(pool.map(read, listed))
+
+    def _detailed(self, client: Any, type_name: str, resource: Dict[str, Any]) -> Dict[str, Any]:
+        """``resource`` with the properties Cloud Control returns for it by
+        identifier laid over the listed ones."""
+        identifier = resource.get("Identifier")
+        if not isinstance(identifier, str) or not identifier.strip():
+            return resource
+        try:
+            response: object = client.get_resource(TypeName=type_name, Identifier=identifier)
+        except Exception as e:
+            if _error_code(e) == RESOURCE_NOT_FOUND:
+                # Deleted since the list: kept as listed, and gone from the next run.
+                return resource
+            raise
+        description = response.get("ResourceDescription") if is_json_object(response) else None
+        if not is_json_object(description):
+            return resource
+        read = self._properties(description, type_name)
+        if not read:
+            return resource
+        return {**resource, "Properties": with_arn({**resource["Properties"], **read})}
 
     @staticmethod
     def _vpc_id(properties: Dict[str, Any]) -> str:

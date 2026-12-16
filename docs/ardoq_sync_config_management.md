@@ -476,13 +476,24 @@ that does not exist (404) does.
 
 When `AZURE_SUBSCRIPTION_ID` is set, Resource Graph queries that subscription;
 results are paged 1,000 records at a time until complete, and more than 1,000
-pages fails the source.
+pages fails the source. The bootstrap writes that named value from
+`azure.subscriptionId`. Without it the query covers every subscription the
+sync's identity can read, and the tree's root names none of them.
+
+The credentials of the other clouds are named values the bootstrap writes from
+the parameter file, each secret as a Key Vault reference: `sources.aws`
+(`accessKeyId`, `secretAccessKey` and, optionally, `region`), `sources.gcp`
+(`serviceAccountJson`) and `sources.oci` (`tenancy`, `user`, `fingerprint`,
+`region`, `keyContent`). A source left out of the file gets none, and its
+connector builds no client.
 
 ### Source Access Beyond Azure
 
 | Connector | Reads | Grant |
 | :--- | :--- | :--- |
-| AWS | Cloud Control `ListResources` for `AWS::EC2::Instance`, `AWS::S3::Bucket`, `AWS::RDS::DBInstance`, `AWS::Lambda::Function` | The permissions in each type's `handlers.list.permissions` (its CloudFormation registry schema), for example `rds:DescribeDBInstances` and `lambda:ListFunctions`. A type the role cannot list fails the source for that run, since the others alone would read as its resources deleted. |
+| AWS | Cloud Control `ListResources` for `AWS::EC2::Instance`, `AWS::S3::Bucket`, `AWS::RDS::DBInstance`, `AWS::Lambda::Function` | The permissions in each type's `handlers.list.permissions` (its CloudFormation registry schema), for example `rds:DescribeDBInstances` and `lambda:ListFunctions`, and, for buckets, functions and the Bedrock types, which are read again by identifier, the permissions in `handlers.read.permissions`. The AWS managed policy `ReadOnlyAccess` covers both (run against a live account on 2026-12-15). A type the role cannot list or read fails the source for that run, since the others alone would read as its resources deleted. |
+| GCP | Cloud Asset `SearchAllResources` in the project the service account key names | `roles/cloudasset.viewer` and `roles/serviceusage.serviceUsageConsumer` on the project, with the Cloud Asset API enabled in it (run against a live project on 2026-12-15). |
+| OCI | Resource Search `query all resources` in the tenancy, as the user whose API key the settings hold | A policy that lets the user's group `inspect all-resources in tenancy` (run against a live tenancy on 2026-12-15). The API key must have no passphrase: the source passes none. |
 | GitHub | Organisation repositories, their contributors and `package.json`; with `feature.github_dependabot_alerts.enabled`, open Dependabot alerts | Repository metadata and contents read; a repository whose contributors or contents the token cannot read fails the source for that run. For alerts, add "Dependabot alerts: read" (fine-grained token) or the `security_events` scope. Without it the connector logs a warning and syncs repositories without alerts. |
 | Ansible AWX | `/api/v2/hosts/` and `/api/v2/job_templates/` | Read access to the inventories and job templates. Templates AWX refuses the token for (401 or 403) are logged and skipped, and hosts still sync; any other failure fails the source. |
 | VMware vSphere | `/api/vcenter/datacenter`, `cluster`, `host`, `vm` and each virtual machine's detail, `datastore`, `network`; `/api/session` | The Read-only role on the vCenter, propagated to its children. |

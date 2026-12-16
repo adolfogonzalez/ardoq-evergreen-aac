@@ -205,3 +205,15 @@ Four properties of the platform constrain how AI can be added:
   four `ADD COLUMNS`, the findings and the metric view run on a Databricks SQL
   warehouse as they do on the test warehouse; and that the MCP endpoint
   registers behind ServiceNow's AI Gateway with the documented steps.
+
+## Note, 2026-12-15
+
+Run against a live AWS account: Cloud Control lists `AWS::Bedrock::Agent`,
+`AWS::Bedrock::Guardrail` and `AWS::Bedrock::KnowledgeBase` in the region, and
+returns a guardrail's ARN under `GuardrailArn`, which is also its identifier.
+The listing leaves out the guardrail's tags, so its dog-tag was never read; the
+AWS source now reads each resource of the three types by identifier
+(`src/ardoq_sync/connectors/aws.py`). Agents and knowledge bases were listed
+with none present, so their property names stay unverified, as does everything
+above that needs a ServiceNow instance or an Ardoq tenant. The canonical job
+created `mv_ai_governance_posture` on a Databricks SQL warehouse.

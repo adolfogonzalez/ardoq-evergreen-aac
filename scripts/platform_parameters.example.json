@@ -248,8 +248,31 @@
       "projects": ["customer-platform", "payments"]
     },
     "aws": {
-      "$comment": "Optional (ADR 0033). additionalRegions are the AWS regions read beside the primary one (AWS_REGION, set with the AWS credentials), at most ten; each becomes a tree root of its own, so a workload that moves between regions is seen in both. Omit it to read the primary region alone, as before.",
+      "$comment": "The access key of an IAM user that may list and read resources through Cloud Control (the AWS managed policy ReadOnlyAccess is enough). region is the primary region (AWS_REGION; us-east-1 when left out). additionalRegions (ADR 0033) are the regions read beside it, at most ten; each becomes a tree root of its own, so a workload that moves between regions is seen in both. Omit it to read the primary region alone.",
+      "accessKeyId": {
+        "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/aws-access-key-id"
+      },
+      "secretAccessKey": {
+        "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/aws-secret-access-key"
+      },
+      "region": "eu-west-1",
       "additionalRegions": ["eu-west-2"]
+    },
+    "gcp": {
+      "$comment": "The JSON key of a service account that holds roles/cloudasset.viewer and roles/serviceusage.serviceUsageConsumer on the project; the source reads the project the key names.",
+      "serviceAccountJson": {
+        "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/gcp-service-account-json"
+      }
+    },
+    "oci": {
+      "$comment": "An API signing key of a user that may search resources in the tenancy: the tenancy and user OCIDs, the key's fingerprint, the region and the private key (PEM).",
+      "tenancy": "ocid1.tenancy.oc1..aaaaaaaaexampletenancy",
+      "user": "ocid1.user.oc1..aaaaaaaaexampleuser",
+      "fingerprint": "12:34:56:78:9a:bc:de:f0:12:34:56:78:9a:bc:de:f0",
+      "region": "eu-frankfurt-1",
+      "keyContent": {
+        "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/oci-api-private-key"
+      }
     },
     "vmware": {
       "$comment": "A session token or a user and password: the connector opens a vCenter session with the user and password when no token is set.",

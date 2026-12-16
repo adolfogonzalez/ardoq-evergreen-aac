@@ -85,11 +85,16 @@ class OCIConnector(SourceConnector):
             "fingerprint": active.get("OCI_CONFIG_FINGERPRINT"),
             "tenancy": tenancy,
             "region": active.get("OCI_CONFIG_REGION"),
+            # The SDK validates the configuration even when it is handed a signer,
+            # and refuses one that names neither a key file nor a key.
+            "key_content": key_content,
         }
         signer = OciSigner(
             tenancy=tenancy,
             user=oci_config["user"],
             fingerprint=oci_config["fingerprint"],
+            # The SDK requires the argument; the key comes as content, never a file.
+            private_key_file_location=None,
             private_key_content=key_content,
             pass_phrase=None,
         )

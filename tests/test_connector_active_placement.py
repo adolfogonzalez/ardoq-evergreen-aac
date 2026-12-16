@@ -436,6 +436,16 @@ class CloudConnectorTest(ConfigSandbox):
             {"status": "TERMINATED", "zone": "projects/p/zones/us-east1-b"},
         )
 
+    def test_gcp_names_each_mask_field_as_the_protocol_buffer_does(self) -> None:
+        # Cloud Asset refuses the mask over gRPC when a path is the camel-case
+        # name its JSON API uses: every real read failed with "invalid argument".
+        self.assertEqual(
+            SEARCH_READ_MASK,
+            ("name", "asset_type", "display_name", "location", "labels", "versioned_resources"),
+        )
+        for path in (*SEARCH_READ_MASK, "state"):
+            self.assertRegex(path, r"^[a-z]+(_[a-z]+)*$")
+
     def oci_fetch(self, on: bool) -> Any:
         item = SimpleNamespace(
             identifier="ocid1.instance.oc1.phx.a1",

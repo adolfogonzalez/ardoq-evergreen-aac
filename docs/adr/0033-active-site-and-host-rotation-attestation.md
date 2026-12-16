@@ -643,3 +643,39 @@ Consequences this review adds:
 - Where the canonical evidence key and an evidence store are set, Task 5
   runs the ledger's statements on every run whatever the flag says, before
   the Gold views and the reconciliation log.
+
+## Ninth note, 2026-12-15
+
+The cloud sources were run against live accounts. Of what the notes above
+list as not verified against a live system:
+
+- Azure Resource Graph returns `properties.extended.instanceView.powerState.code`
+  for a virtual machine: a running one reads as active and a deallocated one as
+  stopped, with its zone. Database services were not run.
+- AWS Cloud Control `ListResources` returns the state, the zone and the tags of
+  an EC2 instance and an RDS instance. For a bucket it returns the name alone,
+  and for a function and a Bedrock guardrail it leaves out the tags, so those
+  types carried no dog-tag and no stack. The source now reads each of them by
+  identifier (`src/ardoq_sync/connectors/aws.py`). The identifier Cloud Control
+  gives is the instance ID, the bucket name, the database identifier, the
+  function name and, for a guardrail, its ARN. The account allowed one region,
+  so whether a bucket is listed by every region stays unverified.
+- Cloud Asset search returns `state` for a Compute Engine instance, and the
+  instance's zone. It refused the read mask as the source sent it: the paths
+  were the JSON API's camel-case names, and over gRPC the mask takes the
+  protocol buffer's (`asset_type`, `display_name`, `versioned_resources`). Every
+  read of a real project failed until that was corrected
+  (`src/ardoq_sync/connectors/gcp.py`). Cloud SQL was not run.
+- OCI Resource Search was run over a bucket, a virtual cloud network and its
+  resources, and the tenancy's users, groups, policies and tag definitions:
+  16 results. Half read as active and half with no state, and none named an
+  availability domain, so none has a zone. The source could not be built at
+  all before the run: its call of the SDK's signer and its client
+  configuration were corrected (`src/ardoq_sync/connectors/oci.py`). A compute
+  instance was not run.
+- The ledger's tables, the three views and the metric view were created by the
+  canonical job on a Databricks SQL warehouse.
+
+Still not verified: an OCI compute instance, vCenter, IBM ACE, a ServiceNow instance, an Ardoq
+tenant, the words a provider returns for a transitional state, and a
+deployment whose canonical stage is a volume of its own.

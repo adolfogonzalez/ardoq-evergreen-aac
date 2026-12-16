@@ -12,7 +12,7 @@ import re
 from typing import Tuple
 
 from _bootstrap_fields import _SOURCES, _WORKSPACE_ID_TEXT, Field, secret_field
-from _bootstrap_servicenow_fields import ROTATION_FIELDS, SERVICENOW_FIELDS
+from _bootstrap_servicenow_fields import CLOUD_FIELDS, ROTATION_FIELDS, SERVICENOW_FIELDS
 from _bootstrap_validators import (
     _API_IMAGE,
     _AUDIENCE,
@@ -594,6 +594,7 @@ RUNTIME_FIELDS: Tuple[Field, ...] = (
     ),
     *SERVICENOW_FIELDS,
     *ROTATION_FIELDS,
+    *CLOUD_FIELDS,
     Field(
         "iriusrisk",
         (*_SOURCES, "iriusrisk", "baseUrl"),

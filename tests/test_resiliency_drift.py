@@ -914,7 +914,7 @@ class TestConnectorsKeepResiliencyFields(ConfigSandbox):
         with patch.object(gcp_module, "field_mask_pb2", SimpleNamespace(FieldMask=field_mask)):
             assets = GCPConnector(client, "p").fetch_data()
         request = client.search_all_resources.call_args.kwargs["request"]
-        self.assertIn("versionedResources", request["read_mask"][1])
+        self.assertIn("versioned_resources", request["read_mask"][1])
         self.assertEqual(assets[0]["resiliency"], {"settings": {"availabilityType": "ZONAL"}})
         connector = GCPConnector(client, "p")
         connector.fetch_data = lambda: assets

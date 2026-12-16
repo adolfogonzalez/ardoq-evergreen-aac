@@ -3,13 +3,15 @@ its credentials and every table the connector reads, the AI Control Tower's
 (ADR 0030) and the Hardware Asset Management, Software Asset Management and
 Vulnerability Response tables (ADR 0032). Then what placement and rotation
 attestation adds (ADR 0033): the AWS regions read beside the primary one and the
-four limits of the ledgers. Standard library only, like the script.
+four limits of the ledgers. Last, the credentials the AWS, GCP and OCI sources
+read. Standard library only, like the script.
 """
 
 # One script split by responsibility: underscore names are private to the
 # bootstrap package, not to each file.
 # pyright: reportPrivateUsage=false
 
+import re
 from typing import Tuple
 
 from _bootstrap_fields import _SOURCES, Field, secret_field
@@ -287,5 +289,71 @@ ROTATION_FIELDS: Tuple[Field, ...] = (
             tfvar=tfvar,
         )
         for key, named_value, tfvar, low, high, prompt in ROTATION_BOUNDS
+    ),
+)
+
+_AWS_REGION = pattern(AWS_REGION_NAME, "an AWS region name")
+_OCI_TENANCY = re.compile(r"^ocid1\.tenancy\.[a-z0-9]+\.[a-z0-9-]*\.[a-z0-9.]{1,128}$")
+_OCI_USER = re.compile(r"^ocid1\.user\.[a-z0-9]+\.[a-z0-9-]*\.[a-z0-9.]{1,128}$")
+_OCI_FINGERPRINT = re.compile(r"^(?:[0-9a-f]{2}:){15}[0-9a-f]{2}$")
+_OCI_REGION = re.compile(r"^[a-z]{2,3}-[a-z]+-[0-9]{1,2}$")
+
+# What each cloud source reads beside its workspace: without them its connector
+# builds no client, and the source reads nothing. Azure needs none: the sync's own
+# identity reads Resource Graph.
+CLOUD_FIELDS: Tuple[Field, ...] = (
+    secret_field(
+        "aws", (*_SOURCES, "aws", "accessKeyId"), "AWS access key ID", "AWS_ACCESS_KEY_ID"
+    ),
+    secret_field(
+        "aws",
+        (*_SOURCES, "aws", "secretAccessKey"),
+        "AWS secret access key",
+        "AWS_SECRET_ACCESS_KEY",
+    ),
+    Field(
+        "aws",
+        (*_SOURCES, "aws", "region"),
+        "AWS primary region (blank: us-east-1)",
+        _AWS_REGION,
+        False,
+        named_value="AWS_REGION",
+    ),
+    secret_field(
+        "gcp",
+        (*_SOURCES, "gcp", "serviceAccountJson"),
+        "GCP service account key (JSON)",
+        "GCP_SERVICE_ACCOUNT_JSON",
+    ),
+    Field(
+        "oci",
+        (*_SOURCES, "oci", "tenancy"),
+        "OCI tenancy OCID",
+        pattern(_OCI_TENANCY, "a tenancy OCID"),
+        named_value="OCI_CONFIG_TENANCY",
+    ),
+    Field(
+        "oci",
+        (*_SOURCES, "oci", "user"),
+        "OCI user OCID",
+        pattern(_OCI_USER, "a user OCID"),
+        named_value="OCI_CONFIG_USER",
+    ),
+    Field(
+        "oci",
+        (*_SOURCES, "oci", "fingerprint"),
+        "OCI API key fingerprint",
+        pattern(_OCI_FINGERPRINT, "sixteen hex pairs joined by ':'"),
+        named_value="OCI_CONFIG_FINGERPRINT",
+    ),
+    Field(
+        "oci",
+        (*_SOURCES, "oci", "region"),
+        "OCI region",
+        pattern(_OCI_REGION, "an OCI region name"),
+        named_value="OCI_CONFIG_REGION",
+    ),
+    secret_field(
+        "oci", (*_SOURCES, "oci", "keyContent"), "OCI API private key", "OCI_CONFIG_KEY_CONTENT"
     ),
 )

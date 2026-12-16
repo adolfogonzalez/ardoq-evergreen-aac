@@ -532,6 +532,77 @@ class TestParameterFile(BootstrapCase):
                 document["sources"]["aws"]["additionalRegions"] = bad
                 self.assertIn("sources.aws.additionalRegions", self.problems_of(document))
 
+    def test_each_cloud_source_gets_the_credentials_its_connector_reads(self) -> None:
+        entries = bootstrap.named_values(self.validated(example()))
+        values = {name: value for name, value, _ in entries}
+        from_vault = {name for name, _, from_key_vault in entries if from_key_vault}
+        secrets = {
+            "AWS_ACCESS_KEY_ID": "aws-access-key-id",
+            "AWS_SECRET_ACCESS_KEY": "aws-secret-access-key",
+            "GCP_SERVICE_ACCOUNT_JSON": "gcp-service-account-json",
+            "OCI_CONFIG_KEY_CONTENT": "oci-api-private-key",
+        }
+        for name, secret in secrets.items():
+            self.assertIn(name, from_vault)
+            self.assertTrue(values[name].endswith(f"/secrets/{secret}"), values[name])
+        oci = example()["sources"]["oci"]
+        plain = {
+            "AWS_REGION": "eu-west-1",
+            "OCI_CONFIG_TENANCY": oci["tenancy"],
+            "OCI_CONFIG_USER": oci["user"],
+            "OCI_CONFIG_FINGERPRINT": oci["fingerprint"],
+            "OCI_CONFIG_REGION": oci["region"],
+            # The Azure source reads this subscription and no other.
+            "AZURE_SUBSCRIPTION_ID": example()["azure"]["subscriptionId"],
+        }
+        for name, value in plain.items():
+            self.assertNotIn(name, from_vault)
+            self.assertEqual(values[name], value)
+
+    def test_a_cloud_source_left_out_writes_none_of_its_settings(self) -> None:
+        document = example()
+        for source in ("aws", "gcp", "oci"):
+            del document["sources"][source]
+        names = {name for name, _, _ in bootstrap.named_values(self.validated(document))}
+        self.assertFalse(
+            {n for n in names if n.startswith(("AWS_", "GCP_", "OCI_")) and "WORKSPACE" not in n}
+        )
+
+    def test_the_aws_region_may_be_left_out_but_the_credentials_may_not(self) -> None:
+        document = example()
+        del document["sources"]["aws"]["region"]
+        names = {name for name, _, _ in bootstrap.named_values(self.validated(document))}
+        self.assertNotIn("AWS_REGION", names)
+        for key in ("accessKeyId", "secretAccessKey"):
+            with self.subTest(key=key):
+                document = example()
+                del document["sources"]["aws"][key]
+                self.assertIn(f"sources.aws.{key}", self.problems_of(document))
+
+    def test_a_cloud_credential_is_a_key_vault_reference_and_never_a_literal(self) -> None:
+        cases = (("aws", "secretAccessKey"), ("gcp", "serviceAccountJson"), ("oci", "keyContent"))
+        for source, key in cases:
+            with self.subTest(source=source):
+                document = example()
+                document["sources"][source][key] = "literal"
+                self.assertIn(f"sources.{source}.{key}", self.problems_of(document))
+
+    def test_the_oci_settings_are_checked_for_their_shape(self) -> None:
+        bad = {
+            "tenancy": "ocid1.user.oc1..aaaa",
+            "user": "someone@example.com",
+            "fingerprint": "12:34",
+            "region": "EU-FRANKFURT-1",
+        }
+        for key, value in bad.items():
+            with self.subTest(key=key):
+                document = example()
+                document["sources"]["oci"][key] = value
+                self.assertIn(f"sources.oci.{key}", self.problems_of(document))
+        document = example()
+        document["sources"]["aws"]["region"] = "Ireland"
+        self.assertIn("sources.aws.region", self.problems_of(document))
+
     def test_rotation_is_a_product_the_parameter_file_may_name(self) -> None:
         document = example()
         document["ardoq"]["readiness"]["servicenowProducts"] = ["ham", "sam", "vr", "rotation"]

@@ -22,17 +22,19 @@ field_mask_pb2 = optional("google.protobuf.field_mask_pb2")
 
 # Cloud Asset Inventory's largest search page.
 ASSET_PAGE_SIZE = 500
-# The default fields plus versionedResources, which Cloud Asset returns only on
-# request and which holds the resource document drift reads resiliency from.
 # For each page request of a search.
 SEARCH_TIMEOUT_SECONDS = 60.0
+# The default fields plus versioned_resources, which Cloud Asset returns only on
+# request and which holds the resource document drift reads resiliency from. Each
+# path is the field's name in the protocol buffer: the client sends the mask over
+# gRPC, where Cloud Asset refuses the camel-case names of its JSON API.
 SEARCH_READ_MASK = (
     "name",
-    "assetType",
-    "displayName",
+    "asset_type",
+    "display_name",
     "location",
     "labels",
-    "versionedResources",
+    "versioned_resources",
 )
 MAX_STRUCT_DEPTH = 20
 ASSET_ID_HASH_LENGTH = 12

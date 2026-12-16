@@ -85,3 +85,15 @@ hand, a typo in one of them surfaces only at run time, and the quickest route
   Secrets User on the vault (`src/ardoq_sync/settings_sources.py`). The
   decision is unchanged: a secret is still accepted only as a Key Vault
   reference.
+- **2026-12-15.** The cloud sources were run against live accounts with the
+  named values this script writes. It wrote none of the credentials the AWS,
+  GCP and OCI connectors read, so each had to be added by hand, and it wrote no
+  `AZURE_SUBSCRIPTION_ID` named value, so the Azure source read every
+  subscription its identity could see. The parameter file now takes
+  `sources.aws` (`accessKeyId`, `secretAccessKey`, `region`), `sources.gcp`
+  (`serviceAccountJson`) and `sources.oci` (`tenancy`, `user`, `fingerprint`,
+  `region`, `keyContent`), each secret as a Key Vault reference, and
+  `azure.subscriptionId` is written as a named value as well as a Terraform
+  variable (`scripts/_bootstrap_servicenow_fields.py`,
+  `scripts/_bootstrap_fields.py`). The OCI settings it takes built a working
+  OCI source against a live tenancy. The decision is unchanged.

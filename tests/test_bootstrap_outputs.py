@@ -26,6 +26,10 @@ from ardoq_sync import setting_parsers
 from ardoq_sync.architecture.ardoq_blueprint import ENVIRONMENT_LABELS, ENVIRONMENT_NAMES
 from ardoq_sync.canonical.layout import CanonicalSchemas
 from ardoq_sync.config import Config
+from ardoq_sync.connectors import aws as aws_connector
+from ardoq_sync.connectors import azure as azure_connector
+from ardoq_sync.connectors import gcp as gcp_connector
+from ardoq_sync.connectors import oci as oci_connector
 from ardoq_sync.intel import gti, sentinel
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.setting_parsers import (
@@ -325,7 +329,26 @@ class TestPlatformParity(ConfigSandbox):
         self.assertIn(
             'settings.get("LAUNCHDARKLY_SDK_KEY"', Path(platform_main.__file__).read_text()
         )
-        unread = set(values) - set(secrets.requested) - {"LAUNCHDARKLY_SDK_KEY"}
+        # Each cloud source reads its own credentials when it is built.
+        at_creation = {
+            aws_connector: ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_REGION"),
+            azure_connector: ("AZURE_SUBSCRIPTION_ID",),
+            gcp_connector: ("GCP_SERVICE_ACCOUNT_JSON",),
+            oci_connector: (
+                "OCI_CONFIG_TENANCY",
+                "OCI_CONFIG_USER",
+                "OCI_CONFIG_FINGERPRINT",
+                "OCI_CONFIG_REGION",
+                "OCI_CONFIG_KEY_CONTENT",
+            ),
+        }
+        for module, names in at_creation.items():
+            source = Path(str(module.__file__)).read_text()
+            for name in names:
+                self.assertIn(f'active.get("{name}"', source)
+                self.assertIn(name, values)
+        read_later = {"LAUNCHDARKLY_SDK_KEY"}.union(*at_creation.values())
+        unread = set(values) - set(secrets.requested) - read_later
         self.assertEqual(sorted(unread), [])
 
     def test_the_example_registries_are_overrides_of_keys_a_node_produces(self):
