@@ -70,7 +70,7 @@ class TestSourceAllowlist(unittest.TestCase):
         self.assertEqual(THREAT_INTEL_PROVIDERS, (PROVIDER_GTI, PROVIDER_SENTINEL))
 
     def test_any_other_source_is_refused(self):
-        for source in ("Jira", "azure", "Azure_tree", "../azure"):
+        for source in ("Trello", "azure", "Azure_tree", "../azure"):
             with self.subTest(source=source), self.assertRaises(ValidationError):
                 source_token(source)
 

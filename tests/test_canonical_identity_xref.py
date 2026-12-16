@@ -722,8 +722,9 @@ class TestIdentityResolver(unittest.TestCase):
         self.assertIn(
             f"substr(source_record_id, {len(GITHUB_REPOSITORY_PREFIX) + 1})", KEYS_REFRESH
         )
-        # The knowledge base is never matched.
+        # The knowledge base is never matched, and neither is work on the estate.
         self.assertNotIn("clean_iriusrisklibrary", KEYS_REFRESH)
+        self.assertNotIn("clean_jira", KEYS_REFRESH)
 
     def test_event_ids_are_the_same_on_every_attempt(self):
         event = IdentityEvent(MERGE, "ENT-b", "ENT-a", "EXACT_NATURAL_KEY")

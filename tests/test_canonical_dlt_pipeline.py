@@ -297,7 +297,7 @@ class TestSettings(unittest.TestCase):
             settings_from_conf(DuckSparkSession().conf)
 
     def test_an_invalid_registry_is_refused(self):
-        for registry in ({"owner_email": ["Jira"]}, ["Azure"], {"colour": ["Azure"]}):
+        for registry in ({"owner_email": ["Trello"]}, ["Azure"], {"colour": ["Azure"]}):
             with self.subTest(registry=registry), self.assertRaises(RegistryValidationError):
                 settings_from_conf(self.conf(**{SURVIVORSHIP_KEY: json.dumps(registry)}).conf)
 

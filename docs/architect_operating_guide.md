@@ -1,7 +1,7 @@
 # Architect Operating and Modeling Guide
 
 How Enterprise, Solution, Infrastructure and Data Architects model in Ardoq,
-Git and the source systems so that the fifteen synced Ardoq workspaces stay
+Git and the source systems so that the sixteen synced Ardoq workspaces stay
 evergreen, and how the same estate becomes governed answers for the
 Architecture Review Board (ARB) and the C-suite.
 
@@ -16,7 +16,7 @@ Architecture Review Board (ARB) and the C-suite.
 
 1. [Purpose, operating system overview and role-based navigation](#1-purpose-operating-system-overview-and-role-based-navigation)
 2. [Keeping Ardoq mainline evergreen as sources change](#2-keeping-ardoq-mainline-evergreen-as-sources-change)
-3. [The 15-workspace ownership, CSDM 5.0, survivorship and metamodel matrix](#3-the-15-workspace-ownership-csdm-50-survivorship-and-metamodel-matrix)
+3. [The 16-workspace ownership, CSDM 5.0, survivorship and metamodel matrix](#3-the-16-workspace-ownership-csdm-50-survivorship-and-metamodel-matrix)
 4. [Discipline-by-discipline architect playbooks](#4-discipline-by-discipline-architect-playbooks)
 5. [C-suite architectural insights playbook](#5-c-suite-architectural-insights-playbook)
 6. [Architecture Review Board operating model and pre-flight checklist](#6-architecture-review-board-operating-model-and-pre-flight-checklist)
@@ -36,13 +36,14 @@ tells each owner what to fix at the source. Each part has one job:
 | Part | Its job in the loop | Where it is implemented |
 |---|---|---|
 | `ardoq-sync` | Reads every enabled source, whole or not at all ([ADR 0016](adr/0016-fail-a-source-on-a-truncated-read.md)), and pushes each source's tree into its Ardoq workspace in every environment, every six hours | `src/ardoq_sync/sync/manager.py` |
-| Ardoq, 15 workspaces in each of 4 environments | The navigable model architects, owners and the ARB use every day | `scripts/_bootstrap_fields.py` |
+| Ardoq, 16 workspaces in each of 4 environments | The navigable model architects, owners and the ARB use every day | `scripts/_bootstrap_fields.py` |
 | Git-authored Architecture-as-Code | The declared and target architecture: a modular C4 repository (`01-context/` to `10-standards/`, `policies/`) or a FINOS CALM document or bundle ([ADR 0029](adr/0029-finos-calm-decorators-and-ccc-alignment.md)), checked by policy gates on every pull request | `src/ardoq_sync/connectors/architecture_as_code.py`, [Architecture-as-Code](architecture_as_code.md) |
 | ServiceNow CMDB in CSDM 5.0 | The portfolio of record: Business Applications (`APMnnnnn`), Technology Product Models (`TRMPnnnnn`), services and offerings, and the CIs ServiceNow Discovery finds | `src/ardoq_sync/connectors/servicenow.py`, `src/ardoq_sync/csdm.py` |
 | The dog-tag | The one key every source shares: the `APMnnnnn` a resource belongs to and the `TRMPnnnnn` it is built on | `src/ardoq_sync/utils/dog_tag.py` |
 | Apptio and Cloudability TBM | IT spend on the TBM taxonomy, fed through a ServiceNow cost table and allocated to the entities that own it | `src/ardoq_sync/canonical/finops.py` |
 | Collibra | Data domains, data sets, systems, `Flows To` lineage and the most authoritative data sensitivity | `src/ardoq_sync/connectors/collibra.py` |
 | Lucidchart | What architects draw: every document the integration's key can read, its pages, groups and shapes, and the lines between them; and the generated C4 views as Standard Import packages ([ADR 0026](adr/0026-lucidchart-connector-and-standard-import-diagrams.md)) | `src/ardoq_sync/connectors/lucidchart.py`, `src/ardoq_sync/architecture/lucid_import.py` |
+| Jira | The delivery work in flight: every project of one Jira Cloud site and its epics, each tied to the application its labels name ([ADR 0034](adr/0034-jira-connector.md)) | `src/ardoq_sync/connectors/jira.py` |
 | IriusRisk, GTI and Sentinel | Design-time threat models, and the vulnerabilities and techniques being exploited now | `src/ardoq_sync/connectors/iriusrisk.py`, `src/ardoq_sync/intel/enricher.py` |
 | Unity Catalog Gold and Databricks Genie | One canonical entity per real-world element across sources, governed metric views and four persona Genie spaces | `src/ardoq_sync/canonical/`, `src/ardoq_sync/canonical/genie_ontology.py` |
 
@@ -102,7 +103,7 @@ result rather than a copy someone maintains.
 
 ## 2. Keeping Ardoq Mainline Evergreen as Sources Change
 
-This is the section every architect must know. The sync owns the fifteen
+This is the section every architect must know. The sync owns the sixteen
 workspaces it writes; knowing exactly what it overwrites, preserves, re-creates
 and deletes is what keeps your work from being lost and the model from rotting.
 
@@ -372,7 +373,7 @@ reconcilers. The defaults assumed below are `feature.model_aligner.enabled` and
 - **Call-out:** relying on connector overwrites alone will **not** clean up
   rogue, manually created components if architects merge Scenarios into
   connector-owned workspaces. They accumulate, they look authoritative, and
-  nothing removes them. [Guardrail 2](#guardrail-2-enforce-mainline-read-only-and-scenario-only-rbac-on-all-15-synced-workspaces)
+  nothing removes them. [Guardrail 2](#guardrail-2-enforce-mainline-read-only-and-scenario-only-rbac-on-all-16-synced-workspaces)
   prevents them; [Guardrail 4](#guardrail-4-automated-rogue-component-and-drift-monitoring) finds them.
 - **Never** paste a `Source: ... | Type: ...` line into a hand-made component:
   it then belongs to that source and is deleted 7 days later.
@@ -412,7 +413,7 @@ platform's own monitoring.
 
 #### Guardrail 1: lock workspace metamodels strictly
 
-- Configure each of the 15 workspaces so its metamodel permits only the
+- Configure each of the 16 workspaces so its metamodel permits only the
   component types, directed reference types (valid source type to target type
   pairs) and custom fields mapped for that workspace in `TYPE_REGISTRY` and
   `ATTRIBUTE_REGISTRY` (defaults `DEFAULT_TYPE_REGISTRY` and
@@ -436,16 +437,16 @@ platform's own monitoring.
   field missing from a type's model is therefore not published at all, so the
   warning is the signal to add it to the metamodel.
 
-#### Guardrail 2: enforce mainline read-only and Scenario-only RBAC on all 15 synced workspaces
+#### Guardrail 2: enforce mainline read-only and Scenario-only RBAC on all 16 synced workspaces
 
-- Grant Writer or Administrator on the 15 synced mainline workspaces only to the
+- Grant Writer or Administrator on the 16 synced mainline workspaces only to the
   `ardoq-sync` service account whose tokens are `ARDOQ_API_TOKEN_4`,
   `ARDOQ_API_TOKEN_3`, `ARDOQ_API_TOKEN_2` and `ARDOQ_API_TOKEN_1`.
 - Grant human architect groups Reader on mainline plus the right to create and
   contribute to Scenarios, with merging a Scenario into mainline disabled for
-  the 15 connector-owned workspaces: `default`, `architecture`, `servicenow`,
+  the 16 connector-owned workspaces: `default`, `architecture`, `servicenow`,
   `azure`, `aws`, `gcp`, `oci`, `vmware`, `ansible`, `github`, `collibra`, `ace`,
-  `b2bi`, `iriusrisk` and `lucidchart`. Merging writes to mainline, so Reader on mainline
+  `b2bi`, `iriusrisk`, `lucidchart` and `jira`. Merging writes to mainline, so Reader on mainline
   should prevent it; confirm with your Ardoq administrator how your
   organisation's permission model enforces this.
 - Ardoq Surveys and Broadcasts are answered through their own respondent
@@ -467,7 +468,7 @@ platform's own monitoring.
 - Allow Scenario merges only in that workspace. Link outbound from it with
   reference types the sync does not manage (for example `Realized by` or
   `Invests in`) to synced Business Applications in `servicenow` and Context
-  elements in `architecture`, so the 15 synced workspaces stay entirely
+  elements in `architecture`, so the 16 synced workspaces stay entirely
   machine-reconciled.
 - The sync never reads or writes the 15th workspace, so nothing there is
   overwritten or deleted. One caveat: a link to a synced component is lost when
@@ -480,7 +481,7 @@ platform's own monitoring.
 - **Rogue components.** Alert in Cribl or the platform logs on the
   `ModelAligner` warning `orphaned component(s) found`. A count that rises
   without a source change is an out-of-band mainline edit, usually a hand-made
-  component (case 6). An Ardoq report over the 15 synced workspaces for
+  component (case 6). An Ardoq report over the 16 synced workspaces for
   components whose description lacks `| Type:` lists them.
 - **Deletions and breakers.** Alert on the audit events
   `aligner.deletion_breaker.tripped`, `aligner.orphans.marked` and
@@ -504,7 +505,7 @@ changes.
 **Pattern A: visual design and stakeholder collaboration in Ardoq Scenarios.**
 Branch the relevant workspaces into a Scenario to model target states, compare
 options and run dependency and blast-radius analysis for the ARB. A Scenario is
-a workbench, not a delivery mechanism: never merge Scenario edits into the 15
+a workbench, not a delivery mechanism: never merge Scenario edits into the 16
 synced mainlines. Its outcome is a decision and a pull request.
 
 **Pattern B: authoritative target and as-designed architecture in Git.**
@@ -560,13 +561,13 @@ sequenceDiagram
 
 ---
 
-## 3. The 15-Workspace Ownership, CSDM 5.0, Survivorship and Metamodel Matrix
+## 3. The 16-Workspace Ownership, CSDM 5.0, Survivorship and Metamodel Matrix
 
 ### 3.1 Ownership and source of truth
 
 Each workspace's configured ID is the named value below; an environment whose
 Ardoq organisation uses a different ID sets `<named value>_4` (PROD), `_3`
-(UAT), `_2` (QA) or `_1` (DEV). All 15 come from `WORKSPACES` in
+(UAT), `_2` (QA) or `_1` (DEV). All 16 come from `WORKSPACES` in
 `scripts/_bootstrap_fields.py`. IriusRisk, Lucidchart and Architecture-as-Code
 fall back to `default` when their own ID is blank; the other connectors are not
 created without their own workspace ID.
@@ -588,6 +589,7 @@ created without their own workspace ID.
 | `iriusrisk` | `IRIUSRISK_ARDOQ_WORKSPACE_ID` | `IriusRisk` and `IriusRiskLibrary`, `connector.iriusrisk.enabled` | SA (security architecture) | IA, CISO | IriusRisk projects in `IRIUSRISK_PROJECTS`; the knowledge base by `--migrate-iriusrisk` |
 | `servicenow` | `SERVICENOW_ARDOQ_WORKSPACE_ID` | `ServiceNow`, `connector.servicenow.enabled` | EA (portfolio) and IA (Discovery CIs) | All, CFO | ServiceNow CMDB |
 | `lucidchart` | `LUCIDCHART_ARDOQ_WORKSPACE_ID` | `Lucidchart`, `connector.lucidchart.enabled`; a static Lucid API key (`LUCIDCHART_API_KEY`, `DocumentReadonly` grant) whose owner's access is the scope | SA (drawings) | EA, IA, ARB | Lucidchart documents; C4 shapes declare `c4_level`, owners and the dog-tag as shape custom data |
+| `jira` | `JIRA_ARDOQ_WORKSPACE_ID` | `Jira`, `connector.jira.enabled`; an account and API token (`JIRA_USER_EMAIL`, `JIRA_API_TOKEN`) with read access to the site at `JIRA_BASE_URL` | Delivery leads | EA, SA, ARB | Jira: a project's or an epic's labels carry the dog-tag as `dog-tag-apm12345` |
 
 Connectors other than Azure and Entrio default off; each is turned on by its
 flag once its settings are in API Management ([Configuration](ardoq_sync_config_management.md)).
@@ -626,6 +628,7 @@ model derives the class from the entity class (`ENTITY_CLASS_CSDM` in
 | `ansible` | `AWXInventory` (0), `AWXGroup` (1), `AWXHost` and `AWXJobTemplate` (2) | Hosts: Infrastructure CI |
 | `iriusrisk` | `IriusRiskProject` (0), `IriusRiskComponent` (1), `IriusRiskThreat` and `IriusRiskCountermeasure` (2); knowledge base `Threat`, `Weakness`, `Countermeasure` | None (threat models) |
 | `lucidchart` | `LucidchartDocument` (0, default type `Diagram`), `LucidchartPage` (1, `Diagram Page`), `LucidchartGroup` and `LucidchartShape` (2 and below, `Diagram Element` by the keys `Lucidchart_LucidchartShape` and `Lucidchart_LucidchartGroup`); a shape whose custom data declares `c4_level` can take a type of its own through `Lucidchart_<C4 level>`; lines as `Connects` | Shapes declared at a C4 level: that level's class, as in `architecture`; documents, pages and other shapes: none (`DIAGRAM`, `DIAGRAM_PAGE`, `DIAGRAM_ELEMENT`) |
+| `jira` | `JiraSite` (0, default type `Delivery Tool`), `JiraProject` (1, `Project`) and `JiraEpic` (2, `Initiative`) | None: delivery work is not part of the estate (`DELIVERY_PROJECT`, `DELIVERY_EPIC`) |
 | `servicenow` | The CSDM classes, by `TYPE_REGISTRY` keys `ServiceNow_<resource type>_2`: `BusinessApplication`, `TechnologyProduct`, `BusinessServiceOffering`, `TechnicalServiceOffering` and each CI class (`cmdb_ci_business_capability`, `cmdb_ci_information_object`, `cmdb_ci_sdlc_component`, `cmdb_ci_service_discovered`, `cmdb_ci_service_auto`, `cmdb_ci_service_technical`, `cmdb_ci_service_business`, `cmdb_ci_vm_instance`, `cmdb_ci_server`, `cmdb_ci_linux_server`, `cmdb_ci_win_server`, `cmdb_ci_db_instance`, `cmdb_ci_storage_volume`, `cmdb_ci_appl`); with HAM or SAM on, `HardwareProductModel`, `HardwareAsset` (an asset that names no CI read in the run), `SoftwareEntitlement` and `SaaSSubscription` (ADR 0032) | Its own, from `SERVICENOW_CLASS_CSDM` |
 
 Every workspace that receives a tree also needs `ARDOQ_COMPONENT_TYPE_ID` and
@@ -635,7 +638,7 @@ of [case 4](#case-4-deleting-a-synced-component-or-a-managed-reference-and-mergi
 live in the workspace their links start from: `architecture`, `iriusrisk` and
 `servicenow`.
 
-The fields a workspace may hold come with built-in defaults for all fifteen
+The fields a workspace may hold come with built-in defaults for all sixteen
 workspaces (`DEFAULT_ATTRIBUTE_REGISTRY` in `src/ardoq_sync/default_registries.py`,
 ADR 0031), so a published `ATTRIBUTE_REGISTRY` names only what a tenant changes.
 A default field is still published only where the workspace context confirms the
@@ -1429,7 +1432,7 @@ none of its entities. The SA closes the Scenario; nothing was merged by hand.
 
 | Topic | Do this | Never do this |
 |---|---|---|
-| Scenarios | Model options and target states in a Scenario; present it to the ARB | Merge a Scenario into any of the 15 synced mainlines |
+| Scenarios | Model options and target states in a Scenario; present it to the ARB | Merge a Scenario into any of the 16 synced mainlines |
 | Mainline RBAC | Give write access only to the `ardoq-sync` service account | Give architects write access to synced mainlines "just for a quick fix" |
 | Metamodels | Lock each workspace to its registry types and reference directions | Add an ad-hoc component type to make a diagram look right |
 | `SURVEY_ANSWER_FIELDS` | Collect `Business_Criticality`, `Data_Classification`, `DR_Plan_Verified` and `Architecture_Notes` through Surveys and Broadcasts | Map a source attribute onto one in `ATTRIBUTE_REGISTRY`, or hand-edit a mapped field: the next sync overwrites or empties it |

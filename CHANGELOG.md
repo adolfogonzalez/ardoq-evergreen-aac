@@ -4,6 +4,7 @@
 
 ### Highlights
 
+- **Jira Connector (ADR 0034):** A sixteenth connector, behind `connector.jira.enabled`, reads every project of one Jira Cloud site and its epics with an account's API token. An epic's labels of the form `dog-tag-apm12345` tie it and its project to an application; the records are classed as delivery work, never matched to the estate and not scored for data quality. The registries, the blueprint and the bootstrap gain a `jira` workspace. Read against a live site.
 - **Refuse Untagged Resources:** `docs/tagging_strategy.md` gains a section on enforcement and `examples/tag-enforcement/` the Azure policy assignments, the AWS deny policy and the OCI required tags that refuse a resource without `dog-tag` and `Owner`; each was applied to a live account and probed. The OCI source now reads the owner from a defined tag named `Owner` when no free-form tag names one, so a compartment that requires the tags needs no free-form copy.
 - **The Architect Guide Names Its Dashboards:** The architect operating guide, the runbooks and two decision records name each Ardoq dashboard, report and metamodel by what it is, where they cited an internal work-item number.
 - **ServiceNow Asset, Software And Vulnerability Reads Run Live:** The testing guide records a run of the hardware asset, software asset and vulnerability reads against a ServiceNow instance with those products installed: what each returns, and that the software read needs Software Asset Management Professional.

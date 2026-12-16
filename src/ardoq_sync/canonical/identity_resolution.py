@@ -36,7 +36,7 @@ from ardoq_sync.canonical.bronze_silver import (
     latest_source_batch_sql,
     validate_run_id,
 )
-from ardoq_sync.canonical.classification import DRAWING_TOKENS
+from ardoq_sync.canonical.classification import DRAWING_TOKENS, WORK_TOKENS
 from ardoq_sync.canonical.identity_clustering import (
     ACCEPTED,
     ID_DIGEST_HEX,
@@ -175,11 +175,12 @@ MAX_FUZZY_BLOCK = 50
 MIN_FUZZY_SCORE = 0.9
 MAX_MINT_ROUNDS = 3
 
-# The knowledge base describes threats and a drawing depicts the estate; neither is
-# part of it, so their records are never matched: a shape tagged with an
-# application's dog-tag would otherwise join that application's entity, and a tag
-# drawn on many shapes would fill its key block and unmatch the real records.
-_UNMATCHED_SOURCES = frozenset({"iriusrisklibrary", *DRAWING_TOKENS})
+# The knowledge base describes threats, a drawing depicts the estate and an epic is
+# work on it; none is part of it, so their records are never matched: a shape or an
+# epic tagged with an application's dog-tag would otherwise join that application's
+# entity, and a tag on many of them would fill its key block and unmatch the real
+# records.
+_UNMATCHED_SOURCES = frozenset({"iriusrisklibrary", *DRAWING_TOKENS, *WORK_TOKENS})
 _MATCHED_TOKENS = tuple(
     token for token in SOURCE_TABLE_TOKENS.values() if token not in _UNMATCHED_SOURCES
 )

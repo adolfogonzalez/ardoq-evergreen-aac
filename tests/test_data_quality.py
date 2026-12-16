@@ -230,6 +230,12 @@ class TestNodeQuality(unittest.TestCase):
         self.assertEqual((quality.score, quality.missing), (100, ()))
         self.assertEqual(score_nodes("Lucidchart", [drawn, node("Lucidchart")]).nodes, 1)
 
+    def test_work_on_the_estate_is_not_scored(self) -> None:
+        for resource_type in ("JiraSite", "JiraProject", "JiraEpic"):
+            with self.subTest(resource_type=resource_type):
+                self.assertIsNone(score(node("Jira", resource_type=resource_type)))
+        self.assertEqual(score_nodes("Jira", [node("Jira", resource_type="JiraEpic")]).nodes, 0)
+
     def test_the_runtime_sources_are_the_canonical_sources_drift_reads(self) -> None:
         self.assertEqual(
             RUNTIME_SOURCES,

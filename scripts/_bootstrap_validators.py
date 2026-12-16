@@ -200,6 +200,7 @@ SURVIVORSHIP_SOURCES: FrozenSet[str] = frozenset(
         "IBM_B2BI",
         "IriusRisk",
         "IriusRiskLibrary",
+        "Jira",
         "Lucidchart",
         "OCI",
         "ServiceNow",

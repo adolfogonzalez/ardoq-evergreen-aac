@@ -72,7 +72,8 @@
       "ansible": "e1f2a3b4c5d6e7f8a9b0c1d2",
       "iriusrisk": "f2a3b4c5d6e7f8a9b0c1d2e3",
       "servicenow": "e2f3a4b5c6d7e8f9a0b1c2d3",
-      "lucidchart": "f3a4b5c6d7e8f9a0b1c2d3e4"
+      "lucidchart": "f3a4b5c6d7e8f9a0b1c2d3e4",
+      "jira": "a4b5c6d7e8f9a0b1c2d3e4f5"
     },
     "componentTypeId": "p1234567890abcdef",
     "fallbackComponentTypeId": "p0fedcba987654321",
@@ -93,7 +94,7 @@
       "servicenowDogTagTechProductLink": 13
     },
     "readiness": {
-      "$comment": "Optional (ADR 0031). The names --export-ardoq-blueprint writes, --discover-ardoq matches workspaces by and --audit-ardoq-readiness looks for. workspaceNames.<role> replaces a workspace's expected name for one of the fifteen roles of ardoq.workspaces; omit a role to keep the blueprint's name. expectedReports replaces the blueprint's report names (fourteen, and one more for each ServiceNow product report wanted) and is deployed as the ARDOQ_EXPECTED_REPORTS named value the engine's readiness check reads; omit it to keep the blueprint's. A listed blueprint name keeps its use cases; any other name is required and under no use case. servicenowProducts lists the products whose flags are on (ham, sam and vr of ADR 0032; rotation, the site rotation attestation of ADR 0033), so the export and the audit want the types, fields, use cases (UC-15 with ham or sam, UC-16 with vr, UC-17 with rotation) and reports they add, as the engine's check does from the flags themselves; omit it while none is on. Names only: no ID, URL or secret.",
+      "$comment": "Optional (ADR 0031). The names --export-ardoq-blueprint writes, --discover-ardoq matches workspaces by and --audit-ardoq-readiness looks for. workspaceNames.<role> replaces a workspace's expected name for one of the sixteen roles of ardoq.workspaces; omit a role to keep the blueprint's name. expectedReports replaces the blueprint's report names (fourteen, and one more for each ServiceNow product report wanted) and is deployed as the ARDOQ_EXPECTED_REPORTS named value the engine's readiness check reads; omit it to keep the blueprint's. A listed blueprint name keeps its use cases; any other name is required and under no use case. servicenowProducts lists the products whose flags are on (ham, sam and vr of ADR 0032; rotation, the site rotation attestation of ADR 0033), so the export and the audit want the types, fields, use cases (UC-15 with ham or sam, UC-16 with vr, UC-17 with rotation) and reports they add, as the engine's check does from the flags themselves; omit it while none is on. Names only: no ID, URL or secret.",
       "workspaceNames": {
         "lucidchart": "Diagrams"
       }
@@ -308,6 +309,14 @@
       "$comment": "Every Lucidchart document the key's owner can read, as documents, pages, groups and shapes with their lines, dog-tags and C4 custom data (ADR 0026). apiKey is a static Lucid API key with the DocumentReadonly grant; baseUrl defaults to https://api.lucid.co.",
       "apiKey": {
         "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/lucidchart-api-key"
+      }
+    },
+    "jira": {
+      "$comment": "Every project of one Jira Cloud site and its epics, each with the dog-tag its labels name as dog-tag-apm12345 (ADR 0034). userEmail is the account the API token belongs to; the token needs read access only.",
+      "baseUrl": "https://acme.atlassian.net",
+      "userEmail": "ardoq-sync@example.com",
+      "apiToken": {
+        "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/jira-api-token"
       }
     },
     "architectureAsCode": {

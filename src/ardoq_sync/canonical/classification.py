@@ -93,6 +93,11 @@ SAAS_SUBSCRIPTION = "SAAS_SUBSCRIPTION"
 DIAGRAM = "DIAGRAM"
 DIAGRAM_PAGE = "DIAGRAM_PAGE"
 DIAGRAM_ELEMENT = "DIAGRAM_ELEMENT"
+# A Jira site, its projects and their epics: work on the estate, tied to an
+# application by its dog-tag (ADR 0034).
+DELIVERY_TOOL = "DELIVERY_TOOL"
+DELIVERY_PROJECT = "DELIVERY_PROJECT"
+DELIVERY_EPIC = "DELIVERY_EPIC"
 OTHER = "OTHER"
 
 # Classes whose records identity resolution never matches.
@@ -108,6 +113,8 @@ ARCHITECTURE_PATTERN_PREFIX = "architecture-as-code-pattern-"
 ARCHITECTURE_TECHNOLOGY_PREFIX = "architecture-as-code-technology-"
 GITHUB_REPOSITORY_PREFIX = "github-repo-"
 IRIUSRISK_PROJECT_PREFIX = "iriusrisk-project-"
+JIRA_PROJECT_PREFIX = "jira-project-"
+JIRA_EPIC_PREFIX = "jira-epic-"
 IRIUSRISK_COMPONENT_PREFIX = "iriusrisk-component-"
 # ServiceNow types as the connector writes them (ardoq_sync.csdm), cleansed, to their
 # classes. A Discovery CI is in the class the cloud, VMware or Ansible record of the
@@ -213,6 +220,10 @@ CLASS_RULES: Mapping[str, Tuple[ClassRule, ...]] = {
         ClassRule(INFRASTRUCTURE_GROUPING, max_depth=1),
         ClassRule(INFRASTRUCTURE_NODE, min_depth=2, types=("awxhost",)),
     ),
+    "jira": (
+        ClassRule(DELIVERY_PROJECT, id_prefix=JIRA_PROJECT_PREFIX),
+        ClassRule(DELIVERY_EPIC, id_prefix=JIRA_EPIC_PREFIX),
+    ),
     # The document, its pages, then the shapes and groups on them.
     "lucidchart": (
         ClassRule(DIAGRAM, 0, 0),
@@ -235,7 +246,11 @@ CLASS_RULES: Mapping[str, Tuple[ClassRule, ...]] = {
 # drawing is its own entity: never matched to the estate, and not scored as it.
 DRAWING_SOURCES: Tuple[str, ...] = ("Lucidchart",)
 DRAWING_TOKENS: Tuple[str, ...] = ("lucidchart",)
-NON_ESTATE_SOURCES: Tuple[str, ...] = (*DRAWING_SOURCES, "IriusRiskLibrary")
+# Sources whose records are work on the estate, and their table tokens: related to
+# an application by a dog-tag, never matched to it and never part of it.
+WORK_SOURCES: Tuple[str, ...] = ("Jira",)
+WORK_TOKENS: Tuple[str, ...] = ("jira",)
+NON_ESTATE_SOURCES: Tuple[str, ...] = (*DRAWING_SOURCES, "IriusRiskLibrary", *WORK_SOURCES)
 METADATA_TYPES: Tuple[str, ...] = tuple(
     sorted(name.lower() for name in ARCHITECTURE_METADATA_TYPES)
 )
@@ -279,6 +294,7 @@ DEFAULT_CLASSES: Mapping[str, str] = {
     "ibm_b2bi": INTEGRATION,
     "entrio": ORGANIZATION,
     "lucidchart": DIAGRAM_ELEMENT,
+    "jira": DELIVERY_TOOL,
 }
 
 

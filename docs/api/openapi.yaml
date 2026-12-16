@@ -94,8 +94,8 @@ paths:
       operationId: listSources
       summary: List sources
       description: |
-        Connectors and their sync state, Lucidchart (`kind` `diagramming`) among
-        them. A small, stable collection, so it uses
+        Connectors and their sync state, Lucidchart (`kind` `diagramming`) and
+        Jira (`kind` `work_management`) among them. A small, stable collection, so it uses
         offset pagination. Filterable: `id`, `display_name`, `kind`, `sync_mode`
         (string ops), `enabled` (eq), `catalog_item_count`, `stale_item_count`
         (ordered ops). Sortable: `id`, `display_name`, `kind`,
@@ -2009,7 +2009,7 @@ components:
       properties:
         id: {type: string}
         display_name: {type: string}
-        kind: {type: string, examples: [cloud, virtualization, cmdb, sdlc, governance, middleware, threat, manifest, diagramming]}
+        kind: {type: string, examples: [cloud, virtualization, cmdb, sdlc, governance, middleware, threat, manifest, diagramming, work_management]}
         sync_mode: {type: string, examples: [model_tree, model_tree_only, full_diff, native_delta]}
         feature_flag: {type: string}
         enabled: {type: boolean}

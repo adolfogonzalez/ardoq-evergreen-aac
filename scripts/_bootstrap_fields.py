@@ -126,6 +126,7 @@ SECTIONS: Tuple[Section, ...] = (
     Section("servicenow", "ServiceNow CMDB source", ("sources", "servicenow"), True),
     Section("iriusrisk", "IriusRisk source", ("sources", "iriusrisk"), True),
     Section("lucidchart", "Lucidchart source", ("sources", "lucidchart"), True),
+    Section("jira", "Jira source", ("sources", "jira"), True),
     Section("architecture", "Architecture-as-code source", ("sources", "architectureAsCode"), True),
     Section("gti", "Google Threat Intelligence", ("threatIntel", "gti"), True),
     Section("sentinel", "Microsoft Sentinel", ("threatIntel", "sentinel"), True),
@@ -190,6 +191,7 @@ WORKSPACES: Tuple[Tuple[str, str, str], ...] = (
     ("iriusrisk", "IRIUSRISK_ARDOQ_WORKSPACE_ID", "IriusRisk"),
     ("servicenow", "SERVICENOW_ARDOQ_WORKSPACE_ID", "ServiceNow"),
     ("lucidchart", "LUCIDCHART_ARDOQ_WORKSPACE_ID", "Lucidchart"),
+    ("jira", "JIRA_ARDOQ_WORKSPACE_ID", "Jira"),
 )
 
 

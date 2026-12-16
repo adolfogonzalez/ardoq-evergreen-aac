@@ -123,6 +123,7 @@ ROLES: Tuple[WorkspaceRole, ...] = (
         ("ServiceNow", _INTEL_SOURCE),
     ),
     WorkspaceRole("lucidchart", "LUCIDCHART_ARDOQ_WORKSPACE_ID", "Diagrams", ("Lucidchart",)),
+    WorkspaceRole("jira", "JIRA_ARDOQ_WORKSPACE_ID", "Delivery", ("Jira",)),
 )
 ROLE_NAMES: Tuple[str, ...] = tuple(role.role for role in ROLES)
 # The roles whose sources push to the default workspace when their own setting is
@@ -580,7 +581,7 @@ def _role_requirement(
 def workspace_requirements(
     threat_intel: bool = True, products: Sequence[str] = ()
 ) -> Tuple[WorkspaceRequirement, ...]:
-    """What each of the fifteen workspace roles needs, in the roles' order. With no
+    """What each of the sixteen workspace roles needs, in the roles' order. With no
     threat intelligence provider configured (``threat_intel`` false), no role needs
     what only the threat intelligence enrichment sends: its component types, its
     fields and the Affects, Targets and Uses reference types. ``products`` names

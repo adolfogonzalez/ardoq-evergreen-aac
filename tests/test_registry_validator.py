@@ -61,7 +61,7 @@ class TestCanonicalRegistries(unittest.TestCase):
             {"owner_email": []},
             {"owner_email": ["Azure"] + ["AWS"] * 32},
             {"owner_email": ["Azure", "Azure"]},
-            {"owner_email": ["Jira"]},
+            {"owner_email": ["Trello"]},
             {"owner_email": [1]},
         )
         for registry in invalid:

@@ -579,7 +579,7 @@ class TestIngestor(unittest.TestCase):
         self.assertEqual(self.store.removed, [self.batch_key])
 
     def test_an_unknown_source_or_run_id_writes_nothing(self):
-        for source, run_id, stage in (("Jira", RUN, "validate"), ("Azure", "run-1", "validate")):
+        for source, run_id, stage in (("Trello", RUN, "validate"), ("Azure", "run-1", "validate")):
             with self.subTest(source=source, run_id=run_id):
                 self.client.reset_mock()
                 result = self.ingestor.ingest(source, run_id, self.records())
@@ -652,7 +652,7 @@ class TestExposuresAndRetention(unittest.TestCase):
                 "cve_id": "CVE-1",
             },
             {"source_record_id": "vm-1", "provider": "GTI", "intel_key": "GTI:v1"},
-            {"source_record_id": "vm-1", "provider": "Jira", "intel_key": "J:1"},
+            {"source_record_id": "vm-1", "provider": "Trello", "intel_key": "J:1"},
             {"provider": "GTI", "intel_key": "GTI:v2"},
             "not an object",
         ]
@@ -695,7 +695,7 @@ class TestExposuresAndRetention(unittest.TestCase):
         self.client.execute.side_effect = APIError("warehouse down")
         result = self.ingestor.ingest_exposures("Azure", RUN, [])
         self.assertEqual(result.failed_stage, "setup")
-        self.assertEqual(self.ingestor.ingest_exposures("Jira", RUN, []).failed_stage, "validate")
+        self.assertEqual(self.ingestor.ingest_exposures("Trello", RUN, []).failed_stage, "validate")
 
     def test_retention_deletes_without_counting_and_audits_what_went(self) -> None:
         aws = "`arch`.`01_bronze_raw`.`aws_raw`"

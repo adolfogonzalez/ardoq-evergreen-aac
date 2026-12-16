@@ -21,6 +21,7 @@ from ardoq_sync.canonical.identity_resolution import (
     KEYS_REFRESH,
 )
 from ardoq_sync.canonical.layout import SOURCE_TABLE_TOKENS
+from ardoq_sync.connectors import jira
 from ardoq_sync.connectors.architecture_as_code import (
     NODE_ID_PREFIX,
     RISK_REGISTER_NODE_ID,
@@ -192,6 +193,15 @@ CASES: List[Tuple[str, List[object], List[str]]] = [
             classes.DIAGRAM_ELEMENT,
         ],
     ),
+    (
+        "Jira",
+        [
+            node("Jira", "jira-site-acme.atlassian.net", 0, "JiraSite"),
+            node("Jira", "jira-project-acme.atlassian.net-PAY", 1, "JiraProject"),
+            node("Jira", "jira-epic-acme.atlassian.net-PAY-1", 2, "JiraEpic"),
+        ],
+        [classes.DELIVERY_TOOL, classes.DELIVERY_PROJECT, classes.DELIVERY_EPIC],
+    ),
 ]
 
 
@@ -267,13 +277,15 @@ class TestEntityClasses(unittest.TestCase):
         self.assertEqual(classes.GITHUB_REPOSITORY_PREFIX, GITHUB_REPOSITORY_PREFIX)
         self.assertEqual(classes.IRIUSRISK_PROJECT_PREFIX, IRIUSRISK_PROJECT_PREFIX)
         self.assertEqual(classes.IRIUSRISK_COMPONENT_PREFIX, IRIUSRISK_COMPONENT_PREFIX)
+        self.assertEqual(classes.JIRA_PROJECT_PREFIX, jira.PROJECT_ID_PREFIX)
+        self.assertEqual(classes.JIRA_EPIC_PREFIX, jira.EPIC_ID_PREFIX)
 
     def test_every_source_has_a_class_for_every_record(self) -> None:
         for token in SOURCE_TABLE_TOKENS.values():
             with self.subTest(token=token):
                 self.assertTrue(classes.class_sql(token))
         with self.assertRaises(ValueError):
-            classes.rules_of("jira")
+            classes.rules_of("trello")
 
 
 class TestAssetClasses(unittest.TestCase):
@@ -377,6 +389,7 @@ class TestDiagramClasses(unittest.TestCase):
                 ("c4-container", ["ArchitectureAsCode"], "Container", "service"),
                 ("drawing", ["Lucidchart"], None, "lucidchartshape"),
                 ("library", ["IriusRiskLibrary"], None, "threat"),
+                ("epic", ["Jira"], None, "jiraepic"),
                 ("risk-reg", ["ArchitectureAsCode"], None, "risk register"),
                 ("risk", ["ArchitectureAsCode"], None, "risk"),
                 ("pattern", ["ArchitectureAsCode"], None, "reference pattern"),

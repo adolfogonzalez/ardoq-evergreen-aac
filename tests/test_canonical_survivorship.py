@@ -426,7 +426,7 @@ class TestSurvivorshipPlan(unittest.TestCase):
         partial = {k: v for k, v in DEFAULTS.items() if k != "owner_email"}
         for registry in (
             partial,
-            {**DEFAULTS, "owner_email": ["Jira"]},
+            {**DEFAULTS, "owner_email": ["Trello"]},
             {**DEFAULTS, RISK_SCORE: ["Entrio"]},
         ):
             with self.assertRaises(RegistryValidationError):

@@ -121,6 +121,14 @@ SOURCES: List[Dict[str, str]] = [
         "feature_flag": "connector.lucidchart.enabled",
     },
     {
+        "id": "jira",
+        "source_name": "Jira",
+        "display_name": "Jira",
+        "kind": "work_management",
+        "sync_mode": "model_tree",
+        "feature_flag": "connector.jira.enabled",
+    },
+    {
         "id": "architecture_as_code",
         "source_name": "ArchitectureAsCode",
         "display_name": "Architecture manifest",

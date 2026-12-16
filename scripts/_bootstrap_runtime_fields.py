@@ -634,6 +634,28 @@ RUNTIME_FIELDS: Tuple[Field, ...] = (
         "Lucid API key (DocumentReadonly grant)",
         "LUCIDCHART_API_KEY",
     ),
+    # The site's own address, and the account and API token the source signs in as
+    # with HTTP Basic authentication (ADR 0034).
+    Field(
+        "jira",
+        (*_SOURCES, "jira", "baseUrl"),
+        "Jira site URL",
+        https_url,
+        named_value="JIRA_BASE_URL",
+    ),
+    Field(
+        "jira",
+        (*_SOURCES, "jira", "userEmail"),
+        "Jira account the API token belongs to",
+        pattern(_USER_NAME, "a user name"),
+        named_value="JIRA_USER_EMAIL",
+    ),
+    secret_field(
+        "jira",
+        (*_SOURCES, "jira", "apiToken"),
+        "Jira API token",
+        "JIRA_API_TOKEN",
+    ),
     Field(
         "architecture",
         (*_SOURCES, "architectureAsCode", "manifestPath"),

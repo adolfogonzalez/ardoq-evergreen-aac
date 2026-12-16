@@ -72,6 +72,7 @@ _OPTIONAL_BASE_URLS: Tuple[str, ...] = (
     "VMWARE_VCENTER_URL",
     "SERVICENOW_INSTANCE_URL",
     "IRIUSRISK_BASE_URL",
+    "JIRA_BASE_URL",
 )
 # Optional settings taken as they are read.
 _OPTIONAL_TEXT: Tuple[str, ...] = (
@@ -106,6 +107,9 @@ _OPTIONAL_TEXT: Tuple[str, ...] = (
     "SERVICENOW_ARDOQ_WORKSPACE_ID",
     "LUCIDCHART_API_KEY",
     "LUCIDCHART_ARDOQ_WORKSPACE_ID",
+    "JIRA_USER_EMAIL",
+    "JIRA_API_TOKEN",
+    "JIRA_ARDOQ_WORKSPACE_ID",
     "IRIUSRISK_API_TOKEN",
     "IRIUSRISK_ARDOQ_WORKSPACE_ID",
     "GTI_API_KEY",
@@ -271,6 +275,13 @@ class EngineSettings:
     lucidchart_api_key: Optional[str] = field(default=None, repr=False)
     lucidchart_base_url: str = DEFAULT_LUCIDCHART_BASE_URL
     lucidchart_ardoq_workspace_id: Optional[str] = None
+
+    # A Jira Cloud site, with the address and API token of an account that may
+    # browse its projects (ADR 0034).
+    jira_base_url: Optional[str] = None
+    jira_user_email: Optional[str] = None
+    jira_api_token: Optional[str] = field(default=None, repr=False)
+    jira_ardoq_workspace_id: Optional[str] = None
 
     hmac_salt_key: Optional[str] = field(default=None, repr=False)
     # Signs the canonical model's evidence when the sync runs its tasks; the canonical

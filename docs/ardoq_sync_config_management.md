@@ -49,7 +49,7 @@ These keys must be present in the Azure APIM 'Named Values' section.
 
 **URL values.** Every URL named value (`ENTRIO_BASE_URL`, `ARDOQ_BASE_URL` and
 `ARDOQ_BASE_URL_N`, `COLLIBRA_BASE_URL`, `ACE_BASE_URL`, `ANSIBLE_AWX_URL`,
-`VMWARE_VCENTER_URL`, `IRIUSRISK_BASE_URL`, `LUCIDCHART_BASE_URL`, `CRIBL_INGEST_URL`,
+`VMWARE_VCENTER_URL`, `IRIUSRISK_BASE_URL`, `LUCIDCHART_BASE_URL`, `JIRA_BASE_URL`, `CRIBL_INGEST_URL`,
 `DATABRICKS_HOST`) is validated when the configuration loads, and an invalid one
 stops the run:
 
@@ -189,6 +189,19 @@ fails for the run, a document deleted after the search (404) aside.
 | `LUCIDCHART_API_KEY` | A static Lucid API key (secret) with the `DocumentReadonly` grant, or `DocumentAdmin`, which includes it. Sent as `Authorization: Bearer` with `Lucid-Api-Version: 1`, only to `LUCIDCHART_BASE_URL`. Without it the connector stays off. | When enabled |
 | `LUCIDCHART_BASE_URL` | Lucid REST API base URL; default `https://api.lucid.co`, checked by `validate_url` without a query or fragment. | No |
 | `LUCIDCHART_ARDOQ_WORKSPACE_ID` | Target workspace; without it, `ARDOQ_WORKSPACE_ID`. | No |
+
+### Optional Jira Settings
+
+Read on every `Config.load()`, used only when `connector.jira.enabled` is on
+(ADR 0034). The connector reads every project of one Jira Cloud site and every
+epic; a read is whole or the source fails for the run.
+
+| Key | Description | Required |
+| :--- | :--- | :--- |
+| `JIRA_BASE_URL` | The site's address, such as `https://acme.atlassian.net`, checked by `validate_url`. | When enabled |
+| `JIRA_USER_EMAIL` | The account the API token belongs to; the user name of HTTP Basic authentication. | When enabled |
+| `JIRA_API_TOKEN` | An API token (secret) of that account. Read access to the projects is enough. Sent only to `JIRA_BASE_URL`. | When enabled |
+| `JIRA_ARDOQ_WORKSPACE_ID` | Target workspace. Without it the connector stays off. | When enabled |
 
 There is no document or folder filter: the key reads as its owner, so create it
 for a dedicated integration user whose shared folders are the scope. Revoking the
@@ -421,6 +434,7 @@ The default applies when the flag does not exist in LaunchDarkly. An unreachable
 | `connector.architecture_as_code.enabled` | Off | Architecture manifest and repository connector |
 | `connector.servicenow.enabled` | Off | ServiceNow CMDB connector: Business Applications, Technology Products, Discovery CIs, their relationships and, when `SERVICENOW_TBM_COST_TABLE` is set, the TBM cost records (ADR 0022, ADR 0023) |
 | `connector.lucidchart.enabled` | Off | Lucidchart connector: every document the API key can read, its pages, groups, shapes and lines (ADR 0026) |
+| `connector.jira.enabled` | Off | Jira connector: every project of one site and its epics, with the dog-tag their labels name (ADR 0034) |
 | `feature.model_tree.enabled` | On | Pushing source hierarchies as model trees, and the cross-workspace links that follow them |
 | `feature.entrio_cleansing.enabled` | On | Entrio name cleansing of model-tree root nodes |
 | `feature.model_aligner.enabled` | On | Orphan reporting before each model-tree push |
@@ -600,7 +614,7 @@ Maps metadata from the source (Azure tags, GitHub labels) to Ardoq fields.
 - **Merged with the defaults.** The built-in entries
   (`DEFAULT_ATTRIBUTE_REGISTRY` in `src/ardoq_sync/default_registries.py`) map
   every attribute a connector, the architecture model, the enrichers and the
-  sync's own posture produce, across all fifteen workspaces: identity and
+  sync's own posture produce, across all sixteen workspaces: identity and
   dog-tags, CSDM, portfolio, TBM cost, C4 and patterns, NFRs and policy findings,
   the technology catalogue, runtime bindings, risk and threat intelligence,
   Dependabot, data quality, AI governance and posture (ADR 0031; the architect

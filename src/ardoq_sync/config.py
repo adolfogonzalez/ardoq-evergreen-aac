@@ -198,6 +198,11 @@ class Config(metaclass=_SettingsFacade):
     LUCIDCHART_BASE_URL: str
     LUCIDCHART_ARDOQ_WORKSPACE_ID: Optional[str]
 
+    JIRA_BASE_URL: Optional[str]
+    JIRA_USER_EMAIL: Optional[str]
+    JIRA_API_TOKEN: Optional[str]
+    JIRA_ARDOQ_WORKSPACE_ID: Optional[str]
+
     HMAC_SALT_KEY: Optional[str]
     CANONICAL_EVIDENCE_SIGNING_KEY: Optional[str]
 

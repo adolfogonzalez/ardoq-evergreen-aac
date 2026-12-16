@@ -170,6 +170,13 @@ _LUCIDCHART: Dict[str, str] = {
     "Lucidchart_LucidchartGroup": DIAGRAM_ELEMENT,
 }
 
+# A site, its projects and their epics, each at its own depth (ADR 0034).
+_JIRA: Dict[str, str] = {
+    "Jira_JiraSite_0": "Delivery Tool",
+    "Jira_JiraProject_1": "Project",
+    "Jira_JiraEpic_2": "Initiative",
+}
+
 # Keys are tried as the mapper builds them: <source>_<type>_<depth>, then for a C4
 # element <source>_<level>_<depth> and <source>_<level>, then <source>_<depth>,
 # then <source>_<type>. A key no node produces maps nothing.
@@ -182,6 +189,7 @@ DEFAULT_TYPE_REGISTRY: Dict[str, str] = {
     **_THREAT_MODELS,
     **_SERVICENOW,
     **_LUCIDCHART,
+    **_JIRA,
 }
 
 # The IriusRisk knowledge base was mapped under the project source before it had a
@@ -237,6 +245,7 @@ DOG_TAGGED_TYPES: Mapping[str, FrozenSet[str]] = {
     "ArchitectureAsCode": frozenset({"Technology Standard"}),
     "Collibra": frozenset({"CollibraSystem"}),
     "Lucidchart": frozenset(),
+    "Jira": frozenset(),
 }
 
 # A node's extra field listing the posture fields its tree's posture step could

@@ -363,7 +363,7 @@ class TestCanonicalRegistries(unittest.TestCase):
             RegistryManager.DEFAULT_CANONICAL_SURVIVORSHIP_REGISTRY["canonical_name"],
         )
         with self.assertRaises(RegistryValidationError):
-            RegistryManager.merged_survivorship({"owner_email": ["Jira"]})
+            RegistryManager.merged_survivorship({"owner_email": ["Trello"]})
 
     def test_a_survivorship_override_replaces_only_the_attributes_it_names(self):
         registry = self._manager(
@@ -418,7 +418,7 @@ class TestCanonicalRegistries(unittest.TestCase):
 
     def test_an_unknown_source_or_attribute_stops_the_run(self):
         for override in (
-            {"owner_email": ["Jira"]},
+            {"owner_email": ["Trello"]},
             {"colour": ["Azure"]},
             {"inherent_risk_score": ["Entrio"]},
         ):

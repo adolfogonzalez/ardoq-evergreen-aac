@@ -47,6 +47,7 @@ _NAMING_PRECEDENCE = (
     "IBM_B2BI",
     "Ansible",
     *_CLOUDS,
+    "Jira",
     "Lucidchart",
 )
 _PHYSICAL_PRECEDENCE = (*_CLOUDS, "Ansible", "IBM_ACE", "IBM_B2BI", "ArchitectureAsCode")
@@ -63,6 +64,7 @@ _DOG_TAG_PRECEDENCE = (
     "Ansible",
     "Collibra",
     "IBM_ACE",
+    "Jira",
     "Lucidchart",
 )
 _CMDB_PRECEDENCE = ("ServiceNow", "ArchitectureAsCode")
@@ -72,7 +74,7 @@ _SURVIVORSHIP_DEFAULTS: Dict[str, Tuple[str, ...]] = {
     "canonical_name": _NAMING_PRECEDENCE,
     # Lucidchart last: a drawing's records are their own entities, typed by it alone.
     "entity_type": _PHYSICAL_PRECEDENCE
-    + ("ServiceNow", "GitHub", "Collibra", "IriusRisk", "Entrio", "Lucidchart"),
+    + ("ServiceNow", "GitHub", "Collibra", "IriusRisk", "Entrio", "Jira", "Lucidchart"),
     # A drawing's C4 level only where the declared model has none.
     "c4_level": ("ArchitectureAsCode", "Lucidchart"),
     # The CMDB last, and only with the site it records for rotation (ADR 0033).
@@ -85,6 +87,7 @@ _SURVIVORSHIP_DEFAULTS: Dict[str, Tuple[str, ...]] = {
         "Collibra",
         "GitHub",
         *_CLOUDS,
+        "Jira",
         "Lucidchart",
     ),
     # Lucidchart last: a drawing describes the estate, it does not own it.

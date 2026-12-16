@@ -44,6 +44,7 @@ SOURCE_TABLE_TOKENS: Mapping[str, str] = MappingProxyType(
         "IBM_B2BI": "ibm_b2bi",
         "IriusRisk": "iriusrisk",
         "IriusRiskLibrary": "iriusrisklibrary",
+        "Jira": "jira",
         "Lucidchart": "lucidchart",
         "OCI": "oci",
         "ServiceNow": "servicenow",

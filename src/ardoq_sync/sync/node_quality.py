@@ -59,6 +59,8 @@ _DEFAULTS = {CRITICALITY: "unspecified", SENSITIVITY: "unclassified"}
 ARCHITECTURE_SOURCE = "ArchitectureAsCode"
 # Sources whose nodes are drawings of the estate, not part of it.
 DRAWING_SOURCES = frozenset({"Lucidchart"})
+# Work on the estate, such as a Jira epic: it has no estate owner to ask (ADR 0034).
+WORK_SOURCES = frozenset({"Jira"})
 SERVICENOW_SOURCE = "ServiceNow"
 # Sources that discover running resources: each of their nodes runs somewhere.
 RUNTIME_SOURCES: Tuple[str, ...] = tuple(sorted(PROVIDER_SOURCES.values()))
@@ -150,11 +152,14 @@ def node_quality(
     """How complete a node is, from its flattened extra fields and its valid owner
     address. None for what an architecture repository publishes about other things
     (risks, patterns, the technology catalogue), which has no estate owner to ask,
-    and for a drawing's documents, pages, groups and shapes without a C4 level. A
-    shape drawn at a C4 level is scored, without the region a drawing does not say."""
+    for a drawing's documents, pages, groups and shapes without a C4 level, and for
+    work on the estate, such as a project or an epic. A shape drawn at a C4 level is
+    scored, without the region a drawing does not say."""
     if node.source == ARCHITECTURE_SOURCE and node.resource_type in ARCHITECTURE_METADATA_TYPES:
         return None
     if node.source in DRAWING_SOURCES and node.c4_level is None:
+        return None
+    if node.source in WORK_SOURCES:
         return None
     criticality = _value(flat_extras, CRITICALITY_KEYS)
     if criticality is None and node.nfr_requirements.get("tier") is not None:

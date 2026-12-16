@@ -281,10 +281,10 @@ class TestPublish(unittest.TestCase):
 
     def test_a_source_outside_the_allowlist_is_refused_and_audited(self):
         harness = Harness(execution=EXECUTION_JOB)
-        outcome = harness.orchestrator.publish(RUN, {"Jira": [{"id": "j"}], "AWS": [{"id": "a"}]})
+        outcome = harness.orchestrator.publish(RUN, {"Trello": [{"id": "j"}], "AWS": [{"id": "a"}]})
         self.assertEqual(outcome.staged, 1)
         as_mock(harness.orchestrator._audit).log.assert_any_call(
-            "canonical.stage.refused", run_id=RUN, source="Jira"
+            "canonical.stage.refused", run_id=RUN, source="Trello"
         )
 
     def test_empty_batches_exposures_and_finops_are_staged_for_accepted_sources(self):
@@ -366,7 +366,7 @@ class TestTasks(unittest.TestCase):
         store.write_stage_batch(RUN, "aws", [{"id": "new"}])
         store.write_stage_batch(EARLIER, "aws", [{"id": "old"}])
         failed = store.write_stage_batch(RUN, "azure", [{"id": "z"}])
-        foreign = store.write_stage_batch(RUN, "jira", [{"id": "j"}])
+        foreign = store.write_stage_batch(RUN, "trello", [{"id": "j"}])
         outcome = harness.orchestrator.run_task(CANONICAL_CLEANSE)
         self.assertEqual(outcome.failed_stage, "ingest")
         self.assertEqual((outcome.loaded, outcome.left), (2, 2))
