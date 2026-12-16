@@ -115,6 +115,32 @@ class TestProductionSettings(unittest.TestCase):
         self.assertEqual(settings.unity_catalog_schema, "main.ardoq_sync")
         self.assertEqual(settings.purgeable_workspace_ids, ("ws-a", "ws_b"))
 
+    def test_a_workspace_outside_azure_needs_a_service_principal(self):
+        aws = {**PRODUCTION, "ARDOQ_API_DATABRICKS_HOST": "https://dbc-1a2b.cloud.databricks.com"}
+        client = {
+            "ARDOQ_API_DATABRICKS_CLIENT_ID": " client ",
+            "ARDOQ_API_DATABRICKS_CLIENT_SECRET": "s" * 8,
+        }
+        settings = ApiSettings.from_env({**aws, **client})
+        self.assertEqual(settings.databricks_host, "https://dbc-1a2b.cloud.databricks.com")
+        self.assertEqual(settings.databricks_client_id, "client")
+        self.assertEqual(settings.databricks_client_secret, "s" * 8)
+        self.assertNotIn("s" * 8, repr(settings))
+        # An Azure workspace may take one too, and needs none.
+        self.assertEqual(
+            ApiSettings.from_env({**PRODUCTION, **client}).databricks_client_id, "client"
+        )
+        self.assertIsNone(ApiSettings.from_env(PRODUCTION).databricks_client_id)
+        # Without a workspace there is nothing to sign in to.
+        self.assertIsNone(ApiSettings.from_env({**BASE, **client}).databricks_client_secret)
+        for name, env in {
+            "no client": aws,
+            "no secret": {**aws, "ARDOQ_API_DATABRICKS_CLIENT_ID": "client"},
+            "no id": {**PRODUCTION, "ARDOQ_API_DATABRICKS_CLIENT_SECRET": "s" * 8},
+        }.items():
+            with self.subTest(name), self.assertRaises(ConfigurationError):
+                ApiSettings.from_env(env)
+
     def test_production_needs_every_setting_and_valid_values(self):
         cases = {
             "no redis": {k: v for k, v in PRODUCTION.items() if k != "ARDOQ_API_REDIS_URL"},

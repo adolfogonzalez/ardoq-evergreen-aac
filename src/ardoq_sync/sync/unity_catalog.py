@@ -678,16 +678,17 @@ class UnityCatalogPublisher:
 
 
 def configured_warehouse_client(settings: Optional["EngineSettings"] = None) -> SqlWarehouseClient:
-    """A client of the configured SQL warehouse, as the process's Azure identity."""
-    from azure.identity import DefaultAzureCredential
-
+    """A client of the configured SQL warehouse, as the workspace service principal
+    where one is configured and else the process's Azure identity (ADR 0035)."""
     from ardoq_sync.config import Config
+    from ardoq_sync.utils.databricks_auth import workspace_credential
 
     active = settings or Config.current()
+    host = str(active.databricks_host)
     return SqlWarehouseClient(
-        str(active.databricks_host),
+        host,
         str(active.databricks_sql_warehouse_id),
-        DefaultAzureCredential(),
+        workspace_credential(host, active.databricks_client_id, active.databricks_client_secret),
     )
 
 

@@ -33,6 +33,8 @@ from ardoq_sync.canonical.identity_resolution import (
 from ardoq_sync.canonical.layout import EXECUTION_JOB, CanonicalSchemas
 from ardoq_sync.canonical.orchestrator import CANONICAL_TASKS
 from ardoq_sync.canonical.settings import (
+    CLIENT_ID_SETTING,
+    CLIENT_SECRET_SETTING,
     SETTINGS_FROM_ENVIRONMENT,
     SETTINGS_SOURCE_VARIABLE,
     CanonicalSettings,
@@ -596,7 +598,13 @@ class CanonicalIdentityTerraformTest(unittest.TestCase):
             }
         )
         CanonicalSettings.from_environment(recording)
-        self.assertLessEqual(recording.read, set(environment))
+        # The module deploys the Azure arrangement, where the job signs in to the
+        # warehouse with its Azure identity; a workspace service principal is for a
+        # workspace outside Azure, which this module does not deploy (ADR 0035).
+        outside_azure = {CLIENT_ID_SETTING, CLIENT_SECRET_SETTING}
+        self.assertLessEqual(outside_azure, recording.read)
+        self.assertFalse(outside_azure & set(environment))
+        self.assertLessEqual(recording.read - outside_azure, set(environment))
 
     def test_the_identity_reaches_its_layers_volumes_and_catalogs(self):
         blocks = resources("databricks.tf")

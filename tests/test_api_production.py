@@ -161,6 +161,17 @@ class TestProductionBackends(ApiTestCase):
         from_url.assert_called_once_with("rediss://:key@cache:6380/0")
         self.assertIsNone(_redis_client(replace(self.settings, redis_url=None)))
 
+    async def test_production_signs_in_as_a_configured_service_principal(self):
+        settings = replace(
+            self._production_settings(),
+            databricks_host="https://dbc-1a2b3c4d-5e6f.cloud.databricks.com",
+            databricks_client_id="client",
+            databricks_client_secret="s" * 8,
+        )
+        with patch("ardoq_sync.utils.databricks_auth.workspace_credential") as chosen:
+            production_backends(settings, fakeredis.FakeAsyncRedis())
+        chosen.assert_called_once_with(settings.databricks_host, "client", "s" * 8)
+
     async def test_production_backends_need_the_settings(self):
         with self.assertRaises(ConfigurationError):
             production_backends(self.settings, None)

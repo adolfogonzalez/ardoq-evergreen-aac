@@ -8,7 +8,9 @@ It reads from one of:
 - the Unity Catalog read model, named by ``ARDOQ_API_DATABRICKS_HOST``,
   ``ARDOQ_API_SQL_WAREHOUSE_ID`` and ``ARDOQ_API_UNITY_CATALOG_SCHEMA``, with the
   canonical model's Gold views when ``ARDOQ_API_CANONICAL_GOLD_SCHEMA`` is set,
-  as the identity ``DefaultAzureCredential`` finds;
+  as the service principal ``ARDOQ_API_DATABRICKS_CLIENT_ID`` and
+  ``ARDOQ_API_DATABRICKS_CLIENT_SECRET`` name or, for an Azure workspace without
+  them, the identity ``DefaultAzureCredential`` finds;
 
 and, with ``--architecture-path`` or ``ARDOQ_MCP_ARCHITECTURE_PATH``, a local C4
 architecture model, which can also be served on its own.
@@ -158,17 +160,21 @@ def _server_over_data(
 
     if not host:
         return build_server(ServiceData.seeded(), GoldViews.seeded(), model_path), ()
-    from azure.identity import DefaultAzureCredential
-
     from ardoq_sync.api.service.unity_catalog_data import UnityCatalogData
+    from ardoq_sync.utils.databricks_auth import workspace_credential
 
     schema = validate_schema_name(env.get("ARDOQ_API_UNITY_CATALOG_SCHEMA", "").strip())
     raw_gold = env.get("ARDOQ_API_CANONICAL_GOLD_SCHEMA", "").strip()
     gold_schema = validate_gold_schema(raw_gold) if raw_gold else None
+    workspace = validate_workspace_url(host, "ARDOQ_API_DATABRICKS_HOST")
     warehouse = SqlWarehouseClient(
-        validate_workspace_url(host, "ARDOQ_API_DATABRICKS_HOST"),
+        workspace,
         validate_warehouse_id(env.get("ARDOQ_API_SQL_WAREHOUSE_ID", "").strip()),
-        DefaultAzureCredential(),
+        workspace_credential(
+            workspace,
+            env.get("ARDOQ_API_DATABRICKS_CLIENT_ID", "").strip() or None,
+            env.get("ARDOQ_API_DATABRICKS_CLIENT_SECRET") or None,
+        ),
         max_wait_seconds=WAREHOUSE_MAX_WAIT_SECONDS,
     )
     gold = GoldViews.over_warehouse(warehouse.execute, gold_schema) if gold_schema else None

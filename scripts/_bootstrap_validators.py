@@ -193,6 +193,7 @@ SURVIVORSHIP_SOURCES: FrozenSet[str] = frozenset(
         "AWS",
         "Azure",
         "Collibra",
+        "Databricks",
         "Entrio",
         "GCP",
         "GitHub",
@@ -430,6 +431,25 @@ def databricks_host(value: Any, where: str) -> str:
         raise ParameterError(
             f"{where} must be https://<workspace>{AZURE_DATABRICKS_DOMAIN} without a path."
         )
+    return f"https://{host}"
+
+
+# As ardoq_sync.utils.databricks_auth.DATABRICKS_DOMAINS: a workspace read as a source
+# may be on any cloud (ADR 0035); the workspace the platform is deployed to is Azure's.
+DATABRICKS_DOMAINS: Tuple[str, ...] = (
+    AZURE_DATABRICKS_DOMAIN,
+    ".cloud.databricks.com",
+    ".gcp.databricks.com",
+)
+
+
+def databricks_source_host(value: Any, where: str) -> str:
+    text = https_url(value, where)
+    parts = urlsplit(text)
+    host = (parts.hostname or "").lower()
+    on_databricks = any(host.endswith(d) and host != d[1:] for d in DATABRICKS_DOMAINS)
+    if not on_databricks or parts.path or parts.port:
+        raise ParameterError(f"{where} must be the https:// URL of a Databricks workspace.")
     return f"https://{host}"
 
 

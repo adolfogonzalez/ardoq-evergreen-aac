@@ -202,6 +202,25 @@ CASES: List[Tuple[str, List[object], List[str]]] = [
         ],
         [classes.DELIVERY_TOOL, classes.DELIVERY_PROJECT, classes.DELIVERY_EPIC],
     ),
+    (
+        "Databricks",
+        [
+            node("Databricks", "databricks-dbc-1.cloud.databricks.com", 0, "DatabricksWorkspace"),
+            node("Databricks", "databricks-dbc-1-catalog-main", 1, "DatabricksCatalog"),
+            node("Databricks", "databricks-dbc-1-group-jobs", 1, "DatabricksResourceGroup"),
+            node("Databricks", "databricks-dbc-1-schema-main.sales", 2, "DatabricksSchema"),
+            node("Databricks", "databricks-dbc-1-jobs-7", 2, "DatabricksJob"),
+            node("Databricks", "databricks-dbc-1-endpoints-rank", 2, "DatabricksServingEndpoint"),
+        ],
+        [
+            classes.CLOUD_ACCOUNT,
+            classes.CLOUD_GROUPING,
+            classes.CLOUD_GROUPING,
+            classes.DATA_ASSET,
+            classes.CLOUD_RESOURCE,
+            classes.CLOUD_RESOURCE,
+        ],
+    ),
 ]
 
 

@@ -55,6 +55,7 @@ from _bootstrap_validators import (
     boolean,
     choice,
     databricks_host,
+    databricks_source_host,
     fixed,
     guid,
     https_url,
@@ -655,6 +656,31 @@ RUNTIME_FIELDS: Tuple[Field, ...] = (
         (*_SOURCES, "jira", "apiToken"),
         "Jira API token",
         "JIRA_API_TOKEN",
+    ),
+    # A workspace read as a source, on any cloud, and the service principal that
+    # reads it; an Azure workspace without one is read as the sync's own identity
+    # (ADR 0035).
+    Field(
+        "databricks_source",
+        (*_SOURCES, "databricks", "host"),
+        "Workspace URL of the Databricks workspace to read",
+        databricks_source_host,
+        named_value="DATABRICKS_SOURCE_HOST",
+    ),
+    Field(
+        "databricks_source",
+        (*_SOURCES, "databricks", "clientId"),
+        "OAuth client ID of the service principal (blank: the sync's Azure identity)",
+        pattern(_USER_NAME, "a client ID"),
+        False,
+        named_value="DATABRICKS_SOURCE_CLIENT_ID",
+    ),
+    secret_field(
+        "databricks_source",
+        (*_SOURCES, "databricks", "clientSecret"),
+        "OAuth secret of the service principal",
+        "DATABRICKS_SOURCE_CLIENT_SECRET",
+        required=False,
     ),
     Field(
         "architecture",

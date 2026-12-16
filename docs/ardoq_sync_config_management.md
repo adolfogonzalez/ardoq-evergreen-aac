@@ -203,6 +203,19 @@ epic; a read is whole or the source fails for the run.
 | `JIRA_API_TOKEN` | An API token (secret) of that account. Read access to the projects is enough. Sent only to `JIRA_BASE_URL`. | When enabled |
 | `JIRA_ARDOQ_WORKSPACE_ID` | Target workspace. Without it the connector stays off. | When enabled |
 
+### Optional Databricks Source Settings
+
+Read on every `Config.load()`, used only when `connector.databricks.enabled` is on
+(ADR 0035). The connector reads one workspace's layout; a read is whole or the
+source fails for the run. These name a workspace to read, on any cloud, and are
+apart from `DATABRICKS_HOST`, the workspace the sync publishes to.
+
+| Key | Description | Required |
+| :--- | :--- | :--- |
+| `DATABRICKS_SOURCE_HOST` | The workspace URL, on `*.azuredatabricks.net`, `*.cloud.databricks.com` or `*.gcp.databricks.com`, without a path. | When enabled |
+| `DATABRICKS_SOURCE_CLIENT_ID`, `DATABRICKS_SOURCE_CLIENT_SECRET` | The OAuth client ID and secret of a service principal of that workspace. Unset, an Azure workspace is read as the sync's Azure identity; a workspace outside Azure needs both. The principal needs to see the catalogs, schemas and tables to be counted, and the warehouses, clusters, jobs, pipelines and endpoints to be listed. | Outside Azure |
+| `DATABRICKS_ARDOQ_WORKSPACE_ID` | Target workspace. Without it the connector stays off. | When enabled |
+
 There is no document or folder filter: the key reads as its owner, so create it
 for a dedicated integration user whose shared folders are the scope. Revoking the
 key fails the source at its next run; nothing is deleted.
@@ -250,7 +263,8 @@ Publishing also requires `DBFS_BASE_PATH` to be a Unity Catalog volume
 
 | Key | Description | Required |
 | :--- | :--- | :--- |
-| `DATABRICKS_HOST` | Workspace URL, for example `https://adb-1234567890123456.7.azuredatabricks.net`. HTTPS on `*.azuredatabricks.net` only, without a path; validated at load. | When enabled |
+| `DATABRICKS_HOST` | Workspace URL, for example `https://adb-1234567890123456.7.azuredatabricks.net`. HTTPS on `*.azuredatabricks.net`, `*.cloud.databricks.com` or `*.gcp.databricks.com` only, without a path; validated at load. | When enabled |
+| `DATABRICKS_CLIENT_ID`, `DATABRICKS_CLIENT_SECRET` | The OAuth client ID and secret of a service principal of the workspace. Set, the sync signs in with them at the workspace's own token endpoint; unset, an Azure workspace takes the sync's Azure identity. A workspace outside Azure needs both (ADR 0035). | Outside Azure |
 | `DATABRICKS_SQL_WAREHOUSE_ID` | ID of the SQL warehouse that runs the load statements (the part after `/sql/1.0/warehouses/` in its HTTP path). | When enabled |
 | `UNITY_CATALOG_CATALOG` | Catalog that holds the schema. Lowercase letters, digits and underscores. | When enabled |
 | `UNITY_CATALOG_SCHEMA` | Schema for the `catalog_items` and `sync_runs` tables and the `v_` views. Same rules. | When enabled |
@@ -311,6 +325,7 @@ for it.
 | Environment variable | Description |
 | :--- | :--- |
 | `DATABRICKS_HOST`, `DATABRICKS_SQL_WAREHOUSE_ID`, `UNITY_CATALOG_CATALOG`, `DBFS_BASE_PATH` | As the named values; the warehouse is the canonical identity's own. Required |
+| `DATABRICKS_CLIENT_ID`, `DATABRICKS_CLIENT_SECRET` | The service principal the job signs in to the warehouse as. Read by the job and not set by the Terraform module, which deploys an Azure workspace; required for a workspace outside Azure (ADR 0035) |
 | `UNITY_CATALOG_SCHEMA` | The sync's schema, which no canonical layer may be |
 | `CANONICAL_SCHEMA_*`, `CANONICAL_EXECUTION`, `CANONICAL_STALE_DISCOVERY_DAYS`, `CANONICAL_ROTATION_RETENTION_DAYS`, `CANONICAL_ROTATION_SLA_DAYS`, `CANONICAL_ROTATION_TIER1_SLA_DAYS`, `CANONICAL_ROTATION_MIN_SOAK_HOURS`, `DATABRICKS_DLT_PIPELINE_ID` | As the named values above, checked the same way |
 | `CANONICAL_SURVIVORSHIP_REGISTRY`, `CANONICAL_MATCH_REGISTRY` | Overrides as JSON, merged with the defaults as the named values are (sections 3.4 and 3.5) |
@@ -409,6 +424,9 @@ range, a non-https JWKS URL, a cursor secret under 32 bytes, or a Redis URL
 without TLS stop start-up with a configuration error. So does a pod with neither
 `ARDOQ_API_DATABRICKS_HOST` nor `ARDOQ_API_DEV_SEEDED=true`: seeded data is
 served only when asked for, and never alongside the production settings.
+`ARDOQ_API_DATABRICKS_CLIENT_ID` and `ARDOQ_API_DATABRICKS_CLIENT_SECRET` name a service
+principal of the workspace; they are set together, and a workspace outside Azure
+needs them (ADR 0035).
 `ARDOQ_API_CANONICAL_GOLD_SCHEMA` (`<catalog>.<schema>`, optional) names the canonical
 Gold schema `GET /api/v1/data-quality-exceptions` reads; Terraform sets it when the
 canonical job is provisioned, and without it the collection is empty (ADR 0023).
@@ -435,6 +453,7 @@ The default applies when the flag does not exist in LaunchDarkly. An unreachable
 | `connector.servicenow.enabled` | Off | ServiceNow CMDB connector: Business Applications, Technology Products, Discovery CIs, their relationships and, when `SERVICENOW_TBM_COST_TABLE` is set, the TBM cost records (ADR 0022, ADR 0023) |
 | `connector.lucidchart.enabled` | Off | Lucidchart connector: every document the API key can read, its pages, groups, shapes and lines (ADR 0026) |
 | `connector.jira.enabled` | Off | Jira connector: every project of one site and its epics, with the dog-tag their labels name (ADR 0034) |
+| `connector.databricks.enabled` | Off | Databricks connector: one workspace's catalogs, schemas, SQL warehouses, clusters, jobs, pipelines and serving endpoints (ADR 0035) |
 | `feature.model_tree.enabled` | On | Pushing source hierarchies as model trees, and the cross-workspace links that follow them |
 | `feature.entrio_cleansing.enabled` | On | Entrio name cleansing of model-tree root nodes |
 | `feature.model_aligner.enabled` | On | Orphan reporting before each model-tree push |
@@ -614,7 +633,7 @@ Maps metadata from the source (Azure tags, GitHub labels) to Ardoq fields.
 - **Merged with the defaults.** The built-in entries
   (`DEFAULT_ATTRIBUTE_REGISTRY` in `src/ardoq_sync/default_registries.py`) map
   every attribute a connector, the architecture model, the enrichers and the
-  sync's own posture produce, across all sixteen workspaces: identity and
+  sync's own posture produce, across all seventeen workspaces: identity and
   dog-tags, CSDM, portfolio, TBM cost, C4 and patterns, NFRs and policy findings,
   the technology catalogue, runtime bindings, risk and threat intelligence,
   Dependabot, data quality, AI governance and posture (ADR 0031; the architect

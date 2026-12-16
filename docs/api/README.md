@@ -344,7 +344,8 @@ The three examples and the exact v2 threshold are in [Versioning and evolution](
 | `ARDOQ_API_TRUSTED_PROXIES` | `127.0.0.1` | Comma-separated addresses or networks (CIDR) allowed to set `X-Forwarded-*`. |
 | `CRIBL_INGEST_URL`, `CRIBL_AUTH_TOKEN`, `CRIBL_LOG_LEVEL` | Unset, `INFO` | Forward logs and audit events to Cribl (ADR 0006). The API reads them from its own environment and never from API Management; Terraform sets them with `forward_api_logs`, the token from a Kubernetes Secret. Without the URL, logs stay local and start-up logs a warning. |
 | `ARDOQ_API_DEV_SEEDED` | `false` | `true` serves seeded data and stand-in jobs for development. Without it and without `ARDOQ_API_DATABRICKS_HOST` start-up fails, so a pod that lost its settings never serves fabricated data. Refused with `ARDOQ_API_DATABRICKS_HOST`. |
-| `ARDOQ_API_DATABRICKS_HOST` | Unset (development) | An `https://*.azuredatabricks.net` workspace URL. Turns production mode on; the four settings below and `ARDOQ_API_REDIS_URL` are then required. |
+| `ARDOQ_API_DATABRICKS_HOST` | Unset (development) | The `https://` URL of a Databricks workspace on Azure, AWS or Google Cloud. Turns production mode on; the four settings below and `ARDOQ_API_REDIS_URL` are then required. |
+| `ARDOQ_API_DATABRICKS_CLIENT_ID`, `ARDOQ_API_DATABRICKS_CLIENT_SECRET` | Unset | The OAuth client ID and secret of a service principal of the workspace. Set together or not at all. Unset, an Azure workspace takes the pod's own identity; a workspace outside Azure needs both, and start-up fails without them. |
 | `ARDOQ_API_SYNC_JOB_ID` | Production only | The Databricks job that runs `ardoq-sync --operation`. Start-up fails unless its `max_concurrent_runs` is 1. |
 | `ARDOQ_API_SQL_WAREHOUSE_ID` | Production only | The SQL warehouse used to read the consumer views. |
 | `ARDOQ_API_UNITY_CATALOG_SCHEMA` | Production only | `<catalog>.<schema>` holding `v_sources`, `v_enabled_sources` and `v_catalog_items`. |

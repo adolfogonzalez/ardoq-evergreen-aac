@@ -73,7 +73,8 @@
       "iriusrisk": "f2a3b4c5d6e7f8a9b0c1d2e3",
       "servicenow": "e2f3a4b5c6d7e8f9a0b1c2d3",
       "lucidchart": "f3a4b5c6d7e8f9a0b1c2d3e4",
-      "jira": "a4b5c6d7e8f9a0b1c2d3e4f5"
+      "jira": "a4b5c6d7e8f9a0b1c2d3e4f5",
+      "databricks": "b5c6d7e8f9a0b1c2d3e4f5a6"
     },
     "componentTypeId": "p1234567890abcdef",
     "fallbackComponentTypeId": "p0fedcba987654321",
@@ -94,7 +95,7 @@
       "servicenowDogTagTechProductLink": 13
     },
     "readiness": {
-      "$comment": "Optional (ADR 0031). The names --export-ardoq-blueprint writes, --discover-ardoq matches workspaces by and --audit-ardoq-readiness looks for. workspaceNames.<role> replaces a workspace's expected name for one of the sixteen roles of ardoq.workspaces; omit a role to keep the blueprint's name. expectedReports replaces the blueprint's report names (fourteen, and one more for each ServiceNow product report wanted) and is deployed as the ARDOQ_EXPECTED_REPORTS named value the engine's readiness check reads; omit it to keep the blueprint's. A listed blueprint name keeps its use cases; any other name is required and under no use case. servicenowProducts lists the products whose flags are on (ham, sam and vr of ADR 0032; rotation, the site rotation attestation of ADR 0033), so the export and the audit want the types, fields, use cases (UC-15 with ham or sam, UC-16 with vr, UC-17 with rotation) and reports they add, as the engine's check does from the flags themselves; omit it while none is on. Names only: no ID, URL or secret.",
+      "$comment": "Optional (ADR 0031). The names --export-ardoq-blueprint writes, --discover-ardoq matches workspaces by and --audit-ardoq-readiness looks for. workspaceNames.<role> replaces a workspace's expected name for one of the seventeen roles of ardoq.workspaces; omit a role to keep the blueprint's name. expectedReports replaces the blueprint's report names (fourteen, and one more for each ServiceNow product report wanted) and is deployed as the ARDOQ_EXPECTED_REPORTS named value the engine's readiness check reads; omit it to keep the blueprint's. A listed blueprint name keeps its use cases; any other name is required and under no use case. servicenowProducts lists the products whose flags are on (ham, sam and vr of ADR 0032; rotation, the site rotation attestation of ADR 0033), so the export and the audit want the types, fields, use cases (UC-15 with ham or sam, UC-16 with vr, UC-17 with rotation) and reports they add, as the engine's check does from the flags themselves; omit it while none is on. Names only: no ID, URL or secret.",
       "workspaceNames": {
         "lucidchart": "Diagrams"
       }
@@ -317,6 +318,14 @@
       "userEmail": "ardoq-sync@example.com",
       "apiToken": {
         "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/jira-api-token"
+      }
+    },
+    "databricks": {
+      "$comment": "One Databricks workspace read as a source: its catalogs, schemas, SQL warehouses, clusters, jobs, pipelines and serving endpoints (ADR 0035). It may be on Azure, AWS or Google Cloud and need not be the workspace the sync runs in. clientId and clientSecret are a service principal of that workspace; leave both out to read an Azure workspace as the sync's own identity.",
+      "host": "https://dbc-a1b2345c-d6e7.cloud.databricks.com",
+      "clientId": "0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d",
+      "clientSecret": {
+        "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/databricks-source-client-secret"
       }
     },
     "architectureAsCode": {

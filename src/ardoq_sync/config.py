@@ -203,6 +203,11 @@ class Config(metaclass=_SettingsFacade):
     JIRA_API_TOKEN: Optional[str]
     JIRA_ARDOQ_WORKSPACE_ID: Optional[str]
 
+    DATABRICKS_SOURCE_HOST: Optional[str]
+    DATABRICKS_SOURCE_CLIENT_ID: Optional[str]
+    DATABRICKS_SOURCE_CLIENT_SECRET: Optional[str]
+    DATABRICKS_ARDOQ_WORKSPACE_ID: Optional[str]
+
     HMAC_SALT_KEY: Optional[str]
     CANONICAL_EVIDENCE_SIGNING_KEY: Optional[str]
 
@@ -230,6 +235,8 @@ class Config(metaclass=_SettingsFacade):
     SERVICENOW_DOG_TAG_TECH_PRODUCT_REFERENCE_TYPE: Optional[int]
 
     DATABRICKS_HOST: Optional[str]
+    DATABRICKS_CLIENT_ID: Optional[str]
+    DATABRICKS_CLIENT_SECRET: Optional[str]
     DATABRICKS_SQL_WAREHOUSE_ID: Optional[str]
     UNITY_CATALOG_CATALOG: Optional[str]
     UNITY_CATALOG_SCHEMA: Optional[str]

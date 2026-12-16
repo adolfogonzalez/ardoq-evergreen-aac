@@ -177,6 +177,18 @@ _JIRA: Dict[str, str] = {
     "Jira_JiraEpic_2": "Initiative",
 }
 
+# A workspace, its catalogs and resource groups, then what each holds (ADR 0035).
+_DATABRICKS: Dict[str, str] = {
+    "Databricks_DatabricksWorkspace_0": "Data Platform",
+    "Databricks_DatabricksCatalog_1": "Data Catalog",
+    "Databricks_DatabricksResourceGroup_1": "Resource Group",
+    "Databricks_DatabricksSchema_2": "Data Schema",
+    "Databricks_DatabricksServingEndpoint_2": AI_SERVICE,
+    "Databricks_DatabricksJob_2": "Data Pipeline",
+    "Databricks_DatabricksPipeline_2": "Data Pipeline",
+    "Databricks_2": INFRASTRUCTURE_CI,
+}
+
 # Keys are tried as the mapper builds them: <source>_<type>_<depth>, then for a C4
 # element <source>_<level>_<depth> and <source>_<level>, then <source>_<depth>,
 # then <source>_<type>. A key no node produces maps nothing.
@@ -190,6 +202,7 @@ DEFAULT_TYPE_REGISTRY: Dict[str, str] = {
     **_SERVICENOW,
     **_LUCIDCHART,
     **_JIRA,
+    **_DATABRICKS,
 }
 
 # The IriusRisk knowledge base was mapped under the project source before it had a
@@ -246,6 +259,7 @@ DOG_TAGGED_TYPES: Mapping[str, FrozenSet[str]] = {
     "Collibra": frozenset({"CollibraSystem"}),
     "Lucidchart": frozenset(),
     "Jira": frozenset(),
+    "Databricks": frozenset(),
 }
 
 # A node's extra field listing the posture fields its tree's posture step could

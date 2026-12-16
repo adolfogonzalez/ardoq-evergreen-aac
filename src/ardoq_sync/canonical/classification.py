@@ -220,6 +220,14 @@ CLASS_RULES: Mapping[str, Tuple[ClassRule, ...]] = {
         ClassRule(INFRASTRUCTURE_GROUPING, max_depth=1),
         ClassRule(INFRASTRUCTURE_NODE, min_depth=2, types=("awxhost",)),
     ),
+    # The workspace, then its catalogs and resource groups, then what they hold: a
+    # schema is data, a warehouse, cluster, job, pipeline or endpoint a resource.
+    "databricks": (
+        ClassRule(CLOUD_ACCOUNT, 0, 0),
+        ClassRule(CLOUD_GROUPING, 1, 1),
+        ClassRule(DATA_ASSET, min_depth=2, types=("databricksschema",)),
+        ClassRule(CLOUD_RESOURCE, min_depth=2),
+    ),
     "jira": (
         ClassRule(DELIVERY_PROJECT, id_prefix=JIRA_PROJECT_PREFIX),
         ClassRule(DELIVERY_EPIC, id_prefix=JIRA_EPIC_PREFIX),

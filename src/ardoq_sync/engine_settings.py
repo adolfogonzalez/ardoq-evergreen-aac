@@ -109,7 +109,13 @@ _OPTIONAL_TEXT: Tuple[str, ...] = (
     "LUCIDCHART_ARDOQ_WORKSPACE_ID",
     "JIRA_USER_EMAIL",
     "JIRA_API_TOKEN",
+    "DATABRICKS_CLIENT_ID",
+    "DATABRICKS_CLIENT_SECRET",
     "JIRA_ARDOQ_WORKSPACE_ID",
+    "DATABRICKS_SOURCE_HOST",
+    "DATABRICKS_SOURCE_CLIENT_ID",
+    "DATABRICKS_SOURCE_CLIENT_SECRET",
+    "DATABRICKS_ARDOQ_WORKSPACE_ID",
     "IRIUSRISK_API_TOKEN",
     "IRIUSRISK_ARDOQ_WORKSPACE_ID",
     "GTI_API_KEY",
@@ -283,6 +289,14 @@ class EngineSettings:
     jira_api_token: Optional[str] = field(default=None, repr=False)
     jira_ardoq_workspace_id: Optional[str] = None
 
+    # A Databricks workspace read as a source, on any cloud, and the service
+    # principal that reads it; without one an Azure workspace is read as the
+    # process's own identity (ADR 0035). Not the workspace the sync itself runs in.
+    databricks_source_host: Optional[str] = None
+    databricks_source_client_id: Optional[str] = None
+    databricks_source_client_secret: Optional[str] = field(default=None, repr=False)
+    databricks_ardoq_workspace_id: Optional[str] = None
+
     hmac_salt_key: Optional[str] = field(default=None, repr=False)
     # Signs the canonical model's evidence when the sync runs its tasks; the canonical
     # job takes its own from its secret scope. Never the sync's HMAC_SALT_KEY.
@@ -322,6 +336,10 @@ class EngineSettings:
     ardoq_expected_reports: Tuple[str, ...] = ()
 
     databricks_host: Optional[str] = None
+    # A workspace service principal's OAuth client, for a workspace outside Azure;
+    # unset, an Azure workspace takes the process's own identity (ADR 0035).
+    databricks_client_id: Optional[str] = None
+    databricks_client_secret: Optional[str] = field(default=None, repr=False)
     databricks_sql_warehouse_id: Optional[str] = None
     unity_catalog_catalog: Optional[str] = None
     unity_catalog_schema: Optional[str] = None

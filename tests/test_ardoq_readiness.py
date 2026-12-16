@@ -782,7 +782,7 @@ class SettingsTest(unittest.TestCase):
 
     def test_every_role_reads_its_own_workspace_setting(self) -> None:
         ids = configured_workspaces(settings())
-        self.assertEqual(len(ids), 16)
+        self.assertEqual(len(ids), 17)
         self.assertEqual(ids["default"], "ws-default")
         self.assertEqual(ids["architecture"], "ws-arch")
         self.assertIsNone(ids["azure"])

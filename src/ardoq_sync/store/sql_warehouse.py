@@ -1,7 +1,8 @@
 """Databricks SQL Statement Execution API client.
 
-Statements run on a SQL warehouse as the caller's Entra ID identity, so Unity
-Catalog privileges apply. Values are always sent as named parameters.
+Statements run on a SQL warehouse as the caller's own identity, an Entra ID
+identity or a workspace service principal (ADR 0035), so Unity Catalog privileges
+apply. Values are always sent as named parameters.
 """
 
 import logging
@@ -14,6 +15,8 @@ from urllib.parse import urlsplit
 import requests
 
 from ardoq_sync.utils.azure_auth import EntraTokenCache, TokenCredential
+from ardoq_sync.utils.databricks_auth import AZURE_DATABRICKS_DOMAIN as AZURE_DATABRICKS_DOMAIN
+from ardoq_sync.utils.databricks_auth import is_databricks_host
 from ardoq_sync.utils.exceptions import (
     APIError,
     ConfigurationError,
@@ -39,7 +42,6 @@ DEFAULT_MAX_WAIT_SECONDS = 900
 # Hard stop for a chunked result, so a server that keeps naming a next chunk cannot
 # spin the read forever.
 MAX_RESULT_CHUNKS = 10_000
-AZURE_DATABRICKS_DOMAIN = ".azuredatabricks.net"
 
 _PENDING_STATES = frozenset({"PENDING", "RUNNING"})
 _WAREHOUSE_ID = re.compile(r"^[A-Za-z0-9]{1,64}$")
@@ -49,12 +51,13 @@ _SCHEMA_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,254}\.[a-z_][a-z0-9_]{0,254}$")
 
 
 def validate_workspace_url(url: str, context: str = "DATABRICKS_HOST") -> str:
-    """Returns ``https://<host>`` for an Azure Databricks workspace URL, or raises."""
+    """Returns ``https://<host>`` for a Databricks workspace URL on Azure, AWS or
+    Google Cloud, or raises."""
     validated = validate_url(url, context)
     parts = urlsplit(validated)
     host = (parts.hostname or "").lower()
-    if not host.endswith(AZURE_DATABRICKS_DOMAIN):
-        raise ConfigurationError(f"{context} must be an https://*{AZURE_DATABRICKS_DOMAIN} URL.")
+    if not is_databricks_host(host):
+        raise ConfigurationError(f"{context} must be the https:// URL of a Databricks workspace.")
     if parts.path not in ("", "/") or parts.query or parts.port:
         raise ConfigurationError(f"{context} must be the workspace URL without a path.")
     return f"https://{host}"
@@ -98,7 +101,7 @@ class SqlWarehouseClient:
         self._log = logging.getLogger(f"{__name__}.SqlWarehouseClient")
         self._endpoint = validate_workspace_url(workspace_url) + STATEMENTS_PATH
         self._warehouse_id = warehouse_id
-        self._tokens = EntraTokenCache(credential, AZURE_DATABRICKS_SCOPE, "Azure Databricks")
+        self._tokens = EntraTokenCache(credential, AZURE_DATABRICKS_SCOPE, "Databricks")
         # The API runs statements from several worker threads at once. A statement
         # may append rows, so it is sent again only when the warehouse refused it.
         self._sessions = PerThreadSession(session, PostRetry.UNPROCESSED)

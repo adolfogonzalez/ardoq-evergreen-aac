@@ -37,6 +37,7 @@ SOURCE_TABLE_TOKENS: Mapping[str, str] = MappingProxyType(
         "AWS": "aws",
         "Azure": "azure",
         "Collibra": "collibra",
+        "Databricks": "databricks",
         "Entrio": "entrio",
         "GCP": "gcp",
         "GitHub": "github",

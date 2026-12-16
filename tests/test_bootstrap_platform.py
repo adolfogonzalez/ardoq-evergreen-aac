@@ -1090,6 +1090,29 @@ class TestIdentifierWhitelists(BootstrapCase):
                 with self.assertRaises(bootstrap.ParameterError):
                     validators.https_url(url, "url")
 
+    def test_a_source_workspace_may_be_on_any_cloud_and_the_platforms_is_azures(self):
+        from ardoq_sync.utils.databricks_auth import DATABRICKS_DOMAINS
+
+        self.assertEqual(validators.DATABRICKS_DOMAINS, DATABRICKS_DOMAINS)
+        for url in (
+            "https://adb-1.2.azuredatabricks.net",
+            "https://dbc-1a2b.cloud.databricks.com",
+            "https://1.2.gcp.databricks.com",
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(validators.databricks_source_host(url + "/", "host"), url)
+        for url in (
+            "https://cloud.databricks.com",
+            "https://databricks.com.evil.example",
+            "https://dbc-1a2b.cloud.databricks.com/api",
+            "https://dbc-1a2b.cloud.databricks.com:8443",
+            "http://dbc-1a2b.cloud.databricks.com",
+        ):
+            with self.subTest(url=url), self.assertRaises(bootstrap.ParameterError):
+                validators.databricks_source_host(url, "host")
+        with self.assertRaises(bootstrap.ParameterError):
+            validators.databricks_host("https://dbc-1a2b.cloud.databricks.com", "host")
+
     def test_valid_identifiers_are_accepted(self):
         document = example()
         document["ardoq"]["referenceTypes"]["contains"] = 12

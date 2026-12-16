@@ -47,6 +47,7 @@ _NAMING_PRECEDENCE = (
     "IBM_B2BI",
     "Ansible",
     *_CLOUDS,
+    "Databricks",
     "Jira",
     "Lucidchart",
 )
@@ -64,6 +65,7 @@ _DOG_TAG_PRECEDENCE = (
     "Ansible",
     "Collibra",
     "IBM_ACE",
+    "Databricks",
     "Jira",
     "Lucidchart",
 )
@@ -74,7 +76,16 @@ _SURVIVORSHIP_DEFAULTS: Dict[str, Tuple[str, ...]] = {
     "canonical_name": _NAMING_PRECEDENCE,
     # Lucidchart last: a drawing's records are their own entities, typed by it alone.
     "entity_type": _PHYSICAL_PRECEDENCE
-    + ("ServiceNow", "GitHub", "Collibra", "IriusRisk", "Entrio", "Jira", "Lucidchart"),
+    + (
+        "Databricks",
+        "ServiceNow",
+        "GitHub",
+        "Collibra",
+        "IriusRisk",
+        "Entrio",
+        "Jira",
+        "Lucidchart",
+    ),
     # A drawing's C4 level only where the declared model has none.
     "c4_level": ("ArchitectureAsCode", "Lucidchart"),
     # The CMDB last, and only with the site it records for rotation (ADR 0033).
@@ -87,6 +98,7 @@ _SURVIVORSHIP_DEFAULTS: Dict[str, Tuple[str, ...]] = {
         "Collibra",
         "GitHub",
         *_CLOUDS,
+        "Databricks",
         "Jira",
         "Lucidchart",
     ),

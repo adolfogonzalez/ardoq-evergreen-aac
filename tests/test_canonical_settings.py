@@ -25,6 +25,7 @@ from ardoq_sync.config import Config
 from ardoq_sync.registries import RegistryManager, parse_registry
 from ardoq_sync.setting_parsers import STATE_FILENAME
 from ardoq_sync.settings_sources import EnvironmentSettings
+from ardoq_sync.utils.databricks_auth import DatabricksOAuthCredential
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.registry_validator import (
     MATCH_REGISTRY,
@@ -157,6 +158,27 @@ class TestFromEnvironment(unittest.TestCase):
         ):
             settings.warehouse_client()
             client.assert_called_once_with(HOST, "abcdef0123456789", credential)
+
+    def test_a_service_principal_comes_from_the_environment_and_signs_in(self) -> None:
+        host = "https://dbc-1a2b3c4d-5e6f.cloud.databricks.com"
+        secret = "s" * 12
+        settings = CanonicalSettings.from_environment(
+            environment(
+                DATABRICKS_HOST=host, DATABRICKS_CLIENT_ID="client", DATABRICKS_CLIENT_SECRET=secret
+            )
+        )
+        self.assertEqual((settings.client_id, settings.client_secret), ("client", secret))
+        self.assertNotIn(secret, repr(settings))
+        with patch("ardoq_sync.canonical.settings.SqlWarehouseClient") as client:
+            settings.warehouse_client()
+        credential = client.call_args.args[2]
+        self.assertIsInstance(credential, DatabricksOAuthCredential)
+        credential.close()
+        # Outside Azure there is no identity to fall back on.
+        alone = CanonicalSettings.from_environment(environment(DATABRICKS_HOST=host))
+        self.assertIsNone(alone.client_id)
+        with self.assertRaises(ConfigurationError):
+            alone.warehouse_client()
 
 
 class TestSigningKey(unittest.TestCase):

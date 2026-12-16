@@ -12,6 +12,7 @@ from ardoq_sync.store.sql_warehouse import (
     validate_warehouse_id,
     validate_workspace_url,
 )
+from ardoq_sync.utils.databricks_auth import is_azure_workspace
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.security import validate_url
 
@@ -85,6 +86,10 @@ class ApiSettings:
     port: int = 8080
     trusted_proxies: str = "127.0.0.1"
     databricks_host: Optional[str] = None
+    # A workspace service principal's OAuth client, for a workspace outside Azure;
+    # unset, an Azure workspace takes the pod's own identity (ADR 0035).
+    databricks_client_id: Optional[str] = None
+    databricks_client_secret: Optional[str] = field(default=None, repr=False)
     sync_job_id: Optional[int] = None
     sql_warehouse_id: Optional[str] = None
     unity_catalog_schema: Optional[str] = None
@@ -144,6 +149,8 @@ class ApiSettings:
             raise ConfigurationError("ARDOQ_API_REDIS_URL must not carry a query string.")
 
         databricks_host = None
+        client_id = (source.get("ARDOQ_API_DATABRICKS_CLIENT_ID") or "").strip() or None
+        client_secret = source.get("ARDOQ_API_DATABRICKS_CLIENT_SECRET") or None
         sync_job_id = None
         warehouse_id = None
         schema = None
@@ -166,6 +173,16 @@ class ApiSettings:
             )
             if source.get("ARDOQ_API_CANONICAL_GOLD_SCHEMA"):
                 gold_schema = validate_gold_schema(source["ARDOQ_API_CANONICAL_GOLD_SCHEMA"])
+            if bool(client_id) != bool(client_secret):
+                raise ConfigurationError(
+                    "ARDOQ_API_DATABRICKS_CLIENT_ID and ARDOQ_API_DATABRICKS_CLIENT_SECRET "
+                    "are set together or not at all."
+                )
+            if not client_id and not is_azure_workspace(databricks_host):
+                raise ConfigurationError(
+                    "A Databricks workspace outside Azure needs "
+                    "ARDOQ_API_DATABRICKS_CLIENT_ID and ARDOQ_API_DATABRICKS_CLIENT_SECRET."
+                )
         else:
             stray = [key for key in PRODUCTION_KEYS if source.get(key)]
             if stray:
@@ -204,6 +221,8 @@ class ApiSettings:
             # X-Forwarded-* is trusted only from these addresses (the gateway).
             trusted_proxies=source.get("ARDOQ_API_TRUSTED_PROXIES") or "127.0.0.1",
             databricks_host=databricks_host,
+            databricks_client_id=client_id if databricks_host else None,
+            databricks_client_secret=client_secret if databricks_host else None,
             sync_job_id=sync_job_id,
             sql_warehouse_id=warehouse_id,
             unity_catalog_schema=schema,

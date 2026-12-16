@@ -6,7 +6,7 @@ import time
 import unittest
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from typing import Any, Dict, Iterable, Iterator, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Set, Tuple, cast
 from unittest.mock import MagicMock, patch
 
 import requests
@@ -29,9 +29,11 @@ from ardoq_sync.sync.unity_catalog import (
     bounded_item_id,
     build_publisher,
     catalog_rows,
+    configured_warehouse_client,
     new_run_id,
     run_started_at,
 )
+from ardoq_sync.utils.databricks_auth import DatabricksOAuthCredential
 from ardoq_sync.utils.exceptions import (
     APIError,
     ConfigurationError,
@@ -80,9 +82,37 @@ class TestWorkspaceUrl(unittest.TestCase):
     def test_accepts_an_azure_databricks_workspace_url(self):
         self.assertEqual(validate_workspace_url(HOST + "/"), HOST)
 
+    def test_accepts_a_workspace_on_aws_and_on_google_cloud(self):
+        for url in (
+            "https://dbc-1a2b3c4d-5e6f.cloud.databricks.com",
+            "https://1.2.gcp.databricks.com",
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(validate_workspace_url(url + "/"), url)
+
+    def test_the_configured_client_signs_in_as_the_service_principal(self):
+        host = "https://dbc-1a2b3c4d-5e6f.cloud.databricks.com"
+        settings = SimpleNamespace(
+            databricks_host=host,
+            databricks_sql_warehouse_id="abcdef0123456789",
+            databricks_client_id="client",
+            databricks_client_secret="s" * 8,
+        )
+        with patch("ardoq_sync.sync.unity_catalog.SqlWarehouseClient") as client:
+            configured_warehouse_client(cast(Any, settings))
+        called_host, warehouse, credential = client.call_args.args
+        self.assertEqual((called_host, warehouse), (host, "abcdef0123456789"))
+        self.assertIsInstance(credential, DatabricksOAuthCredential)
+        credential.close()
+        settings.databricks_client_id = settings.databricks_client_secret = None
+        with self.assertRaises(ConfigurationError):
+            configured_warehouse_client(cast(Any, settings))
+
     def test_rejects_other_hosts_schemes_and_paths(self):
         for url in (
             "http://adb-1.2.azuredatabricks.net",
+            "https://cloud.databricks.com",
+            "https://databricks.com.evil.example",
             "https://evil.example.com",
             "https://azuredatabricks.net.evil.com",
             HOST + "/api/2.0",

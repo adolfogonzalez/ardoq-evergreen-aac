@@ -2043,7 +2043,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 Both read `v_evidence_ardoq_readiness`; neither reaches Ardoq.
 
 **E. Keep the registries small.** The built-in type and attribute registries
-cover all sixteen workspaces (`src/ardoq_sync/default_registries.py`). Publish
+cover all seventeen workspaces (`src/ardoq_sync/default_registries.py`). Publish
 only the keys you rename in `TYPE_REGISTRY` and `ATTRIBUTE_REGISTRY`; the
 example parameter file shows overrides only. A default field is still published
 only where the workspace context confirms the type holds it (Runbook 24), and

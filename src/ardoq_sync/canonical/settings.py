@@ -26,6 +26,7 @@ from ardoq_sync.setting_parsers import (
 )
 from ardoq_sync.settings_sources import EnvironmentSettings
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient, validate_workspace_url
+from ardoq_sync.utils.databricks_auth import workspace_credential
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.registry_validator import MATCH_REGISTRY, SURVIVORSHIP_REGISTRY
 
@@ -36,6 +37,8 @@ SETTINGS_FROM_ENVIRONMENT = "environment"
 # The key that signs the canonical model's own envelopes: a named value inside the
 # sync, a secret of the job's own scope in the canonical job, never HMAC_SALT_KEY.
 SIGNING_KEY_SETTING = "CANONICAL_EVIDENCE_SIGNING_KEY"
+CLIENT_ID_SETTING = "DATABRICKS_CLIENT_ID"
+CLIENT_SECRET_SETTING = "DATABRICKS_CLIENT_SECRET"  # noqa: S105 - a setting name
 
 # Without these the tasks reach no warehouse, catalog or staged file.
 REQUIRED_SETTINGS = (
@@ -67,6 +70,10 @@ class CanonicalSettings:
     stale_discovery_days: int = DEFAULT_STALE_DISCOVERY_DAYS
     # The limits of the placement and rotation ledgers (ADR 0033).
     rotation: RotationBounds = RotationBounds()
+    # A workspace service principal's OAuth client, for a workspace outside Azure
+    # (ADR 0035). Kept out of repr with the secret.
+    client_id: Optional[str] = None
+    client_secret: Optional[str] = field(default=None, repr=False)
 
     @classmethod
     def from_config(
@@ -100,6 +107,8 @@ class CanonicalSettings:
             signing_key=active.canonical_evidence_signing_key or None,
             stale_discovery_days=active.canonical_stale_discovery_days,
             rotation=active.canonical_rotation,
+            client_id=active.databricks_client_id or None,
+            client_secret=active.databricks_client_secret or None,
         )
 
     @classmethod
@@ -128,15 +137,16 @@ class CanonicalSettings:
             signing_key=signing_key(source.get_secret(SIGNING_KEY_SETTING), SIGNING_KEY_SETTING),
             stale_discovery_days=layout.stale_discovery_days,
             rotation=layout.rotation,
+            client_id=source.get_secret(CLIENT_ID_SETTING) or None,
+            client_secret=source.get_secret(CLIENT_SECRET_SETTING) or None,
         )
 
     def warehouse_client(self, credential: Optional[Any] = None) -> SqlWarehouseClient:
-        """A client of the warehouse, as ``credential`` or, by default, the process's
-        Azure identity: the sync's, or the canonical job's own."""
+        """A client of the warehouse, as ``credential`` or, by default, the workspace
+        service principal where one is configured and else the process's Azure
+        identity: the sync's, or the canonical job's own."""
         if credential is None:
-            from azure.identity import DefaultAzureCredential
-
-            credential = DefaultAzureCredential()
+            credential = workspace_credential(self.host, self.client_id, self.client_secret)
         return SqlWarehouseClient(self.host, self.warehouse_id, credential)
 
 

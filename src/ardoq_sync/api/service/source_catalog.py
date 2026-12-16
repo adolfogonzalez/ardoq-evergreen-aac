@@ -121,6 +121,14 @@ SOURCES: List[Dict[str, str]] = [
         "feature_flag": "connector.lucidchart.enabled",
     },
     {
+        "id": "databricks",
+        "source_name": "Databricks",
+        "display_name": "Databricks",
+        "kind": "data_platform",
+        "sync_mode": "model_tree",
+        "feature_flag": "connector.databricks.enabled",
+    },
+    {
         "id": "jira",
         "source_name": "Jira",
         "display_name": "Jira",

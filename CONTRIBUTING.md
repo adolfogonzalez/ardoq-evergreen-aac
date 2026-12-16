@@ -97,7 +97,7 @@ Additional rules for ServiceNow AI Control Tower and the MCP server:
 Rules for Ardoq use-case enablement:
 
 - The built-in default registries may map every node type and source attribute
-  of the 16 synced workspaces by name, so a published registry stays a compact
+  of the 17 synced workspaces by name, so a published registry stays a compact
   override within the 4,096-character limit of a named value. A published
   entry wins. A default attribute is sent only where the workspace's context
   shows the field as writable on the component's type (ADR 0024), and the

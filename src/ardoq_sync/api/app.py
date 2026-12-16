@@ -140,12 +140,11 @@ class Backends:
 
 def production_backends(settings: ApiSettings, redis: Any) -> Backends:
     """Redis jobs, Databricks job handlers and Unity Catalog reads (ADR 0009)."""
-    from azure.identity import DefaultAzureCredential
-
     from ardoq_sync.api.core.redis_jobs import RedisJobQueue, RedisJobStore
     from ardoq_sync.api.service.unity_catalog_data import UnityCatalogData
     from ardoq_sync.store.databricks_jobs import DatabricksJobsClient
     from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
+    from ardoq_sync.utils.databricks_auth import workspace_credential
 
     if not (
         settings.databricks_host
@@ -154,7 +153,11 @@ def production_backends(settings: ApiSettings, redis: Any) -> Backends:
         and settings.unity_catalog_schema
     ):
         raise ConfigurationError("Production backends need the Databricks settings.")
-    credential = DefaultAzureCredential()
+    credential = workspace_credential(
+        settings.databricks_host,
+        settings.databricks_client_id,
+        settings.databricks_client_secret,
+    )
     engine = DatabricksJobsClient(settings.databricks_host, settings.sync_job_id, credential)
     warehouse = SqlWarehouseClient(
         settings.databricks_host,

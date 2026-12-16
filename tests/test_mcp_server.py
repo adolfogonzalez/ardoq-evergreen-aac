@@ -63,6 +63,7 @@ from ardoq_sync.sync.evidence_views import (
     DRIFT_FINDINGS_VIEW,
     POLICY_VIOLATIONS_VIEW,
 )
+from ardoq_sync.utils.databricks_auth import DatabricksOAuthCredential
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.security import REDACTED
@@ -1603,6 +1604,24 @@ class TestConfiguration(unittest.TestCase):
             ):
                 with self.subTest(key=key), self.assertRaises(ConfigurationError):
                     server.configured_server({**env, key: bad}, False, None)
+
+    def test_a_workspace_outside_azure_is_read_as_its_service_principal(self) -> None:
+        env = {
+            "ARDOQ_API_DATABRICKS_HOST": "https://dbc-1a2b3c4d-5e6f.cloud.databricks.com",
+            "ARDOQ_API_SQL_WAREHOUSE_ID": "abcdef0123456789",
+            "ARDOQ_API_UNITY_CATALOG_SCHEMA": "arch.inventory",
+        }
+        client = {
+            "ARDOQ_API_DATABRICKS_CLIENT_ID": "client",
+            "ARDOQ_API_DATABRICKS_CLIENT_SECRET": "s" * 8,
+        }
+        with patch.object(server, "SqlWarehouseClient") as warehouse:
+            server.configured_server({**env, **client}, False, None)
+            credential = warehouse.call_args.args[2]
+            self.assertIsInstance(credential, DatabricksOAuthCredential)
+            credential.close()
+            with self.assertRaises(ConfigurationError):
+                server.configured_server(env, False, None)
 
     def test_the_local_caller_reads_exposures_only_when_allowed(self) -> None:
         self.assertEqual(server.local_caller({}).scopes, {"sync.read"})

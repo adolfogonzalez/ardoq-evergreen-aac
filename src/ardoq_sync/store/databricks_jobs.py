@@ -85,7 +85,7 @@ class DatabricksJobsClient:
         self._log = logging.getLogger(f"{__name__}.DatabricksJobsClient")
         self._base = validate_workspace_url(workspace_url) + JOBS_API
         self.job_id = job_id
-        self._tokens = EntraTokenCache(credential, AZURE_DATABRICKS_SCOPE, "Azure Databricks")
+        self._tokens = EntraTokenCache(credential, AZURE_DATABRICKS_SCOPE, "Databricks")
         # Job handlers and request handlers call this client from worker threads.
         # run-now carries an idempotency token and cancel is idempotent, so their
         # POSTs are retried as reads are.

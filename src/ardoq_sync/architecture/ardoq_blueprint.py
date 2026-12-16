@@ -124,6 +124,7 @@ ROLES: Tuple[WorkspaceRole, ...] = (
     ),
     WorkspaceRole("lucidchart", "LUCIDCHART_ARDOQ_WORKSPACE_ID", "Diagrams", ("Lucidchart",)),
     WorkspaceRole("jira", "JIRA_ARDOQ_WORKSPACE_ID", "Delivery", ("Jira",)),
+    WorkspaceRole("databricks", "DATABRICKS_ARDOQ_WORKSPACE_ID", "Databricks", ("Databricks",)),
 )
 ROLE_NAMES: Tuple[str, ...] = tuple(role.role for role in ROLES)
 # The roles whose sources push to the default workspace when their own setting is
@@ -235,7 +236,15 @@ _PRODUCT_CLASSIFIED = (
 )
 # The sources whose nodes carry a free-form tag or label map. The mapper flattens
 # the map, so a tag named for a registry key supplies that key's field.
-TAG_MAPPED_SOURCES: Tuple[str, ...] = ("Azure", "AWS", "GCP", "OCI", "VMware", "Ansible")
+TAG_MAPPED_SOURCES: Tuple[str, ...] = (
+    "Azure",
+    "AWS",
+    "GCP",
+    "OCI",
+    "VMware",
+    "Ansible",
+    "Databricks",
+)
 # The portfolio and cost keys a resource conventionally carries as a tag or label.
 # On a tag-mapped source's components the sync owns their fields, so a tag that is
 # removed empties its field; a tag named for any other key is written while it is
@@ -581,7 +590,7 @@ def _role_requirement(
 def workspace_requirements(
     threat_intel: bool = True, products: Sequence[str] = ()
 ) -> Tuple[WorkspaceRequirement, ...]:
-    """What each of the sixteen workspace roles needs, in the roles' order. With no
+    """What each of the seventeen workspace roles needs, in the roles' order. With no
     threat intelligence provider configured (``threat_intel`` false), no role needs
     what only the threat intelligence enrichment sends: its component types, its
     fields and the Affects, Targets and Uses reference types. ``products`` names
