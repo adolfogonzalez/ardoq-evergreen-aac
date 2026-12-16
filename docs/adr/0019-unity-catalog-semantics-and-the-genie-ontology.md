@@ -14,7 +14,7 @@ one JSON string per row in `v_evidence`. Databricks Genie writes SQL from what
 Unity Catalog says about a relation, so over these surfaces it had to guess what
 a column means, how tables join, how to count an entity that merges retired, and
 where a drift or policy finding lives inside an envelope. The stakeholder
-dashboards of EPIC-09 need the same answers in plain words for four audiences:
+dashboards in Ardoq need the same answers in plain words for four audiences:
 the Architecture Review Board, product owners, business owners and the C-suite.
 
 ## Decision

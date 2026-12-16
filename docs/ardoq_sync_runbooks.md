@@ -1522,7 +1522,7 @@ attributes sources are missing (ADR 0019, ADR 0020).
 5. For data quality, map `data_quality_score`, `data_quality_status` and
    `missing_required_fields` in `ATTRIBUTE_REGISTRY`; the next sync stamps every
    scored node. In Ardoq, broadcast to `Survey_Owner_Email` where the score is
-   below 100 (ARDOQ-918).
+   below 100.
 6. Read the scores: `vw_data_quality_dimension_scores` per source in Gold, the
    entities to fix in `vw_data_quality_entity_scorecard`, and each run's pushed
    nodes and signed dimensions in `v_evidence_data_quality`. To check a
@@ -1551,7 +1551,7 @@ canonical model ([ADR 0022](adr/0022-servicenow-cmdb-dog-tag-and-csdm-alignment.
    credentials in API Management (the bootstrap's `sources.servicenow` section
    writes them as Key Vault references). Set `SERVICENOW_TBM_COST_TABLE` for
    FinOps, and `SERVICENOW_CI_CLASSES` only to read other classes.
-3. In Ardoq, build the ServiceNow workspace's metamodel (ARDOQ-809): the CSDM
+3. In Ardoq, build the ServiceNow workspace's metamodel: the CSDM
    component types `TYPE_REGISTRY` names and the three reference types. Put
    their numbers in `SERVICENOW_DISCOVERY_RUNTIME_REFERENCE_TYPE`,
    `SERVICENOW_DOG_TAG_APP_REFERENCE_TYPE` and
@@ -1610,7 +1610,7 @@ component's type, and is emptied when its source stops supplying it.
 2. **Give every type the fields it should carry.** A run log
    `Field(s) [...] are not writable fields of their component type in the model of
    workspace '<id>'` names fields a type's model lacks, or holds calculated or
-   read-only; they were not published. Add them to the type in Ardoq (ARDOQ-807),
+   read-only; they were not published. Add them to the type in Ardoq,
    or stop mapping them.
 3. **Expect stale values to be emptied.** The first run after the upgrade sends as
    empty every sync-owned field (every `ATTRIBUTE_REGISTRY` target,

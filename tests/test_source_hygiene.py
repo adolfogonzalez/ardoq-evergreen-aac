@@ -176,7 +176,7 @@ class NoProcessReferencesTest(unittest.TestCase):
             "# Bounded paging (NFR-REL-06).",
             "# Canonical attributes, most trusted first (FR-016).",
             "# Latency target (SC-004).",
-            "# Tracked under ticket (ARDOQ-104).",
+            "# Tracked under ticket (EA-104).",
             "# Kept 400 days (data-model section 15).",
             "# Data-model section 1: the tables stewards review.",
         ]

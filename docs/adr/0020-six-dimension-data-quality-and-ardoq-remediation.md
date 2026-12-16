@@ -11,8 +11,7 @@ already holds the signals (`_attr_provenance`, `quarantine_items`, the
 survivorship quarantine, the crosswalk, unresolved cross-workspace links,
 `STALE` tombstones) but no one figure says how good a source's data is, and
 nothing in Ardoq tells an owner what to fill in. The stakeholder backlog wants
-an Ardoq scorecard and a Broadcast that asks owners for what is missing
-(ARDOQ-918), and a governed measure Genie can answer from.
+an Ardoq scorecard and a Broadcast that asks owners for what is missing, and a governed measure Genie can answer from.
 
 Two boundaries shape where the work can run. The canonical job runs as its own
 identity with grants only on the five canonical schemas and a secret scope that
@@ -95,7 +94,7 @@ import the canonical model's Gold modules without an import cycle.
 ## Consequences
 
 - No field reaches Ardoq until `ATTRIBUTE_REGISTRY` maps it; mapped, every scored
-  node carries its score and the Broadcast of ARDOQ-918 can select on it.
+  node carries its score and the data quality remediation Broadcast can select on it.
 - Most discovered cloud resources score below 100 until they are tagged with an
   owner and classification: that is the remediation the scores are for.
 - The first Task 5 after the upgrade creates the views; the Terraform grants on

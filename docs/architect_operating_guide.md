@@ -266,7 +266,7 @@ reconcilers. The defaults assumed below are `feature.model_aligner.enabled` and
   changing only the custom fields an upsert names, which the live contract check
   `tests/test_contract_ardoq.py` confirms against a tenant (ADR 0024).
 - **Operational note:** human attestations collected through Ardoq Surveys and
-  Broadcasts (ARDOQ-912, ARDOQ-918) are therefore durable on mainline. Keep
+  Broadcasts are therefore durable on mainline. Keep
   human-owned facts in these fields, and never map a source attribute onto one.
 
 #### Case 4: deleting a synced component or a managed reference and merging it
@@ -296,7 +296,7 @@ reconcilers. The defaults assumed below are `feature.model_aligner.enabled` and
     without its type is logged and skipped.
   - The three ServiceNow kinds (`Discovered as`, `Supported by`,
     `Standardized on`) all start in the ServiceNow workspace, so their
-    reference types need exist only in that workspace's model (ARDOQ-809).
+    reference types need exist only in that workspace's model.
 
 #### Case 5: renaming a synced component and merging it
 
@@ -399,7 +399,7 @@ reconcilers. The defaults assumed below are `feature.model_aligner.enabled` and
   `Contains` or `Connects` stays until one of its ends is deleted. Use the
   managed types for nothing but the sync: Ardoq administrators create them as
   dedicated numeric types, and the bootstrap refuses two link settings that
-  share a type (ARDOQ-802).
+  share a type.
 
 ### 2.3 Keeping Ardoq clean when architects do not always follow directions
 
@@ -407,7 +407,7 @@ Written instructions are not enough at enterprise scale. Hundreds of people
 edit the model, Scenarios get merged in a hurry, and a rogue component looks
 exactly like a real one. The four guardrails below make the wrong action hard
 or impossible, so the right one does not depend on everyone remembering this
-guide. They are Ardoq configuration (EPIC-08, ARDOQ-801 to ARDOQ-809) plus the
+guide. They are Ardoq configuration plus the
 platform's own monitoring.
 
 #### Guardrail 1: lock workspace metamodels strictly
@@ -427,14 +427,14 @@ platform's own monitoring.
   `ArdoqModelMapper.set_metamodel` indexes its component types. A node no
   registry key maps takes `ARDOQ_COMPONENT_TYPE_ID`; a mapped type missing from
   the workspace model falls back to `ARDOQ_FALLBACK_COMPONENT_TYPE_ID` with the
-  warning `not in target workspace metamodel`. Keeping the EPIC-08 metamodels and
-  the published `TYPE_REGISTRY` aligned (ARDOQ-808) means that warning never
+  warning `not in target workspace metamodel`. Keeping the workspace metamodels and
+  the published `TYPE_REGISTRY` aligned means that warning never
   appears, for human Scenarios and automated pushes alike.
 - Fields are held to the model the same way: the client reads the workspace
   context and the mapper publishes a field only where the component's type holds
   it, warning `not writable fields of their component type` for any other. A
   field missing from a type's model is therefore not published at all, so the
-  warning is the signal to add it to the metamodel (ARDOQ-807).
+  warning is the signal to add it to the metamodel.
 
 #### Guardrail 2: enforce mainline read-only and Scenario-only RBAC on all 15 synced workspaces
 
@@ -451,8 +451,7 @@ platform's own monitoring.
 - Ardoq Surveys and Broadcasts are answered through their own respondent
   permissions, so owners and architects can still update
   `SURVEY_ANSWER_FIELDS` (`Business_Criticality`, `Data_Classification`,
-  `DR_Plan_Verified`, `Architecture_Notes`) without mainline write access
-  (ARDOQ-912). Configure the surveys so, and verify it before you remove write
+  `DR_Plan_Verified`, `Architecture_Notes`) without mainline write access. Configure the surveys so, and verify it before you remove write
   access.
 - With this guardrail in place, cases 2, 4, 5, 6 and 7 of the matrix cannot
   happen by accident.
@@ -614,7 +613,7 @@ model derives the class from the entity class (`ENTITY_CLASS_CSDM` in
 | Workspace | Component types the connector emits, by depth (enforce these in the metamodel) | CSDM class the canonical model derives |
 |---|---|---|
 | `default` | Entrio `Application` (registry key `Entrio_Application_0`, default type `Business Application`) | None of its own: Entrio records are organisation-level; once `EXACT_DOG_TAG` joins one to its ServiceNow Business Application, the entity takes that class |
-| `architecture` | The six C4 levels (Context, Container, Component, Code, DeploymentNode, InfrastructureNode), `Reference Pattern` and `Pattern Building Block`, `Risk Register` and `Risk`, `Technology Catalogue` and `Technology Standard`, `Threat Intelligence` with `Vulnerability`, `Threat Actor`, `Intrusion Set`, `Campaign`, `Malware`, `Attack Technique` (ARDOQ-803) | Context: Business Application; Container: Application Service; Component and Code: SDLC Component; deployment and infrastructure nodes: Infrastructure CI; Technology Standard: Technology Product Model; risks and patterns: none |
+| `architecture` | The six C4 levels (Context, Container, Component, Code, DeploymentNode, InfrastructureNode), `Reference Pattern` and `Pattern Building Block`, `Risk Register` and `Risk`, `Technology Catalogue` and `Technology Standard`, `Threat Intelligence` with `Vulnerability`, `Threat Actor`, `Intrusion Set`, `Campaign`, `Malware`, `Attack Technique` | Context: Business Application; Container: Application Service; Component and Code: SDLC Component; deployment and infrastructure nodes: Infrastructure CI; Technology Standard: Technology Product Model; risks and patterns: none |
 | `azure` | `Subscription` (0), `Region` (1), each resource under its lower-case Resource Graph type (2) | Resources: Infrastructure CI |
 | `aws` | `AWSAccount` (0), resource type and CloudFormation stack (1), resources such as `AWS-EC2-Instance` (2) | Resources: Infrastructure CI |
 | `gcp` | `GCPProject` (0), `GCPLocation` (1), each Cloud Asset (2) | Resources: Infrastructure CI |
@@ -627,11 +626,11 @@ model derives the class from the entity class (`ENTITY_CLASS_CSDM` in
 | `ansible` | `AWXInventory` (0), `AWXGroup` (1), `AWXHost` and `AWXJobTemplate` (2) | Hosts: Infrastructure CI |
 | `iriusrisk` | `IriusRiskProject` (0), `IriusRiskComponent` (1), `IriusRiskThreat` and `IriusRiskCountermeasure` (2); knowledge base `Threat`, `Weakness`, `Countermeasure` | None (threat models) |
 | `lucidchart` | `LucidchartDocument` (0, default type `Diagram`), `LucidchartPage` (1, `Diagram Page`), `LucidchartGroup` and `LucidchartShape` (2 and below, `Diagram Element` by the keys `Lucidchart_LucidchartShape` and `Lucidchart_LucidchartGroup`); a shape whose custom data declares `c4_level` can take a type of its own through `Lucidchart_<C4 level>`; lines as `Connects` | Shapes declared at a C4 level: that level's class, as in `architecture`; documents, pages and other shapes: none (`DIAGRAM`, `DIAGRAM_PAGE`, `DIAGRAM_ELEMENT`) |
-| `servicenow` | The CSDM classes, by `TYPE_REGISTRY` keys `ServiceNow_<resource type>_2`: `BusinessApplication`, `TechnologyProduct`, `BusinessServiceOffering`, `TechnicalServiceOffering` and each CI class (`cmdb_ci_business_capability`, `cmdb_ci_information_object`, `cmdb_ci_sdlc_component`, `cmdb_ci_service_discovered`, `cmdb_ci_service_auto`, `cmdb_ci_service_technical`, `cmdb_ci_service_business`, `cmdb_ci_vm_instance`, `cmdb_ci_server`, `cmdb_ci_linux_server`, `cmdb_ci_win_server`, `cmdb_ci_db_instance`, `cmdb_ci_storage_volume`, `cmdb_ci_appl`) (ARDOQ-809); with HAM or SAM on, `HardwareProductModel`, `HardwareAsset` (an asset that names no CI read in the run), `SoftwareEntitlement` and `SaaSSubscription` (ARDOQ-813, ADR 0032) | Its own, from `SERVICENOW_CLASS_CSDM` |
+| `servicenow` | The CSDM classes, by `TYPE_REGISTRY` keys `ServiceNow_<resource type>_2`: `BusinessApplication`, `TechnologyProduct`, `BusinessServiceOffering`, `TechnicalServiceOffering` and each CI class (`cmdb_ci_business_capability`, `cmdb_ci_information_object`, `cmdb_ci_sdlc_component`, `cmdb_ci_service_discovered`, `cmdb_ci_service_auto`, `cmdb_ci_service_technical`, `cmdb_ci_service_business`, `cmdb_ci_vm_instance`, `cmdb_ci_server`, `cmdb_ci_linux_server`, `cmdb_ci_win_server`, `cmdb_ci_db_instance`, `cmdb_ci_storage_volume`, `cmdb_ci_appl`); with HAM or SAM on, `HardwareProductModel`, `HardwareAsset` (an asset that names no CI read in the run), `SoftwareEntitlement` and `SaaSSubscription` (ADR 0032) | Its own, from `SERVICENOW_CLASS_CSDM` |
 
 Every workspace that receives a tree also needs `ARDOQ_COMPONENT_TYPE_ID` and
 `ARDOQ_FALLBACK_COMPONENT_TYPE_ID` in its model, the `Contains` and `Connects`
-reference types, and the fields of ARDOQ-807. The seven managed reference types
+reference types, and the custom, risk score and survey fields. The seven managed reference types
 of [case 4](#case-4-deleting-a-synced-component-or-a-managed-reference-and-merging-it)
 live in the workspace their links start from: `architecture`, `iriusrisk` and
 `servicenow`.
@@ -813,12 +812,10 @@ CSDM domains: Foundation, Design and Planning and Service Consumption.
 | PostgreSQL | approved | cpe:2.3:a:postgresql:postgresql:*:*:*:*:*:*:*:* | | data-team | TRMP00108 |
 ```
 
-**4. Dashboards and queries.** ARDOQ-901 (ARB pattern conformance and resiliency
-scoreboard), ARDOQ-903 (policy findings and risk exception expiry), ARDOQ-904
-(technology radar, lifecycle compliance and unclaimed technology), ARDOQ-915
-(multi-cloud footprint and technology rationalisation), ARDOQ-916 (Tier 1
-resiliency, environment parity and platform health) and ARDOQ-919 (TBM spend and
-bad-data exceptions). In Genie, the `arb` and `business_owner` spaces:
+**4. Dashboards and queries.** ARB pattern conformance and resiliency
+scoreboard; policy findings and risk exception expiry; technology radar, lifecycle compliance and unclaimed technology; multi-cloud footprint and technology rationalisation; Tier 1
+resiliency, environment parity and platform health; and TBM spend and
+bad-data exceptions. In Genie, the `arb` and `business_owner` spaces:
 
 ```text
 Which reference patterns have the lowest conformance rate?
@@ -911,10 +908,9 @@ violation names the FINOS AIGF mitigations it gives evidence for
 [Architecture as code](architecture_as_code.md)). A mitigation a model only
 cites is declared, not checked: it appears under `declaredAigfControlIds`.
 
-**4. Dashboards and queries.** ARDOQ-906 (end-to-end C4 traceability
-viewpoint), ARDOQ-907 (vulnerability and active exploit exposure), ARDOQ-908
-(threat model and countermeasure backlog) and ARDOQ-912 (attestation survey and
-broadcast campaign). In Genie, the `product_owner` and `arb` spaces:
+**4. Dashboards and queries.** End-to-end C4 traceability
+viewpoint; vulnerability and active exploit exposure; threat model and countermeasure backlog; and attestation survey and
+broadcast campaign. In Genie, the `product_owner` and `arb` spaces:
 
 ```text
 What does my software system contain, level by level?
@@ -969,11 +965,11 @@ its spend stays unallocated (`UNALLOCATED_FINOPS_COST`). Clear
 ServiceNow Discovery team. Remediate `Threatens` matches from the threat engine
 (for example S3 misconfiguration or an unpatched VM) on the resource.
 
-**4. Dashboards and queries.** ARDOQ-902 (declared-versus-discovered runtime and
-unclaimed infrastructure), ARDOQ-909 (resiliency and recovery readiness),
-ARDOQ-913 (regulatory compliance and signed evidence), ARDOQ-914 (enterprise
-cyber and architectural risk posture), ARDOQ-915 (multi-cloud footprint) and
-ARDOQ-919 (TBM spend: rightsizing and commitment coverage). In Genie, the `arb`
+**4. Dashboards and queries.** Declared-versus-discovered runtime and
+unclaimed infrastructure; resiliency and recovery readiness;
+regulatory compliance and signed evidence; enterprise
+cyber and architectural risk posture; multi-cloud footprint; and
+TBM spend: rightsizing and commitment coverage. In Genie, the `arb`
 space and `mv_finops_tbm_posture`:
 
 ```text
@@ -1014,7 +1010,7 @@ domain: Design and Planning (Information Object).
   or database in `azure`, `aws`, `gcp` or `oci` that holds it.
 - Steward identity: review `quarantine_items`, split wrong merges with
   `entity_match_exclusions`, and read `entity_merge_history` before reversing a
-  merge (ARDOQ-905, [Runbook 19](ardoq_sync_runbooks.md#runbook-19-the-canonical-data-model)).
+  merge ([Runbook 19](ardoq_sync_runbooks.md#runbook-19-the-canonical-data-model)).
 
 **3. Dog-tag, policy, lineage and data quality duties.** Govern the six DAMA
 dimensions, each scored per source in `vw_data_quality_dimension_scores` and
@@ -1047,12 +1043,11 @@ In Ardoq, each scored component carries `data_quality_score` (0 to 100),
 `data_quality_status` (`Complete`, `Incomplete` below 100, `Critical Gap` below
 50) and `missing_required_fields` once they are mapped in `ATTRIBUTE_REGISTRY`;
 a Broadcast to `Survey_Owner_Email` asks each owner for what is missing until the
-score reaches 100 (ARDOQ-918, [Runbook 22](ardoq_sync_runbooks.md#runbook-22-genie-spaces-and-data-quality-remediation)).
+score reaches 100 ([Runbook 22](ardoq_sync_runbooks.md#runbook-22-genie-spaces-and-data-quality-remediation)).
 
-**4. Dashboards and queries.** ARDOQ-905 (canonical identity stewardship and
-quarantine review), ARDOQ-910 (application criticality and risk heatmap),
-ARDOQ-911 (data governance, sensitivity and Collibra lineage) and ARDOQ-918
-(data quality scorecard and missing-attribute broadcasts). In Genie, the `arb`
+**4. Dashboards and queries.** Canonical identity stewardship and
+quarantine review; application criticality and risk heatmap;
+data governance, sensitivity and Collibra lineage; and data quality scorecard and missing-attribute broadcasts. In Genie, the `arb`
 and `business_owner` spaces:
 
 ```text
@@ -1081,7 +1076,7 @@ unclassified exposure and corroboration to the CDO and CIO.
 ## 5. C-Suite Architectural Insights Playbook
 
 Architects deliver executive insight from two places that agree because they
-are fed by the same sync: Ardoq executive dashboards (EPIC-09) for navigation,
+are fed by the same sync: Ardoq executive dashboards for navigation,
 and certified Unity Catalog metric views queried through Databricks Genie for
 the numbers.
 
@@ -1143,7 +1138,7 @@ Terraform grants each persona group what its space reads
   `owner_provenance` (`mv_estate_and_provenance_health`); `overall_data_quality`
   and the six dimension scores (`mv_data_quality_six_dimensions`); `runs`,
   `breaker_trip_rate` and `latest_run_date` (`mv_platform_sync_slo`).
-- **Ardoq:** ARDOQ-910, ARDOQ-915, ARDOQ-916, ARDOQ-918.
+- **Ardoq:** the application criticality and risk heatmap, the multi-cloud footprint dashboard, the Tier 1 resiliency and platform health dashboard, the data quality scorecard and remediation Broadcast.
 - **Genie (`c_suite`):**
 
 ```text
@@ -1161,7 +1156,7 @@ How many active entities have no owner, by entity type?
   sprawl against the standard products (`mv_finops_tbm_posture`); drift by kind
   from `v_evidence_drift_findings` (through the `c_suite`, `product_owner` and
   `arb` spaces).
-- **Ardoq:** ARDOQ-901, ARDOQ-902, ARDOQ-904, ARDOQ-915, ARDOQ-916.
+- **Ardoq:** the pattern conformance and resiliency scoreboard, the declared-versus-discovered runtime dashboard, the technology radar and lifecycle report, the multi-cloud footprint dashboard, the Tier 1 resiliency and platform health dashboard.
 - **Genie (`c_suite`, `arb`):**
 
 ```text
@@ -1178,9 +1173,9 @@ Which elements have phantom or shadow drift in the latest drift report?
   `average_inherent_risk`, `highest_inherent_risk`, `exploited_entities` and
   `exploited_share` (exploitation `Wide` or `Confirmed`) in
   `mv_enterprise_risk_posture`.
-- **Ardoq:** ARDOQ-907 (exploit exposure), ARDOQ-908 (threat models and
-  countermeasures), ARDOQ-909 (resiliency and recovery), ARDOQ-903 (time-bound
-  risk exceptions and their expiry), ARDOQ-914 (enterprise risk posture).
+- **Ardoq:** exploit exposure; threat models and
+  countermeasures; resiliency and recovery; time-bound
+  risk exceptions and their expiry; enterprise risk posture.
 - **Genie (`c_suite`):**
 
 ```text
@@ -1198,7 +1193,7 @@ How many tier 1 entities hold restricted data?
   `consistency_score` and `accuracy_score`; open findings in
   `vw_data_quality_exceptions`, which the `arb` space and
   `GET /api/v1/data-quality-exceptions` serve.
-- **Ardoq:** ARDOQ-911 (Collibra lineage), ARDOQ-918, ARDOQ-919.
+- **Ardoq:** Collibra lineage; the data quality scorecard and remediation Broadcast, the TBM spend dashboards.
 - **Genie (`c_suite` for measures, `arb` for exceptions):**
 
 ```text
@@ -1218,7 +1213,7 @@ Which high-severity data quality exceptions are open, by anomaly code?
   the entity of its CI, else of its cloud resource, else of the Business
   Application or Technology Product its dog-tag names, and is kept unallocated
   otherwise; `rightsizing_savings`; `average_commitment_coverage`.
-- **Ardoq:** ARDOQ-919, ARDOQ-915.
+- **Ardoq:** the TBM spend dashboards, the multi-cloud footprint dashboard.
 - **Genie (`c_suite`):**
 
 ```text
@@ -1254,8 +1249,8 @@ ORDER BY unallocated_spend DESC
   `v_evidence_policy_violations` and `vw_data_quality_exceptions` (`product_owner`),
   plus entity completeness and provenance in `vw_data_quality_entity_scorecard`
   and `mv_estate_and_provenance_health` (`business_owner`).
-- **Ardoq:** ARDOQ-903, ARDOQ-906, ARDOQ-907, ARDOQ-912 (attestation surveys),
-  ARDOQ-918, ARDOQ-919.
+- **Ardoq:** the policy findings and risk exception tracker, the C4 traceability viewpoint, the exploit exposure dashboard, attestation surveys;
+  the data quality scorecard and remediation Broadcast, the TBM spend dashboards.
 - **Genie (`product_owner`, `business_owner`):**
 
 ```text
@@ -1301,8 +1296,7 @@ space for the numbers.
 
 ### 6.3 In-meeting live review protocol
 
-1. Open the Ardoq Scenario beside the PROD mainline dependency view
-   (ARDOQ-906) and walk the blast radius.
+1. Open the Ardoq Scenario beside the PROD mainline dependency view and walk the blast radius.
 2. Query the `arb` space live: conformance of the pattern
    (`mv_pattern_and_resiliency_conformance`), drift on the systems touched
    (`v_evidence_drift_findings`), open findings (`v_evidence_policy_violations`),
