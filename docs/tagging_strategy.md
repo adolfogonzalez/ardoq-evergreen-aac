@@ -33,7 +33,7 @@ onto what they deploy. The keys are never invented in a cloud account.
 | Tag | Required | Value | What reads it |
 | :--- | :--- | :--- | :--- |
 | `dog-tag` | Yes, on every resource a team deploys | One `APM` key, and the `TRMP` keys of the products the resource runs | Every connector. Stamped as `dog_tag_apm`, `dog_tag_trmp` and their `_all` lists; mapped to `Dog_Tag_APM` and `Dog_Tag_TRMP` in Ardoq; joins the resource to its application in the canonical model. |
-| `Owner` | Yes on Azure, AWS and OCI; not possible on GCP | The accountable person's or team's email address | The owner of the resource in Ardoq and in the canonical model, when no earlier source names one. Read from a tag named exactly `Owner` or `owner_email`. |
+| `Owner` | Yes on Azure, AWS and OCI; not possible on GCP | The accountable person's or team's email address | The owner of the resource in Ardoq and in the canonical model, when no earlier source names one. On OCI a defined tag named `Owner` is read when no free-form tag names one. Read from a tag named exactly `Owner` or `owner_email`. |
 | `Application` | Recommended | The application's name, for people reading the console | Kept with the resource's tags. Not mapped to a field: the name comes from the Business Application. |
 | `Environment` | Recommended | `prod`, `test` or `dev` | Kept with the resource's tags. Not mapped to a field. |
 
@@ -101,16 +101,40 @@ against data quality.
 2. Tag at the source of deployment, not by hand: stack tags in CloudFormation,
    `tags` in Terraform and Bicep, labels in the GCP modules, free-form tags or
    tag defaults in OCI, topics in the repository template.
-3. Enforce where the platform can: an Azure Policy that requires `dog-tag`, an
-   AWS Organizations tag policy, an OCI tag default with a required value. GCP
-   has no label enforcement below an organisation policy; rely on the
-   deployment modules and on the data quality report.
+3. Enforce where the platform can, so that an untagged resource is refused
+   and not only reported ([section 6](#6-enforcing-it)).
 4. Read the data quality report after each run. A resource missing `Dog_Tag`
    and every `dog_tag_invalid` value is a finding for the resource's owner.
 5. Do not add a tag for an attribute the application already records. Correct
    the application's record instead.
 
-## 6. Example
+## 6. Enforcing it
+
+A report finds an untagged resource after it exists. Each of these refuses it.
+The files are in `examples/tag-enforcement/`, with the commands that apply
+them.
+
+| Platform | Control | What it refuses | What it does not |
+| :--- | :--- | :--- | :--- |
+| Azure | The built-in policy "Require a tag on resources", assigned once for `dog-tag` and once for `Owner` at a management group, a subscription or a resource group | Any resource created or updated without the tag | A resource group, which is not a resource; what existed before the assignment, which is reported as non-compliant |
+| AWS | A policy that denies `ec2:RunInstances`, `rds:CreateDBInstance` and `lambda:CreateFunction` when the request carries no `dog-tag` or no `Owner` tag. An identity policy on a deployment role, or a service control policy on an organisation | An instance, a database or a function created without both tags | A bucket; a role the organisation manages, which only the organisation can bind; what exists |
+| OCI | A tag namespace with the keys `dog-tag` and `Owner`, each given to a compartment as a tag default whose value the user must supply | Any resource created in the compartment without both | What exists; a resource a service creates on its own behalf may fail to be created |
+| GCP | An organisation policy with a custom constraint | Inside an organisation, a resource without the label | A project outside an organisation has no such control |
+
+An AWS Organizations tag policy is not in this table. It holds a tag's
+spelling and its allowed values to a standard; the refusal of a resource
+without the tag is the deny statement above.
+
+On OCI a required tag is a defined tag, in a namespace. The sync reads the
+dog-tag from a defined tag in any namespace, and the owner from a defined tag
+named `Owner` when no free-form tag names one, so a compartment that requires
+both needs no free-form copy.
+
+Enforce after the keys are issued and the deployment templates carry them:
+the control stops a deployment, and a team with no key to write is stopped
+for no reason of its own.
+
+## 7. Example
 
 One application, Customer Platform (`APM10001`), running a product
 (`TRMP20001`), deployed in four clouds:

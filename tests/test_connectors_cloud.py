@@ -1003,6 +1003,43 @@ class TestOCIConnector(ConfigSandbox):
         self.assertEqual(found["region"], "eu-frankfurt-1")
         self.assertNotIn("region", by_depth(self._tree([resource]), 2)[0].extra_fields)
 
+    def _owner(self, **tags: Any) -> Any:
+        resource = {"identifier": "ocid1.bucket.oc1.eu.b1", "resource_type": "Bucket", **tags}
+        return by_depth(self._tree([resource]), 2)[0].extra_fields.get("owner_email")
+
+    def test_a_required_defined_tag_names_the_owner(self):
+        defined = {
+            "Oracle-Tags": {"CreatedBy": "a@example.com"},
+            "Governance": {"Owner": " team@example.com "},
+        }
+        self.assertEqual(self._owner(defined_tags=defined), "team@example.com")
+        self.assertEqual(
+            self._owner(defined_tags={"Governance": {"owner_email": "o@example.com"}}),
+            "o@example.com",
+        )
+
+    def test_a_free_form_owner_is_left_to_the_free_form_tags(self):
+        defined = {"Governance": {"Owner": "defined@example.com"}}
+        self.assertIsNone(
+            self._owner(defined_tags=defined, freeform_tags={"Owner": "free@example.com"})
+        )
+
+    def test_the_first_namespace_by_name_names_the_owner(self):
+        defined = {"Zeta": {"Owner": "z@example.com"}, "Alpha": {"Owner": "a@example.com"}}
+        self.assertEqual(self._owner(defined_tags=defined), "a@example.com")
+
+    def test_defined_tags_that_name_no_owner_give_none(self):
+        for defined in (
+            None,
+            "text",
+            {},
+            {"Governance": "text"},
+            {"Governance": {"Owner": ""}},
+            {"Governance": {"Owner": 7}},
+        ):
+            with self.subTest(defined=defined):
+                self.assertIsNone(self._owner(defined_tags=defined))
+
     def test_no_client_or_tenancy_yields_no_data(self):
         self.assertEqual(OCIConnector(None, "t").fetch_data(), [])
         self.assertEqual(OCIConnector(MagicMock(), None).fetch_data(), [])

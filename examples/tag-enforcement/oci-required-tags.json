@@ -1,0 +1,7 @@
+{
+  "namespace": "Governance",
+  "tags": [
+    {"name": "dog-tag", "isRequired": true},
+    {"name": "Owner", "isRequired": true}
+  ]
+}

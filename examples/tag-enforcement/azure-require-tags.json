@@ -1,0 +1,16 @@
+{
+  "policyDefinition": "Require a tag on resources",
+  "policyDefinitionName": "871b6d14-10aa-478d-b590-94f262ecfa99",
+  "assignments": [
+    {
+      "name": "require-dog-tag",
+      "displayName": "Require the dog-tag tag on resources",
+      "parameters": {"tagName": {"value": "dog-tag"}}
+    },
+    {
+      "name": "require-owner",
+      "displayName": "Require the Owner tag on resources",
+      "parameters": {"tagName": {"value": "Owner"}}
+    }
+  ]
+}

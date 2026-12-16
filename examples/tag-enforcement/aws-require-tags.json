@@ -1,0 +1,19 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DenyCreateWithoutDogTag",
+      "Effect": "Deny",
+      "Action": ["ec2:RunInstances", "rds:CreateDBInstance", "lambda:CreateFunction"],
+      "Resource": ["arn:aws:ec2:*:*:instance/*", "arn:aws:rds:*:*:db:*", "arn:aws:lambda:*:*:function:*"],
+      "Condition": {"Null": {"aws:RequestTag/dog-tag": "true"}}
+    },
+    {
+      "Sid": "DenyCreateWithoutOwner",
+      "Effect": "Deny",
+      "Action": ["ec2:RunInstances", "rds:CreateDBInstance", "lambda:CreateFunction"],
+      "Resource": ["arn:aws:ec2:*:*:instance/*", "arn:aws:rds:*:*:db:*", "arn:aws:lambda:*:*:function:*"],
+      "Condition": {"Null": {"aws:RequestTag/Owner": "true"}}
+    }
+  ]
+}
