@@ -1,0 +1,127 @@
+# Tagging Strategy
+
+What to tag on the resources the sync discovers, and what to leave out. The
+strategy follows what the code reads: a tag the sync does not read changes
+nothing in Ardoq, and an attribute tagged in two places has two owners.
+
+## 1. The rule
+
+A resource carries the key of the Business Application it belongs to, and
+nothing the CMDB already knows about that application.
+
+- **One required tag: the dog-tag.** It holds the application's key
+  (`APMnnnnn`) and, where the resource runs a Technology Product, the product's
+  key (`TRMPnnnnn`) (ADR 0022). Every connector but IBM B2Bi reads it
+  (`src/ardoq_sync/utils/dog_tag.py`).
+- **One fallback tag: `Owner`.** An email address. It names a resource's owner
+  only when no better source does: the declared architecture, the CMDB, the
+  portfolio and the data catalogue all come before a cloud tag
+  (`CANONICAL_SURVIVORSHIP_REGISTRY`, `owner_email`).
+- **Everything else comes through the key.** Criticality, data sensitivity,
+  cost centre, business unit, life cycle and TBM placement are read from the
+  Business Application and the Technology Product in ServiceNow, from the
+  portfolio and from the data catalogue. The sync does not read them from a
+  cloud tag. Tagging them on a resource creates a second copy that nothing
+  reconciles.
+
+The dog-tag is issued by the CMDB. A Business Application gets its `APM` key
+and a Technology Product its `TRMP` key in ServiceNow, and teams copy the key
+onto what they deploy. The keys are never invented in a cloud account.
+
+## 2. The tags
+
+| Tag | Required | Value | What reads it |
+| :--- | :--- | :--- | :--- |
+| `dog-tag` | Yes, on every resource a team deploys | One `APM` key, and the `TRMP` keys of the products the resource runs | Every connector. Stamped as `dog_tag_apm`, `dog_tag_trmp` and their `_all` lists; mapped to `Dog_Tag_APM` and `Dog_Tag_TRMP` in Ardoq; joins the resource to its application in the canonical model. |
+| `Owner` | Yes on Azure, AWS and OCI; not possible on GCP | The accountable person's or team's email address | The owner of the resource in Ardoq and in the canonical model, when no earlier source names one. Read from a tag named exactly `Owner` or `owner_email`. |
+| `Application` | Recommended | The application's name, for people reading the console | Kept with the resource's tags. Not mapped to a field: the name comes from the Business Application. |
+| `Environment` | Recommended | `prod`, `test` or `dev` | Kept with the resource's tags. Not mapped to a field. |
+
+Not tags: `Criticality`, `DataClassification`, `CostCenter`, `BusinessUnit`,
+`Lifecycle`. Record them on the Business Application.
+
+The dog-tag's own name may be written `dog-tag`, `dog_tag` or `dogtag`, in any
+case. Two keys of one kind may also be given their own tags, `dog-tag-apm` and
+`dog-tag-trmp`. Use `dog-tag` unless the platform forbids the hyphen.
+
+### The value
+
+- An application key is `APM` and five or more digits; a product key is `TRMP`
+  and five or more digits. Case does not matter: `apm10001` is read as
+  `APM10001`.
+- Several keys are separated by a comma, a semicolon, a pipe, a space or a
+  double underscore.
+- A resource belongs to one application. A shared resource (a cluster, a
+  network) may name several; the first in sort order is its primary key and all
+  are kept.
+- A token that is not a well-formed key is kept as `dog_tag_invalid` and
+  reported by data quality. A misspelt tag is a defect for its owner to fix; it
+  is not treated as the absence of a tag.
+- A resource with no dog-tag is reported as missing `Dog_Tag`.
+
+## 3. How each platform carries it
+
+Each platform limits what a tag may hold, so the same value is written
+differently.
+
+| Platform | Where | How to write `APM10001` and `TRMP20001` | Limits that matter |
+| :--- | :--- | :--- | :--- |
+| Azure | Resource tags | `dog-tag` = `APM10001, TRMP20001` | Tags are not inherited from the resource group; tag each resource, or assign a policy that copies the tag down. |
+| AWS | Resource tags | `dog-tag` = `APM10001 TRMP20001` | A tag value may hold no comma: separate the keys with a space. Tag the CloudFormation stack and its resources inherit the tags; the stack name is read from `aws:cloudformation:stack-name` and each resource is linked to its stack. |
+| GCP | Labels | `dog-tag` = `apm10001__trmp20001` | A label holds only lowercase letters, digits, hyphens and underscores, so the keys are lowercase and joined by a double underscore. A label cannot hold an email address, so GCP carries no `Owner`; the owner comes from the application. |
+| OCI | Free-form tags, or a defined tag in any namespace | `dog-tag` = `APM10001, TRMP20001` | A tag default on a compartment can apply the tag to everything created in it. |
+| VMware vSphere | vSphere tags on the virtual machine | A tag named after the key in a category named `dog-tag` | The account needs the tagging privilege; without it the inventory syncs with no tags. |
+| Ansible AWX | Host variables | `dog_tag: APM10001, TRMP20001` | A variable name may hold no hyphen: use `dog_tag`. |
+| GitHub | Repository topics, or a custom property | The topics `dog-tag-apm10001` and `dog-tag-trmp20001` | A topic holds only lowercase letters, digits and hyphens, and one key. |
+| ServiceNow | The Business Application's and Technology Product's own number, a `u_dog_tag` field on a CI, or a key value | `u_dog_tag` = `APM10001, TRMP20001` | The application's own key is its dog-tag; a CI names the application it serves. |
+| Lucidchart | A shape's custom data | `dogTagApm` = `APM10001`, `dogTagTrmp` = `TRMP20001` | Written by the generated diagrams. |
+| Architecture as code | The manifest | The element's dog-tag | Declared, never discovered. |
+
+## 4. What the key gives a resource
+
+With the dog-tag in place and `feature.dog_tag_links.enabled` on, a resource in
+Ardoq is linked to its Business Application and Technology Product. In the
+canonical model the key joins:
+
+- the resource to the application's owner, criticality, sensitivity, life cycle
+  and cost placement, without a tag for any of them;
+- a repository to the application it builds;
+- each place an application runs to the application, so the placement and
+  rotation ledgers can say which site is active and which is standing by
+  (ADR 0033).
+
+A resource without the key still syncs, under its account and region, but
+belongs to no application: it appears in no application's view and counts
+against data quality.
+
+## 5. Rolling it out
+
+1. Issue the keys in ServiceNow: every Business Application and Technology
+   Product has its number before anything is tagged.
+2. Tag at the source of deployment, not by hand: stack tags in CloudFormation,
+   `tags` in Terraform and Bicep, labels in the GCP modules, free-form tags or
+   tag defaults in OCI, topics in the repository template.
+3. Enforce where the platform can: an Azure Policy that requires `dog-tag`, an
+   AWS Organizations tag policy, an OCI tag default with a required value. GCP
+   has no label enforcement below an organisation policy; rely on the
+   deployment modules and on the data quality report.
+4. Read the data quality report after each run. A resource missing `Dog_Tag`
+   and every `dog_tag_invalid` value is a finding for the resource's owner.
+5. Do not add a tag for an attribute the application already records. Correct
+   the application's record instead.
+
+## 6. Example
+
+One application, Customer Platform (`APM10001`), running a product
+(`TRMP20001`), deployed in four clouds:
+
+```text
+Azure  key vault        dog-tag=APM10001, TRMP20001   Owner=team@example.com  Application=Customer Platform  Environment=prod
+AWS    stack            dog-tag=APM10001 TRMP20001    Owner=team@example.com  Application=Customer Platform  Environment=prod
+GCP    bucket           dog-tag=apm10001__trmp20001   application=customer-platform  environment=prod
+OCI    bucket           dog-tag=APM10001, TRMP20001   Owner=team@example.com  Application=Customer Platform  Environment=prod
+GitHub repository       topics: dog-tag-apm10001, dog-tag-trmp20001
+```
+
+Every one of these was read by its connector from a live account with these
+values (`docs/testing.md`, Live runs).

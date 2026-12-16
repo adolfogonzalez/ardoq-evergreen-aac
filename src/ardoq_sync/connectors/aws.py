@@ -373,6 +373,11 @@ class AWSConnector(SourceConnector):
         seen_types: Dict[str, str] = {}
         seen_stacks: Set[str] = set()
         skipped = 0
+        replicas = (
+            active_placement.aws_replicas(r.get("Properties") or {} for r in data)
+            if placement
+            else frozenset[str]()
+        )
 
         for resource in data:
             identifier = resource.get("Identifier")
@@ -430,7 +435,8 @@ class AWSConnector(SourceConnector):
             if placement:
                 # Read here, before the nested properties are dropped; the region
                 # reaches the field a location does.
-                extra.update(active_placement.aws(props, region))
+                is_replica = identifier in replicas or props.get("Arn") in replicas
+                extra.update(active_placement.aws(props, region, replica=is_replica))
                 extra["location"] = region
             nodes.append(
                 ResourceNode(

@@ -11,7 +11,7 @@ and standing by over running. An unexpected shape raises nothing.
 
 import ipaddress
 import re
-from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 from ardoq_sync.csdm import ACTIVE, STANDBY, STOPPED, UNKNOWN
 from ardoq_sync.default_registries import ACTIVE_STATE, HOSTING_SITE, HOSTING_UNIT
@@ -126,6 +126,7 @@ _AZURE_ACTIVE = frozenset({"powerstate/running", "running", "ready", "online"})
 _AZURE_REPLICA_ROLES = frozenset({"secondary", "asyncreplica", "geoasyncreplica"})
 _AZURE_SECONDARY_TYPES = frozenset({"geo", "standby", "named"})
 _WRITE_LOCATION = "writeLocations.locationName"
+_AZURE_NO_ZONE = "nopreference"
 
 
 def azure_leaves(properties: object) -> Dict[str, Any]:
@@ -165,8 +166,10 @@ def azure(resource: Mapping[str, Any]) -> Dict[str, str]:
     names: List[str] = (
         sorted({_text(zone) for zone in zones} - {""})[:MAX_ZONES] if is_json_array(zones) else []
     )
-    if not names and _text(held.get("availabilityZone")):
-        names = [_text(held.get("availabilityZone"))]
+    zone = _text(held.get("availabilityZone"))
+    # Azure SQL answers "NoPreference" for a database that is in no chosen zone.
+    if not names and zone and _word(zone) != _AZURE_NO_ZONE:
+        names = [zone]
     return _placement(state, site, ",".join(f"{location}-{zone}" for zone in names))
 
 
@@ -177,10 +180,24 @@ _AWS_STOPPED = frozenset(
 )
 _AWS_ACTIVE = frozenset({"running", "available", "active", "prepared", "enabled"})
 _AWS_REPLICA_SOURCES = ("ReadReplicaSourceDBInstanceIdentifier", "SourceDBInstanceIdentifier")
+_AWS_REPLICA_LIST = "ReadReplicaDBInstanceIdentifiers"
 
 
-def aws(properties: Mapping[str, Any], region: str) -> Dict[str, str]:
-    """Read before the connector drops the nested properties."""
+def aws_replicas(resources: Iterable[Mapping[str, Any]]) -> FrozenSet[str]:
+    """The identifiers and ARNs the database instances of ``resources`` name as their
+    read replicas. Cloud Control returns a replica without its source, so the
+    source's own list is what tells a replica from a primary."""
+    named: Set[str] = set()
+    for properties in resources:
+        listed: object = properties.get(_AWS_REPLICA_LIST)
+        if is_json_array(listed):
+            named.update(_text(name) for name in listed)
+    return frozenset(named - {""})
+
+
+def aws(properties: Mapping[str, Any], region: str, replica: bool = False) -> Dict[str, str]:
+    """Read before the connector drops the nested properties. ``replica`` says the
+    region's listing names this resource as another's read replica."""
     state = properties.get("State")
     words = (
         _leaf(state, ("Name",)) if is_mapping(state) else state,
@@ -188,7 +205,7 @@ def aws(properties: Mapping[str, Any], region: str) -> Dict[str, str]:
         properties.get("Status"),
         properties.get("AgentStatus"),
     )
-    replica = any(_text(properties.get(name)) for name in _AWS_REPLICA_SOURCES)
+    replica = replica or any(_text(properties.get(name)) for name in _AWS_REPLICA_SOURCES)
     zone = _text(properties.get("AvailabilityZone")) or _text(
         _leaf(properties, ("Placement", "AvailabilityZone"))
     )

@@ -197,6 +197,9 @@ _EC2_INSTANCE = re.compile(r"^i-[0-9a-f]{8,17}$", re.I)
 _VCENTER_VM = re.compile(r"^vm-[0-9]+$")
 _VCENTER_HOSTING = re.compile(r"^(?:host-|domain-c|datacenter-)[0-9]+$")
 _RUNTIME_ID_FIELDS = ("object_id", "vm_inst_id", "correlation_id")
+# ServiceNow's own highest data classification, in the word the model ranks
+# highest: a base instance offers Highly Sensitive, Confidential, Internal and Public.
+_SENSITIVITY_WORDS = {"highly sensitive": "Restricted"}
 _TBD = "TBD"
 
 
@@ -416,6 +419,11 @@ def business_app_fields(
         value = display_of(record, source)
         if value:
             fields[name] = value
+    sensitivity = fields.get("data_sensitivity")
+    if isinstance(sensitivity, str):
+        fields["data_sensitivity"] = _SENSITIVITY_WORDS.get(
+            sensitivity.lower().replace("_", " "), sensitivity
+        )
     fields.update(_tbm(record))
     _stamp(fields, record, tags, own_key(record, _APM_KEY_FIELDS, APM_PATTERN), DOG_TAG_APM_FIELD)
     return fields

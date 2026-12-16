@@ -60,4 +60,5 @@ The Architecture-as-Code connector reads a checked-in manifest or C4 repository 
   - Watch for drift warnings when UAT or QA fail to match production after retries.
   - See the [runbooks](ardoq_sync_runbooks.md) for threat intelligence, evidence and log forwarding.
 - **New environments:** Runbook 00 bootstraps one from a parameter file with `scripts/bootstrap_platform.py` (its schema in `scripts/_bootstrap_validators.py`, `scripts/_bootstrap_fields.py`, `scripts/_bootstrap_runtime_fields.py`, `scripts/_bootstrap_servicenow_fields.py` and `scripts/_bootstrap_schema.py`, its artefacts in `scripts/_bootstrap_artefacts.py`), and the [full-platform implementation guide](full_platform_implementation_guide.md) walks through every component in build order.
+- **Tagging:** the [tagging strategy](tagging_strategy.md) says which tags a cloud resource, a repository and a CMDB record carry so the sync can tie them to an application.
 - **What it does, exactly:** the [capability reference](ardoq_sync_capabilities.md) lists every entry point, setting, flag, connector, rule, API route and limit as the code implements them.

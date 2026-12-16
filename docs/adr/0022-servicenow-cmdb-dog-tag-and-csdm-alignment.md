@@ -130,3 +130,21 @@ expression trees are gone: survivorship and the CSDM derivation are one SQL
 text, which the warehouse and the pipeline both run, and the tests run that text
 in DuckDB and SQLite. ServiceNow cost amounts are summed as decimals and rounded to
 four places, so a rollup of them carries no binary float error.
+
+## Note, 2026-12-15
+
+Run against a ServiceNow developer instance and live Azure, AWS, GCP, OCI and
+GitHub sources, with the canonical job on a Databricks SQL warehouse:
+
+- A Business Application's `data_classification` has the choices Public,
+  Internal, Confidential and Highly Sensitive. The model's highest sensitivity
+  is `Restricted`, so "Highly Sensitive" passed through as a word no rule
+  knows. The ServiceNow source now reads it as `Restricted`
+  (`src/ardoq_sync/connectors/servicenow_records.py`).
+- A cloud resource, a repository and a configuration item that carry an
+  application's key were related to its Business Application, and a virtual
+  machine joined the configuration item whose `object_id` names it.
+- The key is matched to the Business Application's `number`. An instance
+  numbers its applications itself, so the tags must carry the numbers the
+  instance gave, or the numbers be set to the keys in use.
+- `docs/tagging_strategy.md` states the tag each platform carries the key in.

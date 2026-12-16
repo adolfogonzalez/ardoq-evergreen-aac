@@ -679,3 +679,36 @@ list as not verified against a live system:
 Still not verified: an OCI compute instance, vCenter, IBM ACE, a ServiceNow instance, an Ardoq
 tenant, the words a provider returns for a transitional state, and a
 deployment whose canonical stage is a volume of its own.
+
+## Tenth note, 2026-12-15
+
+A second set of live runs covered what the ninth note left open, and changed
+two readings:
+
+- AWS Cloud Control `ListResources` returns an RDS read replica with none of
+  the properties that name its source, so the replica read as active. The
+  source instance lists its replicas under `ReadReplicaDBInstanceIdentifiers`;
+  an instance another one of the region names there, by identifier or ARN, is
+  now a standby (`src/ardoq_sync/connectors/active_placement.py`,
+  `src/ardoq_sync/connectors/aws.py`). A replica whose source is in another
+  region is listed by no instance of its own region and still reads as active.
+- Azure SQL returns `availabilityZone: NoPreference` for a database in no
+  chosen zone, which was taken as a zone named "NoPreference". It is now no
+  zone. A primary database read as active and its geo-replica as standby; a
+  Function App read as active.
+- A Cloud SQL instance read as active with its zone, and its read replica as
+  standby.
+- An OCI compute instance read as active, and as stopped once stopped, with
+  its availability domain as the zone. Resource Search returns it only to a
+  group that may `read instances`; `inspect all-resources` is not enough. An
+  Autonomous Database read with no state while provisioning and as active once
+  available. No result held additional details, so no fault domain is read.
+- The canonical job wrote `fact_app_active_placement` from what the four cloud
+  sources and ServiceNow read, and `vw_app_site_rotation_compliance` gave each
+  application `NEVER_ROTATED`. No rotation was recorded, as no workload changed
+  site between the runs.
+
+Still not verified: a recorded rotation over live records, an AWS replica in
+another region, vCenter, IBM ACE, an Ardoq tenant, the words a provider returns
+for a transitional state, and a deployment whose canonical stage is a volume
+of its own.

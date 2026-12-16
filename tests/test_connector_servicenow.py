@@ -17,6 +17,7 @@ from ardoq_sync.config import Config
 from ardoq_sync.connectors import servicenow_records as records
 from ardoq_sync.connectors.servicenow import ROOT_ID, ServiceNowConnector
 from ardoq_sync.connectors.servicenow_records import (
+    business_app_fields,
     finops_rollup,
     fiscal_period_order,
     record_node_id,
@@ -474,6 +475,22 @@ class TestPaging(ServiceNowCase):
 
 
 class TestRecords(ServiceNowCase):
+    def test_the_highest_classification_reads_as_the_models_highest(self) -> None:
+        # A base instance offers Highly Sensitive, Confidential, Internal and Public.
+        cases = [
+            (field("highly_sensitive", "Highly Sensitive"), "Restricted"),
+            (field("highly_sensitive", ""), "Restricted"),
+            (field("internal", "Internal"), "Internal"),
+            (field("public", "Public"), "Public"),
+            (field("x", "Top Secret"), "Top Secret"),
+        ]
+        for classification, expected in cases:
+            with self.subTest(classification=classification):
+                fields = business_app_fields({**APP, "data_classification": classification})
+                self.assertEqual(fields["data_sensitivity"], expected)
+        unclassified = {k: v for k, v in APP.items() if k != "data_classification"}
+        self.assertNotIn("data_sensitivity", business_app_fields(unclassified))
+
     def test_a_business_application_keeps_its_apm_key_owner_and_csdm_placement(self) -> None:
         app = self.nodes()[record_node_id("a1")]
         fields = app.extra_fields

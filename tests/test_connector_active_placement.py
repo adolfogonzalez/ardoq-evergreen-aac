@@ -82,6 +82,11 @@ class ExtractorTest(unittest.TestCase):
         self.assertEqual(found["hosting_unit"], "eastus2-1,eastus2-2")
         single = placement.azure(azure_resource(availabilityZone="3"))
         self.assertEqual(single["hosting_unit"], "eastus2-3")
+        # Azure SQL names no zone as "NoPreference"; that is no zone to rotate through.
+        for unzoned in ("NoPreference", "nopreference"):
+            self.assertNotIn(
+                "hosting_unit", placement.azure(azure_resource(availabilityZone=unzoned))
+            )
         cosmos = placement.azure(azure_resource(**{"writeLocations.locationName": "West US 2"}))
         self.assertEqual(cosmos["hosting_site"], "westus2")
         self.assertNotIn("hosting_unit", placement.azure(azure_resource()))
@@ -514,6 +519,55 @@ REPLICA = {
     "Properties": '{"DBInstanceStatus": "available", "SourceDBInstanceIdentifier": "db-1",'
     ' "AvailabilityZone": "us-west-2b"}',
 }
+
+
+class AwsReplicasTest(ConfigSandbox):
+    """Cloud Control lists a read replica without its source; the source lists it."""
+
+    PRIMARY = {
+        "Identifier": "db-1",
+        "Properties": '{"DBInstanceStatus": "available",'
+        ' "ReadReplicaDBInstanceIdentifiers": ["db-2", "arn:aws:rds:eu-west-1:1:db:db-3"]}',
+    }
+    LISTED_REPLICA = {"Identifier": "db-2", "Properties": '{"DBInstanceStatus": "available"}'}
+    BY_ARN = {
+        "Identifier": "db-3",
+        "Properties": '{"DBInstanceStatus": "available",'
+        ' "DBInstanceArn": "arn:aws:rds:eu-west-1:1:db:db-3"}',
+    }
+    STOPPED_REPLICA = {"Identifier": "db-2", "Properties": '{"DBInstanceStatus": "stopped"}'}
+
+    def states(self, *databases: Dict[str, str]) -> Dict[str, str]:
+        client = cloud_control({"AWS::RDS::DBInstance": list(databases)})
+        tree = AWSConnector(client, "us-east-1", flags=flags(True)).fetch_resource_tree()
+        return {
+            str(node.extra_fields["identifier"]): node.extra_fields["active_state"]
+            for node in tree
+            if "identifier" in node.extra_fields
+        }
+
+    def test_an_instance_its_source_lists_is_a_standby(self) -> None:
+        self.assertEqual(
+            self.states(self.PRIMARY, self.LISTED_REPLICA, self.BY_ARN),
+            {"db-1": ACTIVE, "db-2": STANDBY, "db-3": STANDBY},
+        )
+
+    def test_an_instance_no_source_lists_is_active(self) -> None:
+        self.assertEqual(self.states(self.LISTED_REPLICA), {"db-2": ACTIVE})
+
+    def test_a_stopped_replica_is_stopped(self) -> None:
+        self.assertEqual(self.states(self.PRIMARY, self.STOPPED_REPLICA)["db-2"], STOPPED)
+
+    def test_the_replica_list_is_read_only_when_it_is_a_list_of_names(self) -> None:
+        found = placement.aws_replicas(
+            [
+                {"ReadReplicaDBInstanceIdentifiers": ["a", "", 7, " b "]},
+                {"ReadReplicaDBInstanceIdentifiers": "c"},
+                {"ReadReplicaDBInstanceIdentifiers": None},
+                {},
+            ]
+        )
+        self.assertEqual(found, frozenset({"a", "b"}))
 
 
 class AwsRegionsTest(ConfigSandbox):
