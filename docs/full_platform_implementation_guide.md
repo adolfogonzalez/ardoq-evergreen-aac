@@ -62,7 +62,7 @@ module's tests. A module is done when its tests pass unchanged.
 | Terraform | 1.9 or later; providers `azurerm` ~> 4.40, `databricks` ~> 1.90, `kubernetes` ~> 2.38 and `random` ~> 3.7, with remote state in Azure Storage (`infra/terraform/versions.tf`) |
 | Azure CLI | Logged in to the target tenant, with rights to deploy to the API Management resource group |
 | Azure resources that already exist | API Management instance, AKS cluster with OIDC issuer and workload identity, Azure Databricks workspace with Unity Catalog, Key Vault, a subnet and `privatelink.redis.azure.net` DNS zone for Redis |
-| Identities | A sync service principal with `namedValues/listValue` on API Management (Runbook 1) and the Unity Catalog grants of Runbook 12; an Entra ID app registration for the API |
+| Identities | A sync service principal with `namedValues/listValue` on API Management and **Key Vault Secrets User** on the vault (Runbook 1) and the Unity Catalog grants of Runbook 12; an Entra ID app registration for the API |
 | Ardoq | One tenant per environment (PROD is mandatory), an API token per tenant stored in Key Vault, and the target workspaces with their reference types |
 
 ```text
@@ -649,15 +649,21 @@ class RegistryValidator:
 coordinates) and everything else from named values. Only a key that API
 Management does not hold falls back to its default. Any other failed lookup
 (a denied identity, throttling, a server error, a timeout) is fatal, because a
-default in place of a value that exists would run with the wrong settings:
+default in place of a value that exists would run with the wrong settings.
+API Management does not return the value of a named value that is a Key Vault
+reference, so the sync reads that secret from the vault the reference names, as
+the same identity, after checking that the reference is one secret of a vault:
 
 ```python
 # --- IN FILE: src/ardoq_sync/settings_sources.py :: SecretsManager._fetch_from_apim ---
-# Why: listValue resolves plain, secret and Key Vault-backed named values alike; a 401 or 403 is audited and raised, never treated as "not set".
+# Why: listValue returns plain and secret named values and refuses a Key Vault reference with a 400, so a reference is read from its vault; a 401 or 403 is audited and raised, never treated as "not set".
     def _fetch_from_apim(self, named_value_id: str) -> Optional[str]:
         if self.apim_client is None:
             raise ConfigurationError("APIM client is not initialised.")
         safe_key = sanitize_for_log(named_value_id, 64)
+        listed = self._references.get(named_value_id)
+        if listed is not None:
+            return self._fetch_from_vault(named_value_id, listed)
         try:
             value_resp = self.apim_client.named_value.list_value(
                 self.resource_group, self.service_name, named_value_id
@@ -681,6 +687,12 @@ default in place of a value that exists would run with the wrong settings:
                     "APIM access denied. The identity needs "
                     "Microsoft.ApiManagement/service/namedValues/listValue/action."
                 ) from e
+            if e.status_code == HTTP_BAD_REQUEST:
+                # What listValue answers for a Key Vault reference. The list would
+                # have said so; an identity that may not list finds out here.
+                identifier = self._reference_of(named_value_id)
+                if identifier is not None:
+                    return self._fetch_from_vault(named_value_id, identifier)
             self._log.error("APIM lookup for '%s' failed with status %s.", safe_key, e.status_code)
             raise APIError("APIM lookup failed. See logs for details.") from e
 ```

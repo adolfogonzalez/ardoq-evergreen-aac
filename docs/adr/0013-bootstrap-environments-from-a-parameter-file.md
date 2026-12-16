@@ -76,3 +76,12 @@ hand, a typo in one of them surfaces only at run time, and the quickest route
   [ADR 0032](0032-servicenow-ham-sam-and-vulnerability-response.md), so the
   runtime fields stay under 1,000 lines. `pyproject.toml` lists all eight sibling modules under mypy's strict flags while letting the nine files share internal helpers. The decision is unchanged: the new module uses the
   standard library only.
+- **2026-12-15.** The procedure was followed against a live API Management
+  instance and Key Vault. The template deployed and API Management resolved
+  each reference, but it answers `listValue` for a named value that is a Key
+  Vault reference with HTTP 400, so the sync could read none of the secrets
+  this script writes. The sync now reads such a secret from the vault the
+  reference names, as its own identity, which therefore needs Key Vault
+  Secrets User on the vault (`src/ardoq_sync/settings_sources.py`). The
+  decision is unchanged: a secret is still accepted only as a Key Vault
+  reference.

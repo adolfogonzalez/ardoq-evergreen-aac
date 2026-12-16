@@ -7,7 +7,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 from types import FrameType
-from typing import Any, List, Optional
+from typing import Any, List, Optional, Tuple
 
 from ardoq_sync.architecture.drift import (
     detect_drift,
@@ -431,6 +431,28 @@ def run_continuous() -> int:
         time.sleep(interval_seconds)
 
 
+def _verified_settings(settings: EngineSettings) -> List[Tuple[str, Optional[str]]]:
+    """The settings ``--verify-secrets`` reports, under the names API Management
+    holds them by: Entrio's pair, then the URL and token of each Ardoq
+    environment. An environment read from ``ARDOQ_BASE_URL_<priority>`` is named
+    with its priority; the one built from the unnumbered pair is not."""
+    rows: List[Tuple[str, Optional[str]]] = [
+        ("ENTRIO_API_KEY", settings.entrio_api_key),
+        ("ENTRIO_BASE_URL", settings.entrio_base_url),
+    ]
+    unnumbered = (settings.ardoq_base_url or "").rstrip("/")
+    environments = settings.ardoq_environments
+    for priority in sorted(environments):
+        environment = environments[priority]
+        suffix = "" if unnumbered and environment.get("url") == unnumbered else f"_{priority}"
+        rows.append((f"ARDOQ_API_TOKEN{suffix}", environment.get("token")))
+        rows.append((f"ARDOQ_BASE_URL{suffix}", environment.get("url")))
+    if not environments:
+        rows.append(("ARDOQ_API_TOKEN", settings.ardoq_api_token))
+        rows.append(("ARDOQ_BASE_URL", settings.ardoq_base_url))
+    return rows
+
+
 def verify_secrets() -> int:
     """Confirms secret connectivity without revealing secret values."""
     print("=" * 60)
@@ -453,12 +475,7 @@ def verify_secrets() -> int:
 
     print("Secret Retrieval Test:")
     print("-" * 60)
-    for key_name, value in (
-        ("ENTRIO_API_KEY", settings.entrio_api_key),
-        ("ARDOQ_API_TOKEN", settings.ardoq_api_token),
-        ("ENTRIO_BASE_URL", settings.entrio_base_url),
-        ("ARDOQ_BASE_URL", settings.ardoq_base_url),
-    ):
+    for key_name, value in _verified_settings(settings):
         if value:
             print(
                 f"[OK] {key_name:25} Length: {len(value):3}  Value: {mask_sensitive_value(value)}"

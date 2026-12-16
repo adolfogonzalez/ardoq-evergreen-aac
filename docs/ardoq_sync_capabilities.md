@@ -59,7 +59,7 @@ Exactly one mode runs. With none, the command runs one sync.
 | Flag | Behaviour |
 |---|---|
 | *(none)* | One sync of every enabled source. `--sources A,B` limits it (at most 20 names, letters, digits and `_`); naming a source that is not enabled is an error. |
-| `--verify-secrets` | Loads configuration and prints `ENTRIO_API_KEY`, `ARDOQ_API_TOKEN`, `ENTRIO_BASE_URL` and `ARDOQ_BASE_URL` masked (at most the last 4 characters, and only when the value is longer than 8). |
+| `--verify-secrets` | Loads configuration and prints `ENTRIO_API_KEY`, `ENTRIO_BASE_URL` and the token and URL of each Ardoq environment, under the names API Management holds them by (`ARDOQ_API_TOKEN_<priority>` and `ARDOQ_BASE_URL_<priority>`, or the unnumbered pair), masked (at most the last 4 characters, and only when the value is longer than 8). |
 | `--continuous` | Before each cycle reads `SYNC_SCHEDULE_OWNER`; stops with exit 1 once it is `databricks`, or when it cannot be read. Otherwise backs up every workspace, then syncs, then sleeps until the next of 00, 06, 12, 18 UTC. A failed backup does not stop the sync. |
 | `--backup` | Backs up every workspace (section 11), then deletes expired backups. |
 | `--restore WS TS` | Restores a workspace to `TS` (`YYYYMMDDThhmmssZ`) or `latest`. |
@@ -99,7 +99,8 @@ did not complete.
 The engine reads three environment variables, and only to find API
 Management: `AZURE_SUBSCRIPTION_ID`, `RESOURCE_GROUP_NAME`, `APIM_SERVICE_NAME`.
 Everything else is an APIM named value read through `DefaultAzureCredential`
-with `namedValues/listValue` (`src/ardoq_sync/settings_sources.py`).
+with `namedValues/listValue`, or, for a named value that is a Key Vault
+reference, from the vault it names (`src/ardoq_sync/settings_sources.py`).
 
 - A missing named value falls back to its default, or stops the run if it is
   required.

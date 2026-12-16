@@ -34,6 +34,8 @@ dependencies = [
     "urllib3>=1.26,<3",
     "azure-identity>=1.15,<2",
     "azure-mgmt-apimanagement>=4,<6",
+    # A named value that is a Key Vault reference is read from its vault.
+    "azure-keyvault-secrets>=4.8,<5",
     "openfeature-sdk>=0.7,<1",
     "launchdarkly-openfeature-server>=0.4,<1",
     # Architecture declarations may be YAML; architecture/yaml_loader.py reads them.

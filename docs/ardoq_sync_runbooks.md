@@ -33,6 +33,10 @@ document each parameter.
    identity: leave `azure.keyVaultIdentityClientId` out.
 3. The identity that runs step 4 needs permission to deploy to the API
    Management resource group and to list secrets in the vault.
+4. Give the sync's own identity **Key Vault Secrets User** on the vault as
+   well. API Management does not return the value of a named value that is a
+   Key Vault reference, so the sync reads each such secret from the vault. If
+   the Key Vault firewall is on, it must admit the network the sync runs in.
 
 **Steps:**
 
@@ -128,11 +132,12 @@ Use this runbook to verify that the module can successfully retrieve secrets fro
    python -m ardoq_sync.main --verify-secrets
    ```
 3. **Validation:** Review the output.
-   - Ensure all critical keys (ENTRIO_API_KEY, ARDOQ_API_TOKEN, etc.) show `[OK]` and the masked value matches the expected suffix.
+   - Ensure every key shows `[OK]` and the masked value matches the expected suffix. Each Ardoq environment is listed under its own names: `ARDOQ_API_TOKEN_<priority>` and `ARDOQ_BASE_URL_<priority>`, or the unnumbered pair when that is how it is configured.
    - If any show `[FAIL] ... NOT FOUND`, verify a named value with exactly that **Name** exists in the APIM service.
 4. **Authentication errors** stop the run and are audit-logged as `secrets.access.denied`:
    - `Could not authenticate to Azure`: no usable identity. On Databricks, check that `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET` are set from Databricks secrets.
    - `APIM access denied`: the identity lacks `Microsoft.ApiManagement/service/namedValues/listValue/action`. Assign the custom role described in the configuration guide; the built-in API Management Service Reader Role is not enough.
+   - `Key Vault access denied`: a named value is a Key Vault reference and the identity may not get secrets from that vault. Assign **Key Vault Secrets User** on the vault.
 5. **Other lookup failures** stop the run too. `APIM lookup failed` means API
    Management throttled the request, returned a server error or timed out. A
    value it could not return is never replaced by its default, so the run does

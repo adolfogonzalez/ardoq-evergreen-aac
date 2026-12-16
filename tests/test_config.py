@@ -84,6 +84,9 @@ class SecretsManagerTestCase(unittest.TestCase):
         self.manager._held = None
         self.manager._listed = True
         self.manager._lock = threading.RLock()
+        self.manager._references = {}
+        self.manager._vaults = {}
+        self.manager.credential = MagicMock()
         self.apim = MagicMock()
         self.manager.apim_client = self.apim
         self.manager.resource_group = "rg"

@@ -15,6 +15,7 @@ idna>=3.4,<4
 # Secret retrieval: SecretsManager enforces Azure API Management on every run.
 azure-identity>=1.15,<2
 azure-mgmt-apimanagement>=4,<6
+azure-keyvault-secrets>=4.8,<5
 
 # Feature flags are fail-safe: the sync aborts if these cannot be initialised.
 openfeature-sdk>=0.7,<1

@@ -4,6 +4,7 @@ import shutil
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, List, Optional
@@ -718,6 +719,61 @@ class TestSecretVerification(unittest.TestCase):
             cli.verify_secrets()
         printed = "\n".join(str(c.args[0]) for c in printer.call_args_list if c.args)
         self.assertIn("apim-prod", printed)
+
+    def _printed(self, **changes: Any) -> str:
+        with (
+            patch.object(Config, "load", side_effect=Config.current),
+            patch.object(
+                EngineSettings,
+                "describe_provider",
+                return_value={
+                    "provider": "SecretsManager",
+                    "apim_service": "s",
+                    "resource_group": "r",
+                },
+            ),
+            patch("builtins.print") as printer,
+        ):
+            with Config.use(replace(Config.current(), **changes)):
+                self.assertEqual(cli.verify_secrets(), cli.EXIT_OK)
+        return "\n".join(str(c.args[0]) for c in printer.call_args_list if c.args)
+
+    def test_each_numbered_ardoq_environment_is_reported_under_its_own_names(self):
+        printed = self._printed(
+            ardoq_base_url="",
+            ardoq_api_token="",
+            ardoq_environments={
+                4: {"url": "https://prod.example.com", "token": "token-four", "org_label": None},
+                1: {"url": "https://dev.example.com", "token": "token-one", "org_label": None},
+            },
+        )
+        for name in (
+            "ARDOQ_API_TOKEN_1",
+            "ARDOQ_BASE_URL_1",
+            "ARDOQ_API_TOKEN_4",
+            "ARDOQ_BASE_URL_4",
+        ):
+            self.assertIn(f"[OK] {name}", printed)
+        self.assertLess(printed.index("ARDOQ_BASE_URL_1"), printed.index("ARDOQ_BASE_URL_4"))
+        self.assertNotIn("[FAIL] ARDOQ", printed)
+        self.assertNotIn("token-four", printed)
+
+    def test_the_unnumbered_environment_keeps_its_unnumbered_names(self):
+        printed = self._printed(
+            ardoq_base_url="https://prod.example.com/",
+            ardoq_api_token="token-four",
+            ardoq_environments={
+                4: {"url": "https://prod.example.com", "token": "token-four", "org_label": None}
+            },
+        )
+        self.assertIn("[OK] ARDOQ_API_TOKEN ", printed)
+        self.assertIn("[OK] ARDOQ_BASE_URL ", printed)
+        self.assertNotIn("ARDOQ_BASE_URL_4", printed)
+
+    def test_no_environment_at_all_reports_the_unnumbered_pair_as_missing(self):
+        printed = self._printed(ardoq_base_url="", ardoq_api_token="", ardoq_environments={})
+        self.assertIn("[FAIL] ARDOQ_API_TOKEN", printed)
+        self.assertIn("[FAIL] ARDOQ_BASE_URL", printed)
 
 
 class TestSecretVerificationAudit(unittest.TestCase):
