@@ -328,7 +328,7 @@ The three examples and the exact v2 threshold are in [Versioning and evolution](
 | Variable | Default | Rule |
 |---|---|---|
 | `ARDOQ_API_JWT_ISSUER` | Required | The expected `iss`, e.g. `https://login.microsoftonline.com/<tenant>/v2.0`. |
-| `ARDOQ_API_JWT_AUDIENCE` | Required | The expected `aud`, the API's application ID URI. |
+| `ARDOQ_API_JWT_AUDIENCE` | Required | The expected `aud`. Entra ID puts the API's application (client) ID in a v2.0 token, which is what an issuer ending `/v2.0` gives; only a v1.0 token can carry the application ID URI. |
 | `ARDOQ_API_JWKS_URL` | Required | Must be https and pass the URL validator. |
 | `ARDOQ_API_CURSOR_SECRET` | Required | At least 32 bytes. Read from the platform's secret store; never commit it. |
 | `ARDOQ_API_REDIS_URL` | Unset (in-memory) | `rediss://` only, without a query string; with `ARDOQ_API_REDIS_AUTH=password` it must carry the password. Required for more than one replica. |

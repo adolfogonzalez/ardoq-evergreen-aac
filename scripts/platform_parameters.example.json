@@ -203,7 +203,7 @@
     "$comment": "The control-plane API on AKS. image must be pinned by digest. purgeableWorkspaceIds must be a subset of workspaceIds.",
     "image": "acrplatformdev.azurecr.io/ardoq-sync-api@sha256:0000000000000000000000000000000000000000000000000000000000000000",
     "hostname": "ardoq-sync-api.dev.example.com",
-    "jwtAudience": "api://ardoq-sync",
+    "jwtAudience": "00000000-0000-0000-0000-000000000000",
     "trustedProxies": "10.240.0.0/16",
     "replicas": 2,
     "rateLimitPerMinute": 600,

@@ -761,6 +761,7 @@ class TestWizard(BootstrapCase):
         "Kubeconfig context": "aks-dev",
         "API image": "acr.example.io/ardoq-sync-api@sha256:" + "0" * 64,
         "Host name the ingress": "api.dev.example.com",
+        "Application (client) ID of the API": "77777777-8888-9999-aaaa-bbbbbbbbbbbb",
         "Trusted proxy": "10.240.0.0/16",
         "LaunchDarkly SDK key": "https://kv-ardoq.vault.azure.net/secrets/ld-key",
         "Entrio API base URL": "https://api.entrio.example.com",

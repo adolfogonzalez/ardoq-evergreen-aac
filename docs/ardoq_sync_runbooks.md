@@ -594,6 +594,11 @@ To stop forwarding, remove `CRIBL_INGEST_URL` or `CRIBL_AUTH_TOKEN` from APIM.
 1. Register an application in Microsoft Entra ID for the API. Expose the scopes
    `sync.read`, `sync.operate`, `workspaces.admin` and `intel.read`
    (delegated), and define the same names as app roles for service callers.
+   Entra ID accepts a scope and a role of one name only when both carry the
+   same ID. Set the application to issue v2.0 access tokens
+   (`requestedAccessTokenVersion` 2): their audience is the application (client)
+   ID, which is the value of `ARDOQ_API_JWT_AUDIENCE`, and a caller still asks
+   for the scope by the Application ID URI, as in `api://<application ID>/sync.read`.
 2. Install with `pip install -e '.[api]'`. Provide the settings from the
    [API guide](api/README.md#configuration) through the hosting platform's
    secret store; `ARDOQ_API_CURSOR_SECRET` must be at least 32 random bytes.
@@ -846,7 +851,8 @@ API's AKS workload, and hands the schedule from `--continuous` to the job.
   policy. The Consumption tier does not, and refuses the API's policy with a
   validation error.
 - The API's Entra ID app registration exists with its scopes and app roles
-  (Runbook 11, step 1); Terraform takes its Application ID URI.
+  (Runbook 11, step 1); Terraform takes its application (client) ID as
+  `api_jwt_audience`, the audience of its v2.0 tokens.
 - The AKS cluster has the OIDC issuer and workload identity enabled, and an
   ingress controller that API Management reaches. The certificate for
   `api_hostname` is a TLS secret in the API's namespace.

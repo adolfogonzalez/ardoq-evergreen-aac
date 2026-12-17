@@ -404,9 +404,8 @@ RUNTIME_FIELDS: Tuple[Field, ...] = (
     Field(
         "api",
         ("api", "jwtAudience"),
-        "Application ID URI of the API's app registration",
-        pattern(_AUDIENCE, "api://<name> or an application ID"),
-        default="api://ardoq-sync",
+        "Application (client) ID of the API's app registration, its v2.0 audience",
+        pattern(_AUDIENCE, "an application ID, or api://<name> for v1.0 tokens"),
         tfvar="api_jwt_audience",
     ),
     Field(

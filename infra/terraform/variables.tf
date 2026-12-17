@@ -132,13 +132,13 @@ variable "tenant_id" {
 }
 
 variable "api_jwt_audience" {
-  description = "ARDOQ_API_JWT_AUDIENCE: the Application ID URI of the API's existing app registration (Runbook 11, step 1)."
+  description = "ARDOQ_API_JWT_AUDIENCE: the audience of the tokens the API and the gateway accept. The issuer set here is the v2.0 one, and a v2.0 token's audience is the application (client) ID of the API's app registration, not its Application ID URI (Runbook 11, step 1)."
   type        = string
 
   # Written into the gateway's policy XML: a URI or a GUID, with no character XML reads.
   validation {
     condition     = can(regex("^[A-Za-z0-9][A-Za-z0-9:/._-]{0,254}$", var.api_jwt_audience))
-    error_message = "api_jwt_audience must be an Application ID URI or a GUID of letters, digits and : / . _ - only."
+    error_message = "api_jwt_audience must be an application ID or an Application ID URI, of letters, digits and : / . _ - only."
   }
 }
 

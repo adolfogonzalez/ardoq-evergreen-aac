@@ -285,7 +285,7 @@ operations, resetting sync state only when the primary environment is restored.
 
 ```bash
 export ARDOQ_API_JWT_ISSUER=https://login.microsoftonline.com/<tenant-id>/v2.0
-export ARDOQ_API_JWT_AUDIENCE=api://ardoq-sync
+export ARDOQ_API_JWT_AUDIENCE=<API application (client) ID>
 export ARDOQ_API_JWKS_URL=https://login.microsoftonline.com/<tenant-id>/discovery/v2.0/keys
 export ARDOQ_API_CURSOR_SECRET=...   # at least 32 bytes, from your secret store
 export ARDOQ_API_DEV_SEEDED=true     # development only: seeded data, stand-in jobs

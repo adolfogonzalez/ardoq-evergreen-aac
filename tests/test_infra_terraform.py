@@ -240,9 +240,10 @@ class TerraformTest(unittest.TestCase):
         deployment = resources("kubernetes.tf")["kubernetes_deployment_v1.api"]
         self.assertEqual(len(re.findall(r"run_as_non_root\s+= true", deployment)), 2)
 
-    def test_the_api_identity_has_the_workspace_entitlement(self):
+    def test_the_api_identity_has_the_entitlements_its_calls_need(self):
         identity = resources("databricks.tf")["databricks_service_principal.api"]
-        self.assertIn("workspace_access = true", identity)
+        self.assertRegex(identity, r"workspace_access\s+= true")
+        self.assertRegex(identity, r"databricks_sql_access\s+= true")
 
     def test_api_egress_pins_cidrs_and_excludes_metadata_endpoints(self):
         egress = resources("kubernetes.tf")["kubernetes_network_policy_v1.api_egress"]

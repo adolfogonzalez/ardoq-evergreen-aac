@@ -25,7 +25,7 @@ api_replicas            = 2
 # api_egress_tcp_ports  = [443, 10000]
 
 tenant_id               = "00000000-0000-0000-0000-000000000000"
-api_jwt_audience        = "api://ardoq-sync"
+api_jwt_audience        = "00000000-0000-0000-0000-000000000000"
 api_hostname            = "ardoq-sync-api.dev.example.com"
 ingress_class_name      = "nginx"
 ingress_tls_secret_name = "ardoq-sync-api-tls"
