@@ -1,0 +1,321 @@
+"""Opt-in live tests of the canonical model on a real Databricks workspace.
+
+Skipped unless ``ARDOQ_LIVE_DATABRICKS_HOST``, ``ARDOQ_LIVE_DATABRICKS_WAREHOUSE_ID``
+and ``ARDOQ_LIVE_UNITY_CATALOG`` are set (``docs/testing.md``). The identity that
+runs them needs ``CREATE SCHEMA`` on the catalog, the warehouse, and the right to
+create a pipeline and a file under ``/Shared``.
+
+The unit tests run the canonical statements on a DuckDB translation and the
+pipeline on doubles. Here the same five tasks, built as the integration test builds
+them, run two sync runs on a real SQL warehouse over a real volume, and the
+survivorship pipeline runs on the real pipeline runtime from a wheel of this
+checkout. Everything is created under a prefix of the run's own, in schemas of its
+own, and dropped afterwards.
+"""
+
+import base64
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any, ClassVar, Dict, List, Optional, Tuple, cast
+
+from _live import (
+    DATABRICKS_CATALOG,
+    DATABRICKS_HOST,
+    DATABRICKS_WAREHOUSE_ID,
+    LiveVolume,
+    Workspace,
+    have,
+    setting,
+    unique_prefix,
+)
+from test_integration_canonical_pipeline import (
+    RUNS,
+    Clock,
+    Platform,
+    batches,
+    exposures,
+    five_tasks,
+)
+
+from ardoq_sync.canonical.dlt_pipeline import CATALOG_KEY, SCHEMA_KEYS
+from ardoq_sync.canonical.gold_reconciliation import GOLD_VIEWS
+from ardoq_sync.canonical.identity_resolution import XREF_TABLE
+from ardoq_sync.canonical.identity_tables import CANONICAL_ENTITY_TABLE
+from ardoq_sync.canonical.layout import EXECUTION_JOB, EXECUTION_SYNC, CanonicalSchemas
+from ardoq_sync.canonical.orchestrator import CANONICAL_TASKS
+from ardoq_sync.canonical.statements import CHANGE_DATA_FEED_CHECK, quoted
+from ardoq_sync.canonical.survivorship import SNAPSHOT_TABLE
+from ardoq_sync.store.databricks import DatabricksStore
+from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
+
+requires_workspace = unittest.skipUnless(
+    have(DATABRICKS_HOST, DATABRICKS_WAREHOUSE_ID, DATABRICKS_CATALOG),
+    f"set {DATABRICKS_HOST}, {DATABRICKS_WAREHOUSE_ID} and {DATABRICKS_CATALOG} to run",
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+# Statements wait for a warehouse that may be starting.
+STATEMENT_WAIT_SECONDS = 900
+PIPELINE_WAIT_SECONDS = 1800
+PIPELINE_SOURCE = (
+    "from ardoq_sync.canonical.dlt_pipeline import register\n\nregister(spark)  # noqa: F821\n"
+)
+XREF_SELECT = (
+    "SELECT source_system, source_record_id, enterprise_entity_id "  # noqa: S608
+    "FROM IDENTIFIER(:table)"
+)
+NAMES_SELECT = "SELECT enterprise_entity_id, canonical_name FROM IDENTIFIER(:table)"  # noqa: S608
+COUNT_SELECT = "SELECT count(*) FROM IDENTIFIER(:table)"  # noqa: S608
+
+Crosswalk = Dict[Tuple[str, str], str]
+
+
+class LivePlatform:
+    """The five tasks on a real warehouse and volume, in schemas of this run's own."""
+
+    def __init__(self) -> None:
+        self.prefix = unique_prefix()
+        self.catalog = setting(DATABRICKS_CATALOG)
+        self.schemas = CanonicalSchemas(
+            bronze=f"{self.prefix}_bronze",
+            silver_cleansed=f"{self.prefix}_cleansed",
+            silver_identity=f"{self.prefix}_identity",
+            silver_canonical=f"{self.prefix}_canonical",
+            gold=f"{self.prefix}_gold",
+        )
+        self.files_schema = f"{self.prefix}_files"
+        self.pipeline_schema = f"{self.prefix}_pipeline"
+        self.workspace = Workspace.from_environment()
+        self.client = SqlWarehouseClient(
+            self.workspace.host,
+            setting(DATABRICKS_WAREHOUSE_ID),
+            self.workspace.credential,
+            max_wait_seconds=STATEMENT_WAIT_SECONDS,
+        )
+        self.volume = LiveVolume(
+            self.workspace, f"/Volumes/{self.catalog}/{self.files_schema}/stage"
+        )
+        self.clock = Clock()
+        self.created: List[str] = []
+
+    def all_schemas(self) -> List[str]:
+        layers = self.schemas
+        return [
+            layers.bronze,
+            layers.silver_cleansed,
+            layers.silver_identity,
+            layers.silver_canonical,
+            layers.gold,
+            self.files_schema,
+            self.pipeline_schema,
+        ]
+
+    def create(self) -> None:
+        for schema in self.all_schemas():
+            self.client.execute(
+                "CREATE SCHEMA IDENTIFIER(:schema)", {"schema": quoted(self.catalog, schema)}
+            )
+            self.created.append(schema)
+        self.client.execute(
+            "CREATE VOLUME IDENTIFIER(:volume)",
+            {"volume": quoted(self.catalog, self.files_schema, "stage")},
+        )
+
+    def drop(self) -> None:
+        try:
+            for schema in self.created:
+                self.client.execute(
+                    "DROP SCHEMA IF EXISTS IDENTIFIER(:schema) CASCADE",
+                    {"schema": quoted(self.catalog, schema)},
+                )
+        finally:
+            self.client.close()
+            self.workspace.close()
+
+    def sync(self, run: int, job: bool = False) -> None:
+        run_id, at = RUNS[run]
+        self.clock.now = at
+        store = cast(DatabricksStore, self.volume)
+
+        def build() -> Any:
+            execution = EXECUTION_JOB if job else EXECUTION_SYNC
+            return five_tasks(self.client, store, self.catalog, self.schemas, self.clock, execution)
+
+        outcome = build().publish(run_id, batches(run), exposures())
+        assert outcome.ok, outcome
+        if job:
+            for task in CANONICAL_TASKS:
+                assert build().run_task(task).ok, task
+        assert self.volume.staged() == [], self.volume.staged()
+
+    def table(self, schema: str, name: str) -> str:
+        return quoted(self.catalog, schema, name)
+
+    def crosswalk(self) -> Crosswalk:
+        rows = self.client.execute(
+            XREF_SELECT, {"table": self.table(self.schemas.silver_canonical, XREF_TABLE)}
+        )
+        return {(str(r[0]), str(r[1])): str(r[2]) for r in rows}
+
+    def names(self, schema: str, name: str) -> Dict[str, Optional[str]]:
+        rows = self.client.execute(NAMES_SELECT, {"table": self.table(schema, name)})
+        return {str(r[0]): None if r[1] is None else str(r[1]) for r in rows}
+
+    def count(self, schema: str, name: str) -> int:
+        rows = self.client.execute(COUNT_SELECT, {"table": self.table(schema, name)})
+        return int(rows[0][0])
+
+
+def model_names(platform: Platform) -> Dict[str, Optional[str]]:
+    return {
+        str(key): None if row["canonical_name"] is None else str(row["canonical_name"])
+        for key, row in platform.canonical().items()
+    }
+
+
+def model_crosswalk(platform: Platform) -> Crosswalk:
+    return {key: str(row["enterprise_entity_id"]) for key, row in platform.xref().items()}
+
+
+@requires_workspace
+class LiveCanonicalModel(unittest.TestCase):
+    """Two sync runs on a real warehouse, beside the same two on the DuckDB model."""
+
+    live: ClassVar[LivePlatform]
+    model: ClassVar[Platform]
+    live_crosswalks: ClassVar[Dict[int, Crosswalk]]
+    model_crosswalks: ClassVar[Dict[int, Crosswalk]]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.live = LivePlatform()
+        cls.addClassCleanup(cls.live.drop)
+        cls.live.create()
+        cls.model = Platform()
+        cls.live_crosswalks, cls.model_crosswalks = {}, {}
+        for run in (1, 2):
+            # Run 2 goes as the canonical job does: each task built afresh.
+            cls.live.sync(run, job=run == 2)
+            cls.model.sync(run, job=run == 2)
+            cls.live_crosswalks[run] = cls.live.crosswalk()
+            cls.model_crosswalks[run] = model_crosswalk(cls.model)
+
+    def test_the_warehouse_resolves_the_identities_the_model_resolves(self) -> None:
+        for run in (1, 2):
+            with self.subTest(run=run):
+                self.assertTrue(self.live_crosswalks[run])
+                self.assertEqual(self.live_crosswalks[run], self.model_crosswalks[run])
+
+    def test_an_identity_keeps_its_id_from_one_run_to_the_next(self) -> None:
+        first, second = self.live_crosswalks[1], self.live_crosswalks[2]
+        kept = set(first) & set(second)
+        self.assertTrue(kept)
+        self.assertEqual({key: first[key] for key in kept}, {key: second[key] for key in kept})
+
+    def test_the_warehouse_survives_the_names_the_model_survives(self) -> None:
+        schema = self.live.schemas.silver_canonical
+        self.assertEqual(self.live.names(schema, CANONICAL_ENTITY_TABLE), model_names(self.model))
+
+    def test_the_canonical_entities_keep_a_change_data_feed(self) -> None:
+        table = self.live.table(self.live.schemas.silver_canonical, CANONICAL_ENTITY_TABLE)
+        rows = self.live.client.execute(CHANGE_DATA_FEED_CHECK, {"table": table})
+        self.assertEqual(str(rows[0][1]).lower(), "true")
+
+    def test_every_gold_view_answers(self) -> None:
+        for view in GOLD_VIEWS:
+            with self.subTest(view=view):
+                self.assertGreaterEqual(self.live.count(self.live.schemas.gold, view), 0)
+        self.assertEqual(
+            self.live.count(self.live.schemas.gold, GOLD_VIEWS[0]),
+            len(self.model.view(GOLD_VIEWS[0])),
+        )
+
+    def test_the_pipeline_builds_the_snapshot_the_warehouse_builds(self) -> None:
+        live = self.live
+        wheel = build_wheel()
+        wheel_path = live.volume.upload(
+            f"{live.volume.dbfs_base_path}/wheels/{wheel.name}", wheel.read_bytes()
+        )
+        folder = f"/Shared/ardoq-sync-{live.prefix.replace('_', '-')}"
+        source = f"{folder}/canonical_survivorship_pipeline.py"
+        workspace = live.workspace
+        workspace.call("POST", "/api/2.0/workspace/mkdirs", {"path": folder})
+        self.addCleanup(
+            workspace.call, "POST", "/api/2.0/workspace/delete", {"path": folder, "recursive": True}
+        )
+        workspace.call(
+            "POST",
+            "/api/2.0/workspace/import",
+            {
+                "path": source,
+                "format": "AUTO",
+                "overwrite": True,
+                "content": base64.b64encode(PIPELINE_SOURCE.encode()).decode(),
+            },
+        )
+        layers = live.schemas
+        configuration = {
+            CATALOG_KEY: live.catalog,
+            SCHEMA_KEYS["bronze"]: layers.bronze,
+            SCHEMA_KEYS["silver_cleansed"]: layers.silver_cleansed,
+            SCHEMA_KEYS["silver_identity"]: layers.silver_identity,
+            SCHEMA_KEYS["silver_canonical"]: layers.silver_canonical,
+            SCHEMA_KEYS["gold"]: layers.gold,
+        }
+        # As the Terraform module declares it, but in development mode, so a failed
+        # update is not started again, and with its datasets in a schema of their
+        # own: the warehouse's snapshot holds the name in the canonical one.
+        created = workspace.call(
+            "POST",
+            "/api/2.0/pipelines",
+            {
+                "name": f"ardoq-sync-{live.prefix}",
+                "catalog": live.catalog,
+                "schema": live.pipeline_schema,
+                "serverless": True,
+                "photon": True,
+                "continuous": False,
+                "development": True,
+                "channel": "CURRENT",
+                "libraries": [{"file": {"path": source}}],
+                "environment": {"dependencies": [wheel_path]},
+                "configuration": configuration,
+            },
+        )
+        pipeline = f"/api/2.0/pipelines/{created['pipeline_id']}"
+        self.addCleanup(workspace.call, "DELETE", pipeline)
+        update = workspace.call("POST", f"{pipeline}/updates", {"full_refresh": False})
+        state = workspace.wait(
+            f"{pipeline}/updates/{update['update_id']}",
+            update_state,
+            ("COMPLETED", "FAILED", "CANCELED"),
+            PIPELINE_WAIT_SECONDS,
+        )
+        self.assertEqual(state, "COMPLETED")
+        built = live.names(live.pipeline_schema, SNAPSHOT_TABLE)
+        self.assertTrue(built)
+        self.assertEqual(built, live.names(layers.silver_canonical, SNAPSHOT_TABLE))
+
+
+def update_state(answer: Dict[str, Any]) -> str:
+    return str(answer["update"]["state"])
+
+
+def build_wheel() -> Path:
+    """The wheel of this checkout, built as a release builds it."""
+    out = Path(tempfile.mkdtemp(prefix="ardoq-sync-live-wheel-"))
+    subprocess.run(  # noqa: S603 - the interpreter running the tests, on this checkout
+        [sys.executable, "-m", "build", "--wheel", "--outdir", str(out), str(REPO_ROOT)],
+        check=True,
+        capture_output=True,
+    )
+    wheels = sorted(out.glob("*.whl"))
+    assert len(wheels) == 1, wheels
+    return wheels[0]
+
+
+if __name__ == "__main__":
+    unittest.main()

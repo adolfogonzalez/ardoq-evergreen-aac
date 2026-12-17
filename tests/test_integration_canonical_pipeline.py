@@ -300,6 +300,54 @@ class Clock:
         return self.now
 
 
+def five_tasks(
+    client: SqlWarehouseClient,
+    store: DatabricksStore,
+    catalog: str,
+    schemas: CanonicalSchemas,
+    clock: Clock,
+    execution: str,
+) -> CanonicalPipelineOrchestrator:
+    """The five tasks as the product builds them, on any warehouse and volume: the
+    stateful model here, a real warehouse in the live suite."""
+    return CanonicalPipelineOrchestrator(
+        client,
+        store,
+        catalog,
+        schemas,
+        ingestor=BronzeSilverIngestor(client, store, catalog, schemas, clock=clock),
+        resolver=IdentityResolver(
+            client,
+            store,
+            catalog,
+            schemas,
+            RegistryManager.DEFAULT_CANONICAL_MATCH_REGISTRY,
+            clock=clock,
+        ),
+        tombstones=CanonicalTombstoneSynchronizer(client, store, catalog, schemas, clock=clock),
+        survivorship=CanonicalSurvivorship(client, catalog, schemas, DEFAULTS, clock=clock),
+        gold=GoldReconciler(
+            client,
+            catalog,
+            schemas,
+            clock=clock,
+            metric_views=canonical_metric_views,
+            derived=GoldDataQuality(client, catalog, schemas),
+        ),
+        execution=execution,
+    )
+
+
+def batches(run: int) -> Mapping[str, List[object]]:
+    """What the four sources return in ``run``."""
+    return {
+        "ArchitectureAsCode": aac_records(),
+        "Azure": azure_records(run),
+        "Entrio": entrio_records(run),
+        "Collibra": collibra_records(run),
+    }
+
+
 class Platform:
     """The five tasks on the stateful warehouse. As in a sync, or in each step of
     the canonical job, every run builds its tasks afresh."""
@@ -312,48 +360,20 @@ class Platform:
         self.orchestrator = self.build(EXECUTION_SYNC)
 
     def build(self, execution: str) -> CanonicalPipelineOrchestrator:
-        client = cast(SqlWarehouseClient, self.warehouse)
-        store = cast(DatabricksStore, self.volume)
-        return CanonicalPipelineOrchestrator(
-            client,
-            store,
+        return five_tasks(
+            cast(SqlWarehouseClient, self.warehouse),
+            cast(DatabricksStore, self.volume),
             "arch",
             SCHEMAS,
-            ingestor=BronzeSilverIngestor(client, store, "arch", SCHEMAS, clock=self.clock),
-            resolver=IdentityResolver(
-                client,
-                store,
-                "arch",
-                SCHEMAS,
-                RegistryManager.DEFAULT_CANONICAL_MATCH_REGISTRY,
-                clock=self.clock,
-            ),
-            tombstones=CanonicalTombstoneSynchronizer(
-                client, store, "arch", SCHEMAS, clock=self.clock
-            ),
-            survivorship=CanonicalSurvivorship(client, "arch", SCHEMAS, DEFAULTS, clock=self.clock),
-            gold=GoldReconciler(
-                client,
-                "arch",
-                SCHEMAS,
-                clock=self.clock,
-                metric_views=canonical_metric_views,
-                derived=GoldDataQuality(client, "arch", SCHEMAS),
-            ),
-            execution=execution,
+            self.clock,
+            execution,
         )
 
     def sync(self, run: int, job: bool = False) -> None:
         run_id, at = RUNS[run]
         self.clock.now = at
-        batches: Mapping[str, List[object]] = {
-            "ArchitectureAsCode": aac_records(),
-            "Azure": azure_records(run),
-            "Entrio": entrio_records(run),
-            "Collibra": collibra_records(run),
-        }
         self.orchestrator = self.build(EXECUTION_JOB if job else EXECUTION_SYNC)
-        outcome = self.orchestrator.publish(run_id, batches, exposures())
+        outcome = self.orchestrator.publish(run_id, batches(run), exposures())
         assert outcome.ok, outcome
         if job:
             # The canonical job: each step is its own process with its own tasks.
