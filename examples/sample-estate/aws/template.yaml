@@ -1,0 +1,203 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  A small, typical application for checking the AWS source against: a container
+  service behind a load balancer, with a table, a queue, a bucket and an image
+  repository. Lowest tiers; delete the stack when the check is done.
+Parameters:
+  DogTag:
+    Type: String
+    Default: APM10001
+    Description: The application's key, written to the dog-tag of every resource.
+  Owner:
+    Type: String
+    Description: The owner's address, written to the Owner tag of every resource.
+Resources:
+  Network:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.20.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - {Key: Name, Value: {'Fn::Sub': '${AWS::StackName}-network'}}
+        - {Key: dog-tag, Value: {Ref: DogTag}}
+        - {Key: Owner, Value: {Ref: Owner}}
+  Gateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - {Key: dog-tag, Value: {Ref: DogTag}}
+        - {Key: Owner, Value: {Ref: Owner}}
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: {Ref: Network}
+      InternetGatewayId: {Ref: Gateway}
+  SubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: {Ref: Network}
+      CidrBlock: 10.20.1.0/24
+      AvailabilityZone: {'Fn::Select': [0, {'Fn::GetAZs': ''}]}
+      MapPublicIpOnLaunch: true
+      Tags:
+        - {Key: dog-tag, Value: {Ref: DogTag}}
+        - {Key: Owner, Value: {Ref: Owner}}
+  SubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: {Ref: Network}
+      CidrBlock: 10.20.2.0/24
+      AvailabilityZone: {'Fn::Select': [1, {'Fn::GetAZs': ''}]}
+      MapPublicIpOnLaunch: true
+      Tags:
+        - {Key: dog-tag, Value: {Ref: DogTag}}
+        - {Key: Owner, Value: {Ref: Owner}}
+  Routes:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: {Ref: Network}
+      Tags:
+        - {Key: dog-tag, Value: {Ref: DogTag}}
+        - {Key: Owner, Value: {Ref: Owner}}
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties:
+      RouteTableId: {Ref: Routes}
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: {Ref: Gateway}
+  SubnetARoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: {Ref: SubnetA}, RouteTableId: {Ref: Routes}}
+  SubnetBRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: {Ref: SubnetB}, RouteTableId: {Ref: Routes}}
+  BalancerAccess:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: HTTP from anywhere to the load balancer
+      VpcId: {Ref: Network}
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0}
+      Tags:
+        - {Key: dog-tag, Value: {Ref: DogTag}}
+        - {Key: Owner, Value: {Ref: Owner}}
+  ServiceAccess:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: HTTP from the load balancer to the service
+      VpcId: {Ref: Network}
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, SourceSecurityGroupId: {Ref: BalancerAccess}}
+      Tags:
+        - {Key: dog-tag, Value: {Ref: DogTag}}
+        - {Key: Owner, Value: {Ref: Owner}}
+  Balancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    DependsOn: GatewayAttachment
+    Properties:
+      Name: {'Fn::Sub': '${AWS::StackName}-web'}
+      Type: application
+      Scheme: internet-facing
+      Subnets: [{Ref: SubnetA}, {Ref: SubnetB}]
+      SecurityGroups: [{Ref: BalancerAccess}]
+      Tags:
+        - {Key: dog-tag, Value: {Ref: DogTag}}
+        - {Key: Owner, Value: {Ref: Owner}}
+  Targets:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: {Ref: Network}
+      Protocol: HTTP
+      Port: 80
+      TargetType: ip
+      Tags:
+        - {Key: dog-tag, Value: {Ref: DogTag}}
+        - {Key: Owner, Value: {Ref: Owner}}
+  Listener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: {Ref: Balancer}
+      Protocol: HTTP
+      Port: 80
+      DefaultActions:
+        - {Type: forward, TargetGroupArn: {Ref: Targets}}
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: {'Fn::Sub': '${AWS::StackName}-cluster'}
+      Tags:
+        - {Key: dog-tag, Value: {Ref: DogTag}}
+        - {Key: Owner, Value: {Ref: Owner}}
+  Task:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: {'Fn::Sub': '${AWS::StackName}-web'}
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: '256'
+      Memory: '512'
+      ContainerDefinitions:
+        - Name: web
+          Image: public.ecr.aws/nginx/nginx:stable
+          PortMappings:
+            - {ContainerPort: 80}
+      Tags:
+        - {Key: dog-tag, Value: {Ref: DogTag}}
+        - {Key: Owner, Value: {Ref: Owner}}
+  Service:
+    Type: AWS::ECS::Service
+    DependsOn: Listener
+    Properties:
+      ServiceName: {'Fn::Sub': '${AWS::StackName}-web'}
+      Cluster: {Ref: Cluster}
+      TaskDefinition: {Ref: Task}
+      DesiredCount: 1
+      LaunchType: FARGATE
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: ENABLED
+          Subnets: [{Ref: SubnetA}, {Ref: SubnetB}]
+          SecurityGroups: [{Ref: ServiceAccess}]
+      LoadBalancers:
+        - {ContainerName: web, ContainerPort: 80, TargetGroupArn: {Ref: Targets}}
+      Tags:
+        - {Key: dog-tag, Value: {Ref: DogTag}}
+        - {Key: Owner, Value: {Ref: Owner}}
+  Orders:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: {'Fn::Sub': '${AWS::StackName}-orders'}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: id, AttributeType: S}
+      KeySchema:
+        - {AttributeName: id, KeyType: HASH}
+      Tags:
+        - {Key: dog-tag, Value: {Ref: DogTag}}
+        - {Key: Owner, Value: {Ref: Owner}}
+  Events:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: {'Fn::Sub': '${AWS::StackName}-events'}
+      Tags:
+        - {Key: dog-tag, Value: {Ref: DogTag}}
+        - {Key: Owner, Value: {Ref: Owner}}
+  Assets:
+    Type: AWS::S3::Bucket
+    Properties:
+      Tags:
+        - {Key: dog-tag, Value: {Ref: DogTag}}
+        - {Key: Owner, Value: {Ref: Owner}}
+  Images:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: {'Fn::Sub': '${AWS::StackName}-web'}
+      EmptyOnDelete: true
+      Tags:
+        - {Key: dog-tag, Value: {Ref: DogTag}}
+        - {Key: Owner, Value: {Ref: Owner}}
+Outputs:
+  Address:
+    Value: {'Fn::GetAtt': [Balancer, DNSName]}

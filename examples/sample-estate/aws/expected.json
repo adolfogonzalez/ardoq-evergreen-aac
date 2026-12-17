@@ -1,0 +1,12 @@
+{
+  "dogTag": "APM10001",
+  "resources": [
+    {"kind": "container cluster", "type": "AWS-ECS-Cluster", "name": "{estate}-cluster", "product": "product-aws-ecs-cluster", "state": "UNKNOWN"},
+    {"kind": "container service", "type": "AWS-ECS-Service", "name": "{estate}-web", "product": "product-aws-ecs-service", "state": "UNKNOWN"},
+    {"kind": "load balancer", "type": "AWS-ElasticLoadBalancingV2-LoadBalancer", "name": "{estate}-web", "product": "product-aws-elastic-load-balancer", "state": "UNKNOWN"},
+    {"kind": "table", "type": "AWS-DynamoDB-Table", "name": "{estate}-orders", "product": "product-aws-dynamodb-table", "state": "UNKNOWN"},
+    {"kind": "queue", "type": "AWS-SQS-Queue", "name": "{estate}-events", "product": "product-aws-sqs-queue", "state": "UNKNOWN"},
+    {"kind": "bucket", "type": "AWS-S3-Bucket", "name": "{estate}-assets-*", "product": "product-aws-s3-bucket", "state": "UNKNOWN"},
+    {"kind": "image repository", "type": "AWS-ECR-Repository", "name": "{estate}-web", "product": "product-aws-ecr-repository", "state": "UNKNOWN"}
+  ]
+}

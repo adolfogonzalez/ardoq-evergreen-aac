@@ -183,6 +183,45 @@ NAMED_PRODUCTS: Mapping[Tuple[str, str], _Named] = {
                     SHAPE_CONTAINER,
                 ),
             ),
+            (
+                "aws-ecs-cluster",
+                _Named("product-aws-ecs-cluster", "Amazon ECS Cluster", "Compute", SHAPE_CONTAINER),
+            ),
+            (
+                "aws-ecs-service",
+                _Named("product-aws-ecs-service", "Amazon ECS Service", "Compute", SHAPE_CONTAINER),
+            ),
+            (
+                "aws-elasticloadbalancingv2-loadbalancer",
+                _Named(
+                    "product-aws-elastic-load-balancer",
+                    "Elastic Load Balancing Load Balancer",
+                    "Networking",
+                    SHAPE_CONTAINER,
+                ),
+            ),
+            (
+                "aws-dynamodb-table",
+                _Named(
+                    "product-aws-dynamodb-table",
+                    "Amazon DynamoDB Table",
+                    "Database",
+                    SHAPE_DATABASE,
+                ),
+            ),
+            (
+                "aws-sqs-queue",
+                _Named("product-aws-sqs-queue", "Amazon SQS Queue", "Messaging", SHAPE_QUEUE),
+            ),
+            (
+                "aws-ecr-repository",
+                _Named(
+                    "product-aws-ecr-repository",
+                    "Amazon ECR Repository",
+                    "Storage",
+                    SHAPE_CONTAINER,
+                ),
+            ),
         ),
     ),
     **_named(
@@ -256,6 +295,33 @@ NAMED_PRODUCTS: Mapping[Tuple[str, str], _Named] = {
                     SHAPE_DEPLOYMENT_NODE,
                 ),
             ),
+            (
+                "microsoft.network/loadbalancers",
+                _Named(
+                    "product-azure-load-balancer",
+                    "Azure Load Balancer",
+                    "Networking",
+                    SHAPE_CONTAINER,
+                ),
+            ),
+            (
+                "microsoft.containerinstance/containergroups",
+                _Named(
+                    "product-azure-container-instances",
+                    "Azure Container Instances",
+                    "Compute",
+                    SHAPE_CONTAINER,
+                ),
+            ),
+            (
+                "microsoft.containerregistry/registries",
+                _Named(
+                    "product-azure-container-registry",
+                    "Azure Container Registry",
+                    "Storage",
+                    SHAPE_CONTAINER,
+                ),
+            ),
         ),
     ),
     **_named(
@@ -320,6 +386,33 @@ NAMED_PRODUCTS: Mapping[Tuple[str, str], _Named] = {
                     SHAPE_DEPLOYMENT_NODE,
                 ),
             ),
+            (
+                "compute.googleapis.com/forwardingrule",
+                _Named(
+                    "product-gcp-cloud-load-balancing",
+                    "Cloud Load Balancing Forwarding Rule",
+                    "Networking",
+                    SHAPE_CONTAINER,
+                ),
+            ),
+            (
+                "firestore.googleapis.com/database",
+                _Named(
+                    "product-gcp-firestore-database",
+                    "Firestore Database",
+                    "Database",
+                    SHAPE_DATABASE,
+                ),
+            ),
+            (
+                "artifactregistry.googleapis.com/repository",
+                _Named(
+                    "product-gcp-artifact-registry-repository",
+                    "Artifact Registry Repository",
+                    "Storage",
+                    SHAPE_CONTAINER,
+                ),
+            ),
         ),
     ),
     **_named(
@@ -359,6 +452,38 @@ NAMED_PRODUCTS: Mapping[Tuple[str, str], _Named] = {
                     "OCI Virtual Cloud Network",
                     "Networking",
                     SHAPE_DEPLOYMENT_NODE,
+                ),
+            ),
+            (
+                "containerinstance",
+                _Named(
+                    "product-oci-container-instance",
+                    "OCI Container Instance",
+                    "Compute",
+                    SHAPE_CONTAINER,
+                ),
+            ),
+            (
+                "loadbalancer",
+                _Named(
+                    "product-oci-load-balancer", "OCI Load Balancer", "Networking", SHAPE_CONTAINER
+                ),
+            ),
+            (
+                "nosqltable",
+                _Named("product-oci-nosql-table", "OCI NoSQL Table", "Database", SHAPE_DATABASE),
+            ),
+            (
+                "queue",
+                _Named("product-oci-queue", "OCI Queue", "Messaging", SHAPE_QUEUE),
+            ),
+            (
+                "containerrepo",
+                _Named(
+                    "product-oci-container-repository",
+                    "OCI Container Repository",
+                    "Storage",
+                    SHAPE_CONTAINER,
                 ),
             ),
         ),

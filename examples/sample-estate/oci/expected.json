@@ -1,0 +1,11 @@
+{
+  "dogTag": "APM10001",
+  "resources": [
+    {"kind": "container instance", "type": "ContainerInstance", "name": "{estate}-web", "product": "product-oci-container-instance", "state": "ACTIVE"},
+    {"kind": "load balancer", "type": "LoadBalancer", "name": "{estate}-web", "product": "product-oci-load-balancer", "state": "ACTIVE"},
+    {"kind": "table", "type": "NoSQLTable", "name": "{estate_}_orders", "product": "product-oci-nosql-table", "state": "ACTIVE"},
+    {"kind": "queue", "type": "Queue", "name": "{estate}-events", "product": "product-oci-queue", "state": "ACTIVE"},
+    {"kind": "bucket", "type": "Bucket", "name": "{estate}-assets", "product": "product-oci-object-storage-bucket", "state": "ACTIVE"},
+    {"kind": "image repository", "type": "ContainerRepo", "name": "{estate}-web", "product": "product-oci-container-repository", "state": "ACTIVE"}
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "dogTag": "APM10001",
+  "resources": [
+    {"kind": "container group", "type": "microsoft.containerinstance/containergroups", "name": "{estate}-web", "product": "product-azure-container-instances", "state": "ACTIVE"},
+    {"kind": "load balancer", "type": "microsoft.network/loadbalancers", "name": "{estate}-web", "product": "product-azure-load-balancer", "state": "UNKNOWN"},
+    {"kind": "document database", "type": "microsoft.documentdb/databaseaccounts", "name": "{estate}-orders-*", "product": "product-azure-cosmos-db", "state": "UNKNOWN"},
+    {"kind": "queue namespace", "type": "microsoft.servicebus/namespaces", "name": "{estate}-events-*", "product": "product-azure-service-bus", "state": "ACTIVE"},
+    {"kind": "storage account", "type": "microsoft.storage/storageaccounts", "name": "{estatec}*", "product": "product-azure-storage-account", "state": "UNKNOWN"},
+    {"kind": "image registry", "type": "microsoft.containerregistry/registries", "name": "{estatec}*web", "product": "product-azure-container-registry", "state": "UNKNOWN"}
+  ]
+}

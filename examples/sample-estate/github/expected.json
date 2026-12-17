@@ -1,0 +1,6 @@
+{
+  "dogTag": "APM10001",
+  "resources": [
+    {"kind": "repository", "type": "GitHubRepository", "name": "{estate}-web", "product": "product-github-repository", "owned": false, "placed": false, "links": ["github-tech-dep-express"]}
+  ]
+}

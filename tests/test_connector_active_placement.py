@@ -59,6 +59,11 @@ class ExtractorTest(unittest.TestCase):
             ({"powerState.code": "PowerState/stopped"}, STOPPED),
             ({"state": "Ready"}, ACTIVE),
             ({"status": "Online"}, ACTIVE),
+            # As Resource Graph answered for a container group and a Service Bus
+            # namespace in a live subscription on 2026-12-17.
+            ({"instanceView.state": "Running"}, ACTIVE),
+            ({"instanceView.state": "Stopped"}, STOPPED),
+            ({"status": "Active"}, ACTIVE),
             ({"state": "Paused"}, STOPPED),
             ({"state": "Running", "enabled": False}, STOPPED),
             ({"status": "Online", "replicationRole": "GeoAsyncReplica"}, STANDBY),

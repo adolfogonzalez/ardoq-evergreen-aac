@@ -27,6 +27,12 @@ TARGET_RESOURCE_TYPES = (
     "AWS::S3::Bucket",
     "AWS::RDS::DBInstance",
     "AWS::Lambda::Function",
+    "AWS::ECS::Cluster",
+    "AWS::ECS::Service",
+    "AWS::ElasticLoadBalancingV2::LoadBalancer",
+    "AWS::DynamoDB::Table",
+    "AWS::SQS::Queue",
+    "AWS::ECR::Repository",
 )
 # Listed only with their feature flag on (ADR 0030): a type Cloud Control does not
 # support in the region fails the whole AWS source.
@@ -35,14 +41,38 @@ AI_RESOURCE_TYPES = (
     "AWS::Bedrock::Guardrail",
     "AWS::Bedrock::KnowledgeBase",
 )
-# Bedrock and RDS name a resource's ARN after the resource. It is kept under Arn as
-# well, where runtime links, drift, identity matching and cost allocation read it.
-ARN_PROPERTIES = ("Arn", "AgentArn", "GuardrailArn", "KnowledgeBaseArn", "DBInstanceArn")
-# Cloud Control lists these types by the properties that identify them: a bucket by
-# its name alone, a function and a guardrail without their tags. Each resource of
-# them is read again by identifier, for the tags, the ARN and the configuration
-# the list leaves out. The Bedrock types are few, and all three are read.
-DETAIL_READ_TYPES = frozenset({"AWS::S3::Bucket", "AWS::Lambda::Function", *AI_RESOURCE_TYPES})
+# Bedrock, RDS, ECS services and load balancers name a resource's ARN after the
+# resource. It is kept under Arn as well, where runtime links, drift, identity
+# matching and cost allocation read it.
+ARN_PROPERTIES = (
+    "Arn",
+    "AgentArn",
+    "GuardrailArn",
+    "KnowledgeBaseArn",
+    "DBInstanceArn",
+    "ServiceArn",
+    "LoadBalancerArn",
+)
+# Cloud Control lists these types by the properties that identify them: a bucket,
+# a table and a repository by name alone, a queue by its URL, a load balancer by
+# its ARN, a function and a guardrail without their tags. Each resource of them is
+# read again by identifier, for the tags, the ARN and the configuration the list
+# leaves out. The Bedrock types are few, and all three are read.
+DETAIL_READ_TYPES = frozenset(
+    {
+        "AWS::S3::Bucket",
+        "AWS::Lambda::Function",
+        "AWS::ElasticLoadBalancingV2::LoadBalancer",
+        "AWS::DynamoDB::Table",
+        "AWS::SQS::Queue",
+        "AWS::ECR::Repository",
+        *AI_RESOURCE_TYPES,
+    }
+)
+# The properties a resource's display name is read from, in order. A queue's
+# identifier is its URL and a service's is its ARN with its cluster, so each is
+# named by its own name property; a type with none is named by its identifier.
+NAME_PROPERTIES = ("Name", "InstanceId", "QueueName", "ServiceName")
 # Reads of one type in flight at once; the SDK retries a throttled one.
 DETAIL_READ_WORKERS = 4
 # What Cloud Control answers for a resource deleted since it was listed.
@@ -335,6 +365,15 @@ class AWSConnector(SourceConnector):
             vpc_id = vpc_config.get("VpcId")
         return str(vpc_id) if isinstance(vpc_id, str) else ""
 
+    @staticmethod
+    def _display_name(properties: Mapping[str, Any], identifier: str) -> str:
+        """The first name property the resource holds, else its identifier."""
+        for name in NAME_PROPERTIES:
+            value = properties.get(name)
+            if value:
+                return str(value)
+        return identifier
+
     def fetch_resource_tree(self) -> List[ResourceNode]:
         return self.resource_tree_from(self.fetch_data())
 
@@ -441,7 +480,7 @@ class AWSConnector(SourceConnector):
             nodes.append(
                 ResourceNode(
                     id=f"{root_id}#{rtype}#{identifier}",
-                    name=str(props.get("Name") or props.get("InstanceId") or identifier),
+                    name=self._display_name(props, identifier),
                     depth=DEPTH_RESOURCE,
                     source=self.source_name,
                     parent_id=seen_types[rtype],

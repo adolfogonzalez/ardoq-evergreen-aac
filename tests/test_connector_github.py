@@ -329,6 +329,18 @@ class TestDependencyRequests(GitHubTestCase):
         )
         self.assertEqual(self.read, ["acme/web", "acme/docs", "acme/ui"])
 
+    def test_a_repository_with_a_language_and_no_size_yet_is_not_empty(self) -> None:
+        # As GitHub answered for a repository pushed to minutes before, on
+        # 2026-12-17: its language was set and its size was still 0.
+        self.tree_for(
+            [
+                self.repo("fresh", language="JavaScript", size=0),
+                self.repo("empty", language=None, size=0),
+                self.repo("other", language="Go", size=0),
+            ]
+        )
+        self.assertEqual(self.read, ["acme/fresh"])
+
 
 class TestTopics(GitHubTestCase):
     def test_topics_are_carried_into_extra_fields(self):

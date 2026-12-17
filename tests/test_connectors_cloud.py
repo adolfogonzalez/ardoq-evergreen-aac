@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 
 from _testsupport import ConfigSandbox, FakeFlags
 
+from ardoq_sync.architecture.technology_products import NAMED_PRODUCTS
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.aws import (
     AI_RESOURCE_TYPES,
@@ -151,7 +152,7 @@ class TestAWSConnector(ConfigSandbox):
         for flags in (None, FakeFlags(), FakeFlags(**{FF_FEATURE_AWS_AI_DISCOVERY: False})):
             with self.subTest(flags=flags):
                 self.assertEqual(self.listed(flags), list(TARGET_RESOURCE_TYPES))
-        self.assertEqual(len(TARGET_RESOURCE_TYPES), 4)
+        self.assertEqual(len(TARGET_RESOURCE_TYPES), 10)
         on = self.listed(FakeFlags(**{FF_FEATURE_AWS_AI_DISCOVERY: True}))
         self.assertEqual(on, [*TARGET_RESOURCE_TYPES, *AI_RESOURCE_TYPES])
         self.assertEqual(
@@ -164,7 +165,9 @@ class TestAWSConnector(ConfigSandbox):
         client = MagicMock()
         good = MagicMock()
         good.paginate.return_value = []
-        client.get_paginator.side_effect = [good] * 4 + [RuntimeError("UnsupportedActionException")]
+        client.get_paginator.side_effect = [good] * len(TARGET_RESOURCE_TYPES) + [
+            RuntimeError("UnsupportedActionException")
+        ]
         connector = AWSConnector(
             client, "eu-west-1", flags=FakeFlags(**{FF_FEATURE_AWS_AI_DISCOVERY: True})
         )
@@ -199,7 +202,12 @@ class TestAWSConnector(ConfigSandbox):
                 }
             ],
         }
-        client.get_paginator.return_value.paginate.side_effect = [[], [], [], [], [page], [], []]
+        client.get_paginator.return_value.paginate.side_effect = [
+            *([[]] * len(TARGET_RESOURCE_TYPES)),
+            [page],
+            [],
+            [],
+        ]
         connector = AWSConnector(
             client, "eu-west-1", flags=FakeFlags(**{FF_FEATURE_AWS_AI_DISCOVERY: True})
         )
@@ -389,6 +397,136 @@ class _ClientError(Exception):
         self.response = {"Error": {"Code": code}}
 
 
+class TestAWSApplicationKinds(ConfigSandbox):
+    """A container service, its load balancer, a table, a queue and an image
+    repository, each listed and read as Cloud Control answered for them in a live
+    account on 2026-12-17: the cluster and the service whole, the others by the
+    one property that identifies them."""
+
+    ACCOUNT = "arn:aws:%s:eu-west-1:123456789012:%s"
+    SERVICE_ARN = ACCOUNT % ("ecs", "service/shop/web")
+    BALANCER_ARN = ACCOUNT % ("elasticloadbalancing", "loadbalancer/app/web/49722efdd5448b1d")
+    QUEUE_URL = "https://sqs.eu-west-1.amazonaws.com/123456789012/events"
+    TAGS = [{"Key": "dog-tag", "Value": "APM10001"}, {"Key": "Owner", "Value": "a@example.com"}]
+
+    def nodes(self) -> Dict[str, ResourceNode]:
+        listed: Dict[str, Tuple[str, Dict[str, Any]]] = {
+            "AWS::ECS::Cluster": (
+                "shop",
+                {
+                    "ClusterName": "shop",
+                    "Arn": self.ACCOUNT % ("ecs", "cluster/shop"),
+                    "Tags": self.TAGS,
+                },
+            ),
+            "AWS::ECS::Service": (
+                f"{self.SERVICE_ARN}|shop",
+                {
+                    "ServiceArn": self.SERVICE_ARN,
+                    "ServiceName": "web",
+                    "Name": "web",
+                    "Cluster": "shop",
+                    "LaunchType": "FARGATE",
+                    "DesiredCount": 1,
+                    "Tags": self.TAGS,
+                },
+            ),
+            "AWS::ElasticLoadBalancingV2::LoadBalancer": (
+                self.BALANCER_ARN,
+                {"LoadBalancerArn": self.BALANCER_ARN},
+            ),
+            "AWS::DynamoDB::Table": ("orders", {"TableName": "orders"}),
+            "AWS::SQS::Queue": (self.QUEUE_URL, {"QueueUrl": self.QUEUE_URL}),
+            "AWS::ECR::Repository": ("web", {"RepositoryName": "web"}),
+        }
+        details: Dict[str, Dict[str, Any]] = {
+            self.BALANCER_ARN: {
+                "LoadBalancerArn": self.BALANCER_ARN,
+                "Name": "web",
+                "Scheme": "internet-facing",
+                "Type": "application",
+                "Tags": self.TAGS,
+            },
+            "orders": {
+                "TableName": "orders",
+                "Arn": self.ACCOUNT % ("dynamodb", "table/orders"),
+                "BillingMode": "PAY_PER_REQUEST",
+                "Tags": self.TAGS,
+            },
+            self.QUEUE_URL: {
+                "QueueUrl": self.QUEUE_URL,
+                "QueueName": "events",
+                "Arn": self.ACCOUNT % ("sqs", "events"),
+                "Tags": self.TAGS,
+            },
+            "web": {
+                "RepositoryName": "web",
+                "Arn": self.ACCOUNT % ("ecr", "repository/web"),
+                "Tags": self.TAGS,
+            },
+        }
+
+        def paginate(TypeName: str, **_: Any) -> List[Dict[str, Any]]:
+            if TypeName not in listed:
+                return []
+            identifier, properties = listed[TypeName]
+            description = {"Identifier": identifier, "Properties": json.dumps(properties)}
+            return [{"TypeName": TypeName, "ResourceDescriptions": [description]}]
+
+        def get_resource(TypeName: str, Identifier: str) -> Any:
+            return {
+                "TypeName": TypeName,
+                "ResourceDescription": {
+                    "Identifier": Identifier,
+                    "Properties": json.dumps(details[Identifier]),
+                },
+            }
+
+        client = MagicMock()
+        client.get_paginator.return_value.paginate.side_effect = paginate
+        client.get_resource.side_effect = get_resource
+        tree = AWSConnector(client, "eu-west-1").fetch_resource_tree()
+        return {node.resource_type: node for node in by_depth(tree, 2)}
+
+    def test_each_kind_is_a_resource_named_by_its_own_name(self):
+        names = {kind: node.name for kind, node in self.nodes().items()}
+        self.assertEqual(
+            names,
+            {
+                "AWS-ECS-Cluster": "shop",
+                "AWS-ECS-Service": "web",
+                "AWS-ElasticLoadBalancingV2-LoadBalancer": "web",
+                "AWS-DynamoDB-Table": "orders",
+                "AWS-SQS-Queue": "events",
+                "AWS-ECR-Repository": "web",
+            },
+        )
+
+    def test_each_kind_carries_its_dog_tag_its_owner_and_its_arn(self):
+        for kind, node in self.nodes().items():
+            with self.subTest(kind=kind):
+                extra = node.extra_fields
+                self.assertEqual(extra["dog_tag_apm"], "APM10001")
+                self.assertEqual(extra["tags"]["Owner"], "a@example.com")
+                self.assertTrue(extra["properties"]["Arn"].startswith("arn:aws:"), extra)
+
+    def test_a_service_and_a_load_balancer_are_indexed_by_the_arn_named_after_them(self):
+        nodes = self.nodes()
+        self.assertEqual(
+            nodes["AWS-ECS-Service"].extra_fields["properties"]["Arn"], self.SERVICE_ARN
+        )
+        balancer = nodes["AWS-ElasticLoadBalancingV2-LoadBalancer"]
+        self.assertEqual(balancer.extra_fields["properties"]["Arn"], self.BALANCER_ARN)
+        self.assertIn(self.BALANCER_ARN.lower(), resource_keys("aws", balancer))
+        service_keys = resource_keys("aws", nodes["AWS-ECS-Service"])
+        self.assertIn(self.SERVICE_ARN.lower(), service_keys)
+
+    def test_every_kind_has_a_named_technology_product(self):
+        for kind in self.nodes():
+            with self.subTest(kind=kind):
+                self.assertIn(("AWS", kind.lower()), NAMED_PRODUCTS)
+
+
 class TestAWSDetailReads(ConfigSandbox):
     """Cloud Control lists a bucket by its name alone and a function without its
     tags, so each is read again by identifier."""
@@ -418,7 +556,7 @@ class TestAWSDetailReads(ConfigSandbox):
         }
 
         def paginate(TypeName: str, **_: Any) -> List[Dict[str, Any]]:
-            return [{"TypeName": TypeName, "ResourceDescriptions": listed[TypeName]}]
+            return [{"TypeName": TypeName, "ResourceDescriptions": listed.get(TypeName, [])}]
 
         def get_resource(TypeName: str, Identifier: str) -> Any:
             answer = details.get(Identifier, {})
@@ -476,11 +614,18 @@ class TestAWSDetailReads(ConfigSandbox):
         self.assertEqual(items["resize"]["TypeName"], "AWS::Lambda::Function")
 
     def test_only_the_types_the_list_leaves_bare_are_read_again(self):
-        bare = {"AWS::S3::Bucket", "AWS::Lambda::Function"}
+        bare = {
+            "AWS::S3::Bucket",
+            "AWS::Lambda::Function",
+            "AWS::ElasticLoadBalancingV2::LoadBalancer",
+            "AWS::DynamoDB::Table",
+            "AWS::SQS::Queue",
+            "AWS::ECR::Repository",
+        }
         self.assertEqual(DETAIL_READ_TYPES, bare | set(AI_RESOURCE_TYPES))
         client, items = self.read({})
         read = {call.kwargs["TypeName"] for call in client.get_resource.call_args_list}
-        self.assertEqual(read, bare)
+        self.assertEqual(read, {"AWS::S3::Bucket", "AWS::Lambda::Function"})
         self.assertEqual(list(items), ["i-1", "assets", "logs", "orders", "resize"])
 
     def test_the_read_tags_reach_the_tree_as_a_dog_tag_and_a_stack_link(self):
@@ -746,6 +891,22 @@ class TestGCPConnector(ConfigSandbox):
     def test_the_location_is_a_field_of_each_asset(self):
         nodes = self._tree([{"name": "//x/a", "location": "us-central1", "assetType": "t"}])
         self.assertEqual(by_depth(nodes, 2)[0].extra_fields["location"], "us-central1")
+
+    def test_an_asset_named_by_its_own_path_is_named_by_its_last_segment(self):
+        # As Cloud Asset answered in a live project on 2026-12-17: a topic and an
+        # image repository carry their resource path as the display name.
+        topic = "projects/my-project/topics/events"
+        nodes = self._tree(
+            [
+                {"name": f"//pubsub.googleapis.com/{topic}", "displayName": topic},
+                {"name": "//run.googleapis.com/projects/p/services/web", "displayName": "web"},
+                {"name": "//compute.googleapis.com/projects/p/disks/d1", "displayName": ""},
+                {"name": "//x/projects/p/things/t1", "displayName": "teams/blue"},
+            ]
+        )
+        self.assertEqual(
+            [node.name for node in by_depth(nodes, 2)], ["events", "web", "d1", "teams/blue"]
+        )
 
     def test_a_service_account_without_a_project_turns_the_source_off(self):
         # The source was created and every fetch read nothing.

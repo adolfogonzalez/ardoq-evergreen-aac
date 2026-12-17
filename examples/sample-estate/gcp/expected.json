@@ -1,0 +1,11 @@
+{
+  "dogTag": "APM10001",
+  "resources": [
+    {"kind": "container service", "type": "run.googleapis.com/Service", "name": "{estate}-web", "product": "product-gcp-cloud-run-service", "state": "UNKNOWN"},
+    {"kind": "load balancer", "type": "compute.googleapis.com/ForwardingRule", "name": "{estate}-web", "product": "product-gcp-cloud-load-balancing", "state": "UNKNOWN"},
+    {"kind": "document database", "type": "firestore.googleapis.com/Database", "name": "{estate}-orders", "product": "product-gcp-firestore-database", "state": "UNKNOWN", "tagged": false},
+    {"kind": "topic", "type": "pubsub.googleapis.com/Topic", "name": "{estate}-events", "product": "product-gcp-pubsub-topic", "state": "UNKNOWN"},
+    {"kind": "bucket", "type": "storage.googleapis.com/Bucket", "name": "{estate}-assets-*", "product": "product-gcp-cloud-storage-bucket", "state": "UNKNOWN"},
+    {"kind": "image repository", "type": "artifactregistry.googleapis.com/Repository", "name": "{estate}-web", "product": "product-gcp-artifact-registry-repository", "state": "UNKNOWN"}
+  ]
+}

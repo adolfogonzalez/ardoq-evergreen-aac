@@ -353,10 +353,13 @@ class GitHubConnector(SourceConnector):
 
     @staticmethod
     def _may_have_package_json(repo: Dict[str, Any]) -> bool:
-        if repo.get("size") == 0:
-            return False
         language = repo.get("language")
-        return not language or language in PACKAGE_JSON_LANGUAGES
+        if not language:
+            # Size 0 and no language is an empty repository.
+            return repo.get("size") != 0
+        # GitHub refreshes a repository's size after its language: one pushed to
+        # lately has a language and still size 0, and is not empty.
+        return language in PACKAGE_JSON_LANGUAGES
 
     def _fetch_dependency_names(self, full_name: str) -> List[str]:
         """The npm dependencies of the repository's package.json, or none when it has

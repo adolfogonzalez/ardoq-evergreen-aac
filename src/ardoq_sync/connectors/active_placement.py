@@ -1,12 +1,11 @@
 """Whether a resource is serving, and where it is hosted (ADR 0033).
 
-One pure function for each source, taking what its connector already holds of a
-response and returning ``active_state`` and, where the source gives them,
-``hosting_site`` and ``hosting_unit``. Nothing here makes a request or follows a
-URL found in a payload. A response that holds no state named here is UNKNOWN,
-never ACTIVE: a proof of where an application runs must not count a resource
-whose state nobody read. Where signs disagree, stopped wins over standing by,
-and standing by over running. An unexpected shape raises nothing.
+One pure function for each source, taking what its connector already holds of a response and
+returning ``active_state`` and, where the source gives them, ``hosting_site`` and
+``hosting_unit``. Nothing here makes a request or follows a URL found in a payload. A response
+that holds no state named here is UNKNOWN, never ACTIVE: a proof of where an application runs
+must not count a resource whose state nobody read. Where signs disagree, stopped wins over
+standing by, and standing by over running. An unexpected shape raises nothing.
 """
 
 import ipaddress
@@ -111,6 +110,7 @@ def _placement(state: str, site: object = None, unit: object = None) -> Dict[str
 AZURE_PATHS: Tuple[Path, ...] = (
     ("extended", "instanceView", "powerState", "code"),
     ("powerState", "code"),
+    ("instanceView", "state"),
     ("state",),
     ("status",),
     ("enabled",),
@@ -122,7 +122,7 @@ AZURE_PATHS: Tuple[Path, ...] = (
 _AZURE_STOPPED = frozenset(
     {"powerstate/stopped", "powerstate/deallocated", "stopped", "paused", "disabled"}
 )
-_AZURE_ACTIVE = frozenset({"powerstate/running", "running", "ready", "online"})
+_AZURE_ACTIVE = frozenset({"powerstate/running", "running", "ready", "online", "active"})
 _AZURE_REPLICA_ROLES = frozenset({"secondary", "asyncreplica", "geoasyncreplica"})
 _AZURE_SECONDARY_TYPES = frozenset({"geo", "standby", "named"})
 _WRITE_LOCATION = "writeLocations.locationName"
@@ -147,6 +147,7 @@ def azure(resource: Mapping[str, Any]) -> Dict[str, str]:
         (
             held.get("extended.instanceView.powerState.code"),
             held.get("powerState.code"),
+            held.get("instanceView.state"),
             held.get("state"),
             held.get("status"),
         ),

@@ -193,6 +193,19 @@ class GCPConnector(SourceConnector):
             extra["resiliency"] = resiliency
         return extra
 
+    @staticmethod
+    def _display_name(asset: Mapping[str, Any], asset_name: str) -> str:
+        """The asset's display name, else the last segment of its full name. Cloud
+        Asset gives a topic and an image repository their own resource path as the
+        display name ("projects/p/topics/events"); such a name is its last segment."""
+        last = asset_name.rsplit("/", 1)[-1]
+        display = asset.get("displayName")
+        if not isinstance(display, str) or not display:
+            return last
+        if "/" in display and asset_name.endswith(f"/{display}"):
+            return last
+        return display
+
     def fetch_resource_tree(self) -> List[ResourceNode]:
         return self.resource_tree_from(self.fetch_data())
 
@@ -245,7 +258,7 @@ class GCPConnector(SourceConnector):
             nodes.append(
                 ResourceNode(
                     id=f"{project_id}#{location}#{asset_digest}",
-                    name=str(asset.get("displayName") or asset_name.split("/")[-1]),
+                    name=self._display_name(asset, asset_name),
                     depth=DEPTH_ASSET,
                     source=self.source_name,
                     parent_id=seen_locations[location],
