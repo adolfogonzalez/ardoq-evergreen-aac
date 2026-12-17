@@ -6,7 +6,15 @@ from unittest.mock import patch
 import fakeredis
 from _api_support import ADMIN, OPERATE, READ, ApiTestCase, auth
 
-from ardoq_sync.api.app import Backends, _redis_client, create_app, production_backends
+from ardoq_sync.api.app import (
+    REDIS_CONNECT_TIMEOUT_SECONDS,
+    REDIS_SOCKET_TIMEOUT_SECONDS,
+    Backends,
+    _redis_client,
+    create_app,
+    production_backends,
+)
+from ardoq_sync.api.core.jobs import QUEUE_POLL_SECONDS
 from ardoq_sync.api.core.redis_jobs import RedisJobQueue, RedisJobStore
 from ardoq_sync.api.service.data import ServiceData
 from ardoq_sync.api.service.handlers import JOB_SYNC_RUN, OPERATIONS
@@ -152,13 +160,24 @@ class TestProductionBackends(ApiTestCase):
         ):
             _redis_client(settings)
         factory.assert_called_once_with(("https://redis.azure.com/.default",))
-        from_url.assert_called_once_with("rediss://cache:10000", credential_provider=provider)
+        from_url.assert_called_once_with(
+            "rediss://cache:10000",
+            credential_provider=provider,
+            socket_timeout=REDIS_SOCKET_TIMEOUT_SECONDS,
+            socket_connect_timeout=REDIS_CONNECT_TIMEOUT_SECONDS,
+        )
 
     def test_password_redis_uses_the_url_alone(self):
         settings = replace(self.settings, redis_url="rediss://:key@cache:6380/0")
         with patch("redis.asyncio.from_url") as from_url:
             _redis_client(settings)
-        from_url.assert_called_once_with("rediss://:key@cache:6380/0")
+        from_url.assert_called_once_with(
+            "rediss://:key@cache:6380/0",
+            socket_timeout=REDIS_SOCKET_TIMEOUT_SECONDS,
+            socket_connect_timeout=REDIS_CONNECT_TIMEOUT_SECONDS,
+        )
+        # A blocking read of the empty queue must return before the socket gives up.
+        self.assertGreater(REDIS_SOCKET_TIMEOUT_SECONDS, QUEUE_POLL_SECONDS)
         self.assertIsNone(_redis_client(replace(self.settings, redis_url=None)))
 
     async def test_production_signs_in_as_a_configured_service_principal(self):

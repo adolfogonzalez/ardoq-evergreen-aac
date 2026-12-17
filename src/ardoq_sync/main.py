@@ -818,5 +818,16 @@ def _restore_termination_handler(previous: Any) -> None:
         signal.signal(signal.SIGTERM, previous)
 
 
+def cli() -> None:
+    """The ``ardoq-sync`` command and the Databricks wheel task's entry point.
+
+    A wheel task calls its entry point and ignores what it returns, so a run
+    that failed must leave through its exit status or the task reads as passed.
+    """
+    code = main()
+    if code != EXIT_OK:
+        sys.exit(code)
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    cli()

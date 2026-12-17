@@ -201,9 +201,13 @@ resource "kubernetes_deployment_v1" "api" {
             failure_threshold = 3
           }
 
+          # The provider sends runAsNonRoot=false for a container block that
+          # leaves it out, and the namespace's restricted policy then refuses
+          # the pod whatever the pod-level setting says.
           security_context {
             allow_privilege_escalation = false
             read_only_root_filesystem  = true
+            run_as_non_root            = true
             capabilities {
               drop = ["ALL"]
             }

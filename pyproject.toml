@@ -108,7 +108,7 @@ dev = [
 ]
 
 [project.scripts]
-ardoq-sync = "ardoq_sync.main:main"
+ardoq-sync = "ardoq_sync.main:cli"
 ardoq-sync-api = "ardoq_sync.api.server:main"
 ardoq-sync-acceptance = "ardoq_sync.api.acceptance:main"
 ardoq-sync-mcp = "ardoq_sync.mcp:main"

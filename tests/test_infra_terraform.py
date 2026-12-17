@@ -235,6 +235,14 @@ class TerraformTest(unittest.TestCase):
             with self.subTest(setting):
                 self.assertIn(setting, kubernetes)
         self.assertIn("@sha256:[0-9a-f]{64}$", read("variables.tf"))
+        # The pod and the container each say it: a container block that leaves it
+        # out is sent as false, and the restricted namespace refuses the pod.
+        deployment = resources("kubernetes.tf")["kubernetes_deployment_v1.api"]
+        self.assertEqual(len(re.findall(r"run_as_non_root\s+= true", deployment)), 2)
+
+    def test_the_api_identity_has_the_workspace_entitlement(self):
+        identity = resources("databricks.tf")["databricks_service_principal.api"]
+        self.assertIn("workspace_access = true", identity)
 
     def test_api_egress_pins_cidrs_and_excludes_metadata_endpoints(self):
         egress = resources("kubernetes.tf")["kubernetes_network_policy_v1.api_egress"]

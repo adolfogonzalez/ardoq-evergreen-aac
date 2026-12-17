@@ -9,7 +9,7 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Any, AsyncGenerator, Callable, Mapping, Optional, Sequence, Tuple
+from typing import Any, AsyncGenerator, Callable, Dict, Mapping, Optional, Sequence, Tuple
 
 from fastapi import APIRouter, FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -25,7 +25,14 @@ from ardoq_sync.api.core.idempotency import (
     RedisIdempotencyStore,
     RouteMatcher,
 )
-from ardoq_sync.api.core.jobs import InMemoryJobStore, JobHandler, JobQueue, JobStore, JobWorker
+from ardoq_sync.api.core.jobs import (
+    QUEUE_POLL_SECONDS,
+    InMemoryJobStore,
+    JobHandler,
+    JobQueue,
+    JobStore,
+    JobWorker,
+)
 from ardoq_sync.api.core.querying import CursorCodec
 from ardoq_sync.api.gateway.auth import GatewayAuthMiddleware, JwtVerifier, KeyResolver
 from ardoq_sync.api.gateway.rate_limit import RateLimitMiddleware, TokenBucketLimiter
@@ -97,6 +104,9 @@ def route_matcher(routers: Sequence[APIRouter]) -> RouteMatcher:
 
 
 REDIS_ENTRA_SCOPE = "https://redis.azure.com/.default"
+# Longer than the job queue's blocking read, so an empty queue is not a timeout.
+REDIS_SOCKET_TIMEOUT_SECONDS = QUEUE_POLL_SECONDS + 10.0
+REDIS_CONNECT_TIMEOUT_SECONDS = 10.0
 API_WAREHOUSE_MAX_WAIT_SECONDS = 60
 
 
@@ -105,13 +115,22 @@ def _redis_client(settings: ApiSettings) -> Optional[Any]:
         return None
     import redis.asyncio as redis_asyncio
 
+    # Stated here because the library's default differs by release: where it is
+    # no longer than the queue's blocking read, every poll of an empty queue
+    # ends as a read timeout.
+    timeouts: Dict[str, Any] = {
+        "socket_timeout": REDIS_SOCKET_TIMEOUT_SECONDS,
+        "socket_connect_timeout": REDIS_CONNECT_TIMEOUT_SECONDS,
+    }
     if settings.redis_auth != "entra":
-        return redis_asyncio.from_url(settings.redis_url)
+        return redis_asyncio.from_url(settings.redis_url, **timeouts)
     from redis_entraid.cred_provider import create_from_default_azure_credential
 
     # Renews the token in the background and re-authenticates open connections.
     credential_provider = create_from_default_azure_credential((REDIS_ENTRA_SCOPE,))
-    return redis_asyncio.from_url(settings.redis_url, credential_provider=credential_provider)
+    return redis_asyncio.from_url(
+        settings.redis_url, credential_provider=credential_provider, **timeouts
+    )
 
 
 def _idempotency_store(redis: Optional[Any]) -> IdempotencyStore:

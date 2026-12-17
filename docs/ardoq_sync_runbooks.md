@@ -832,7 +832,19 @@ API's AKS workload, and hands the schedule from `--continuous` to the job.
   ```bash
   databricks secrets create-scope ardoq-sync
   databricks secrets put-secret ardoq-sync sync-client-secret
+  databricks secrets put-acl ardoq-sync <sync application ID> READ
   ```
+  Without `READ` on the scope the job's cluster ends at once with
+  `Spark secret resolution failed`. The principal also needs the workspace's
+  unrestricted cluster creation entitlement, or a cluster policy that lets it
+  start the job's cluster; without it the run fails with `You are not
+  authorized to create clusters`.
+- `node_type_id` names a VM size the workspace's region offers the
+  subscription, within its core quota. A size the region cannot supply ends the
+  run with `CLOUD_PROVIDER_RESOURCE_STOCKOUT`.
+- The API Management instance is on a tier that has the `rate-limit-by-key`
+  policy. The Consumption tier does not, and refuses the API's policy with a
+  validation error.
 - The API's Entra ID app registration exists with its scopes and app roles
   (Runbook 11, step 1); Terraform takes its Application ID URI.
 - The AKS cluster has the OIDC issuer and workload identity enabled, and an
@@ -841,9 +853,11 @@ API's AKS workload, and hands the schedule from `--continuous` to the job.
 - A `privatelink.redis.azure.net` private DNS zone is linked to the cluster's
   virtual network, and a subnet is free for the private endpoint.
 - The person or pipeline applying Terraform can create the Azure resources,
-  manage the APIM named value, administer the Databricks workspace (including
-  using the sync service principal as run-as identity), and write to the
-  cluster.
+  manage the APIM named value, administer the Databricks workspace, and write
+  to the cluster. To name the sync service principal as the job's run-as
+  identity they hold the **Service Principal: User** role on it; being a
+  workspace admin or the principal's manager is not enough, and the job is
+  refused with `must have 'servicePrincipal.user' role`.
 
 **Steps:**
 1. **Build and upload the wheel.** Upload it to a Unity Catalog volume the sync
@@ -926,6 +940,12 @@ and 5. A new API image is a new `api_image` digest.
 **Failure modes:**
 - API start-up fails with "must set max_concurrent_runs to 1": someone changed
   the job outside Terraform; `terraform apply` restores it.
+- No pod is created and the ReplicaSet reports `violates PodSecurity
+  "restricted"`: the namespace enforces the restricted profile; a container
+  that does not set `runAsNonRoot` itself is refused.
+- The API exits at start-up with `Databricks Jobs request failed with status
+  403`: its service principal lacks the workspace entitlement, which Terraform
+  sets; someone removed it outside Terraform.
 - Pods are not ready and log Redis authentication errors: the access policy
   assignment or the federated credential is still propagating, or the pod lacks
   the `azure.workload.identity/use` label.

@@ -990,5 +990,27 @@ class TestDriftMode(unittest.TestCase):
             self.assertEqual(cli.main(["--drift"]), cli.EXIT_FAILURE)
 
 
+class TestEntryPoint(unittest.TestCase):
+    """A Databricks wheel task ignores what its entry point returns."""
+
+    def test_a_failed_run_leaves_through_its_exit_status(self):
+        for code in (cli.EXIT_FAILURE, cli_arguments.EXIT_DRIFT):
+            with self.subTest(code), patch.object(cli, "main", return_value=code):
+                with self.assertRaises(SystemExit) as raised:
+                    cli.cli()
+                self.assertEqual(raised.exception.code, code)
+
+    def test_a_run_that_passed_returns(self):
+        with patch.object(cli, "main", return_value=cli.EXIT_OK):
+            cli.cli()
+
+    def test_the_command_and_the_job_tasks_use_that_entry_point(self):
+        root = Path(__file__).resolve().parent.parent
+        project = (root / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn('ardoq-sync = "ardoq_sync.main:cli"', project)
+        terraform = (root / "infra" / "terraform" / "databricks.tf").read_text(encoding="utf-8")
+        self.assertEqual(terraform.count('entry_point  = "ardoq-sync"'), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -22,9 +22,12 @@ data "databricks_service_principal" "sync" {
   application_id = var.sync_service_principal_application_id
 }
 
+# Without the workspace entitlement the workspace answers the API's calls to
+# the Jobs API with 403, whatever permission it holds on the job.
 resource "databricks_service_principal" "api" {
-  application_id = azurerm_user_assigned_identity.api.client_id
-  display_name   = "${local.name}-api"
+  application_id   = azurerm_user_assigned_identity.api.client_id
+  display_name     = "${local.name}-api"
+  workspace_access = true
 }
 
 resource "databricks_job" "sync" {
