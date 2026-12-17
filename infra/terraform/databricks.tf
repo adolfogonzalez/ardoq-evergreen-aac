@@ -481,6 +481,13 @@ resource "databricks_service_principal" "canonical" {
   application_id = var.canonical_service_principal_application_id
   display_name   = "${local.name}-canonical"
 
+  # The job runs as this identity on a job cluster of its own and through its SQL
+  # warehouse. Without these the run stops before its first task: "does not have
+  # access to Databricks Workspace", then "not authorized to create clusters".
+  workspace_access      = true
+  allow_cluster_create  = true
+  databricks_sql_access = true
+
   lifecycle {
     precondition {
       condition     = var.canonical_service_principal_application_id != "" && lower(var.canonical_service_principal_application_id) != lower(var.sync_service_principal_application_id)

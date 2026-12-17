@@ -245,6 +245,11 @@ class TerraformTest(unittest.TestCase):
         self.assertRegex(identity, r"workspace_access\s+= true")
         self.assertRegex(identity, r"databricks_sql_access\s+= true")
 
+    def test_the_canonical_identity_has_the_entitlements_its_job_needs(self):
+        identity = resources("databricks.tf")["databricks_service_principal.canonical"]
+        for entitlement in ("workspace_access", "allow_cluster_create", "databricks_sql_access"):
+            self.assertRegex(identity, rf"{entitlement}\s+= true")
+
     def test_api_egress_pins_cidrs_and_excludes_metadata_endpoints(self):
         egress = resources("kubernetes.tf")["kubernetes_network_policy_v1.api_egress"]
         self.assertIn("for_each = var.api_egress_cidrs", egress)

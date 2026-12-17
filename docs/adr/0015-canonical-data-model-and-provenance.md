@@ -224,3 +224,23 @@ the rewrite.
   key. The short key cut from the end of an ARN is shared only when it names
   exactly one AWS record present; it used to join an element to any resource
   that ended in the same name.
+
+## Note, 2026-12-17
+
+The five-task job ran as its dedicated identity in a non-production Azure
+Databricks workspace, with the serverless pipeline, on a batch of six sources:
+every task audited `canonical.task.success`, the pipeline built the snapshot and
+its quarantine, and the API read `vw_data_quality_exceptions` through its own
+grants after the second apply (`docs/testing.md`). The run found three faults,
+now fixed:
+
+- The module registered the identity without the workspace, cluster-creation and
+  SQL entitlements its run needs.
+- The pipeline read its settings with `spark.conf.get(key)`, which raises for a
+  key that is not set, so it started only with the optional survivorship
+  registry present.
+- The pipeline's datasets passed `args` to `spark.sql`, which a pipeline
+  refuses. The table names, each checked to be a quoted name, are now written
+  into the query text.
+
+Production is still to be confirmed (Runbook 19, section F).

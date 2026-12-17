@@ -290,6 +290,35 @@ def bind(statement: str, values: Mapping[str, str]) -> Dict[str, str]:
     return {name: values[name] for name in sorted(set(_PARAMETER.findall(statement)))}
 
 
+_IDENTIFIER_PARAMETER = re.compile(r"IDENTIFIER\(:([a-z_][a-z0-9_]*)\)")
+_QUOTED_NAME = re.compile(r"`[A-Za-z0-9_]+`(?:\.`[A-Za-z0-9_]+`)*")
+
+
+def inlined(statement: str, values: Mapping[str, str]) -> str:
+    """``statement`` with each ``IDENTIFIER(:name)`` written out as the quoted name
+    ``values`` holds for it, for a caller that cannot pass parameters: ``spark.sql``
+    inside a Lakeflow pipeline takes the query text alone.
+
+    Only a name as ``quoted`` writes it goes into the text, and a parameter used any
+    other way is refused, so nothing but a validated table name reaches the query.
+    Raises KeyError for a parameter ``values`` lacks, as ``bind`` does.
+    """
+
+    def name(match: "re.Match[str]") -> str:
+        value = values[match.group(1)]
+        if not _QUOTED_NAME.fullmatch(value):
+            raise ValidationError(f"Parameter {match.group(1)} is not a quoted table name.")
+        return value
+
+    text = _IDENTIFIER_PARAMETER.sub(name, statement)
+    left = _PARAMETER.search(text)
+    if left is not None:
+        raise ValidationError(
+            f"Parameter {left.group(1)} is not a table name; it cannot be inlined."
+        )
+    return text
+
+
 def validated_names(catalog: str, schemas: CanonicalSchemas) -> Tuple[str, CanonicalSchemas]:
     """The catalog and schemas a task may name, after checking them."""
     try:

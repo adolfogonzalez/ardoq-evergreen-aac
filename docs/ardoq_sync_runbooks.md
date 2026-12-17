@@ -1370,7 +1370,7 @@ principal, which owns the tables and views its runs created.
 
 ### F. Confirming the dedicated canonical identity in a live workspace
 
-**Status:** Terraform for the dedicated canonical service principal passed `terraform fmt -check` and `terraform validate` in CI on 2026-11-20. Until steps 4 to 9 below are executed in a target workspace, control P21 stays Partial.
+**Status:** Terraform for the dedicated canonical service principal passed `terraform fmt -check` and `terraform validate` in CI on 2026-11-20. Steps 1 to 4 and 6 to 8 were run in a non-production Azure Databricks workspace on 2026-12-17 ([testing guide](testing.md)); step 5 did not apply, since the identity created every table itself, and no steward group was set. Until step 9, production, control P21 stays Partial.
 
 **Until then:**
 - The wheel can ship on its own. A job cluster without
@@ -1421,12 +1421,15 @@ principal, which owns the tables and views its runs created.
    `runs on the settings of its environment`. The pipeline update must also
    succeed. This run is also the first on a warehouse for the canonical SQL statements: the pivot's window
    aggregate, `LEFT ANTI JOIN` and `sha2` in Task 2's resolved records, and
-   `RLIKE` on the owner.
+   `RLIKE` on the owner. The job has a batch to load only after a sync has
+   pushed a source to Ardoq: the sync stages no source whose tree did not
+   reach Ardoq, and a run without a batch succeeds having loaded nothing.
 7. **Apply again.** The second apply makes the grants on the three views and
    the stewards' table grants, now that the job has created those tables.
 8. **Check the grants.**
    - For each of the five schemas, `` SHOW GRANTS `<sync application ID>` ON SCHEMA <catalog>.<schema> ``
-     lists nothing.
+     lists nothing, except `USE SCHEMA` on the Gold schema, which the sync
+     needs to read `vw_app_site_rotation_compliance`.
    - `SHOW GRANTS ON TABLE <catalog>.02b_silver_identity.entity_match_exclusions`
      shows `SELECT` and `MODIFY` for the steward groups only, beside the
      owner.

@@ -22,10 +22,10 @@ so they are loaded through ``optional``.
 import json
 import logging
 from dataclasses import dataclass, fields
-from typing import Any, Callable, Dict, Mapping, Optional, Protocol, Sequence
+from typing import Any, Callable, Mapping, Optional, Protocol, Sequence
 
 from ardoq_sync.canonical.layout import CanonicalSchemas, validate_object_name
-from ardoq_sync.canonical.statements import bind
+from ardoq_sync.canonical.statements import inlined
 from ardoq_sync.canonical.survivorship import (
     ALL_RULES,
     ENTITY_RULES,
@@ -75,7 +75,7 @@ class SparkSession(Protocol):
     @property
     def conf(self) -> SparkConf: ...
 
-    def sql(self, sqlQuery: str, args: Optional[Dict[str, Any]] = None) -> SparkDataFrame: ...
+    def sql(self, sqlQuery: str) -> SparkDataFrame: ...
 
 
 DatasetFunction = Callable[[], SparkDataFrame]
@@ -131,7 +131,9 @@ def _registry_overrides(raw: Optional[str]) -> Any:
 
 
 def _setting(conf: SparkConf, key: str) -> Optional[str]:
-    value = conf.get(key)
+    # The default is passed on purpose: spark.conf.get(key) alone raises
+    # SQL_CONF_NOT_FOUND for a key that is not set, and most of these are optional.
+    value = conf.get(key, None)
     return value.strip() if value is not None and value.strip() else None
 
 
@@ -174,16 +176,18 @@ def define_pipeline(
         f"current_timestamp() AS quarantined_at FROM ({snapshot_query}) "
         f"WHERE NOT ({ALL_RULES})"
     )
-    arguments: Dict[str, Any] = dict(
-        bind(snapshot_query, survivorship_tables(settings.catalog, settings.schemas).values())
-    )
+    # The table names are written into the text: spark.sql inside a pipeline takes the
+    # query alone, and refuses the args a session outside one accepts.
+    tables = survivorship_tables(settings.catalog, settings.schemas).values()
+    snapshot_text = inlined(snapshot_query, tables)
+    quarantine_text = inlined(quarantine_query, tables)
     names = DATASETS
 
     def canonical_entity_survivorship() -> SparkDataFrame:
-        return spark.sql(snapshot_query, args=arguments)
+        return spark.sql(snapshot_text)
 
     def canonical_entity_survivorship_quarantine() -> SparkDataFrame:
-        return spark.sql(quarantine_query, args=arguments)
+        return spark.sql(quarantine_text)
 
     expected: DatasetFunction = canonical_entity_survivorship
     for rule, condition in ENTITY_RULES.items():

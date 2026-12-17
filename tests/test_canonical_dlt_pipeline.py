@@ -33,7 +33,7 @@ from ardoq_sync.canonical.dlt_pipeline import (
     settings_from_conf,
 )
 from ardoq_sync.canonical.layout import CanonicalSchemas
-from ardoq_sync.canonical.statements import bind
+from ardoq_sync.canonical.statements import inlined
 from ardoq_sync.canonical.survivorship import (
     ALL_RULES,
     ENTITY_ATTRIBUTES,
@@ -43,7 +43,7 @@ from ardoq_sync.canonical.survivorship import (
     survivorship_tables,
 )
 from ardoq_sync.registries import RegistryManager
-from ardoq_sync.utils.exceptions import ConfigurationError
+from ardoq_sync.utils.exceptions import ConfigurationError, ValidationError
 from ardoq_sync.utils.registry_validator import RegistryValidationError
 
 DEFAULTS = RegistryManager.DEFAULT_CANONICAL_SURVIVORSHIP_REGISTRY
@@ -119,12 +119,22 @@ class StubCurrentPipelines(StubPipelines):
         return self._decorator("materialized_view")
 
 
+_NO_DEFAULT: Any = object()
+
+
 class StubConf(SparkConf):
+    """Like spark.conf: a key that is not set raises unless a default is passed,
+    None included."""
+
     def __init__(self, values: Optional[Mapping[str, str]] = None) -> None:
         self._values = dict(values or {})
 
-    def get(self, key: str, default: Optional[str] = None) -> Optional[str]:
-        return self._values.get(key, default)
+    def get(self, key: str, default: Optional[str] = _NO_DEFAULT) -> Optional[str]:
+        if key in self._values:
+            return self._values[key]
+        if default is _NO_DEFAULT:
+            raise KeyError(f"[SQL_CONF_NOT_FOUND] The SQL config {key!r} cannot be found.")
+        return default
 
 
 @dataclass
@@ -132,14 +142,13 @@ class DuckDataFrame:
     rows: List[Dict[str, Any]]
     sql_query: str
     session: Optional["DuckSparkSession"] = None
-    args: Mapping[str, Any] = field(default_factory=dict[str, Any])
 
     def where(self, condition: str) -> "DuckDataFrame":
         """The rows of this query that meet ``condition``, read again."""
         if self.session is None:
             return self
         filtered = f"SELECT * FROM ({self.sql_query}) WHERE {condition}"  # noqa: S608
-        result = self.session.sql(filtered, dict(self.args))
+        result = self.session.sql(filtered)
         assert isinstance(result, DuckDataFrame)
         return result
 
@@ -154,18 +163,19 @@ class DuckSparkSession:
     ) -> None:
         self._conf = StubConf(conf)
         self._connection = connection
-        self.queries: List[Tuple[str, Dict[str, Any]]] = []
+        self.queries: List[str] = []
 
     @property
     def conf(self) -> SparkConf:
         return self._conf
 
-    def sql(self, sqlQuery: str, args: Optional[Dict[str, Any]] = None) -> SparkDataFrame:
-        bound = dict(args or {})
-        self.queries.append((sqlQuery, bound))
+    def sql(self, sqlQuery: str) -> SparkDataFrame:
+        """The query alone, as ``spark.sql`` takes it inside a pipeline: ``args`` there
+        is a TypeError."""
+        self.queries.append(sqlQuery)
         if self._connection is None:
             return DuckDataFrame(rows=[], sql_query=sqlQuery)
-        duck_sql = for_duckdb(sqlQuery, {k: str(v) for k, v in bound.items()})
+        duck_sql = for_duckdb(sqlQuery)
         cursor = self._connection.execute(duck_sql)
         names = [d[0] for d in cursor.description]
         rows: List[Dict[str, Any]] = []
@@ -177,7 +187,7 @@ class DuckSparkSession:
                     attr: prov[attr] for attr in ENTITY_ATTRIBUTES if attr in prov
                 }
             rows.append(item)
-        return DuckDataFrame(rows=rows, sql_query=sqlQuery, session=self, args=bound)
+        return DuckDataFrame(rows=rows, sql_query=sqlQuery, session=self)
 
 
 def settings(**registry: List[str]) -> PipelineSettings:
@@ -231,14 +241,50 @@ class TestDefinePipeline(unittest.TestCase):
         )
         self.assertEqual(pipelines.datasets[QUARANTINE].expectations, [])
 
-    def test_the_snapshot_sql_is_the_warehouse_plan_with_table_parameters(self):
+    def test_the_snapshot_sql_is_the_warehouse_plan_with_its_table_names_written_in(self):
         pipelines, spark, _ = defined()
         run(pipelines, SNAPSHOT)
         plan = SurvivorshipPlan(DEFAULTS)
-        expected_sql = plan.snapshot_select()
         tables = survivorship_tables("arch", CanonicalSchemas()).values()
-        self.assertEqual(spark.queries, [(expected_sql, bind(expected_sql, tables))])
-        self.assertEqual(spark.queries[0][1]["xref"], "`arch`.`03_silver_canonical`.`entity_xref`")
+        self.assertEqual(spark.queries, [inlined(plan.snapshot_select(), tables)])
+        self.assertIn("JOIN `arch`.`03_silver_canonical`.`entity_xref` x", spark.queries[0])
+        self.assertNotIn("IDENTIFIER(", spark.queries[0])
+
+    def test_a_dataset_query_is_sent_without_arguments(self):
+        class PipelineSession(DuckSparkSession):
+            """Refuses ``args`` as the pipeline runtime's ``spark.sql`` does."""
+
+            def sql(self, sqlQuery: str, **refused: Any) -> SparkDataFrame:
+                if refused:
+                    raise TypeError("_dlt_sql_fn() got an unexpected keyword argument 'args'")
+                return super().sql(sqlQuery)
+
+        pipelines = StubPipelines()
+        define_pipeline(pipelines, PipelineSession(), settings())
+        for name in (SNAPSHOT, QUARANTINE):
+            run(pipelines, name)
+
+
+class TestInlined(unittest.TestCase):
+    def test_each_identifier_parameter_becomes_its_quoted_name(self):
+        text = inlined(
+            "SELECT 1 FROM IDENTIFIER(:a) x JOIN IDENTIFIER(:b) y JOIN IDENTIFIER(:a) z",
+            {"a": "`c`.`s`.`t`", "b": "`c`.`s`.`u`", "unused": "ignored"},
+        )
+        self.assertEqual(text, "SELECT 1 FROM `c`.`s`.`t` x JOIN `c`.`s`.`u` y JOIN `c`.`s`.`t` z")
+
+    def test_a_value_that_is_not_a_quoted_name_is_refused(self):
+        for value in ("c.s.t", "`c`.`s`.`t`; DROP TABLE x", "`c`.`s`.`t` x", "", "`a``b`"):
+            with self.subTest(value=value), self.assertRaises(ValidationError):
+                inlined("SELECT 1 FROM IDENTIFIER(:a)", {"a": value})
+
+    def test_a_parameter_used_as_a_value_is_refused(self):
+        with self.assertRaises(ValidationError):
+            inlined("SELECT 1 FROM IDENTIFIER(:a) WHERE n = :name", {"a": "`c`.`s`.`t`"})
+
+    def test_a_parameter_without_a_name_is_the_callers_defect(self):
+        with self.assertRaises(KeyError):
+            inlined("SELECT 1 FROM IDENTIFIER(:a)", {})
 
     def test_survivorship_sql_handles_generated_rows_and_registry_overrides_in_duckdb(self):
         for override in ({}, {"canonical_name": ["GitHub", "Entrio"]}):
@@ -270,6 +316,12 @@ class TestSettings(unittest.TestCase):
         self.assertEqual(result.catalog, "arch")
         self.assertEqual(result.schemas, CanonicalSchemas())
         self.assertEqual(dict(result.survivorship_registry), DEFAULTS)
+
+    def test_a_setting_that_is_not_set_is_read_without_an_error(self):
+        conf = StubConf({CATALOG_KEY: "arch"})
+        with self.assertRaises(KeyError):
+            conf.get(SURVIVORSHIP_KEY)
+        self.assertEqual(dict(settings_from_conf(conf).survivorship_registry), DEFAULTS)
 
     def test_schemas_and_overrides_come_from_the_pipeline_configuration(self):
         values = {
