@@ -27,6 +27,8 @@ HTTP_TIMEOUT_LONG = 30
 MAX_PAGES = 1000
 # AWX lists 25 records a page unless asked; 200 is its own maximum.
 AWX_PAGE_SIZE = 200
+# Bounds the name of an inventory, which the server supplies.
+MAX_INVENTORY_NAME = 256
 
 DEPTH_INVENTORY = 0
 DEPTH_GROUP = 1
@@ -92,6 +94,17 @@ def host_fields(host: Dict[str, Any], host_id: str, placement: bool = False) -> 
 
 class AWXAccessDenied(APIError):
     """AWX refused the token for an endpoint."""
+
+
+def _inventory_name(record: Dict[str, Any]) -> str:
+    """The name AWX gives a record's inventory in ``summary_fields``, as one bounded
+    line, or nothing; ``inventory`` itself is the inventory's number."""
+    summary = record.get("summary_fields")
+    inventory = summary.get("inventory") if is_json_object(summary) else None
+    name = inventory.get("name") if is_json_object(inventory) else None
+    if not isinstance(name, str):
+        return ""
+    return " ".join(name.split())[:MAX_INVENTORY_NAME]
 
 
 class AnsibleConnector(SourceConnector):
@@ -252,7 +265,7 @@ class AnsibleConnector(SourceConnector):
                 nodes.append(
                     ResourceNode(
                         id=group_id,
-                        name=f"Inventory Group {inventory}",
+                        name=_inventory_name(record) or f"Inventory Group {inventory}",
                         depth=DEPTH_GROUP,
                         source=self.source_name,
                         parent_id=root_id,

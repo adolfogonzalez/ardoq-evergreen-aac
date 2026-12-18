@@ -155,6 +155,36 @@ class TestAnsibleTree(ConfigSandbox):
         nodes = self._tree([{"id": 1, "name": "orphan"}])
         self.assertEqual([n for n in nodes if n.depth == 1][0].name, "Inventory Group ungrouped")
 
+    def test_a_group_takes_its_inventorys_name_and_keeps_its_number_as_its_id(self):
+        # As AWX 24.6 returns a host: the inventory's number, and its name in the summary.
+        named = {"inventory": {"id": 5, "name": "customer\n platform"}}
+        nodes = self._tree(
+            [
+                {"id": 1, "name": "web-1", "inventory": 5, "summary_fields": named},
+                {"id": 2, "name": "db-1", "inventory": 6, "summary_fields": {"inventory": 7}},
+                {
+                    "id": 3,
+                    "name": "x",
+                    "inventory": 8,
+                    "summary_fields": {"inventory": {"name": 9}},
+                },
+            ]
+        )
+        groups = {n.id: n.name for n in nodes if n.depth == 1}
+        self.assertEqual(
+            groups,
+            {
+                "ansible-awx-inventory#5": "customer platform",
+                "ansible-awx-inventory#6": "Inventory Group 6",
+                "ansible-awx-inventory#8": "Inventory Group 8",
+            },
+        )
+
+    def test_an_inventorys_name_is_bounded(self):
+        long = {"inventory": {"name": "n" * 1000}}
+        nodes = self._tree([{"id": 1, "name": "web-1", "inventory": 5, "summary_fields": long}])
+        self.assertEqual(len([n for n in nodes if n.depth == 1][0].name), 256)
+
     def test_missing_name_falls_back_to_the_id(self):
         nodes = self._tree([{"id": 42}])
         self.assertEqual([n for n in nodes if n.depth == 2][0].name, "Host-42")
