@@ -79,7 +79,9 @@ class CiWorkflowTest(unittest.TestCase):
         # A pull request's code must not reach a persistent machine: each job either
         # always runs on an ephemeral GitHub-hosted runner or sends pull requests to one.
         runs_on = re.findall(r"(?m)^    runs-on: (.+)$", self.text)
-        self.assertEqual(len(runs_on), 2)
+        jobs = re.findall(r"(?m)^  [a-z][\w-]*:$", self.text.split("\njobs:\n", 1)[1])
+        self.assertGreaterEqual(len(jobs), 2)
+        self.assertEqual(len(runs_on), len(jobs))
         for value in runs_on:
             with self.subTest(runs_on=value):
                 if "self-hosted" in value:
