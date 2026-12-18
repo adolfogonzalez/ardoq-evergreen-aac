@@ -12,6 +12,7 @@ from dataclasses import dataclass, fields
 from types import MappingProxyType
 from typing import FrozenSet, Mapping, Optional, Tuple
 
+from ardoq_sync import source_descriptors
 from ardoq_sync.utils.exceptions import ConfigurationError, ValidationError
 from ardoq_sync.utils.security import sanitize_for_log
 
@@ -30,29 +31,8 @@ _OBJECT_NAME = re.compile(r"^(?![0-9]+$)[a-z0-9_]{1,255}$")
 # Source name, as each connector publishes it, to the lower-case token its Bronze
 # and cleansed tables are named after (DatabricksStore.safe_name of the name).
 # Table names are built only from these tokens, never from a caller's value.
-SOURCE_TABLE_TOKENS: Mapping[str, str] = MappingProxyType(
-    {
-        "Ansible": "ansible",
-        "ArchitectureAsCode": "architectureascode",
-        "AWS": "aws",
-        "Azure": "azure",
-        "Collibra": "collibra",
-        "Databricks": "databricks",
-        "Entrio": "entrio",
-        "GCP": "gcp",
-        "GitHub": "github",
-        "IBM_ACE": "ibm_ace",
-        "IBM_B2BI": "ibm_b2bi",
-        "IriusRisk": "iriusrisk",
-        "IriusRiskLibrary": "iriusrisklibrary",
-        "Jira": "jira",
-        "Kubernetes": "kubernetes",
-        "Lucidchart": "lucidchart",
-        "OCI": "oci",
-        "ServiceNow": "servicenow",
-        "VMware": "vmware",
-    }
-)
+# The sources come from the source descriptors (ADR 0040).
+SOURCE_TABLE_TOKENS: Mapping[str, str] = MappingProxyType(source_descriptors.table_tokens())
 # Providers of threat-intelligence attributes, as ardoq_sync.intel.models names them.
 THREAT_INTEL_PROVIDERS: Tuple[str, ...] = ("GTI", "Sentinel")
 SURVIVORSHIP_SOURCES: FrozenSet[str] = frozenset(SOURCE_TABLE_TOKENS) | frozenset(

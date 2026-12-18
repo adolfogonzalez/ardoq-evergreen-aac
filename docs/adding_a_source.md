@@ -1,0 +1,131 @@
+# Adding a Source
+
+A source is a system the sync reads: a cloud, a CMDB, a repository host. This
+page is the whole list of what a new one needs, in the order to do it. It was
+written for a developer who has not added one before.
+
+Every source and every Ardoq workspace is described once, in
+`src/ardoq_sync/source_descriptors.py` (ADR 0040). The lists the rest of the
+platform needs are built from that description, so they are never edited by
+hand:
+
+| Built from the description | Where it is used |
+| --- | --- |
+| The API's source catalogue | `src/ardoq_sync/api/service/source_catalog.py` |
+| The workspace settings, and which sources push to each | `src/ardoq_sync/setting_parsers.py` |
+| The workspace roles the Ardoq blueprint and the readiness check use | `src/ardoq_sync/architecture/ardoq_blueprint.py` |
+| The names of the canonical model's tables | `src/ardoq_sync/canonical/layout.py` |
+
+`tests/test_source_descriptors.py` checks the places that are still written by
+hand. Describe the source first, run that test, and it names each place that is
+missing:
+
+```bash
+pytest tests/test_source_descriptors.py
+```
+
+## The steps
+
+1. **Describe it.** Add one `Source` line to `SOURCES` in
+   `src/ardoq_sync/source_descriptors.py`: the name the connector publishes
+   under, the workspace it pushes to, its API identifier, display name, kind and
+   flag. If it has an Ardoq workspace of its own, add one `Workspace` line to
+   `WORKSPACES` too. The module refuses to load when the two tables contradict
+   each other, and says which line is wrong.
+2. **Name its flag.** Add `FF_CONNECTOR_<NAME>` to
+   `src/ardoq_sync/utils/feature_flags.py`, with the flag key the description
+   gives. A new connector is off until its flag is switched on.
+3. **Give it settings.** Add a `<name>_ardoq_workspace_id` field, and the
+   source's own settings, to `src/ardoq_sync/engine_settings.py`. A credential is
+   read at run time through the settings; it is never written into a file.
+   Document each setting and the flag in `docs/ardoq_sync_config_management.md`.
+4. **Write the connector.** Add `src/ardoq_sync/connectors/<name>.py` with a
+   subclass of `SourceConnector` (`src/ardoq_sync/connectors/base.py`). It is
+   found by itself (`src/ardoq_sync/sync/connector_discovery.py`); there is no
+   list of connectors to add it to. Requests go through
+   `create_session_with_retries()` or `PerThreadSession`, to a URL that passed
+   `validate_url()`.
+5. **Map its types.** Add its record types to the type registry in
+   `src/ardoq_sync/default_registries.py`, so each becomes an Ardoq component
+   type.
+6. **Let the bootstrap ask for it.** Add its workspace row to `WORKSPACES` in
+   `scripts/_bootstrap_fields.py` and its parameters to
+   `scripts/platform_parameters.example.json`. The bootstrap runs without the
+   package installed, so it keeps a copy of the row; the test holds the copy to
+   the description.
+7. **Test it.** Add `tests/test_connector_<name>.py` against a fake of the
+   source's API, and list it in `docs/testing.md`. Say there whether the
+   connector has been run against a live system.
+8. **Document it.** Add its row to `docs/ardoq_sync_capabilities.md` and an
+   entry to `CHANGELOG.md`.
+
+## The decisions that stay written by hand
+
+These are judgements about a source, not lists of sources, so nothing builds
+them. Each names sources by hand, and the test fails if one names a source
+that is not described. Add the new source to those that apply to it:
+
+| Decision | Where |
+| --- | --- |
+| Whose value wins for each attribute, most trusted first | `src/ardoq_sync/registries.py` |
+| Whether its records are part of the estate, drawings of it or work on it | `src/ardoq_sync/canonical/classification.py` |
+| Whether it may say where a workload is active | `src/ardoq_sync/canonical/site_rotation_views.py` |
+| Whether its resources are expected to carry a dog-tag | `src/ardoq_sync/sync/node_quality.py` |
+| Whether its nodes carry a free-form tag map | `src/ardoq_sync/architecture/ardoq_blueprint.py` |
+
+## The sources today
+
+`-` marks a source that rides with another source's connector: it has no API
+entry and no flag of its own. The last column says whether the canonical model
+keeps tables for it.
+
+| Source | API id | Flag | Workspace | Canonical tables |
+| --- | --- | --- | --- | --- |
+| `Azure` | `azure` | `connector.azure.enabled` | `azure` | yes |
+| `AWS` | `aws` | `connector.aws.enabled` | `aws` | yes |
+| `GCP` | `gcp` | `connector.gcp.enabled` | `gcp` | yes |
+| `OCI` | `oci` | `connector.oci.enabled` | `oci` | yes |
+| `VMware` | `vmware` | `connector.vmware.enabled` | `vmware` | yes |
+| `GitHub` | `github` | `connector.github.enabled` | `github` | yes |
+| `Entrio` | `entrio` | `connector.entrio.enabled` | `default` | yes |
+| `Collibra` | `collibra` | `connector.collibra.enabled` | `collibra` | yes |
+| `IriusRisk` | `iriusrisk` | `connector.iriusrisk.enabled` | `iriusrisk` | yes |
+| `IriusRiskLibrary` | - | - | `iriusrisk` | yes |
+| `Ansible` | `ansible` | `connector.ansible.enabled` | `ansible` | yes |
+| `IBM_ACE` | `ibm_ace` | `connector.ibm_ace.enabled` | `ace` | yes |
+| `IBM_B2BI` | `ibm_b2bi` | `connector.b2bi.enabled` | `b2bi` | yes |
+| `ServiceNow` | `servicenow` | `connector.servicenow.enabled` | `servicenow` | yes |
+| `Lucidchart` | `lucidchart` | `connector.lucidchart.enabled` | `lucidchart` | yes |
+| `Databricks` | `databricks` | `connector.databricks.enabled` | `databricks` | yes |
+| `Kubernetes` | `kubernetes` | `connector.kubernetes.enabled` | `kubernetes` | yes |
+| `ProductReference` | `product_reference` | `connector.product_reference.enabled` | `product_reference` | no |
+| `Jira` | `jira` | `connector.jira.enabled` | `jira` | yes |
+| `ArchitectureAsCode` | `architecture_as_code` | `connector.architecture_as_code.enabled` | `architecture` | yes |
+
+## The workspaces today
+
+A workspace that falls back sends its sources to the default workspace while
+its own setting is empty; the others have no workspace until theirs is set.
+Threat intelligence is added to the trees of the workspaces marked for it.
+
+| Workspace | Setting | Name in Ardoq | Falls back to default | Threat intelligence |
+| --- | --- | --- | --- | --- |
+| `default` | `ARDOQ_WORKSPACE_ID` | Application Portfolio | no | no |
+| `architecture` | `ARCHITECTURE_AS_CODE_ARDOQ_WORKSPACE_ID` | Architecture | yes | yes |
+| `azure` | `AZURE_ARDOQ_WORKSPACE_ID` | Azure | no | no |
+| `aws` | `AWS_ARDOQ_WORKSPACE_ID` | AWS | no | no |
+| `gcp` | `GCP_ARDOQ_WORKSPACE_ID` | GCP | no | no |
+| `oci` | `OCI_ARDOQ_WORKSPACE_ID` | OCI | no | no |
+| `vmware` | `VMWARE_ARDOQ_WORKSPACE_ID` | VMware | no | no |
+| `github` | `GITHUB_ARDOQ_WORKSPACE_ID` | GitHub | no | yes |
+| `collibra` | `COLLIBRA_ARDOQ_WORKSPACE_ID` | Data Governance | no | no |
+| `ace` | `ACE_ARDOQ_WORKSPACE_ID` | Integration | no | no |
+| `b2bi` | `B2BI_ARDOQ_WORKSPACE_ID` | B2B Integration | no | no |
+| `ansible` | `ANSIBLE_ARDOQ_WORKSPACE_ID` | Automation | no | no |
+| `iriusrisk` | `IRIUSRISK_ARDOQ_WORKSPACE_ID` | Threat Models | yes | no |
+| `servicenow` | `SERVICENOW_ARDOQ_WORKSPACE_ID` | ServiceNow CMDB | no | yes |
+| `lucidchart` | `LUCIDCHART_ARDOQ_WORKSPACE_ID` | Diagrams | yes | no |
+| `jira` | `JIRA_ARDOQ_WORKSPACE_ID` | Delivery | no | no |
+| `databricks` | `DATABRICKS_ARDOQ_WORKSPACE_ID` | Databricks | no | no |
+| `kubernetes` | `KUBERNETES_ARDOQ_WORKSPACE_ID` | Kubernetes | no | no |
+| `product_reference` | `PRODUCT_REFERENCE_ARDOQ_WORKSPACE_ID` | Product Reference Architectures | no | no |

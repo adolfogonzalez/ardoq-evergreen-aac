@@ -21,6 +21,7 @@ from typing import (
     Union,
 )
 
+from ardoq_sync import source_descriptors
 from ardoq_sync.architecture.c4 import REFERENCE_ID_PATTERN
 from ardoq_sync.canonical.layout import (
     CANONICAL_EXECUTIONS,
@@ -49,54 +50,12 @@ DEFAULT_ARDOQ_ENVIRONMENT_ID: int = 4
 
 # The workspace settings an environment may override as <setting>_<priority>, for an
 # Ardoq organisation whose workspaces have IDs of their own.
-WORKSPACE_ID_SETTINGS: Tuple[str, ...] = (
-    "ARDOQ_WORKSPACE_ID",
-    "ARCHITECTURE_AS_CODE_ARDOQ_WORKSPACE_ID",
-    "AZURE_ARDOQ_WORKSPACE_ID",
-    "AWS_ARDOQ_WORKSPACE_ID",
-    "GCP_ARDOQ_WORKSPACE_ID",
-    "OCI_ARDOQ_WORKSPACE_ID",
-    "VMWARE_ARDOQ_WORKSPACE_ID",
-    "GITHUB_ARDOQ_WORKSPACE_ID",
-    "COLLIBRA_ARDOQ_WORKSPACE_ID",
-    "ACE_ARDOQ_WORKSPACE_ID",
-    "B2BI_ARDOQ_WORKSPACE_ID",
-    "ANSIBLE_ARDOQ_WORKSPACE_ID",
-    "IRIUSRISK_ARDOQ_WORKSPACE_ID",
-    "SERVICENOW_ARDOQ_WORKSPACE_ID",
-    "LUCIDCHART_ARDOQ_WORKSPACE_ID",
-    "JIRA_ARDOQ_WORKSPACE_ID",
-    "DATABRICKS_ARDOQ_WORKSPACE_ID",
-    "KUBERNETES_ARDOQ_WORKSPACE_ID",
-    "PRODUCT_REFERENCE_ARDOQ_WORKSPACE_ID",
-)
+WORKSPACE_ID_SETTINGS: Tuple[str, ...] = source_descriptors.WORKSPACE_SETTINGS
 # The sources that push to the workspace each setting names. Entrio always uses the
 # default workspace; the sources in DEFAULT_WORKSPACE_SOURCES use it when their own
-# setting is empty.
-WORKSPACE_SETTING_SOURCES: Dict[str, Tuple[str, ...]] = {
-    "ARDOQ_WORKSPACE_ID": ("Entrio",),
-    "ARCHITECTURE_AS_CODE_ARDOQ_WORKSPACE_ID": ("ArchitectureAsCode",),
-    "AZURE_ARDOQ_WORKSPACE_ID": ("Azure",),
-    "AWS_ARDOQ_WORKSPACE_ID": ("AWS",),
-    "GCP_ARDOQ_WORKSPACE_ID": ("GCP",),
-    "OCI_ARDOQ_WORKSPACE_ID": ("OCI",),
-    "VMWARE_ARDOQ_WORKSPACE_ID": ("VMware",),
-    "GITHUB_ARDOQ_WORKSPACE_ID": ("GitHub",),
-    "COLLIBRA_ARDOQ_WORKSPACE_ID": ("Collibra",),
-    "ACE_ARDOQ_WORKSPACE_ID": ("IBM_ACE",),
-    "B2BI_ARDOQ_WORKSPACE_ID": ("IBM_B2BI",),
-    "ANSIBLE_ARDOQ_WORKSPACE_ID": ("Ansible",),
-    "IRIUSRISK_ARDOQ_WORKSPACE_ID": ("IriusRisk", "IriusRiskLibrary"),
-    "SERVICENOW_ARDOQ_WORKSPACE_ID": ("ServiceNow",),
-    "LUCIDCHART_ARDOQ_WORKSPACE_ID": ("Lucidchart",),
-    "JIRA_ARDOQ_WORKSPACE_ID": ("Jira",),
-    "DATABRICKS_ARDOQ_WORKSPACE_ID": ("Databricks",),
-    "KUBERNETES_ARDOQ_WORKSPACE_ID": ("Kubernetes",),
-    "PRODUCT_REFERENCE_ARDOQ_WORKSPACE_ID": ("ProductReference",),
-}
-DEFAULT_WORKSPACE_SOURCES = frozenset(
-    {"ArchitectureAsCode", "IriusRisk", "IriusRiskLibrary", "Lucidchart"}
-)
+# setting is empty. Both come from the source descriptors (ADR 0040).
+WORKSPACE_SETTING_SOURCES: Dict[str, Tuple[str, ...]] = source_descriptors.setting_sources()
+DEFAULT_WORKSPACE_SOURCES = source_descriptors.default_workspace_sources()
 DEFAULT_LUCIDCHART_BASE_URL = "https://api.lucid.co"
 # An HMAC key shorter than this is guessable enough to forge evidence with.
 MIN_SIGNING_KEY_LENGTH = 32

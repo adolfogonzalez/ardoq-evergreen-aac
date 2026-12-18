@@ -199,6 +199,7 @@ class CatalogueTest(unittest.TestCase):
             "ardoq_sync.architecture.ardoq_blueprint",
             "ardoq_sync.default_registries",
             "ardoq_sync.csdm",
+            "ardoq_sync.source_descriptors",
             "ardoq_sync.sync.field_model",
             "ardoq_sync.utils.json_types",
         }

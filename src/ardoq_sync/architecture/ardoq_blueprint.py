@@ -48,6 +48,10 @@ from ardoq_sync.default_registries import (
     PRODUCT_TYPE_NAMES,
     ROTATION_POSTURE,
 )
+from ardoq_sync.source_descriptors import (
+    DEFAULT_WORKSPACE_ROLES as DESCRIBED_DEFAULT_WORKSPACE_ROLES,
+)
+from ardoq_sync.source_descriptors import THREAT_INTEL_SOURCE, WORKSPACES, Workspace, sources_of
 
 BLUEPRINT_VERSION = 1
 # Each Ardoq environment by priority: the name the parameter file, the bootstrap
@@ -92,53 +96,22 @@ class WorkspaceRole:
 
 # Threat intelligence is added to every tree whose components name technologies
 # or vulnerabilities, so its types and links land in the architecture, GitHub and
-# ServiceNow workspaces alike.
-_INTEL_SOURCE = "ThreatIntel"
-ROLES: Tuple[WorkspaceRole, ...] = (
-    WorkspaceRole("default", "ARDOQ_WORKSPACE_ID", "Application Portfolio", ("Entrio",)),
-    WorkspaceRole(
-        "architecture",
-        "ARCHITECTURE_AS_CODE_ARDOQ_WORKSPACE_ID",
-        "Architecture",
-        ("ArchitectureAsCode", _INTEL_SOURCE),
-    ),
-    WorkspaceRole("azure", "AZURE_ARDOQ_WORKSPACE_ID", "Azure", ("Azure",)),
-    WorkspaceRole("aws", "AWS_ARDOQ_WORKSPACE_ID", "AWS", ("AWS",)),
-    WorkspaceRole("gcp", "GCP_ARDOQ_WORKSPACE_ID", "GCP", ("GCP",)),
-    WorkspaceRole("oci", "OCI_ARDOQ_WORKSPACE_ID", "OCI", ("OCI",)),
-    WorkspaceRole("vmware", "VMWARE_ARDOQ_WORKSPACE_ID", "VMware", ("VMware",)),
-    WorkspaceRole("github", "GITHUB_ARDOQ_WORKSPACE_ID", "GitHub", ("GitHub", _INTEL_SOURCE)),
-    WorkspaceRole("collibra", "COLLIBRA_ARDOQ_WORKSPACE_ID", "Data Governance", ("Collibra",)),
-    WorkspaceRole("ace", "ACE_ARDOQ_WORKSPACE_ID", "Integration", ("IBM_ACE",)),
-    WorkspaceRole("b2bi", "B2BI_ARDOQ_WORKSPACE_ID", "B2B Integration", ("IBM_B2BI",)),
-    WorkspaceRole("ansible", "ANSIBLE_ARDOQ_WORKSPACE_ID", "Automation", ("Ansible",)),
-    WorkspaceRole(
-        "iriusrisk",
-        "IRIUSRISK_ARDOQ_WORKSPACE_ID",
-        "Threat Models",
-        ("IriusRisk", "IriusRiskLibrary"),
-    ),
-    WorkspaceRole(
-        "servicenow",
-        "SERVICENOW_ARDOQ_WORKSPACE_ID",
-        "ServiceNow CMDB",
-        ("ServiceNow", _INTEL_SOURCE),
-    ),
-    WorkspaceRole("lucidchart", "LUCIDCHART_ARDOQ_WORKSPACE_ID", "Diagrams", ("Lucidchart",)),
-    WorkspaceRole("jira", "JIRA_ARDOQ_WORKSPACE_ID", "Delivery", ("Jira",)),
-    WorkspaceRole("databricks", "DATABRICKS_ARDOQ_WORKSPACE_ID", "Databricks", ("Databricks",)),
-    WorkspaceRole("kubernetes", "KUBERNETES_ARDOQ_WORKSPACE_ID", "Kubernetes", ("Kubernetes",)),
-    WorkspaceRole(
-        "product_reference",
-        "PRODUCT_REFERENCE_ARDOQ_WORKSPACE_ID",
-        "Product Reference Architectures",
-        ("ProductReference",),
-    ),
-)
+# ServiceNow workspaces alike. The roles come from the source descriptors (ADR 0040).
+_INTEL_SOURCE = THREAT_INTEL_SOURCE
+
+
+def _role(workspace: Workspace) -> WorkspaceRole:
+    sources = sources_of(workspace.role)
+    if workspace.threat_intel:
+        sources = (*sources, _INTEL_SOURCE)
+    return WorkspaceRole(workspace.role, workspace.setting, workspace.ardoq_name, sources)
+
+
+ROLES: Tuple[WorkspaceRole, ...] = tuple(_role(w) for w in WORKSPACES)
 ROLE_NAMES: Tuple[str, ...] = tuple(role.role for role in ROLES)
 # The roles whose sources push to the default workspace when their own setting is
 # empty; any other role without a setting has no workspace.
-DEFAULT_WORKSPACE_ROLES: Tuple[str, ...] = ("architecture", "iriusrisk", "lucidchart")
+DEFAULT_WORKSPACE_ROLES: Tuple[str, ...] = DESCRIBED_DEFAULT_WORKSPACE_ROLES
 
 
 def workspace_of(role: str, workspace_ids: Mapping[str, Optional[str]]) -> Optional[str]:

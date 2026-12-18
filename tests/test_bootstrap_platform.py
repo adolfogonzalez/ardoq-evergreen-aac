@@ -1157,6 +1157,8 @@ CATALOGUE_MODULES = (
     "ardoq_sync.architecture.ardoq_use_cases",
     "ardoq_sync.default_registries",
     "ardoq_sync.csdm",
+    # Every source and workspace, described once (ADR 0040).
+    "ardoq_sync.source_descriptors",
     # The mapper's reading of a workspace context, which the judgement shares.
     "ardoq_sync.sync.field_model",
     "ardoq_sync.utils.json_types",

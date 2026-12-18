@@ -370,6 +370,7 @@ behind the gateway and the `sync.read` scope
 | [Decision records](docs/adr/README.md) | Architecture decisions and their consequences |
 | [Non-functional requirements](docs/non_functional_requirements.md) | Performance, reliability, security, data, observability and quality requirements, with where each is enforced |
 | [Testing](docs/testing.md) | Suite layout, security assertions, contract verification |
+| [Adding a source](docs/adding_a_source.md) | The steps to add a source, the judgements to make, and every source and workspace there is, kept true by a test |
 | [Walkthrough](docs/ardoq_sync_walkthrough.md) | End-to-end tour of a sync run |
 | [CHANGELOG](CHANGELOG.md) | Fixes, additions and known limitations |
 | [CONTRIBUTING](CONTRIBUTING.md) | Setup, quality gates, branch and release workflow |
@@ -381,6 +382,7 @@ behind the gateway and the `sync.read` scope
 |---|---|
 | `src/ardoq_sync/settings_sources.py` | Where settings are read from: APIM named values for the sync, the environment for the canonical job |
 | `src/ardoq_sync/engine_settings.py` | Every setting of a run as one immutable value, read from APIM and the JSON registries and passed to what the run builds (ADR 0027) |
+| `src/ardoq_sync/source_descriptors.py` | Every source and every Ardoq workspace, described once; the lists of sources are built from it |
 | `src/ardoq_sync/setting_parsers.py` | The names, defaults and parsers of the engine's settings |
 | `src/ardoq_sync/config.py` | The `Config` facade over the settings in force, for code that is not handed any |
 | `src/ardoq_sync/registries.py` | The JSON registries the sync and the canonical model map with, and their defaults |
