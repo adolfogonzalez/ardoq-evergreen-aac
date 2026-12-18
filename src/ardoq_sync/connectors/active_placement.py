@@ -346,10 +346,9 @@ _ACE_ACTIVE = frozenset({"running", "started"})
 _STANDBY_ROLES = frozenset({"standby", "passive", "dr"})
 
 
-def ace(item: Mapping[str, Any], endpoint_host: str, server_name: object) -> Dict[str, str]:
-    state = _state(
-        (item.get("runState"),), frozenset({"stopped"}), frozenset({"standby"}), _ACE_ACTIVE
-    )
+def ace(run_state: object, endpoint_host: str, server_name: object) -> Dict[str, str]:
+    """``run_state`` is the ``state`` of an ACE resource's ``active`` block."""
+    state = _state((run_state,), frozenset({"stopped"}), frozenset({"standby"}), _ACE_ACTIVE)
     return _placement(state, endpoint_host, server_name)
 
 

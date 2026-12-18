@@ -194,7 +194,7 @@ class TestClose(unittest.TestCase):
         seen_threads: set[int] = set()
         lock = threading.Lock()
 
-        def children_for(url: str, root: bool = False) -> List[Dict[str, str]]:
+        def children_for(url: str, root: bool = False) -> List[Dict[str, Any]]:
             with lock:
                 seen_threads.add(threading.get_ident())
             if url.endswith("/servers"):
@@ -204,7 +204,7 @@ class TestClose(unittest.TestCase):
                 return [{"name": f"{server}-AppA"}, {"name": f"{server}-AppB"}]
             if url.endswith("/messageflows"):
                 app = url.split("/applications/", 1)[1].split("/", 1)[0]
-                return [{"name": f"{app}-Flow1", "runState": "running"}]
+                return [{"name": f"{app}-Flow1", "active": {"state": "running"}}]
             if url.endswith("/nodes"):
                 return [{"name": "In", "type": "HTTPInput"}]
             return []

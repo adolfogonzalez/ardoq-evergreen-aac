@@ -265,7 +265,7 @@ class ExtractorTest(unittest.TestCase):
             ("starting", UNKNOWN),
             (None, UNKNOWN),
         ):
-            found = placement.ace({"runState": run_state}, "ace.example.com", "IS01")
+            found = placement.ace(run_state, "ace.example.com", "IS01")
             self.assertEqual(found["active_state"], expected)
             self.assertEqual(
                 (found["hosting_site"], found["hosting_unit"]), ("ace.example.com", "IS01")
@@ -298,10 +298,10 @@ class ExtractorTest(unittest.TestCase):
         self.assertEqual((named["hosting_site"], named["hosting_unit"]), ("DC-1.5", "web-10-0-0-5"))
         for endpoint in ("10.1.2.3", "::1", "[fd00::2]"):
             with self.subTest(endpoint=endpoint):
-                found = placement.ace({"runState": "running"}, endpoint, "IS01")
+                found = placement.ace("running", endpoint, "IS01")
                 self.assertEqual(found, {"active_state": ACTIVE, "hosting_unit": "IS01"})
         self.assertEqual(
-            placement.ace({"runState": "running"}, "ace.example.com", "172.16.0.9"),
+            placement.ace("running", "ace.example.com", "172.16.0.9"),
             {"active_state": ACTIVE, "hosting_site": "ace.example.com"},
         )
         self.assertEqual(placement.site_and_unit("10.9.8.7", "R1"), {"hosting_unit": "R1"})
@@ -860,11 +860,11 @@ class AceAndAnsibleTest(ConfigSandbox):
         def children_for(url: str, root: bool = False) -> List[Dict[str, Any]]:
             calls.append(url)
             if url.endswith("/servers"):
-                return [{"name": "IS01", "runState": "started"}]
+                return [{"name": "IS01", "active": {"state": "started"}}]
             if url.endswith("/applications"):
-                return [{"name": "App1", "runState": "stopped"}]
+                return [{"name": "App1", "active": {"state": "stopped"}}]
             if url.endswith("/messageflows"):
-                return [{"name": "Flow1", "runState": "running"}, {"name": "Flow2"}]
+                return [{"name": "Flow1", "active": {"state": "running"}}, {"name": "Flow2"}]
             return []
 
         with patch.object(connector, "_fetch_children", children_for):

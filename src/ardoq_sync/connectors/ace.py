@@ -13,7 +13,7 @@ from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import FF_CONNECTOR_IBM_ACE
-from ardoq_sync.utils.json_types import is_json_array
+from ardoq_sync.utils.json_types import is_json_array, is_mapping
 from ardoq_sync.utils.security import (
     PerThreadSession,
     create_session_with_retries,
@@ -29,14 +29,29 @@ DEPTH_APPLICATION = 1
 DEPTH_FLOW = 2
 DEPTH_NODE = 3
 
-# Message node type fragment -> transport protocol reported to Ardoq.
+# A listing gives a child's properties and state only when asked two levels deep.
+LISTING_DEPTH = {"depth": "2"}
+# An integration server lists its REST APIs and services apart from its applications.
+APPLICATION_COLLECTIONS = ("applications", "rest-apis", "services")
+SERVER_STOPPED = "stopped"
+
+# Message node class fragment -> transport protocol reported to Ardoq. The HTTP
+# nodes are the ``ComIbmWS`` classes.
 _PROTOCOL_BY_NODE_TYPE = (
+    ("ComIbmWS", "HTTP/HTTPS"),
     ("HTTP", "HTTP/HTTPS"),
     ("REST", "HTTP/HTTPS"),
     ("SOAP", "SOAP"),
     ("MQ", "MQSuite"),
 )
 DEFAULT_PROTOCOL = "TCP/IP"
+
+
+def run_state(item: Dict[str, Any]) -> Optional[str]:
+    """The state in an ACE resource's ``active`` block, as the node reported it."""
+    active = item.get("active")
+    state = active.get("state") if is_mapping(active) else None
+    return state if isinstance(state, str) and state else None
 
 
 def _dog_tag_fields(extra: Dict[str, Any], item: Dict[str, Any]) -> Dict[str, Any]:
@@ -102,7 +117,7 @@ class ACEConnector(SourceConnector):
         away between the two reads, so it has no children.
         """
         try:
-            resp = self._sessions.get().get(url, timeout=HTTP_TIMEOUT_LONG)
+            resp = self._sessions.get().get(url, params=LISTING_DEPTH, timeout=HTTP_TIMEOUT_LONG)
             if resp.status_code == 404 and not root:
                 self._log.debug("ACE resource is gone (status 404).")
                 return []
@@ -122,6 +137,30 @@ class ACEConnector(SourceConnector):
         """Builds a child URL, percent-encoding the server-supplied name segment."""
         return f"{parent_url}/{quote_path_segment(name, 'ACE child name')}/{collection}"
 
+    def _applications(
+        self, server: Dict[str, Any], server_url: str
+    ) -> List[Tuple[Dict[str, Any], str]]:
+        """A server's applications, REST APIs and services, each with its flows' URL.
+
+        A stopped server answers 503 for its children, so it is not asked.
+        """
+        if run_state(server) == SERVER_STOPPED:
+            return []
+        found: List[Tuple[Dict[str, Any], str]] = []
+        for collection in APPLICATION_COLLECTIONS:
+            listing_url = f"{server_url}/{collection}"
+            for app in self._fetch_children(listing_url):
+                app_name = app.get("name") or "UnknownApp"
+                found.append((app, self._child_url(listing_url, app_name, "messageflows")))
+        return found
+
+    @staticmethod
+    def _node_type(message_node: Dict[str, Any]) -> str:
+        """The node's class where the listing gives it, else the listing's type."""
+        described = message_node.get("descriptiveProperties")
+        class_name = described.get("className") if is_mapping(described) else None
+        return str(class_name or message_node.get("type") or "UnknownType")
+
     @staticmethod
     def _protocol_for(node_type: str) -> str:
         for fragment, protocol in _PROTOCOL_BY_NODE_TYPE:
@@ -140,24 +179,23 @@ class ACEConnector(SourceConnector):
         for server in servers:
             server_name = server.get("name") or "UnknownServer"
             server_id = f"ace-server-{server_name}"
-            apps_url = self._child_url(servers_url, server_name, "applications")
-            server_entries.append((server, server_id, apps_url))
+            server_url = f"{servers_url}/{quote_path_segment(server_name, 'ACE child name')}"
+            server_entries.append((server, server_id, server_url))
 
         apps_by_server = self._sessions.map(
-            lambda entry: self._fetch_children(entry[2]),
+            lambda entry: self._applications(entry[0], entry[2]),
             server_entries,
             MAX_ACE_WORKERS,
             "ace-apps",
         )
 
         app_entries: List[Tuple[int, Dict[str, Any], str, str]] = []
-        for s_idx, ((_, server_id, apps_url), apps) in enumerate(
+        for s_idx, ((_, server_id, _), apps) in enumerate(
             zip(server_entries, apps_by_server, strict=True)
         ):
-            for app in apps:
+            for app, flows_url in apps:
                 app_name = app.get("name") or "UnknownApp"
                 app_id = f"{server_id}-app-{app_name}"
-                flows_url = self._child_url(apps_url, app_name, "messageflows")
                 app_entries.append((s_idx, app, app_id, flows_url))
 
         flows_by_app = self._sessions.map(
@@ -196,7 +234,9 @@ class ACEConnector(SourceConnector):
         placement = self.placement_on()
 
         def placed(item: Dict[str, Any], server_name: object) -> Dict[str, Any]:
-            return dict(active_placement.ace(item, site, server_name)) if placement else {}
+            return (
+                dict(active_placement.ace(run_state(item), site, server_name)) if placement else {}
+            )
 
         nodes: List[ResourceNode] = []
         for s_idx, (server, server_id, _) in enumerate(server_entries):
@@ -236,7 +276,7 @@ class ACEConnector(SourceConnector):
                             resource_type="ACEMessageFlow",
                             extra_fields=_dog_tag_fields(
                                 {
-                                    "deployment_status": flow.get("runState", "UNKNOWN"),
+                                    "deployment_status": run_state(flow) or "UNKNOWN",
                                     **placed(flow, server_name),
                                 },
                                 flow,
@@ -245,7 +285,7 @@ class ACEConnector(SourceConnector):
                     )
                     for message_node in msg_nodes_by_flow[f_idx]:
                         node_name = message_node.get("name") or "UnknownNode"
-                        node_type = str(message_node.get("type") or "UnknownType")
+                        node_type = self._node_type(message_node)
                         nodes.append(
                             ResourceNode(
                                 id=f"{flow_id}-node-{node_name}",

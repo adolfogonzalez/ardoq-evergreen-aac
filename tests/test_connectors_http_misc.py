@@ -280,6 +280,12 @@ class TestACEPathHandling(ConfigSandbox):
             "SOAPRequest": "SOAP",
             "MQOutput": "MQSuite",
             "FileRead": "TCP/IP",
+            # The classes a live node gave; its HTTP nodes are the WS classes.
+            "ComIbmWSInput": "HTTP/HTTPS",
+            "ComIbmWSReply": "HTTP/HTTPS",
+            "ComIbmSOAPInput": "SOAP",
+            "ComIbmMQInput": "MQSuite",
+            "ComIbmCompute": "TCP/IP",
         }
         for node_type, expected in cases.items():
             self.assertEqual(ACEConnector._protocol_for(node_type), expected, node_type)
@@ -310,13 +316,13 @@ class TestACEPathHandling(ConfigSandbox):
         self.assertEqual(self.connector._fetch_children("https://ace/x"), [])
 
     def test_full_hierarchy_is_built(self):
-        def children_for(url: str, root: bool = False) -> List[Dict[str, str]]:
+        def children_for(url: str, root: bool = False) -> List[Dict[str, Any]]:
             if url.endswith("/servers"):
                 return [{"name": "IS1"}]
             if url.endswith("/applications"):
                 return [{"name": "App1"}]
             if url.endswith("/messageflows"):
-                return [{"name": "Flow1", "runState": "running"}]
+                return [{"name": "Flow1", "active": {"state": "running"}}]
             if url.endswith("/nodes"):
                 return [{"name": "In", "type": "HTTPInput"}]
             return []
@@ -328,6 +334,82 @@ class TestACEPathHandling(ConfigSandbox):
         self.assertEqual(flow.extra_fields["deployment_status"], "running")
         node = next(n for n in nodes.values() if n.depth == 3)
         self.assertEqual(node.extra_fields["protocol_type"], "HTTP/HTTPS")
+
+    def test_a_listing_is_read_two_levels_deep(self):
+        # Asked one level deep, a node gives a child's name and nothing of its state.
+        self.session.get.return_value = FakeResponse(payload={"children": []})
+        self.assertEqual(self.connector._fetch_children("https://ace/x"), [])
+        self.assertEqual(self.session.get.call_args.kwargs["params"], {"depth": "2"})
+
+    def live_tree(self) -> Tuple[List[str], Dict[str, Any]]:
+        """The tree of a node that answers as an ACE 12 integration node did."""
+        asked: List[str] = []
+        started = {"isRunning": True, "state": "started"}
+        stopped = {"isRunning": False, "state": "stopped"}
+        listings: Dict[str, List[Dict[str, Any]]] = {
+            "/apiv2/servers": [
+                {"name": "orders", "type": "integrationServer", "active": started},
+                {"name": "spare", "type": "integrationServer", "active": stopped},
+            ],
+            "/apiv2/servers/orders/applications": [
+                {"name": "HelloApp", "type": "application", "active": started}
+            ],
+            "/apiv2/servers/orders/rest-apis": [
+                {"name": "CustomerDatabaseV1", "type": "restApi", "active": started}
+            ],
+            "/apiv2/servers/orders/services": [
+                {"name": "TemperatureConverter", "type": "service", "active": stopped}
+            ],
+            "/apiv2/servers/orders/applications/HelloApp/messageflows": [
+                {"name": "HelloFlow", "type": "messageFlow", "active": stopped}
+            ],
+            "/apiv2/servers/orders/rest-apis/CustomerDatabaseV1/messageflows": [
+                {"name": "gen.CustomerDatabaseV1", "type": "messageFlow", "active": started}
+            ],
+            "/apiv2/servers/orders/applications/HelloApp/messageflows/HelloFlow/nodes": [
+                {
+                    "name": "HTTP Input",
+                    "type": "node",
+                    "properties": {"type": "Node"},
+                    "descriptiveProperties": {"className": "ComIbmWSInput"},
+                },
+                {"name": "Compute", "type": "node"},
+            ],
+        }
+
+        def children_for(url: str, root: bool = False) -> List[Dict[str, Any]]:
+            path = url.removeprefix("https://ace.example.com")
+            asked.append(path)
+            return listings.get(path, [])
+
+        self.connector._fetch_children = children_for
+        return asked, {n.id: n for n in self.connector.fetch_resource_tree()}
+
+    def test_rest_apis_and_services_are_read_beside_applications(self):
+        _, nodes = self.live_tree()
+        applications = sorted(n.name for n in nodes.values() if n.resource_type == "ACEApplication")
+        self.assertEqual(applications, ["CustomerDatabaseV1", "HelloApp", "TemperatureConverter"])
+        flow = nodes["ace-server-orders-app-CustomerDatabaseV1-flow-gen.CustomerDatabaseV1"]
+        self.assertEqual(flow.parent_id, "ace-server-orders-app-CustomerDatabaseV1")
+        self.assertEqual(flow.extra_fields["deployment_status"], "started")
+        stopped = nodes["ace-server-orders-app-HelloApp-flow-HelloFlow"]
+        self.assertEqual(stopped.extra_fields["deployment_status"], "stopped")
+
+    def test_a_stopped_server_is_not_asked_for_its_children(self):
+        # It answers 503 for them, which would fail the whole source.
+        asked, nodes = self.live_tree()
+        self.assertIn("ace-server-spare", nodes)
+        self.assertEqual([path for path in asked if "/spare" in path], [])
+
+    def test_a_node_takes_its_class_where_the_listing_gives_it(self):
+        _, nodes = self.live_tree()
+        flow_id = "ace-server-orders-app-HelloApp-flow-HelloFlow"
+        http = nodes[f"{flow_id}-node-HTTP Input"].extra_fields
+        self.assertEqual(
+            (http["original_node_type"], http["protocol_type"]), ("ComIbmWSInput", "HTTP/HTTPS")
+        )
+        bare = nodes[f"{flow_id}-node-Compute"].extra_fields
+        self.assertEqual((bare["original_node_type"], bare["protocol_type"]), ("node", "TCP/IP"))
 
 
 class TestCollibraLineage(ConfigSandbox):

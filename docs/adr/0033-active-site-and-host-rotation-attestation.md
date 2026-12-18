@@ -712,3 +712,20 @@ Still not verified: a recorded rotation over live records, an AWS replica in
 another region, vCenter, IBM ACE, an Ardoq tenant, the words a provider returns
 for a transitional state, and a deployment whose canonical stage is a volume
 of its own.
+
+## Eleventh note, 2026-12-18
+
+The ACE source was run against an integration node of IBM App Connect
+Enterprise for Developers 12.0.4.0 with three integration servers, one of them
+stopped, and one stopped application and message flow.
+
+- A listing gives a child's state only when asked two levels deep (`depth=2`),
+  in the `state` of its `active` block: `started` or `stopped`. The node
+  returned no `runState`, which the source read until now, so every state had
+  read as unknown. The source now reads `active.state`.
+- A started server, application and flow read as active and a stopped one as
+  stopped, each with its integration server as hosting unit.
+- A stopped server answers 503 for its children; the source no longer asks it.
+
+Still not verified for IBM ACE: a state other than `started` and `stopped`,
+ACE 11, and a standalone integration server.
