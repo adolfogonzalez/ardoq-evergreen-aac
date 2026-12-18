@@ -6,6 +6,8 @@ import re
 import unittest
 from pathlib import Path
 
+import conftest
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 PYPROJECT = REPO_ROOT / "pyproject.toml"
@@ -42,7 +44,7 @@ class CiWorkflowTest(unittest.TestCase):
             "ruff format --check src tests scripts",
             "mypy",
             "pyright",
-            "--cov-fail-under=90",
+            "coverage report --fail-under=90",
             "ardoq_sync.architecture.policy_engine",
             "ardoq_sync.architecture.diagrams",
             "ardoq_sync.architecture.pr_policy",
@@ -98,18 +100,24 @@ class CiWorkflowTest(unittest.TestCase):
         return found.group(1)
 
     def test_the_coverage_floor_is_the_one_the_package_configures(self):
-        floors = set(re.findall(r"--cov-fail-under=(\d+)", self.text))
+        floors = set(re.findall(r"--fail-under=(\d+)", self.text))
         configured = re.search(r"(?m)^fail_under = (\d+)$", PYPROJECT.read_text(encoding="utf-8"))
         assert configured is not None
         self.assertEqual(floors, {configured.group(1)})
         self.assertGreaterEqual(int(configured.group(1)), 90)
         floor = configured.group(1)
-        # The whole package measured, and a shortfall failing the step.
-        self.assertEqual(
-            self.step("Test"),
-            "        run: pytest -v --cov=ardoq_sync --cov-report=term "
-            f"--cov-fail-under={floor}\n\n",
+        # Each runner measures the share of the tests it ran, and the coverage job
+        # adds the shares up: the whole package measured, a shortfall failing it.
+        self.assertIn("          coverage run -m pytest -v\n", self.step("Test"))
+        self.assertTrue(
+            self.step("Coverage").startswith(
+                "        run: |\n"
+                "          coverage combine coverage-data\n"
+                f"          coverage report --fail-under={floor}\n\n"
+            )
         )
+        coverage_job = self.text[self.text.index("\n  coverage:\n") :].split("\n  # ", 1)[0]
+        self.assertIn("    needs: test\n", coverage_job)
         # Every other place that states the number.
         for path, statement in (
             ("CONTRIBUTING.md", f"The floor is {floor}%."),
@@ -122,6 +130,38 @@ class CiWorkflowTest(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 self.assertIn(statement, (REPO_ROOT / path).read_text(encoding="utf-8"))
+
+    def test_a_pull_request_splits_its_tests_and_every_other_run_takes_them_whole(self):
+        shards = re.findall(r"(?m)^        shard: (.+)$", self.text)
+        self.assertTrue(shards)
+        for value in shards:
+            with self.subTest(shard=value):
+                self.assertEqual(
+                    value,
+                    "${{ fromJSON(github.event_name == 'pull_request' && "
+                    """'["1/4", "2/4", "3/4", "4/4"]' || '["1/1"]') }}""",
+                )
+        test = self.step("Test")
+        self.assertIn("          TEST_SHARD: ${{ matrix.shard }}\n", test)
+        # One data file a runner, in a folder the next step uploads.
+        self.assertIn(
+            "          COVERAGE_FILE: coverage-data/.coverage.${{ strategy.job-index }}\n", test
+        )
+        self.assertIn("          path: coverage-data/\n", self.text)
+        self.assertIn("          include-hidden-files: true\n", self.text)
+        self.assertIn("          pattern: coverage-${{ matrix.python-version }}-*\n", self.text)
+
+    def test_the_shares_are_the_whole_suite_and_no_two_overlap(self):
+        modules = [f"tests/test_{name}.py" for name in "hgfedcba"] + ["tests/test_a.py"]
+        shares = [conftest.modules_of_shard(modules, index, 3) for index in (1, 2, 3)]
+        self.assertEqual(sorted(m for share in shares for m in share), sorted(set(modules)))
+        self.assertEqual(shares[0], ["tests/test_a.py", "tests/test_d.py", "tests/test_g.py"])
+        self.assertEqual(conftest.modules_of_shard(modules, 1, 1), sorted(set(modules)))
+        self.assertEqual(conftest.shard_of(" 2/4 "), (2, 4))
+        for value in ("", "2", "0/4", "5/4", "a/4", "2/b", "1/65", "-1/4", "1/4/2"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    conftest.shard_of(value)
 
     def test_the_wheel_is_built_before_it_is_smoke_tested(self):
         build = self.text.index("python -m build --sdist --wheel")

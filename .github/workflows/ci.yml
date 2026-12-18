@@ -23,6 +23,9 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.12", "3.13", "3.14"]
+        # A pull request waits for this job, so its tests are split across four
+        # runners; any other run takes them whole.
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '["1/4", "2/4", "3/4", "4/4"]' || '["1/1"]') }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -54,15 +57,31 @@ jobs:
 
       # pyproject.toml applies the strict flag set to the package.
       - name: Type check
+        if: startsWith(matrix.shard, '1/')
         run: mypy
 
       # Pylance's engine at the strict level [tool.pyright] sets, over src, tests and scripts.
       - name: Type check (pyright)
+        if: startsWith(matrix.shard, '1/')
         run: pyright
 
-      # The live contract module is skipped: it needs a real Ardoq instance.
+      # The live contract module is skipped: it needs a real Ardoq instance. Each
+      # runner measures its own share; the coverage job adds them up.
       - name: Test
-        run: pytest -v --cov=ardoq_sync --cov-report=term --cov-fail-under=90
+        env:
+          TEST_SHARD: ${{ matrix.shard }}
+          COVERAGE_FILE: coverage-data/.coverage.${{ strategy.job-index }}
+        run: |
+          mkdir -p coverage-data
+          coverage run -m pytest -v
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coverage-${{ matrix.python-version }}-${{ strategy.job-index }}
+          path: coverage-data/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Build sdist and wheel
         run: python -m build --sdist --wheel
@@ -188,6 +207,40 @@ jobs:
             python -m ardoq_sync.intel.exposure_check "$manifest" --snapshot "$snapshot_path" \
               --fail-on exploited
           done
+
+  # The whole suite's line coverage, added up from every runner's share of it.
+  coverage:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13", "3.14"]
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e '.[dev]'
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: coverage-${{ matrix.python-version }}-*
+          path: coverage-data
+          merge-multiple: true
+
+      - name: Coverage
+        run: |
+          coverage combine coverage-data
+          coverage report --fail-under=90
 
   # Formats and validates infra/terraform against the locked providers. No
   # backend and no credentials: nothing is planned or applied here.
