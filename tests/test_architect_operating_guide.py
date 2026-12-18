@@ -129,7 +129,7 @@ class GuideFileTest(unittest.TestCase):
 class WorkspacesAndEnvironmentsTest(unittest.TestCase):
     def test_every_workspace_and_named_value_has_its_row(self) -> None:
         workspaces = list(field_specs.WORKSPACES)
-        self.assertEqual(len(workspaces), 17)
+        self.assertEqual(len(workspaces), 18)
         ownership = section(guide(), "### 3.1 Ownership and source of truth")
         metamodels = section(guide(), "### 3.2 CSDM 5.0 classes and workspace metamodels")
         for key, named_value, _ in workspaces:
@@ -154,7 +154,7 @@ class WorkspacesAndEnvironmentsTest(unittest.TestCase):
         connectors = [
             value for name, value in vars(feature_flags).items() if name.startswith("FF_CONNECTOR_")
         ]
-        self.assertEqual(len(connectors), 17)
+        self.assertEqual(len(connectors), 18)
         for flag in (*connectors, *LINK_FLAGS, *SYNC_FLAGS):
             with self.subTest(flag=flag):
                 self.assertIn(f"`{flag}`", guide())

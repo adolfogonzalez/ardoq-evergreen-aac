@@ -227,6 +227,16 @@ class TestClassification(unittest.TestCase):
                 node("c", "IriusRisk", 1, "IriusRiskComponent"),
                 "product-iriusrisk-component",
             ),
+            "kubernetes cluster": (node("k", "Kubernetes", 0, "KubernetesCluster"), None),
+            "kubernetes namespace": (node("n", "Kubernetes", 1, "KubernetesNamespace"), None),
+            "kubernetes deployment": (
+                node("d", "Kubernetes", 2, "KubernetesDeployment"),
+                "product-kubernetes-deployment",
+            ),
+            "kubernetes ingress": (
+                node("i", "Kubernetes", 2, "KubernetesIngress"),
+                "product-kubernetes-ingress",
+            ),
         }
         for label, (record, expected) in cases.items():
             with self.subTest(label):

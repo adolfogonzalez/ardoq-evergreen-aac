@@ -128,6 +128,7 @@ SECTIONS: Tuple[Section, ...] = (
     Section("lucidchart", "Lucidchart source", ("sources", "lucidchart"), True),
     Section("jira", "Jira source", ("sources", "jira"), True),
     Section("databricks_source", "Databricks source", ("sources", "databricks"), True),
+    Section("kubernetes_source", "Kubernetes source", ("sources", "kubernetes"), True),
     Section("architecture", "Architecture-as-code source", ("sources", "architectureAsCode"), True),
     Section("gti", "Google Threat Intelligence", ("threatIntel", "gti"), True),
     Section("sentinel", "Microsoft Sentinel", ("threatIntel", "sentinel"), True),
@@ -194,6 +195,7 @@ WORKSPACES: Tuple[Tuple[str, str, str], ...] = (
     ("lucidchart", "LUCIDCHART_ARDOQ_WORKSPACE_ID", "Lucidchart"),
     ("jira", "JIRA_ARDOQ_WORKSPACE_ID", "Jira"),
     ("databricks", "DATABRICKS_ARDOQ_WORKSPACE_ID", "Databricks"),
+    ("kubernetes", "KUBERNETES_ARDOQ_WORKSPACE_ID", "Kubernetes"),
 )
 
 

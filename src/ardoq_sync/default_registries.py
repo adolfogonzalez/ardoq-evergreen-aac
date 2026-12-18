@@ -189,6 +189,19 @@ _DATABRICKS: Dict[str, str] = {
     "Databricks_2": INFRASTRUCTURE_CI,
 }
 
+# A cluster, its namespaces, then the workloads each runs and how they are reached
+# (ADR 0036).
+_KUBERNETES: Dict[str, str] = {
+    "Kubernetes_KubernetesCluster_0": "Kubernetes Cluster",
+    "Kubernetes_KubernetesNamespace_1": "Namespace",
+    **{
+        f"Kubernetes_Kubernetes{kind}_2": "Workload"
+        for kind in ("Deployment", "StatefulSet", "DaemonSet", "CronJob")
+    },
+    "Kubernetes_KubernetesService_2": "Service Endpoint",
+    "Kubernetes_KubernetesIngress_2": "Ingress",
+}
+
 # Keys are tried as the mapper builds them: <source>_<type>_<depth>, then for a C4
 # element <source>_<level>_<depth> and <source>_<level>, then <source>_<depth>,
 # then <source>_<type>. A key no node produces maps nothing.
@@ -203,6 +216,7 @@ DEFAULT_TYPE_REGISTRY: Dict[str, str] = {
     **_LUCIDCHART,
     **_JIRA,
     **_DATABRICKS,
+    **_KUBERNETES,
 }
 
 # The IriusRisk knowledge base was mapped under the project source before it had a
@@ -260,6 +274,14 @@ DOG_TAGGED_TYPES: Mapping[str, FrozenSet[str]] = {
     "Lucidchart": frozenset(),
     "Jira": frozenset(),
     "Databricks": frozenset(),
+    "Kubernetes": frozenset(
+        {
+            "KubernetesDeployment",
+            "KubernetesStatefulSet",
+            "KubernetesDaemonSet",
+            "KubernetesCronJob",
+        }
+    ),
 }
 
 # A node's extra field listing the posture fields its tree's posture step could

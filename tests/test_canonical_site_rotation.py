@@ -111,7 +111,8 @@ class TestTheAttributes(unittest.TestCase):
                     self.assertEqual(types[name], expected)
 
     def test_each_attribute_has_its_default_precedence(self) -> None:
-        discovering = ["Azure", "AWS", "GCP", "OCI", "VMware", "Ansible", "IBM_ACE", "ServiceNow"]
+        discovering = ["Azure", "AWS", "GCP", "OCI", "VMware", "Kubernetes", "Ansible", "IBM_ACE"]
+        discovering.append("ServiceNow")
         self.assertEqual(list(rotation.PLACEMENT_SOURCES), discovering)
         for name in rotation.PLACEMENT_ATTRIBUTES:
             with self.subTest(attribute=name):
@@ -128,7 +129,7 @@ class TestTheAttributes(unittest.TestCase):
         self.assertEqual(
             DEFAULTS["region"][:-1],
             ["Azure", "AWS", "GCP", "OCI", "VMware", "Ansible", "IBM_ACE", "IBM_B2BI"]
-            + ["ArchitectureAsCode"],
+            + ["ArchitectureAsCode", "Kubernetes"],
         )
         rule = PLAN.rule("region")
         both = snapshot_row(

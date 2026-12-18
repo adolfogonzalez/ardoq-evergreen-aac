@@ -1,0 +1,139 @@
+# A small, typical application: a web Deployment behind a Service and an
+# Ingress, a StatefulSet for its store and a CronJob, in a namespace that
+# carries the dog-tag and the owner for all of them. The CronJob is suspended,
+# so it never runs.
+#
+#   kubectl apply -f app.yaml
+#   kubectl delete -f app.yaml
+apiVersion: v1
+kind: List
+items:
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: sample-estate
+      labels:
+        dog-tag: APM10001
+      annotations:
+        owner: owner@example.com
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+      namespace: sample-estate
+      labels:
+        app.kubernetes.io/name: web
+        app.kubernetes.io/part-of: sample-estate
+        app.kubernetes.io/component: frontend
+    spec:
+      replicas: 1
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: web
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: web
+        spec:
+          containers:
+            - name: web
+              image: public.ecr.aws/nginx/nginx:stable
+              ports:
+                - containerPort: 80
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 16Mi
+                limits:
+                  memory: 64Mi
+  - apiVersion: v1
+    kind: Service
+    metadata:
+      name: web
+      namespace: sample-estate
+    spec:
+      selector:
+        app.kubernetes.io/name: web
+      ports:
+        - port: 80
+          targetPort: 80
+  - apiVersion: networking.k8s.io/v1
+    kind: Ingress
+    metadata:
+      name: edge
+      namespace: sample-estate
+    spec:
+      ingressClassName: nginx
+      rules:
+        - host: sample-estate.example.com
+          http:
+            paths:
+              - path: /
+                pathType: Prefix
+                backend:
+                  service:
+                    name: web
+                    port:
+                      number: 80
+  - apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: store
+      namespace: sample-estate
+      labels:
+        app.kubernetes.io/name: store
+        app.kubernetes.io/part-of: sample-estate
+        app.kubernetes.io/component: cache
+    spec:
+      serviceName: store
+      replicas: 1
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: store
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: store
+        spec:
+          containers:
+            - name: store
+              image: public.ecr.aws/docker/library/redis:7-alpine
+              ports:
+                - containerPort: 6379
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 16Mi
+                limits:
+                  memory: 64Mi
+  - apiVersion: v1
+    kind: Service
+    metadata:
+      name: store
+      namespace: sample-estate
+    spec:
+      clusterIP: None
+      selector:
+        app.kubernetes.io/name: store
+      ports:
+        - port: 6379
+  - apiVersion: batch/v1
+    kind: CronJob
+    metadata:
+      name: report
+      namespace: sample-estate
+      labels:
+        app.kubernetes.io/name: report
+        app.kubernetes.io/part-of: sample-estate
+    spec:
+      schedule: "0 6 * * *"
+      suspend: true
+      jobTemplate:
+        spec:
+          template:
+            spec:
+              restartPolicy: Never
+              containers:
+                - name: report
+                  image: public.ecr.aws/docker/library/busybox:stable
+                  command: ["true"]

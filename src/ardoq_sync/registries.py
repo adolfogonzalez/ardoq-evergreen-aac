@@ -48,13 +48,14 @@ _NAMING_PRECEDENCE = (
     "Ansible",
     *_CLOUDS,
     "Databricks",
+    "Kubernetes",
     "Jira",
     "Lucidchart",
 )
 _PHYSICAL_PRECEDENCE = (*_CLOUDS, "Ansible", "IBM_ACE", "IBM_B2BI", "ArchitectureAsCode")
 # Who may say where a workload is active: what discovers it, then the CMDB. Never
 # the declared architecture, which states what should be (ADR 0033).
-_PLACEMENT_PRECEDENCE = (*_CLOUDS, "Ansible", "IBM_ACE", "ServiceNow")
+_PLACEMENT_PRECEDENCE = (*_CLOUDS, "Kubernetes", "Ansible", "IBM_ACE", "ServiceNow")
 _DECLARED_ONLY = ("ArchitectureAsCode",)
 _DOG_TAG_PRECEDENCE = (
     "ServiceNow",
@@ -62,6 +63,7 @@ _DOG_TAG_PRECEDENCE = (
     "Entrio",
     "GitHub",
     *_CLOUDS,
+    "Kubernetes",
     "Ansible",
     "Collibra",
     "IBM_ACE",
@@ -78,6 +80,7 @@ _SURVIVORSHIP_DEFAULTS: Dict[str, Tuple[str, ...]] = {
     "entity_type": _PHYSICAL_PRECEDENCE
     + (
         "Databricks",
+        "Kubernetes",
         "ServiceNow",
         "GitHub",
         "Collibra",
@@ -89,7 +92,7 @@ _SURVIVORSHIP_DEFAULTS: Dict[str, Tuple[str, ...]] = {
     # A drawing's C4 level only where the declared model has none.
     "c4_level": ("ArchitectureAsCode", "Lucidchart"),
     # The CMDB last, and only with the site it records for rotation (ADR 0033).
-    "region": (*_PHYSICAL_PRECEDENCE, "ServiceNow"),
+    "region": (*_PHYSICAL_PRECEDENCE, "Kubernetes", "ServiceNow"),
     # The clouds last: a resource's Owner tag names it only when nothing else does.
     "owner_email": (
         "ArchitectureAsCode",
@@ -99,6 +102,7 @@ _SURVIVORSHIP_DEFAULTS: Dict[str, Tuple[str, ...]] = {
         "GitHub",
         *_CLOUDS,
         "Databricks",
+        "Kubernetes",
         "Jira",
         "Lucidchart",
     ),

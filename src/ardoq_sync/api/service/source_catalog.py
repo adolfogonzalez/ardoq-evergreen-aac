@@ -129,6 +129,14 @@ SOURCES: List[Dict[str, str]] = [
         "feature_flag": "connector.databricks.enabled",
     },
     {
+        "id": "kubernetes",
+        "source_name": "Kubernetes",
+        "display_name": "Kubernetes",
+        "kind": "container_platform",
+        "sync_mode": "model_tree",
+        "feature_flag": "connector.kubernetes.enabled",
+    },
+    {
         "id": "jira",
         "source_name": "Jira",
         "display_name": "Jira",

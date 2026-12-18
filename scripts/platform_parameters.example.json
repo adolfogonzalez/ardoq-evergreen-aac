@@ -74,7 +74,8 @@
       "servicenow": "e2f3a4b5c6d7e8f9a0b1c2d3",
       "lucidchart": "f3a4b5c6d7e8f9a0b1c2d3e4",
       "jira": "a4b5c6d7e8f9a0b1c2d3e4f5",
-      "databricks": "b5c6d7e8f9a0b1c2d3e4f5a6"
+      "databricks": "b5c6d7e8f9a0b1c2d3e4f5a6",
+      "kubernetes": "c6d7e8f9a0b1c2d3e4f5a6b7"
     },
     "componentTypeId": "p1234567890abcdef",
     "fallbackComponentTypeId": "p0fedcba987654321",
@@ -95,7 +96,7 @@
       "servicenowDogTagTechProductLink": 13
     },
     "readiness": {
-      "$comment": "Optional (ADR 0031). The names --export-ardoq-blueprint writes, --discover-ardoq matches workspaces by and --audit-ardoq-readiness looks for. workspaceNames.<role> replaces a workspace's expected name for one of the seventeen roles of ardoq.workspaces; omit a role to keep the blueprint's name. expectedReports replaces the blueprint's report names (fourteen, and one more for each ServiceNow product report wanted) and is deployed as the ARDOQ_EXPECTED_REPORTS named value the engine's readiness check reads; omit it to keep the blueprint's. A listed blueprint name keeps its use cases; any other name is required and under no use case. servicenowProducts lists the products whose flags are on (ham, sam and vr of ADR 0032; rotation, the site rotation attestation of ADR 0033), so the export and the audit want the types, fields, use cases (UC-15 with ham or sam, UC-16 with vr, UC-17 with rotation) and reports they add, as the engine's check does from the flags themselves; omit it while none is on. Names only: no ID, URL or secret.",
+      "$comment": "Optional (ADR 0031). The names --export-ardoq-blueprint writes, --discover-ardoq matches workspaces by and --audit-ardoq-readiness looks for. workspaceNames.<role> replaces a workspace's expected name for one of the eighteen roles of ardoq.workspaces; omit a role to keep the blueprint's name. expectedReports replaces the blueprint's report names (fourteen, and one more for each ServiceNow product report wanted) and is deployed as the ARDOQ_EXPECTED_REPORTS named value the engine's readiness check reads; omit it to keep the blueprint's. A listed blueprint name keeps its use cases; any other name is required and under no use case. servicenowProducts lists the products whose flags are on (ham, sam and vr of ADR 0032; rotation, the site rotation attestation of ADR 0033), so the export and the audit want the types, fields, use cases (UC-15 with ham or sam, UC-16 with vr, UC-17 with rotation) and reports they add, as the engine's check does from the flags themselves; omit it while none is on. Names only: no ID, URL or secret.",
       "workspaceNames": {
         "lucidchart": "Diagrams"
       }
@@ -326,6 +327,12 @@
       "clientId": "0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d",
       "clientSecret": {
         "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/databricks-source-client-secret"
+      }
+    },
+    "kubernetes": {
+      "$comment": "The applications running in one or more Kubernetes clusters of any flavour, built by hand or managed (AKS, EKS, GKE, OKE): namespaces, Deployments, StatefulSets, DaemonSets, CronJobs, Services and Ingresses (ADR 0036). clusters is one Key Vault secret holding a JSON array with an object for each cluster: name (lower-case letters, digits and hyphens), server (the https address of its API server), token (the bearer token of a service account that may only get and list) and, where the API server's certificate is signed by the cluster's own authority, caCertificate (PEM, or its base64 as a kubeconfig holds it); excludeNamespaces optionally lists namespaces to leave out. A Key Vault secret holds 25 KB, about seven clusters with their certificates.",
+      "clusters": {
+        "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/kubernetes-clusters"
       }
     },
     "architectureAsCode": {

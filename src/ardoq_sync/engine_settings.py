@@ -116,6 +116,8 @@ _OPTIONAL_TEXT: Tuple[str, ...] = (
     "DATABRICKS_SOURCE_CLIENT_ID",
     "DATABRICKS_SOURCE_CLIENT_SECRET",
     "DATABRICKS_ARDOQ_WORKSPACE_ID",
+    "KUBERNETES_CLUSTERS",
+    "KUBERNETES_ARDOQ_WORKSPACE_ID",
     "IRIUSRISK_API_TOKEN",
     "IRIUSRISK_ARDOQ_WORKSPACE_ID",
     "GTI_API_KEY",
@@ -296,6 +298,12 @@ class EngineSettings:
     databricks_source_client_id: Optional[str] = None
     databricks_source_client_secret: Optional[str] = field(default=None, repr=False)
     databricks_ardoq_workspace_id: Optional[str] = None
+
+    # The Kubernetes clusters read as a source: a JSON array naming each cluster,
+    # its API server, a read-only service account's token and the certificate
+    # authority of the server's certificate (ADR 0036).
+    kubernetes_clusters: Optional[str] = field(default=None, repr=False)
+    kubernetes_ardoq_workspace_id: Optional[str] = None
 
     hmac_salt_key: Optional[str] = field(default=None, repr=False)
     # Signs the canonical model's evidence when the sync runs its tasks; the canonical

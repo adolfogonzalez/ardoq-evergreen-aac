@@ -41,6 +41,7 @@ decision supersedes an earlier one rather than editing it.
 | [0033](0033-active-site-and-host-rotation-attestation.md) | Record where each application is active and keep signed proof that it rotated | Accepted; notes 2026-12-07, 2026-12-08 |
 | [0034](0034-jira-connector.md) | Read Jira projects and epics as work on the estate, tied to an application by a label | Accepted |
 | [0035](0035-databricks-on-any-cloud.md) | Sign in to a Databricks workspace on any cloud, and read a workspace as a source | Accepted |
+| [0036](0036-kubernetes-applications-as-a-source.md) | Read the applications of a Kubernetes cluster of any flavour as a source | Accepted |
 
 New records copy the structure of 0001 and take the next number. A correction
 that does not change a decision is added as a dated note at the end of the

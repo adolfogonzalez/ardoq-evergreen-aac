@@ -27,7 +27,15 @@ from ardoq_sync.architecture.technology_products import (
 )
 from ardoq_sync.canonical.survivorship import COST_CENTER_KEYS, TBM_CARRIERS, TBM_FIELDS
 from ardoq_sync.config import Config
-from ardoq_sync.connectors import aws, github, iriusrisk, lucidchart, servicenow, vmware
+from ardoq_sync.connectors import (
+    aws,
+    github,
+    iriusrisk,
+    kubernetes,
+    lucidchart,
+    servicenow,
+    vmware,
+)
 from ardoq_sync.csdm import CSDM_CLASS_DOMAINS, SERVICENOW_RESOURCE_TYPES, servicenow_csdm_class
 from ardoq_sync.default_registries import (
     ATTRIBUTE_SYNONYMS,
@@ -119,6 +127,9 @@ CLOSED: List[Tuple[str, str, int, Optional[str]]] = [
     (servicenow.SOURCE_NAME, servicenow.INSTANCE_TYPE, 0, None),
     (servicenow.SOURCE_NAME, servicenow.GROUP_TYPE, 1, None),
     *((servicenow.SOURCE_NAME, name, 2, None) for name in SERVICENOW_RESOURCE_TYPES),
+    (kubernetes.SOURCE_NAME, kubernetes.CLUSTER_TYPE, 0, None),
+    (kubernetes.SOURCE_NAME, kubernetes.NAMESPACE_TYPE, 1, None),
+    *((kubernetes.SOURCE_NAME, kind.resource_type, 2, None) for kind in kubernetes.KINDS),
     (lucidchart.SOURCE_NAME, lucidchart.DOCUMENT_TYPE, 0, None),
     (lucidchart.SOURCE_NAME, lucidchart.PAGE_TYPE, 1, None),
     *(

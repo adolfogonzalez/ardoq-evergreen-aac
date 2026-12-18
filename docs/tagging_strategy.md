@@ -76,6 +76,7 @@ differently.
 | ServiceNow | The Business Application's and Technology Product's own number, a `u_dog_tag` field on a CI, or a key value | `u_dog_tag` = `APM10001, TRMP20001` | The application's own key is its dog-tag; a CI names the application it serves. |
 | Lucidchart | A shape's custom data | `dogTagApm` = `APM10001`, `dogTagTrmp` = `TRMP20001` | Written by the generated diagrams. |
 | Databricks | A catalog's or a schema's properties; a warehouse's, cluster's, job's or endpoint's tags | `dog-tag` = `APM10001, TRMP20001` | Read as a cloud's tags are. |
+| Kubernetes | A resource's labels, or its annotations; its namespace's where it has none | The label `dog-tag: APM10001`; the annotation `owner: owner@example.com` | A label's value holds no comma or `@`, so two keys go in the `dog-tag` annotation and the owner in an annotation. A namespace's dog-tag and owner are those of everything in it that states none. |
 | Jira | An epic's labels | The labels `dog-tag-apm10001` and `dog-tag-trmp20001` | A label holds no space, and one key. A project carries the keys of all its epics. |
 | Architecture as code | The manifest | The element's dog-tag | Declared, never discovered. |
 

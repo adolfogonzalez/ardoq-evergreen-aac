@@ -79,6 +79,22 @@ GITHUB_TOKEN="$(gh auth token)" terraform apply -var organisation=<organisation>
 GITHUB_TOKEN="$(gh auth token)" terraform destroy -var organisation=<organisation>
 ```
 
+### Kubernetes
+
+Any cluster, of any flavour. `reader.yaml` declares the read-only service
+account the connector signs in as, with its token; `app.yaml` declares the
+estate in the namespace `sample-estate`. The Ingress names the class `nginx`
+and needs no controller to be read.
+
+```bash
+kubectl apply -f reader.yaml -f app.yaml
+kubectl delete -f app.yaml -f reader.yaml
+```
+
+The cluster's entry in `KUBERNETES_CLUSTERS` takes the token and the
+certificate authority of the Secret `ardoq-sync-reader-token` in the namespace
+`ardoq-sync-reader`, and the server's address from the cluster.
+
 ## Check
 
 Wait a few minutes after creating an estate: GCP's asset index and OCI's
@@ -91,7 +107,8 @@ ARDOQ_LIVE_ESTATE_AWS=sample-estate python -m pytest tests/test_live_estates.py 
 ```
 
 The variables are `ARDOQ_LIVE_ESTATE_AWS`, `ARDOQ_LIVE_ESTATE_AZURE`,
-`ARDOQ_LIVE_ESTATE_GCP`, `ARDOQ_LIVE_ESTATE_OCI` and `ARDOQ_LIVE_ESTATE_GITHUB`;
+`ARDOQ_LIVE_ESTATE_GCP`, `ARDOQ_LIVE_ESTATE_OCI`, `ARDOQ_LIVE_ESTATE_GITHUB` and
+`ARDOQ_LIVE_ESTATE_KUBERNETES`;
 each estate's check is skipped without its own.
 
 ## What the manifests record

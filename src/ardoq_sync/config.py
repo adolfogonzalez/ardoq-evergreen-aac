@@ -208,6 +208,9 @@ class Config(metaclass=_SettingsFacade):
     DATABRICKS_SOURCE_CLIENT_SECRET: Optional[str]
     DATABRICKS_ARDOQ_WORKSPACE_ID: Optional[str]
 
+    KUBERNETES_CLUSTERS: Optional[str]
+    KUBERNETES_ARDOQ_WORKSPACE_ID: Optional[str]
+
     HMAC_SALT_KEY: Optional[str]
     CANONICAL_EVIDENCE_SIGNING_KEY: Optional[str]
 

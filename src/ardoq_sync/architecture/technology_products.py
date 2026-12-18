@@ -47,6 +47,7 @@ VENDORS: Mapping[str, str] = {
     "OCI": "Oracle Cloud Infrastructure",
     "VMware": "VMware",
     "Ansible": "Red Hat Ansible",
+    "Kubernetes": "Kubernetes",
     "IBM_ACE": "IBM",
     "IBM_B2BI": "IBM",
     "GitHub": "GitHub",
@@ -59,7 +60,9 @@ NON_PRODUCT_SOURCES = frozenset(
     {"ArchitectureAsCode", "IriusRiskLibrary", "Entrio", "Lucidchart", "Jira"}
 )
 # Sources whose every resource below depth 1 is an instance of some product.
-OPEN_SOURCES = frozenset({"AWS", "Azure", "GCP", "OCI", "VMware", "Ansible", "IBM_ACE", "IBM_B2BI"})
+OPEN_SOURCES = frozenset(
+    {"AWS", "Azure", "GCP", "OCI", "VMware", "Kubernetes", "Ansible", "IBM_ACE", "IBM_B2BI"}
+)
 # Resource types that are places, owners or findings, never products.
 CONTEXT_TYPES = frozenset(
     {
@@ -75,6 +78,8 @@ CONTEXT_TYPES = frozenset(
         "vmwaredatacenter",
         "vmwarecluster",
         "vmwarestandalonegroup",
+        "kubernetescluster",
+        "kubernetesnamespace",
         "awxinventory",
         "awxgroup",
         "githuborganization",
@@ -516,6 +521,24 @@ NAMED_PRODUCTS: Mapping[Tuple[str, str], _Named] = {
                     "product-vmware-network", "VMware Network", "Networking", SHAPE_DEPLOYMENT_NODE
                 ),
             ),
+        ),
+    ),
+    # The same kinds on every flavour of Kubernetes (ADR 0036).
+    **_named(
+        "Kubernetes",
+        (
+            (
+                f"kubernetes{kind.lower()}",
+                _Named(f"product-kubernetes-{kind.lower()}", f"Kubernetes {kind}", category, shape),
+            )
+            for kind, category, shape in (
+                ("Deployment", "Compute", SHAPE_CONTAINER),
+                ("StatefulSet", "Compute", SHAPE_CONTAINER),
+                ("DaemonSet", "Compute", SHAPE_CONTAINER),
+                ("CronJob", "Compute", SHAPE_COMPONENT),
+                ("Service", "Networking", SHAPE_COMPONENT),
+                ("Ingress", "Networking", SHAPE_COMPONENT),
+            )
         ),
     ),
     **_named(

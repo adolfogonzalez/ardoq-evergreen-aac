@@ -67,6 +67,7 @@ WORKSPACE_ID_SETTINGS: Tuple[str, ...] = (
     "LUCIDCHART_ARDOQ_WORKSPACE_ID",
     "JIRA_ARDOQ_WORKSPACE_ID",
     "DATABRICKS_ARDOQ_WORKSPACE_ID",
+    "KUBERNETES_ARDOQ_WORKSPACE_ID",
 )
 # The sources that push to the workspace each setting names. Entrio always uses the
 # default workspace; the sources in DEFAULT_WORKSPACE_SOURCES use it when their own
@@ -89,6 +90,7 @@ WORKSPACE_SETTING_SOURCES: Dict[str, Tuple[str, ...]] = {
     "LUCIDCHART_ARDOQ_WORKSPACE_ID": ("Lucidchart",),
     "JIRA_ARDOQ_WORKSPACE_ID": ("Jira",),
     "DATABRICKS_ARDOQ_WORKSPACE_ID": ("Databricks",),
+    "KUBERNETES_ARDOQ_WORKSPACE_ID": ("Kubernetes",),
 }
 DEFAULT_WORKSPACE_SOURCES = frozenset(
     {"ArchitectureAsCode", "IriusRisk", "IriusRiskLibrary", "Lucidchart"}

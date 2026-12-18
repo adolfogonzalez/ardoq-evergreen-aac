@@ -125,6 +125,7 @@ ROLES: Tuple[WorkspaceRole, ...] = (
     WorkspaceRole("lucidchart", "LUCIDCHART_ARDOQ_WORKSPACE_ID", "Diagrams", ("Lucidchart",)),
     WorkspaceRole("jira", "JIRA_ARDOQ_WORKSPACE_ID", "Delivery", ("Jira",)),
     WorkspaceRole("databricks", "DATABRICKS_ARDOQ_WORKSPACE_ID", "Databricks", ("Databricks",)),
+    WorkspaceRole("kubernetes", "KUBERNETES_ARDOQ_WORKSPACE_ID", "Kubernetes", ("Kubernetes",)),
 )
 ROLE_NAMES: Tuple[str, ...] = tuple(role.role for role in ROLES)
 # The roles whose sources push to the default workspace when their own setting is
@@ -231,6 +232,7 @@ _PRODUCT_CLASSIFIED = (
     "IBM_ACE",
     "IBM_B2BI",
     "IriusRisk",
+    "Kubernetes",
     "OCI",
     "VMware",
 )
@@ -244,6 +246,7 @@ TAG_MAPPED_SOURCES: Tuple[str, ...] = (
     "VMware",
     "Ansible",
     "Databricks",
+    "Kubernetes",
 )
 # The portfolio and cost keys a resource conventionally carries as a tag or label.
 # On a tag-mapped source's components the sync owns their fields, so a tag that is
@@ -399,7 +402,10 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
     (("ServiceNow", "Ansible"), ("serial_number", "fqdn")),
     # Placement is read by every source that reports a state, and the ledger's
     # summary is stamped on declared software systems too (ADR 0033).
-    ((*CLOUD_TAGGED_SOURCES, "VMware", "IBM_ACE", "Ansible", *_ARCHITECTURE), PLACEMENT_ATTRIBUTES),
+    (
+        (*CLOUD_TAGGED_SOURCES, "VMware", "Kubernetes", "IBM_ACE", "Ansible", *_ARCHITECTURE),
+        PLACEMENT_ATTRIBUTES,
+    ),
     (_ARCHITECTURE, ROTATION_POSTURE),
 )
 
@@ -590,7 +596,7 @@ def _role_requirement(
 def workspace_requirements(
     threat_intel: bool = True, products: Sequence[str] = ()
 ) -> Tuple[WorkspaceRequirement, ...]:
-    """What each of the seventeen workspace roles needs, in the roles' order. With no
+    """What each of the eighteen workspace roles needs, in the roles' order. With no
     threat intelligence provider configured (``threat_intel`` false), no role needs
     what only the threat intelligence enrichment sends: its component types, its
     fields and the Affects, Targets and Uses reference types. ``products`` names

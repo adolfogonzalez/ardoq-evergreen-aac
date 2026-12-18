@@ -228,6 +228,8 @@ CLASS_RULES: Mapping[str, Tuple[ClassRule, ...]] = {
         ClassRule(DATA_ASSET, min_depth=2, types=("databricksschema",)),
         ClassRule(CLOUD_RESOURCE, min_depth=2),
     ),
+    # The cluster, then its namespaces, then the workloads, Services and Ingresses.
+    "kubernetes": _cloud(),
     "jira": (
         ClassRule(DELIVERY_PROJECT, id_prefix=JIRA_PROJECT_PREFIX),
         ClassRule(DELIVERY_EPIC, id_prefix=JIRA_EPIC_PREFIX),

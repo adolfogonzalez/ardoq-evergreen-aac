@@ -1,0 +1,11 @@
+{
+  "dogTag": "APM10001",
+  "resources": [
+    {"kind": "web workload", "type": "KubernetesDeployment", "name": "*/{estate}/web (Deployment)", "product": "product-kubernetes-deployment", "state": "ACTIVE"},
+    {"kind": "store workload", "type": "KubernetesStatefulSet", "name": "*/{estate}/store (StatefulSet)", "product": "product-kubernetes-statefulset", "state": "ACTIVE"},
+    {"kind": "scheduled job", "type": "KubernetesCronJob", "name": "*/{estate}/report (CronJob)", "product": "product-kubernetes-cronjob", "state": "STOPPED"},
+    {"kind": "web service", "type": "KubernetesService", "name": "*/{estate}/web (Service)", "product": "product-kubernetes-service", "state": null, "links": ["*-deployment-{estate}/web"]},
+    {"kind": "store service", "type": "KubernetesService", "name": "*/{estate}/store (Service)", "product": "product-kubernetes-service", "state": null, "links": ["*-statefulset-{estate}/store"]},
+    {"kind": "ingress", "type": "KubernetesIngress", "name": "*/{estate}/edge (Ingress)", "product": "product-kubernetes-ingress", "state": null, "links": ["*-service-{estate}/web"]}
+  ]
+}

@@ -652,6 +652,21 @@ class TestParameterFile(BootstrapCase):
         self.assertNotIn("LUCIDCHART_API_KEY", names)
         self.assertNotIn("LUCIDCHART_BASE_URL", names)
 
+    def test_the_kubernetes_cluster_list_is_a_secret_and_optional(self) -> None:
+        named = {
+            name: (value, kind) for name, value, kind in bootstrap.named_values(self.validated())
+        }
+        self.assertEqual(named["KUBERNETES_ARDOQ_WORKSPACE_ID"][0], "c6d7e8f9a0b1c2d3e4f5a6b7")
+        self.assertEqual(
+            named["KUBERNETES_CLUSTERS"][0],
+            "https://kv-ardoq-sync-dev.vault.azure.net/secrets/kubernetes-clusters",
+        )
+        self.assertEqual(named["KUBERNETES_CLUSTERS"][1], named["LUCIDCHART_API_KEY"][1])
+        document = example()
+        del document["sources"]["kubernetes"]
+        names = {name for name, _, _ in bootstrap.named_values(self.validated(document))}
+        self.assertNotIn("KUBERNETES_CLUSTERS", names)
+
     def test_the_threat_engine_link_type_is_a_named_value(self) -> None:
         values = {name: value for name, value, _ in bootstrap.named_values(self.validated())}
         self.assertEqual(values["THREAT_ENGINE_REFERENCE_TYPE"], "9")

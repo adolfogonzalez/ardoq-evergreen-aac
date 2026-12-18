@@ -221,6 +221,21 @@ CASES: List[Tuple[str, List[object], List[str]]] = [
             classes.CLOUD_RESOURCE,
         ],
     ),
+    (
+        "Kubernetes",
+        [
+            node("Kubernetes", "kubernetes-prod", 0, "KubernetesCluster"),
+            node("Kubernetes", "kubernetes-prod-ns-shop", 1, "KubernetesNamespace"),
+            node("Kubernetes", "kubernetes-prod-deployment-shop/web", 2, "KubernetesDeployment"),
+            node("Kubernetes", "kubernetes-prod-service-shop/web", 2, "KubernetesService"),
+        ],
+        [
+            classes.CLOUD_ACCOUNT,
+            classes.CLOUD_GROUPING,
+            classes.CLOUD_RESOURCE,
+            classes.CLOUD_RESOURCE,
+        ],
+    ),
 ]
 
 

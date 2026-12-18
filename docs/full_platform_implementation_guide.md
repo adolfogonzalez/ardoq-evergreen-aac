@@ -2228,7 +2228,7 @@ Ardoq environment in priority order.
 | `src/ardoq_sync/sync/link_reconciler.py` | Repository, threat-model, runtime and threat-engine links between workspaces, reconciled for the manager |
 | `src/ardoq_sync/sync/runtime_resources.py` | This run's cloud and VMware trees by resource ID; runtime hydration of the architecture tree |
 | `src/ardoq_sync/sync/mapper.py` | `ArdoqModelMapper`: nodes to batch operations through the registries |
-| `src/ardoq_sync/default_registries.py` | The built-in type and attribute registries for all seventeen workspaces, which a published registry overrides key by key (ADR 0031) |
+| `src/ardoq_sync/default_registries.py` | The built-in type and attribute registries for all eighteen workspaces, which a published registry overrides key by key (ADR 0031) |
 | `src/ardoq_sync/sync/posture.py` | Each run's drift, dog-tag and AI governance posture, stamped on the nodes it pushes |
 | `src/ardoq_sync/sync/ardoq_reports.py` | Ardoq reports listed, read and run through REST API v2, GET only |
 | `src/ardoq_sync/sync/ardoq_readiness.py` | The readiness check of every environment against the use-case blueprint, signed as `ardoq_readiness` evidence |
@@ -3290,7 +3290,7 @@ ardoq-sync-api
 
 ```python
 # --- IN FILE: src/ardoq_sync/architecture/ardoq_judgement.py :: EVIDENCE_CATEGORY, EVIDENCE_SOURCE, READINESS_VIEW ---
-# Why: The route and the tool read the signed result through its typed view and the catalogue alone, so neither needs an Ardoq token or the engine. Every check is kept: the seventeen workspaces and the reports give about 400 per environment.
+# Why: The route and the tool read the signed result through its typed view and the catalogue alone, so neither needs an Ardoq token or the engine. Every check is kept: the eighteen workspaces and the reports give about 400 per environment.
 # Where a readiness result is kept: the evidence category it is signed under, the
 # source it is filed as and the typed view that gives one row per check.
 EVIDENCE_CATEGORY = "ardoq_readiness"

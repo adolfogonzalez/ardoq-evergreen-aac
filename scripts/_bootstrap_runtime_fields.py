@@ -681,6 +681,14 @@ RUNTIME_FIELDS: Tuple[Field, ...] = (
         "DATABRICKS_SOURCE_CLIENT_SECRET",
         required=False,
     ),
+    # Every cluster read, each with its API server, a read-only service account's
+    # token and the server's certificate authority, as one secret (ADR 0036).
+    secret_field(
+        "kubernetes_source",
+        (*_SOURCES, "kubernetes", "clusters"),
+        "JSON array of the Kubernetes clusters to read",
+        "KUBERNETES_CLUSTERS",
+    ),
     Field(
         "architecture",
         (*_SOURCES, "architectureAsCode", "manifestPath"),

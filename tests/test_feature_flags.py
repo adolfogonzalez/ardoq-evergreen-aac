@@ -200,7 +200,7 @@ class TestFlagKeys(unittest.TestCase):
             for name, value in vars(ff).items()
             if name.startswith(("FF_CONNECTOR_", "FF_FEATURE_"))
         ]
-        self.assertEqual(len(keys), 41)
+        self.assertEqual(len(keys), 42)
 
     def test_the_readiness_audit_is_off_unless_set(self):
         # ADR 0031: the check adds read requests to every run, so a tenant opts in.

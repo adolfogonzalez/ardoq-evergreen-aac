@@ -1,0 +1,59 @@
+# The service account the Kubernetes connector reads a cluster as. It may only
+# get and list the kinds the connector reads; it reads no Secret, ConfigMap or
+# Pod and can change nothing.
+#
+#   kubectl apply -f reader.yaml
+#   kubectl -n ardoq-sync-reader get secret ardoq-sync-reader-token -o jsonpath='{.data.token}' | base64 -d
+#   kubectl -n ardoq-sync-reader get secret ardoq-sync-reader-token -o jsonpath='{.data.ca\.crt}'
+#
+# The first value is the cluster's token and the second its caCertificate, as
+# the base64 a kubeconfig holds.
+apiVersion: v1
+kind: List
+items:
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: ardoq-sync-reader
+  - apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: ardoq-sync-reader
+      namespace: ardoq-sync-reader
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: ardoq-sync-reader
+    rules:
+      - apiGroups: [""]
+        resources: ["namespaces", "nodes", "services"]
+        verbs: ["get", "list"]
+      - apiGroups: ["apps"]
+        resources: ["deployments", "statefulsets", "daemonsets"]
+        verbs: ["get", "list"]
+      - apiGroups: ["batch"]
+        resources: ["cronjobs"]
+        verbs: ["get", "list"]
+      - apiGroups: ["networking.k8s.io"]
+        resources: ["ingresses"]
+        verbs: ["get", "list"]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: ardoq-sync-reader
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: ardoq-sync-reader
+    subjects:
+      - kind: ServiceAccount
+        name: ardoq-sync-reader
+        namespace: ardoq-sync-reader
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: ardoq-sync-reader-token
+      namespace: ardoq-sync-reader
+      annotations:
+        kubernetes.io/service-account.name: ardoq-sync-reader
+    type: kubernetes.io/service-account-token

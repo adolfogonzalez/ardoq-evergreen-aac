@@ -67,7 +67,7 @@ RUNTIME_SOURCES: Tuple[str, ...] = tuple(sorted(PROVIDER_SOURCES.values()))
 _HOSTING_LEVELS = frozenset({C4Level.DEPLOYMENT_NODE.value, C4Level.INFRASTRUCTURE_NODE.value})
 # Below their accounts, regions, datacenters and groups, these sources' nodes are
 # resources, and a resource should carry a dog-tag.
-_TAGGED_SOURCES = frozenset({*RUNTIME_SOURCES, "Ansible"})
+_TAGGED_SOURCES = frozenset({*RUNTIME_SOURCES, "Ansible", "Kubernetes"})
 _RESOURCE_DEPTH = 2
 _EXPECTED_BY_TYPE: Mapping[str, Tuple[str, ...]] = {
     BUSINESS_APPLICATION_TYPE: (

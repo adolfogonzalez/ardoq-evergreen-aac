@@ -2,7 +2,8 @@
 
 ``examples/sample-estate/<source>/`` declares a small, typical application: in a
 cloud a container workload behind a load balancer, with data stores; in GitHub
-the repository of its code. Each test here is
+the repository of its code; in a Kubernetes cluster a namespace of workloads, the
+Services that reach them and an Ingress. Each test here is
 skipped unless the variable that names the deployed estate is set, together with
 the three variables the engine finds its settings by. The connector is built as
 the sync builds it, from the engine's own settings, and what it returns is held
@@ -18,7 +19,7 @@ import fnmatch
 import json
 import unittest
 from pathlib import Path
-from typing import Any, ClassVar, Dict, List, Mapping, Type
+from typing import Any, ClassVar, Dict, List, Mapping, Type, cast
 
 from _live import (
     ENGINE_SETTINGS,
@@ -26,6 +27,7 @@ from _live import (
     ESTATE_AZURE,
     ESTATE_GCP,
     ESTATE_GITHUB,
+    ESTATE_KUBERNETES,
     ESTATE_OCI,
     have,
     setting,
@@ -39,6 +41,7 @@ from ardoq_sync.connectors.azure import AzureConnector
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.gcp import GCPConnector
 from ardoq_sync.connectors.github import GitHubConnector
+from ardoq_sync.connectors.kubernetes import KubernetesConnector
 from ardoq_sync.connectors.oci import OCIConnector
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.feature_flags import (
@@ -46,6 +49,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_AZURE,
     FF_CONNECTOR_GCP,
     FF_CONNECTOR_GITHUB,
+    FF_CONNECTOR_KUBERNETES,
     FF_CONNECTOR_OCI,
     FF_FEATURE_SITE_ROTATION_ATTESTATION,
 )
@@ -104,15 +108,17 @@ class EstateCase(unittest.TestCase):
         resources: List[Dict[str, Any]] = self.expected["resources"]
         return resources
 
-    def found(self, resource: Mapping[str, Any]) -> List[ResourceNode]:
+    def named(self, pattern: str) -> str:
         # Where a provider allows no hyphen in a name: "{estate_}" has underscores
         # in their place and "{estatec}" nothing.
-        pattern = (
-            str(resource["name"])
-            .replace("{estate}", self.estate)
+        return (
+            pattern.replace("{estate}", self.estate)
             .replace("{estate_}", self.estate.replace("-", "_"))
             .replace("{estatec}", self.estate.replace("-", ""))
         )
+
+    def found(self, resource: Mapping[str, Any]) -> List[ResourceNode]:
+        pattern = self.named(str(resource["name"]))
         return [
             node
             for node in self.nodes
@@ -144,8 +150,12 @@ class EstateCase(unittest.TestCase):
     def check_each_resource_is_linked_to_what_its_manifest_names(self) -> None:
         for resource in self.declared():
             with self.subTest(kind=resource["kind"]):
-                links = set(resource.get("links") or [])
-                self.assertEqual(links - set(self.one(resource).connections), set())
+                connections = self.one(resource).connections
+                links = cast(List[str], resource.get("links") or [])
+                unlinked = [
+                    link for link in links if not fnmatch.filter(connections, self.named(link))
+                ]
+                self.assertEqual(unlinked, [])
 
     def check_each_resource_is_placed_at_a_site_in_its_state(self) -> None:
         for resource in self.declared():
@@ -205,6 +215,17 @@ class LiveGitHubEstate(EstateCase):
     variable = ESTATE_GITHUB
     connector_flag = FF_CONNECTOR_GITHUB
     connector_class = GitHubConnector
+
+
+@unittest.skipUnless(
+    have(ESTATE_KUBERNETES, *ENGINE_SETTINGS), "set the Kubernetes estate's variables"
+)
+@estate_tests
+class LiveKubernetesEstate(EstateCase):
+    cloud = "kubernetes"
+    variable = ESTATE_KUBERNETES
+    connector_flag = FF_CONNECTOR_KUBERNETES
+    connector_class = KubernetesConnector
 
 
 @unittest.skipUnless(have(ESTATE_GCP, *ENGINE_SETTINGS), "set the GCP estate's variables")

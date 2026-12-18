@@ -216,6 +216,24 @@ apart from `DATABRICKS_HOST`, the workspace the sync publishes to.
 | `DATABRICKS_SOURCE_CLIENT_ID`, `DATABRICKS_SOURCE_CLIENT_SECRET` | The OAuth client ID and secret of a service principal of that workspace. Unset, an Azure workspace is read as the sync's Azure identity; a workspace outside Azure needs both. The principal needs to see the catalogs, schemas and tables to be counted, and the warehouses, clusters, jobs, pipelines and endpoints to be listed. | Outside Azure |
 | `DATABRICKS_ARDOQ_WORKSPACE_ID` | Target workspace. Without it the connector stays off. | When enabled |
 
+### Optional Kubernetes Source Settings
+
+Read on every `Config.load()`, used only when `connector.kubernetes.enabled` is on
+(ADR 0036). The connector reads the applications of one or more clusters of any
+flavour through the Kubernetes API; a read is whole, of every cluster, or the
+source fails for the run.
+
+| Key | Description | Required |
+| :--- | :--- | :--- |
+| `KUBERNETES_CLUSTERS` | A secret: a JSON array with an object for each cluster. `name` is what the cluster is known by (lower-case letters, digits and hyphens, unique in the list); `server` the `https` address of its API server, which may not be a private or loopback address; `token` the bearer token of a service account; `caCertificate` the certificate authority of the server's certificate, as PEM or as the base64 a kubeconfig holds, left out where a public authority signed it; `excludeNamespaces` an optional list of namespaces to leave out. At most 50 clusters, and no other key. A value that does not parse stops the run. | When enabled |
+| `KUBERNETES_ARDOQ_WORKSPACE_ID` | Target workspace. Without it the connector stays off. | When enabled |
+
+The service account needs only to `get` and `list` namespaces, nodes, Services,
+Deployments, StatefulSets, DaemonSets, CronJobs and Ingresses;
+`examples/sample-estate/kubernetes/reader.yaml` declares it with its token. The
+token does not expire: deleting its Secret in the cluster revokes it. A Key Vault
+secret holds 25 KB, about seven clusters with their certificates.
+
 There is no document or folder filter: the key reads as its owner, so create it
 for a dedicated integration user whose shared folders are the scope. Revoking the
 key fails the source at its next run; nothing is deleted.
@@ -454,6 +472,7 @@ The default applies when the flag does not exist in LaunchDarkly. An unreachable
 | `connector.lucidchart.enabled` | Off | Lucidchart connector: every document the API key can read, its pages, groups, shapes and lines (ADR 0026) |
 | `connector.jira.enabled` | Off | Jira connector: every project of one site and its epics, with the dog-tag their labels name (ADR 0034) |
 | `connector.databricks.enabled` | Off | Databricks connector: one workspace's catalogs, schemas, SQL warehouses, clusters, jobs, pipelines and serving endpoints (ADR 0035) |
+| `connector.kubernetes.enabled` | Off | Kubernetes connector: the namespaces, workloads, Services and Ingresses of one or more clusters of any flavour (ADR 0036) |
 | `feature.model_tree.enabled` | On | Pushing source hierarchies as model trees, and the cross-workspace links that follow them |
 | `feature.entrio_cleansing.enabled` | On | Entrio name cleansing of model-tree root nodes |
 | `feature.model_aligner.enabled` | On | Orphan reporting before each model-tree push |
@@ -633,7 +652,7 @@ Maps metadata from the source (Azure tags, GitHub labels) to Ardoq fields.
 - **Merged with the defaults.** The built-in entries
   (`DEFAULT_ATTRIBUTE_REGISTRY` in `src/ardoq_sync/default_registries.py`) map
   every attribute a connector, the architecture model, the enrichers and the
-  sync's own posture produce, across all seventeen workspaces: identity and
+  sync's own posture produce, across all eighteen workspaces: identity and
   dog-tags, CSDM, portfolio, TBM cost, C4 and patterns, NFRs and policy findings,
   the technology catalogue, runtime bindings, risk and threat intelligence,
   Dependabot, data quality, AI governance and posture (ADR 0031; the architect

@@ -30,16 +30,8 @@ ATTRIBUTE_TYPES: Mapping[str, str] = {name: "BIGINT" for name in DECLARED_ATTRIB
 
 # The sources that may say where a workload is active, most trusted first. The
 # declared architecture is never one: it states what should be, not what is.
-PLACEMENT_SOURCES: Tuple[str, ...] = (
-    "Azure",
-    "AWS",
-    "GCP",
-    "OCI",
-    "VMware",
-    "Ansible",
-    "IBM_ACE",
-    "ServiceNow",
-)
+_DISCOVERY = ("Azure", "AWS", "GCP", "OCI", "VMware", "Kubernetes", "Ansible", "IBM_ACE")
+PLACEMENT_SOURCES: Tuple[str, ...] = (*_DISCOVERY, "ServiceNow")
 DECLARED_SOURCES: Tuple[str, ...] = ("ArchitectureAsCode",)
 ARCHITECTURE_SOURCE_TABLE = "architectureascode"
 SERVICENOW_SOURCE_TABLE = "servicenow"
