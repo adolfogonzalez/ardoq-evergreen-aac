@@ -325,7 +325,9 @@ them under `<DBFS_BASE_PATH>/canonical_stage/`. `CANONICAL_EXECUTION` then
 decides who runs the five tasks: `sync` runs them inside the sync, and `job`
 leaves them to the canonical Lakeflow job (`infra/terraform/databricks.tf`).
 That job's file-arrival trigger starts it, and each step is
-`ardoq-sync --operation canonical_*`. The job and its pipeline run as a service
+`ardoq-sync --operation canonical_*`. The trigger starts a run for new files
+only: a batch staged before the trigger is switched on, or within about a
+minute of it, starts none, and is loaded by the run the next batch starts. The job and its pipeline run as a service
 principal of their own, on a warehouse of their own. That identity owns the
 five layers and cannot read API Management, so each step reads its settings
 from the job cluster's environment (`canonical/settings.py`):
