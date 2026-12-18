@@ -205,6 +205,14 @@ _KUBERNETES: Dict[str, str] = {
 # Keys are tried as the mapper builds them: <source>_<type>_<depth>, then for a C4
 # element <source>_<level>_<depth> and <source>_<level>, then <source>_<depth>,
 # then <source>_<type>. A key no node produces maps nothing.
+# Each vendor, its technology products and the capabilities of those the reference
+# library describes (ADR 0037).
+_PRODUCT_REFERENCE: Dict[str, str] = {
+    "ProductReference_ProductVendor_0": "Vendor",
+    "ProductReference_ReferenceProduct_1": "Reference Product",
+    "ProductReference_ProductCapability_2": "Product Capability",
+}
+
 DEFAULT_TYPE_REGISTRY: Dict[str, str] = {
     **_ENGINEERING_AND_DATA,
     **_ARCHITECTURE,
@@ -217,6 +225,7 @@ DEFAULT_TYPE_REGISTRY: Dict[str, str] = {
     **_JIRA,
     **_DATABRICKS,
     **_KUBERNETES,
+    **_PRODUCT_REFERENCE,
 }
 
 # The IriusRisk knowledge base was mapped under the project source before it had a
@@ -272,6 +281,8 @@ DOG_TAGGED_TYPES: Mapping[str, FrozenSet[str]] = {
     "ArchitectureAsCode": frozenset({"Technology Standard"}),
     "Collibra": frozenset({"CollibraSystem"}),
     "Lucidchart": frozenset(),
+    # A product carries the keys of its instances; none is judged for one.
+    "ProductReference": frozenset(),
     "Jira": frozenset(),
     "Databricks": frozenset(),
     "Kubernetes": frozenset(
@@ -510,6 +521,37 @@ PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
     PRODUCT_VR: (),
     PRODUCT_ROTATION: (),
 }
+# What the product reference says of a product and of a capability, and the
+# capabilities an instance uses (ADR 0037).
+PRODUCT_REFERENCE_ATTRIBUTES: Tuple[str, ...] = (
+    "reference_level",
+    "instance_count",
+    "sample_instances",
+    "instance_regions",
+    "application_count",
+    "reference_documents",
+    "capabilities_observed_instances",
+)
+PRODUCT_CAPABILITY_ATTRIBUTES: Tuple[str, ...] = (
+    "capability_in_use",
+    "instances_in_use",
+    "instances_observed",
+    "source_property",
+)
+_PRODUCT_REFERENCE_ATTRIBUTES: Dict[str, str] = {
+    "reference_level": "Reference_Level",
+    "instance_count": "Instance_Count",
+    "sample_instances": "Sample_Instances",
+    "instance_regions": "Instance_Regions",
+    "application_count": "Application_Count",
+    "reference_documents": "Reference_Documents",
+    "capabilities_observed_instances": "Capabilities_Observed_Instances",
+    "capability_in_use": "Capability_In_Use",
+    "instances_in_use": "Instances_In_Use",
+    "instances_observed": "Instances_Observed",
+    "source_property": "Source_Property",
+    "product_capabilities": "Product_Capabilities",
+}
 # Merged under a published ATTRIBUTE_REGISTRY, whose entries win. A default
 # entry's field is published only where the workspace model has it (ADR 0024).
 DEFAULT_ATTRIBUTE_REGISTRY: Dict[str, str] = {
@@ -525,6 +567,7 @@ DEFAULT_ATTRIBUTE_REGISTRY: Dict[str, str] = {
     **_SAM_ATTRIBUTES,
     **_VR_ATTRIBUTES,
     **_ROTATION_ATTRIBUTES,
+    **_PRODUCT_REFERENCE_ATTRIBUTES,
 }
 
 # Source attributes that mean one thing under two names, so may share a field.

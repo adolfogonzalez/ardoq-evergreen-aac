@@ -2855,10 +2855,19 @@ class TestComplianceAndFindings(unittest.TestCase):
         reader = posture.RotationPosture(
             lambda: cast(SqlWarehouseClient, self.scenario.warehouse), view
         )
+        # The view counts days to the moment it is read, so a read on each side of
+        # midnight differs by one: the two are taken again until no day turned
+        # between them.
+        rows = self.scenario.compliance()
         summaries = reader.summaries()
+        for _ in range(2):
+            if rows == self.scenario.compliance():
+                break
+            rows = self.scenario.compliance()
+            summaries = reader.summaries()
         assert summaries is not None
-        self.assertEqual(sorted(summaries), sorted(self.rows))
-        for tag, row in self.rows.items():
+        self.assertEqual(sorted(summaries), sorted(rows))
+        for tag, row in rows.items():
             with self.subTest(application=tag):
                 rotated = row["last_rotation_at"]
                 expected = {

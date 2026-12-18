@@ -118,6 +118,8 @@ _OPTIONAL_TEXT: Tuple[str, ...] = (
     "DATABRICKS_ARDOQ_WORKSPACE_ID",
     "KUBERNETES_CLUSTERS",
     "KUBERNETES_ARDOQ_WORKSPACE_ID",
+    "PRODUCT_REFERENCE_PATH",
+    "PRODUCT_REFERENCE_ARDOQ_WORKSPACE_ID",
     "IRIUSRISK_API_TOKEN",
     "IRIUSRISK_ARDOQ_WORKSPACE_ID",
     "GTI_API_KEY",
@@ -304,6 +306,11 @@ class EngineSettings:
     # authority of the server's certificate (ADR 0036).
     kubernetes_clusters: Optional[str] = field(default=None, repr=False)
     kubernetes_ardoq_workspace_id: Optional[str] = None
+
+    # The product reference: the folder of its capability library, without which
+    # every product is drawn at level 1, and its workspace (ADR 0037).
+    product_reference_path: Optional[str] = None
+    product_reference_ardoq_workspace_id: Optional[str] = None
 
     hmac_salt_key: Optional[str] = field(default=None, repr=False)
     # Signs the canonical model's evidence when the sync runs its tasks; the canonical

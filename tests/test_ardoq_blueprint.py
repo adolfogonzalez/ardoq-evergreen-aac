@@ -215,14 +215,14 @@ class CatalogueTest(unittest.TestCase):
 
 
 class RequirementTest(unittest.TestCase):
-    def test_the_eighteen_roles_are_the_configured_workspace_settings(self) -> None:
-        self.assertEqual(len(ROLES), 18)
+    def test_the_nineteen_roles_are_the_configured_workspace_settings(self) -> None:
+        self.assertEqual(len(ROLES), 19)
         self.assertEqual(tuple(role.setting for role in ROLES), WORKSPACE_ID_SETTINGS)
         for role in ROLES:
             with self.subTest(role=role.role):
                 pushed = set(WORKSPACE_SETTING_SOURCES[role.setting])
                 self.assertEqual(pushed - set(role.sources), set())
-        self.assertEqual(len({role.expected_name for role in ROLES}), 18)
+        self.assertEqual(len({role.expected_name for role in ROLES}), 19)
 
     def test_every_source_with_a_default_type_feeds_one_role(self) -> None:
         sources = [source for role in ROLES for source in role.sources]

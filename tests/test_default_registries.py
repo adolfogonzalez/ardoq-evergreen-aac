@@ -759,7 +759,8 @@ class FieldSourcesFollowTheEmittersTest(unittest.TestCase):
             | {source for source, _ in AI_PRODUCTS}
             | {"ServiceNow"}
         ) - set(NON_PRODUCT_SOURCES)
-        declared = {"ArchitectureAsCode", "ServiceNow"}
+        # The product reference names the product each of its nodes describes.
+        declared = {"ArchitectureAsCode", "ServiceNow", "ProductReference"}
         for key in technology_fields(PRODUCT):
             with self.subTest(key=key):
                 field = DEFAULT_ATTRIBUTE_REGISTRY[key]

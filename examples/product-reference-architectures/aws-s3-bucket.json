@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "product": {
+    "id": "product-aws-s3-bucket",
+    "documents": [
+      "https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-s3-bucket.html"
+    ],
+    "capabilities": [
+      {
+        "id": "versioning",
+        "name": "Versioning",
+        "description": "Keeps every version of an object, so an overwrite or a delete can be undone.",
+        "property": "VersioningConfiguration.Status",
+        "when": {"equals": "Enabled"}
+      },
+      {
+        "id": "default-encryption",
+        "name": "Default Encryption",
+        "description": "Encrypts new objects at rest with the key the bucket names.",
+        "property": "BucketEncryption.ServerSideEncryptionConfiguration"
+      },
+      {
+        "id": "lifecycle",
+        "name": "Lifecycle and Tiering",
+        "description": "Moves objects to a cheaper storage class, or expires them, by rule.",
+        "property": "LifecycleConfiguration.Rules"
+      },
+      {
+        "id": "replication",
+        "name": "Replication",
+        "description": "Copies objects to another bucket, in the same or another region.",
+        "property": "ReplicationConfiguration.Rules"
+      },
+      {
+        "id": "event-notifications",
+        "name": "Event Notifications",
+        "description": "Tells a queue, a topic, a function or the event bus when an object changes.",
+        "property": "NotificationConfiguration"
+      },
+      {
+        "id": "access-logging",
+        "name": "Server Access Logging",
+        "description": "Writes a record of each request to another bucket.",
+        "property": "LoggingConfiguration.DestinationBucketName"
+      },
+      {
+        "id": "public-access-block",
+        "name": "Public Access Block",
+        "description": "Refuses access policies and lists that would make the bucket public.",
+        "property": "PublicAccessBlockConfiguration.RestrictPublicBuckets",
+        "when": {"equals": true}
+      },
+      {
+        "id": "object-lock",
+        "name": "Object Lock",
+        "description": "Holds objects against deletion and overwriting for a retention period.",
+        "property": "ObjectLockEnabled",
+        "when": {"equals": true}
+      },
+      {
+        "id": "static-website",
+        "name": "Static Website Hosting",
+        "description": "Serves the bucket's objects as a website.",
+        "property": "WebsiteConfiguration"
+      }
+    ]
+  }
+}

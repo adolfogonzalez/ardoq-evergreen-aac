@@ -42,6 +42,7 @@ decision supersedes an earlier one rather than editing it.
 | [0034](0034-jira-connector.md) | Read Jira projects and epics as work on the estate, tied to an application by a label | Accepted |
 | [0035](0035-databricks-on-any-cloud.md) | Sign in to a Databricks workspace on any cloud, and read a workspace as a source | Accepted |
 | [0036](0036-kubernetes-applications-as-a-source.md) | Read the applications of a Kubernetes cluster of any flavour as a source | Accepted |
+| [0037](0037-product-reference-architectures-from-the-inventory.md) | Draw each technology product's reference architecture from the inventory, at two C4 levels | Accepted |
 
 New records copy the structure of 0001 and take the next number. A correction
 that does not change a decision is added as a dated note at the end of the

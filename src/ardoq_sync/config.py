@@ -211,6 +211,9 @@ class Config(metaclass=_SettingsFacade):
     KUBERNETES_CLUSTERS: Optional[str]
     KUBERNETES_ARDOQ_WORKSPACE_ID: Optional[str]
 
+    PRODUCT_REFERENCE_PATH: Optional[str]
+    PRODUCT_REFERENCE_ARDOQ_WORKSPACE_ID: Optional[str]
+
     HMAC_SALT_KEY: Optional[str]
     CANONICAL_EVIDENCE_SIGNING_KEY: Optional[str]
 

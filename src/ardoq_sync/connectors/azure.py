@@ -2,6 +2,11 @@ import hashlib
 import logging
 from typing import Any, Dict, List, Optional
 
+from ardoq_sync.architecture.product_capabilities import (
+    CAPABILITIES_FIELD,
+    EMPTY_LIBRARY,
+    CapabilityLibrary,
+)
 from ardoq_sync.architecture.resiliency_evidence import RESILIENCY_SOURCE_FIELDS, select_fields
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import active_placement
@@ -110,6 +115,7 @@ class AzureConnector(SourceConnector):
         results: List[Dict[str, Any]] = []
         skip_token: Optional[str] = None
         placement = self.placement_on()
+        library = self.capability_library()
         for _ in range(MAX_RESOURCE_GRAPH_PAGES):
             request = QueryRequest(
                 query=RESOURCE_GRAPH_QUERY,
@@ -131,7 +137,7 @@ class AzureConnector(SourceConnector):
             if not is_json_array(page):
                 raise APIError("Resource Graph returned an unexpected result format.")
             results.extend(
-                _pruned(resource, placement) if is_json_object(resource) else resource
+                _pruned(resource, placement, library) if is_json_object(resource) else resource
                 for resource in page
             )
             skip_token = response.skip_token
@@ -163,6 +169,9 @@ class AzureConnector(SourceConnector):
         kind = resource.get("kind")
         if isinstance(kind, str) and kind:
             extra["kind"] = kind
+        capabilities = resource.get(CAPABILITIES_FIELD)
+        if is_json_array(capabilities):
+            extra[CAPABILITIES_FIELD] = list(capabilities)
         # Only the bounded fields drift reads, not the whole properties document.
         resiliency = select_fields(resource, RESILIENCY_SOURCE_FIELDS["azure"])
         if resiliency:
@@ -243,9 +252,14 @@ class AzureConnector(SourceConnector):
         return nodes
 
 
-def _pruned(resource: Dict[str, Any], placement: bool = False) -> Dict[str, Any]:
-    """``resource`` with only the properties anything reads (_KEPT_PROPERTIES) and,
-    with ``placement``, the few leaves that say whether it is serving (ADR 0033)."""
+def _pruned(
+    resource: Dict[str, Any],
+    placement: bool = False,
+    library: CapabilityLibrary = EMPTY_LIBRARY,
+) -> Dict[str, Any]:
+    """``resource`` with only the properties anything reads (_KEPT_PROPERTIES), with
+    ``placement`` the few leaves that say whether it is serving (ADR 0033) and, for
+    a product ``library`` describes, the capabilities in use (ADR 0037)."""
     properties = resource.get("properties")
     if not is_json_object(properties):
         return resource
@@ -253,6 +267,15 @@ def _pruned(resource: Dict[str, Any], placement: bool = False) -> Dict[str, Any]
         **resource,
         "properties": {k: v for k, v in properties.items() if k in _KEPT_PROPERTIES},
     }
+    kind = resource.get("kind")
+    capabilities = library.observe(
+        "Azure",
+        str(resource.get("type") or ""),
+        properties,
+        kind if isinstance(kind, str) else None,
+    )
+    if capabilities is not None:
+        pruned[CAPABILITIES_FIELD] = capabilities
     if placement:
         pruned[active_placement.LEAVES] = active_placement.azure_leaves(properties)
     return pruned

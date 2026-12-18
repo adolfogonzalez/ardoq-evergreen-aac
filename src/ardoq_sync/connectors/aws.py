@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 
 from ardoq_sync.architecture.c4 import MAX_RUNTIME_PROPERTY_CHARS
+from ardoq_sync.architecture.product_capabilities import CAPABILITIES_FIELD
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import active_placement
 from ardoq_sync.connectors.base import SourceConnector
@@ -399,6 +400,7 @@ class AWSConnector(SourceConnector):
     ) -> List[ResourceNode]:
         """One region's tree, under its own root ``aws-<region>``."""
         root_id = f"aws-{region}"
+        library = self.capability_library()
         nodes: List[ResourceNode] = [
             ResourceNode(
                 id=root_id,
@@ -470,6 +472,10 @@ class AWSConnector(SourceConnector):
                 # Cloud Control returns tags as a map or as {Key, Value} pairs.
                 "tags": tags,
             }
+            # Read here, before the nested properties are dropped (ADR 0037).
+            capabilities = library.observe(self.source_name, rtype, props)
+            if capabilities is not None:
+                extra[CAPABILITIES_FIELD] = capabilities
             stamp_dog_tag_fields(extra, extra["tags"])
             if placement:
                 # Read here, before the nested properties are dropped; the region

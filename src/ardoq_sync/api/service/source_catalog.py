@@ -137,6 +137,14 @@ SOURCES: List[Dict[str, str]] = [
         "feature_flag": "connector.kubernetes.enabled",
     },
     {
+        "id": "product_reference",
+        "source_name": "ProductReference",
+        "display_name": "Product Reference Architectures",
+        "kind": "reference_architecture",
+        "sync_mode": "model_tree",
+        "feature_flag": "connector.product_reference.enabled",
+    },
+    {
         "id": "jira",
         "source_name": "Jira",
         "display_name": "Jira",

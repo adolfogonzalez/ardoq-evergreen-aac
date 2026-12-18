@@ -782,6 +782,7 @@ from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.utils.feature_flags import FF_FEATURE_SITE_ROTATION_ATTESTATION
 
 if TYPE_CHECKING:
+    from ardoq_sync.architecture.product_capabilities import CapabilityLibrary
     from ardoq_sync.models import ResourceNode
 
 
@@ -804,6 +805,7 @@ class SourceConnector(ABC):
         self._flags = flags
         self._settings = settings
         self.session: Any = session
+        self._capability_library: Optional["CapabilityLibrary"] = None
         self._log = logging.getLogger(f"{type(self).__module__}.{type(self).__name__}")
 
     @abstractmethod
@@ -822,6 +824,16 @@ class SourceConnector(ABC):
         """The settings this connector was built with, or the ones in force when it
         was built with none."""
         return self._settings if self._settings is not None else Config.current()
+
+    def capability_library(self) -> "CapabilityLibrary":
+        """The product reference library this connector's settings name, read once;
+        empty when none is configured, so no resource says anything of capabilities
+        (ADR 0037)."""
+        if self._capability_library is None:
+            from ardoq_sync.architecture.product_capabilities import library_of
+
+            self._capability_library = library_of(self.settings.product_reference_path)
+        return self._capability_library
 
     def placement_on(self) -> bool:
         """Whether this run reads where each resource is active (ADR 0033)."""
@@ -2228,7 +2240,7 @@ Ardoq environment in priority order.
 | `src/ardoq_sync/sync/link_reconciler.py` | Repository, threat-model, runtime and threat-engine links between workspaces, reconciled for the manager |
 | `src/ardoq_sync/sync/runtime_resources.py` | This run's cloud and VMware trees by resource ID; runtime hydration of the architecture tree |
 | `src/ardoq_sync/sync/mapper.py` | `ArdoqModelMapper`: nodes to batch operations through the registries |
-| `src/ardoq_sync/default_registries.py` | The built-in type and attribute registries for all eighteen workspaces, which a published registry overrides key by key (ADR 0031) |
+| `src/ardoq_sync/default_registries.py` | The built-in type and attribute registries for all nineteen workspaces, which a published registry overrides key by key (ADR 0031) |
 | `src/ardoq_sync/sync/posture.py` | Each run's drift, dog-tag and AI governance posture, stamped on the nodes it pushes |
 | `src/ardoq_sync/sync/ardoq_reports.py` | Ardoq reports listed, read and run through REST API v2, GET only |
 | `src/ardoq_sync/sync/ardoq_readiness.py` | The readiness check of every environment against the use-case blueprint, signed as `ardoq_readiness` evidence |
@@ -3290,7 +3302,7 @@ ardoq-sync-api
 
 ```python
 # --- IN FILE: src/ardoq_sync/architecture/ardoq_judgement.py :: EVIDENCE_CATEGORY, EVIDENCE_SOURCE, READINESS_VIEW ---
-# Why: The route and the tool read the signed result through its typed view and the catalogue alone, so neither needs an Ardoq token or the engine. Every check is kept: the eighteen workspaces and the reports give about 400 per environment.
+# Why: The route and the tool read the signed result through its typed view and the catalogue alone, so neither needs an Ardoq token or the engine. Every check is kept: the nineteen workspaces and the reports give about 400 per environment.
 # Where a readiness result is kept: the evidence category it is signed under, the
 # source it is filed as and the typed view that gives one row per check.
 EVIDENCE_CATEGORY = "ardoq_readiness"

@@ -15,6 +15,7 @@ from typing import (
 from ardoq_sync.architecture.technology_products import enrich_resource_nodes
 from ardoq_sync.connectors.architecture_as_code import ArchitectureAsCodeConnector
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.product_reference import ProductReferenceConnector
 from ardoq_sync.intel.enricher import THREAT_INTEL_SOURCE
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.sync.aligner import ModelAligner
@@ -59,6 +60,7 @@ class TreeSyncRunner:
     """Builds, enriches and pushes every tree source's tree, then joins the trees."""
 
     def __init__(self, state: SyncRunState, handoff: SyncHandoffPublisher) -> None:
+        self._reference: Optional[ProductReferenceConnector] = None
         self._state = state
         self._handoff = handoff
 
@@ -83,17 +85,28 @@ class TreeSyncRunner:
         # The architecture tree goes last: its runtime-bound nodes are hydrated from
         # the cloud and VMware trees pushed before it. ServiceNow goes first: a
         # discovered AI resource is called a shadow candidate only against the AI
-        # records the CMDB holds this run (ADR 0031).
+        # records the CMDB holds this run (ADR 0031). The product reference goes
+        # after them all: it is built from every tree pushed before it (ADR 0037).
         ordered = sorted(
             self._state.connectors,
             key=lambda c: (
+                isinstance(c, ProductReferenceConnector),
                 isinstance(c, ArchitectureAsCodeConnector),
                 c.source_name != SERVICENOW_SOURCE,
             ),
         )
+        self._reference = next(
+            (c for c in ordered if isinstance(c, ProductReferenceConnector)), None
+        )
+        if self._reference is not None:
+            self._reference.start_run()
         for connector in ordered:
             fetch_tree = getattr(connector, "fetch_resource_tree", None)
             if fetch_tree is None:
+                continue
+            if isinstance(connector, ProductReferenceConnector) and self._reference_is_partial(
+                connector
+            ):
                 continue
             if connector.source_name in self._state.failed_sources:
                 self._state.log.warning(
@@ -124,6 +137,31 @@ class TreeSyncRunner:
                     sanitize_for_log(e),
                     exc_info=True,
                 )
+
+    def _reference_is_partial(self, reference: ProductReferenceConnector) -> bool:
+        """Whether a source with a tree, in this run or left out of it, did not hand
+        its tree to the product reference. Products built from part of the inventory
+        would read as products that are gone, so the reference keeps what it had."""
+        missing = reference.unobserved(
+            [
+                c.source_name
+                for c in self._state.connectors + self._state.excluded
+                if hasattr(c, "fetch_resource_tree")
+            ]
+        )
+        if not missing:
+            return False
+        self._state.withheld_this_run.add(reference.source_name)
+        self._state.log.warning(
+            "[%s] Not built this run: the tree of %s was not read whole; what Ardoq holds is kept.",
+            reference.source_name,
+            sanitize_for_log(", ".join(missing)),
+        )
+        return True
+
+    def _observe(self, source: str, nodes: Sequence[ResourceNode]) -> None:
+        if self._reference is not None:
+            self._reference.observe(source, nodes)
 
     def _push_tree(
         self,
@@ -168,6 +206,7 @@ class TreeSyncRunner:
             if absent:
                 # It had nothing in Ardoq and has nothing now: an empty read is whole.
                 self._keep_as_read(connector, [])
+                self._observe(source, [])
                 if source == SERVICENOW_SOURCE:
                     self._state.runtime_index.add_inventory([])
                 return
@@ -196,6 +235,9 @@ class TreeSyncRunner:
         self._handoff.record_policy_evidence(connector)
         # After the Bronze copy, so Bronze and the canonical model keep what was read.
         enrich_resource_nodes(nodes)
+        if not held_back:
+            # A read a breaker held back may be partial, and is not the estate.
+            self._observe(source, nodes)
         architecture: Optional[ArchitectureRun] = None
         links: Sequence[RuntimeLink] = ()
         if isinstance(connector, ArchitectureAsCodeConnector):
@@ -279,6 +321,10 @@ class TreeSyncRunner:
         source = connector.source_name
         records = canonical_records(connector, nodes)
         self._state.store.write_source_raw(f"{source}_tree", records)
+        # The product reference is built from the other trees; the canonical model
+        # holds those, and a second copy of their products would count them twice.
+        if isinstance(connector, ProductReferenceConnector):
+            return
         if self._state.canonical is not None:
             self._handoff.keep_canonical(source, records)
 

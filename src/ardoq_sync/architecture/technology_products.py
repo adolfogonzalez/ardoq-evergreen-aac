@@ -57,7 +57,7 @@ VENDORS: Mapping[str, str] = {
 # Declared design, knowledge-base threats, alert-driven catalogue entries and drawn
 # diagrams are not discovered products.
 NON_PRODUCT_SOURCES = frozenset(
-    {"ArchitectureAsCode", "IriusRiskLibrary", "Entrio", "Lucidchart", "Jira"}
+    {"ArchitectureAsCode", "IriusRiskLibrary", "Entrio", "Lucidchart", "Jira", "ProductReference"}
 )
 # Sources whose every resource below depth 1 is an instance of some product.
 OPEN_SOURCES = frozenset(

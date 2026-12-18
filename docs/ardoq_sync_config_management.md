@@ -216,6 +216,17 @@ apart from `DATABRICKS_HOST`, the workspace the sync publishes to.
 | `DATABRICKS_SOURCE_CLIENT_ID`, `DATABRICKS_SOURCE_CLIENT_SECRET` | The OAuth client ID and secret of a service principal of that workspace. Unset, an Azure workspace is read as the sync's Azure identity; a workspace outside Azure needs both. The principal needs to see the catalogs, schemas and tables to be counted, and the warehouses, clusters, jobs, pipelines and endpoints to be listed. | Outside Azure |
 | `DATABRICKS_ARDOQ_WORKSPACE_ID` | Target workspace. Without it the connector stays off. | When enabled |
 
+### Optional Product Reference Settings
+
+Read on every `Config.load()`, used only when `connector.product_reference.enabled`
+is on (ADR 0037). The source reads no system: the sync builds it from the trees
+of the other sources, in a run that read every one of them.
+
+| Key | Description | Required |
+| :--- | :--- | :--- |
+| `PRODUCT_REFERENCE_ARDOQ_WORKSPACE_ID` | Target workspace. Without it the connector stays off. | When enabled |
+| `PRODUCT_REFERENCE_PATH` | The folder, on the sync's runtime, of the product reference library: one JSON file for each technology product whose capabilities are read from its instances (`examples/product-reference-architectures`). With it set, the AWS and Azure sources stamp each resource of a described product with the capabilities it uses, whether or not the product reference itself is on. Without it every product is drawn at level 1. A folder that is missing, a file that is not a product and a product described twice stop the run. | No |
+
 ### Optional Kubernetes Source Settings
 
 Read on every `Config.load()`, used only when `connector.kubernetes.enabled` is on
@@ -473,6 +484,7 @@ The default applies when the flag does not exist in LaunchDarkly. An unreachable
 | `connector.jira.enabled` | Off | Jira connector: every project of one site and its epics, with the dog-tag their labels name (ADR 0034) |
 | `connector.databricks.enabled` | Off | Databricks connector: one workspace's catalogs, schemas, SQL warehouses, clusters, jobs, pipelines and serving endpoints (ADR 0035) |
 | `connector.kubernetes.enabled` | Off | Kubernetes connector: the namespaces, workloads, Services and Ingresses of one or more clusters of any flavour (ADR 0036) |
+| `connector.product_reference.enabled` | Off | Product reference: each technology product the other sources hold, with its instances, applications and neighbouring products, and the capabilities in use of those the library describes (ADR 0037) |
 | `feature.model_tree.enabled` | On | Pushing source hierarchies as model trees, and the cross-workspace links that follow them |
 | `feature.entrio_cleansing.enabled` | On | Entrio name cleansing of model-tree root nodes |
 | `feature.model_aligner.enabled` | On | Orphan reporting before each model-tree push |
@@ -652,7 +664,7 @@ Maps metadata from the source (Azure tags, GitHub labels) to Ardoq fields.
 - **Merged with the defaults.** The built-in entries
   (`DEFAULT_ATTRIBUTE_REGISTRY` in `src/ardoq_sync/default_registries.py`) map
   every attribute a connector, the architecture model, the enrichers and the
-  sync's own posture produce, across all eighteen workspaces: identity and
+  sync's own posture produce, across all nineteen workspaces: identity and
   dog-tags, CSDM, portfolio, TBM cost, C4 and patterns, NFRs and policy findings,
   the technology catalogue, runtime bindings, risk and threat intelligence,
   Dependabot, data quality, AI governance and posture (ADR 0031; the architect

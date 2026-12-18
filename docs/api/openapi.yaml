@@ -95,8 +95,9 @@ paths:
       summary: List sources
       description: |
         Connectors and their sync state, Lucidchart (`kind` `diagramming`) and
-        Jira (`kind` `work_management`), Databricks (`kind` `data_platform`) and
-        Kubernetes (`kind` `container_platform`) among them. A small, stable collection, so it uses
+        Jira (`kind` `work_management`), Databricks (`kind` `data_platform`),
+        Kubernetes (`kind` `container_platform`) and the product reference
+        (`kind` `reference_architecture`) among them. A small, stable collection, so it uses
         offset pagination. Filterable: `id`, `display_name`, `kind`, `sync_mode`
         (string ops), `enabled` (eq), `catalog_item_count`, `stale_item_count`
         (ordered ops). Sortable: `id`, `display_name`, `kind`,
@@ -2010,7 +2011,7 @@ components:
       properties:
         id: {type: string}
         display_name: {type: string}
-        kind: {type: string, examples: [cloud, virtualization, cmdb, sdlc, governance, middleware, threat, manifest, diagramming, work_management, data_platform, container_platform]}
+        kind: {type: string, examples: [cloud, virtualization, cmdb, sdlc, governance, middleware, threat, manifest, diagramming, work_management, data_platform, container_platform, reference_architecture]}
         sync_mode: {type: string, examples: [model_tree, model_tree_only, full_diff, native_delta]}
         feature_flag: {type: string}
         enabled: {type: boolean}

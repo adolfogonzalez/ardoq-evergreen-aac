@@ -43,6 +43,8 @@ from ardoq_sync.default_registries import (
     DOG_TAGGED_TYPES,
     PLACEMENT_ATTRIBUTES,
     PRODUCT_ATTRIBUTES,
+    PRODUCT_CAPABILITY_ATTRIBUTES,
+    PRODUCT_REFERENCE_ATTRIBUTES,
     PRODUCT_TYPE_NAMES,
     ROTATION_POSTURE,
 )
@@ -126,6 +128,12 @@ ROLES: Tuple[WorkspaceRole, ...] = (
     WorkspaceRole("jira", "JIRA_ARDOQ_WORKSPACE_ID", "Delivery", ("Jira",)),
     WorkspaceRole("databricks", "DATABRICKS_ARDOQ_WORKSPACE_ID", "Databricks", ("Databricks",)),
     WorkspaceRole("kubernetes", "KUBERNETES_ARDOQ_WORKSPACE_ID", "Kubernetes", ("Kubernetes",)),
+    WorkspaceRole(
+        "product_reference",
+        "PRODUCT_REFERENCE_ARDOQ_WORKSPACE_ID",
+        "Product Reference Architectures",
+        ("ProductReference",),
+    ),
 )
 ROLE_NAMES: Tuple[str, ...] = tuple(role.role for role in ROLES)
 # The roles whose sources push to the default workspace when their own setting is
@@ -219,6 +227,7 @@ def effective_reference_types(configured: Mapping[str, object]) -> Dict[str, obj
 REFERENCE_TYPE_KEYS: Tuple[str, ...] = tuple(entry.key for entry in REFERENCE_TYPES)
 
 _SERVICENOW = ("ServiceNow",)
+_PRODUCT_REFERENCE = ("ProductReference",)
 _ARCHITECTURE = ("ArchitectureAsCode",)
 # The sources whose nodes the technology product catalogue classifies after a
 # read, so each carries its product, product ID, category and vendor.
@@ -378,6 +387,23 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
         ),
     ),
     (TAG_MAPPED_SOURCES, TAG_CARRIED_KEYS),
+    # The product reference: a product with what the inventory shows of it, a
+    # capability with how many instances use it, and on an instance of a cloud
+    # that reads them, the capabilities it uses (ADR 0037).
+    (
+        _PRODUCT_REFERENCE,
+        (
+            "technology_product",
+            "technology_product_id",
+            "technology_category",
+            "technology_vendor",
+            "model_number",
+            "c4_level",
+            *PRODUCT_REFERENCE_ATTRIBUTES,
+            *PRODUCT_CAPABILITY_ATTRIBUTES,
+        ),
+    ),
+    (("AWS", "Azure"), ("product_capabilities",)),
     (
         (*_ARCHITECTURE, *_SERVICENOW),
         (
@@ -596,7 +622,7 @@ def _role_requirement(
 def workspace_requirements(
     threat_intel: bool = True, products: Sequence[str] = ()
 ) -> Tuple[WorkspaceRequirement, ...]:
-    """What each of the eighteen workspace roles needs, in the roles' order. With no
+    """What each of the nineteen workspace roles needs, in the roles' order. With no
     threat intelligence provider configured (``threat_intel`` false), no role needs
     what only the threat intelligence enrichment sends: its component types, its
     fields and the Affects, Targets and Uses reference types. ``products`` names

@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "product": {
+    "id": "product-azure-storage-account",
+    "documents": [
+      "https://learn.microsoft.com/azure/templates/microsoft.storage/storageaccounts"
+    ],
+    "capabilities": [
+      {
+        "id": "https-only",
+        "name": "Secure Transfer",
+        "description": "Refuses requests that do not come over HTTPS.",
+        "property": "supportsHttpsTrafficOnly",
+        "when": {"equals": true}
+      },
+      {
+        "id": "customer-managed-key",
+        "name": "Customer-Managed Key",
+        "description": "Encrypts the account's data with a key held in a key vault.",
+        "property": "encryption.keySource",
+        "when": {"equals": "Microsoft.Keyvault"}
+      },
+      {
+        "id": "network-rules",
+        "name": "Network Rules",
+        "description": "Refuses requests from networks the account does not name.",
+        "property": "networkAcls.defaultAction",
+        "when": {"equals": "Deny"}
+      },
+      {
+        "id": "private-endpoints",
+        "name": "Private Endpoints",
+        "description": "Is reached over a private address in a virtual network.",
+        "property": "privateEndpointConnections"
+      },
+      {
+        "id": "hierarchical-namespace",
+        "name": "Hierarchical Namespace",
+        "description": "Holds blobs in directories, as a data lake does.",
+        "property": "isHnsEnabled",
+        "when": {"equals": true}
+      },
+      {
+        "id": "sftp",
+        "name": "SFTP",
+        "description": "Accepts file transfers over SFTP.",
+        "property": "isSftpEnabled",
+        "when": {"equals": true}
+      }
+    ]
+  }
+}

@@ -19,7 +19,7 @@ Enterprise architecture repositories decay when diagrams are drawn by hand and n
 
 | Pillar | What Ships Out of the Box |
 |---|---|
-| **18 Feature-Flagged Connectors** | Azure Resource Graph, AWS Cloud Control (+ Bedrock/SageMaker), GCP Cloud Asset Inventory (+ Vertex AI), OCI Resource Search, VMware vSphere, ServiceNow CMDB (CSDM 5.0 + AI Control Tower + opt-in HAM, SAM & Vulnerability Response), GitHub (+ Dependabot), Collibra, IBM App Connect Enterprise, IBM Sterling B2Bi, Ansible AWX, IriusRisk (projects + threat library), Entrio, Lucidchart, Jira (projects + epics), Databricks (Unity Catalog + compute, on any cloud), Kubernetes (namespaces, workloads, Services + Ingresses of AKS, EKS, GKE, OKE or any cluster), and Git-authored Architecture-as-Code |
+| **19 Feature-Flagged Connectors** | Azure Resource Graph, AWS Cloud Control (+ Bedrock/SageMaker), GCP Cloud Asset Inventory (+ Vertex AI), OCI Resource Search, VMware vSphere, ServiceNow CMDB (CSDM 5.0 + AI Control Tower + opt-in HAM, SAM & Vulnerability Response), GitHub (+ Dependabot), Collibra, IBM App Connect Enterprise, IBM Sterling B2Bi, Ansible AWX, IriusRisk (projects + threat library), Entrio, Lucidchart, Jira (projects + epics), Databricks (Unity Catalog + compute, on any cloud), Kubernetes (namespaces, workloads, Services + Ingresses of AKS, EKS, GKE, OKE or any cluster), a product reference built from the inventory (each technology product's instances, applications, neighbours + capabilities in use), and Git-authored Architecture-as-Code |
 | **Executable C4 & FINOS CALM 1.2/1.3** | Strict JSON/YAML C4 repositories (`01-context/` to `10-standards/`, `policies/`) and offline FINOS CALM 1.2 & 1.3 bundles with enterprise `ardoq-sync/*` decorators, rename-safe `CALM_Unique_ID` Ardoq identity, and reproducible Mermaid, Structurizr DSL and Lucid Standard Import (`.lucid`) diagram generation |
 | **Policy-as-Code & Resiliency Drift** | Offline deterministic policy engine (reference-architecture conformance, NIST RTO/RPO/multi-zone/backup resiliency, approved technology catalogue, interface authentication, ADR completeness, workload rotation, pinned FINOS Common Cloud Controls `v2025.10` and FINOS AI Governance Framework `v3` `MI-01`..`MI-25`) plus verified provider drift detection |
 | **Fail-Safe Ardoq Promotion & Recovery** | Priority-ordered multi-environment sync (`PROD` first and alone, then concurrent `UAT`/`QA`/`DEV`), workspace `/context` `customFields` validation, human Survey-field write protection, 20% deletion circuit breakers with 7-day orphan grace windows, HTML-ledger workspace archives, atomic restores up to 5,000 operations and resumable topological phased restores above 5,000 |
@@ -27,7 +27,7 @@ Enterprise architecture repositories decay when diagrams are drawn by hand and n
 | **Zero-Engine-Secret API & Read-Only MCP** | Entra ID RS256-authenticated FastAPI control plane on AKS (RFC 9457 Problem Details, Lua-fenced Redis idempotency, Databricks job mutex) and a read-only Model Context Protocol server (`ardoq-sync-mcp` over stdio or `POST /api/v1/mcp`) structurally isolated from sync-engine clients and secrets |
 
 Source connectors (Azure, AWS, GCP, OCI, VMware vSphere, Ansible AWX, GitHub,
-Collibra, IBM ACE, IBM Sterling B2Bi, Entrio, IriusRisk, ServiceNow, Lucidchart, Jira, Databricks, Kubernetes) are discovered
+Collibra, IBM ACE, IBM Sterling B2Bi, Entrio, IriusRisk, ServiceNow, Lucidchart, Jira, Databricks, Kubernetes), and a product reference built from them, are discovered
 dynamically and gated behind OpenFeature flags. Extracted inventory is diffed against a JSONL catalog in Databricks storage,
 aged through a garbage-collection window, and pushed to one or more Ardoq
 environments in priority order (PROD > UAT > QA > DEV).
@@ -83,7 +83,7 @@ The AI Control Tower table and field names are not confirmed against a live
 instance: confirm each before turning the flag on.
 
 Ardoq's seventeen Enterprise Architecture use cases (fourteen baseline plus opt-in HAM/SAM, Vulnerability Response and Workload Rotation) come with what each needs.
-Built-in type and attribute registries cover all eighteen workspaces, so the
+Built-in type and attribute registries cover all nineteen workspaces, so the
 published registries hold only a tenant's overrides. Each run also works out
 drift for runtime-bound architecture elements, dog-tag status for the types that
 carry an application or technology product tag, and AI governance posture for AI
@@ -384,7 +384,7 @@ behind the gateway and the `sync.read` scope
 | `src/ardoq_sync/setting_parsers.py` | The names, defaults and parsers of the engine's settings |
 | `src/ardoq_sync/config.py` | The `Config` facade over the settings in force, for code that is not handed any |
 | `src/ardoq_sync/registries.py` | The JSON registries the sync and the canonical model map with, and their defaults |
-| `src/ardoq_sync/default_registries.py` | The built-in type and attribute registries for all eighteen workspaces, which a published registry overrides key by key (ADR 0031), and the ServiceNow product that owns each asset and exposure entry (ADR 0032) |
+| `src/ardoq_sync/default_registries.py` | The built-in type and attribute registries for all nineteen workspaces, which a published registry overrides key by key (ADR 0031), and the ServiceNow product that owns each asset and exposure entry (ADR 0032) |
 | `src/ardoq_sync/main.py`, `src/ardoq_sync/cli_arguments.py` | The `ardoq-sync` entry point, and its command line and the checks an operation's arguments must pass |
 | `src/ardoq_sync/models.py` | `ResourceNode`, the node every connector produces, with its C4 level and naming helpers |
 | `src/ardoq_sync/csdm.py` | The ServiceNow CSDM 5.0 classes and domains the platform aligns to (ADR 0022) |

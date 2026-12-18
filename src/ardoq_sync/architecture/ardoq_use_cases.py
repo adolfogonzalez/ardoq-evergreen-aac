@@ -284,7 +284,7 @@ USE_CASES: Tuple[UseCase, ...] = (
         "Technology Portfolio Management, Lifecycle and Tech Radar",
         "Technology Portfolio Management",
         (CTO, ARB),
-        ("servicenow", "architecture", "github"),
+        ("servicenow", "architecture", "github", "product_reference"),
         "Technology Lifecycle Radar",
         ("Technology_Status", "Technology_Replacement", "Dog_Tag_TRMP", "CPE"),
     ),
@@ -570,6 +570,26 @@ VIEWPOINTS: Tuple[Viewpoint, ...] = (
         "Technology Standard Usage",
         "UC-03",
         ("Technology Product Model", "Technology Standard", "Container"),
+        ("servicenowDogTagTechProductLink", "contains"),
+    ),
+    # A product and what surrounds it (C4 level 1), its capabilities (level 2),
+    # and the technology product of the CMDB it is (ADR 0037).
+    Viewpoint(
+        "Product Reference Context",
+        "UC-03",
+        ("Vendor", "Reference Product", "Business Application"),
+        ("contains", "connects", "servicenowDogTagAppLink"),
+    ),
+    Viewpoint(
+        "Product Reference Capabilities",
+        "UC-03",
+        ("Reference Product", "Product Capability"),
+        ("contains",),
+    ),
+    Viewpoint(
+        "Technology Product Reference",
+        "UC-03",
+        ("Technology Product Model", "Reference Product", "Product Capability"),
         ("servicenowDogTagTechProductLink", "contains"),
     ),
     Viewpoint(

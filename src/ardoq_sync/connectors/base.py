@@ -7,6 +7,7 @@ from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.utils.feature_flags import FF_FEATURE_SITE_ROTATION_ATTESTATION
 
 if TYPE_CHECKING:
+    from ardoq_sync.architecture.product_capabilities import CapabilityLibrary
     from ardoq_sync.models import ResourceNode
 
 
@@ -29,6 +30,7 @@ class SourceConnector(ABC):
         self._flags = flags
         self._settings = settings
         self.session: Any = session
+        self._capability_library: Optional["CapabilityLibrary"] = None
         self._log = logging.getLogger(f"{type(self).__module__}.{type(self).__name__}")
 
     @abstractmethod
@@ -47,6 +49,16 @@ class SourceConnector(ABC):
         """The settings this connector was built with, or the ones in force when it
         was built with none."""
         return self._settings if self._settings is not None else Config.current()
+
+    def capability_library(self) -> "CapabilityLibrary":
+        """The product reference library this connector's settings name, read once;
+        empty when none is configured, so no resource says anything of capabilities
+        (ADR 0037)."""
+        if self._capability_library is None:
+            from ardoq_sync.architecture.product_capabilities import library_of
+
+            self._capability_library = library_of(self.settings.product_reference_path)
+        return self._capability_library
 
     def placement_on(self) -> bool:
         """Whether this run reads where each resource is active (ADR 0033)."""

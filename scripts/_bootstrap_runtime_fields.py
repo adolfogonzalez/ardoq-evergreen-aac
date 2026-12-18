@@ -704,6 +704,16 @@ RUNTIME_FIELDS: Tuple[Field, ...] = (
         False,
         named_value="REFERENCE_PATTERNS_PATH",
     ),
+    # The capability library of the product reference; without it every product
+    # is drawn at level 1 (ADR 0037).
+    Field(
+        "product_reference",
+        (*_SOURCES, "productReference", "libraryPath"),
+        "Product reference library directory",
+        runtime_path,
+        False,
+        named_value="PRODUCT_REFERENCE_PATH",
+    ),
     secret_field("gti", ("threatIntel", "gti", "apiKey"), "GTI API key", "GTI_API_KEY"),
     Field(
         "gti",
