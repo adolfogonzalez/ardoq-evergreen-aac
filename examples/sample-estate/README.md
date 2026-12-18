@@ -36,6 +36,10 @@ aws cloudformation deploy --stack-name sample-estate --template-file template.ya
 aws cloudformation delete-stack --stack-name sample-estate
 ```
 
+`reader-policy.json` is the least a reader needs to read the estate: Cloud
+Control's list and read, and the read actions the resource types' handlers
+name. It was read whole with that policy alone.
+
 ### Azure
 
 ```bash

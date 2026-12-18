@@ -1,6 +1,7 @@
 import hashlib
 import json
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple, Union
 from unittest.mock import MagicMock, patch
@@ -734,6 +735,27 @@ class TestAWSDetailReads(ConfigSandbox):
         data = AWSConnector(client, "eu-west-1").fetch_data()
         self.assertEqual(len(data), 1)
         client.get_resource.assert_not_called()
+
+
+class TestAWSReaderPolicy(unittest.TestCase):
+    """The narrower policy beside the sample estate: Cloud Control's two reads and
+    read actions only, so a reader holding it can change nothing."""
+
+    def test_it_allows_cloud_control_and_reads_and_nothing_else(self) -> None:
+        path = Path(__file__).resolve().parent.parent / "examples/sample-estate/aws"
+        policy: Dict[str, Any] = json.loads((path / "reader-policy.json").read_text("utf-8"))
+        statements: List[Dict[str, Any]] = policy["Statement"]
+        self.assertEqual({statement["Effect"] for statement in statements}, {"Allow"})
+        actions: List[str] = [action for statement in statements for action in statement["Action"]]
+        self.assertEqual(len(actions), len(set(actions)))
+        self.assertLessEqual(
+            {"cloudformation:GetResource", "cloudformation:ListResources"}, set(actions)
+        )
+        reads = ("Get", "List", "Describe")
+        self.assertEqual(
+            [a for a in actions if not a.split(":")[1].startswith(reads) or "*" in a], []
+        )
+        self.assertEqual([a for a in actions if a.startswith(("kms:", "iam:"))], [])
 
 
 class TestAzureConnector(ConfigSandbox):
