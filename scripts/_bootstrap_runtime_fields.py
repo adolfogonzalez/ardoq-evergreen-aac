@@ -656,6 +656,21 @@ RUNTIME_FIELDS: Tuple[Field, ...] = (
         "Jira API token",
         "JIRA_API_TOKEN",
     ),
+    # HCP Terraform or a Terraform Enterprise host, and a token that may read the
+    # organisations to show (ADR 0041).
+    Field(
+        "terraform_cloud",
+        (*_SOURCES, "terraformCloud", "baseUrl"),
+        "HCP Terraform URL",
+        https_url,
+        named_value="TERRAFORM_CLOUD_BASE_URL",
+    ),
+    secret_field(
+        "terraform_cloud",
+        (*_SOURCES, "terraformCloud", "apiToken"),
+        "HCP Terraform API token (read access)",
+        "TERRAFORM_CLOUD_API_TOKEN",
+    ),
     # A workspace read as a source, on any cloud, and the service principal that
     # reads it; an Azure workspace without one is read as the sync's own identity
     # (ADR 0035).

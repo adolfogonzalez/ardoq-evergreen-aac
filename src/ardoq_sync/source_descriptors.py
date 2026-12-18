@@ -133,6 +133,12 @@ WORKSPACES: Tuple[Workspace, ...] = (
     Workspace("databricks", "DATABRICKS_ARDOQ_WORKSPACE_ID", "Databricks", "Databricks"),
     Workspace("kubernetes", "KUBERNETES_ARDOQ_WORKSPACE_ID", "Kubernetes", "Kubernetes"),
     Workspace(
+        "terraform_cloud",
+        "TERRAFORM_CLOUD_ARDOQ_WORKSPACE_ID",
+        "Infrastructure as Code",
+        "HCP Terraform",
+    ),
+    Workspace(
         "product_reference",
         "PRODUCT_REFERENCE_ARDOQ_WORKSPACE_ID",
         "Product Reference Architectures",
@@ -239,6 +245,14 @@ SOURCES: Tuple[Source, ...] = (
         "reference_architecture",
         "connector.product_reference.enabled",
         canonical=False,
+    ),
+    Source(
+        "TerraformCloud",
+        "terraform_cloud",
+        "terraform_cloud",
+        "HCP Terraform",
+        "infrastructure_as_code",
+        "connector.terraform_cloud.enabled",
     ),
     Source("Jira", "jira", "jira", "Jira", "work_management", "connector.jira.enabled"),
     Source(

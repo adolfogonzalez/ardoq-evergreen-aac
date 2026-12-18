@@ -59,6 +59,37 @@ pytest tests/test_source_descriptors.py
 8. **Document it.** Add its row to `docs/ardoq_sync_capabilities.md` and an
    entry to `CHANGELOG.md`.
 
+## A source without a connector: the mapping file
+
+A source whose API is a set of listings, each page of which holds records with
+an ID and a name, needs no connector. It is declared in a JSON file in
+`src/ardoq_sync/declared_sources/`, and one reader
+(`src/ardoq_sync/declared_sources/reader.py`) reads every such file (ADR 0041).
+HCP Terraform is declared this way, in
+`src/ardoq_sync/declared_sources/terraform_cloud.json`; copy it.
+
+The file names, and nothing else decides:
+
+| In the file | Meaning |
+| --- | --- |
+| `source` | The name described in `src/ardoq_sync/source_descriptors.py` |
+| `settings` | The names of the settings that hold the base URL and the token |
+| `records`, `paging` | Where an answer holds its records, and how its pages are asked for |
+| `collections` | Each kind of record: the `path` it is listed at, its `type`, the Ardoq component type it becomes (`ardoqType`), where a record holds its `id` and `name`, and the `fields` to carry |
+| `children` | The collections listed under each record; a path or parameter names an ancestor's value as `{Type.path.in.record}` |
+| `dogTagTopics` | A list of tags in which `dog-tag-apm12345` names the record's application |
+
+For a declared source, step 4 above is the file in place of a connector, and
+step 5 is not needed: the type registry takes the types from the file. Steps 1
+to 3 and 6 to 8 are the same, and `tests/test_source_descriptors.py` names any
+that is missing. Only the fields the file names are carried; nothing else of a
+record is kept.
+
+A mapping file fits a source that is read with a bearer token, lists its
+records in pages and is drawn as a tree. A source that needs another way of
+signing in, calls that depend on each other in another way, or links between
+its records needs a connector.
+
 ## The decisions that stay written by hand
 
 These are judgements about a source, not lists of sources, so nothing builds
@@ -99,6 +130,7 @@ keeps tables for it.
 | `Databricks` | `databricks` | `connector.databricks.enabled` | `databricks` | yes |
 | `Kubernetes` | `kubernetes` | `connector.kubernetes.enabled` | `kubernetes` | yes |
 | `ProductReference` | `product_reference` | `connector.product_reference.enabled` | `product_reference` | no |
+| `TerraformCloud` | `terraform_cloud` | `connector.terraform_cloud.enabled` | `terraform_cloud` | yes |
 | `Jira` | `jira` | `connector.jira.enabled` | `jira` | yes |
 | `ArchitectureAsCode` | `architecture_as_code` | `connector.architecture_as_code.enabled` | `architecture` | yes |
 
@@ -128,4 +160,5 @@ Threat intelligence is added to the trees of the workspaces marked for it.
 | `jira` | `JIRA_ARDOQ_WORKSPACE_ID` | Delivery | no | no |
 | `databricks` | `DATABRICKS_ARDOQ_WORKSPACE_ID` | Databricks | no | no |
 | `kubernetes` | `KUBERNETES_ARDOQ_WORKSPACE_ID` | Kubernetes | no | no |
+| `terraform_cloud` | `TERRAFORM_CLOUD_ARDOQ_WORKSPACE_ID` | Infrastructure as Code | no | no |
 | `product_reference` | `PRODUCT_REFERENCE_ARDOQ_WORKSPACE_ID` | Product Reference Architectures | no | no |

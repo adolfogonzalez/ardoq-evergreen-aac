@@ -83,7 +83,7 @@ The AI Control Tower table and field names are not confirmed against a live
 instance: confirm each before turning the flag on.
 
 Ardoq's seventeen Enterprise Architecture use cases (fourteen baseline plus opt-in HAM/SAM, Vulnerability Response and Workload Rotation) come with what each needs.
-Built-in type and attribute registries cover all nineteen workspaces, so the
+Built-in type and attribute registries cover all twenty workspaces, so the
 published registries hold only a tenant's overrides. Each run also works out
 drift for runtime-bound architecture elements, dog-tag status for the types that
 carry an application or technology product tag, and AI governance posture for AI
@@ -382,11 +382,12 @@ behind the gateway and the `sync.read` scope
 |---|---|
 | `src/ardoq_sync/settings_sources.py` | Where settings are read from: APIM named values for the sync, the environment for the canonical job |
 | `src/ardoq_sync/engine_settings.py` | Every setting of a run as one immutable value, read from APIM and the JSON registries and passed to what the run builds (ADR 0027) |
+| `src/ardoq_sync/declared_sources/` | Sources declared in a mapping file: the parser, the one reader and the files, HCP Terraform's among them |
 | `src/ardoq_sync/source_descriptors.py` | Every source and every Ardoq workspace, described once; the lists of sources are built from it |
 | `src/ardoq_sync/setting_parsers.py` | The names, defaults and parsers of the engine's settings |
 | `src/ardoq_sync/config.py` | The `Config` facade over the settings in force, for code that is not handed any |
 | `src/ardoq_sync/registries.py` | The JSON registries the sync and the canonical model map with, and their defaults |
-| `src/ardoq_sync/default_registries.py` | The built-in type and attribute registries for all nineteen workspaces, which a published registry overrides key by key (ADR 0031), and the ServiceNow product that owns each asset and exposure entry (ADR 0032) |
+| `src/ardoq_sync/default_registries.py` | The built-in type and attribute registries for all twenty workspaces, which a published registry overrides key by key (ADR 0031), and the ServiceNow product that owns each asset and exposure entry (ADR 0032) |
 | `src/ardoq_sync/main.py`, `src/ardoq_sync/cli_arguments.py` | The `ardoq-sync` entry point, and its command line and the checks an operation's arguments must pass |
 | `src/ardoq_sync/models.py` | `ResourceNode`, the node every connector produces, with its C4 level and naming helpers |
 | `src/ardoq_sync/csdm.py` | The ServiceNow CSDM 5.0 classes and domains the platform aligns to (ADR 0022) |

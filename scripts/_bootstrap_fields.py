@@ -127,6 +127,7 @@ SECTIONS: Tuple[Section, ...] = (
     Section("iriusrisk", "IriusRisk source", ("sources", "iriusrisk"), True),
     Section("lucidchart", "Lucidchart source", ("sources", "lucidchart"), True),
     Section("jira", "Jira source", ("sources", "jira"), True),
+    Section("terraform_cloud", "HCP Terraform source", ("sources", "terraformCloud"), True),
     Section("databricks_source", "Databricks source", ("sources", "databricks"), True),
     Section("kubernetes_source", "Kubernetes source", ("sources", "kubernetes"), True),
     Section("product_reference", "Product reference", ("sources", "productReference"), True),
@@ -197,6 +198,7 @@ WORKSPACES: Tuple[Tuple[str, str, str], ...] = (
     ("jira", "JIRA_ARDOQ_WORKSPACE_ID", "Jira"),
     ("databricks", "DATABRICKS_ARDOQ_WORKSPACE_ID", "Databricks"),
     ("kubernetes", "KUBERNETES_ARDOQ_WORKSPACE_ID", "Kubernetes"),
+    ("terraform_cloud", "TERRAFORM_CLOUD_ARDOQ_WORKSPACE_ID", "HCP Terraform"),
     ("product_reference", "PRODUCT_REFERENCE_ARDOQ_WORKSPACE_ID", "Product reference"),
 )
 

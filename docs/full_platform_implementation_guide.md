@@ -2240,7 +2240,7 @@ Ardoq environment in priority order.
 | `src/ardoq_sync/sync/link_reconciler.py` | Repository, threat-model, runtime and threat-engine links between workspaces, reconciled for the manager |
 | `src/ardoq_sync/sync/runtime_resources.py` | This run's cloud and VMware trees by resource ID; runtime hydration of the architecture tree |
 | `src/ardoq_sync/sync/mapper.py` | `ArdoqModelMapper`: nodes to batch operations through the registries |
-| `src/ardoq_sync/default_registries.py` | The built-in type and attribute registries for all nineteen workspaces, which a published registry overrides key by key (ADR 0031) |
+| `src/ardoq_sync/default_registries.py` | The built-in type and attribute registries for all twenty workspaces, which a published registry overrides key by key (ADR 0031) |
 | `src/ardoq_sync/sync/posture.py` | Each run's drift, dog-tag and AI governance posture, stamped on the nodes it pushes |
 | `src/ardoq_sync/sync/ardoq_reports.py` | Ardoq reports listed, read and run through REST API v2, GET only |
 | `src/ardoq_sync/sync/ardoq_readiness.py` | The readiness check of every environment against the use-case blueprint, signed as `ardoq_readiness` evidence |

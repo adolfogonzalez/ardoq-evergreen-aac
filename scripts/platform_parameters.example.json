@@ -76,6 +76,7 @@
       "jira": "a4b5c6d7e8f9a0b1c2d3e4f5",
       "databricks": "b5c6d7e8f9a0b1c2d3e4f5a6",
       "kubernetes": "c6d7e8f9a0b1c2d3e4f5a6b7",
+      "terraform_cloud": "e8f9a0b1c2d3e4f5a6b7c8d9",
       "product_reference": "d7e8f9a0b1c2d3e4f5a6b7c8"
     },
     "componentTypeId": "p1234567890abcdef",
@@ -320,6 +321,13 @@
       "userEmail": "ardoq-sync@example.com",
       "apiToken": {
         "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/jira-api-token"
+      }
+    },
+    "terraformCloud": {
+      "$comment": "HCP Terraform, or a Terraform Enterprise host: the organisations the token may read, their projects, workspaces, registry modules and the resources each workspace manages (ADR 0041). The token needs read access only; no state is read.",
+      "baseUrl": "https://app.terraform.io",
+      "apiToken": {
+        "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/terraform-cloud-api-token"
       }
     },
     "databricks": {

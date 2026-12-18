@@ -117,7 +117,7 @@ ardoq-sync-mcp = "ardoq_sync.mcp:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-ardoq_sync = ["py.typed"]
+ardoq_sync = ["py.typed", "declared_sources/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

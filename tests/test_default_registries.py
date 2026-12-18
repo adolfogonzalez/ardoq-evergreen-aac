@@ -37,6 +37,7 @@ from ardoq_sync.connectors import (
     vmware,
 )
 from ardoq_sync.csdm import CSDM_CLASS_DOMAINS, SERVICENOW_RESOURCE_TYPES, servicenow_csdm_class
+from ardoq_sync.declared_sources.definition import packaged_definitions
 from ardoq_sync.default_registries import (
     ATTRIBUTE_SYNONYMS,
     C4_LEVEL_TYPES,
@@ -130,6 +131,11 @@ CLOSED: List[Tuple[str, str, int, Optional[str]]] = [
     (kubernetes.SOURCE_NAME, kubernetes.CLUSTER_TYPE, 0, None),
     (kubernetes.SOURCE_NAME, kubernetes.NAMESPACE_TYPE, 1, None),
     *((kubernetes.SOURCE_NAME, kind.resource_type, 2, None) for kind in kubernetes.KINDS),
+    *(
+        (declared.source, item.record_type, item.depth, None)
+        for declared in packaged_definitions()
+        for item in declared.all_collections()
+    ),
     (lucidchart.SOURCE_NAME, lucidchart.DOCUMENT_TYPE, 0, None),
     (lucidchart.SOURCE_NAME, lucidchart.PAGE_TYPE, 1, None),
     *(
@@ -390,7 +396,9 @@ class DefaultTypeRegistryTest(unittest.TestCase):
             for node in ast.walk(tree)
             if isinstance(node, ast.ImportFrom) and node.module
         }
-        self.assertEqual(imported, {"typing", "ardoq_sync.csdm"})
+        self.assertEqual(
+            imported, {"typing", "ardoq_sync.csdm", "ardoq_sync.declared_sources.definition"}
+        )
 
 
 class DefaultAttributeRegistryTest(unittest.TestCase):
@@ -697,7 +705,15 @@ class DogTaggedSourcesTest(unittest.TestCase):
     read, is derived from the connectors that write a tag."""
 
     def test_the_table_names_each_source_whose_connector_writes_a_tag(self) -> None:
-        self.assertEqual(tag_writing_sources(), set(CLOUD_TAGGED_SOURCES) | set(DOG_TAGGED_TYPES))
+        # A declared source writes a tag when a collection of its file names its tags.
+        declared = {
+            item.source
+            for item in packaged_definitions()
+            if any(collection.dog_tag_topics for collection in item.all_collections())
+        }
+        self.assertEqual(
+            tag_writing_sources() | declared, set(CLOUD_TAGGED_SOURCES) | set(DOG_TAGGED_TYPES)
+        )
         self.assertFalse(set(CLOUD_TAGGED_SOURCES) & set(DOG_TAGGED_TYPES))
 
     def test_each_judged_type_is_one_its_source_emits(self) -> None:

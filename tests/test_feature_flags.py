@@ -200,7 +200,7 @@ class TestFlagKeys(unittest.TestCase):
             for name, value in vars(ff).items()
             if name.startswith(("FF_CONNECTOR_", "FF_FEATURE_"))
         ]
-        self.assertEqual(len(keys), 44)
+        self.assertEqual(len(keys), 45)
 
     def test_gcp_resource_manager_tags_are_off_unless_set(self):
         # ADR 0038: on, unlabelled resources of a tagged project gain an application.

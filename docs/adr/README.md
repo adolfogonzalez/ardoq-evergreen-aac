@@ -46,6 +46,7 @@ decision supersedes an earlier one rather than editing it.
 | [0038](0038-gcp-resource-manager-tags.md) | Read GCP Resource Manager tags, inherited ones included, from the search already made | Accepted |
 | [0039](0039-vmware-product-capabilities.md) | Read VMware product capabilities from what the vCenter REST API returns, and make a cluster a product | Accepted |
 | [0040](0040-one-description-of-every-source.md) | Describe every source once and build the lists from the description | Accepted |
+| [0041](0041-sources-declared-in-a-mapping-file.md) | Declare a source of paged listings in a mapping file read by one reader, HCP Terraform first | Accepted |
 
 New records copy the structure of 0001 and take the next number. A correction
 that does not change a decision is added as a dated note at the end of the

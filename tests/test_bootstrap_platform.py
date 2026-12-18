@@ -1159,6 +1159,8 @@ CATALOGUE_MODULES = (
     "ardoq_sync.csdm",
     # Every source and workspace, described once (ADR 0040).
     "ardoq_sync.source_descriptors",
+    # The mapping files of declared sources, for their types (ADR 0041).
+    "ardoq_sync.declared_sources.definition",
     # The mapper's reading of a workspace context, which the judgement shares.
     "ardoq_sync.sync.field_model",
     "ardoq_sync.utils.json_types",

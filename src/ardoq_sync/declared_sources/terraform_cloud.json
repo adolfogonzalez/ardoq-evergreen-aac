@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 1,
+  "source": "TerraformCloud",
+  "description": "HCP Terraform (Terraform Cloud): organisations, their projects and registry modules, each project's workspaces and the resources each workspace manages.",
+  "settings": {
+    "baseUrl": "TERRAFORM_CLOUD_BASE_URL",
+    "token": "TERRAFORM_CLOUD_API_TOKEN"
+  },
+  "auth": "bearer",
+  "accept": "application/vnd.api+json",
+  "records": "data",
+  "paging": {
+    "pageParam": "page[number]",
+    "sizeParam": "page[size]",
+    "size": 100,
+    "nextPage": "meta.pagination.next-page",
+    "maxPages": 200
+  },
+  "maxRecords": 100000,
+  "collections": [
+    {
+      "path": "/api/v2/organizations",
+      "type": "TerraformOrganization",
+      "ardoqType": "Terraform Organization",
+      "id": "id",
+      "name": "attributes.name",
+      "fields": {
+        "plan": "attributes.plan-identifier",
+        "managed_resource_count": "attributes.managed-resource-count",
+        "default_execution_mode": "attributes.default-execution-mode"
+      },
+      "children": [
+        {
+          "path": "/api/v2/organizations/{TerraformOrganization.id}/projects",
+          "type": "TerraformProject",
+          "ardoqType": "Terraform Project",
+          "id": "id",
+          "name": "attributes.name",
+          "description": "attributes.description",
+          "fields": {
+            "workspace_count": "attributes.workspace-count"
+          },
+          "children": [
+            {
+              "path": "/api/v2/organizations/{TerraformOrganization.id}/workspaces",
+              "params": {
+                "filter[project][id]": "{TerraformProject.id}"
+              },
+              "type": "TerraformWorkspace",
+              "ardoqType": "Terraform Workspace",
+              "id": "id",
+              "name": "attributes.name",
+              "description": "attributes.description",
+              "fields": {
+                "terraform_version": "attributes.terraform-version",
+                "execution_mode": "attributes.execution-mode",
+                "resource_count": "attributes.resource-count",
+                "locked": "attributes.locked",
+                "auto_apply": "attributes.auto-apply",
+                "working_directory": "attributes.working-directory",
+                "repository": "attributes.vcs-repo-identifier",
+                "terraform_tags": "attributes.tag-names"
+              },
+              "dogTagTopics": "attributes.tag-names",
+              "children": [
+                {
+                  "path": "/api/v2/workspaces/{TerraformWorkspace.id}/resources",
+                  "type": "TerraformResource",
+                  "ardoqType": "Terraform Managed Resource",
+                  "id": "id",
+                  "name": "attributes.address",
+                  "fields": {
+                    "address": "attributes.address",
+                    "module": "attributes.module",
+                    "provider": "attributes.provider",
+                    "provider_type": "attributes.provider-type"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "path": "/api/v2/organizations/{TerraformOrganization.id}/registry-modules",
+          "type": "TerraformModule",
+          "ardoqType": "Terraform Module",
+          "id": "id",
+          "name": "attributes.name",
+          "fields": {
+            "module_provider": "attributes.provider",
+            "namespace": "attributes.namespace",
+            "registry": "attributes.registry-name",
+            "status": "attributes.status"
+          }
+        }
+      ]
+    }
+  ]
+}

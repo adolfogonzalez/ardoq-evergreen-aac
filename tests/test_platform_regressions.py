@@ -103,7 +103,8 @@ class TestPackagingMetadata(unittest.TestCase):
             where = pyproject["tool"]["setuptools"]["packages"]["find"]["where"]
             self.assertEqual(where, ["src"])
             for rel in pyproject["tool"]["setuptools"]["package-data"]["ardoq_sync"]:
-                self.assertTrue((REPO_ROOT / "src" / "ardoq_sync" / rel).is_file())
+                # An entry is a file or a pattern; either names at least one file.
+                self.assertTrue(list((REPO_ROOT / "src" / "ardoq_sync").glob(rel)))
             return
         build_meta = importlib.import_module("setuptools.build_meta")
         with tempfile.TemporaryDirectory() as out_dir:
@@ -116,6 +117,10 @@ class TestPackagingMetadata(unittest.TestCase):
             wheel_path = Path(out_dir) / wheel_name
             with zipfile.ZipFile(wheel_path) as archive:
                 self.assertIn("ardoq_sync/py.typed", archive.namelist())
+                # The mapping files of declared sources are read from the package.
+                self.assertIn(
+                    "ardoq_sync/declared_sources/terraform_cloud.json", archive.namelist()
+                )
 
 
 class TestLargeSubtreePhasedRestore(ConfigSandbox):

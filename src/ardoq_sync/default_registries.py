@@ -27,6 +27,7 @@ from ardoq_sync.csdm import (
     TECHNOLOGY_PRODUCT_TYPE,
     servicenow_csdm_class,
 )
+from ardoq_sync.declared_sources.definition import packaged_definitions
 
 INFRASTRUCTURE_CI = "Infrastructure CI"
 AI_SERVICE = "AI Service"
@@ -213,6 +214,13 @@ _PRODUCT_REFERENCE: Dict[str, str] = {
     "ProductReference_ProductCapability_2": "Product Capability",
 }
 
+# The types of every declared source, as its mapping file names them (ADR 0041).
+_DECLARED: Dict[str, str] = {
+    key: ardoq_type
+    for definition in packaged_definitions()
+    for key, ardoq_type in definition.type_registry().items()
+}
+
 DEFAULT_TYPE_REGISTRY: Dict[str, str] = {
     **_ENGINEERING_AND_DATA,
     **_ARCHITECTURE,
@@ -226,6 +234,7 @@ DEFAULT_TYPE_REGISTRY: Dict[str, str] = {
     **_DATABRICKS,
     **_KUBERNETES,
     **_PRODUCT_REFERENCE,
+    **_DECLARED,
 }
 
 # The IriusRisk knowledge base was mapped under the project source before it had a
@@ -284,6 +293,7 @@ DOG_TAGGED_TYPES: Mapping[str, FrozenSet[str]] = {
     # A product carries the keys of its instances; none is judged for one.
     "ProductReference": frozenset(),
     "Jira": frozenset(),
+    "TerraformCloud": frozenset({"TerraformWorkspace"}),
     "Databricks": frozenset(),
     "Kubernetes": frozenset(
         {

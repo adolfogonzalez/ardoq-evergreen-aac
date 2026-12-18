@@ -7,7 +7,10 @@ import logging
 import pkgutil
 from typing import Any, List, Optional, Set
 
+from ardoq_sync.config import Config
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.declared_sources.definition import packaged_definitions
+from ardoq_sync.declared_sources.reader import declared_connector
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.utils.exceptions import APIError, AuthenticationError, ConfigurationError
 from ardoq_sync.utils.logging import AuditLogger
@@ -97,5 +100,45 @@ def discover_connectors(
             connectors.append(connector)
             log.info("Loaded connector: %s", name)
 
+    connectors.extend(_declared(flags, log, failed, settings, connectors))
     log.info("Discovered and initialized %d connectors.", len(connectors))
     return connectors
+
+
+def _declared(
+    flags: Any,
+    log: logging.Logger,
+    failed: Optional[Set[str]],
+    settings: Optional[EngineSettings],
+    opened: List[SourceConnector],
+) -> List[SourceConnector]:
+    """The connector of each source declared in a mapping file (ADR 0041), under the
+    rules of a connector module: a setting refused as unsafe stops the run, any
+    other failure is logged, audited, recorded and skipped."""
+    found: List[SourceConnector] = []
+    active = settings or Config.current()
+    for definition in packaged_definitions():
+        try:
+            connector = declared_connector(definition, flags, active)
+        except (APIError, AuthenticationError, ConfigurationError):
+            for held in (*opened, *found):
+                close_quietly(held, log)
+            raise
+        except Exception as e:
+            log.error(
+                "Failed to initialise declared source '%s': %s",
+                definition.source,
+                sanitize_for_log(e),
+            )
+            _audit.log(
+                "connector.discovery.failure",
+                connector=definition.source,
+                reason=type(e).__name__,
+            )
+            if failed is not None:
+                failed.add(definition.source)
+            continue
+        if connector is not None:
+            found.append(connector)
+            log.info("Loaded declared source: %s", definition.source)
+    return found

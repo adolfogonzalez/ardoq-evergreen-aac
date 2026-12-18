@@ -15,6 +15,7 @@ from ardoq_sync import registries, source_descriptors
 from ardoq_sync.api.service import source_catalog
 from ardoq_sync.architecture import ardoq_blueprint
 from ardoq_sync.canonical import classification, layout, site_rotation_views
+from ardoq_sync.declared_sources.definition import packaged_definitions
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.setting_parsers import (
     DEFAULT_WORKSPACE_SOURCES,
@@ -236,8 +237,12 @@ class TestHandWrittenPlaces(unittest.TestCase):
     def test_each_listed_source_has_a_connector_and_each_connector_a_description(self) -> None:
         published = connector_source_names()
         self.known("A module of ardoq_sync/connectors", published.values())
-        without = sorted({s.name for s in SOURCES if s.listed} - set(published.values()))
-        self.assertEqual(without, [], "A listed source has no connector module.")
+        declared = [definition.source for definition in packaged_definitions()]
+        self.known("A mapping file of ardoq_sync/declared_sources", declared)
+        self.assertEqual(sorted(set(declared) & set(published.values())), [])
+        read = {*published.values(), *declared}
+        without = sorted({s.name for s in SOURCES if s.listed} - read)
+        self.assertEqual(without, [], "A listed source has no connector module or mapping file.")
 
     def test_the_orders_of_trust_name_only_described_sources(self) -> None:
         providers = layout.THREAT_INTEL_PROVIDERS

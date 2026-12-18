@@ -206,6 +206,7 @@ SURVIVORSHIP_SOURCES: FrozenSet[str] = frozenset(
         "Lucidchart",
         "OCI",
         "ServiceNow",
+        "TerraformCloud",
         "VMware",
         "GTI",
         "Sentinel",

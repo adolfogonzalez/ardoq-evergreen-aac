@@ -202,6 +202,9 @@ class Config(metaclass=_SettingsFacade):
     JIRA_USER_EMAIL: Optional[str]
     JIRA_API_TOKEN: Optional[str]
     JIRA_ARDOQ_WORKSPACE_ID: Optional[str]
+    TERRAFORM_CLOUD_BASE_URL: Optional[str]
+    TERRAFORM_CLOUD_API_TOKEN: Optional[str]
+    TERRAFORM_CLOUD_ARDOQ_WORKSPACE_ID: Optional[str]
 
     DATABRICKS_SOURCE_HOST: Optional[str]
     DATABRICKS_SOURCE_CLIENT_ID: Optional[str]

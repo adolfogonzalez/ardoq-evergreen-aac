@@ -73,6 +73,7 @@ _OPTIONAL_BASE_URLS: Tuple[str, ...] = (
     "SERVICENOW_INSTANCE_URL",
     "IRIUSRISK_BASE_URL",
     "JIRA_BASE_URL",
+    "TERRAFORM_CLOUD_BASE_URL",
 )
 # Optional settings taken as they are read.
 _OPTIONAL_TEXT: Tuple[str, ...] = (
@@ -112,6 +113,8 @@ _OPTIONAL_TEXT: Tuple[str, ...] = (
     "DATABRICKS_CLIENT_ID",
     "DATABRICKS_CLIENT_SECRET",
     "JIRA_ARDOQ_WORKSPACE_ID",
+    "TERRAFORM_CLOUD_API_TOKEN",
+    "TERRAFORM_CLOUD_ARDOQ_WORKSPACE_ID",
     "DATABRICKS_SOURCE_HOST",
     "DATABRICKS_SOURCE_CLIENT_ID",
     "DATABRICKS_SOURCE_CLIENT_SECRET",
@@ -292,6 +295,12 @@ class EngineSettings:
     jira_user_email: Optional[str] = None
     jira_api_token: Optional[str] = field(default=None, repr=False)
     jira_ardoq_workspace_id: Optional[str] = None
+
+    # HCP Terraform, or a Terraform Enterprise host, with a token that may read
+    # the organisations to show; the source is declared in a mapping file (ADR 0041).
+    terraform_cloud_base_url: Optional[str] = None
+    terraform_cloud_api_token: Optional[str] = field(default=None, repr=False)
+    terraform_cloud_ardoq_workspace_id: Optional[str] = None
 
     # A Databricks workspace read as a source, on any cloud, and the service
     # principal that reads it; without one an Azure workspace is read as the
