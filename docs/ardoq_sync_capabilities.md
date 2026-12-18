@@ -215,6 +215,7 @@ LaunchDarkly cannot be reached at start-up, or any single flag evaluation fails.
 | `feature.servicenow_sam.enabled` | off | The ServiceNow connector also reads Software Asset Management, and the readiness check adds UC-15's licence fields (ADR 0032) |
 | `feature.servicenow_vr.enabled` | off | The ServiceNow connector also reads Vulnerability Response's active vulnerable items, and the readiness check adds UC-16 (ADR 0032) |
 | `feature.site_rotation_attestation.enabled` | off | Connectors read each resource's active state, site and unit from the responses they already fetch, the canonical job keeps the placement and rotation ledgers, the sync stamps the rotation fields and the readiness check adds UC-17 (ADR 0033) |
+| `feature.gcp_resource_manager_tags.enabled` | off | The GCP source reads each resource's Resource Manager tags, inherited ones included, from the search it already makes; nodes carry them, and a resource that states no dog-tag itself takes the one it inherits (ADR 0038) |
 
 A connector is enabled only when its flag is on **and** its workspace and
 credentials are configured **and** its SDK is installed.

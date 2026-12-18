@@ -5,13 +5,13 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ardoq_sync.architecture.resiliency_evidence import RESILIENCY_SOURCE_FIELDS, select_fields
 from ardoq_sync.config import Config
-from ardoq_sync.connectors import active_placement
+from ardoq_sync.connectors import active_placement, gcp_tags
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_GCP
+from ardoq_sync.utils.feature_flags import FF_CONNECTOR_GCP, FF_FEATURE_GCP_RESOURCE_MANAGER_TAGS
 from ardoq_sync.utils.json_types import is_json_object, is_mapping, is_sequence
 from ardoq_sync.utils.optional_imports import optional
 from ardoq_sync.utils.security import sanitize_for_log
@@ -37,6 +37,8 @@ SEARCH_READ_MASK = (
     "versioned_resources",
 )
 MAX_STRUCT_DEPTH = 20
+# The key a fetched record keeps its Resource Manager tags under.
+TAGS_RECORD = "resourceManagerTags"
 ASSET_ID_HASH_LENGTH = 12
 
 DEPTH_PROJECT = 0
@@ -104,6 +106,12 @@ class GCPConnector(SourceConnector):
         client = asset_v1.AssetServiceClient(credentials=credentials)
         return cls(client, project_id, flags=flags, settings=settings)
 
+    def resource_manager_tags_on(self) -> bool:
+        """Whether this run reads each resource's Resource Manager tags (ADR 0038)."""
+        return self._flags is not None and bool(
+            self._flags.is_enabled(FF_FEATURE_GCP_RESOURCE_MANAGER_TAGS, default=False)
+        )
+
     def get_ardoq_workspace_id(self) -> str:
         # Never empty: create() builds no connector without it.
         return self.settings.gcp_ardoq_workspace_id or ""
@@ -123,10 +131,16 @@ class GCPConnector(SourceConnector):
                 "page_size": ASSET_PAGE_SIZE,
             }
             placement = self.placement_on()
+            tags = self.resource_manager_tags_on()
             if field_mask_pb2 is not None:
                 # The result's own state costs no request: it is one more field of
                 # the page already asked for (ADR 0033).
-                mask = (*SEARCH_READ_MASK, "state") if placement else SEARCH_READ_MASK
+                mask: Tuple[str, ...] = SEARCH_READ_MASK
+                if placement:
+                    mask = (*mask, "state")
+                if tags:
+                    # Two more fields of the same page (ADR 0038).
+                    mask = (*mask, *gcp_tags.SEARCH_FIELDS)
                 request["read_mask"] = field_mask_pb2.FieldMask(paths=list(mask))
             # Each page request is bounded; without a timeout a stalled call held
             # the source's worker for the whole run.
@@ -148,6 +162,8 @@ class GCPConnector(SourceConnector):
                     "labels": dict(resource.labels),
                     "resiliency": self._resiliency_fields(resource),
                 }
+                if tags:
+                    result[TAGS_RECORD] = gcp_tags.as_record(gcp_tags.resource_tags(resource))
                 if placement:
                     result["state"] = getattr(resource, "state", None)
                     result[active_placement.LEAVES] = self._document_fields(
@@ -186,8 +202,14 @@ class GCPConnector(SourceConnector):
         location = asset.get("location")
         if isinstance(location, str) and location:
             extra["location"] = location
-        # GCP labels are lower case and hold no comma: "apm12345__trmp67890".
-        stamp_dog_tag_fields(extra, extra["labels"])
+        tags = gcp_tags.from_record(asset.get(TAGS_RECORD))
+        extra.update(tags.fields())
+        # GCP labels are lower case and hold no comma: "apm12345__trmp67890". A tag
+        # bound to the resource is as much its own statement as a label is.
+        stated = stamp_dog_tag_fields(extra, extra["labels"], tags.own)
+        if not stated.raw and tags.inherited:
+            # An inherited tag fills in only where the resource states nothing.
+            stamp_dog_tag_fields(extra, tags.inherited)
         resiliency = asset.get("resiliency")
         if is_json_object(resiliency) and resiliency:
             extra["resiliency"] = resiliency

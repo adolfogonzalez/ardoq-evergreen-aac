@@ -200,7 +200,15 @@ class TestFlagKeys(unittest.TestCase):
             for name, value in vars(ff).items()
             if name.startswith(("FF_CONNECTOR_", "FF_FEATURE_"))
         ]
-        self.assertEqual(len(keys), 43)
+        self.assertEqual(len(keys), 44)
+
+    def test_gcp_resource_manager_tags_are_off_unless_set(self):
+        # ADR 0038: on, unlabelled resources of a tagged project gain an application.
+        self.assertEqual(
+            ff.FF_FEATURE_GCP_RESOURCE_MANAGER_TAGS, "feature.gcp_resource_manager_tags.enabled"
+        )
+        documented = CONFIG_DOC.read_text(encoding="utf-8")
+        self.assertIn(f"| `{ff.FF_FEATURE_GCP_RESOURCE_MANAGER_TAGS}` | Off |", documented)
 
     def test_the_readiness_audit_is_off_unless_set(self):
         # ADR 0031: the check adds read requests to every run, so a tenant opts in.

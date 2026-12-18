@@ -74,6 +74,9 @@ FF_FEATURE_SERVICENOW_VR = "feature.servicenow_vr.enabled"
 # Where each workload is active, and the placement and rotation ledgers built from it
 # (ADR 0033). Off, no connector reads a state and no tree changes.
 FF_FEATURE_SITE_ROTATION_ATTESTATION = "feature.site_rotation_attestation.enabled"
+# The Resource Manager tags of each GCP resource, inherited ones included, and a
+# dog-tag read from them where a resource states none itself (ADR 0038).
+FF_FEATURE_GCP_RESOURCE_MANAGER_TAGS = "feature.gcp_resource_manager_tags.enabled"
 FF_FEATURE_ALIGNER_ORPHAN_DELETION = "feature.aligner_orphan_deletion.enabled"
 # Empties the fields the sync owns that a source no longer supplies (ADR 0024).
 FF_FEATURE_CLEAR_UNSOURCED_FIELDS = "feature.clear_unsourced_fields.enabled"
