@@ -7,7 +7,8 @@ create a pipeline and a file under ``/Shared``.
 
 The unit tests run the canonical statements on a DuckDB translation and the
 pipeline on doubles. Here the same five tasks, built as the integration test builds
-them, run two sync runs on a real SQL warehouse over a real volume, and the
+them, run its six sync runs on a real SQL warehouse over a real volume (a merge, a
+chain of merges, a steward's split and the retention delete among them), and the
 survivorship pipeline runs on the real pipeline runtime from a wheel of this
 checkout. Everything is created under a prefix of the run's own, in schemas of its
 own, and dropped afterwards.
@@ -33,17 +34,24 @@ from _live import (
 )
 from test_integration_canonical_pipeline import (
     RUNS,
+    SCHEMAS,
     Clock,
     Platform,
     batches,
     exposures,
     five_tasks,
+    node_id,
 )
 
 from ardoq_sync.canonical.dlt_pipeline import CATALOG_KEY, SCHEMA_KEYS
 from ardoq_sync.canonical.gold_reconciliation import GOLD_VIEWS
+from ardoq_sync.canonical.identity_clustering import MERGE, SPLIT
 from ardoq_sync.canonical.identity_resolution import XREF_TABLE
-from ardoq_sync.canonical.identity_tables import CANONICAL_ENTITY_TABLE
+from ardoq_sync.canonical.identity_tables import (
+    CANONICAL_ENTITY_TABLE,
+    EXCLUSIONS_TABLE,
+    HISTORY_TABLE,
+)
 from ardoq_sync.canonical.layout import EXECUTION_JOB, EXECUTION_SYNC, CanonicalSchemas
 from ardoq_sync.canonical.orchestrator import CANONICAL_TASKS
 from ardoq_sync.canonical.statements import CHANGE_DATA_FEED_CHECK, quoted
@@ -69,8 +77,28 @@ XREF_SELECT = (
 )
 NAMES_SELECT = "SELECT enterprise_entity_id, canonical_name FROM IDENTIFIER(:table)"  # noqa: S608
 COUNT_SELECT = "SELECT count(*) FROM IDENTIFIER(:table)"  # noqa: S608
+HISTORY_SELECT = (
+    "SELECT event_type, retired_enterprise_id, surviving_enterprise_id, run_id "  # noqa: S608
+    "FROM IDENTIFIER(:table)"
+)
+BATCHES_SELECT = "SELECT DISTINCT _ingest_batch_id FROM IDENTIFIER(:table)"  # noqa: S608
+EXCLUSION_INSERT = (
+    "INSERT INTO IDENTIFIER(:table) (node_id_a, node_id_b, reason, excluded_by, excluded_at) "  # noqa: S608
+    "VALUES (:node_id_a, :node_id_b, :reason, :excluded_by, CAST(:excluded_at AS TIMESTAMP))"
+)
+# The run a steward's exclusion precedes, and the records it says differ.
+SPLIT_RUN = 5
+EXCLUSION = {
+    "node_id_a": node_id("Collibra", "col-payments"),
+    "node_id_b": node_id("Azure", "az-payments"),
+    "reason": "Different products",
+    "excluded_by": "steward@example.com",
+    "excluded_at": RUNS[4][1].isoformat(),
+}
+AZURE_BRONZE = "azure_raw"
 
 Crosswalk = Dict[Tuple[str, str], str]
+Events = List[Tuple[str, str, str, str]]
 
 
 class LivePlatform:
@@ -168,6 +196,22 @@ class LivePlatform:
         rows = self.client.execute(COUNT_SELECT, {"table": self.table(schema, name)})
         return int(rows[0][0])
 
+    def exclude(self) -> None:
+        table = self.table(self.schemas.silver_identity, EXCLUSIONS_TABLE)
+        self.client.execute(EXCLUSION_INSERT, {"table": table, **EXCLUSION})
+
+    def history(self) -> Events:
+        rows = self.client.execute(
+            HISTORY_SELECT, {"table": self.table(self.schemas.silver_canonical, HISTORY_TABLE)}
+        )
+        return sorted((str(r[0]), str(r[1]), str(r[2]), str(r[3])) for r in rows)
+
+    def bronze_batches(self) -> List[str]:
+        rows = self.client.execute(
+            BATCHES_SELECT, {"table": self.table(self.schemas.bronze, AZURE_BRONZE)}
+        )
+        return sorted(str(r[0]) for r in rows)
+
 
 def model_names(platform: Platform) -> Dict[str, Optional[str]]:
     return {
@@ -180,9 +224,21 @@ def model_crosswalk(platform: Platform) -> Crosswalk:
     return {key: str(row["enterprise_entity_id"]) for key, row in platform.xref().items()}
 
 
+def model_history(platform: Platform) -> Events:
+    return sorted(
+        (
+            str(event["event_type"]),
+            str(event["retired_enterprise_id"]),
+            str(event["surviving_enterprise_id"]),
+            str(event["run_id"]),
+        )
+        for event in platform.history()
+    )
+
+
 @requires_workspace
 class LiveCanonicalModel(unittest.TestCase):
-    """Two sync runs on a real warehouse, beside the same two on the DuckDB model."""
+    """Six sync runs on a real warehouse, beside the same six on the DuckDB model."""
 
     live: ClassVar[LivePlatform]
     model: ClassVar[Platform]
@@ -196,7 +252,10 @@ class LiveCanonicalModel(unittest.TestCase):
         cls.live.create()
         cls.model = Platform()
         cls.live_crosswalks, cls.model_crosswalks = {}, {}
-        for run in (1, 2):
+        for run in RUNS:
+            if run == SPLIT_RUN:
+                cls.live.exclude()
+                cls.model.table(SCHEMAS.silver_identity, EXCLUSIONS_TABLE).append(dict(EXCLUSION))
             # Run 2 goes as the canonical job does: each task built afresh.
             cls.live.sync(run, job=run == 2)
             cls.model.sync(run, job=run == 2)
@@ -204,7 +263,7 @@ class LiveCanonicalModel(unittest.TestCase):
             cls.model_crosswalks[run] = model_crosswalk(cls.model)
 
     def test_the_warehouse_resolves_the_identities_the_model_resolves(self) -> None:
-        for run in (1, 2):
+        for run in RUNS:
             with self.subTest(run=run):
                 self.assertTrue(self.live_crosswalks[run])
                 self.assertEqual(self.live_crosswalks[run], self.model_crosswalks[run])
@@ -214,6 +273,21 @@ class LiveCanonicalModel(unittest.TestCase):
         kept = set(first) & set(second)
         self.assertTrue(kept)
         self.assertEqual({key: first[key] for key in kept}, {key: second[key] for key in kept})
+
+    def test_the_warehouse_records_the_merges_and_the_split_the_model_records(self) -> None:
+        events = self.live.history()
+        self.assertEqual(events, model_history(self.model))
+        kinds = {(kind, run_id) for kind, _, _, run_id in events}
+        for kind, run in ((MERGE, 3), (MERGE, 4), (SPLIT, SPLIT_RUN)):
+            with self.subTest(kind=kind, run=run):
+                self.assertIn((kind, RUNS[run][0]), kinds)
+
+    def test_retention_leaves_the_warehouse_the_batches_it_leaves_the_model(self) -> None:
+        kept = sorted(
+            {str(row["_ingest_batch_id"]) for row in self.model.table(SCHEMAS.bronze, AZURE_BRONZE)}
+        )
+        self.assertEqual(kept, [RUNS[6][0]])
+        self.assertEqual(self.live.bronze_batches(), kept)
 
     def test_the_warehouse_survives_the_names_the_model_survives(self) -> None:
         schema = self.live.schemas.silver_canonical

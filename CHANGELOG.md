@@ -4,6 +4,7 @@
 
 ### Highlights
 
+- **Live Canonical Test Runs All Six Sync Runs:** `tests/test_live_databricks.py` now takes a real warehouse through the merge, the chain of merges, the steward's split and the retention delete of the integration test, and holds the crosswalks, the merge history and the retained batches equal to the model's; 8 passed on Azure Databricks.
 - **File-Arrival Trigger And Rotation Ledger Seen Live:** on Azure Databricks the canonical job's file-arrival trigger started the job for each staged batch, and the rotation ledger recorded a signed region failover each way for an application whose two container groups were run and stopped in turn; `docs/testing.md` records the run, and `docs/ardoq_sync_architecture.md` says that a batch landing within a minute of the trigger being switched on is loaded with the next.
 - **Redis Sign-In Survives Token Renewal:** with identity sign-in the API's Redis client registered no callback for a renewed token, so the library cancelled renewal and open connections kept their first token; the client is now built from its pool and the credential provider, and the test uses the library's own provider instead of a double.
 - **Least-Privilege AWS Reader Policy And A Live Gateway Check:** `examples/sample-estate/aws/reader-policy.json` holds the read actions the AWS source needs and no more, proven by reading the sample estate with it alone; the gateway policy was applied to a live API Management instance and held for tokens, probes, unmatched routes and the rate limit (`docs/testing.md`).
