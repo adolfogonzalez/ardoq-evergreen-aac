@@ -487,6 +487,11 @@ PLATFORM_FIELDS: Tuple[Field, ...] = (
                 "Technology Product dog-tag",
                 "SERVICENOW_DOG_TAG_TECH_PRODUCT_REFERENCE_TYPE",
             ),
+            (
+                "terraformManagedLink",
+                "HCP Terraform managed-resource-to-cloud-resource",
+                "TERRAFORM_CLOUD_MANAGED_REFERENCE_TYPE",
+            ),
         )
     ),
     # What discovery and the readiness audit look for, where a tenant's names

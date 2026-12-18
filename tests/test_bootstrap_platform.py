@@ -76,6 +76,7 @@ EVERY_TYPE = [
     {"type": 12, "name": "Supported by"},
     {"type": 13, "name": "Standardized on"},
     {"type": 14, "name": "Flows To"},
+    {"type": 15, "name": "Manages"},
 ]
 
 
@@ -363,7 +364,7 @@ class TestParameterFile(BootstrapCase):
         self.assertIn(
             "repositoryLink, threatLink, architectureRuntimeLink, threatEngineLink, "
             "servicenowDiscoveryRuntimeLink, servicenowDogTagAppLink, "
-            "servicenowDogTagTechProductLink must each be a different",
+            "servicenowDogTagTechProductLink, terraformManagedLink must each be a different",
             self.problems_of(document),
         )
 

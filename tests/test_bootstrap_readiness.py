@@ -78,6 +78,7 @@ REFERENCE_TYPES: List[Dict[str, Any]] = [
     {"type": 11, "name": "Discovered As"},
     {"type": 12, "name": "Dog-Tag Application"},
     {"type": 13, "name": "Dog-Tag Technology Product"},
+    {"type": 15, "name": "Managed By Code"},
 ]
 DISCOVERED_REFERENCE_TYPES = {
     "contains": "Contains",
@@ -95,6 +96,7 @@ DISCOVERED_REFERENCE_TYPES = {
     "servicenowDiscoveryRuntimeLink": 11,
     "servicenowDogTagAppLink": 12,
     "servicenowDogTagTechProductLink": 13,
+    "terraformManagedLink": 15,
 }
 
 
@@ -742,12 +744,14 @@ class TestConnectivityParity(BootstrapCase):
         self.assertEqual(set(artefacts._THREAT_INTEL_TYPES), keys_of(intel_roles))
         self.assertEqual(set(artefacts._IRIUSRISK_TYPES), keys_of(("iriusrisk",)))
         self.assertEqual(set(artefacts._SERVICENOW_TYPES), keys_of(("servicenow",)))
+        self.assertEqual(set(artefacts._TERRAFORM_TYPES), keys_of(("terraform_cloud",)))
         every = (
             artefacts._EVERY_WORKSPACE_TYPES
             + artefacts._ARCHITECTURE_TYPES
             + artefacts._THREAT_INTEL_TYPES
             + artefacts._IRIUSRISK_TYPES
             + artefacts._SERVICENOW_TYPES
+            + artefacts._TERRAFORM_TYPES
         )
         self.assertEqual(sorted(every), sorted(REFERENCE_TYPE_KEYS))
         self.assertEqual(artefacts._DEFAULT_REFERENCE_NAMES, ardoq_blueprint._DEFAULT_NAMES)
@@ -771,8 +775,9 @@ class TestConnectivityParity(BootstrapCase):
             context_response([t for t in EVERY_TYPE if t["type"] not in servicenow_types])
         )
         lines = bootstrap.verify_connectivity(self.validated(document), ENVIRON, opener)
-        # Default, architecture, IriusRisk and GitHub in each of the four environments.
-        self.assertEqual(len(lines), 16)
+        # Default, architecture, IriusRisk, HCP Terraform and GitHub in each of the
+        # four environments.
+        self.assertEqual(len(lines), 20)
 
     def test_a_setting_is_an_id_or_a_name_as_the_engine_reads_it(self) -> None:
         reference_types = [{"type": 7, "name": "Uses"}, {"type": 10, "name": "Flows To"}]
@@ -802,7 +807,7 @@ class TestConnectivityParity(BootstrapCase):
             example(), "--dry-run", "--verify-connectivity", environ=ENVIRON, opener=FakeOpener()
         )
         self.assertEqual(code, 0, self.err.getvalue())
-        self.assertEqual(self.out.getvalue().count("reachable; reference types present"), 20)
+        self.assertEqual(self.out.getvalue().count("reachable; reference types present"), 24)
         self.assertNotIn(FAKE_TOKEN, self.out.getvalue() + self.err.getvalue())
         self.out.truncate(0)
         self.err.truncate(0)

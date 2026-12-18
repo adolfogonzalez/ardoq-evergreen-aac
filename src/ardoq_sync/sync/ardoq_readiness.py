@@ -99,6 +99,7 @@ REFERENCE_TYPE_SETTINGS: Mapping[str, str] = {
     "servicenowDiscoveryRuntimeLink": "servicenow_discovery_runtime_reference_type",
     "servicenowDogTagAppLink": "servicenow_dog_tag_app_reference_type",
     "servicenowDogTagTechProductLink": "servicenow_dog_tag_tech_product_reference_type",
+    "terraformManagedLink": "terraform_cloud_managed_reference_type",
 }
 
 

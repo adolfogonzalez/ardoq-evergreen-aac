@@ -42,6 +42,13 @@ from ardoq_sync.sync.runtime_resources import (
     takes_software_inputs,
 )
 from ardoq_sync.sync.servicenow_links import ServiceNowLinks
+from ardoq_sync.sync.terraform_links import (
+    TERRAFORM_SOURCE,
+    ManagedByCode,
+    TerraformLinks,
+    stamp_cloud_links,
+    stamp_managed_by_code,
+)
 from ardoq_sync.sync.threat_engine import CLOUD_SOURCES, ThreatMatch
 from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_SERVICENOW,
@@ -50,6 +57,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_MODEL_ALIGNER,
     FF_FEATURE_SERVICENOW_SAM,
     FF_FEATURE_SERVICENOW_VR,
+    FF_FEATURE_TERRAFORM_STATE_LINKS,
 )
 from ardoq_sync.utils.json_types import is_json_object
 from ardoq_sync.utils.security import sanitize_for_log
@@ -61,6 +69,9 @@ class TreeSyncRunner:
 
     def __init__(self, state: SyncRunState, handoff: SyncHandoffPublisher) -> None:
         self._reference: Optional[ProductReferenceConnector] = None
+        # What this run's HCP Terraform tree says is managed by code; None when it
+        # was not read, and then no resource says whether code manages it.
+        self._managed: Optional[ManagedByCode] = None
         self._state = state
         self._handoff = handoff
 
@@ -87,14 +98,18 @@ class TreeSyncRunner:
         # discovered AI resource is called a shadow candidate only against the AI
         # records the CMDB holds this run (ADR 0031). The product reference goes
         # after them all: it is built from every tree pushed before it (ADR 0037).
+        # HCP Terraform goes after the providers: each resource it manages says
+        # whether their inventories hold it (ADR 0042).
         ordered = sorted(
             self._state.connectors,
             key=lambda c: (
                 isinstance(c, ProductReferenceConnector),
                 isinstance(c, ArchitectureAsCodeConnector),
+                c.source_name == TERRAFORM_SOURCE,
                 c.source_name != SERVICENOW_SOURCE,
             ),
         )
+        read_first = self._read_terraform_first(ordered)
         self._reference = next(
             (c for c in ordered if isinstance(c, ProductReferenceConnector)), None
         )
@@ -115,7 +130,10 @@ class TreeSyncRunner:
                 )
                 continue
             try:
-                nodes = self._resource_tree(connector, fetch_tree)
+                if connector.source_name in read_first:
+                    nodes = read_first.pop(connector.source_name)
+                else:
+                    nodes = self._resource_tree(connector, fetch_tree)
             except Exception as e:
                 # The source could not be read, as when its extraction fails: Ardoq
                 # refused nothing, so the run loses this source, not its push.
@@ -127,6 +145,7 @@ class TreeSyncRunner:
                     exc_info=True,
                 )
                 continue
+            self._stamp_code_coverage(connector.source_name, nodes)
             try:
                 self._push_tree(aligner, connector, nodes)
             except Exception as e:
@@ -137,6 +156,57 @@ class TreeSyncRunner:
                     sanitize_for_log(e),
                     exc_info=True,
                 )
+
+    def _read_terraform_first(
+        self, ordered: Sequence[SourceConnector]
+    ) -> Dict[str, List[ResourceNode]]:
+        """The HCP Terraform tree, read before any tree is pushed: the providers'
+        resources say whether code manages them, so what code manages has to be
+        known first (ADR 0042). The tree is pushed in its turn, from this read.
+        Empty with the state links off, and when the tree cannot be read."""
+        self._managed = None
+        if not self._state.flags.is_enabled(FF_FEATURE_TERRAFORM_STATE_LINKS, default=False):
+            return {}
+        for connector in ordered:
+            fetch_tree = getattr(connector, "fetch_resource_tree", None)
+            if (
+                connector.source_name != TERRAFORM_SOURCE
+                or fetch_tree is None
+                or connector.source_name in self._state.failed_sources
+            ):
+                continue
+            try:
+                nodes = self._resource_tree(connector, fetch_tree)
+            except Exception as e:
+                self._state.record_read_failure(connector.source_name, tree=True)
+                self._state.log.error(
+                    "[%s] Model-tree read failed: %s",
+                    connector.source_name,
+                    sanitize_for_log(e),
+                    exc_info=True,
+                )
+                return {}
+            self._managed = ManagedByCode.of(nodes)
+            return {connector.source_name: nodes}
+        return {}
+
+    def _stamp_code_coverage(self, source: str, nodes: Sequence[ResourceNode]) -> None:
+        """Says on a provider's resources whether code manages them, and on the
+        resources HCP Terraform manages whether a provider's inventory holds them.
+        Before the Bronze copy: both are read from the sources, and the catalogue
+        answers the same question Ardoq does."""
+        if self._managed is None:
+            return
+        managed = stamp_managed_by_code(source, nodes, self._managed)
+        found = stamp_cloud_links(source, nodes, self._state.runtime_index)
+        if managed or found:
+            self._state.log.info(
+                "[%s] %d resources are managed by code; %d managed resources were found "
+                "in this run's inventories.",
+                source,
+                managed,
+                found,
+            )
 
     def _reference_is_partial(self, reference: ProductReferenceConnector) -> bool:
         """Whether a source with a tree, in this run or left out of it, did not hand
@@ -449,6 +519,12 @@ class TreeSyncRunner:
     def reconcile_servicenow_links(self) -> None:
         """Links ServiceNow's CIs, applications and products to what they name."""
         self._state.unresolved_links += ServiceNowLinks(self._link_reconciler()).reconcile(
+            self._state.pushed_trees, self._state.runtime_index
+        )
+
+    def reconcile_terraform_links(self) -> None:
+        """Links HCP Terraform's managed resources to the cloud resources they are."""
+        self._state.unresolved_links += TerraformLinks(self._link_reconciler()).reconcile(
             self._state.pushed_trees, self._state.runtime_index
         )
 

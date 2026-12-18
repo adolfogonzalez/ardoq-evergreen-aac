@@ -401,6 +401,7 @@ class TestTree(unittest.TestCase):
         self.assertEqual(
             azure.extra_fields,
             {
+                "workspace_id": "ws-b",
                 "terraform_version": "1.17.3",
                 "execution_mode": "local",
                 "resource_count": 2,
@@ -415,7 +416,14 @@ class TestTree(unittest.TestCase):
         # No tag, so no dog-tag and no empty list; an empty value is not carried.
         self.assertEqual(
             sorted(nodes["payments-aws"].extra_fields),
-            ["auto_apply", "execution_mode", "locked", "resource_count", "terraform_version"],
+            [
+                "auto_apply",
+                "execution_mode",
+                "locked",
+                "resource_count",
+                "terraform_version",
+                "workspace_id",
+            ],
         )
         self.assertEqual(
             nodes["storage.azurerm_storage_account.this"].extra_fields,

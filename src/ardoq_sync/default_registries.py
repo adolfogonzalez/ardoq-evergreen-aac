@@ -562,6 +562,34 @@ _PRODUCT_REFERENCE_ATTRIBUTES: Dict[str, str] = {
     "source_property": "Source_Property",
     "product_capabilities": "Product_Capabilities",
 }
+# What HCP Terraform says of a workspace and of a resource it manages, and what
+# a provider's resource says of the code that manages it (ADR 0042).
+TERRAFORM_ATTRIBUTES: Tuple[str, ...] = (
+    "terraform_version",
+    "execution_mode",
+    "state_read",
+    "provider_type",
+    "cloud_provider",
+    "cloud_link_status",
+    "cloud_resource_name",
+)
+MANAGED_BY_CODE_ATTRIBUTES: Tuple[str, ...] = (
+    "managed_by_code",
+    "terraform_workspace",
+    "terraform_address",
+)
+_TERRAFORM_ATTRIBUTES: Dict[str, str] = {
+    "terraform_version": "Terraform_Version",
+    "execution_mode": "Terraform_Execution_Mode",
+    "state_read": "Terraform_State_Read",
+    "provider_type": "Terraform_Resource_Type",
+    "cloud_provider": "Cloud_Provider",
+    "cloud_link_status": "Cloud_Link_Status",
+    "cloud_resource_name": "Cloud_Resource_Name",
+    "managed_by_code": "Managed_By_Code",
+    "terraform_workspace": "Terraform_Workspace",
+    "terraform_address": "Terraform_Address",
+}
 # Merged under a published ATTRIBUTE_REGISTRY, whose entries win. A default
 # entry's field is published only where the workspace model has it (ADR 0024).
 DEFAULT_ATTRIBUTE_REGISTRY: Dict[str, str] = {
@@ -578,6 +606,7 @@ DEFAULT_ATTRIBUTE_REGISTRY: Dict[str, str] = {
     **_VR_ATTRIBUTES,
     **_ROTATION_ATTRIBUTES,
     **_PRODUCT_REFERENCE_ATTRIBUTES,
+    **_TERRAFORM_ATTRIBUTES,
 }
 
 # Source attributes that mean one thing under two names, so may share a field.

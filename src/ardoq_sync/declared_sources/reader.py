@@ -17,6 +17,7 @@ from ardoq_sync.declared_sources.definition import (
     Definition,
     placeholders,
 )
+from ardoq_sync.declared_sources.enrichments import ENRICHMENTS
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.source_descriptors import SOURCES_BY_NAME, WORKSPACES_BY_ROLE
@@ -254,7 +255,11 @@ class DeclaredSourceConnector(SourceConnector):
         nodes: Dict[str, ResourceNode] = {}
         self._read(self.definition.collections, {}, None, nodes)
         self._log.info("%s: read %d records.", self.source_name, len(nodes))
-        return list(nodes.values())
+        tree = list(nodes.values())
+        # What the source reads beyond its listings, each behind its own flag.
+        for enrich in ENRICHMENTS.get(self.source_name, ()):
+            enrich(tree, self.session, self.base_url, self._flags, self._log)
+        return tree
 
 
 def _setting(settings: EngineSettings, name: str) -> str:

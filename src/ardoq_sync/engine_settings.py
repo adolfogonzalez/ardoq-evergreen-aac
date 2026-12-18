@@ -140,6 +140,7 @@ _LINK_REFERENCE_TYPES: Tuple[str, ...] = (
     "SERVICENOW_DISCOVERY_RUNTIME_REFERENCE_TYPE",
     "SERVICENOW_DOG_TAG_APP_REFERENCE_TYPE",
     "SERVICENOW_DOG_TAG_TECH_PRODUCT_REFERENCE_TYPE",
+    "TERRAFORM_CLOUD_MANAGED_REFERENCE_TYPE",
 )
 _THREAT_INTEL_REFERENCE_TYPES: Tuple[str, ...] = (
     "THREAT_INTEL_REFERENCE_TYPE_AFFECTS",
@@ -356,6 +357,8 @@ class EngineSettings:
     servicenow_discovery_runtime_reference_type: Optional[int] = None
     servicenow_dog_tag_app_reference_type: Optional[int] = None
     servicenow_dog_tag_tech_product_reference_type: Optional[int] = None
+    # From HCP Terraform: a managed resource to the cloud resource it is (ADR 0042).
+    terraform_cloud_managed_reference_type: Optional[int] = None
     # The report names the Ardoq readiness check expects; empty means the blueprint's.
     ardoq_expected_reports: Tuple[str, ...] = ()
 

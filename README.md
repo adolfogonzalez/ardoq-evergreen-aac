@@ -382,7 +382,7 @@ behind the gateway and the `sync.read` scope
 |---|---|
 | `src/ardoq_sync/settings_sources.py` | Where settings are read from: APIM named values for the sync, the environment for the canonical job |
 | `src/ardoq_sync/engine_settings.py` | Every setting of a run as one immutable value, read from APIM and the JSON registries and passed to what the run builds (ADR 0027) |
-| `src/ardoq_sync/declared_sources/` | Sources declared in a mapping file: the parser, the one reader and the files, HCP Terraform's among them |
+| `src/ardoq_sync/declared_sources/` | Sources declared in a mapping file: the parser, the one reader, the files, HCP Terraform's among them, and the named steps a declared source runs beyond its listings |
 | `src/ardoq_sync/source_descriptors.py` | Every source and every Ardoq workspace, described once; the lists of sources are built from it |
 | `src/ardoq_sync/setting_parsers.py` | The names, defaults and parsers of the engine's settings |
 | `src/ardoq_sync/config.py` | The `Config` facade over the settings in force, for code that is not handed any |

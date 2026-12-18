@@ -277,6 +277,7 @@ _DEDICATED_LINK_TYPES = (
     "servicenowDiscoveryRuntimeLink",
     "servicenowDogTagAppLink",
     "servicenowDogTagTechProductLink",
+    "terraformManagedLink",
 )
 
 

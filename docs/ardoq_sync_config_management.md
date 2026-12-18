@@ -233,13 +233,16 @@ Read on every `Config.load()`, used only when `connector.terraform_cloud.enabled
 is on (ADR 0041). The source has no connector: it is declared in the mapping
 file `src/ardoq_sync/declared_sources/terraform_cloud.json`, which names these
 settings, and is read by the one reader of declared sources. A read is whole or
-the source fails for the run. No Terraform state is read.
+the source fails for the run. No Terraform state is read unless
+`feature.terraform_state_links.enabled` is on, and then only the `arn`, `id` and
+`self_link` of managed AWS, Azure, Google Cloud and OCI resources (ADR 0042).
 
 | Key | Description | Required |
 | :--- | :--- | :--- |
 | `TERRAFORM_CLOUD_BASE_URL` | The address of HCP Terraform, `https://app.terraform.io`, or of a Terraform Enterprise host, checked by `validate_url`. | When enabled |
 | `TERRAFORM_CLOUD_API_TOKEN` | An API token (secret) that may read the organisations to show. Read access is enough. Sent only to `TERRAFORM_CLOUD_BASE_URL`. | When enabled |
 | `TERRAFORM_CLOUD_ARDOQ_WORKSPACE_ID` | Target workspace. Without it the source stays off. | When enabled |
+| `TERRAFORM_CLOUD_MANAGED_REFERENCE_TYPE` | The HCP Terraform workspace's numeric reference type of the link from a managed resource to the cloud resource it is, used for nothing else: links of this type that no managed resource declares any more are deleted. Needed by `feature.terraform_state_links.enabled` to write the links; without it the IDs are still read and a warning names this setting. | No |
 
 ### Optional Kubernetes Source Settings
 
@@ -272,7 +275,7 @@ context, under the ID each environment knows it by, and the list of reports.
 
 | Key | Description | Required |
 | :--- | :--- | :--- |
-| `ARDOQ_EXPECTED_REPORTS` | Comma-separated names of the Ardoq reports the check expects, up to 100 of at most 255 characters each, none holding a comma or a control character. Blank: the reports of the use-case blueprint, fourteen, and with `feature.servicenow_ham.enabled` or `feature.servicenow_sam.enabled` on also "IT Asset Lifecycle", with `feature.servicenow_vr.enabled` on also "Vulnerability Response Posture" (ADR 0032). A listed name that is a blueprint report's, compared without regard to case or surrounding spaces, keeps that report's use cases; any other is the operator's own report, required and under no use case. The bootstrap writes it from `ardoq.readiness.expectedReports`. An invalid entry stops the run. | No |
+| `ARDOQ_EXPECTED_REPORTS` | Comma-separated names of the Ardoq reports the check expects, up to 100 of at most 255 characters each, none holding a comma or a control character. Blank: the reports of the use-case blueprint, fifteen, and with `feature.servicenow_ham.enabled` or `feature.servicenow_sam.enabled` on also "IT Asset Lifecycle", with `feature.servicenow_vr.enabled` on also "Vulnerability Response Posture" (ADR 0032). A listed name that is a blueprint report's, compared without regard to case or surrounding spaces, keeps that report's use cases; any other is the operator's own report, required and under no use case. The bootstrap writes it from `ardoq.readiness.expectedReports`. An invalid entry stops the run. | No |
 
 Every check is `present`, `missing`, `ambiguous` (two or more matches),
 `unreachable` (the workspace or report list could not be read) or
@@ -516,6 +519,7 @@ The default applies when the flag does not exist in LaunchDarkly. An unreachable
 | `feature.threat_engine_links.enabled` | Off | References from IriusRisk knowledge-base threats to the cloud resources that match `THREAT_REGISTRY`; also needs `THREAT_ENGINE_REFERENCE_TYPE` and the IriusRisk connector |
 | `feature.servicenow_runtime_links.enabled` | Off | References from ServiceNow Discovery CIs to the cloud, VMware and Ansible components they are, by the provider IDs, VMware instance UUID, AWS ARN, FQDN or address the CI names, per target workspace, for the sources whose tree the run pushed; also needs `SERVICENOW_DISCOVERY_RUNTIME_REFERENCE_TYPE` and the ServiceNow connector |
 | `feature.dog_tag_links.enabled` | Off | References from ServiceNow Business Applications and Technology Products to every pushed component whose dog-tag names their APMnnnnn or TRMPnnnnn, per target workspace; also needs `SERVICENOW_DOG_TAG_APP_REFERENCE_TYPE` or `SERVICENOW_DOG_TAG_TECH_PRODUCT_REFERENCE_TYPE` and the ServiceNow connector |
+| `feature.terraform_state_links.enabled` | Off | Reads each HCP Terraform workspace's current state for the `arn`, `id` and `self_link` of its managed AWS, Azure, Google Cloud and OCI resources and nothing else, stamps each managed resource with its provider and those IDs, and, with `TERRAFORM_CLOUD_MANAGED_REFERENCE_TYPE` set, links it to the cloud resource a tree pushed this run holds under one of them (ADR 0042). Each managed resource that names a cloud resource then says whether the inventory holds it (`cloud_link_status`: `Linked`, `Not in inventory` or `Provider not read this run`), and each AWS, Azure, GCP and OCI resource says whether code manages it (`managed_by_code`: `Managed by code`, `Not managed by code`, or `Unknown` when a workspace's state could not be read) with the workspace and address; the HCP Terraform tree is read before the provider trees and pushed after them. A VMware resource says nothing. The state is never stored; the token goes to `TERRAFORM_CLOUD_BASE_URL` only. A state that cannot be read whole fails the source for the run. Also needs `connector.terraform_cloud.enabled`. |
 | `feature.servicenow_ai_control_tower.enabled` | Off | Reads the AI Control Tower tables through the ServiceNow connector: AI product models, AI digital assets with their links, and the runtime AI CI classes (ADR 0030). A configured table the instance lacks fails the ServiceNow source for the run |
 | `feature.servicenow_ham.enabled` | Off | Reads Hardware Asset Management through the ServiceNow connector: hardware product models with their support dates, hardware assets, contracts and the hardware CI classes (ADR 0032). An asset that names a configuration item the run read adds no component: its facts are set on that item. A configured table the instance lacks fails the ServiceNow source. |
 | `feature.servicenow_sam.enabled` | Off | Reads Software Asset Management through the ServiceNow connector: software models and their life cycle, installs, entitlements, compliance results, reclamation candidates and subscriptions (ADR 0032). No licence key and no subscription user is read. A configured table the instance lacks fails the ServiceNow source. |

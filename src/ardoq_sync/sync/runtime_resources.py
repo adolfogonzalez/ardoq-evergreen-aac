@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from ardoq_sync.architecture.c4 import RuntimeBinding
-from ardoq_sync.architecture.drift import arn_tail, resource_key
+from ardoq_sync.architecture.drift import arn_tail, gcp_alias_keys, resource_key
 from ardoq_sync.architecture.technology_products import TECHNOLOGY_FIELDS, declared_region
 from ardoq_sync.default_registries import PLACEMENT_ATTRIBUTES
 from ardoq_sync.models import ResourceNode
@@ -55,7 +55,8 @@ _SERIAL_FIELD = "serial_number"
 
 def resource_keys(provider: str, node: ResourceNode) -> Tuple[str, ...]:
     """Every lower-cased ID ``node`` is known by: its provider ID first, then a VMware
-    instance UUID or an AWS ARN and its resource part."""
+    instance UUID, an AWS ARN and its resource part, or a Google Cloud asset name
+    without its service."""
     primary = resource_key(provider, node.extra_fields)
     if primary is None:
         return ()
@@ -67,6 +68,8 @@ def resource_keys(provider: str, node: ResourceNode) -> Tuple[str, ...]:
     arn = properties.get("Arn") if is_json_object(properties) else None
     if provider == "aws" and isinstance(arn, str) and arn.lower().startswith("arn:aws"):
         keys += [arn.lower(), arn_tail(arn).lower()]
+    if provider == "gcp":
+        keys += gcp_alias_keys(fields.get("full_name"))
     return tuple(dict.fromkeys(keys))
 
 

@@ -237,9 +237,9 @@ class RequirementTest(unittest.TestCase):
         for key in DEFAULT_TYPE_REGISTRY:
             self.assertTrue(any(key.startswith(f"{source}_") for source in sources), key)
 
-    def test_there_are_fifteen_reference_types_and_seven_are_numeric(self) -> None:
-        self.assertEqual(len(REFERENCE_TYPES), 15)
-        self.assertEqual(sum(entry.numeric for entry in REFERENCE_TYPES), 7)
+    def test_there_are_sixteen_reference_types_and_eight_are_numeric(self) -> None:
+        self.assertEqual(len(REFERENCE_TYPES), 16)
+        self.assertEqual(sum(entry.numeric for entry in REFERENCE_TYPES), 8)
         every = {entry.key for entry in requirement_for("vmware").reference_types}
         self.assertEqual(every, {"contains", "connects"})
         intel = {"affects", "targets", "uses"}
@@ -248,6 +248,8 @@ class RequirementTest(unittest.TestCase):
         self.assertEqual(len(requirement_for("architecture").reference_types), 11)
         self.assertEqual(len(requirement_for("iriusrisk").reference_types), 3)
         self.assertEqual(len(requirement_for("servicenow").reference_types), 8)
+        terraform = {entry.key for entry in requirement_for("terraform_cloud").reference_types}
+        self.assertEqual(terraform, every | {"terraformManagedLink"})
 
     def test_every_type_and_field_is_a_value_of_the_default_registries(self) -> None:
         seen_types: Set[str] = set()
@@ -678,7 +680,7 @@ class ProductTest(unittest.TestCase):
                 self.assertEqual(requirement.products, ())
                 self.assertFalse(set(requirement.component_types) & types)
                 self.assertFalse({field.name for field in requirement.fields} & fields)
-        self.assertEqual(len(EXPECTED_REPORT_NAMES), 14)
+        self.assertEqual(len(EXPECTED_REPORT_NAMES), 15)
         self.assertEqual(expected_report_names(), EXPECTED_REPORT_NAMES)
         blueprint = build_blueprint()
         ids = [entry["id"] for entry in blueprint["useCases"]]

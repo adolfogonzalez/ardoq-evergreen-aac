@@ -279,9 +279,10 @@ reconcilers. The defaults assumed below are `feature.model_aligner.enabled` and
 - **Result:** re-created on the next sync.
 - **Why:** `ModelAligner.align_workspace` (`src/ardoq_sync/sync/aligner.py`)
   re-upserts every node of the source's tree, with the references the tree
-  declares. `CrossWorkspaceLinkReconciler` (`src/ardoq_sync/sync/link_reconciler.py`)
-  and `ServiceNowLinks` (`src/ardoq_sync/sync/servicenow_links.py`) re-create
-  every declared link of the seven managed numeric reference types, in every
+  declares. `CrossWorkspaceLinkReconciler` (`src/ardoq_sync/sync/link_reconciler.py`),
+  `ServiceNowLinks` (`src/ardoq_sync/sync/servicenow_links.py`) and
+  `TerraformLinks` (`src/ardoq_sync/sync/terraform_links.py`) re-create
+  every declared link of the eight managed numeric reference types, in every
   environment, when that link kind is enabled:
 
 | # | Named value (numeric type) | Description | From workspace | To workspace | Enabled by (default off) |
@@ -293,6 +294,7 @@ reconcilers. The defaults assumed below are `feature.model_aligner.enabled` and
 | 5 | `SERVICENOW_DISCOVERY_RUNTIME_REFERENCE_TYPE` | `Discovered as` | `servicenow` Discovery CI | the cloud, VMware or Ansible component it names | `feature.servicenow_runtime_links.enabled` |
 | 6 | `SERVICENOW_DOG_TAG_APP_REFERENCE_TYPE` | `Supported by` | `servicenow` Business Application (`APMnnnnn`) | every pushed component whose dog-tag names it | `feature.dog_tag_links.enabled` |
 | 7 | `SERVICENOW_DOG_TAG_TECH_PRODUCT_REFERENCE_TYPE` | `Standardized on` | `servicenow` Technology Product (`TRMPnnnnn`) | every pushed component whose dog-tag names it | `feature.dog_tag_links.enabled` |
+| 8 | `TERRAFORM_CLOUD_MANAGED_REFERENCE_TYPE` | `Manages` | `terraform_cloud` managed resource | the `aws`, `azure`, `gcp` or `oci` resource its state names | `feature.terraform_state_links.enabled` |
 
 - **Operational notes:**
   - A re-created component is a new Ardoq component with a new ID. References
@@ -596,7 +598,7 @@ created without their own workspace ID.
 | `jira` | `JIRA_ARDOQ_WORKSPACE_ID` | `Jira`, `connector.jira.enabled`; an account and API token (`JIRA_USER_EMAIL`, `JIRA_API_TOKEN`) with read access to the site at `JIRA_BASE_URL` | Delivery leads | EA, SA, ARB | Jira: a project's or an epic's labels carry the dog-tag as `dog-tag-apm12345` |
 | `databricks` | `DATABRICKS_ARDOQ_WORKSPACE_ID` | `Databricks`, `connector.databricks.enabled`; one workspace on any cloud (`DATABRICKS_SOURCE_HOST`), read as a service principal of it (`DATABRICKS_SOURCE_CLIENT_ID`, `DATABRICKS_SOURCE_CLIENT_SECRET`) or, on Azure without one, as the sync's own identity | Data platform owners | EA, IA, SA | Databricks: Unity Catalog and the workspace's own settings; a catalog's or a schema's properties and a resource's tags carry the dog-tag |
 | `kubernetes` | `KUBERNETES_ARDOQ_WORKSPACE_ID` | `Kubernetes`, `connector.kubernetes.enabled`; one or more clusters of any flavour, each read through its own API server with the token of a read-only service account (`KUBERNETES_CLUSTERS`) | Platform owners | EA, SA, IA | The cluster: a resource's labels and annotations carry the dog-tag and the owner, or its namespace's where it has none |
-| `terraform_cloud` | `TERRAFORM_CLOUD_ARDOQ_WORKSPACE_ID` | `TerraformCloud`, `connector.terraform_cloud.enabled`; HCP Terraform or a Terraform Enterprise host, declared in a mapping file and read with a read-only token (`TERRAFORM_CLOUD_API_TOKEN`); no state is read | Platform owners | EA, SA, IA | HCP Terraform: a workspace's tag of the form `dog-tag-apm12345` names its application |
+| `terraform_cloud` | `TERRAFORM_CLOUD_ARDOQ_WORKSPACE_ID` | `TerraformCloud`, `connector.terraform_cloud.enabled`; HCP Terraform or a Terraform Enterprise host, declared in a mapping file and read with a read-only token (`TERRAFORM_CLOUD_API_TOKEN`); no state is read unless `feature.terraform_state_links.enabled` is on, and then only resource IDs (ADR 0042) | Platform owners | EA, SA, IA | HCP Terraform: a workspace's tag of the form `dog-tag-apm12345` names its application |
 | `product_reference` | `PRODUCT_REFERENCE_ARDOQ_WORKSPACE_ID` | `ProductReference`, `connector.product_reference.enabled`; built by the sync from the trees of the other sources, with the capabilities of the products the library at `PRODUCT_REFERENCE_PATH` describes | EA | SA, IA, ARB | The other sources: nothing is edited here, and a product is corrected in the source its instances come from or in the library |
 
 Connectors other than Azure and Entrio default off; each is turned on by its
@@ -667,6 +669,7 @@ write, for each workspace, the fields each component type should hold.
 | Architecture | `C4_Level`, `Technologies`, `Reference_Pattern_ID`, `Pattern_Role`, `Resiliency_Compliance_Status`, `Resiliency_Score`, `RTO_Minutes`, `Pattern_Version`, `Pattern_Category`, `Pattern_Cardinality`, `Allowed_C4_Levels`, `Allowed_Technologies`, `NFR_Tier`, `NFR_RTO_Minutes`, `NFR_RPO_Minutes`, `NFR_Multi_Zone`, `Policy_Violation_Count`, `Policy_Violations` |
 | Technology catalogue | `Technology_Status`, `Technology_CPE`, `Technology_Replacement`, `Technology_Owner`, `Technology_Catalog_Status`, `Technology_Product`, `Technology_Product_ID`, `Technology_Category`, `Technology_Vendor` |
 | Product reference (ADR 0037) | `Reference_Level`, `Instance_Count`, `Sample_Instances`, `Instance_Regions`, `Application_Count`, `Reference_Documents`, `Capabilities_Observed_Instances`, `Capability_In_Use` (checkbox), `Instances_In_Use`, `Instances_Observed`, `Source_Property`, and on an AWS or Azure resource `Product_Capabilities` |
+| Infrastructure as code (ADR 0042) | On HCP Terraform components: `Terraform_Version`, `Terraform_Execution_Mode`, `Terraform_State_Read` (checkbox), `Terraform_Resource_Type`, `Cloud_Provider`, `Cloud_Link_Status`, `Cloud_Resource_Name`. On AWS, Azure, Google Cloud and OCI resources: `Managed_By_Code`, `Terraform_Workspace`, `Terraform_Address` |
 | Runtime binding | `Runtime_Provider`, `Runtime_Resource_ID`, `Runtime_Resource_Name`, `Runtime_Region` |
 | Risk register | `Risk_Category`, `Risk_Likelihood`, `Risk_Impact`, `Risk_Owner`, `Risk_Review_Cadence`, `Control_References`, `Exception_Reason`, `Exception_Expires`, `Exception_Approved_By` |
 | Threat intelligence and threat models | `Exploitation_State`, `Risk_Rating`, `Predicted_Risk_Rating`, `Exploit_Availability`, `TLP`, `Intel_Sources`, `Threat_State`, `Threat_Risk`, `Threat_Priority` |
@@ -1488,6 +1491,7 @@ none of its entities. The SA closes the Scenario; nothing was merged by hand.
 | `feature.threat_engine_links.enabled` | Off | `Threatens` |
 | `feature.servicenow_runtime_links.enabled` | Off | `Discovered as` |
 | `feature.dog_tag_links.enabled` | Off | `Supported by` and `Standardized on` |
+| `feature.terraform_state_links.enabled` | Off | `Manages`, reading the IDs of managed resources from HCP Terraform state, and the fields that say on each managed resource whether the inventory holds it and on each AWS, Azure, Google Cloud and OCI resource whether code manages it (ADR 0042) |
 | `feature.servicenow_ai_control_tower.enabled` | Off | Reading the AI Control Tower tables through the ServiceNow connector (ADR 0030); the default table names were read on a live instance, and an instance without the product lacks them, so confirm them on yours first |
 | `feature.servicenow_ham.enabled` | Off | Reading Hardware Asset Management (assets, models, life cycles, contracts and hardware CI classes) through the ServiceNow connector, and UC-15's hardware checks (ADR 0032); confirm the table names on the instance first |
 | `feature.servicenow_sam.enabled` | Off | Reading Software Asset Management (software models, installs, entitlements, compliance results, reclamation and SaaS subscriptions), and UC-15's licence checks (ADR 0032); confirm the table names first |

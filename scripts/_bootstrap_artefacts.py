@@ -664,6 +664,8 @@ _SERVICENOW_TYPES = (
     "servicenowDogTagAppLink",
     "servicenowDogTagTechProductLink",
 )
+# The link from a managed resource starts in the HCP Terraform workspace.
+_TERRAFORM_TYPES = ("terraformManagedLink",)
 # What the engine uses for a reference type the parameter file leaves unset: the
 # CALM links and the two every workspace holds by their default names, and the
 # threat links the connection type (ardoq_blueprint.effective_reference_types).
@@ -698,6 +700,7 @@ def _effective_reference_types(parameters: PlatformParameters) -> Dict[str, obje
         + _THREAT_INTEL_TYPES
         + _IRIUSRISK_TYPES
         + _SERVICENOW_TYPES
+        + _TERRAFORM_TYPES
     )
     resolved: Dict[str, object] = {}
     for key in keys:
@@ -762,6 +765,13 @@ def _workspace_checks(
             (
                 _workspace_of(parameters, "servicenow"),
                 _EVERY_WORKSPACE_TYPES + servicenow + enriched("servicenow"),
+            )
+        )
+    if configured("terraformManagedLink"):
+        roles.append(
+            (
+                _workspace_of(parameters, "terraform_cloud"),
+                _EVERY_WORKSPACE_TYPES + _TERRAFORM_TYPES,
             )
         )
     if enriched("github"):

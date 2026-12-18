@@ -214,9 +214,23 @@ def resource_key(provider: str, extra_fields: object) -> Optional[str]:
     return resource_id.lower() if isinstance(resource_id, str) and resource_id else None
 
 
+def gcp_alias_keys(full_name: object) -> Tuple[str, ...]:
+    """The lower-cased name a Google Cloud resource is known by beside its asset
+    name: the name without its service, as infrastructure as code writes an ID.
+    ``//pubsub.googleapis.com/projects/p/topics/t`` is ``projects/p/topics/t``,
+    and the bucket ``//storage.googleapis.com/b`` is ``b``, as seen live."""
+    if not isinstance(full_name, str) or not full_name.startswith("//"):
+        return ()
+    _, _, path = full_name[2:].partition("/")
+    path = path.strip().lower()
+    return (path,) if path else ()
+
+
 def _alias_keys(provider: str, extra: Mapping[str, Any]) -> Tuple[str, ...]:
     """Secondary lower-cased identifiers a runtime binding may name ``extra`` by."""
     keys: List[str] = []
+    if provider == "gcp":
+        keys.extend(gcp_alias_keys(extra.get(PROVIDER_ID_FIELDS["gcp"])))
     if provider == "vmware" and isinstance(extra.get("instance_uuid"), str):
         uuid = extra["instance_uuid"].strip().lower()
         if uuid:

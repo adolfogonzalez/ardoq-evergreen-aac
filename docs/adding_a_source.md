@@ -90,6 +90,25 @@ records in pages and is drawn as a tree. A source that needs another way of
 signing in, calls that depend on each other in another way, or links between
 its records needs a connector.
 
+The few things a declared source needs that a listing cannot give are named
+functions in `src/ardoq_sync/declared_sources/enrichments.py`, each behind a
+flag of its own and run after the tree is read whole. HCP Terraform has one:
+with `feature.terraform_state_links.enabled` on it reads the IDs of managed
+resources from state (ADR 0042). Add one only with a decision record; a mapping
+file itself never holds logic.
+
+So new data comes in three steps, each in one place:
+
+1. A listing the source's API gives: a collection or a field in the mapping
+   file.
+2. A value no listing holds: a named enrichment, behind its own flag.
+3. A field Ardoq should show: an entry in `DEFAULT_ATTRIBUTE_REGISTRY`
+   (`src/ardoq_sync/default_registries.py`) and the sources that carry it in
+   the blueprint (`src/ardoq_sync/architecture/ardoq_blueprint.py`). Without
+   the entry a field reaches the catalogue and not Ardoq, as HCP Terraform's
+   did until ADR 0042. A report or a dashboard widget for it goes in
+   `src/ardoq_sync/architecture/ardoq_use_cases.py`.
+
 ## The decisions that stay written by hand
 
 These are judgements about a source, not lists of sources, so nothing builds

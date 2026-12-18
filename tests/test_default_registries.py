@@ -2,10 +2,11 @@
 
 import ast
 import importlib
+import json
 import re
 import unittest
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple, cast
 from unittest.mock import MagicMock
 
 from _testsupport import ConfigSandbox, FakeFlags, make_node
@@ -282,6 +283,22 @@ def emitted_types(module: str, source: str) -> Set[Tuple[str, str]]:
     return EmittedTypes(PACKAGE / module, imported).emitted(source)
 
 
+def mapped_fields(document: object) -> Set[str]:
+    """Every field name a mapping file's collections give their records."""
+    found: Set[str] = set()
+    if isinstance(document, dict):
+        entries = cast(Dict[str, object], document)
+        fields = entries.get("fields")
+        if isinstance(fields, dict):
+            found |= {str(name) for name in cast(Dict[object, object], fields)}
+        for value in entries.values():
+            found |= mapped_fields(value)
+    elif isinstance(document, list):
+        for value in cast(List[object], document):
+            found |= mapped_fields(value)
+    return found
+
+
 def string_literals(path: Path) -> Set[str]:
     tree = ast.parse(path.read_text(encoding="utf-8"))
     return {
@@ -408,6 +425,9 @@ class DefaultAttributeRegistryTest(unittest.TestCase):
             # The blueprint lists every default key, so it proves nothing here.
             if path.name not in ("default_registries.py", "registries.py", "ardoq_blueprint.py"):
                 written |= string_literals(path)
+        # A source declared in a mapping file writes the field names the file gives.
+        for path in (PACKAGE / "declared_sources").glob("*.json"):
+            written |= mapped_fields(json.loads(path.read_text(encoding="utf-8")))
         named = {
             default_registries.AI_GUARDRAILS_REQUIRED,
             default_registries.AI_HUMAN_IN_THE_LOOP,

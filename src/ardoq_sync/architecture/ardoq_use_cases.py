@@ -190,6 +190,18 @@ REPORTS: Tuple[Report, ...] = (
         "servicenow",
         ("AI_Governance_Posture", "AI_Risk_Tier", "AI_Approval_Status"),
     ),
+    # Every resource HCP Terraform manages that names a cloud resource, with
+    # whether this run's inventory holds it (ADR 0042).
+    Report(
+        "Managed Resource Coverage",
+        "terraform_cloud",
+        (
+            "Cloud_Provider",
+            "Cloud_Link_Status",
+            "Cloud_Resource_Name",
+            "Terraform_Resource_Type",
+        ),
+    ),
     Report(
         "Data Quality and Attestation",
         "default",
@@ -310,9 +322,9 @@ USE_CASES: Tuple[UseCase, ...] = (
         "Cloud Migration, Hybrid Hosting and Runtime Drift Detection",
         "Cloud Migration and Hosting",
         (CTO, CIO, PRODUCT_OWNERS),
-        ("architecture", "azure", "aws", "gcp", "oci", "vmware"),
+        ("architecture", "azure", "aws", "gcp", "oci", "vmware", "terraform_cloud"),
         "Runtime Drift",
-        ("Runtime_Region", "Dog_Tag_Status"),
+        ("Runtime_Region", "Dog_Tag_Status", "Managed_By_Code", "Cloud_Link_Status"),
     ),
     _use_case(
         7,
@@ -628,6 +640,20 @@ VIEWPOINTS: Tuple[Viewpoint, ...] = (
         ("Data Community", "Data Domain", "Data Store", "Data Object"),
         ("contains", "connects"),
     ),
+    # What is managed as code and what it manages (ADR 0042): a cloud resource no
+    # managed resource reaches was made by hand, or by code this run did not read.
+    Viewpoint(
+        "Infrastructure as Code Coverage",
+        "UC-06",
+        (
+            "Terraform Organization",
+            "Terraform Project",
+            "Terraform Workspace",
+            "Terraform Managed Resource",
+            "Infrastructure CI",
+        ),
+        ("contains", "terraformManagedLink"),
+    ),
     Viewpoint(
         "Threat Exposure",
         "UC-10",
@@ -691,6 +717,11 @@ DASHBOARDS: Tuple[Dashboard, ...] = (
             Widget("architecture", "Technology_Status", "pie"),
             Widget("servicenow", "End_Of_Life_Date", "timeline"),
             Widget("architecture", "Drift_Status", "bar"),
+            Widget("terraform_cloud", "Cloud_Link_Status", "pie"),
+            Widget("azure", "Managed_By_Code", "pie"),
+            Widget("aws", "Managed_By_Code", "pie"),
+            Widget("gcp", "Managed_By_Code", "pie"),
+            Widget("oci", "Managed_By_Code", "pie"),
         ),
     ),
     Dashboard(
