@@ -127,10 +127,17 @@ def _redis_client(settings: ApiSettings) -> Optional[Any]:
     from redis_entraid.cred_provider import create_from_default_azure_credential
 
     # Renews the token in the background and re-authenticates open connections.
+    # The client is given the provider itself, beside the pool: ``from_url`` hands
+    # it to the pool alone, the client then registers no callback for a renewed
+    # token, and the library cancels the renewal.
     credential_provider = create_from_default_azure_credential((REDIS_ENTRA_SCOPE,))
-    return redis_asyncio.from_url(
-        settings.redis_url, credential_provider=credential_provider, **timeouts
-    )
+    # Any: the library leaves the keyword arguments of the pool's ``from_url`` untyped.
+    pools: Any = redis_asyncio.ConnectionPool
+    pool = pools.from_url(settings.redis_url, credential_provider=credential_provider, **timeouts)
+    client = redis_asyncio.Redis(connection_pool=pool, credential_provider=credential_provider)
+    # A client given its pool leaves it open on close; this one made the pool.
+    client.auto_close_connection_pool = True
+    return client
 
 
 def _idempotency_store(redis: Optional[Any]) -> IdempotencyStore:

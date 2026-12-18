@@ -1,6 +1,7 @@
 """Production wiring (ADR 0009): the engine lock, the start-up guard and the backends."""
 
 from dataclasses import replace
+from typing import Any, List, Tuple
 from unittest.mock import patch
 
 import fakeredis
@@ -150,22 +151,47 @@ class TestProductionBackends(ApiTestCase):
 
     def test_entra_redis_uses_a_token_credential_provider(self):
         settings = replace(self.settings, redis_url="rediss://cache:10000", redis_auth="entra")
-        provider = object()
-        with (
-            patch(
-                "redis_entraid.cred_provider.create_from_default_azure_credential",
-                return_value=provider,
-            ) as factory,
-            patch("redis.asyncio.from_url") as from_url,
-        ):
-            _redis_client(settings)
-        factory.assert_called_once_with(("https://redis.azure.com/.default",))
-        from_url.assert_called_once_with(
-            "rediss://cache:10000",
-            credential_provider=provider,
-            socket_timeout=REDIS_SOCKET_TIMEOUT_SECONDS,
-            socket_connect_timeout=REDIS_CONNECT_TIMEOUT_SECONDS,
+        # The library's own provider and client, not doubles: a double of
+        # ``from_url`` hid that the client it returns never hears of a renewed token.
+        import redis_entraid.cred_provider
+
+        # Any: the library ships no types.
+        cred_provider: Any = redis_entraid.cred_provider
+        made: List[Tuple[Tuple[str, ...], Any]] = []
+        real: Any = cred_provider.create_from_default_azure_credential
+
+        def factory(scopes: Tuple[str, ...]) -> Any:
+            made.append((scopes, real(scopes)))
+            return made[-1][1]
+
+        with patch.object(cred_provider, "create_from_default_azure_credential", factory):
+            client = _redis_client(settings)
+        assert client is not None
+        self.assertEqual(len(made), 1)
+        scopes, provider = made[0]
+        self.assertEqual(scopes, ("https://redis.azure.com/.default",))
+        kwargs: Any = client.connection_pool.connection_kwargs
+        self.assertEqual(
+            (
+                kwargs["host"],
+                kwargs["port"],
+                kwargs["credential_provider"],
+                kwargs["socket_timeout"],
+                kwargs["socket_connect_timeout"],
+            ),
+            (
+                "cache",
+                10000,
+                provider,
+                REDIS_SOCKET_TIMEOUT_SECONDS,
+                REDIS_CONNECT_TIMEOUT_SECONDS,
+            ),
         )
+        # A renewed token reaches the open connections, and closing the client
+        # closes the pool it made.
+        self.assertIsNotNone(provider._listener.on_next)
+        self.assertIsNotNone(provider._listener.on_error)
+        self.assertTrue(client.auto_close_connection_pool)
 
     def test_password_redis_uses_the_url_alone(self):
         settings = replace(self.settings, redis_url="rediss://:key@cache:6380/0")
