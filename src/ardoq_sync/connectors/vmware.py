@@ -8,6 +8,9 @@ Lists are scoped as vCenter requires: it answers a list with an error above
 4,000 virtual machines, 2,500 hosts or 1,000 networks, so virtual machines are
 listed per host and the rest per datacenter or cluster. A list or detail that
 cannot be read fails the whole source, because the rest is not the estate.
+
+With a product reference library, a cluster, a virtual machine and a datastore
+carry the capabilities their documents show in use (ADR 0039).
 """
 
 import concurrent.futures
@@ -19,6 +22,7 @@ from urllib.parse import quote
 import requests
 from requests.auth import HTTPBasicAuth
 
+from ardoq_sync.architecture.product_capabilities import CAPABILITIES_FIELD
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import active_placement
 from ardoq_sync.connectors.base import SourceConnector
@@ -238,11 +242,30 @@ class VMwareConnector(SourceConnector):
         except IntegrationError as e:
             raise APIError(failure) from e
 
-    def _vm_detail(self, vm_id: str) -> Dict[str, Any]:
-        detail = self._get(f"{VM}/{quote(vm_id, safe='')}")
+    def _detail(self, kind: str, vmware_id: str) -> Dict[str, Any]:
+        detail = self._get(f"{kind}/{quote(vmware_id, safe='')}")
         if not is_json_object(detail):
-            raise APIError(f"VMware Fetch Failed: vCenter returned a malformed {VM} detail.")
+            raise APIError(f"VMware Fetch Failed: vCenter returned a malformed {kind} detail.")
         return detail
+
+    def _vm_detail(self, vm_id: str) -> Dict[str, Any]:
+        return self._detail(VM, vm_id)
+
+    def _capabilities(self, kind: str, document: Mapping[str, Any]) -> Dict[str, Any]:
+        """The capabilities ``document`` shows in use, as a record field; nothing
+        for a product the reference library does not describe (ADR 0039)."""
+        library = self.capability_library()
+        found = library.observe(self.source_name, RESOURCE_TYPES[kind], document)
+        return {} if found is None else {CAPABILITIES_FIELD: found}
+
+    def _datastore_capabilities(
+        self, datastore: Mapping[str, Any], datastore_id: str
+    ) -> Dict[str, Any]:
+        """A datastore's list item says nothing of thin provisioning or shared
+        access, so its detail is read, and only when the library describes it."""
+        if not self._capabilities(DATASTORE, {}):
+            return {}
+        return self._capabilities(DATASTORE, {**datastore, **self._detail(DATASTORE, datastore_id)})
 
     # --- Records -----------------------------------------------------------
 
@@ -251,6 +274,8 @@ class VMwareConnector(SourceConnector):
         network, each naming the datacenter and cluster it belongs to."""
         self._authenticate()
         self._counts = {}
+        # Read here, once, before the detail workers ask for it.
+        self.capability_library()
         records: List[Dict[str, Any]] = []
         try:
             for datacenter in self._list(DATACENTER):
@@ -292,6 +317,7 @@ class VMwareConnector(SourceConnector):
                     {
                         "ha_enabled": cluster.get("ha_enabled"),
                         "drs_enabled": cluster.get("drs_enabled"),
+                        **self._capabilities(CLUSTER, cluster),
                     },
                 )
             )
@@ -311,6 +337,7 @@ class VMwareConnector(SourceConnector):
                         "datastore_type": datastore.get("type"),
                         "free_space_bytes": datastore.get("free_space"),
                         "capacity_bytes": datastore.get("capacity"),
+                        **self._datastore_capabilities(datastore, datastore_id),
                     },
                 )
             )
@@ -426,6 +453,7 @@ class VMwareConnector(SourceConnector):
         if detail is None:
             detail = self._vm_detail(vm_id)
         identity: object = detail.get("identity")
+        hardware: object = detail.get("hardware")
         nics: object = detail.get("nics")
         disks: object = detail.get("disks")
         networks = sorted(
@@ -461,8 +489,10 @@ class VMwareConnector(SourceConnector):
                 "instance_uuid": identity.get("instance_uuid")
                 if is_json_object(identity)
                 else None,
+                "hardware_version": hardware.get("version") if is_json_object(hardware) else None,
                 "datastores": sorted(used),
                 "networks": networks,
+                **self._capabilities(VM, detail),
             },
         )
 

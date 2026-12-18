@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "product": {
+    "id": "product-vmware-datastore",
+    "documents": [
+      "https://developer.broadcom.com/xapis/vsphere-automation-api/latest/vcenter/",
+      "https://pypi.org/project/vmware-vcenter/"
+    ],
+    "capabilities": [
+      {
+        "id": "thin-provisioning",
+        "name": "Thin Provisioning",
+        "description": "Lets a file take space as it is written, not when it is created.",
+        "property": "thin_provisioning_supported",
+        "when": {
+          "equals": true
+        }
+      },
+      {
+        "id": "shared-access",
+        "name": "Shared Access",
+        "description": "Is mounted by more than one host, so a virtual machine on it can move between them.",
+        "property": "multiple_host_access",
+        "when": {
+          "equals": true
+        }
+      }
+    ]
+  }
+}

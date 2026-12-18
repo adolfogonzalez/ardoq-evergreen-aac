@@ -44,6 +44,7 @@ decision supersedes an earlier one rather than editing it.
 | [0036](0036-kubernetes-applications-as-a-source.md) | Read the applications of a Kubernetes cluster of any flavour as a source | Accepted |
 | [0037](0037-product-reference-architectures-from-the-inventory.md) | Draw each technology product's reference architecture from the inventory, at two C4 levels | Accepted |
 | [0038](0038-gcp-resource-manager-tags.md) | Read GCP Resource Manager tags, inherited ones included, from the search already made | Accepted |
+| [0039](0039-vmware-product-capabilities.md) | Read VMware product capabilities from what the vCenter REST API returns, and make a cluster a product | Accepted |
 
 New records copy the structure of 0001 and take the next number. A correction
 that does not change a decision is added as a dated note at the end of the

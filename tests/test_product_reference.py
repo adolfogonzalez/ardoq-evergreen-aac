@@ -38,6 +38,7 @@ from ardoq_sync.utils.feature_flags import FF_CONNECTOR_PRODUCT_REFERENCE
 EXAMPLES = str(Path(__file__).resolve().parents[1] / "examples" / "product-reference-architectures")
 BUCKET = "product-aws-s3-bucket"
 ACCOUNT = "product-azure-storage-account"
+VMWARE = ["product-vmware-cluster", "product-vmware-datastore", "product-vmware-virtual-machine"]
 
 
 def capability(**changes: Any) -> Dict[str, Any]:
@@ -86,11 +87,13 @@ def stamped(*nodes: ResourceNode) -> List[ResourceNode]:
 class TestLibrary(unittest.TestCase):
     def test_the_example_library_describes_a_product_of_each_cloud_that_reads_capabilities(self):
         held = load_library(EXAMPLES)
-        self.assertEqual(sorted(held.products), [BUCKET, ACCOUNT])
+        self.assertEqual(sorted(held.products), [BUCKET, ACCOUNT, *VMWARE])
         for reference in held.products.values():
             with self.subTest(product=reference.product_id):
                 self.assertTrue(reference.documents)
-                self.assertGreaterEqual(len(reference.capabilities), 5)
+                # vCenter's REST API shows fewer switches than a cloud's document.
+                least = 2 if reference.product_id in VMWARE else 5
+                self.assertGreaterEqual(len(reference.capabilities), least)
 
     def test_a_malformed_product_is_refused(self) -> None:
         cases: Dict[str, object] = {

@@ -225,7 +225,7 @@ of the other sources, in a run that read every one of them.
 | Key | Description | Required |
 | :--- | :--- | :--- |
 | `PRODUCT_REFERENCE_ARDOQ_WORKSPACE_ID` | Target workspace. Without it the connector stays off. | When enabled |
-| `PRODUCT_REFERENCE_PATH` | The folder, on the sync's runtime, of the product reference library: one JSON file for each technology product whose capabilities are read from its instances (`examples/product-reference-architectures`). With it set, the AWS and Azure sources stamp each resource of a described product with the capabilities it uses, whether or not the product reference itself is on. Without it every product is drawn at level 1. A folder that is missing, a file that is not a product and a product described twice stop the run. | No |
+| `PRODUCT_REFERENCE_PATH` | The folder, on the sync's runtime, of the product reference library: one JSON file for each technology product whose capabilities are read from its instances (`examples/product-reference-architectures`). With it set, the AWS, Azure and VMware sources stamp each resource of a described product with the capabilities it uses, whether or not the product reference itself is on. Without it every product is drawn at level 1. A folder that is missing, a file that is not a product and a product described twice stop the run. | No |
 
 ### Optional Kubernetes Source Settings
 

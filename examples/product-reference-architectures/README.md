@@ -9,6 +9,9 @@ whose capabilities the sync reads from its instances, loaded by
 |---|---|---|
 | `aws-s3-bucket.json` | `product-aws-s3-bucket`, Amazon S3 Bucket | The properties AWS Cloud Control returns for `AWS::S3::Bucket` |
 | `azure-storage-account.json` | `product-azure-storage-account`, Azure Storage Account | The `properties` Azure Resource Graph returns for `microsoft.storage/storageaccounts` |
+| `vmware-cluster.json` | `product-vmware-cluster`, VMware vSphere Cluster | A cluster's item in vCenter's `/api/vcenter/cluster` list |
+| `vmware-virtual-machine.json` | `product-vmware-virtual-machine`, VMware Virtual Machine | The detail vCenter returns for `/api/vcenter/vm/{vm}` |
+| `vmware-datastore.json` | `product-vmware-datastore`, VMware Datastore | A datastore's list item with the detail of `/api/vcenter/datastore/{datastore}`, which is read only when this file is in the library |
 
 ## What a file holds
 
@@ -54,5 +57,5 @@ the products it connects to (C4 level 1), and for a product this library
 describes, each capability with how many instances use it (level 2). A hardware
 model of the CMDB is a product at level 1. Nothing is drawn deeper.
 
-Only the AWS and Azure sources read capabilities; a product of any other source
+Only the AWS, Azure and VMware sources read capabilities; a product of any other source
 is drawn at level 1 whatever this library holds.

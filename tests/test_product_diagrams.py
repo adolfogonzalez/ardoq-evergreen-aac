@@ -213,7 +213,8 @@ class TestClassification(unittest.TestCase):
         cases = {
             "aws type group": (node("g", "AWS", 1, "AWS-S3-Bucket"), None),
             "azure region": (node("r", "Azure", 1, "Region"), None),
-            "vmware cluster": (node("c", "VMware", 1, "VMwareCluster"), None),
+            "vmware datacenter": (node("d", "VMware", 0, "VMwareDatacenter"), None),
+            "vmware cluster": (node("c", "VMware", 1, "VMwareCluster"), "product-vmware-cluster"),
             "unnamed depth 1": (node("x", "GCP", 1, "compute.googleapis.com/Instance"), None),
             "ace server": (
                 node("s", "IBM_ACE", 0, "IntegrationServer"),
@@ -302,7 +303,8 @@ class TestCatalog(unittest.TestCase):
         self.assertEqual(vm.cves_count, 2)
         self.assertEqual(self.products["product-azure-functions"].regions, {"westeurope"})
         self.assertEqual(self.products["product-aws-rds-db-instance"].regions, {"us-east-1"})
-        self.assertNotIn("product-vmware-cluster", self.products)
+        # A cluster is a product its owner configures, and the context of its hosts.
+        self.assertEqual(self.products["product-vmware-cluster"].instance_count, 1)
 
     def test_observed_resiliency_capabilities_are_kept(self) -> None:
         self.assertEqual(

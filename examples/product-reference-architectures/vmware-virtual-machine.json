@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "product": {
+    "id": "product-vmware-virtual-machine",
+    "documents": [
+      "https://developer.broadcom.com/xapis/vsphere-automation-api/latest/vcenter/",
+      "https://pypi.org/project/vmware-vcenter/"
+    ],
+    "capabilities": [
+      {
+        "id": "uefi-firmware",
+        "name": "UEFI Firmware",
+        "description": "Boots from UEFI firmware, not a BIOS.",
+        "property": "boot.type",
+        "when": {
+          "equals": "EFI"
+        }
+      },
+      {
+        "id": "cpu-hot-add",
+        "name": "CPU Hot Add",
+        "description": "Lets virtual processors be added while the machine runs.",
+        "property": "cpu.hot_add_enabled",
+        "when": {
+          "equals": true
+        }
+      },
+      {
+        "id": "cpu-hot-remove",
+        "name": "CPU Hot Remove",
+        "description": "Lets virtual processors be removed while the machine runs.",
+        "property": "cpu.hot_remove_enabled",
+        "when": {
+          "equals": true
+        }
+      },
+      {
+        "id": "memory-hot-add",
+        "name": "Memory Hot Add",
+        "description": "Lets memory be added while the machine runs.",
+        "property": "memory.hot_add_enabled",
+        "when": {
+          "equals": true
+        }
+      }
+    ]
+  }
+}

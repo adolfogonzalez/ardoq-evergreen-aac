@@ -76,7 +76,6 @@ CONTEXT_TYPES = frozenset(
         "availabilitydomain",
         "compartment",
         "vmwaredatacenter",
-        "vmwarecluster",
         "vmwarestandalonegroup",
         "kubernetescluster",
         "kubernetesnamespace",
@@ -503,6 +502,17 @@ NAMED_PRODUCTS: Mapping[Tuple[str, str], _Named] = {
                     "VMware Virtual Machine",
                     "Compute",
                     SHAPE_CONTAINER,
+                ),
+            ),
+            (
+                # A cluster holds hosts and is itself what an owner configures (ADR 0039).
+                "vmwarecluster",
+                _Named(
+                    "product-vmware-cluster",
+                    "VMware vSphere Cluster",
+                    "Compute",
+                    SHAPE_DEPLOYMENT_NODE,
+                    shallow=True,
                 ),
             ),
             (

@@ -403,7 +403,7 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
             *PRODUCT_CAPABILITY_ATTRIBUTES,
         ),
     ),
-    (("AWS", "Azure"), ("product_capabilities",)),
+    (("AWS", "Azure", "VMware"), ("product_capabilities",)),
     (
         (*_ARCHITECTURE, *_SERVICENOW),
         (

@@ -16,6 +16,7 @@ from _testsupport import ConfigSandbox, FakeFlags, FakeResponse, setting
 from requests.auth import HTTPBasicAuth
 
 from ardoq_sync.architecture.drift import detect_drift, load_inventory
+from ardoq_sync.architecture.product_capabilities import CAPABILITIES_FIELD
 from ardoq_sync.canonical.classification import (
     CLOUD_ACCOUNT,
     CLOUD_GROUPING,
@@ -38,6 +39,9 @@ from ardoq_sync.utils.feature_flags import FF_CONNECTOR_VMWARE
 from ardoq_sync.utils.security import PostRetry
 
 BASE_URL = "https://vcenter.example.com"
+PRODUCT_LIBRARY = str(
+    Path(__file__).resolve().parents[1] / "examples" / "product-reference-architectures"
+)
 NOW = datetime(2026, 11, 20, tzinfo=timezone.utc)
 
 DATACENTERS = [{"datacenter": "datacenter-1", "name": "DC1"}]
@@ -396,6 +400,72 @@ class TestFetchData(VMwareTestCase):
     def test_cluster_membership_lookups_do_not_count_to_the_cap(self) -> None:
         with patch.object(vmware, "MAX_VMWARE_ITEMS_PER_KIND", 2):
             self.assertEqual(len(connector(http_session()).fetch_data()), 7)
+
+
+class TestCapabilities(VMwareTestCase):
+    """What vCenter's documents show in use, read with the example library."""
+
+    DATASTORE_DETAIL = "datastore/datastore-20"
+
+    def routes(self) -> Dict[str, Any]:
+        detail = {
+            **VM_DETAIL,
+            "hardware": {"version": "VMX_19", "upgrade_policy": "NEVER"},
+            "boot": {"type": "EFI", "efi_legacy_boot": False},
+            "cpu": {"count": 2, "hot_add_enabled": True, "hot_remove_enabled": False},
+            "memory": {"size_MiB": 4096, "hot_add_enabled": False},
+        }
+        datastore = {
+            "name": "ds1",
+            "type": "VMFS",
+            "accessible": True,
+            "multiple_host_access": False,
+            "thin_provisioning_supported": True,
+        }
+        return {**vcenter_routes(), "vm/vm-101": detail, self.DATASTORE_DETAIL: datastore}
+
+    def read(self, library: Optional[str]) -> Any:
+        Config.PRODUCT_REFERENCE_PATH = library
+        session = http_session(self.routes())
+        return session, records_by_id(connector(session).fetch_data())
+
+    def test_without_a_library_nothing_is_said_and_no_datastore_detail_is_read(self) -> None:
+        session, records = self.read(None)
+        self.assertTrue(all(CAPABILITIES_FIELD not in record for record in records.values()))
+        self.assertNotIn(self.DATASTORE_DETAIL, session.fake.requested)
+
+    def test_each_described_product_carries_what_its_document_shows(self) -> None:
+        session, records = self.read(PRODUCT_LIBRARY)
+        self.assertEqual(records["domain-c8"][CAPABILITIES_FIELD], ["high-availability"])
+        self.assertEqual(records["vm-101"][CAPABILITIES_FIELD], ["uefi-firmware", "cpu-hot-add"])
+        self.assertEqual(records["datastore-20"][CAPABILITIES_FIELD], ["thin-provisioning"])
+        self.assertEqual(session.fake.requested.count(self.DATASTORE_DETAIL), 1)
+        # A host and a network are products the library does not describe.
+        for bare in ("host-10", "network-30", "datacenter-1"):
+            self.assertNotIn(CAPABILITIES_FIELD, records[bare])
+
+    def test_a_document_that_shows_nothing_in_use_says_so(self) -> None:
+        Config.PRODUCT_REFERENCE_PATH = PRODUCT_LIBRARY
+        routes = {**vcenter_routes(), self.DATASTORE_DETAIL: {"name": "ds1"}}
+        records = records_by_id(connector(http_session(routes)).fetch_data())
+        self.assertEqual(records["vm-101"][CAPABILITIES_FIELD], [])
+        self.assertEqual(records["datastore-20"][CAPABILITIES_FIELD], [])
+
+    def test_a_malformed_datastore_detail_fails_the_source(self) -> None:
+        Config.PRODUCT_REFERENCE_PATH = PRODUCT_LIBRARY
+        routes = {**vcenter_routes(), self.DATASTORE_DETAIL: ["not", "a", "document"]}
+        with self.assertRaises(APIError), self.assertLogs("ardoq_sync", "ERROR"):
+            connector(http_session(routes)).fetch_data()
+
+    def test_a_node_carries_its_capabilities_and_its_hardware_version(self) -> None:
+        Config.PRODUCT_REFERENCE_PATH = PRODUCT_LIBRARY
+        source = connector(http_session(self.routes()))
+        nodes = {node.id: node for node in source.fetch_resource_tree()}
+        machine = nodes["vmware-vm-vm-101"].extra_fields
+        self.assertEqual(machine["hardware_version"], "VMX_19")
+        self.assertEqual(machine[CAPABILITIES_FIELD], ["uefi-firmware", "cpu-hot-add"])
+        cluster = nodes["vmware-cluster-domain-c8"].extra_fields
+        self.assertEqual(cluster[CAPABILITIES_FIELD], ["high-availability"])
 
 
 class TestResourceTree(VMwareTestCase):

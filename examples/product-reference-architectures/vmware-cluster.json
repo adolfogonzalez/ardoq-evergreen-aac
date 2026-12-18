@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "product": {
+    "id": "product-vmware-cluster",
+    "documents": [
+      "https://developer.broadcom.com/xapis/vsphere-automation-api/latest/vcenter/",
+      "https://pypi.org/project/vmware-vcenter/"
+    ],
+    "capabilities": [
+      {
+        "id": "high-availability",
+        "name": "vSphere HA",
+        "description": "Restarts a failed host's virtual machines on the cluster's other hosts.",
+        "property": "ha_enabled",
+        "when": {
+          "equals": true
+        }
+      },
+      {
+        "id": "distributed-resource-scheduler",
+        "name": "Distributed Resource Scheduler",
+        "description": "Places and moves virtual machines across the cluster's hosts to balance their load.",
+        "property": "drs_enabled",
+        "when": {
+          "equals": true
+        }
+      }
+    ]
+  }
+}
