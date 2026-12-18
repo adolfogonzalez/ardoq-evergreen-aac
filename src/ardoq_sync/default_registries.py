@@ -573,6 +573,23 @@ TERRAFORM_ATTRIBUTES: Tuple[str, ...] = (
     "cloud_link_status",
     "cloud_resource_name",
 )
+# What HCP Terraform says of how a workspace is run and of a registry module's
+# versions (ADR 0043).
+TERRAFORM_GOVERNANCE_ATTRIBUTES: Tuple[str, ...] = (
+    "terraform_drift_status",
+    "terraform_resources_drifted",
+    "terraform_checks_failed",
+    "terraform_last_run_status",
+    "terraform_last_applied",
+    "terraform_modules",
+    "terraform_providers",
+    "terraform_module_status",
+    "terraform_triggered_by",
+    "terraform_state_read_by",
+    "terraform_latest_version",
+    "terraform_versions_in_use",
+    "terraform_workspaces_behind",
+)
 MANAGED_BY_CODE_ATTRIBUTES: Tuple[str, ...] = (
     "managed_by_code",
     "terraform_workspace",
@@ -589,6 +606,19 @@ _TERRAFORM_ATTRIBUTES: Dict[str, str] = {
     "managed_by_code": "Managed_By_Code",
     "terraform_workspace": "Terraform_Workspace",
     "terraform_address": "Terraform_Address",
+    "terraform_drift_status": "Terraform_Drift_Status",
+    "terraform_resources_drifted": "Terraform_Resources_Drifted",
+    "terraform_checks_failed": "Terraform_Checks_Failed",
+    "terraform_last_run_status": "Terraform_Last_Run_Status",
+    "terraform_last_applied": "Terraform_Last_Applied",
+    "terraform_modules": "Terraform_Modules",
+    "terraform_providers": "Terraform_Providers",
+    "terraform_module_status": "Terraform_Module_Status",
+    "terraform_triggered_by": "Terraform_Triggered_By",
+    "terraform_state_read_by": "Terraform_State_Read_By",
+    "terraform_latest_version": "Terraform_Latest_Version",
+    "terraform_versions_in_use": "Terraform_Versions_In_Use",
+    "terraform_workspaces_behind": "Terraform_Workspaces_Behind",
 }
 # Merged under a published ATTRIBUTE_REGISTRY, whose entries win. A default
 # entry's field is published only where the workspace model has it (ADR 0024).

@@ -66,6 +66,9 @@ FF_FEATURE_DOG_TAG_LINKS = "feature.dog_tag_links.enabled"
 # Reads the IDs of managed resources from HCP Terraform state, and links each to the
 # cloud resource it is (ADR 0042).
 FF_FEATURE_TERRAFORM_STATE_LINKS = "feature.terraform_state_links.enabled"
+# Reads each HCP Terraform workspace's drift, last run, module and provider versions
+# and the workspaces it depends on (ADR 0043).
+FF_FEATURE_TERRAFORM_GOVERNANCE = "feature.terraform_governance.enabled"
 # AI Control Tower tables and Bedrock types are read only when asked for: a table or
 # type the tenant lacks fails its whole source (ADR 0030).
 FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER = "feature.servicenow_ai_control_tower.enabled"

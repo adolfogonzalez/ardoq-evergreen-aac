@@ -49,6 +49,7 @@ from ardoq_sync.default_registries import (
     PRODUCT_TYPE_NAMES,
     ROTATION_POSTURE,
     TERRAFORM_ATTRIBUTES,
+    TERRAFORM_GOVERNANCE_ATTRIBUTES,
 )
 from ardoq_sync.source_descriptors import (
     DEFAULT_WORKSPACE_ROLES as DESCRIBED_DEFAULT_WORKSPACE_ROLES,
@@ -383,7 +384,7 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
     # HCP Terraform's workspaces and managed resources, and on a resource of a
     # provider whose resources Terraform's state names, the code that manages it
     # (ADR 0042).
-    (("TerraformCloud",), TERRAFORM_ATTRIBUTES),
+    (("TerraformCloud",), (*TERRAFORM_ATTRIBUTES, *TERRAFORM_GOVERNANCE_ATTRIBUTES)),
     (("AWS", "Azure", "GCP", "OCI"), MANAGED_BY_CODE_ATTRIBUTES),
     (
         (*_ARCHITECTURE, *_SERVICENOW),
@@ -443,6 +444,12 @@ _FIELD_TYPE: Mapping[str, str] = {
     "Exception_Expires": "Date",
     "NFR_Multi_Zone": "Checkbox",
     "Terraform_State_Read": "Checkbox",
+    "Terraform_Drift_Status": "List",
+    "Terraform_Module_Status": "List",
+    "Terraform_Resources_Drifted": "Number",
+    "Terraform_Checks_Failed": "Number",
+    "Terraform_Workspaces_Behind": "Number",
+    "Terraform_Last_Applied": "Date",
     "Managed_By_Code": "List",
     "Cloud_Link_Status": "List",
     "AI_Guardrails_Required": "Checkbox",

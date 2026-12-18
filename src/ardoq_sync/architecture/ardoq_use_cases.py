@@ -202,6 +202,21 @@ REPORTS: Tuple[Report, ...] = (
             "Terraform_Resource_Type",
         ),
     ),
+    # Each workspace's drift, last run and module versions, and each registry
+    # module's versions in use (ADR 0043).
+    Report(
+        "Terraform Workspace Health",
+        "terraform_cloud",
+        (
+            "Terraform_Drift_Status",
+            "Terraform_Module_Status",
+            "Terraform_Last_Run_Status",
+            "Terraform_Last_Applied",
+            "Terraform_Version",
+            "Terraform_Latest_Version",
+            "Terraform_Workspaces_Behind",
+        ),
+    ),
     Report(
         "Data Quality and Attestation",
         "default",
@@ -324,7 +339,14 @@ USE_CASES: Tuple[UseCase, ...] = (
         (CTO, CIO, PRODUCT_OWNERS),
         ("architecture", "azure", "aws", "gcp", "oci", "vmware", "terraform_cloud"),
         "Runtime Drift",
-        ("Runtime_Region", "Dog_Tag_Status", "Managed_By_Code", "Cloud_Link_Status"),
+        (
+            "Runtime_Region",
+            "Dog_Tag_Status",
+            "Managed_By_Code",
+            "Cloud_Link_Status",
+            "Terraform_Drift_Status",
+            "Terraform_Module_Status",
+        ),
     ),
     _use_case(
         7,
@@ -507,6 +529,24 @@ BROADCASTS: Tuple[Broadcast, ...] = (
         "daily",
     ),
     Broadcast(
+        "Terraform drift detected",
+        "UC-06",
+        "terraform_cloud",
+        "Terraform_Drift_Status",
+        "is",
+        "Drifted",
+        "daily",
+    ),
+    Broadcast(
+        "Terraform module behind its latest version",
+        "UC-06",
+        "terraform_cloud",
+        "Terraform_Module_Status",
+        "is",
+        "Behind latest version",
+        "weekly",
+    ),
+    Broadcast(
         "Risk waiver expiring",
         "UC-09",
         "architecture",
@@ -654,6 +694,14 @@ VIEWPOINTS: Tuple[Viewpoint, ...] = (
         ),
         ("contains", "terraformManagedLink"),
     ),
+    # Which workspace's run or state another depends on, and which registry modules
+    # each uses (ADR 0043).
+    Viewpoint(
+        "Terraform Workspace Dependencies",
+        "UC-06",
+        ("Terraform Project", "Terraform Workspace", "Terraform Module"),
+        ("contains", "connects"),
+    ),
     Viewpoint(
         "Threat Exposure",
         "UC-10",
@@ -718,6 +766,8 @@ DASHBOARDS: Tuple[Dashboard, ...] = (
             Widget("servicenow", "End_Of_Life_Date", "timeline"),
             Widget("architecture", "Drift_Status", "bar"),
             Widget("terraform_cloud", "Cloud_Link_Status", "pie"),
+            Widget("terraform_cloud", "Terraform_Drift_Status", "pie"),
+            Widget("terraform_cloud", "Terraform_Module_Status", "pie"),
             Widget("azure", "Managed_By_Code", "pie"),
             Widget("aws", "Managed_By_Code", "pie"),
             Widget("gcp", "Managed_By_Code", "pie"),

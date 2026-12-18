@@ -95,11 +95,11 @@ class TestRoute(ApiTestCase):
         result = body["result"]
         self.assertEqual(
             result["summary"],
-            {"present": 14, "missing": 1, "ambiguous": 0, "unreachable": 0, "not_configured": 1},
+            {"present": 15, "missing": 1, "ambiguous": 0, "unreachable": 0, "not_configured": 1},
         )
         self.assertFalse(result["signed"])
         rows: List[Dict[str, Any]] = body["data"]
-        self.assertEqual(len(rows), 16)
+        self.assertEqual(len(rows), 17)
         keys = [(r["environment"], r["workspace_role"], r["kind"], r["name"]) for r in rows]
         self.assertEqual(keys, sorted(keys))
         for row in rows:
@@ -113,14 +113,14 @@ class TestRoute(ApiTestCase):
         cases = (
             ({"status[eq]": "missing"}, 1),
             ({"environment[eq]": "uat"}, 1),
-            ({"kind[eq]": "report"}, 15),
+            ({"kind[eq]": "report"}, 16),
             ({"status[in]": "missing,not_configured"}, 2),
-            ({"required[eq]": "true", "environment[eq]": "production"}, 15),
+            ({"required[eq]": "true", "environment[eq]": "production"}, 16),
             ({"name[prefix]": "Application"}, 1),
             ({"workspace_role[eq]": "oci"}, 1),
             # A label of /api/v1/environments finds its environment's checks.
             ({"environment[eq]": "UAT"}, 1),
-            ({"environment[in]": "PROD,UAT"}, 16),
+            ({"environment[in]": "PROD,UAT"}, 17),
             ({"environment[ne]": "PROD"}, 1),
         )
         for params, count in cases:
@@ -156,8 +156,8 @@ class TestRoute(ApiTestCase):
             page = (await self.get(limit="4", cursor=cursor)).json()
             seen += [row["id"] for row in page["data"]]
             cursor = page["pagination"]["next_cursor"]
-        self.assertEqual(len(seen), 16)
-        self.assertEqual(len(set(seen)), 16)
+        self.assertEqual(len(seen), 17)
+        self.assertEqual(len(set(seen)), 17)
         stale = first["pagination"]["next_cursor"]
         self.assertEqual((await self.get(cursor=stale, use_case="UC-01")).status_code, 400)
         data: ServiceData = self.container.data
@@ -296,7 +296,7 @@ class TestWarehouse(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["signed"])
         self.assertEqual(
             result["summary"],
-            {"present": 13, "missing": 2, "ambiguous": 0, "unreachable": 1, "not_configured": 1},
+            {"present": 14, "missing": 2, "ambiguous": 0, "unreachable": 1, "not_configured": 1},
         )
 
     async def test_the_rows_match_the_in_memory_records_id_for_id(self) -> None:

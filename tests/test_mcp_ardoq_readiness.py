@@ -127,7 +127,7 @@ class TestSeeded(ToolCase):
         self.assertEqual(first["fields"], list(USE_CASES[0].fields))
         self.assertEqual(
             answer["result"]["summary"],
-            {"present": 14, "missing": 1, "ambiguous": 0, "unreachable": 0, "not_configured": 1},
+            {"present": 15, "missing": 1, "ambiguous": 0, "unreachable": 0, "not_configured": 1},
         )
         self.assertEqual(set(answer["environments"]), {"production", "uat"})
         items = answer["not_present"]["items"]

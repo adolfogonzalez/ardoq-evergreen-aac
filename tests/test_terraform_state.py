@@ -435,7 +435,7 @@ class TestEnrichment(unittest.TestCase):
             )
 
     def test_the_flag_decides_whether_state_is_read(self) -> None:
-        self.assertEqual(ENRICHMENTS["TerraformCloud"], (terraform_cloud_identities,))
+        self.assertEqual(ENRICHMENTS["TerraformCloud"][0], terraform_cloud_identities)
         log = logging.getLogger(LOGGER)
         for flags in (None, FakeFlags(), FakeFlags(**{FF_FEATURE_TERRAFORM_STATE_LINKS: False})):
             with self.subTest(flags=flags):

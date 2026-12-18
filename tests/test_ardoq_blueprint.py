@@ -680,7 +680,7 @@ class ProductTest(unittest.TestCase):
                 self.assertEqual(requirement.products, ())
                 self.assertFalse(set(requirement.component_types) & types)
                 self.assertFalse({field.name for field in requirement.fields} & fields)
-        self.assertEqual(len(EXPECTED_REPORT_NAMES), 15)
+        self.assertEqual(len(EXPECTED_REPORT_NAMES), 16)
         self.assertEqual(expected_report_names(), EXPECTED_REPORT_NAMES)
         blueprint = build_blueprint()
         ids = [entry["id"] for entry in blueprint["useCases"]]

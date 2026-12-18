@@ -92,10 +92,12 @@ its records needs a connector.
 
 The few things a declared source needs that a listing cannot give are named
 functions in `src/ardoq_sync/declared_sources/enrichments.py`, each behind a
-flag of its own and run after the tree is read whole. HCP Terraform has one:
+flag of its own and run after the tree is read whole. HCP Terraform has two:
 with `feature.terraform_state_links.enabled` on it reads the IDs of managed
-resources from state (ADR 0042). Add one only with a decision record; a mapping
-file itself never holds logic.
+resources from state (ADR 0042), and with `feature.terraform_governance.enabled`
+on it reads each workspace's drift, module versions and dependencies from
+listings that cannot be joined to a workspace in a mapping file (ADR 0043). Add
+one only with a decision record; a mapping file itself never holds logic.
 
 So new data comes in three steps, each in one place:
 

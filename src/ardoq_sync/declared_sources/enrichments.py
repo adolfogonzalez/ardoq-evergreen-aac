@@ -11,9 +11,16 @@ finish: a tree is never returned half enriched.
 import logging
 from typing import Any, Callable, List, Mapping, Tuple
 
+from ardoq_sync.connectors.terraform_governance import (
+    TerraformGovernanceReader,
+    stamp_governance,
+)
 from ardoq_sync.connectors.terraform_state import TerraformStateReader, stamp_cloud_identities
 from ardoq_sync.models import ResourceNode
-from ardoq_sync.utils.feature_flags import FF_FEATURE_TERRAFORM_STATE_LINKS
+from ardoq_sync.utils.feature_flags import (
+    FF_FEATURE_TERRAFORM_GOVERNANCE,
+    FF_FEATURE_TERRAFORM_STATE_LINKS,
+)
 
 # The source's nodes, its session, its base URL, the run's flags and its logger.
 Enrichment = Callable[[List[ResourceNode], Any, str, Any, logging.Logger], None]
@@ -28,6 +35,16 @@ def terraform_cloud_identities(
     stamp_cloud_identities(nodes, TerraformStateReader(session, base_url, log), log)
 
 
+def terraform_cloud_governance(
+    nodes: List[ResourceNode], session: Any, base_url: str, flags: Any, log: logging.Logger
+) -> None:
+    """Each workspace's drift, last run, module and provider versions and the
+    workspaces it depends on (ADR 0043)."""
+    if flags is None or not flags.is_enabled(FF_FEATURE_TERRAFORM_GOVERNANCE, default=False):
+        return
+    stamp_governance(nodes, TerraformGovernanceReader(session, base_url, log), log)
+
+
 ENRICHMENTS: Mapping[str, Tuple[Enrichment, ...]] = {
-    "TerraformCloud": (terraform_cloud_identities,),
+    "TerraformCloud": (terraform_cloud_identities, terraform_cloud_governance),
 }
