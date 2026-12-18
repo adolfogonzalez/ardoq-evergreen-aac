@@ -54,7 +54,6 @@ from ardoq_sync.sync.unity_catalog import (
     UnityCatalogPublisher,
 )
 from ardoq_sync.utils.feature_flags import (
-    FF_FEATURE_MODEL_TREE,
     FeatureFlags,
 )
 from ardoq_sync.utils.json_types import is_json_object
@@ -291,11 +290,8 @@ class SyncHandoffPublisher:
 
     def flat_catalog(self, source: str) -> bool:
         """Whether ``source``'s changes reach Ardoq as flat catalogue components: only a
-        source that builds no tree, or any source while model trees are off."""
-        return not (
-            self._state.flags.is_enabled(FF_FEATURE_MODEL_TREE, default=True)
-            and self._builds_tree(source)
-        )
+        source that builds no tree."""
+        return not self._builds_tree(source)
 
     def _canonical_batches(self) -> Dict[str, Collection[Any]]:
         """The records of each accepted source to stage (``staged_records``)."""

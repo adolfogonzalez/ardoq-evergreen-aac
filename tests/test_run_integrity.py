@@ -27,7 +27,6 @@ from ardoq_sync.sync.lifecycle import (
 )
 from ardoq_sync.sync.run_records import merge_operator_state, run_results
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_FEATURE_MODEL_TREE
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
 
@@ -348,7 +347,7 @@ class DriftReplayTest(ConfigSandbox):
 
 class DriftDeleteCatchUpTest(ConfigSandbox):
     def test_a_resync_for_drift_names_what_each_flat_source_should_still_have(self) -> None:
-        flags = FakeFlags(**{FF_FEATURE_MODEL_TREE: False})
+        flags = FakeFlags()
         connector = StubConnector(name="Flat", data=[{"id": "1", "name": "A"}])
         mgr = bare_manager([connector], flags)
         as_mock(mgr.store.load_state).side_effect = reads({"drifted_environments": [3]})
@@ -373,7 +372,7 @@ class DriftDeleteCatchUpTest(ConfigSandbox):
         )
 
     def test_without_drift_no_environment_is_caught_up(self) -> None:
-        flags = FakeFlags(**{FF_FEATURE_MODEL_TREE: False})
+        flags = FakeFlags()
         mgr = bare_manager([StubConnector(name="Flat", data=[{"id": "1", "name": "A"}])], flags)
         as_mock(mgr.store.load_state).side_effect = reads()
         mgr.run()
@@ -425,7 +424,7 @@ class StateMergeTest(ConfigSandbox):
         self.assertEqual(state, {"stale_items": {"AWS": {"y": "t1"}}})
 
     def test_the_run_saves_its_state_joined_with_the_file(self) -> None:
-        flags = FakeFlags(**{FF_FEATURE_MODEL_TREE: False})
+        flags = FakeFlags()
         mgr = bare_manager([StubConnector(name="AWS")], flags)
         as_mock(mgr.store.load_state).side_effect = reads(
             {"aligner_withheld": {"ws|AWS": {"names": ["A"]}}},

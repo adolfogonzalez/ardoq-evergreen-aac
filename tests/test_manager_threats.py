@@ -221,9 +221,6 @@ class TestIntelEnrichmentRun(unittest.TestCase):
         self.mgr.intel_enricher = None
         with self.assertRaises(ConfigurationError):
             self.mgr.enrich_model_trees()
-        disabled = bare_manager(flags=FakeFlags(**{"feature.model_tree.enabled": False}))
-        with self.assertRaises(ConfigurationError):
-            disabled.enrich_model_trees()
 
     def test_enrichment_loads_and_saves_state_and_holds_back_restoring_workspaces(self):
         from ardoq_sync.utils.exceptions import APIError

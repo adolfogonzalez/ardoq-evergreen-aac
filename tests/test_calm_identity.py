@@ -670,7 +670,7 @@ class TwoEnvironmentTest(FakeArdoqCase):
         session = requests.Session()
         session.mount(PROD_URL, FakeArdoqAdapter(self.prod))
         session.mount(UAT_URL, FakeArdoqAdapter(self.uat))
-        flags = FakeFlags(**{"feature.multi_url_sync.enabled": True})
+        flags = FakeFlags()
         self.multi = ArdoqMultiClient(flags, session=session)
 
     def test_the_environment_that_could_not_rename_ages_its_old_component_out(self) -> None:
@@ -693,7 +693,7 @@ class TwoEnvironmentTest(FakeArdoqCase):
         prod, uat = MagicMock(), MagicMock()
         prod.rename_calm_components.return_value = [Rename("c1", "A", "B")]
         uat.rename_calm_components.side_effect = APIError("down")
-        flags = FakeFlags(**{"feature.multi_url_sync.enabled": True})
+        flags = FakeFlags()
         with (
             patch("ardoq_sync.sync.multi_client.ArdoqClient", side_effect=[prod, uat]),
             patch("ardoq_sync.sync.multi_client.time.sleep"),
@@ -708,7 +708,7 @@ class TwoEnvironmentTest(FakeArdoqCase):
     def test_a_failed_primary_rename_leaves_the_secondaries_alone_and_drifted(self) -> None:
         prod, uat = MagicMock(), MagicMock()
         prod.rename_calm_components.side_effect = APIError("timeout")
-        flags = FakeFlags(**{"feature.multi_url_sync.enabled": True})
+        flags = FakeFlags()
         with patch("ardoq_sync.sync.multi_client.ArdoqClient", side_effect=[prod, uat]):
             multi = ArdoqMultiClient(flags)
         with self.assertRaises(APIError):
@@ -725,7 +725,7 @@ class TwoEnvironmentTest(FakeArdoqCase):
         session = requests.Session()
         session.mount(PROD_URL, FakeArdoqAdapter(self.prod))
         session.mount(UAT_URL, FakeArdoqAdapter(self.uat))
-        flags = FakeFlags(**{"feature.multi_url_sync.enabled": True})
+        flags = FakeFlags()
         with patch("ardoq_sync.sync.multi_client.time.sleep"):
             run1 = ArdoqMultiClient(flags, session=session)
             marks = ModelAligner(run1).align_workspace(

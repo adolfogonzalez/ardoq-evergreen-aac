@@ -767,7 +767,7 @@ class TestMultiClientFanOut(ConfigSandbox):
             4: {"url": "https://prod.example.com", "token": "t1", "org_label": "prod"},
             3: {"url": "https://uat.example.com", "token": "t2", "org_label": "uat"},
         }
-        self.flags = FakeFlags(**{"feature.multi_url_sync.enabled": True})
+        self.flags = FakeFlags()
         patcher = patch("ardoq_sync.sync.client.time.sleep")
         self.sleep = patcher.start()
         self.addCleanup(patcher.stop)
@@ -865,15 +865,6 @@ class TestMultiClientFanOut(ConfigSandbox):
         uat.fetch_components.return_value = [self.owned("Kept")]
         multi.reconcile_carried_orphans("ws-1", {"Kept"}, ["AWS"])
         uat.delete_owned_components.assert_not_called()
-
-    def test_catch_up_is_off_with_multi_environment_sync(self):
-        prod, uat = MagicMock(spec=ArdoqClient), MagicMock(spec=ArdoqClient)
-        multi = self._multi(prod, uat)
-        multi.carry_drift([3])
-        multi._flags = FakeFlags(**{"feature.multi_url_sync.enabled": False})
-        multi.reconcile_carried_orphans("ws-1", set(), ["AWS"])
-        multi.reconcile_carried_flat_items("ws-1", set(), "Entrio")
-        uat.fetch_components.assert_not_called()
 
     def test_flat_catch_up_that_cannot_read_leaves_the_environment_drifted(self):
         prod, uat = MagicMock(spec=ArdoqClient), MagicMock(spec=ArdoqClient)
@@ -1017,13 +1008,6 @@ class TestMultiClientFanOut(ConfigSandbox):
         uat.push_batch.side_effect = RuntimeError("uat down")
         self._multi(prod, uat).push_batch([DELETE_OP], "ws1")
         self.assertEqual(uat.push_batch.call_count, 3)  # retried before drift alert
-
-    def test_fan_out_can_be_disabled(self):
-        prod, uat = MagicMock(), MagicMock()
-        self.flags = FakeFlags(**{"feature.multi_url_sync.enabled": False})
-        self._multi(prod, uat).push_batch([DELETE_OP], "ws1")
-        prod.push_batch.assert_called_once()
-        uat.push_batch.assert_not_called()
 
     def test_environment_statuses_record_pushes_and_drift(self):
         prod, uat = MagicMock(), MagicMock()

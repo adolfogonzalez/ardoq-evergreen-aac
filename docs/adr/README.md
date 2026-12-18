@@ -49,6 +49,7 @@ decision supersedes an earlier one rather than editing it.
 | [0041](0041-sources-declared-in-a-mapping-file.md) | Declare a source of paged listings in a mapping file read by one reader, HCP Terraform first | Accepted |
 | [0042](0042-read-only-resource-ids-from-terraform-state.md) | Read only resource IDs from Terraform state, and link managed resources to cloud resources | Accepted |
 | [0043](0043-terraform-workspace-health-from-the-explorer.md) | Read each Terraform workspace's health, module versions and dependencies from HCP Terraform's listings | Accepted |
+| [0044](0044-retire-a-flag-that-no-longer-protects.md) | Retire a flag that is on by default once turning it off protects nothing | Accepted |
 
 New records copy the structure of 0001 and take the next number. A correction
 that does not change a decision is added as a dated note at the end of the

@@ -59,7 +59,6 @@ LINK_FLAGS = (
 SYNC_FLAGS = (
     feature_flags.FF_FEATURE_MODEL_ALIGNER,
     feature_flags.FF_FEATURE_ALIGNER_ORPHAN_DELETION,
-    feature_flags.FF_FEATURE_MULTI_URL_SYNC,
     feature_flags.FF_FEATURE_CANONICAL_DATA_MODEL,
     feature_flags.FF_FEATURE_CLEAR_UNSOURCED_FIELDS,
 )

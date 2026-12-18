@@ -2284,7 +2284,7 @@ def label_for(env_id: int) -> str:
             raise
 
         secondaries = self._clients[1:]
-        if not secondaries or not self._flags.is_enabled(FF_FEATURE_MULTI_URL_SYNC, default=True):
+        if not secondaries:
             return primary_result
 
         with self._status_lock:

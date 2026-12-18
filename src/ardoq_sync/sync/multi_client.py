@@ -32,7 +32,6 @@ from ardoq_sync.sync.client import (
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_CLEAR_UNSOURCED_FIELDS,
-    FF_FEATURE_MULTI_URL_SYNC,
     FeatureFlags,
 )
 from ardoq_sync.utils.security import is_session, sanitize_for_log, session_like
@@ -96,7 +95,6 @@ class ArdoqMultiClient:
         settings: Optional[EngineSettings] = None,
     ) -> None:
         self._log = logging.getLogger(f"{__name__}.ArdoqMultiClient")
-        self._flags = flags
         self._settings = settings
 
         if not self.settings.ardoq_environments:
@@ -260,7 +258,7 @@ class ArdoqMultiClient:
             raise
 
         secondaries = self._clients[1:]
-        if not secondaries or not self._flags.is_enabled(FF_FEATURE_MULTI_URL_SYNC, default=True):
+        if not secondaries:
             return primary_result
 
         with self._status_lock:
@@ -305,8 +303,6 @@ class ArdoqMultiClient:
     ) -> None:
         """Deletes owned components on previously drifted secondaries that are absent
         from ``keep_names`` (active nodes plus still-marked orphans)."""
-        if not self._flags.is_enabled(FF_FEATURE_MULTI_URL_SYNC, default=True):
-            return
         with self._status_lock:
             drifted_ids = [
                 env_id
@@ -359,8 +355,6 @@ class ArdoqMultiClient:
         while they were unreachable. A component is the source's when its description
         is the one a flat upsert writes. More than DRIFT_DELETE_SHARE of the source's
         components going at once is refused and leaves the environment drifted."""
-        if not self._flags.is_enabled(FF_FEATURE_MULTI_URL_SYNC, default=True):
-            return
         with self._status_lock:
             drifted_ids = [
                 env_id
@@ -474,11 +468,7 @@ class ArdoqMultiClient:
         have been made on the primary, so the secondaries are then left alone and
         recorded as drifted too: the catch-up of the next full run removes what they
         hold under old names."""
-        secondaries = (
-            self._clients[1:]
-            if self._flags.is_enabled(FF_FEATURE_MULTI_URL_SYNC, default=True)
-            else []
-        )
+        secondaries = self._clients[1:]
         try:
             renamed = self.primary.rename_calm_components(workspace_id, nodes, components)
         except Exception:

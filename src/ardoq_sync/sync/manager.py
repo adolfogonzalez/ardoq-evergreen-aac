@@ -68,7 +68,6 @@ from ardoq_sync.sync.unity_catalog import (
 )
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError, IntegrationError
 from ardoq_sync.utils.feature_flags import (
-    FF_FEATURE_MODEL_TREE,
     FeatureFlags,
 )
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
@@ -328,8 +327,6 @@ class SyncManager:
         evidence as in a sync. The connectors are closed when the enrichment ends.
         """
         with contextlib.closing(self):
-            if not self._flags.is_enabled(FF_FEATURE_MODEL_TREE, default=True):
-                raise ConfigurationError("Model-tree pushes are disabled; nothing to enrich.")
             if self.intel_enricher is None:
                 raise ConfigurationError("No threat-intel provider is enabled and configured.")
             if providers:
@@ -477,14 +474,13 @@ class SyncManager:
         self.state.orphan_marks = marks if is_json_object(marks) else {}
         withheld = state.get(WITHHELD_STATE_KEY)
         self.state.withheld = withheld if is_json_object(withheld) else {}
-        if self._flags.is_enabled(FF_FEATURE_MODEL_TREE, default=True):
-            self.trees.push_model_trees()
-            self.trees.reconcile_repository_links()
-            self.trees.reconcile_threat_model_links()
-            self.trees.reconcile_runtime_links()
-            self.trees.reconcile_threat_engine_links()
-            self.trees.reconcile_servicenow_links()
-            self.trees.reconcile_terraform_links()
+        self.trees.push_model_trees()
+        self.trees.reconcile_repository_links()
+        self.trees.reconcile_threat_model_links()
+        self.trees.reconcile_runtime_links()
+        self.trees.reconcile_threat_engine_links()
+        self.trees.reconcile_servicenow_links()
+        self.trees.reconcile_terraform_links()
 
         # Before the state: it records these sources' alerts as processed, and a
         # catalog written after it could be lost with nothing to read them again.

@@ -410,12 +410,6 @@ class TestTreeSourcesAreNotPushedFlat(ConfigSandbox):
         self.assertEqual((sorted(buffers), sorted(deletes)), (["Entrio"], ["Entrio"]))
         self.assertEqual(sorted(stale), ["Azure", "Entrio"])
 
-    def test_with_model_trees_off_every_source_is_buffered(self) -> None:
-        self.mgr._flags = FakeFlags(**{"feature.model_tree.enabled": False})
-        buffers: Dict[str, List[Any]] = {}
-        self.mgr._run_connectors(utc_now(), None, set(), {}, buffers, {})
-        self.assertEqual(sorted(buffers), ["Azure", "Entrio"])
-
     def test_items_an_earlier_release_buffered_for_a_tree_source_are_dropped(self) -> None:
         buffers = {"Azure": [{"name": "App"}], "Entrio": [{"name": "Vendor"}]}
         self.mgr._push_pending(buffers, {})
@@ -885,12 +879,6 @@ class TestStatePersistence(ConfigSandbox):
             mgr.run()
         self.assertEqual(as_mock(mgr._audit.log).call_args.args, ("run.complete",))
 
-    def test_model_tree_stage_is_skipped_when_disabled(self):
-        mgr = bare_manager([], flags=FakeFlags(**{"feature.model_tree.enabled": False}))
-        mgr.trees.push_model_trees = MagicMock()
-        mgr.run()
-        mgr.trees.push_model_trees.assert_not_called()
-
     def test_accepted_withheld_entries_stay_cleared_when_in_flight_run_refreshes_at(self):
         from ardoq_sync.sync.run_records import merge_operator_state
 
@@ -921,9 +909,8 @@ class TestStatePersistence(ConfigSandbox):
         self.assertEqual(state["stale_items"], {"AWS": {"d1": "2026-12-01T00:05:00+00:00"}})
 
     def test_empty_flat_source_still_reconciles_carried_secondary_drift(self):
-        flags = FakeFlags(**{"feature.model_tree.enabled": False})
         connector = StubConnector(name="Flat", data=[], workspace="ws-flat")
-        mgr = bare_manager([connector], flags)
+        mgr = bare_manager([connector])
         as_mock(mgr.store.load_state).return_value = {"drifted_environments": [3]}
         as_mock(mgr.store.stream_catalog).return_value = iter([])
         as_mock(mgr.ardoq.drifted_environments).return_value = []

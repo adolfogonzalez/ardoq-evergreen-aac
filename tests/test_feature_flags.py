@@ -200,7 +200,7 @@ class TestFlagKeys(unittest.TestCase):
             for name, value in vars(ff).items()
             if name.startswith(("FF_CONNECTOR_", "FF_FEATURE_"))
         ]
-        self.assertEqual(len(keys), 47)
+        self.assertEqual(len(keys), 45)
 
     def test_gcp_resource_manager_tags_are_off_unless_set(self):
         # ADR 0038: on, unlabelled resources of a tagged project gain an application.
@@ -248,6 +248,38 @@ class TestFlagKeys(unittest.TestCase):
                     assert isinstance(default, ast.Constant)
                     expected = "On" if default.value else "Off"
                     self.assertEqual(documented[keys[node.args[0].id]], expected)
+
+    def test_only_these_flags_are_on_unless_set(self):
+        # ADR 0044: a flag that is on by default stays only while turning it off
+        # still protects something. A new one is added here with that reason.
+        kept_on = {
+            ff.FF_CONNECTOR_AZURE,  # a source is switched by its flag like any other
+            ff.FF_CONNECTOR_ENTRIO,  # the same
+            ff.FF_FEATURE_CLEANSING,  # stops the calls to an outside service
+            ff.FF_FEATURE_MODEL_ALIGNER,  # stops the aligner reading and changing a workspace
+            ff.FF_FEATURE_ALIGNER_ORPHAN_DELETION,  # stops deletes in Ardoq
+            ff.FF_FEATURE_CLEAR_UNSOURCED_FIELDS,  # stops fields being emptied in Ardoq
+        }
+        documented = re.findall(
+            r"^\| `((?:connector|feature)\.[a-z0-9_]+\.enabled)` \| On \|",
+            CONFIG_DOC.read_text(encoding="utf-8"),
+            re.MULTILINE,
+        )
+        self.assertEqual(sorted(documented), sorted(kept_on))
+
+    def test_a_retired_flag_is_read_nowhere(self):
+        retired = ("feature.model_tree.enabled", "feature.multi_url_sync.enabled")
+        defined = {
+            value
+            for name, value in vars(ff).items()
+            if name.startswith(("FF_CONNECTOR_", "FF_FEATURE_"))
+        }
+        self.assertFalse(defined.intersection(retired))
+        for path in sorted((REPO_ROOT / "src" / "ardoq_sync").rglob("*.py")):
+            text = path.read_text(encoding="utf-8")
+            for key in retired:
+                with self.subTest(flag=key, file=path.name):
+                    self.assertNotIn(key, text)
 
 
 if __name__ == "__main__":

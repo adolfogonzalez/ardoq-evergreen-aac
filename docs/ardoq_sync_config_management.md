@@ -484,6 +484,8 @@ canonical job is provisioned, and without it the collection is empty (ADR 0023).
 
 The default applies when the flag does not exist in LaunchDarkly. An unreachable LaunchDarkly service or a failed evaluation stops the run instead of using the default.
 
+A flag is removed once it is on by default and turning it off no longer protects anything (ADR 0044). Two were: `feature.model_tree.enabled` and `feature.multi_url_sync.enabled`. Model trees are always pushed, and every configured Ardoq environment is always delivered to; a flag of either name left in LaunchDarkly is no longer read and can be archived there. To stop delivery to a lower environment, remove its URL and token from the configuration.
+
 | Flag | Default | Gates |
 | :--- | :--- | :--- |
 | `connector.azure.enabled` | On | Azure Resource Graph connector |
@@ -506,10 +508,8 @@ The default applies when the flag does not exist in LaunchDarkly. An unreachable
 | `connector.databricks.enabled` | Off | Databricks connector: one workspace's catalogs, schemas, SQL warehouses, clusters, jobs, pipelines and serving endpoints (ADR 0035) |
 | `connector.kubernetes.enabled` | Off | Kubernetes connector: the namespaces, workloads, Services and Ingresses of one or more clusters of any flavour (ADR 0036) |
 | `connector.product_reference.enabled` | Off | Product reference: each technology product the other sources hold, with its instances, applications and neighbouring products, and the capabilities in use of those the library describes (ADR 0037) |
-| `feature.model_tree.enabled` | On | Pushing source hierarchies as model trees, and the cross-workspace links that follow them |
 | `feature.entrio_cleansing.enabled` | On | Entrio name cleansing of model-tree root nodes |
 | `feature.model_aligner.enabled` | On | Orphan reporting before each model-tree push |
-| `feature.multi_url_sync.enabled` | On | Delivery to the lower Ardoq environments after PROD |
 | `feature.threat_intel_gti.enabled` | Off | GTI enrichment |
 | `feature.threat_intel_sentinel.enabled` | Off | Sentinel STIX enrichment |
 | `feature.unity_catalog_publish.enabled` | Off | Publishing catalogs to Unity Catalog |

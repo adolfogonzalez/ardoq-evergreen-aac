@@ -196,10 +196,8 @@ LaunchDarkly cannot be reached at start-up, or any single flag evaluation fails.
 | `connector.entrio.enabled` | on | Entrio connector |
 | `connector.azure.enabled` | on | Azure connector |
 | `connector.aws.enabled`, `.gcp.`, `.oci.`, `.vmware.`, `.ansible.`, `.github.`, `.collibra.`, `.ibm_ace.`, `.b2bi.`, `.iriusrisk.`, `.architecture_as_code.`, `.servicenow.`, `.lucidchart.`, `.jira.`, `.databricks.` | off | The other connectors |
-| `feature.model_tree.enabled` | on | Model-tree pushes and link reconciliation |
 | `feature.entrio_cleansing.enabled` | on | Entrio name cleansing of tree roots |
 | `feature.model_aligner.enabled` | on | Push trees through the aligner |
-| `feature.multi_url_sync.enabled` | on | Push to the lower-priority environments |
 | `feature.threat_intel_gti.enabled` | off | GTI enrichment |
 | `feature.threat_intel_sentinel.enabled` | off | Sentinel enrichment |
 | `feature.unity_catalog_publish.enabled` | off | Unity Catalog catalogs and the API read model |
@@ -251,7 +249,7 @@ credentials are configured **and** its SDK is installed.
    `Synced from <source>. Type: <type>`. A failed push keeps that source's buffer
    for the next run. Garbage-collected deletes are recorded with reason
    `catalog_gc` (section 13).
-5. **Model trees** (unless `feature.model_tree.enabled` is off). For each
+5. **Model trees**. For each
    connector with `fetch_resource_tree`:
    1. Build the tree from the records step 3 extracted, so each provider is read
       once per run; a connector whose extraction failed builds no tree. Tree-only

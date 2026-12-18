@@ -1485,7 +1485,6 @@ none of its entities. The SA closes the Scenario; nothing was merged by hand.
 | `feature.model_aligner.enabled` | On | Orphan detection and the aligned push |
 | `feature.aligner_orphan_deletion.enabled` | On | Deleting a source's own orphans after 7 days |
 | `feature.clear_unsourced_fields.enabled` | On | Emptying the sync's own fields a source no longer supplies |
-| `feature.multi_url_sync.enabled` | On | Fan-out to UAT, QA and DEV after PROD |
 | `feature.architecture_repository_links.enabled` | Off | `Implemented by repository` |
 | `feature.architecture_threat_model_links.enabled` | Off | `Threat-modelled by` |
 | `feature.architecture_runtime_links.enabled` | Off | `Realized by runtime resource` |

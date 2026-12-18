@@ -227,7 +227,7 @@ class MultiEnvironmentTest(EnvironmentTestCase):
             3: {"url": UAT_URL, "token": "t", "org_label": None},
         }
         Config.ARDOQ_WORKSPACE_ROUTES = {3: {"prod-arch": "uat-arch"}}
-        flags = FakeFlags(**{"feature.multi_url_sync.enabled": True})
+        flags = FakeFlags()
         multi = ArdoqMultiClient(flags, session=self.session)
         multi.push_model_tree([make_node("a", "Billing", depth=0, source="S")], "prod-arch")
         self.assertIsNotNone(self.prod.component_named("prod-arch", "Billing"))

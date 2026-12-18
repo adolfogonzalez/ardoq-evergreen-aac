@@ -29,7 +29,6 @@ from ardoq_sync.sync.node_quality import SourceQuality
 from ardoq_sync.sync.threat_engine import ThreatMatch
 from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_ARCHITECTURE_REPOSITORY_LINKS,
-    FF_FEATURE_MULTI_URL_SYNC,
     FF_FEATURE_THREAT_ENGINE_LINKS,
 )
 
@@ -145,7 +144,7 @@ class TestRepositoryLinks(ConfigSandbox):
         )
         uat.reconcile_cross_workspace_links.return_value = LinkReconciliation()
         with patch("ardoq_sync.sync.multi_client.ArdoqClient", side_effect=[prod, uat]):
-            multi = ArdoqMultiClient(FakeFlags(**{FF_FEATURE_MULTI_URL_SYNC: True}))
+            multi = ArdoqMultiClient(FakeFlags())
         links = CrossWorkspaceLinkReconciler(
             multi,
             FakeFlags(**{FF_FEATURE_ARCHITECTURE_REPOSITORY_LINKS: True}),

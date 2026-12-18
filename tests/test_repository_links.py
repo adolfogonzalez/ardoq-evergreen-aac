@@ -31,7 +31,6 @@ from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_ARCHITECTURE_REPOSITORY_LINKS,
-    FF_FEATURE_MULTI_URL_SYNC,
 )
 
 LINK_TYPE = 7
@@ -610,7 +609,7 @@ class TestSeveralTargetWorkspacesInOnePass(ReconciliationTestCase):
             patch("ardoq_sync.sync.multi_client.ArdoqClient", side_effect=[prod, uat]),
             patch("ardoq_sync.sync.multi_client.time.sleep"),
         ):
-            multi = ArdoqMultiClient(FakeFlags(**{FF_FEATURE_MULTI_URL_SYNC: True}))
+            multi = ArdoqMultiClient(FakeFlags())
             with self.assertLogs("ardoq_sync.sync.multi_client", "WARNING"):
                 multi.reconcile_link_targets(self.arch_ws, self.targets("python", self.bucket))
         self.assertGreater(uat.reconcile_link_targets.call_count, 1)
@@ -641,7 +640,7 @@ class TestSeveralTargetWorkspacesInOnePass(ReconciliationTestCase):
         prod, uat = MagicMock(), MagicMock()
         prod.reconcile_link_targets.return_value = [[LinkReconciliation(created=1)]]
         with patch("ardoq_sync.sync.multi_client.ArdoqClient", side_effect=[prod, uat]):
-            multi = ArdoqMultiClient(FakeFlags(**{FF_FEATURE_MULTI_URL_SYNC: True}))
+            multi = ArdoqMultiClient(FakeFlags())
         targets = self.targets("orders-api", self.bucket)
         ((result,),) = multi.reconcile_link_targets(self.arch_ws, targets)
         self.assertEqual(result.created, 1)
