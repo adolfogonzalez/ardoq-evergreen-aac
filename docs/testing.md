@@ -15,12 +15,13 @@ pytest -k "restore or chunking"           # by name
 pytest --cov=ardoq_sync --cov-report=term-missing  # with coverage
 
 python -m unittest discover -s tests # also supported
-TEST_SHARD=2/4 pytest                     # the second quarter of the test modules
+TEST_SHARD=2/4 pytest                     # the second quarter of the test classes
 ```
 
 `TEST_SHARD` is how the CI workflow splits a pull request's tests across
-runners: `tests/conftest.py` gives each run every `<count>`-th test module, so
-the shares together are the suite. A share cannot meet the coverage floor alone;
+runners: `tests/conftest.py` gives each run every `<count>`-th test class (or module's
+functions outside a class), so the shares together are the suite and a slow
+module is spread over them. A share cannot meet the coverage floor alone;
 the workflow's `coverage` job adds the shares up and judges it.
 
 Five gates must pass before a change is merged:

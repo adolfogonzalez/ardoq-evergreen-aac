@@ -153,10 +153,17 @@ class CiWorkflowTest(unittest.TestCase):
 
     def test_the_shares_are_the_whole_suite_and_no_two_overlap(self):
         modules = [f"tests/test_{name}.py" for name in "hgfedcba"] + ["tests/test_a.py"]
-        shares = [conftest.modules_of_shard(modules, index, 3) for index in (1, 2, 3)]
+        shares = [conftest.groups_of_shard(modules, index, 3) for index in (1, 2, 3)]
         self.assertEqual(sorted(m for share in shares for m in share), sorted(set(modules)))
         self.assertEqual(shares[0], ["tests/test_a.py", "tests/test_d.py", "tests/test_g.py"])
-        self.assertEqual(conftest.modules_of_shard(modules, 1, 1), sorted(set(modules)))
+        self.assertEqual(conftest.groups_of_shard(modules, 1, 1), sorted(set(modules)))
+        group = "tests/test_a.py::TestOne"
+        self.assertEqual(conftest.group_of(group + "::test_it"), group)
+        self.assertEqual(conftest.group_of(group + "::test_it[x::y]"), group)
+        self.assertEqual(conftest.group_of("tests/test_a.py::test_it"), "tests/test_a.py")
+        classes = [f"tests/test_slow.py::Test{name}" for name in "ABCD"]
+        spread = [conftest.groups_of_shard(classes, index, 4) for index in (1, 2, 3, 4)]
+        self.assertEqual(spread, [[c] for c in classes])
         self.assertEqual(conftest.shard_of(" 2/4 "), (2, 4))
         for value in ("", "2", "0/4", "5/4", "a/4", "2/b", "1/65", "-1/4", "1/4/2"):
             with self.subTest(value=value):

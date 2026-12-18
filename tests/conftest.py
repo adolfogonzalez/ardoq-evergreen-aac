@@ -1,9 +1,11 @@
-"""Lets one run take a share of the test modules.
+"""Lets one run take a share of the tests.
 
 The CI workflow splits the suite across runners: each sets ``TEST_SHARD`` to
-``<index>/<count>`` and runs the modules that fall to it. The shares are whole
-modules, taken in turn from the sorted list, so together they are the suite and
-no two overlap. Without the variable every test runs.
+``<index>/<count>`` and runs the test groups that fall to it. A group is a test
+class, or a module's functions outside any class, so a module whose tests are
+slow is spread over the shares and does not hold one of them up. The groups are
+taken in turn from the sorted list, so together the shares are the suite and no
+two overlap. Without the variable every test runs.
 """
 
 import os
@@ -27,10 +29,17 @@ def shard_of(value: str) -> Tuple[int, int]:
     return index, count
 
 
-def modules_of_shard(modules: Sequence[str], index: int, count: int) -> List[str]:
-    """The modules of share ``index`` of ``count``: every ``count``-th of the sorted
+def group_of(node_id: str) -> str:
+    """The group a test belongs to: its module and class, or its module alone for
+    a function outside a class."""
+    parts = node_id.split("::")
+    return "::".join(parts[:2]) if len(parts) > 2 else parts[0]
+
+
+def groups_of_shard(groups: Sequence[str], index: int, count: int) -> List[str]:
+    """The groups of share ``index`` of ``count``: every ``count``-th of the sorted
     list, starting at the ``index``-th."""
-    return sorted(set(modules))[index - 1 :: count]
+    return sorted(set(groups))[index - 1 :: count]
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: List[pytest.Item]) -> None:
@@ -41,10 +50,10 @@ def pytest_collection_modifyitems(config: pytest.Config, items: List[pytest.Item
         index, count = shard_of(value)
     except ValueError as e:
         raise pytest.UsageError(str(e)) from e
-    module_of = [item.nodeid.split("::", 1)[0] for item in items]
-    chosen = set(modules_of_shard(module_of, index, count))
-    kept = [item for item, module in zip(items, module_of, strict=True) if module in chosen]
-    dropped = [item for item, module in zip(items, module_of, strict=True) if module not in chosen]
+    groups = [group_of(item.nodeid) for item in items]
+    chosen = set(groups_of_shard(groups, index, count))
+    kept = [item for item, group in zip(items, groups, strict=True) if group in chosen]
+    dropped = [item for item, group in zip(items, groups, strict=True) if group not in chosen]
     if dropped:
         config.hook.pytest_deselected(items=dropped)
         items[:] = kept
