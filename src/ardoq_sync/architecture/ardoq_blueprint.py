@@ -35,6 +35,15 @@ from ardoq_sync.architecture.ardoq_use_cases import (
     UseCase,
     expected_report_names,
     use_cases_for,
+    wanted,
+)
+from ardoq_sync.cmdb_first.attributes import (
+    CMDB_COVERAGE_ATTRIBUTES,
+    CMDB_FIELD_TYPES,
+    CMDB_FIRST_ATTRIBUTES,
+    CMDB_ITEM_ATTRIBUTES,
+    CMDB_READ_ATTRIBUTES,
+    CMDB_RESOURCE_ATTRIBUTES,
 )
 from ardoq_sync.default_registries import (
     CLOUD_TAGGED_SOURCES,
@@ -206,6 +215,8 @@ REFERENCE_TYPE_KEYS: Tuple[str, ...] = tuple(entry.key for entry in REFERENCE_TY
 _SERVICENOW = ("ServiceNow",)
 _PRODUCT_REFERENCE = ("ProductReference",)
 _ARCHITECTURE = ("ArchitectureAsCode",)
+# The sources whose resources ServiceNow's configuration items name (ADR 0022).
+_DISCOVERED = (*CLOUD_TAGGED_SOURCES, "VMware", "Ansible")
 # The sources whose nodes the technology product catalogue classifies after a
 # read, so each carries its product, product ID, category and vendor.
 _PRODUCT_CLASSIFIED = (
@@ -386,6 +397,11 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
     # (ADR 0042).
     (("TerraformCloud",), (*TERRAFORM_ATTRIBUTES, *TERRAFORM_GOVERNANCE_ATTRIBUTES)),
     (("AWS", "Azure", "GCP", "OCI"), MANAGED_BY_CODE_ATTRIBUTES),
+    # With the CMDB first (ADR 0045): a configuration item and the resource
+    # discovered for it each say whether the other holds them.
+    ((*_SERVICENOW, *_DISCOVERED), CMDB_COVERAGE_ATTRIBUTES),
+    (_SERVICENOW, (*CMDB_ITEM_ATTRIBUTES, *CMDB_READ_ATTRIBUTES)),
+    (_DISCOVERED, CMDB_RESOURCE_ATTRIBUTES),
     (
         (*_ARCHITECTURE, *_SERVICENOW),
         (
@@ -405,7 +421,11 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
     # Each is required only with the product that needs it switched on.
     (
         _SERVICENOW,
-        tuple(name for name in PRODUCT_ATTRIBUTES if name not in ("serial_number", "fqdn")),
+        tuple(
+            name
+            for name in PRODUCT_ATTRIBUTES
+            if name not in ("serial_number", "fqdn", *CMDB_FIRST_ATTRIBUTES)
+        ),
     ),
     (("ServiceNow", "Ansible"), ("serial_number", "fqdn")),
     # Placement is read by every source that reports a state, and the ledger's
@@ -451,6 +471,7 @@ _FIELD_TYPE: Mapping[str, str] = {
     "Terraform_Workspaces_Behind": "Number",
     "Terraform_Last_Applied": "Date",
     "Managed_By_Code": "List",
+    **CMDB_FIELD_TYPES,
     "Cloud_Link_Status": "List",
     "AI_Guardrails_Required": "Checkbox",
     "AI_Human_In_The_Loop": "Checkbox",
@@ -662,6 +683,9 @@ def build_blueprint(
             ],
         }
     reports = _report_entries(expected_reports, products)
+    # A broadcast, a viewpoint or a widget of a product that is off names a field
+    # no workspace is asked to hold.
+    gated_fields = _gated_names(products)[1]
     kept = {name_key(report["name"]): report["name"] for report in reports}
     use_cases: List[Dict[str, Any]] = []
     for use_case in use_cases_for(products):
@@ -701,6 +725,7 @@ def build_blueprint(
             }
             for broadcast in BROADCASTS
             if broadcast.use_case in {entry["id"] for entry in use_cases}
+            and broadcast.field not in gated_fields
         ],
         "viewpoints": [
             {
@@ -710,6 +735,7 @@ def build_blueprint(
                 "referenceTypes": list(viewpoint.reference_types),
             }
             for viewpoint in VIEWPOINTS
+            if wanted(viewpoint.products, products)
         ],
         "dashboards": [
             {
@@ -719,6 +745,7 @@ def build_blueprint(
                 "widgets": [
                     {"workspace": widget.workspace, "field": widget.field, "chart": widget.chart}
                     for widget in dashboard.widgets
+                    if widget.field not in gated_fields
                 ],
             }
             for dashboard in DASHBOARDS

@@ -214,6 +214,7 @@ LaunchDarkly cannot be reached at start-up, or any single flag evaluation fails.
 | `feature.servicenow_vr.enabled` | off | The ServiceNow connector also reads Vulnerability Response's active vulnerable items, and the readiness check adds UC-16 (ADR 0032) |
 | `feature.site_rotation_attestation.enabled` | off | Connectors read each resource's active state, site and unit from the responses they already fetch, the canonical job keeps the placement and rotation ledgers, the sync stamps the rotation fields and the readiness check adds UC-17 (ADR 0033) |
 | `feature.gcp_resource_manager_tags.enabled` | off | The GCP source reads each resource's Resource Manager tags, inherited ones included, from the search it already makes; nodes carry them, and a resource that states no dog-tag itself takes the one it inherits (ADR 0038) |
+| `feature.cmdb_first.enabled` | off | The ServiceNow CMDB is the system of record and the discovery sources enrich it (ADR 0045): each configuration item and each AWS, Azure, Google Cloud, OCI, VMware and Ansible resource says whether the other side holds it, what the other side holds that it does not and on which values the two differ. The readiness check adds its fields and reports. The map of data elements is `docs/cmdb_data_elements.md` |
 
 A connector is enabled only when its flag is on **and** its workspace and
 credentials are configured **and** its SDK is installed.
@@ -265,6 +266,16 @@ credentials are configured **and** its SDK is installed.
       is built last, and its runtime-bound nodes take their resource's name,
       region and product from the cloud and VMware trees this run pushed
       (section 10). Bronze, saved in step 1, keeps the trees as read.
+      With `feature.cmdb_first.enabled` on and a whole ServiceNow tree in the
+      run, the AWS, Azure, Google Cloud, OCI, VMware and Ansible trees are read
+      before any tree is pushed and held until their turn, and each
+      configuration item and each discovered resource is stamped with what the
+      other side holds before its tree is saved, so Bronze, Unity Catalog and
+      Ardoq carry the same stamps (ADR 0045, `docs/cmdb_data_elements.md`).
+      The stamps are fields of their own: every field a source was read with
+      reaches Bronze unchanged. A source the deletion breaker held back is
+      left out of the comparison, and a tree that could not be compared keeps
+      the values Ardoq holds for those fields.
    4. Rewrite the names of depth-0 nodes through Entrio cleansing.
    5. Record threat-engine matches (section 8).
    6. Add threat-intel nodes and write `threat_intel` evidence (section 9).

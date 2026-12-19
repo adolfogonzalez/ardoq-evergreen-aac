@@ -1,0 +1,982 @@
+{
+  "blankValues": [
+    "unknown",
+    "n/a",
+    "na",
+    "none",
+    "null",
+    "nil",
+    "not specified",
+    "not applicable",
+    "not available",
+    "not set",
+    "unassigned",
+    "tbd",
+    "to be determined",
+    "to be filled by o.e.m.",
+    "default string",
+    "-",
+    "--",
+    "?"
+  ],
+  "elements": [
+    {
+      "element": "ServiceNow record ID",
+      "about": "The sys_id every other record of the instance names it by.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_ci.sys_id"
+      ],
+      "fields": [
+        "sys_id",
+        "service_now_id"
+      ]
+    },
+    {
+      "element": "Business application",
+      "about": "The application an estate is organised by, and its APM number.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_ci_business_app.name",
+        "cmdb_ci_business_app.number",
+        "cmdb_ci_business_app.short_description"
+      ],
+      "fields": [
+        "number",
+        "short_description"
+      ]
+    },
+    {
+      "element": "Application a resource belongs to",
+      "about": "The dog-tag: the APM number of the application a record supports.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_ci_business_app.number",
+        "cmdb_key_value.value"
+      ],
+      "customColumns": [
+        "cmdb_ci.u_dog_tag"
+      ],
+      "fields": [
+        "dog_tag_apm"
+      ],
+      "enrichedBy": [
+        "AWS",
+        "Azure",
+        "GCP",
+        "OCI",
+        "VMware",
+        "Ansible",
+        "Kubernetes",
+        "GitHub",
+        "TerraformCloud",
+        "ArchitectureAsCode"
+      ],
+      "enrich": {
+        "field": "dog_tag_apm",
+        "from": [
+          "dog_tag_apm"
+        ],
+        "compare": true,
+        "offer": true
+      }
+    },
+    {
+      "element": "Technology product a record is standardized on",
+      "about": "The dog-tag of a technology product: its TRMP number.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_software_product_model.model_number"
+      ],
+      "fields": [
+        "dog_tag_trmp"
+      ],
+      "enrichedBy": [
+        "ArchitectureAsCode",
+        "GitHub"
+      ]
+    },
+    {
+      "element": "CSDM class and domain",
+      "about": "What kind of record it is in the Common Service Data Model.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_ci.sys_class_name"
+      ],
+      "fields": [
+        "csdm_class",
+        "csdm_domain"
+      ]
+    },
+    {
+      "element": "Life cycle stage and status",
+      "about": "Where the record is in its life, from design to retirement.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_ci.life_cycle_stage",
+        "cmdb_ci.life_cycle_stage_status",
+        "cmdb_ci.install_status"
+      ],
+      "fields": [
+        "csdm_lifecycle_stage",
+        "csdm_lifecycle_status"
+      ]
+    },
+    {
+      "element": "Owner",
+      "about": "The person accountable for the record.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_ci_business_app.it_application_owner",
+        "cmdb_ci.owned_by",
+        "cmdb_ci.managed_by"
+      ],
+      "fields": [
+        "owner_email"
+      ],
+      "enrichedBy": [
+        "AWS",
+        "Azure",
+        "GCP",
+        "OCI",
+        "VMware",
+        "Ansible"
+      ],
+      "enrich": {
+        "field": "owner_email",
+        "from": [
+          "owner_email",
+          "tags.Owner",
+          "tags.owner",
+          "tags.owner_email",
+          "labels.owner",
+          "labels.owner_email"
+        ],
+        "compare": true,
+        "offer": true,
+        "compareAs": "email"
+      }
+    },
+    {
+      "element": "Support group",
+      "about": "The team that is called when it breaks.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_ci.support_group"
+      ],
+      "fields": [
+        "support_group"
+      ],
+      "enrichedBy": [
+        "AWS",
+        "Azure",
+        "GCP",
+        "OCI",
+        "VMware",
+        "Ansible"
+      ],
+      "enrich": {
+        "field": "support_group",
+        "from": [
+          "support_group",
+          "tags.SupportGroup",
+          "tags.support_group",
+          "tags.support-group",
+          "labels.support_group",
+          "labels.support-group"
+        ],
+        "compare": true,
+        "offer": true
+      }
+    },
+    {
+      "element": "Architecture type",
+      "about": "The application's architecture style.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_ci_business_app.architecture_type"
+      ],
+      "fields": [
+        "architecture_type"
+      ]
+    },
+    {
+      "element": "Business unit and department",
+      "about": "The part of the organisation the application serves.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_ci_business_app.business_unit",
+        "cmdb_ci_business_app.department"
+      ],
+      "fields": [
+        "business_unit",
+        "department"
+      ]
+    },
+    {
+      "element": "Application criticality",
+      "about": "How much the business depends on the application.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_ci_business_app.business_criticality"
+      ],
+      "fields": [
+        "application_criticality"
+      ],
+      "enrichedBy": [
+        "ArchitectureAsCode"
+      ]
+    },
+    {
+      "element": "Data sensitivity",
+      "about": "The highest classification of data the application holds.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_ci_business_app.data_classification"
+      ],
+      "fields": [
+        "data_sensitivity"
+      ],
+      "enrichedBy": [
+        "Collibra"
+      ]
+    },
+    {
+      "element": "Environment",
+      "about": "Whether it is production, test or development.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_ci.environment"
+      ],
+      "fields": [
+        "environment"
+      ],
+      "enrichedBy": [
+        "AWS",
+        "Azure",
+        "GCP",
+        "OCI",
+        "VMware",
+        "Ansible"
+      ],
+      "enrich": {
+        "field": "environment",
+        "from": [
+          "environment",
+          "tags.Environment",
+          "tags.environment",
+          "tags.Env",
+          "tags.env",
+          "labels.environment",
+          "labels.env"
+        ],
+        "compare": true,
+        "offer": true,
+        "same": [
+          [
+            "production",
+            "prod",
+            "prd",
+            "live"
+          ],
+          [
+            "test",
+            "tst",
+            "testing",
+            "qa",
+            "uat"
+          ],
+          [
+            "development",
+            "dev",
+            "develop"
+          ],
+          [
+            "staging",
+            "stage",
+            "stg",
+            "preprod",
+            "pre-production"
+          ]
+        ]
+      }
+    },
+    {
+      "element": "Location and site",
+      "about": "The site, or the cloud region, it runs in.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_ci.location"
+      ],
+      "fields": [
+        "location"
+      ],
+      "enrichedBy": [
+        "AWS",
+        "Azure",
+        "GCP",
+        "OCI",
+        "VMware",
+        "Ansible",
+        "Kubernetes"
+      ],
+      "enrich": {
+        "field": "location",
+        "from": [
+          "location",
+          "region",
+          "runtime_region",
+          "datacenter_name"
+        ],
+        "compare": false,
+        "offer": true
+      }
+    },
+    {
+      "element": "Operational status",
+      "about": "Whether the record is in use.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_ci.operational_status"
+      ],
+      "fields": [
+        "operational_status"
+      ]
+    },
+    {
+      "element": "Discovery",
+      "about": "When and by what the record was last discovered.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_ci.last_discovered",
+        "cmdb_ci.discovery_source"
+      ],
+      "fields": [
+        "last_discovered",
+        "discovery_source"
+      ]
+    },
+    {
+      "element": "Server, virtual machine and host",
+      "about": "The machine itself and the name it is known by.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_ci_server.name",
+        "cmdb_ci_vm_instance.name",
+        "cmdb_ci_esx_server.name"
+      ],
+      "fields": [],
+      "enrichedBy": [
+        "AWS",
+        "Azure",
+        "GCP",
+        "OCI",
+        "VMware",
+        "Ansible"
+      ],
+      "enrich": {
+        "field": "name",
+        "from": [
+          "name"
+        ],
+        "compare": true,
+        "offer": false,
+        "compareAs": "host"
+      }
+    },
+    {
+      "element": "Database",
+      "about": "A database instance.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_ci_db_instance.name"
+      ],
+      "fields": [],
+      "enrichedBy": [
+        "AWS",
+        "Azure",
+        "GCP",
+        "OCI"
+      ]
+    },
+    {
+      "element": "Host name and address",
+      "about": "The machine's fully qualified name and IP address.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_ci.fqdn",
+        "cmdb_ci.ip_address"
+      ],
+      "fields": [
+        "fqdn",
+        "ip_address"
+      ],
+      "enrichedBy": [
+        "Ansible",
+        "VMware"
+      ],
+      "enrich": {
+        "field": "fqdn",
+        "from": [
+          "fqdn"
+        ],
+        "compare": true,
+        "offer": true,
+        "compareAs": "host"
+      }
+    },
+    {
+      "element": "Serial number",
+      "about": "The serial number of the hardware.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_ci.serial_number",
+        "alm_hardware.serial_number"
+      ],
+      "fields": [
+        "serial_number"
+      ],
+      "enrichedBy": [
+        "Ansible"
+      ],
+      "enrich": {
+        "field": "serial_number",
+        "from": [
+          "serial_number"
+        ],
+        "compare": true,
+        "offer": true,
+        "compareAs": "serial"
+      }
+    },
+    {
+      "element": "Cloud resource identity",
+      "about": "The identifier the cloud or vCenter knows the resource by; the record and the discovered resource are matched on it.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_ci_vm_instance.object_id",
+        "cmdb_ci_vm_instance.vm_inst_id",
+        "cmdb_ci.correlation_id"
+      ],
+      "fields": [
+        "runtime_provider",
+        "runtime_resource_id",
+        "runtime_resource_name",
+        "runtime_region",
+        "cloud_provider"
+      ],
+      "enrichedBy": [
+        "AWS",
+        "Azure",
+        "GCP",
+        "OCI",
+        "VMware",
+        "ArchitectureAsCode",
+        "TerraformCloud"
+      ]
+    },
+    {
+      "element": "Relationships between records",
+      "about": "What runs on, depends on, contains or realizes what.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_rel_ci.parent",
+        "cmdb_rel_ci.child",
+        "cmdb_rel_ci.type"
+      ],
+      "fields": [],
+      "enrichedBy": [
+        "AWS",
+        "Azure",
+        "GCP",
+        "OCI",
+        "VMware",
+        "Kubernetes",
+        "ArchitectureAsCode"
+      ]
+    },
+    {
+      "element": "Vendor, version and edition",
+      "about": "A technology product's maker, version and edition.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_software_product_model.manufacturer",
+        "cmdb_software_product_model.version",
+        "cmdb_software_product_model.edition"
+      ],
+      "customColumns": [
+        "cmdb_software_product_model.u_cpe"
+      ],
+      "fields": [
+        "vendor",
+        "version",
+        "edition",
+        "cpe"
+      ],
+      "enrichedBy": [
+        "ArchitectureAsCode",
+        "ProductReference"
+      ]
+    },
+    {
+      "element": "End of life and support",
+      "about": "When the vendor stops selling and supporting a product.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_software_product_model.end_of_life_date",
+        "cmdb_hardware_model_lifecycle.sys_id"
+      ],
+      "customColumns": [
+        "cmdb_software_product_model.end_of_support_date"
+      ],
+      "fields": [
+        "end_of_life_date",
+        "end_of_support_date",
+        "end_of_extended_support_date"
+      ]
+    },
+    {
+      "element": "Cost centre",
+      "about": "The cost centre that pays for it.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_ci.cost_center"
+      ],
+      "fields": [
+        "cost_center"
+      ],
+      "enrichedBy": [
+        "AWS",
+        "Azure",
+        "GCP",
+        "OCI",
+        "VMware",
+        "Ansible"
+      ],
+      "enrich": {
+        "field": "cost_center",
+        "from": [
+          "cost_center",
+          "tags.CostCenter",
+          "tags.CostCentre",
+          "tags.cost_center",
+          "tags.cost-center",
+          "tags.costcenter",
+          "labels.cost_center",
+          "labels.cost-center",
+          "labels.costcenter"
+        ],
+        "compare": true,
+        "offer": true
+      }
+    },
+    {
+      "element": "TBM taxonomy",
+      "about": "Where the record sits in the Technology Business Management taxonomy.",
+      "home": "cmdb",
+      "customColumns": [
+        "cmdb_ci_business_app.u_tbm_cost_pool",
+        "cmdb_ci_business_app.u_tbm_tower",
+        "cmdb_ci_business_app.u_tbm_sub_tower",
+        "cmdb_ci_business_app.u_tbm_service_category"
+      ],
+      "fields": [
+        "tbm_cost_pool",
+        "tbm_tower",
+        "tbm_sub_tower",
+        "tbm_service_category"
+      ]
+    },
+    {
+      "element": "TBM cost",
+      "about": "Actual and budgeted cost by fiscal period, from the cost table SERVICENOW_TBM_COST_TABLE names.",
+      "home": "cmdb",
+      "customColumns": [
+        "u_tbm_cost.u_actual_cost",
+        "u_tbm_cost.u_budget_cost"
+      ],
+      "fields": [
+        "tbm_actual_cost",
+        "tbm_budget_cost",
+        "tbm_currency",
+        "tbm_fiscal_period"
+      ],
+      "enrichedBy": [
+        "AWS",
+        "Azure",
+        "GCP",
+        "OCI",
+        "Databricks"
+      ]
+    },
+    {
+      "element": "Hardware asset",
+      "about": "The asset record of a machine: its tag, state, warranty, lease and model.",
+      "home": "cmdb",
+      "cmdb": [
+        "alm_hardware.asset_tag",
+        "alm_hardware.install_status",
+        "alm_hardware.substatus",
+        "alm_hardware.warranty_expiration",
+        "ast_contract.ends",
+        "cmdb_hardware_product_model.model_number"
+      ],
+      "fields": [
+        "asset_tag",
+        "asset_lifecycle_state",
+        "warranty_expiration_date",
+        "lease_end_date",
+        "model_number"
+      ]
+    },
+    {
+      "element": "Installed software",
+      "about": "What is installed on a machine, and how much of it is past its end of life.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_sam_sw_install.installed_on",
+        "cmdb_sam_sw_install.norm_product"
+      ],
+      "fields": [
+        "installed_software_count",
+        "eol_software"
+      ]
+    },
+    {
+      "element": "Software licences",
+      "about": "Entitlements, compliance, true-up cost and reclaimable licences.",
+      "home": "cmdb",
+      "cmdb": [
+        "alm_license.asset_tag",
+        "alm_license.license_metric",
+        "alm_license.cost",
+        "alm_license.purchase_date",
+        "alm_license.rights",
+        "samp_product_result.true_up_cost",
+        "samp_sw_reclamation_candidate.potential_savings",
+        "samp_sw_subscription.sys_id"
+      ],
+      "fields": [
+        "entitlement_id",
+        "license_number",
+        "license_metric",
+        "license_cost",
+        "purchase_date",
+        "purchased_rights",
+        "license_compliance_status",
+        "unlicensed_installs",
+        "true_up_cost",
+        "reclamation_savings",
+        "subscription_count"
+      ]
+    },
+    {
+      "element": "Open vulnerabilities",
+      "about": "The vulnerable items open against a record, their risk and their remediation targets.",
+      "home": "cmdb",
+      "cmdb": [
+        "sn_vul_vulnerable_item.cmdb_ci",
+        "sn_vul_vulnerable_item.risk_score",
+        "sn_vul_vulnerable_item.state",
+        "sn_vul_vulnerable_item.ttr_status"
+      ],
+      "fields": [
+        "vr_open_vit_count",
+        "vr_critical_vit_count",
+        "vr_high_vit_count",
+        "vr_max_risk_score",
+        "vr_overdue_sla_count",
+        "vr_deferred_vit_count",
+        "vr_expired_deferral_count",
+        "vr_open_task_count",
+        "vr_remediation_status",
+        "vr_scanner_sources"
+      ]
+    },
+    {
+      "element": "Where it is active",
+      "about": "Whether a record is active, and the site and rack or host it is active at.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_ci.operational_status",
+        "cmdb_ci.location",
+        "cmdb_ci_rack.name"
+      ],
+      "fields": [
+        "active_state",
+        "hosting_site",
+        "hosting_unit",
+        "active_sites",
+        "active_hosts"
+      ],
+      "enrichedBy": [
+        "AWS",
+        "Azure",
+        "GCP",
+        "OCI",
+        "VMware",
+        "Kubernetes",
+        "IBM_ACE",
+        "Ansible"
+      ]
+    },
+    {
+      "element": "AI governance",
+      "about": "An AI system's risk tier, approval, model family and hosting, from AI Control Tower.",
+      "home": "cmdb",
+      "cmdb": [
+        "alm_ai_system_digital_asset.sys_id"
+      ],
+      "fields": [
+        "ai_risk_tier",
+        "ai_approval_status",
+        "ai_model_family",
+        "ai_hosting_type",
+        "ai_system_id",
+        "ai_asset_kind"
+      ],
+      "enrichedBy": [
+        "AWS",
+        "Azure",
+        "GCP",
+        "ArchitectureAsCode"
+      ]
+    },
+    {
+      "element": "Technology classification",
+      "about": "The approved technology a record uses, and that technology's standing.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_software_product_model.name",
+        "cmdb_software_product_model.product"
+      ],
+      "fields": [
+        "technology_status",
+        "technology_cpe",
+        "technology_replacement",
+        "technology_owner",
+        "technology_catalog_status",
+        "technology_product",
+        "technology_product_id",
+        "technology_category",
+        "technology_vendor"
+      ],
+      "enrichedBy": [
+        "ArchitectureAsCode",
+        "ProductReference"
+      ]
+    },
+    {
+      "element": "Architecture model",
+      "about": "The declared architecture: C4 level, pattern, technologies, non-functional requirements and policy findings.",
+      "home": "connector",
+      "fields": [
+        "calm_unique_id",
+        "c4_level",
+        "technologies",
+        "pattern_id",
+        "pattern_role",
+        "pattern_conformance",
+        "pattern_resiliency_score",
+        "pattern_rto_minutes",
+        "pattern_version",
+        "pattern_category",
+        "cardinality",
+        "allowed_c4_levels",
+        "allowed_technologies",
+        "nfr_tier",
+        "nfr_rto_minutes",
+        "nfr_rpo_minutes",
+        "nfr_multi_zone",
+        "policy_violation_count",
+        "policy_violations"
+      ],
+      "enrichedBy": [
+        "ArchitectureAsCode"
+      ]
+    },
+    {
+      "element": "Risk register",
+      "about": "A declared risk: its category, likelihood, impact, owner, controls and exceptions.",
+      "home": "connector",
+      "fields": [
+        "Risk Category",
+        "Likelihood",
+        "Impact",
+        "Risk Owner",
+        "Review Cadence",
+        "Control References",
+        "Exception Reason",
+        "Exception Expires",
+        "Exception Approved By"
+      ],
+      "enrichedBy": [
+        "ArchitectureAsCode"
+      ]
+    },
+    {
+      "element": "Threat model",
+      "about": "A threat model's threats and countermeasures.",
+      "home": "connector",
+      "fields": [
+        "state",
+        "risk",
+        "priority"
+      ],
+      "enrichedBy": [
+        "IriusRisk",
+        "IriusRiskLibrary"
+      ]
+    },
+    {
+      "element": "Repository security",
+      "about": "Open dependency alerts of a repository.",
+      "home": "connector",
+      "fields": [
+        "dependabot_open_alerts",
+        "dependabot_highest_severity"
+      ],
+      "enrichedBy": [
+        "GitHub"
+      ]
+    },
+    {
+      "element": "Interface protocol",
+      "about": "The protocol an integration flow or partner exchange uses.",
+      "home": "connector",
+      "fields": [
+        "protocol_type"
+      ],
+      "enrichedBy": [
+        "IBM_ACE",
+        "IBM_B2BI"
+      ]
+    },
+    {
+      "element": "AI declarations",
+      "about": "What an architecture declares of an AI system's guardrails and oversight.",
+      "home": "connector",
+      "fields": [
+        "ai_guardrails_required",
+        "ai_human_in_the_loop",
+        "declared_aigf_controls"
+      ],
+      "enrichedBy": [
+        "ArchitectureAsCode"
+      ]
+    },
+    {
+      "element": "Infrastructure as code",
+      "about": "What HCP Terraform manages, and whether code manages a cloud resource.",
+      "home": "connector",
+      "fields": [
+        "terraform_version",
+        "execution_mode",
+        "state_read",
+        "provider_type",
+        "cloud_link_status",
+        "cloud_resource_name",
+        "managed_by_code",
+        "terraform_workspace",
+        "terraform_address",
+        "terraform_drift_status",
+        "terraform_resources_drifted",
+        "terraform_checks_failed",
+        "terraform_last_run_status",
+        "terraform_last_applied",
+        "terraform_modules",
+        "terraform_providers",
+        "terraform_module_status",
+        "terraform_triggered_by",
+        "terraform_state_read_by",
+        "terraform_latest_version",
+        "terraform_versions_in_use",
+        "terraform_workspaces_behind"
+      ],
+      "enrichedBy": [
+        "TerraformCloud"
+      ]
+    },
+    {
+      "element": "Threat intelligence",
+      "about": "What threat intelligence providers say of a vulnerability or an actor.",
+      "home": "derived",
+      "fields": [
+        "Exploitation State",
+        "Risk Rating",
+        "Predicted Risk Rating",
+        "Exploit Availability",
+        "TLP",
+        "Intel Sources"
+      ]
+    },
+    {
+      "element": "Data quality",
+      "about": "The sync's score of how complete a record is.",
+      "home": "derived",
+      "fields": [
+        "data_quality_score",
+        "data_quality_status",
+        "missing_required_fields"
+      ]
+    },
+    {
+      "element": "Posture",
+      "about": "The sync's reading of a run: drift, dog-tag, AI governance, life cycle and exposure postures.",
+      "home": "derived",
+      "fields": [
+        "drift_status",
+        "drift_summary",
+        "dog_tag_status",
+        "ai_governance_posture",
+        "lifecycle_posture",
+        "vr_exposure_posture",
+        "shadow_ai_candidate"
+      ]
+    },
+    {
+      "element": "Site rotation",
+      "about": "When an application last changed site and whether that meets its policy.",
+      "home": "derived",
+      "fields": [
+        "last_rotation_at",
+        "rotation_compliance_status",
+        "days_since_last_rotation"
+      ]
+    },
+    {
+      "element": "Product reference",
+      "about": "The reference architecture built from every product instance read.",
+      "home": "derived",
+      "fields": [
+        "application_count",
+        "capabilities_observed_instances",
+        "capability_in_use",
+        "instance_count",
+        "instance_regions",
+        "instances_in_use",
+        "instances_observed",
+        "product_capabilities",
+        "reference_documents",
+        "reference_level",
+        "sample_instances",
+        "source_property"
+      ]
+    },
+    {
+      "element": "CMDB coverage",
+      "about": "Whether a record is in the CMDB and discovered, and what the two say differently.",
+      "home": "derived",
+      "fields": [
+        "cmdb_status",
+        "cmdb_ci_name",
+        "cmdb_ci_class",
+        "cmdb_discovered_by",
+        "cmdb_enriched_fields",
+        "cmdb_supplied_fields",
+        "cmdb_differences",
+        "cmdb_difference_count"
+      ]
+    }
+  ]
+}

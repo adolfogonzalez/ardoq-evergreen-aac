@@ -141,6 +141,8 @@ PLACEMENT_CI_FIELDS: Tuple[str, ...] = (
     "chassis",
 )
 PLACEMENT_APP_FIELDS: Tuple[str, ...] = ("operational_status", "location")
+# Read only with the CMDB first (ADR 0045): who pays for an item and who supports it.
+CMDB_FIRST_CI_FIELDS: Tuple[str, ...] = ("cost_center", "support_group")
 PLACEMENT_FQDN_CLASSES = frozenset({"cmdb_ci_esx_server", "cmdb_ci_chassis_server"})
 PLACEMENT_RELATIONSHIP_TYPES: Mapping[str, str] = {
     "Virtualized by::Virtualizes": "RUNS_ON",
@@ -395,6 +397,16 @@ def placement_fields(record: Mapping[str, Any]) -> Dict[str, str]:
         display_of(record, "location"),
         first_display(record, ("rack", "u_rack", "chassis")),
     )
+
+
+def cmdb_first_fields(record: Mapping[str, Any]) -> Dict[str, str]:
+    """An item's cost centre and support group, as the instance shows them."""
+    fields: Dict[str, str] = {}
+    for name in CMDB_FIRST_CI_FIELDS:
+        value = display_of(record, name)
+        if value:
+            fields[name] = value
+    return fields
 
 
 def business_app_fields(

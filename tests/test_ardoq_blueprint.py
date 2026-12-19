@@ -59,6 +59,9 @@ from ardoq_sync.architecture.ardoq_use_cases import (
     expected_report_names,
     use_cases_for,
 )
+from ardoq_sync.cmdb_first.attributes import (
+    PRODUCT_CMDB,
+)
 from ardoq_sync.default_registries import (
     DEFAULT_ATTRIBUTE_REGISTRY,
     DEFAULT_TYPE_REGISTRY,
@@ -197,6 +200,7 @@ class CatalogueTest(unittest.TestCase):
             "typing",
             "ardoq_sync.architecture.ardoq_use_cases",
             "ardoq_sync.architecture.ardoq_blueprint",
+            "ardoq_sync.cmdb_first.attributes",
             "ardoq_sync.default_registries",
             "ardoq_sync.csdm",
             "ardoq_sync.source_descriptors",
@@ -701,6 +705,10 @@ class ProductTest(unittest.TestCase):
         }
         added_use_case = {PRODUCT_VR: "UC-16", PRODUCT_ROTATION: "UC-17"}
         for product in SERVICENOW_PRODUCTS:
+            if product == PRODUCT_CMDB:
+                # Two reports under a use case that is always wanted, and no use
+                # case of its own (ADR 0045): tests/test_cmdb_first.py holds it.
+                continue
             with self.subTest(product=product):
                 added_types: Set[str] = set()
                 added_fields: Set[str] = set()

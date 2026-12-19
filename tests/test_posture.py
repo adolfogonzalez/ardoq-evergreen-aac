@@ -18,6 +18,9 @@ from ardoq_sync.architecture.manifest_parser import (
     ArchitectureManifestError,
     validate_manifest_structure,
 )
+from ardoq_sync.cmdb_first.attributes import (
+    CMDB_STAMPED_ATTRIBUTES,
+)
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import github, vmware
 from ardoq_sync.connectors.architecture_as_code import (
@@ -500,10 +503,15 @@ class StampPostureTest(ConfigSandbox):
             stack.enter_context(self.assertLogs("ardoq_sync.sync.posture", "ERROR"))
             stamp_posture("ArchitectureAsCode", nodes, {}, ArchitectureRun(parsed))
         for node in nodes:
-            # The rotation summary has a step of its own (ADR 0033).
+            # The rotation summary has a step of its own (ADR 0033), and so has the
+            # comparison with the CMDB (ADR 0045).
             self.assertEqual(
                 node.extra_fields[UNSETTLED_POSTURE_FIELDS],
-                sorted(set(POSTURE_STEP_ATTRIBUTES) - set(ROTATION_POSTURE)),
+                sorted(
+                    set(POSTURE_STEP_ATTRIBUTES)
+                    - set(ROTATION_POSTURE)
+                    - set(CMDB_STAMPED_ATTRIBUTES)
+                ),
             )
 
     def test_an_ai_declaration_adds_its_registry_sources(self) -> None:

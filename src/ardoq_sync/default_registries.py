@@ -16,6 +16,11 @@ blueprint can be built from it on either side of the trust boundary.
 
 from typing import Dict, FrozenSet, Mapping, Tuple
 
+from ardoq_sync.cmdb_first.attributes import (
+    CMDB_FIRST_FIELDS,
+    CMDB_STAMPED_ATTRIBUTES,
+    PRODUCT_CMDB,
+)
 from ardoq_sync.csdm import (
     AI_PRODUCT_MODEL_TYPE,
     BUSINESS_APPLICATION_TYPE,
@@ -305,6 +310,7 @@ DOG_TAGGED_TYPES: Mapping[str, FrozenSet[str]] = {
     ),
 }
 
+
 # A node's extra field listing the posture fields its tree's posture step could
 # not work out this run; the mapper keeps their values in Ardoq rather than empty
 # them, and never publishes the list itself. Only the posture step sets it: a
@@ -324,6 +330,7 @@ POSTURE_STEP_ATTRIBUTES: Tuple[str, ...] = (
     LIFECYCLE_POSTURE,
     VR_EXPOSURE_POSTURE,
     *ROTATION_POSTURE,
+    *CMDB_STAMPED_ATTRIBUTES,
 )
 
 _IDENTITY: Dict[str, str] = {
@@ -462,7 +469,15 @@ PRODUCT_VR = "vr"
 # Placement and rotation attestation (ADR 0033) is switched on like a product and
 # gates its fields the same way, though every source feeds it, not ServiceNow alone.
 PRODUCT_ROTATION = "rotation"
-SERVICENOW_PRODUCTS: Tuple[str, ...] = (PRODUCT_HAM, PRODUCT_SAM, PRODUCT_VR, PRODUCT_ROTATION)
+# The CMDB as the system of record (ADR 0045) is switched on like a product too:
+# with it off the sync neither needs nor owns its fields.
+SERVICENOW_PRODUCTS: Tuple[str, ...] = (
+    PRODUCT_HAM,
+    PRODUCT_SAM,
+    PRODUCT_VR,
+    PRODUCT_ROTATION,
+    PRODUCT_CMDB,
+)
 
 _HAM_ATTRIBUTES: Dict[str, str] = {
     "serial_number": "Serial_Number",
@@ -523,6 +538,7 @@ PRODUCT_ATTRIBUTES: Mapping[str, Tuple[str, ...]] = {
     **{name: (PRODUCT_SAM,) for name in _SAM_ATTRIBUTES},
     **{name: (PRODUCT_VR,) for name in _VR_ATTRIBUTES},
     **{name: (PRODUCT_ROTATION,) for name in _ROTATION_ATTRIBUTES},
+    **{name: (PRODUCT_CMDB,) for name in CMDB_FIRST_FIELDS},
 }
 # The component types only a product's records take.
 PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
@@ -530,6 +546,7 @@ PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
     PRODUCT_SAM: (SOFTWARE_ENTITLEMENT, SAAS_SUBSCRIPTION),
     PRODUCT_VR: (),
     PRODUCT_ROTATION: (),
+    PRODUCT_CMDB: (),
 }
 # What the product reference says of a product and of a capability, and the
 # capabilities an instance uses (ADR 0037).
@@ -639,6 +656,7 @@ DEFAULT_ATTRIBUTE_REGISTRY: Dict[str, str] = {
     **_ROTATION_ATTRIBUTES,
     **_PRODUCT_REFERENCE_ATTRIBUTES,
     **_TERRAFORM_ATTRIBUTES,
+    **CMDB_FIRST_FIELDS,
 }
 
 # Source attributes that mean one thing under two names, so may share a field.

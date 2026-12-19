@@ -67,6 +67,10 @@ FF_FEATURE_TERRAFORM_STATE_LINKS = "feature.terraform_state_links.enabled"
 # Reads each HCP Terraform workspace's drift, last run, module and provider versions
 # and the workspaces it depends on (ADR 0043).
 FF_FEATURE_TERRAFORM_GOVERNANCE = "feature.terraform_governance.enabled"
+# The CMDB is the system of record: each configuration item and the resource
+# discovered for it say whether the other holds them, and what they say
+# differently (ADR 0045).
+FF_FEATURE_CMDB_FIRST = "feature.cmdb_first.enabled"
 # AI Control Tower tables and Bedrock types are read only when asked for: a table or
 # type the tenant lacks fails its whole source (ADR 0030).
 FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER = "feature.servicenow_ai_control_tower.enabled"

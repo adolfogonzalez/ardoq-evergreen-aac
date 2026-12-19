@@ -99,7 +99,7 @@ on it reads each workspace's drift, module versions and dependencies from
 listings that cannot be joined to a workspace in a mapping file (ADR 0043). Add
 one only with a decision record; a mapping file itself never holds logic.
 
-So new data comes in three steps, each in one place:
+So new data comes in four steps, each in one place:
 
 1. A listing the source's API gives: a collection or a field in the mapping
    file.
@@ -110,6 +110,14 @@ So new data comes in three steps, each in one place:
    the entry a field reaches the catalogue and not Ardoq, as HCP Terraform's
    did until ADR 0042. A report or a dashboard widget for it goes in
    `src/ardoq_sync/architecture/ardoq_use_cases.py`.
+4. Where the field's value is at home: an entry in
+   `src/ardoq_sync/cmdb_first/data_elements.json` (ADR 0045). It names the
+   ServiceNow CMDB column that is the system of record for the data element,
+   or says that only a connector holds it, and lists the sources that enrich
+   it. Every field of `DEFAULT_ATTRIBUTE_REGISTRY` is named there once, and
+   `docs/cmdb_data_elements.md` is written from it with
+   `python -m ardoq_sync.cmdb_first.page docs/cmdb_data_elements.md`; a test
+   fails when a field is missing or the page is not what the file gives.
 
 ## The decisions that stay written by hand
 

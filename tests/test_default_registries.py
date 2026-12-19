@@ -414,7 +414,13 @@ class DefaultTypeRegistryTest(unittest.TestCase):
             if isinstance(node, ast.ImportFrom) and node.module
         }
         self.assertEqual(
-            imported, {"typing", "ardoq_sync.csdm", "ardoq_sync.declared_sources.definition"}
+            imported,
+            {
+                "typing",
+                "ardoq_sync.csdm",
+                "ardoq_sync.cmdb_first.attributes",
+                "ardoq_sync.declared_sources.definition",
+            },
         )
 
 
@@ -664,7 +670,7 @@ class ServiceNowProductsTest(unittest.TestCase):
 
     def test_an_owner_is_a_product_and_only_the_support_dates_have_two(self) -> None:
         products = set(default_registries.SERVICENOW_PRODUCTS)
-        self.assertEqual(products, {"ham", "sam", "vr", "rotation"})
+        self.assertEqual(products, {"ham", "sam", "vr", "rotation", "cmdb"})
         shared: Set[str] = set()
         for name, owners in default_registries.PRODUCT_ATTRIBUTES.items():
             self.assertTrue(owners and set(owners) <= products, name)

@@ -12,6 +12,9 @@ several features write is listed in each of their rows.
 import dataclasses
 from typing import FrozenSet, Tuple
 
+from ardoq_sync.cmdb_first.attributes import (
+    CMDB_FIRST_ATTRIBUTES,
+)
 from ardoq_sync.default_registries import (
     MANAGED_BY_CODE_ATTRIBUTES,
     PLACEMENT_ATTRIBUTES,
@@ -21,6 +24,7 @@ from ardoq_sync.default_registries import (
 )
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.utils.feature_flags import (
+    FF_FEATURE_CMDB_FIRST,
     FF_FEATURE_SITE_ROTATION_ATTESTATION,
     FF_FEATURE_TERRAFORM_GOVERNANCE,
     FF_FEATURE_TERRAFORM_STATE_LINKS,
@@ -35,6 +39,7 @@ GATED_DEFAULTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
         (*MANAGED_BY_CODE_ATTRIBUTES, *TERRAFORM_LINK_ATTRIBUTES),
     ),
     (FF_FEATURE_TERRAFORM_GOVERNANCE, TERRAFORM_GOVERNANCE_ATTRIBUTES),
+    (FF_FEATURE_CMDB_FIRST, CMDB_FIRST_ATTRIBUTES),
 )
 
 

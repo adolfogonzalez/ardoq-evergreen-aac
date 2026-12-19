@@ -15,6 +15,14 @@ script can read it.
 from dataclasses import dataclass
 from typing import Dict, Sequence, Tuple
 
+from ardoq_sync.cmdb_first.attributes import (
+    CMDB_BROADCASTS,
+    CMDB_REPORTS,
+    CMDB_STATUS_CHARTS,
+    CMDB_VIEWPOINTS,
+    PRODUCT_CMDB,
+)
+
 # The ServiceNow products a feature flag switches on (ADR 0032), as
 # ardoq_sync.default_registries names them. A use case or report that names
 # products is wanted only where one of them is on.
@@ -23,7 +31,9 @@ SAM = "sam"
 VR = "vr"
 # Placement and rotation attestation is switched on the same way (ADR 0033).
 ROTATION = "rotation"
-SERVICENOW_PRODUCTS: Tuple[str, ...] = (HAM, SAM, VR, ROTATION)
+# So is the CMDB as the system of record (ADR 0045).
+CMDB = PRODUCT_CMDB
+SERVICENOW_PRODUCTS: Tuple[str, ...] = (HAM, SAM, VR, ROTATION, CMDB)
 
 # Answered by people in Ardoq surveys; the sync never writes them.
 SURVEY_FIELDS: Tuple[str, ...] = (
@@ -93,6 +103,7 @@ class Viewpoint:
     use_case: str
     component_types: Tuple[str, ...]
     reference_types: Tuple[str, ...]
+    products: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -258,6 +269,7 @@ REPORTS: Tuple[Report, ...] = (
         ),
         (ROTATION,),
     ),
+    *(Report(*row, (CMDB,)) for row in CMDB_REPORTS),
 )
 
 _REPORT_COLUMNS: Dict[str, Tuple[str, ...]] = {report.name: report.columns for report in REPORTS}
@@ -510,6 +522,7 @@ BROADCASTS: Tuple[Broadcast, ...] = (
         "Valid",
         "weekly",
     ),
+    *(Broadcast(*row) for row in CMDB_BROADCASTS),
     Broadcast(
         "Technology end of life approaching",
         "UC-03",
@@ -702,6 +715,7 @@ VIEWPOINTS: Tuple[Viewpoint, ...] = (
         ("Terraform Project", "Terraform Workspace", "Terraform Module"),
         ("contains", "connects"),
     ),
+    *(Viewpoint(*row, (CMDB,)) for row in CMDB_VIEWPOINTS),
     Viewpoint(
         "Threat Exposure",
         "UC-10",
@@ -768,6 +782,7 @@ DASHBOARDS: Tuple[Dashboard, ...] = (
             Widget("terraform_cloud", "Cloud_Link_Status", "pie"),
             Widget("terraform_cloud", "Terraform_Drift_Status", "pie"),
             Widget("terraform_cloud", "Terraform_Module_Status", "pie"),
+            *(Widget(role, "CMDB_Status", "pie") for role in CMDB_STATUS_CHARTS),
             Widget("azure", "Managed_By_Code", "pie"),
             Widget("aws", "Managed_By_Code", "pie"),
             Widget("gcp", "Managed_By_Code", "pie"),

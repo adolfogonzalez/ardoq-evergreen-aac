@@ -1,0 +1,188 @@
+# Where Each Data Element Lives
+
+The ServiceNow CMDB is the system of record for most of what the model carries;
+the connectors enrich it and confirm it (ADR 0045). This page says, for every
+data element, which CMDB table and field holds it and which connectors also read
+it. It is the answer to "where would I find that in the CMDB?".
+
+The page is not written by hand. It is the map in
+`src/ardoq_sync/cmdb_first/data_elements.json`, which
+`src/ardoq_sync/cmdb_first/elements.py` reads and checks and
+`src/ardoq_sync/cmdb_first/page.py` writes out, and `tests/test_cmdb_first.py`
+fails when this page is not what the map gives. To change where an element
+lives, edit the map, then run
+`python -m ardoq_sync.cmdb_first.page docs/cmdb_data_elements.md`.
+
+The map describes 47 data elements: 34 at home in the CMDB, 7 that only a connector reads, and 6 the sync works out from what it read.
+
+## How to read the table
+
+| Column | Meaning |
+| --- | --- |
+| Data element | What an architect calls it |
+| At home in | `CMDB`: a CMDB table is its system of record. `Connector only`: no CMDB table holds it. `Worked out by the sync`: computed each run from what was read |
+| CMDB table and field | Where a base instance holds it, as `table.field`. A field named on `cmdb_ci` is on every class that extends it |
+| Columns an instance adds | Columns that are not in a base instance; an instance that wants the element adds them |
+| Enriched by | The connectors that also read the element, and so show what the CMDB lacks or where it differs |
+
+## The map
+
+| Data element | At home in | CMDB table and field | Columns an instance adds | Enriched by |
+| --- | --- | --- | --- | --- |
+| ServiceNow record ID | CMDB | `cmdb_ci.sys_id` | - | - |
+| Business application | CMDB | `cmdb_ci_business_app.name`, `cmdb_ci_business_app.number`, `cmdb_ci_business_app.short_description` | - | - |
+| Application a resource belongs to | CMDB | `cmdb_ci_business_app.number`, `cmdb_key_value.value` | `cmdb_ci.u_dog_tag` | AWS, Azure, GCP, OCI, VMware, Ansible, Kubernetes, GitHub, TerraformCloud, ArchitectureAsCode |
+| Technology product a record is standardized on | CMDB | `cmdb_software_product_model.model_number` | - | ArchitectureAsCode, GitHub |
+| CSDM class and domain | CMDB | `cmdb_ci.sys_class_name` | - | - |
+| Life cycle stage and status | CMDB | `cmdb_ci.life_cycle_stage`, `cmdb_ci.life_cycle_stage_status`, `cmdb_ci.install_status` | - | - |
+| Owner | CMDB | `cmdb_ci_business_app.it_application_owner`, `cmdb_ci.owned_by`, `cmdb_ci.managed_by` | - | AWS, Azure, GCP, OCI, VMware, Ansible |
+| Support group | CMDB | `cmdb_ci.support_group` | - | AWS, Azure, GCP, OCI, VMware, Ansible |
+| Architecture type | CMDB | `cmdb_ci_business_app.architecture_type` | - | - |
+| Business unit and department | CMDB | `cmdb_ci_business_app.business_unit`, `cmdb_ci_business_app.department` | - | - |
+| Application criticality | CMDB | `cmdb_ci_business_app.business_criticality` | - | ArchitectureAsCode |
+| Data sensitivity | CMDB | `cmdb_ci_business_app.data_classification` | - | Collibra |
+| Environment | CMDB | `cmdb_ci.environment` | - | AWS, Azure, GCP, OCI, VMware, Ansible |
+| Location and site | CMDB | `cmdb_ci.location` | - | AWS, Azure, GCP, OCI, VMware, Ansible, Kubernetes |
+| Operational status | CMDB | `cmdb_ci.operational_status` | - | - |
+| Discovery | CMDB | `cmdb_ci.last_discovered`, `cmdb_ci.discovery_source` | - | - |
+| Server, virtual machine and host | CMDB | `cmdb_ci_server.name`, `cmdb_ci_vm_instance.name`, `cmdb_ci_esx_server.name` | - | AWS, Azure, GCP, OCI, VMware, Ansible |
+| Database | CMDB | `cmdb_ci_db_instance.name` | - | AWS, Azure, GCP, OCI |
+| Host name and address | CMDB | `cmdb_ci.fqdn`, `cmdb_ci.ip_address` | - | Ansible, VMware |
+| Serial number | CMDB | `cmdb_ci.serial_number`, `alm_hardware.serial_number` | - | Ansible |
+| Cloud resource identity | CMDB | `cmdb_ci_vm_instance.object_id`, `cmdb_ci_vm_instance.vm_inst_id`, `cmdb_ci.correlation_id` | - | AWS, Azure, GCP, OCI, VMware, ArchitectureAsCode, TerraformCloud |
+| Relationships between records | CMDB | `cmdb_rel_ci.parent`, `cmdb_rel_ci.child`, `cmdb_rel_ci.type` | - | AWS, Azure, GCP, OCI, VMware, Kubernetes, ArchitectureAsCode |
+| Vendor, version and edition | CMDB | `cmdb_software_product_model.manufacturer`, `cmdb_software_product_model.version`, `cmdb_software_product_model.edition` | `cmdb_software_product_model.u_cpe` | ArchitectureAsCode, ProductReference |
+| End of life and support | CMDB | `cmdb_software_product_model.end_of_life_date`, `cmdb_hardware_model_lifecycle.sys_id` | `cmdb_software_product_model.end_of_support_date` | - |
+| Cost centre | CMDB | `cmdb_ci.cost_center` | - | AWS, Azure, GCP, OCI, VMware, Ansible |
+| TBM taxonomy | CMDB | - | `cmdb_ci_business_app.u_tbm_cost_pool`, `cmdb_ci_business_app.u_tbm_tower`, `cmdb_ci_business_app.u_tbm_sub_tower`, `cmdb_ci_business_app.u_tbm_service_category` | - |
+| TBM cost | CMDB | - | `u_tbm_cost.u_actual_cost`, `u_tbm_cost.u_budget_cost` | AWS, Azure, GCP, OCI, Databricks |
+| Hardware asset | CMDB | `alm_hardware.asset_tag`, `alm_hardware.install_status`, `alm_hardware.substatus`, `alm_hardware.warranty_expiration`, `ast_contract.ends`, `cmdb_hardware_product_model.model_number` | - | - |
+| Installed software | CMDB | `cmdb_sam_sw_install.installed_on`, `cmdb_sam_sw_install.norm_product` | - | - |
+| Software licences | CMDB | `alm_license.asset_tag`, `alm_license.license_metric`, `alm_license.cost`, `alm_license.purchase_date`, `alm_license.rights`, `samp_product_result.true_up_cost`, `samp_sw_reclamation_candidate.potential_savings`, `samp_sw_subscription.sys_id` | - | - |
+| Open vulnerabilities | CMDB | `sn_vul_vulnerable_item.cmdb_ci`, `sn_vul_vulnerable_item.risk_score`, `sn_vul_vulnerable_item.state`, `sn_vul_vulnerable_item.ttr_status` | - | - |
+| Where it is active | CMDB | `cmdb_ci.operational_status`, `cmdb_ci.location`, `cmdb_ci_rack.name` | - | AWS, Azure, GCP, OCI, VMware, Kubernetes, IBM_ACE, Ansible |
+| AI governance | CMDB | `alm_ai_system_digital_asset.sys_id` | - | AWS, Azure, GCP, ArchitectureAsCode |
+| Technology classification | CMDB | `cmdb_software_product_model.name`, `cmdb_software_product_model.product` | - | ArchitectureAsCode, ProductReference |
+| Architecture model | Connector only | - | - | ArchitectureAsCode |
+| Risk register | Connector only | - | - | ArchitectureAsCode |
+| Threat model | Connector only | - | - | IriusRisk, IriusRiskLibrary |
+| Repository security | Connector only | - | - | GitHub |
+| Interface protocol | Connector only | - | - | IBM_ACE, IBM_B2BI |
+| AI declarations | Connector only | - | - | ArchitectureAsCode |
+| Infrastructure as code | Connector only | - | - | TerraformCloud |
+| Threat intelligence | Worked out by the sync | - | - | - |
+| Data quality | Worked out by the sync | - | - | - |
+| Posture | Worked out by the sync | - | - | - |
+| Site rotation | Worked out by the sync | - | - | - |
+| Product reference | Worked out by the sync | - | - | - |
+| CMDB coverage | Worked out by the sync | - | - | - |
+
+## What each element is
+
+- **ServiceNow record ID:** The sys_id every other record of the instance names it by.
+- **Business application:** The application an estate is organised by, and its APM number.
+- **Application a resource belongs to:** The dog-tag: the APM number of the application a record supports.
+- **Technology product a record is standardized on:** The dog-tag of a technology product: its TRMP number.
+- **CSDM class and domain:** What kind of record it is in the Common Service Data Model.
+- **Life cycle stage and status:** Where the record is in its life, from design to retirement.
+- **Owner:** The person accountable for the record.
+- **Support group:** The team that is called when it breaks.
+- **Architecture type:** The application's architecture style.
+- **Business unit and department:** The part of the organisation the application serves.
+- **Application criticality:** How much the business depends on the application.
+- **Data sensitivity:** The highest classification of data the application holds.
+- **Environment:** Whether it is production, test or development.
+- **Location and site:** The site, or the cloud region, it runs in.
+- **Operational status:** Whether the record is in use.
+- **Discovery:** When and by what the record was last discovered.
+- **Server, virtual machine and host:** The machine itself and the name it is known by.
+- **Database:** A database instance.
+- **Host name and address:** The machine's fully qualified name and IP address.
+- **Serial number:** The serial number of the hardware.
+- **Cloud resource identity:** The identifier the cloud or vCenter knows the resource by; the record and the discovered resource are matched on it.
+- **Relationships between records:** What runs on, depends on, contains or realizes what.
+- **Vendor, version and edition:** A technology product's maker, version and edition.
+- **End of life and support:** When the vendor stops selling and supporting a product.
+- **Cost centre:** The cost centre that pays for it.
+- **TBM taxonomy:** Where the record sits in the Technology Business Management taxonomy.
+- **TBM cost:** Actual and budgeted cost by fiscal period, from the cost table SERVICENOW_TBM_COST_TABLE names.
+- **Hardware asset:** The asset record of a machine: its tag, state, warranty, lease and model.
+- **Installed software:** What is installed on a machine, and how much of it is past its end of life.
+- **Software licences:** Entitlements, compliance, true-up cost and reclaimable licences.
+- **Open vulnerabilities:** The vulnerable items open against a record, their risk and their remediation targets.
+- **Where it is active:** Whether a record is active, and the site and rack or host it is active at.
+- **AI governance:** An AI system's risk tier, approval, model family and hosting, from AI Control Tower.
+- **Technology classification:** The approved technology a record uses, and that technology's standing.
+- **Architecture model:** The declared architecture: C4 level, pattern, technologies, non-functional requirements and policy findings.
+- **Risk register:** A declared risk: its category, likelihood, impact, owner, controls and exceptions.
+- **Threat model:** A threat model's threats and countermeasures.
+- **Repository security:** Open dependency alerts of a repository.
+- **Interface protocol:** The protocol an integration flow or partner exchange uses.
+- **AI declarations:** What an architecture declares of an AI system's guardrails and oversight.
+- **Infrastructure as code:** What HCP Terraform manages, and whether code manages a cloud resource.
+- **Threat intelligence:** What threat intelligence providers say of a vulnerability or an actor.
+- **Data quality:** The sync's score of how complete a record is.
+- **Posture:** The sync's reading of a run: drift, dog-tag, AI governance, life cycle and exposure postures.
+- **Site rotation:** When an application last changed site and whether that meets its policy.
+- **Product reference:** The reference architecture built from every product instance read.
+- **CMDB coverage:** Whether a record is in the CMDB and discovered, and what the two say differently.
+
+## What the sync does with the map
+
+With `feature.cmdb_first.enabled` on, a configuration item and the resource
+discovered for it are set side by side, on the elements whose entry in the map
+has an `enrich` rule:
+
+| Element | The item's field | Where the discovered resource holds it, first found wins | Compared as | A difference is reported | Offered to the side that holds none |
+| --- | --- | --- | --- | --- | --- |
+| Application a resource belongs to | `dog_tag_apm` | `dog_tag_apm` | text | Yes | Yes |
+| Owner | `owner_email` | `owner_email`, `tags.Owner`, `tags.owner`, `tags.owner_email`, `labels.owner`, `labels.owner_email` | email | Yes | Yes |
+| Support group | `support_group` | `support_group`, `tags.SupportGroup`, `tags.support_group`, `tags.support-group`, `labels.support_group`, `labels.support-group` | text | Yes | Yes |
+| Environment | `environment` | `environment`, `tags.Environment`, `tags.environment`, `tags.Env`, `tags.env`, `labels.environment`, `labels.env` | text | Yes | Yes |
+| Location and site | `location` | `location`, `region`, `runtime_region`, `datacenter_name` | text | No | Yes |
+| Server, virtual machine and host | `name` | `name` | host | Yes | No |
+| Host name and address | `fqdn` | `fqdn` | host | Yes | Yes |
+| Serial number | `serial_number` | `serial_number` | serial | Yes | Yes |
+| Cost centre | `cost_center` | `cost_center`, `tags.CostCenter`, `tags.CostCentre`, `tags.cost_center`, `tags.cost-center`, `tags.costcenter`, `labels.cost_center`, `labels.cost-center`, `labels.costcenter` | text | Yes | Yes |
+
+Nothing either side was read with is changed. Where the item holds no value
+and the resource does, the resource's value is listed in `CMDB_Enriched_Fields`
+on the item, with the source it came from; where the resource holds none and
+the item does, the item's value is listed in `CMDB_Supplied_Fields` on the
+resource. Neither is written into the field itself: a tag the CMDB knows is
+not a tag the resource carries. Where both hold a value and they differ, both
+keep their own and the difference is listed in `CMDB_Differences`.
+
+Two values are the same when they are equal without regard to case, or when
+the map lists them together under `same`. A host name is the same as its first
+label written without the domain; a mail address is the same with or without a
+display name around it; a serial number a hypervisor or a firmware made up is
+no value. A list or a mapping where one value is expected is neither compared
+nor taken as blank.
+
+Words the map says mean the same:
+
+- Environment: `live`, `prd`, `prod`, `production`
+- Environment: `qa`, `test`, `testing`, `tst`, `uat`
+- Environment: `dev`, `develop`, `development`
+- Environment: `pre-production`, `preprod`, `stage`, `staging`, `stg`
+
+Words that stand for no value, wherever they are read: `-`, `--`, `?`, `default string`, `n/a`, `na`, `nil`, `none`, `not applicable`, `not available`, `not set`, `not specified`, `null`, `tbd`, `to be determined`, `to be filled by o.e.m.`, `unassigned`, `unknown`.
+
+Every configuration item that should be discovered, and every discovered
+resource, then carries `CMDB_Status`:
+
+| On | `CMDB_Status` | Meaning |
+| --- | --- | --- |
+| Both | `In CMDB` | The item names the resource and this run discovered it |
+| Both | `More than one match` | An identifier is claimed by two configuration items, or carried by two resources of one source: it names neither, and nothing is compared |
+| A configuration item | `CMDB only, not discovered` | Every source it names was read whole this run, and none holds the resource |
+| A configuration item | `Source not read this run` | A source it names was not read whole this run |
+| A configuration item | `No identifier to match` | It is of a class Discovery fills, and holds no identifier a resource could be found by |
+| A discovered resource | `Not in CMDB` | No configuration item names it |
+
+A run that reads no whole ServiceNow tree compares nothing, and Ardoq keeps the
+values it held.
+
+The verification of the map against a live instance is recorded in
+`docs/testing.md`.

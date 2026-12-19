@@ -1158,6 +1158,8 @@ CATALOGUE_MODULES = (
     "ardoq_sync.architecture.ardoq_use_cases",
     "ardoq_sync.default_registries",
     "ardoq_sync.csdm",
+    # The fields and visuals of the CMDB first, held as constants (ADR 0045).
+    "ardoq_sync.cmdb_first.attributes",
     # Every source and workspace, described once (ADR 0040).
     "ardoq_sync.source_descriptors",
     # The mapping files of declared sources, for their types (ADR 0041).

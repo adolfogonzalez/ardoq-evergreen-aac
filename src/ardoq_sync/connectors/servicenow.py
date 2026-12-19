@@ -43,6 +43,7 @@ from ardoq_sync.connectors.servicenow_records import (
     BUSINESS_APP_FIELDS,
     CI_FIELDS,
     CIS,
+    CMDB_FIRST_CI_FIELDS,
     FINOPS_FIELDS,
     KEY_VALUE_FIELDS,
     PLACEMENT_APP_FIELDS,
@@ -55,6 +56,7 @@ from ardoq_sync.connectors.servicenow_records import (
     business_app_fields,
     ci_fields,
     ci_resource_type,
+    cmdb_first_fields,
     display_of,
     finops_rollup,
     finops_row,
@@ -82,6 +84,7 @@ from ardoq_sync.utils.dog_tag import DOG_TAG_APM_FIELD, DOG_TAG_SOURCE_KEYS, DOG
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_SERVICENOW,
+    FF_FEATURE_CMDB_FIRST,
     FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER,
     FF_FEATURE_SERVICENOW_HAM,
     FF_FEATURE_SERVICENOW_SAM,
@@ -457,6 +460,7 @@ class ServiceNowConnector(SourceConnector):
         hardware = self.tables.ham.ci_classes if self._is_on(FF_FEATURE_SERVICENOW_HAM) else ()
         classes = tuple(dict.fromkeys((*ai_classes, *self.tables.ci_classes, *hardware)))
         placement = self.placement_on()
+        cmdb_first = self._is_on(FF_FEATURE_CMDB_FIRST)
         by_id: Dict[str, Dict[str, Any]] = {}
         for table in classes:
             # Records of another configured class are read from that class's table, so
@@ -466,6 +470,8 @@ class ServiceNowConnector(SourceConnector):
             requested = (*CI_FIELDS, *AI_CI_FIELDS) if table in ai_classes else CI_FIELDS
             if placement:
                 requested = (*requested, *PLACEMENT_CI_FIELDS)
+            if cmdb_first:
+                requested = (*requested, *CMDB_FIRST_CI_FIELDS)
             for row in self.read_table(table, requested, query):
                 sys_id = value_of(row, "sys_id")
                 if not sys_id:
@@ -474,6 +480,8 @@ class ServiceNowConnector(SourceConnector):
                 if sys_id in by_id and not own_table:
                     continue
                 fields = ci_fields(row, table, self._tags(row, tags), placement)
+                if cmdb_first:
+                    fields.update(cmdb_first_fields(row))
                 if inventory is not None and table in ai_classes:
                     fields.update(ai_ci_fields(row, table, inventory))
                 if table in hardware:

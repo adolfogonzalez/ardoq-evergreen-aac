@@ -218,7 +218,7 @@ class TestReadinessParameters(BootstrapCase):
             {"servicenowProducts": ["itam"]},
             {"servicenowProducts": "ham"},
             {"servicenowProducts": ["HAM"]},
-            {"servicenowProducts": ["ham", "sam", "vr", "rotation", "ham"]},
+            {"servicenowProducts": ["ham", "sam", "vr", "rotation", "cmdb", "ham"]},
         ):
             with self.subTest(readiness=readiness):
                 with self.assertRaises(bootstrap.ParameterError):
@@ -239,7 +239,7 @@ class TestReadinessParameters(BootstrapCase):
             if item.path == ("ardoq", "readiness", "servicenowProducts")
         )
         self.assertIsNone(field.named_value)
-        for products in (["vr"], ["vr", "ham"], ["sam", "vr", "ham"]):
+        for products in (["vr"], ["vr", "ham"], ["sam", "vr", "ham"], ["cmdb", "vr"]):
             with self.subTest(products=products):
                 parameters = self.validated(with_readiness(servicenowProducts=products))
                 listed = blueprint_script.servicenow_products(parameters)

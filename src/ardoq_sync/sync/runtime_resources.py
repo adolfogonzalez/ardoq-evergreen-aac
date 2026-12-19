@@ -198,6 +198,21 @@ def _host_index(
     return hosts, by_serial
 
 
+def binding_names(source: str, node: ResourceNode) -> Tuple[Tuple[str, ...], Optional[str]]:
+    """The ``provider|id`` names a ServiceNow configuration item may know ``node``
+    by, as its runtime bindings spell them, and the serial number of its hardware:
+    a runtime provider's resource by its IDs, an Ansible host by its address, FQDN
+    and name. Neither for a node that is no resource, such as a region, and for a
+    node of any other source."""
+    provider = _SOURCE_PROVIDERS.get(source)
+    if provider is not None:
+        return tuple(f"{provider}|{key}" for key in resource_keys(provider, node)), None
+    if source == ANSIBLE_SOURCE and node.resource_type == "AWXHost":
+        names = tuple(f"{ANSIBLE_PROVIDER}|{name}" for name in _host_names(node))
+        return names, serial_key(node.extra_fields.get(_SERIAL_FIELD))
+    return (), None
+
+
 def hydrate_runtime_nodes(bindings: Sequence[RuntimeLink], index: RuntimeResourceIndex) -> int:
     """Stamps each bound node with its runtime provider and resource ID and, when this
     run discovered the resource, its name, region and technology product. A field the

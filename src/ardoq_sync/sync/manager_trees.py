@@ -8,11 +8,14 @@ from typing import (
     List,
     Optional,
     Sequence,
+    Set,
     Tuple,
     cast,
 )
 
 from ardoq_sync.architecture.technology_products import enrich_resource_nodes
+from ardoq_sync.cmdb_first.elements import DataElements
+from ardoq_sync.cmdb_first.elements import load as load_data_elements
 from ardoq_sync.connectors.architecture_as_code import ArchitectureAsCodeConnector
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.product_reference import ProductReferenceConnector
@@ -20,6 +23,15 @@ from ardoq_sync.intel.enricher import THREAT_INTEL_SOURCE
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.sync.aligner import ModelAligner
 from ardoq_sync.sync.canonical_handoff import release, spill_finops
+from ardoq_sync.sync.cmdb_first import (
+    DISCOVERY_SOURCES,
+    CmdbRecords,
+    Discovered,
+    clear_stamps,
+    keep_unsettled,
+    stamp_cmdb_items,
+    stamp_discovered,
+)
 from ardoq_sync.sync.link_reconciler import CrossWorkspaceLinkReconciler
 from ardoq_sync.sync.manager_handoff import (
     THREAT_INTEL_EVIDENCE_CATEGORY,
@@ -54,6 +66,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_SERVICENOW,
     FF_FEATURE_ALIGNER_ORPHAN_DELETION,
     FF_FEATURE_CLEANSING,
+    FF_FEATURE_CMDB_FIRST,
     FF_FEATURE_MODEL_ALIGNER,
     FF_FEATURE_SERVICENOW_SAM,
     FF_FEATURE_SERVICENOW_VR,
@@ -72,6 +85,15 @@ class TreeSyncRunner:
         # What this run's HCP Terraform tree says is managed by code; None when it
         # was not read, and then no resource says whether code manages it.
         self._managed: Optional[ManagedByCode] = None
+        # With the CMDB first (ADR 0045): the map of data elements, the discovery
+        # sources' trees as they were read whole ahead of the push, the
+        # configuration items judged against them, the sources whose read ahead
+        # failed and the sources whose nodes this run compared.
+        self._elements: Optional[DataElements] = None
+        self._discovered: Optional[Discovered] = None
+        self._cmdb: Optional[CmdbRecords] = None
+        self._unread: Set[str] = set()
+        self._compared: Set[str] = set()
         self._state = state
         self._handoff = handoff
 
@@ -110,6 +132,7 @@ class TreeSyncRunner:
             ),
         )
         read_first = self._read_terraform_first(ordered)
+        read_first.update(self._read_discovered_first(ordered))
         self._reference = next(
             (c for c in ordered if isinstance(c, ProductReferenceConnector)), None
         )
@@ -122,6 +145,9 @@ class TreeSyncRunner:
             if isinstance(connector, ProductReferenceConnector) and self._reference_is_partial(
                 connector
             ):
+                continue
+            if connector.source_name in self._unread:
+                # Its read ahead of the push failed and was recorded then.
                 continue
             if connector.source_name in self._state.failed_sources:
                 self._state.log.warning(
@@ -146,6 +172,7 @@ class TreeSyncRunner:
                 )
                 continue
             self._stamp_code_coverage(connector.source_name, nodes)
+            self._stamp_cmdb_coverage(connector.source_name, nodes)
             try:
                 self._push_tree(aligner, connector, nodes)
             except Exception as e:
@@ -189,6 +216,119 @@ class TreeSyncRunner:
             self._managed = ManagedByCode.of(nodes)
             return {connector.source_name: nodes}
         return {}
+
+    def _read_discovered_first(
+        self, ordered: Sequence[SourceConnector]
+    ) -> Dict[str, List[ResourceNode]]:
+        """The trees of the sources whose resources configuration items name, read
+        before any tree is pushed: the ServiceNow tree goes first, and each item
+        says whether this run discovered it, so what was discovered has to be
+        known first (ADR 0045). Each tree is pushed in its turn, from this read,
+        and held until then. Empty with the CMDB not first, and when no whole
+        ServiceNow tree is read this run. A source whose read fails is recorded
+        once and is not read again. A source the deletion breaker held back may
+        have been read in part: it is read in its own turn and is no evidence of
+        what was discovered. A map of data elements that contradicts itself
+        stops the run here, and only with the flag on."""
+        self._elements = None
+        self._discovered = None
+        self._cmdb = None
+        self._unread = set()
+        self._compared = set()
+        if not self._state.flags.is_enabled(FF_FEATURE_CMDB_FIRST, default=False):
+            return {}
+        self._elements = load_data_elements()
+        tripped = self._state.lifecycle.tripped_sources
+        if not any(
+            c.source_name == SERVICENOW_SOURCE
+            and hasattr(c, "fetch_resource_tree")
+            and c.source_name not in self._state.failed_sources
+            and c.source_name not in tripped
+            for c in ordered
+        ):
+            self._state.log.info(
+                "The CMDB is first, but no whole ServiceNow tree is read this run; nothing "
+                "says whether the CMDB holds a resource, and Ardoq keeps what it held."
+            )
+            return {}
+        discovered = Discovered()
+        trees: Dict[str, List[ResourceNode]] = {}
+        for connector in ordered:
+            source = connector.source_name
+            fetch_tree = getattr(connector, "fetch_resource_tree", None)
+            if (
+                source not in DISCOVERY_SOURCES
+                or fetch_tree is None
+                or source in self._state.failed_sources
+                or source in tripped
+            ):
+                continue
+            try:
+                nodes = self._resource_tree(connector, fetch_tree)
+            except Exception as e:
+                self._unread.add(source)
+                self._state.record_read_failure(source, tree=True)
+                self._state.log.error(
+                    "[%s] Model-tree read failed: %s", source, sanitize_for_log(e), exc_info=True
+                )
+                continue
+            trees[source] = nodes
+            if nodes:
+                # An empty read is not taken as the source holding nothing: an item
+                # that names its resources says the source was not read.
+                discovered.add_tree(source, nodes)
+        self._discovered = discovered
+        return trees
+
+    def _stamp_cmdb_coverage(self, source: str, nodes: Sequence[ResourceNode]) -> None:
+        """Says on ServiceNow's configuration items whether this run discovered
+        them, and on each discovery source's resources whether the CMDB holds
+        them, with what each side holds that the other does not and where they
+        disagree. Before the Bronze copy, so the catalogue answers what Ardoq
+        does; only fields of the comparison's own are written, so Bronze keeps
+        every field of the source as it was read. Nothing is said without a
+        whole ServiceNow tree of this run."""
+        if self._elements is None:
+            return
+        try:
+            if source == SERVICENOW_SOURCE:
+                discovered, self._discovered = self._discovered, None
+                if discovered is None or not nodes:
+                    # No tree is not an estate without items; the resources then
+                    # say nothing.
+                    return
+                # The index is needed for the items only and is let go here; each
+                # tree is let go at its turn.
+                self._cmdb = stamp_cmdb_items(nodes, discovered, self._elements)
+            elif self._cmdb is None or source not in DISCOVERY_SOURCES:
+                return
+            else:
+                held = stamp_discovered(source, nodes, self._cmdb, self._elements)
+                self._state.log.info("[%s] The CMDB holds %d of its resources.", source, held)
+        except Exception as e:
+            # A comparison that stops part way says nothing of this tree, and the
+            # tree is still pushed: the run loses the comparison, not the source.
+            clear_stamps(nodes)
+            if source == SERVICENOW_SOURCE:
+                self._cmdb = None
+            self._state.log.error(
+                "[%s] The comparison with the CMDB failed: %s",
+                source,
+                sanitize_for_log(e),
+                exc_info=True,
+            )
+            return
+        self._compared.add(source)
+
+    def _keep_cmdb_unsettled(self, source: str, nodes: Sequence[ResourceNode]) -> None:
+        """With the CMDB first, a tree this run could not compare has no value for
+        the comparison's fields, not an empty one: Ardoq keeps what it holds."""
+        if (
+            self._elements is not None
+            and source not in self._compared
+            and source in (SERVICENOW_SOURCE, *DISCOVERY_SOURCES)
+        ):
+            keep_unsettled(nodes)
 
     def _stamp_code_coverage(self, source: str, nodes: Sequence[ResourceNode]) -> None:
         """Says on a provider's resources whether code manages them, and on the
@@ -332,6 +472,7 @@ class TreeSyncRunner:
         # What the rotation ledger says of each application (ADR 0033), after the
         # step above has dropped any unsettled mark a node arrived with.
         stamp_rotation_posture(nodes, self._state.rotation_posture)
+        self._keep_cmdb_unsettled(source, nodes)
         if self._state.flags.is_enabled(FF_FEATURE_CLEANSING, default=True):
             nodes = self._apply_entrio_cleansing(nodes)
 
