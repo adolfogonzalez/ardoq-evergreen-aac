@@ -519,7 +519,8 @@ class TestMetricView(unittest.TestCase):
             measures["unallocated_spend"], "SUM(actual_cost) FILTER (WHERE is_unallocated)"
         )
         self.assertEqual(
-            measures["unallocated_share"], "MEASURE(unallocated_spend) / MEASURE(actual_spend)"
+            measures["unallocated_share"],
+            "try_divide(MEASURE(unallocated_spend), MEASURE(actual_spend))",
         )
         self.assertIn("currency_code", view.comment)
 

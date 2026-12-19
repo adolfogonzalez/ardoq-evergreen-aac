@@ -27,6 +27,8 @@ from ardoq_sync.sync.read_model import (
     TABLE_ENVIRONMENTS,
     TABLE_EVIDENCE,
     TABLE_RUN_RESULTS,
+    TABLE_SCORECARD_FINDINGS,
+    TABLE_SCORECARDS,
     ReadModelPublisher,
     build_read_model_publisher,
 )
@@ -169,7 +171,7 @@ class TestReadModelPublisher(unittest.TestCase):
             for s, p in self.warehouse.statements
             if s.startswith("ALTER TABLE IDENTIFIER(:table) ADD COLUMNS")
         ]
-        self.assertEqual(len(alters), len(read_model.TABLES))
+        self.assertEqual(len(alters), len(read_model.TABLES) - len(read_model.SCORECARD_TABLES))
         merge_sql = next(s for s, p in self.merges() if p["table"].endswith(TABLE_ENABLED_SOURCES))
         self.assertNotIn("INSERT *", merge_sql)
         self.assertIn(
@@ -196,6 +198,100 @@ class TestReadModelPublisher(unittest.TestCase):
             if s.startswith(REFRESH) and p["view"].rstrip("`").endswith("v_enabled_sources")
         )
         self.assertIn("WHERE run_id = (SELECT max(run_id) FROM", view)
+
+    CARD = {"application": "APM10001", "name": "APM10001 Payments", "waf_overall_score": 50}
+    FINDING = {"application": "APM10001", "scorecard_rule_id": "REL-05"}
+
+    def scorecard_statements(self):
+        return [
+            (s, p)
+            for s, p in self.warehouse.statements
+            if "architecture_scorecard" in s + p.get("table", "") + p.get("view", "")
+        ]
+
+    def test_scorecards_are_appended_per_run_and_viewed_for_the_newest_run(self):
+        self.assertEqual(self.publisher.publish_scorecards("run-1", [self.CARD], [self.FINDING]), 2)
+        self.assertEqual(self.store.written[TABLE_SCORECARDS][0]["run_id"], "run-1")
+        self.assertEqual(self.store.written[TABLE_SCORECARD_FINDINGS][0]["run_id"], "run-1")
+        merges = [p["table"].rsplit(".", 1)[1] for _, p in self.merges()]
+        # The findings first: the scorecards' newest run is the one both views show.
+        self.assertEqual(merges, [TABLE_SCORECARD_FINDINGS, TABLE_SCORECARDS])
+        merge = next(s for s, p in self.merges() if p["table"].endswith(TABLE_SCORECARD_FINDINGS))
+        self.assertIn(
+            "t.run_id = s.run_id AND t.application = s.application "
+            "AND t.scorecard_rule_id = s.scorecard_rule_id",
+            merge,
+        )
+        newest = (
+            "WHERE run_id = (SELECT max(run_id) FROM `arch`.`inventory`.`architecture_scorecards`)"
+        )
+        for name in ("v_architecture_scorecards", "v_architecture_scorecard_findings"):
+            view = next(
+                s
+                for s, p in self.warehouse.statements
+                if s.startswith(REFRESH) and p["view"].rstrip("`").endswith(name)
+            )
+            # Both views follow the scorecards' newest run: a run in which every
+            # application passes writes no finding, and the findings of the run
+            # before it are then no longer shown.
+            self.assertIn(newest, view)
+            self.assertEqual(
+                view.endswith(newest + " AND application <> ''"),
+                name == "v_architecture_scorecards",
+            )
+
+    def test_a_run_that_scored_no_application_says_so(self):
+        # It read every source whole and found nothing to score: one row that
+        # names no application makes it the newest run, so neither view goes on
+        # showing the scorecards of applications that are gone.
+        self.publisher.publish_scorecards("run-1", [self.CARD], [self.FINDING])
+        self.warehouse.statements.clear()
+        self.assertEqual(self.publisher.publish_scorecards("run-2", [], []), 1)
+        self.assertEqual(
+            [(row["run_id"], row["application"]) for row in self.store.written[TABLE_SCORECARDS]],
+            [("run-2", "")],
+        )
+        self.assertEqual(
+            [p["table"].rsplit(".", 1)[1] for _, p in self.merges()], [TABLE_SCORECARDS]
+        )
+
+    def test_scorecard_objects_are_made_only_by_a_run_that_publishes_scorecards(self):
+        self.publisher.publish_run_results("run-1", None, [])
+        self.publisher.publish_enabled_sources("run-1", ["AWS"])
+        self.assertEqual(self.scorecard_statements(), [])
+        self.publisher.publish_scorecards("run-1", [self.CARD], [])
+        created = [p["table"] for s, p in self.warehouse.statements if s.startswith("CREATE TABLE")]
+        self.assertEqual(
+            created[-2:],
+            [f"arch.inventory.{TABLE_SCORECARDS}", f"arch.inventory.{TABLE_SCORECARD_FINDINGS}"],
+        )
+        # Once: a second publish creates nothing more.
+        self.publisher.publish_scorecards("run-2", [self.CARD], [])
+        again = [p["table"] for s, p in self.warehouse.statements if s.startswith("CREATE TABLE")]
+        self.assertEqual(again, created)
+
+    def test_a_scorecard_object_that_cannot_be_made_fails_the_scorecards_alone(self):
+        self.warehouse.fail_on = "scorecard_rule_id"
+        self.assertEqual(self.publisher.publish_scorecards("run-1", [self.CARD], []), -1)
+        self.assertEqual(self.merges(), [])
+        self.assertEqual(
+            self.publisher.publish_run_results("run-1", None, [{"source_id": "AWS"}]), 1
+        )
+        self.assertEqual(self.publisher.publish_enabled_sources("run-1", ["AWS"]), 1)
+        # The objects are tried again by the next run that publishes scorecards.
+        self.warehouse.fail_on = None
+        self.assertEqual(self.publisher.publish_scorecards("run-2", [self.CARD], []), 1)
+
+    def test_scorecards_are_not_published_without_their_findings(self):
+        self.publisher.publish_scorecards("run-1", [self.CARD], [self.FINDING])
+        self.warehouse.statements.clear()
+        self.warehouse.fail_on = "MERGE"
+        self.assertEqual(
+            self.publisher.publish_scorecards("run-2", [self.CARD], [self.FINDING]), -1
+        )
+        self.assertEqual(
+            [p["table"].rsplit(".", 1)[1] for _, p in self.merges()], [TABLE_SCORECARD_FINDINGS]
+        )
 
     def test_run_results_carry_the_run_and_request(self):
         sent = self.publisher.publish_run_results(

@@ -343,8 +343,25 @@ class TestFinopsRollup(unittest.TestCase):
         self.assertEqual(rolled["APM00001"]["tbm_actual_cost"], 3.1235)
         for unusable in ("NaN", "Infinity", "ten", "1e999999999"):
             with self.subTest(unusable=unusable):
+                # One row of the period with no usable amount, and the sum of
+                # the others is not the period's cost: it is left out.
                 mixed = finops_rollup([cost("2026-11", unusable), cost("2026-11", "2")])
-                self.assertEqual(mixed["APM00001"]["tbm_actual_cost"], 2.0)
+                self.assertNotIn("tbm_actual_cost", mixed["APM00001"])
+                self.assertEqual(mixed["APM00001"]["tbm_fiscal_period"], "2026-11")
+
+    def test_a_cost_is_the_sum_of_every_row_of_the_period_or_it_is_left_out(self) -> None:
+        def row(actual: object, budget: object, period: str = "2026-11") -> Dict[str, Any]:
+            return {**cost(period, "0"), "actual_cost": actual, "budget_cost": budget}
+
+        rolled = finops_rollup([row("900", "500"), row("", "500")])["APM00001"]
+        self.assertNotIn("tbm_actual_cost", rolled)
+        self.assertEqual(rolled["tbm_budget_cost"], 1000.0)
+        rolled = finops_rollup([row("900", None), row("100", "500")])["APM00001"]
+        self.assertEqual(rolled["tbm_actual_cost"], 1000.0)
+        self.assertNotIn("tbm_budget_cost", rolled)
+        # Only the rows of the newest period are asked for an amount.
+        rolled = finops_rollup([row("", "", "2026-10"), row("7", "9")])["APM00001"]
+        self.assertEqual((rolled["tbm_actual_cost"], rolled["tbm_budget_cost"]), (7.0, 9.0))
 
     def test_amounts_in_no_known_currency_are_not_summed(self) -> None:
         for currencies in ((None,), ("USD", "EUR"), ("dollars",)):

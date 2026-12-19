@@ -18,7 +18,7 @@ import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
 from ardoq_sync.architecture.technology_products import classify_technology_product
 from ardoq_sync.utils.exceptions import ConfigurationError
@@ -208,6 +208,27 @@ class CapabilityLibrary:
         """The IDs of the capabilities ``properties`` shows in use, in the library's
         order, for a resource of a product the library describes; None for any
         other resource, which carries no word on capabilities at all."""
+        reference = self._reference(source, resource_type, kind)
+        if reference is None:
+            return None
+        document: Mapping[str, Any] = properties if is_json_object(properties) else {}
+        return [c.capability_id for c in reference.capabilities if c.in_use(document)]
+
+    def defined(
+        self, source: str, resource_type: str, kind: Optional[str] = None
+    ) -> Optional[FrozenSet[str]]:
+        """The IDs of the capabilities the library describes for a resource's
+        product; None for a resource of a product it does not describe. A
+        capability that is not among them was never looked for on the resource,
+        which is not the same as one that is not in use."""
+        reference = self._reference(source, resource_type, kind)
+        if reference is None:
+            return None
+        return frozenset(c.capability_id for c in reference.capabilities)
+
+    def _reference(
+        self, source: str, resource_type: str, kind: Optional[str]
+    ) -> Optional[ProductReference]:
         if not self.products:
             return None
         product = classify_technology_product(
@@ -218,11 +239,7 @@ class CapabilityLibrary:
                 "extra_fields": {"kind": kind} if kind else {},
             }
         )
-        reference = self.products.get(product.product_id) if product is not None else None
-        if reference is None:
-            return None
-        document: Mapping[str, Any] = properties if is_json_object(properties) else {}
-        return [c.capability_id for c in reference.capabilities if c.in_use(document)]
+        return self.products.get(product.product_id) if product is not None else None
 
 
 EMPTY_LIBRARY = CapabilityLibrary({})

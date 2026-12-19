@@ -10,17 +10,22 @@ pipeline on doubles. Here the same five tasks, built as the integration test bui
 them, run its six sync runs on a real SQL warehouse over a real volume (a merge, a
 chain of merges, a steward's split and the retention delete among them), and the
 survivorship pipeline runs on the real pipeline runtime from a wheel of this
-checkout. Everything is created under a prefix of the run's own, in schemas of its
-own, and dropped afterwards.
+checkout. A second class runs the tasks with Task 5's views chained as the
+canonical job chains them, over an estate with cloud security findings, and reads
+every view and every metric view the job creates on the real warehouse beside the
+same runs on the DuckDB model. Everything is created under a prefix of the run's
+own, in schemas of its own, and dropped afterwards.
 """
 
 import base64
+import json
 import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, ClassVar, Dict, List, Optional, Tuple, cast
+from typing import Any, Callable, ClassVar, Dict, List, Mapping, Optional, Sequence, Tuple, cast
 
 from _live import (
     DATABRICKS_CATALOG,
@@ -31,6 +36,13 @@ from _live import (
     have,
     setting,
     unique_prefix,
+)
+from test_canonical_resolution_scenarios import START, run_id
+from test_canonical_security_findings_views import (
+    STEPS,
+    FindingsScenario,
+    gold_tasks,
+    step_batches,
 )
 from test_integration_canonical_pipeline import (
     RUNS,
@@ -43,7 +55,15 @@ from test_integration_canonical_pipeline import (
     node_id,
 )
 
+from ardoq_sync.canonical import security_findings_views as findings_views
+from ardoq_sync.canonical.classification import SECURITY_FINDING_TYPE
+from ardoq_sync.canonical.data_quality import DATA_QUALITY_VIEWS
 from ardoq_sync.canonical.dlt_pipeline import CATALOG_KEY, SCHEMA_KEYS
+from ardoq_sync.canonical.dq_exceptions import VIEW_DQ_EXCEPTIONS
+from ardoq_sync.canonical.genie_metric_views import (
+    METRIC_VIEW_ESTATE_HEALTH,
+    canonical_metric_views,
+)
 from ardoq_sync.canonical.gold_reconciliation import GOLD_VIEWS
 from ardoq_sync.canonical.identity_clustering import MERGE, SPLIT
 from ardoq_sync.canonical.identity_resolution import XREF_TABLE
@@ -53,7 +73,8 @@ from ardoq_sync.canonical.identity_tables import (
     HISTORY_TABLE,
 )
 from ardoq_sync.canonical.layout import EXECUTION_JOB, EXECUTION_SYNC, CanonicalSchemas
-from ardoq_sync.canonical.orchestrator import CANONICAL_TASKS
+from ardoq_sync.canonical.orchestrator import CANONICAL_TASKS, CanonicalPipelineOrchestrator
+from ardoq_sync.canonical.site_rotation_views import ROTATION_VIEWS
 from ardoq_sync.canonical.statements import CHANGE_DATA_FEED_CHECK, quoted
 from ardoq_sync.canonical.survivorship import SNAPSHOT_TABLE
 from ardoq_sync.store.databricks import DatabricksStore
@@ -96,6 +117,24 @@ EXCLUSION = {
     "excluded_at": RUNS[4][1].isoformat(),
 }
 AZURE_BRONZE = "azure_raw"
+AWS_CLEAN = "aws_clean"
+FINDING_ROWS_SELECT = (
+    "SELECT count(*) FROM IDENTIFIER(:table) "  # noqa: S608
+    f"WHERE entity_type = '{SECURITY_FINDING_TYPE}'"
+)
+# Every view the canonical job creates in Gold, whatever a feature flag says.
+JOB_VIEWS: Tuple[str, ...] = (
+    *GOLD_VIEWS,
+    *ROTATION_VIEWS,
+    *findings_views.SECURITY_FINDINGS_VIEWS,
+    *DATA_QUALITY_VIEWS,
+)
+EXCEPTION_COLUMNS = ("anomaly_code", "source_system", "canonical_name", "dog_tag")
+Tasks = Callable[
+    [SqlWarehouseClient, DatabricksStore, str, CanonicalSchemas, Callable[[], datetime]],
+    CanonicalPipelineOrchestrator,
+]
+Rows = List[Dict[str, Optional[str]]]
 
 Crosswalk = Dict[Tuple[str, str], str]
 Events = List[Tuple[str, str, str, str]]
@@ -179,8 +218,48 @@ class LivePlatform:
                 assert build().run_task(task).ok, task
         assert self.volume.staged() == [], self.volume.staged()
 
+    def run(
+        self, batch: str, at: datetime, records: Mapping[str, List[object]], tasks: Tasks
+    ) -> None:
+        """One sync run of ``records`` through the five tasks ``tasks`` builds."""
+        self.clock.now = at
+        store = cast(DatabricksStore, self.volume)
+        outcome = tasks(self.client, store, self.catalog, self.schemas, self.clock).publish(
+            batch, records
+        )
+        assert outcome.ok, outcome
+        assert self.volume.staged() == [], self.volume.staged()
+
     def table(self, schema: str, name: str) -> str:
         return quoted(self.catalog, schema, name)
+
+    def select(self, schema: str, name: str, columns: Sequence[str]) -> Rows:
+        """The rows of a table or view, by the columns named, as the warehouse
+        answers them: every value text, or None."""
+        listed = ", ".join(f"`{column}`" for column in columns)
+        rows = self.client.execute(
+            f"SELECT {listed} FROM IDENTIFIER(:table)",  # noqa: S608 - names of the package
+            {"table": self.table(schema, name)},
+        )
+        return [
+            {
+                column: None if value is None else str(value)
+                for column, value in zip(columns, row, strict=True)
+            }
+            for row in rows
+        ]
+
+    def measures(self, name: str, measures: Sequence[str]) -> Dict[str, Optional[str]]:
+        """Every measure of a metric view, over all of its rows."""
+        listed = ", ".join(f"MEASURE(`{measure}`)" for measure in measures)
+        rows = self.client.execute(
+            f"SELECT {listed} FROM IDENTIFIER(:table)",  # noqa: S608 - names of the package
+            {"table": self.table(self.schemas.gold, name)},
+        )
+        return {
+            measure: None if value is None else str(value)
+            for measure, value in zip(measures, rows[0], strict=True)
+        }
 
     def crosswalk(self) -> Crosswalk:
         rows = self.client.execute(
@@ -372,6 +451,189 @@ class LiveCanonicalModel(unittest.TestCase):
         built = live.names(live.pipeline_schema, SNAPSHOT_TABLE)
         self.assertTrue(built)
         self.assertEqual(built, live.names(layers.silver_canonical, SNAPSHOT_TABLE))
+
+
+def as_answered(value: Any) -> Optional[str]:
+    """A value of the DuckDB model as a SQL warehouse answers it: text, or None."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return str(value).lower()
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    return str(value)
+
+
+def ordered(rows: Rows) -> List[str]:
+    return sorted(json.dumps(row, sort_keys=True) for row in rows)
+
+
+def model_rows(model: FindingsScenario, view: str, columns: Sequence[str]) -> Rows:
+    return [{column: as_answered(row[column]) for column in columns} for row in model.gold(view)]
+
+
+class Read:
+    """What one step left in the findings views, the exceptions and the estate count."""
+
+    def __init__(self, findings: Rows, counts: Rows, exceptions: Rows, entities: str) -> None:
+        self.findings = findings
+        self.counts = counts
+        self.exceptions = exceptions
+        self.entities = entities
+
+
+@requires_workspace
+class LiveGoldViews(unittest.TestCase):
+    """Every view the canonical job creates, on a real warehouse: three sync runs of
+    an estate with cloud security findings (off, on, then one closed and a resource
+    gone) through the tasks chained as the job chains them, beside the same three
+    on the DuckDB model (ADR 0048)."""
+
+    live: ClassVar[LivePlatform]
+    model: ClassVar[FindingsScenario]
+    live_reads: ClassVar[Dict[int, Read]]
+    model_reads: ClassVar[Dict[int, Read]]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.live = LivePlatform()
+        cls.addClassCleanup(cls.live.drop)
+        cls.live.create()
+        cls.model = FindingsScenario()
+        cls.live_reads, cls.model_reads = {}, {}
+        gold = cls.live.schemas.gold
+        for step in range(STEPS):
+            records = step_batches(step)
+            cls.live.run(run_id(step), START + timedelta(days=step), records, gold_tasks)
+            cls.model.sync(step, records)
+            cls.live_reads[step] = Read(
+                cls.live.select(
+                    gold, findings_views.VIEW_FINDINGS_CURRENT, findings_views.VIEW_FINDINGS_COLUMNS
+                ),
+                cls.live.select(
+                    gold,
+                    findings_views.VIEW_FINDING_COUNTS_CURRENT,
+                    findings_views.VIEW_FINDING_COUNTS_COLUMNS,
+                ),
+                cls.live.select(gold, VIEW_DQ_EXCEPTIONS, EXCEPTION_COLUMNS),
+                str(cls.live.measures(METRIC_VIEW_ESTATE_HEALTH, ("entities",))["entities"]),
+            )
+            cls.model_reads[step] = Read(
+                model_rows(
+                    cls.model,
+                    findings_views.VIEW_FINDINGS_CURRENT,
+                    findings_views.VIEW_FINDINGS_COLUMNS,
+                ),
+                model_rows(
+                    cls.model,
+                    findings_views.VIEW_FINDING_COUNTS_CURRENT,
+                    findings_views.VIEW_FINDING_COUNTS_COLUMNS,
+                ),
+                model_rows(cls.model, VIEW_DQ_EXCEPTIONS, EXCEPTION_COLUMNS),
+                str(cls.model.measures()[f"{METRIC_VIEW_ESTATE_HEALTH}.entities"]),
+            )
+
+    def test_with_the_flag_off_the_findings_views_return_no_row(self) -> None:
+        self.assertEqual(self.live_reads[0].findings, [])
+        self.assertEqual(self.live_reads[0].counts, [])
+
+    def test_the_findings_views_hold_the_rows_the_model_holds(self) -> None:
+        for step in range(STEPS):
+            with self.subTest(step=step):
+                live, model = self.live_reads[step], self.model_reads[step]
+                self.assertEqual(ordered(live.findings), ordered(model.findings))
+                self.assertEqual(ordered(live.counts), ordered(model.counts))
+        row = next(
+            r for r in self.live_reads[1].findings if r["finding_name"] == "control-0 on bucket-0"
+        )
+        self.assertEqual(
+            {name: row[name] for name in findings_views.VIEW_FINDINGS_COLUMNS[2:-1]},
+            {
+                "finding_severity": "High",
+                "finding_status": "Open",
+                "finding_standard": None,
+                "finding_control": "control-0",
+                "finding_first_seen": "2026-12-01",
+                "finding_last_seen": "2026-12-10",
+                "finding_age_days": "17",
+                "security_findings_service": "AWS Security Hub",
+                "provider": "AWS",
+                "resource_source_record_id": "b0",
+                "resource_name": "bucket-0",
+                "resource_type": "aws-s3-bucket",
+                "dog_tag_apm": "APM00042",
+                "dog_tag_trmp": None,
+            },
+        )
+        self.assertEqual(row["batch_id"], run_id(1))
+        counted = {r["resource_name"]: r for r in self.live_reads[1].counts}
+        self.assertEqual(counted["bucket-0"]["security_findings_open"], "3")
+        self.assertEqual(counted["bucket-0"]["security_findings_low"], "1")
+        self.assertEqual(counted["bucket-0"]["security_findings_status"], "Reported")
+
+    def test_a_finding_that_closed_stays_cleansed_and_leaves_the_views(self) -> None:
+        self.assertEqual(len(self.live_reads[1].findings), 4)
+        live = self.live
+        rows = live.client.execute(
+            FINDING_ROWS_SELECT, {"table": live.table(live.schemas.silver_cleansed, AWS_CLEAN)}
+        )
+        self.assertEqual(int(rows[0][0]), 4)
+        after = self.live_reads[2]
+        self.assertEqual([r["finding_name"] for r in after.findings], ["control-0 on bucket-0"])
+        self.assertEqual(after.findings[0]["batch_id"], run_id(2))
+        counted = {r["resource_name"]: r for r in after.counts}
+        self.assertNotIn("bucket-1", counted)
+        self.assertEqual(counted["bucket-0"]["security_findings_open"], "1")
+
+    def test_the_estate_health_metric_counts_no_finding(self) -> None:
+        off, on = self.live_reads[0].entities, self.live_reads[1].entities
+        self.assertEqual(on, off)
+        self.assertGreater(int(off), 0)
+        for step in range(STEPS):
+            with self.subTest(step=step):
+                self.assertEqual(
+                    int(self.live_reads[step].entities), int(self.model_reads[step].entities)
+                )
+
+    def test_no_data_quality_exception_is_raised_on_a_finding(self) -> None:
+        off, on = self.live_reads[0].exceptions, self.live_reads[1].exceptions
+        self.assertTrue(off)
+        self.assertEqual(ordered(on), ordered(off))
+        self.assertIn("ORPHAN_APM_DOG_TAG", {r["anomaly_code"] for r in on})
+        for step in range(STEPS):
+            with self.subTest(step=step):
+                raised = self.live_reads[step].exceptions
+                self.assertEqual(ordered(raised), ordered(self.model_reads[step].exceptions))
+                self.assertFalse([r for r in raised if " on bucket-" in str(r["canonical_name"])])
+
+    def test_every_view_the_job_creates_answers_with_the_model_s_row_count(self) -> None:
+        for view in JOB_VIEWS:
+            with self.subTest(view=view):
+                self.assertEqual(
+                    self.live.count(self.live.schemas.gold, view), len(self.model.gold(view))
+                )
+
+    def test_every_measure_of_every_metric_view_answers_as_the_model_does(self) -> None:
+        model = self.model.measures()
+        compared = 0
+        for relation, metric in canonical_metric_views(self.live.catalog, self.live.schemas):
+            names = [measure.name for measure in metric.measures]
+            with self.subTest(metric_view=relation.name):
+                answered = self.live.measures(relation.name, names)
+                self.assertEqual(sorted(answered), sorted(names))
+                for name in names:
+                    expected = model.get(f"{metric.name}.{name}")
+                    # A measure made of other measures is evaluated on the warehouse
+                    # only: the model has no metric views.
+                    if f"{metric.name}.{name}" not in model:
+                        continue
+                    compared += 1
+                    got = answered[name]
+                    if expected is None or got is None:
+                        self.assertEqual(got, as_answered(expected), name)
+                    else:
+                        self.assertAlmostEqual(float(got), float(expected), places=4, msg=name)
+        self.assertGreater(compared, 20)
 
 
 def update_state(answer: Dict[str, Any]) -> str:

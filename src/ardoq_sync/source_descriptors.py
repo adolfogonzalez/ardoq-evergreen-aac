@@ -145,6 +145,12 @@ WORKSPACES: Tuple[Workspace, ...] = (
         "Product Reference Architectures",
         "Product reference",
     ),
+    Workspace(
+        "architecture_scorecard",
+        "ARCHITECTURE_SCORECARD_ARDOQ_WORKSPACE_ID",
+        "Architecture Scorecards",
+        "Architecture scorecards",
+    ),
 )
 
 # In the order the API lists them.
@@ -245,6 +251,15 @@ SOURCES: Tuple[Source, ...] = (
         "Product Reference Architectures",
         "reference_architecture",
         "connector.product_reference.enabled",
+        canonical=False,
+    ),
+    Source(
+        "ArchitectureScorecard",
+        "architecture_scorecard",
+        "architecture_scorecard",
+        "Architecture Scorecards",
+        "architecture_scoring",
+        "connector.architecture_scorecard.enabled",
         canonical=False,
     ),
     Source(

@@ -2876,7 +2876,11 @@ class TestComplianceAndFindings(unittest.TestCase):
                     "last_rotation_at": None if rotated is None else str(rotated),
                     "rotation_compliance_status": row["rotation_compliance_status"],
                     "days_since_last_rotation": row["days_since_last_rotation"],
+                    # Whether the view holds the application to an interval,
+                    # which the scorecard reads (ADR 0050).
+                    posture.IN_ROTATION_SCOPE: row["in_rotation_scope"],
                 }
+                self.assertIsInstance(row["in_rotation_scope"], bool)
                 self.assertEqual(
                     dict(summaries[tag]), {k: v for k, v in expected.items() if v is not None}
                 )

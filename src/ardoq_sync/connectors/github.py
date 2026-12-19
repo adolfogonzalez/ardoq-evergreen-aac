@@ -55,6 +55,8 @@ def _is_valid_full_name(full_name: str) -> bool:
 
 
 _SEVERITY_ORDER = ("low", "medium", "high", "critical")
+# The fields a repository carries only when the alerts were read.
+ALERT_FIELDS = ("dependabot_open_alerts", "dependabot_highest_severity")
 # Primary languages of repositories that may hold a package.json. Reading it from
 # any other repository is a request that almost always returns 404. No language
 # means GitHub could not tell, so the file is read.
@@ -98,6 +100,7 @@ class GitHubConnector(SourceConnector):
         self.org_name = org_name
         self.base_url = GITHUB_API_BASE_URL
         self._alerts_available = False
+        self._alerts_wanted = False
         # The connector's session is the calling thread's; each pooled worker reads
         # through one configured like it (TLS, proxy, headers), never through it.
         self._sessions = PerThreadSession(session, PostRetry.NEVER)
@@ -245,9 +248,13 @@ class GitHubConnector(SourceConnector):
 
     @staticmethod
     def _alert_summary(alerts: List[Dict[str, Any]]) -> Dict[str, Any]:
-        """CVE IDs for threat-intel enrichment, plus count and highest severity fields."""
+        """CVE IDs for threat-intel enrichment, plus count and highest severity fields.
+        The highest severity is empty when no alert is open, and left out when an
+        open alert has a severity this code does not know: the highest of the rest
+        would understate it."""
         cves: List[str] = []
         highest = -1
+        recognised = True
         for alert in alerts:
             advisory: Dict[str, Any] = alert.get("security_advisory") or {}
             cve_id = advisory.get("cve_id")
@@ -259,15 +266,15 @@ class GitHubConnector(SourceConnector):
             ):
                 cves.append(cve_id)
             severity = (alert.get("security_vulnerability") or EMPTY_OBJECT).get("severity")
-            if severity in _SEVERITY_ORDER:
-                highest = max(highest, _SEVERITY_ORDER.index(severity))
-        return {
-            "cves": cves,
-            "fields": {
-                "dependabot_open_alerts": len(alerts),
-                "dependabot_highest_severity": _SEVERITY_ORDER[highest] if highest >= 0 else "",
-            },
-        }
+            known = severity.strip().lower() if isinstance(severity, str) else ""
+            if known in _SEVERITY_ORDER:
+                highest = max(highest, _SEVERITY_ORDER.index(known))
+            else:
+                recognised = False
+        fields: Dict[str, Any] = {"dependabot_open_alerts": len(alerts)}
+        if recognised:
+            fields["dependabot_highest_severity"] = _SEVERITY_ORDER[highest] if highest >= 0 else ""
+        return {"cves": cves, "fields": fields}
 
     def _fetch_contributor_nodes(self, repo: Dict[str, Any], repo_id: str) -> List[ResourceNode]:
         """The repository's contributors, or none for an empty repository (204) or one
@@ -417,6 +424,14 @@ class GitHubConnector(SourceConnector):
         contributors = self._fetch_contributor_nodes(repo, repo_id)
         return deps, contributors
 
+    def unloaded_inputs(self) -> Tuple[str, ...]:
+        """The fields the last read was asked for and could not load: the alert
+        fields, when the alerts are switched on and could not all be read. What
+        is derived from every source's fields waits for a run that loads them."""
+        if self._alerts_wanted and not self._alerts_available:
+            return ALERT_FIELDS
+        return ()
+
     def fetch_resource_tree(self) -> List[ResourceNode]:
         self._log.info("Fetching GitHub data for organization '%s'.", self.org_name)
 
@@ -424,6 +439,7 @@ class GitHubConnector(SourceConnector):
         alerts_enabled = self._flags is not None and self._flags.is_enabled(
             FF_FEATURE_GITHUB_DEPENDABOT_ALERTS, default=False
         )
+        self._alerts_wanted = alerts_enabled
         alerts_by_repo = self._fetch_open_alerts() if alerts_enabled else {}
         alerts_loaded = alerts_enabled and self._alerts_available
         nodes: List[ResourceNode] = [

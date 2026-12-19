@@ -229,6 +229,7 @@ class TestReadinessParameters(BootstrapCase):
                     "identity",
                     "findings",
                     "exposure",
+                    "scorecard",
                     "ham",
                 ]
             },

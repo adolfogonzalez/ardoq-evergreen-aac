@@ -18,7 +18,9 @@ from typing import (
     Tuple,
 )
 
+from ardoq_sync.architecture.scorecard_fields import SOURCE_NAME as SCORECARD_SOURCE
 from ardoq_sync.config import Config
+from ardoq_sync.connectors.architecture_scorecard import ScorecardRows, read_model_rows
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.intel.enricher import ThreatIntelEnricher
@@ -215,8 +217,20 @@ class SyncHandoffPublisher:
     def connector_for(self, source_name: str) -> Optional[SourceConnector]:
         return next((c for c in self._state.connectors if c.source_name == source_name), None)
 
-    def publish_read_model(self, results: Optional[List[Dict[str, Any]]] = None) -> None:
-        """The API's read model: this run's results, environments and new evidence."""
+    def scorecard_rows(self) -> Optional[ScorecardRows]:
+        """The read model's rows of the scorecards this run pushed; None when it
+        pushed none. Taken before the run lets its trees go: the read model is
+        published after that."""
+        scorecards = self._state.pushed_trees.get(SCORECARD_SOURCE)
+        return None if scorecards is None else read_model_rows(scorecards)
+
+    def publish_read_model(
+        self,
+        results: Optional[List[Dict[str, Any]]] = None,
+        scorecards: Optional[ScorecardRows] = None,
+    ) -> None:
+        """The API's read model: this run's results, the ``scorecards`` it pushed,
+        environments and new evidence."""
         if self._state.read_model is None or self._state.run_id is None:
             return
         if not self._state.discovery_failures:
@@ -229,6 +243,11 @@ class SyncHandoffPublisher:
             self._state.read_model.publish_run_results(
                 self._state.run_id, self._state.request_id, results
             )
+            # A run that pushed no scorecard tree, because the scorecards are off
+            # or a source was not read whole, leaves those of the last one that did.
+            # One that pushed a tree with no application in it publishes that.
+            if scorecards is not None:
+                self._state.read_model.publish_scorecards(self._state.run_id, *scorecards)
         self._state.read_model.publish_environments(self._state.ardoq.environment_statuses())
         self._state.read_model.publish_evidence()
 

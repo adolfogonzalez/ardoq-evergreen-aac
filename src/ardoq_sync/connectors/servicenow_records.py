@@ -584,7 +584,9 @@ def finops_rollup(rows: Iterable[Mapping[str, Optional[str]]]) -> Dict[str, Dict
     """Per target (a CI's sys_id, an APMnnnnn or a TRMPnnnnn), the latest fiscal
     period's actual and budget cost, summed when every row of it names the same
     currency. A row whose period is not one adds nothing; nor do amounts that are not
-    numbers."""
+    numbers. A cost is written only when every row of the period gives a usable
+    amount for it: an amount nobody recorded is not a cost of zero, and a sum of
+    the rows that did record one would understate the period."""
     latest: Dict[str, Tuple[Tuple[int, int, str], List[Mapping[str, Optional[str]]]]] = {}
     for row in rows:
         order = fiscal_period_order(row.get("fiscal_period"))
@@ -610,8 +612,10 @@ def finops_rollup(rows: Iterable[Mapping[str, Optional[str]]]) -> Dict[str, Dict
                 ("tbm_actual_cost", "actual_cost"),
                 ("tbm_budget_cost", "budget_cost"),
             ):
-                total = sum((_amount(row.get(column)) for row in period_rows), Decimal(0))
-                fields[name] = float(total.quantize(_AMOUNT_QUANTUM))
+                amounts = [_amount(row.get(column)) for row in period_rows]
+                usable = [amount for amount in amounts if amount is not None]
+                if usable and len(usable) == len(amounts):
+                    fields[name] = float(sum(usable, Decimal(0)).quantize(_AMOUNT_QUANTUM))
         summary[target] = fields
     return summary
 
@@ -622,14 +626,17 @@ _AMOUNT_QUANTUM = Decimal("0.0001")
 _AMOUNT_LIMIT = Decimal(10) ** 15
 
 
-def _amount(value: Optional[str]) -> Decimal:
+def _amount(value: Optional[str]) -> Optional[Decimal]:
+    """The amount ``value`` gives, or None when it gives none that can be used."""
+    if not value or not value.strip():
+        return None
     try:
-        amount = Decimal(value.strip()) if value else Decimal(0)
+        amount = Decimal(value.strip())
     except InvalidOperation:
-        return Decimal(0)
+        return None
     # An amount DECIMAL(19,4) cannot hold is as unusable as one that is not a number.
     # copy_abs, not abs(): abs() rounds in the context and overflows on 1e999999999.
-    return amount if amount.is_finite() and amount.copy_abs() < _AMOUNT_LIMIT else Decimal(0)
+    return amount if amount.is_finite() and amount.copy_abs() < _AMOUNT_LIMIT else None
 
 
 def product_technologies(fields: Mapping[str, Any]) -> List[Dict[str, str]]:
@@ -694,7 +701,7 @@ def amount_of(record: Mapping[str, Any], names: Iterable[str]) -> Optional[Decim
     can keep, to four places; anything else is no amount."""
     for name in names:
         amount = _amount(value_of(record, name))
-        if amount > 0:
+        if amount is not None and amount > 0:
             return amount.quantize(_AMOUNT_QUANTUM)
     return None
 

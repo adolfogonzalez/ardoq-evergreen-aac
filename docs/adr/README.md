@@ -55,6 +55,7 @@ decision supersedes an earlier one rather than editing it.
 | [0047](0047-entra-id-identity-and-access-as-metadata.md) | Read Microsoft Entra ID identity and access as metadata: app registrations, service principals, credential dates, permissions and Conditional Access coverage | Accepted |
 | [0048](0048-cloud-security-findings-on-the-resources-they-name.md) | Read each cloud's security findings onto the resources they name | Accepted |
 | [0049](0049-network-exposure-from-the-cloud-inventories.md) | Read whether the internet reaches a cloud resource from the inventories the connectors already read | Accepted |
+| [0050](0050-architecture-scorecards-from-one-rules-file.md) | Score each application against the Well-Architected pillars and the cyber resiliency objectives from one rules file | Accepted |
 
 New records copy the structure of 0001 and take the next number. A correction
 that does not change a decision is added as a dated note at the end of the

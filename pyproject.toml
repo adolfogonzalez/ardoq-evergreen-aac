@@ -122,6 +122,7 @@ ardoq_sync = [
     "declared_sources/*.json",
     "cmdb_first/*.json",
     "security_findings/*.json",
+    "architecture/scorecard_rules.json",
 ]
 
 [tool.pytest.ini_options]

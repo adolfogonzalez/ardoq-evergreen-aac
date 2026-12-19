@@ -17,6 +17,7 @@ from typing import Dict, Sequence, Tuple
 
 import ardoq_sync.architecture.ardoq_business_architecture as business
 import ardoq_sync.architecture.network_exposure_catalogue as exposure
+import ardoq_sync.architecture.scorecard_use_cases as scorecards
 import ardoq_sync.security_findings.catalog as security_findings
 from ardoq_sync.cmdb_first.attributes import (
     CMDB_BROADCASTS,
@@ -54,6 +55,8 @@ IDENTITY = PRODUCT_IDENTITY
 FINDINGS = security_findings.PRODUCT
 # And network exposure (ADR 0049).
 EXPOSURE = exposure.EXPOSURE_PRODUCT
+# And so are the architecture scorecards (ADR 0050).
+SCORECARD = scorecards.PRODUCT
 SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     HAM,
     SAM,
@@ -64,6 +67,7 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     IDENTITY,
     FINDINGS,
     EXPOSURE,
+    SCORECARD,
 )
 
 # Answered by people in Ardoq surveys; the sync never writes them.
@@ -309,6 +313,7 @@ REPORTS: Tuple[Report, ...] = (
     *(Report(*row, (BUSINESS,)) for row in business.REPORTS),
     # What Entra ID says of the identities applications sign in with (ADR 0047).
     *(Report(*row, (IDENTITY,)) for row in ENTRA_REPORTS),
+    *(Report(*row, (SCORECARD,)) for row in scorecards.REPORTS),
 )
 
 _REPORT_COLUMNS: Dict[str, Tuple[str, ...]] = {report.name: report.columns for report in REPORTS}
@@ -566,6 +571,15 @@ USE_CASES: Tuple[UseCase, ...] = (
         products=(EXPOSURE,),
         more_reports=tuple(report[0] for report in exposure.NETWORK_EXPOSURE_REPORTS[1:]),
     ),
+    _use_case(
+        scorecards.USE_CASE_NUMBER,
+        scorecards.USE_CASE.name,
+        scorecards.USE_CASE.solution,
+        (ARB, CTO, CISO, CFO),
+        *scorecards.USE_CASE[2:5],
+        (SCORECARD,),
+        scorecards.USE_CASE.more_reports,
+    ),
 )
 
 SURVEYS: Tuple[Survey, ...] = (
@@ -813,6 +827,10 @@ VIEWPOINTS: Tuple[Viewpoint, ...] = (
     *(Viewpoint(*row, (CMDB,)) for row in CMDB_VIEWPOINTS),
     # An application's identities and what each may reach (ADR 0047).
     *(Viewpoint(*row) for row in ENTRA_VIEWPOINTS),
+    *(
+        Viewpoint(v.name, scorecards.USE_CASE_ID, *v[1:], (SCORECARD,))
+        for v in scorecards.VIEWPOINTS
+    ),
     Viewpoint(
         "Threat Exposure",
         "UC-10",
@@ -837,7 +855,7 @@ VIEWPOINTS: Tuple[Viewpoint, ...] = (
     *(Viewpoint(*viewpoint) for viewpoint in exposure.NETWORK_EXPOSURE_VIEWPOINTS),
 )
 
-DASHBOARDS: Tuple[Dashboard, ...] = (
+_DASHBOARDS: Tuple[Dashboard, ...] = (
     Dashboard(
         "Architecture Review Board",
         ARB,
@@ -939,6 +957,22 @@ DASHBOARDS: Tuple[Dashboard, ...] = (
         ),
     ),
 )
+
+
+def _with_scorecards(dashboard: Dashboard) -> Dashboard:
+    """``dashboard`` with the scorecards' use case and charts, where it takes any."""
+    rows = scorecards.DASHBOARD_WIDGETS.get(dashboard.name, ())
+    if not rows:
+        return dashboard
+    return Dashboard(
+        dashboard.name,
+        dashboard.audience,
+        (*dashboard.use_cases, scorecards.USE_CASE_ID),
+        (*dashboard.widgets, *(Widget(*row) for row in rows)),
+    )
+
+
+DASHBOARDS: Tuple[Dashboard, ...] = tuple(_with_scorecards(d) for d in _DASHBOARDS)
 
 USE_CASE_IDS: Tuple[str, ...] = tuple(use_case.id for use_case in USE_CASES)
 

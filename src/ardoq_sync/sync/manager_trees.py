@@ -17,8 +17,10 @@ from ardoq_sync.architecture.technology_products import enrich_resource_nodes
 from ardoq_sync.cmdb_first.elements import DataElements
 from ardoq_sync.cmdb_first.elements import load as load_data_elements
 from ardoq_sync.connectors.architecture_as_code import ArchitectureAsCodeConnector
+from ardoq_sync.connectors.architecture_scorecard import ArchitectureScorecardConnector
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.product_reference import ProductReferenceConnector
+from ardoq_sync.default_registries import ROTATION_POSTURE
 from ardoq_sync.intel.enricher import THREAT_INTEL_SOURCE
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.security_findings.attach import findings_read_whole
@@ -43,7 +45,7 @@ from ardoq_sync.sync.manager_handoff import (
     SyncRunState,
 )
 from ardoq_sync.sync.posture import SERVICENOW_SOURCE, ArchitectureRun, stamp_posture
-from ardoq_sync.sync.rotation_posture import stamp_rotation_posture
+from ardoq_sync.sync.rotation_posture import ROTATION_INPUT, stamp_rotation_posture
 from ardoq_sync.sync.run_records import (
     canonical_records,
     link_view,
@@ -65,6 +67,7 @@ from ardoq_sync.sync.terraform_links import (
     stamp_managed_by_code,
 )
 from ardoq_sync.sync.threat_engine import CLOUD_SOURCES, ThreatMatch
+from ardoq_sync.sync.unity_catalog import run_started_at
 from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_SERVICENOW,
     FF_FEATURE_ALIGNER_ORPHAN_DELETION,
@@ -89,6 +92,9 @@ class TreeSyncRunner:
         # What this run's HCP Terraform tree says is managed by code; None when it
         # was not read, and then no resource says whether code manages it.
         self._managed: Optional[ManagedByCode] = None
+        # The sources this run read whole that have no tree to push: one that
+        # holds nothing, and one whose records reach Ardoq as a flat catalogue.
+        self._whole_without_tree: Set[str] = set()
         # With the CMDB first (ADR 0045): the map of data elements, the discovery
         # sources' trees as they were read whole ahead of the push, the
         # configuration items judged against them, the sources whose read ahead
@@ -114,6 +120,7 @@ class TreeSyncRunner:
         self._state.node_quality = {}
         self._state.unresolved_links = 0
         self._state.pushed_trees = {}
+        self._whole_without_tree = set()
         if self._state.rotation_posture is not None:
             self._state.rotation_posture.start_run()
         self._state.runtime_index = RuntimeResourceIndex()
@@ -125,10 +132,12 @@ class TreeSyncRunner:
         # records the CMDB holds this run (ADR 0031). The product reference goes
         # after them all: it is built from every tree pushed before it (ADR 0037).
         # HCP Terraform goes after the providers: each resource it manages says
-        # whether their inventories hold it (ADR 0042).
+        # whether their inventories hold it (ADR 0042). The scorecards go last of
+        # all: they are read from every tree as it was pushed (ADR 0050).
         ordered = sorted(
             self._state.connectors,
             key=lambda c: (
+                isinstance(c, ArchitectureScorecardConnector),
                 isinstance(c, ProductReferenceConnector),
                 isinstance(c, ArchitectureAsCodeConnector),
                 c.source_name == TERRAFORM_SOURCE,
@@ -149,6 +158,10 @@ class TreeSyncRunner:
             if isinstance(connector, ProductReferenceConnector) and self._reference_is_partial(
                 connector
             ):
+                continue
+            if isinstance(
+                connector, ArchitectureScorecardConnector
+            ) and self._scorecards_are_partial(connector):
                 continue
             if connector.source_name in self._unread:
                 # Its read ahead of the push failed and was recorded then.
@@ -379,6 +392,7 @@ class TreeSyncRunner:
                 c.source_name
                 for c in self._state.connectors + self._state.excluded
                 if hasattr(c, "fetch_resource_tree")
+                and not isinstance(c, ArchitectureScorecardConnector)
             ]
         )
         if not missing:
@@ -390,6 +404,68 @@ class TreeSyncRunner:
             sanitize_for_log(", ".join(missing)),
         )
         return True
+
+    def _scorecards_are_partial(self, scorecards: ArchitectureScorecardConnector) -> bool:
+        """Hands the scorecards the trees this run pushed, and says whether a source
+        with a tree, in this run or left out of it, is not among them. A scorecard
+        read from part of the inventory would show failures as fixed, so Ardoq
+        keeps the scorecards it had."""
+        # A source read whole that has no tree was handed over too: it has no
+        # resource to score, and waiting for a tree it will never have would
+        # keep the scorecards from ever being built.
+        whole = {source: () for source in self._whole_without_tree}
+        started = run_started_at(self._state.run_id or "")
+        scorecards.take_trees(
+            {**whole, **self._state.pushed_trees},
+            f"{started:%Y-%m-%dT%H:%M:%SZ}" if started else "",
+        )
+        missing = scorecards.unscored(
+            [
+                c.source_name
+                for c in self._state.connectors + self._state.excluded
+                if hasattr(c, "fetch_resource_tree")
+            ]
+        )
+        # A field a rule reads that could not be given this run is absent, which
+        # reads as not assessed: the finding it held would go and the score rise.
+        unsettled = (
+            [] if missing else scorecards.unsettled(self._unloaded_inputs(), ROTATION_POSTURE)
+        )
+        if not missing and not unsettled:
+            return False
+        # Nothing is built from them this run, so they are not held on to.
+        scorecards.release_run_data()
+        self._state.withheld_this_run.add(scorecards.source_name)
+        if missing:
+            self._state.log.warning(
+                "[%s] Not built this run: the tree of %s was not pushed whole; what Ardoq "
+                "holds is kept.",
+                scorecards.source_name,
+                sanitize_for_log(", ".join(missing)),
+            )
+        else:
+            self._state.log.warning(
+                "[%s] Not built this run: %s could not be read, and a rule reads it; what "
+                "Ardoq holds is kept.",
+                scorecards.source_name,
+                sanitize_for_log(", ".join(unsettled)),
+            )
+        return True
+
+    def _unloaded_inputs(self) -> Dict[str, Sequence[str]]:
+        """What each source of this run says it was asked for and did not load."""
+        unloaded: Dict[str, Sequence[str]] = {}
+        for connector in self._state.connectors:
+            report: Optional[Callable[[], Sequence[str]]] = getattr(
+                connector, "unloaded_inputs", None
+            )
+            names = tuple(report()) if report is not None else ()
+            if names:
+                unloaded[connector.source_name] = names
+        rotation = self._state.rotation_posture
+        if rotation is not None and rotation.unloaded_inputs():
+            unloaded[ROTATION_INPUT] = rotation.unloaded_inputs()
+        return unloaded
 
     def _observe(self, source: str, nodes: Sequence[ResourceNode]) -> None:
         if self._reference is not None:
@@ -418,8 +494,10 @@ class TreeSyncRunner:
                 # The source's records reach Ardoq as a flat catalogue instead.
                 if held_back:
                     self._state.withheld_this_run.add(source)
-                elif self._state.flags.is_enabled(FF_FEATURE_MODEL_ALIGNER, default=True):
-                    self._align(aligner, ws_id, source, nodes)
+                else:
+                    self._whole_without_tree.add(source)
+                    if self._state.flags.is_enabled(FF_FEATURE_MODEL_ALIGNER, default=True):
+                        self._align(aligner, ws_id, source, nodes)
                 return
             absent = False
             if held_back:
@@ -439,6 +517,7 @@ class TreeSyncRunner:
                 # It had nothing in Ardoq and has nothing now: an empty read is whole.
                 self._keep_as_read(connector, [])
                 self._observe(source, [])
+                self._whole_without_tree.add(source)
                 if source == SERVICENOW_SOURCE:
                     self._state.runtime_index.add_inventory([])
                 return
@@ -564,7 +643,9 @@ class TreeSyncRunner:
         self._state.store.write_source_raw(f"{source}_tree", records)
         # The product reference is built from the other trees; the canonical model
         # holds those, and a second copy of their products would count them twice.
-        if isinstance(connector, ProductReferenceConnector):
+        # A scorecard is a statement about an application, not a part of the estate
+        # (ADR 0050).
+        if isinstance(connector, (ProductReferenceConnector, ArchitectureScorecardConnector)):
             return
         if self._state.canonical is not None:
             self._handoff.keep_canonical(source, records)

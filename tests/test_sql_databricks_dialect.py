@@ -376,11 +376,11 @@ class TestReadModelAndEvidence(DialectTestCase):
                     values = [run if name == "run_id" else f"{name}-{run}" for name, _ in columns]
                     marks = ", ".join("?" for _ in columns)
                     connection.execute(f"INSERT INTO t VALUES ({marks})", values)  # noqa: S608
-                cursor = connection.execute(read_model._view(table, '"t"'))
+                cursor = connection.execute(read_model._view(table, '"t"', '"t"'))
                 selected = [d[0] for d in cursor.description]
                 rows = cursor.fetchall()
                 self.assertEqual(selected, [n for n, _ in columns if n != "published_at"])
-                expected = 1 if table == read_model.TABLE_ENABLED_SOURCES else 2
+                expected = 1 if table in read_model._NEWEST_RUN_OF else 2
                 self.assertEqual(len(rows), expected)
 
     def test_the_platform_metric_view_parses(self) -> None:

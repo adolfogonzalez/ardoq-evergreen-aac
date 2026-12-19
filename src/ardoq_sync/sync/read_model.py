@@ -35,6 +35,7 @@ from typing import (
     Tuple,
 )
 
+from ardoq_sync.architecture import scorecard_fields
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.evidence import EvidenceError, verify_envelope
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient, validate_schema_name
@@ -78,6 +79,9 @@ TABLE_EVIDENCE = "evidence"
 TABLE_RUN_RESULTS = "sync_run_results"
 TABLE_ENVIRONMENTS = "environments"
 TABLE_ENABLED_SOURCES = "enabled_sources"
+# Each application's architecture scorecard and the rules it fails (ADR 0050).
+TABLE_SCORECARDS = scorecard_fields.READ_MODEL_SCORECARDS
+TABLE_SCORECARD_FINDINGS = scorecard_fields.READ_MODEL_FINDINGS
 # The categories the canonical job writes and signs with its own key, named here as
 # the sync never imports the canonical model: only that key makes one ``signed``.
 CANONICAL_EVIDENCE_CATEGORIES = frozenset({"canonical_data_quality", "site_rotation"})
@@ -89,6 +93,8 @@ VIEW_EVIDENCE = "v_evidence"
 VIEW_RUN_RESULTS = "v_sync_run_results"
 VIEW_ENVIRONMENTS = "v_environments"
 VIEW_ENABLED_SOURCES = "v_enabled_sources"
+VIEW_SCORECARDS = scorecard_fields.READ_MODEL_SCORECARDS_VIEW
+VIEW_SCORECARD_FINDINGS = scorecard_fields.READ_MODEL_FINDINGS_VIEW
 VOLUMES_PREFIX = "/Volumes/"
 # Evidence is matched on its ID, so re-reading a day of files costs nothing extra
 # and catches files written while an earlier publish was running.
@@ -156,13 +162,33 @@ _KEYS = {
     TABLE_RUN_RESULTS: ("run_id", "source_id"),
     TABLE_ENVIRONMENTS: ("env_id",),
     TABLE_ENABLED_SOURCES: ("run_id", "source_id"),
+    TABLE_SCORECARDS: ("run_id", scorecard_fields.APPLICATION),
+    TABLE_SCORECARD_FINDINGS: ("run_id", scorecard_fields.APPLICATION, scorecard_fields.RULE_ID),
 }
+# Append-only tables whose view shows the newest run, and the table that says
+# which run that is. A run in which every application passes writes scorecards
+# and no finding, so the findings follow the scorecards' newest run: by their
+# own they would go on showing the failures of an earlier one.
+_NEWEST_RUN_OF: Mapping[str, str] = {
+    TABLE_ENABLED_SOURCES: TABLE_ENABLED_SOURCES,
+    TABLE_SCORECARDS: TABLE_SCORECARDS,
+    TABLE_SCORECARD_FINDINGS: TABLE_SCORECARDS,
+}
+# Created by the first run that publishes scorecards, and by no other: a
+# deployment that never turns them on holds neither table, and a failure to
+# create them fails the scorecards' publish alone.
+SCORECARD_TABLES: Tuple[str, ...] = (TABLE_SCORECARD_FINDINGS, TABLE_SCORECARDS)
 TABLES: Mapping[str, Tuple[Columns, str]] = {
     TABLE_BACKUPS: (BACKUP_COLUMNS, VIEW_BACKUPS),
     TABLE_EVIDENCE: (EVIDENCE_COLUMNS, VIEW_EVIDENCE),
     TABLE_RUN_RESULTS: (RUN_RESULT_COLUMNS, VIEW_RUN_RESULTS),
     TABLE_ENVIRONMENTS: (ENVIRONMENT_COLUMNS, VIEW_ENVIRONMENTS),
     TABLE_ENABLED_SOURCES: (ENABLED_SOURCE_COLUMNS, VIEW_ENABLED_SOURCES),
+    TABLE_SCORECARDS: (scorecard_fields.READ_MODEL_SCORECARD_COLUMNS, VIEW_SCORECARDS),
+    TABLE_SCORECARD_FINDINGS: (
+        scorecard_fields.READ_MODEL_FINDING_COLUMNS,
+        VIEW_SCORECARD_FINDINGS,
+    ),
 }
 _TABLE_COMMENT = "COMMENT 'Written by ardoq-sync. Query the v_ views instead.'"
 
@@ -175,6 +201,15 @@ VIEW_COMMENTS: Mapping[str, str] = {
     VIEW_RUN_RESULTS: "One row per source per sync run: what it extracted, changed and deleted.",
     VIEW_ENVIRONMENTS: "Each Ardoq environment as the latest push saw it.",
     VIEW_ENABLED_SOURCES: "The sources the newest sync run enabled.",
+    VIEW_SCORECARDS: (
+        "The score of each application against the Azure Well-Architected Framework pillars and "
+        "the NIST SP 800-160 Vol. 2 cyber resiliency objectives, as the newest run that "
+        "scored them saw it. Evidence from the inventory, not a certification."
+    ),
+    VIEW_SCORECARD_FINDINGS: (
+        "Each rule an application fails in the newest run that scored them, with its "
+        "pillar, its cyber resiliency technique and what to change."
+    ),
 }
 
 
@@ -223,13 +258,25 @@ def _merge(table: str) -> str:
     return f"{statement}WHEN NOT MATCHED THEN INSERT ({col_names}) VALUES ({col_values})"  # noqa: S608
 
 
-def _view(table: str, quoted_table: str) -> str:
+def _view(table: str, quoted_table: str, quoted_newest: Optional[str] = None) -> str:
+    """The view's query. ``quoted_newest`` names the table whose newest run the
+    view follows, for a caller whose tables are not in one schema; left out, it
+    is the table itself or its neighbour in the same schema."""
     columns, _ = TABLES[table]
     names = ", ".join(n for n, _ in columns if n != "published_at")
     query = f"SELECT {names} FROM {quoted_table}"  # noqa: S608
-    if table == TABLE_ENABLED_SOURCES:
+    newest = _NEWEST_RUN_OF.get(table)
+    if newest is not None:
         # Run IDs start with the run's UTC start time, so the greatest is the newest run.
-        query += f" WHERE run_id = (SELECT max(run_id) FROM {quoted_table})"  # noqa: S608
+        if quoted_newest is None and newest == table:
+            quoted_newest = quoted_table
+        elif quoted_newest is None:
+            # The table that names it is in the same schema as this one.
+            quoted_newest = f"{quoted_table.rsplit('.', 1)[0]}.`{newest}`"
+        query += f" WHERE run_id = (SELECT max(run_id) FROM {quoted_newest})"  # noqa: S608
+    if table == TABLE_SCORECARDS:
+        # The row of a run that found nothing to score names no application.
+        query += f" AND {scorecard_fields.APPLICATION} <> ''"
     return query
 
 
@@ -238,7 +285,7 @@ def view_semantics(table: str) -> Semantics:
     return semantics_for(
         VIEW_COMMENTS[view],
         [n for n, _ in columns if n != "published_at"],
-        READ_SURFACE_COLUMN_COMMENTS,
+        {**READ_SURFACE_COLUMN_COMMENTS, **scorecard_fields.READ_MODEL_COLUMN_COMMENTS},
     )
 
 
@@ -332,7 +379,7 @@ def platform_sync_slo(catalog: str, schema: str) -> MetricView:
             ),
             Measure(
                 "breaker_trip_rate",
-                "MEASURE(breaker_trips) / MEASURE(source_runs)",
+                "try_divide(MEASURE(breaker_trips), MEASURE(source_runs))",
                 "Share of source runs whose deletion breaker tripped.",
                 "Breaker Trip Rate",
                 measures=("breaker_trips", "source_runs"),
@@ -386,6 +433,7 @@ class ReadModelPublisher:
         self._canonical_keys = tuple(key for key in canonical_signing_keys if key)
         self._evidence_stores = (store, *evidence_stores)
         self._objects_ready = False
+        self._scorecard_objects_ready = False
 
     def _name(self, obj: str) -> str:
         return f"{self.schema_name}.{obj}"
@@ -405,11 +453,9 @@ class ReadModelPublisher:
         if self._objects_ready:
             return
         catalog, schema = self.schema_name.split(".")
-        for table, (columns, view) in TABLES.items():
-            self._client.execute(_create_table(table), {"table": self._name(table)})
-            evolve_table(self._client, catalog, schema, table, columns)
-            query = _view(table, self._quoted(table))
-            self._semantics.refresh_view(self._relation(view), query, view_semantics(table))
+        for table in TABLES:
+            if table not in SCORECARD_TABLES:
+                self._ensure_table(table)
         evidence = self._quoted(TABLE_EVIDENCE)
         for typed in EVIDENCE_VIEWS:
             self._semantics.refresh_view(
@@ -422,6 +468,23 @@ class ReadModelPublisher:
             platform_sync_slo(catalog, schema),
         )
         self._objects_ready = True
+
+    def _ensure_table(self, table: str) -> None:
+        catalog, schema = self.schema_name.split(".")
+        columns, view = TABLES[table]
+        self._client.execute(_create_table(table), {"table": self._name(table)})
+        evolve_table(self._client, catalog, schema, table, columns)
+        query = _view(table, self._quoted(table))
+        self._semantics.refresh_view(self._relation(view), query, view_semantics(table))
+
+    def _ensure_scorecard_objects(self) -> None:
+        """Creates the scorecard tables and views, the scorecards' first: the
+        findings' view reads the newest run from that table."""
+        if self._scorecard_objects_ready:
+            return
+        for table in reversed(SCORECARD_TABLES):
+            self._ensure_table(table)
+        self._scorecard_objects_ready = True
 
     def _publish(
         self,
@@ -464,6 +527,35 @@ class ReadModelPublisher:
         """Every source the run enabled, whether or not it published catalog items."""
         rows = [{"run_id": run_id, "source_id": source} for source in sorted(set(sources))]
         return self._publish(TABLE_ENABLED_SOURCES, rows)
+
+    def publish_scorecards(
+        self,
+        run_id: str,
+        scorecards: Iterable[Mapping[str, Any]],
+        findings: Iterable[Mapping[str, Any]],
+    ) -> int:
+        """The architecture scorecards a run pushed and the rules each fails; returns
+        how many rows were sent, or -1 when either table failed. The findings go
+        first and the scorecards only once they are in: the scorecards' newest run
+        is the one both views show, so a run whose findings were not written is
+        never shown as one with none. A run that scored no application writes one
+        row that names none: it read every source whole and found nothing to
+        score, so the views show nothing, where the scorecards of an earlier run
+        would be those of applications that are gone."""
+        sent = 0
+        cards = list(scorecards) or [
+            {scorecard_fields.APPLICATION: scorecard_fields.READ_MODEL_NO_APPLICATION}
+        ]
+        for table, rows in zip(SCORECARD_TABLES, (findings, cards), strict=True):
+            written = self._publish(
+                table,
+                [{"run_id": run_id, **row} for row in rows],
+                prepare=self._ensure_scorecard_objects,
+            )
+            if written < 0:
+                return -1
+            sent += written
+        return sent
 
     def publish_environments(self, statuses: Sequence["EnvironmentStatus"]) -> int:
         """Environments pushed in this process; a later push keeps an earlier last_push_at."""

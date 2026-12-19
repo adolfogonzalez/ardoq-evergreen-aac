@@ -7,11 +7,12 @@ loaded by the real tasks into DuckDB, and read back through the views' own SQL.
 import json
 import logging
 import unittest
-from datetime import date, timedelta
-from typing import Any, Dict, List, Optional, Sequence, cast
+from datetime import date, datetime, timedelta
+from typing import Any, Callable, Dict, List, Optional, Sequence, cast
 
 from _testsupport import FakeFlags, make_node
 from test_canonical_resolution_scenarios import SCHEMAS, START, Records, Scenario, run_id
+from test_canonical_servicenow import cloud, snow
 
 from ardoq_sync.canonical import security_findings_views as views
 from ardoq_sync.canonical.bronze_silver import BronzeSilverIngestor
@@ -27,6 +28,7 @@ from ardoq_sync.canonical.identity_resolution import IdentityResolver
 from ardoq_sync.canonical.identity_tables import CANONICAL_ENTITY_TABLE
 from ardoq_sync.canonical.layout import EXECUTION_SYNC, CanonicalSchemas
 from ardoq_sync.canonical.orchestrator import CanonicalPipelineOrchestrator, DerivedChain
+from ardoq_sync.canonical.site_rotation import SiteRotationLedger
 from ardoq_sync.canonical.statements import quoted
 from ardoq_sync.canonical.survivorship import CanonicalSurvivorship
 from ardoq_sync.canonical.tombstone import CanonicalTombstoneSynchronizer
@@ -96,6 +98,83 @@ def read_tree(
     return with_findings("aws", tree(buckets), flags, LOG, read, today=today)
 
 
+def gold_tasks(
+    client: SqlWarehouseClient,
+    store: DatabricksStore,
+    catalog: str,
+    schemas: CanonicalSchemas,
+    clock: Callable[[], datetime],
+    resolver: Optional[IdentityResolver] = None,
+) -> CanonicalPipelineOrchestrator:
+    """The five tasks with Task 5's views chained as the canonical job chains them
+    (``canonical_orchestrator``): the rotation ledger's, the findings views, then
+    data quality over both, and the metric views. On any warehouse and volume: the
+    stateful model here, a real warehouse in the live suite."""
+    ledger = SiteRotationLedger(client, catalog, schemas)
+    return CanonicalPipelineOrchestrator(
+        client,
+        store,
+        catalog,
+        schemas,
+        ingestor=BronzeSilverIngestor(client, store, catalog, schemas, clock=clock),
+        resolver=resolver
+        or IdentityResolver(
+            client,
+            store,
+            catalog,
+            schemas,
+            RegistryManager.DEFAULT_CANONICAL_MATCH_REGISTRY,
+            clock=clock,
+        ),
+        tombstones=CanonicalTombstoneSynchronizer(client, store, catalog, schemas, clock=clock),
+        survivorship=CanonicalSurvivorship(client, catalog, schemas, DEFAULTS, clock=clock),
+        gold=GoldReconciler(
+            client,
+            catalog,
+            schemas,
+            clock=clock,
+            metric_views=canonical_metric_views,
+            derived=DerivedChain(
+                ledger,
+                views.SecurityFindingsViews(catalog, schemas),
+                GoldDataQuality(client, catalog, schemas, rotation=True),
+            ),
+            ledger=ledger,
+        ),
+        execution=EXECUTION_SYNC,
+    )
+
+
+# What the live suite and its model run, step by step: the same estate first with
+# the findings off, then on, then after one finding closed and a bucket went. An
+# application and a workload it runs give the rotation views something to say.
+WORKLOAD_APPLICATION = "APM00007"
+STEPS = 3
+
+
+def step_batches(step: int) -> Dict[str, List[object]]:
+    workload = cloud(
+        "w1",
+        "i-w1",
+        dog_tag_apm=WORKLOAD_APPLICATION,
+        active_state="active",
+        hosting_site="eu-west-1",
+    )
+    application = snow(
+        "app-w1",
+        "BusinessApplication",
+        dog_tag_apm=WORKLOAD_APPLICATION,
+        csdm_class="Business Application",
+        application_criticality="TIER_1",
+    )
+    trees = {
+        0: read_tree((0, 1), WITH_A_LOW_ONE, flags=FakeFlags()),
+        1: read_tree((0, 1), WITH_A_LOW_ONE),
+        2: read_tree((0,), [finding(0, 0)], day=1),
+    }
+    return {"AWS": [*trees[step], workload], "ServiceNow": [application]}
+
+
 class FindingsScenario(Scenario):
     """The five tasks, with the findings views among Task 5's derived views."""
 
@@ -106,31 +185,7 @@ class FindingsScenario(Scenario):
         self.resolver = IdentityResolver(
             client, store, "arch", SCHEMAS, self.match_registry, clock=self.clock
         )
-        orchestrator = CanonicalPipelineOrchestrator(
-            client,
-            store,
-            "arch",
-            SCHEMAS,
-            ingestor=BronzeSilverIngestor(client, store, "arch", SCHEMAS, clock=self.clock),
-            resolver=self.resolver,
-            tombstones=CanonicalTombstoneSynchronizer(
-                client, store, "arch", SCHEMAS, clock=self.clock
-            ),
-            survivorship=CanonicalSurvivorship(client, "arch", SCHEMAS, DEFAULTS, clock=self.clock),
-            gold=GoldReconciler(
-                client,
-                "arch",
-                SCHEMAS,
-                clock=self.clock,
-                metric_views=canonical_metric_views,
-                # As the job chains them: the findings views, then data quality.
-                derived=DerivedChain(
-                    views.SecurityFindingsViews("arch", SCHEMAS),
-                    GoldDataQuality(client, "arch", SCHEMAS),
-                ),
-            ),
-            execution=EXECUTION_SYNC,
-        )
+        orchestrator = gold_tasks(client, store, "arch", SCHEMAS, self.clock, self.resolver)
         outcome = orchestrator.publish(run_id(run), batches, finops=finops)
         assert outcome.ok, outcome
 

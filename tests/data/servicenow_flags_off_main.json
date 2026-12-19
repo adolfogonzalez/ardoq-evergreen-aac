@@ -267,7 +267,6 @@
     "sys_class_name": "cmdb_ci_business_app",
     "sys_id": "a1",
     "tbm_actual_cost": 42.0,
-    "tbm_budget_cost": 0.0,
     "tbm_currency": "USD",
     "tbm_fiscal_period": "2026-11",
     "tbm_tower": "Application"

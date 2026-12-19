@@ -544,9 +544,10 @@ class SyncManager:
         self.handoff.record_data_quality_evidence()
         # Nothing after link reconciliation reads the pushed trees: they are let go
         # before the readiness check, which may wait on a slow environment.
+        scorecards = self.handoff.scorecard_rows()
         self._release_trees()
         self.handoff.record_ardoq_readiness()
-        self.handoff.publish_read_model(self.handoff.run_results(stale_items))
+        self.handoff.publish_read_model(self.handoff.run_results(stale_items), scorecards)
         self._release_run_data()
         with self.state.results_lock:
             failed = sorted(

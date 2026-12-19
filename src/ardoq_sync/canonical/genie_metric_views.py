@@ -99,7 +99,8 @@ def _column_dimension(column: str, display_name: str, synonyms: Tuple[str, ...] 
 def _rate(name: str, numerator: str, denominator: str, comment: str, display: str) -> Measure:
     return Measure(
         name,
-        f"MEASURE({numerator}) / MEASURE({denominator})",
+        # try_divide: a warehouse in ANSI mode refuses a division by a count of zero.
+        f"try_divide(MEASURE({numerator}), MEASURE({denominator}))",
         comment,
         display,
         measures=(numerator, denominator),
@@ -418,7 +419,7 @@ def finops_metric_view(catalog: str, schemas: CanonicalSchemas) -> Tuple[Relatio
         ),
         Measure(
             "unallocated_share",
-            "MEASURE(unallocated_spend) / MEASURE(actual_spend)",
+            "try_divide(MEASURE(unallocated_spend), MEASURE(actual_spend))",
             "Share of actual spend that is unallocated.",
             "Unallocated Share",
             measures=("unallocated_spend", "actual_spend"),

@@ -127,6 +127,17 @@ def ids_in(document: Any) -> List[str]:
 
 
 class TestMetricViews(unittest.TestCase):
+    def test_no_measure_divides_without_tolerating_a_divisor_of_zero(self) -> None:
+        # A SQL warehouse runs in ANSI mode: a rate over a view with no row, or a
+        # share of a spend of zero, would fail the whole query (DIVIDE_BY_ZERO).
+        rates = 0
+        for view in all_metric_views():
+            for measure in view.measures:
+                with self.subTest(view=view.name, measure=measure.name):
+                    self.assertNotRegex(measure.expr, r"\)\s*/")
+                rates += measure.expr.startswith("try_divide(")
+        self.assertGreater(rates, 5)
+
     def test_the_governed_views_are_declared(self) -> None:
         self.assertEqual(tuple(v.name for v in all_metric_views()), METRIC_VIEWS)
         sources: List[str] = []

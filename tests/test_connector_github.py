@@ -399,6 +399,43 @@ class TestDependabotAlerts(GitHubTestCase):
         self.assertEqual(r3.extra_fields["dependabot_open_alerts"], 0)
         self.assertEqual(r3.extra_fields["dependabot_highest_severity"], "")
 
+    def test_a_severity_is_read_whatever_its_case_and_left_out_when_unknown(self):
+        self.session.get.return_value = FakeResponse(
+            payload=[
+                alert("r1", "CVE-2021-0001", "LOW"),
+                alert("r1", "CVE-2021-0002", " High "),
+                alert("r2", "CVE-2021-0003", "critical"),
+                alert("r2", "CVE-2021-0004", "moderate"),
+            ]
+        )
+        nodes = self.tree_for([self.repo("r1"), self.repo("r2")])
+        self.assertEqual(
+            nodes["github-repo-acme/r1"].extra_fields["dependabot_highest_severity"], "high"
+        )
+        # One open alert of a severity this code does not know: the highest of
+        # the others would understate the repository, so none is written.
+        r2 = nodes["github-repo-acme/r2"].extra_fields
+        self.assertEqual(r2["dependabot_open_alerts"], 2)
+        self.assertNotIn("dependabot_highest_severity", r2)
+
+    def test_it_says_when_the_alerts_it_was_asked_for_were_not_loaded(self):
+        self.assertEqual(self.connector.unloaded_inputs(), ())
+        self.session.get.return_value = FakeResponse(payload=[])
+        self.tree_for([self.repo()])
+        self.assertEqual(self.connector.unloaded_inputs(), ())
+        self.session.get.return_value = FakeResponse(status_code=403)
+        with self.assertLogs("ardoq_sync.connectors.github", level="WARNING"):
+            nodes = self.tree_for([self.repo()])
+        self.assertNotIn("dependabot_open_alerts", nodes["github-repo-acme/r1"].extra_fields)
+        self.assertEqual(
+            self.connector.unloaded_inputs(),
+            ("dependabot_open_alerts", "dependabot_highest_severity"),
+        )
+        # Switched off, they were not asked for: nothing was left unloaded.
+        self.connector._flags = AlertFlags(False)
+        self.tree_for([self.repo()])
+        self.assertEqual(self.connector.unloaded_inputs(), ())
+
     def test_only_open_alerts_are_requested(self):
         self.session.get.return_value = FakeResponse(payload=[])
         self.tree_for([])

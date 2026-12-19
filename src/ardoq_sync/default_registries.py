@@ -24,6 +24,9 @@ from ardoq_sync.architecture.network_exposure_catalogue import (
     NETWORK_EXPOSURE_FIELDS,
     NETWORK_EXPOSURE_TYPES,
 )
+from ardoq_sync.architecture.scorecard_fields import ATTRIBUTE_REGISTRY as SCORECARD_ATTRIBUTES
+from ardoq_sync.architecture.scorecard_fields import SOURCE_NAME as SCORECARD_SOURCE
+from ardoq_sync.architecture.scorecard_fields import TYPE_REGISTRY as SCORECARD_TYPES
 from ardoq_sync.cmdb_first.attributes import (
     CMDB_FIRST_FIELDS,
     CMDB_STAMPED_ATTRIBUTES,
@@ -273,6 +276,7 @@ DEFAULT_TYPE_REGISTRY: Dict[str, str] = {
     # A cloud's open security finding, under its resource (ADR 0048).
     **_security_findings.TYPE_REGISTRY,
     **NETWORK_EXPOSURE_TYPES,
+    **SCORECARD_TYPES,
 }
 
 # The IriusRisk knowledge base was mapped under the project source before it had a
@@ -330,6 +334,8 @@ DOG_TAGGED_TYPES: Mapping[str, FrozenSet[str]] = {
     "Lucidchart": frozenset(),
     # A product carries the keys of its instances; none is judged for one.
     "ProductReference": frozenset(),
+    # A scorecard carries the key of the application it scores.
+    SCORECARD_SOURCE: frozenset(),
     "Jira": frozenset(),
     "TerraformCloud": frozenset({"TerraformWorkspace"}),
     # An app registration names its application; its service principal takes the tag.
@@ -515,6 +521,8 @@ PRODUCT_BUSINESS = "business"
 PRODUCT_FINDINGS = _security_findings.PRODUCT
 # Network exposure (ADR 0049) is switched on like a product too: every cloud feeds it.
 PRODUCT_EXPOSURE = EXPOSURE_PRODUCT
+# The architecture scorecards (ADR 0050) are switched on like a product too.
+PRODUCT_SCORECARD = "scorecard"
 SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     PRODUCT_HAM,
     PRODUCT_SAM,
@@ -525,6 +533,7 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     PRODUCT_IDENTITY,
     PRODUCT_FINDINGS,
     PRODUCT_EXPOSURE,
+    PRODUCT_SCORECARD,
 )
 
 _HAM_ATTRIBUTES: Dict[str, str] = {
@@ -629,6 +638,12 @@ PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
     PRODUCT_IDENTITY: ENTRA_TYPE_NAMES,
     PRODUCT_FINDINGS: (_security_findings.FINDING_COMPONENT_TYPE,),
     PRODUCT_EXPOSURE: (INTERNET_COMPONENT_TYPE,),
+    PRODUCT_SCORECARD: tuple(dict.fromkeys(SCORECARD_TYPES.values())),
+}
+# The attributes only one source carries, where that source is switched on as a
+# product: with it off, no workspace needs their fields.
+PRODUCT_SOURCE_ATTRIBUTES: Mapping[str, Tuple[str, ...]] = {
+    PRODUCT_SCORECARD: tuple(SCORECARD_ATTRIBUTES),
 }
 # What the product reference says of a product and of a capability, and the
 # capabilities an instance uses (ADR 0037).
@@ -743,6 +758,7 @@ DEFAULT_ATTRIBUTE_REGISTRY: Dict[str, str] = {
     **ENTRA_ATTRIBUTE_FIELDS,
     **_security_findings.ATTRIBUTE_REGISTRY,
     **NETWORK_EXPOSURE_FIELDS,
+    **SCORECARD_ATTRIBUTES,
 }
 
 # Source attributes that mean one thing under two names, so may share a field.

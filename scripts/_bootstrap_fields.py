@@ -202,6 +202,11 @@ WORKSPACES: Tuple[Tuple[str, str, str], ...] = (
     ("terraform_cloud", "TERRAFORM_CLOUD_ARDOQ_WORKSPACE_ID", "HCP Terraform"),
     ("identity", "IDENTITY_ARDOQ_WORKSPACE_ID", "Identity"),
     ("product_reference", "PRODUCT_REFERENCE_ARDOQ_WORKSPACE_ID", "Product reference"),
+    (
+        "architecture_scorecard",
+        "ARCHITECTURE_SCORECARD_ARDOQ_WORKSPACE_ID",
+        "Architecture scorecards",
+    ),
 )
 
 
@@ -243,11 +248,12 @@ MAX_EXPECTED_REPORTS = 100
 # The ServiceNow products of ADR 0032, the rotation attestation of ADR 0033, the
 # CMDB as the system of record of ADR 0045, the business architecture of ADR
 # 0048, the Entra ID source of ADR 0047, the cloud security findings of ADR
-# 0050 and the network exposure of ADR 0049, as ardoq_sync.default_registries names them.
+# 0050, the network exposure of ADR 0049 and the architecture scorecards of ADR
+# 0052, as ardoq_sync.default_registries names them.
 _SERVICENOW_PRODUCT = re.compile(
-    r"^(ham|sam|vr|rotation|cmdb|business|identity|findings|exposure)$"
+    r"^(ham|sam|vr|rotation|cmdb|business|identity|findings|exposure|scorecard)$"
 )
-MAX_SERVICENOW_PRODUCTS = 9
+MAX_SERVICENOW_PRODUCTS = 10
 _WORKSPACE_ID_TEXT = "1-128 letters, digits, '-' or '_'"
 
 # The environment, Azure and Ardoq fields and the registries, in wizard order.
@@ -528,10 +534,10 @@ PLATFORM_FIELDS: Tuple[Field, ...] = (
         "readiness",
         ("ardoq", "readiness", "servicenowProducts"),
         "Products whose flags are on: ham, sam, vr, rotation, cmdb, business, identity, findings, "
-        "exposure (comma-separated; blank: none)",
+        "exposure, scorecard (comma-separated; blank: none)",
         id_list(
             _SERVICENOW_PRODUCT,
-            "ham, sam, vr, rotation, cmdb, business, identity, findings or exposure",
+            "ham, sam, vr, rotation, cmdb, business, identity, findings, exposure or scorecard",
             MAX_SERVICENOW_PRODUCTS,
         ),
         False,

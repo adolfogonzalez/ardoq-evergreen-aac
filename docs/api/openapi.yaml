@@ -1086,9 +1086,9 @@ paths:
         `ardoq_readiness` operation, or a sync with
         `feature.ardoq_readiness_audit.enabled`, writes the evidence. Before any is
         published, `data` is empty and `result` is null. `use_case` keeps the
-        checks one use case of the catalogue needs (`UC-01` to `UC-21`; `UC-15`
-        to `UC-21` are checked only while a product they need is
-        switched on, ADR 0032, ADR 0033, ADR 0046, ADR 0047, ADR 0048 and ADR 0049); another
+        checks one use case of the catalogue needs (`UC-01` to `UC-22`; `UC-15`
+        to `UC-22` are checked only while a product they need is
+        switched on, ADR 0032, ADR 0033, ADR 0046, ADR 0047, ADR 0048, ADR 0049 and ADR 0050); another
         value is a 400. Filterable: `environment`, `workspace_role`, `kind`, `name`,
         `status` (string ops), `required` (`eq`). An `environment` filter of `eq`,
         `ne`, `in` or `nin` also takes the labels of `/api/v1/environments` (`PROD`,
@@ -1595,7 +1595,7 @@ components:
       name: use_case
       in: query
       required: false
-      description: An Ardoq use case of the catalogue, `UC-01` to `UC-21` (ADR 0031, ADR 0032, ADR 0033, ADR 0046, ADR 0047, ADR 0048, ADR 0049).
+      description: An Ardoq use case of the catalogue, `UC-01` to `UC-22` (ADR 0031, ADR 0032, ADR 0033, ADR 0046, ADR 0047, ADR 0048, ADR 0049, ADR 0050).
       schema: {type: string, pattern: '^UC-[0-9]{2}$'}
   headers:
     XRequestId:

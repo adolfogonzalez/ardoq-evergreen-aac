@@ -78,6 +78,8 @@ from ardoq_sync.default_registries import (
     PRODUCT_HAM,
     PRODUCT_ROTATION,
     PRODUCT_SAM,
+    PRODUCT_SCORECARD,
+    PRODUCT_SOURCE_ATTRIBUTES,
     PRODUCT_TYPE_NAMES,
     PRODUCT_VR,
     SERVICENOW_PRODUCTS,
@@ -114,6 +116,20 @@ BUSINESS_REPORTS = [
     "Value Stream Stages",
     "Partner Dependent Capabilities and Stages",
 ]
+SCORECARD_REPORTS = [
+    "Well-Architected Scorecard",
+    "Cyber Resiliency Scorecard",
+    "Scorecard Findings by Pillar",
+]
+# What every workspace's components carry, the scorecards' own workspace too.
+EVERY_SOURCE_FIELDS = {
+    "Data_Quality_Score",
+    "Data_Quality_Status",
+    "Dog_Tag_APM",
+    "Dog_Tag_TRMP",
+    "Missing_Required_Fields",
+    "Survey_Owner_Email",
+}
 CI_FIELDS = {"Serial_Number", "FQDN", "IP_Address"}
 
 
@@ -123,7 +139,7 @@ def owned_fields(product: str) -> Set[str]:
         DEFAULT_ATTRIBUTE_REGISTRY[name]
         for name, owners in PRODUCT_ATTRIBUTES.items()
         if product in owners
-    }
+    } | {DEFAULT_ATTRIBUTE_REGISTRY[name] for name in PRODUCT_SOURCE_ATTRIBUTES.get(product, ())}
 
 
 def role_fields(role: str) -> Set[str]:
@@ -159,10 +175,10 @@ def by_kind(checks: List[ReadinessCheck], kind: str) -> Dict[str, ReadinessCheck
 
 
 class CatalogueTest(unittest.TestCase):
-    def test_there_are_twenty_one_use_cases_with_distinct_ids(self) -> None:
-        self.assertEqual(len(USE_CASES), 21)
-        self.assertEqual(list(USE_CASE_IDS), [f"UC-{n:02d}" for n in range(1, 22)])
-        self.assertEqual(len({use_case.name for use_case in USE_CASES}), 21)
+    def test_there_are_twenty_two_use_cases_with_distinct_ids(self) -> None:
+        self.assertEqual(len(USE_CASES), 22)
+        self.assertEqual(list(USE_CASE_IDS), [f"UC-{n:02d}" for n in range(1, 23)])
+        self.assertEqual(len({use_case.name for use_case in USE_CASES}), 22)
 
     def test_each_use_case_is_rendered_in_the_setup_guide(self) -> None:
         guide = render_guide(build_blueprint(products=SERVICENOW_PRODUCTS))
@@ -235,6 +251,8 @@ class CatalogueTest(unittest.TestCase):
             "ardoq_sync.cmdb_first.attributes",
             # Network exposure's fields, types and visuals (ADR 0049).
             "ardoq_sync.architecture.network_exposure_catalogue",
+            "ardoq_sync.architecture.scorecard_fields",
+            "ardoq_sync.architecture.scorecard_use_cases",
             "ardoq_sync.default_registries",
             "ardoq_sync.csdm",
             "ardoq_sync.entra_attributes",
@@ -261,14 +279,14 @@ class CatalogueTest(unittest.TestCase):
 
 
 class RequirementTest(unittest.TestCase):
-    def test_the_twenty_one_roles_are_the_configured_workspace_settings(self) -> None:
-        self.assertEqual(len(ROLES), 21)
+    def test_the_twenty_two_roles_are_the_configured_workspace_settings(self) -> None:
+        self.assertEqual(len(ROLES), 22)
         self.assertEqual(tuple(role.setting for role in ROLES), WORKSPACE_ID_SETTINGS)
         for role in ROLES:
             with self.subTest(role=role.role):
                 pushed = set(WORKSPACE_SETTING_SOURCES[role.setting])
                 self.assertEqual(pushed - set(role.sources), set())
-        self.assertEqual(len({role.expected_name for role in ROLES}), 21)
+        self.assertEqual(len({role.expected_name for role in ROLES}), 22)
 
     def test_every_source_with_a_default_type_feeds_one_role(self) -> None:
         sources = [source for role in ROLES for source in role.sources]
@@ -727,7 +745,9 @@ class ProductTest(unittest.TestCase):
                 self.assertEqual(requirement.products, ())
                 self.assertFalse(set(requirement.component_types) & types)
                 self.assertFalse({field.name for field in requirement.fields} & fields)
+        # As many as before the scorecards: theirs are wanted only with them on.
         self.assertEqual(len(EXPECTED_REPORT_NAMES), 16)
+        self.assertFalse(set(SCORECARD_REPORTS) & set(EXPECTED_REPORT_NAMES))
         self.assertEqual(expected_report_names(), EXPECTED_REPORT_NAMES)
         blueprint = build_blueprint()
         ids = [entry["id"] for entry in blueprint["useCases"]]
@@ -753,6 +773,7 @@ class ProductTest(unittest.TestCase):
                 for cloud in ("Azure", "AWS", "GCP", "OCI")
             ],
             PRODUCT_EXPOSURE: INTERNET_REPORTS,
+            PRODUCT_SCORECARD: SCORECARD_REPORTS,
         }
         added_use_case = {
             PRODUCT_VR: "UC-16",
@@ -761,6 +782,7 @@ class ProductTest(unittest.TestCase):
             PRODUCT_IDENTITY: ENTRA_USE_CASE_ID,
             PRODUCT_FINDINGS: "UC-20",
             PRODUCT_EXPOSURE: INTERNET_USE_CASE,
+            PRODUCT_SCORECARD: "UC-22",
         }
         for product in SERVICENOW_PRODUCTS:
             if product == PRODUCT_CMDB:

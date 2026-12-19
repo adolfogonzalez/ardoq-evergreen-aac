@@ -269,6 +269,32 @@ address is kept.
 | `IDENTITY_ARDOQ_WORKSPACE_ID` | Target workspace, shared by the identity sources. Without it the source stays off. | When enabled |
 | `ENTRA_GRAPH_BASE_URL` | The Microsoft Graph address of a national cloud, checked by `validate_url`. Default `https://graph.microsoft.com`. Azure roles are read from the global Azure Resource Manager only: with any other address here they are not read. | No |
 
+### Optional Architecture Scorecard Settings
+
+Read on every `Config.load()`, used only when
+`connector.architecture_scorecard.enabled` is on (ADR 0050). The source reads no
+system and makes no request: the sync scores each application from the trees of
+the other sources, in a run that read every one of them. The rules ship with the
+package, in `src/ardoq_sync/architecture/scorecard_rules.json`. The capability
+rules are judged only for the capabilities the library at
+`PRODUCT_REFERENCE_PATH` describes; without a library they are not assessed.
+The flag also switches on the readiness product `scorecard`: use case UC-22,
+its three reports, component types and fields are checked only with it, and
+the bootstrap's blueprint and audit want them only where
+`ardoq.readiness.servicenowProducts` names `scorecard`.
+
+The scorecards are read in Unity Catalog through `v_architecture_scorecards`
+and `v_architecture_scorecard_findings`, in the sync's schema
+(`UNITY_CATALOG_SCHEMA`). The first run that publishes scorecards creates
+them, so they cannot be granted before it, and the API's identity is not
+granted them. An analyst needs `USE CATALOG` on the catalog, `USE SCHEMA` on
+that schema, `SELECT` on each of the two views and `CAN USE` on a SQL
+warehouse.
+
+| Key | Description | Required |
+| :--- | :--- | :--- |
+| `ARCHITECTURE_SCORECARD_ARDOQ_WORKSPACE_ID` | Target workspace. Without it the connector stays off. | When enabled |
+
 ### Optional HCP Terraform Settings
 
 Read on every `Config.load()`, used only when `connector.terraform_cloud.enabled`
@@ -556,6 +582,7 @@ A flag is removed once it is on by default and turning it off no longer protects
 | `connector.databricks.enabled` | Off | Databricks connector: one workspace's catalogs, schemas, SQL warehouses, clusters, jobs, pipelines and serving endpoints (ADR 0035) |
 | `connector.kubernetes.enabled` | Off | Kubernetes connector: the namespaces, workloads, Services and Ingresses of one or more clusters of any flavour (ADR 0036) |
 | `connector.product_reference.enabled` | Off | Product reference: each technology product the other sources hold, with its instances, applications and neighbouring products, and the capabilities in use of those the library describes (ADR 0037) |
+| `connector.architecture_scorecard.enabled` | Off | Architecture scorecards: each application scored against the five Azure Well-Architected Framework pillars and the NIST SP 800-160 Vol. 2 cyber resiliency objectives, from the fields its resources already carry and the rules of one packaged file; a field that is absent is not assessed, never zero. The readiness check then also covers UC-18 and its reports (ADR 0050) |
 | `feature.entrio_cleansing.enabled` | On | Entrio name cleansing of model-tree root nodes |
 | `feature.model_aligner.enabled` | On | Orphan reporting before each model-tree push |
 | `feature.threat_intel_gti.enabled` | Off | GTI enrichment |
@@ -741,7 +768,7 @@ Maps metadata from the source (Azure tags, GitHub labels) to Ardoq fields.
 - **Merged with the defaults.** The built-in entries
   (`DEFAULT_ATTRIBUTE_REGISTRY` in `src/ardoq_sync/default_registries.py`) map
   every attribute a connector, the architecture model, the enrichers and the
-  sync's own posture produce, across all twenty-one workspaces: identity and
+  sync's own posture produce, across all twenty-two workspaces: identity and
   dog-tags, CSDM, portfolio, TBM cost, C4 and patterns, NFRs and policy findings,
   the technology catalogue, runtime bindings, risk and threat intelligence,
   Dependabot, data quality, AI governance and posture (ADR 0031; the architect

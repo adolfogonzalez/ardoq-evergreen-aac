@@ -24,6 +24,7 @@ from ardoq_sync.store.uc_semantics import Relation
 from ardoq_sync.sync import rotation_posture
 from ardoq_sync.sync.rotation_posture import (
     COMPLIANCE_READ,
+    IN_ROTATION_SCOPE,
     MAX_APPLICATIONS,
     VIEW_COMPLIANCE,
     PinnedRotationFlag,
@@ -171,6 +172,37 @@ class TestTheSummary(unittest.TestCase):
             with self.subTest(held=held):
                 self.assertEqual(fields.get("days_since_last_rotation"), expected)
 
+    def test_a_row_says_whether_the_application_is_held_to_a_rotation(self) -> None:
+        # No field of Ardoq's: the scorecard reads it, so that an application
+        # nothing asks to rotate is not failed for not rotating (ADR 0050).
+        self.assertIn(", in_rotation_scope FROM", COMPLIANCE_READ)
+        self.assertNotIn(IN_ROTATION_SCOPE, ROTATION_POSTURE)
+        # A statement's JSON_ARRAY result gives a BOOLEAN as text.
+        cases = (
+            ("true", True),
+            ("false", False),
+            (" TRUE ", True),
+            ("False", False),
+            (True, True),
+            (False, False),
+            (None, None),
+            ("", None),
+            ("yes", None),
+            (1, None),
+        )
+        for held, expected in cases:
+            _, fields = summary_of([*ROW, held])
+            with self.subTest(held=held):
+                self.assertIs(fields.get(IN_ROTATION_SCOPE), expected)
+        self.assertNotIn(IN_ROTATION_SCOPE, summary_of(ROW)[1])
+        # A scope an earlier read stamped does not outlive a row that has none.
+        app = application()
+        app.extra_fields[IN_ROTATION_SCOPE] = True
+        self.assertEqual(stamp_rotation_posture([app], Warehouse([ROW]).posture()), 1)
+        self.assertNotIn(IN_ROTATION_SCOPE, app.extra_fields)
+        self.assertEqual(stamp_rotation_posture([app], Warehouse([[*ROW, False]]).posture()), 1)
+        self.assertIs(app.extra_fields[IN_ROTATION_SCOPE], False)
+
     def test_the_read_names_the_view_by_parameter_and_is_bounded(self) -> None:
         self.assertIn("FROM IDENTIFIER(:view)", COMPLIANCE_READ)
         self.assertTrue(COMPLIANCE_READ.endswith(f"LIMIT {MAX_APPLICATIONS + 1}"))
@@ -225,6 +257,19 @@ class TestStamping(QuietTestCase):
                 # A failed read is not tried again for the next tree of the run.
                 stamp_rotation_posture([application()], posture)
                 self.assertEqual(len(warehouse.reads), 1)
+
+    def test_it_says_whether_the_view_it_was_asked_for_was_read(self) -> None:
+        unread = Warehouse(error=APIError("warehouse down")).posture()
+        # Nothing asked yet, nothing unloaded.
+        self.assertEqual(unread.unloaded_inputs(), ())
+        stamp_rotation_posture([application()], unread)
+        self.assertEqual(unread.unloaded_inputs(), (*ROTATION_POSTURE, IN_ROTATION_SCOPE))
+        unread.start_run()
+        self.assertEqual(unread.unloaded_inputs(), ())
+        # Read, with no row of the application: the view was loaded.
+        read = Warehouse([ROW]).posture()
+        stamp_rotation_posture([application("APM00007")], read)
+        self.assertEqual(read.unloaded_inputs(), ())
 
     def test_a_failed_read_is_logged_sanitised_and_audited(self) -> None:
         logging.disable(logging.NOTSET)

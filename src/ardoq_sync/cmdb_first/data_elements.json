@@ -1135,6 +1135,54 @@
         "application_internet_exposure",
         "exposure_application_criticality"
       ]
+    },
+    {
+      "element": "Architecture scorecard",
+      "about": "An application's scores against the Well-Architected pillars and the cyber resiliency objectives, worked out from the fields its resources carry (ADR 0050).",
+      "home": "derived",
+      "fields": [
+        "waf_reliability_score",
+        "waf_security_score",
+        "waf_cost_optimization_score",
+        "waf_operational_excellence_score",
+        "waf_performance_efficiency_score",
+        "waf_overall_score",
+        "nist_prevent_or_avoid_score",
+        "nist_prepare_score",
+        "nist_continue_score",
+        "nist_constrain_score",
+        "nist_reconstitute_score",
+        "nist_understand_score",
+        "nist_transform_score",
+        "nist_re_architect_score",
+        "nist_overall_score",
+        "waf_pillars_not_assessed",
+        "nist_objectives_not_assessed",
+        "nist_techniques_evidenced",
+        "scorecard_rules_passed",
+        "scorecard_rules_failed",
+        "scorecard_rules_not_assessed",
+        "scorecard_assessed_percent",
+        "scorecard_resources",
+        "scorecard_failed_rules",
+        "scorecard_scored_at"
+      ]
+    },
+    {
+      "element": "Architecture scorecard finding",
+      "about": "A scoring rule an application fails: the rule, how many resources fail it and what to change (ADR 0050).",
+      "home": "derived",
+      "fields": [
+        "scorecard_rule_id",
+        "scorecard_waf_pillar",
+        "scorecard_nist_technique",
+        "scorecard_nist_objectives",
+        "scorecard_rule_weight",
+        "scorecard_failing_resources",
+        "scorecard_assessed_resources",
+        "scorecard_failing_sample",
+        "scorecard_remediation"
+      ]
     }
   ]
 }

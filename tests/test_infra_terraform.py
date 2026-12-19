@@ -44,7 +44,7 @@ from ardoq_sync.canonical.site_rotation_views import ROTATION_VIEWS
 from ardoq_sync.canonical.survivorship import QUARANTINE_TABLE as SURVIVORSHIP_QUARANTINE
 from ardoq_sync.setting_parsers import ROTATION_BOUND_SETTINGS, RotationBounds
 from ardoq_sync.store.databricks import STAGE_DIRNAME
-from ardoq_sync.sync.read_model import TABLES
+from ardoq_sync.sync.read_model import SCORECARD_TABLES, TABLES
 from ardoq_sync.sync.unity_catalog import VIEW_CATALOG_ITEMS, VIEW_SOURCES, VIEW_SYNC_RUNS
 
 TERRAFORM = Path(__file__).resolve().parent.parent / "infra" / "terraform"
@@ -216,6 +216,9 @@ class TerraformTest(unittest.TestCase):
         expected |= {VIEW_SOURCES, VIEW_CATALOG_ITEMS, VIEW_SYNC_RUNS}
         # The one typed evidence view the API queries; the rest it decodes from v_evidence.
         expected.add(READINESS_VIEW)
+        # No endpoint reads the scorecards, and their views exist only once a
+        # run has published some (ADR 0050): a grant on them could not be applied.
+        expected -= {TABLES[table][1] for table in SCORECARD_TABLES}
         self.assertEqual(views, expected)
 
     def test_redis_is_keyless_and_private(self):

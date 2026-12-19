@@ -36,7 +36,7 @@ tells each owner what to fix at the source. Each part has one job:
 | Part | Its job in the loop | Where it is implemented |
 |---|---|---|
 | `ardoq-sync` | Reads every enabled source, whole or not at all ([ADR 0016](adr/0016-fail-a-source-on-a-truncated-read.md)), and pushes each source's tree into its Ardoq workspace in every environment, every six hours | `src/ardoq_sync/sync/manager.py` |
-| Ardoq, 21 workspaces in each of 4 environments | The navigable model architects, owners and the ARB use every day | `scripts/_bootstrap_fields.py` |
+| Ardoq, 22 workspaces in each of 4 environments | The navigable model architects, owners and the ARB use every day | `scripts/_bootstrap_fields.py` |
 | Git-authored Architecture-as-Code | The declared and target architecture: a modular C4 repository (`01-context/` to `10-standards/`, `policies/`) or a FINOS CALM document or bundle ([ADR 0029](adr/0029-finos-calm-decorators-and-ccc-alignment.md)), checked by policy gates on every pull request | `src/ardoq_sync/connectors/architecture_as_code.py`, [Architecture-as-Code](architecture_as_code.md) |
 | ServiceNow CMDB in CSDM 5.0 | The portfolio of record: Business Applications (`APMnnnnn`), Technology Product Models (`TRMPnnnnn`), services and offerings, and the CIs ServiceNow Discovery finds | `src/ardoq_sync/connectors/servicenow.py`, `src/ardoq_sync/csdm.py` |
 | The dog-tag | The one key every source shares: the `APMnnnnn` a resource belongs to and the `TRMPnnnnn` it is built on | `src/ardoq_sync/utils/dog_tag.py` |
@@ -49,6 +49,7 @@ tells each owner what to fix at the source. Each part has one job:
 | HCP Terraform | Which infrastructure is managed as code: each organisation's projects, workspaces and registry modules, and the resources each workspace manages, read from a mapping file with no connector of its own ([ADR 0041](adr/0041-sources-declared-in-a-mapping-file.md)) | `src/ardoq_sync/declared_sources/terraform_cloud.json` |
 | Microsoft Entra ID | What applications sign in as: a tenant's app registrations, service principals and managed identities, with who owns each, when its credentials lapse, what it may do, which Conditional Access policy for workload identities covers it and the Azure resource a managed identity belongs to. Metadata only: no secret, hint or address is kept ([ADR 0047](adr/0047-entra-id-identity-and-access-as-metadata.md)) | `src/ardoq_sync/connectors/entra.py` |
 | Product reference | What each technology product in the inventory is used for: how many instances there are and where, the applications that use it, the products it connects to and, for a product the reference library describes, which of its capabilities the estate has switched on ([ADR 0037](adr/0037-product-reference-architectures-from-the-inventory.md)) | `src/ardoq_sync/connectors/product_reference.py` |
+| Architecture scorecards | How each application scores against the five pillars of the Azure Well-Architected Framework and the cyber resiliency objectives of NIST SP 800-160 Vol. 2, from the fields its resources already carry: a score for each pillar and objective, what could not be assessed, and each rule it fails with what to change ([ADR 0050](adr/0050-architecture-scorecards-from-one-rules-file.md)) | `src/ardoq_sync/connectors/architecture_scorecard.py`, `src/ardoq_sync/architecture/scorecard_rules.json` |
 | IriusRisk, GTI and Sentinel | Design-time threat models, and the vulnerabilities and techniques being exploited now | `src/ardoq_sync/connectors/iriusrisk.py`, `src/ardoq_sync/intel/enricher.py` |
 | Unity Catalog Gold and Databricks Genie | One canonical entity per real-world element across sources, governed metric views and four persona Genie spaces | `src/ardoq_sync/canonical/`, `src/ardoq_sync/canonical/genie_ontology.py` |
 
@@ -380,7 +381,7 @@ reconcilers. The defaults assumed below are `feature.model_aligner.enabled` and
 - **Call-out:** relying on connector overwrites alone will **not** clean up
   rogue, manually created components if architects merge Scenarios into
   connector-owned workspaces. They accumulate, they look authoritative, and
-  nothing removes them. [Guardrail 2](#guardrail-2-enforce-mainline-read-only-and-scenario-only-rbac-on-all-21-synced-workspaces)
+  nothing removes them. [Guardrail 2](#guardrail-2-enforce-mainline-read-only-and-scenario-only-rbac-on-all-22-synced-workspaces)
   prevents them; [Guardrail 4](#guardrail-4-automated-rogue-component-and-drift-monitoring) finds them.
 - **Never** paste a `Source: ... | Type: ...` line into a hand-made component:
   it then belongs to that source and is deleted 7 days later.
@@ -420,7 +421,7 @@ platform's own monitoring.
 
 #### Guardrail 1: lock workspace metamodels strictly
 
-- Configure each of the 21 workspaces so its metamodel permits only the
+- Configure each of the 22 workspaces so its metamodel permits only the
   component types, directed reference types (valid source type to target type
   pairs) and custom fields mapped for that workspace in `TYPE_REGISTRY` and
   `ATTRIBUTE_REGISTRY` (defaults `DEFAULT_TYPE_REGISTRY` and
@@ -444,16 +445,16 @@ platform's own monitoring.
   field missing from a type's model is therefore not published at all, so the
   warning is the signal to add it to the metamodel.
 
-#### Guardrail 2: enforce mainline read-only and Scenario-only RBAC on all 21 synced workspaces
+#### Guardrail 2: enforce mainline read-only and Scenario-only RBAC on all 22 synced workspaces
 
-- Grant Writer or Administrator on the 21 synced mainline workspaces only to the
+- Grant Writer or Administrator on the 22 synced mainline workspaces only to the
   `ardoq-sync` service account whose tokens are `ARDOQ_API_TOKEN_4`,
   `ARDOQ_API_TOKEN_3`, `ARDOQ_API_TOKEN_2` and `ARDOQ_API_TOKEN_1`.
 - Grant human architect groups Reader on mainline plus the right to create and
   contribute to Scenarios, with merging a Scenario into mainline disabled for
-  the 21 connector-owned workspaces: `default`, `architecture`, `servicenow`,
+  the 22 connector-owned workspaces: `default`, `architecture`, `servicenow`,
   `azure`, `aws`, `gcp`, `oci`, `vmware`, `ansible`, `github`, `collibra`, `ace`,
-  `b2bi`, `iriusrisk`, `lucidchart`, `jira`, `databricks`, `kubernetes`, `terraform_cloud`, `identity` and `product_reference`. Merging writes to mainline, so Reader on mainline
+  `b2bi`, `iriusrisk`, `lucidchart`, `jira`, `databricks`, `kubernetes`, `terraform_cloud`, `identity`, `product_reference` and `architecture_scorecard`. Merging writes to mainline, so Reader on mainline
   should prevent it; confirm with your Ardoq administrator how your
   organisation's permission model enforces this.
 - Ardoq Surveys and Broadcasts are answered through their own respondent
@@ -475,7 +476,7 @@ platform's own monitoring.
 - Allow Scenario merges only in that workspace. Link outbound from it with
   reference types the sync does not manage (for example `Realized by` or
   `Invests in`) to synced Business Applications in `servicenow` and Context
-  elements in `architecture`, so the 21 synced workspaces stay entirely
+  elements in `architecture`, so the 22 synced workspaces stay entirely
   machine-reconciled.
 - The sync never reads or writes the 15th workspace, so nothing there is
   overwritten or deleted. One caveat: a link to a synced component is lost when
@@ -488,7 +489,7 @@ platform's own monitoring.
 - **Rogue components.** Alert in Cribl or the platform logs on the
   `ModelAligner` warning `orphaned component(s) found`. A count that rises
   without a source change is an out-of-band mainline edit, usually a hand-made
-  component (case 6). An Ardoq report over the 21 synced workspaces for
+  component (case 6). An Ardoq report over the 22 synced workspaces for
   components whose description lacks `| Type:` lists them.
 - **Deletions and breakers.** Alert on the audit events
   `aligner.deletion_breaker.tripped`, `aligner.orphans.marked`,
@@ -602,6 +603,7 @@ created without their own workspace ID.
 | `terraform_cloud` | `TERRAFORM_CLOUD_ARDOQ_WORKSPACE_ID` | `TerraformCloud`, `connector.terraform_cloud.enabled`; HCP Terraform or a Terraform Enterprise host, declared in a mapping file and read with a read-only token (`TERRAFORM_CLOUD_API_TOKEN`); no state is read unless `feature.terraform_state_links.enabled` is on, and then only resource IDs (ADR 0042) | Platform owners | EA, SA, IA | HCP Terraform: a workspace's tag of the form `dog-tag-apm12345` names its application |
 | `identity` | `IDENTITY_ARDOQ_WORKSPACE_ID` | `EntraID`, `connector.entra_id.enabled`; one Microsoft Entra tenant, read through Microsoft Graph as the sync's own Azure identity, which needs the application permissions `Application.Read.All`, `Directory.Read.All` and `Policy.Read.All`; sign-in activity only with `feature.entra_sign_in_activity.enabled` and `AuditLog.Read.All` (ADR 0047) | SA (security architecture) | EA, IA, CISO | Microsoft Entra ID: an app registration's or a service principal's tag of the form `dog-tag-apm12345` names its application; owners, credentials and permissions are corrected in Entra ID |
 | `product_reference` | `PRODUCT_REFERENCE_ARDOQ_WORKSPACE_ID` | `ProductReference`, `connector.product_reference.enabled`; built by the sync from the trees of the other sources, with the capabilities of the products the library at `PRODUCT_REFERENCE_PATH` describes | EA | SA, IA, ARB | The other sources: nothing is edited here, and a product is corrected in the source its instances come from or in the library |
+| `architecture_scorecard` | `ARCHITECTURE_SCORECARD_ARDOQ_WORKSPACE_ID` | `ArchitectureScorecard`, `connector.architecture_scorecard.enabled`; built by the sync from the trees of the other sources and the rules of `scorecard_rules.json` | EA | SA, IA, ARB | The other sources and the rule file: nothing is edited here. A score changes when the resource it read changes, or when a rule does |
 
 Connectors other than Azure and Entrio default off; each is turned on by its
 flag once its settings are in API Management ([Configuration](ardoq_sync_config_management.md)).
@@ -646,6 +648,7 @@ model derives the class from the entity class (`ENTITY_CLASS_CSDM` in
 | `terraform_cloud` | `TerraformOrganization` (0, default type `Terraform Organization`); `TerraformProject` (1, `Terraform Project`) and `TerraformModule` (1, `Terraform Module`); `TerraformWorkspace` (2, `Terraform Workspace`); `TerraformResource` (3, `Terraform Managed Resource`) | None: infrastructure as code describes how the estate is managed and is not a CSDM class |
 | `identity` | `EntraTenant` (0, default type `Identity Tenant`); `EntraApplication` (1, `App Registration`); `EntraServicePrincipal` (2 beneath its registration, 1 otherwise, `Service Principal`); `EntraManagedIdentity` (1, `Managed Identity`), `EntraApi` (1, `Protected API`) and `EntraConditionalAccessPolicy` (1, `Conditional Access Policy`) | None: an identity is not a CSDM class; it names its application by the dog-tag and a managed identity its Azure resource by `Entra_Azure_Resource_ID` |
 | `product_reference` | `ProductVendor` (0, default type `Vendor`); `ReferenceProduct` (1, `Reference Product`); `ProductCapability` (2, `Product Capability`) | None: the reference is not in the canonical model, which holds the instances it is built from |
+| `architecture_scorecard` | `ScorecardSet` (0, default type `Scorecard Set`); `ApplicationScorecard` (1, `Application Scorecard`); `ScorecardFinding` (2, `Scorecard Finding`) | None: a scorecard is a statement about an application, not a part of the estate, so it is not in the canonical model. Its rows are in the read model, in `v_architecture_scorecards` and `v_architecture_scorecard_findings` |
 | `servicenow` | The CSDM classes, by `TYPE_REGISTRY` keys `ServiceNow_<resource type>_2`: `BusinessApplication`, `TechnologyProduct`, `BusinessServiceOffering`, `TechnicalServiceOffering` and each CI class (`cmdb_ci_business_capability`, `cmdb_ci_information_object`, `cmdb_ci_sdlc_component`, `cmdb_ci_service_discovered`, `cmdb_ci_service_auto`, `cmdb_ci_service_technical`, `cmdb_ci_service_business`, `cmdb_ci_vm_instance`, `cmdb_ci_server`, `cmdb_ci_linux_server`, `cmdb_ci_win_server`, `cmdb_ci_db_instance`, `cmdb_ci_storage_volume`, `cmdb_ci_appl`); with HAM or SAM on, `HardwareProductModel`, `HardwareAsset` (an asset that names no CI read in the run), `SoftwareEntitlement` and `SaaSSubscription` (ADR 0032); with the business architecture on, `ValueStream` and `ValueStreamStage` (ADR 0046) | Its own, from `SERVICENOW_CLASS_CSDM` |
 
 Every workspace that receives a tree also needs `ARDOQ_COMPONENT_TYPE_ID` and
@@ -678,6 +681,7 @@ write, for each workspace, the fields each component type should hold.
 | Identity and access (ADR 0047) | On Microsoft Entra ID components: `Entra_App_ID`, `Entra_Sign_In_Audience`, `Entra_Created`, `Entra_Service_Principal_Type`, `Entra_Home_Tenant`, `Entra_Account_Enabled`, `Entra_Owner_Count`, `Entra_Owners`, `Entra_Ownership`, `Entra_Credential_Count`, `Entra_Credentials`, `Entra_Expired_Credentials`, `Entra_Credential_Expires`, `Entra_Credential_Status`, `Entra_Permission_Count`, `Entra_Permissions`, `Entra_Privilege`, `Entra_High_Privilege`, `Entra_Directory_Roles`, `Entra_Azure_Roles`, `Entra_Conditional_Access`, `Entra_Conditional_Access_Policies`, `Entra_Last_Sign_In`, `Entra_Activity`, `Entra_Identity_Kind`, `Entra_Azure_Resource_ID`, `Entra_Policy_State`, `Entra_Policy_Scope`, `Entra_Policy_Controls`. `Entra_Ownership` is `Owned`, `No owner`, `Not applicable` or, when the owners were not returned, `Not reported`; `Entra_Credential_Status` is `No credentials`, `Valid`, `Expires soon` (within 30 days), `Expired` or `Managed by Azure`; `Entra_Privilege` is `High privilege` or `High privilege requested`, with the reasons in `Entra_High_Privilege`; `Broad read` or `Broad read requested` for an application permission that reads the whole tenant; `Standard`; `No permissions`; or `Not reported` when what the identity holds is not wholly known and nothing found is high (a role listing was refused, Azure roles were read without Reader on the tenant's root management group, a group that holds a role could not be listed, or a definition was not returned). Roles are classed by ID and by what their definitions allow, never by name, and a role held through a group says so. `Entra_Conditional_Access` is about the service principal's own sign-in: `Covered` or `Report only` by a policy for workload identities that names it, `No Conditional Access policy`, `Not applicable` for a managed identity or an application that is not a single-tenant one of this tenant, or `Not reported`; a policy for users is not cover, and `Entra_Policy_Scope` says which kind a policy is; `Entra_Activity` is `Active`, `Unused` (no sign-in for 90 days), `No sign-in recorded` or `Not reported` |
 | Cloud security findings (ADR 0048) | On a resource of Azure, AWS, Google Cloud or Oracle Cloud: `Security_Findings_Status` (`Reported` or `Not reported`), `Security_Findings_Service`, `Security_Findings_Open`, `Security_Findings_Critical`, `Security_Findings_High`, `Security_Findings_Medium`, `Security_Findings_Low`, `Security_Findings_Unknown`, `Security_Highest_Severity`, `Security_Oldest_Open_Finding_Days`. On the cloud's root: `Security_Findings_Unmatched`, and for Azure `Security_Secure_Score_Percent`. On a `Security Finding` component: `Finding_Severity`, `Finding_Status`, `Finding_Standard`, `Finding_Control`, `Finding_First_Seen` (date), `Finding_Last_Seen` (date), `Finding_Age_Days`. In Databricks: the Gold views `vw_security_findings_current` (each critical or high finding with its resource) and `vw_security_finding_counts_current` (each resource's counts), both with `provider`, `resource_source_record_id`, `resource_name`, `resource_type` and `dog_tag_apm`, from the newest whole read of each cloud |
 | Network exposure (ADR 0049) | On every Azure, AWS, GCP and OCI resource: `Internet_Exposure` (list: `Internet exposed`, `Not exposed`, `Unknown`), `Exposure_Role` (list), and where it applies `Exposure_Path`, `Exposure_Entry_Points`, `Exposure_Open_Ports`, `Exposure_Source_Range`, `Application_Internet_Exposure` (list) and `Exposure_Application_Criticality`, the business criticality of the resource's application as its ServiceNow Business Application states it in the same run, empty when the run does not hold it. Each cloud workspace also holds the component type `Internet`. Wanted only with `feature.network_exposure.enabled` on. `Not exposed` means it was read and is closed; whatever was not read, or read in part, says `Unknown` |
+| Architecture scorecards (ADR 0050) | On an application's scorecard: `WAF_Reliability_Score`, `WAF_Security_Score`, `WAF_Cost_Optimization_Score`, `WAF_Operational_Excellence_Score`, `WAF_Performance_Efficiency_Score`, `WAF_Overall_Score`, `NIST_Prevent_Or_Avoid_Score`, `NIST_Prepare_Score`, `NIST_Continue_Score`, `NIST_Constrain_Score`, `NIST_Reconstitute_Score`, `NIST_Understand_Score`, `NIST_Transform_Score`, `NIST_Re_Architect_Score`, `NIST_Overall_Score`, `WAF_Pillars_Not_Assessed`, `NIST_Objectives_Not_Assessed`, `NIST_Techniques_Evidenced`, `Scorecard_Rules_Passed`, `Scorecard_Rules_Failed`, `Scorecard_Rules_Not_Assessed`, `Scorecard_Assessed_Percent`, `Scorecard_Resources`, `Scorecard_Failed_Rules`, `Scorecard_Scored_At`. On a finding: `Scorecard_Rule_Id`, `Scorecard_WAF_Pillar`, `Scorecard_NIST_Technique`, `Scorecard_NIST_Objectives`, `Scorecard_Rule_Weight`, `Scorecard_Failing_Resources`, `Scorecard_Assessed_Resources`, `Scorecard_Failing_Sample`, `Scorecard_Remediation` |
 | Runtime binding | `Runtime_Provider`, `Runtime_Resource_ID`, `Runtime_Resource_Name`, `Runtime_Region` |
 | Risk register | `Risk_Category`, `Risk_Likelihood`, `Risk_Impact`, `Risk_Owner`, `Risk_Review_Cadence`, `Control_References`, `Exception_Reason`, `Exception_Expires`, `Exception_Approved_By` |
 | Threat intelligence and threat models | `Exploitation_State`, `Risk_Rating`, `Predicted_Risk_Rating`, `Exploit_Availability`, `TLP`, `Intel_Sources`, `Threat_State`, `Threat_Risk`, `Threat_Priority` |
@@ -1488,7 +1492,7 @@ none of its entities. The SA closes the Scenario; nothing was merged by hand.
 
 | Topic | Do this | Never do this |
 |---|---|---|
-| Scenarios | Model options and target states in a Scenario; present it to the ARB | Merge a Scenario into any of the 21 synced mainlines |
+| Scenarios | Model options and target states in a Scenario; present it to the ARB | Merge a Scenario into any of the 22 synced mainlines |
 | Mainline RBAC | Give write access only to the `ardoq-sync` service account | Give architects write access to synced mainlines "just for a quick fix" |
 | Metamodels | Lock each workspace to its registry types and reference directions | Add an ad-hoc component type to make a diagram look right |
 | `SURVEY_ANSWER_FIELDS` | Collect `Business_Criticality`, `Data_Classification`, `DR_Plan_Verified` and `Architecture_Notes` through Surveys and Broadcasts | Map a source attribute onto one in `ATTRIBUTE_REGISTRY`, or hand-edit a mapped field: the next sync overwrites or empties it |

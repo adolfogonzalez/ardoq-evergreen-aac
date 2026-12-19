@@ -23,6 +23,7 @@ from ardoq_sync.architecture.network_exposure_catalogue import (
     NETWORK_EXPOSURE_ATTRIBUTES,
     NETWORK_EXPOSURE_SOURCES,
 )
+from ardoq_sync.architecture.scorecard_fields import ATTRIBUTE_REGISTRY as SCORECARD_REGISTRY
 from ardoq_sync.architecture.technology_products import (
     NAMED_PRODUCTS,
     NON_PRODUCT_SOURCES,
@@ -447,6 +448,8 @@ class DefaultTypeRegistryTest(unittest.TestCase):
                 # What the cloud security findings give the model, as data (ADR 0048).
                 "ardoq_sync.security_findings.catalog",
                 "ardoq_sync.architecture.network_exposure_catalogue",
+                # Names only: the module imports nothing of the package.
+                "ardoq_sync.architecture.scorecard_fields",
             },
         )
 
@@ -712,6 +715,7 @@ class ServiceNowProductsTest(unittest.TestCase):
                 "identity",
                 "findings",
                 "exposure",
+                "scorecard",
             },
         )
         shared: Set[str] = set()
@@ -724,10 +728,19 @@ class ServiceNowProductsTest(unittest.TestCase):
         for name, owners in default_registries.PRODUCT_ATTRIBUTES.items():
             self.assertEqual(name.startswith("vr_"), owners == ("vr",), name)
         self.assertEqual(set(default_registries.PRODUCT_TYPE_NAMES), products)
+        # The scorecards are a source of their own, not records of ServiceNow.
+        self.assertEqual(
+            default_registries.PRODUCT_TYPE_NAMES["scorecard"],
+            ("Scorecard Set", "Application Scorecard", "Scorecard Finding"),
+        )
+        self.assertEqual(
+            set(default_registries.PRODUCT_SOURCE_ATTRIBUTES["scorecard"]),
+            set(SCORECARD_REGISTRY),
+        )
         owned = [
             name
             for product, names in default_registries.PRODUCT_TYPE_NAMES.items()
-            if product not in (default_registries.PRODUCT_FINDINGS, "exposure")
+            if product not in (default_registries.PRODUCT_FINDINGS, "exposure", "scorecard")
             for name in names
         ]
         self.assertEqual(

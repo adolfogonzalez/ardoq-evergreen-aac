@@ -41,9 +41,11 @@ SOFTWARE_SYSTEM_TYPE = "Software System"
 MAX_APPLICATIONS = 50_000
 COMPLIANCE_READ = (
     "SELECT dog_tag_apm, active_sites, active_hosts, last_rotation_at, "  # noqa: S608
-    "rotation_compliance_status, days_since_last_rotation "
+    "rotation_compliance_status, days_since_last_rotation, in_rotation_scope "
     f"FROM IDENTIFIER(:view) WHERE dog_tag_apm IS NOT NULL LIMIT {MAX_APPLICATIONS + 1}"
 )
+
+IN_ROTATION_SCOPE = "in_rotation_scope"
 
 Summary = Mapping[str, Any]
 
@@ -79,18 +81,38 @@ def _whole(value: object) -> Optional[int]:
         return None
 
 
+def _flag(value: object) -> Optional[bool]:
+    """A BOOLEAN column as the warehouse returns it. A statement's JSON_ARRAY
+    result gives every value as text, so true arrives as ``"true"``; anything
+    that is neither true nor false is no answer."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return {"true": True, "false": False}.get(value.strip().lower())
+    return None
+
+
 def summary_of(row: Sequence[Any]) -> Tuple[str, Summary]:
     """An application's dog-tag and the fields its row of the view gives it. A
     field the view leaves empty is left out, so the mapper empties it in Ardoq."""
     tag, sites, hosts, rotated, status, days = row[:6]
+    # Whether the view holds the application to a rotation interval. It is no
+    # field of Ardoq's: the scorecard reads it, so that an application nothing
+    # asks to rotate is not failed for not rotating (ADR 0050).
+    scope: object = row[6] if len(row) > 6 else None
     fields: Dict[str, Any] = {
         "active_sites": _text(sites),
         "active_hosts": _text(hosts),
         "last_rotation_at": str(rotated) if rotated is not None else None,
         "rotation_compliance_status": str(status) if status is not None else None,
         "days_since_last_rotation": _whole(days),
+        IN_ROTATION_SCOPE: _flag(scope),
     }
     return str(tag), {name: value for name, value in fields.items() if value is not None}
+
+
+# The name the run gives the view when it says which inputs it did not load.
+ROTATION_INPUT = "rotation compliance view"
 
 
 class RotationPosture:
@@ -120,6 +142,15 @@ class RotationPosture:
                 self._read = True
                 self._summaries = self._load()
             return self._summaries
+
+    def unloaded_inputs(self) -> Tuple[str, ...]:
+        """The fields this run asked the view for and could not read: all of the
+        step's, when a read was tried and failed. An application the view was
+        read for and holds no row of is not among them."""
+        with self._lock:
+            if self._read and self._summaries is None:
+                return (*ROTATION_POSTURE, IN_ROTATION_SCOPE)
+            return ()
 
     def _load(self) -> Optional[Dict[str, Summary]]:
         try:
@@ -176,7 +207,7 @@ def stamp_rotation_posture(
         if summary is None:
             _keep_unsettled(node)
             continue
-        for name in ROTATION_POSTURE:
+        for name in (*ROTATION_POSTURE, IN_ROTATION_SCOPE):
             node.extra_fields.pop(name, None)
         node.extra_fields.update(summary)
         stamped += 1

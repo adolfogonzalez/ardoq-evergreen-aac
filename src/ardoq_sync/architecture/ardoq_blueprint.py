@@ -7,7 +7,7 @@ the steps an administrator follows. Whether a tenant has them is judged in the
 module beside this one.
 
 Nothing here makes a request. The module imports the standard library, the
-use-case catalogue and the default registries only.
+use-case catalogue, the scorecard names and the default registries only.
 """
 
 import json
@@ -24,6 +24,7 @@ from typing import (
     Tuple,
 )
 
+import ardoq_sync.architecture.scorecard_fields as scorecard_fields
 import ardoq_sync.security_findings.catalog as _security_findings
 from ardoq_sync.architecture.ardoq_business_architecture import (
     FIELD_TYPES as BUSINESS_FIELD_TYPES,
@@ -64,6 +65,7 @@ from ardoq_sync.default_registries import (
     PRODUCT_ATTRIBUTES,
     PRODUCT_CAPABILITY_ATTRIBUTES,
     PRODUCT_REFERENCE_ATTRIBUTES,
+    PRODUCT_SOURCE_ATTRIBUTES,
     PRODUCT_TYPE_NAMES,
     ROTATION_POSTURE,
     TERRAFORM_ATTRIBUTES,
@@ -459,6 +461,8 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
         PLACEMENT_ATTRIBUTES,
     ),
     (_ARCHITECTURE, ROTATION_POSTURE),
+    # An application's scorecard and the rules it fails (ADR 0050).
+    ((scorecard_fields.SOURCE_NAME,), scorecard_fields.ALL_ATTRIBUTES),
 )
 
 _DERIVED_FIELD_SOURCES: Mapping[str, Tuple[str, ...]] = {
@@ -541,6 +545,7 @@ _FIELD_TYPE: Mapping[str, str] = {
     "Lifecycle_Posture": "List",
     "VR_Remediation_Status": "List",
     "VR_Exposure_Posture": "List",
+    **scorecard_fields.FIELD_TYPES,
     **BUSINESS_FIELD_TYPES,
     **_security_findings.FIELD_TYPES,
     **NETWORK_EXPOSURE_FIELD_TYPES,
@@ -559,6 +564,11 @@ def _gated_names(products: Sequence[str]) -> Tuple[FrozenSet[str], FrozenSet[str
         DEFAULT_ATTRIBUTE_REGISTRY[attribute]
         for attribute, owners in PRODUCT_ATTRIBUTES.items()
         if not any(owner in products for owner in owners)
+    ) | frozenset(
+        DEFAULT_ATTRIBUTE_REGISTRY[attribute]
+        for product, attributes in PRODUCT_SOURCE_ATTRIBUTES.items()
+        if product not in products
+        for attribute in attributes
     )
     return types, fields
 
@@ -640,6 +650,9 @@ def _role_requirement(
         on_types: Set[str] = set()
         for source in carried_by:
             on_types.update(source_component_types(source, products))
+        if not on_types:
+            # Every type that would carry it belongs to a product that is off.
+            continue
         fields.append(
             FieldRequirement(name, _FIELD_TYPE.get(name, "Text"), tuple(sorted(on_types)))
         )

@@ -13,6 +13,7 @@ from ardoq_sync.connectors import azure as azure_module
 from ardoq_sync.connectors.ace import ACEConnector
 from ardoq_sync.connectors.ansible import AnsibleConnector
 from ardoq_sync.connectors.architecture_as_code import ArchitectureAsCodeConnector
+from ardoq_sync.connectors.architecture_scorecard import ArchitectureScorecardConnector
 from ardoq_sync.connectors.aws import AWSConnector
 from ardoq_sync.connectors.azure import AzureConnector
 from ardoq_sync.connectors.b2bi import B2BiConnector
@@ -56,6 +57,7 @@ CONNECTOR_CLASSES: List[Type[SourceConnector]] = [
     KubernetesConnector,
     ProductReferenceConnector,
     EntraIdConnector,
+    ArchitectureScorecardConnector,
 ]
 
 
@@ -82,7 +84,7 @@ class TestConnectorRegistry(unittest.TestCase):
                 ):
                     discovered.append(obj)
         self.assertEqual(set(discovered), set(CONNECTOR_CLASSES))
-        self.assertEqual(len(CONNECTOR_CLASSES), 20)
+        self.assertEqual(len(CONNECTOR_CLASSES), 21)
 
     def test_all_connectors_are_concrete(self):
         # SyncManager instantiates these during discovery; an unimplemented

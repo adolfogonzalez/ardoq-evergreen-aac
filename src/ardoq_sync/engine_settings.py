@@ -125,6 +125,7 @@ _OPTIONAL_TEXT: Tuple[str, ...] = (
     "IDENTITY_ARDOQ_WORKSPACE_ID",
     "PRODUCT_REFERENCE_PATH",
     "PRODUCT_REFERENCE_ARDOQ_WORKSPACE_ID",
+    "ARCHITECTURE_SCORECARD_ARDOQ_WORKSPACE_ID",
     "IRIUSRISK_API_TOKEN",
     "IRIUSRISK_ARDOQ_WORKSPACE_ID",
     "GTI_API_KEY",
@@ -329,6 +330,9 @@ class EngineSettings:
     # every product is drawn at level 1, and its workspace (ADR 0037).
     product_reference_path: Optional[str] = None
     product_reference_ardoq_workspace_id: Optional[str] = None
+
+    # The workspace of the application scorecards (ADR 0050).
+    architecture_scorecard_ardoq_workspace_id: Optional[str] = None
 
     hmac_salt_key: Optional[str] = field(default=None, repr=False)
     # Signs the canonical model's evidence when the sync runs its tasks; the canonical

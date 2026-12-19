@@ -697,6 +697,13 @@ membership, with no per-person grants ([ADR 0008](adr/0008-unity-catalog-read-su
    `v_environments`) serve the API ([ADR 0011](adr/0011-complete-the-api-operations.md));
    Terraform grants them to its identity. Grant `v_evidence` to people only if
    they may read threat-intelligence content.
+   With the architecture scorecards on (ADR 0050), grant their two views once
+   the first run has published scorecards and so created them; no identity is
+   granted them by Terraform:
+   ```sql
+   GRANT SELECT ON VIEW arch.inventory.v_architecture_scorecards TO `architecture-data-readers`;
+   GRANT SELECT ON VIEW arch.inventory.v_architecture_scorecard_findings TO `architecture-data-readers`;
+   ```
    Also grant the group `CAN USE` on a SQL warehouse for querying, separate from
    the sync's.
 6. **Hand membership to an owner.** Manage the group through an Entra ID access
@@ -2078,7 +2085,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 Both read `v_evidence_ardoq_readiness`; neither reaches Ardoq.
 
 **E. Keep the registries small.** The built-in type and attribute registries
-cover all twenty-one workspaces (`src/ardoq_sync/default_registries.py`). Publish
+cover all twenty-two workspaces (`src/ardoq_sync/default_registries.py`). Publish
 only the keys you rename in `TYPE_REGISTRY` and `ATTRIBUTE_REGISTRY`; the
 example parameter file shows overrides only. A default field is still published
 only where the workspace context confirms the type holds it (Runbook 24), and
@@ -2224,8 +2231,9 @@ were missing. The next run with ServiceNow restores them.
 `ardoq.readiness.servicenowProducts` (`ham`, `sam`, `vr`) so that
 `--export-ardoq-blueprint` and `--audit-ardoq-readiness` add UC-15 or UC-16
 (Runbook 29); the engine's audit follows the three flags. The same list takes
-`exposure` for network exposure (ADR 0049), which adds UC-21. Each field is looked
-for only where its own product is on.
+`exposure` for network exposure (ADR 0049), which adds UC-21, and `scorecard`
+for the architecture scorecards (ADR 0050), which adds UC-22. Each field is
+looked for only where its own product is on.
 
 **F. Business architecture (`feature.servicenow_business_architecture.enabled`, ADR 0046).**
 1. On the instance, confirm the capability table (`cmdb_ci_business_capability`)
