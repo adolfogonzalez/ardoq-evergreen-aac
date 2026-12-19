@@ -268,6 +268,8 @@ class TestTheViewsOverOneRead(unittest.TestCase):
                 "resource_type": "aws-s3-bucket",
                 "dog_tag_apm": APPLICATION,
                 "dog_tag_trmp": "None",
+                # The resource's own status: whether this list is all of them.
+                "security_findings_status": "Reported",
                 "batch_id": run_id(0),
             },
         )

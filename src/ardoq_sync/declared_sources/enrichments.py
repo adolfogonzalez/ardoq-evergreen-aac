@@ -15,11 +15,17 @@ from ardoq_sync.connectors.terraform_governance import (
     TerraformGovernanceReader,
     stamp_governance,
 )
-from ardoq_sync.connectors.terraform_state import TerraformStateReader, stamp_cloud_identities
+from ardoq_sync.connectors.terraform_state import (
+    NO_EXTRA_TYPES,
+    VSPHERE_TYPES,
+    TerraformStateReader,
+    stamp_cloud_identities,
+)
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_TERRAFORM_GOVERNANCE,
     FF_FEATURE_TERRAFORM_STATE_LINKS,
+    FF_FEATURE_VMWARE_PLATFORM_PROPERTIES,
 )
 
 # The source's nodes, its session, its base URL, the run's flags and its logger.
@@ -32,7 +38,11 @@ def terraform_cloud_identities(
     """Which cloud resource each managed resource is, read from state (ADR 0042)."""
     if flags is None or not flags.is_enabled(FF_FEATURE_TERRAFORM_STATE_LINKS, default=False):
         return
-    stamp_cloud_identities(nodes, TerraformStateReader(session, base_url, log), log)
+    # A vSphere virtual machine's ID is read only with vCenter's platform
+    # properties on (ADR 0053).
+    vsphere = flags.is_enabled(FF_FEATURE_VMWARE_PLATFORM_PROPERTIES, default=False)
+    extra = VSPHERE_TYPES if vsphere else NO_EXTRA_TYPES
+    stamp_cloud_identities(nodes, TerraformStateReader(session, base_url, log, extra), log)
 
 
 def terraform_cloud_governance(

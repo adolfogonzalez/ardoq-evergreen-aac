@@ -18,13 +18,14 @@ import hashlib
 import json
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import (
     Any,
     Collection,
     Dict,
+    FrozenSet,
     List,
     Mapping,
     Optional,
@@ -120,6 +121,9 @@ class Finding:
     last_seen: str
     # The cloud's own severity word, when the mapping file names none for it.
     unmapped: str = ""
+    # When the cloud last changed or saw it, as a UTC time that sorts as text;
+    # empty when it gives none. Of two copies of one finding the later is kept.
+    changed: str = ""
 
 
 def _paths(raw: object, name: str) -> Tuple[Path_, ...]:
@@ -319,6 +323,53 @@ def _day(record: object, paths: Sequence[Path_]) -> str:
     return moment.date().isoformat()
 
 
+def _changed(record: object, paths: Sequence[Path_]) -> str:
+    """The latest time at ``paths``, in UTC, as text that sorts by time."""
+    latest: Optional[datetime] = None
+    for path in paths:
+        for value in values_at(record, path):
+            if not isinstance(value, str) or not _DATE.match(value.strip()):
+                continue
+            try:
+                moment = datetime.fromisoformat(value.strip())
+                moment = (
+                    moment.replace(tzinfo=timezone.utc)
+                    if moment.tzinfo is None
+                    else moment.astimezone(timezone.utc)
+                )
+            except (ValueError, OverflowError):
+                continue
+            if latest is None or moment > latest:
+                latest = moment
+    return latest.isoformat(timespec="microseconds") if latest is not None else ""
+
+
+def _one_copy(copies: Sequence[Finding]) -> Finding:
+    """The one finding several copies with one ID stand for (its own region's
+    and an aggregator's). When every copy says when it last changed, the one
+    changed last, and of those changed at the same time the most severe. When
+    any copy gives no usable time there is no telling which is current: the
+    most severe of them all. In this choice a severity the mapping does not
+    name comes after critical and high and before medium: a copy that fails
+    the resource stands, and the resource is never passed on a copy that may
+    be the lesser. Whatever order the copies were read in, the same one is
+    kept."""
+
+    def severity(finding: Finding) -> float:
+        if finding.severity == catalog.UNKNOWN:
+            return _rank(catalog.HIGH) + 0.5
+        return _rank(finding.severity)
+
+    def order(finding: Finding) -> Tuple[float, Tuple[str, ...]]:
+        rest = (finding.title, finding.standard, finding.control, finding.first_seen)
+        return severity(finding), (*rest, finding.changed, *finding.resources)
+
+    if all(finding.changed for finding in copies):
+        latest = max(finding.changed for finding in copies)
+        copies = [finding for finding in copies if finding.changed == latest]
+    return min(copies, key=order)
+
+
 def _resources(record: object, finding_id: str, mapping: ProviderMapping) -> Tuple[str, ...]:
     named: List[str] = []
     for path in mapping.resources:
@@ -360,6 +411,7 @@ def finding_of(record: object, mapping: ProviderMapping) -> Optional[Finding]:
         first_seen=_day(record, mapping.first_seen),
         last_seen=_day(record, mapping.last_seen),
         unmapped="" if severity else clean_text(word)[:MAX_TEXT_LENGTH] or "(none)",
+        changed=_changed(record, mapping.last_seen),
     )
 
 
@@ -388,6 +440,48 @@ def _node_arn(node: ResourceNode) -> str:
         if isinstance(value, str) and value.lower().startswith("arn:"):
             return value
     return ""
+
+
+# The services whose resources no region owns: their ARNs name none.
+AWS_GLOBAL_SERVICES: FrozenSet[str] = frozenset({"cloudfront", "iam", "s3"})
+
+
+@dataclass(frozen=True)
+class RegionsRead:
+    """The AWS regions one findings read asked: those whose hub gave its
+    findings whole, and those that answered that the hub is not there, each
+    with the error code it answered."""
+
+    read: FrozenSet[str]
+    off: Mapping[str, str] = field(default_factory=dict[str, str])
+
+    @property
+    def whole(self) -> bool:
+        """Whether every region asked gave its findings whole. Any region's hub
+        can hold a finding on any resource (an aggregation region, a product
+        that reports across regions), so only then is a resource with no
+        finding clean, and a finding the read lacks closed."""
+        return bool(self.read) and not self.off
+
+
+def _aws_home(node: ResourceNode) -> Optional[str]:
+    """The region that owns an AWS resource; "" for one no region owns (its ARN
+    names none, or its service is global), None when nothing says."""
+    parts = _arn_parts(_node_arn(node))
+    if parts is not None:
+        return parts[1]
+    kinds = _TYPE_PARTS.split(node.resource_type) if node.resource_type else []
+    if len(kinds) > 1 and kinds[1].lower() in AWS_GLOBAL_SERVICES:
+        return ""
+    region: object = node.extra_fields.get("region")
+    return region.lower() if isinstance(region, str) and region else None
+
+
+def region_heard(node: ResourceNode, regions: RegionsRead) -> bool:
+    """Whether the regions read speak for ``node`` at all: its own region gave
+    its findings whole, or, for a resource no region owns, every region did."""
+    home = _aws_home(node)
+    return regions.whole if home == "" else home in regions.read
 
 
 def arn_names(arn: str, node: ResourceNode, accounts: Set[str]) -> bool:
@@ -487,12 +581,18 @@ def _stamp_resource(
         fields[catalog.OLDEST_FIELD] = max(ages)
 
 
-def stamp_not_reported(nodes: Sequence[ResourceNode], provider: str, service: str) -> None:
+def stamp_not_reported(
+    nodes: Sequence[ResourceNode],
+    provider: str,
+    service: str,
+    status: str = catalog.NOT_REPORTED,
+) -> None:
     """Says on every resource of ``nodes`` that its cloud reported no findings this
-    run, which is not the same as saying it has none."""
+    run, which is not the same as saying it has none. ``status`` says why: the
+    service did not answer, or it is not there for the account."""
     for node in nodes:
         if resource_keys(provider, node):
-            node.extra_fields[catalog.STATUS_FIELD] = catalog.NOT_REPORTED
+            node.extra_fields[catalog.STATUS_FIELD] = status
             node.extra_fields[catalog.SERVICE_FIELD] = service
 
 
@@ -527,23 +627,36 @@ def stamp_findings(
     today: date,
     log: logging.Logger,
     heard: Optional[Collection[str]] = None,
+    regions: Optional[RegionsRead] = None,
 ) -> List[ResourceNode]:
     """Stamps each resource of ``nodes`` with its open findings among ``records`` and
     returns the nodes of the findings the mapping file gives a node.
 
     ``heard`` names, as lower-cased ID prefixes, the parts of the cloud the
     service spoke for (the Azure subscriptions that hold an assessment); a
-    resource under none of them says "Not reported". None: the whole cloud."""
+    resource under none of them says "Service not enabled": the service
+    answered, and holds nothing for its part. None: the whole cloud.
+
+    ``regions`` names the AWS regions read. A finding is matched to its
+    resource by ARN wherever it was read, and one two regions return is kept
+    once. With every region read whole a resource says "Reported". With a
+    region's hub missing no resource does: one that a region read speaks for,
+    or that a finding names, says "Partly reported" and carries what was
+    read, or no count at all when nothing was; any other says "Service not
+    enabled"."""
     mapping = mappings.providers[provider]
     by_key: Dict[str, List[Finding]] = {}
     # AWS only: the findings whose ARN ends in a name, for a node held by name.
     by_name: Dict[str, List[Tuple[str, Finding]]] = {}
-    findings: Dict[str, Finding] = {}
+    copies: Dict[str, List[Finding]] = {}
     for record in records:
         finding = finding_of(record, mapping)
-        if finding is None or finding.id in findings:
-            continue
-        findings[finding.id] = finding
+        if finding is not None:
+            copies.setdefault(finding.id, []).append(finding)
+    findings: Dict[str, Finding] = {
+        finding_id: _one_copy(held) for finding_id, held in copies.items()
+    }
+    for finding in findings.values():
         for resource in finding.resources:
             for key in finding_keys(provider, resource):
                 by_key.setdefault(key, []).append(finding)
@@ -564,10 +677,9 @@ def stamp_findings(
         if not keys:
             continue
         if heard is not None and not any(keys[0].startswith(prefix) for prefix in heard):
-            node.extra_fields[catalog.STATUS_FIELD] = catalog.NOT_REPORTED
+            node.extra_fields[catalog.STATUS_FIELD] = catalog.NOT_ENABLED
             node.extra_fields[catalog.SERVICE_FIELD] = mapping.service
             continue
-        resources += 1
         own: Dict[str, Finding] = {}
         for key in _lookups(provider, node, keys):
             for finding in by_key.get(key, ()):
@@ -576,8 +688,22 @@ def stamp_findings(
             for arn, finding in by_name.get(keys[0], ()):
                 if arn_names(arn, node, accounts):
                     own.setdefault(finding.id, finding)
+        if regions is not None and not own and not region_heard(node, regions):
+            node.extra_fields[catalog.STATUS_FIELD] = catalog.NOT_ENABLED
+            node.extra_fields[catalog.SERVICE_FIELD] = mapping.service
+            continue
+        resources += 1
         ordered = sorted(own.values(), key=lambda f: (_rank(f.severity), f.id))
-        _stamp_resource(node, ordered, mapping.service, today)
+        if regions is not None and not regions.whole:
+            # What was read is written; where nothing was, nothing is: a count
+            # of 0 or a highest severity of "None" would read as a clean bill
+            # to whatever does not look at the status.
+            if ordered:
+                _stamp_resource(node, ordered, mapping.service, today)
+            node.extra_fields[catalog.STATUS_FIELD] = catalog.PARTLY_REPORTED
+            node.extra_fields[catalog.SERVICE_FIELD] = mapping.service
+        else:
+            _stamp_resource(node, ordered, mapping.service, today)
         matched.update(dict.fromkeys(own))
         shown = [f for f in ordered if f.severity in mappings.node_severities]
         added.extend(

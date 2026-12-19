@@ -16,7 +16,7 @@ from ardoq_sync.connectors.network_exposure_sources import (
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.security_findings import readers as findings_readers
-from ardoq_sync.security_findings.attach import findings_on, with_findings
+from ardoq_sync.security_findings.attach import FindingsReader, findings_on, with_findings
 from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import FF_CONNECTOR_OCI
@@ -58,7 +58,7 @@ def defined_owner(freeform: Mapping[str, Any], defined: object) -> str:
     return ""
 
 
-class OCIConnector(SourceConnector):
+class OCIConnector(SourceConnector, FindingsReader):
     """Connector for Oracle Cloud Infrastructure via the Resource Search API."""
 
     def __init__(
@@ -283,6 +283,8 @@ class OCIConnector(SourceConnector):
     def resource_tree_from(self, data: List[Dict[str, Any]]) -> List[ResourceNode]:
         """Builds a Tenancy -> availability domain -> resource tree."""
         if not data:
+            # Nothing is asked of the findings service for an empty tree.
+            self.findings_read_failed = False
             return []
 
         tenancy = self.tenancy_id or "oci-tenancy"
@@ -384,6 +386,7 @@ class OCIConnector(SourceConnector):
             self._flags,
             self._log,
             lambda _: findings_readers.oci_records(self.security_findings_client, self.tenancy_id),
+            reader=self,
         )
 
 

@@ -20,7 +20,7 @@ from ardoq_sync.connectors.managed_clusters import (
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.security_findings import readers as findings_readers
-from ardoq_sync.security_findings.attach import with_findings
+from ardoq_sync.security_findings.attach import FindingsReader, with_findings
 from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import FF_CONNECTOR_AZURE, FF_FEATURE_DATA_ARCHITECTURE
@@ -63,7 +63,7 @@ MAX_RESOURCE_GRAPH_PAGES = 1000
 RESOURCE_ID_HASH_LENGTH = 12
 
 
-class AzureConnector(SourceConnector):
+class AzureConnector(SourceConnector, FindingsReader):
     """Connector for Azure resources via Azure Resource Graph."""
 
     def __init__(
@@ -219,6 +219,8 @@ class AzureConnector(SourceConnector):
         Subscription (root) -> Azure region -> resource.
         """
         if not data:
+            # Nothing is asked of the findings service for an empty tree.
+            self.findings_read_failed = False
             return []
 
         sub_id = self.subscription_id or "azure-subscription"
@@ -312,6 +314,7 @@ class AzureConnector(SourceConnector):
             read_heard=lambda mapping: findings_readers.azure_heard(
                 self.client, self.subscription_id, mapping
             ),
+            reader=self,
         )
 
 

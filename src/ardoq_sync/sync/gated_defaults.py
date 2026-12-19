@@ -42,8 +42,10 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_SITE_ROTATION_ATTESTATION,
     FF_FEATURE_TERRAFORM_GOVERNANCE,
     FF_FEATURE_TERRAFORM_STATE_LINKS,
+    FF_FEATURE_VMWARE_PLATFORM_PROPERTIES,
     FeatureFlags,
 )
+from ardoq_sync.vmware_property_fields import VMWARE_PROPERTY_ATTRIBUTES
 
 # Each row: a flag that is off by default, and the attributes it writes.
 GATED_DEFAULTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
@@ -61,6 +63,7 @@ GATED_DEFAULTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     (FF_FEATURE_NETWORK_EXPOSURE, NETWORK_EXPOSURE_ATTRIBUTES),
     (FF_CONNECTOR_ARCHITECTURE_SCORECARD, SCORECARD_ATTRIBUTES),
     (FF_FEATURE_KUBERNETES_CLOUD_LINKS, KUBERNETES_CLUSTER_ATTRIBUTES),
+    (FF_FEATURE_VMWARE_PLATFORM_PROPERTIES, VMWARE_PROPERTY_ATTRIBUTES),
 )
 
 

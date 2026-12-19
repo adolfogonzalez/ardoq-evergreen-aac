@@ -17,7 +17,7 @@ from ardoq_sync.connectors.network_exposure_sources import (
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.security_findings import readers as findings_readers
-from ardoq_sync.security_findings.attach import findings_on, with_findings
+from ardoq_sync.security_findings.attach import FindingsReader, findings_on, with_findings
 from ardoq_sync.utils.dog_tag import normalize_tags, stamp_dog_tag_fields
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import (
@@ -171,7 +171,7 @@ def _not_readable(error: BaseException) -> bool:
     return code in TYPE_NOT_READABLE or (code == HANDLER_FAILED and NOT_AUTHORIZED in str(error))
 
 
-class AWSConnector(SourceConnector):
+class AWSConnector(SourceConnector, FindingsReader):
     """Connector for AWS resources via the Cloud Control API."""
 
     # Bounds each type's listing against a paginator that never ends.
@@ -445,6 +445,8 @@ class AWSConnector(SourceConnector):
         AWS account/region (root) -> resource type -> resource.
         """
         if not data:
+            # Nothing is asked of the findings service for an empty tree.
+            self.findings_read_failed = False
             return []
         primary = self.region or "global"
         by_region: Dict[str, List[Dict[str, Any]]] = {}
@@ -454,12 +456,17 @@ class AWSConnector(SourceConnector):
         nodes: List[ResourceNode] = []
         for region, resources in by_region.items():
             nodes.extend(self._region_tree(region, resources, placement))
+        # Every region's hub is asked; one without a hub leaves the read partial
+        # (ADR 0048, second note).
+        hubs = findings_readers.AwsHubs(self.security_findings_client)
         return with_findings(
             "aws",
             nodes,
             self._flags,
             self._log,
-            lambda mapping: findings_readers.aws_records(self.security_findings_client, mapping),
+            hubs.records,
+            reader=self,
+            read_regions=hubs.heard,
         )
 
     def _region_tree(

@@ -78,11 +78,13 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_SERVICENOW_SAM,
     FF_FEATURE_SERVICENOW_VR,
     FF_FEATURE_SITE_ROTATION_ATTESTATION,
+    FF_FEATURE_VMWARE_PLATFORM_PROPERTIES,
     FeatureFlags,
 )
 from ardoq_sync.utils.logging import AuditLogger
 from ardoq_sync.utils.security import quote_path_segment, sanitize_for_log
 from ardoq_sync.utils.timeutils import utc_now
+from ardoq_sync.vmware_property_fields import PRODUCT_VMWARE_PLATFORM
 
 CONTEXT_TIMEOUT_SECONDS = 30
 # The whole check's time. Each environment sends at most the request it is in when
@@ -105,6 +107,8 @@ PRODUCT_FLAGS: Tuple[Tuple[str, str], ...] = (
     (PRODUCT_SCORECARD, FF_CONNECTOR_ARCHITECTURE_SCORECARD),
     (PRODUCT_DATA, FF_FEATURE_DATA_ARCHITECTURE),
     (PRODUCT_KUBERNETES, FF_FEATURE_KUBERNETES_CLOUD_LINKS),
+    # vCenter's platform properties (ADR 0053).
+    (PRODUCT_VMWARE_PLATFORM, FF_FEATURE_VMWARE_PLATFORM_PROPERTIES),
 )
 STOPPED_AFTER_FAILURE = "an earlier request to this environment failed"
 STOPPED_AT_DEADLINE = "the readiness check ran out of time"

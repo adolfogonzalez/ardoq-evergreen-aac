@@ -866,6 +866,28 @@
       ]
     },
     {
+      "element": "VMware platform security",
+      "about": "What vCenter says of a virtual machine's secure boot, virtual TPM and encryption and of a host's maintenance mode, version and vSAN, and whether code manages a virtual machine.",
+      "home": "connector",
+      "fields": [
+        "vmware_firmware",
+        "vmware_secure_boot",
+        "vmware_virtual_tpm",
+        "vmware_encryption",
+        "vmware_maintenance_mode",
+        "vmware_esxi_version",
+        "vmware_esxi_build",
+        "vmware_esxi_version_status",
+        "vmware_vsan",
+        "vmware_managed_by_code",
+        "vmware_terraform_workspace",
+        "vmware_terraform_address"
+      ],
+      "enrichedBy": [
+        "VMware"
+      ]
+    },
+    {
       "element": "Infrastructure as code",
       "about": "What HCP Terraform manages, and whether code manages a cloud resource.",
       "home": "connector",
@@ -918,7 +940,7 @@
     },
     {
       "element": "Cloud security findings",
-      "about": "What a cloud's own security service found wrong with a resource, and each open critical or high finding.",
+      "about": "What a cloud's own security service found wrong with a resource, and each open critical or high finding. The status says Reported, Partly reported (an AWS region read has no hub, so the counts are those of the regions read), Service not enabled (the cloud answered that the service is not enabled or not permitted) or Not reported (the service did not answer the run).",
       "home": "connector",
       "fields": [
         "security_findings_status",

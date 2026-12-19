@@ -11,6 +11,9 @@ cannot be read fails the whole source, because the rest is not the estate.
 
 With a product reference library, a cluster, a virtual machine and a datastore
 carry the capabilities their documents show in use (ADR 0039).
+
+Behind a flag, what vCenter's other API says of secure boot, virtual TPM,
+encryption, maintenance mode, host version and vSAN is added (ADR 0053).
 """
 
 import concurrent.futures
@@ -26,12 +29,17 @@ from ardoq_sync.architecture.product_capabilities import CAPABILITIES_FIELD
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import active_placement
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.vmware_properties import VSpherePropertyReader, stamp_properties
 from ardoq_sync.connectors.vmware_tags import TaggingDenied, VSphereTagReader
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields
 from ardoq_sync.utils.exceptions import APIError, IntegrationError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_VMWARE
+from ardoq_sync.utils.feature_flags import (
+    FF_CONNECTOR_VMWARE,
+    FF_FEATURE_TERRAFORM_STATE_LINKS,
+    FF_FEATURE_VMWARE_PLATFORM_PROPERTIES,
+)
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.security import (
     PerThreadSession,
@@ -283,6 +291,7 @@ class VMwareConnector(SourceConnector):
         finally:
             self._end_detail_workers()
         self._attach_tags(records)
+        self._attach_platform_properties(records)
         self._log.info("Fetched %d VMware inventory items.", len(records))
         return records
 
@@ -299,6 +308,25 @@ class VMwareConnector(SourceConnector):
             found = tags.get((str(record["kind"]), str(record["id"])))
             if found:
                 record["tags"] = {category: ", ".join(names) for category, names in found.items()}
+
+    def _on(self, flag: str) -> bool:
+        return self._flags is not None and bool(self._flags.is_enabled(flag, default=False))
+
+    def _ties_to_code(self) -> bool:
+        """Whether a virtual machine is tied to the code that manages it: with the
+        platform properties and the state links both on (ADR 0053)."""
+        return self._on(FF_FEATURE_VMWARE_PLATFORM_PROPERTIES) and self._on(
+            FF_FEATURE_TERRAFORM_STATE_LINKS
+        )
+
+    def _attach_platform_properties(self, records: List[Dict[str, Any]]) -> None:
+        """Adds what vCenter's Virtual Infrastructure JSON API says of each virtual
+        machine and host, when asked for; what it does not say is "Not reported"
+        and the inventory syncs (ADR 0053)."""
+        if not self._on(FF_FEATURE_VMWARE_PLATFORM_PROPERTIES):
+            return
+        reader = VSpherePropertyReader(self._sessions, self.base_url, HTTP_TIMEOUT_LONG)
+        stamp_properties(records, reader.read((str(r["kind"]), str(r["id"])) for r in records))
 
     def _datacenter_records(self, datacenter: Mapping[str, Any]) -> List[Dict[str, Any]]:
         dc_id = self._identifier(datacenter, DATACENTER)
@@ -490,6 +518,10 @@ class VMwareConnector(SourceConnector):
                 if is_json_object(identity)
                 else None,
                 "hardware_version": hardware.get("version") if is_json_object(hardware) else None,
+                # The ID infrastructure as code knows a virtual machine by (ADR 0053).
+                "bios_uuid": identity.get("bios_uuid")
+                if is_json_object(identity) and self._ties_to_code()
+                else None,
                 "datastores": sorted(used),
                 "networks": networks,
                 **self._capabilities(VM, detail),

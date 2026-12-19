@@ -2,16 +2,21 @@
 
 Each function takes the client its connector already holds, or one built beside
 it from the same credential, asks for the open findings only and returns them
-as plain records for ``model`` to read. Each bounds its pages, and raises
-``FindingsUnavailable`` when the service is off, refuses the identity or answers
-something that is no list of findings: the caller then says "Not reported" and
-the run goes on. No function here writes to a cloud.
+as plain records for ``model`` to read. Each bounds its pages, and tells two
+answers apart. ``FindingsNotEnabled``: the cloud said, in an answer this module
+knows, that the service is not there for the account (not enabled, not
+activated, refused by policy, or holding nothing it ever assessed); the caller
+says "Service not enabled". ``FindingsUnavailable``: the service did not answer
+this run (a timeout, a server error, throttling, something that is no list of
+findings, or any answer this module does not know); the caller says "Not
+reported" and reports a failed read. Either way the run goes on. No function
+here writes to a cloud.
 """
 
 import re
 from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple, cast
 
-from ardoq_sync.security_findings.model import ProviderMapping, mapped_part
+from ardoq_sync.security_findings.model import ProviderMapping, RegionsRead, mapped_part
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.optional_imports import optional
@@ -34,6 +39,20 @@ HTTP_TIMEOUT = 60
 GCP_HOST = "https://securitycenter.googleapis.com"
 GCP_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 HTTP_OK = 200
+# The Security Hub errors of an account or region the hub is not there for,
+# each as its code and the HTTP status the service model gives it: refused by
+# a policy (seen live under a service control policy), and the code of an
+# account that is not subscribed to the hub. The code with any other status
+# (a throttled request that carries it) is not that answer.
+AWS_NOT_ENABLED: Mapping[str, int] = {"AccessDeniedException": 403, "InvalidAccessException": 401}
+# Security Command Center's answers for a project it is not there for, each as
+# the HTTP status and the ``error.status`` its body must carry with it: the API
+# disabled or the identity refused, and the service not activated (both seen
+# live). A 403 or 404 with any other body is not known and is no such answer.
+GCP_NOT_ENABLED: Mapping[int, str] = {403: "PERMISSION_DENIED", 404: "NOT_FOUND"}
+# Cloud Guard's answer for a tenancy it is disabled in, or whose identity it
+# refuses (seen live): Oracle answers both with the one status.
+OCI_NOT_ENABLED_STATUS = 404
 # Whether a project holds a finding at all: one name, of any state.
 GCP_EVIDENCE_PARAMS: Mapping[str, str] = {"pageSize": "1", "fieldMask": "name"}
 # A subscription ID as Resource Graph gives it.
@@ -52,6 +71,17 @@ AWS_FILTERS: Mapping[str, Sequence[Mapping[str, str]]] = {
 
 class FindingsUnavailable(Exception):
     """The findings service gave no list of findings this run."""
+
+
+class FindingsNotEnabled(FindingsUnavailable):
+    """The cloud answered that its findings service is not there for the
+    account: not enabled, or not permitted. It is an answer, not a failed
+    read, and the next run will hear the same until someone turns the service
+    on or lifts the refusal. ``code`` is the error code it answered with."""
+
+    def __init__(self, message: str, code: str = "") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 def _too_many(service: str) -> FindingsUnavailable:
@@ -125,7 +155,7 @@ def azure_heard(
         ):
             heard.add(f"/subscriptions/{subscription.lower()}/")
     if not heard:
-        raise FindingsUnavailable(
+        raise FindingsNotEnabled(
             "Defender for Cloud holds no assessment the identity can see in any subscription read"
         )
     return frozenset(heard)
@@ -142,32 +172,92 @@ def aws_records(clients: Optional[Mapping[str, Any]], mapping: ProviderMapping) 
     """The open Security Hub findings of each region ``clients`` holds a client for,
     each cut down as it is read to the parts the mapping file names: a finding is
     several kilobytes of text the model never reads."""
-    if not clients:
-        raise FindingsUnavailable("no Security Hub client is available")
-    records: List[object] = []
-    for client in clients.values():
-        token: Optional[str] = None
-        for _ in range(AWS_MAX_PAGES):
-            request: Dict[str, Any] = {"Filters": AWS_FILTERS, "MaxResults": AWS_PAGE_SIZE}
-            if token:
-                request["NextToken"] = token
+    return AwsHubs(clients).records(mapping)
+
+
+class AwsHubs:
+    """The Security Hub of each region the connector reads, asked once. A region
+    whose hub is not there leaves the others' findings read, and the read a
+    partial one; a region that does not answer makes the whole read a failed
+    one."""
+
+    def __init__(self, clients: Optional[Mapping[str, Any]]) -> None:
+        self._clients = clients
+        self.regions = RegionsRead(frozenset())
+
+    def records(self, mapping: ProviderMapping) -> List[object]:
+        """The open findings of every region whose hub answered. A finding two
+        regions return (its own and one that aggregates it) is returned twice,
+        with one ID; ``model`` keeps one."""
+        if not self._clients:
+            raise FindingsUnavailable("no Security Hub client is available")
+        records: List[object] = []
+        read: Set[str] = set()
+        off: Dict[str, FindingsNotEnabled] = {}
+        for region, client in self._clients.items():
             try:
-                response: Any = client.get_findings(**request)
-            except Exception as e:
-                raise FindingsUnavailable(sanitize_for_log(e)) from e
-            findings: object = response.get("Findings") if is_json_object(response) else None
-            if not is_json_array(findings):
-                raise FindingsUnavailable("Security Hub returned no list of findings")
-            records.extend(mapped_part(finding, mapping) for finding in findings)
-            next_token: object = response.get("NextToken") if is_json_object(response) else None
-            token = next_token if isinstance(next_token, str) and next_token else None
-            if token is None:
-                break
-        else:
-            raise FindingsUnavailable(
-                f"AWS Security Hub returned more than {AWS_MAX_PAGES} pages in one region"
+                records.extend(_aws_region(client, mapping))
+                read.add(region.lower())
+            except FindingsNotEnabled as e:
+                # The other regions are still asked: one that fails to answer
+                # makes the read a failed one, whatever this region said.
+                off[region.lower()] = e
+        self.regions = RegionsRead(
+            frozenset(read), {region: error.code for region, error in sorted(off.items())}
+        )
+        if not read:
+            codes = sorted({error.code for error in off.values()})
+            raise FindingsNotEnabled(
+                f"no region read has a hub ({', '.join(sorted(off))}): {', '.join(codes)}",
+                ", ".join(codes),
             )
-    return records
+        return records
+
+    def heard(self, mapping: ProviderMapping) -> RegionsRead:
+        """The regions the last read asked, and what each said."""
+        return self.regions
+
+
+def _aws_not_enabled(error: BaseException) -> str:
+    """The error code of a botocore client error that says the hub is not there,
+    read by its shape (the SDK is not imported here); "" for any other error.
+    The code must come with the HTTP status the service gives it."""
+    response: object = getattr(error, "response", None)
+    detail: object = response.get("Error") if is_json_object(response) else None
+    code: object = detail.get("Code") if is_json_object(detail) else None
+    metadata: object = response.get("ResponseMetadata") if is_json_object(response) else None
+    status: object = metadata.get("HTTPStatusCode") if is_json_object(metadata) else None
+    if not isinstance(code, str) or isinstance(status, bool) or not isinstance(status, int):
+        return ""
+    return code if AWS_NOT_ENABLED.get(code) == status else ""
+
+
+def _aws_region(client: Any, mapping: ProviderMapping) -> List[object]:
+    """The open findings of one region's hub."""
+    records: List[object] = []
+    token: Optional[str] = None
+    for _ in range(AWS_MAX_PAGES):
+        request: Dict[str, Any] = {"Filters": AWS_FILTERS, "MaxResults": AWS_PAGE_SIZE}
+        if token:
+            request["NextToken"] = token
+        try:
+            response: Any = client.get_findings(**request)
+        except Exception as e:
+            code = _aws_not_enabled(e)
+            if code:
+                raise FindingsNotEnabled(sanitize_for_log(e), code) from e
+            raise FindingsUnavailable(sanitize_for_log(e)) from e
+        findings: object = response.get("Findings") if is_json_object(response) else None
+        if not is_json_array(findings):
+            raise FindingsUnavailable("Security Hub returned no list of findings")
+        records.extend(mapped_part(finding, mapping) for finding in findings)
+        next_token: object = response.get("NextToken") if is_json_object(response) else None
+        token = next_token if isinstance(next_token, str) and next_token else None
+        if token is None:
+            return records
+    raise FindingsUnavailable(
+        f"AWS Security Hub returned more than {AWS_MAX_PAGES} pages in one region"
+    )
 
 
 def _google_token(credentials: Any) -> str:
@@ -182,6 +272,20 @@ def _google_token(credentials: Any) -> str:
     if not isinstance(token, str) or not token:
         raise FindingsUnavailable("the Google credential gave no token")
     return token
+
+
+def _gcp_not_enabled(response: Any) -> bool:
+    """Whether a refusal is one of the answers Security Command Center gives a
+    project it is not there for: the status and the body's own word for it."""
+    wanted = GCP_NOT_ENABLED.get(response.status_code)
+    if wanted is None:
+        return False
+    try:
+        body: object = response.json()
+    except ValueError:
+        return False
+    error: object = body.get("error") if is_json_object(body) else None
+    return is_json_object(error) and error.get("status") == wanted
 
 
 def _gcp_page(
@@ -199,7 +303,10 @@ def _gcp_page(
     except Exception as e:
         raise FindingsUnavailable(sanitize_for_log(e)) from e
     if response.status_code != HTTP_OK:
-        raise FindingsUnavailable(f"Security Command Center answered {int(response.status_code)}")
+        answered = f"Security Command Center answered {int(response.status_code)}"
+        if _gcp_not_enabled(response):
+            raise FindingsNotEnabled(answered, GCP_NOT_ENABLED[response.status_code])
+        raise FindingsUnavailable(answered)
     try:
         body: object = response.json()
     except ValueError as e:
@@ -229,7 +336,8 @@ def gcp_records(
     The documentation does not say what a service that is not producing
     findings answers, and an empty list is what a clean project answers too.
     So an empty answer is believed only when the project holds a finding of
-    any state, read without the filter, one name and no more."""
+    any state, read without the filter, one name and no more; a project that
+    holds none is one the service is not there for."""
     if not project_id or not _GCP_PROJECT.match(project_id):
         raise FindingsUnavailable("no usable Google Cloud project is named")
     token = _google_token(credentials)
@@ -266,7 +374,7 @@ def gcp_records(
         if not records:
             any_state, _ = _gcp_page(http, url, token, GCP_EVIDENCE_PARAMS)
             if not any_state:
-                raise FindingsUnavailable(
+                raise FindingsNotEnabled(
                     "Security Command Center holds no finding of any state for the project"
                 )
         return records
@@ -296,6 +404,9 @@ def oci_records(client: Any, tenancy_id: Optional[str]) -> List[object]:
             response = client.list_problems(tenancy_id, **request)
             items: object = oci_util.to_dict(response.data.items)
         except Exception as e:
+            status: object = getattr(e, "status", None)
+            if not isinstance(status, bool) and status == OCI_NOT_ENABLED_STATUS:
+                raise FindingsNotEnabled(sanitize_for_log(e), str(OCI_NOT_ENABLED_STATUS)) from e
             raise FindingsUnavailable(sanitize_for_log(e)) from e
         if not is_json_array(items):
             raise FindingsUnavailable("Cloud Guard returned no list of problems")

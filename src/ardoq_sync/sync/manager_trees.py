@@ -89,6 +89,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_SERVICENOW_SAM,
     FF_FEATURE_SERVICENOW_VR,
     FF_FEATURE_TERRAFORM_STATE_LINKS,
+    FF_FEATURE_VMWARE_PLATFORM_PROPERTIES,
 )
 from ardoq_sync.utils.json_types import is_json_object
 from ardoq_sync.utils.security import sanitize_for_log
@@ -370,7 +371,9 @@ class TreeSyncRunner:
         answers the same question Ardoq does."""
         if self._managed is None:
             return
-        managed = stamp_managed_by_code(source, nodes, self._managed)
+        # vCenter's virtual machines say it only with their own feature on (ADR 0053).
+        vmware = self._state.flags.is_enabled(FF_FEATURE_VMWARE_PLATFORM_PROPERTIES, default=False)
+        managed = stamp_managed_by_code(source, nodes, self._managed, vmware)
         found = stamp_cloud_links(source, nodes, self._state.runtime_index)
         if managed or found:
             self._state.log.info(

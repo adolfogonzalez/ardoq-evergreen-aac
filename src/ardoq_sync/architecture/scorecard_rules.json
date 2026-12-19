@@ -184,7 +184,7 @@
       "nistObjectives": ["Prevent or Avoid"],
       "field": "security_highest_severity",
       "condition": {"notIn": ["Critical", "High"]},
-      "requires": {"security_findings_status": "Reported", "security_findings_unknown": 0},
+      "passRequires": {"security_findings_status": "Reported", "security_findings_unknown": 0},
       "weight": 3,
       "remediation": "Resolve the critical and high findings the cloud's security service reports for the resource."
     },

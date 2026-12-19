@@ -13,7 +13,7 @@ fails when this page is not what the map gives. To change where an element
 lives, edit the map, then run
 `python -m ardoq_sync.cmdb_first.page docs/cmdb_data_elements.md`.
 
-The map describes 60 data elements: 37 at home in the CMDB, 10 that only a connector reads, and 13 the sync works out from what it read.
+The map describes 61 data elements: 37 at home in the CMDB, 11 that only a connector reads, and 13 the sync works out from what it read.
 
 ## How to read the table
 
@@ -69,6 +69,7 @@ The map describes 60 data elements: 37 at home in the CMDB, 10 that only a conne
 | Repository security | Connector only | - | - | GitHub |
 | Interface protocol | Connector only | - | - | IBM_ACE, IBM_B2BI |
 | AI declarations | Connector only | - | - | ArchitectureAsCode |
+| VMware platform security | Connector only | - | - | VMware |
 | Infrastructure as code | Connector only | - | - | TerraformCloud |
 | Kubernetes cluster footing | Connector only | - | - | Kubernetes |
 | Cloud security findings | Connector only | - | - | AWS, Azure, GCP, OCI |
@@ -132,9 +133,10 @@ The map describes 60 data elements: 37 at home in the CMDB, 10 that only a conne
 - **Repository security:** Open dependency alerts of a repository.
 - **Interface protocol:** The protocol an integration flow or partner exchange uses.
 - **AI declarations:** What an architecture declares of an AI system's guardrails and oversight.
+- **VMware platform security:** What vCenter says of a virtual machine's secure boot, virtual TPM and encryption and of a host's maintenance mode, version and vSAN, and whether code manages a virtual machine.
 - **Infrastructure as code:** What HCP Terraform manages, and whether code manages a cloud resource.
 - **Kubernetes cluster footing:** What a Kubernetes cluster says of what it runs on, from its node listing: its version and flavour, node pools, kubelet versions, operating system images, architectures, instance types and cloud provider (ADR 0052).
-- **Cloud security findings:** What a cloud's own security service found wrong with a resource, and each open critical or high finding.
+- **Cloud security findings:** What a cloud's own security service found wrong with a resource, and each open critical or high finding. The status says Reported, Partly reported (an AWS region read has no hub, so the counts are those of the regions read), Service not enabled (the cloud answered that the service is not enabled or not permitted) or Not reported (the service did not answer the run).
 - **Threat intelligence:** What threat intelligence providers say of a vulnerability or an actor.
 - **Data quality:** The sync's score of how complete a record is.
 - **Posture:** The sync's reading of a run: drift, dog-tag, AI governance, life cycle and exposure postures.

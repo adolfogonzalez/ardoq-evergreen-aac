@@ -563,6 +563,7 @@ class LiveGoldViews(unittest.TestCase):
                 "resource_type": "aws-s3-bucket",
                 "dog_tag_apm": "APM00042",
                 "dog_tag_trmp": None,
+                "security_findings_status": "Reported",
             },
         )
         self.assertEqual(row["batch_id"], run_id(1))

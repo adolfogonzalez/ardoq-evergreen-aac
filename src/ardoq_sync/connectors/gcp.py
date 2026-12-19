@@ -17,7 +17,7 @@ from ardoq_sync.connectors.network_exposure_sources import GCP_FIELDS, gcp_key, 
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.security_findings import readers as findings_readers
-from ardoq_sync.security_findings.attach import findings_on, with_findings
+from ardoq_sync.security_findings.attach import FindingsReader, findings_on, with_findings
 from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import (
@@ -75,7 +75,7 @@ DEPTH_LOCATION = 1
 DEPTH_ASSET = 2
 
 
-class GCPConnector(SourceConnector):
+class GCPConnector(SourceConnector, FindingsReader):
     """Connector for GCP resources via Cloud Asset Inventory."""
 
     # Bounds the search, which pages itself, against a project or a server that
@@ -310,6 +310,8 @@ class GCPConnector(SourceConnector):
     def resource_tree_from(self, data: List[Dict[str, Any]]) -> List[ResourceNode]:
         """Builds a Project -> location -> asset tree from Cloud Asset Inventory."""
         if not data:
+            # Nothing is asked of the findings service for an empty tree.
+            self.findings_read_failed = False
             return []
 
         project_id = self.project_id or "gcp-project"
@@ -391,6 +393,7 @@ class GCPConnector(SourceConnector):
             lambda mapping: findings_readers.gcp_records(
                 self.security_findings_client, self.project_id, mapping
             ),
+            reader=self,
         )
 
 

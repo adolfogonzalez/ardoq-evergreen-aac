@@ -54,6 +54,14 @@ from ardoq_sync.kubernetes_attributes import (
     KUBERNETES_VIEWPOINTS,
     PRODUCT_KUBERNETES,
 )
+from ardoq_sync.vmware_property_fields import (
+    PRODUCT_VMWARE_PLATFORM,
+    VMWARE_PLATFORM_BROADCASTS,
+    VMWARE_PLATFORM_REPORTS,
+    VMWARE_PLATFORM_VIEWPOINTS,
+    VMWARE_SECURITY_WIDGETS,
+    VMWARE_UPKEEP_WIDGETS,
+)
 
 # The ServiceNow products a feature flag switches on (ADR 0032), as
 # ardoq_sync.default_registries names them. A use case or report that names
@@ -79,6 +87,8 @@ EXPOSURE = exposure.EXPOSURE_PRODUCT
 SCORECARD = scorecards.PRODUCT
 # And so are the data store stamps (ADR 0051).
 DATA = DATA_PRODUCT
+# And vCenter's platform properties (ADR 0053).
+VMWARE_PLATFORM = PRODUCT_VMWARE_PLATFORM
 SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     HAM,
     SAM,
@@ -92,6 +102,7 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     SCORECARD,
     DATA,
     KUBERNETES,
+    VMWARE_PLATFORM,
 )
 
 # Answered by people in Ardoq surveys; the sync never writes them.
@@ -343,6 +354,8 @@ REPORTS: Tuple[Report, ...] = (
     *(Report(*row, (SCORECARD,)) for row in scorecards.REPORTS),
     # Each cluster's flavour, versions and cloud footing (ADR 0052).
     *(Report(*row, (KUBERNETES,)) for row in KUBERNETES_REPORTS),
+    # What vCenter's other API says of virtual machines and hosts (ADR 0053).
+    *(Report(*row, (VMWARE_PLATFORM,)) for row in VMWARE_PLATFORM_REPORTS),
 )
 
 _REPORT_COLUMNS: Dict[str, Tuple[str, ...]] = {report.name: report.columns for report in REPORTS}
@@ -701,6 +714,7 @@ BROADCASTS: Tuple[Broadcast, ...] = (
         "Behind latest version",
         "weekly",
     ),
+    *(Broadcast(*row) for row in VMWARE_PLATFORM_BROADCASTS),
     Broadcast(
         "Risk waiver expiring",
         "UC-09",
@@ -874,6 +888,7 @@ VIEWPOINTS: Tuple[Viewpoint, ...] = (
         Viewpoint(v.name, scorecards.USE_CASE_ID, *v[1:], (SCORECARD,))
         for v in scorecards.VIEWPOINTS
     ),
+    *(Viewpoint(*row, (VMWARE_PLATFORM,)) for row in VMWARE_PLATFORM_VIEWPOINTS),
     Viewpoint(
         "Threat Exposure",
         "UC-10",
@@ -958,6 +973,7 @@ _DASHBOARDS: Tuple[Dashboard, ...] = (
             Widget("gcp", "Managed_By_Code", "pie"),
             Widget("oci", "Managed_By_Code", "pie"),
             *(Widget(*widget) for widget in exposure.INFRASTRUCTURE_WIDGETS),
+            *(Widget(*row) for row in VMWARE_UPKEEP_WIDGETS),
         ),
     ),
     Dashboard(
@@ -979,6 +995,7 @@ _DASHBOARDS: Tuple[Dashboard, ...] = (
             *(Widget(*row) for row in ENTRA_WIDGETS),
             *(Widget(*widget) for widget in security_findings.WIDGETS),
             *(Widget(*widget) for widget in exposure.SECURITY_WIDGETS),
+            *(Widget(*row) for row in VMWARE_SECURITY_WIDGETS),
         ),
     ),
     Dashboard(

@@ -94,6 +94,7 @@ _RULE_KEYS = frozenset(
         "condition",
         "appliesTo",
         "requires",
+        "passRequires",
         "separator",
         "within",
         "notAssessedValues",
@@ -178,6 +179,9 @@ class Rule:
     weight: int
     remediation: str
     requires: Tuple[Tuple[str, object], ...] = ()
+    # What a resource must also carry for a pass to stand. A failure stands
+    # without it: what is known to be wrong is not undone by what is not known.
+    pass_requires: Tuple[Tuple[str, object], ...] = ()
     separator: str = ""
     # What a rule that counts over resources counts within: each resource type
     # of the application on its own, or (empty) all its resources together.
@@ -187,7 +191,8 @@ class Rule:
     def fields_read(self) -> FrozenSet[str]:
         """Every field the rule's verdict rests on."""
         other = (str(self.expected),) if self.condition == AT_MOST_FIELD else ()
-        return frozenset((self.field, *(name for name, _ in self.requires), *other))
+        named = (name for name, _ in (*self.requires, *self.pass_requires))
+        return frozenset((self.field, *named, *other))
 
     @property
     def is_across_resources(self) -> bool:
@@ -207,10 +212,12 @@ class Rule:
         fields = node.extra_fields
         if not self.applies_to(node) or fields.get(self.field) is None:
             return False
-        return all(
-            fields.get(name) is not None and _same(fields[name], wanted)
-            for name, wanted in self.requires
-        )
+        return _carries(node, self.requires)
+
+    def _passes(self, node: ResourceNode) -> Optional[bool]:
+        """A pass, where ``node`` carries what a pass requires; otherwise the
+        rule cannot be judged on it."""
+        return True if _carries(node, self.pass_requires) else None
 
     def judge(self, node: ResourceNode, defined: Optional[Defined] = None) -> Optional[bool]:
         """Whether ``node`` passes; None when the rule cannot be judged on it."""
@@ -228,12 +235,23 @@ class Rule:
                 return None
             if not isinstance(value, (list, tuple)):
                 return None
-            return self.expected in cast(Sequence[object], value)
+            return self._passes(node) if self.expected in cast(Sequence[object], value) else False
         if _is_empty(value):
-            return self.blank == BLANK_PASS if self.blank else None
+            if not self.blank:
+                return None
+            return self._passes(node) if self.blank == BLANK_PASS else False
         if isinstance(value, str) and value.strip().lower() in self.not_assessed:
             return None
-        return _holds(self.condition, self.expected, value, node.extra_fields)
+        verdict = _holds(self.condition, self.expected, value, node.extra_fields)
+        return self._passes(node) if verdict else verdict
+
+
+def _carries(node: ResourceNode, wanted: Sequence[Tuple[str, object]]) -> bool:
+    """Whether ``node`` carries each field of ``wanted`` with the value given."""
+    fields = node.extra_fields
+    return all(
+        fields.get(name) is not None and _same(fields[name], value) for name, value in wanted
+    )
 
 
 @dataclass(frozen=True)
@@ -504,20 +522,23 @@ def _applies_to(rule: Mapping[str, Any], where: str) -> Tuple[FrozenSet[str], Fr
     return named[0], frozenset(name.lower() for name in named[1])
 
 
-def _requires(rule: Mapping[str, Any], where: str) -> Tuple[Tuple[str, object], ...]:
-    """The fields, and the value of each, a resource must carry to be judged."""
-    if "requires" not in rule:
+def _requires(
+    rule: Mapping[str, Any], where: str, key: str = "requires"
+) -> Tuple[Tuple[str, object], ...]:
+    """The fields, and the value of each, a resource must carry to be judged
+    (``requires``) or for a pass to stand (``passRequires``)."""
+    if key not in rule:
         return ()
-    requires: object = rule["requires"]
+    requires: object = rule[key]
     if not isinstance(requires, dict) or not 1 <= len(cast(Dict[str, Any], requires)) <= (
         MAX_REQUIRES
     ):
-        raise ScorecardRuleError(f"{where}: requires must hold 1 to {MAX_REQUIRES} fields")
+        raise ScorecardRuleError(f"{where}: {key} must hold 1 to {MAX_REQUIRES} fields")
     wanted: List[Tuple[str, object]] = []
     for name, value in cast(Dict[str, Any], requires).items():
         if not name.strip() or not isinstance(value, (str, bool, int, float)) or value == "":
             raise ScorecardRuleError(
-                f"{where}: requires gives each field a text, a number or true or false"
+                f"{where}: {key} gives each field a text, a number or true or false"
             )
         wanted.append((name.strip(), cast(object, value)))
     return tuple(wanted)
@@ -527,7 +548,7 @@ def _check_names(rule: Rule, vocabulary: Vocabulary) -> None:
     """Refuses a rule that names a field, a source or a resource type nothing
     writes: it would never be judged."""
     where = f"rule {rule.id}"
-    fields = [rule.field, *(name for name, _ in rule.requires)]
+    fields = [rule.field, *(name for name, _ in (*rule.requires, *rule.pass_requires))]
     if rule.condition == AT_MOST_FIELD:
         fields.append(str(rule.expected))
     for name in fields:
@@ -588,6 +609,12 @@ def _rule(entry: object, position: int) -> Rule:
         raise ScorecardRuleError(f"{where}: within must be {WITHIN_RESOURCE_TYPE}")
     if within and kind != DISTINCT_AT_LEAST:
         raise ScorecardRuleError(f"{where}: within belongs to {DISTINCT_AT_LEAST} only")
+    pass_requires = _requires(rule, where, "passRequires")
+    if pass_requires and kind == DISTINCT_AT_LEAST:
+        # Judged over resources together: there is no one resource to ask.
+        raise ScorecardRuleError(f"{where}: passRequires does not go with {DISTINCT_AT_LEAST}")
+    if {name for name, _ in pass_requires} & {name for name, _ in _requires(rule, where)}:
+        raise ScorecardRuleError(f"{where}: a field is in requires or in passRequires, not both")
     if blank and kind in (CAPABILITY, DISTINCT_AT_LEAST):
         raise ScorecardRuleError(f"{where}: blank does not belong to {kind}")
     return Rule(
@@ -609,6 +636,7 @@ def _rule(entry: object, position: int) -> Rule:
         weight=weight,
         remediation=_text(rule, "remediation", MAX_TEXT_LENGTH, where),
         requires=_requires(rule, where),
+        pass_requires=pass_requires,
         separator=separator,
         within=str(within),
     )

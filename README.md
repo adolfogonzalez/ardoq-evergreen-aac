@@ -393,6 +393,7 @@ behind the gateway and the `sync.read` scope
 | `src/ardoq_sync/registries.py` | The JSON registries the sync and the canonical model map with, and their defaults |
 | `src/ardoq_sync/default_registries.py` | The built-in type and attribute registries for all twenty-two workspaces, which a published registry overrides key by key (ADR 0031), and the ServiceNow product that owns each asset and exposure entry (ADR 0032) |
 | `src/ardoq_sync/kubernetes_attributes.py` | What a Kubernetes cluster says of itself and of the cloud it runs on, as data: the `kubernetes` product, the cluster's one structured field and the twelve Ardoq fields addressed by its paths, and the report, viewpoint and use case that show them (ADR 0052) |
+| `src/ardoq_sync/vmware_property_fields.py` | The names, values and Ardoq fields of what vCenter's Virtual Infrastructure JSON API says of virtual machines and hosts (ADR 0053) |
 | `src/ardoq_sync/main.py`, `src/ardoq_sync/cli_arguments.py` | The `ardoq-sync` entry point, and its command line and the checks an operation's arguments must pass |
 | `src/ardoq_sync/models.py` | `ResourceNode`, the node every connector produces, with its C4 level and naming helpers |
 | `src/ardoq_sync/csdm.py` | The ServiceNow CSDM 5.0 classes and domains the platform aligns to (ADR 0022) |

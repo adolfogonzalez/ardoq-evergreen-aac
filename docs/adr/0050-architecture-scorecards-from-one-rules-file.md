@@ -333,3 +333,63 @@ governs every point below: a score is never built on data that is missing.
   needs the job's volume. Each is unit-tested.
 - A rule file outside the package, goal scores, and an API endpoint for the
   scores are not built.
+
+## First note, 2026-12-19
+
+Two things the decision said of the rule on cloud security findings erred
+towards a higher score, and are changed.
+
+1. A critical or high finding that is known now fails the rule whatever else
+   is not known. The rule required `security_findings_unknown` to be 0 before
+   it judged a resource at all, so a critical finding beside one of unknown
+   severity was not assessed. A rule may now also say what a resource must
+   carry for a pass to stand (`passRequires`, fields and values as in
+   `requires`). A resource the rule fails, fails; a resource it would pass
+   that does not carry what a pass requires is not assessed. The rule moves
+   the count of unknown findings to `passRequires`, and the status with it
+   (the fourth item): findings of unknown severity alone, or beside ones
+   that are medium or lower, are still not assessed, never a pass.
+   `passRequires` is refused on a `distinctAtLeast` rule, which has no one
+   resource to ask, and a field may be in `requires` or in
+   `passRequires`, not in both. Its fields are checked against what is
+   written, as every other name in the file is.
+2. A findings read that failed no longer drops the scorecard finding. The
+   findings step said `Not reported` both on a resource its service did not
+   speak for and on every resource when the service gave no list this run
+   (ADR 0048), and nothing on the node told the two apart. Each cloud
+   connector now reports, for the run and not on any node, that its findings
+   read failed (`FindingsReader` in
+   `src/ardoq_sync/security_findings/attach.py`): the service did not
+   answer, answered something the reader does not know, could not be read
+   whole, or the mapping file could not be used. That report is an unloaded
+   input like the repository alerts of decision 11, so the scorecards are
+   not built and what Ardoq holds is kept. A read that succeeded and did not
+   speak for a resource is not a failure, and the scorecards are built.
+3. A cloud whose findings service is not there for the account is not a
+   failed read. An account under a policy that denies the service, a project
+   the service is not activated for and a tenancy with it disabled answer
+   the same in every run; counted as failures they would withhold every
+   scorecard for as long as the findings flag is on. The findings readers
+   now tell that answer from a service that did not answer (ADR 0048, first
+   note). The resources say `Service not enabled`, a status of its own, as
+   does a resource a read that succeeded did not speak for; the
+   rule passes only on `Reported`, and they carry no severity, so it is not
+   assessed for them; nothing is
+   reported as unloaded and the scorecards are built. Only an answer the
+   reader knows counts: a timeout, throttling, a server error, a malformed
+   answer and any refusal it does not recognise are failed reads.
+4. Only a pass needs the findings reported whole. The rule no longer
+   requires `security_findings_status` `Reported` before it judges; it
+   names it in `passRequires`, beside the count of unknown findings. A
+   resource with no findings field is still not judged, because the rule's
+   own field is absent. The difference is an AWS account with the hub in
+   some of its regions (ADR 0048, second note): its resources say
+   `Partly reported` and carry what the regions read hold, so a critical or
+   high finding that was read fails the rule, and a resource with none is
+   not assessed, never passed, because a region that was not read may hold
+   one. One region that does not answer withholds the scorecards.
+
+A findings service that keeps failing, with the findings flag on, withholds
+the scorecards in every run until it answers or the flag changes, as alerts
+a token may not read do. The run's warning names the field, and
+`Scorecard_Scored_At` shows the age of what is kept.

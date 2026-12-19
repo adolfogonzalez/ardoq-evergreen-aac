@@ -11,18 +11,21 @@ ones the live services gave on 2026-12-18.
 import copy
 import importlib
 import importlib.util
+import itertools
 import json
 import logging
 import tempfile
 import unittest
 from datetime import date
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set, Tuple
 from unittest.mock import MagicMock, patch
 
 from _testsupport import ConfigSandbox, FakeFlags, FakeResponse, make_node
 
+from ardoq_sync.architecture.scorecard import packaged_rule_book
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.aws import AWSConnector
 from ardoq_sync.connectors.azure import AzureConnector
@@ -31,12 +34,18 @@ from ardoq_sync.connectors.oci import OCIConnector
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode, qualify_duplicate_names
 from ardoq_sync.security_findings import catalog, readers
-from ardoq_sync.security_findings.attach import findings_on, with_findings
+from ardoq_sync.security_findings.attach import (
+    FindingsReader,
+    findings_on,
+    findings_read_whole,
+    with_findings,
+)
 from ardoq_sync.security_findings.model import (
     MAPPINGS_FILE,
     Finding,
     MappingError,
     Mappings,
+    RegionsRead,
     arn_names,
     clean_text,
     finding_keys,
@@ -44,12 +53,13 @@ from ardoq_sync.security_findings.model import (
     load_mappings,
     mapped_part,
     parse_mappings,
+    region_heard,
     stamp_findings,
     stamp_not_reported,
     stamp_score,
     values_at,
 )
-from ardoq_sync.security_findings.readers import FindingsUnavailable
+from ardoq_sync.security_findings.readers import FindingsNotEnabled, FindingsUnavailable
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.feature_flags import FF_FEATURE_CLOUD_SECURITY_FINDINGS
 from ardoq_sync.utils.json_types import is_json_array
@@ -345,6 +355,8 @@ class TestFindingOf(unittest.TestCase):
                 control="S3.8",
                 first_seen="2026-12-01",
                 last_seen="2026-12-17",
+                # The later of its last-observed and updated times, in UTC.
+                changed="2026-12-17T11:00:00.000000+00:00",
             ),
         )
 
@@ -1160,8 +1172,7 @@ class TestAwsRead(unittest.TestCase):
         self.assertEqual(readers.AWS_MAX_PAGES * readers.AWS_PAGE_SIZE, 200_000)
 
     def test_a_refusal_or_a_strange_answer_is_unavailable(self):
-        # The live account answered AccessDeniedException: an explicit deny in a
-        # service control policy.
+        # The words of a refusal without the SDK's error shape are not believed.
         denied = RuntimeError("AccessDeniedException: explicit deny in a service control policy")
         more: Dict[str, Any] = {"Findings": [], "NextToken": "t"}
         endless: List[Any] = [more] * (readers.AWS_MAX_PAGES + 1)
@@ -1411,8 +1422,7 @@ class TestOciRead(WithoutCloudSdks):
         self.assertEqual(finding.severity, "Critical")
 
     def test_a_refusal_or_a_strange_answer_is_unavailable(self):
-        # Live, a tenancy whose Cloud Guard is disabled answered 404
-        # NotAuthorizedOrNotFound.
+        # A refusal that carries no status is not one this module knows.
         with self.assertRaises(FindingsUnavailable):
             readers.oci_records(None, "t")
         with self.assertRaises(FindingsUnavailable):
@@ -1426,6 +1436,622 @@ class TestOciRead(WithoutCloudSdks):
                 readers.oci_records(_Guard(answers), "t")
         with patch.object(readers, "oci_util", None), self.assertRaises(FindingsUnavailable):
             readers.oci_records(_Guard([problems([])]), "t")
+
+
+class _AwsError(Exception):
+    """A botocore client error, by the shape the reader looks at. Without a
+    status it carries the one the service model gives its code, else 400."""
+
+    def __init__(self, code: object, status: object = None, message: str = "refused") -> None:
+        super().__init__(f"An error occurred ({code}) when calling the GetFindings operation")
+        known = readers.AWS_NOT_ENABLED.get(code) if isinstance(code, str) else None
+        self.response: Dict[str, Any] = {
+            "Error": {"Code": code, "Message": message},
+            "ResponseMetadata": {"HTTPStatusCode": status if status is not None else known or 400},
+        }
+
+
+class _StatusError(Exception):
+    """A service error that carries an HTTP status, as the Oracle SDK's does."""
+
+    def __init__(self, status: object, code: object = None) -> None:
+        super().__init__(f"service answered {status}")
+        self.status = status
+        self.code = code
+
+
+def google_error(http_status: int, status: object) -> FakeResponse:
+    return FakeResponse(http_status, {"error": {"code": http_status, "status": status}})
+
+
+class _NoJson:
+    """An answer whose body is no JSON."""
+
+    def __init__(self, status_code: int) -> None:
+        self.status_code = status_code
+
+    def json(self) -> Any:
+        raise ValueError("no JSON")
+
+
+class TestNotEnabledOrNotAnswered(WithoutCloudSdks):
+    """Each reader tells a cloud that said "the service is not there for this
+    account" from a service that did not answer this run. Only an answer the
+    reader knows is the first; anything else is the second."""
+
+    def setUp(self):
+        super().setUp()
+        self.mappings = mappings().providers
+
+    def steady(self, call: Any) -> None:
+        with self.assertRaises(FindingsNotEnabled):
+            call()
+
+    def failed(self, call: Any) -> None:
+        with self.assertRaises(FindingsUnavailable) as caught:
+            call()
+        self.assertNotIsInstance(caught.exception, FindingsNotEnabled)
+
+    def test_azure_with_no_assessment_is_not_enabled(self):
+        # Live, a subscription Defender for Cloud had not assessed answered an
+        # empty list to the evidence query.
+        mapping = self.mappings["azure"]
+        for evidence in ([], [{"subscriptionId": "S1", "total": 0}]):
+            with self.subTest(evidence=evidence):
+                self.steady(partial(readers.azure_heard, _Answers([evidence]), "s1", mapping))
+
+    def test_azure_that_does_not_answer_is_a_failed_read(self):
+        mapping = self.mappings["azure"]
+        for error in (TimeoutError("timed out"), _StatusError(403), _StatusError(503)):
+            graph = MagicMock()
+            graph.resources.side_effect = error
+            for read in (readers.azure_records, readers.azure_heard):
+                with self.subTest(error=str(error), read=read.__name__):
+                    self.failed(partial(read, graph, "s1", mapping))
+        self.failed(lambda: readers.azure_heard(_Answers(["text"]), "s1", mapping))
+        self.failed(lambda: readers.azure_heard(None, "s1", mapping))
+
+    def test_aws_refused_by_policy_or_not_subscribed_is_not_enabled(self):
+        # Live, the account answered AccessDeniedException under a service
+        # control policy; InvalidAccessException is the code of Security Hub's
+        # API reference for an account without the hub.
+        mapping = self.mappings["aws"]
+        self.assertEqual(
+            readers.AWS_NOT_ENABLED, {"AccessDeniedException": 403, "InvalidAccessException": 401}
+        )
+        for code in sorted(readers.AWS_NOT_ENABLED):
+            with self.subTest(code=code):
+                self.steady(partial(readers.aws_records, {"r": _Hub([_AwsError(code)])}, mapping))
+
+    def test_aws_that_does_not_answer_is_a_failed_read(self):
+        mapping = self.mappings["aws"]
+        for answer in (
+            _AwsError("ThrottlingException"),
+            _AwsError("LimitExceededException"),
+            _AwsError("InternalException"),
+            _AwsError("AccessDenied"),
+            _AwsError(403),
+            # The steady code on a throttled request, or with a status that is
+            # not the one the service gives it, is not the steady answer.
+            _AwsError("AccessDeniedException", 429, "Rate exceeded"),
+            _AwsError("AccessDeniedException", 400, "Throttling: Rate exceeded"),
+            _AwsError("AccessDeniedException", 500),
+            _AwsError("AccessDeniedException", True),
+            _AwsError("AccessDeniedException", "403"),
+            _AwsError("InvalidAccessException", 403),
+            _AwsError("InvalidAccessException", 429),
+            # A region the account has not opted in to: not known, so not steady.
+            _AwsError("OptInRequired", 403),
+            _AwsError("UnrecognizedClientException", 403),
+            _AwsError("InvalidClientTokenId", 403),
+            RuntimeError("AccessDeniedException"),
+            TimeoutError("timed out"),
+            {"Findings": "none"},
+        ):
+            with self.subTest(answer=str(answer)[:50]):
+                self.failed(partial(readers.aws_records, {"r": _Hub([answer])}, mapping))
+        self.failed(lambda: readers.aws_records({}, mapping))
+        bare = _AwsError("AccessDeniedException")
+        del bare.response["ResponseMetadata"]
+        self.failed(partial(readers.aws_records, {"r": _Hub([bare])}, mapping))
+
+    def test_an_aws_region_without_the_hub_leaves_the_other_regions_read(self):
+        mapping = self.mappings["aws"]
+        reading = _Hub([{"Findings": [aws_finding()]}])
+        hubs = readers.AwsHubs(
+            {"US-West-2": _Hub([_AwsError("InvalidAccessException")]), "us-east-2": reading}
+        )
+        self.assertEqual(len(hubs.records(mapping)), 1)
+        self.assertEqual(hubs.heard(mapping).read, {"us-east-2"})
+        self.assertEqual(hubs.heard(mapping).off, {"us-west-2": "InvalidAccessException"})
+        self.assertFalse(hubs.heard(mapping).whole)
+        # With the hub in no region read, the account has none.
+        nowhere = readers.AwsHubs(
+            {name: _Hub([_AwsError("AccessDeniedException")]) for name in ("a", "b")}
+        )
+        with self.assertRaises(FindingsNotEnabled) as caught:
+            nowhere.records(mapping)
+        self.assertEqual(caught.exception.code, "AccessDeniedException")
+        self.assertEqual(nowhere.regions.read, frozenset())
+        self.assertEqual(sorted(nowhere.regions.off), ["a", "b"])
+
+    def test_an_aws_region_that_does_not_answer_outweighs_one_without_the_hub(self):
+        mapping = self.mappings["aws"]
+        for order in (("off", "down"), ("down", "off")):
+            hubs = {
+                "off": _Hub([_AwsError("AccessDeniedException")]),
+                "down": _Hub([_AwsError("InternalException")]),
+            }
+            with self.subTest(order=order):
+                clients = {name: hubs[name] for name in order}
+                self.failed(partial(readers.aws_records, clients, mapping))
+
+    def _google(self, answers: List[Any]) -> List[object]:
+        return readers.gcp_records(_Credentials(), "p-1", self.mappings["gcp"], _Http(answers))
+
+    def test_google_disabled_refused_or_not_activated_is_not_enabled(self):
+        # Live: 403 PERMISSION_DENIED with the API disabled on the project, and
+        # 404 NOT_FOUND where Security Command Center is not activated for it.
+        self.assertEqual(readers.GCP_NOT_ENABLED, {403: "PERMISSION_DENIED", 404: "NOT_FOUND"})
+        for answer in (google_error(403, "PERMISSION_DENIED"), google_error(404, "NOT_FOUND")):
+            with self.subTest(answer=answer.json()):
+                self.steady(partial(self._google, [answer]))
+                # Refused on the evidence request, after an empty answer.
+                self.steady(partial(self._google, [page([]), answer]))
+        # An answer, and no finding of any state: nothing was ever assessed.
+        self.steady(lambda: self._google([page([]), page([])]))
+
+    def test_google_that_does_not_answer_is_a_failed_read(self):
+        for answer in (
+            google_error(403, "RESOURCE_EXHAUSTED"),
+            google_error(404, "PERMISSION_DENIED"),
+            google_error(401, "UNAUTHENTICATED"),
+            google_error(429, "RESOURCE_EXHAUSTED"),
+            google_error(500, "INTERNAL"),
+            google_error(503, "UNAVAILABLE"),
+            FakeResponse(403, {}),
+            FakeResponse(404, {"error": "NOT_FOUND"}),
+            FakeResponse(403, ["PERMISSION_DENIED"]),
+            _NoJson(403),
+            _NoJson(404),
+            TimeoutError("timed out"),
+            FakeResponse(200, {"listFindingsResults": 4}),
+        ):
+            with self.subTest(answer=str(getattr(answer, "status_code", answer))):
+                self.failed(partial(self._google, [answer]))
+        self.failed(
+            lambda: readers.gcp_records(
+                _Credentials(error=RuntimeError("no token")), "p-1", self.mappings["gcp"], _Http([])
+            )
+        )
+
+    def test_oracle_disabled_or_refused_is_not_enabled(self):
+        # Live, a tenancy whose Cloud Guard is disabled answered status 404 with
+        # the code 404, "Authorization failed or requested resource not found".
+        self.assertEqual(readers.OCI_NOT_ENABLED_STATUS, 404)
+        for error in (_StatusError(404, 404), _StatusError(404, "NotAuthorizedOrNotFound")):
+            with self.subTest(code=error.code):
+                self.steady(partial(readers.oci_records, _Guard([error]), "t"))
+
+    def test_oracle_that_does_not_answer_is_a_failed_read(self):
+        for answer in (
+            _StatusError(401),
+            _StatusError(403),
+            _StatusError(429),
+            _StatusError(500),
+            _StatusError(503),
+            _StatusError("404"),
+            _StatusError(True),
+            RuntimeError("404 NotAuthorizedOrNotFound"),
+            TimeoutError("timed out"),
+            problems("text"),
+        ):
+            with self.subTest(answer=str(answer)[:40]):
+                self.failed(partial(readers.oci_records, _Guard([answer]), "t"))
+        self.failed(lambda: readers.oci_records(None, "t"))
+
+
+EAST, WEST = "us-east-2", "us-west-2"
+ACCOUNT = "111122223333"
+
+
+def queue_arn(region: str) -> str:
+    return f"arn:aws:sqs:{region}:{ACCOUNT}:orders"
+
+
+ROLE_ARN = f"arn:aws:iam::{ACCOUNT}:role/deployer"
+
+
+def on(arn: str, name: str = "f", home: str = EAST) -> Dict[str, Any]:
+    """A critical finding on ``arn``, generated in ``home``."""
+    return aws_finding(
+        Id=f"arn:aws:securityhub:{home}:{ACCOUNT}:finding/{name}",
+        Resources=[{"Id": arn, "Type": "Other"}],
+    )
+
+
+SEC10 = next(rule for rule in packaged_rule_book().rules if rule.id == "SEC-10")
+NO_HUB = "InvalidAccessException"
+
+
+class TestAwsRegionsAnswerForThemselves(WithoutCloudSdks):
+    """Security Hub is switched on region by region, and any region's hub can
+    hold a finding on any resource. So a resource is reported, and can be
+    clean, only when every region read gave its findings whole; short of that
+    what was read is shown as partial and only a failure stands."""
+
+    def _tree(
+        self, east: List[Any], west: List[Any], order: Tuple[str, str] = (EAST, WEST)
+    ) -> Tuple[AWSConnector, Dict[str, Any]]:
+        connector = AWSConnector(MagicMock(), EAST, flags=FakeFlags(**ON))
+        hubs = {EAST: _Hub(east), WEST: _Hub(west)}
+        connector.security_findings_client = {name: hubs[name] for name in order}
+        data: List[Dict[str, Any]] = [
+            {
+                "TypeName": "AWS::SQS::Queue",
+                "Identifier": "https://sqs.us-east-2.amazonaws.com/111122223333/orders",
+                "Properties": {"Arn": queue_arn(EAST)},
+            },
+            {
+                "TypeName": "AWS::SQS::Queue",
+                "Identifier": "https://sqs.us-west-2.amazonaws.com/111122223333/orders",
+                "Properties": {"Arn": queue_arn(WEST)},
+                "Region": WEST,
+            },
+            {
+                "TypeName": "AWS::SQS::Queue",
+                "Identifier": "https://sqs.us-west-2.amazonaws.com/111122223333/other",
+                "Properties": {"Arn": queue_arn(WEST) + "-other"},
+                "Region": WEST,
+            },
+            {
+                "TypeName": "AWS::IAM::Role",
+                "Identifier": "deployer",
+                "Properties": {"Arn": ROLE_ARN},
+            },
+            {"TypeName": "AWS::S3::Bucket", "Identifier": "assets", "Properties": {}},
+        ]
+        with self.assertLogs("ardoq_sync.connectors.aws.AWSConnector", "INFO") as logs:
+            nodes = connector.resource_tree_from(data)
+        named = {
+            "east": queue_arn(EAST),
+            "west": queue_arn(WEST),
+            "other": queue_arn(WEST) + "-other",
+            "role": ROLE_ARN,
+        }
+        found: Dict[str, Any] = {"nodes": nodes, "logs": logs}
+        for node in nodes:
+            properties: Any = node.extra_fields.get("properties") or {}
+            for name, arn in named.items():
+                if properties.get("Arn") == arn:
+                    found[name] = node
+            if node.extra_fields.get("identifier") == "assets":
+                found["bucket"] = node
+        return connector, found
+
+    def _said(self, found: Dict[str, Any]) -> Dict[str, Tuple[object, object, Optional[bool]]]:
+        """Each resource's status, its highest severity and the scorecard rule's
+        verdict on it."""
+        return {
+            name: (
+                found[name].extra_fields["security_findings_status"],
+                found[name].extra_fields.get("security_highest_severity"),
+                SEC10.judge(found[name]),
+            )
+            for name in ("east", "west", "other", "role", "bucket")
+        }
+
+    def _findings(self, found: Dict[str, Any]) -> List[ResourceNode]:
+        return [n for n in found["nodes"] if n.resource_type == catalog.FINDING_TYPE]
+
+    def test_every_region_read_whole_reports_every_resource(self):
+        connector, found = self._tree([{"Findings": []}], [{"Findings": [on(ROLE_ARN)]}])
+        clean = ("Reported", "None", True)
+        self.assertEqual(
+            self._said(found),
+            {
+                "east": clean,
+                "west": clean,
+                "other": clean,
+                "role": ("Reported", "Critical", False),
+                "bucket": clean,
+            },
+        )
+        self.assertTrue(findings_read_whole(found["nodes"]))
+        self.assertEqual(connector.unloaded_inputs(), ())
+
+    def test_one_region_on_and_one_off(self):
+        off = [_AwsError("AccessDeniedException")]
+        connector, found = self._tree([{"Findings": [on(queue_arn(EAST))]}], off)
+        not_there = ("Service not enabled", None, None)
+        self.assertEqual(
+            self._said(found),
+            {
+                # What the region read holds is attached, and the failure stands.
+                "east": ("Partly reported", "Critical", False),
+                "west": not_there,
+                "other": not_there,
+                # No region owns these: the hub that is off may hold their findings.
+                "role": not_there,
+                "bucket": not_there,
+            },
+        )
+        self.assertEqual([n.parent_id for n in self._findings(found)], [found["east"].id])
+        # Not a failed read, and not one that closes what Ardoq holds.
+        self.assertEqual(connector.unloaded_inputs(), ())
+        self.assertFalse(findings_read_whole(found["nodes"]))
+
+    def test_a_clean_answer_beside_a_region_that_is_off_is_no_clean_bill(self):
+        _, found = self._tree([{"Findings": []}], [_AwsError(NO_HUB)])
+        self.assertEqual(self._said(found)["east"], ("Partly reported", None, None))
+        # Nothing was read on it, so nothing is written: a count of 0 or a
+        # severity of "None" would be a clean bill to a chart or a report
+        # that does not look at the status.
+        written = {
+            name for name in found["east"].extra_fields if name in catalog.RESOURCE_ATTRIBUTES
+        }
+        self.assertEqual(written, {"security_findings_status", "security_findings_service"})
+        # Where a finding was read, what was read is written.
+        low = on(queue_arn(EAST))
+        low["Severity"] = {"Label": "LOW"}
+        _, found = self._tree([{"Findings": [low]}], [_AwsError(NO_HUB)])
+        self.assertEqual(self._said(found)["east"], ("Partly reported", "Low", None))
+        fields = found["east"].extra_fields
+        self.assertEqual(
+            (fields["security_findings_open"], fields["security_findings_low"]), (1, 1)
+        )
+        self.assertEqual(self._said(found)["other"], ("Service not enabled", None, None))
+
+    def test_a_resource_no_region_owns_is_not_clean_when_a_hub_is_off(self):
+        # Run 1: its only critical finding is in the west hub. Run 2: the west
+        # hub is gone. The east hub, which never held it, speaks for nothing.
+        _, found = self._tree([{"Findings": []}], [{"Findings": [on(ROLE_ARN, home=WEST)]}])
+        self.assertEqual(self._said(found)["role"], ("Reported", "Critical", False))
+        _, found = self._tree([{"Findings": []}], [_AwsError(NO_HUB)])
+        self.assertEqual(self._said(found)["role"], ("Service not enabled", None, None))
+        self.assertEqual(self._said(found)["bucket"], ("Service not enabled", None, None))
+        self.assertNotIn("security_findings_open", found["role"].extra_fields)
+        # A finding a region read does hold on it still stands.
+        _, found = self._tree([{"Findings": [on(ROLE_ARN)]}], [_AwsError(NO_HUB)])
+        self.assertEqual(self._said(found)["role"], ("Partly reported", "Critical", False))
+
+    def test_a_finding_read_elsewhere_on_a_resource_of_a_region_that_is_off(self):
+        # The east hub returns a finding on a west queue; the west hub is off.
+        for label, highest, verdict in (
+            ("CRITICAL", "Critical", False),
+            ("HIGH", "High", False),
+            # Lower than what fails: shown as read, and never a pass.
+            ("MEDIUM", "Medium", None),
+            ("LOW", "Low", None),
+        ):
+            with self.subTest(label=label):
+                elsewhere = on(queue_arn(WEST), home=WEST)
+                elsewhere["Severity"] = {"Label": label}
+                _, found = self._tree([{"Findings": [elsewhere]}], [_AwsError(NO_HUB)])
+                said = self._said(found)
+                self.assertEqual(said["west"], ("Partly reported", highest, verdict))
+                # Its neighbour in the same region gets no cleaner an answer.
+                self.assertEqual(said["other"], ("Service not enabled", None, None))
+                self.assertIsNone(said["east"][2])
+                self.assertEqual(
+                    {status for status, _, _ in said.values()},
+                    {"Partly reported", "Service not enabled"},
+                )
+
+    def test_a_finding_two_regions_return_is_counted_once(self):
+        # Its own region and the region that aggregates it both return it.
+        same = on(queue_arn(WEST), home=WEST)
+        _, found = self._tree([{"Findings": [same]}], [{"Findings": [dict(same)]}])
+        west = found["west"].extra_fields
+        self.assertEqual(
+            (west["security_findings_open"], west["security_findings_critical"]), (1, 1)
+        )
+        self.assertEqual(len(self._findings(found)), 1)
+        root = next(n for n in found["nodes"] if "security_findings_unmatched" in n.extra_fields)
+        self.assertEqual(root.extra_fields["security_findings_unmatched"], 0)
+
+    def test_two_copies_that_differ_give_one_answer_in_any_region_order(self):
+        def copy(label: str, updated: Optional[str]) -> Dict[str, Any]:
+            finding = on(queue_arn(WEST), home=WEST)
+            finding["Severity"] = {"Label": label}
+            for name in ("LastObservedAt", "UpdatedAt"):
+                del finding[name]
+            if updated:
+                finding["UpdatedAt"] = updated
+            return finding
+
+        early, late = "2026-12-17T10:00:00.000Z", "2026-12-17T11:00:00+00:00"
+        for east, west, kept in (
+            # The copy changed last is the finding as it is now.
+            (copy("CRITICAL", early), copy("MEDIUM", late), "Medium"),
+            (copy("MEDIUM", early), copy("CRITICAL", late), "Critical"),
+            # One time written two ways is a tie: the more severe.
+            (copy("CRITICAL", "2026-12-17T12:00:00+01:00"), copy("MEDIUM", late), "Critical"),
+            (copy("LOW", late), copy("HIGH", late), "High"),
+            # No usable time on either, or on one: nothing says which copy is
+            # current, so the more severe.
+            (copy("CRITICAL", None), copy("MEDIUM", None), "Critical"),
+            (copy("MEDIUM", None), copy("CRITICAL", None), "Critical"),
+            (copy("CRITICAL", None), copy("LOW", late), "Critical"),
+            (copy("LOW", late), copy("CRITICAL", "garbage"), "Critical"),
+            (copy("HIGH", "9999-12-31T23:59:59-12:00"), copy("LOW", late), "High"),
+            (copy("LOW", None), copy("MEDIUM", late), "Medium"),
+        ):
+            answers: Set[Tuple[object, object, int]] = set()
+            for order in ((EAST, WEST), (WEST, EAST)):
+                _, found = self._tree([{"Findings": [east]}], [{"Findings": [west]}], order)
+                fields = found["west"].extra_fields
+                answers.add(
+                    (
+                        fields["security_highest_severity"],
+                        fields["security_findings_open"],
+                        len(self._findings(found)),
+                    )
+                )
+            with self.subTest(east=east["Severity"], west=west["Severity"]):
+                self.assertEqual(len(answers), 1)
+                self.assertEqual(next(iter(answers))[:2], (kept, 1))
+
+    def test_a_copy_of_unknown_severity_is_never_the_lesser(self):
+        # A severity word the mapping does not name may be the worst there is:
+        # beside a low copy it is the one kept, and the rule is not assessed.
+        def copy(label: str, updated: Optional[str]) -> Dict[str, Any]:
+            finding = on(queue_arn(WEST), home=WEST)
+            finding["Severity"] = {"Label": label}
+            for name in ("LastObservedAt", "UpdatedAt"):
+                del finding[name]
+            if updated:
+                finding["UpdatedAt"] = updated
+            return finding
+
+        now = "2026-12-17T11:00:00Z"
+        for east, west in (
+            (copy("SEVERE", now), copy("LOW", now)),
+            (copy("SEVERE", None), copy("INFORMATIONAL", None)),
+            (copy("LOW", now), copy("SEVERE", None)),
+            (copy("MEDIUM", now), copy("SEVERE", now)),
+        ):
+            for order in ((EAST, WEST), (WEST, EAST)):
+                with self.subTest(east=east["Severity"], west=west["Severity"], order=order):
+                    _, found = self._tree([{"Findings": [east]}], [{"Findings": [west]}], order)
+                    fields = found["west"].extra_fields
+                    self.assertEqual(
+                        (fields["security_findings_open"], fields["security_findings_unknown"]),
+                        (1, 1),
+                    )
+                    self.assertEqual(fields["security_highest_severity"], "Unknown")
+                    self.assertIsNone(SEC10.judge(found["west"]))
+
+    def test_a_copy_that_fails_stands_beside_one_of_unknown_severity(self):
+        # In the choice by severity the order is Critical, High, Unknown,
+        # Medium, Low, Informational: short of certainty only a failure stands.
+        def copy(label: str, updated: Optional[str]) -> Dict[str, Any]:
+            finding = on(BUCKET_ARN)
+            finding["Severity"] = {"Label": label}
+            for name in ("LastObservedAt", "UpdatedAt"):
+                del finding[name]
+            if updated:
+                finding["UpdatedAt"] = updated
+            return finding
+
+        now = "2026-12-17T11:00:00Z"
+        rule = SEC10
+        for labels, times, kept, verdict in (
+            (("CRITICAL", "SEVERE"), (now, now), "Critical", False),
+            (("HIGH", "SEVERE"), (None, now), "High", False),
+            (("CRITICAL", "SEVERE", "LOW"), (now, None, now), "Critical", False),
+            (("HIGH", "SEVERE", "MEDIUM"), (None, None, None), "High", False),
+            (("SEVERE", "MEDIUM", "LOW"), (now, now, now), "Unknown", None),
+            (("SEVERE", "INFORMATIONAL", "LOW"), (None, now, now), "Unknown", None),
+            (("MEDIUM", "LOW", "INFORMATIONAL"), (now, None, now), "Medium", True),
+            (("CRITICAL", "HIGH", "SEVERE", "MEDIUM"), (now, now, now, now), "Critical", False),
+        ):
+            copies = [copy(label, time) for label, time in zip(labels, times, strict=True)]
+            answers: Set[Tuple[object, object, Optional[bool]]] = set()
+            for order in itertools.permutations(copies):
+                tree = aws_tree()
+                stamp_findings(tree, "aws", list(order), mappings(), date(2026, 12, 18), LOG)
+                fields = fields_of(tree, "bucket")
+                bucket = next(node for node in tree if node.id == "bucket")
+                answers.add(
+                    (
+                        fields["security_highest_severity"],
+                        fields["security_findings_open"],
+                        rule.judge(bucket),
+                    )
+                )
+            with self.subTest(labels=labels):
+                self.assertEqual(answers, {(kept, 1, verdict)})
+
+    def test_three_copies_give_one_answer_in_every_order(self):
+        def copy(label: str, updated: Optional[str]) -> Dict[str, Any]:
+            finding = on(BUCKET_ARN)
+            finding["Severity"] = {"Label": label}
+            for name in ("LastObservedAt", "UpdatedAt"):
+                del finding[name]
+            if updated:
+                finding["UpdatedAt"] = updated
+            return finding
+
+        for copies, kept in (
+            # One copy without a time: the most severe of all three.
+            (
+                (
+                    copy("HIGH", None),
+                    copy("CRITICAL", "2026-12-01T00:00:00Z"),
+                    copy("LOW", "2026-12-02T00:00:00Z"),
+                ),
+                "Critical",
+            ),
+            # Every copy dated: the latest, and of two at that time the more severe.
+            (
+                (
+                    copy("CRITICAL", "2026-12-01T00:00:00Z"),
+                    copy("LOW", "2026-12-02T00:00:00Z"),
+                    copy("MEDIUM", "2026-12-02T00:00:00Z"),
+                ),
+                "Medium",
+            ),
+        ):
+            answers: Set[object] = set()
+            for order in itertools.permutations(copies):
+                tree = aws_tree()
+                stamp_findings(tree, "aws", list(order), mappings(), date(2026, 12, 18), LOG)
+                answers.add(fields_of(tree, "bucket")["security_highest_severity"])
+            with self.subTest(kept=kept):
+                self.assertEqual(answers, {kept})
+
+    def test_a_region_that_does_not_answer_fails_the_whole_read(self):
+        for west in (
+            [_AwsError("InternalException")],
+            [TimeoutError("timed out")],
+            [_AwsError("AccessDeniedException", 429, "Rate exceeded")],
+            [_AwsError("OptInRequired", 403)],
+        ):
+            with self.subTest(west=str(west[0])[:30]):
+                connector, found = self._tree([{"Findings": [on(queue_arn(EAST))]}], west)
+                self.assertEqual(set(self._said(found).values()), {("Not reported", None, None)})
+                self.assertEqual(self._findings(found), [])
+                self.assertIn("security_highest_severity", connector.unloaded_inputs())
+
+    def test_a_region_without_the_hub_is_warned_of_by_name_with_its_code(self):
+        _, found = self._tree(
+            [{"Findings": []}], [_AwsError("AccessDeniedException", message="x\nforged")]
+        )
+        warnings = [r for r in found["logs"].records if r.levelname == "WARNING"]
+        self.assertEqual(len(warnings), 1)
+        said = warnings[0].getMessage()
+        self.assertIn("not enabled or not permitted in 1 of the 2 regions", said)
+        self.assertIn("us-west-2: AccessDeniedException", said)
+        self.assertNotIn("\n", said)
+        # With no hub anywhere the account's own line is a warning too.
+        connector, found = self._tree([_AwsError(NO_HUB)], [_AwsError("AccessDeniedException")])
+        warnings = [r for r in found["logs"].records if r.levelname == "WARNING"]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("AWS Security Hub is not enabled or not permitted", warnings[0].getMessage())
+        self.assertIn("AccessDeniedException, InvalidAccessException", warnings[0].getMessage())
+        self.assertEqual(set(self._said(found).values()), {("Service not enabled", None, None)})
+        self.assertEqual(connector.unloaded_inputs(), ())
+
+    def test_which_resources_the_regions_read_speak_for(self):
+        partial_read = RegionsRead(frozenset({EAST}), {WEST: NO_HUB})
+        whole = RegionsRead(frozenset({EAST, WEST}))
+        self.assertTrue(whole.whole)
+        self.assertFalse(partial_read.whole)
+        self.assertFalse(RegionsRead(frozenset()).whole)
+        unplaced = make_node("x", "x", 2, "AWS", resource_type="AWS-SQS-Queue")
+        placed = make_node(
+            "y", "y", 2, "AWS", resource_type="AWS-SQS-Queue", extra_fields={"region": "US-East-2"}
+        )
+        distribution = make_node("z", "z", 2, "AWS", resource_type="AWS-CloudFront-Distribution")
+        self.assertEqual(
+            [region_heard(node, partial_read) for node in (unplaced, placed, distribution)],
+            [False, True, False],
+        )
+        self.assertEqual(
+            [region_heard(node, whole) for node in (unplaced, placed, distribution)],
+            [False, True, True],
+        )
 
 
 class TestCloseClient(unittest.TestCase):
@@ -1483,6 +2109,35 @@ class TestWithFindings(unittest.TestCase):
         self.assertEqual(len(logs.output), 1)
         self.assertNotIn("\n", logs.output[0])
 
+    def test_a_service_that_is_not_enabled_says_so_and_is_no_failed_read(self):
+        def off(mapping: Any) -> List[object]:
+            raise FindingsNotEnabled("AccessDeniedException\nforged line")
+
+        reader = FindingsReader()
+        with self.assertLogs(LOG, "INFO") as logs:
+            nodes = self._run(FakeFlags(**ON), off, reader=reader)
+        # A warning in every run: a permission that was lost reads the same.
+        self.assertIn("not enabled or not permitted", logs.output[0])
+        self.assertEqual(len(nodes), 4)
+        fields = fields_of(nodes, "bucket")
+        self.assertEqual(fields["security_findings_status"], "Service not enabled")
+        self.assertEqual(fields["security_findings_status"], catalog.NOT_ENABLED)
+        self.assertEqual(fields["security_findings_service"], "AWS Security Hub")
+        # Nothing is claimed of the resource: no count, and no severity.
+        self.assertNotIn("security_findings_open", fields)
+        self.assertNotIn("security_highest_severity", fields)
+        self.assertEqual(reader.unloaded_inputs(), ())
+        self.assertEqual([record.levelname for record in logs.records], ["WARNING"])
+        self.assertNotIn("\n", logs.output[0])
+        # A read that failed in the run before is forgotten.
+        failing = MagicMock(side_effect=FindingsUnavailable("timed out"))
+        with self.assertLogs(LOG, "WARNING"):
+            self._run(FakeFlags(**ON), failing, reader=reader)
+        self.assertNotEqual(reader.unloaded_inputs(), ())
+        with self.assertLogs(LOG, "WARNING"):
+            self._run(FakeFlags(**ON), off, reader=reader)
+        self.assertEqual(reader.unloaded_inputs(), ())
+
     def test_an_unusable_mapping_file_leaves_the_tree_alone(self):
         read = MagicMock()
         with (
@@ -1495,6 +2150,40 @@ class TestWithFindings(unittest.TestCase):
             nodes = self._run(FakeFlags(**ON), read)
         self.assertNotIn("security_findings_status", fields_of(nodes, "bucket"))
         read.assert_not_called()
+
+    def test_the_connector_is_told_whether_the_read_failed(self):
+        # The reader says for the run, and not on a node, that the read failed.
+        reader = FindingsReader()
+        self.assertEqual(reader.unloaded_inputs(), ())
+        self._run(FakeFlags(**ON), one_finding, reader=reader)
+        self.assertEqual(reader.unloaded_inputs(), ())
+        refused = MagicMock(side_effect=FindingsUnavailable("AccessDenied"))
+        with self.assertLogs(LOG, "WARNING"):
+            self._run(FakeFlags(**ON), refused, reader=reader)
+        self.assertEqual(reader.unloaded_inputs(), catalog.RESOURCE_ATTRIBUTES)
+        self.assertIn("security_highest_severity", reader.unloaded_inputs())
+
+        # The service spoke, for another part of the cloud: a read that worked.
+        def elsewhere(mapping: Any) -> Tuple[str, ...]:
+            return ("arn:else",)
+
+        nodes = self._run(FakeFlags(**ON), no_records, read_heard=elsewhere, reader=reader)
+        self.assertEqual(
+            fields_of(nodes, "bucket")["security_findings_status"], "Service not enabled"
+        )
+        self.assertEqual(reader.unloaded_inputs(), ())
+        with (
+            patch(
+                "ardoq_sync.security_findings.attach.load_mappings",
+                side_effect=MappingError("broken"),
+            ),
+            self.assertLogs(LOG, "ERROR"),
+        ):
+            self._run(FakeFlags(**ON), no_records, reader=reader)
+        self.assertTrue(reader.findings_read_failed)
+        # Switched off, nothing was asked for.
+        self._run(FakeFlags(), refused, reader=reader)
+        self.assertEqual(reader.unloaded_inputs(), ())
 
     def test_a_score_is_read_only_for_a_cloud_whose_mapping_asks_for_one(self):
         score = MagicMock(return_value=[{"percentage": 0.5}])
@@ -1573,7 +2262,7 @@ class TestConnectorHooks(WithoutCloudSdks, ConfigSandbox):
             for n in nodes
             if n.extra_fields.get("azure_id")
         }
-        self.assertEqual(said, {"vm1": ("Reported", "None"), "vm2": ("Not reported", None)})
+        self.assertEqual(said, {"vm1": ("Reported", "None"), "vm2": ("Service not enabled", None)})
         unheard = next(n for n in nodes if n.name == "vm2")
         self.assertNotIn("security_findings_open", unheard.extra_fields)
         # A secure score is one subscription's; with none named there is none to say.
@@ -1584,16 +2273,19 @@ class TestConnectorHooks(WithoutCloudSdks, ConfigSandbox):
             all(call.args[0].subscriptions is None for call in graph.resources.call_args_list)
         )
 
-    def test_azure_with_no_subscription_heard_says_not_reported_everywhere(self):
+    def test_azure_with_no_subscription_heard_says_not_enabled_everywhere(self):
+        # Resource Graph answered, with nothing: an answer, not a failed read.
         graph = MagicMock()
         graph.resources.return_value = SimpleNamespace(data=[], skip_token=None)
         connector = AzureConnector(graph, "s1", flags=FakeFlags(**ON))
-        with self.assertLogs(level="WARNING"):
+        with self.assertLogs("ardoq_sync.connectors.azure.AzureConnector", "INFO") as logs:
             nodes = connector.resource_tree_from(
                 [{"id": AZURE_VM, "name": "vm1", "type": "Microsoft.Compute"}]
             )
+        self.assertEqual([r.levelname for r in logs.records].count("WARNING"), 1)
         machine = next(n for n in nodes if n.extra_fields.get("azure_id"))
-        self.assertEqual(machine.extra_fields["security_findings_status"], "Not reported")
+        self.assertEqual(machine.extra_fields["security_findings_status"], "Service not enabled")
+        self.assertEqual(connector.unloaded_inputs(), ())
 
     def test_azure_with_the_flag_off_makes_no_findings_query(self):
         graph = MagicMock()
@@ -1630,6 +2322,67 @@ class TestConnectorHooks(WithoutCloudSdks, ConfigSandbox):
             )
         bucket = next(n for n in nodes if n.extra_fields.get("identifier"))
         self.assertEqual(bucket.extra_fields["security_findings_status"], "Not reported")
+        # The connector says its read failed, and forgets it with an empty tree.
+        self.assertIn("security_findings_status", connector.unloaded_inputs())
+        self.assertEqual(connector.resource_tree_from([]), [])
+        self.assertEqual(connector.unloaded_inputs(), ())
+
+    def test_every_cloud_connector_reports_its_findings_read(self):
+        made: Tuple[type, ...] = (AzureConnector, AWSConnector, GCPConnector, OCIConnector)
+        for connector in made:
+            with self.subTest(connector=connector.__name__):
+                self.assertIn(FindingsReader, connector.__mro__)
+
+    def _said(self, connector: Any, records: List[Dict[str, Any]]) -> Tuple[object, bool]:
+        """What the connector's resources say of their findings, and whether
+        it reports a failed read."""
+        with self.assertLogs(level="INFO"):
+            nodes = connector.resource_tree_from(records)
+        said = {
+            node.extra_fields[catalog.STATUS_FIELD]
+            for node in nodes
+            if catalog.STATUS_FIELD in node.extra_fields
+        }
+        self.assertEqual(len(said), 1)
+        self.assertFalse(any(node.resource_type == catalog.FINDING_TYPE for node in nodes))
+        return said.pop(), bool(connector.unloaded_inputs())
+
+    def test_each_cloud_says_not_enabled_for_its_refusal_and_not_reported_for_a_failure(self):
+        # The answers each test account gave live, then a server error.
+        aws_records: List[Dict[str, Any]] = [
+            {"TypeName": "AWS::S3::Bucket", "Identifier": "b", "Properties": {}}
+        ]
+        gcp_records = [{"name": GCP_BUCKET, "assetType": "storage.googleapis.com/Bucket"}]
+        oci_records = [{"identifier": OCI_BUCKET, "display_name": "a", "resource_type": "Bucket"}]
+
+        def as_given(items: object) -> object:
+            return items
+
+        sdk = SimpleNamespace(to_dict=as_given)
+        for answer, expected in (
+            (
+                (_AwsError("AccessDeniedException"), google_error(403, "PERMISSION_DENIED"), 404),
+                ("Service not enabled", False),
+            ),
+            (
+                (_AwsError("InternalException"), google_error(503, "UNAVAILABLE"), 503),
+                ("Not reported", True),
+            ),
+        ):
+            from_aws, from_google, oracle_status = answer
+            with self.subTest(expected=expected):
+                aws = AWSConnector(MagicMock(), "us-east-2", flags=FakeFlags(**ON))
+                aws.security_findings_client = {"us-east-2": _Hub([from_aws])}
+                self.assertEqual(self._said(aws, aws_records), expected)
+                gcp = GCPConnector(MagicMock(), "p-1", flags=FakeFlags(**ON))
+                gcp.security_findings_client = _Credentials()
+                http = _Http([from_google])
+                with patch.object(readers, "create_session_with_retries", return_value=http):
+                    self.assertEqual(self._said(gcp, gcp_records), expected)
+                oci = OCIConnector(MagicMock(), "ocid1.tenancy.oc1..t", flags=FakeFlags(**ON))
+                oci.security_findings_client = _Guard([_StatusError(oracle_status)])
+                with patch.object(readers, "oci_util", sdk):
+                    self.assertEqual(self._said(oci, oci_records), expected)
 
     def test_gcp_reads_with_the_service_account_it_was_built_from(self):
         connector = GCPConnector(MagicMock(), "p-1", flags=FakeFlags(**ON))

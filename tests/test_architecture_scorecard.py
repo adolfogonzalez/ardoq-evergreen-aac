@@ -6,10 +6,11 @@ scorecards off is asked for, and the rows of the Unity Catalog read model."""
 
 import dataclasses
 import json
+import logging
 import unittest
 from datetime import date
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple, cast
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple, Union, cast
 from unittest.mock import MagicMock, patch
 
 from _testsupport import ConfigSandbox, FakeFlags, as_mock, make_node
@@ -80,6 +81,8 @@ from ardoq_sync.models import ResourceNode
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.security_findings import catalog as findings_catalog
 from ardoq_sync.security_findings import model as findings_model
+from ardoq_sync.security_findings.attach import FindingsReader, with_findings
+from ardoq_sync.security_findings.readers import FindingsNotEnabled, FindingsUnavailable
 from ardoq_sync.store.uc_semantics import Relation
 from ardoq_sync.sync import posture, terraform_links
 from ardoq_sync.sync.aligner import ModelAligner
@@ -93,6 +96,7 @@ from ardoq_sync.utils.dog_tag import DOG_TAG_FIELDS
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_ARCHITECTURE_SCORECARD,
+    FF_FEATURE_CLOUD_SECURITY_FINDINGS,
     FF_FEATURE_TERRAFORM_STATE_LINKS,
 )
 
@@ -316,6 +320,13 @@ class TestRuleFile(unittest.TestCase):
             "requires a list": rule(requires={"in_rotation_scope": [True]}),
             "requires an empty value": rule(requires={"in_rotation_scope": ""}),
             "requires an unnamed field": rule(requires={" ": True}),
+            "a pass requires nothing": rule(passRequires={}),
+            "a pass requires a list": rule(passRequires={"f": [0]}),
+            "a pass requires an empty value": rule(passRequires={"f": ""}),
+            "a field required twice": rule(requires={"f": 1}, passRequires={"f": 0}),
+            "a pass required of a count over resources": rule(
+                field="f", condition={"distinctAtLeast": 2}, passRequires={"other": 0}
+            ),
         }
         for label, entry in cases.items():
             with self.subTest(label), self.assertRaises(ScorecardRuleError):
@@ -353,6 +364,7 @@ class TestRuleFile(unittest.TestCase):
             "field": rule(field="no_such_field"),
             "field compared with": rule(condition={"atMostField": "no_such_field"}),
             "required field": rule(requires={"no_such_field": True}),
+            "field a pass requires": rule(passRequires={"no_such_field": 0}),
             "source": rule(appliesTo={"sources": ["Azur"]}),
             "resource type": rule(appliesTo={"resourceTypes": ["AWS-S3-Buckett"]}),
         }
@@ -420,7 +432,7 @@ class TestPackagedRulesReadWhatIsWritten(unittest.TestCase):
 
     def test_every_field_is_registered_or_written_without_a_field_of_ardoqs(self) -> None:
         for held in packaged_rule_book().rules:
-            names = [held.field, *(name for name, _ in held.requires)]
+            names = [held.field, *(name for name, _ in (*held.requires, *held.pass_requires))]
             if held.condition == scorecard.AT_MOST_FIELD:
                 names.append(str(held.expected))
             for name in names:
@@ -498,14 +510,18 @@ class TestPackagedRulesReadWhatIsWritten(unittest.TestCase):
         }
         seen: Set[str] = set()
         for held in packaged_rule_book().rules:
-            for name, wanted in held.requires:
+            for name, wanted in (*held.requires, *held.pass_requires):
                 seen.add(name)
                 with self.subTest(rule=held.id, requires=name):
                     self.assertIn(name, stamped)
                     self.assertEqual({type(value) for value in stamped[name]}, {type(wanted)})
                     self.assertIn(wanted, stamped[name])
                     # And the rule reads a resource that carries the stamped value.
-                    carried: Dict[str, Any] = {held.field: "", **dict(held.requires)}
+                    carried: Dict[str, Any] = {
+                        held.field: "",
+                        **dict(held.requires),
+                        **dict(held.pass_requires),
+                    }
                     carried[name] = stamped[name][0]
                     node = resource(
                         "n",
@@ -608,6 +624,29 @@ class TestConditions(unittest.TestCase):
         for label, fields in lacking.items():
             with self.subTest(label):
                 self.assertIsNone(only.judge(resource(replicas=1, **fields)))
+
+    def test_a_failure_stands_without_what_only_a_pass_requires(self) -> None:
+        # What is known to be wrong is not undone by what is not known.
+        only = book(rule(passRequires={"f": 0, "other": "yes"})).rules[0]
+        self.assertEqual(only.pass_requires, (("f", 0), ("other", "yes")))
+        self.assertLessEqual({"f", "other"}, only.fields_read)
+        self.assertIs(only.judge(resource(replicas=3, f=0, other="Yes")), True)
+        self.assertIs(only.judge(resource(replicas=1, f=0, other="yes")), False)
+        lacking: Dict[str, Dict[str, Any]] = {
+            "differs": {"f": 2, "other": "yes"},
+            "absent": {"other": "yes"},
+        }
+        for label, fields in lacking.items():
+            with self.subTest(label):
+                self.assertIsNone(only.judge(resource(replicas=3, **fields)))
+                self.assertIs(only.judge(resource(replicas=1, **fields)), False)
+        # A blank that passes is a pass like any other.
+        on_blank = {"field": "other", "condition": {"equals": "x"}, "passRequires": {"f": 0}}
+        passing = book(rule(blank="pass", **on_blank)).rules[0]
+        self.assertIs(passing.judge(resource(other="", f=0)), True)
+        self.assertIsNone(passing.judge(resource(other="", f=1)))
+        failing = book(rule(blank="fail", **on_blank)).rules[0]
+        self.assertIs(failing.judge(resource(other="", f=1)), False)
 
 
 class TestZones(unittest.TestCase):
@@ -805,9 +844,31 @@ class TestPackagedRulesOnWhatConnectorsWrite(unittest.TestCase):
         self.assertIs(judged("Critical"), False)
         self.assertIs(judged("Low", "High"), False)
         # A finding whose severity the mapping does not know may be critical:
-        # the resource is not judged, whatever the others say.
+        # the resource does not pass on what the others say.
         self.assertIsNone(judged("Unknown"))
         self.assertIsNone(judged("Low", "Unknown"))
+        # A critical or high finding that is known fails it whatever else is not.
+        self.assertIs(judged("Critical", "Unknown"), False)
+        self.assertIs(judged("Unknown", "High", "Unknown"), False)
+        # Only a pass needs the findings reported whole: a failure stands on a
+        # critical or high finding that was read, whatever was not.
+        self.assertEqual(findings.requires, ())
+        self.assertEqual(
+            findings.pass_requires,
+            (("security_findings_status", "Reported"), ("security_findings_unknown", 0)),
+        )
+        for status in ("Partly reported", "Service not enabled", "Not reported"):
+            with self.subTest(status=status):
+                partly = cloud_finding_fields("Medium")
+                partly["security_findings_status"] = status
+                self.assertIsNone(findings.judge(resource("vm", "AWS", "t", **partly)))
+                partly = cloud_finding_fields()
+                partly["security_findings_status"] = status
+                self.assertIsNone(findings.judge(resource("vm", "AWS", "t", **partly)))
+        failing = cloud_finding_fields("High")
+        failing["security_findings_status"] = findings_catalog.PARTLY_REPORTED
+        self.assertEqual(findings_catalog.PARTLY_REPORTED, "Partly reported")
+        self.assertIs(findings.judge(resource("vm", "AWS", "t", **failing)), False)
         # The cloud's service said nothing of the resource this run, which is
         # not the same as saying it has no finding.
         unheard = resource("vm", "AWS", "t", security_findings_status=findings_catalog.NOT_REPORTED)
@@ -1414,6 +1475,61 @@ class AlertStub(TreeStub):
         return self.unloaded
 
 
+BUCKET_ARN = "arn:aws:s3:::scored-bucket"
+
+
+def cloud_record(severity: str) -> Dict[str, Any]:
+    """A Security Hub finding on the bucket, as the service returns one."""
+    return {
+        "Id": f"arn:aws:securityhub:us-east-2:111122223333:finding/{severity}",
+        "Title": "Bucket is public",
+        "Severity": {"Label": severity.upper()},
+        "Workflow": {"Status": "NEW"},
+        "RecordState": "ACTIVE",
+        "Resources": [{"Id": BUCKET_ARN, "Type": "AwsS3Bucket"}],
+    }
+
+
+class FindingsStub(TreeStub, FindingsReader):
+    """A cloud source that gives its tree the findings its service reports, as
+    the cloud connectors do, or the service's refusal. Every cloud it stands
+    for holds the one bucket shape; the node IDs carry the source's name."""
+
+    records: Union[List[Dict[str, Any]], Exception] = []
+    heard: Optional[Tuple[str, ...]] = None
+
+    def __init__(self, name: str, workspace: str) -> None:
+        super().__init__([], name=name, workspace=workspace)
+
+    def _read(self, mapping: Any) -> List[object]:
+        if isinstance(self.records, Exception):
+            raise self.records
+        return list(self.records)
+
+    def fetch_resource_tree(self) -> List[ResourceNode]:
+        account_id = f"{self.source_name.lower()}-acct"
+        account = make_node(account_id, "acct", 0, "AWS", resource_type="AWSAccount")
+        bucket = make_node(
+            f"{self.source_name.lower()}-bucket",
+            "scored-bucket",
+            1,
+            "AWS",
+            parent_id=account_id,
+            resource_type="AWS-S3-Bucket",
+            extra_fields={"dog_tag_apm": APP, "identifier": "scored-bucket"},
+        )
+        heard = self.heard
+        return with_findings(
+            "aws",
+            [account, bucket],
+            FakeFlags(**{FF_FEATURE_CLOUD_SECURITY_FINDINGS: True}),
+            logging.getLogger("tests.scorecard.findings"),
+            self._read,
+            read_heard=(lambda mapping: heard) if heard is not None else None,
+            reader=self,
+        )
+
+
 class TestTheRun(ConfigSandbox):
     """Scorecards are built after every other tree, from all of them or not at all."""
 
@@ -1471,6 +1587,89 @@ class TestTheRun(ConfigSandbox):
         source.unloaded = ()
         mgr.trees.push_model_trees()
         self.assertIn("ws-scorecards", self.pushed(mgr))
+
+    def test_findings_that_could_not_be_read_leave_the_scorecards_as_they_were(self) -> None:
+        # Run 1 reads a critical finding; in run 2 the cloud's service gives no
+        # list. Every resource then says "Not reported" and carries no severity:
+        # built from that, the scorecard would lose the finding and Security
+        # read higher.
+        source = FindingsStub("AWS", "ws-aws")
+        source.records = [cloud_record("Critical")]
+        mgr = bare_manager([self.scorecards, source], self.flags)
+        mgr.trees.push_model_trees()
+        self.assertEqual(source.unloaded_inputs(), ())
+        self.assertEqual(
+            [node.id for node in self.pushed(mgr)["ws-scorecards"][2:]],
+            ["scorecard-apm10001-sec-10"],
+        )
+        as_mock(mgr.ardoq.push_model_tree).reset_mock()
+        source.records = FindingsUnavailable("timed out")
+        self.withheld(mgr, "AWS: security_highest_severity")
+        bucket = self.pushed(mgr)["ws-aws"][-1]
+        self.assertEqual(bucket.extra_fields["security_findings_status"], "Not reported")
+        # A run that reads them again builds the scorecards again.
+        source.records = []
+        mgr.trees.push_model_trees()
+        self.assertEqual(len(self.pushed(mgr)["ws-scorecards"]), 2)
+
+    def test_a_cloud_whose_findings_service_is_not_enabled_does_not_hold_the_scorecards(
+        self,
+    ) -> None:
+        # One cloud answers, run after run, that its findings service is not
+        # there for the account; another reads a critical finding. That is no
+        # failed read: the scorecards are built, the rule fails where it was
+        # read and is not assessed for the cloud that is off.
+        off = FindingsStub("AWS", "ws-aws")
+        off.records = FindingsNotEnabled("AccessDeniedException")
+        reading = FindingsStub("GCP", "ws-gcp")
+        reading.records = [cloud_record("Critical")]
+        mgr = bare_manager([self.scorecards, off, reading], self.flags)
+        for _ in range(2):
+            as_mock(mgr.ardoq.push_model_tree).reset_mock()
+            mgr.trees.push_model_trees()
+            pushed = self.pushed(mgr)
+            self.assertEqual(mgr.state.withheld_this_run, set())
+            self.assertEqual((off.unloaded_inputs(), reading.unloaded_inputs()), ((), ()))
+            self.assertEqual(
+                pushed["ws-aws"][-1].extra_fields["security_findings_status"],
+                "Service not enabled",
+            )
+            self.assertEqual(
+                [node.id for node in pushed["ws-scorecards"][2:]], ["scorecard-apm10001-sec-10"]
+            )
+            card, finding = pushed["ws-scorecards"][1:3]
+            # Two buckets are the application's; the rule judged the one read.
+            self.assertEqual(card.extra_fields["scorecard_resources"], 2)
+            self.assertEqual(finding.extra_fields["scorecard_assessed_resources"], 1)
+            self.assertEqual(finding.extra_fields["scorecard_failing_resources"], 1)
+        # With the reading cloud clean, the rule passes on what was read, and
+        # the cloud that is off still adds nothing to it.
+        reading.records = []
+        as_mock(mgr.ardoq.push_model_tree).reset_mock()
+        mgr.trees.push_model_trees()
+        self.assertEqual(len(self.pushed(mgr)["ws-scorecards"]), 2)
+        # Alone, the cloud that is off leaves the rule not assessed: the
+        # scorecard is built and holds no finding for it.
+        alone = bare_manager([self.scorecards, off], self.flags)
+        alone.trees.push_model_trees()
+        self.assertEqual(alone.state.withheld_this_run, set())
+        self.assertEqual(len(self.pushed(alone)["ws-scorecards"]), 2)
+        card = self.pushed(alone)["ws-scorecards"][1]
+        self.assertEqual(card.extra_fields["scorecard_rules_passed"], 0)
+        self.assertEqual(card.extra_fields["scorecard_rules_failed"], 0)
+        self.assertIn("Security", card.extra_fields["waf_pillars_not_assessed"])
+
+    def test_a_resource_the_findings_service_never_speaks_for_is_still_scored(self) -> None:
+        # The read succeeded; the service spoke for another part of the cloud.
+        source = FindingsStub("AWS", "ws-aws")
+        source.heard = ("arn:aws:s3:::elsewhere",)
+        mgr = bare_manager([self.scorecards, source], self.flags)
+        mgr.trees.push_model_trees()
+        bucket = self.pushed(mgr)["ws-aws"][-1]
+        self.assertEqual(bucket.extra_fields["security_findings_status"], "Service not enabled")
+        self.assertEqual(source.unloaded_inputs(), ())
+        self.assertIn("ws-scorecards", self.pushed(mgr))
+        self.assertEqual(mgr.state.withheld_this_run, set())
 
     def test_an_input_no_rule_reads_does_not_keep_the_scorecards_from_being_built(self) -> None:
         source = AlertStub([resource("vm", replicas=2)], name="Azure", workspace="ws-azure")

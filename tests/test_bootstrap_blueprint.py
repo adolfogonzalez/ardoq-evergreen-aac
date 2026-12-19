@@ -232,9 +232,11 @@ class TestReadinessParameters(BootstrapCase):
                     "scorecard",
                     "data",
                     "kubernetes",
+                    "vmware",
                     "ham",
                 ]
             },
+            {"servicenowProducts": ["vsphere"]},
         ):
             with self.subTest(readiness=readiness):
                 with self.assertRaises(bootstrap.ParameterError):

@@ -92,6 +92,9 @@ FF_FEATURE_KUBERNETES_CLOUD_LINKS = "feature.kubernetes_cloud_links.enabled"
 # group) out of the Google Cloud inventory, for an estate whose Kubernetes source
 # reads those clusters (ADR 0052). Off, the inventory holds them as before.
 FF_FEATURE_GKE_CLUSTER_CONTENTS_EXCLUDED = "feature.gke_cluster_contents_excluded.enabled"
+# Reads secure boot, virtual TPM, encryption, maintenance mode, host version and
+# vSAN from vCenter's Virtual Infrastructure JSON API (ADR 0053).
+FF_FEATURE_VMWARE_PLATFORM_PROPERTIES = "feature.vmware_platform_properties.enabled"
 # AI Control Tower tables and Bedrock types are read only when asked for: a table or
 # type the tenant lacks fails its whole source (ADR 0030).
 FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER = "feature.servicenow_ai_control_tower.enabled"

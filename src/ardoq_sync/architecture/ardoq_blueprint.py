@@ -83,6 +83,10 @@ from ardoq_sync.source_descriptors import (
     DEFAULT_WORKSPACE_ROLES as DESCRIBED_DEFAULT_WORKSPACE_ROLES,
 )
 from ardoq_sync.source_descriptors import THREAT_INTEL_SOURCE, WORKSPACES, Workspace, sources_of
+from ardoq_sync.vmware_property_fields import (
+    VMWARE_PROPERTY_ATTRIBUTES,
+    VMWARE_PROPERTY_FIELD_TYPES,
+)
 
 BLUEPRINT_VERSION = 1
 # Each Ardoq environment by priority: the name the parameter file, the bootstrap
@@ -420,6 +424,9 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
     # What each data store says of its data, and each lakehouse schema of its
     # lineage (ADR 0051).
     *DATA_ATTRIBUTE_SOURCES,
+    # What vCenter's other API says of a virtual machine, host, cluster and
+    # datastore, and whether code manages a virtual machine (ADR 0053).
+    (("VMware",), VMWARE_PROPERTY_ATTRIBUTES),
     # With the CMDB first (ADR 0045): a configuration item and the resource
     # discovered for it each say whether the other holds them.
     ((*_SERVICENOW, *_DISCOVERED), CMDB_COVERAGE_ATTRIBUTES),
@@ -465,6 +472,7 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
                 *ENTRA_ATTRIBUTES,
                 *NETWORK_EXPOSURE_ATTRIBUTES,
                 *KUBERNETES_CLUSTER_ATTRIBUTES,
+                *VMWARE_PROPERTY_ATTRIBUTES,
             )
             and owners != (PRODUCT_DATA,)
         ),
@@ -517,6 +525,7 @@ _FIELD_TYPE: Mapping[str, str] = {
     "Managed_By_Code": "List",
     **DATA_FIELD_TYPES,
     **CMDB_FIELD_TYPES,
+    **VMWARE_PROPERTY_FIELD_TYPES,
     "Cloud_Link_Status": "List",
     **KUBERNETES_FIELD_TYPES,
     **ENTRA_FIELD_TYPES,

@@ -453,6 +453,8 @@ class DefaultTypeRegistryTest(unittest.TestCase):
                 # Names only: the module imports nothing of the package.
                 "ardoq_sync.architecture.scorecard_fields",
                 "ardoq_sync.kubernetes_attributes",
+                # Names only; it imports nothing.
+                "ardoq_sync.vmware_property_fields",
             },
         )
 
@@ -729,6 +731,7 @@ class ServiceNowProductsTest(unittest.TestCase):
                 "scorecard",
                 "data",
                 "kubernetes",
+                "vmware",
             },
         )
         shared: Set[str] = set()

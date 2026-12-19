@@ -46,6 +46,18 @@ PROVIDER_PREFIXES: Mapping[str, str] = {
     "google_": "gcp",
     "oci_": "oci",
 }
+# Resource types of a provider not named above, read only where the reader is
+# asked to (``extra_types``), each by its exact name. The vSphere provider's
+# ``id`` of a virtual machine is its BIOS UUID, which names the same machine
+# whichever vCenter holds it. Its ``id`` of a host, a cluster or a datastore is
+# unique within one vCenter only, and state is read for workspaces that may
+# target any, so those would match another vCenter's objects; and its ``id`` of
+# a licence is the licence key itself. None of them is ever read (ADR 0053).
+VSPHERE_TYPES: Mapping[str, str] = {
+    "vsphere_virtual_machine": "vmware",
+}
+NO_EXTRA_TYPES: Mapping[str, str] = {}
+_UUID = re.compile(r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
 # The only attributes of a resource that are read, in the order they are tried.
 # Each is an identifier the provider gave the resource; none is a setting of it.
 ID_ATTRIBUTES: Tuple[str, ...] = ("arn", "id", "self_link")
@@ -71,9 +83,15 @@ class CloudIdentity:
     ids: Tuple[str, ...]
 
 
-def provider_of(resource_type: str) -> Optional[str]:
+def provider_of(
+    resource_type: str, extra_types: Mapping[str, str] = NO_EXTRA_TYPES
+) -> Optional[str]:
     """The provider a Terraform resource type belongs to, or None when the sync
-    discovers nothing of it."""
+    discovers nothing of it, or its ID must not be read. ``extra_types`` names
+    the types read beside the providers' own, each with its provider."""
+    exact = extra_types.get(resource_type)
+    if exact is not None:
+        return exact
     for prefix, provider in PROVIDER_PREFIXES.items():
         if resource_type.startswith(prefix):
             return provider
@@ -106,7 +124,9 @@ def _as_inventory_knows(provider: str, attribute: str, value: str) -> str:
     return value[start + 1 :] if provider == "gcp" and start != -1 else ""
 
 
-def _identity(resource: Mapping[str, Any]) -> Optional[Tuple[str, CloudIdentity]]:
+def _identity(
+    resource: Mapping[str, Any], extra_types: Mapping[str, str]
+) -> Optional[Tuple[str, CloudIdentity]]:
     address: object = resource.get("address")
     resource_type: object = resource.get("type")
     values: object = resource.get("values")
@@ -117,7 +137,7 @@ def _identity(resource: Mapping[str, Any]) -> Optional[Tuple[str, CloudIdentity]
         or not is_json_object(values)
     ):
         return None
-    provider = provider_of(resource_type)
+    provider = provider_of(resource_type, extra_types)
     if provider is None:
         return None
     ids = [
@@ -126,12 +146,19 @@ def _identity(resource: Mapping[str, Any]) -> Optional[Tuple[str, CloudIdentity]
         if isinstance(value, str) and value.strip() and len(value) <= MAX_ID_LENGTH
     ]
     ids = [value for value in ids if value]
+    if resource_type in extra_types:
+        # Of a type read on request only its ``id`` is kept, and only when it is
+        # a UUID: anything else there names nothing the inventory is matched by.
+        only: object = values.get("id")
+        ids = [only.strip()] if isinstance(only, str) and _UUID.match(only.strip()) else []
     if not ids:
         return None
     return address, CloudIdentity(provider, tuple(dict.fromkeys(ids)))
 
 
-def cloud_identities(document: object) -> Dict[str, CloudIdentity]:
+def cloud_identities(
+    document: object, extra_types: Mapping[str, str] = NO_EXTRA_TYPES
+) -> Dict[str, CloudIdentity]:
     """The identity of each managed resource in a JSON state document, by address.
 
     Only a resource's address, mode, type and the attributes in ``ID_ATTRIBUTES``
@@ -158,7 +185,7 @@ def cloud_identities(document: object) -> Dict[str, CloudIdentity]:
             seen += 1
             if seen > MAX_STATE_RESOURCES:
                 raise ValueError(f"the state holds more than {MAX_STATE_RESOURCES} resources")
-            identity = _identity(resource) if is_json_object(resource) else None
+            identity = _identity(resource, extra_types) if is_json_object(resource) else None
             if identity is not None:
                 found.setdefault(identity[0], identity[1])
         children: object = module.get("child_modules")
@@ -191,7 +218,14 @@ class TerraformStateReader:
     """Reads the identities in a workspace's current state through ``session``, the
     source's own session, which sends its token to ``base_url`` only."""
 
-    def __init__(self, session: Any, base_url: str, log: logging.Logger) -> None:
+    def __init__(
+        self,
+        session: Any,
+        base_url: str,
+        log: logging.Logger,
+        extra_types: Mapping[str, str] = NO_EXTRA_TYPES,
+    ) -> None:
+        self._extra_types = extra_types
         self._session = session
         self._base_url = base_url.rstrip("/")
         self._host = (urlsplit(self._base_url).hostname or "").lower()
@@ -274,7 +308,7 @@ class TerraformStateReader:
         if url is None:
             return None
         try:
-            return cloud_identities(self._document(url))
+            return cloud_identities(self._document(url), self._extra_types)
         except ValueError as e:
             raise APIError(f"TerraformCloud returned a malformed state: {e}.") from e
 

@@ -53,6 +53,7 @@ from ardoq_sync.entra_attributes import (
     PRODUCT_IDENTITY,
 )
 from ardoq_sync.kubernetes_attributes import KUBERNETES_ATTRIBUTE_FIELDS, PRODUCT_KUBERNETES
+from ardoq_sync.vmware_property_fields import PRODUCT_VMWARE_PLATFORM, VMWARE_PROPERTY_FIELDS
 
 INFRASTRUCTURE_CI = "Infrastructure CI"
 AI_SERVICE = "AI Service"
@@ -529,6 +530,7 @@ PRODUCT_SCORECARD = "scorecard"
 PRODUCT_DATA = DATA_PRODUCT
 # A cluster's flavour and cloud footing (ADR 0052) is switched on like a product
 # too.
+# So are vCenter's platform properties (ADR 0053).
 SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     PRODUCT_HAM,
     PRODUCT_SAM,
@@ -542,6 +544,7 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     PRODUCT_SCORECARD,
     PRODUCT_DATA,
     PRODUCT_KUBERNETES,
+    PRODUCT_VMWARE_PLATFORM,
 )
 
 _HAM_ATTRIBUTES: Dict[str, str] = {
@@ -636,6 +639,7 @@ PRODUCT_ATTRIBUTES: Mapping[str, Tuple[str, ...]] = {
     **{name: (PRODUCT_FINDINGS,) for name in _security_findings.ATTRIBUTES},
     **{name: (PRODUCT_EXPOSURE,) for name in NETWORK_EXPOSURE_ATTRIBUTES},
     **{name: (PRODUCT_KUBERNETES,) for name in KUBERNETES_ATTRIBUTE_FIELDS},
+    **{name: (PRODUCT_VMWARE_PLATFORM,) for name in VMWARE_PROPERTY_FIELDS},
 }
 # The component types only a product's records take.
 PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
@@ -651,6 +655,7 @@ PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
     PRODUCT_EXPOSURE: (INTERNET_COMPONENT_TYPE,),
     PRODUCT_SCORECARD: tuple(dict.fromkeys(SCORECARD_TYPES.values())),
     PRODUCT_KUBERNETES: (),
+    PRODUCT_VMWARE_PLATFORM: (),
 }
 # The attributes only one source carries, where that source is switched on as a
 # product: with it off, no workspace needs their fields.
@@ -773,6 +778,7 @@ DEFAULT_ATTRIBUTE_REGISTRY: Dict[str, str] = {
     **NETWORK_EXPOSURE_FIELDS,
     **SCORECARD_ATTRIBUTES,
     **KUBERNETES_ATTRIBUTE_FIELDS,
+    **VMWARE_PROPERTY_FIELDS,
 }
 
 # Source attributes that mean one thing under two names, so may share a field.

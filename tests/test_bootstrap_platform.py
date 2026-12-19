@@ -1240,6 +1240,8 @@ CATALOGUE_MODULES = (
     "ardoq_sync.security_findings.catalog",
     # What the data store stamps need in Ardoq, as plain data (ADR 0051).
     "ardoq_sync.data_architecture.model",
+    # The names of VMware's platform fields (ADR 0053).
+    "ardoq_sync.vmware_property_fields",
     # The mapper's reading of a workspace context, which the judgement shares.
     "ardoq_sync.sync.field_model",
     "ardoq_sync.utils.json_types",

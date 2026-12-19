@@ -164,6 +164,11 @@ class RuntimeResourceIndex:
             return (self._hosts or {}).get(resource_id.lower())
         return self._resources.get(provider, {}).get(resource_id.lower())
 
+    def resources(self, provider: str) -> Tuple[ResourceNode, ...]:
+        """Each node of a provider's pushed tree that has a key, once."""
+        held = self._resources.get(provider, {})
+        return tuple({node.id: node for node in held.values()}.values())
+
     @property
     def providers(self) -> FrozenSet[str]:
         """The providers whose tree was pushed this run."""

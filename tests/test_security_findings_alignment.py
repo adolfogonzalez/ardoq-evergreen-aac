@@ -13,7 +13,7 @@ import shutil
 import tempfile
 import unittest
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Dict, List, Sequence, Set
+from typing import Any, Dict, List, Optional, Sequence, Set
 from unittest.mock import patch
 
 from _testsupport import ConfigSandbox, FakeFlags, as_mock, make_node
@@ -21,6 +21,7 @@ from test_manager import TreeStub, bare_manager
 
 from ardoq_sync.architecture.ardoq_blueprint import build_blueprint, requirement_for
 from ardoq_sync.architecture.ardoq_use_cases import expected_report_names
+from ardoq_sync.architecture.scorecard import packaged_rule_book
 from ardoq_sync.canonical.bronze_silver import PreparedBatch, prepare_batch
 from ardoq_sync.canonical.classification import SECURITY_FINDING_TYPE
 from ardoq_sync.config import Config
@@ -28,14 +29,14 @@ from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.security_findings import catalog
-from ardoq_sync.security_findings.attach import findings_read_whole, with_findings
+from ardoq_sync.security_findings.attach import FindingsReader, findings_read_whole, with_findings
 from ardoq_sync.security_findings.model import (
     load_mappings,
     mapped_part,
     parse_mappings,
     stamp_findings,
 )
-from ardoq_sync.security_findings.readers import FindingsUnavailable
+from ardoq_sync.security_findings.readers import AwsHubs, FindingsUnavailable
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.sync.aligner import ModelAligner
 from ardoq_sync.sync.ardoq_readiness import products_switched_on
@@ -52,6 +53,7 @@ LOG = logging.getLogger("tests.security_findings_alignment")
 ON = FakeFlags(**{FF_FEATURE_CLOUD_SECURITY_FINDINGS: True})
 START = datetime(2026, 12, 18, tzinfo=timezone.utc)
 OWNER = "AWS security findings"
+SEC10 = next(rule for rule in packaged_rule_book().rules if rule.id == "SEC-10")
 CLOUDS = ("azure", "aws", "gcp", "oci")
 
 
@@ -349,6 +351,181 @@ class TestFindingsThroughTheAligner(unittest.TestCase):
         self.assertTrue(findings_read_whole(stamped([])))
         self.assertFalse(findings_read_whole(stamped(refused)))
         self.assertFalse(findings_read_whole(tree()))
+
+
+EAST, WEST = "us-east-2", "us-west-2"
+ROLE = "arn:aws:iam::111122223333:role/deployer"
+
+
+def queue(region: str) -> str:
+    return f"arn:aws:sqs:{region}:111122223333:orders"
+
+
+def regional_tree() -> List[ResourceNode]:
+    """A queue in each of two regions and a role no region owns."""
+    nodes = [make_node("aws", "AWS", 0, "AWS", resource_type="AWSAccount")]
+    for name, arn, region in (
+        ("queue-east", queue(EAST), EAST),
+        ("queue-west", queue(WEST), WEST),
+        ("role", ROLE, EAST),
+    ):
+        nodes.append(
+            make_node(
+                name,
+                name,
+                1,
+                "AWS",
+                parent_id="aws",
+                resource_type="AWS-SQS-Queue" if "queue" in name else "AWS-IAM-Role",
+                extra_fields={"identifier": name, "region": region, "properties": {"Arn": arn}},
+            )
+        )
+    return nodes
+
+
+def hub_finding(arn: str, control: str, home: str) -> Dict[str, Any]:
+    return {
+        "Id": f"arn:aws:securityhub:{home}:111122223333:finding/{control}",
+        "Title": "never the name",
+        "GeneratorId": control,
+        "Severity": {"Label": "CRITICAL"},
+        "Workflow": {"Status": "NEW"},
+        "RecordState": "ACTIVE",
+        "Resources": [{"Id": arn}],
+    }
+
+
+class Hub:
+    """One region's Security Hub: its open findings, or the error it answers."""
+
+    def __init__(self, answer: Any) -> None:
+        self.answer = answer
+
+    def get_findings(self, **request: Any) -> Any:
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return {"Findings": list(self.answer)}
+
+
+class NoHub(Exception):
+    """The error of a region whose hub is not there, by the shape that is read."""
+
+    def __init__(self) -> None:
+        super().__init__("not subscribed")
+        self.response = {
+            "Error": {"Code": "InvalidAccessException"},
+            "ResponseMetadata": {"HTTPStatusCode": 401},
+        }
+
+
+class TestAwsRegionsThroughTheAligner(unittest.TestCase):
+    """What the aligner deletes when the hub of one region goes, or a finding
+    closes: nothing, until a run reads every region whole. Any region's hub
+    can hold a finding on any resource, so a finding a partial read lacks is
+    not known to be closed."""
+
+    def setUp(self) -> None:
+        self.ardoq = Workspace()
+        target: Any = self.ardoq
+        self.aligner = ModelAligner(target)
+        self.marks: Dict[str, str] = {}
+        self.day = 0
+        self.east_open = hub_finding(queue(EAST), "east-control", EAST)
+        self.west_open = hub_finding(queue(WEST), "west-control", WEST)
+        self.role_open = hub_finding(ROLE, "role-control", WEST)
+
+    def run_with(self, east: Any, west: Any) -> List[ResourceNode]:
+        """One run, as the AWS connector and the sync make it."""
+        hubs = AwsHubs({EAST: Hub(east), WEST: Hub(west)})
+        nodes = with_findings(
+            "aws",
+            regional_tree(),
+            ON,
+            LOG,
+            hubs.records,
+            today=date(2026, 12, 18),
+            reader=FindingsReader(),
+            read_regions=hubs.heard,
+        )
+        replaced = (OWNER,) if findings_read_whole(nodes) else ()
+        updated: Optional[Dict[str, str]] = self.aligner.align_workspace(
+            "ws", nodes, "AWS", self.marks, START + timedelta(days=self.day), (), replaced
+        )
+        self.day += 1
+        assert updated is not None
+        self.marks = updated
+        return nodes
+
+    def fields(self, name: str) -> Dict[str, Any]:
+        held: Dict[str, Any] = self.ardoq.components[name]["fields"]
+        return held
+
+    def status(self, name: str) -> object:
+        return self.fields(name)["security_findings_status"]
+
+    def test_a_region_that_goes_off_keeps_the_findings_it_reported(self) -> None:
+        everything = {
+            "east-control on queue-east",
+            "west-control on queue-west",
+            "role-control on role",
+        }
+        self.run_with([self.east_open], [self.west_open, self.role_open])
+        self.assertEqual(self.ardoq.of_findings(), everything)
+        for _ in range(2):
+            self.run_with([self.east_open], NoHub())
+            self.assertEqual(self.ardoq.deletes, [])
+            self.assertEqual(self.ardoq.of_findings(), everything)
+            self.assertEqual(self.marks, {})
+        self.assertEqual(self.status("queue-west"), "Service not enabled")
+        self.assertEqual(self.status("queue-east"), "Partly reported")
+        # The role's finding was the west hub's: nothing read speaks for it.
+        self.assertEqual(self.status("role"), "Service not enabled")
+        self.assertNotIn("security_highest_severity", self.fields("role"))
+        # The region comes back without them: now they are closed.
+        self.run_with([self.east_open], [])
+        self.assertEqual(
+            self.ardoq.deletes, [["role-control on role", "west-control on queue-west"]]
+        )
+        self.assertEqual(self.ardoq.of_findings(), {"east-control on queue-east"})
+
+    def test_a_finding_that_closes_with_every_region_read_whole_is_deleted(self) -> None:
+        self.run_with([self.east_open], [self.west_open, self.role_open])
+        self.run_with([self.east_open], [self.role_open])
+        self.assertEqual(self.ardoq.deletes, [["west-control on queue-west"]])
+        self.assertEqual(self.fields("queue-west")["security_highest_severity"], "None")
+        self.assertEqual(self.status("queue-west"), "Reported")
+
+    def test_a_finding_held_by_another_region_s_hub_outlives_that_hub(self) -> None:
+        # The east hub alone holds a finding on the west queue. When the east
+        # hub goes, the west hub's empty answer does not close it.
+        across = hub_finding(queue(WEST), "across-control", EAST)
+        self.run_with([across], [])
+        self.assertEqual(self.status("queue-west"), "Reported")
+        nodes = self.run_with(NoHub(), [])
+        self.assertEqual(self.ardoq.deletes, [])
+        self.assertEqual(self.ardoq.of_findings(), {"across-control on queue-west"})
+        west = next(node for node in nodes if node.name == "queue-west")
+        # Its own region answered, with nothing: partial, and no clean bill.
+        self.assertEqual(west.extra_fields["security_findings_status"], "Partly reported")
+        self.assertIsNone(SEC10.judge(west))
+        self.assertFalse(findings_read_whole(nodes))
+
+    def test_nothing_closes_while_a_region_is_off(self) -> None:
+        self.run_with([self.east_open], [self.west_open])
+        self.run_with([], NoHub())
+        self.assertEqual(self.ardoq.deletes, [])
+        self.assertEqual(len(self.ardoq.of_findings()), 2)
+        self.assertEqual(self.status("queue-east"), "Partly reported")
+        # Every region read whole again: what closed meanwhile goes.
+        self.run_with([], [self.west_open])
+        self.assertEqual(self.ardoq.deletes, [["east-control on queue-east"]])
+
+    def test_a_region_that_does_not_answer_deletes_nothing(self) -> None:
+        self.run_with([self.east_open], [self.west_open])
+        self.run_with([], TimeoutError("timed out"))
+        self.assertEqual(self.ardoq.deletes, [])
+        self.assertEqual(len(self.ardoq.of_findings()), 2)
+        self.assertEqual(self.status("queue-east"), "Not reported")
 
 
 class TestAnEnvironmentThatMissedDeletesCatchesUp(ConfigSandbox):

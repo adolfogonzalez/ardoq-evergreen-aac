@@ -84,6 +84,7 @@ VIEW_FINDINGS_COLUMNS: Tuple[str, ...] = (
     "finding_name",
     *_FINDING_FIELDS,
     *_RESOURCE_COLUMNS,
+    findings.STATUS_FIELD,
     "batch_id",
 )
 VIEW_FINDING_COUNTS_COLUMNS: Tuple[str, ...] = (*_RESOURCE_COLUMNS, *_RESOURCE_FIELDS, "batch_id")
@@ -110,8 +111,11 @@ _COMMENTS: Mapping[str, str] = {
     DOG_TAG_TRMP_FIELD: "The product key (TRMPnnnnn) the resource is tagged with, or null.",
     "batch_id": "The run the row was read in: the newest batch of its source.",
     findings.STATUS_FIELD: (
-        "Reported when the service answered for the resource, else Not reported: its "
-        "counts are then unknown, not zero."
+        "The findings status of the resource. "
+        "Reported when the service answered whole for the resource; Partly reported when "
+        "an AWS region read has no hub, the counts then being those of the regions read; "
+        "Service not enabled when the cloud said the service is not enabled or not "
+        "permitted; else Not reported. Only Reported is a full count."
     ),
     findings.OPEN_FIELD: "Open findings on the resource.",
     findings.CRITICAL_FIELD: "Open findings of critical severity.",
@@ -130,15 +134,19 @@ _COMMENTS: Mapping[str, str] = {
 VIEW_SEMANTICS: Mapping[str, Semantics] = {
     VIEW_FINDINGS_CURRENT: semantics_for(
         "Each open cloud security finding the sync publishes as a record (by default the "
-        "critical and high ones) in the newest whole read of each cloud, once, with the "
-        "resource it is on. Count findings as rows; every severity is counted in "
-        "vw_security_finding_counts_current. Metadata only.",
+        "critical and high ones) in the newest batch of each cloud, once, with the resource "
+        "it is on and the findings status of that resource. The list is every open finding only "
+        "where the status is Reported; under Partly reported it is what the AWS regions "
+        "read hold, and a cloud whose resources say Service not enabled or Not reported "
+        "has no row here, which is not the same as no finding. Count findings as rows; "
+        "every severity is counted in vw_security_finding_counts_current. Metadata only.",
         VIEW_FINDINGS_COLUMNS,
         _COMMENTS,
     ),
     VIEW_FINDING_COUNTS_CURRENT: semantics_for(
-        "Each cloud resource the findings were asked for in the newest whole read of its cloud, "
-        "once, with its open finding counts. Not reported means unknown, not none.",
+        "Each cloud resource the findings were asked for in the newest batch of its cloud, "
+        "once, with its open finding counts. Only Reported is a full count; a resource with "
+        "any other status holds the counts of what was read, or none at all.",
         VIEW_FINDING_COUNTS_COLUMNS,
         _COMMENTS,
     ),
@@ -189,6 +197,7 @@ def _findings_of(token: str, table: str, latest: str) -> str:
         "r.natural_name AS resource_name, r.entity_type AS resource_type, "
         f"coalesce(r.{DOG_TAG_APM_FIELD}, f.{DOG_TAG_APM_FIELD}) AS {DOG_TAG_APM_FIELD}, "
         f"coalesce(r.{DOG_TAG_TRMP_FIELD}, f.{DOG_TAG_TRMP_FIELD}) AS {DOG_TAG_TRMP_FIELD}, "
+        f"r.{findings.STATUS_FIELD} AS {findings.STATUS_FIELD}, "
         f"f._ingest_batch_id AS batch_id FROM ({own}) f "
         f"LEFT JOIN ({_resources(token, table, latest)}) r "
         "ON r.source_record_id = f.parent_source_record_id"

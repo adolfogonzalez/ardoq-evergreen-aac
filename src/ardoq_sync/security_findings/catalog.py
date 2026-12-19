@@ -140,8 +140,19 @@ INFORMATIONAL = "Informational"
 UNKNOWN = "Unknown"
 SEVERITIES: Tuple[str, ...] = (CRITICAL, HIGH, MEDIUM, LOW, INFORMATIONAL, UNKNOWN)
 NO_FINDINGS = "None"
+# Every part of the cloud that can hold a finding on the resource was read
+# whole: its counts are all of them, and "None" is a clean bill.
 REPORTED = "Reported"
+# The service did not answer this run: a failed read.
 NOT_REPORTED = "Not reported"
+# The cloud answered that the service is not there for the account: not
+# enabled, not activated, not permitted, or holding nothing it assessed.
+NOT_ENABLED = "Service not enabled"
+# AWS only: a region read whole spoke for the resource, or a finding names
+# it, while another region read has no hub. What it carries is what the
+# regions read hold, and is never a clean bill; with no finding read on it,
+# it carries no count and no severity.
+PARTLY_REPORTED = "Partly reported"
 OPEN = "Open"
 
 

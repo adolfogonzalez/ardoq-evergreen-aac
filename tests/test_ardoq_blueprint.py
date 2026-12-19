@@ -97,6 +97,7 @@ from ardoq_sync.kubernetes_attributes import KUBERNETES_USE_CASE, PRODUCT_KUBERN
 from ardoq_sync.setting_parsers import WORKSPACE_ID_SETTINGS, WORKSPACE_SETTING_SOURCES
 from ardoq_sync.sync.field_model import workspace_fields
 from ardoq_sync.sync.mapper import MAPPER_FIELDS, OWNER_EMAIL_FIELD, SURVEY_ANSWER_FIELDS
+from ardoq_sync.vmware_property_fields import PRODUCT_VMWARE_PLATFORM, VMWARE_PLATFORM_NAME
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TYPE_NAMES = set(DEFAULT_TYPE_REGISTRY.values())
@@ -264,6 +265,8 @@ class CatalogueTest(unittest.TestCase):
             "ardoq_sync.security_findings.catalog",
             "ardoq_sync.sync.field_model",
             "ardoq_sync.utils.json_types",
+            # Names only; it imports nothing.
+            "ardoq_sync.vmware_property_fields",
         }
         for module in (
             ardoq_use_cases,
@@ -782,6 +785,7 @@ class ProductTest(unittest.TestCase):
             PRODUCT_SCORECARD: SCORECARD_REPORTS,
             # Each cluster's flavour, versions and cloud footing (ADR 0052).
             PRODUCT_KUBERNETES: ["Kubernetes Cluster Footing"],
+            PRODUCT_VMWARE_PLATFORM: [VMWARE_PLATFORM_NAME],
         }
         added_use_case = {
             PRODUCT_VR: "UC-16",
@@ -828,6 +832,11 @@ class ProductTest(unittest.TestCase):
                     sorted(listed), sorted([*EXPECTED_REPORT_NAMES, *reports[product]])
                 )
                 entries = {entry["id"]: entry for entry in blueprint["useCases"]}
+                if product == PRODUCT_VMWARE_PLATFORM:
+                    # vCenter's platform properties add fields, a report, a viewpoint,
+                    # broadcasts and charts, and no use case.
+                    self.assertEqual(set(entries), set(USE_CASE_IDS[:14]))
+                    continue
                 added = added_use_case.get(product, "UC-15")
                 self.assertEqual(set(entries) - set(USE_CASE_IDS[:14]), {added})
                 self.assertEqual(entries[added]["reports"], list(reports[product]))

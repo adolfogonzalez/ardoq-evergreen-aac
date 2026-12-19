@@ -396,7 +396,8 @@ Gold views of cloud security findings (ADR 0048),
 `vw_security_findings_current` and `vw_security_finding_counts_current`: they
 read the four clouds' cleansed tables at each cloud's newest batch, because a
 cleansed row outlives a finding that closed, and are empty while the findings
-flag is off. A hardware serial number (`utils/serial_numbers.py`, the
+flag is off. Each finding's row carries its resource's findings status: only
+under `Reported` is the list every open finding. A hardware serial number (`utils/serial_numbers.py`, the
 same rule in SQL through `identity_keys.py`) is a natural key, so the CMDB's
 record of a server and the Ansible record of the same machine resolve to one
 entity. The five `vr_*` columns are left out of `dim_entity`'s row hash, so a
