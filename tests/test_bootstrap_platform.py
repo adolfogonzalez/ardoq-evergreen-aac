@@ -80,6 +80,7 @@ EVERY_TYPE = [
     {"type": 13, "name": "Standardized on"},
     {"type": 14, "name": "Flows To"},
     {"type": 15, "name": "Manages"},
+    {"type": 16, "name": "Runs on"},
 ]
 
 
@@ -367,7 +368,8 @@ class TestParameterFile(BootstrapCase):
         self.assertIn(
             "repositoryLink, threatLink, architectureRuntimeLink, threatEngineLink, "
             "servicenowDiscoveryRuntimeLink, servicenowDogTagAppLink, "
-            "servicenowDogTagTechProductLink, terraformManagedLink must each be a different",
+            "servicenowDogTagTechProductLink, terraformManagedLink, kubernetesCloudLink "
+            "must each be a different",
             self.problems_of(document),
         )
 
@@ -1241,6 +1243,8 @@ CATALOGUE_MODULES = (
     # The mapper's reading of a workspace context, which the judgement shares.
     "ardoq_sync.sync.field_model",
     "ardoq_sync.utils.json_types",
+    # The Kubernetes cluster fields, report and viewpoint (ADR 0052).
+    "ardoq_sync.kubernetes_attributes",
 )
 
 

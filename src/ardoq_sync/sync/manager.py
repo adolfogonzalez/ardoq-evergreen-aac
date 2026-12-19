@@ -481,6 +481,7 @@ class SyncManager:
         self.trees.reconcile_threat_engine_links()
         self.trees.reconcile_servicenow_links()
         self.trees.reconcile_terraform_links()
+        self.trees.reconcile_kubernetes_links()
 
         # Before the state: it records these sources' alerts as processed, and a
         # catalog written after it could be lost with nothing to read them again.

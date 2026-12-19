@@ -281,7 +281,7 @@ class SyncRulesTest(unittest.TestCase):
 
     def test_every_managed_reference_type_has_its_row(self) -> None:
         managed = sorted(name for name in SETTING_NAMES if name.endswith("_REFERENCE_TYPE"))
-        self.assertEqual(len(managed), 8)
+        self.assertEqual(len(managed), 9)
         case = section(guide(), "#### Case 4: deleting a synced component or a managed")
         for name in managed:
             with self.subTest(reference_type=name):

@@ -58,6 +58,7 @@ from ardoq_sync.default_registries import (
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.entra_attributes import ENTRA_ATTRIBUTE_FIELDS, ENTRA_ATTRIBUTES, ENTRA_TYPE_NAMES
 from ardoq_sync.intel import enricher
+from ardoq_sync.kubernetes_attributes import CLUSTER_FIELD, KUBERNETES_ATTRIBUTE_FIELDS
 from ardoq_sync.models import (
     PATTERN_BUILDING_BLOCK_TYPE,
     PATTERN_TYPE,
@@ -451,6 +452,7 @@ class DefaultTypeRegistryTest(unittest.TestCase):
                 "ardoq_sync.architecture.network_exposure_catalogue",
                 # Names only: the module imports nothing of the package.
                 "ardoq_sync.architecture.scorecard_fields",
+                "ardoq_sync.kubernetes_attributes",
             },
         )
 
@@ -475,6 +477,14 @@ class DefaultAttributeRegistryTest(unittest.TestCase):
         }
         # The rotation summary is stamped through ROTATION_POSTURE (ADR 0033).
         named |= set(default_registries.ROTATION_POSTURE)
+        # A cluster's attributes are paths of its one field (ADR 0052): the field
+        # and each leaf are written, and the path is put together from them.
+        self.assertIn(CLUSTER_FIELD, written)
+        for key in KUBERNETES_ATTRIBUTE_FIELDS:
+            field, _, leaf = key.partition(".")
+            self.assertEqual(field, CLUSTER_FIELD)
+            self.assertIn(leaf, written, key)
+        named |= set(KUBERNETES_ATTRIBUTE_FIELDS)
         self.assertIn("ROTATION_POSTURE", (PACKAGE / "sync/rotation_posture.py").read_text())
         # A synonym is a name an operator's own tags may use for the same thing.
         synonyms = {name for group in ATTRIBUTE_SYNONYMS for name in group}
@@ -718,6 +728,7 @@ class ServiceNowProductsTest(unittest.TestCase):
                 "exposure",
                 "scorecard",
                 "data",
+                "kubernetes",
             },
         )
         shared: Set[str] = set()

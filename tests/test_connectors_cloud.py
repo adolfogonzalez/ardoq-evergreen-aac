@@ -622,6 +622,8 @@ class TestAWSDetailReads(ConfigSandbox):
             "AWS::DynamoDB::Table",
             "AWS::SQS::Queue",
             "AWS::ECR::Repository",
+            # A cluster's endpoint; the type is listed only with its flag on (ADR 0052).
+            "AWS::EKS::Cluster",
         }
         self.assertEqual(DETAIL_READ_TYPES, bare | set(AI_RESOURCE_TYPES))
         client, items = self.read({})

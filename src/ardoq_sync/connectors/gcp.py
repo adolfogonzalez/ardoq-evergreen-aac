@@ -7,6 +7,12 @@ from ardoq_sync.architecture.resiliency_evidence import RESILIENCY_SOURCE_FIELDS
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import active_placement, gcp_tags, network_exposure
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.managed_clusters import (
+    CONTROL_PLANE_FIELD,
+    GCP_CLUSTER_TYPE,
+    gcp_control_plane,
+    links_on,
+)
 from ardoq_sync.connectors.network_exposure_sources import GCP_FIELDS, gcp_key, gcp_leaves
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
@@ -14,7 +20,11 @@ from ardoq_sync.security_findings import readers as findings_readers
 from ardoq_sync.security_findings.attach import findings_on, with_findings
 from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_GCP, FF_FEATURE_GCP_RESOURCE_MANAGER_TAGS
+from ardoq_sync.utils.feature_flags import (
+    FF_CONNECTOR_GCP,
+    FF_FEATURE_GCP_RESOURCE_MANAGER_TAGS,
+    FF_FEATURE_GKE_CLUSTER_CONTENTS_EXCLUDED,
+)
 from ardoq_sync.utils.json_types import is_json_object, is_mapping, is_sequence
 from ardoq_sync.utils.optional_imports import optional
 from ardoq_sync.utils.security import sanitize_for_log
@@ -40,6 +50,22 @@ SEARCH_READ_MASK = (
     "versioned_resources",
 )
 MAX_STRUCT_DEPTH = 20
+# GKE publishes what runs inside each cluster to the asset inventory, under asset
+# types whose API group ends so: Pods, roles and the rest, as seen live. Where
+# the Kubernetes source reads those clusters they are its to read, and a flag of
+# their own leaves them out here (ADR 0052). The search has no way to leave a
+# type out on the server (its ``assetTypes`` takes no negation and its query has
+# no asset type field), so they are passed over as they are paged, and counted.
+IN_CLUSTER_GROUP_SUFFIX = "k8s.io"
+
+
+def in_cluster_asset(asset_type: object) -> bool:
+    """Whether ``asset_type`` is an object inside a GKE cluster, not a resource of
+    the project."""
+    group = asset_type.partition("/")[0] if isinstance(asset_type, str) else ""
+    return group == IN_CLUSTER_GROUP_SUFFIX or group.endswith("." + IN_CLUSTER_GROUP_SUFFIX)
+
+
 # The key a fetched record keeps its Resource Manager tags under.
 TAGS_RECORD = "resourceManagerTags"
 ASSET_ID_HASH_LENGTH = 12
@@ -119,6 +145,13 @@ class GCPConnector(SourceConnector):
             self._flags.is_enabled(FF_FEATURE_GCP_RESOURCE_MANAGER_TAGS, default=False)
         )
 
+    def leaves_cluster_contents_out(self) -> bool:
+        """Whether this run leaves what runs inside a GKE cluster to the Kubernetes
+        source (ADR 0052)."""
+        return self._flags is not None and bool(
+            self._flags.is_enabled(FF_FEATURE_GKE_CLUSTER_CONTENTS_EXCLUDED, default=False)
+        )
+
     def get_ardoq_workspace_id(self) -> str:
         # Never empty: create() builds no connector without it.
         return self.settings.gcp_ardoq_workspace_id or ""
@@ -139,6 +172,9 @@ class GCPConnector(SourceConnector):
             }
             placement = self.placement_on()
             tags = self.resource_manager_tags_on()
+            outside_only = self.leaves_cluster_contents_out()
+            clusters = links_on(self._flags)
+            left_out = 0
             exposure = self.exposure_on()
             if field_mask_pb2 is not None:
                 # The result's own state costs no request: it is one more field of
@@ -157,6 +193,19 @@ class GCPConnector(SourceConnector):
             )
             results: List[Dict[str, Any]] = []
             for resource in response:
+                if outside_only and in_cluster_asset(resource.asset_type):
+                    # Bounded like the resources kept, so the paging always ends.
+                    if left_out >= self.MAX_RESOURCES:
+                        self._log.error(
+                            "GCP Asset Search returned more than %d objects inside GKE clusters.",
+                            self.MAX_RESOURCES,
+                        )
+                        raise APIError(
+                            f"GCP Fetch Failed: more than {self.MAX_RESOURCES} objects "
+                            "inside GKE clusters."
+                        )
+                    left_out += 1
+                    continue
                 if len(results) >= self.MAX_RESOURCES:
                     self._log.error(
                         "GCP Asset Search returned more than %d resources.", self.MAX_RESOURCES
@@ -170,6 +219,11 @@ class GCPConnector(SourceConnector):
                     "labels": dict(resource.labels),
                     "resiliency": self._resiliency_fields(resource),
                 }
+                if clusters and resource.asset_type == GCP_CLUSTER_TYPE:
+                    # The cluster's own document, in the page already read (ADR 0052).
+                    result[CONTROL_PLANE_FIELD] = self._document_fields(
+                        resource, (), lambda document, _: gcp_control_plane(document)
+                    )
                 if tags:
                     result[TAGS_RECORD] = gcp_tags.as_record(gcp_tags.resource_tags(resource))
                 if exposure:
@@ -191,6 +245,10 @@ class GCPConnector(SourceConnector):
             self._log.error("GCP Asset Search failed: %s", sanitize_for_log(e))
             raise APIError(f"GCP Fetch Failed: {sanitize_for_log(e)}") from e
 
+        if left_out:
+            self._log.info(
+                "Left %d objects inside GKE clusters to the Kubernetes source.", left_out
+            )
         self._log.info("Fetched %d GCP assets.", len(results))
         return results
 
@@ -228,6 +286,9 @@ class GCPConnector(SourceConnector):
         resiliency = asset.get("resiliency")
         if is_json_object(resiliency) and resiliency:
             extra["resiliency"] = resiliency
+        held = asset.get(CONTROL_PLANE_FIELD)
+        if is_json_object(held) and held:
+            extra[CONTROL_PLANE_FIELD] = held
         return extra
 
     @staticmethod

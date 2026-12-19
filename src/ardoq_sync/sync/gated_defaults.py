@@ -28,6 +28,7 @@ from ardoq_sync.default_registries import (
 )
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.entra_attributes import ENTRA_ATTRIBUTES
+from ardoq_sync.kubernetes_attributes import KUBERNETES_CLUSTER_ATTRIBUTES
 from ardoq_sync.security_findings.catalog import ATTRIBUTES as SECURITY_FINDINGS_ATTRIBUTES
 from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_ARCHITECTURE_SCORECARD,
@@ -35,6 +36,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_CLOUD_SECURITY_FINDINGS,
     FF_FEATURE_CMDB_FIRST,
     FF_FEATURE_DATA_ARCHITECTURE,
+    FF_FEATURE_KUBERNETES_CLOUD_LINKS,
     FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
     FF_FEATURE_SITE_ROTATION_ATTESTATION,
@@ -58,6 +60,7 @@ GATED_DEFAULTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     (FF_FEATURE_CLOUD_SECURITY_FINDINGS, SECURITY_FINDINGS_ATTRIBUTES),
     (FF_FEATURE_NETWORK_EXPOSURE, NETWORK_EXPOSURE_ATTRIBUTES),
     (FF_CONNECTOR_ARCHITECTURE_SCORECARD, SCORECARD_ATTRIBUTES),
+    (FF_FEATURE_KUBERNETES_CLOUD_LINKS, KUBERNETES_CLUSTER_ATTRIBUTES),
 )
 
 

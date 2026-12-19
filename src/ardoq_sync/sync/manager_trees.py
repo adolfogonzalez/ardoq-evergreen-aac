@@ -40,6 +40,12 @@ from ardoq_sync.sync.cmdb_first import (
     stamp_discovered,
 )
 from ardoq_sync.sync.exposure_criticality import stamp_exposure_criticality
+from ardoq_sync.sync.kubernetes_links import (
+    KUBERNETES_SOURCE,
+    CloudInventory,
+    KubernetesLinks,
+    stamp_cloud_footing,
+)
 from ardoq_sync.sync.link_reconciler import CrossWorkspaceLinkReconciler
 from ardoq_sync.sync.manager_handoff import (
     THREAT_INTEL_EVIDENCE_CATEGORY,
@@ -77,6 +83,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_CLEANSING,
     FF_FEATURE_CMDB_FIRST,
     FF_FEATURE_DATA_ARCHITECTURE,
+    FF_FEATURE_KUBERNETES_CLOUD_LINKS,
     FF_FEATURE_MODEL_ALIGNER,
     FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_SERVICENOW_SAM,
@@ -136,8 +143,9 @@ class TreeSyncRunner:
         # records the CMDB holds this run (ADR 0031). The product reference goes
         # after them all: it is built from every tree pushed before it (ADR 0037).
         # HCP Terraform goes after the providers: each resource it manages says
-        # whether their inventories hold it (ADR 0042). The scorecards go last of
-        # all: they are read from every tree as it was pushed (ADR 0050).
+        # whether their inventories hold it (ADR 0042). Kubernetes too: a cluster
+        # says which of their resources it runs on (ADR 0052). The scorecards go
+        # last of all: they are read from every tree as it was pushed (ADR 0050).
         ordered = sorted(
             self._state.connectors,
             key=lambda c: (
@@ -145,6 +153,7 @@ class TreeSyncRunner:
                 isinstance(c, ProductReferenceConnector),
                 isinstance(c, ArchitectureAsCodeConnector),
                 c.source_name == TERRAFORM_SOURCE,
+                c.source_name == KUBERNETES_SOURCE,
                 c.source_name != SERVICENOW_SOURCE,
             ),
         )
@@ -195,6 +204,7 @@ class TreeSyncRunner:
             self._stamp_code_coverage(connector.source_name, nodes)
             self._stamp_data_stores(connector.source_name, nodes)
             self._stamp_cmdb_coverage(connector.source_name, nodes)
+            self._stamp_cloud_footing(connector.source_name, nodes)
             self._stamp_exposure_criticality(connector.source_name, nodes)
             try:
                 self._push_tree(aligner, connector, nodes)
@@ -369,6 +379,22 @@ class TreeSyncRunner:
                 source,
                 managed,
                 found,
+            )
+
+    def _stamp_cloud_footing(self, source: str, nodes: Sequence[ResourceNode]) -> None:
+        """Says on each Kubernetes cluster which of this run's cloud resources it runs
+        on. Before the Bronze copy, as the code coverage is."""
+        if not self._state.flags.is_enabled(FF_FEATURE_KUBERNETES_CLOUD_LINKS, default=False):
+            return
+        linked = stamp_cloud_footing(
+            source,
+            nodes,
+            CloudInventory(self._state.runtime_index, self._state.pushed_trees),
+            self._state.settings.kubernetes_cloud_reference_type is not None,
+        )
+        if linked:
+            self._state.log.info(
+                "[%s] %d clusters were found in this run's cloud inventories.", source, linked
             )
 
     def _stamp_data_stores(self, source: str, nodes: Sequence[ResourceNode]) -> None:
@@ -806,6 +832,12 @@ class TreeSyncRunner:
     def reconcile_terraform_links(self) -> None:
         """Links HCP Terraform's managed resources to the cloud resources they are."""
         self._state.unresolved_links += TerraformLinks(self._link_reconciler()).reconcile(
+            self._state.pushed_trees, self._state.runtime_index
+        )
+
+    def reconcile_kubernetes_links(self) -> None:
+        """Links Kubernetes clusters to the cloud resources they run on."""
+        self._state.unresolved_links += KubernetesLinks(self._link_reconciler()).reconcile(
             self._state.pushed_trees, self._state.runtime_index
         )
 

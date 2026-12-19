@@ -11,6 +11,12 @@ from ardoq_sync.architecture.resiliency_evidence import RESILIENCY_SOURCE_FIELDS
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import active_placement, network_exposure, network_exposure_azure
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.managed_clusters import (
+    AZURE_CLUSTER_TYPE,
+    CONTROL_PLANE_FIELD,
+    azure_control_plane,
+    links_on,
+)
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.security_findings import readers as findings_readers
@@ -130,6 +136,7 @@ class AzureConnector(SourceConnector):
             self._flags.is_enabled(FF_FEATURE_DATA_ARCHITECTURE, default=False)
         )
         library = self.capability_library()
+        clusters = links_on(self._flags)
         for _ in range(MAX_RESOURCE_GRAPH_PAGES):
             request = QueryRequest(
                 query=RESOURCE_GRAPH_QUERY,
@@ -151,7 +158,7 @@ class AzureConnector(SourceConnector):
             if not is_json_array(page):
                 raise APIError("Resource Graph returned an unexpected result format.")
             results.extend(
-                _pruned(resource, placement, library, exposure, secondary)
+                _pruned(resource, placement, library, exposure, secondary, clusters)
                 if is_json_object(resource)
                 else resource
                 for resource in page
@@ -194,6 +201,9 @@ class AzureConnector(SourceConnector):
         capabilities = resource.get(CAPABILITIES_FIELD)
         if is_json_array(capabilities):
             extra[CAPABILITIES_FIELD] = list(capabilities)
+        held = resource.get(CONTROL_PLANE_FIELD)
+        if is_json_object(held) and held:
+            extra[CONTROL_PLANE_FIELD] = held
         # Only the bounded fields drift reads, not the whole properties document.
         resiliency = select_fields(resource, RESILIENCY_SOURCE_FIELDS["azure"])
         if resiliency:
@@ -311,6 +321,7 @@ def _pruned(
     library: CapabilityLibrary = EMPTY_LIBRARY,
     exposure: bool = False,
     secondary: bool = False,
+    clusters: bool = False,
 ) -> Dict[str, Any]:
     """``resource`` with only the properties anything reads (_KEPT_PROPERTIES), with
     ``placement`` the few leaves that say whether it is serving (ADR 0033), for
@@ -337,6 +348,9 @@ def _pruned(
         pruned[CAPABILITIES_FIELD] = capabilities
     if placement:
         pruned[active_placement.LEAVES] = active_placement.azure_leaves(properties)
+    if clusters and str(resource.get("type") or "").lower() == AZURE_CLUSTER_TYPE:
+        # Read here, before the properties are dropped (ADR 0052).
+        pruned[CONTROL_PLANE_FIELD] = azure_control_plane(properties)
     if exposure:
         pruned[network_exposure.LEAVES] = network_exposure_azure.azure_leaves(
             resource.get("type"), properties

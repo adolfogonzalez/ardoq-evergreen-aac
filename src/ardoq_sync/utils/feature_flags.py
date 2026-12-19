@@ -85,6 +85,13 @@ FF_FEATURE_CLOUD_SECURITY_FINDINGS = "feature.cloud_security_findings.enabled"
 # Says of each cloud resource whether the internet can reach it, and through what
 # (ADR 0049).
 FF_FEATURE_NETWORK_EXPOSURE = "feature.network_exposure.enabled"
+# Reads the machines each Kubernetes cluster runs on from its node listing, and
+# links the cluster to them and to the managed cluster a cloud source lists (ADR 0052).
+FF_FEATURE_KUBERNETES_CLOUD_LINKS = "feature.kubernetes_cloud_links.enabled"
+# Leaves what runs inside each GKE cluster (the asset types of a ``k8s.io`` API
+# group) out of the Google Cloud inventory, for an estate whose Kubernetes source
+# reads those clusters (ADR 0052). Off, the inventory holds them as before.
+FF_FEATURE_GKE_CLUSTER_CONTENTS_EXCLUDED = "feature.gke_cluster_contents_excluded.enabled"
 # AI Control Tower tables and Bedrock types are read only when asked for: a table or
 # type the tenant lacks fails its whole source (ADR 0030).
 FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER = "feature.servicenow_ai_control_tower.enabled"

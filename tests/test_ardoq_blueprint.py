@@ -93,6 +93,7 @@ from ardoq_sync.entra_attributes import (
     ENTRA_USE_CASE_ID,
     PRODUCT_IDENTITY,
 )
+from ardoq_sync.kubernetes_attributes import KUBERNETES_USE_CASE, PRODUCT_KUBERNETES
 from ardoq_sync.setting_parsers import WORKSPACE_ID_SETTINGS, WORKSPACE_SETTING_SOURCES
 from ardoq_sync.sync.field_model import workspace_fields
 from ardoq_sync.sync.mapper import MAPPER_FIELDS, OWNER_EMAIL_FIELD, SURVEY_ANSWER_FIELDS
@@ -176,10 +177,10 @@ def by_kind(checks: List[ReadinessCheck], kind: str) -> Dict[str, ReadinessCheck
 
 
 class CatalogueTest(unittest.TestCase):
-    def test_there_are_twenty_two_use_cases_with_distinct_ids(self) -> None:
-        self.assertEqual(len(USE_CASES), 22)
-        self.assertEqual(list(USE_CASE_IDS), [f"UC-{n:02d}" for n in range(1, 23)])
-        self.assertEqual(len({use_case.name for use_case in USE_CASES}), 22)
+    def test_there_are_twenty_three_use_cases_with_distinct_ids(self) -> None:
+        self.assertEqual(len(USE_CASES), 23)
+        self.assertEqual(list(USE_CASE_IDS), [f"UC-{n:02d}" for n in range(1, 24)])
+        self.assertEqual(len({use_case.name for use_case in USE_CASES}), 23)
 
     def test_each_use_case_is_rendered_in_the_setup_guide(self) -> None:
         guide = render_guide(build_blueprint(products=SERVICENOW_PRODUCTS))
@@ -258,6 +259,7 @@ class CatalogueTest(unittest.TestCase):
             "ardoq_sync.csdm",
             "ardoq_sync.data_architecture.model",
             "ardoq_sync.entra_attributes",
+            "ardoq_sync.kubernetes_attributes",
             "ardoq_sync.source_descriptors",
             "ardoq_sync.security_findings.catalog",
             "ardoq_sync.sync.field_model",
@@ -302,9 +304,9 @@ class RequirementTest(unittest.TestCase):
         for key in DEFAULT_TYPE_REGISTRY:
             self.assertTrue(any(key.startswith(f"{source}_") for source in sources), key)
 
-    def test_there_are_sixteen_reference_types_and_eight_are_numeric(self) -> None:
-        self.assertEqual(len(REFERENCE_TYPES), 16)
-        self.assertEqual(sum(entry.numeric for entry in REFERENCE_TYPES), 8)
+    def test_there_are_seventeen_reference_types_and_nine_are_numeric(self) -> None:
+        self.assertEqual(len(REFERENCE_TYPES), 17)
+        self.assertEqual(sum(entry.numeric for entry in REFERENCE_TYPES), 9)
         every = {entry.key for entry in requirement_for("vmware").reference_types}
         self.assertEqual(every, {"contains", "connects"})
         intel = {"affects", "targets", "uses"}
@@ -315,6 +317,8 @@ class RequirementTest(unittest.TestCase):
         self.assertEqual(len(requirement_for("servicenow").reference_types), 8)
         terraform = {entry.key for entry in requirement_for("terraform_cloud").reference_types}
         self.assertEqual(terraform, every | {"terraformManagedLink"})
+        kubernetes = {entry.key for entry in requirement_for("kubernetes").reference_types}
+        self.assertEqual(kubernetes, every | {"kubernetesCloudLink"})
 
     def test_every_type_and_field_is_a_value_of_the_default_registries(self) -> None:
         seen_types: Set[str] = set()
@@ -776,6 +780,8 @@ class ProductTest(unittest.TestCase):
             ],
             PRODUCT_EXPOSURE: INTERNET_REPORTS,
             PRODUCT_SCORECARD: SCORECARD_REPORTS,
+            # Each cluster's flavour, versions and cloud footing (ADR 0052).
+            PRODUCT_KUBERNETES: ["Kubernetes Cluster Footing"],
         }
         added_use_case = {
             PRODUCT_VR: "UC-16",
@@ -785,6 +791,7 @@ class ProductTest(unittest.TestCase):
             PRODUCT_FINDINGS: "UC-20",
             PRODUCT_EXPOSURE: INTERNET_USE_CASE,
             PRODUCT_SCORECARD: "UC-22",
+            PRODUCT_KUBERNETES: KUBERNETES_USE_CASE,
         }
         # The data store stamps add to a use case that is always wanted, not a
         # use case of their own; tests/test_data_architecture.py holds them.

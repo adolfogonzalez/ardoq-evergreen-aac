@@ -61,6 +61,7 @@ from ardoq_sync.default_registries import (
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.entra_attributes import PRODUCT_IDENTITY
 from ardoq_sync.intel.enricher import threat_intel_configured
+from ardoq_sync.kubernetes_attributes import PRODUCT_KUBERNETES
 from ardoq_sync.sync.ardoq_reports import ArdoqReportError, ArdoqReports
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import (
@@ -70,6 +71,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_CLOUD_SECURITY_FINDINGS,
     FF_FEATURE_CMDB_FIRST,
     FF_FEATURE_DATA_ARCHITECTURE,
+    FF_FEATURE_KUBERNETES_CLOUD_LINKS,
     FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
     FF_FEATURE_SERVICENOW_HAM,
@@ -88,8 +90,8 @@ CONTEXT_TIMEOUT_SECONDS = 30
 CHECK_DEADLINE_SECONDS = 300
 # The flag that switches each ServiceNow product on (ADR 0032), and the ones that
 # switch on placement and rotation attestation (ADR 0033), the CMDB as the
-# system of record (ADR 0045), network exposure (ADR 0049) and the data store
-# stamps (ADR 0051).
+# system of record (ADR 0045), network exposure (ADR 0049), the data store
+# stamps (ADR 0051) and a cluster's flavour and cloud footing (ADR 0052).
 PRODUCT_FLAGS: Tuple[Tuple[str, str], ...] = (
     (PRODUCT_HAM, FF_FEATURE_SERVICENOW_HAM),
     (PRODUCT_SAM, FF_FEATURE_SERVICENOW_SAM),
@@ -102,6 +104,7 @@ PRODUCT_FLAGS: Tuple[Tuple[str, str], ...] = (
     (PRODUCT_EXPOSURE, FF_FEATURE_NETWORK_EXPOSURE),
     (PRODUCT_SCORECARD, FF_CONNECTOR_ARCHITECTURE_SCORECARD),
     (PRODUCT_DATA, FF_FEATURE_DATA_ARCHITECTURE),
+    (PRODUCT_KUBERNETES, FF_FEATURE_KUBERNETES_CLOUD_LINKS),
 )
 STOPPED_AFTER_FAILURE = "an earlier request to this environment failed"
 STOPPED_AT_DEADLINE = "the readiness check ran out of time"
@@ -125,6 +128,7 @@ REFERENCE_TYPE_SETTINGS: Mapping[str, str] = {
     "servicenowDogTagAppLink": "servicenow_dog_tag_app_reference_type",
     "servicenowDogTagTechProductLink": "servicenow_dog_tag_tech_product_reference_type",
     "terraformManagedLink": "terraform_cloud_managed_reference_type",
+    "kubernetesCloudLink": "kubernetes_cloud_reference_type",
 }
 
 

@@ -898,6 +898,25 @@
       ]
     },
     {
+      "element": "Kubernetes cluster footing",
+      "about": "What a Kubernetes cluster says of what it runs on, from its node listing: its version and flavour, node pools, kubelet versions, operating system images, architectures, instance types and cloud provider (ADR 0052).",
+      "home": "connector",
+      "fields": [
+        "kubernetes_cluster.kubernetes_version",
+        "kubernetes_cluster.distribution",
+        "kubernetes_cluster.node_pools",
+        "kubernetes_cluster.kubelet_versions",
+        "kubernetes_cluster.node_os_images",
+        "kubernetes_cluster.node_architectures",
+        "kubernetes_cluster.node_instance_types",
+        "kubernetes_cluster.cloud_provider",
+        "kubernetes_cluster.cloud_nodes_total"
+      ],
+      "enrichedBy": [
+        "Kubernetes"
+      ]
+    },
+    {
       "element": "Cloud security findings",
       "about": "What a cloud's own security service found wrong with a resource, and each open critical or high finding.",
       "home": "connector",
@@ -1080,6 +1099,16 @@
         "capability_value_streams",
         "value_stream_stage_count",
         "stage_capability_count"
+      ]
+    },
+    {
+      "element": "Kubernetes cloud links",
+      "about": "Whether the cloud inventory of the same run holds the instances a Kubernetes cluster's nodes are and confirms the managed cluster they belong to (Linked, Partly linked, Linked on the nodes' word, Not confirmed, Found, no reference type, Not in inventory or Provider not read this run), on how many of its nodes, and the confirmed managed cluster's name (ADR 0052).",
+      "home": "derived",
+      "fields": [
+        "kubernetes_cluster.cloud_link_status",
+        "kubernetes_cluster.cloud_nodes_linked",
+        "kubernetes_cluster.cloud_cluster_name"
       ]
     },
     {

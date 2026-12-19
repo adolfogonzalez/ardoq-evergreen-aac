@@ -231,6 +231,7 @@ class TestReadinessParameters(BootstrapCase):
                     "exposure",
                     "scorecard",
                     "data",
+                    "kubernetes",
                     "ham",
                 ]
             },

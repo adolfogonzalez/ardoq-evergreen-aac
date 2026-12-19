@@ -21,6 +21,11 @@ and are not read, nor is how many nodes a cluster has at the moment. A Service
 is connected to the workloads its selector picks and an Ingress to the Services
 it routes to. A resource without a dog-tag or an owner of its own takes its
 namespace's.
+
+With ``feature.kubernetes_cloud_links.enabled`` on, the cluster also says what
+the node listing already read holds of the machines it runs on: its node pools,
+kubelet versions, operating systems, architectures, instance types and the
+cloud instances its nodes are (ADR 0052). No further request is made.
 """
 
 import contextlib
@@ -37,13 +42,17 @@ from ardoq_sync.config import Config
 from ardoq_sync.connectors import active_placement
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.kubernetes_clusters import SETTING, Cluster, parse_clusters
+from ardoq_sync.connectors.kubernetes_nodes import cluster_fields
 from ardoq_sync.csdm import ACTIVE, STOPPED, UNKNOWN
 from ardoq_sync.default_registries import ACTIVE_STATE
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.dog_tag import DogTag, read_dog_tag, stamp_tag
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_KUBERNETES
+from ardoq_sync.utils.feature_flags import (
+    FF_CONNECTOR_KUBERNETES,
+    FF_FEATURE_KUBERNETES_CLOUD_LINKS,
+)
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.security import create_session_with_retries, sanitize_for_log
 
@@ -489,10 +498,14 @@ class KubernetesConnector(SourceConnector):
 
     def _cluster_nodes(self, cluster: Cluster) -> List[ResourceNode]:
         placement = self.placement_on()
-        facts = cluster_facts(
-            self._get(cluster, "/version", {}, "version"),
-            self._list(cluster, "/api/v1/nodes", "node listing"),
-        )
+        version = self._get(cluster, "/version", {}, "version")
+        machines = self._list(cluster, "/api/v1/nodes", "node listing")
+        facts = cluster_facts(version, machines)
+        if self._flags is not None and self._flags.is_enabled(
+            FF_FEATURE_KUBERNETES_CLOUD_LINKS, default=False
+        ):
+            # From the listing just read: the machines the cluster runs on (ADR 0052).
+            facts.update(cluster_fields(facts, machines))
         root = f"kubernetes-{cluster.name}"
         site = (
             active_placement.site_and_unit(facts.get("region"), cluster.name) if placement else {}

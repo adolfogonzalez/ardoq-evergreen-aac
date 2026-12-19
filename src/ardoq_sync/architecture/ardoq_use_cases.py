@@ -47,6 +47,13 @@ from ardoq_sync.entra_attributes import (
     ENTRA_WIDGETS,
     PRODUCT_IDENTITY,
 )
+from ardoq_sync.kubernetes_attributes import (
+    KUBERNETES_REPORTS,
+    KUBERNETES_USE_CASE_NAME,
+    KUBERNETES_USE_CASE_NUMBER,
+    KUBERNETES_VIEWPOINTS,
+    PRODUCT_KUBERNETES,
+)
 
 # The ServiceNow products a feature flag switches on (ADR 0032), as
 # ardoq_sync.default_registries names them. A use case or report that names
@@ -60,6 +67,8 @@ ROTATION = "rotation"
 CMDB = PRODUCT_CMDB
 # And so is the business architecture read (ADR 0046).
 BUSINESS = business.PRODUCT
+# And so is a cluster's flavour and cloud footing (ADR 0052).
+KUBERNETES = PRODUCT_KUBERNETES
 # And Microsoft Entra ID, by its source's flag (ADR 0047).
 IDENTITY = PRODUCT_IDENTITY
 # And so is the reading of each cloud's security findings (ADR 0048).
@@ -82,6 +91,7 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     EXPOSURE,
     SCORECARD,
     DATA,
+    KUBERNETES,
 )
 
 # Answered by people in Ardoq surveys; the sync never writes them.
@@ -331,6 +341,8 @@ REPORTS: Tuple[Report, ...] = (
     # What Entra ID says of the identities applications sign in with (ADR 0047).
     *(Report(*row, (IDENTITY,)) for row in ENTRA_REPORTS),
     *(Report(*row, (SCORECARD,)) for row in scorecards.REPORTS),
+    # Each cluster's flavour, versions and cloud footing (ADR 0052).
+    *(Report(*row, (KUBERNETES,)) for row in KUBERNETES_REPORTS),
 )
 
 _REPORT_COLUMNS: Dict[str, Tuple[str, ...]] = {report.name: report.columns for report in REPORTS}
@@ -597,6 +609,18 @@ USE_CASES: Tuple[UseCase, ...] = (
         (SCORECARD,),
         scorecards.USE_CASE.more_reports,
     ),
+    # Which flavour and version each cluster runs, and whether this run's cloud
+    # inventory holds the machines it runs on (ADR 0052).
+    _use_case(
+        KUBERNETES_USE_CASE_NUMBER,
+        KUBERNETES_USE_CASE_NAME,
+        "Cloud Migration and Hosting",
+        (CTO, CIO, PRODUCT_OWNERS),
+        (KUBERNETES_REPORTS[0][1],),
+        KUBERNETES_REPORTS[0][0],
+        (),
+        (KUBERNETES,),
+    ),
 )
 
 SURVEYS: Tuple[Survey, ...] = (
@@ -834,6 +858,7 @@ VIEWPOINTS: Tuple[Viewpoint, ...] = (
         ),
         ("contains", "terraformManagedLink"),
     ),
+    *(Viewpoint(*row) for row in KUBERNETES_VIEWPOINTS),
     # Which workspace's run or state another depends on, and which registry modules
     # each uses (ADR 0043).
     Viewpoint(

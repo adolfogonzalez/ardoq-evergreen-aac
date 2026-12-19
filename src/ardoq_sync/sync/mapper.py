@@ -22,6 +22,7 @@ from ardoq_sync.default_registries import (
     UNSETTLED_POSTURE_FIELDS,
 )
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.kubernetes_attributes import STRUCTURED_PATH_PREFIX
 from ardoq_sync.models import (
     CRITICALITY_KEYS,
     OWNER_EMAIL_KEYS,
@@ -313,14 +314,17 @@ class ArdoqModelMapper:
     def _flatten_extra_fields(extra_fields: Dict[str, Any]) -> Dict[str, Any]:
         """
         Flattens one level of nesting so a registry can address either the nested
-        path ('tags.Owner') or the bare leaf key ('Owner').
+        path ('tags.Owner') or the bare leaf key ('Owner'). A leaf named as the
+        path of a structured field is not taken as that path: only the field
+        itself supplies it, never a tag or a label of that name.
         """
         flat: Dict[str, Any] = {}
         for key, value in extra_fields.items():
             if is_json_object(value):
                 for sub_key, sub_value in value.items():
                     flat[f"{key}.{sub_key}"] = sub_value
-                    flat.setdefault(sub_key, sub_value)
+                    if not sub_key.startswith(STRUCTURED_PATH_PREFIX):
+                        flat.setdefault(sub_key, sub_value)
             flat[key] = value
         return flat
 

@@ -74,6 +74,11 @@ from ardoq_sync.default_registries import (
     TERRAFORM_GOVERNANCE_ATTRIBUTES,
 )
 from ardoq_sync.entra_attributes import ENTRA_ATTRIBUTES, ENTRA_FIELD_TYPES
+from ardoq_sync.kubernetes_attributes import (
+    KUBERNETES_CLUSTER_ATTRIBUTES,
+    KUBERNETES_FIELD_COMPONENT_TYPES,
+    KUBERNETES_FIELD_TYPES,
+)
 from ardoq_sync.source_descriptors import (
     DEFAULT_WORKSPACE_ROLES as DESCRIBED_DEFAULT_WORKSPACE_ROLES,
 )
@@ -192,6 +197,7 @@ REFERENCE_TYPES: Tuple[ReferenceType, ...] = (
         "servicenowDogTagTechProductLink", True, ("servicenow",), "Dog-Tag Technology Product"
     ),
     ReferenceType("terraformManagedLink", True, ("terraform_cloud",), "Managed By Code"),
+    ReferenceType("kubernetesCloudLink", True, ("kubernetes",), "Runs On"),
 )
 # What the sync uses for a reference type no setting names: the threat links fall
 # back to the connection type, and the CALM links to their own default names.
@@ -425,6 +431,8 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
     (_security_findings.SOURCES, _security_findings.ATTRIBUTES),
     # Whether the internet reaches a cloud resource, and through what (ADR 0049).
     (NETWORK_EXPOSURE_SOURCES, NETWORK_EXPOSURE_ATTRIBUTES),
+    # A cluster's flavour, versions, pools and cloud footing (ADR 0052).
+    (("Kubernetes",), KUBERNETES_CLUSTER_ATTRIBUTES),
     (
         (*_ARCHITECTURE, *_SERVICENOW),
         (
@@ -456,6 +464,7 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
                 *CMDB_FIRST_ATTRIBUTES,
                 *ENTRA_ATTRIBUTES,
                 *NETWORK_EXPOSURE_ATTRIBUTES,
+                *KUBERNETES_CLUSTER_ATTRIBUTES,
             )
             and owners != (PRODUCT_DATA,)
         ),
@@ -509,6 +518,7 @@ _FIELD_TYPE: Mapping[str, str] = {
     **DATA_FIELD_TYPES,
     **CMDB_FIELD_TYPES,
     "Cloud_Link_Status": "List",
+    **KUBERNETES_FIELD_TYPES,
     **ENTRA_FIELD_TYPES,
     "AI_Guardrails_Required": "Checkbox",
     "AI_Human_In_The_Loop": "Checkbox",
@@ -658,6 +668,9 @@ def _role_requirement(
         on_types: Set[str] = set()
         for source in carried_by:
             on_types.update(source_component_types(source, products))
+        # A field only some of a source's types carry is needed on those alone.
+        if name in KUBERNETES_FIELD_COMPONENT_TYPES:
+            on_types.intersection_update(KUBERNETES_FIELD_COMPONENT_TYPES[name])
         if not on_types:
             # Every type that would carry it belongs to a product that is off.
             continue

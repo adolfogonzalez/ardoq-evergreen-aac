@@ -247,6 +247,7 @@ class Config(metaclass=_SettingsFacade):
     SERVICENOW_DOG_TAG_APP_REFERENCE_TYPE: Optional[int]
     SERVICENOW_DOG_TAG_TECH_PRODUCT_REFERENCE_TYPE: Optional[int]
     TERRAFORM_CLOUD_MANAGED_REFERENCE_TYPE: Optional[int]
+    KUBERNETES_CLOUD_REFERENCE_TYPE: Optional[int]
 
     DATABRICKS_HOST: Optional[str]
     DATABRICKS_CLIENT_ID: Optional[str]

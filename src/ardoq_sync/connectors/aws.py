@@ -8,6 +8,7 @@ from ardoq_sync.architecture.product_capabilities import CAPABILITIES_FIELD
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import active_placement, network_exposure
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.managed_clusters import CONTROL_PLANE_FIELD, aws_control_plane
 from ardoq_sync.connectors.network_exposure_sources import (
     AWS_EXPOSURE_DETAIL_TYPES,
     AWS_EXPOSURE_TYPES,
@@ -19,7 +20,11 @@ from ardoq_sync.security_findings import readers as findings_readers
 from ardoq_sync.security_findings.attach import findings_on, with_findings
 from ardoq_sync.utils.dog_tag import normalize_tags, stamp_dog_tag_fields
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_AWS, FF_FEATURE_AWS_AI_DISCOVERY
+from ardoq_sync.utils.feature_flags import (
+    FF_CONNECTOR_AWS,
+    FF_FEATURE_AWS_AI_DISCOVERY,
+    FF_FEATURE_KUBERNETES_CLOUD_LINKS,
+)
 from ardoq_sync.utils.json_types import is_json_object
 from ardoq_sync.utils.optional_imports import optional
 from ardoq_sync.utils.security import sanitize_for_log
@@ -49,6 +54,13 @@ AI_RESOURCE_TYPES = (
     "AWS::Bedrock::Guardrail",
     "AWS::Bedrock::KnowledgeBase",
 )
+# Listed only with the Kubernetes cloud links on (ADR 0052): the managed cluster
+# the nodes of a Kubernetes cluster belong to. The reader then needs
+# eks:ListClusters and eks:DescribeCluster: they are a prerequisite of the flag.
+# Without them Cloud Control answers AccessDeniedException, as seen live, and
+# the source fails as for any type it cannot list, since clusters that were not
+# read would otherwise pass for clusters that were deleted.
+MANAGED_KUBERNETES_TYPES = ("AWS::EKS::Cluster",)
 # Bedrock, RDS, ECS services and load balancers name a resource's ARN after the
 # resource. It is kept under Arn as well, where runtime links, drift, identity
 # matching and cost allocation read it.
@@ -75,6 +87,8 @@ DETAIL_READ_TYPES = frozenset(
         "AWS::SQS::Queue",
         "AWS::ECR::Repository",
         *AI_RESOURCE_TYPES,
+        # A cluster's endpoint is not in its listing (ADR 0052).
+        *MANAGED_KUBERNETES_TYPES,
     }
 )
 # The properties a resource's display name is read from, in order. A queue's
@@ -238,12 +252,20 @@ class AWSConnector(SourceConnector):
         return self.settings.aws_ardoq_workspace_id or ""
 
     def resource_types(self) -> Tuple[str, ...]:
-        """The types listed this run: the AI types only with their flag on."""
+        """The types listed this run: the AI types and the managed Kubernetes
+        clusters only with their flags on."""
         ai_on = self._flags is not None and bool(
             self._flags.is_enabled(FF_FEATURE_AWS_AI_DISCOVERY, default=False)
         )
-        types = (*TARGET_RESOURCE_TYPES, *AI_RESOURCE_TYPES) if ai_on else TARGET_RESOURCE_TYPES
-        return (*types, *AWS_EXPOSURE_TYPES) if self.exposure_on() else types
+        clusters_on = self._flags is not None and bool(
+            self._flags.is_enabled(FF_FEATURE_KUBERNETES_CLOUD_LINKS, default=False)
+        )
+        return (
+            *TARGET_RESOURCE_TYPES,
+            *(AI_RESOURCE_TYPES if ai_on else ()),
+            *(MANAGED_KUBERNETES_TYPES if clusters_on else ()),
+            *(AWS_EXPOSURE_TYPES if self.exposure_on() else ()),
+        )
 
     def fetch_data(self) -> List[Dict[str, Any]]:
         if self.client is None:
@@ -526,6 +548,10 @@ class AWSConnector(SourceConnector):
             capabilities = library.observe(self.source_name, rtype, props)
             if capabilities is not None:
                 extra[CAPABILITIES_FIELD] = capabilities
+            if resource.get("TypeName") in MANAGED_KUBERNETES_TYPES:
+                held = aws_control_plane(props)
+                if held:
+                    extra[CONTROL_PLANE_FIELD] = held
             stamp_dog_tag_fields(extra, extra["tags"])
             if placement:
                 # Read here, before the nested properties are dropped; the region

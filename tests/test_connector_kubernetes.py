@@ -27,6 +27,7 @@ from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError
 from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_KUBERNETES,
+    FF_FEATURE_KUBERNETES_CLOUD_LINKS,
     FF_FEATURE_SITE_ROTATION_ATTESTATION,
 )
 
@@ -549,6 +550,50 @@ class TestTree(unittest.TestCase):
                 "region": "eastus",
             },
         )
+
+    def test_with_its_flag_on_the_cluster_also_says_what_its_nodes_run_on(self) -> None:
+        self.fake.serve(
+            NODES,
+            items(
+                {
+                    "metadata": {
+                        "labels": {
+                            "eks.amazonaws.com/nodegroup": "pool-a",
+                            "node.kubernetes.io/instance-type": "t3.small",
+                        }
+                    },
+                    "spec": {"providerID": "aws:///us-east-2a/i-0abc123def4567890"},
+                    "status": {
+                        "nodeInfo": {
+                            "kubeletVersion": "v1.33.2-eks-1",
+                            "osImage": "Amazon Linux 2023",
+                            "architecture": "amd64",
+                        }
+                    },
+                }
+            ),
+        )
+        on = FakeFlags(**{FF_FEATURE_KUBERNETES_CLOUD_LINKS: True})
+        root = self.read(flags=on)[ROOT].extra_fields
+        # Everything the cluster says of itself is under its one field, and the
+        # version and flavour it always read are repeated there (ADR 0052).
+        fields = root["kubernetes_cluster"]
+        self.assertEqual(fields["kubernetes_version"], root["kubernetes_version"])
+        self.assertEqual(fields["distribution"], root["distribution"])
+        self.assertNotIn("node_pools", root)
+        self.assertNotIn("cloud_provider", root)
+        self.assertEqual(fields["cloud_node_counts"], [1])
+        self.assertEqual(fields["cloud_nodes_total"], 1)
+        self.assertEqual(fields["node_pools"], "pool-a")
+        self.assertEqual(fields["kubelet_versions"], "v1.33.2-eks-1")
+        self.assertEqual(fields["node_os_images"], "Amazon Linux 2023")
+        self.assertEqual(fields["node_architectures"], "amd64")
+        self.assertEqual(fields["node_instance_types"], "t3.small")
+        self.assertEqual(fields["cloud_provider"], "aws")
+        self.assertEqual(fields["cloud_node_ids"], ["i-0abc123def4567890"])
+        self.assertEqual(self.fake.paths().count(NODES), 1)
+        for flags in (None, FakeFlags()):
+            self.assertNotIn("kubernetes_cluster", self.read(flags=flags)[ROOT].extra_fields)
 
     def test_namespaces_are_under_the_cluster_and_the_systems_own_are_left_out(self) -> None:
         nodes = self.read()

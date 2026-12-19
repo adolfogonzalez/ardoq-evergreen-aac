@@ -13,7 +13,7 @@ fails when this page is not what the map gives. To change where an element
 lives, edit the map, then run
 `python -m ardoq_sync.cmdb_first.page docs/cmdb_data_elements.md`.
 
-The map describes 58 data elements: 37 at home in the CMDB, 9 that only a connector reads, and 12 the sync works out from what it read.
+The map describes 60 data elements: 37 at home in the CMDB, 10 that only a connector reads, and 13 the sync works out from what it read.
 
 ## How to read the table
 
@@ -70,6 +70,7 @@ The map describes 58 data elements: 37 at home in the CMDB, 9 that only a connec
 | Interface protocol | Connector only | - | - | IBM_ACE, IBM_B2BI |
 | AI declarations | Connector only | - | - | ArchitectureAsCode |
 | Infrastructure as code | Connector only | - | - | TerraformCloud |
+| Kubernetes cluster footing | Connector only | - | - | Kubernetes |
 | Cloud security findings | Connector only | - | - | AWS, Azure, GCP, OCI |
 | Threat intelligence | Worked out by the sync | - | - | - |
 | Data quality | Worked out by the sync | - | - | - |
@@ -81,6 +82,7 @@ The map describes 58 data elements: 37 at home in the CMDB, 9 that only a connec
 | Value stream | CMDB | - | `u_cmdb_ci_value_stream.correlation_id`, `u_cmdb_ci_value_stream.u_trigger_event`, `u_cmdb_ci_value_stream.u_value_delivered`, `u_cmdb_ci_value_stream.u_client_segment`, `u_cmdb_ci_value_stream.u_stream_type` | - |
 | Value stream stage | CMDB | - | `u_cmdb_ci_value_stream_stage.correlation_id`, `u_cmdb_ci_value_stream_stage.u_value_stream`, `u_cmdb_ci_value_stream_stage.u_sequence`, `u_cmdb_ci_value_stream_stage.u_execution_type`, `u_cmdb_ci_value_stream_stage.u_participating_entities` | - |
 | Business architecture counts | Worked out by the sync | - | - | - |
+| Kubernetes cloud links | Worked out by the sync | - | - | - |
 | Application identity and access | Connector only | - | - | EntraID |
 | Network exposure | Worked out by the sync | - | - | - |
 | Architecture scorecard | Worked out by the sync | - | - | - |
@@ -131,6 +133,7 @@ The map describes 58 data elements: 37 at home in the CMDB, 9 that only a connec
 - **Interface protocol:** The protocol an integration flow or partner exchange uses.
 - **AI declarations:** What an architecture declares of an AI system's guardrails and oversight.
 - **Infrastructure as code:** What HCP Terraform manages, and whether code manages a cloud resource.
+- **Kubernetes cluster footing:** What a Kubernetes cluster says of what it runs on, from its node listing: its version and flavour, node pools, kubelet versions, operating system images, architectures, instance types and cloud provider (ADR 0052).
 - **Cloud security findings:** What a cloud's own security service found wrong with a resource, and each open critical or high finding.
 - **Threat intelligence:** What threat intelligence providers say of a vulnerability or an actor.
 - **Data quality:** The sync's score of how complete a record is.
@@ -142,6 +145,7 @@ The map describes 58 data elements: 37 at home in the CMDB, 9 that only a connec
 - **Value stream:** How value reaches a client or a regulator: a stream's number, what starts it and what it delivers (ADR 0046). The table is the default of SERVICENOW_BA_VALUE_STREAM_TABLE.
 - **Value stream stage:** One step of a value stream: its number, its stream, its place in the order and who carries it out (ADR 0046). The table is the default of SERVICENOW_BA_STAGE_TABLE.
 - **Business architecture counts:** What the sync counts from the capabilities, streams and stages it read: a capability's level, its applications, stages and streams, and the stages and capabilities of a stream or stage.
+- **Kubernetes cloud links:** Whether the cloud inventory of the same run holds the instances a Kubernetes cluster's nodes are and confirms the managed cluster they belong to (Linked, Partly linked, Linked on the nodes' word, Not confirmed, Found, no reference type, Not in inventory or Provider not read this run), on how many of its nodes, and the confirmed managed cluster's name (ADR 0052).
 - **Application identity and access:** What Microsoft Entra ID says of an application's identity: who owns it, when its credentials lapse, what it may do, whether a Conditional Access policy covers it and when it last signed in (ADR 0047).
 - **Network exposure:** Whether the internet reaches a cloud resource, through what and on which ports, as the sync works it out from the cloud inventories, with the worst answer for the resource's application and the business criticality that application's CMDB record states in the same run (ADR 0049).
 - **Architecture scorecard:** An application's scores against the Well-Architected pillars and the cyber resiliency objectives, worked out from the fields its resources carry (ADR 0050).
