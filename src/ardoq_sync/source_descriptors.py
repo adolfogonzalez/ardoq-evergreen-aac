@@ -138,6 +138,7 @@ WORKSPACES: Tuple[Workspace, ...] = (
         "Infrastructure as Code",
         "HCP Terraform",
     ),
+    Workspace("identity", "IDENTITY_ARDOQ_WORKSPACE_ID", "Identity and Access", "Identity"),
     Workspace(
         "product_reference",
         "PRODUCT_REFERENCE_ARDOQ_WORKSPACE_ID",
@@ -253,6 +254,14 @@ SOURCES: Tuple[Source, ...] = (
         "HCP Terraform",
         "infrastructure_as_code",
         "connector.terraform_cloud.enabled",
+    ),
+    Source(
+        "EntraID",
+        "identity",
+        "entra_id",
+        "Microsoft Entra ID",
+        "identity",
+        "connector.entra_id.enabled",
     ),
     Source("Jira", "jira", "jira", "Jira", "work_management", "connector.jira.enabled"),
     Source(

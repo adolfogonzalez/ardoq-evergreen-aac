@@ -19,6 +19,7 @@ from ardoq_sync.connectors.b2bi import B2BiConnector
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.collibra import CollibraConnector
 from ardoq_sync.connectors.databricks import DatabricksConnector
+from ardoq_sync.connectors.entra import EntraIdConnector
 from ardoq_sync.connectors.entrio import EntrioConnector
 from ardoq_sync.connectors.gcp import GCPConnector
 from ardoq_sync.connectors.github import GitHubConnector
@@ -54,6 +55,7 @@ CONNECTOR_CLASSES: List[Type[SourceConnector]] = [
     DatabricksConnector,
     KubernetesConnector,
     ProductReferenceConnector,
+    EntraIdConnector,
 ]
 
 
@@ -80,7 +82,7 @@ class TestConnectorRegistry(unittest.TestCase):
                 ):
                     discovered.append(obj)
         self.assertEqual(set(discovered), set(CONNECTOR_CLASSES))
-        self.assertEqual(len(CONNECTOR_CLASSES), 19)
+        self.assertEqual(len(CONNECTOR_CLASSES), 20)
 
     def test_all_connectors_are_concrete(self):
         # SyncManager instantiates these during discovery; an unimplemented

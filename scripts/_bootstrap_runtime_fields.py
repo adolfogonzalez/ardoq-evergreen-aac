@@ -671,6 +671,15 @@ RUNTIME_FIELDS: Tuple[Field, ...] = (
         "HCP Terraform API token (read access)",
         "TERRAFORM_CLOUD_API_TOKEN",
     ),
+    # Microsoft Entra ID, read through Microsoft Graph as the sync's own Azure
+    # identity; the URL is the Graph endpoint of the tenant's cloud (ADR 0047).
+    Field(
+        "entra_id",
+        (*_SOURCES, "entraId", "graphBaseUrl"),
+        "Microsoft Graph URL",
+        https_url,
+        named_value="ENTRA_GRAPH_BASE_URL",
+    ),
     # A workspace read as a source, on any cloud, and the service principal that
     # reads it; an Azure workspace without one is read as the sync's own identity
     # (ADR 0035).

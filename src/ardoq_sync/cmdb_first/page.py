@@ -189,9 +189,9 @@ def render(elements: DataElements) -> str:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    """Writes the page to the path given; 2 when none is given."""
+    """Writes the page to the path given; 2 when none is given, or an option is."""
     arguments = list(sys.argv[1:] if argv is None else argv)
-    if len(arguments) != 1:
+    if len(arguments) != 1 or arguments[0].startswith("-"):
         sys.stderr.write("usage: python -m ardoq_sync.cmdb_first.page <path of the page>\n")
         return 2
     Path(arguments[0]).write_text(render(load()), encoding="utf-8")

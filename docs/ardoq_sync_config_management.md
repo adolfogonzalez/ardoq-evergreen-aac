@@ -230,6 +230,45 @@ of the other sources, in a run that read every one of them.
 | `PRODUCT_REFERENCE_ARDOQ_WORKSPACE_ID` | Target workspace. Without it the connector stays off. | When enabled |
 | `PRODUCT_REFERENCE_PATH` | The folder, on the sync's runtime, of the product reference library: one JSON file for each technology product whose capabilities are read from its instances (`examples/product-reference-architectures`). With it set, the AWS, Azure and VMware sources stamp each resource of a described product with the capabilities it uses, whether or not the product reference itself is on. Without it every product is drawn at level 1. A folder that is missing, a file that is not a product and a product described twice stop the run. | No |
 
+### Optional Microsoft Entra ID Settings
+
+Read on every `Config.load()`, used only when `connector.entra_id.enabled` is on
+(ADR 0047). The source holds no secret of its own: it signs in to Microsoft
+Graph as the sync's Azure identity, the one the Azure source uses, for the scope
+`https://graph.microsoft.com/.default`. That identity needs these application
+permissions of Microsoft Graph, each with admin consent:
+
+| Permission | Read with it | Without it |
+| :--- | :--- | :--- |
+| `Application.Read.All` | App registrations, service principals, their owners and app role assignments | The source fails for the run |
+| `Directory.Read.All` | The organisation, delegated permission grants, directory role definitions and assignments, and the members of a group that holds a role | The source fails for the run. Were only the role listings refused, `Entra_Privilege` would say `Not reported` for a service principal with nothing high among what was read |
+| `Policy.Read.All` | Conditional Access policies | `Entra_Conditional_Access` says `Not reported` for a single-tenant application's service principal |
+| `AuditLog.Read.All`, with a Microsoft Entra ID P1 or P2 licence | Service principal sign-in activity, only with `feature.entra_sign_in_activity.enabled` | `Entra_Activity` says `Not reported` |
+
+Azure role assignments are read through Azure Resource Graph and Azure
+Resource Manager. **Give the identity Reader on the tenant's root management
+group** (its ID is the tenant's ID): only then can it list the assignments
+there, which shows that it reads them in every subscription. With Reader on a
+subscription and no more, Resource Graph answers with that subscription's
+assignments and says nothing of the rest, so the roles found are listed, a
+controlling one is `High privilege`, and every other service principal says
+`Not reported` for `Entra_Privilege`, with a warning that names the remedy.
+When the identity cannot sign in to Azure Resource Manager, or Azure Resource
+Manager fails, the Azure roles are left out with one warning, `Entra_Privilege`
+says `Not reported` where nothing read is high, and the source goes on.
+
+`Entra_Conditional_Access` is about the service principal's own sign-in. Only a
+policy for workload identities covers one, which needs a Workload Identities
+Premium licence and applies to single-tenant applications registered in the
+tenant; a policy for users, even for all users of all applications, does not.
+Every request is a read. No secret value, hint, label, thumbprint or owner's
+address is kept.
+
+| Key | Description | Required |
+| :--- | :--- | :--- |
+| `IDENTITY_ARDOQ_WORKSPACE_ID` | Target workspace, shared by the identity sources. Without it the source stays off. | When enabled |
+| `ENTRA_GRAPH_BASE_URL` | The Microsoft Graph address of a national cloud, checked by `validate_url`. Default `https://graph.microsoft.com`. Azure roles are read from the global Azure Resource Manager only: with any other address here they are not read. | No |
+
 ### Optional HCP Terraform Settings
 
 Read on every `Config.load()`, used only when `connector.terraform_cloud.enabled`
@@ -510,6 +549,7 @@ A flag is removed once it is on by default and turning it off no longer protects
 | `connector.lucidchart.enabled` | Off | Lucidchart connector: every document the API key can read, its pages, groups, shapes and lines (ADR 0026) |
 | `connector.jira.enabled` | Off | Jira connector: every project of one site and its epics, with the dog-tag their labels name (ADR 0034) |
 | `connector.terraform_cloud.enabled` | Off | HCP Terraform, declared in a mapping file: organisations, projects, workspaces, registry modules and the resources each workspace manages, with the dog-tag a workspace's tags name (ADR 0041) |
+| `connector.entra_id.enabled` | Off | Microsoft Entra ID connector: a tenant's app registrations, service principals and managed identities with their owners, credential end dates, permissions, roles and Conditional Access coverage, as metadata only (ADR 0047). While it is off the blueprint and the readiness audit ask for none of its types, fields, reports or use case (`UC-19`), and the sync neither writes nor empties an `Entra_*` field; the bootstrap is told with `identity` in `ardoq.readiness.servicenowProducts` |
 | `connector.databricks.enabled` | Off | Databricks connector: one workspace's catalogs, schemas, SQL warehouses, clusters, jobs, pipelines and serving endpoints (ADR 0035) |
 | `connector.kubernetes.enabled` | Off | Kubernetes connector: the namespaces, workloads, Services and Ingresses of one or more clusters of any flavour (ADR 0036) |
 | `connector.product_reference.enabled` | Off | Product reference: each technology product the other sources hold, with its instances, applications and neighbouring products, and the capabilities in use of those the library describes (ADR 0037) |
@@ -530,6 +570,7 @@ A flag is removed once it is on by default and turning it off no longer protects
 | `feature.terraform_state_links.enabled` | Off | Reads each HCP Terraform workspace's current state for the `arn`, `id` and `self_link` of its managed AWS, Azure, Google Cloud and OCI resources and nothing else, stamps each managed resource with its provider and those IDs, and, with `TERRAFORM_CLOUD_MANAGED_REFERENCE_TYPE` set, links it to the cloud resource a tree pushed this run holds under one of them (ADR 0042). Each managed resource that names a cloud resource then says whether the inventory holds it (`cloud_link_status`: `Linked`, `Not in inventory` or `Provider not read this run`), and each AWS, Azure, GCP and OCI resource says whether code manages it (`managed_by_code`: `Managed by code`, `Not managed by code`, or `Unknown` when a workspace's state could not be read) with the workspace and address; the HCP Terraform tree is read before the provider trees and pushed after them. A VMware resource says nothing. The state is never stored; the token goes to `TERRAFORM_CLOUD_BASE_URL` only. A state that cannot be read whole fails the source for the run. Also needs `connector.terraform_cloud.enabled`. |
 | `feature.terraform_governance.enabled` | Off | Reads, for each HCP Terraform organisation, its private registry's modules and its explorer listing of workspaces, and for each workspace its inbound run triggers and remote state consumers (ADR 0043). Each workspace the explorer lists then says whether it drifted (`Drifted`, `In sync`, or `Not assessed` when HCP Terraform made no assessment), how its last run ended, which modules and providers it used and whether a private registry module is behind the registry's newest released version (`Behind latest version`, `Current`, `No modules`, or `Not reported` when HCP Terraform never ran the workspace itself); each registry module says its newest version, the versions in use and how many workspaces are behind. Dependencies and module use are `connects` references inside the HCP Terraform workspace. Nothing is written to HCP Terraform and no state is read by this step. A listing that is not read whole fails the source for the run, so a Terraform Enterprise host without the explorer must leave the flag off |
 | `feature.cmdb_first.enabled` | Off | Treats the ServiceNow CMDB as the system of record (ADR 0045). With a whole ServiceNow tree in the run, the AWS, Azure, Google Cloud, OCI, VMware and Ansible trees are read before anything is pushed and held until their turn. Each configuration item that names a discovered resource, or is of an infrastructure class, says `In CMDB`, `CMDB only, not discovered`, `Source not read this run`, `No identifier to match` or `More than one match`; each discovered resource says `In CMDB`, `Not in CMDB` or `More than one match`. What one side holds and the other does not is listed in `CMDB_Enriched_Fields` or `CMDB_Supplied_Fields`, and a value that differs in `CMDB_Differences`; no field either side was read with is changed. A source the deletion breaker held back is no evidence of what exists, and a run with no whole ServiceNow tree compares nothing and leaves the fields in Ardoq as they were. The ServiceNow connector also asks for `cost_center` and `support_group` of each configuration item. With the flag off the sync neither asks for nor owns the nine fields, and does not read the map. Which column is the home of each data element, and what is compared, is `src/ardoq_sync/cmdb_first/data_elements.json`, rendered in `docs/cmdb_data_elements.md`. The bootstrap's export and audit take it as `cmdb` in `ardoq.readiness.servicenowProducts`. Nothing is written to ServiceNow |
+| `feature.entra_sign_in_activity.enabled` | Off | Reads each service principal's last sign-in from Microsoft Graph's beta sign-in activity report and sets `Entra_Last_Sign_In` and `Entra_Activity`; needs `AuditLog.Read.All` and a premium licence, and says `Not reported` when the report is refused or holds no record at all, as a tenant without a premium licence is answered (ADR 0047) |
 | `feature.servicenow_ai_control_tower.enabled` | Off | Reads the AI Control Tower tables through the ServiceNow connector: AI product models, AI digital assets with their links, and the runtime AI CI classes (ADR 0030). A configured table the instance lacks fails the ServiceNow source for the run |
 | `feature.servicenow_ham.enabled` | Off | Reads Hardware Asset Management through the ServiceNow connector: hardware product models with their support dates, hardware assets, contracts and the hardware CI classes (ADR 0032). An asset that names a configuration item the run read adds no component: its facts are set on that item. A configured table the instance lacks fails the ServiceNow source. |
 | `feature.servicenow_sam.enabled` | Off | Reads Software Asset Management through the ServiceNow connector: software models and their life cycle, installs, entitlements, compliance results, reclamation candidates and subscriptions (ADR 0032). No licence key and no subscription user is read. A configured table the instance lacks fails the ServiceNow source. |
@@ -695,7 +736,7 @@ Maps metadata from the source (Azure tags, GitHub labels) to Ardoq fields.
 - **Merged with the defaults.** The built-in entries
   (`DEFAULT_ATTRIBUTE_REGISTRY` in `src/ardoq_sync/default_registries.py`) map
   every attribute a connector, the architecture model, the enrichers and the
-  sync's own posture produce, across all twenty workspaces: identity and
+  sync's own posture produce, across all twenty-one workspaces: identity and
   dog-tags, CSDM, portfolio, TBM cost, C4 and patterns, NFRs and policy findings,
   the technology catalogue, runtime bindings, risk and threat intelligence,
   Dependabot, data quality, AI governance and posture (ADR 0031; the architect

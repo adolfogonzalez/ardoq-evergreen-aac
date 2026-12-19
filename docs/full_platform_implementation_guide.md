@@ -158,10 +158,11 @@ def key_vault_secret(value: Any, where: str) -> Dict[str, str]:
     return {"keyVaultSecretId": secret_id}
 ```
 
-Three more commands serve Ardoq's eighteen use cases (ADR 0031; ADR 0032 adds
+Three more commands serve Ardoq's nineteen use cases (ADR 0031; ADR 0032 adds
 UC-15 and UC-16, which count only where their ServiceNow products are on,
-ADR 0033 adds UC-17, which counts only with rotation attestation, and ADR 0046
-adds UC-18, which counts only with the business architecture). Ardoq's REST
+ADR 0033 adds UC-17, which counts only with rotation attestation, ADR 0046
+adds UC-18, which counts only with the business architecture, and ADR 0047
+adds UC-19, which counts only with the Entra ID source). Ardoq's REST
 API v2 documents no endpoint that creates a workspace, field, survey, broadcast,
 viewpoint or dashboard, so the bootstrap writes what people must build and checks
 it with GET requests only. `scripts/_bootstrap_blueprint.py` and
@@ -2241,7 +2242,7 @@ Ardoq environment in priority order.
 | `src/ardoq_sync/sync/link_reconciler.py` | Repository, threat-model, runtime and threat-engine links between workspaces, reconciled for the manager |
 | `src/ardoq_sync/sync/runtime_resources.py` | This run's cloud and VMware trees by resource ID; runtime hydration of the architecture tree |
 | `src/ardoq_sync/sync/mapper.py` | `ArdoqModelMapper`: nodes to batch operations through the registries |
-| `src/ardoq_sync/default_registries.py` | The built-in type and attribute registries for all twenty workspaces, which a published registry overrides key by key (ADR 0031) |
+| `src/ardoq_sync/default_registries.py` | The built-in type and attribute registries for all twenty-one workspaces, which a published registry overrides key by key (ADR 0031) |
 | `src/ardoq_sync/sync/posture.py` | Each run's drift, dog-tag and AI governance posture, stamped on the nodes it pushes |
 | `src/ardoq_sync/sync/ardoq_reports.py` | Ardoq reports listed, read and run through REST API v2, GET only |
 | `src/ardoq_sync/sync/ardoq_readiness.py` | The readiness check of every environment against the use-case blueprint, signed as `ardoq_readiness` evidence |
@@ -2734,7 +2735,7 @@ manifest pass the same validator; the policy engine then runs its rules.
 | `src/ardoq_sync/architecture/calm_loader.py` | FINOS CALM detection, offline URI resolution and the bundle read ([ADR 0029](adr/0029-finos-calm-decorators-and-ccc-alignment.md)) |
 | `src/ardoq_sync/architecture/calm_model.py`, `calm_decorators.py`, `calm_projection.py` | CALM documents with closed keys and one `unique-id` namespace, the four `ardoq-sync/*` decorators, and the projection onto the schema version 2 manifest |
 | `src/ardoq_sync/architecture/calm_controls.py` | The pinned FINOS CCC core catalogue and what each control means to NFRs, rules and drift |
-| `src/ardoq_sync/architecture/ardoq_use_cases.py`, `ardoq_blueprint.py`, `ardoq_judgement.py` | Ardoq's eighteen use cases (UC-15 and UC-16 gated by their ServiceNow products, ADR 0032, UC-17 by rotation attestation, ADR 0033, and UC-18 by the business architecture, ADR 0046) with what each needs, the workspaces, fields and reference types they imply, and the judgement of what a tenant holds against them; they import only the standard library and pure modules (the default registries, the CSDM tables and the mapper's field model), so the bootstrap reads them too ([ADR 0031](adr/0031-automated-ardoq-use-case-enablement-and-readiness-governance.md)) |
+| `src/ardoq_sync/architecture/ardoq_use_cases.py`, `ardoq_blueprint.py`, `ardoq_judgement.py` | Ardoq's nineteen use cases (UC-15 and UC-16 gated by their ServiceNow products, ADR 0032, UC-17 by rotation attestation, ADR 0033, UC-18 by the business architecture, ADR 0046, and UC-19 by the Entra ID source, ADR 0047) with what each needs, the workspaces, fields and reference types they imply, and the judgement of what a tenant holds against them; they import only the standard library and pure modules (the default registries, the CSDM tables and the mapper's field model), so the bootstrap reads them too ([ADR 0031](adr/0031-automated-ardoq-use-case-enablement-and-readiness-governance.md)) |
 
 ```python
 # --- IN FILE: src/ardoq_sync/architecture/yaml_loader.py :: StrictArchitectureYamlLoader ---

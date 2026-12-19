@@ -24,7 +24,9 @@ from ardoq_sync.default_registries import (
     TERRAFORM_LINK_ATTRIBUTES,
 )
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.entra_attributes import ENTRA_ATTRIBUTES
 from ardoq_sync.utils.feature_flags import (
+    FF_CONNECTOR_ENTRA_ID,
     FF_FEATURE_CMDB_FIRST,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
     FF_FEATURE_SITE_ROTATION_ATTESTATION,
@@ -43,6 +45,7 @@ GATED_DEFAULTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     (FF_FEATURE_TERRAFORM_GOVERNANCE, TERRAFORM_GOVERNANCE_ATTRIBUTES),
     (FF_FEATURE_CMDB_FIRST, CMDB_FIRST_ATTRIBUTES),
     (FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE, BUSINESS_ARCHITECTURE_ATTRIBUTES),
+    (FF_CONNECTOR_ENTRA_ID, ENTRA_ATTRIBUTES),
 )
 
 

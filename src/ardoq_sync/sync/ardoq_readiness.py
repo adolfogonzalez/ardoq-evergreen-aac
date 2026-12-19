@@ -55,10 +55,12 @@ from ardoq_sync.default_registries import (
     PRODUCT_VR,
 )
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.entra_attributes import PRODUCT_IDENTITY
 from ardoq_sync.intel.enricher import threat_intel_configured
 from ardoq_sync.sync.ardoq_reports import ArdoqReportError, ArdoqReports
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import (
+    FF_CONNECTOR_ENTRA_ID,
     FF_FEATURE_ARDOQ_READINESS_AUDIT,
     FF_FEATURE_CMDB_FIRST,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
@@ -86,6 +88,7 @@ PRODUCT_FLAGS: Tuple[Tuple[str, str], ...] = (
     (PRODUCT_ROTATION, FF_FEATURE_SITE_ROTATION_ATTESTATION),
     (PRODUCT_CMDB, FF_FEATURE_CMDB_FIRST),
     (PRODUCT_BUSINESS, FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE),
+    (PRODUCT_IDENTITY, FF_CONNECTOR_ENTRA_ID),
 )
 STOPPED_AFTER_FAILURE = "an earlier request to this environment failed"
 STOPPED_AT_DEADLINE = "the readiness check ran out of time"

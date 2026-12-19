@@ -27,7 +27,7 @@ Enterprise architecture repositories decay when diagrams are drawn by hand and n
 | **Zero-Engine-Secret API & Read-Only MCP** | Entra ID RS256-authenticated FastAPI control plane on AKS (RFC 9457 Problem Details, Lua-fenced Redis idempotency, Databricks job mutex) and a read-only Model Context Protocol server (`ardoq-sync-mcp` over stdio or `POST /api/v1/mcp`) structurally isolated from sync-engine clients and secrets |
 
 Source connectors (Azure, AWS, GCP, OCI, VMware vSphere, Ansible AWX, GitHub,
-Collibra, IBM ACE, IBM Sterling B2Bi, Entrio, IriusRisk, ServiceNow, Lucidchart, Jira, Databricks, Kubernetes), and a product reference built from them, are discovered
+Collibra, IBM ACE, IBM Sterling B2Bi, Entrio, IriusRisk, ServiceNow, Lucidchart, Jira, Databricks, Kubernetes, Microsoft Entra ID), and a product reference built from them, are discovered
 dynamically and gated behind OpenFeature flags. Extracted inventory is diffed against a JSONL catalog in Databricks storage,
 aged through a garbage-collection window, and pushed to one or more Ardoq
 environments in priority order (PROD > UAT > QA > DEV).
@@ -82,8 +82,8 @@ answers how much AI the estate runs, at what risk and cost
 The AI Control Tower table and field names are not confirmed against a live
 instance: confirm each before turning the flag on.
 
-Ardoq's eighteen Enterprise Architecture use cases (fourteen baseline plus opt-in HAM/SAM, Vulnerability Response, Workload Rotation and Business Architecture) come with what each needs.
-Built-in type and attribute registries cover all twenty workspaces, so the
+Ardoq's nineteen Enterprise Architecture use cases (fourteen baseline plus opt-in HAM/SAM, Vulnerability Response, Workload Rotation, Business Architecture and Application Identity) come with what each needs.
+Built-in type and attribute registries cover all twenty-one workspaces, so the
 published registries hold only a tenant's overrides. Each run also works out
 drift for runtime-bound architecture elements, dog-tag status for the types that
 carry an application or technology product tag, and AI governance posture for AI
@@ -381,6 +381,7 @@ behind the gateway and the `sync.read` scope
 | Path | Contents |
 |---|---|
 | `src/ardoq_sync/settings_sources.py` | Where settings are read from: APIM named values for the sync, the environment for the canonical job |
+| `src/ardoq_sync/entra_attributes.py` | The Ardoq fields, reports, use case, viewpoint, alerts and charts of Microsoft Entra ID, wanted only while its source's flag is on (ADR 0047) |
 | `src/ardoq_sync/engine_settings.py` | Every setting of a run as one immutable value, read from APIM and the JSON registries and passed to what the run builds (ADR 0027) |
 | `src/ardoq_sync/declared_sources/` | Sources declared in a mapping file: the parser, the one reader, the files, HCP Terraform's among them, and the named steps a declared source runs beyond its listings |
 | `src/ardoq_sync/cmdb_first/` | The map of data elements: for each one the ServiceNow CMDB table and column that is its system of record, or that only a connector holds it, and the sources that enrich it; with the loader that checks it |
@@ -388,7 +389,7 @@ behind the gateway and the `sync.read` scope
 | `src/ardoq_sync/setting_parsers.py` | The names, defaults and parsers of the engine's settings |
 | `src/ardoq_sync/config.py` | The `Config` facade over the settings in force, for code that is not handed any |
 | `src/ardoq_sync/registries.py` | The JSON registries the sync and the canonical model map with, and their defaults |
-| `src/ardoq_sync/default_registries.py` | The built-in type and attribute registries for all twenty workspaces, which a published registry overrides key by key (ADR 0031), and the ServiceNow product that owns each asset and exposure entry (ADR 0032) |
+| `src/ardoq_sync/default_registries.py` | The built-in type and attribute registries for all twenty-one workspaces, which a published registry overrides key by key (ADR 0031), and the ServiceNow product that owns each asset and exposure entry (ADR 0032) |
 | `src/ardoq_sync/main.py`, `src/ardoq_sync/cli_arguments.py` | The `ardoq-sync` entry point, and its command line and the checks an operation's arguments must pass |
 | `src/ardoq_sync/models.py` | `ResourceNode`, the node every connector produces, with its C4 level and naming helpers |
 | `src/ardoq_sync/csdm.py` | The ServiceNow CSDM 5.0 classes and domains the platform aligns to (ADR 0022) |

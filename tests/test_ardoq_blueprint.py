@@ -80,6 +80,14 @@ from ardoq_sync.default_registries import (
     PRODUCT_VR,
     SERVICENOW_PRODUCTS,
 )
+from ardoq_sync.entra_attributes import (
+    ENTRA_ATTRIBUTE_FIELDS,
+    ENTRA_FIELD_TYPES,
+    ENTRA_REPORTS,
+    ENTRA_TYPE_NAMES,
+    ENTRA_USE_CASE_ID,
+    PRODUCT_IDENTITY,
+)
 from ardoq_sync.setting_parsers import WORKSPACE_ID_SETTINGS, WORKSPACE_SETTING_SOURCES
 from ardoq_sync.sync.field_model import workspace_fields
 from ardoq_sync.sync.mapper import MAPPER_FIELDS, OWNER_EMAIL_FIELD, SURVEY_ANSWER_FIELDS
@@ -88,6 +96,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 TYPE_NAMES = set(DEFAULT_TYPE_REGISTRY.values())
 FIELD_NAMES = set(DEFAULT_ATTRIBUTE_REGISTRY.values()) | set(MAPPER_FIELDS)
 ASSET_REPORT = "IT Asset Lifecycle"
+IDENTITY_REPORTS = tuple(name for name, _, _ in ENTRA_REPORTS)
 ROTATION_REPORT = "Workload Rotation Posture"
 EXPOSURE_REPORT = "Vulnerability Response Posture"
 BUSINESS_REPORTS = [
@@ -140,10 +149,10 @@ def by_kind(checks: List[ReadinessCheck], kind: str) -> Dict[str, ReadinessCheck
 
 
 class CatalogueTest(unittest.TestCase):
-    def test_there_are_eighteen_use_cases_with_distinct_ids(self) -> None:
-        self.assertEqual(len(USE_CASES), 18)
-        self.assertEqual(list(USE_CASE_IDS), [f"UC-{n:02d}" for n in range(1, 19)])
-        self.assertEqual(len({use_case.name for use_case in USE_CASES}), 18)
+    def test_there_are_nineteen_use_cases_with_distinct_ids(self) -> None:
+        self.assertEqual(len(USE_CASES), 19)
+        self.assertEqual(list(USE_CASE_IDS), [f"UC-{n:02d}" for n in range(1, 20)])
+        self.assertEqual(len({use_case.name for use_case in USE_CASES}), 19)
 
     def test_each_use_case_is_rendered_in_the_setup_guide(self) -> None:
         guide = render_guide(build_blueprint(products=SERVICENOW_PRODUCTS))
@@ -216,6 +225,7 @@ class CatalogueTest(unittest.TestCase):
             "ardoq_sync.cmdb_first.attributes",
             "ardoq_sync.default_registries",
             "ardoq_sync.csdm",
+            "ardoq_sync.entra_attributes",
             "ardoq_sync.source_descriptors",
             "ardoq_sync.sync.field_model",
             "ardoq_sync.utils.json_types",
@@ -238,14 +248,14 @@ class CatalogueTest(unittest.TestCase):
 
 
 class RequirementTest(unittest.TestCase):
-    def test_the_twenty_roles_are_the_configured_workspace_settings(self) -> None:
-        self.assertEqual(len(ROLES), 20)
+    def test_the_twenty_one_roles_are_the_configured_workspace_settings(self) -> None:
+        self.assertEqual(len(ROLES), 21)
         self.assertEqual(tuple(role.setting for role in ROLES), WORKSPACE_ID_SETTINGS)
         for role in ROLES:
             with self.subTest(role=role.role):
                 pushed = set(WORKSPACE_SETTING_SOURCES[role.setting])
                 self.assertEqual(pushed - set(role.sources), set())
-        self.assertEqual(len({role.expected_name for role in ROLES}), 20)
+        self.assertEqual(len({role.expected_name for role in ROLES}), 21)
 
     def test_every_source_with_a_default_type_feeds_one_role(self) -> None:
         sources = [source for role in ROLES for source in role.sources]
@@ -675,6 +685,8 @@ class ProductTest(unittest.TestCase):
         self.assertEqual(by_id["UC-16"].products, (PRODUCT_VR,))
         self.assertEqual(by_id["UC-17"].products, (PRODUCT_ROTATION,))
         self.assertEqual(by_id["UC-17"].reports, (ROTATION_REPORT,))
+        self.assertEqual(by_id[ENTRA_USE_CASE_ID].products, (PRODUCT_IDENTITY,))
+        self.assertEqual(by_id[ENTRA_USE_CASE_ID].reports, IDENTITY_REPORTS)
         self.assertEqual(by_id["UC-15"].reports, (ASSET_REPORT,))
         self.assertEqual(by_id["UC-16"].reports, (EXPOSURE_REPORT,))
         for use_case in USE_CASES[:14]:
@@ -721,11 +733,13 @@ class ProductTest(unittest.TestCase):
             PRODUCT_VR: [EXPOSURE_REPORT],
             PRODUCT_ROTATION: [ROTATION_REPORT],
             PRODUCT_BUSINESS: BUSINESS_REPORTS,
+            PRODUCT_IDENTITY: list(IDENTITY_REPORTS),
         }
         added_use_case = {
             PRODUCT_VR: "UC-16",
             PRODUCT_ROTATION: "UC-17",
             PRODUCT_BUSINESS: "UC-18",
+            PRODUCT_IDENTITY: ENTRA_USE_CASE_ID,
         }
         for product in SERVICENOW_PRODUCTS:
             if product == PRODUCT_CMDB:
@@ -747,7 +761,11 @@ class ProductTest(unittest.TestCase):
                     added_fields |= {f.name for f in full.fields} - {f.name for f in bare.fields}
                 self.assertEqual(added_types, set(PRODUCT_TYPE_NAMES[product]))
                 self.assertTrue(added_fields)
-                self.assertLessEqual(added_fields, owned_fields(product))
+                # A workspace that gains its first types also gains the fields every
+                # source's nodes carry, which another workspace already requires.
+                common = {f.name for bare in workspace_requirements() for f in bare.fields}
+                self.assertLessEqual(added_fields - common, owned_fields(product))
+                self.assertTrue(added_fields & owned_fields(product))
                 added_reports = set(expected_report_names((product,))) - set(EXPECTED_REPORT_NAMES)
                 self.assertEqual(added_reports, set(reports[product]))
                 blueprint = build_blueprint(products=(product,))
@@ -762,6 +780,58 @@ class ProductTest(unittest.TestCase):
                 broadcasts = {b["useCase"] for b in blueprint["broadcasts"]}
                 self.assertEqual("UC-17" in broadcasts, product == PRODUCT_ROTATION)
                 self.assertEqual("UC-18" in broadcasts, product == PRODUCT_BUSINESS)
+                self.assertEqual(ENTRA_USE_CASE_ID in broadcasts, product == PRODUCT_IDENTITY)
+
+    def test_identity_off_leaves_no_trace_and_on_adds_all_of_it(self) -> None:
+        # ADR 0047: Entra ID is switched on like a product, by its source's flag.
+        fields = set(ENTRA_ATTRIBUTE_FIELDS.values())
+        self.assertEqual(owned_fields(PRODUCT_IDENTITY), fields)
+        self.assertLessEqual(set(ENTRA_FIELD_TYPES), fields)
+        self.assertEqual(
+            set(ENTRA_TYPE_NAMES),
+            {name for key, name in DEFAULT_TYPE_REGISTRY.items() if key.startswith("EntraID_")},
+        )
+        bare = build_blueprint()
+        text = json.dumps(bare)
+        for name in (*fields, *IDENTITY_REPORTS, ENTRA_USE_CASE_ID, "Application Identity"):
+            self.assertNotIn(name, text)
+        identity = bare["workspaces"]["identity"]
+        self.assertEqual((identity["componentTypes"], identity["fields"]), ([], []))
+        self.assertEqual(requirement_for("identity").fields, ())
+        full = build_blueprint(products=(PRODUCT_IDENTITY,))
+        identity = full["workspaces"]["identity"]
+        self.assertEqual(set(identity["componentTypes"]), set(ENTRA_TYPE_NAMES))
+        self.assertLessEqual(fields, {field["name"] for field in identity["fields"]})
+        self.assertEqual(full["useCases"][-1]["id"], ENTRA_USE_CASE_ID)
+        self.assertEqual(full["useCases"][-1]["workspaces"], ["identity"])
+        added = {
+            "broadcasts": [
+                "Application credential expiring",
+                "Application identity without an owner",
+            ],
+            "viewpoints": ["Application Identity and Access"],
+        }
+        for key, names in added.items():
+            with self.subTest(key=key):
+                mine = [e["name"] for e in full[key] if e["useCase"] == ENTRA_USE_CASE_ID]
+                self.assertEqual(mine, names)
+                self.assertEqual(
+                    [e for e in full[key] if e["useCase"] != ENTRA_USE_CASE_ID], bare[key]
+                )
+        for with_it, without in zip(full["dashboards"], bare["dashboards"], strict=True):
+            more = [w for w in with_it["widgets"] if w not in without["widgets"]]
+            extra = set(with_it["useCases"]) - set(without["useCases"])
+            if with_it["name"] == "CISO Risk and Threat":
+                self.assertEqual([w["field"] for w in more], sorted(w["field"] for w in more))
+                self.assertEqual({w["workspace"] for w in more}, {"identity"})
+                self.assertEqual(len(more), 3)
+                self.assertEqual(extra, {ENTRA_USE_CASE_ID})
+            else:
+                self.assertEqual((more, extra), ([], set()))
+        # Every other workspace is as it was.
+        for role, workspace in bare["workspaces"].items():
+            if role != "identity":
+                self.assertEqual(full["workspaces"][role], workspace)
 
     def test_a_blueprint_names_nothing_it_does_not_hold(self) -> None:
         # Whatever products are on or off, every list below the workspaces names

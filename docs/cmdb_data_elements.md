@@ -13,7 +13,7 @@ fails when this page is not what the map gives. To change where an element
 lives, edit the map, then run
 `python -m ardoq_sync.cmdb_first.page docs/cmdb_data_elements.md`.
 
-The map describes 51 data elements: 37 at home in the CMDB, 7 that only a connector reads, and 7 the sync works out from what it read.
+The map describes 52 data elements: 37 at home in the CMDB, 8 that only a connector reads, and 7 the sync works out from what it read.
 
 ## How to read the table
 
@@ -80,6 +80,7 @@ The map describes 51 data elements: 37 at home in the CMDB, 7 that only a connec
 | Value stream | CMDB | - | `u_cmdb_ci_value_stream.correlation_id`, `u_cmdb_ci_value_stream.u_trigger_event`, `u_cmdb_ci_value_stream.u_value_delivered`, `u_cmdb_ci_value_stream.u_client_segment`, `u_cmdb_ci_value_stream.u_stream_type` | - |
 | Value stream stage | CMDB | - | `u_cmdb_ci_value_stream_stage.correlation_id`, `u_cmdb_ci_value_stream_stage.u_value_stream`, `u_cmdb_ci_value_stream_stage.u_sequence`, `u_cmdb_ci_value_stream_stage.u_execution_type`, `u_cmdb_ci_value_stream_stage.u_participating_entities` | - |
 | Business architecture counts | Worked out by the sync | - | - | - |
+| Application identity and access | Connector only | - | - | EntraID |
 
 ## What each element is
 
@@ -134,6 +135,7 @@ The map describes 51 data elements: 37 at home in the CMDB, 7 that only a connec
 - **Value stream:** How value reaches a client or a regulator: a stream's number, what starts it and what it delivers (ADR 0046). The table is the default of SERVICENOW_BA_VALUE_STREAM_TABLE.
 - **Value stream stage:** One step of a value stream: its number, its stream, its place in the order and who carries it out (ADR 0046). The table is the default of SERVICENOW_BA_STAGE_TABLE.
 - **Business architecture counts:** What the sync counts from the capabilities, streams and stages it read: a capability's level, its applications, stages and streams, and the stages and capabilities of a stream or stage.
+- **Application identity and access:** What Microsoft Entra ID says of an application's identity: who owns it, when its credentials lapse, what it may do, whether a Conditional Access policy covers it and when it last signed in (ADR 0047).
 
 ## What the sync does with the map
 

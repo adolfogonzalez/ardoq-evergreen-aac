@@ -30,6 +30,7 @@ from ardoq_sync.canonical.survivorship import COST_CENTER_KEYS, TBM_CARRIERS, TB
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import (
     aws,
+    entra,
     github,
     iriusrisk,
     kubernetes,
@@ -50,6 +51,7 @@ from ardoq_sync.default_registries import (
     RENAMED_TYPE_KEYS,
 )
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.entra_attributes import ENTRA_ATTRIBUTE_FIELDS, ENTRA_ATTRIBUTES, ENTRA_TYPE_NAMES
 from ardoq_sync.intel import enricher
 from ardoq_sync.models import (
     PATTERN_BUILDING_BLOCK_TYPE,
@@ -66,6 +68,7 @@ from ardoq_sync.sync.gated_defaults import GATED_DEFAULTS, ardoq_settings, withh
 from ardoq_sync.sync.mapper import RESERVED_PAYLOAD_KEYS, SURVEY_ANSWER_FIELDS, ArdoqModelMapper
 from ardoq_sync.sync.runtime_resources import PROVIDER_SOURCES
 from ardoq_sync.utils.feature_flags import (
+    FF_CONNECTOR_ENTRA_ID,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
     FF_FEATURE_SITE_ROTATION_ATTESTATION,
 )
@@ -135,6 +138,13 @@ CLOSED: List[Tuple[str, str, int, Optional[str]]] = [
     (kubernetes.SOURCE_NAME, kubernetes.CLUSTER_TYPE, 0, None),
     (kubernetes.SOURCE_NAME, kubernetes.NAMESPACE_TYPE, 1, None),
     *((kubernetes.SOURCE_NAME, kind.resource_type, 2, None) for kind in kubernetes.KINDS),
+    (entra.SOURCE, entra.TENANT_TYPE, 0, None),
+    (entra.SOURCE, entra.APPLICATION_TYPE, 1, None),
+    (entra.SOURCE, entra.SERVICE_PRINCIPAL_TYPE, 1, None),
+    (entra.SOURCE, entra.SERVICE_PRINCIPAL_TYPE, 2, None),
+    (entra.SOURCE, entra.MANAGED_IDENTITY_TYPE, 1, None),
+    (entra.SOURCE, entra.API_TYPE, 1, None),
+    (entra.SOURCE, entra.POLICY_TYPE, 1, None),
     *(
         (declared.source, item.record_type, item.depth, None)
         for declared in packaged_definitions()
@@ -423,6 +433,7 @@ class DefaultTypeRegistryTest(unittest.TestCase):
                 "ardoq_sync.csdm",
                 "ardoq_sync.cmdb_first.attributes",
                 "ardoq_sync.declared_sources.definition",
+                "ardoq_sync.entra_attributes",
             },
         )
 
@@ -676,7 +687,7 @@ class ServiceNowProductsTest(unittest.TestCase):
 
     def test_an_owner_is_a_product_and_only_the_support_dates_have_two(self) -> None:
         products = set(default_registries.SERVICENOW_PRODUCTS)
-        self.assertEqual(products, {"ham", "sam", "vr", "rotation", "cmdb", "business"})
+        self.assertEqual(products, {"ham", "sam", "vr", "rotation", "cmdb", "business", "identity"})
         shared: Set[str] = set()
         for name, owners in default_registries.PRODUCT_ATTRIBUTES.items():
             self.assertTrue(owners and set(owners) <= products, name)
@@ -688,7 +699,10 @@ class ServiceNowProductsTest(unittest.TestCase):
             self.assertEqual(name.startswith("vr_"), owners == ("vr",), name)
         self.assertEqual(set(default_registries.PRODUCT_TYPE_NAMES), products)
         owned = [name for names in default_registries.PRODUCT_TYPE_NAMES.values() for name in names]
-        self.assertEqual(sorted(owned), sorted(csdm for csdm, _ in self.TYPES.values()))
+        self.assertEqual(
+            sorted(owned),
+            sorted([*(csdm for csdm, _ in self.TYPES.values()), *ENTRA_TYPE_NAMES]),
+        )
 
     def test_rotation_owns_eight_fields_and_no_survey_answer(self) -> None:
         # ADR 0033: the placement and rotation fields are gated by one product.
@@ -966,6 +980,32 @@ class RotationFieldsFollowTheFlagTest(unittest.TestCase):
         # Every other default is left as it was.
         self.assertEqual(self.owned(full) - self.owned(off), self.ROTATION_FIELDS)
         self.assertEqual(off.ardoq_batch_size, full.ardoq_batch_size)
+
+    def test_with_the_entra_source_off_its_fields_are_none_of_the_syncs(self) -> None:
+        # ADR 0047: a workspace's own Entra_* field is left alone until the
+        # source is switched on.
+        self.assertIn((FF_CONNECTOR_ENTRA_ID, ENTRA_ATTRIBUTES), GATED_DEFAULTS)
+        fields = set(ENTRA_ATTRIBUTE_FIELDS.values())
+        self.assertEqual(len(fields), 29)
+        full = self.settings({})
+
+        def owned(settings: EngineSettings) -> Set[str]:
+            mapper = ArdoqModelMapper
+            return mapper.owned_fields(settings) | mapper.default_owned_fields("EntraID", settings)
+
+        self.assertLessEqual(fields, owned(full))
+        off = ardoq_settings(self.flags(without=FF_CONNECTOR_ENTRA_ID), full)
+        self.assertEqual(owned(off) & fields, set())
+        self.assertEqual(set(off.attribute_registry.values()) & fields, set())
+        self.assertEqual(owned(full) - owned(off), fields)
+        self.assertEqual(owned(ardoq_settings(FakeFlags(), full)) & fields, set())
+        on = ardoq_settings(FakeFlags(**{FF_CONNECTOR_ENTRA_ID: True}), full)
+        self.assertLessEqual(fields, owned(on))
+        # A field an operator maps an attribute to by hand stays theirs.
+        published = self.settings({"entra_ownership": "Identity_Owner_State"})
+        kept = ardoq_settings(FakeFlags(), published)
+        self.assertEqual(kept.attribute_registry.get("entra_ownership"), "Identity_Owner_State")
+        self.assertIn("Identity_Owner_State", owned(kept))
 
     def test_with_the_flag_on_the_settings_are_unchanged(self) -> None:
         full = self.settings({})

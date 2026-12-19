@@ -166,6 +166,7 @@ keeps tables for it.
 | `Kubernetes` | `kubernetes` | `connector.kubernetes.enabled` | `kubernetes` | yes |
 | `ProductReference` | `product_reference` | `connector.product_reference.enabled` | `product_reference` | no |
 | `TerraformCloud` | `terraform_cloud` | `connector.terraform_cloud.enabled` | `terraform_cloud` | yes |
+| `EntraID` | `entra_id` | `connector.entra_id.enabled` | `identity` | yes |
 | `Jira` | `jira` | `connector.jira.enabled` | `jira` | yes |
 | `ArchitectureAsCode` | `architecture_as_code` | `connector.architecture_as_code.enabled` | `architecture` | yes |
 
@@ -196,4 +197,5 @@ Threat intelligence is added to the trees of the workspaces marked for it.
 | `databricks` | `DATABRICKS_ARDOQ_WORKSPACE_ID` | Databricks | no | no |
 | `kubernetes` | `KUBERNETES_ARDOQ_WORKSPACE_ID` | Kubernetes | no | no |
 | `terraform_cloud` | `TERRAFORM_CLOUD_ARDOQ_WORKSPACE_ID` | Infrastructure as Code | no | no |
+| `identity` | `IDENTITY_ARDOQ_WORKSPACE_ID` | Identity and Access | no | no |
 | `product_reference` | `PRODUCT_REFERENCE_ARDOQ_WORKSPACE_ID` | Product Reference Architectures | no | no |

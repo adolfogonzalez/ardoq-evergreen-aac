@@ -23,9 +23,8 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.12", "3.13", "3.14"]
-        # A pull request waits for this job, so its tests are split across four
-        # runners; any other run takes them whole.
-        shard: ${{ fromJSON(github.event_name == 'pull_request' && '["1/4", "2/4", "3/4", "4/4"]' || '["1/1"]') }}
+        # The tests are split across four runners.
+        shard: ["1/4", "2/4", "3/4", "4/4"]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

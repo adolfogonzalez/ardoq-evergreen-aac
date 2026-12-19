@@ -74,6 +74,7 @@ _OPTIONAL_BASE_URLS: Tuple[str, ...] = (
     "IRIUSRISK_BASE_URL",
     "JIRA_BASE_URL",
     "TERRAFORM_CLOUD_BASE_URL",
+    "ENTRA_GRAPH_BASE_URL",
 )
 # Optional settings taken as they are read.
 _OPTIONAL_TEXT: Tuple[str, ...] = (
@@ -121,6 +122,7 @@ _OPTIONAL_TEXT: Tuple[str, ...] = (
     "DATABRICKS_ARDOQ_WORKSPACE_ID",
     "KUBERNETES_CLUSTERS",
     "KUBERNETES_ARDOQ_WORKSPACE_ID",
+    "IDENTITY_ARDOQ_WORKSPACE_ID",
     "PRODUCT_REFERENCE_PATH",
     "PRODUCT_REFERENCE_ARDOQ_WORKSPACE_ID",
     "IRIUSRISK_API_TOKEN",
@@ -316,6 +318,12 @@ class EngineSettings:
     # authority of the server's certificate (ADR 0036).
     kubernetes_clusters: Optional[str] = field(default=None, repr=False)
     kubernetes_ardoq_workspace_id: Optional[str] = None
+
+    # Microsoft Entra ID read as a source through Microsoft Graph, as the
+    # process's own Azure identity (ADR 0047). The base URL is set only for a
+    # national cloud; without it the global service is read.
+    entra_graph_base_url: Optional[str] = None
+    identity_ardoq_workspace_id: Optional[str] = None
 
     # The product reference: the folder of its capability library, without which
     # every product is drawn at level 1, and its workspace (ADR 0037).

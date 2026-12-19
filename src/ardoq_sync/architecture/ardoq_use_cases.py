@@ -8,8 +8,8 @@ a setup guide instead.
 
 Every name is a recommendation an operator may override: a field or type name by
 publishing a registry entry, a report name in the platform parameters. This
-module imports nothing, so both sides of the trust boundary and the bootstrap
-script can read it.
+module imports only a feature's own rows, from a module that imports nothing,
+so both sides of the trust boundary and the bootstrap script can read it.
 """
 
 from dataclasses import dataclass
@@ -22,6 +22,16 @@ from ardoq_sync.cmdb_first.attributes import (
     CMDB_STATUS_CHARTS,
     CMDB_VIEWPOINTS,
     PRODUCT_CMDB,
+)
+from ardoq_sync.entra_attributes import (
+    ENTRA_BROADCASTS,
+    ENTRA_MORE_REPORTS,
+    ENTRA_REPORTS,
+    ENTRA_USE_CASE,
+    ENTRA_USE_CASE_ID,
+    ENTRA_VIEWPOINTS,
+    ENTRA_WIDGETS,
+    PRODUCT_IDENTITY,
 )
 
 # The ServiceNow products a feature flag switches on (ADR 0032), as
@@ -36,7 +46,9 @@ ROTATION = "rotation"
 CMDB = PRODUCT_CMDB
 # And so is the business architecture read (ADR 0046).
 BUSINESS = business.PRODUCT
-SERVICENOW_PRODUCTS: Tuple[str, ...] = (HAM, SAM, VR, ROTATION, CMDB, BUSINESS)
+# And Microsoft Entra ID, by its source's flag (ADR 0047).
+IDENTITY = PRODUCT_IDENTITY
+SERVICENOW_PRODUCTS: Tuple[str, ...] = (HAM, SAM, VR, ROTATION, CMDB, BUSINESS, IDENTITY)
 
 # Answered by people in Ardoq surveys; the sync never writes them.
 SURVEY_FIELDS: Tuple[str, ...] = (
@@ -274,6 +286,8 @@ REPORTS: Tuple[Report, ...] = (
     ),
     *(Report(*row, (CMDB,)) for row in CMDB_REPORTS),
     *(Report(*row, (BUSINESS,)) for row in business.REPORTS),
+    # What Entra ID says of the identities applications sign in with (ADR 0047).
+    *(Report(*row, (IDENTITY,)) for row in ENTRA_REPORTS),
 )
 
 _REPORT_COLUMNS: Dict[str, Tuple[str, ...]] = {report.name: report.columns for report in REPORTS}
@@ -399,7 +413,12 @@ USE_CASES: Tuple[UseCase, ...] = (
         (CISO,),
         ("architecture", "iriusrisk", "github"),
         "Active Exploit Exposure",
-        ("Threat_State", "Threat_Risk", "Dependabot_Open_Alerts", "Dependabot_Highest_Severity"),
+        (
+            "Threat_State",
+            "Threat_Risk",
+            "Dependabot_Open_Alerts",
+            "Dependabot_Highest_Severity",
+        ),
     ),
     _use_case(
         11,
@@ -499,6 +518,9 @@ USE_CASES: Tuple[UseCase, ...] = (
         (BUSINESS,),
         business.REPORT_NAMES[1:],
     ),
+    # Who owns each application identity, when its credentials lapse and what
+    # it may do (ADR 0047).
+    _use_case(*ENTRA_USE_CASE, products=(IDENTITY,), more_reports=ENTRA_MORE_REPORTS),
 )
 
 SURVEYS: Tuple[Survey, ...] = (
@@ -643,6 +665,7 @@ BROADCASTS: Tuple[Broadcast, ...] = (
         "weekly",
     ),
     Broadcast(*business.BROADCAST),
+    *(Broadcast(*row) for row in ENTRA_BROADCASTS),
 )
 
 VIEWPOINTS: Tuple[Viewpoint, ...] = (
@@ -738,6 +761,8 @@ VIEWPOINTS: Tuple[Viewpoint, ...] = (
         ("contains", "connects"),
     ),
     *(Viewpoint(*row, (CMDB,)) for row in CMDB_VIEWPOINTS),
+    # An application's identities and what each may reach (ADR 0047).
+    *(Viewpoint(*row) for row in ENTRA_VIEWPOINTS),
     Viewpoint(
         "Threat Exposure",
         "UC-10",
@@ -815,11 +840,12 @@ DASHBOARDS: Tuple[Dashboard, ...] = (
     Dashboard(
         "CISO Risk and Threat",
         CISO,
-        ("UC-09", "UC-10", "UC-11", "UC-13"),
+        ("UC-09", "UC-10", "UC-11", "UC-13", ENTRA_USE_CASE_ID),
         (
             Widget("architecture", "Exploitation_State", "bar"),
             Widget("architecture", "Inherent_Risk_Score", "bar"),
             Widget("servicenow", "AI_Governance_Posture", "pie"),
+            *(Widget(*row) for row in ENTRA_WIDGETS),
         ),
     ),
     Dashboard(

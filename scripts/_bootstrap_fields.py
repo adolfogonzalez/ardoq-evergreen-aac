@@ -128,6 +128,7 @@ SECTIONS: Tuple[Section, ...] = (
     Section("lucidchart", "Lucidchart source", ("sources", "lucidchart"), True),
     Section("jira", "Jira source", ("sources", "jira"), True),
     Section("terraform_cloud", "HCP Terraform source", ("sources", "terraformCloud"), True),
+    Section("entra_id", "Microsoft Entra ID source", ("sources", "entraId"), True),
     Section("databricks_source", "Databricks source", ("sources", "databricks"), True),
     Section("kubernetes_source", "Kubernetes source", ("sources", "kubernetes"), True),
     Section("product_reference", "Product reference", ("sources", "productReference"), True),
@@ -199,6 +200,7 @@ WORKSPACES: Tuple[Tuple[str, str, str], ...] = (
     ("databricks", "DATABRICKS_ARDOQ_WORKSPACE_ID", "Databricks"),
     ("kubernetes", "KUBERNETES_ARDOQ_WORKSPACE_ID", "Kubernetes"),
     ("terraform_cloud", "TERRAFORM_CLOUD_ARDOQ_WORKSPACE_ID", "HCP Terraform"),
+    ("identity", "IDENTITY_ARDOQ_WORKSPACE_ID", "Identity"),
     ("product_reference", "PRODUCT_REFERENCE_ARDOQ_WORKSPACE_ID", "Product reference"),
 )
 
@@ -239,10 +241,11 @@ _DISPLAY_NAME = re.compile(r"^[^,\x00-\x1f\x7f]{1,255}$")
 _DISPLAY_NAME_TEXT = "a name of at most 255 characters"
 MAX_EXPECTED_REPORTS = 100
 # The ServiceNow products of ADR 0032, the rotation attestation of ADR 0033, the
-# CMDB as the system of record of ADR 0045 and the business architecture of ADR
-# 0048, as ardoq_sync.default_registries names them.
-_SERVICENOW_PRODUCT = re.compile(r"^(ham|sam|vr|rotation|cmdb|business)$")
-MAX_SERVICENOW_PRODUCTS = 6
+# CMDB as the system of record of ADR 0045, the business architecture of ADR
+# 0048 and the Entra ID source of ADR 0047, as ardoq_sync.default_registries
+# names them.
+_SERVICENOW_PRODUCT = re.compile(r"^(ham|sam|vr|rotation|cmdb|business|identity)$")
+MAX_SERVICENOW_PRODUCTS = 7
 _WORKSPACE_ID_TEXT = "1-128 letters, digits, '-' or '_'"
 
 # The environment, Azure and Ardoq fields and the registries, in wizard order.
@@ -522,11 +525,11 @@ PLATFORM_FIELDS: Tuple[Field, ...] = (
     Field(
         "readiness",
         ("ardoq", "readiness", "servicenowProducts"),
-        "Products whose flags are on: ham, sam, vr, rotation, cmdb, business (comma-separated; "
-        "blank: none)",
+        "Products whose flags are on: ham, sam, vr, rotation, cmdb, business, identity "
+        "(comma-separated; blank: none)",
         id_list(
             _SERVICENOW_PRODUCT,
-            "ham, sam, vr, rotation, cmdb or business",
+            "ham, sam, vr, rotation, cmdb, business or identity",
             MAX_SERVICENOW_PRODUCTS,
         ),
         False,

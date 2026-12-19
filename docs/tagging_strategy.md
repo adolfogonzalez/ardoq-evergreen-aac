@@ -78,6 +78,7 @@ differently.
 | Databricks | A catalog's or a schema's properties; a warehouse's, cluster's, job's or endpoint's tags | `dog-tag` = `APM10001, TRMP20001` | Read as a cloud's tags are. |
 | Kubernetes | A resource's labels, or its annotations; its namespace's where it has none | The label `dog-tag: APM10001`; the annotation `owner: owner@example.com` | A label's value holds no comma or `@`, so two keys go in the `dog-tag` annotation and the owner in an annotation. A namespace's dog-tag and owner are those of everything in it that states none. |
 | Jira | An epic's labels | The labels `dog-tag-apm10001` and `dog-tag-trmp20001` | A label holds no space, and one key. A project carries the keys of all its epics. |
+| Microsoft Entra ID | An app registration's or a service principal's tags | The tags `dog-tag-apm10001` and `dog-tag-trmp20001` | A tag holds no space, and one key. A service principal with no such tag takes its app registration's. |
 | Architecture as code | The manifest | The element's dog-tag | Declared, never discovered. |
 
 ## 4. What the key gives a resource

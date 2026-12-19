@@ -45,6 +45,7 @@ FF_CONNECTOR_SERVICENOW = "connector.servicenow.enabled"
 FF_CONNECTOR_LUCIDCHART = "connector.lucidchart.enabled"
 FF_CONNECTOR_JIRA = "connector.jira.enabled"
 FF_CONNECTOR_TERRAFORM_CLOUD = "connector.terraform_cloud.enabled"
+FF_CONNECTOR_ENTRA_ID = "connector.entra_id.enabled"
 FF_CONNECTOR_DATABRICKS = "connector.databricks.enabled"
 FF_CONNECTOR_KUBERNETES = "connector.kubernetes.enabled"
 FF_CONNECTOR_PRODUCT_REFERENCE = "connector.product_reference.enabled"
@@ -71,6 +72,9 @@ FF_FEATURE_TERRAFORM_GOVERNANCE = "feature.terraform_governance.enabled"
 # discovered for it say whether the other holds them, and what they say
 # differently (ADR 0045).
 FF_FEATURE_CMDB_FIRST = "feature.cmdb_first.enabled"
+# Reads when each Entra ID application last signed in, from a report Microsoft
+# Graph offers as a preview only (ADR 0047).
+FF_FEATURE_ENTRA_SIGN_IN_ACTIVITY = "feature.entra_sign_in_activity.enabled"
 # AI Control Tower tables and Bedrock types are read only when asked for: a table or
 # type the tenant lacks fails its whole source (ADR 0030).
 FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER = "feature.servicenow_ai_control_tower.enabled"

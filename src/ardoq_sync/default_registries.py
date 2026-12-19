@@ -35,6 +35,11 @@ from ardoq_sync.csdm import (
     servicenow_csdm_class,
 )
 from ardoq_sync.declared_sources.definition import packaged_definitions
+from ardoq_sync.entra_attributes import (
+    ENTRA_ATTRIBUTE_FIELDS,
+    ENTRA_TYPE_NAMES,
+    PRODUCT_IDENTITY,
+)
 
 INFRASTRUCTURE_CI = "Infrastructure CI"
 AI_SERVICE = "AI Service"
@@ -210,6 +215,20 @@ _KUBERNETES: Dict[str, str] = {
     "Kubernetes_KubernetesIngress_2": "Ingress",
 }
 
+# Microsoft Entra ID: the tenant, each app registration with its service principal,
+# and beside them the enterprise applications of other organisations, the managed
+# identities, the APIs permissions are held on and the Conditional Access
+# policies (ADR 0047).
+_ENTRA: Dict[str, str] = {
+    "EntraID_EntraTenant_0": "Identity Tenant",
+    "EntraID_EntraApplication_1": "App Registration",
+    "EntraID_EntraServicePrincipal_1": "Service Principal",
+    "EntraID_EntraServicePrincipal_2": "Service Principal",
+    "EntraID_EntraManagedIdentity_1": "Managed Identity",
+    "EntraID_EntraApi_1": "Protected API",
+    "EntraID_EntraConditionalAccessPolicy_1": "Conditional Access Policy",
+}
+
 # Keys are tried as the mapper builds them: <source>_<type>_<depth>, then for a C4
 # element <source>_<level>_<depth> and <source>_<level>, then <source>_<depth>,
 # then <source>_<type>. A key no node produces maps nothing.
@@ -240,6 +259,7 @@ DEFAULT_TYPE_REGISTRY: Dict[str, str] = {
     **_JIRA,
     **_DATABRICKS,
     **_KUBERNETES,
+    **_ENTRA,
     **_PRODUCT_REFERENCE,
     **_DECLARED,
 }
@@ -301,6 +321,8 @@ DOG_TAGGED_TYPES: Mapping[str, FrozenSet[str]] = {
     "ProductReference": frozenset(),
     "Jira": frozenset(),
     "TerraformCloud": frozenset({"TerraformWorkspace"}),
+    # An app registration names its application; its service principal takes the tag.
+    "EntraID": frozenset({"EntraApplication"}),
     "Databricks": frozenset(),
     "Kubernetes": frozenset(
         {
@@ -475,6 +497,8 @@ PRODUCT_ROTATION = "rotation"
 # with it off the sync neither needs nor owns its fields.
 # So is the business architecture read (ADR 0046).
 PRODUCT_BUSINESS = "business"
+# Microsoft Entra ID (ADR 0047) is switched on like a product too, by its
+# source's flag.
 SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     PRODUCT_HAM,
     PRODUCT_SAM,
@@ -482,6 +506,7 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     PRODUCT_ROTATION,
     PRODUCT_CMDB,
     PRODUCT_BUSINESS,
+    PRODUCT_IDENTITY,
 )
 
 _HAM_ATTRIBUTES: Dict[str, str] = {
@@ -571,6 +596,7 @@ PRODUCT_ATTRIBUTES: Mapping[str, Tuple[str, ...]] = {
     **{name: (PRODUCT_ROTATION,) for name in _ROTATION_ATTRIBUTES},
     **{name: (PRODUCT_CMDB,) for name in CMDB_FIRST_FIELDS},
     **{name: (PRODUCT_BUSINESS,) for name in _BUSINESS_ARCHITECTURE_ATTRIBUTES},
+    **{name: (PRODUCT_IDENTITY,) for name in ENTRA_ATTRIBUTE_FIELDS},
 }
 # The component types only a product's records take.
 PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
@@ -580,6 +606,7 @@ PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
     PRODUCT_ROTATION: (),
     PRODUCT_CMDB: (),
     PRODUCT_BUSINESS: (VALUE_STREAM, VALUE_STREAM_STAGE),
+    PRODUCT_IDENTITY: ENTRA_TYPE_NAMES,
 }
 # What the product reference says of a product and of a capability, and the
 # capabilities an instance uses (ADR 0037).
@@ -691,6 +718,7 @@ DEFAULT_ATTRIBUTE_REGISTRY: Dict[str, str] = {
     **_PRODUCT_REFERENCE_ATTRIBUTES,
     **_TERRAFORM_ATTRIBUTES,
     **CMDB_FIRST_FIELDS,
+    **ENTRA_ATTRIBUTE_FIELDS,
 }
 
 # Source attributes that mean one thing under two names, so may share a field.

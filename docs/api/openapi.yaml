@@ -96,7 +96,8 @@ paths:
       description: |
         Connectors and their sync state, Lucidchart (`kind` `diagramming`) and
         Jira (`kind` `work_management`), Databricks (`kind` `data_platform`),
-        Kubernetes (`kind` `container_platform`) and the product reference
+        Kubernetes (`kind` `container_platform`), Microsoft Entra ID (`kind`
+        `identity`) and the product reference
         (`kind` `reference_architecture`) among them. A small, stable collection, so it uses
         offset pagination. Filterable: `id`, `display_name`, `kind`, `sync_mode`
         (string ops), `enabled` (eq), `catalog_item_count`, `stale_item_count`
@@ -1085,9 +1086,9 @@ paths:
         `ardoq_readiness` operation, or a sync with
         `feature.ardoq_readiness_audit.enabled`, writes the evidence. Before any is
         published, `data` is empty and `result` is null. `use_case` keeps the
-        checks one use case of the catalogue needs (`UC-01` to `UC-18`; `UC-15`,
-        `UC-16`, `UC-17` and `UC-18` are checked only while a product they need is
-        switched on, ADR 0032, ADR 0033 and ADR 0046); another
+        checks one use case of the catalogue needs (`UC-01` to `UC-19`; `UC-15`
+        to `UC-19` are checked only while a product they need is
+        switched on, ADR 0032, ADR 0033, ADR 0046 and ADR 0047); another
         value is a 400. Filterable: `environment`, `workspace_role`, `kind`, `name`,
         `status` (string ops), `required` (`eq`). An `environment` filter of `eq`,
         `ne`, `in` or `nin` also takes the labels of `/api/v1/environments` (`PROD`,
@@ -1594,7 +1595,7 @@ components:
       name: use_case
       in: query
       required: false
-      description: An Ardoq use case of the catalogue, `UC-01` to `UC-18` (ADR 0031, ADR 0032, ADR 0033, ADR 0046).
+      description: An Ardoq use case of the catalogue, `UC-01` to `UC-19` (ADR 0031, ADR 0032, ADR 0033, ADR 0046, ADR 0047).
       schema: {type: string, pattern: '^UC-[0-9]{2}$'}
   headers:
     XRequestId:

@@ -221,6 +221,7 @@ SURVIVORSHIP_SOURCES: FrozenSet[str] = frozenset(
         "Azure",
         "Collibra",
         "Databricks",
+        "EntraID",
         "Entrio",
         "GCP",
         "GitHub",

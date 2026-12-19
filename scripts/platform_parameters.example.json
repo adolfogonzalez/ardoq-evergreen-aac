@@ -77,6 +77,7 @@
       "databricks": "b5c6d7e8f9a0b1c2d3e4f5a6",
       "kubernetes": "c6d7e8f9a0b1c2d3e4f5a6b7",
       "terraform_cloud": "e8f9a0b1c2d3e4f5a6b7c8d9",
+      "identity": "f9a0b1c2d3e4f5a6b7c8d9e0",
       "product_reference": "d7e8f9a0b1c2d3e4f5a6b7c8"
     },
     "componentTypeId": "p1234567890abcdef",
@@ -99,7 +100,7 @@
       "terraformManagedLink": 15
     },
     "readiness": {
-      "$comment": "Optional (ADR 0031). The names --export-ardoq-blueprint writes, --discover-ardoq matches workspaces by and --audit-ardoq-readiness looks for. workspaceNames.<role> replaces a workspace's expected name for one of the nineteen roles of ardoq.workspaces; omit a role to keep the blueprint's name. expectedReports replaces the blueprint's report names (fourteen, and one more for each ServiceNow product report wanted) and is deployed as the ARDOQ_EXPECTED_REPORTS named value the engine's readiness check reads; omit it to keep the blueprint's. A listed blueprint name keeps its use cases; any other name is required and under no use case. servicenowProducts lists the products whose flags are on (ham, sam and vr of ADR 0032; rotation, the site rotation attestation of ADR 0033; cmdb, the CMDB as the system of record of ADR 0045), so the export and the audit want the types, fields, use cases (UC-15 with ham or sam, UC-16 with vr, UC-17 with rotation) and reports they add, as the engine's check does from the flags themselves; omit it while none is on. Names only: no ID, URL or secret.",
+      "$comment": "Optional (ADR 0031). The names --export-ardoq-blueprint writes, --discover-ardoq matches workspaces by and --audit-ardoq-readiness looks for. workspaceNames.<role> replaces a workspace's expected name for one of the nineteen roles of ardoq.workspaces; omit a role to keep the blueprint's name. expectedReports replaces the blueprint's report names (fourteen, and one more for each ServiceNow product report wanted) and is deployed as the ARDOQ_EXPECTED_REPORTS named value the engine's readiness check reads; omit it to keep the blueprint's. A listed blueprint name keeps its use cases; any other name is required and under no use case. servicenowProducts lists the products whose flags are on (ham, sam and vr of ADR 0032; rotation, the site rotation attestation of ADR 0033; cmdb, the CMDB as the system of record of ADR 0045; identity, the Entra ID source of ADR 0047), so the export and the audit want the types, fields, use cases (UC-15 with ham or sam, UC-16 with vr, UC-17 with rotation, UC-19 with identity) and reports they add, as the engine's check does from the flags themselves; omit it while none is on. Names only: no ID, URL or secret.",
       "workspaceNames": {
         "lucidchart": "Diagrams"
       }
@@ -330,6 +331,10 @@
       "apiToken": {
         "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/terraform-cloud-api-token"
       }
+    },
+    "entraId": {
+      "$comment": "Microsoft Entra ID, read through Microsoft Graph as the sync's own Azure identity: app registrations, service principals and managed identities, their owners, the expiry dates of their credentials, the permissions and roles they hold and the Conditional Access policies that cover them (ADR 0047). No secret is configured and none is read. The identity needs the Microsoft Graph application permissions Application.Read.All, Directory.Read.All and Policy.Read.All, and AuditLog.Read.All when feature.entra_sign_in_activity.enabled is on. graphBaseUrl is https://graph.microsoft.com except in a national cloud.",
+      "graphBaseUrl": "https://graph.microsoft.com"
     },
     "databricks": {
       "$comment": "One Databricks workspace read as a source: its catalogs, schemas, SQL warehouses, clusters, jobs, pipelines and serving endpoints (ADR 0035). It may be on Azure, AWS or Google Cloud and need not be the workspace the sync runs in. clientId and clientSecret are a service principal of that workspace; leave both out to read an Azure workspace as the sync's own identity.",

@@ -34,3 +34,8 @@ With the repository published publicly under Apache-2.0, all CI jobs (`push`,
 `pull_request` and `workflow_dispatch`) run exclusively on ephemeral
 GitHub-hosted `ubuntu-latest` runners, enforcing the rule above that a
 self-hosted runner never serves a public repository.
+
+## Note, 2026-12-19
+
+No job uses the self-hosted runner any more: see the note of this date in
+ADR 0025.

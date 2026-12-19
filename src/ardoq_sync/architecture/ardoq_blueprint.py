@@ -63,6 +63,7 @@ from ardoq_sync.default_registries import (
     TERRAFORM_ATTRIBUTES,
     TERRAFORM_GOVERNANCE_ATTRIBUTES,
 )
+from ardoq_sync.entra_attributes import ENTRA_ATTRIBUTES, ENTRA_FIELD_TYPES
 from ardoq_sync.source_descriptors import (
     DEFAULT_WORKSPACE_ROLES as DESCRIBED_DEFAULT_WORKSPACE_ROLES,
 )
@@ -405,6 +406,8 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
     ((*_SERVICENOW, *_DISCOVERED), CMDB_COVERAGE_ATTRIBUTES),
     (_SERVICENOW, (*CMDB_ITEM_ATTRIBUTES, *CMDB_READ_ATTRIBUTES)),
     (_DISCOVERED, CMDB_RESOURCE_ATTRIBUTES),
+    # What Entra ID says of an application's identity (ADR 0047).
+    (("EntraID",), ENTRA_ATTRIBUTES),
     (
         (*_ARCHITECTURE, *_SERVICENOW),
         (
@@ -427,7 +430,7 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
         tuple(
             name
             for name in PRODUCT_ATTRIBUTES
-            if name not in ("serial_number", "fqdn", *CMDB_FIRST_ATTRIBUTES)
+            if name not in ("serial_number", "fqdn", *CMDB_FIRST_ATTRIBUTES, *ENTRA_ATTRIBUTES)
         ),
     ),
     (("ServiceNow", "Ansible"), ("serial_number", "fqdn")),
@@ -476,6 +479,7 @@ _FIELD_TYPE: Mapping[str, str] = {
     "Managed_By_Code": "List",
     **CMDB_FIELD_TYPES,
     "Cloud_Link_Status": "List",
+    **ENTRA_FIELD_TYPES,
     "AI_Guardrails_Required": "Checkbox",
     "AI_Human_In_The_Loop": "Checkbox",
     "Drift_Status": "List",
@@ -609,7 +613,9 @@ def _role_requirement(
     fields: List[FieldRequirement] = []
     for name in sorted(by_field):
         carried_by = [source for source in by_field[name] if source in sources]
-        if not carried_by or name in gated_fields:
+        # A role whose every type is a product's that is off holds no component,
+        # so no field is required of it.
+        if not carried_by or name in gated_fields or not types:
             continue
         on_types: Set[str] = set()
         for source in carried_by:

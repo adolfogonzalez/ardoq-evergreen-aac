@@ -1049,6 +1049,45 @@
         "value_stream_stage_count",
         "stage_capability_count"
       ]
+    },
+    {
+      "element": "Application identity and access",
+      "about": "What Microsoft Entra ID says of an application's identity: who owns it, when its credentials lapse, what it may do, whether a Conditional Access policy covers it and when it last signed in (ADR 0047).",
+      "home": "connector",
+      "fields": [
+        "entra_app_id",
+        "entra_sign_in_audience",
+        "entra_created",
+        "entra_service_principal_type",
+        "entra_home_tenant",
+        "entra_account_enabled",
+        "entra_owner_count",
+        "entra_owners",
+        "entra_ownership",
+        "entra_credential_count",
+        "entra_credentials",
+        "entra_expired_credentials",
+        "entra_credential_expires",
+        "entra_credential_status",
+        "entra_permission_count",
+        "entra_permissions",
+        "entra_privilege",
+        "entra_high_privilege",
+        "entra_directory_roles",
+        "entra_azure_roles",
+        "entra_conditional_access",
+        "entra_conditional_access_policies",
+        "entra_last_sign_in",
+        "entra_activity",
+        "entra_identity_kind",
+        "entra_azure_resource_id",
+        "entra_policy_state",
+        "entra_policy_scope",
+        "entra_policy_controls"
+      ],
+      "enrichedBy": [
+        "EntraID"
+      ]
     }
   ]
 }

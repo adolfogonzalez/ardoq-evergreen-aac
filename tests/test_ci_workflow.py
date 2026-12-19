@@ -131,16 +131,12 @@ class CiWorkflowTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIn(statement, (REPO_ROOT / path).read_text(encoding="utf-8"))
 
-    def test_a_pull_request_splits_its_tests_and_every_other_run_takes_them_whole(self):
+    def test_every_run_splits_its_tests_across_four_runners(self):
         shards = re.findall(r"(?m)^        shard: (.+)$", self.text)
         self.assertTrue(shards)
         for value in shards:
             with self.subTest(shard=value):
-                self.assertEqual(
-                    value,
-                    "${{ fromJSON(github.event_name == 'pull_request' && "
-                    """'["1/4", "2/4", "3/4", "4/4"]' || '["1/1"]') }}""",
-                )
+                self.assertEqual(value, '["1/4", "2/4", "3/4", "4/4"]')
         test = self.step("Test")
         self.assertIn("          TEST_SHARD: ${{ matrix.shard }}\n", test)
         # One data file a runner, in a folder the next step uploads.

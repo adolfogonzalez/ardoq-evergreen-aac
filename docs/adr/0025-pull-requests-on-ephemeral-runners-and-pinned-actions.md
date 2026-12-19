@@ -47,3 +47,12 @@ This amends ADR 0004: the self-hosted runner no longer runs pull-request code.
 Extended to `push` and `workflow_dispatch` when publishing the repository
 publicly: both `test` and `terraform` jobs in `.github/workflows/ci.yml` now
 target `ubuntu-latest` directly.
+
+## Note, 2026-12-19
+
+Every run of CI, of a pull request, of `main` or started by hand, is on
+`ubuntu-latest`; no job selects a self-hosted runner. A run on `main` used to
+take the whole suite on one machine; it is now split across four runners as a
+pull request's is, so every run has the same shape. The trade is hosted runner
+minutes for each merge against a maintainer's machine that no longer runs CI
+beside its own work.

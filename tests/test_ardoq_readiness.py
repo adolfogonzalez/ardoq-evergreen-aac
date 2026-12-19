@@ -64,6 +64,7 @@ from ardoq_sync.sync.manager_handoff import SyncHandoffPublisher
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.feature_flags import (
+    FF_CONNECTOR_ENTRA_ID,
     FF_FEATURE_ARDOQ_READINESS_AUDIT,
     FF_FEATURE_MODEL_ALIGNER,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
@@ -301,6 +302,9 @@ class CheckTest(ReadinessCase):
                 },
                 ("ham", "business"),
             ),
+            # ADR 0047: Entra ID's reports and fields are wanted only with its source on.
+            ({FF_CONNECTOR_ENTRA_ID: True}, ("identity",)),
+            ({FF_CONNECTOR_ENTRA_ID: False}, ()),
         )
         for flags, expected in cases:
             with self.subTest(flags=flags):
@@ -791,7 +795,7 @@ class SettingsTest(unittest.TestCase):
 
     def test_every_role_reads_its_own_workspace_setting(self) -> None:
         ids = configured_workspaces(settings())
-        self.assertEqual(len(ids), 20)
+        self.assertEqual(len(ids), 21)
         self.assertEqual(ids["default"], "ws-default")
         self.assertEqual(ids["architecture"], "ws-arch")
         self.assertIsNone(ids["azure"])

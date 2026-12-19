@@ -4,6 +4,7 @@ it."""
 
 import copy
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -321,6 +322,18 @@ class TestTheMap(unittest.TestCase):
             self.assertEqual(target.read_text(encoding="utf-8"), page.render(MAP))
         with mock.patch("sys.stderr"):
             self.assertEqual(page.main([]), 2)
+
+    def test_an_option_is_not_taken_for_the_path_of_the_page(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            before = Path.cwd()
+            os.chdir(folder)
+            try:
+                with mock.patch("sys.stderr") as stderr:
+                    self.assertEqual(page.main(["--help"]), 2)
+            finally:
+                os.chdir(before)
+            self.assertEqual(list(Path(folder).iterdir()), [])
+        self.assertIn("usage:", stderr.write.call_args.args[0])
 
     def test_the_map_file_is_plain_data_a_developer_can_edit(self) -> None:
         path = REPO / "src" / "ardoq_sync" / "cmdb_first" / elements.MAP_FILE

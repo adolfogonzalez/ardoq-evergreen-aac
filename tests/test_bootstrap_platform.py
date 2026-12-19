@@ -667,7 +667,12 @@ class TestParameterFile(BootstrapCase):
             parameters.get(("ardoq", "readiness", "servicenowProducts")),
             ["ham", "sam", "vr", "rotation"],
         )
-        for bad in (["Rotation"], ["rotations"], ["dr"]):
+        # ADR 0047: so is the Entra ID source.
+        document = example()
+        document["ardoq"]["readiness"]["servicenowProducts"] = ["identity"]
+        parameters = self.validated(document)
+        self.assertEqual(parameters.get(("ardoq", "readiness", "servicenowProducts")), ["identity"])
+        for bad in (["Rotation"], ["rotations"], ["dr"], ["Identity"], ["entra"]):
             with self.subTest(bad=bad):
                 document = example()
                 document["ardoq"]["readiness"]["servicenowProducts"] = bad
@@ -1217,6 +1222,8 @@ CATALOGUE_MODULES = (
     "ardoq_sync.csdm",
     # The fields and visuals of the CMDB first, held as constants (ADR 0045).
     "ardoq_sync.cmdb_first.attributes",
+    # The Entra ID fields, reports and use case, kept together (ADR 0047).
+    "ardoq_sync.entra_attributes",
     # Every source and workspace, described once (ADR 0040).
     "ardoq_sync.source_descriptors",
     # The mapping files of declared sources, for their types (ADR 0041).
