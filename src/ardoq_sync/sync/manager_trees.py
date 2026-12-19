@@ -21,6 +21,8 @@ from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.product_reference import ProductReferenceConnector
 from ardoq_sync.intel.enricher import THREAT_INTEL_SOURCE
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.security_findings.attach import findings_read_whole
+from ardoq_sync.security_findings.catalog import findings_owner
 from ardoq_sync.sync.aligner import ModelAligner
 from ardoq_sync.sync.canonical_handoff import release, spill_finops
 from ardoq_sync.sync.cmdb_first import (
@@ -490,8 +492,16 @@ class TreeSyncRunner:
         if self._state.flags.is_enabled(FF_FEATURE_MODEL_ALIGNER, default=True):
             # The aligner reports drift, pushes the tree and removes its orphans.
             owns_intel = intel_complete and self._is_only_tree_source(connector, ws_id)
+            # A cloud's findings read whole this run replace those in Ardoq
+            # (ADR 0048); a read a breaker held back may lack their resources.
+            whole = findings_read_whole(nodes) and not held_back
             pushed = self._align(
-                aligner, ws_id, source, nodes, (THREAT_INTEL_SOURCE,) if owns_intel else ()
+                aligner,
+                ws_id,
+                source,
+                nodes,
+                (THREAT_INTEL_SOURCE,) if owns_intel else (),
+                (findings_owner(source),) if whole else (),
             )
         else:
             self._state.ardoq.push_model_tree(nodes, ws_id)
@@ -571,6 +581,7 @@ class TreeSyncRunner:
         source: str,
         nodes: List[ResourceNode],
         also_owned: Sequence[str] = (),
+        replaced: Sequence[str] = (),
     ) -> bool:
         """Pushes through the aligner, with this source's orphan marks when they can be
         kept and orphan deletion is on; otherwise orphans are only logged. Returns
@@ -582,7 +593,9 @@ class TreeSyncRunner:
         ):
             stored = self._state.orphan_marks.get(key)
             marks = dict(stored) if is_json_object(stored) else {}
-        updated = aligner.align_workspace(workspace_id, nodes, source, marks, utc_now(), also_owned)
+        updated = aligner.align_workspace(
+            workspace_id, nodes, source, marks, utc_now(), also_owned, replaced
+        )
         if marks is not None and self._state.orphan_marks is not None and updated is not None:
             if updated:
                 self._state.orphan_marks[key] = updated

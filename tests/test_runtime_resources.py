@@ -28,8 +28,8 @@ from ardoq_sync.connectors.architecture_as_code import (
     component_node_id,
 )
 from ardoq_sync.models import ResourceNode
-from ardoq_sync.sync.client import LinkSet
 from ardoq_sync.sync.link_reconciler import CrossWorkspaceLinkReconciler
+from ardoq_sync.sync.link_sets import LinkSet
 from ardoq_sync.sync.runtime_resources import (
     PROVIDER_SOURCES,
     RuntimeLink,

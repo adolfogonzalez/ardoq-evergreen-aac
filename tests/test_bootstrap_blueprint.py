@@ -227,6 +227,7 @@ class TestReadinessParameters(BootstrapCase):
                     "cmdb",
                     "business",
                     "identity",
+                    "findings",
                     "ham",
                 ]
             },

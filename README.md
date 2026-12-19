@@ -385,6 +385,7 @@ behind the gateway and the `sync.read` scope
 | `src/ardoq_sync/engine_settings.py` | Every setting of a run as one immutable value, read from APIM and the JSON registries and passed to what the run builds (ADR 0027) |
 | `src/ardoq_sync/declared_sources/` | Sources declared in a mapping file: the parser, the one reader, the files, HCP Terraform's among them, and the named steps a declared source runs beyond its listings |
 | `src/ardoq_sync/cmdb_first/` | The map of data elements: for each one the ServiceNow CMDB table and column that is its system of record, or that only a connector holds it, and the sources that enrich it; with the loader that checks it |
+| `src/ardoq_sync/security_findings/` | Cloud security findings: the mapping file that says where each cloud keeps a finding's parts, the four reads, the stamping of each resource and the fields and Ardoq visuals built from them |
 | `src/ardoq_sync/source_descriptors.py` | Every source and every Ardoq workspace, described once; the lists of sources are built from it |
 | `src/ardoq_sync/setting_parsers.py` | The names, defaults and parsers of the engine's settings |
 | `src/ardoq_sync/config.py` | The `Config` facade over the settings in force, for code that is not handed any |

@@ -9,6 +9,8 @@ from ardoq_sync.connectors import active_placement, gcp_tags
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.security_findings import readers as findings_readers
+from ardoq_sync.security_findings.attach import findings_on, with_findings
 from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import FF_CONNECTOR_GCP, FF_FEATURE_GCP_RESOURCE_MANAGER_TAGS
@@ -104,7 +106,11 @@ class GCPConnector(SourceConnector):
             return None
         credentials = gcp_service_account.Credentials.from_service_account_info(info)
         client = asset_v1.AssetServiceClient(credentials=credentials)
-        return cls(client, project_id, flags=flags, settings=settings)
+        connector = cls(client, project_id, flags=flags, settings=settings)
+        if findings_on(flags):
+            # The same service account, asked for a token of its own (ADR 0048).
+            connector.security_findings_client = credentials
+        return connector
 
     def resource_manager_tags_on(self) -> bool:
         """Whether this run reads each resource's Resource Manager tags (ADR 0038)."""
@@ -298,7 +304,15 @@ class GCPConnector(SourceConnector):
         self._log.info(
             "Built resource tree: %d nodes (%d locations).", len(nodes), len(seen_locations)
         )
-        return nodes
+        return with_findings(
+            "gcp",
+            nodes,
+            self._flags,
+            self._log,
+            lambda mapping: findings_readers.gcp_records(
+                self.security_findings_client, self.project_id, mapping
+            ),
+        )
 
 
 def _plain(value: Any, depth: int) -> Any:

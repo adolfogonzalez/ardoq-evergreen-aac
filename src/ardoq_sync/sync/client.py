@@ -1,7 +1,6 @@
 import logging
 import re
 import time
-from dataclasses import dataclass, field
 from typing import (
     Any,
     Dict,
@@ -26,6 +25,7 @@ from ardoq_sync.connectors.iriusrisk import (
 from ardoq_sync.connectors.iriusrisk import SOURCE_NAME as IRIUSRISK_SOURCE_NAME
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode, qualify_duplicate_names
+from ardoq_sync.security_findings.catalog import FINDING_TYPE, findings_owner
 from ardoq_sync.sync.batch_ops import (
     COLLECTIONS,
     QUICK_BATCH_SIZE,
@@ -39,6 +39,14 @@ from ardoq_sync.sync.batch_ops import (
 from ardoq_sync.sync.batch_ops import DEFAULT_BATCH_SIZE as DEFAULT_BATCH_SIZE
 from ardoq_sync.sync.calm_identity import Rename, rename_in_place
 from ardoq_sync.sync.field_model import WorkspaceFields, workspace_fields
+from ardoq_sync.sync.link_sets import (
+    CrossWorkspaceLink,
+    LinkReconciliation,
+    LinkSet,
+    LinkTarget,
+    component_index,
+    resolve_links,
+)
 from ardoq_sync.sync.mapper import ArdoqModelMapper
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError
 from ardoq_sync.utils.json_types import EMPTY_OBJECT, is_json_array, is_json_object
@@ -71,14 +79,19 @@ def owner_of(description: Any) -> Optional[str]:
     had a source of its own carry the threat-model source with a library type; they
     are the library's, so the threat-model tree never counts them as its orphans.
     """
-    if not isinstance(description, str):
-        return None
-    lines = _PROVENANCE.findall(description)
+    lines = _PROVENANCE.findall(description) if isinstance(description, str) else []
     if not lines:
         return None
     source, resource_type = (part.strip() for part in lines[-1])
+    return node_owner(source, resource_type)
+
+
+def node_owner(source: str, resource_type: Optional[str]) -> str:
+    """The owner of what ``source`` pushes as ``resource_type`` (ADR 0048)."""
     if source == IRIUSRISK_SOURCE_NAME and resource_type in LIBRARY_RESOURCE_TYPES:
         return LIBRARY_SOURCE_NAME
+    if resource_type == FINDING_TYPE:
+        return findings_owner(source)
     return str(source)
 
 
@@ -95,83 +108,6 @@ DELETION_REASONS = frozenset(
     }
 )
 TRIGGERS = frozenset({"automatic", "operator"})
-
-
-@dataclass(frozen=True)
-class CrossWorkspaceLink:
-    """A reference between components pushed to two different workspaces.
-
-    Both ends are the ResourceNodes their sources pushed; each environment finds
-    them by name and by the component type the mapper gives them there.
-    """
-
-    source: ResourceNode
-    target: ResourceNode
-
-
-@dataclass(frozen=True)
-class LinkSet:
-    """The links of one reference type between two workspaces. ``known_unresolved``
-    names declarations the caller could not turn into links; ``target_template``
-    and ``target_owners`` narrow the references the set speaks for."""
-
-    links: List[CrossWorkspaceLink]
-    reference_type: int
-    description: str
-    target_template: Optional[ResourceNode] = None
-    known_unresolved: Sequence[str] = ()
-    target_owners: Optional[Sequence[str]] = None
-
-
-# A target workspace and the link sets that reach it.
-LinkTarget = Tuple[str, Sequence[LinkSet]]
-
-
-@dataclass
-class LinkReconciliation:
-    created: int = 0
-    kept: int = 0
-    deleted: int = 0
-    unresolved: List[str] = field(default_factory=list[str])
-
-
-def _component_index(
-    components: List[Dict[str, Any]],
-) -> Dict[Tuple[str, str], List[str]]:
-    index: Dict[Tuple[str, str], List[str]] = {}
-    for component in components:
-        name, type_id, oid = component.get("name"), component.get("typeId"), component.get("_id")
-        if isinstance(name, str) and type_id and oid:
-            index.setdefault((name.strip().lower(), str(type_id)), []).append(str(oid))
-    return index
-
-
-def _resolve_links(
-    links: Sequence[CrossWorkspaceLink],
-    source: Tuple[ArdoqModelMapper, Dict[Tuple[str, str], List[str]]],
-    target: Tuple[ArdoqModelMapper, Dict[Tuple[str, str], List[str]]],
-    unresolved: List[str],
-) -> Set[Tuple[str, str]]:
-    """``(source id, target id)`` for each link whose ends each match exactly one
-    component by name and mapped type, in the mapper and component index of each
-    workspace; the others are appended to ``unresolved``."""
-    (source_mapper, source_index), (target_mapper, target_index) = source, target
-    desired: Set[Tuple[str, str]] = set()
-    for link in links:
-        sources = source_index.get(
-            (link.source.name.strip().lower(), source_mapper.type_id_for(link.source)), []
-        )
-        targets = target_index.get(
-            (link.target.name.strip().lower(), target_mapper.type_id_for(link.target)), []
-        )
-        if len(sources) == 1 and len(targets) == 1:
-            desired.add((sources[0], targets[0]))
-        else:
-            unresolved.append(
-                f"{link.source.name} -> {link.target.name} "
-                f"({len(sources)} source and {len(targets)} target matches)"
-            )
-    return desired
 
 
 class ArdoqTarget(Protocol):
@@ -718,7 +654,7 @@ class ArdoqClient:
         rest are written: the caller must not take the pass for a whole one."""
         source_workspace = self.resolve_workspace(source_workspace)
         source_mapper = self._workspace_mapper(source_workspace)
-        source_index = _component_index(self._cached_read("components", source_workspace))
+        source_index = component_index(self._cached_read("components", source_workspace))
         references: Dict[Any, List[Dict[str, Any]]] = {}
         for reference in self._cached_read("references", source_workspace):
             references.setdefault(reference.get("type"), []).append(reference)
@@ -740,14 +676,14 @@ class ArdoqClient:
                     sanitize_for_log(e),
                 )
                 continue
-            target_index = _component_index(target_components)
+            target_index = component_index(target_components)
             target_meta: Dict[str, Tuple[str, Optional[str]]] = {
                 str(c["_id"]): (str(c.get("typeId")), owner_of(c.get("description")))
                 for c in target_components
                 if c.get("_id")
             }
             for link_set, result in zip(sets, found, strict=True):
-                desired = _resolve_links(
+                desired = resolve_links(
                     link_set.links,
                     (source_mapper, source_index),
                     (target_mapper, target_index),

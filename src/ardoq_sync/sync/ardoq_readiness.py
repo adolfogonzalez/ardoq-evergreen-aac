@@ -49,6 +49,7 @@ from ardoq_sync.cmdb_first.attributes import (
 )
 from ardoq_sync.default_registries import (
     PRODUCT_BUSINESS,
+    PRODUCT_FINDINGS,
     PRODUCT_HAM,
     PRODUCT_ROTATION,
     PRODUCT_SAM,
@@ -62,6 +63,7 @@ from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_ENTRA_ID,
     FF_FEATURE_ARDOQ_READINESS_AUDIT,
+    FF_FEATURE_CLOUD_SECURITY_FINDINGS,
     FF_FEATURE_CMDB_FIRST,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
     FF_FEATURE_SERVICENOW_HAM,
@@ -89,6 +91,7 @@ PRODUCT_FLAGS: Tuple[Tuple[str, str], ...] = (
     (PRODUCT_CMDB, FF_FEATURE_CMDB_FIRST),
     (PRODUCT_BUSINESS, FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE),
     (PRODUCT_IDENTITY, FF_CONNECTOR_ENTRA_ID),
+    (PRODUCT_FINDINGS, FF_FEATURE_CLOUD_SECURITY_FINDINGS),
 )
 STOPPED_AFTER_FAILURE = "an earlier request to this environment failed"
 STOPPED_AT_DEADLINE = "the readiness check ran out of time"

@@ -103,10 +103,22 @@ DIAGRAM_ELEMENT = "DIAGRAM_ELEMENT"
 DELIVERY_TOOL = "DELIVERY_TOOL"
 DELIVERY_PROJECT = "DELIVERY_PROJECT"
 DELIVERY_EPIC = "DELIVERY_EPIC"
+# What a cloud's own security service says is wrong with a resource (ADR 0048):
+# a record under the resource, never a resource of the estate itself.
+SECURITY_FINDING = "SECURITY_FINDING"
 OTHER = "OTHER"
 
 # Classes whose records identity resolution never matches.
-UNMATCHED_CLASSES: Tuple[str, ...] = (KNOWLEDGE_BASE, RISK, REFERENCE_PATTERN, TECHNOLOGY_STANDARD)
+UNMATCHED_CLASSES: Tuple[str, ...] = (
+    KNOWLEDGE_BASE,
+    RISK,
+    REFERENCE_PATTERN,
+    TECHNOLOGY_STANDARD,
+    SECURITY_FINDING,
+)
+# The type the cloud connectors give a finding's record
+# (ardoq_sync.security_findings.catalog.FINDING_TYPE), cleansed.
+SECURITY_FINDING_TYPE = "securityfinding"
 
 # Record ID prefixes and types as the connectors write them: architecture_as_code
 # (NODE_ID_PREFIX, RISK_REGISTER_TYPE, RISK_TYPE, PATTERN_TYPE,
@@ -192,11 +204,18 @@ _C4_CLASSES = (
     ("InfrastructureNode", INFRASTRUCTURE_NODE),
 )
 
+
+def _cloud_with_findings() -> Tuple[ClassRule, ...]:
+    """A cloud whose connector also reads its security findings: a finding sits
+    under its resource, deeper than any resource, and is told apart by its type."""
+    return (ClassRule(SECURITY_FINDING, types=(SECURITY_FINDING_TYPE,)), *_cloud())
+
+
 CLASS_RULES: Mapping[str, Tuple[ClassRule, ...]] = {
-    "aws": _cloud(),
-    "azure": _cloud(),
-    "gcp": _cloud(),
-    "oci": _cloud(),
+    "aws": _cloud_with_findings(),
+    "azure": _cloud_with_findings(),
+    "gcp": _cloud_with_findings(),
+    "oci": _cloud_with_findings(),
     # Datacenter, then cluster or standalone group, then the virtual infrastructure.
     "vmware": _cloud(),
     "architectureascode": (
@@ -283,14 +302,22 @@ def not_a_drawing_sql(sources: str = "contributing_sources") -> str:
     )
 
 
+def not_a_finding_sql(entity_type: str = "entity_type") -> str:
+    """A predicate true of an entity that is no security finding. A finding is an
+    entity of its own under its resource, many to a resource: counted with the
+    estate it would outnumber it."""
+    return f"lower(coalesce({entity_type}, '')) <> {_text(SECURITY_FINDING_TYPE)}"
+
+
 def estate_entity_sql(
     sources: str = "contributing_sources",
     c4_level: str = "c4_level",
     entity_type: str = "entity_type",
 ) -> str:
     """A predicate true of a real estate entity: excludes drawings, threat-library
-    items, and unmatched ArchitectureAsCode metadata singletons (risk registers,
-    risks, reference patterns, building blocks, and unmerged technology standards)."""
+    items, unmatched ArchitectureAsCode metadata singletons (risk registers,
+    risks, reference patterns, building blocks, and unmerged technology standards)
+    and security findings, which are never matched and so are entities of their own."""
     non_estate = " AND ".join(
         f"NOT (size({sources}) = 1 AND array_contains({sources}, {_text(source)}))"
         for source in NON_ESTATE_SOURCES
@@ -300,7 +327,7 @@ def estate_entity_sql(
         f"NOT (size({sources}) = 1 AND array_contains({sources}, 'ArchitectureAsCode') "
         f"AND {c4_level} IS NULL AND lower(coalesce({entity_type}, '')) IN ({metadata_types}))"
     )
-    return f"{non_estate} AND {not_metadata}"
+    return f"{non_estate} AND {not_metadata} AND {not_a_finding_sql(entity_type)}"
 
 
 DEFAULT_CLASSES: Mapping[str, str] = {

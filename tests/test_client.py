@@ -18,13 +18,8 @@ from ardoq_sync.sync.batch_ops import (
     component_depths,
     to_batch_request,
 )
-from ardoq_sync.sync.client import (
-    DEFAULT_BATCH_SIZE,
-    PAGE_SIZE,
-    ArdoqClient,
-    LinkReconciliation,
-    owner_of,
-)
+from ardoq_sync.sync.client import DEFAULT_BATCH_SIZE, PAGE_SIZE, ArdoqClient, owner_of
+from ardoq_sync.sync.link_sets import LinkReconciliation
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError
 

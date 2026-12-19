@@ -40,6 +40,7 @@ from ardoq_sync.models import (
     pattern_node_id,
     technology_node_id,
 )
+from ardoq_sync.security_findings.catalog import FINDING_TYPE
 from ardoq_sync.utils.json_types import is_json_object
 
 RUN = "20261120T120000Z-0123abcd"
@@ -78,18 +79,41 @@ CASES: List[Tuple[str, List[object], List[str]]] = [
             node("Azure", "rg", 1),
             node("Azure", "vm", 2),
             node("Azure", "disk", 3),
+            # What Defender for Cloud says of the machine is no resource (ADR 0048).
+            node("Azure", "vm#finding-0123456789ab", 3, FINDING_TYPE),
         ],
         [
             classes.CLOUD_ACCOUNT,
             classes.CLOUD_GROUPING,
             classes.CLOUD_RESOURCE,
             classes.CLOUD_RESOURCE,
+            classes.SECURITY_FINDING,
         ],
     ),
     (
         "AWS",
-        [node("AWS", "acct", 0), node("AWS", "aws#db", 2, "AWS-RDS-DBInstance")],
-        [classes.CLOUD_ACCOUNT, classes.CLOUD_RESOURCE],
+        [
+            node("AWS", "acct", 0),
+            node("AWS", "aws#db", 2, "AWS-RDS-DBInstance"),
+            node("AWS", "aws#db#finding-0123456789ab", 3, FINDING_TYPE),
+        ],
+        [classes.CLOUD_ACCOUNT, classes.CLOUD_RESOURCE, classes.SECURITY_FINDING],
+    ),
+    (
+        "GCP",
+        [node("GCP", "gcp#bucket", 2), node("GCP", "gcp#bucket#finding-01", 3, FINDING_TYPE)],
+        [classes.CLOUD_RESOURCE, classes.SECURITY_FINDING],
+    ),
+    (
+        "OCI",
+        [node("OCI", "oci#bucket", 2), node("OCI", "oci#bucket#finding-01", 3, FINDING_TYPE)],
+        [classes.CLOUD_RESOURCE, classes.SECURITY_FINDING],
+    ),
+    (
+        # VMware has no findings service read: its deepest records stay resources.
+        "VMware",
+        [node("VMware", "vm-1", 2), node("VMware", "vm-1#finding-01", 3, FINDING_TYPE)],
+        [classes.CLOUD_RESOURCE, classes.CLOUD_RESOURCE],
     ),
     (
         "ArchitectureAsCode",
@@ -435,6 +459,9 @@ class TestDiagramClasses(unittest.TestCase):
                 ("catalogue", ["ArchitectureAsCode"], None, "technology catalogue"),
                 ("unmerged-std", ["ArchitectureAsCode"], None, "technology standard"),
                 ("merged-std", ["ArchitectureAsCode", "ServiceNow"], None, "technologyproduct"),
+                # A cloud's finding is no asset of the estate (ADR 0048).
+                ("finding", ["AWS"], None, "securityfinding"),
+                ("bucket", ["AWS"], None, "aws-s3-bucket"),
             ],
         )
         kept = [
@@ -445,14 +472,45 @@ class TestDiagramClasses(unittest.TestCase):
                 )
             ).fetchall()
         ]
-        self.assertEqual(kept, ["app", "c4-container", "merged-std"])
+        self.assertEqual(kept, ["app", "bucket", "c4-container", "merged-std"])
 
 
 class TestUnmatchedClasses(unittest.TestCase):
     def test_only_sources_that_publish_such_records_are_filtered(self) -> None:
         filtered = {t for t in SOURCE_TABLE_TOKENS.values() if classes.has_unmatched_classes(t)}
-        self.assertEqual(filtered, {"architectureascode", "iriusrisklibrary"})
-        self.assertIsNone(classes.matchable_sql("azure"))
+        clouds = {"aws", "azure", "gcp", "oci"}
+        self.assertEqual(filtered, {"architectureascode", "iriusrisklibrary", *clouds})
+        self.assertIsNone(classes.matchable_sql("vmware"))
+
+    def test_a_security_finding_is_never_matched_and_never_survives_into_an_asset(self) -> None:
+        # A finding travels in its cloud's tree (ADR 0048). Left a cloud resource it
+        # would be matched to configuration items, reported as a resource the CMDB
+        # does not track and counted with the estate.
+        self.assertEqual(classes.SECURITY_FINDING_TYPE, FINDING_TYPE.lower())
+        self.assertIn(classes.SECURITY_FINDING, classes.UNMATCHED_CLASSES)
+        self.assertNotIn(classes.SECURITY_FINDING, ENTITY_CLASS_CSDM)
+        sources = {token: source for source, token in SOURCE_TABLE_TOKENS.items()}
+        for token in ("aws", "azure", "gcp", "oci"):
+            source = sources[token]
+            with self.subTest(token=token):
+                filter_sql = classes.matchable_sql(token)
+                assert filter_sql is not None
+                self.assertIn("'SECURITY_FINDING'", filter_sql)
+                matchable = f"(SELECT * FROM IDENTIFIER(:clean_{token}) WHERE {filter_sql})"  # noqa: S608
+                self.assertIn(matchable, KEYS_REFRESH)
+                rows = cleansed(
+                    source,
+                    node(source, "res", 2, "Bucket"),
+                    node(source, "res#finding-01", 3, FINDING_TYPE),
+                )
+                kept = eval_cleansed_sql(filter_sql, rows)
+                self.assertEqual(
+                    {
+                        row["source_record_id"]: bool(keep)
+                        for row, keep in zip(rows, kept, strict=True)
+                    },
+                    {"res": True, "res#finding-01": False},
+                )
 
     def test_match_keys_leave_out_risk_and_pattern_records(self) -> None:
         filter_sql = classes.matchable_sql("architectureascode")
@@ -467,7 +525,8 @@ class TestUnmatchedClasses(unittest.TestCase):
         self.assertEqual(KEYS_REFRESH.count(f"{dog_tag} IN ('SOFTWARE_SYSTEM')"), 1)
         self.assertEqual(KEYS_REFRESH.count(f"{dog_tag} IN ('TECHNOLOGY_STANDARD')"), 1)
         self.assertIn(
-            "NOT IN ('KNOWLEDGE_BASE', 'RISK', 'REFERENCE_PATTERN', 'TECHNOLOGY_STANDARD')",
+            "NOT IN ('KNOWLEDGE_BASE', 'RISK', 'REFERENCE_PATTERN', 'TECHNOLOGY_STANDARD', "
+            "'SECURITY_FINDING')",
             filter_sql,
         )
 

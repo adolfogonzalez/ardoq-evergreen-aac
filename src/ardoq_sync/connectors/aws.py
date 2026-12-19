@@ -10,6 +10,8 @@ from ardoq_sync.connectors import active_placement
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.security_findings import readers as findings_readers
+from ardoq_sync.security_findings.attach import findings_on, with_findings
 from ardoq_sync.utils.dog_tag import normalize_tags, stamp_dog_tag_fields
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import FF_CONNECTOR_AWS, FF_FEATURE_AWS_AI_DISCOVERY
@@ -190,7 +192,7 @@ class AWSConnector(SourceConnector):
             aws_secret_access_key=secret_key,
             region_name=region,
         )
-        return cls(
+        connector = cls(
             boto_session.client("cloudcontrol"),
             region,
             flags=flags,
@@ -201,6 +203,13 @@ class AWSConnector(SourceConnector):
                 if name != region
             },
         )
+        if findings_on(flags):
+            # Security Hub answers for one region, as Cloud Control does (ADR 0048).
+            connector.security_findings_client = {
+                name: boto_session.client("securityhub", region_name=name)
+                for name in dict.fromkeys((region, *active.aws_additional_regions))
+            }
+        return connector
 
     def get_ardoq_workspace_id(self) -> str:
         # Never empty: create() builds no connector without it.
@@ -393,7 +402,13 @@ class AWSConnector(SourceConnector):
         nodes: List[ResourceNode] = []
         for region, resources in by_region.items():
             nodes.extend(self._region_tree(region, resources, placement))
-        return nodes
+        return with_findings(
+            "aws",
+            nodes,
+            self._flags,
+            self._log,
+            lambda mapping: findings_readers.aws_records(self.security_findings_client, mapping),
+        )
 
     def _region_tree(
         self, region: str, data: List[Dict[str, Any]], placement: bool

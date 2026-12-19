@@ -32,7 +32,7 @@ from ardoq_sync.connectors.github import GitHubConnector, repository_node
 from ardoq_sync.connectors.iriusrisk import IriusRiskConnector, component_template
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
-from ardoq_sync.sync.client import CrossWorkspaceLink, LinkSet, LinkTarget
+from ardoq_sync.sync.link_sets import CrossWorkspaceLink, LinkSet, LinkTarget
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.sync.runtime_resources import PROVIDER_SOURCES, RuntimeLink, RuntimeResourceIndex
 from ardoq_sync.sync.threat_engine import ThreatMatch

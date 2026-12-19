@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Dict, Sequence, Tuple
 
 import ardoq_sync.architecture.ardoq_business_architecture as business
+import ardoq_sync.security_findings.catalog as security_findings
 from ardoq_sync.cmdb_first.attributes import (
     CMDB_BROADCASTS,
     CMDB_REPORTS,
@@ -48,7 +49,18 @@ CMDB = PRODUCT_CMDB
 BUSINESS = business.PRODUCT
 # And Microsoft Entra ID, by its source's flag (ADR 0047).
 IDENTITY = PRODUCT_IDENTITY
-SERVICENOW_PRODUCTS: Tuple[str, ...] = (HAM, SAM, VR, ROTATION, CMDB, BUSINESS, IDENTITY)
+# And so is the reading of each cloud's security findings (ADR 0048).
+FINDINGS = security_findings.PRODUCT
+SERVICENOW_PRODUCTS: Tuple[str, ...] = (
+    HAM,
+    SAM,
+    VR,
+    ROTATION,
+    CMDB,
+    BUSINESS,
+    IDENTITY,
+    FINDINGS,
+)
 
 # Answered by people in Ardoq surveys; the sync never writes them.
 SURVEY_FIELDS: Tuple[str, ...] = (
@@ -243,6 +255,9 @@ REPORTS: Tuple[Report, ...] = (
             "Terraform_Workspaces_Behind",
         ),
     ),
+    # Each cloud's open security findings, by the application its dog-tag names
+    # (ADR 0048).
+    *(Report(*report, (FINDINGS,)) for report in security_findings.REPORTS),
     Report(
         "Data Quality and Attestation",
         "default",
@@ -521,6 +536,18 @@ USE_CASES: Tuple[UseCase, ...] = (
     # Who owns each application identity, when its credentials lapse and what
     # it may do (ADR 0047).
     _use_case(*ENTRA_USE_CASE, products=(IDENTITY,), more_reports=ENTRA_MORE_REPORTS),
+    # What each cloud's own security service found wrong with a resource, by the
+    # application the resource runs (ADR 0048): a report for each cloud workspace.
+    UseCase(
+        security_findings.USE_CASE,
+        security_findings.USE_CASE_NAME,
+        "Application Risk and Compliance",
+        (CISO, ARB),
+        security_findings.WORKSPACES,
+        security_findings.USE_CASE_FIELDS,
+        tuple(report[0] for report in security_findings.REPORTS),
+        (FINDINGS,),
+    ),
 )
 
 SURVEYS: Tuple[Survey, ...] = (
@@ -666,6 +693,10 @@ BROADCASTS: Tuple[Broadcast, ...] = (
     ),
     Broadcast(*business.BROADCAST),
     *(Broadcast(*row) for row in ENTRA_BROADCASTS),
+    *(
+        Broadcast(name, security_findings.USE_CASE, workspace, field, operator, value, cadence)
+        for name, workspace, field, operator, value, cadence in security_findings.BROADCASTS
+    ),
 )
 
 VIEWPOINTS: Tuple[Viewpoint, ...] = (
@@ -775,6 +806,15 @@ VIEWPOINTS: Tuple[Viewpoint, ...] = (
         ("AI Product Model", "AI Digital Asset", "AI Application", "AI Agent", "AI Service"),
         ("contains", "servicenowDiscoveryRuntimeLink"),
     ),
+    # From an application through its cloud resource to the finding open on it
+    # (ADR 0048).
+    Viewpoint(
+        security_findings.VIEWPOINT_NAME,
+        security_findings.USE_CASE,
+        security_findings.VIEWPOINT_COMPONENT_TYPES,
+        security_findings.VIEWPOINT_REFERENCE_TYPES,
+        (FINDINGS,),
+    ),
 )
 
 DASHBOARDS: Tuple[Dashboard, ...] = (
@@ -840,12 +880,13 @@ DASHBOARDS: Tuple[Dashboard, ...] = (
     Dashboard(
         "CISO Risk and Threat",
         CISO,
-        ("UC-09", "UC-10", "UC-11", "UC-13", ENTRA_USE_CASE_ID),
+        ("UC-09", "UC-10", "UC-11", "UC-13", ENTRA_USE_CASE_ID, security_findings.USE_CASE),
         (
             Widget("architecture", "Exploitation_State", "bar"),
             Widget("architecture", "Inherent_Risk_Score", "bar"),
             Widget("servicenow", "AI_Governance_Posture", "pie"),
             *(Widget(*row) for row in ENTRA_WIDGETS),
+            *(Widget(*widget) for widget in security_findings.WIDGETS),
         ),
     ),
     Dashboard(

@@ -32,6 +32,7 @@ from ardoq_sync.canonical.identity_resolution import (
 )
 from ardoq_sync.canonical.layout import EXECUTION_JOB, CanonicalSchemas
 from ardoq_sync.canonical.orchestrator import CANONICAL_TASKS
+from ardoq_sync.canonical.security_findings_views import SECURITY_FINDINGS_VIEWS
 from ardoq_sync.canonical.settings import (
     CLIENT_ID_SETTING,
     CLIENT_SECRET_SETTING,
@@ -477,15 +478,22 @@ class CanonicalTerraformTest(unittest.TestCase):
         self.assertIn("], local.canonical_rotation_views)", databricks)
         exposure = re.search(r"canonical_exposure_views\s+= \[([^\]]*)\]", databricks)
         assert shared is not None and exposure is not None
-        # The exposure facts and the vulnerability response rollup are read by the
-        # exposure readers only, never by every consumer (ADR 0032).
+        # The exposure facts, the vulnerability response rollup (ADR 0032) and the
+        # cloud security findings (ADR 0048) are read by the exposure readers
+        # only, never by every consumer.
         restricted = set(re.findall(r'"(\w+)"', exposure.group(1)))
-        self.assertEqual(restricted, {VIEW_EXPOSURES_CURRENT, VIEW_VR_EXPOSURE_CURRENT})
+        self.assertEqual(
+            restricted,
+            {VIEW_EXPOSURES_CURRENT, VIEW_VR_EXPOSURE_CURRENT, *SECURITY_FINDINGS_VIEWS},
+        )
         open_to_consumers = set(re.findall(r'"(\w+)"', shared.group(1))) | set(ROTATION_VIEWS)
         self.assertFalse(open_to_consumers & restricted)
         self.assertEqual(
             open_to_consumers | restricted,
-            set(GOLD_VIEWS) | set(DATA_QUALITY_VIEWS) | set(ROTATION_VIEWS),
+            set(GOLD_VIEWS)
+            | set(DATA_QUALITY_VIEWS)
+            | set(ROTATION_VIEWS)
+            | set(SECURITY_FINDINGS_VIEWS),
         )
         self.assertIn(
             "setproduct(local.canonical_exposure_views, local.canonical_exposure_groups)",

@@ -22,8 +22,8 @@ from ardoq_sync.connectors.architecture_as_code import ArchitectureAsCodeConnect
 from ardoq_sync.connectors.github import GitHubConnector
 from ardoq_sync.connectors.iriusrisk import IriusRiskConnector
 from ardoq_sync.models import ResourceNode
-from ardoq_sync.sync.client import CrossWorkspaceLink, LinkReconciliation
 from ardoq_sync.sync.link_reconciler import CrossWorkspaceLinkReconciler
+from ardoq_sync.sync.link_sets import CrossWorkspaceLink, LinkReconciliation
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.sync.node_quality import SourceQuality
 from ardoq_sync.sync.threat_engine import ThreatMatch

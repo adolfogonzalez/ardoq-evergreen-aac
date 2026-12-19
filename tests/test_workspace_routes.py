@@ -15,7 +15,8 @@ from ardoq_sync.config import Config
 from ardoq_sync.setting_parsers import WORKSPACE_ID_SETTINGS, load_workspace_routes
 from ardoq_sync.settings_sources import EnvironmentSettings
 from ardoq_sync.sync.backup import BackupManager
-from ardoq_sync.sync.client import ArdoqClient, CrossWorkspaceLink
+from ardoq_sync.sync.client import ArdoqClient
+from ardoq_sync.sync.link_sets import CrossWorkspaceLink
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.utils.exceptions import ConfigurationError
 

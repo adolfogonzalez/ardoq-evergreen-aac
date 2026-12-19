@@ -66,6 +66,7 @@ from ardoq_sync.canonical.layout import (
     SOURCE_TABLE_TOKENS,
     CanonicalSchemas,
 )
+from ardoq_sync.canonical.security_findings_views import SecurityFindingsViews
 from ardoq_sync.canonical.settings import CanonicalSettings
 from ardoq_sync.canonical.site_rotation import SiteRotationLedger
 from ardoq_sync.canonical.statements import CreatedTables, bind, validated_location
@@ -606,7 +607,7 @@ def canonical_orchestrator(
             metric_views=canonical_metric_views,
             created=created,
             # The rotation views first: data quality reads them.
-            derived=DerivedChain(ledger, quality),
+            derived=DerivedChain(ledger, SecurityFindingsViews(catalog, schemas), quality),
             ledger=ledger,
         ),
         execution=settings.execution,

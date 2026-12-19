@@ -13,7 +13,7 @@ fails when this page is not what the map gives. To change where an element
 lives, edit the map, then run
 `python -m ardoq_sync.cmdb_first.page docs/cmdb_data_elements.md`.
 
-The map describes 52 data elements: 37 at home in the CMDB, 8 that only a connector reads, and 7 the sync works out from what it read.
+The map describes 53 data elements: 37 at home in the CMDB, 9 that only a connector reads, and 7 the sync works out from what it read.
 
 ## How to read the table
 
@@ -70,6 +70,7 @@ The map describes 52 data elements: 37 at home in the CMDB, 8 that only a connec
 | Interface protocol | Connector only | - | - | IBM_ACE, IBM_B2BI |
 | AI declarations | Connector only | - | - | ArchitectureAsCode |
 | Infrastructure as code | Connector only | - | - | TerraformCloud |
+| Cloud security findings | Connector only | - | - | AWS, Azure, GCP, OCI |
 | Threat intelligence | Worked out by the sync | - | - | - |
 | Data quality | Worked out by the sync | - | - | - |
 | Posture | Worked out by the sync | - | - | - |
@@ -125,6 +126,7 @@ The map describes 52 data elements: 37 at home in the CMDB, 8 that only a connec
 - **Interface protocol:** The protocol an integration flow or partner exchange uses.
 - **AI declarations:** What an architecture declares of an AI system's guardrails and oversight.
 - **Infrastructure as code:** What HCP Terraform manages, and whether code manages a cloud resource.
+- **Cloud security findings:** What a cloud's own security service found wrong with a resource, and each open critical or high finding.
 - **Threat intelligence:** What threat intelligence providers say of a vulnerability or an actor.
 - **Data quality:** The sync's score of how complete a record is.
 - **Posture:** The sync's reading of a run: drift, dog-tag, AI governance, life cycle and exposure postures.

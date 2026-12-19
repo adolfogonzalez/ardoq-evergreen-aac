@@ -19,8 +19,8 @@ from test_manager import StubConnector
 
 from ardoq_sync.config import Config
 from ardoq_sync.models import ResourceNode
-from ardoq_sync.sync.client import LinkSet
 from ardoq_sync.sync.link_reconciler import CrossWorkspaceLinkReconciler
+from ardoq_sync.sync.link_sets import LinkSet
 from ardoq_sync.sync.runtime_resources import RuntimeResourceIndex, resource_keys
 from ardoq_sync.sync.servicenow_links import (
     ServiceNowLinks,

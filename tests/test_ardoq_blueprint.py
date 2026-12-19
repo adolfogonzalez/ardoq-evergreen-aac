@@ -73,6 +73,7 @@ from ardoq_sync.default_registries import (
     DEFAULT_TYPE_REGISTRY,
     PRODUCT_ATTRIBUTES,
     PRODUCT_BUSINESS,
+    PRODUCT_FINDINGS,
     PRODUCT_HAM,
     PRODUCT_ROTATION,
     PRODUCT_SAM,
@@ -149,10 +150,10 @@ def by_kind(checks: List[ReadinessCheck], kind: str) -> Dict[str, ReadinessCheck
 
 
 class CatalogueTest(unittest.TestCase):
-    def test_there_are_nineteen_use_cases_with_distinct_ids(self) -> None:
-        self.assertEqual(len(USE_CASES), 19)
-        self.assertEqual(list(USE_CASE_IDS), [f"UC-{n:02d}" for n in range(1, 20)])
-        self.assertEqual(len({use_case.name for use_case in USE_CASES}), 19)
+    def test_there_are_twenty_use_cases_with_distinct_ids(self) -> None:
+        self.assertEqual(len(USE_CASES), 20)
+        self.assertEqual(list(USE_CASE_IDS), [f"UC-{n:02d}" for n in range(1, 21)])
+        self.assertEqual(len({use_case.name for use_case in USE_CASES}), 20)
 
     def test_each_use_case_is_rendered_in_the_setup_guide(self) -> None:
         guide = render_guide(build_blueprint(products=SERVICENOW_PRODUCTS))
@@ -227,6 +228,7 @@ class CatalogueTest(unittest.TestCase):
             "ardoq_sync.csdm",
             "ardoq_sync.entra_attributes",
             "ardoq_sync.source_descriptors",
+            "ardoq_sync.security_findings.catalog",
             "ardoq_sync.sync.field_model",
             "ardoq_sync.utils.json_types",
         }
@@ -734,12 +736,18 @@ class ProductTest(unittest.TestCase):
             PRODUCT_ROTATION: [ROTATION_REPORT],
             PRODUCT_BUSINESS: BUSINESS_REPORTS,
             PRODUCT_IDENTITY: list(IDENTITY_REPORTS),
+            # One report for each cloud workspace (ADR 0048).
+            PRODUCT_FINDINGS: [
+                f"Open Security Findings by Application ({cloud})"
+                for cloud in ("Azure", "AWS", "GCP", "OCI")
+            ],
         }
         added_use_case = {
             PRODUCT_VR: "UC-16",
             PRODUCT_ROTATION: "UC-17",
             PRODUCT_BUSINESS: "UC-18",
             PRODUCT_IDENTITY: ENTRA_USE_CASE_ID,
+            PRODUCT_FINDINGS: "UC-20",
         }
         for product in SERVICENOW_PRODUCTS:
             if product == PRODUCT_CMDB:
@@ -770,17 +778,20 @@ class ProductTest(unittest.TestCase):
                 self.assertEqual(added_reports, set(reports[product]))
                 blueprint = build_blueprint(products=(product,))
                 listed = [report["name"] for report in blueprint["reports"]]
-                self.assertEqual(listed, [*EXPECTED_REPORT_NAMES, *reports[product]])
+                self.assertEqual(
+                    sorted(listed), sorted([*EXPECTED_REPORT_NAMES, *reports[product]])
+                )
                 entries = {entry["id"]: entry for entry in blueprint["useCases"]}
                 added = added_use_case.get(product, "UC-15")
                 self.assertEqual(set(entries) - set(USE_CASE_IDS[:14]), {added})
-                self.assertEqual(entries[added]["reports"], reports[product])
+                self.assertEqual(entries[added]["reports"], list(reports[product]))
                 self.assertIn(product, entries[added]["products"])
                 # A broadcast is listed only with its use case (ADR 0033).
                 broadcasts = {b["useCase"] for b in blueprint["broadcasts"]}
                 self.assertEqual("UC-17" in broadcasts, product == PRODUCT_ROTATION)
                 self.assertEqual("UC-18" in broadcasts, product == PRODUCT_BUSINESS)
                 self.assertEqual(ENTRA_USE_CASE_ID in broadcasts, product == PRODUCT_IDENTITY)
+                self.assertEqual("UC-20" in broadcasts, product == PRODUCT_FINDINGS)
 
     def test_identity_off_leaves_no_trace_and_on_adds_all_of_it(self) -> None:
         # ADR 0047: Entra ID is switched on like a product, by its source's flag.

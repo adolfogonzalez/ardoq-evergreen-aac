@@ -351,7 +351,8 @@ class TestOrphanMarkWiring(ConfigSandbox):
                 }
             },
         )
-        workspace, _, source, marks, _, also_owned = call.args
+        workspace, _, source, marks, _, also_owned, replaced = call.args
+        self.assertEqual(replaced, ())
         self.assertEqual((workspace, source, marks), ("ws-aws", "AWS", {"Gone": "2026-10-31"}))
         # No enricher ran, so threat-intel components are not this tree's to remove.
         self.assertEqual(also_owned, ())

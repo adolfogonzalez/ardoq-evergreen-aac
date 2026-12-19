@@ -75,6 +75,9 @@ FF_FEATURE_CMDB_FIRST = "feature.cmdb_first.enabled"
 # Reads when each Entra ID application last signed in, from a report Microsoft
 # Graph offers as a preview only (ADR 0047).
 FF_FEATURE_ENTRA_SIGN_IN_ACTIVITY = "feature.entra_sign_in_activity.enabled"
+# Reads each cloud's own open security posture findings and says them on the
+# resources they name (ADR 0048).
+FF_FEATURE_CLOUD_SECURITY_FINDINGS = "feature.cloud_security_findings.enabled"
 # AI Control Tower tables and Bedrock types are read only when asked for: a table or
 # type the tenant lacks fails its whole source (ADR 0030).
 FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER = "feature.servicenow_ai_control_tower.enabled"

@@ -31,6 +31,9 @@ class SourceConnector(ABC):
         self._settings = settings
         self.session: Any = session
         self._capability_library: Optional["CapabilityLibrary"] = None
+        # The client of the cloud's findings service, where a connector builds one
+        # beside its own (ADR 0048).
+        self.security_findings_client: Any = None
         self._log = logging.getLogger(f"{type(self).__module__}.{type(self).__name__}")
 
     @abstractmethod
@@ -85,8 +88,14 @@ class SourceConnector(ABC):
 
     def close(self) -> None:
         """Releases the connector's connections. The sync calls it once a run has ended."""
-        if self.session is not None:
-            self.session.close()
+        try:
+            if self.security_findings_client is not None:
+                from ardoq_sync.security_findings.readers import close_client
+
+                close_client(self.security_findings_client)
+        finally:
+            if self.session is not None:
+                self.session.close()
 
     @property
     def supports_native_delta(self) -> bool:

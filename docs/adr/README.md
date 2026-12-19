@@ -53,6 +53,7 @@ decision supersedes an earlier one rather than editing it.
 | [0045](0045-the-cmdb-is-the-system-of-record.md) | Treat the ServiceNow CMDB as the system of record, with the discovery sources as enrichment, from one map of data elements | Accepted |
 | [0046](0046-servicenow-business-architecture.md) | Read business capabilities, value streams and their stages from ServiceNow | Accepted |
 | [0047](0047-entra-id-identity-and-access-as-metadata.md) | Read Microsoft Entra ID identity and access as metadata: app registrations, service principals, credential dates, permissions and Conditional Access coverage | Accepted |
+| [0048](0048-cloud-security-findings-on-the-resources-they-name.md) | Read each cloud's security findings onto the resources they name | Accepted |
 
 New records copy the structure of 0001 and take the next number. A correction
 that does not change a decision is added as a dated note at the end of the

@@ -425,6 +425,11 @@ class DefaultTypeRegistryTest(unittest.TestCase):
             node.module
             for node in ast.walk(tree)
             if isinstance(node, ast.ImportFrom) and node.module
+        } | {
+            alias.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Import)
+            for alias in node.names
         }
         self.assertEqual(
             imported,
@@ -434,6 +439,8 @@ class DefaultTypeRegistryTest(unittest.TestCase):
                 "ardoq_sync.cmdb_first.attributes",
                 "ardoq_sync.declared_sources.definition",
                 "ardoq_sync.entra_attributes",
+                # What the cloud security findings give the model, as data (ADR 0048).
+                "ardoq_sync.security_findings.catalog",
             },
         )
 
@@ -687,7 +694,10 @@ class ServiceNowProductsTest(unittest.TestCase):
 
     def test_an_owner_is_a_product_and_only_the_support_dates_have_two(self) -> None:
         products = set(default_registries.SERVICENOW_PRODUCTS)
-        self.assertEqual(products, {"ham", "sam", "vr", "rotation", "cmdb", "business", "identity"})
+        self.assertEqual(
+            products,
+            {"ham", "sam", "vr", "rotation", "cmdb", "business", "identity", "findings"},
+        )
         shared: Set[str] = set()
         for name, owners in default_registries.PRODUCT_ATTRIBUTES.items():
             self.assertTrue(owners and set(owners) <= products, name)
@@ -698,10 +708,20 @@ class ServiceNowProductsTest(unittest.TestCase):
         for name, owners in default_registries.PRODUCT_ATTRIBUTES.items():
             self.assertEqual(name.startswith("vr_"), owners == ("vr",), name)
         self.assertEqual(set(default_registries.PRODUCT_TYPE_NAMES), products)
-        owned = [name for names in default_registries.PRODUCT_TYPE_NAMES.values() for name in names]
+        owned = [
+            name
+            for product, names in default_registries.PRODUCT_TYPE_NAMES.items()
+            if product != default_registries.PRODUCT_FINDINGS
+            for name in names
+        ]
         self.assertEqual(
             sorted(owned),
             sorted([*(csdm for csdm, _ in self.TYPES.values()), *ENTRA_TYPE_NAMES]),
+        )
+        # A cloud's security findings are gated the same way (ADR 0048).
+        self.assertEqual(
+            default_registries.PRODUCT_TYPE_NAMES[default_registries.PRODUCT_FINDINGS],
+            ("Security Finding",),
         )
 
     def test_rotation_owns_eight_fields_and_no_survey_answer(self) -> None:

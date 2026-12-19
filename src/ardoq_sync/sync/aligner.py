@@ -9,8 +9,9 @@ from ardoq_sync.models import (
     qualify_duplicate_names,
     with_digest,
 )
+from ardoq_sync.security_findings.catalog import findings_owner, says_reported
 from ardoq_sync.sync.calm_identity import Rename, node_unique_id
-from ardoq_sync.sync.client import ArdoqTarget, owner_of
+from ardoq_sync.sync.client import ArdoqTarget, node_owner, owner_of
 from ardoq_sync.sync.lifecycle import GC_SAFETY_THRESHOLD_PERCENT, GC_STALE_DAYS_LIMIT
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
@@ -84,10 +85,19 @@ class ModelAligner:
         marks: Optional[OrphanMarks] = None,
         now: Optional[datetime] = None,
         also_owned: Collection[str] = (),
+        replaced: Collection[str] = (),
     ) -> Optional[OrphanMarks]:
         """Pushes the tree and returns the updated marks; ``marks`` itself is not
         changed. Without marks, or when nothing can safely change, the marks given
         are returned.
+
+        ``replaced`` names owners whose components this tree holds whole and
+        replaces (a cloud's security findings, read whole this run): one of
+        theirs the tree no longer holds is deleted in this run, with no grace
+        period, when the component it is under was pushed and says its cloud
+        reported, and unless the breaker withheld the source's own orphans. One
+        under a resource that is missing keeps that resource's grace period and
+        goes with it. They are never counted by the breaker.
 
         ``also_owned`` names further sources whose components this tree carries in
         full (the threat intelligence added to it); their orphans are removed with
@@ -156,7 +166,7 @@ class ModelAligner:
         )
         if source is None or marks is None:
             return marks
-        return self._remove_own_orphans(
+        updated = self._remove_own_orphans(
             workspace_id,
             source,
             existing,
@@ -166,6 +176,65 @@ class ModelAligner:
             also_owned,
             renamed_away=renamed_away,
         )
+        if replaced and not self.last_withheld:
+            heard = {node.name for node in target_nodes if says_reported(node.extra_fields)}
+            self._remove_replaced(workspace_id, existing, target_names, replaced, heard)
+        return updated
+
+    def _remove_replaced(
+        self,
+        workspace_id: str,
+        existing: List[Dict[str, Any]],
+        target_names: Set[str],
+        replaced: Collection[str],
+        heard: Set[str],
+    ) -> None:
+        """Deletes the components of ``replaced`` owners the tree no longer holds,
+        where the component each is under is one of ``heard``: pushed this run and
+        saying its cloud reported. Any other is spared: its parent is missing, and
+        takes it along when its own grace period ends, or was not heard."""
+        names = {
+            str(component["_id"]): str(component["name"])
+            for component in existing
+            if component.get("_id") and component.get("name")
+        }
+        theirs = [
+            component
+            for component in existing
+            if component.get("name")
+            and str(component["name"]) not in target_names
+            and owner_of(component.get("description")) in replaced
+        ]
+        gone = sorted(
+            {
+                str(component["name"])
+                for component in theirs
+                if names.get(str(component.get("parent"))) in heard
+            }
+        )
+        spared = {str(component["name"]) for component in theirs} - set(gone)
+        # An environment that missed an earlier delete holds findings this one
+        # no longer does; it loses them when it catches up.
+        self._reconcile_carried_orphans(workspace_id, target_names | spared, set(replaced))
+        if not gone:
+            return
+        try:
+            self.ardoq.delete_owned_components(workspace_id, gone, sorted(replaced))
+        except Exception as e:
+            self._log.error(
+                "Workspace '%s': deleting %d component(s) the tree replaced failed; "
+                "retried next run: %s",
+                sanitize_for_log(workspace_id, 64),
+                len(gone),
+                sanitize_for_log(e),
+            )
+            return
+        self._log.info(
+            "Workspace '%s': deleted %d component(s) their owner no longer reports.",
+            sanitize_for_log(workspace_id, 64),
+            len(gone),
+        )
+        self._audit.log("aligner.replaced.removed", workspace_id=workspace_id, count=len(gone))
 
     def source_is_absent(self, workspace_id: str, source: str) -> bool:
         """Whether ``source`` owns no component in the workspace, read without
@@ -262,7 +331,11 @@ class ModelAligner:
         tree_names = {node.name for node in nodes}
         qualified: List[str] = []
         for node in nodes:
-            ours: Set[Optional[str]] = {node.source, *tree_owners}
+            ours: Set[Optional[str]] = {
+                node.source,
+                node_owner(node.source, node.resource_type),
+                *tree_owners,
+            }
             if node.name not in owners or owners[node.name] <= ours:
                 continue
             name = f"{node.name} ({node.source})"
@@ -392,10 +465,30 @@ class ModelAligner:
             due=len(due),
         )
         if not due:
-            self._reconcile_carried_orphans(workspace_id, target_names | set(updated), owners)
+            self._reconcile_carried_orphans(
+                workspace_id, target_names | set(updated), owners, (findings_owner(source),)
+            )
             return updated
+        # A resource that goes takes the findings under it along: left behind,
+        # they would keep their parent in Ardoq for good.
+        held_by_due = {
+            str(component["_id"])
+            for component in existing
+            if component.get("_id") and component.get("name") in due
+        }
+        findings = findings_owner(source)
+        under_due = sorted(
+            str(component["name"])
+            for component in existing
+            if component.get("name")
+            and component.get("parent") in held_by_due
+            and owner_of(component.get("description")) == findings
+        )
+        going, their_owners = due, owners
+        if under_due:
+            going, their_owners = [*due, *under_due], {*owners, findings}
         try:
-            self.ardoq.delete_owned_components(workspace_id, due, sorted(owners))
+            self.ardoq.delete_owned_components(workspace_id, going, sorted(their_owners))
         except Exception as e:
             self._log.error(
                 "Workspace '%s': deleting %d %s orphan(s) failed; retried next run: %s",
@@ -413,14 +506,27 @@ class ModelAligner:
             GC_STALE_DAYS_LIMIT,
         )
         remaining = {name: since for name, since in updated.items() if name not in due}
-        self._reconcile_carried_orphans(workspace_id, target_names | set(remaining), owners)
+        self._reconcile_carried_orphans(
+            workspace_id, target_names | set(remaining), owners, (findings,)
+        )
         return remaining
 
     def _reconcile_carried_orphans(
-        self, workspace_id: str, keep_names: Set[str], owners: Set[str]
+        self,
+        workspace_id: str,
+        keep_names: Set[str],
+        owners: Set[str],
+        dependants: Sequence[str] = (),
     ) -> None:
+        """Has an environment that missed deletes catch up. ``dependants`` are
+        owners whose components go with a missed one they are under: a resource's
+        security findings, which would otherwise keep it there for good."""
         reconcile = getattr(self.ardoq, "reconcile_carried_orphans", None)
-        if callable(reconcile):
+        if not callable(reconcile):
+            return
+        if dependants:
+            reconcile(workspace_id, keep_names, sorted(owners), sorted(dependants))
+        else:
             reconcile(workspace_id, keep_names, sorted(owners))
 
 

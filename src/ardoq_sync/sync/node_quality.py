@@ -24,6 +24,7 @@ from ardoq_sync.models import (
     C4Level,
     ResourceNode,
 )
+from ardoq_sync.security_findings.catalog import FINDING_TYPE
 from ardoq_sync.sync.runtime_resources import PROVIDER_SOURCES
 from ardoq_sync.utils.dog_tag import DOG_TAG_APM_FIELD, DOG_TAG_INVALID_FIELD, DOG_TAG_TRMP_FIELD
 
@@ -156,6 +157,9 @@ def node_quality(
     work on the estate, such as a project or an epic. A shape drawn at a C4 level is
     scored, without the region a drawing does not say."""
     if node.source == ARCHITECTURE_SOURCE and node.resource_type in ARCHITECTURE_METADATA_TYPES:
+        return None
+    if node.resource_type == FINDING_TYPE:
+        # A security finding is said of a resource; it has no owner or region to ask.
         return None
     if node.source in DRAWING_SOURCES and node.c4_level is None:
         return None

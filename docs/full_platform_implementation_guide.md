@@ -158,11 +158,12 @@ def key_vault_secret(value: Any, where: str) -> Dict[str, str]:
     return {"keyVaultSecretId": secret_id}
 ```
 
-Three more commands serve Ardoq's nineteen use cases (ADR 0031; ADR 0032 adds
+Three more commands serve Ardoq's twenty use cases (ADR 0031; ADR 0032 adds
 UC-15 and UC-16, which count only where their ServiceNow products are on,
 ADR 0033 adds UC-17, which counts only with rotation attestation, ADR 0046
-adds UC-18, which counts only with the business architecture, and ADR 0047
-adds UC-19, which counts only with the Entra ID source). Ardoq's REST
+adds UC-18, which counts only with the business architecture, ADR 0047
+adds UC-19, which counts only with the Entra ID source, and ADR 0048 adds
+UC-20, which counts only with the cloud security findings). Ardoq's REST
 API v2 documents no endpoint that creates a workspace, field, survey, broadcast,
 viewpoint or dashboard, so the bootstrap writes what people must build and checks
 it with GET requests only. `scripts/_bootstrap_blueprint.py` and
@@ -808,6 +809,9 @@ class SourceConnector(ABC):
         self._settings = settings
         self.session: Any = session
         self._capability_library: Optional["CapabilityLibrary"] = None
+        # The client of the cloud's findings service, where a connector builds one
+        # beside its own (ADR 0048).
+        self.security_findings_client: Any = None
         self._log = logging.getLogger(f"{type(self).__module__}.{type(self).__name__}")
 
     @abstractmethod
@@ -862,8 +866,14 @@ class SourceConnector(ABC):
 
     def close(self) -> None:
         """Releases the connector's connections. The sync calls it once a run has ended."""
-        if self.session is not None:
-            self.session.close()
+        try:
+            if self.security_findings_client is not None:
+                from ardoq_sync.security_findings.readers import close_client
+
+                close_client(self.security_findings_client)
+        finally:
+            if self.session is not None:
+                self.session.close()
 
     @property
     def supports_native_delta(self) -> bool:
@@ -962,7 +972,29 @@ class SourceConnector(ABC):
         if skipped:
             self._log.warning("Skipped %d Azure resources without an ID.", skipped)
         self._log.info("Built resource tree: %d nodes (%d regions).", len(nodes), len(seen_regions))
-        return nodes
+        return with_findings(
+            "azure",
+            nodes,
+            self._flags,
+            self._log,
+            lambda mapping: findings_readers.azure_records(
+                self.client, self.subscription_id, mapping
+            ),
+            # A secure score is one subscription's: with none named, the tree
+            # holds several and its root can say no one score.
+            read_score=(
+                (
+                    lambda mapping: findings_readers.azure_score(
+                        self.client, self.subscription_id, mapping
+                    )
+                )
+                if self.subscription_id
+                else None
+            ),
+            read_heard=lambda mapping: findings_readers.azure_heard(
+                self.client, self.subscription_id, mapping
+            ),
+        )
 ```
 
 Cross-workspace links connect an architecture element to the GitHub repository
@@ -973,7 +1005,7 @@ links pass `target_owners`, so a run that synced some cloud sources leaves the
 links of the sources it did not sync alone:
 
 ```python
-# --- IN FILE: src/ardoq_sync/sync/client.py :: CrossWorkspaceLink ---
+# --- IN FILE: src/ardoq_sync/sync/link_sets.py :: CrossWorkspaceLink ---
 # Why: A link names both ends by workspace, so a component that moved workspace is not linked by name collision.
 @dataclass(frozen=True)
 class CrossWorkspaceLink:
@@ -2239,6 +2271,7 @@ Ardoq environment in priority order.
 | `src/ardoq_sync/sync/catalog_ops.py` | Batch API upsert and delete operations for catalog items |
 | `src/ardoq_sync/sync/native_delta.py` | Entrio's alert window and the reader that merges alerted companies into its catalog |
 | `src/ardoq_sync/sync/run_records.py` | Canonical staging records, per-source data quality and the run's policy and data quality evidence |
+| `src/ardoq_sync/sync/link_sets.py` | `CrossWorkspaceLink`, `LinkSet` and `LinkReconciliation`: the links a caller asks for between two workspaces, and which of them an environment's components can carry |
 | `src/ardoq_sync/sync/link_reconciler.py` | Repository, threat-model, runtime and threat-engine links between workspaces, reconciled for the manager |
 | `src/ardoq_sync/sync/runtime_resources.py` | This run's cloud and VMware trees by resource ID; runtime hydration of the architecture tree |
 | `src/ardoq_sync/sync/mapper.py` | `ArdoqModelMapper`: nodes to batch operations through the registries |
@@ -2735,7 +2768,7 @@ manifest pass the same validator; the policy engine then runs its rules.
 | `src/ardoq_sync/architecture/calm_loader.py` | FINOS CALM detection, offline URI resolution and the bundle read ([ADR 0029](adr/0029-finos-calm-decorators-and-ccc-alignment.md)) |
 | `src/ardoq_sync/architecture/calm_model.py`, `calm_decorators.py`, `calm_projection.py` | CALM documents with closed keys and one `unique-id` namespace, the four `ardoq-sync/*` decorators, and the projection onto the schema version 2 manifest |
 | `src/ardoq_sync/architecture/calm_controls.py` | The pinned FINOS CCC core catalogue and what each control means to NFRs, rules and drift |
-| `src/ardoq_sync/architecture/ardoq_use_cases.py`, `ardoq_blueprint.py`, `ardoq_judgement.py` | Ardoq's nineteen use cases (UC-15 and UC-16 gated by their ServiceNow products, ADR 0032, UC-17 by rotation attestation, ADR 0033, UC-18 by the business architecture, ADR 0046, and UC-19 by the Entra ID source, ADR 0047) with what each needs, the workspaces, fields and reference types they imply, and the judgement of what a tenant holds against them; they import only the standard library and pure modules (the default registries, the CSDM tables and the mapper's field model), so the bootstrap reads them too ([ADR 0031](adr/0031-automated-ardoq-use-case-enablement-and-readiness-governance.md)) |
+| `src/ardoq_sync/architecture/ardoq_use_cases.py`, `ardoq_blueprint.py`, `ardoq_judgement.py` | Ardoq's twenty use cases (UC-15 and UC-16 gated by their ServiceNow products, ADR 0032, UC-17 by rotation attestation, ADR 0033, UC-18 by the business architecture, ADR 0046, , UC-19 by the Entra ID source, ADR 0047, and UC-20 by the cloud security findings, ADR 0048) with what each needs, the workspaces, fields and reference types they imply, and the judgement of what a tenant holds against them; they import only the standard library and pure modules (the default registries, the CSDM tables and the mapper's field model), so the bootstrap reads them too ([ADR 0031](adr/0031-automated-ardoq-use-case-enablement-and-readiness-governance.md)) |
 
 ```python
 # --- IN FILE: src/ardoq_sync/architecture/yaml_loader.py :: StrictArchitectureYamlLoader ---

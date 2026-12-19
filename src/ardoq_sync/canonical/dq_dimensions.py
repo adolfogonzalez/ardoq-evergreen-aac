@@ -256,13 +256,18 @@ def records_body(xref: str, entity: str) -> str:
 def referential_ctes(entity: str, relationships: str) -> Dict[str, str]:
     """``active`` entities, the dog-tags held by ``apps`` and ``products``, and the
     ``conflicts``: CIs whose APMnnnnn names no application their ServiceNow CMDB
-    relationships reach, when they reach one."""
+    relationships reach, when they reach one. A security finding is not among the
+    active entities: it copies the dog-tag of its resource, and would repeat every
+    exception raised on that tag once for each finding."""
     current = (
         f"enterprise_entity_id = current_enterprise_entity_id "
         f"AND current_record_status = '{ACTIVE}'"
     )
     return {
-        "active": f"SELECT * FROM {entity} WHERE {current}",  # noqa: S608
+        "active": (
+            f"SELECT * FROM {entity} WHERE {current} "  # noqa: S608
+            f"AND {classes.not_a_finding_sql()}"
+        ),
         "apps": (
             "SELECT DISTINCT dog_tag_apm FROM active "  # noqa: S608
             f"WHERE csdm_class = '{BUSINESS_APPLICATION}' AND dog_tag_apm IS NOT NULL"

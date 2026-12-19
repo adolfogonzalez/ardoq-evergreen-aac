@@ -26,8 +26,8 @@ from ardoq_sync.csdm import (
     TECHNOLOGY_PRODUCT_TYPE,
 )
 from ardoq_sync.models import ResourceNode
-from ardoq_sync.sync.client import CrossWorkspaceLink, LinkSet
 from ardoq_sync.sync.link_reconciler import CrossWorkspaceLinkReconciler, WorkspaceLinkPlan
+from ardoq_sync.sync.link_sets import CrossWorkspaceLink, LinkSet
 from ardoq_sync.sync.runtime_resources import (
     ANSIBLE_PROVIDER,
     ANSIBLE_SOURCE,

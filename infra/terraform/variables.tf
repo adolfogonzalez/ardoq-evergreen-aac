@@ -547,7 +547,7 @@ variable "canonical_consumer_groups" {
 }
 
 variable "canonical_exposure_reader_groups" {
-  description = "Entra ID groups that may read vw_fact_entity_exposures_current, which says which systems are exposed to which vulnerabilities."
+  description = "Entra ID groups that may read vw_fact_entity_exposures_current, which says which systems are exposed to which vulnerabilities, and with it the vulnerability response view and the two cloud security findings views."
   type        = list(string)
   default     = []
 }

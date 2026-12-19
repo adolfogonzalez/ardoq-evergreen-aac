@@ -1,0 +1,87 @@
+{
+  "node_severities": ["Critical", "High"],
+  "max_nodes_per_resource": 25,
+  "providers": {
+    "azure": {
+      "service": "Microsoft Defender for Cloud",
+      "query": "securityresources | where type == 'microsoft.security/assessments' | where properties.status.code == 'Unhealthy' | project id, name, title = properties.displayName, severity = properties.metadata.severity, status = properties.status.code, resourceId = properties.resourceDetails.Id, firstSeen = properties.status.firstEvaluationDate, lastSeen = properties.status.statusChangeDate",
+      "evidence_query": "securityresources | where type == 'microsoft.security/assessments' | summarize total = count() by subscriptionId",
+      "score_query": "securityresources | where type == 'microsoft.security/securescores' | where name == 'ascScore' | project percentage = properties.score.percentage",
+      "id": [["id"]],
+      "resources": [["resourceId"]],
+      "resource_before": "/providers/microsoft.security/assessments/",
+      "title": [["title"]],
+      "severity": [["severity"]],
+      "severities": {"Critical": "Critical", "High": "High", "Medium": "Medium", "Low": "Low"},
+      "status": [["status"]],
+      "open": ["Unhealthy"],
+      "standard": [],
+      "standard_default": "Microsoft Defender for Cloud recommendations",
+      "control": [["name"]],
+      "first_seen": [["firstSeen"]],
+      "last_seen": [["lastSeen"]]
+    },
+    "aws": {
+      "service": "AWS Security Hub",
+      "id": [["Id"]],
+      "resources": [["Resources", "*", "Id"]],
+      "title": [["Compliance", "SecurityControlId"], ["GeneratorId"], ["Title"]],
+      "severity": [["Severity", "Label"]],
+      "severities": {
+        "CRITICAL": "Critical",
+        "HIGH": "High",
+        "MEDIUM": "Medium",
+        "LOW": "Low",
+        "INFORMATIONAL": "Informational"
+      },
+      "status": [["Workflow", "Status"]],
+      "open": ["NEW", "NOTIFIED"],
+      "state": [["RecordState"]],
+      "active": ["ACTIVE"],
+      "standard": [["Compliance", "AssociatedStandards", 0, "StandardsId"], ["ProductName"]],
+      "control": [["Compliance", "SecurityControlId"], ["GeneratorId"]],
+      "first_seen": [["FirstObservedAt"], ["CreatedAt"]],
+      "last_seen": [["LastObservedAt"], ["UpdatedAt"]]
+    },
+    "gcp": {
+      "service": "Security Command Center",
+      "fields": "name,resourceName,state,category,severity,mute,createTime,eventTime,compliances",
+      "filter": "state=\"ACTIVE\"",
+      "id": [["name"]],
+      "resources": [["resourceName"]],
+      "title": [["category"]],
+      "severity": [["severity"]],
+      "severities": {"CRITICAL": "Critical", "HIGH": "High", "MEDIUM": "Medium", "LOW": "Low"},
+      "status": [["state"]],
+      "open": ["ACTIVE"],
+      "excluded": [["mute"]],
+      "excluded_values": ["MUTED"],
+      "standard": [["compliances", 0, "standard"]],
+      "control": [["compliances", 0, "ids", 0], ["category"]],
+      "first_seen": [["createTime"]],
+      "last_seen": [["eventTime"]]
+    },
+    "oci": {
+      "service": "Oracle Cloud Guard",
+      "id": [["id"]],
+      "resources": [["resource_id"]],
+      "title": [["detector_rule_id"]],
+      "severity": [["risk_level"]],
+      "severities": {
+        "CRITICAL": "Critical",
+        "HIGH": "High",
+        "MEDIUM": "Medium",
+        "LOW": "Low",
+        "MINOR": "Informational"
+      },
+      "status": [["lifecycle_detail"]],
+      "open": ["OPEN"],
+      "state": [["lifecycle_state"]],
+      "active": ["ACTIVE"],
+      "standard": [["labels", 0]],
+      "control": [["detector_rule_id"]],
+      "first_seen": [["time_first_detected"]],
+      "last_seen": [["time_last_detected"]]
+    }
+  }
+}

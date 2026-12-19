@@ -20,13 +20,8 @@ from ardoq_sync.connectors.architecture_as_code import (
 from ardoq_sync.connectors.github import GitHubConnector, repository_node
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.setting_parsers import parse_link_reference_type
-from ardoq_sync.sync.client import (
-    ArdoqClient,
-    CrossWorkspaceLink,
-    LinkReconciliation,
-    LinkSet,
-    LinkTarget,
-)
+from ardoq_sync.sync.client import ArdoqClient
+from ardoq_sync.sync.link_sets import CrossWorkspaceLink, LinkReconciliation, LinkSet, LinkTarget
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import (

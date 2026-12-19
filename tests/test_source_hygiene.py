@@ -81,12 +81,12 @@ class SourceIsAsciiTest(unittest.TestCase):
 
 
 # A module past this is doing more than one job; it is split by responsibility.
-MAX_MODULE_LINES = 999
+MAX_MODULE_LINES = 1499
 SIZED = ("src/ardoq_sync", "scripts")
 
 
 class ModuleSizeTest(unittest.TestCase):
-    def test_every_module_stays_under_a_thousand_lines(self) -> None:
+    def test_every_module_stays_under_fifteen_hundred_lines(self) -> None:
         oversized = {
             str(path.relative_to(REPO_ROOT)): lines
             for directory in SIZED

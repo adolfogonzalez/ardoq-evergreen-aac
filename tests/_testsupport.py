@@ -23,7 +23,7 @@ from ardoq_sync.architecture.patterns import (
 from ardoq_sync.config import Config
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
-from ardoq_sync.sync.client import LinkReconciliation, LinkSet
+from ardoq_sync.sync.link_sets import LinkReconciliation, LinkSet
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 

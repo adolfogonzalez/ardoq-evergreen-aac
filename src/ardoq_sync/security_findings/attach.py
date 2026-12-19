@@ -1,0 +1,93 @@
+"""Gives a cloud's tree its findings, when the flag is on (ADR 0048).
+
+A cloud connector calls ``with_findings`` on the tree it built, with the one
+read its findings service is given. With the flag off nothing is read and the
+tree is returned as it was. With it on, every resource says what its cloud
+reported; when the service is off, refuses the identity or cannot be read
+whole, every resource says "Not reported" instead and the run goes on: a tree
+never holds half a cloud's findings.
+"""
+
+import logging
+from datetime import date, datetime, timezone
+from typing import Any, Callable, Collection, List, Optional, Sequence
+
+from ardoq_sync.models import ResourceNode
+from ardoq_sync.security_findings import catalog
+from ardoq_sync.security_findings.model import (
+    MappingError,
+    Mappings,
+    ProviderMapping,
+    load_mappings,
+    stamp_findings,
+    stamp_not_reported,
+    stamp_score,
+)
+from ardoq_sync.security_findings.readers import FindingsUnavailable
+from ardoq_sync.utils.feature_flags import FF_FEATURE_CLOUD_SECURITY_FINDINGS
+from ardoq_sync.utils.security import sanitize_for_log
+
+Read = Callable[[ProviderMapping], Sequence[object]]
+# The parts of a cloud its service spoke for, as lower-cased ID prefixes.
+ReadHeard = Callable[[ProviderMapping], Collection[str]]
+
+
+def findings_on(flags: Any) -> bool:
+    """Whether this run reads each cloud's security findings."""
+    return flags is not None and bool(
+        flags.is_enabled(FF_FEATURE_CLOUD_SECURITY_FINDINGS, default=False)
+    )
+
+
+def findings_read_whole(nodes: Sequence[ResourceNode]) -> bool:
+    """Whether the tree holds findings read whole this run for some of its
+    resources. A finding component the tree lacks is then one the cloud closed,
+    when the resource it is under was pushed and says "Reported"; one under a
+    resource that is missing or says "Not reported" is left for another run."""
+    return any(node.extra_fields.get(catalog.STATUS_FIELD) == catalog.REPORTED for node in nodes)
+
+
+def with_findings(
+    provider: str,
+    nodes: List[ResourceNode],
+    flags: Any,
+    log: logging.Logger,
+    read: Read,
+    today: Optional[date] = None,
+    mappings: Optional[Mappings] = None,
+    read_score: Optional[Read] = None,
+    read_heard: Optional[ReadHeard] = None,
+) -> List[ResourceNode]:
+    """``nodes`` with what ``provider``'s findings service says of them, and the
+    nodes of its findings after them. ``read_heard`` gives the parts of the cloud
+    the service spoke for, where one answer covers several (Azure subscriptions)."""
+    if not nodes or not findings_on(flags):
+        return nodes
+    try:
+        active = mappings if mappings is not None else load_mappings()
+    except MappingError as e:
+        log.error("The security findings mapping file is unusable: %s", sanitize_for_log(e))
+        return nodes
+    mapping = active.providers[provider]
+    try:
+        records = read(mapping)
+        heard = read_heard(mapping) if read_heard is not None else None
+    except FindingsUnavailable as e:
+        log.warning(
+            "%s reported no findings this run; its resources say so: %s",
+            sanitize_for_log(mapping.service),
+            sanitize_for_log(e),
+        )
+        stamp_not_reported(nodes, provider, mapping.service)
+        return nodes
+    if read_score is not None and mapping.score_query:
+        try:
+            stamp_score(nodes, read_score(mapping))
+        except FindingsUnavailable as e:
+            log.warning(
+                "%s reported no secure score this run: %s",
+                sanitize_for_log(mapping.service),
+                sanitize_for_log(e),
+            )
+    day = today if today is not None else datetime.now(timezone.utc).date()
+    return [*nodes, *stamp_findings(nodes, provider, records, active, day, log, heard)]

@@ -11,7 +11,7 @@ import threading
 import time
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any, Collection, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Collection, Dict, List, Optional, Sequence, Set, Tuple
 from urllib.parse import urlsplit
 
 import requests
@@ -22,13 +22,8 @@ from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode, qualify_duplicate_names
 from ardoq_sync.sync.calm_identity import Rename
 from ardoq_sync.sync.catalog_ops import delete_operations
-from ardoq_sync.sync.client import (
-    ArdoqClient,
-    CrossWorkspaceLink,
-    LinkReconciliation,
-    LinkTarget,
-    owner_of,
-)
+from ardoq_sync.sync.client import ArdoqClient, owner_of
+from ardoq_sync.sync.link_sets import CrossWorkspaceLink, LinkReconciliation, LinkTarget
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_CLEAR_UNSOURCED_FIELDS,
@@ -299,10 +294,16 @@ class ArdoqMultiClient:
         self._fan_out("delete_owned_components", workspace_id, names, sources)
 
     def reconcile_carried_orphans(
-        self, workspace_id: str, keep_names: Collection[str], sources: Sequence[str]
+        self,
+        workspace_id: str,
+        keep_names: Collection[str],
+        sources: Sequence[str],
+        dependants: Sequence[str] = (),
     ) -> None:
         """Deletes owned components on previously drifted secondaries that are absent
-        from ``keep_names`` (active nodes plus still-marked orphans)."""
+        from ``keep_names`` (active nodes plus still-marked orphans). A component of
+        a ``dependants`` owner under one of those goes with it: left there, it would
+        keep its parent from being deleted."""
         with self._status_lock:
             drifted_ids = [
                 env_id
@@ -336,7 +337,16 @@ class ArdoqMultiClient:
                     and str(comp["name"]) not in keep
                 }
             )
-            if missed:
+            under_missed = self._under(existing, missed, owners, set(dependants))
+            if under_missed:
+                self._sync_secondary(
+                    env_id,
+                    "delete_owned_components",
+                    workspace_id,
+                    sorted({*missed, *under_missed}),
+                    sorted({*sources, *dependants}),
+                )
+            elif missed:
                 self._sync_secondary(
                     env_id, "delete_owned_components", workspace_id, missed, sources
                 )
@@ -345,6 +355,32 @@ class ArdoqMultiClient:
                     status = self._statuses[env_id]
                     if not status.drifted:
                         self._statuses[env_id] = replace(status, attempted=True)
+
+    @staticmethod
+    def _under(
+        existing: Sequence[Dict[str, Any]],
+        missed: Sequence[str],
+        owners: Set[str],
+        dependants: Set[str],
+    ) -> Set[str]:
+        """The names of the ``dependants`` owners' components held by a missed one."""
+        if not dependants or not missed:
+            return set()
+        names = set(missed)
+        parents = {
+            str(comp["_id"])
+            for comp in existing
+            if comp.get("_id")
+            and comp.get("name") in names
+            and owner_of(comp.get("description")) in owners
+        }
+        return {
+            str(comp["name"])
+            for comp in existing
+            if isinstance(comp.get("name"), str)
+            and comp.get("parent") in parents
+            and owner_of(comp.get("description")) in dependants
+        }
 
     def reconcile_carried_flat_items(
         self, workspace_id: str, keep_names: Collection[str], source: str

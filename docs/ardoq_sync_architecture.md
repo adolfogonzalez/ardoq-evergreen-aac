@@ -390,7 +390,12 @@ of their own (ADR 0032). `canonical/exposure_and_assets.py` holds the twelve
 attributes, added to an existing `canonical_entity` by `ALTER TABLE`, their
 vocabularies and quarantine rules, the six findings' predicates and the Gold
 views `vw_it_asset_lifecycle_current` and `vw_vr_exposure_current`, which the
-two metric views read. A hardware serial number (`utils/serial_numbers.py`, the
+two metric views read. `canonical/security_findings_views.py` holds the two
+Gold views of cloud security findings (ADR 0048),
+`vw_security_findings_current` and `vw_security_finding_counts_current`: they
+read the four clouds' cleansed tables at each cloud's newest batch, because a
+cleansed row outlives a finding that closed, and are empty while the findings
+flag is off. A hardware serial number (`utils/serial_numbers.py`, the
 same rule in SQL through `identity_keys.py`) is a natural key, so the CMDB's
 record of a server and the Ansible record of the same machine resolve to one
 entity. The five `vr_*` columns are left out of `dim_entity`'s row hash, so a
@@ -558,6 +563,7 @@ Threat-intel lookups embed values in provider queries, so only constrained value
   | `ardoq.readiness.completed`, `ardoq.readiness.failed` | `sync/ardoq_readiness.py` | A readiness check of the Ardoq environments against the use-case blueprint signed its result: `run_id`, `environments`, `checks`, `gaps` and the count of each status; or, run after a sync's pushes, failed and left the sync's result unchanged: `run_id`, `error` (the exception's type) (ADR 0031) |
   | `posture.failed` | `sync/posture.py`, `sync/rotation_posture.py` | A posture (dog-tag status, AI governance posture, AI declarations or drift status) could not be worked out for a source's tree, or the rotation compliance view could not be read for the run (`tree_source` is then `all` and `posture` is `rotation posture`); no node is given it, and the mapper keeps the values Ardoq holds for its fields rather than empty them: `tree_source`, `posture`, `error` (the exception's type) (ADR 0031, ADR 0033) |
   | `aligner.orphans.marked`, `aligner.deletion_breaker.tripped` | `sync/aligner.py` | A source's orphans marked and due for deletion; orphan deletion withheld because more than 20% of the source's own components went missing in one run |
+  | `aligner.replaced.removed` | `sync/aligner.py` | Components of an owner the run read whole, and no longer reads, deleted in that run without an orphan window: the security findings of a cloud that have closed (ADR 0048) |
   | `aligner.foreign_names.qualified` | `sync/aligner.py` | Tree nodes pushed under `<name> (<source>)` because a component of another source, or one made by hand, already held their name |
   | `ardoq.calm.renamed` | `sync/calm_identity.py` | A component of a FINOS CALM source renamed in place because its `unique-id` moved to a new name, once per component and environment: `environment` (host), `workspace_id`, `item` (the component ID) and `name` (the new name) (ADR 0029) |
   | `ardoq.calm.foreign_carrier` | `sync/calm_identity.py` | Components of another source, or made by hand, that carry a `unique-id` this source pushes; they are logged and left untouched: `environment`, `workspace_id`, `count` |

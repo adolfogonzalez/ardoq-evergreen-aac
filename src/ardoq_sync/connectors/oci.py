@@ -7,6 +7,8 @@ from ardoq_sync.connectors import active_placement
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.security_findings import readers as findings_readers
+from ardoq_sync.security_findings.attach import findings_on, with_findings
 from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import FF_CONNECTOR_OCI
@@ -117,9 +119,16 @@ class OCIConnector(SourceConnector):
             pass_phrase=None,
         )
         client = oci.resource_search.ResourceSearchClient(config=oci_config, signer=signer)
-        return cls(
+        connector = cls(
             client, tenancy, flags=flags, region=oci_config["region"] or None, settings=settings
         )
+        cloud_guard = getattr(oci, "cloud_guard", None)
+        if findings_on(flags) and cloud_guard is not None:
+            # Cloud Guard, signed as the resource search is (ADR 0048).
+            connector.security_findings_client = cloud_guard.CloudGuardClient(
+                config=oci_config, signer=signer
+            )
+        return connector
 
     def get_ardoq_workspace_id(self) -> str:
         # Never empty: create() builds no connector without it.
@@ -280,4 +289,10 @@ class OCIConnector(SourceConnector):
             len(nodes),
             len(seen_domains),
         )
-        return nodes
+        return with_findings(
+            "oci",
+            nodes,
+            self._flags,
+            self._log,
+            lambda _: findings_readers.oci_records(self.security_findings_client, self.tenancy_id),
+        )

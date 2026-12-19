@@ -898,6 +898,38 @@
       ]
     },
     {
+      "element": "Cloud security findings",
+      "about": "What a cloud's own security service found wrong with a resource, and each open critical or high finding.",
+      "home": "connector",
+      "fields": [
+        "security_findings_status",
+        "security_findings_service",
+        "security_findings_open",
+        "security_findings_critical",
+        "security_findings_high",
+        "security_findings_medium",
+        "security_findings_low",
+        "security_findings_unknown",
+        "security_highest_severity",
+        "security_oldest_open_finding_days",
+        "security_findings_unmatched",
+        "security_secure_score_percent",
+        "finding_severity",
+        "finding_status",
+        "finding_standard",
+        "finding_control",
+        "finding_first_seen",
+        "finding_last_seen",
+        "finding_age_days"
+      ],
+      "enrichedBy": [
+        "AWS",
+        "Azure",
+        "GCP",
+        "OCI"
+      ]
+    },
+    {
       "element": "Threat intelligence",
       "about": "What threat intelligence providers say of a vulnerability or an actor.",
       "home": "derived",

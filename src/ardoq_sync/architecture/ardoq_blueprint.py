@@ -24,6 +24,7 @@ from typing import (
     Tuple,
 )
 
+import ardoq_sync.security_findings.catalog as _security_findings
 from ardoq_sync.architecture.ardoq_business_architecture import (
     FIELD_TYPES as BUSINESS_FIELD_TYPES,
 )
@@ -408,6 +409,8 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
     (_DISCOVERED, CMDB_RESOURCE_ATTRIBUTES),
     # What Entra ID says of an application's identity (ADR 0047).
     (("EntraID",), ENTRA_ATTRIBUTES),
+    # What each cloud's findings service says of a resource, and its findings (ADR 0048).
+    (_security_findings.SOURCES, _security_findings.ATTRIBUTES),
     (
         (*_ARCHITECTURE, *_SERVICENOW),
         (
@@ -524,6 +527,7 @@ _FIELD_TYPE: Mapping[str, str] = {
     "VR_Remediation_Status": "List",
     "VR_Exposure_Posture": "List",
     **BUSINESS_FIELD_TYPES,
+    **_security_findings.FIELD_TYPES,
 }
 
 

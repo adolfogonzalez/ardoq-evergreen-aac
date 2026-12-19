@@ -23,7 +23,7 @@ from ardoq_sync.canonical.ai_governance import (
     VIEW_AI_GOVERNANCE_CURRENT,
     unapproved_sql,
 )
-from ardoq_sync.canonical.classification import estate_entity_sql
+from ardoq_sync.canonical.classification import estate_entity_sql, not_a_finding_sql
 from ardoq_sync.canonical.data_quality import METRIC_VIEW_DATA_QUALITY, data_quality_metric_view
 from ardoq_sync.canonical.exposure_and_assets import (
     ASSET_LIFECYCLE_STATE,
@@ -339,8 +339,10 @@ def canonical_metric_views(
                 "Stale Share",
             ),
         ),
-        filter=_CURRENT_ROW,
-        filter_columns=_CURRENT_COLUMNS,
+        # A security finding is an entity under its resource, many to a resource:
+        # counted here it would outnumber the estate whose health this measures.
+        filter=f"{_CURRENT_ROW} AND {not_a_finding_sql()}",
+        filter_columns=(*_CURRENT_COLUMNS, "entity_type"),
     )
     return (
         *(

@@ -33,12 +33,12 @@ from ardoq_sync.connectors.terraform_state import (
     WORKSPACE_TYPE,
 )
 from ardoq_sync.models import ResourceNode
-from ardoq_sync.sync.client import CrossWorkspaceLink
 from ardoq_sync.sync.link_reconciler import (
     CrossWorkspaceLinkReconciler,
     WorkspaceLinkPlan,
     plan_targets,
 )
+from ardoq_sync.sync.link_sets import CrossWorkspaceLink
 from ardoq_sync.sync.runtime_resources import (
     PROVIDER_SOURCES,
     RuntimeResourceIndex,
