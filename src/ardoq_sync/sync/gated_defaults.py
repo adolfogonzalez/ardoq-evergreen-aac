@@ -14,6 +14,7 @@ from typing import FrozenSet, Tuple
 
 from ardoq_sync.architecture.network_exposure_catalogue import NETWORK_EXPOSURE_ATTRIBUTES
 from ardoq_sync.architecture.scorecard_fields import ALL_ATTRIBUTES as SCORECARD_ATTRIBUTES
+from ardoq_sync.aws_iam_attributes import AWS_IAM_ATTRIBUTES
 from ardoq_sync.cmdb_first.attributes import (
     CMDB_FIRST_ATTRIBUTES,
 )
@@ -32,6 +33,7 @@ from ardoq_sync.kubernetes_attributes import KUBERNETES_CLUSTER_ATTRIBUTES
 from ardoq_sync.security_findings.catalog import ATTRIBUTES as SECURITY_FINDINGS_ATTRIBUTES
 from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_ARCHITECTURE_SCORECARD,
+    FF_CONNECTOR_AWS_IAM,
     FF_CONNECTOR_ENTRA_ID,
     FF_FEATURE_CLOUD_SECURITY_FINDINGS,
     FF_FEATURE_CMDB_FIRST,
@@ -59,6 +61,7 @@ GATED_DEFAULTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     (FF_FEATURE_CMDB_FIRST, CMDB_FIRST_ATTRIBUTES),
     (FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE, BUSINESS_ARCHITECTURE_ATTRIBUTES),
     (FF_CONNECTOR_ENTRA_ID, ENTRA_ATTRIBUTES),
+    (FF_CONNECTOR_AWS_IAM, AWS_IAM_ATTRIBUTES),
     (FF_FEATURE_CLOUD_SECURITY_FINDINGS, SECURITY_FINDINGS_ATTRIBUTES),
     (FF_FEATURE_NETWORK_EXPOSURE, NETWORK_EXPOSURE_ATTRIBUTES),
     (FF_CONNECTOR_ARCHITECTURE_SCORECARD, SCORECARD_ATTRIBUTES),

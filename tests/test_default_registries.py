@@ -31,6 +31,12 @@ from ardoq_sync.architecture.technology_products import (
     TechnologyProduct,
     technology_fields,
 )
+from ardoq_sync.aws_iam_attributes import (
+    AWS_IAM_ATTRIBUTE_FIELDS,
+    AWS_IAM_ATTRIBUTES,
+    AWS_IAM_TYPE_NAMES,
+    AWS_RUNS_AS_FIELDS,
+)
 from ardoq_sync.canonical.survivorship import COST_CENTER_KEYS, TBM_CARRIERS, TBM_FIELDS
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import (
@@ -57,6 +63,7 @@ from ardoq_sync.default_registries import (
 )
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.entra_attributes import ENTRA_ATTRIBUTE_FIELDS, ENTRA_ATTRIBUTES, ENTRA_TYPE_NAMES
+from ardoq_sync.identity_attributes import SHARED_IDENTITY_FIELDS
 from ardoq_sync.intel import enricher
 from ardoq_sync.kubernetes_attributes import CLUSTER_FIELD, KUBERNETES_ATTRIBUTE_FIELDS
 from ardoq_sync.models import (
@@ -74,6 +81,7 @@ from ardoq_sync.sync.gated_defaults import GATED_DEFAULTS, ardoq_settings, withh
 from ardoq_sync.sync.mapper import RESERVED_PAYLOAD_KEYS, SURVEY_ANSWER_FIELDS, ArdoqModelMapper
 from ardoq_sync.sync.runtime_resources import PROVIDER_SOURCES
 from ardoq_sync.utils.feature_flags import (
+    FF_CONNECTOR_AWS_IAM,
     FF_CONNECTOR_ENTRA_ID,
     FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
@@ -447,6 +455,9 @@ class DefaultTypeRegistryTest(unittest.TestCase):
                 "ardoq_sync.cmdb_first.attributes",
                 "ardoq_sync.declared_sources.definition",
                 "ardoq_sync.entra_attributes",
+                # What every identity source says alike, and AWS IAM's own (ADR 0054).
+                "ardoq_sync.identity_attributes",
+                "ardoq_sync.aws_iam_attributes",
                 # What the cloud security findings give the model, as data (ADR 0048).
                 "ardoq_sync.security_findings.catalog",
                 "ardoq_sync.architecture.network_exposure_catalogue",
@@ -732,6 +743,7 @@ class ServiceNowProductsTest(unittest.TestCase):
                 "data",
                 "kubernetes",
                 "vmware",
+                "aws_identity",
             },
         )
         shared: Set[str] = set()
@@ -740,7 +752,16 @@ class ServiceNowProductsTest(unittest.TestCase):
             self.assertIn(name, DEFAULT_ATTRIBUTE_REGISTRY)
             if len(owners) > 1:
                 shared.add(name)
-        self.assertEqual(shared, {"end_of_extended_support_date", "lifecycle_posture"})
+        # And what every identity source says alike is each one's (ADR 0054).
+        # A field one of them never writes is not that one's: IAM has no state
+        # that switches an identity off.
+        both = set(SHARED_IDENTITY_FIELDS) - {"identity_enabled"}
+        self.assertEqual(shared, {"end_of_extended_support_date", "lifecycle_posture", *both})
+        for name in both:
+            self.assertEqual(
+                default_registries.PRODUCT_ATTRIBUTES[name], ("identity", "aws_identity")
+            )
+        self.assertEqual(default_registries.PRODUCT_ATTRIBUTES["identity_enabled"], ("identity",))
         for name, owners in default_registries.PRODUCT_ATTRIBUTES.items():
             self.assertEqual(name.startswith("vr_"), owners == ("vr",), name)
         self.assertEqual(set(default_registries.PRODUCT_TYPE_NAMES), products)
@@ -761,7 +782,9 @@ class ServiceNowProductsTest(unittest.TestCase):
         ]
         self.assertEqual(
             sorted(owned),
-            sorted([*(csdm for csdm, _ in self.TYPES.values()), *ENTRA_TYPE_NAMES]),
+            sorted(
+                [*(csdm for csdm, _ in self.TYPES.values()), *ENTRA_TYPE_NAMES, *AWS_IAM_TYPE_NAMES]
+            ),
         )
         # A cloud's security findings are gated the same way (ADR 0048).
         self.assertEqual(
@@ -1061,18 +1084,80 @@ class RotationFieldsFollowTheFlagTest(unittest.TestCase):
             return mapper.owned_fields(settings) | mapper.default_owned_fields("EntraID", settings)
 
         self.assertLessEqual(fields, owned(full))
-        off = ardoq_settings(self.flags(without=FF_CONNECTOR_ENTRA_ID), full)
+        identity_sources = (FF_CONNECTOR_ENTRA_ID, FF_CONNECTOR_AWS_IAM)
+        others = {flag: True for flag, _ in GATED_DEFAULTS if flag not in identity_sources}
+        off = ardoq_settings(FakeFlags(**others), full)
         self.assertEqual(owned(off) & fields, set())
         self.assertEqual(set(off.attribute_registry.values()) & fields, set())
-        self.assertEqual(owned(full) - owned(off), fields)
+        only_entra = ardoq_settings(FakeFlags(**others, **{FF_CONNECTOR_ENTRA_ID: True}), full)
+        self.assertEqual(owned(only_entra) - owned(off), fields)
         self.assertEqual(owned(ardoq_settings(FakeFlags(), full)) & fields, set())
         on = ardoq_settings(FakeFlags(**{FF_CONNECTOR_ENTRA_ID: True}), full)
         self.assertLessEqual(fields, owned(on))
+        # ADR 0054: what every identity source says alike stays the sync's while
+        # another of them is on; only Entra ID's own fields are left alone.
+        shared = set(SHARED_IDENTITY_FIELDS.values())
+        self.assertLess(shared, fields)
+        without_entra = ardoq_settings(self.flags(without=FF_CONNECTOR_ENTRA_ID), full)
+        # But for the one field only Entra ID writes.
+        self.assertEqual(
+            set(without_entra.attribute_registry.values()) & fields, shared - {"Identity_Enabled"}
+        )
         # A field an operator maps an attribute to by hand stays theirs.
-        published = self.settings({"entra_ownership": "Identity_Owner_State"})
+        published = self.settings({"identity_ownership": "Identity_Owner_State"})
         kept = ardoq_settings(FakeFlags(), published)
-        self.assertEqual(kept.attribute_registry.get("entra_ownership"), "Identity_Owner_State")
+        self.assertEqual(kept.attribute_registry.get("identity_ownership"), "Identity_Owner_State")
         self.assertIn("Identity_Owner_State", owned(kept))
+
+    def test_with_the_aws_iam_source_off_its_fields_are_none_of_the_syncs(self) -> None:
+        # ADR 0054: an AWS_IAM_* field, the Identity_* fields and Runs_As_Identity
+        # are left alone until the source is switched on.
+        self.assertIn((FF_CONNECTOR_AWS_IAM, AWS_IAM_ATTRIBUTES), GATED_DEFAULTS)
+        self.assertEqual(set(AWS_IAM_ATTRIBUTES), {*AWS_IAM_ATTRIBUTE_FIELDS, *AWS_RUNS_AS_FIELDS})
+        fields = {*AWS_IAM_ATTRIBUTE_FIELDS.values(), *AWS_RUNS_AS_FIELDS.values()}
+        self.assertEqual(len(fields), 28)
+        # Every shared field but the one IAM never writes.
+        self.assertNotIn("Identity_Enabled", fields)
+        shared = set(SHARED_IDENTITY_FIELDS.values()) - {"Identity_Enabled"}
+        self.assertLess(shared, fields)
+        for name, field in {**AWS_IAM_ATTRIBUTE_FIELDS, **AWS_RUNS_AS_FIELDS}.items():
+            self.assertEqual(DEFAULT_ATTRIBUTE_REGISTRY[name], field)
+
+        def owned(settings: EngineSettings) -> Set[str]:
+            mapper = ArdoqModelMapper
+            return (
+                mapper.owned_fields(settings)
+                | mapper.default_owned_fields("AwsIam", settings)
+                | mapper.default_owned_fields("AWS", settings)
+            )
+
+        full = self.settings({})
+        self.assertLessEqual(fields, owned(full))
+        # With Entra ID on, the shared fields stay; the rest go.
+        off = ardoq_settings(self.flags(without=FF_CONNECTOR_AWS_IAM), full)
+        self.assertEqual(set(off.attribute_registry.values()) & fields, shared)
+        self.assertEqual(owned(full) - owned(off), fields - shared)
+        # With no identity source on, none is the sync's.
+        none = ardoq_settings(FakeFlags(), full)
+        self.assertEqual(owned(none) & fields, set())
+        self.assertEqual(set(none.attribute_registry.values()) & fields, set())
+        on = ardoq_settings(FakeFlags(**{FF_CONNECTOR_AWS_IAM: True}), full)
+        self.assertLessEqual(fields, owned(on))
+        self.assertEqual(
+            set(on.attribute_registry.values()) & set(ENTRA_ATTRIBUTE_FIELDS.values()), shared
+        )
+
+    def test_the_aws_iam_types_are_registered_and_none_is_judged_for_a_dog_tag(self) -> None:
+        self.assertEqual(
+            {key: name for key, name in DEFAULT_TYPE_REGISTRY.items() if key.startswith("AwsIam_")},
+            {
+                "AwsIam_AwsIamAccount_0": "Identity Tenant",
+                "AwsIam_AwsIamRole_1": "IAM Role",
+                "AwsIam_AwsIamUser_1": "IAM User",
+            },
+        )
+        # A role AWS manages is not the account's to tag: ownership is a field, not a rule.
+        self.assertEqual(default_registries.DOG_TAGGED_TYPES["AwsIam"], frozenset())
 
     def test_with_the_flag_on_the_settings_are_unchanged(self) -> None:
         full = self.settings({})

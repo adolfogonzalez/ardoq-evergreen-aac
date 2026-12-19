@@ -140,6 +140,7 @@ class TestThreatEngineLinks(ConfigSandbox):
         with patch("ardoq_sync.sync.manager_trees.ModelAligner") as aligner_cls:
             aligner_cls.return_value.align_workspace.return_value = None
             aligner_cls.return_value.last_withheld = []
+            aligner_cls.return_value.last_spared = []
             aligner_cls.return_value.last_push_succeeded = False
             mgr.trees.push_model_trees()
             self.assertEqual(mgr.state.threat_matches, {})
@@ -391,6 +392,7 @@ class TestThreatIntelOrphans(ConfigSandbox):
         with patch("ardoq_sync.sync.manager_trees.ModelAligner") as aligner_cls:
             aligner_cls.return_value.align_workspace.return_value = {}
             aligner_cls.return_value.last_withheld = []
+            aligner_cls.return_value.last_spared = []
             mgr.run()
         return aligner_cls.return_value.align_workspace.call_args.args[5]
 

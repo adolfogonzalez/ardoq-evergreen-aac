@@ -5,8 +5,9 @@ from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 
 from ardoq_sync.architecture.c4 import MAX_RUNTIME_PROPERTY_CHARS
 from ardoq_sync.architecture.product_capabilities import CAPABILITIES_FIELD
+from ardoq_sync.aws_iam_attributes import RUNS_AS_ATTRIBUTE
 from ardoq_sync.config import Config
-from ardoq_sync.connectors import active_placement, network_exposure
+from ardoq_sync.connectors import active_placement, aws_iam_identity, network_exposure
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.managed_clusters import CONTROL_PLANE_FIELD, aws_control_plane
 from ardoq_sync.connectors.network_exposure_sources import (
@@ -15,6 +16,7 @@ from ardoq_sync.connectors.network_exposure_sources import (
     aws_leaves,
 )
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.identity_attributes import NOT_REPORTED
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.security_findings import readers as findings_readers
 from ardoq_sync.security_findings.attach import FindingsReader, findings_on, with_findings
@@ -22,10 +24,11 @@ from ardoq_sync.utils.dog_tag import normalize_tags, stamp_dog_tag_fields
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_AWS,
+    FF_CONNECTOR_AWS_IAM,
     FF_FEATURE_AWS_AI_DISCOVERY,
     FF_FEATURE_KUBERNETES_CLOUD_LINKS,
 )
-from ardoq_sync.utils.json_types import is_json_object
+from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.optional_imports import optional
 from ardoq_sync.utils.security import sanitize_for_log
 
@@ -91,6 +94,31 @@ DETAIL_READ_TYPES = frozenset(
         *MANAGED_KUBERNETES_TYPES,
     }
 )
+# With the IAM source on, each instance says the instance profile it runs as
+# (ADR 0054). Cloud Control's listing is not known to return it, and its read
+# of one instance needs eight permissions of EC2 and Systems Manager and one
+# request an instance. EC2's own DescribeInstances names every instance's
+# profile a page of a thousand at a time, with the one permission the listing
+# already needs. An instance it does not answer for keeps the properties it
+# was listed with and says its identity is not reported: a role is then never
+# said to run nothing.
+INSTANCE_TYPE = "AWS::EC2::Instance"
+INSTANCE_RESOURCE_TYPE = "AWS-EC2-Instance"
+# Where a listed instance holds the profile DescribeInstances named, beside
+# its properties and not among them, so that they stay as Cloud Control gave them.
+RUNS_AS_KEY = "RunsAs"
+# DescribeInstances' largest page (MaxResults), and the pages read of one
+# region: an instance beyond them says its identity is not reported.
+INSTANCE_PAGE_SIZE = 1000
+MAX_INSTANCE_PAGES = 100
+# What a client this module gives explicit bounds waits for, and how often it
+# asks again: the EC2 client above, and the IAM source's clients. The Cloud
+# Control clients keep the SDK's own bounds: a minute to connect, a minute to
+# read and five attempts in its legacy retry mode.
+CONNECT_TIMEOUT_SECONDS = 10
+READ_TIMEOUT_SECONDS = 60
+MAX_ATTEMPTS = 4
+RETRY_MODE = "standard"
 # The properties a resource's display name is read from, in order. A queue's
 # identifier is its URL and a service's is its ARN with its cluster, so each is
 # named by its own name property; a type with none is named by its identifier.
@@ -156,7 +184,34 @@ def comparable_properties(properties: Mapping[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _error_code(error: BaseException) -> str:
+def client_settings() -> Dict[str, Any]:
+    """Explicit timeouts and bounded retries, as the arguments of the SDK's
+    ``Config``."""
+    return {
+        "connect_timeout": CONNECT_TIMEOUT_SECONDS,
+        "read_timeout": READ_TIMEOUT_SECONDS,
+        "retries": {"max_attempts": MAX_ATTEMPTS, "mode": RETRY_MODE},
+    }
+
+
+def sdk_session(active: EngineSettings) -> Optional[Tuple[Any, str]]:
+    """The SDK session every AWS source signs in with, and its region: the
+    configured access key, in ``AWS_REGION`` or the default region. None when the
+    SDK is not installed or no key is configured."""
+    access_key = active.get("AWS_ACCESS_KEY_ID")
+    secret_key = active.get("AWS_SECRET_ACCESS_KEY")
+    if boto3 is None or not access_key or not secret_key:
+        return None
+    region = active.get("AWS_REGION", DEFAULT_AWS_REGION) or DEFAULT_AWS_REGION
+    session = boto3.Session(
+        aws_access_key_id=access_key,
+        aws_secret_access_key=secret_key,
+        region_name=region,
+    )
+    return session, region
+
+
+def error_code(error: BaseException) -> str:
     """The AWS error code of an SDK client error; "" for any other exception."""
     response: object = getattr(error, "response", None)
     details = response.get("Error") if is_json_object(response) else None
@@ -167,8 +222,44 @@ def _error_code(error: BaseException) -> str:
 def _not_readable(error: BaseException) -> bool:
     """Whether ``error`` says the type cannot be listed at all, by this role or in
     this region, and not that this one listing failed."""
-    code = _error_code(error)
+    code = error_code(error)
     return code in TYPE_NOT_READABLE or (code == HANDLER_FAILED and NOT_AUTHORIZED in str(error))
+
+
+def _page_profiles(page: object) -> Dict[str, str]:
+    """The instance profile of each instance on one page of DescribeInstances,
+    by the instance's ID: the profile's ARN, empty for an instance without one."""
+    profiles: Dict[str, str] = {}
+    reservations: object = page.get("Reservations") if is_json_object(page) else None
+    for reservation in reservations if is_json_array(reservations) else ():
+        instances: object = reservation.get("Instances") if is_json_object(reservation) else None
+        for instance in instances if is_json_array(instances) else ():
+            identifier: object = instance.get("InstanceId") if is_json_object(instance) else None
+            if not is_json_object(instance) or not isinstance(identifier, str):
+                continue
+            if "IamInstanceProfile" not in instance:
+                profiles[identifier] = ""
+                continue
+            profile: object = instance["IamInstanceProfile"]
+            named: object = profile.get("Arn") if is_json_object(profile) else None
+            # A profile that names no ARN is one that could not be read.
+            profiles[identifier] = (
+                aws_iam_identity.runs_as(INSTANCE_RESOURCE_TYPE, {"IamInstanceProfile": named})
+                or NOT_REPORTED
+            )
+    return profiles
+
+
+def instance_runs_as(resource: Mapping[str, Any]) -> str:
+    """What a listed instance runs as: the profile EC2 named for it, empty when
+    EC2 says it has none; else the profile its listed properties name; else
+    ``Not reported``, since nothing then says it has none."""
+    read: object = resource.get(RUNS_AS_KEY)
+    if isinstance(read, str):
+        return read
+    properties: object = resource.get("Properties")
+    held = properties if is_json_object(properties) else {}
+    return aws_iam_identity.runs_as(INSTANCE_RESOURCE_TYPE, held) or NOT_REPORTED
 
 
 class AWSConnector(SourceConnector, FindingsReader):
@@ -193,10 +284,17 @@ class AWSConnector(SourceConnector, FindingsReader):
         self._additional_clients: Dict[str, Any] = {
             name: extra for name, extra in (additional_clients or {}).items() if name != region
         }
+        # EC2's own client of each region read, built only with the IAM source
+        # on: it names the instance profile each instance runs as (ADR 0054).
+        self.instance_clients: Dict[str, Any] = {}
 
     def close(self) -> None:
         try:
-            for client in (self.client, *self._additional_clients.values()):
+            for client in (
+                self.client,
+                *self._additional_clients.values(),
+                *self.instance_clients.values(),
+            ):
                 close_client = getattr(client, "close", None)
                 if callable(close_client):
                     close_client()
@@ -217,17 +315,10 @@ class AWSConnector(SourceConnector, FindingsReader):
                 "The AWS connector is on but boto3 is not installed - skipping."
             )
             return None
-        access_key = active.get("AWS_ACCESS_KEY_ID")
-        secret_key = active.get("AWS_SECRET_ACCESS_KEY")
-        if not access_key or not secret_key:
+        signed_in = sdk_session(active)
+        if signed_in is None:
             return None
-
-        region = active.get("AWS_REGION", DEFAULT_AWS_REGION) or DEFAULT_AWS_REGION
-        boto_session = boto3.Session(
-            aws_access_key_id=access_key,
-            aws_secret_access_key=secret_key,
-            region_name=region,
-        )
+        boto_session, region = signed_in
         connector = cls(
             boto_session.client("cloudcontrol"),
             region,
@@ -239,6 +330,12 @@ class AWSConnector(SourceConnector, FindingsReader):
                 if name != region
             },
         )
+        if connector.identities_on():
+            config = boto3.session.Config(**client_settings())
+            connector.instance_clients = {
+                name: boto_session.client("ec2", region_name=name, config=config)
+                for name in dict.fromkeys((region, *active.aws_additional_regions))
+            }
         if findings_on(flags):
             # Security Hub answers for one region, as Cloud Control does (ADR 0048).
             connector.security_findings_client = {
@@ -257,8 +354,11 @@ class AWSConnector(SourceConnector, FindingsReader):
         ai_on = self._flags is not None and bool(
             self._flags.is_enabled(FF_FEATURE_AWS_AI_DISCOVERY, default=False)
         )
-        clusters_on = self._flags is not None and bool(
-            self._flags.is_enabled(FF_FEATURE_KUBERNETES_CLOUD_LINKS, default=False)
+        # A cluster names the role it runs as, so the IAM source needs the
+        # clusters as the Kubernetes links do (ADR 0052, ADR 0054).
+        clusters_on = self._flags is not None and (
+            bool(self._flags.is_enabled(FF_FEATURE_KUBERNETES_CLOUD_LINKS, default=False))
+            or self.identities_on()
         )
         return (
             *TARGET_RESOURCE_TYPES,
@@ -266,6 +366,21 @@ class AWSConnector(SourceConnector, FindingsReader):
             *(MANAGED_KUBERNETES_TYPES if clusters_on else ()),
             *(AWS_EXPOSURE_TYPES if self.exposure_on() else ()),
         )
+
+    def identities_on(self) -> bool:
+        """Whether the IAM source reads this account, so that a resource names
+        the identity it runs as (ADR 0054): its flag is on and the workspace of
+        the identities is set, which is when that source is made. The flag
+        alone, with no workspace, leaves this tree as it is without it."""
+        return (
+            self._flags is not None
+            and bool(self._flags.is_enabled(FF_CONNECTOR_AWS_IAM, default=False))
+            and bool(self.settings.identity_ardoq_workspace_id)
+        )
+
+    def _reads_details(self, type_name: str) -> bool:
+        """Whether each resource of a type is read again by its identifier."""
+        return type_name in DETAIL_READ_TYPES or type_name in AWS_EXPOSURE_DETAIL_TYPES
 
     def fetch_data(self) -> List[Dict[str, Any]]:
         if self.client is None:
@@ -288,6 +403,8 @@ class AWSConnector(SourceConnector, FindingsReader):
                 results.append({**item, REGION_KEY: region})
         if repeated:
             self._log.info("Skipped %d AWS buckets an earlier region listed.", repeated)
+        if self.identities_on():
+            self._name_instance_profiles(results)
         self._log.info("Fetched %d AWS resources.", len(results))
         return results
 
@@ -310,7 +427,7 @@ class AWSConnector(SourceConnector, FindingsReader):
         for type_name in self.resource_types():
             try:
                 listed = self._list_type(client, type_name)
-                if type_name in DETAIL_READ_TYPES or type_name in AWS_EXPOSURE_DETAIL_TYPES:
+                if self._reads_details(type_name):
                     listed = self._with_details(client, type_name, listed)
                 results.extend(listed)
             except APIError:
@@ -335,6 +452,62 @@ class AWSConnector(SourceConnector, FindingsReader):
                     f"{sanitize_for_log(e)}"
                 ) from e
         return results
+
+    def _name_instance_profiles(self, results: List[Dict[str, Any]]) -> None:
+        """Gives each listed instance, under ``RUNS_AS_KEY``, the instance
+        profile EC2 names for it; empty for an instance that has none. An
+        instance EC2 did not answer for is left without the key, and one
+        warning counts those that then name no identity at all."""
+        by_region: Dict[str, List[Dict[str, Any]]] = {}
+        for item in results:
+            if item.get("TypeName") == INSTANCE_TYPE:
+                by_region.setdefault(str(item.get(REGION_KEY) or self.region), []).append(item)
+        unreported = 0
+        for region, instances in by_region.items():
+            profiles = self._instance_profiles(region)
+            for item in instances:
+                identifier = item.get("Identifier")
+                if isinstance(identifier, str) and identifier in profiles:
+                    item[RUNS_AS_KEY] = profiles[identifier]
+                unreported += instance_runs_as(item) == NOT_REPORTED
+        if unreported:
+            self._log.warning(
+                "The instance profile of %d AWS EC2 instance(s) was not read: the identity "
+                "each runs as is not reported, and no IAM role's links are removed this run.",
+                unreported,
+            )
+
+    def _instance_profiles(self, region: str) -> Dict[str, str]:
+        """The instance profile of each instance of ``region``, by the
+        instance's ID, as EC2's DescribeInstances names it; empty for an
+        instance with none. A read that fails, or has more pages than are
+        read, answers for the instances it returned and no other: it never
+        fails the source, whose inventory does not depend on it."""
+        client = self.instance_clients.get(region)
+        profiles: Dict[str, str] = {}
+        if client is None:
+            return profiles
+        try:
+            pages = client.get_paginator("describe_instances").paginate(
+                PaginationConfig={"PageSize": INSTANCE_PAGE_SIZE}
+            )
+            for page_count, page in enumerate(pages, 1):
+                if page_count > MAX_INSTANCE_PAGES:
+                    self._log.warning(
+                        "More than %d pages of EC2 instances in %s: the rest are not read.",
+                        MAX_INSTANCE_PAGES,
+                        sanitize_for_log(region),
+                    )
+                    break
+                profiles.update(_page_profiles(page))
+        except Exception as e:
+            # The SDK's code alone: its message names the caller and the account.
+            self._log.warning(
+                "EC2 instance profiles could not be read in %s: %s",
+                sanitize_for_log(region),
+                sanitize_for_log(error_code(e) or type(e).__name__),
+            )
+        return profiles
 
     def _list_type(self, client: Any, type_name: str) -> List[Dict[str, Any]]:
         """Every resource of ``type_name`` as Cloud Control lists it."""
@@ -405,7 +578,7 @@ class AWSConnector(SourceConnector, FindingsReader):
         try:
             response: object = client.get_resource(TypeName=type_name, Identifier=identifier)
         except Exception as e:
-            if _error_code(e) == RESOURCE_NOT_FOUND:
+            if error_code(e) == RESOURCE_NOT_FOUND:
                 # Deleted since the list: kept as listed, and gone from the next run.
                 return resource
             raise
@@ -493,6 +666,8 @@ class AWSConnector(SourceConnector, FindingsReader):
         # distribution is not of this region: an entry point nobody listed may
         # front any resource, so none is closed for want of a public address.
         exposure.entry_points_unread()
+        # With the IAM source on, a resource names the identity it runs as (ADR 0054).
+        identities = self.identities_on()
         replicas = (
             active_placement.aws_replicas(r.get("Properties") or {} for r in data)
             if placement
@@ -560,6 +735,13 @@ class AWSConnector(SourceConnector, FindingsReader):
                 if held:
                     extra[CONTROL_PLANE_FIELD] = held
             stamp_dog_tag_fields(extra, extra["tags"])
+            runs_as = ""
+            if identities and rtype == INSTANCE_RESOURCE_TYPE:
+                runs_as = instance_runs_as(resource)
+            elif identities:
+                runs_as = aws_iam_identity.runs_as(rtype, props)
+            if runs_as:
+                extra[RUNS_AS_ATTRIBUTE] = runs_as
             if placement:
                 # Read here, before the nested properties are dropped; the region
                 # reaches the field a location does.

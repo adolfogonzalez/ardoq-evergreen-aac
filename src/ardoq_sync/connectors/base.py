@@ -1,6 +1,6 @@
 import logging
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, FrozenSet, List, Optional
 
 from ardoq_sync.config import Config
 from ardoq_sync.engine_settings import EngineSettings
@@ -37,6 +37,14 @@ class SourceConnector(ABC):
         # The client of the cloud's findings service, where a connector builds one
         # beside its own (ADR 0048).
         self.security_findings_client: Any = None
+        # The resource types the latest tree could not read (a listing the reader
+        # was refused). A component of one of them that the tree lacks is not
+        # gone: it is neither marked as an orphan nor deleted.
+        self.unread_resource_types: FrozenSet[str] = frozenset()
+        # The resource types whose listing is optional: the run keeps the last
+        # whole read of each, and carries it into the tree, marked as not read,
+        # while the listing stays refused (sync/unread_kinds.py).
+        self.optional_resource_types: FrozenSet[str] = frozenset()
         self._log = logging.getLogger(f"{type(self).__module__}.{type(self).__name__}")
 
     @abstractmethod

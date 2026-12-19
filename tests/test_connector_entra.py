@@ -26,6 +26,7 @@ from ardoq_sync.utils.exceptions import APIError, ConfigurationError
 from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_ENTRA_ID,
     FF_FEATURE_ENTRA_SIGN_IN_ACTIVITY,
+    FF_FEATURE_IDENTITY_HIDE_NAMES,
 )
 
 GRAPH = DEFAULT_GRAPH_BASE_URL
@@ -659,7 +660,7 @@ class TestCredentials(unittest.TestCase):
     def test_an_identity_without_credentials_says_so(self) -> None:
         self.assertEqual(
             self.fields(),
-            {"entra_credential_count": 0, "entra_credential_status": "No credentials"},
+            {"identity_credential_count": 0, "identity_credential_status": "No credentials"},
         )
 
     def test_the_next_expiry_decides_the_standing(self) -> None:
@@ -671,28 +672,28 @@ class TestCredentials(unittest.TestCase):
         for expires, status, day in cases:
             with self.subTest(expires=expires):
                 fields = self.fields(secret(KEY_1, expires))
-                self.assertEqual(fields["entra_credential_status"], status)
-                self.assertEqual(fields["entra_credential_expires"], day)
+                self.assertEqual(fields["identity_credential_status"], status)
+                self.assertEqual(fields["identity_credential_expires"], day)
 
     def test_a_lapsed_credential_beside_a_live_one_is_counted_not_alarmed(self) -> None:
         fields = self.fields(
             secret(KEY_1, "2026-01-01T00:00:00Z"), secret(KEY_2, "2027-09-01T00:00:00Z")
         )
-        self.assertEqual(fields["entra_credential_status"], "Valid")
-        self.assertEqual(fields["entra_expired_credentials"], 1)
-        self.assertEqual(fields["entra_credential_expires"], "2027-09-01")
+        self.assertEqual(fields["identity_credential_status"], "Valid")
+        self.assertEqual(fields["identity_expired_credentials"], 1)
+        self.assertEqual(fields["identity_credential_expires"], "2027-09-01")
         both_lapsed = self.fields(
             secret(KEY_1, "2026-01-01T00:00:00Z"), secret(KEY_2, "2026-02-01T00:00:00Z")
         )
-        self.assertEqual(both_lapsed["entra_credential_expires"], "2026-02-01")
-        self.assertEqual(both_lapsed["entra_credential_status"], "Expired")
+        self.assertEqual(both_lapsed["identity_credential_expires"], "2026-02-01")
+        self.assertEqual(both_lapsed["identity_credential_status"], "Expired")
 
     def test_a_credential_with_no_end_date_is_valid_and_dated_never(self) -> None:
         fields = self.fields(secret(KEY_1, None), certificates=(certificate(CERT_1, "bad"),))
-        self.assertEqual(fields["entra_credential_status"], "Valid")
-        self.assertNotIn("entra_credential_expires", fields)
+        self.assertEqual(fields["identity_credential_status"], "Valid")
+        self.assertNotIn("identity_credential_expires", fields)
         self.assertEqual(
-            fields["entra_credentials"],
+            fields["identity_credentials"],
             [f"certificate {CERT_1} expires never", f"secret {KEY_1} expires never"],
         )
 
@@ -702,7 +703,7 @@ class TestCredentials(unittest.TestCase):
             certificates=(certificate(CERT_1, "2027-03-16T00:00:00Z"),),
         )
         self.assertEqual(
-            fields["entra_credentials"],
+            fields["identity_credentials"],
             [f"certificate {CERT_1} expires 2027-03-16", f"secret {KEY_1} expires 2027-01-01"],
         )
         kept = json.dumps(fields)
@@ -717,10 +718,10 @@ class TestCredentials(unittest.TestCase):
             with self.subTest(key_id=key_id):
                 record = {**secret(KEY_1, "2027-01-01T00:00:00Z"), "keyId": key_id}
                 fields = self.fields(record)
-                self.assertEqual(fields["entra_credentials"], ["secret expires 2027-01-01"])
-                self.assertEqual(fields["entra_credential_count"], 1)
+                self.assertEqual(fields["identity_credentials"], ["secret expires 2027-01-01"])
+                self.assertEqual(fields["identity_credential_count"], 1)
         upper = self.fields(secret(KEY_1.upper(), None))
-        self.assertEqual(upper["entra_credentials"], [f"secret {KEY_1} expires never"])
+        self.assertEqual(upper["identity_credentials"], [f"secret {KEY_1} expires never"])
 
 
 class TestFacts(unittest.TestCase):
@@ -731,13 +732,13 @@ class TestFacts(unittest.TestCase):
         ]
         self.assertEqual(
             identity.owner_fields(owners),
-            {"entra_owner_count": 2, "entra_ownership": "Owned", "entra_owners": ["Ada Byron"]},
+            {"entra_owner_count": 2, "identity_ownership": "Owned", "entra_owners": ["Ada Byron"]},
         )
         self.assertEqual(
-            identity.owner_fields([]), {"entra_owner_count": 0, "entra_ownership": "No owner"}
+            identity.owner_fields([]), {"entra_owner_count": 0, "identity_ownership": "No owner"}
         )
         # Owners that were not returned are not no owners.
-        self.assertEqual(identity.owner_fields(None), {"entra_ownership": "Not reported"})
+        self.assertEqual(identity.owner_fields(None), {"identity_ownership": "Not reported"})
 
     def test_a_permission_that_writes_is_high_unless_it_is_one_user_s(self) -> None:
         def high(value: str, kind: str) -> bool:
@@ -784,9 +785,9 @@ class TestFacts(unittest.TestCase):
                 identity.AzureRole(OWNER_ROLE, "Owner", "/subscriptions/0000/resourceGroups/rg"),
             ],
         )
-        self.assertEqual(fields["entra_privilege"], "High privilege")
+        self.assertEqual(fields["identity_privilege"], "High privilege")
         self.assertEqual(
-            fields["entra_high_privilege"],
+            fields["identity_high_privilege"],
             [
                 "Azure role: Owner on /subscriptions/0000",
                 "Directory role: Global Administrator",
@@ -796,16 +797,18 @@ class TestFacts(unittest.TestCase):
         self.assertEqual(
             fields["entra_directory_roles"], ["Directory Readers on /au-1", "Global Administrator"]
         )
-        self.assertEqual(fields["entra_permission_count"], 1)
+        self.assertEqual(fields["identity_permission_count"], 1)
         standard = identity.privilege_fields([], [readers], [])
-        self.assertEqual(standard["entra_privilege"], "Standard")
+        self.assertEqual(standard["identity_privilege"], "Standard")
         self.assertNotIn("entra_azure_roles", standard)
-        self.assertEqual(identity.privilege_fields([], [], [])["entra_privilege"], "No permissions")
+        self.assertEqual(
+            identity.privilege_fields([], [], [])["identity_privilege"], "No permissions"
+        )
         asked = identity.privilege_fields([write], None, None, requested_only=True)
-        self.assertEqual(asked["entra_privilege"], "High privilege requested")
+        self.assertEqual(asked["identity_privilege"], "High privilege requested")
         # An app registration holds no roles, so none are missing from it.
         nothing = identity.privilege_fields([], None, None, requested_only=True)
-        self.assertEqual(nothing["entra_privilege"], "No permissions")
+        self.assertEqual(nothing["identity_privilege"], "No permissions")
 
     def test_roles_that_could_not_be_read_are_not_roles_that_are_not_held(self) -> None:
         read = identity.Permission("Microsoft Graph", "sp", "User.Read.All", identity.APPLICATION)
@@ -821,16 +824,16 @@ class TestFacts(unittest.TestCase):
         for directory, azure in unread:
             with self.subTest(directory=directory, azure=azure):
                 fields = identity.privilege_fields
-                self.assertEqual(fields([], directory, azure)["entra_privilege"], "Not reported")
+                self.assertEqual(fields([], directory, azure)["identity_privilege"], "Not reported")
                 self.assertEqual(
-                    fields([read], directory, azure)["entra_privilege"], "Not reported"
+                    fields([read], directory, azure)["identity_privilege"], "Not reported"
                 )
                 # What was found and is high is high, whatever else is unknown.
                 self.assertEqual(
-                    fields([write], directory, azure)["entra_privilege"], "High privilege"
+                    fields([write], directory, azure)["identity_privilege"], "High privilege"
                 )
         self.assertEqual(
-            identity.privilege_fields([], None, [owner])["entra_privilege"], "High privilege"
+            identity.privilege_fields([], None, [owner])["identity_privilege"], "High privilege"
         )
 
     def test_a_directory_role_is_classed_by_its_id_never_by_its_name(self) -> None:
@@ -848,9 +851,9 @@ class TestFacts(unittest.TestCase):
         self.assertEqual(len(roles.PRIVILEGED_DIRECTORY_ROLE_IDS), 38)
         unnamed = identity.DirectoryRole(GLOBAL_ADMINISTRATOR, GLOBAL_ADMINISTRATOR)
         fields = identity.privilege_fields([], [unnamed], [])
-        self.assertEqual(fields["entra_privilege"], "High privilege")
+        self.assertEqual(fields["identity_privilege"], "High privilege")
         self.assertEqual(
-            fields["entra_high_privilege"], [f"Directory role: {GLOBAL_ADMINISTRATOR}"]
+            fields["identity_high_privilege"], [f"Directory role: {GLOBAL_ADMINISTRATOR}"]
         )
 
     def test_an_azure_role_is_classed_by_its_id_and_broad_only_over_a_subscription(self) -> None:
@@ -874,7 +877,7 @@ class TestFacts(unittest.TestCase):
         unnamed = identity.AzureRole(OWNER_ROLE, "", "/subscriptions/0000")
         self.assertEqual(unnamed.text, f"{OWNER_ROLE} on /subscriptions/0000")
         fields = identity.privilege_fields([], [], [unnamed])
-        self.assertEqual(fields["entra_privilege"], "High privilege")
+        self.assertEqual(fields["identity_privilege"], "High privilege")
 
     def test_permissions_that_manage_impersonate_or_export_are_high(self) -> None:
         def high(value: str) -> bool:
@@ -944,8 +947,8 @@ class TestFacts(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertTrue(permission(value).broad_read)
                 fields = identity.privilege_fields([permission(value)], [], [])
-                self.assertEqual(fields["entra_privilege"], "Broad read")
-                self.assertNotIn("entra_high_privilege", fields)
+                self.assertEqual(fields["identity_privilege"], "Broad read")
+                self.assertNotIn("identity_high_privilege", fields)
         # A user bounds a delegated read; a permission to what is selected is narrow.
         self.assertFalse(permission("Mail.Read", identity.DELEGATED_ALL).broad_read)
         self.assertFalse(permission("Sites.Selected").broad_read)
@@ -953,18 +956,18 @@ class TestFacts(unittest.TestCase):
         delegated = identity.privilege_fields(
             [permission("Mail.Read", identity.DELEGATED_ALL)], [], []
         )
-        self.assertEqual(delegated["entra_privilege"], "Standard")
+        self.assertEqual(delegated["identity_privilege"], "Standard")
         asked = identity.privilege_fields(
             [permission("Files.Read.All", identity.REQUESTED_APPLICATION)],
             None,
             None,
             requested_only=True,
         )
-        self.assertEqual(asked["entra_privilege"], "Broad read requested")
+        self.assertEqual(asked["identity_privilege"], "Broad read requested")
         both = identity.privilege_fields(
             [permission("Mail.Read"), permission("Mail.ReadWrite")], [], []
         )
-        self.assertEqual(both["entra_privilege"], "High privilege")
+        self.assertEqual(both["identity_privilege"], "High privilege")
 
     def test_a_permission_the_resource_does_not_define_is_not_reported(self) -> None:
         resources = identity.Resources.of([GRAPH_SP])
@@ -978,8 +981,10 @@ class TestFacts(unittest.TestCase):
         granted = identity.granted_permissions(held, [], resources)
         self.assertEqual([(p.value, p.defined, p.high) for p in granted], [(unknown, False, False)])
         fields = identity.privilege_fields(granted, [], [])
-        self.assertEqual(fields["entra_privilege"], "Not reported")
-        self.assertEqual(fields["entra_permissions"], [f"Microsoft Graph: {unknown} (application)"])
+        self.assertEqual(fields["identity_privilege"], "Not reported")
+        self.assertEqual(
+            fields["identity_permissions"], [f"Microsoft Graph: {unknown} (application)"]
+        )
         application = {
             "requiredResourceAccess": [
                 {"resourceAppId": GRAPH_APP_ID, "resourceAccess": [{"id": unknown, "type": "Role"}]}
@@ -987,7 +992,7 @@ class TestFacts(unittest.TestCase):
         }
         asked = identity.requested_permissions(application, resources)
         self.assertEqual(
-            identity.privilege_fields(asked, None, None, requested_only=True)["entra_privilege"],
+            identity.privilege_fields(asked, None, None, requested_only=True)["identity_privilege"],
             "Not reported",
         )
         # Something found that is high is high, whatever else is unknown.
@@ -995,7 +1000,7 @@ class TestFacts(unittest.TestCase):
             "Microsoft Graph", "sp-graph", "User.ReadWrite.All", "application"
         )
         self.assertEqual(
-            identity.privilege_fields([*granted, write], [], [])["entra_privilege"],
+            identity.privilege_fields([*granted, write], [], [])["identity_privilege"],
             "High privilege",
         )
         # The role every resource has when it defines none is defined.
@@ -1013,19 +1018,19 @@ class TestFacts(unittest.TestCase):
         reader_role = identity.AzureRole(READER_ROLE, "Reader", "/subscriptions/0000")
         owner = identity.AzureRole(OWNER_ROLE, "Owner", "/subscriptions/0000")
         partial = identity.privilege_fields([], [], [reader_role], whole=False)
-        self.assertEqual(partial["entra_privilege"], "Not reported")
+        self.assertEqual(partial["identity_privilege"], "Not reported")
         self.assertEqual(partial["entra_azure_roles"], ["Reader on /subscriptions/0000"])
         self.assertEqual(
-            identity.privilege_fields([], [], [], whole=False)["entra_privilege"], "Not reported"
+            identity.privilege_fields([], [], [], whole=False)["identity_privilege"], "Not reported"
         )
         self.assertEqual(
-            identity.privilege_fields([], [], [owner], whole=False)["entra_privilege"],
+            identity.privilege_fields([], [], [owner], whole=False)["identity_privilege"],
             "High privilege",
         )
         # An app registration holds no roles, so none of its are unread.
         self.assertEqual(
             identity.privilege_fields([], None, None, requested_only=True, whole=False)[
-                "entra_privilege"
+                "identity_privilege"
             ],
             "No permissions",
         )
@@ -1035,10 +1040,10 @@ class TestFacts(unittest.TestCase):
         )
         unknown_directory = identity.DirectoryRole("custom-9", "custom-9", defined=False)
         self.assertEqual(
-            identity.privilege_fields([], [], [unknown_azure])["entra_privilege"], "Not reported"
+            identity.privilege_fields([], [], [unknown_azure])["identity_privilege"], "Not reported"
         )
         self.assertEqual(
-            identity.privilege_fields([], [unknown_directory], [])["entra_privilege"],
+            identity.privilege_fields([], [unknown_directory], [])["identity_privilege"],
             "Not reported",
         )
 
@@ -1052,8 +1057,8 @@ class TestFacts(unittest.TestCase):
                 role = identity.DirectoryRole(role_id, name)
                 self.assertTrue(role.privileged)
                 fields = identity.privilege_fields([], [role], [])
-                self.assertEqual(fields["entra_privilege"], "High privilege")
-                self.assertEqual(fields["entra_high_privilege"], [f"Directory role: {name}"])
+                self.assertEqual(fields["identity_privilege"], "High privilege")
+                self.assertEqual(fields["identity_high_privilege"], [f"Directory role: {name}"])
         self.assertEqual(
             roles.SYNCHRONISATION_DIRECTORY_ROLE_IDS, frozenset({SYNC_ACCOUNTS, ON_PREMISES_SYNC})
         )
@@ -1092,7 +1097,7 @@ class TestFacts(unittest.TestCase):
         self.assertFalse(azure("*", scope="/subscriptions/0000/resourceGroups/rg").broad)
         fields = identity.privilege_fields([], [], [azure("*")])
         self.assertEqual(
-            fields["entra_high_privilege"], ["Azure role: Custom on /subscriptions/0000"]
+            fields["identity_high_privilege"], ["Azure role: Custom on /subscriptions/0000"]
         )
         # A scope written with a closing slash is the same scope.
         self.assertTrue(identity.AzureRole(OWNER_ROLE, "Owner", "/subscriptions/0000/").broad)
@@ -1120,9 +1125,9 @@ class TestFacts(unittest.TestCase):
         self.assertEqual(len(found), 22)
         self.assertEqual(found[-1].value, "RoleManagement.ReadWrite.Directory")
         fields = identity.privilege_fields(found, [], [])
-        self.assertEqual(fields["entra_privilege"], "High privilege")
-        self.assertEqual(fields["entra_permission_count"], 22)
-        self.assertEqual(len(fields["entra_high_privilege"]), 2)
+        self.assertEqual(fields["identity_privilege"], "High privilege")
+        self.assertEqual(fields["identity_permission_count"], 22)
+        self.assertEqual(len(fields["identity_high_privilege"]), 2)
         # One scope is bounded; a scope that is no text is no scope.
         long = identity.granted_permissions({}, [{"scope": "x" * 999}], resources)
         self.assertEqual(len(long[0].value), identity.MAX_TEXT_LENGTH)
@@ -1214,17 +1219,17 @@ class TestFacts(unittest.TestCase):
             return {"app": {"lastSignInActivity": {"lastSignInDateTime": when}}}
 
         fields = identity.sign_in_fields
-        self.assertEqual(fields("app", None, NOW), {"entra_activity": "Not reported"})
-        self.assertEqual(fields("app", {}, NOW), {"entra_activity": "No sign-in recorded"})
+        self.assertEqual(fields("app", None, NOW), {"identity_activity": "Not reported"})
+        self.assertEqual(fields("app", {}, NOW), {"identity_activity": "No sign-in recorded"})
         self.assertEqual(
-            fields("app", record(None), NOW), {"entra_activity": "No sign-in recorded"}
+            fields("app", record(None), NOW), {"identity_activity": "No sign-in recorded"}
         )
         self.assertEqual(
             fields("app", record("2026-12-01T00:00:00Z"), NOW),
-            {"entra_last_sign_in": "2026-12-01", "entra_activity": "Active"},
+            {"identity_last_used": "2026-12-01", "identity_activity": "Active"},
         )
         self.assertEqual(
-            fields("app", record("2026-06-01T00:00:00"), NOW)["entra_activity"], "Unused"
+            fields("app", record("2026-06-01T00:00:00"), NOW)["identity_activity"], "Unused"
         )
 
     def test_whose_an_application_is(self) -> None:
@@ -1244,15 +1249,18 @@ class TestFacts(unittest.TestCase):
     def test_a_managed_identity_names_its_azure_resource(self) -> None:
         self.assertEqual(
             identity.managed_identity_fields(MANAGED_SP),
-            {"entra_identity_kind": "System assigned", "entra_azure_resource_id": RESOURCE_ID},
+            {
+                "identity_kind": "Managed identity, system assigned",
+                "entra_azure_resource_id": RESOURCE_ID,
+            },
         )
         self.assertEqual(
             identity.managed_identity_fields({"alternativeNames": ["isExplicit=True"]}),
-            {"entra_identity_kind": "User assigned"},
+            {"identity_kind": "Managed identity, user assigned"},
         )
         self.assertEqual(
             identity.managed_identity_fields({"alternativeNames": None}),
-            {"entra_identity_kind": "System assigned"},
+            {"identity_kind": "Managed identity, system assigned"},
         )
 
     def test_values_that_are_not_what_they_should_be_are_empty(self) -> None:
@@ -1306,9 +1314,9 @@ class TestTree(unittest.TestCase):
         self.assertNotIn("entraid-principal-sp-ms", nodes)
         held = nodes["entraid-principal-sp-cli"].extra_fields
         self.assertEqual(held["entra_home_tenant"], "Microsoft")
-        self.assertEqual(held["entra_privilege"], "High privilege")
+        self.assertEqual(held["identity_privilege"], "High privilege")
         self.assertEqual(
-            held["entra_permissions"],
+            held["identity_permissions"],
             [
                 "Microsoft Graph: Directory.ReadWrite.All (delegated, all users)",
                 "Microsoft Graph: User.Read (delegated, all users)",
@@ -1319,19 +1327,22 @@ class TestTree(unittest.TestCase):
         nodes = tree()
         payments = nodes["entraid-application-app-pay"].extra_fields
         self.assertEqual(payments["entra_app_id"], "aaaa-pay")
-        self.assertEqual(payments["entra_created"], "2026-03-01")
-        self.assertEqual(payments["entra_ownership"], "Owned")
+        self.assertEqual(payments["identity_created"], "2026-03-01")
+        self.assertEqual(payments["identity_kind"], "App registration")
+        # An app registration has no state to be enabled or not: none is said.
+        self.assertNotIn("identity_enabled", payments)
+        self.assertEqual(payments["identity_ownership"], "Owned")
         self.assertEqual(payments["entra_owners"], ["Ada Byron"])
-        self.assertEqual(payments["entra_credential_status"], "Expires soon")
-        self.assertEqual(payments["entra_credential_expires"], "2027-01-01")
+        self.assertEqual(payments["identity_credential_status"], "Expires soon")
+        self.assertEqual(payments["identity_credential_expires"], "2027-01-01")
         self.assertEqual(payments["dog_tag_apm"], "APM10001")
-        self.assertEqual(payments["entra_privilege"], "No permissions")
+        self.assertEqual(payments["identity_privilege"], "No permissions")
         legacy = nodes["entraid-application-app-old"]
-        self.assertEqual(legacy.extra_fields["entra_ownership"], "No owner")
-        self.assertEqual(legacy.extra_fields["entra_credential_status"], "Expired")
-        self.assertEqual(legacy.extra_fields["entra_privilege"], "High privilege requested")
+        self.assertEqual(legacy.extra_fields["identity_ownership"], "No owner")
+        self.assertEqual(legacy.extra_fields["identity_credential_status"], "Expired")
+        self.assertEqual(legacy.extra_fields["identity_privilege"], "High privilege requested")
         self.assertEqual(
-            legacy.extra_fields["entra_high_privilege"],
+            legacy.extra_fields["identity_high_privilege"],
             ["Microsoft Graph: Directory.ReadWrite.All (requested, application)"],
         )
         self.assertNotIn("dog_tag_apm", legacy.extra_fields)
@@ -1341,7 +1352,7 @@ class TestTree(unittest.TestCase):
         nodes = tree()
         payments = nodes["entraid-principal-sp-pay"]
         self.assertEqual(
-            payments.extra_fields["entra_permissions"],
+            payments.extra_fields["identity_permissions"],
             ["Microsoft Graph: User.Read.All (application)"],
         )
         self.assertEqual(
@@ -1352,33 +1363,34 @@ class TestTree(unittest.TestCase):
             ["Named values reader on /subscriptions/0000/resourceGroups/rg-pay"],
         )
         # It reads every user of the tenant as itself: not standard, and why is said.
-        self.assertEqual(payments.extra_fields["entra_privilege"], "Broad read")
+        self.assertEqual(payments.extra_fields["identity_privilege"], "Broad read")
         # The estate's one policy is for users signing in to it, which is not cover.
         self.assertEqual(
             payments.extra_fields["entra_conditional_access"], "No Conditional Access policy"
         )
         self.assertNotIn("entra_conditional_access_policies", payments.extra_fields)
-        self.assertEqual(payments.extra_fields["entra_activity"], "Active")
-        self.assertEqual(payments.extra_fields["entra_last_sign_in"], "2026-12-10")
-        self.assertIs(payments.extra_fields["entra_account_enabled"], True)
+        self.assertEqual(payments.extra_fields["identity_activity"], "Active")
+        self.assertEqual(payments.extra_fields["identity_last_used"], "2026-12-10")
+        self.assertIs(payments.extra_fields["identity_enabled"], True)
+        self.assertEqual(payments.extra_fields["identity_kind"], "Service principal")
         self.assertEqual(payments.connections, ["entraid-principal-sp-graph"])
         # It names no application itself, so it takes its registration's tag.
         self.assertEqual(payments.extra_fields["dog_tag_apm"], "APM10001")
         legacy = nodes["entraid-principal-sp-old"].extra_fields
-        self.assertEqual(legacy["entra_privilege"], "High privilege")
+        self.assertEqual(legacy["identity_privilege"], "High privilege")
         self.assertEqual(
-            legacy["entra_high_privilege"],
+            legacy["identity_high_privilege"],
             [
                 "Directory role: Global Administrator",
                 "Microsoft Graph: Directory.ReadWrite.All (application)",
             ],
         )
         self.assertEqual(legacy["entra_conditional_access"], "No Conditional Access policy")
-        self.assertEqual(legacy["entra_activity"], "Unused")
+        self.assertEqual(legacy["identity_activity"], "Unused")
         vendor = nodes["entraid-principal-sp-saas"].extra_fields
         self.assertEqual(vendor["entra_home_tenant"], "Another tenant")
-        self.assertEqual(vendor["entra_privilege"], "Standard")
-        self.assertEqual(vendor["entra_activity"], "No sign-in recorded")
+        self.assertEqual(vendor["identity_privilege"], "Standard")
+        self.assertEqual(vendor["identity_activity"], "No sign-in recorded")
         # Another organisation's application is beyond this tenant's policies.
         self.assertEqual(vendor["entra_conditional_access"], "Not applicable")
 
@@ -1390,18 +1402,18 @@ class TestTree(unittest.TestCase):
         ]
         fields = tree(held)["entraid-principal-sp-pay"].extra_fields
         self.assertEqual(fields["dog_tag_apm"], "APM20002")
-        self.assertNotIn("entra_account_enabled", fields)
+        self.assertNotIn("identity_enabled", fields)
 
     def test_a_managed_identity_is_azure_s_to_own_and_renew(self) -> None:
         managed = tree()["entraid-principal-sp-mi"].extra_fields
-        self.assertEqual(managed["entra_identity_kind"], "System assigned")
+        self.assertEqual(managed["identity_kind"], "Managed identity, system assigned")
         self.assertEqual(managed["entra_azure_resource_id"], RESOURCE_ID)
-        self.assertEqual(managed["entra_ownership"], "Not applicable")
-        self.assertEqual(managed["entra_credential_status"], "Managed by Azure")
+        self.assertEqual(managed["identity_ownership"], "Not applicable")
+        self.assertEqual(managed["identity_credential_status"], "Managed by Azure")
         self.assertEqual(managed["entra_conditional_access"], "Not applicable")
-        self.assertNotIn("entra_credentials", managed)
+        self.assertNotIn("identity_credentials", managed)
         self.assertEqual(managed["entra_azure_roles"], ["Owner on /subscriptions/0000"])
-        self.assertEqual(managed["entra_privilege"], "High privilege")
+        self.assertEqual(managed["identity_privilege"], "High privilege")
 
     def test_a_policy_names_its_state_its_reach_and_what_it_names(self) -> None:
         nodes = tree()
@@ -1504,6 +1516,31 @@ class TestTree(unittest.TestCase):
         self.assertIn(KEY_1, text)
         self.assertIn(CERT_2, text)
 
+    def test_refused_conditional_access_names_its_policies_as_unread(self) -> None:
+        source = connector(FakeSession(estate()))
+        source.fetch_resource_tree()
+        self.assertEqual(source.unread_resource_types, frozenset())
+        held = estate()
+        held["/v1.0/identity/conditionalAccess/policies"] = 403
+        source = connector(FakeSession(held))
+        with self.assertLogs(LOGGER, "WARNING"):
+            nodes = source.fetch_resource_tree()
+        # The policies Ardoq holds are kept: the listing said nothing of them.
+        self.assertEqual(source.unread_resource_types, frozenset({"EntraConditionalAccessPolicy"}))
+        self.assertFalse([n for n in nodes if n.resource_type == "EntraConditionalAccessPolicy"])
+
+    def test_with_names_hidden_an_owner_is_counted_and_not_named(self) -> None:
+        shown = tree()["entraid-application-app-pay"].extra_fields
+        self.assertEqual(shown["entra_owners"], ["Ada Byron"])
+        flags = FakeFlags(
+            **{FF_FEATURE_ENTRA_SIGN_IN_ACTIVITY: True, FF_FEATURE_IDENTITY_HIDE_NAMES: True}
+        )
+        nodes = tree(flags=flags)
+        hidden = nodes["entraid-application-app-pay"].extra_fields
+        self.assertNotIn("entra_owners", hidden)
+        self.assertEqual((hidden["entra_owner_count"], hidden["identity_ownership"]), (1, "Owned"))
+        self.assertNotIn("Ada Byron", json.dumps([vars(n) for n in nodes.values()], default=str))
+
     def test_what_the_tenant_does_not_offer_is_not_reported_and_the_run_goes_on(self) -> None:
         held = estate()
         held["/v1.0/identity/conditionalAccess/policies"] = 403
@@ -1515,21 +1552,22 @@ class TestTree(unittest.TestCase):
         self.assertEqual(len(logged.records), 4)
         fields = nodes["entraid-principal-sp-old"].extra_fields
         self.assertEqual(fields["entra_conditional_access"], "Not reported")
-        self.assertEqual(fields["entra_activity"], "Not reported")
+        self.assertEqual(fields["identity_activity"], "Not reported")
         self.assertNotIn("entra_directory_roles", fields)
         # It was granted a permission that writes: that much is known, and is high.
-        self.assertEqual(fields["entra_privilege"], "High privilege")
+        self.assertEqual(fields["identity_privilege"], "High privilege")
         managed = nodes["entraid-principal-sp-mi"].extra_fields
         self.assertNotIn("entra_azure_roles", managed)
         # It is Owner of a subscription, which this read could not see: it does not
         # say it holds nothing.
-        self.assertEqual(managed["entra_privilege"], "Not reported")
+        self.assertEqual(managed["identity_privilege"], "Not reported")
         self.assertEqual(
-            nodes["entraid-principal-sp-pay"].extra_fields["entra_privilege"], "Not reported"
+            nodes["entraid-principal-sp-pay"].extra_fields["identity_privilege"], "Not reported"
         )
         # An app registration holds no roles: what it requests is all there is.
         self.assertEqual(
-            nodes["entraid-application-app-pay"].extra_fields["entra_privilege"], "No permissions"
+            nodes["entraid-application-app-pay"].extra_fields["identity_privilege"],
+            "No permissions",
         )
         self.assertFalse(any(key.startswith("entraid-policy-") for key in nodes))
 
@@ -1560,7 +1598,7 @@ class TestTree(unittest.TestCase):
             nodes = {node.id: node for node in built.fetch_resource_tree()}
             self.assertFalse(any("/beta/" in key for _, key, _ in session.requested))
             self.assertEqual(
-                nodes["entraid-principal-sp-pay"].extra_fields["entra_activity"], "Not reported"
+                nodes["entraid-principal-sp-pay"].extra_fields["identity_activity"], "Not reported"
             )
 
     def test_an_empty_sign_in_report_is_not_reported(self) -> None:
@@ -1574,8 +1612,8 @@ class TestTree(unittest.TestCase):
         self.assertIn("sign-in report holds no record", caught.output[0])
         for key in ("entraid-principal-sp-pay", "entraid-principal-sp-old"):
             fields = nodes[key].extra_fields
-            self.assertEqual(fields["entra_activity"], "Not reported")
-            self.assertNotIn("entra_last_sign_in", fields)
+            self.assertEqual(fields["identity_activity"], "Not reported")
+            self.assertNotIn("identity_last_used", fields)
 
     def test_a_relation_that_may_have_been_cut_short_is_read_whole(self) -> None:
         many = [{"id": f"u-{n}", "displayName": f"Owner {n:02d}"} for n in range(25)]
@@ -1658,7 +1696,7 @@ class TestTree(unittest.TestCase):
             self.assertNotIn("\n", logged.records[0].getMessage())
             managed = nodes["entraid-principal-sp-mi"].extra_fields
             self.assertNotIn("entra_azure_roles", managed)
-            self.assertEqual(managed["entra_privilege"], "Not reported")
+            self.assertEqual(managed["identity_privilege"], "Not reported")
             self.assertEqual(len(nodes), 10)
         # The sign-in was tried once, not once for each of the three Azure listings.
         self.assertFalse(any(key.startswith("arm:") for _, key, _ in refused_sign_in.requested))
@@ -1679,22 +1717,22 @@ class TestTree(unittest.TestCase):
         ]
         nodes = tree(held)
         payments = nodes["entraid-application-app-pay"].extra_fields
-        self.assertEqual(payments["entra_ownership"], "Not reported")
+        self.assertEqual(payments["identity_ownership"], "Not reported")
         self.assertNotIn("entra_owner_count", payments)
         # One whose owners came back empty has none, and says so.
         self.assertEqual(
-            nodes["entraid-application-app-old"].extra_fields["entra_ownership"], "No owner"
+            nodes["entraid-application-app-old"].extra_fields["identity_ownership"], "No owner"
         )
         self.assertEqual(
-            nodes["entraid-principal-sp-old"].extra_fields["entra_ownership"], "No owner"
+            nodes["entraid-principal-sp-old"].extra_fields["identity_ownership"], "No owner"
         )
         for left_out in ("entraid-principal-sp-pay", "entraid-principal-sp-saas"):
             fields = nodes[left_out].extra_fields
-            self.assertEqual(fields["entra_ownership"], "Not reported")
+            self.assertEqual(fields["identity_ownership"], "Not reported")
             self.assertNotIn("entra_owner_count", fields)
         # A managed identity is still Azure's to own.
         self.assertEqual(
-            nodes["entraid-principal-sp-mi"].extra_fields["entra_ownership"], "Not applicable"
+            nodes["entraid-principal-sp-mi"].extra_fields["identity_ownership"], "Not applicable"
         )
 
     def test_a_service_principal_without_its_app_roles_is_asked_for_them_alone(self) -> None:
@@ -1713,13 +1751,13 @@ class TestTree(unittest.TestCase):
         nodes = tree(held)
         payments = nodes["entraid-principal-sp-pay"].extra_fields
         self.assertEqual(
-            payments["entra_permissions"],
+            payments["identity_permissions"],
             ["Microsoft Graph: Directory.ReadWrite.All (application)"],
         )
-        self.assertEqual(payments["entra_privilege"], "High privilege")
+        self.assertEqual(payments["identity_privilege"], "High privilege")
         # The others are read as before: one record does not fail the source.
         self.assertEqual(
-            nodes["entraid-principal-sp-old"].extra_fields["entra_privilege"], "High privilege"
+            nodes["entraid-principal-sp-old"].extra_fields["identity_privilege"], "High privilege"
         )
         # Only when its own listing fails too does the read fail.
         for failure in (500, None):
@@ -1739,14 +1777,14 @@ class TestTree(unittest.TestCase):
         nodes = tree(held)
         legacy = nodes["entraid-principal-sp-old"].extra_fields
         self.assertEqual(legacy["entra_directory_roles"], [GLOBAL_ADMINISTRATOR])
-        self.assertIn(f"Directory role: {GLOBAL_ADMINISTRATOR}", legacy["entra_high_privilege"])
+        self.assertIn(f"Directory role: {GLOBAL_ADMINISTRATOR}", legacy["identity_high_privilege"])
         managed = nodes["entraid-principal-sp-mi"].extra_fields
         self.assertEqual(managed["entra_azure_roles"], [f"{OWNER_ROLE} on /subscriptions/0000"])
-        self.assertEqual(managed["entra_privilege"], "High privilege")
+        self.assertEqual(managed["identity_privilege"], "High privilege")
         # Its two roles are not known by ID, and what they allow was not returned.
         payments = nodes["entraid-principal-sp-pay"].extra_fields
         self.assertEqual(payments["entra_directory_roles"], [f"{DIRECTORY_READERS} on /au-1"])
-        self.assertEqual(payments["entra_privilege"], "Not reported")
+        self.assertEqual(payments["identity_privilege"], "Not reported")
 
     def test_a_custom_role_is_classed_in_the_tree_by_what_it_allows(self) -> None:
         def payments(*actions: str) -> Dict[str, Any]:
@@ -1765,10 +1803,10 @@ class TestTree(unittest.TestCase):
 
         allowed = payments("microsoft.directory/applications/credentials/update")
         self.assertEqual(allowed["entra_directory_roles"], ["Tenant keys"])
-        self.assertEqual(allowed["entra_high_privilege"], ["Directory role: Tenant keys"])
+        self.assertEqual(allowed["identity_high_privilege"], ["Directory role: Tenant keys"])
         reads = payments("microsoft.directory/applications/standard/read")
         self.assertEqual(reads["entra_directory_roles"], ["Tenant keys"])
-        self.assertEqual(reads["entra_privilege"], "Broad read")
+        self.assertEqual(reads["identity_privilege"], "Broad read")
         # An Azure custom role that allows everything, over a subscription.
         held = estate()
         held[f"arm:{GRAPH_QUERY}:roleassignments"] = [
@@ -1784,7 +1822,7 @@ class TestTree(unittest.TestCase):
             ]
             with self.subTest(actions=actions):
                 fields = tree(held)["entraid-principal-sp-pay"].extra_fields
-                self.assertEqual(fields["entra_privilege"], level)
+                self.assertEqual(fields["identity_privilege"], level)
                 self.assertEqual(
                     fields["entra_azure_roles"], ["Custom everything on /subscriptions/0000"]
                 )
@@ -1803,21 +1841,22 @@ class TestTree(unittest.TestCase):
         self.assertIn("Reader on the tenant root management group", logged.output[1])
         # It may be Owner of a subscription this read could not see.
         payments = nodes["entraid-principal-sp-pay"].extra_fields
-        self.assertEqual(payments["entra_privilege"], "Not reported")
+        self.assertEqual(payments["identity_privilege"], "Not reported")
         self.assertEqual(
             payments["entra_azure_roles"],
             ["Named values reader on /subscriptions/0000/resourceGroups/rg-pay"],
         )
         self.assertEqual(
-            nodes["entraid-principal-sp-saas"].extra_fields["entra_privilege"], "Not reported"
+            nodes["entraid-principal-sp-saas"].extra_fields["identity_privilege"], "Not reported"
         )
         # What was found and is high is high.
         self.assertEqual(
-            nodes["entraid-principal-sp-mi"].extra_fields["entra_privilege"], "High privilege"
+            nodes["entraid-principal-sp-mi"].extra_fields["identity_privilege"], "High privilege"
         )
         # An app registration holds no Azure role.
         self.assertEqual(
-            nodes["entraid-application-app-pay"].extra_fields["entra_privilege"], "No permissions"
+            nodes["entraid-application-app-pay"].extra_fields["identity_privilege"],
+            "No permissions",
         )
 
     def test_azure_roles_at_the_tenant_root_are_read_with_the_rest(self) -> None:
@@ -1852,13 +1891,13 @@ class TestTree(unittest.TestCase):
         nodes = {node.id: node for node in connector(session).fetch_resource_tree()}
         vendor = nodes["entraid-principal-sp-saas"].extra_fields
         self.assertEqual(vendor["entra_azure_roles"], [f"Owner on {ROOT_GROUP}"])
-        self.assertEqual(vendor["entra_privilege"], "High privilege")
+        self.assertEqual(vendor["identity_privilege"], "High privilege")
         self.assertEqual(
             nodes["entraid-principal-sp-mi"].extra_fields["entra_azure_roles"],
             ["Owner on /subscriptions/0000"],
         )
         self.assertEqual(
-            nodes["entraid-principal-sp-pay"].extra_fields["entra_privilege"], "Broad read"
+            nodes["entraid-principal-sp-pay"].extra_fields["identity_privilege"], "Broad read"
         )
         asked = {
             key: (params, sent)
@@ -1913,7 +1952,7 @@ class TestTree(unittest.TestCase):
             payments["entra_azure_roles"], ["Owner on /subscriptions/0000, through group grp-1"]
         )
         self.assertEqual(
-            payments["entra_high_privilege"],
+            payments["identity_high_privilege"],
             [
                 "Azure role: Owner on /subscriptions/0000, through group grp-1",
                 "Directory role: Global Administrator, through group grp-1",
@@ -1933,12 +1972,13 @@ class TestTree(unittest.TestCase):
             self.assertIn("members of a group that holds a role", logged.output[0])
             for name in ("sp-pay", "sp-mi", "sp-saas"):
                 self.assertEqual(
-                    nodes[f"entraid-principal-{name}"].extra_fields["entra_privilege"],
+                    nodes[f"entraid-principal-{name}"].extra_fields["identity_privilege"],
                     "Not reported",
                 )
             # It was granted a permission that writes: that much is known.
             self.assertEqual(
-                nodes["entraid-principal-sp-old"].extra_fields["entra_privilege"], "High privilege"
+                nodes["entraid-principal-sp-old"].extra_fields["identity_privilege"],
+                "High privilege",
             )
 
     def test_azure_that_fails_is_not_reported_and_the_run_goes_on(self) -> None:
@@ -1961,9 +2001,10 @@ class TestTree(unittest.TestCase):
             self.assertEqual(len(nodes), 10)
             managed = nodes["entraid-principal-sp-mi"].extra_fields
             self.assertNotIn("entra_azure_roles", managed)
-            self.assertEqual(managed["entra_privilege"], "Not reported")
+            self.assertEqual(managed["identity_privilege"], "Not reported")
             self.assertEqual(
-                nodes["entraid-principal-sp-old"].extra_fields["entra_privilege"], "High privilege"
+                nodes["entraid-principal-sp-old"].extra_fields["identity_privilege"],
+                "High privilege",
             )
 
     def test_a_long_delegated_grant_is_high_in_the_tree(self) -> None:
@@ -1978,8 +2019,8 @@ class TestTree(unittest.TestCase):
             }
         ]
         vendor = tree(held)["entraid-principal-sp-saas"].extra_fields
-        self.assertEqual(vendor["entra_privilege"], "High privilege")
-        self.assertEqual(vendor["entra_permission_count"], 21)
+        self.assertEqual(vendor["identity_privilege"], "High privilege")
+        self.assertEqual(vendor["identity_permission_count"], 21)
 
     def test_records_without_an_id_are_left_out(self) -> None:
         held = estate()

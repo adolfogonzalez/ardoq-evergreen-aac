@@ -44,6 +44,7 @@ from ardoq_sync.architecture.ardoq_judgement import (
     unreachable_reports,
     unreachable_workspace,
 )
+from ardoq_sync.aws_iam_attributes import PRODUCT_AWS_IDENTITY, RESOURCE_LINK_KEY
 from ardoq_sync.cmdb_first.attributes import (
     PRODUCT_CMDB,
 )
@@ -59,13 +60,14 @@ from ardoq_sync.default_registries import (
     PRODUCT_VR,
 )
 from ardoq_sync.engine_settings import EngineSettings
-from ardoq_sync.entra_attributes import PRODUCT_IDENTITY
+from ardoq_sync.identity_attributes import PRODUCT_IDENTITY
 from ardoq_sync.intel.enricher import threat_intel_configured
 from ardoq_sync.kubernetes_attributes import PRODUCT_KUBERNETES
 from ardoq_sync.sync.ardoq_reports import ArdoqReportError, ArdoqReports
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_ARCHITECTURE_SCORECARD,
+    FF_CONNECTOR_AWS_IAM,
     FF_CONNECTOR_ENTRA_ID,
     FF_FEATURE_ARDOQ_READINESS_AUDIT,
     FF_FEATURE_CLOUD_SECURITY_FINDINGS,
@@ -102,6 +104,8 @@ PRODUCT_FLAGS: Tuple[Tuple[str, str], ...] = (
     (PRODUCT_CMDB, FF_FEATURE_CMDB_FIRST),
     (PRODUCT_BUSINESS, FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE),
     (PRODUCT_IDENTITY, FF_CONNECTOR_ENTRA_ID),
+    # AWS IAM is an identity source of its own (ADR 0054).
+    (PRODUCT_AWS_IDENTITY, FF_CONNECTOR_AWS_IAM),
     (PRODUCT_FINDINGS, FF_FEATURE_CLOUD_SECURITY_FINDINGS),
     (PRODUCT_EXPOSURE, FF_FEATURE_NETWORK_EXPOSURE),
     (PRODUCT_SCORECARD, FF_CONNECTOR_ARCHITECTURE_SCORECARD),
@@ -133,6 +137,7 @@ REFERENCE_TYPE_SETTINGS: Mapping[str, str] = {
     "servicenowDogTagTechProductLink": "servicenow_dog_tag_tech_product_reference_type",
     "terraformManagedLink": "terraform_cloud_managed_reference_type",
     "kubernetesCloudLink": "kubernetes_cloud_reference_type",
+    RESOURCE_LINK_KEY: "aws_iam_resource_reference_type",
 }
 
 

@@ -46,6 +46,7 @@ FF_CONNECTOR_LUCIDCHART = "connector.lucidchart.enabled"
 FF_CONNECTOR_JIRA = "connector.jira.enabled"
 FF_CONNECTOR_TERRAFORM_CLOUD = "connector.terraform_cloud.enabled"
 FF_CONNECTOR_ENTRA_ID = "connector.entra_id.enabled"
+FF_CONNECTOR_AWS_IAM = "connector.aws_iam.enabled"
 FF_CONNECTOR_DATABRICKS = "connector.databricks.enabled"
 FF_CONNECTOR_KUBERNETES = "connector.kubernetes.enabled"
 FF_CONNECTOR_PRODUCT_REFERENCE = "connector.product_reference.enabled"
@@ -88,6 +89,8 @@ FF_FEATURE_NETWORK_EXPOSURE = "feature.network_exposure.enabled"
 # Reads the machines each Kubernetes cluster runs on from its node listing, and
 # links the cluster to them and to the managed cluster a cloud source lists (ADR 0052).
 FF_FEATURE_KUBERNETES_CLOUD_LINKS = "feature.kubernetes_cloud_links.enabled"
+# Every identity source names a person's component by a label that names nobody.
+FF_FEATURE_IDENTITY_HIDE_NAMES = "feature.identity_hide_names.enabled"
 # Leaves what runs inside each GKE cluster (the asset types of a ``k8s.io`` API
 # group) out of the Google Cloud inventory, for an estate whose Kubernetes source
 # reads those clusters (ADR 0052). Off, the inventory holds them as before.

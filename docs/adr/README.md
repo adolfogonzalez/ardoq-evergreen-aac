@@ -59,6 +59,7 @@ decision supersedes an earlier one rather than editing it.
 | [0051](0051-data-stores-stamped-from-one-rules-file.md) | Say what a data architect acts on, on every data store, from one rules file | Accepted |
 | [0052](0052-kubernetes-clusters-linked-to-cloud-resources.md) | Link a Kubernetes cluster to the cloud resources it runs on, from the node listing it already reads | Accepted |
 | [0053](0053-vmware-platform-properties-from-the-vi-json-api.md) | Read VMware platform properties from vCenter's Virtual Infrastructure JSON API | Accepted |
+| [0054](0054-aws-iam-identities-beside-entra-id.md) | Read AWS IAM identities beside Microsoft Entra ID, in fields every identity source shares: roles, users, credentials, privilege and trust | Accepted |
 
 New records copy the structure of 0001 and take the next number. A correction
 that does not change a decision is added as a dated note at the end of the

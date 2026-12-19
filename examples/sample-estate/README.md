@@ -37,8 +37,10 @@ aws cloudformation delete-stack --stack-name sample-estate
 ```
 
 `reader-policy.json` is the least a reader needs to read the estate: Cloud
-Control's list and read, and the read actions the resource types' handlers
-name. It was read whole with that policy alone.
+Control's list and read, the read actions the resource types' handlers name,
+the two cluster reads of EKS, and, in a statement of their own, the three IAM
+actions the identity source reads with (the account's authorization details
+and its credential report). It was read whole with that policy alone.
 
 ### Azure
 

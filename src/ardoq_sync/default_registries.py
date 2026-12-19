@@ -27,6 +27,12 @@ from ardoq_sync.architecture.network_exposure_catalogue import (
 from ardoq_sync.architecture.scorecard_fields import ATTRIBUTE_REGISTRY as SCORECARD_ATTRIBUTES
 from ardoq_sync.architecture.scorecard_fields import SOURCE_NAME as SCORECARD_SOURCE
 from ardoq_sync.architecture.scorecard_fields import TYPE_REGISTRY as SCORECARD_TYPES
+from ardoq_sync.aws_iam_attributes import (
+    AWS_IAM_ATTRIBUTE_FIELDS,
+    AWS_IAM_TYPE_NAMES,
+    AWS_RUNS_AS_FIELDS,
+    PRODUCT_AWS_IDENTITY,
+)
 from ardoq_sync.cmdb_first.attributes import (
     CMDB_FIRST_FIELDS,
     CMDB_STAMPED_ATTRIBUTES,
@@ -50,8 +56,8 @@ from ardoq_sync.declared_sources.definition import packaged_definitions
 from ardoq_sync.entra_attributes import (
     ENTRA_ATTRIBUTE_FIELDS,
     ENTRA_TYPE_NAMES,
-    PRODUCT_IDENTITY,
 )
+from ardoq_sync.identity_attributes import PRODUCT_IDENTITY, SHARED_IDENTITY_FIELDS
 from ardoq_sync.kubernetes_attributes import KUBERNETES_ATTRIBUTE_FIELDS, PRODUCT_KUBERNETES
 from ardoq_sync.vmware_property_fields import PRODUCT_VMWARE_PLATFORM, VMWARE_PROPERTY_FIELDS
 
@@ -243,6 +249,14 @@ _ENTRA: Dict[str, str] = {
     "EntraID_EntraConditionalAccessPolicy_1": "Conditional Access Policy",
 }
 
+# AWS IAM: the account, its roles and its users, the root user among them, in
+# the workspace Entra ID's identities are in (ADR 0054).
+_AWS_IAM: Dict[str, str] = {
+    "AwsIam_AwsIamAccount_0": AWS_IAM_TYPE_NAMES[0],
+    "AwsIam_AwsIamRole_1": AWS_IAM_TYPE_NAMES[1],
+    "AwsIam_AwsIamUser_1": AWS_IAM_TYPE_NAMES[2],
+}
+
 # Keys are tried as the mapper builds them: <source>_<type>_<depth>, then for a C4
 # element <source>_<level>_<depth> and <source>_<level>, then <source>_<depth>,
 # then <source>_<type>. A key no node produces maps nothing.
@@ -274,6 +288,7 @@ DEFAULT_TYPE_REGISTRY: Dict[str, str] = {
     **_DATABRICKS,
     **_KUBERNETES,
     **_ENTRA,
+    **_AWS_IAM,
     **_PRODUCT_REFERENCE,
     **_DECLARED,
     # A cloud's open security finding, under its resource (ADR 0048).
@@ -343,6 +358,10 @@ DOG_TAGGED_TYPES: Mapping[str, FrozenSet[str]] = {
     "TerraformCloud": frozenset({"TerraformWorkspace"}),
     # An app registration names its application; its service principal takes the tag.
     "EntraID": frozenset({"EntraApplication"}),
+    # A role or a user carries its application's key. None is judged for one:
+    # AWS's own roles are not the account's to manage, and Identity_Ownership says which
+    # identities name nobody.
+    "AwsIam": frozenset(),
     "Databricks": frozenset(),
     "Kubernetes": frozenset(
         {
@@ -518,7 +537,7 @@ PRODUCT_ROTATION = "rotation"
 # So is the business architecture read (ADR 0046).
 PRODUCT_BUSINESS = "business"
 # Microsoft Entra ID (ADR 0047) is switched on like a product too, by its
-# source's flag.
+# source's flag, and AWS IAM (ADR 0054) as a product of its own by its own.
 # The reading of each cloud's security findings (ADR 0048) is switched on like a
 # product too.
 PRODUCT_FINDINGS = _security_findings.PRODUCT
@@ -545,6 +564,7 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     PRODUCT_DATA,
     PRODUCT_KUBERNETES,
     PRODUCT_VMWARE_PLATFORM,
+    PRODUCT_AWS_IDENTITY,
 )
 
 _HAM_ATTRIBUTES: Dict[str, str] = {
@@ -636,6 +656,20 @@ PRODUCT_ATTRIBUTES: Mapping[str, Tuple[str, ...]] = {
     **{name: (PRODUCT_CMDB,) for name in CMDB_FIRST_FIELDS},
     **{name: (PRODUCT_BUSINESS,) for name in _BUSINESS_ARCHITECTURE_ATTRIBUTES},
     **{name: (PRODUCT_IDENTITY,) for name in ENTRA_ATTRIBUTE_FIELDS},
+    **{name: (PRODUCT_AWS_IDENTITY,) for name in (*AWS_IAM_ATTRIBUTE_FIELDS, *AWS_RUNS_AS_FIELDS)},
+    # What identity sources say alike: a field is needed while a source that
+    # writes it is on, and by no source that never writes it.
+    **{
+        name: tuple(
+            product
+            for product, written in (
+                (PRODUCT_IDENTITY, ENTRA_ATTRIBUTE_FIELDS),
+                (PRODUCT_AWS_IDENTITY, AWS_IAM_ATTRIBUTE_FIELDS),
+            )
+            if name in written
+        )
+        for name in SHARED_IDENTITY_FIELDS
+    },
     **{name: (PRODUCT_FINDINGS,) for name in _security_findings.ATTRIBUTES},
     **{name: (PRODUCT_EXPOSURE,) for name in NETWORK_EXPOSURE_ATTRIBUTES},
     **{name: (PRODUCT_KUBERNETES,) for name in KUBERNETES_ATTRIBUTE_FIELDS},
@@ -656,6 +690,8 @@ PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
     PRODUCT_SCORECARD: tuple(dict.fromkeys(SCORECARD_TYPES.values())),
     PRODUCT_KUBERNETES: (),
     PRODUCT_VMWARE_PLATFORM: (),
+    # The account is an identity tenant, the type an Entra tenant takes.
+    PRODUCT_AWS_IDENTITY: AWS_IAM_TYPE_NAMES,
 }
 # The attributes only one source carries, where that source is switched on as a
 # product: with it off, no workspace needs their fields.
@@ -774,6 +810,8 @@ DEFAULT_ATTRIBUTE_REGISTRY: Dict[str, str] = {
     **DATA_ARCHITECTURE_REGISTRY,
     **CMDB_FIRST_FIELDS,
     **ENTRA_ATTRIBUTE_FIELDS,
+    **AWS_IAM_ATTRIBUTE_FIELDS,
+    **AWS_RUNS_AS_FIELDS,
     **_security_findings.ATTRIBUTE_REGISTRY,
     **NETWORK_EXPOSURE_FIELDS,
     **SCORECARD_ATTRIBUTES,

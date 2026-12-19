@@ -11,7 +11,7 @@ import threading
 import time
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any, Collection, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 from urllib.parse import urlsplit
 
 import requests
@@ -292,6 +292,14 @@ class ArdoqMultiClient:
     ) -> None:
         """Deletes the named owned components in every environment, by each one's IDs."""
         self._fan_out("delete_owned_components", workspace_id, names, sources)
+
+    def mark_unread_components(
+        self, workspace_id: str, names: Sequence[str], source: str, lines: Mapping[str, str]
+    ) -> int:
+        """Has the named components of ``source`` say, in every environment, that
+        their kind was not read; the count returned is the primary environment's."""
+        changed: int = self._fan_out("mark_unread_components", workspace_id, names, source, lines)
+        return changed
 
     def reconcile_carried_orphans(
         self,

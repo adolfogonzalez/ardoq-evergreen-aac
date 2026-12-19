@@ -10,12 +10,14 @@ underscore GCP labels need, since a label value may not hold a comma.
 
 A token that is not a well-formed key is kept as ``dog_tag_invalid`` rather than
 dropped, so data quality reports it: a misspelt tag is a defect for its owner to
-fix, not the absence of a tag.
+fix, not the absence of a tag. A mail address among a tag's text is not kept,
+there or in the raw value: it is replaced by a placeholder, which still shows
+that the tag held something that is no key.
 """
 
 import re
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
 from ardoq_sync.models import DOG_TAG_APM_KEYS, DOG_TAG_TRMP_KEYS
 from ardoq_sync.utils.json_types import is_json_array, is_mapping
@@ -48,6 +50,11 @@ MAX_DOG_TAG_TOKENS = 32
 MAX_TOKEN_LENGTH = 64
 MAX_RAW_LENGTH = 256
 _UNPRINTABLE = re.compile(r"[^\x21-\x7e]")
+# A mail address among a tag's text names a person, and is no key: an ``@`` with
+# a character of an address on each side, and every such character around it.
+# These end one, as white space does.
+_ADDRESS_ENDS = frozenset("@,;|<>")
+ADDRESS_PLACEHOLDER = "<address>"
 
 DOG_TAG_APM_FIELD, DOG_TAG_APM_ALL_FIELD = DOG_TAG_APM_KEYS
 DOG_TAG_TRMP_FIELD, DOG_TAG_TRMP_ALL_FIELD = DOG_TAG_TRMP_KEYS
@@ -104,6 +111,72 @@ def normalize_dog_tag(token: object) -> str:
     return candidate if APM_PATTERN.match(candidate) or TRMP_PATTERN.match(candidate) else ""
 
 
+def _of_address(character: str) -> bool:
+    return character not in _ADDRESS_ENDS and not character.isspace()
+
+
+def address_spans(
+    text: str,
+    of_local: Optional[Callable[[str], bool]] = None,
+    of_domain: Optional[Callable[[str], bool]] = None,
+) -> Iterator[Tuple[int, int]]:
+    """Where each mail address of ``text`` begins and ends, left to right: an
+    ``@`` with a character ``of_local`` before it and one ``of_domain`` after
+    it, and every such character around them, however many; without them, the
+    characters a dog-tag's address is made of. The whole text is
+    read in one pass: each ``@`` is looked up, and the characters beside it are
+    walked once to the left, no further than the last address, and once to the
+    right. A pattern tries every start of a long run without an ``@`` again,
+    which is quadratic, and one that bounds its runs leaves the rest of a longer
+    run in place."""
+    local = of_local or _of_address
+    domain = of_domain or _of_address
+    size = len(text)
+    kept = 0
+    position = text.find("@")
+    while position != -1:
+        if (
+            position > kept
+            and position + 1 < size
+            and local(text[position - 1])
+            and domain(text[position + 1])
+        ):
+            start = position - 1
+            while start > kept and local(text[start - 1]):
+                start -= 1
+            end = position + 2
+            while end < size and domain(text[end]):
+                end += 1
+            yield start, end
+            kept = end
+            position = text.find("@", end)
+        else:
+            position = text.find("@", position + 1)
+
+
+def redact_addresses(text: str) -> str:
+    """``text`` with each mail address replaced by the placeholder: what the
+    pattern ``[^\\s@,;|<>]+@[^\\s@,;|<>]+`` matches, left to right, whatever the
+    length of the text or of an address in it (``address_spans``)."""
+    if "@" not in text:
+        return text
+    parts: List[str] = []
+    kept = 0
+    for start, end in address_spans(text):
+        parts.append(text[kept:start])
+        parts.append(ADDRESS_PLACEHOLDER)
+        kept = end
+    parts.append(text[kept:])
+    return "".join(parts)
+
+
+def _shown(text: str, limit: int) -> str:
+    """``text`` as a field keeps it: no address, nothing unprintable, bounded.
+    The addresses are replaced in the whole text before it is cut, so a cut
+    never leaves part of one."""
+    return _UNPRINTABLE.sub("?", redact_addresses(text)[:limit])
+
+
 def _text(value: object) -> str:
     """A scalar tag value as text; a CMDB reference field as its stored value."""
     if is_mapping(value):
@@ -134,7 +207,7 @@ def parse_dog_tag(values: Iterable[object]) -> DogTag:
         tokens = [token for token in _DELIMITERS.split(text)[:MAX_DOG_TAG_TOKENS] if token]
         if not tokens:
             # Only delimiters, such as ",": a tag was set, and it names nothing.
-            invalid.add(_UNPRINTABLE.sub("?", text)[:MAX_TOKEN_LENGTH])
+            invalid.add(_shown(text, MAX_TOKEN_LENGTH))
         for token in tokens:
             key = normalize_dog_tag(token)
             if key.startswith("APM"):
@@ -142,8 +215,8 @@ def parse_dog_tag(values: Iterable[object]) -> DogTag:
             elif key:
                 trmp.add(key)
             else:
-                invalid.add(_UNPRINTABLE.sub("?", token)[:MAX_TOKEN_LENGTH])
-    printable = tuple(_UNPRINTABLE.sub("?", text)[: MAX_TOKEN_LENGTH * 4] for text in raw)
+                invalid.add(_shown(token, MAX_TOKEN_LENGTH))
+    printable = tuple(_shown(text, MAX_TOKEN_LENGTH * 4) for text in raw)
     return DogTag(tuple(sorted(apm)), tuple(sorted(trmp)), tuple(sorted(invalid)), printable)
 
 

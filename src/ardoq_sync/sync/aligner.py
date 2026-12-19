@@ -1,7 +1,7 @@
 import logging
 import re
 from datetime import datetime
-from typing import Any, Collection, Dict, List, Optional, Sequence, Set
+from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Set
 
 from ardoq_sync.models import (
     MAX_QUALIFIED_NAME_LENGTH,
@@ -11,9 +11,11 @@ from ardoq_sync.models import (
 )
 from ardoq_sync.security_findings.catalog import findings_owner, says_reported
 from ardoq_sync.sync.calm_identity import Rename, node_unique_id
-from ardoq_sync.sync.client import ArdoqTarget, node_owner, owner_of
+from ardoq_sync.sync.client import ArdoqTarget, node_owner, owner_of, resource_type_of
+from ardoq_sync.sync.identity_rename import carries_identities, conflicting_holders, hides_names
 from ardoq_sync.sync.lifecycle import GC_SAFETY_THRESHOLD_PERCENT, GC_STALE_DAYS_LIMIT
 from ardoq_sync.utils.exceptions import APIError
+from ardoq_sync.utils.identity_names import description_key
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.logging import AuditLogger
 from ardoq_sync.utils.security import sanitize_for_log
@@ -67,6 +69,11 @@ class ModelAligner:
     ``last_push_succeeded`` says whether the latest call pushed its tree, and
     ``last_source_absent`` whether a source that returned no tree was read to hold
     no component in the workspace, so that its empty read changes nothing there.
+
+    A source that could not list a kind of component this run names its resource
+    type as unread. Its components of that type the tree lacks are then spared:
+    not marked, not counted by the breaker and not deleted, in any environment.
+    ``last_spared`` names them.
     """
 
     def __init__(self, ardoq: ArdoqTarget) -> None:
@@ -74,6 +81,9 @@ class ModelAligner:
         self._audit = AuditLogger("ModelAligner")
         self.ardoq = ardoq
         self.last_withheld: List[str] = []
+        self.last_spared: List[str] = []
+        self.last_spared_kinds: Dict[str, int] = {}
+        self.last_spared_marked = True
         self.last_push_succeeded = False
         self.last_source_absent = False
 
@@ -86,6 +96,8 @@ class ModelAligner:
         now: Optional[datetime] = None,
         also_owned: Collection[str] = (),
         replaced: Collection[str] = (),
+        unread_types: Collection[str] = (),
+        unread_lines: Optional[Mapping[str, str]] = None,
     ) -> Optional[OrphanMarks]:
         """Pushes the tree and returns the updated marks; ``marks`` itself is not
         changed. Without marks, or when nothing can safely change, the marks given
@@ -103,8 +115,17 @@ class ModelAligner:
         full (the threat intelligence added to it); their orphans are removed with
         the source's own. Nodes that share a name are renamed in place first, so the
         names compared here are the names pushed.
+
+        ``unread_types`` names the resource types the source could not list this
+        run. The source's own components of those types that the tree lacks are
+        treated as present: a listing that was refused says nothing of them.
+        ``unread_lines`` gives, by resource type, the line each of them is to say
+        in its description, so that none passes for current.
         """
         self.last_withheld = []
+        self.last_spared = []
+        self.last_spared_kinds = {}
+        self.last_spared_marked = True
         self.last_push_succeeded = False
         self.last_source_absent = False
         if not target_nodes:
@@ -125,15 +146,22 @@ class ModelAligner:
             return marks
 
         own = {*([source] if source else []), *also_owned}
-        self._avoid_foreign_names(workspace_id, target_nodes, existing, own)
+        hidden = bool(hides_names(target_nodes))
+        self._avoid_foreign_names(workspace_id, target_nodes, existing, own, hidden)
         renames = self._rename_calm_components(workspace_id, target_nodes, existing)
         if renames is None:
             return marks
         # The components read before the renames, under the names they now have.
         existing = renamed_components(existing, renames)
+        # A person's old name is kept nowhere: its mark moves to the new name.
+        marks = moved_marks(marks, renames)
         target_names = {n.name for n in target_nodes}
         existing_names = {c["name"] for c in existing if c.get("name")}
-        self._log_orphans(workspace_id, sorted(existing_names - target_names))
+        # A key two components carry names no one of them: both stay as they are.
+        shared_key = set(conflicting_holders(target_nodes, existing, owner_of)) - target_names
+        self._log_orphans(
+            workspace_id, _loggable_orphans(existing, target_names | shared_key, own), hidden
+        )
 
         already_aligned = len(target_names & existing_names)
         self._log.info(
@@ -143,7 +171,7 @@ class ModelAligner:
             len(target_names) - already_aligned,
         )
 
-        renamed_away = {rename.old_name for rename in renames} - {
+        renamed_away = {rename.old_name for rename in renames if not rename.personal} - {
             rename.new_name for rename in renames
         }
         try:
@@ -164,6 +192,11 @@ class ModelAligner:
             workspace_id,
             len(target_nodes),
         )
+        if source is not None and unread_types:
+            target_names = target_names | self._spared(
+                workspace_id, source, existing, target_names, unread_types, unread_lines or {}
+            )
+        target_names = target_names | shared_key
         if source is None or marks is None:
             return marks
         updated = self._remove_own_orphans(
@@ -180,6 +213,70 @@ class ModelAligner:
             heard = {node.name for node in target_nodes if says_reported(node.extra_fields)}
             self._remove_replaced(workspace_id, existing, target_names, replaced, heard)
         return updated
+
+    def _spared(
+        self,
+        workspace_id: str,
+        source: str,
+        existing: List[Dict[str, Any]],
+        target_names: Set[str],
+        unread_types: Collection[str],
+        lines: Mapping[str, str],
+    ) -> Set[str]:
+        """The names of ``source``'s components of a type it could not list this
+        run that the tree lacks, which are kept, each made to say that its kind
+        was not read. ``last_spared_kinds`` counts them by type, and
+        ``last_spared_marked`` is False when they could not be made to say so."""
+        unread = set(unread_types)
+        spared: Set[str] = set()
+        for component in existing:
+            description = component.get("description")
+            kind = resource_type_of(description)
+            if (
+                component.get("name")
+                and str(component["name"]) not in target_names
+                and owner_of(description) == source
+                and kind in unread
+            ):
+                spared.add(str(component["name"]))
+                self.last_spared_kinds[str(kind)] = self.last_spared_kinds.get(str(kind), 0) + 1
+        self.last_spared = sorted(spared)
+        if spared:
+            self._log.warning(
+                "Workspace '%s': %d %s component(s) of a kind that was not read this run "
+                "are kept, and say that they were not read.",
+                sanitize_for_log(workspace_id, 64),
+                len(spared),
+                sanitize_for_log(source, 64),
+            )
+            self._mark_spared(workspace_id, source, lines)
+            self._audit.log(
+                "aligner.orphans.spared",
+                workspace_id=workspace_id,
+                source=source,
+                count=len(spared),
+            )
+        return spared
+
+    def _mark_spared(self, workspace_id: str, source: str, lines: Mapping[str, str]) -> None:
+        """Has the spared components say in every environment that their kind was
+        not read. A failure is tried again next run: the line is written once."""
+        mark = getattr(self.ardoq, "mark_unread_components", None)
+        if not callable(mark) or not lines:
+            self.last_spared_marked = False
+            return
+        try:
+            mark(workspace_id, self.last_spared, source, dict(lines))
+        except APIError as e:
+            self.last_spared_marked = False
+            self._log.error(
+                "Workspace '%s': %d spared %s component(s) could not be marked as not "
+                "read; tried again next run: %s",
+                sanitize_for_log(workspace_id, 64),
+                len(self.last_spared),
+                sanitize_for_log(source, 64),
+                sanitize_for_log(e),
+            )
 
     def _remove_replaced(
         self,
@@ -315,9 +412,11 @@ class ModelAligner:
         nodes: List[ResourceNode],
         existing: List[Dict[str, Any]],
         tree_owners: Collection[str],
+        hidden: bool = False,
     ) -> None:
         """Renames, in place, each node whose name a component of another source, or
-        one made by hand, already holds, to ``<name> (<source>)``.
+        one made by hand, already holds, to ``<name> (<source>)``. A tree read with
+        names hidden has how many were renamed logged, and none of the names.
 
         An upsert matches on the name, so pushing the node under that name would take
         the other component over, rewrite its provenance and, once the node's source
@@ -349,15 +448,23 @@ class ModelAligner:
             node.name = name
         if not qualified:
             return
+        self._audit.log(
+            "aligner.foreign_names.qualified", workspace_id=workspace_id, count=len(qualified)
+        )
+        if hidden:
+            self._log.warning(
+                "Workspace '%s': %d name(s) belong to a component of another source or one "
+                "made by hand; pushed under a qualified name instead.",
+                sanitize_for_log(workspace_id, 64),
+                len(qualified),
+            )
+            return
         self._log.warning(
             "Workspace '%s': %d name(s) belong to a component of another source or one "
             "made by hand; pushed under a qualified name instead: %s",
             sanitize_for_log(workspace_id, 64),
             len(qualified),
             [sanitize_for_log(name, 120) for name in qualified[:MAX_LOGGED_ORPHANS]],
-        )
-        self._audit.log(
-            "aligner.foreign_names.qualified", workspace_id=workspace_id, count=len(qualified)
         )
 
     def _rename_calm_components(
@@ -368,7 +475,7 @@ class ModelAligner:
         environment's renames. None when the rename failed: it may still have been
         made, so pushing by name could make a second component for an element, and
         the tree waits for the next run, which plans the rename again."""
-        if not any(node_unique_id(node) for node in nodes):
+        if not any(node_unique_id(node) for node in nodes) and not carries_identities(nodes):
             return []
         try:
             return list(self.ardoq.rename_calm_components(workspace_id, nodes, existing))
@@ -382,8 +489,17 @@ class ModelAligner:
             self._audit.log("aligner.calm_rename.failed", workspace_id=workspace_id)
             return None
 
-    def _log_orphans(self, workspace_id: str, orphaned: List[str]) -> None:
+    def _log_orphans(self, workspace_id: str, orphaned: List[str], hidden: bool = False) -> None:
+        """Says which of the tree's own components it no longer holds. A tree read
+        with names hidden has them counted, never named."""
         if not orphaned:
+            return
+        if hidden:
+            self._log.warning(
+                "Workspace '%s': %d orphaned component(s) found.",
+                sanitize_for_log(workspace_id, 64),
+                len(orphaned),
+            )
             return
         suffix = "..." if len(orphaned) > MAX_LOGGED_ORPHANS else ""
         self._log.warning(
@@ -530,6 +646,26 @@ class ModelAligner:
             reconcile(workspace_id, keep_names, sorted(owners))
 
 
+def _loggable_orphans(
+    existing: Sequence[Dict[str, Any]], present: Set[str], owners: Collection[str]
+) -> List[str]:
+    """The names of the components the tree lacks that its log may name: those of
+    its own sources. Sources share workspaces, so another's components, which this
+    tree never holds, are not its orphans, and may be people. A tree that names no
+    source logs every component but one that carries a person's key."""
+    named: Set[str] = set()
+    for component in existing:
+        name, description = component.get("name"), component.get("description")
+        if not isinstance(name, str) or not name or name in present:
+            continue
+        if owners:
+            if owner_of(description) in owners:
+                named.add(name)
+        elif description_key(description) is None:
+            named.add(name)
+    return sorted(named)
+
+
 def marked_away(
     marks: OrphanMarks,
     renamed_away: Collection[str],
@@ -546,6 +682,19 @@ def marked_away(
         return dict(marks)
     moment = (now or datetime.now().astimezone()).isoformat()
     return dict(sorted({**{name: moment for name in away}, **marks}.items()))
+
+
+def moved_marks(marks: Optional[OrphanMarks], renames: Sequence[Rename]) -> Optional[OrphanMarks]:
+    """``marks`` with the mark of each person's old name under the new one, the
+    earlier time kept when both are marked; ``marks`` itself is not changed."""
+    moved = {rename.old_name: rename.new_name for rename in renames if rename.personal}
+    if not marks or not moved.keys() & marks.keys():
+        return marks
+    updated: OrphanMarks = {}
+    for name, since in marks.items():
+        kept = moved.get(name, name)
+        updated[kept] = min(updated[kept], since) if kept in updated else since
+    return dict(sorted(updated.items()))
 
 
 def renamed_components(

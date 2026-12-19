@@ -27,7 +27,7 @@ Enterprise architecture repositories decay when diagrams are drawn by hand and n
 | **Zero-Engine-Secret API & Read-Only MCP** | Entra ID RS256-authenticated FastAPI control plane on AKS (RFC 9457 Problem Details, Lua-fenced Redis idempotency, Databricks job mutex) and a read-only Model Context Protocol server (`ardoq-sync-mcp` over stdio or `POST /api/v1/mcp`) structurally isolated from sync-engine clients and secrets |
 
 Source connectors (Azure, AWS, GCP, OCI, VMware vSphere, Ansible AWX, GitHub,
-Collibra, IBM ACE, IBM Sterling B2Bi, Entrio, IriusRisk, ServiceNow, Lucidchart, Jira, Databricks, Kubernetes, Microsoft Entra ID), and a product reference built from them, are discovered
+Collibra, IBM ACE, IBM Sterling B2Bi, Entrio, IriusRisk, ServiceNow, Lucidchart, Jira, Databricks, Kubernetes, Microsoft Entra ID, AWS IAM), and a product reference built from them, are discovered
 dynamically and gated behind OpenFeature flags. Extracted inventory is diffed against a JSONL catalog in Databricks storage,
 aged through a garbage-collection window, and pushed to one or more Ardoq
 environments in priority order (PROD > UAT > QA > DEV).
@@ -382,6 +382,8 @@ behind the gateway and the `sync.read` scope
 |---|---|
 | `src/ardoq_sync/settings_sources.py` | Where settings are read from: APIM named values for the sync, the environment for the canonical job |
 | `src/ardoq_sync/entra_attributes.py` | The Ardoq fields, reports, use case, viewpoint, alerts and charts of Microsoft Entra ID, wanted only while its source's flag is on (ADR 0047) |
+| `src/ardoq_sync/identity_attributes.py` | The product, use case, workspace role, fields and words every identity source shares, so one report reads Microsoft Entra ID's identities and AWS IAM's alike (ADR 0054) |
+| `src/ardoq_sync/aws_iam_attributes.py` | The Ardoq fields, reports, viewpoint, alerts and charts of AWS IAM, wanted only while its source's flag is on (ADR 0054) |
 | `src/ardoq_sync/engine_settings.py` | Every setting of a run as one immutable value, read from APIM and the JSON registries and passed to what the run builds (ADR 0027) |
 | `src/ardoq_sync/data_architecture/` | What a data architect acts on, said on every data store: the rules file of store types, classification and owner tags and the jurisdiction of each region, the stamps, lakehouse lineage from Unity Catalog, and the fields and visuals they need in Ardoq |
 | `src/ardoq_sync/declared_sources/` | Sources declared in a mapping file: the parser, the one reader, the files, HCP Terraform's among them, and the named steps a declared source runs beyond its listings |

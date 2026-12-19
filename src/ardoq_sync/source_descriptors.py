@@ -278,6 +278,7 @@ SOURCES: Tuple[Source, ...] = (
         "identity",
         "connector.entra_id.enabled",
     ),
+    Source("AwsIam", "identity", "aws_iam", "AWS IAM", "identity", "connector.aws_iam.enabled"),
     Source("Jira", "jira", "jira", "Jira", "work_management", "connector.jira.enabled"),
     Source(
         "ArchitectureAsCode",

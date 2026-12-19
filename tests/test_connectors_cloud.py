@@ -753,11 +753,29 @@ class TestAWSReaderPolicy(unittest.TestCase):
         self.assertLessEqual(
             {"cloudformation:GetResource", "cloudformation:ListResources"}, set(actions)
         )
+        # IAM prepares the credential report on request: a read by IAM's own
+        # access levels, which changes nothing the account holds (ADR 0054).
+        prepared = {"iam:GenerateCredentialReport"}
         reads = ("Get", "List", "Describe")
         self.assertEqual(
-            [a for a in actions if not a.split(":")[1].startswith(reads) or "*" in a], []
+            [
+                a
+                for a in actions
+                if a not in prepared and (not a.split(":")[1].startswith(reads) or "*" in a)
+            ],
+            [],
         )
-        self.assertEqual([a for a in actions if a.startswith(("kms:", "iam:"))], [])
+        self.assertEqual([a for a in actions if a.startswith("kms:")], [])
+        # Of IAM, only what the identity source reads; of EKS, the cluster reads.
+        self.assertEqual(
+            sorted(a for a in actions if a.startswith("iam:")),
+            [
+                "iam:GenerateCredentialReport",
+                "iam:GetAccountAuthorizationDetails",
+                "iam:GetCredentialReport",
+            ],
+        )
+        self.assertLessEqual({"eks:ListClusters", "eks:DescribeCluster"}, set(actions))
 
 
 class TestAzureConnector(ConfigSandbox):

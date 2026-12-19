@@ -218,6 +218,7 @@ SURVIVORSHIP_SOURCES: FrozenSet[str] = frozenset(
         "Ansible",
         "ArchitectureAsCode",
         "AWS",
+        "AwsIam",
         "Azure",
         "Collibra",
         "Databricks",

@@ -145,6 +145,7 @@ _LINK_REFERENCE_TYPES: Tuple[str, ...] = (
     "SERVICENOW_DOG_TAG_TECH_PRODUCT_REFERENCE_TYPE",
     "TERRAFORM_CLOUD_MANAGED_REFERENCE_TYPE",
     "KUBERNETES_CLOUD_REFERENCE_TYPE",
+    "AWS_IAM_RESOURCE_REFERENCE_TYPE",
 )
 _THREAT_INTEL_REFERENCE_TYPES: Tuple[str, ...] = (
     "THREAT_INTEL_REFERENCE_TYPE_AFFECTS",
@@ -374,6 +375,8 @@ class EngineSettings:
     terraform_cloud_managed_reference_type: Optional[int] = None
     # From Kubernetes: a cluster to the cloud resources it runs on (ADR 0052).
     kubernetes_cloud_reference_type: Optional[int] = None
+    # From AWS IAM: a role to the resources that run as it (ADR 0054).
+    aws_iam_resource_reference_type: Optional[int] = None
     # The report names the Ardoq readiness check expects; empty means the blueprint's.
     ardoq_expected_reports: Tuple[str, ...] = ()
 

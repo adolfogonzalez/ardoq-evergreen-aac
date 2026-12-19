@@ -3,9 +3,12 @@ adding threat intelligence, pushing it through the aligner and reconciling the
 links between trees."""
 
 from typing import (
+    Any,
     Callable,
+    Collection,
     Dict,
     List,
+    Mapping,
     Optional,
     Sequence,
     Set,
@@ -29,6 +32,7 @@ from ardoq_sync.models import ResourceNode
 from ardoq_sync.security_findings.attach import findings_read_whole
 from ardoq_sync.security_findings.catalog import findings_owner
 from ardoq_sync.sync.aligner import ModelAligner
+from ardoq_sync.sync.aws_iam_links import AWS_IAM_SOURCE, AwsIamLinks, stamp_role_resources
 from ardoq_sync.sync.canonical_handoff import release, spill_finops
 from ardoq_sync.sync.cmdb_first import (
     DISCOVERY_SOURCES,
@@ -40,6 +44,7 @@ from ardoq_sync.sync.cmdb_first import (
     stamp_discovered,
 )
 from ardoq_sync.sync.exposure_criticality import stamp_exposure_criticality
+from ardoq_sync.sync.identity_rename import hides_names
 from ardoq_sync.sync.kubernetes_links import (
     KUBERNETES_SOURCE,
     CloudInventory,
@@ -77,6 +82,24 @@ from ardoq_sync.sync.terraform_links import (
 )
 from ardoq_sync.sync.threat_engine import CLOUD_SOURCES, ThreatMatch
 from ardoq_sync.sync.unity_catalog import run_started_at
+from ardoq_sync.sync.unread_kinds import (
+    ABSENT,
+    CARRIED,
+    KINDS,
+    LAST_READ,
+    SPARED,
+    STATE,
+    WITHHELD,
+    carry_forward,
+    forget,
+    kinds_of,
+    lost_records,
+    not_read_line,
+    record_outcome,
+    remember,
+    settle,
+    unread_rows,
+)
 from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_SERVICENOW,
     FF_FEATURE_ALIGNER_ORPHAN_DELETION,
@@ -116,6 +139,13 @@ class TreeSyncRunner:
         self._cmdb: Optional[CmdbRecords] = None
         self._unread: Set[str] = set()
         self._compared: Set[str] = set()
+        # By source, for this run: the kinds it could not list whose last read
+        # could not be used, each with the day it was last read; how many records
+        # of each Bronze last held and keeps; and the kinds whose records Bronze
+        # and the canonical model cannot be given, so they keep what they had.
+        self._lost: Dict[str, Dict[str, str]] = {}
+        self._kept_of_lost: Dict[str, Dict[str, int]] = {}
+        self._kinds_held_back: Dict[str, Set[str]] = {}
         self._state = state
         self._handoff = handoff
 
@@ -137,6 +167,8 @@ class TreeSyncRunner:
             self._state.rotation_posture.start_run()
         self._state.runtime_index = RuntimeResourceIndex()
         self._state.runtime_bindings = None
+        self._lost, self._kept_of_lost, self._kinds_held_back = {}, {}, {}
+        self._forget_unread()
 
         # The architecture tree goes last: its runtime-bound nodes are hydrated from
         # the cloud and VMware trees pushed before it. ServiceNow goes first: a
@@ -145,8 +177,10 @@ class TreeSyncRunner:
         # after them all: it is built from every tree pushed before it (ADR 0037).
         # HCP Terraform goes after the providers: each resource it manages says
         # whether their inventories hold it (ADR 0042). Kubernetes too: a cluster
-        # says which of their resources it runs on (ADR 0052). The scorecards go
-        # last of all: they are read from every tree as it was pushed (ADR 0050).
+        # says which of their resources it runs on (ADR 0052), and AWS IAM: a role
+        # says which of the AWS tree's resources run as it (ADR 0054). The
+        # scorecards go last of all: they are read from every tree as it was
+        # pushed (ADR 0050).
         ordered = sorted(
             self._state.connectors,
             key=lambda c: (
@@ -154,7 +188,7 @@ class TreeSyncRunner:
                 isinstance(c, ProductReferenceConnector),
                 isinstance(c, ArchitectureAsCodeConnector),
                 c.source_name == TERRAFORM_SOURCE,
-                c.source_name == KUBERNETES_SOURCE,
+                c.source_name in (KUBERNETES_SOURCE, AWS_IAM_SOURCE),
                 c.source_name != SERVICENOW_SOURCE,
             ),
         )
@@ -202,10 +236,26 @@ class TreeSyncRunner:
                     exc_info=True,
                 )
                 continue
+            try:
+                # The last read of a kind the source could not list this run, so
+                # the tree that is stamped, kept, pushed and linked is whole
+                # (unread_kinds.py). Not for a read a breaker holds back.
+                if nodes and connector.source_name not in self._state.lifecycle.tripped_sources:
+                    nodes.extend(self._carry_unread(connector, nodes))
+            except Exception as e:
+                self._state.record_push_failure([connector.source_name], tree=True)
+                self._state.log.error(
+                    "[%s] The kinds that were not read could not be carried: %s",
+                    connector.source_name,
+                    sanitize_for_log(e),
+                    exc_info=True,
+                )
+                continue
             self._stamp_code_coverage(connector.source_name, nodes)
             self._stamp_data_stores(connector.source_name, nodes)
             self._stamp_cmdb_coverage(connector.source_name, nodes)
             self._stamp_cloud_footing(connector.source_name, nodes)
+            self._stamp_role_resources(connector.source_name, nodes)
             self._stamp_exposure_criticality(connector.source_name, nodes)
             try:
                 self._push_tree(aligner, connector, nodes)
@@ -217,6 +267,7 @@ class TreeSyncRunner:
                     sanitize_for_log(e),
                     exc_info=True,
                 )
+        self._report_unread()
 
     def _read_terraform_first(
         self, ordered: Sequence[SourceConnector]
@@ -382,6 +433,20 @@ class TreeSyncRunner:
                 source,
                 managed,
                 found,
+            )
+
+    def _stamp_role_resources(self, source: str, nodes: Sequence[ResourceNode]) -> None:
+        """Says on each AWS IAM role which of this run's AWS resources run as it.
+        Before the Bronze copy, as the code coverage is."""
+        linked = stamp_role_resources(
+            source,
+            nodes,
+            self._state.pushed_trees,
+            self._state.settings.aws_iam_resource_reference_type is not None,
+        )
+        if linked:
+            self._state.log.info(
+                "[%s] Resources of this run's AWS tree run as %d roles.", source, linked
             )
 
     def _stamp_cloud_footing(self, source: str, nodes: Sequence[ResourceNode]) -> None:
@@ -596,12 +661,22 @@ class TreeSyncRunner:
                 "canonical model and its links keep what they had.",
                 source,
             )
-        else:
-            self._keep_as_read(connector, nodes)
+        elif not self._keep_as_read(connector, nodes):
+            # A kind that was not read, and of which neither the last read nor
+            # Bronze's last copy can be used: published without it, Bronze would
+            # lose it and the canonical model would take it for gone.
+            self._state.withheld_this_run.add(source)
+            self._state.log.warning(
+                "[%s] %d kind(s) could not be listed and nothing kept of them can be "
+                "used; its tree is pushed, but Bronze, the canonical model and its links "
+                "keep what they had until the listing returns.",
+                source,
+                len(self._kinds_held_back.get(source, ())),
+            )
         self._handoff.record_policy_evidence(connector)
         # After the Bronze copy, so Bronze and the canonical model keep what was read.
         enrich_resource_nodes(nodes)
-        if not held_back:
+        if source not in self._state.withheld_this_run:
             # A read a breaker held back may be partial, and is not the estate.
             self._observe(source, nodes)
         architecture: Optional[ArchitectureRun] = None
@@ -649,6 +724,8 @@ class TreeSyncRunner:
             # A cloud's findings read whole this run replace those in Ardoq
             # (ADR 0048); a read a breaker held back may lack their resources.
             whole = findings_read_whole(nodes) and not held_back
+            # The kinds of component the source could not list this run.
+            unread = kinds_of(getattr(connector, "unread_resource_types", ()))
             pushed = self._align(
                 aligner,
                 ws_id,
@@ -656,10 +733,18 @@ class TreeSyncRunner:
                 nodes,
                 (THREAT_INTEL_SOURCE,) if owns_intel else (),
                 (findings_owner(source),) if whole else (),
+                unread,
+                self._unread_lines(ws_id, source, unread),
             )
+            if pushed and unread:
+                # Components of a kind that was not carried into the tree: Ardoq
+                # keeps them, marked as not read, and the state says how many.
+                spared: object = aligner.last_spared_kinds
+                self._record_unread(ws_id, source, spared if is_json_object(spared) else {})
         else:
             self._state.ardoq.push_model_tree(nodes, ws_id)
             pushed = True
+            self._record_unread(ws_id, source, {})
         if not pushed:
             # The aligner logged why; the tree is not in Ardoq, so the run fails.
             self._state.record_push_failure([source], tree=True)
@@ -687,23 +772,51 @@ class TreeSyncRunner:
         if isinstance(connector, ArchitectureAsCodeConnector):
             self._state.runtime_bindings = list(connector.last_runtime_links)
 
-    def _keep_as_read(self, connector: SourceConnector, nodes: List[ResourceNode]) -> None:
+    def _keep_as_read(self, connector: SourceConnector, nodes: List[ResourceNode]) -> bool:
         """Copies the tree as it was read, before Entrio cleansing may rename its nodes
         in place, to Bronze and for the canonical model. Bronze holds the same
         records, so an architecture element keeps its runtime binding and declared
         links there too, for drift and the product diagrams. The copy is kept on
-        disk until it is staged and is not in memory once this returns."""
+        disk until it is staged and is not in memory once this returns.
+
+        A kind the source could not list, whose last read could not be carried
+        into the tree, keeps the records Bronze last held of it, each saying it
+        was not read. Returns False, with nothing written, when those cannot be
+        used either: Bronze and the canonical model then keep what they had."""
         source = connector.source_name
         records = canonical_records(connector, nodes)
+        lost = self._lost.get(source)
+        if lost:
+            try:
+                previous: object = self._state.store.read_source_raw(f"{source}_tree")
+            except Exception as e:
+                self._state.log.error(
+                    "[%s] The last Bronze copy could not be read: %s", source, sanitize_for_log(e)
+                )
+                self._kinds_held_back[source] = set(lost)
+                return False
+            kept, altered = lost_records(previous, lost)
+            if altered:
+                self._kinds_held_back[source] = altered
+                return False
+            held = {record.get("id") for record in records if is_json_object(record)}
+            counts: Dict[str, int] = {}
+            for record in kept:
+                if record.get("id") not in held:
+                    records.append(record)
+                    kind = str(record.get("resource_type"))
+                    counts[kind] = counts.get(kind, 0) + 1
+            self._kept_of_lost[source] = counts
         self._state.store.write_source_raw(f"{source}_tree", records)
         # The product reference is built from the other trees; the canonical model
         # holds those, and a second copy of their products would count them twice.
         # A scorecard is a statement about an application, not a part of the estate
         # (ADR 0050).
         if isinstance(connector, (ProductReferenceConnector, ArchitectureScorecardConnector)):
-            return
+            return True
         if self._state.canonical is not None:
             self._handoff.keep_canonical(source, records)
+        return True
 
     def _match_threats(self, source: str, nodes: List[ResourceNode]) -> Optional[List[ThreatMatch]]:
         """The threat-rule matches of a cloud source's tree, an empty list when it has
@@ -730,6 +843,121 @@ class TreeSyncRunner:
             for other in self._state.connectors + self._state.excluded
         )
 
+    def _forget_unread(self) -> None:
+        """Drops the unread kinds of every source this run is not set to read at
+        all: one that is switched off or gone. Not when a connector could not be
+        built, which says nothing of whether its source is still wanted."""
+        if not self._state.unread_kinds or self._state.discovery_failures:
+            return
+        try:
+            live = {
+                f"{c.get_ardoq_workspace_id()}|{c.source_name}"
+                for c in [*self._state.connectors, *self._state.excluded]
+            }
+        except Exception as e:
+            self._state.log.warning(
+                "The unread kinds of sources no longer read are kept this run: %s",
+                sanitize_for_log(e),
+            )
+            return
+        gone = forget(self._state.unread_kinds, live, self._state.store)
+        if gone:
+            self._state.log.info(
+                "Forgot the unread kinds of %d source(s) that are no longer read.", len(gone)
+            )
+
+    def _carry_unread(
+        self, connector: SourceConnector, nodes: Sequence[ResourceNode]
+    ) -> List[ResourceNode]:
+        """The nodes last read of each kind ``connector`` could not list this run,
+        to add to its tree, after keeping this run's read of the kinds it did
+        list. A kind whose last read cannot be used is kept for ``_keep_as_read``
+        and the aligner to deal with."""
+        source = connector.source_name
+        optional = kinds_of(getattr(connector, "optional_resource_types", ()))
+        unread = kinds_of(getattr(connector, "unread_resource_types", ()))
+        key = f"{connector.get_ardoq_workspace_id()}|{source}"
+        store = self._state.store
+        if not optional and not unread:
+            if key in self._state.unread_kinds:
+                # This source's alone: the other sources' kinds and files stay.
+                others = set(self._state.unread_kinds) - {key}
+                forget(self._state.unread_kinds, others, store)
+            return []
+        held: object = self._state.unread_kinds.get(key)
+        entry: Dict[str, Any] = held if is_json_object(held) else {}
+        self._state.unread_kinds[key] = entry
+        now = utc_now()
+        carry = carry_forward(entry, key, nodes, unread, now, store, bool(hides_names(nodes)))
+        unkept = remember(entry, key, nodes, optional - unread, now, store)
+        settle(entry, key, optional, unread, store)
+        if unkept:
+            self._state.log.error(
+                "[%s] The read of %d kind(s) it may be refused could not be kept; a run "
+                "that cannot list one of them will spare its components instead.",
+                source,
+                len(unkept),
+            )
+        if carry.lost:
+            self._lost[source] = carry.lost
+        return carry.nodes
+
+    def _unread_lines(
+        self, workspace_id: str, source: str, unread: Collection[str]
+    ) -> Dict[str, str]:
+        """By unread kind, the line its components in Ardoq that the tree lacks
+        are to say: since which day, where the state knows it."""
+        entry: object = self._state.unread_kinds.get(f"{workspace_id}|{source}")
+        kinds: object = entry.get(KINDS) if is_json_object(entry) else None
+        lines: Dict[str, str] = {}
+        for kind in sorted(unread):
+            state: object = kinds.get(kind) if is_json_object(kinds) else None
+            last_read: object = state.get(LAST_READ) if is_json_object(state) else None
+            lines[kind] = not_read_line(last_read[:10] if isinstance(last_read, str) else "")
+        return lines
+
+    def _record_unread(self, workspace_id: str, source: str, spared: Mapping[str, Any]) -> None:
+        """Says in the run's state what became of each kind that was not carried:
+        spared, with how many components Ardoq or Bronze keep; held back, when
+        Bronze and the canonical model keep what they had; or absent, when
+        nothing is held of it anywhere."""
+        entry: object = self._state.unread_kinds.get(f"{workspace_id}|{source}")
+        if not is_json_object(entry):
+            return
+        kept = self._kept_of_lost.get(source, {})
+        held_back = self._kinds_held_back.get(source, set())
+        for kind in sorted(self._lost.get(source, {})):
+            in_ardoq: object = spared.get(kind)
+            count = in_ardoq if type(in_ardoq) is int and in_ardoq else kept.get(kind, 0)
+            if kind in held_back:
+                record_outcome(entry, kind, WITHHELD, count)
+            else:
+                record_outcome(entry, kind, SPARED if count else ABSENT, count)
+
+    def _report_unread(self) -> None:
+        """The run's summary of the kinds no source could list: one warning and
+        one audit event a kind, where the deletion breaker's are, on every run
+        for as long as the kind stays unread."""
+        outcomes = {
+            CARRIED: "component(s) from the last read are kept in the tree, marked as not read",
+            SPARED: "component(s) are kept as Ardoq and Bronze last held them, marked as not read",
+            WITHHELD: "component(s) are kept in Ardoq, marked as not read, and Bronze and "
+            "the canonical model keep what they had of the whole source",
+            ABSENT: "component(s): nothing is held of this kind",
+        }
+        for row in unread_rows(self._state.unread_kinds):
+            self._state.log.warning(
+                "[%s] Components of the kind '%s' could not be listed, and have not been "
+                "since %s (last read: %s); %d %s.",
+                sanitize_for_log(row["source"], 64),
+                sanitize_for_log(row["kind"], 64),
+                sanitize_for_log(row["since"], 40),
+                sanitize_for_log(row["last_read"], 40),
+                row["count"],
+                outcomes.get(row[STATE], outcomes[ABSENT]),
+            )
+            self._state.audit.log("sync.kind.unread", **row)
+
     def _align(
         self,
         aligner: ModelAligner,
@@ -738,6 +966,8 @@ class TreeSyncRunner:
         nodes: List[ResourceNode],
         also_owned: Sequence[str] = (),
         replaced: Sequence[str] = (),
+        unread_types: Collection[str] = (),
+        unread_lines: Optional[Mapping[str, str]] = None,
     ) -> bool:
         """Pushes through the aligner, with this source's orphan marks when they can be
         kept and orphan deletion is on; otherwise orphans are only logged. Returns
@@ -749,9 +979,22 @@ class TreeSyncRunner:
         ):
             stored = self._state.orphan_marks.get(key)
             marks = dict(stored) if is_json_object(stored) else {}
-        updated = aligner.align_workspace(
-            workspace_id, nodes, source, marks, utc_now(), also_owned, replaced
-        )
+        if unread_types:
+            updated = aligner.align_workspace(
+                workspace_id,
+                nodes,
+                source,
+                marks,
+                utc_now(),
+                also_owned,
+                replaced,
+                unread_types,
+                unread_lines,
+            )
+        else:
+            updated = aligner.align_workspace(
+                workspace_id, nodes, source, marks, utc_now(), also_owned, replaced, unread_types
+            )
         if marks is not None and self._state.orphan_marks is not None and updated is not None:
             if updated:
                 self._state.orphan_marks[key] = updated
@@ -842,6 +1085,12 @@ class TreeSyncRunner:
         """Links Kubernetes clusters to the cloud resources they run on."""
         self._state.unresolved_links += KubernetesLinks(self._link_reconciler()).reconcile(
             self._state.pushed_trees, self._state.runtime_index
+        )
+
+    def reconcile_aws_iam_links(self) -> None:
+        """Links AWS IAM roles to the resources that run as them."""
+        self._state.unresolved_links += AwsIamLinks(self._link_reconciler()).reconcile(
+            self._state.pushed_trees
         )
 
     def _software_inputs_missing(self, source: str, links: Sequence[RuntimeLink]) -> bool:

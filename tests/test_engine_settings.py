@@ -318,6 +318,10 @@ class TestRotationSettings(unittest.TestCase):
                 self.assertIn(key, str(caught.exception))
         self.assertIn("CANONICAL_ROTATION", SETTING_NAMES)
 
+    def test_the_iam_link_reference_type_is_a_setting_and_unset_by_default(self) -> None:
+        self.assertIn("AWS_IAM_RESOURCE_REFERENCE_TYPE", SETTING_NAMES)
+        self.assertIsNone(EngineSettings().aws_iam_resource_reference_type)
+
     def test_additional_aws_regions_are_bounded_and_shaped(self) -> None:
         from ardoq_sync.setting_parsers import parse_aws_regions
 

@@ -227,3 +227,37 @@ only in Graph's beta version.
 - Each group that holds a role costs one listing of its members.
 - Service principals are listed twice in each run, and an identity with 20 or
   more owners or app role assignments costs one more request.
+
+## Notes
+
+- **2026-12-19.** ADR 0054 adds AWS IAM to the workspace and names the fields
+  that mean the same for every identity source for no cloud. Eleven fields of
+  this record are renamed: `Entra_Ownership`, `Entra_Credential_Count`,
+  `Entra_Credentials`, `Entra_Credential_Expires`, `Entra_Credential_Status`,
+  `Entra_Permission_Count`, `Entra_Permissions`, `Entra_Privilege`,
+  `Entra_High_Privilege` and `Entra_Activity` take `Identity_` in place of
+  `Entra_`, and   `Entra_Last_Sign_In` becomes `Identity_Last_Used`. Their
+  values and rules are unchanged. The decisions above stand.
+- **2026-12-19.** Four more fields of this record are facts every cloud
+  states and are renamed the same way: `Entra_Identity_Kind` is
+  `Identity_Kind`, `Entra_Created` is `Identity_Created`,
+  `Entra_Account_Enabled` is `Identity_Enabled` and
+  `Entra_Expired_Credentials` is `Identity_Expired_Credentials`.
+  `Identity_Kind` is one list for every cloud and is now written on every
+  identity: `App registration`, `Service principal`,
+  `Managed identity, system assigned` or `Managed identity, user assigned`,
+  where a managed identity alone said `System assigned` or `User assigned`
+  before. The other three keep their values and rules.
+- **2026-12-19.** Three things change for Entra ID with ADR 0054, each because
+  the same fault was found in more than one identity source. A refused listing
+  of Conditional Access policies no longer removes the policies Ardoq holds,
+  and no longer holds back the rest of the tenant: the source names the kind
+  as unread, the sync puts the policies of its last whole read back in the
+  tree, each with `Not read since <date>` in its description, and the tenant
+  is pushed, published and linked as usual. Every list an identity carries (its credentials, permissions,
+  roles, reasons and owners) now has an entry for each thing it lists, repeats
+  included, so it agrees with the count beside it, and one cut at fifty ends
+  with `... and N more`. With `feature.identity_hide_names.enabled` on, the
+  flag every identity source shares, `Entra_Owners` is not written and the
+  owners are still counted; it is off by default, and an owner is named as
+  before.

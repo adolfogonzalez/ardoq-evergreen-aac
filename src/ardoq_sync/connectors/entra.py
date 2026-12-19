@@ -29,6 +29,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_ENTRA_ID,
     FF_FEATURE_ENTRA_SIGN_IN_ACTIVITY,
 )
+from ardoq_sync.utils.identity_names import names_hidden
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.security import (
     create_session_with_retries,
@@ -127,6 +128,8 @@ class EntraIdConnector(SourceConnector):
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     ) -> None:
         super().__init__(source_name=SOURCE, flags=flags, session=session, settings=settings)
+        # Conditional Access is listed where the permission allows it.
+        self.optional_resource_types = frozenset({POLICY_TYPE})
         self._graph = graph
         self._arm = arm
         self._credential = credential
@@ -456,6 +459,8 @@ class EntraIdConnector(SourceConnector):
         policies = self._graph.optional_listing(
             "/v1.0/identity/conditionalAccess/policies", "Conditional Access policies"
         )
+        # A listing that was refused says nothing of the policies Ardoq holds.
+        self.unread_resource_types = frozenset({POLICY_TYPE} if policies is None else ())
         directory_roles, directory_whole = self._directory_roles()
         azure_roles, azure_whole = self._azure_roles(tenant_id)
         builder = _TreeBuilder(
@@ -470,6 +475,7 @@ class EntraIdConnector(SourceConnector):
             policies=policies,
             sign_ins=self._sign_ins(),
             now=self._clock(),
+            hide_names=names_hidden(self._flags),
         )
         nodes = builder.nodes()
         self._log.info(
@@ -507,7 +513,10 @@ class _TreeBuilder:
         sign_ins: Optional[Mapping[str, Mapping[str, Any]]],
         now: datetime,
         roles_whole: bool = True,
+        hide_names: bool = False,
     ) -> None:
+        # Whether the estate holds no person's name: an owner is a person.
+        self.hide_names = hide_names
         self.tenant_id = tenant_id
         self.tenant_name = tenant_name
         self.applications = sorted(applications, key=lambda a: identity.text_of(a.get("id")))
@@ -537,6 +546,14 @@ class _TreeBuilder:
             for a in self.applications
         }
 
+    def _owner_fields(self, record: Mapping[str, Any]) -> Dict[str, Any]:
+        """How many owners ``record`` has and who they are; their names are left
+        out for an estate that holds no person's name."""
+        fields = identity.owner_fields(_owners_of(record))
+        if self.hide_names:
+            fields.pop("entra_owners", None)
+        return fields
+
     def _roles(
         self, principal_id: str
     ) -> Tuple[Optional[List[identity.DirectoryRole]], Optional[List[identity.AzureRole]]]:
@@ -564,14 +581,17 @@ class _TreeBuilder:
     ) -> ResourceNode:
         object_id = identity.text_of(application.get("id"))
         app_id = identity.text_of(application.get("appId"))
-        extra: Dict[str, Any] = {"entra_app_id": app_id}
+        extra: Dict[str, Any] = {
+            "entra_app_id": app_id,
+            "identity_kind": identity.KIND_APPLICATION,
+        }
         audience = identity.text_of(application.get("signInAudience"))
         if audience:
             extra["entra_sign_in_audience"] = audience
         created = identity.moment_of(application.get("createdDateTime"))
         if created is not None:
-            extra["entra_created"] = created.date().isoformat()
-        extra.update(identity.owner_fields(_owners_of(application)))
+            extra["identity_created"] = created.date().isoformat()
+        extra.update(self._owner_fields(application))
         extra.update(identity.credential_fields(application, self.now))
         extra.update(identity.privilege_fields(requested, None, None, requested_only=True))
         self._stamp_tag(extra, identity.tags_of(application))
@@ -595,12 +615,13 @@ class _TreeBuilder:
         directory, azure = self._roles(object_id)
         extra: Dict[str, Any] = {
             "entra_app_id": app_id,
+            "identity_kind": identity.KIND_SERVICE_PRINCIPAL,
             "entra_service_principal_type": identity.text_of(principal.get("servicePrincipalType")),
             "entra_home_tenant": identity.home_tenant(principal, self.tenant_id),
         }
         enabled: object = principal.get("accountEnabled")
         if isinstance(enabled, bool):
-            extra["entra_account_enabled"] = enabled
+            extra["identity_enabled"] = enabled
         extra.update(
             identity.privilege_fields(permissions, directory, azure, whole=self.roles_whole)
         )
@@ -608,11 +629,11 @@ class _TreeBuilder:
             # Azure owns a managed identity and rotates its certificate: it has no
             # owner to name, no credential to renew and no policy to sit behind.
             extra.update(identity.managed_identity_fields(principal))
-            extra["entra_ownership"] = identity.NOT_APPLICABLE
-            extra["entra_credential_status"] = identity.PLATFORM_MANAGED
+            extra["identity_ownership"] = identity.NOT_APPLICABLE
+            extra["identity_credential_status"] = identity.PLATFORM_MANAGED
             extra["entra_conditional_access"] = identity.NOT_APPLICABLE
         else:
-            extra.update(identity.owner_fields(_owners_of(principal)))
+            extra.update(self._owner_fields(principal))
             extra.update(identity.credential_fields(principal, self.now))
             # Conditional Access reaches a workload identity only when its
             # application is registered in this tenant, for this tenant alone.

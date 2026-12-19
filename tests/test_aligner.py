@@ -118,6 +118,52 @@ class TestOrphanDeletion(unittest.TestCase):
         self.assertEqual(self.align({"Gone": six_days}, extra=[owned("Gone")]), {"Gone": six_days})
         self.ardoq.delete_owned_components.assert_not_called()
 
+    def test_components_of_a_kind_that_was_not_read_are_spared(self):
+        def kind(name: str, resource_type: str) -> Dict[str, Any]:
+            return {
+                "_id": f"id-{name}",
+                "name": name,
+                "description": f"About it\n\nSource: AWS | Type: {resource_type}",
+            }
+
+        week_ago = (NOW - timedelta(days=7)).isoformat()
+        policies = [kind(f"Policy {i}", "Policy") for i in range(5)]
+        self.ardoq.fetch_components.return_value = (
+            self.existing + policies + [kind("Gone", "Bucket")]
+        )
+        with self.assertLogs("ardoq_sync.sync.aligner.ModelAligner", level="WARNING") as logs:
+            marks = self.aligner.align_workspace(
+                "ws1",
+                self.tree,
+                "AWS",
+                {"Policy 0": week_ago, "Gone": week_ago},
+                NOW,
+                unread_types=("Policy",),
+            )
+        self.assertIn("5 AWS component(s) of a kind that was not read", "\n".join(logs.output))
+        self.assertEqual(self.aligner.last_spared, [f"Policy {i}" for i in range(5)])
+        # Five of sixteen missing would trip the breaker; spared, they are not
+        # counted, not marked and not deleted, and the mark one had is dropped.
+        self.assertEqual(self.aligner.last_withheld, [])
+        self.assertEqual(marks, {})
+        self.ardoq.delete_owned_components.assert_called_once_with(
+            "ws1", ["Gone"], ["AWS", "ThreatEngine"]
+        )
+
+    def test_a_kind_that_was_read_is_not_spared_and_another_source_s_never_is(self):
+        foreign = {
+            "_id": "f1",
+            "name": "Their policy",
+            "description": "Source: Azure | Type: Policy",
+        }
+        mine = {"_id": "m1", "name": "My bucket", "description": "Source: AWS | Type: Bucket"}
+        self.ardoq.fetch_components.return_value = self.existing + [foreign, mine]
+        marks = self.aligner.align_workspace(
+            "ws1", self.tree, "AWS", {}, NOW, unread_types=("Policy",)
+        )
+        self.assertEqual(marks, {"My bucket": NOW.isoformat()})
+        self.assertEqual(self.aligner.last_spared, [])
+
     def test_a_returning_orphan_is_unmarked(self):
         self.assertEqual(self.align({"Keep 1": NOW.isoformat()}), {})
 

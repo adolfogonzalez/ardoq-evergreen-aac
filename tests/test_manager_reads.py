@@ -351,7 +351,8 @@ class TestOrphanMarkWiring(ConfigSandbox):
                 }
             },
         )
-        workspace, _, source, marks, _, also_owned, replaced = call.args
+        workspace, _, source, marks, _, also_owned, replaced, unread = call.args
+        self.assertEqual(tuple(unread), ())
         self.assertEqual(replaced, ())
         self.assertEqual((workspace, source, marks), ("ws-aws", "AWS", {"Gone": "2026-10-31"}))
         # No enricher ran, so threat-intel components are not this tree's to remove.
@@ -387,6 +388,7 @@ class TestOrphanMarkWiring(ConfigSandbox):
         with patch("ardoq_sync.sync.manager_trees.ModelAligner") as aligner_cls:
             aligner_cls.return_value.align_workspace.return_value = {}
             aligner_cls.return_value.last_withheld = []
+            aligner_cls.return_value.last_spared = []
             mgr.run()
         self.assertNotIn(
             "ws-aws|AWS", as_mock(mgr.store.save_state).call_args.args[0]["aligner_withheld"]

@@ -42,6 +42,7 @@ from ardoq_sync.default_registries import (
     PRODUCT_ROTATION,
     PRODUCT_SAM,
     PRODUCT_VR,
+    SERVICENOW_PRODUCTS,
 )
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.sync import ardoq_readiness, manager_handoff
@@ -64,6 +65,7 @@ from ardoq_sync.sync.manager_handoff import SyncHandoffPublisher
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.feature_flags import (
+    FF_CONNECTOR_AWS_IAM,
     FF_CONNECTOR_ENTRA_ID,
     FF_FEATURE_ARDOQ_READINESS_AUDIT,
     FF_FEATURE_DATA_ARCHITECTURE,
@@ -312,6 +314,13 @@ class CheckTest(ReadinessCase):
             # ADR 0047: Entra ID's reports and fields are wanted only with its source on.
             ({FF_CONNECTOR_ENTRA_ID: True}, ("identity",)),
             ({FF_CONNECTOR_ENTRA_ID: False}, ()),
+            # ADR 0054: AWS IAM is a product of its own, beside Entra ID or without it.
+            ({FF_CONNECTOR_AWS_IAM: True}, ("aws_identity",)),
+            (
+                {FF_CONNECTOR_AWS_IAM: True, FF_CONNECTOR_ENTRA_ID: True},
+                ("identity", "aws_identity"),
+            ),
+            ({FF_CONNECTOR_AWS_IAM: False}, ()),
             # Network exposure is switched on the same way (ADR 0049).
             ({FF_FEATURE_NETWORK_EXPOSURE: True}, ("exposure",)),
             (
@@ -830,7 +839,7 @@ class SettingsTest(unittest.TestCase):
     def test_every_reference_type_key_has_a_setting(self) -> None:
         keys = {
             entry.key
-            for requirement in workspace_requirements()
+            for requirement in workspace_requirements(products=SERVICENOW_PRODUCTS)
             for entry in requirement.reference_types
         }
         self.assertEqual(set(REFERENCE_TYPE_SETTINGS), keys)

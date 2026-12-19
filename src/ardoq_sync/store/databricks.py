@@ -44,6 +44,9 @@ from ardoq_sync.utils.security import (
 MAX_STATE_FILE_BYTES: int = 50 * 1024 * 1024
 # Raw Bronze tree inventories read whole by drift and diagram generation (256 MiB).
 MAX_RAW_SOURCE_BYTES: int = 256 * 1024 * 1024
+# The folder of the last read of each kind a source may be refused, one file a
+# kind, each within the limit of a source's raw copy.
+CARRIED_KINDS_DIR = "carried_kinds"
 # A backup holds a whole workspace: 50 MiB of indented JSON was about 25,000
 # components and references. Written compact, this holds several hundred thousand.
 MAX_BACKUP_FILE_BYTES: int = 512 * 1024 * 1024
@@ -86,6 +89,8 @@ _RESET_KEEPS = (
     "stale_items",
     "aligner_orphans",
     "aligner_withheld",
+    # The last read of a kind a source cannot list: Ardoq still holds it.
+    "unread_kinds",
 )
 _ITEM_ID_KEYS = ("id", "Identifier", "identifier", "entrioID", "name")
 
@@ -217,6 +222,7 @@ class DatabricksStore:
             "stale_items",
             "aligner_orphans",
             "aligner_withheld",
+            "unread_kinds",
         ):
             if not isinstance(state.get(key, {}), dict):
                 state[key] = {}
@@ -580,6 +586,65 @@ class DatabricksStore:
                 raise IntegrationError(f"Refusing to write {os.path.basename(path)}: {e}.") from e
 
         self._atomic_replace(path, write)
+
+    def read_source_raw(self, source_name: str) -> Optional[List[Any]]:
+        """The Bronze copy last written for ``source_name``, as it is held: with
+        credential-named values replaced. None when there is none or it is not a
+        list of records."""
+        path = self._resolve_within_base(
+            os.path.join(self.dbfs_base_path, f"{self.safe_name(source_name)}_raw.json")
+        )
+        if not os.path.isfile(path):
+            return None
+        self._check_file_size(path, MAX_RAW_SOURCE_BYTES)
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                held: object = json.load(handle)
+        except (OSError, ValueError) as e:
+            raise IntegrationError(f"Storage Error: {sanitize_for_log(e)}") from e
+        return list(held) if is_json_array(held) else None
+
+    def _carried_kind_path(self, name: str) -> str:
+        return os.path.join(self.dbfs_base_path, CARRIED_KINDS_DIR, f"{self.safe_name(name)}.json")
+
+    def save_carried_kind(self, name: str, text: str) -> None:
+        """Keeps ``text``, the last read of a kind of component a source may be
+        refused (sync/unread_kinds.py), as it is given. It is not the run's state
+        and is not passed through the redaction the state is: a field named for a
+        credential holds a date or a count there, and a replaced value would be
+        pushed in its place. The caller keeps the digest and checks it on reading."""
+        if len(text.encode("utf-8")) > MAX_RAW_SOURCE_BYTES:
+            raise IntegrationError(
+                f"Refusing to keep a kind of {MAX_RAW_SOURCE_BYTES} bytes or more."
+            )
+        self._ensure_dir(os.path.join(self.dbfs_base_path, CARRIED_KINDS_DIR))
+
+        def write(handle: Any) -> None:
+            handle.write(text)
+
+        self._atomic_replace(self._carried_kind_path(name), write)
+
+    def load_carried_kind(self, name: str) -> Optional[str]:
+        """The text kept under ``name``, or None when there is none."""
+        path = self._resolve_within_base(self._carried_kind_path(name))
+        if not os.path.isfile(path):
+            return None
+        self._check_file_size(path, MAX_RAW_SOURCE_BYTES)
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                return handle.read(MAX_RAW_SOURCE_BYTES + 1)
+        except (OSError, ValueError) as e:
+            raise IntegrationError(f"Storage Error: {sanitize_for_log(e)}") from e
+
+    def delete_carried_kind(self, name: str) -> None:
+        """Removes the text kept under ``name``; one that is not there is no error."""
+        path = self._resolve_within_base(self._carried_kind_path(name))
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            return
+        except OSError as e:
+            raise IntegrationError(f"Storage Error: {sanitize_for_log(e)}") from e
 
     @staticmethod
     def _raw_item(item: Any) -> Any:

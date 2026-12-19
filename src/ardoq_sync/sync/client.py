@@ -39,6 +39,7 @@ from ardoq_sync.sync.batch_ops import (
 from ardoq_sync.sync.batch_ops import DEFAULT_BATCH_SIZE as DEFAULT_BATCH_SIZE
 from ardoq_sync.sync.calm_identity import Rename, rename_in_place
 from ardoq_sync.sync.field_model import WorkspaceFields, workspace_fields
+from ardoq_sync.sync.identity_rename import rename_identities_in_place
 from ardoq_sync.sync.link_sets import (
     CrossWorkspaceLink,
     LinkReconciliation,
@@ -48,6 +49,7 @@ from ardoq_sync.sync.link_sets import (
     resolve_links,
 )
 from ardoq_sync.sync.mapper import ArdoqModelMapper
+from ardoq_sync.sync.unread_kinds import marked_description
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError
 from ardoq_sync.utils.json_types import EMPTY_OBJECT, is_json_array, is_json_object
 from ardoq_sync.utils.logging import AuditLogger
@@ -84,6 +86,13 @@ def owner_of(description: Any) -> Optional[str]:
         return None
     source, resource_type = (part.strip() for part in lines[-1])
     return node_owner(source, resource_type)
+
+
+def resource_type_of(description: Any) -> Optional[str]:
+    """The resource type a model-tree component was pushed as: that of its last
+    provenance line; None for a component that has none."""
+    lines = _PROVENANCE.findall(description) if isinstance(description, str) else []
+    return lines[-1][1].strip() if lines else None
 
 
 def node_owner(source: str, resource_type: Optional[str]) -> str:
@@ -587,9 +596,16 @@ class ArdoqClient:
         nodes: Sequence[ResourceNode],
         components: Optional[Sequence[Dict[str, Any]]] = None,
     ) -> List[Rename]:
-        """Renames in place this environment's renamed CALM elements (calm_identity.py);
-        ``components`` are this environment's, when the caller has just read them."""
-        return rename_in_place(self, workspace_id, nodes, owner_of, components)
+        """Renames in place this environment's renamed CALM elements (calm_identity.py)
+        and the people whose name changed (identity_rename.py); ``components`` are
+        this environment's, when the caller has just read them. A tree carries the
+        keys of one kind or the other, so the two plans never meet."""
+        return [
+            *rename_in_place(self, workspace_id, nodes, owner_of, components),
+            *rename_identities_in_place(
+                self, workspace_id, nodes, owner_of, components, resource_type_of
+            ),
+        ]
 
     def _cached_read(self, collection: str, workspace_id: str) -> List[Dict[str, Any]]:
         """``collection`` of the workspace for link reconciliation: read once per run
@@ -816,6 +832,39 @@ class ArdoqClient:
         ]
         if operations:
             self.push_batch(operations, workspace_id, deletion_reason="orphan")
+
+    def mark_unread_components(
+        self, workspace_id: str, names: Sequence[str], source: str, lines: Mapping[str, str]
+    ) -> int:
+        """Has each of this environment's components named in ``names`` that
+        ``source`` owns, of a resource type ``lines`` has a line for, say that line
+        in its description (sync/unread_kinds.py): its kind was not read, and it
+        must not pass for current. Updated by ID, the description alone; one that
+        says it already is left. Returns how many were changed."""
+        wanted = set(names)
+        operations: List[Dict[str, Any]] = []
+        for component in self.fetch_components(workspace_id):
+            description = component.get("description")
+            if not component.get("_id") or component.get("name") not in wanted:
+                continue
+            if owner_of(description) != source:
+                continue
+            line = lines.get(resource_type_of(description) or "")
+            if not line:
+                continue
+            marked = marked_description(description, line)
+            if marked != description:
+                operations.append(
+                    {
+                        "op": "update",
+                        "type": "component",
+                        "match": {"type": "component", "where": {"_id": str(component["_id"])}},
+                        "data": {"description": marked},
+                    }
+                )
+        if operations:
+            self.push_batch(operations, workspace_id)
+        return len(operations)
 
     def fetch_workspaces(self) -> List[Dict[str, Any]]:
         """Every workspace. A page that names a next page in ``_links.next.href`` is

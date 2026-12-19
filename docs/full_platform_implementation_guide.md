@@ -162,7 +162,8 @@ Three more commands serve Ardoq's twenty-three use cases (ADR 0031; ADR 0032 add
 UC-15 and UC-16, which count only where their ServiceNow products are on,
 ADR 0033 adds UC-17, which counts only with rotation attestation, ADR 0046
 adds UC-18, which counts only with the business architecture, ADR 0047
-adds UC-19, which counts only with the Entra ID source, ADR 0048 adds
+adds UC-19, which counts only with the Entra ID source or, by ADR 0054,
+the AWS IAM source, ADR 0048 adds
 UC-20, which counts only with the cloud security findings, ADR 0049
 adds UC-21, which counts only with network exposure, ADR 0050 adds
 UC-22, which counts only with the architecture scorecards, and ADR 0052
@@ -780,7 +781,7 @@ connector modules sit beside the abstract base in `src/ardoq_sync/connectors/`.
 # --- CREATE FILE: src/ardoq_sync/connectors/base.py ---
 import logging
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, FrozenSet, List, Optional
 
 from ardoq_sync.config import Config
 from ardoq_sync.engine_settings import EngineSettings
@@ -817,6 +818,14 @@ class SourceConnector(ABC):
         # The client of the cloud's findings service, where a connector builds one
         # beside its own (ADR 0048).
         self.security_findings_client: Any = None
+        # The resource types the latest tree could not read (a listing the reader
+        # was refused). A component of one of them that the tree lacks is not
+        # gone: it is neither marked as an orphan nor deleted.
+        self.unread_resource_types: FrozenSet[str] = frozenset()
+        # The resource types whose listing is optional: the run keeps the last
+        # whole read of each, and carries it into the tree, marked as not read,
+        # while the listing stays refused (sync/unread_kinds.py).
+        self.optional_resource_types: FrozenSet[str] = frozenset()
         self._log = logging.getLogger(f"{type(self).__module__}.{type(self).__name__}")
 
     @abstractmethod
@@ -2779,7 +2788,7 @@ manifest pass the same validator; the policy engine then runs its rules.
 | `src/ardoq_sync/architecture/calm_loader.py` | FINOS CALM detection, offline URI resolution and the bundle read ([ADR 0029](adr/0029-finos-calm-decorators-and-ccc-alignment.md)) |
 | `src/ardoq_sync/architecture/calm_model.py`, `calm_decorators.py`, `calm_projection.py` | CALM documents with closed keys and one `unique-id` namespace, the four `ardoq-sync/*` decorators, and the projection onto the schema version 2 manifest |
 | `src/ardoq_sync/architecture/calm_controls.py` | The pinned FINOS CCC core catalogue and what each control means to NFRs, rules and drift |
-| `src/ardoq_sync/architecture/ardoq_use_cases.py`, `ardoq_blueprint.py`, `ardoq_judgement.py` | Ardoq's twenty-three use cases (UC-15 and UC-16 gated by their ServiceNow products, ADR 0032, UC-17 by rotation attestation, ADR 0033, UC-18 by the business architecture, ADR 0046, UC-19 by the Entra ID source, ADR 0047, UC-20 by the cloud security findings, ADR 0048, UC-21 by network exposure, ADR 0049, UC-22 by the architecture scorecards, ADR 0050, and UC-23 by the Kubernetes cloud links, ADR 0052) with what each needs, the workspaces, fields and reference types they imply, and the judgement of what a tenant holds against them; they import only the standard library and pure modules (the default registries, the CSDM tables and the mapper's field model), so the bootstrap reads them too ([ADR 0031](adr/0031-automated-ardoq-use-case-enablement-and-readiness-governance.md)) |
+| `src/ardoq_sync/architecture/ardoq_use_cases.py`, `ardoq_blueprint.py`, `ardoq_judgement.py` | Ardoq's twenty-three use cases (UC-15 and UC-16 gated by their ServiceNow products, ADR 0032, UC-17 by rotation attestation, ADR 0033, UC-18 by the business architecture, ADR 0046, UC-19 by the Entra ID source, ADR 0047, or the AWS IAM source, ADR 0054, UC-20 by the cloud security findings, ADR 0048, UC-21 by network exposure, ADR 0049, UC-22 by the architecture scorecards, ADR 0050, and UC-23 by the Kubernetes cloud links, ADR 0052) with what each needs, the workspaces, fields and reference types they imply, and the judgement of what a tenant holds against them; they import only the standard library and pure modules (the default registries, the CSDM tables and the mapper's field model), so the bootstrap reads them too ([ADR 0031](adr/0031-automated-ardoq-use-case-enablement-and-readiness-governance.md)) |
 
 ```python
 # --- IN FILE: src/ardoq_sync/architecture/yaml_loader.py :: StrictArchitectureYamlLoader ---

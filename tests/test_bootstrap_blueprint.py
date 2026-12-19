@@ -233,6 +233,7 @@ class TestReadinessParameters(BootstrapCase):
                     "data",
                     "kubernetes",
                     "vmware",
+                    "aws_identity",
                     "ham",
                 ]
             },

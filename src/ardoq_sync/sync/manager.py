@@ -66,6 +66,7 @@ from ardoq_sync.sync.unity_catalog import (
     configured_warehouse_client,
     new_run_id,
 )
+from ardoq_sync.sync.unread_kinds import UNREAD_STATE_KEY
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError, IntegrationError
 from ardoq_sync.utils.feature_flags import (
     FeatureFlags,
@@ -356,12 +357,15 @@ class SyncManager:
                 self.state.orphan_marks = dict(marks) if is_json_object(marks) else {}
                 withheld = state.get(WITHHELD_STATE_KEY)
                 self.state.withheld = dict(withheld) if is_json_object(withheld) else {}
+                unread = state.get(UNREAD_STATE_KEY)
+                self.state.unread_kinds = dict(unread) if is_json_object(unread) else {}
                 self.state.withheld_this_run = set()
                 self.trees.push_model_trees()
                 state.update(
                     {
                         ORPHAN_STATE_KEY: self.state.orphan_marks,
                         WITHHELD_STATE_KEY: self.state.withheld,
+                        UNREAD_STATE_KEY: self.state.unread_kinds,
                         DRIFTED_ENVIRONMENTS_KEY: self.ardoq.drifted_environments(full_run=False),
                     }
                 )
@@ -474,6 +478,8 @@ class SyncManager:
         self.state.orphan_marks = marks if is_json_object(marks) else {}
         withheld = state.get(WITHHELD_STATE_KEY)
         self.state.withheld = withheld if is_json_object(withheld) else {}
+        unread = state.get(UNREAD_STATE_KEY)
+        self.state.unread_kinds = unread if is_json_object(unread) else {}
         self.trees.push_model_trees()
         self.trees.reconcile_repository_links()
         self.trees.reconcile_threat_model_links()
@@ -482,6 +488,7 @@ class SyncManager:
         self.trees.reconcile_servicenow_links()
         self.trees.reconcile_terraform_links()
         self.trees.reconcile_kubernetes_links()
+        self.trees.reconcile_aws_iam_links()
 
         # Before the state: it records these sources' alerts as processed, and a
         # catalog written after it could be lost with nothing to read them again.
@@ -524,6 +531,7 @@ class SyncManager:
                 "last_ardoq_push_timestamp": last_ardoq_push_iso,
                 ORPHAN_STATE_KEY: self.state.orphan_marks,
                 WITHHELD_STATE_KEY: self.state.withheld,
+                UNREAD_STATE_KEY: self.state.unread_kinds,
                 LIFECYCLE_WITHHELD_KEY: self._lifecycle_withheld(state, now),
                 DRIFTED_ENVIRONMENTS_KEY: self.ardoq.drifted_environments(
                     full_run=self._source_filter is None

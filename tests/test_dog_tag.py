@@ -1,8 +1,12 @@
 """The dog-tag parser every connector stamps its nodes with (ADR 0022)."""
 
+import re
 import unittest
+from typing import List
+from unittest.mock import patch
 
 from ardoq_sync.models import DOG_TAG_APM_KEYS, DOG_TAG_TRMP_KEYS
+from ardoq_sync.utils import dog_tag
 from ardoq_sync.utils.dog_tag import (
     DOG_TAG_FIELDS,
     DOG_TAG_INVALID_FIELD,
@@ -17,6 +21,9 @@ from ardoq_sync.utils.dog_tag import (
     stamp_dog_tag_fields,
     topic_dog_tags,
 )
+
+# The pattern the addresses were found with before, run over the whole value.
+BEFORE = re.compile(r"[^\s@,;|<>]+@[^\s@,;|<>]+")
 
 
 class TestNormalize(unittest.TestCase):
@@ -169,6 +176,135 @@ class TestStamp(unittest.TestCase):
         tag = stamp_dog_tag_fields(extra, {"dog-tag": "APM12345,TRMP67890,bad"})
         self.assertEqual({name: extra[name] for name in tag.fields()}, dict(tag.fields()))
         self.assertEqual(tag.invalid, ("bad",))
+
+    def test_a_mail_address_in_a_tag_is_not_kept(self) -> None:
+        tag = parse_dog_tag(["APM12345 jane.doe@corp.example.com", "bob@corp;TBD"])
+        self.assertEqual(tag.apm, ("APM12345",))
+        self.assertEqual(tag.invalid, ("<address>", "TBD"))
+        self.assertEqual(tag.raw, ("APM12345?<address>", "<address>;TBD"))
+        fields = tag.fields()
+        self.assertNotIn("jane", str(fields))
+        self.assertNotIn("bob", str(fields))
+
+    def test_the_whole_value_is_read_in_one_pass(self) -> None:
+        # The pattern was quadratic in a run without an "@": 40,000 characters
+        # took seconds. Each character is now looked at a bounded number of times.
+        looked: List[int] = [0]
+        of_address = dog_tag._of_address
+
+        def counted(character: str) -> bool:
+            looked[0] += 1
+            return of_address(character)
+
+        long_values = [
+            "a" * 400_000,
+            ("b" * 3_000 + " ") * 120,
+            "c" * 390_000 + "@corp.example.com",
+            "@" * 400_000,
+            "a@" * 200_000,
+            "@a" * 200_000,
+            ("d" * 999 + "@") * 400,
+            ("e" * 500 + "@ ") * 800,
+            "f" * 200_000 + "@" + "g" * 200_000,
+        ]
+        with patch.object(dog_tag, "_of_address", counted):
+            for value in long_values:
+                looked[0] = 0
+                redacted = dog_tag.redact_addresses(value)
+                self.assertLessEqual(looked[0], 3 * len(value) + 3, value[:20])
+                self.assertEqual(redacted, BEFORE.sub(dog_tag.ADDRESS_PLACEHOLDER, value))
+            tag = parse_dog_tag(long_values[:3])
+        self.assertEqual(tag.raw[0], "a" * (MAX_TOKEN_LENGTH * 4))
+        self.assertEqual(tag.raw[2], "<address>")
+
+    def test_an_address_of_any_length_is_replaced_whole_wherever_it_stands(self) -> None:
+        raw_limit = MAX_TOKEN_LENGTH * 4
+        for lead in range(raw_limit - 30, raw_limit + 1):
+            text = "x" * lead + " jane.doe@corp.example.com " + "y" * 5_000
+            with self.subTest(lead=lead):
+                (raw,) = parse_dog_tag([text]).raw
+                self.assertLessEqual(len(raw), raw_limit)
+                for part in ("jane", "doe", "corp", "@"):
+                    self.assertNotIn(part, raw)
+        # An address longer than any the standard allows is still no part of the value.
+        local = "jane.doe+" + "x" * 600
+        tag = parse_dog_tag([f"APM12345 {local}@corp.example.com TRMP00001"])
+        self.assertEqual(tag.raw, ("APM12345?<address>?TRMP00001",))
+        self.assertEqual(
+            (tag.apm, tag.trmp, tag.invalid), (("APM12345",), ("TRMP00001",), ("<address>",))
+        )
+        self.assertNotIn("jane", str(tag.fields()))
+        # A key after a long address is still in the raw value.
+        long_domain = "d" * 900
+        (raw,) = parse_dog_tag([f"bob@{long_domain} APM12345"]).raw
+        self.assertEqual(raw, "<address>?APM12345")
+
+    def test_every_value_reads_as_the_pattern_read_it(self) -> None:
+        def before(text: str, limit: int) -> str:
+            replaced = BEFORE.sub(dog_tag.ADDRESS_PLACEHOLDER, text)
+            return re.sub(r"[^\x21-\x7e]", "?", replaced[:limit])
+
+        adversarial = [
+            "",
+            "@",
+            "@@",
+            "a@",
+            "@b",
+            "a@b",
+            "a@b@c",
+            "a@b@c@d",
+            "a@@b",
+            "a@b c@d",
+            "a@b,c@d",
+            "<a@b>",
+            "a@b|c",
+            " a@b ",
+            "a@\tb",
+            "a\u00a0@b",
+            "a@\u2003b",
+            "\u00e9@\u00e9",
+            "a\x1c@b",
+            "a\x85@b",
+            "a@b\n",
+            "x" * 700 + "@" + "y" * 700,
+            "@" + "y" * 700,
+            "x" * 700 + "@",
+            ("ab@cd " * 300),
+            ("ab@" * 300),
+        ]
+        for text in adversarial:
+            with self.subTest(text=text[:24]):
+                self.assertEqual(
+                    dog_tag.redact_addresses(text), BEFORE.sub(dog_tag.ADDRESS_PLACEHOLDER, text)
+                )
+        # A fixed sequence of texts, of lengths well past each limit.
+        alphabet = "ab@@ ,;|<>.\x01\u00e9\t\n\x1f\u00a0\u2028xyz0"
+        state = 49
+        for number in range(4_000):
+            limit = (MAX_TOKEN_LENGTH, MAX_TOKEN_LENGTH * 4)[number % 2]
+            letters: List[str] = []
+            for _ in range(number * 7 % (limit * 5)):
+                state = (state * 1103515245 + 12345) % 2**31
+                letters.append(alphabet[(state >> 8) % len(alphabet)])
+            text = "".join(letters)
+            self.assertEqual(
+                dog_tag.redact_addresses(text),
+                BEFORE.sub(dog_tag.ADDRESS_PLACEHOLDER, text),
+                repr(text),
+            )
+            self.assertEqual(dog_tag._shown(text, limit), before(text, limit), repr(text))
+        # And many short ones, where every arrangement of a few characters turns up.
+        for number in range(20_000):
+            letters = []
+            for _ in range(number % 13):
+                state = (state * 1103515245 + 12345) % 2**31
+                letters.append(alphabet[(state >> 8) % len(alphabet)])
+            text = "".join(letters)
+            self.assertEqual(
+                dog_tag.redact_addresses(text),
+                BEFORE.sub(dog_tag.ADDRESS_PLACEHOLDER, text),
+                repr(text),
+            )
 
 
 if __name__ == "__main__":

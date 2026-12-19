@@ -37,7 +37,18 @@ would then make a second component, so the rename raises and the push waits.
 import logging
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Set, Tuple
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    List,
+    Mapping,
+    Optional,
+    Protocol,
+    Sequence,
+    Set,
+    Tuple,
+)
 
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import (
@@ -88,6 +99,9 @@ class Rename:
     component_id: str
     old_name: str
     new_name: str
+    # Whether the old name is a person's (identity_rename.py): it is then kept
+    # nowhere, not even as an orphan mark for another environment.
+    personal: bool = False
 
 
 def _rename_op(rename: Rename) -> Dict[str, Any]:
@@ -211,11 +225,7 @@ class _Workspace:
     owner_of: OwnerOf
 
     def __post_init__(self) -> None:
-        self.holders: Dict[str, List[Component]] = {}
-        for component in self.components:
-            name = component.get("name")
-            if isinstance(name, str):
-                self.holders.setdefault(name, []).append(component)
+        self.holders: Dict[str, List[Component]] = holders_by_name(self.components)
 
     def owner(self, component: Component) -> str:
         return self.owner_of(component.get("description")) or ""
@@ -396,14 +406,24 @@ def _ordered_sccs(renames: Sequence[Rename]) -> List[List[Rename]]:
     return sccs
 
 
-def _settle(renames: Sequence[Rename], workspace: _Workspace) -> List[Rename]:
+def holders_by_name(components: Sequence[Component]) -> Dict[str, List[Component]]:
+    """The components of a workspace by the name each holds."""
+    holders: Dict[str, List[Component]] = {}
+    for component in components:
+        name = component.get("name")
+        if isinstance(name, str):
+            holders.setdefault(name, []).append(component)
+    return holders
+
+
+def settle(renames: Sequence[Rename], holders: Mapping[str, Sequence[Component]]) -> List[Rename]:
     """The renames that leave each new name to its component alone. A rename that
     cannot be made keeps its old name, which may block another in turn."""
     moving = {rename.component_id: rename for rename in renames}
     staying: Counter[str] = Counter(
         name
-        for name, holders in workspace.holders.items()
-        for component in holders
+        for name, held in holders.items()
+        for component in held
         if (_identified(component) or ("", ""))[0] not in moving
     )
     by_target: Dict[str, List[Rename]] = {}
@@ -476,7 +496,7 @@ def plan_renames(
         | {exchange.new_name for exchange in exchanges}
     )
     displaced = _displaced(wanted, workspace, reserved)
-    plan.renames = _settle([*moves, *exchanges, *displaced], workspace)
+    plan.renames = settle([*moves, *exchanges, *displaced], workspace.holders)
     plan.taken_over = _taken_over(wanted, plan.renames, workspace)
     return plan
 

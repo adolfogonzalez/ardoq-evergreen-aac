@@ -119,6 +119,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 ardoq_sync = [
     "py.typed",
+    "connectors/*.json",
     "declared_sources/*.json",
     "cmdb_first/*.json",
     "security_findings/*.json",

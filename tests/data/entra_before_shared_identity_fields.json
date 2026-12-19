@@ -1,0 +1,868 @@
+{
+ "estate": {
+  "/beta/reports/servicePrincipalSignInActivities": [
+   {
+    "appId": "aaaa-pay",
+    "lastSignInActivity": {
+     "lastSignInDateTime": "2026-12-10T08:00:00Z"
+    }
+   },
+   {
+    "appId": "bbbb-old",
+    "lastSignInActivity": {
+     "lastSignInDateTime": "2026-01-10T08:00:00Z"
+    }
+   }
+  ],
+  "/v1.0/applications": [
+   {
+    "appId": "aaaa-pay",
+    "createdDateTime": "2026-03-01T09:30:00Z",
+    "displayName": "payments-api",
+    "id": "app-pay",
+    "keyCredentials": [
+     {
+      "customKeyIdentifier": "THUMBPRINTQ29udG9zbw",
+      "displayName": "CN=rotation label",
+      "endDateTime": "2027-09-01T00:00:00Z",
+      "hint": "Zx9",
+      "key": "KEYMATERIALTUlJQ0lq",
+      "keyId": "cccccccc-0000-4000-8000-000000000002",
+      "secretText": "SECRETTEXTcGxhY2Vob2xkZXI",
+      "startDateTime": "2026-01-01T00:00:00Z",
+      "type": "AsymmetricX509Cert",
+      "usage": "Verify"
+     }
+    ],
+    "owners": [
+     {
+      "@odata.type": "#microsoft.graph.user",
+      "displayName": "Ada Byron",
+      "id": "u-1"
+     }
+    ],
+    "passwordCredentials": [
+     {
+      "customKeyIdentifier": "THUMBPRINTQ29udG9zbw",
+      "displayName": "rotation label",
+      "endDateTime": "2027-01-01T00:00:00.1234567Z",
+      "hint": "Zx9",
+      "keyId": "aaaaaaaa-0000-4000-8000-000000000001",
+      "secretText": "SECRETTEXTcGxhY2Vob2xkZXI",
+      "startDateTime": "2026-01-01T00:00:00Z"
+     }
+    ],
+    "requiredResourceAccess": [],
+    "signInAudience": "AzureADMyOrg",
+    "tags": [
+     "dog-tag-apm10001"
+    ]
+   },
+   {
+    "appId": "bbbb-old",
+    "createdDateTime": "2020-01-01T00:00:00Z",
+    "displayName": "legacy-batch",
+    "id": "app-old",
+    "keyCredentials": [],
+    "owners": [],
+    "passwordCredentials": [
+     {
+      "customKeyIdentifier": "THUMBPRINTQ29udG9zbw",
+      "displayName": "rotation label",
+      "endDateTime": "2026-06-01T00:00:00Z",
+      "hint": "Zx9",
+      "keyId": "aaaaaaaa-0000-4000-8000-000000000002",
+      "secretText": "SECRETTEXTcGxhY2Vob2xkZXI",
+      "startDateTime": "2026-01-01T00:00:00Z"
+     }
+    ],
+    "requiredResourceAccess": [
+     {
+      "resourceAccess": [
+       {
+        "id": "19dbc75e-c2e2-444c-a770-ec69d8559fc7",
+        "type": "Role"
+       },
+       {
+        "id": "e1fe6dd8-ba31-4d61-89e7-88639da4683d",
+        "type": "Scope"
+       }
+      ],
+      "resourceAppId": "00000003-0000-0000-c000-000000000000"
+     }
+    ],
+    "signInAudience": "AzureADMyOrg",
+    "tags": []
+   }
+  ],
+  "/v1.0/identity/conditionalAccess/policies": [
+   {
+    "conditions": {
+     "applications": {
+      "excludeApplications": [],
+      "includeApplications": [
+       "aaaa-pay"
+      ]
+     }
+    },
+    "displayName": "Require MFA for payments",
+    "grantControls": {
+     "builtInControls": [
+      "mfa"
+     ]
+    },
+    "id": "pol-1",
+    "state": "enabled"
+   }
+  ],
+  "/v1.0/oauth2PermissionGrants": [
+   {
+    "clientId": "sp-cli",
+    "consentType": "AllPrincipals",
+    "resourceId": "sp-graph",
+    "scope": "User.Read Directory.ReadWrite.All"
+   },
+   {
+    "clientId": "sp-saas",
+    "consentType": "Principal",
+    "resourceId": "sp-graph",
+    "scope": "Mail.ReadWrite"
+   }
+  ],
+  "/v1.0/organization": [
+   {
+    "displayName": "Contoso",
+    "id": "11111111-1111-1111-1111-111111111111"
+   }
+  ],
+  "/v1.0/roleManagement/directory/roleAssignments": [
+   {
+    "directoryScopeId": "/",
+    "principal": {
+     "@odata.type": "#microsoft.graph.servicePrincipal",
+     "id": "sp-old"
+    },
+    "principalId": "sp-old",
+    "roleDefinitionId": "62e90394-69f5-4237-9190-012177145e10"
+   },
+   {
+    "directoryScopeId": "/au-1",
+    "principal": {
+     "@odata.type": "#microsoft.graph.servicePrincipal",
+     "id": "sp-pay"
+    },
+    "principalId": "sp-pay",
+    "roleDefinitionId": "88d8e3e3-8f55-4a1e-953a-9b9898b8876b"
+   }
+  ],
+  "/v1.0/roleManagement/directory/roleDefinitions": [
+   {
+    "displayName": "Global Administrator",
+    "id": "62e90394-69f5-4237-9190-012177145e10",
+    "isBuiltIn": true,
+    "rolePermissions": [
+     {
+      "allowedResourceActions": [
+       "microsoft.directory/users/allProperties/allTasks"
+      ]
+     }
+    ],
+    "templateId": "62e90394-69f5-4237-9190-012177145e10"
+   },
+   {
+    "displayName": "Directory Readers",
+    "id": "88d8e3e3-8f55-4a1e-953a-9b9898b8876b",
+    "isBuiltIn": true,
+    "rolePermissions": [
+     {
+      "allowedResourceActions": [
+       "microsoft.directory/users/standard/read"
+      ]
+     }
+    ],
+    "templateId": "88d8e3e3-8f55-4a1e-953a-9b9898b8876b"
+   }
+  ],
+  "/v1.0/servicePrincipals": [
+   {
+    "accountEnabled": true,
+    "alternativeNames": [],
+    "appId": "00000003-0000-0000-c000-000000000000",
+    "appOwnerOrganizationId": "f8cdef31-a31e-4b4a-93e4-5f571e91255a",
+    "appRoleAssignments": [],
+    "appRoles": [
+     {
+      "id": "19dbc75e-c2e2-444c-a770-ec69d8559fc7",
+      "value": "Directory.ReadWrite.All"
+     },
+     {
+      "id": "df021288-bdef-4463-88db-98f22de89214",
+      "value": "User.Read.All"
+     }
+    ],
+    "displayName": "Microsoft Graph",
+    "id": "sp-graph",
+    "keyCredentials": [],
+    "oauth2PermissionScopes": [
+     {
+      "id": "e1fe6dd8-ba31-4d61-89e7-88639da4683d",
+      "value": "User.Read"
+     }
+    ],
+    "owners": [],
+    "passwordCredentials": [],
+    "servicePrincipalType": "Application",
+    "tags": []
+   },
+   {
+    "accountEnabled": true,
+    "alternativeNames": [],
+    "appId": "aaaa-pay",
+    "appOwnerOrganizationId": "11111111-1111-1111-1111-111111111111",
+    "appRoleAssignments": [
+     {
+      "appRoleId": "df021288-bdef-4463-88db-98f22de89214",
+      "resourceDisplayName": "Microsoft Graph",
+      "resourceId": "sp-graph"
+     }
+    ],
+    "appRoles": [],
+    "displayName": "payments-api",
+    "id": "sp-pay",
+    "keyCredentials": [],
+    "oauth2PermissionScopes": [],
+    "owners": [],
+    "passwordCredentials": [],
+    "servicePrincipalType": "Application",
+    "tags": []
+   },
+   {
+    "accountEnabled": true,
+    "alternativeNames": [],
+    "appId": "bbbb-old",
+    "appOwnerOrganizationId": "11111111-1111-1111-1111-111111111111",
+    "appRoleAssignments": [
+     {
+      "appRoleId": "19dbc75e-c2e2-444c-a770-ec69d8559fc7",
+      "resourceDisplayName": "Microsoft Graph",
+      "resourceId": "sp-graph"
+     }
+    ],
+    "appRoles": [],
+    "displayName": "legacy-batch",
+    "id": "sp-old",
+    "keyCredentials": [],
+    "oauth2PermissionScopes": [],
+    "owners": [],
+    "passwordCredentials": [],
+    "servicePrincipalType": "Application",
+    "tags": []
+   },
+   {
+    "accountEnabled": true,
+    "alternativeNames": [],
+    "appId": "cccc-saas",
+    "appOwnerOrganizationId": "other-tenant",
+    "appRoleAssignments": [],
+    "appRoles": [],
+    "displayName": "Vendor CRM",
+    "id": "sp-saas",
+    "keyCredentials": [],
+    "oauth2PermissionScopes": [],
+    "owners": [],
+    "passwordCredentials": [],
+    "servicePrincipalType": "Application",
+    "tags": []
+   },
+   {
+    "accountEnabled": true,
+    "alternativeNames": [],
+    "appId": "dddd-ms",
+    "appOwnerOrganizationId": "f8cdef31-a31e-4b4a-93e4-5f571e91255a",
+    "appRoleAssignments": [],
+    "appRoles": [],
+    "displayName": "Office Something",
+    "id": "sp-ms",
+    "keyCredentials": [],
+    "oauth2PermissionScopes": [],
+    "owners": [],
+    "passwordCredentials": [],
+    "servicePrincipalType": "Application",
+    "tags": []
+   },
+   {
+    "accountEnabled": true,
+    "alternativeNames": [],
+    "appId": "eeee-cli",
+    "appOwnerOrganizationId": "f8cdef31-a31e-4b4a-93e4-5f571e91255a",
+    "appRoleAssignments": [],
+    "appRoles": [],
+    "displayName": "Command Line Tools",
+    "id": "sp-cli",
+    "keyCredentials": [],
+    "oauth2PermissionScopes": [],
+    "owners": [],
+    "passwordCredentials": [],
+    "servicePrincipalType": "Application",
+    "tags": []
+   },
+   {
+    "accountEnabled": true,
+    "alternativeNames": [
+     "isExplicit=False",
+     "/subscriptions/0000/resourceGroups/rg-pay/providers/Microsoft.Web/sites/pay-api"
+    ],
+    "appId": "ffff-mi",
+    "appOwnerOrganizationId": null,
+    "appRoleAssignments": [],
+    "appRoles": [],
+    "displayName": "pay-api",
+    "id": "sp-mi",
+    "keyCredentials": [
+     {
+      "customKeyIdentifier": "THUMBPRINTQ29udG9zbw",
+      "displayName": "CN=rotation label",
+      "endDateTime": "2027-03-16T00:00:00Z",
+      "hint": "Zx9",
+      "key": "KEYMATERIALTUlJQ0lq",
+      "keyId": "cccccccc-0000-4000-8000-000000000001",
+      "secretText": "SECRETTEXTcGxhY2Vob2xkZXI",
+      "startDateTime": "2026-01-01T00:00:00Z",
+      "type": "AsymmetricX509Cert",
+      "usage": "Verify"
+     }
+    ],
+    "oauth2PermissionScopes": [],
+    "owners": [],
+    "passwordCredentials": [],
+    "servicePrincipalType": "ManagedIdentity",
+    "tags": []
+   }
+  ],
+  "arm:/providers/Microsoft.Authorization/roleDefinitions": [
+   {
+    "name": "8e3af657-a8ff-443c-a75c-2fe8c4bcb635",
+    "properties": {
+     "permissions": [
+      {
+       "actions": [
+        "*"
+       ],
+       "notActions": []
+      }
+     ],
+     "roleName": "Owner",
+     "type": "BuiltInRole"
+    }
+   }
+  ],
+  "arm:/providers/Microsoft.Management/managementGroups/11111111-1111-1111-1111-111111111111/providers/Microsoft.Authorization/roleAssignments": [],
+  "arm:/providers/Microsoft.ResourceGraph/resources:roleassignments": [
+   {
+    "id": "/subscriptions/0000/providers/Microsoft.Authorization/roleAssignments/sp-mi-8e3af657-a8ff-443c-a75c-2fe8c4bcb635",
+    "principalId": "sp-mi",
+    "principalType": "ServicePrincipal",
+    "roleDefinitionId": "/providers/Microsoft.Authorization/RoleDefinitions/8e3af657-a8ff-443c-a75c-2fe8c4bcb635",
+    "scope": "/subscriptions/0000"
+   },
+   {
+    "id": "/subscriptions/0000/resourceGroups/rg-pay/providers/Microsoft.Authorization/roleAssignments/sp-pay-e8501cbf-9144-4765-b9cb-c7f708cf7768",
+    "principalId": "sp-pay",
+    "principalType": "ServicePrincipal",
+    "roleDefinitionId": "/subscriptions/0000/providers/Microsoft.Authorization/roleDefinitions/e8501cbf-9144-4765-b9cb-c7f708cf7768",
+    "scope": "/subscriptions/0000/resourceGroups/rg-pay"
+   }
+  ],
+  "arm:/providers/Microsoft.ResourceGraph/resources:roledefinitions": [
+   {
+    "id": "/providers/Microsoft.Authorization/RoleDefinitions/e8501cbf-9144-4765-b9cb-c7f708cf7768",
+    "permissions": [
+     {
+      "actions": [
+       "Microsoft.ApiManagement/service/*/read"
+      ],
+      "dataActions": [],
+      "notActions": []
+     }
+    ],
+    "roleName": "Named values reader"
+   }
+  ]
+ },
+ "registry": {
+  "attributes": {
+   "entra_account_enabled": "Entra_Account_Enabled",
+   "entra_activity": "Entra_Activity",
+   "entra_app_id": "Entra_App_ID",
+   "entra_azure_resource_id": "Entra_Azure_Resource_ID",
+   "entra_azure_roles": "Entra_Azure_Roles",
+   "entra_conditional_access": "Entra_Conditional_Access",
+   "entra_conditional_access_policies": "Entra_Conditional_Access_Policies",
+   "entra_created": "Entra_Created",
+   "entra_credential_count": "Entra_Credential_Count",
+   "entra_credential_expires": "Entra_Credential_Expires",
+   "entra_credential_status": "Entra_Credential_Status",
+   "entra_credentials": "Entra_Credentials",
+   "entra_directory_roles": "Entra_Directory_Roles",
+   "entra_expired_credentials": "Entra_Expired_Credentials",
+   "entra_high_privilege": "Entra_High_Privilege",
+   "entra_home_tenant": "Entra_Home_Tenant",
+   "entra_identity_kind": "Entra_Identity_Kind",
+   "entra_last_sign_in": "Entra_Last_Sign_In",
+   "entra_owner_count": "Entra_Owner_Count",
+   "entra_owners": "Entra_Owners",
+   "entra_ownership": "Entra_Ownership",
+   "entra_permission_count": "Entra_Permission_Count",
+   "entra_permissions": "Entra_Permissions",
+   "entra_policy_controls": "Entra_Policy_Controls",
+   "entra_policy_scope": "Entra_Policy_Scope",
+   "entra_policy_state": "Entra_Policy_State",
+   "entra_privilege": "Entra_Privilege",
+   "entra_service_principal_type": "Entra_Service_Principal_Type",
+   "entra_sign_in_audience": "Entra_Sign_In_Audience"
+  },
+  "field_types": {
+   "Entra_Account_Enabled": "Checkbox",
+   "Entra_Activity": "List",
+   "Entra_Conditional_Access": "List",
+   "Entra_Created": "Date",
+   "Entra_Credential_Count": "Number",
+   "Entra_Credential_Expires": "Date",
+   "Entra_Credential_Status": "List",
+   "Entra_Expired_Credentials": "Number",
+   "Entra_Home_Tenant": "List",
+   "Entra_Identity_Kind": "List",
+   "Entra_Last_Sign_In": "Date",
+   "Entra_Owner_Count": "Number",
+   "Entra_Ownership": "List",
+   "Entra_Permission_Count": "Number",
+   "Entra_Policy_Scope": "List",
+   "Entra_Policy_State": "List",
+   "Entra_Privilege": "List"
+  },
+  "types": [
+   "Identity Tenant",
+   "App Registration",
+   "Service Principal",
+   "Managed Identity",
+   "Protected API",
+   "Conditional Access Policy"
+  ]
+ },
+ "tree": [
+  {
+   "c4_level": null,
+   "connections": [],
+   "depth": 0,
+   "description": "Microsoft Entra ID tenant (root)",
+   "extra_fields": {},
+   "id": "entraid-tenant-11111111-1111-1111-1111-111111111111",
+   "known_vulnerabilities": [],
+   "name": "Contoso",
+   "nfr_requirements": {},
+   "parent_id": null,
+   "pattern_conformance": null,
+   "pattern_id": null,
+   "pattern_resiliency_score": null,
+   "pattern_role": null,
+   "pattern_rto_minutes": null,
+   "policy_violations": null,
+   "relationships": [],
+   "resource_type": "EntraTenant",
+   "security_interfaces": [],
+   "source": "EntraID",
+   "technologies": [],
+   "technology_catalog_status": null
+  },
+  {
+   "c4_level": null,
+   "connections": [
+    "entraid-principal-sp-graph"
+   ],
+   "depth": 1,
+   "description": "Entra ID app registration",
+   "extra_fields": {
+    "entra_app_id": "bbbb-old",
+    "entra_created": "2020-01-01",
+    "entra_credential_count": 1,
+    "entra_credential_expires": "2026-06-01",
+    "entra_credential_status": "Expired",
+    "entra_credentials": [
+     "secret aaaaaaaa-0000-4000-8000-000000000002 expires 2026-06-01"
+    ],
+    "entra_expired_credentials": 1,
+    "entra_high_privilege": [
+     "Microsoft Graph: Directory.ReadWrite.All (requested, application)"
+    ],
+    "entra_owner_count": 0,
+    "entra_ownership": "No owner",
+    "entra_permission_count": 2,
+    "entra_permissions": [
+     "Microsoft Graph: Directory.ReadWrite.All (requested, application)",
+     "Microsoft Graph: User.Read (requested, delegated)"
+    ],
+    "entra_privilege": "High privilege requested",
+    "entra_sign_in_audience": "AzureADMyOrg"
+   },
+   "id": "entraid-application-app-old",
+   "known_vulnerabilities": [],
+   "name": "legacy-batch",
+   "nfr_requirements": {},
+   "parent_id": "entraid-tenant-11111111-1111-1111-1111-111111111111",
+   "pattern_conformance": null,
+   "pattern_id": null,
+   "pattern_resiliency_score": null,
+   "pattern_role": null,
+   "pattern_rto_minutes": null,
+   "policy_violations": null,
+   "relationships": [],
+   "resource_type": "EntraApplication",
+   "security_interfaces": [],
+   "source": "EntraID",
+   "technologies": [],
+   "technology_catalog_status": null
+  },
+  {
+   "c4_level": null,
+   "connections": [],
+   "depth": 1,
+   "description": "Entra ID app registration",
+   "extra_fields": {
+    "dog_tag_apm": "APM10001",
+    "dog_tag_apm_all": [
+     "APM10001"
+    ],
+    "dog_tag_raw": "apm10001",
+    "entra_app_id": "aaaa-pay",
+    "entra_created": "2026-03-01",
+    "entra_credential_count": 2,
+    "entra_credential_expires": "2027-01-01",
+    "entra_credential_status": "Expires soon",
+    "entra_credentials": [
+     "certificate cccccccc-0000-4000-8000-000000000002 expires 2027-09-01",
+     "secret aaaaaaaa-0000-4000-8000-000000000001 expires 2027-01-01"
+    ],
+    "entra_expired_credentials": 0,
+    "entra_owner_count": 1,
+    "entra_owners": [
+     "Ada Byron"
+    ],
+    "entra_ownership": "Owned",
+    "entra_permission_count": 0,
+    "entra_privilege": "No permissions",
+    "entra_sign_in_audience": "AzureADMyOrg"
+   },
+   "id": "entraid-application-app-pay",
+   "known_vulnerabilities": [],
+   "name": "payments-api",
+   "nfr_requirements": {},
+   "parent_id": "entraid-tenant-11111111-1111-1111-1111-111111111111",
+   "pattern_conformance": null,
+   "pattern_id": null,
+   "pattern_resiliency_score": null,
+   "pattern_role": null,
+   "pattern_rto_minutes": null,
+   "policy_violations": null,
+   "relationships": [],
+   "resource_type": "EntraApplication",
+   "security_interfaces": [],
+   "source": "EntraID",
+   "technologies": [],
+   "technology_catalog_status": null
+  },
+  {
+   "c4_level": null,
+   "connections": [
+    "entraid-principal-sp-graph"
+   ],
+   "depth": 1,
+   "description": "Entra ID service principal",
+   "extra_fields": {
+    "entra_account_enabled": true,
+    "entra_activity": "No sign-in recorded",
+    "entra_app_id": "eeee-cli",
+    "entra_conditional_access": "Not applicable",
+    "entra_credential_count": 0,
+    "entra_credential_status": "No credentials",
+    "entra_high_privilege": [
+     "Microsoft Graph: Directory.ReadWrite.All (delegated, all users)"
+    ],
+    "entra_home_tenant": "Microsoft",
+    "entra_owner_count": 0,
+    "entra_ownership": "No owner",
+    "entra_permission_count": 2,
+    "entra_permissions": [
+     "Microsoft Graph: Directory.ReadWrite.All (delegated, all users)",
+     "Microsoft Graph: User.Read (delegated, all users)"
+    ],
+    "entra_privilege": "High privilege",
+    "entra_service_principal_type": "Application"
+   },
+   "id": "entraid-principal-sp-cli",
+   "known_vulnerabilities": [],
+   "name": "Command Line Tools",
+   "nfr_requirements": {},
+   "parent_id": "entraid-tenant-11111111-1111-1111-1111-111111111111",
+   "pattern_conformance": null,
+   "pattern_id": null,
+   "pattern_resiliency_score": null,
+   "pattern_role": null,
+   "pattern_rto_minutes": null,
+   "policy_violations": null,
+   "relationships": [],
+   "resource_type": "EntraServicePrincipal",
+   "security_interfaces": [],
+   "source": "EntraID",
+   "technologies": [],
+   "technology_catalog_status": null
+  },
+  {
+   "c4_level": null,
+   "connections": [],
+   "depth": 1,
+   "description": "Entra ID managed identity",
+   "extra_fields": {
+    "entra_account_enabled": true,
+    "entra_activity": "No sign-in recorded",
+    "entra_app_id": "ffff-mi",
+    "entra_azure_resource_id": "/subscriptions/0000/resourceGroups/rg-pay/providers/Microsoft.Web/sites/pay-api",
+    "entra_azure_roles": [
+     "Owner on /subscriptions/0000"
+    ],
+    "entra_conditional_access": "Not applicable",
+    "entra_credential_status": "Managed by Azure",
+    "entra_high_privilege": [
+     "Azure role: Owner on /subscriptions/0000"
+    ],
+    "entra_home_tenant": "This tenant",
+    "entra_identity_kind": "System assigned",
+    "entra_ownership": "Not applicable",
+    "entra_permission_count": 0,
+    "entra_privilege": "High privilege",
+    "entra_service_principal_type": "ManagedIdentity"
+   },
+   "id": "entraid-principal-sp-mi",
+   "known_vulnerabilities": [],
+   "name": "pay-api",
+   "nfr_requirements": {},
+   "parent_id": "entraid-tenant-11111111-1111-1111-1111-111111111111",
+   "pattern_conformance": null,
+   "pattern_id": null,
+   "pattern_resiliency_score": null,
+   "pattern_role": null,
+   "pattern_rto_minutes": null,
+   "policy_violations": null,
+   "relationships": [],
+   "resource_type": "EntraManagedIdentity",
+   "security_interfaces": [],
+   "source": "EntraID",
+   "technologies": [],
+   "technology_catalog_status": null
+  },
+  {
+   "c4_level": null,
+   "connections": [
+    "entraid-principal-sp-graph"
+   ],
+   "depth": 2,
+   "description": "Entra ID service principal",
+   "extra_fields": {
+    "entra_account_enabled": true,
+    "entra_activity": "Unused",
+    "entra_app_id": "bbbb-old",
+    "entra_conditional_access": "No Conditional Access policy",
+    "entra_credential_count": 0,
+    "entra_credential_status": "No credentials",
+    "entra_directory_roles": [
+     "Global Administrator"
+    ],
+    "entra_high_privilege": [
+     "Directory role: Global Administrator",
+     "Microsoft Graph: Directory.ReadWrite.All (application)"
+    ],
+    "entra_home_tenant": "This tenant",
+    "entra_last_sign_in": "2026-01-10",
+    "entra_owner_count": 0,
+    "entra_ownership": "No owner",
+    "entra_permission_count": 1,
+    "entra_permissions": [
+     "Microsoft Graph: Directory.ReadWrite.All (application)"
+    ],
+    "entra_privilege": "High privilege",
+    "entra_service_principal_type": "Application"
+   },
+   "id": "entraid-principal-sp-old",
+   "known_vulnerabilities": [],
+   "name": "legacy-batch",
+   "nfr_requirements": {},
+   "parent_id": "entraid-application-app-old",
+   "pattern_conformance": null,
+   "pattern_id": null,
+   "pattern_resiliency_score": null,
+   "pattern_role": null,
+   "pattern_rto_minutes": null,
+   "policy_violations": null,
+   "relationships": [],
+   "resource_type": "EntraServicePrincipal",
+   "security_interfaces": [],
+   "source": "EntraID",
+   "technologies": [],
+   "technology_catalog_status": null
+  },
+  {
+   "c4_level": null,
+   "connections": [
+    "entraid-principal-sp-graph"
+   ],
+   "depth": 2,
+   "description": "Entra ID service principal",
+   "extra_fields": {
+    "dog_tag_apm": "APM10001",
+    "dog_tag_apm_all": [
+     "APM10001"
+    ],
+    "dog_tag_raw": "apm10001",
+    "entra_account_enabled": true,
+    "entra_activity": "Active",
+    "entra_app_id": "aaaa-pay",
+    "entra_azure_roles": [
+     "Named values reader on /subscriptions/0000/resourceGroups/rg-pay"
+    ],
+    "entra_conditional_access": "No Conditional Access policy",
+    "entra_credential_count": 0,
+    "entra_credential_status": "No credentials",
+    "entra_directory_roles": [
+     "Directory Readers on /au-1"
+    ],
+    "entra_home_tenant": "This tenant",
+    "entra_last_sign_in": "2026-12-10",
+    "entra_owner_count": 0,
+    "entra_ownership": "No owner",
+    "entra_permission_count": 1,
+    "entra_permissions": [
+     "Microsoft Graph: User.Read.All (application)"
+    ],
+    "entra_privilege": "Broad read",
+    "entra_service_principal_type": "Application"
+   },
+   "id": "entraid-principal-sp-pay",
+   "known_vulnerabilities": [],
+   "name": "payments-api",
+   "nfr_requirements": {},
+   "parent_id": "entraid-application-app-pay",
+   "pattern_conformance": null,
+   "pattern_id": null,
+   "pattern_resiliency_score": null,
+   "pattern_role": null,
+   "pattern_rto_minutes": null,
+   "policy_violations": null,
+   "relationships": [],
+   "resource_type": "EntraServicePrincipal",
+   "security_interfaces": [],
+   "source": "EntraID",
+   "technologies": [],
+   "technology_catalog_status": null
+  },
+  {
+   "c4_level": null,
+   "connections": [
+    "entraid-principal-sp-graph"
+   ],
+   "depth": 1,
+   "description": "Entra ID service principal",
+   "extra_fields": {
+    "entra_account_enabled": true,
+    "entra_activity": "No sign-in recorded",
+    "entra_app_id": "cccc-saas",
+    "entra_conditional_access": "Not applicable",
+    "entra_credential_count": 0,
+    "entra_credential_status": "No credentials",
+    "entra_home_tenant": "Another tenant",
+    "entra_owner_count": 0,
+    "entra_ownership": "No owner",
+    "entra_permission_count": 1,
+    "entra_permissions": [
+     "Microsoft Graph: Mail.ReadWrite (delegated, one user)"
+    ],
+    "entra_privilege": "Standard",
+    "entra_service_principal_type": "Application"
+   },
+   "id": "entraid-principal-sp-saas",
+   "known_vulnerabilities": [],
+   "name": "Vendor CRM",
+   "nfr_requirements": {},
+   "parent_id": "entraid-tenant-11111111-1111-1111-1111-111111111111",
+   "pattern_conformance": null,
+   "pattern_id": null,
+   "pattern_resiliency_score": null,
+   "pattern_role": null,
+   "pattern_rto_minutes": null,
+   "policy_violations": null,
+   "relationships": [],
+   "resource_type": "EntraServicePrincipal",
+   "security_interfaces": [],
+   "source": "EntraID",
+   "technologies": [],
+   "technology_catalog_status": null
+  },
+  {
+   "c4_level": null,
+   "connections": [],
+   "depth": 1,
+   "description": "An API that identities of this tenant hold permissions on",
+   "extra_fields": {
+    "entra_app_id": "00000003-0000-0000-c000-000000000000",
+    "entra_home_tenant": "Microsoft"
+   },
+   "id": "entraid-principal-sp-graph",
+   "known_vulnerabilities": [],
+   "name": "Microsoft Graph",
+   "nfr_requirements": {},
+   "parent_id": "entraid-tenant-11111111-1111-1111-1111-111111111111",
+   "pattern_conformance": null,
+   "pattern_id": null,
+   "pattern_resiliency_score": null,
+   "pattern_role": null,
+   "pattern_rto_minutes": null,
+   "policy_violations": null,
+   "relationships": [],
+   "resource_type": "EntraApi",
+   "security_interfaces": [],
+   "source": "EntraID",
+   "technologies": [],
+   "technology_catalog_status": null
+  },
+  {
+   "c4_level": null,
+   "connections": [
+    "entraid-principal-sp-pay"
+   ],
+   "depth": 1,
+   "description": "Entra ID Conditional Access policy",
+   "extra_fields": {
+    "entra_policy_controls": [
+     "mfa"
+    ],
+    "entra_policy_scope": "Users of selected applications",
+    "entra_policy_state": "enabled"
+   },
+   "id": "entraid-policy-pol-1",
+   "known_vulnerabilities": [],
+   "name": "Require MFA for payments",
+   "nfr_requirements": {},
+   "parent_id": "entraid-tenant-11111111-1111-1111-1111-111111111111",
+   "pattern_conformance": null,
+   "pattern_id": null,
+   "pattern_resiliency_score": null,
+   "pattern_role": null,
+   "pattern_rto_minutes": null,
+   "policy_violations": null,
+   "relationships": [],
+   "resource_type": "EntraConditionalAccessPolicy",
+   "security_interfaces": [],
+   "source": "EntraID",
+   "technologies": [],
+   "technology_catalog_status": null
+  }
+ ]
+}

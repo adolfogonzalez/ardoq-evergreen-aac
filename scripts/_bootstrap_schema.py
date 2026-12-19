@@ -279,6 +279,7 @@ _DEDICATED_LINK_TYPES = (
     "servicenowDogTagTechProductLink",
     "terraformManagedLink",
     "kubernetesCloudLink",
+    "awsIamResourceLink",
 )
 
 

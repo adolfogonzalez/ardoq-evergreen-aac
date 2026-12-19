@@ -81,6 +81,7 @@ EVERY_TYPE = [
     {"type": 14, "name": "Flows To"},
     {"type": 15, "name": "Manages"},
     {"type": 16, "name": "Runs on"},
+    {"type": 17, "name": "Is identity of"},
 ]
 
 
@@ -368,8 +369,8 @@ class TestParameterFile(BootstrapCase):
         self.assertIn(
             "repositoryLink, threatLink, architectureRuntimeLink, threatEngineLink, "
             "servicenowDiscoveryRuntimeLink, servicenowDogTagAppLink, "
-            "servicenowDogTagTechProductLink, terraformManagedLink, kubernetesCloudLink "
-            "must each be a different",
+            "servicenowDogTagTechProductLink, terraformManagedLink, kubernetesCloudLink, "
+            "awsIamResourceLink must each be a different",
             self.problems_of(document),
         )
 
@@ -623,7 +624,14 @@ class TestParameterFile(BootstrapCase):
             del document["sources"][source]
         names = {name for name, _, _ in bootstrap.named_values(self.validated(document))}
         self.assertFalse(
-            {n for n in names if n.startswith(("AWS_", "GCP_", "OCI_")) and "WORKSPACE" not in n}
+            {
+                n
+                for n in names
+                # A workspace and a link's reference type are Ardoq's, not the source's.
+                if n.startswith(("AWS_", "GCP_", "OCI_"))
+                and "WORKSPACE" not in n
+                and "REFERENCE_TYPE" not in n
+            }
         )
 
     def test_the_aws_region_may_be_left_out_but_the_credentials_may_not(self) -> None:
@@ -1232,6 +1240,9 @@ CATALOGUE_MODULES = (
     "ardoq_sync.cmdb_first.attributes",
     # The Entra ID fields, reports and use case, kept together (ADR 0047).
     "ardoq_sync.entra_attributes",
+    # What every identity source says alike, and what AWS IAM adds (ADR 0054).
+    "ardoq_sync.identity_attributes",
+    "ardoq_sync.aws_iam_attributes",
     # Every source and workspace, described once (ADR 0040).
     "ardoq_sync.source_descriptors",
     # The mapping files of declared sources, for their types (ADR 0041).

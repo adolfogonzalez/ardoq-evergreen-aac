@@ -19,6 +19,14 @@ import ardoq_sync.architecture.ardoq_business_architecture as business
 import ardoq_sync.architecture.network_exposure_catalogue as exposure
 import ardoq_sync.architecture.scorecard_use_cases as scorecards
 import ardoq_sync.security_findings.catalog as security_findings
+from ardoq_sync.aws_iam_attributes import (
+    AWS_IAM_BROADCASTS,
+    AWS_IAM_REPORT_NAMES,
+    AWS_IAM_REPORTS,
+    AWS_IAM_VIEWPOINTS,
+    AWS_IAM_WIDGETS,
+    PRODUCT_AWS_IDENTITY,
+)
 from ardoq_sync.cmdb_first.attributes import (
     CMDB_BROADCASTS,
     CMDB_REPORTS,
@@ -45,8 +53,8 @@ from ardoq_sync.entra_attributes import (
     ENTRA_USE_CASE_ID,
     ENTRA_VIEWPOINTS,
     ENTRA_WIDGETS,
-    PRODUCT_IDENTITY,
 )
+from ardoq_sync.identity_attributes import PRODUCT_IDENTITY
 from ardoq_sync.kubernetes_attributes import (
     KUBERNETES_REPORTS,
     KUBERNETES_USE_CASE_NAME,
@@ -77,8 +85,9 @@ CMDB = PRODUCT_CMDB
 BUSINESS = business.PRODUCT
 # And so is a cluster's flavour and cloud footing (ADR 0052).
 KUBERNETES = PRODUCT_KUBERNETES
-# And Microsoft Entra ID, by its source's flag (ADR 0047).
+# And the identity sources, each by its own flag (ADR 0047, ADR 0054).
 IDENTITY = PRODUCT_IDENTITY
+AWS_IDENTITY = PRODUCT_AWS_IDENTITY
 # And so is the reading of each cloud's security findings (ADR 0048).
 FINDINGS = security_findings.PRODUCT
 # And network exposure (ADR 0049).
@@ -103,6 +112,7 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     DATA,
     KUBERNETES,
     VMWARE_PLATFORM,
+    AWS_IDENTITY,
 )
 
 # Answered by people in Ardoq surveys; the sync never writes them.
@@ -350,7 +360,11 @@ REPORTS: Tuple[Report, ...] = (
     *(Report(*row, (CMDB,)) for row in CMDB_REPORTS),
     *(Report(*row, (BUSINESS,)) for row in business.REPORTS),
     # What Entra ID says of the identities applications sign in with (ADR 0047).
-    *(Report(*row, (IDENTITY,)) for row in ENTRA_REPORTS),
+    # The first reads only what every identity source says, so any of them wants it.
+    Report(*ENTRA_REPORTS[0], (IDENTITY, AWS_IDENTITY)),
+    *(Report(*row, (IDENTITY,)) for row in ENTRA_REPORTS[1:]),
+    # And what AWS IAM says of an account's roles and users (ADR 0054).
+    *(Report(*row, (AWS_IDENTITY,)) for row in AWS_IAM_REPORTS),
     *(Report(*row, (SCORECARD,)) for row in scorecards.REPORTS),
     # Each cluster's flavour, versions and cloud footing (ADR 0052).
     *(Report(*row, (KUBERNETES,)) for row in KUBERNETES_REPORTS),
@@ -587,8 +601,9 @@ USE_CASES: Tuple[UseCase, ...] = (
         business.REPORT_NAMES[1:],
     ),
     # Who owns each application identity, when its credentials lapse and what
-    # it may do (ADR 0047).
-    _use_case(*ENTRA_USE_CASE, products=(IDENTITY,), more_reports=ENTRA_MORE_REPORTS),
+    # it may do (ADR 0047), for every identity source that is on (ADR 0054): each
+    # adds its own reports below, where the use cases gain.
+    _use_case(*ENTRA_USE_CASE, products=(IDENTITY, AWS_IDENTITY)),
     # What each cloud's own security service found wrong with a resource, by the
     # application the resource runs (ADR 0048): a report for each cloud workspace.
     UseCase(
@@ -781,6 +796,7 @@ BROADCASTS: Tuple[Broadcast, ...] = (
     *(Broadcast(*row) for row in DATA_BROADCAST_ROWS),
     Broadcast(*business.BROADCAST),
     *(Broadcast(*row) for row in ENTRA_BROADCASTS),
+    *(Broadcast(*row) for row in AWS_IAM_BROADCASTS),
     *(
         Broadcast(name, security_findings.USE_CASE, workspace, field, operator, value, cadence)
         for name, workspace, field, operator, value, cadence in security_findings.BROADCASTS
@@ -883,7 +899,8 @@ VIEWPOINTS: Tuple[Viewpoint, ...] = (
     ),
     *(Viewpoint(*row, (CMDB,)) for row in CMDB_VIEWPOINTS),
     # An application's identities and what each may reach (ADR 0047).
-    *(Viewpoint(*row) for row in ENTRA_VIEWPOINTS),
+    *(Viewpoint(*row, (IDENTITY,)) for row in ENTRA_VIEWPOINTS),
+    *(Viewpoint(*row, (AWS_IDENTITY,)) for row in AWS_IAM_VIEWPOINTS),
     *(
         Viewpoint(v.name, scorecards.USE_CASE_ID, *v[1:], (SCORECARD,))
         for v in scorecards.VIEWPOINTS
@@ -993,6 +1010,7 @@ _DASHBOARDS: Tuple[Dashboard, ...] = (
             Widget("architecture", "Inherent_Risk_Score", "bar"),
             Widget("servicenow", "AI_Governance_Posture", "pie"),
             *(Widget(*row) for row in ENTRA_WIDGETS),
+            *(Widget(*row) for row in AWS_IAM_WIDGETS),
             *(Widget(*widget) for widget in security_findings.WIDGETS),
             *(Widget(*widget) for widget in exposure.SECURITY_WIDGETS),
             *(Widget(*row) for row in VMWARE_SECURITY_WIDGETS),
@@ -1039,11 +1057,25 @@ DASHBOARDS: Tuple[Dashboard, ...] = tuple(_with_scorecards(d) for d in _DASHBOAR
 USE_CASE_IDS: Tuple[str, ...] = tuple(use_case.id for use_case in USE_CASES)
 
 
+def _columns_of(reports: Sequence[str]) -> Tuple[str, ...]:
+    """The columns of the named reports, each once, in their order."""
+    return tuple(dict.fromkeys(column for name in reports for column in _REPORT_COLUMNS[name]))
+
+
 # What a use case gains while a product is on: (use case, product, workspace
 # roles, reports, fields). With the product off the use case is as the
 # catalogue lists it. The data use case gains the stores' workspaces (ADR 0051).
 _GAINS: Tuple[Tuple[str, str, Tuple[str, ...], Tuple[str, ...], Tuple[str, ...]], ...] = (
     (UC_DATA, DATA, DATA_USE_CASE_ROLES, DATA_USE_CASE_REPORTS, DATA_USE_CASE_FIELDS),
+    # Each identity source adds the reports of what only it says (ADR 0054).
+    (ENTRA_USE_CASE_ID, IDENTITY, (), ENTRA_MORE_REPORTS, _columns_of(ENTRA_MORE_REPORTS)),
+    (
+        ENTRA_USE_CASE_ID,
+        AWS_IDENTITY,
+        (),
+        AWS_IAM_REPORT_NAMES,
+        _columns_of(AWS_IAM_REPORT_NAMES),
+    ),
 )
 
 

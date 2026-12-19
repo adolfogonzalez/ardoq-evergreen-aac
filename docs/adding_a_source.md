@@ -168,6 +168,7 @@ keeps tables for it.
 | `ArchitectureScorecard` | `architecture_scorecard` | `connector.architecture_scorecard.enabled` | `architecture_scorecard` | no |
 | `TerraformCloud` | `terraform_cloud` | `connector.terraform_cloud.enabled` | `terraform_cloud` | yes |
 | `EntraID` | `entra_id` | `connector.entra_id.enabled` | `identity` | yes |
+| `AwsIam` | `aws_iam` | `connector.aws_iam.enabled` | `identity` | yes |
 | `Jira` | `jira` | `connector.jira.enabled` | `jira` | yes |
 | `ArchitectureAsCode` | `architecture_as_code` | `connector.architecture_as_code.enabled` | `architecture` | yes |
 

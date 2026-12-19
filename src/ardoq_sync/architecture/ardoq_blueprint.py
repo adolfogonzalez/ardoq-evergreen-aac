@@ -47,6 +47,16 @@ from ardoq_sync.architecture.network_exposure_catalogue import (
     NETWORK_EXPOSURE_FIELD_TYPES,
     NETWORK_EXPOSURE_SOURCES,
 )
+from ardoq_sync.aws_iam_attributes import (
+    AWS_IAM_ATTRIBUTE_FIELDS,
+    AWS_IAM_ATTRIBUTES,
+    AWS_IAM_FIELD_TYPES,
+    AWS_IAM_SOURCE_NAME,
+    AWS_RUNS_AS_FIELDS,
+    PRODUCT_AWS_IDENTITY,
+    RESOURCE_LINK_KEY,
+    RESOURCE_LINK_NAME,
+)
 from ardoq_sync.cmdb_first.attributes import (
     CMDB_COVERAGE_ATTRIBUTES,
     CMDB_FIELD_TYPES,
@@ -202,6 +212,7 @@ REFERENCE_TYPES: Tuple[ReferenceType, ...] = (
     ),
     ReferenceType("terraformManagedLink", True, ("terraform_cloud",), "Managed By Code"),
     ReferenceType("kubernetesCloudLink", True, ("kubernetes",), "Runs On"),
+    ReferenceType(RESOURCE_LINK_KEY, True, ("identity",), RESOURCE_LINK_NAME),
 )
 # What the sync uses for a reference type no setting names: the threat links fall
 # back to the connection type, and the CALM links to their own default names.
@@ -434,6 +445,10 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
     (_DISCOVERED, CMDB_RESOURCE_ATTRIBUTES),
     # What Entra ID says of an application's identity (ADR 0047).
     (("EntraID",), ENTRA_ATTRIBUTES),
+    # What AWS IAM says of a role and a user, and on a resource of the AWS
+    # inventory the identity it runs as (ADR 0054).
+    ((AWS_IAM_SOURCE_NAME,), tuple(AWS_IAM_ATTRIBUTE_FIELDS)),
+    (("AWS",), tuple(AWS_RUNS_AS_FIELDS)),
     # What each cloud's findings service says of a resource, and its findings (ADR 0048).
     (_security_findings.SOURCES, _security_findings.ATTRIBUTES),
     # Whether the internet reaches a cloud resource, and through what (ADR 0049).
@@ -470,6 +485,7 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
                 "fqdn",
                 *CMDB_FIRST_ATTRIBUTES,
                 *ENTRA_ATTRIBUTES,
+                *AWS_IAM_ATTRIBUTES,
                 *NETWORK_EXPOSURE_ATTRIBUTES,
                 *KUBERNETES_CLUSTER_ATTRIBUTES,
                 *VMWARE_PROPERTY_ATTRIBUTES,
@@ -529,6 +545,7 @@ _FIELD_TYPE: Mapping[str, str] = {
     "Cloud_Link_Status": "List",
     **KUBERNETES_FIELD_TYPES,
     **ENTRA_FIELD_TYPES,
+    **AWS_IAM_FIELD_TYPES,
     "AI_Guardrails_Required": "Checkbox",
     "AI_Human_In_The_Loop": "Checkbox",
     "Drift_Status": "List",
@@ -581,11 +598,19 @@ _FIELD_TYPE: Mapping[str, str] = {
 
 def _gated_names(products: Sequence[str]) -> Tuple[FrozenSet[str], FrozenSet[str]]:
     """The component types and fields no product of ``products`` needs."""
+    # A type two products share is needed while either is on.
+    needed = {
+        name
+        for product, names in PRODUCT_TYPE_NAMES.items()
+        if product in products
+        for name in names
+    }
     types = frozenset(
         name
         for product, names in PRODUCT_TYPE_NAMES.items()
         if product not in products
         for name in names
+        if name not in needed
     )
     fields = frozenset(
         DEFAULT_ATTRIBUTE_REGISTRY[attribute]
@@ -656,13 +681,31 @@ def products_on(products: Sequence[str]) -> Tuple[str, ...]:
     return tuple(product for product in SERVICENOW_PRODUCTS if product in products)
 
 
+# A source, and a reference type, that a workspace is asked for only while the
+# product that brings it is on: with the product off the workspace's
+# requirement is what it was without the source (ADR 0054).
+PRODUCT_SOURCES: Mapping[str, str] = {AWS_IAM_SOURCE_NAME: PRODUCT_AWS_IDENTITY}
+PRODUCT_REFERENCE_TYPES: Mapping[str, str] = {RESOURCE_LINK_KEY: PRODUCT_AWS_IDENTITY}
+# A product a use case names only while it is on, for the same reason.
+_QUIET_PRODUCTS = frozenset({PRODUCT_AWS_IDENTITY})
+
+
+def _brought(names: Mapping[str, str], name: str, products: Sequence[str]) -> bool:
+    """Whether ``name`` belongs to no product, or to one that is on."""
+    return name not in names or names[name] in products
+
+
 def _role_requirement(
     role: WorkspaceRole,
     by_field: Mapping[str, Tuple[str, ...]],
     threat_intel: bool,
     products: Sequence[str] = (),
 ) -> WorkspaceRequirement:
-    sources = tuple(source for source in role.sources if threat_intel or source != _INTEL_SOURCE)
+    sources = tuple(
+        source
+        for source in role.sources
+        if (threat_intel or source != _INTEL_SOURCE) and _brought(PRODUCT_SOURCES, source, products)
+    )
     types: Set[str] = set()
     for source in sources:
         types.update(source_component_types(source, products))
@@ -698,7 +741,9 @@ def _role_requirement(
         tuple(
             entry
             for entry in REFERENCE_TYPES
-            if entry.used_in(role.role) and (threat_intel or entry.key not in _INTEL_REFERENCE_KEYS)
+            if entry.used_in(role.role)
+            and (threat_intel or entry.key not in _INTEL_REFERENCE_KEYS)
+            and _brought(PRODUCT_REFERENCE_TYPES, entry.key, products)
         ),
         products_on(products),
     )
@@ -763,6 +808,14 @@ def build_blueprint(
     use_cases: List[Dict[str, Any]] = []
     for use_case in use_cases_for(products):
         entry = use_case_entry(use_case)
+        if "products" in entry:
+            # A quiet product is named only while it is on; every other product
+            # is named whether on or off, as the catalogue lists it.
+            entry["products"] = [
+                name
+                for name in use_case.products
+                if name in products or name not in _QUIET_PRODUCTS
+            ]
         # A use case names only the reports the blueprint expects, as listed.
         entry["reports"] = [
             kept[name_key(name)] for name in use_case.reports if name_key(name) in kept

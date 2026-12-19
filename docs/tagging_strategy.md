@@ -79,6 +79,7 @@ differently.
 | Kubernetes | A resource's labels, or its annotations; its namespace's where it has none | The label `dog-tag: APM10001`; the annotation `owner: owner@example.com` | A label's value holds no comma or `@`, so two keys go in the `dog-tag` annotation and the owner in an annotation. A namespace's dog-tag and owner are those of everything in it that states none. |
 | Jira | An epic's labels | The labels `dog-tag-apm10001` and `dog-tag-trmp20001` | A label holds no space, and one key. A project carries the keys of all its epics. |
 | Microsoft Entra ID | An app registration's or a service principal's tags | The tags `dog-tag-apm10001` and `dog-tag-trmp20001` | A tag holds no space, and one key. A service principal with no such tag takes its app registration's. |
+| AWS IAM | A role's or a user's tags | `dog-tag` = `APM10001, TRMP20001` | Read as a cloud's tags are. A role AWS manages and the root user are not the account's to tag and are not asked for one. |
 | Architecture as code | The manifest | The element's dog-tag | Declared, never discovered. |
 
 ## 4. What the key gives a resource

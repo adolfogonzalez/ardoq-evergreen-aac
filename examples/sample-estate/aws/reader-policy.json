@@ -44,6 +44,8 @@
         "ecs:DescribeServices",
         "ecs:ListClusters",
         "ecs:ListServices",
+        "eks:DescribeCluster",
+        "eks:ListClusters",
         "elasticloadbalancing:DescribeCapacityReservation",
         "elasticloadbalancing:DescribeLoadBalancerAttributes",
         "elasticloadbalancing:DescribeLoadBalancers",
@@ -81,6 +83,16 @@
         "sqs:GetQueueAttributes",
         "sqs:ListQueueTags",
         "sqs:ListQueues"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "IdentityRead",
+      "Effect": "Allow",
+      "Action": [
+        "iam:GenerateCredentialReport",
+        "iam:GetAccountAuthorizationDetails",
+        "iam:GetCredentialReport"
       ],
       "Resource": "*"
     }

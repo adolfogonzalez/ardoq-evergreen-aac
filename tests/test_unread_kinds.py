@@ -1,0 +1,1172 @@
+"""A kind of component a source could not list this run (ADR 0058): what was read
+is published; the last whole read of the kind, of any size, is carried forward
+whole and says since when it was not read; a kind whose last read is lost is
+spared and marked in Ardoq and kept in Bronze and the canonical model; and the
+run's state and summary say which kinds are unread, since when and what became
+of them."""
+
+import dataclasses
+import importlib
+import json
+import logging
+import re
+import shutil
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from typing import Any, Collection, Dict, List, Optional, Sequence, Set, cast
+from unittest.mock import MagicMock, patch
+
+import test_connector_entra as entra
+from _fake_ardoq import BASE_URL, FakeArdoq, fake_session
+from _testsupport import ConfigSandbox, FakeFlags, as_mock
+from test_manager import TreeStub, bare_manager
+
+from ardoq_sync.config import Config
+from ardoq_sync.models import ResourceNode
+from ardoq_sync.store import databricks
+from ardoq_sync.store.databricks import DatabricksStore
+from ardoq_sync.sync.aligner import ModelAligner
+from ardoq_sync.sync.client import ArdoqClient, owner_of, resource_type_of
+from ardoq_sync.sync.multi_client import ArdoqMultiClient
+from ardoq_sync.sync.unread_kinds import (
+    NOT_READ_SINCE_FIELD,
+    UNREAD_STATE_KEY,
+    Carry,
+    carry_forward,
+    file_name,
+    forget,
+    is_carried,
+    kinds_of,
+    lost_records,
+    marked_description,
+    not_read_line,
+    remember,
+    settle,
+    unread_rows,
+    unread_summary,
+)
+from ardoq_sync.utils import identity_names
+from ardoq_sync.utils.exceptions import APIError, IntegrationError
+from ardoq_sync.utils.feature_flags import FF_FEATURE_IDENTITY_HIDE_NAMES
+from ardoq_sync.utils.security import REDACTED, redact_sensitive_fields
+
+SOURCE = "CloudIdentity"
+WS = "ws-identity"
+KEY = f"{WS}|{SOURCE}"
+POLICY, APP, USER = "Policy", "App", "User"
+DAY1 = datetime(2026, 12, 1, 8, tzinfo=timezone.utc)
+DAY2 = DAY1 + timedelta(days=1)
+DAY9 = DAY1 + timedelta(days=8)
+UNKNOWN_LINE = not_read_line("")
+
+
+def node(node_id: str, kind: str, parent: str = "root", **fields: Any) -> ResourceNode:
+    return ResourceNode(
+        id=node_id,
+        name=node_id.upper(),
+        depth=1,
+        source=SOURCE,
+        parent_id=parent,
+        description=f"A {kind}.",
+        resource_type=kind,
+        extra_fields=dict(fields),
+    )
+
+
+def root(**fields: Any) -> ResourceNode:
+    return ResourceNode(
+        id="root",
+        name="Tenant",
+        depth=0,
+        source=SOURCE,
+        resource_type="Tenant",
+        extra_fields=dict(fields),
+    )
+
+
+def whole() -> List[ResourceNode]:
+    return [root(), node("app", APP), node("p1", POLICY, state="on"), node("p2", POLICY)]
+
+
+class Memory:
+    """The store's part in this: the last read of each kind, and Bronze as it is
+    written, with every credential-named value replaced."""
+
+    def __init__(self) -> None:
+        self.kinds: Dict[str, str] = {}
+        self.bronze: Dict[str, List[Any]] = {}
+        self.bronze_writes = 0
+
+    def save_carried_kind(self, name: str, text: str) -> None:
+        self.kinds[name] = text
+
+    def load_carried_kind(self, name: str) -> Optional[str]:
+        return self.kinds.get(name)
+
+    def delete_carried_kind(self, name: str) -> None:
+        self.kinds.pop(name, None)
+
+    def write_source_raw(self, name: str, records: Any) -> None:
+        self.bronze_writes += 1
+        self.bronze[name] = json.loads(json.dumps(redact_sensitive_fields(records), default=str))
+
+    def read_source_raw(self, name: str) -> Optional[List[Any]]:
+        return self.bronze.get(name)
+
+    def attach(self, mgr: Any) -> None:
+        store = mgr.state.store
+        for method in (
+            "save_carried_kind",
+            "load_carried_kind",
+            "delete_carried_kind",
+            "write_source_raw",
+            "read_source_raw",
+        ):
+            as_mock(getattr(store, method)).side_effect = getattr(self, method)
+
+
+class TestCarryForward(unittest.TestCase):
+    def setUp(self) -> None:
+        self.memory = Memory()
+        self.entry: Dict[str, Any] = {}
+
+    def keep(self, nodes: Sequence[ResourceNode], kinds: Set[str], now: datetime = DAY1) -> None:
+        self.assertEqual(remember(self.entry, KEY, nodes, kinds, now, self.memory), [])
+
+    def carry(self, nodes: Sequence[ResourceNode], kinds: Set[str], now: datetime = DAY2) -> Carry:
+        return carry_forward(self.entry, KEY, nodes, kinds, now, self.memory)
+
+    def test_the_last_read_of_an_unread_kind_is_carried_and_says_since_when(self) -> None:
+        self.keep(whole(), {POLICY})
+        read = [root(), node("app", APP)]
+        carry = self.carry(read, {POLICY})
+        self.assertEqual(([n.id for n in carry.nodes], carry.lost), (["p1", "p2"], {}))
+        for kept in carry.nodes:
+            self.assertTrue(is_carried(kept))
+            self.assertEqual(kept.extra_fields[NOT_READ_SINCE_FIELD], "2026-12-01")
+            self.assertTrue(kept.description.endswith(not_read_line("2026-12-01")))
+            self.assertIn("A Policy.", kept.description)
+        self.assertEqual(carry.nodes[0].extra_fields["state"], "on")
+        self.assertEqual(unread_summary(self.entry), {POLICY: DAY2.isoformat()})
+        state = self.entry["kinds"][POLICY]
+        self.assertEqual((state["state"], state["count"]), ("carried", 2))
+        # A week on it is still unread since the first day, and the note is not doubled.
+        again = self.carry(read, {POLICY}, DAY9).nodes
+        self.assertEqual(unread_summary(self.entry), {POLICY: DAY2.isoformat()})
+        self.assertEqual(again[0].description.count("Not read since"), 1)
+        self.assertEqual(again[0].extra_fields[NOT_READ_SINCE_FIELD], "2026-12-01")
+        # The nodes are not in the run's state: only their digest is.
+        self.assertNotIn("P1", json.dumps(self.entry))
+        self.assertRegex(state["digest"], r"^[0-9a-f]{64}$")
+
+    def test_a_read_that_returns_forgets_the_kind_was_unread(self) -> None:
+        self.keep(whole(), {POLICY})
+        self.carry([root()], {POLICY})
+        self.keep([root(), node("p3", POLICY)], {POLICY}, DAY9)
+        self.assertEqual(unread_summary(self.entry), {})
+        state = self.entry["kinds"][POLICY]
+        self.assertEqual(state["last_read"], DAY9.isoformat())
+        self.assertEqual(sorted(state), ["digest", "kept", "last_read"])
+        kept = json.loads(self.memory.kinds[file_name(KEY, POLICY)])
+        self.assertEqual([r["id"] for r in kept], ["p3"])
+
+    def test_a_kind_never_read_is_lost_with_no_day_and_carries_nothing(self) -> None:
+        carry = self.carry([root()], {POLICY})
+        self.assertEqual((carry.nodes, carry.lost), ([], {POLICY: ""}))
+        self.assertEqual(unread_summary(self.entry), {POLICY: DAY2.isoformat()})
+        self.assertEqual(self.entry["kinds"][POLICY]["state"], "absent")
+
+    def test_a_carried_node_is_never_kept_as_a_read(self) -> None:
+        self.keep(whole(), {POLICY})
+        carried = self.carry([root()], {POLICY}).nodes
+        self.keep([root(), *carried], {POLICY}, DAY9)
+        self.assertEqual(json.loads(self.memory.kinds[file_name(KEY, POLICY)]), [])
+
+    def test_what_the_tree_holds_or_cannot_hold_is_not_carried(self) -> None:
+        linked = node("p1", POLICY)
+        linked.connections = ["app", "gone"]
+        linked.relationships = [("app", 7), ("gone", 7)]
+        orphan = node("p2", POLICY, parent="old-parent")
+        self.keep([root(), node("app", APP), linked, orphan], {POLICY})
+        # One's parent is gone, and with it the peers that are.
+        read = [root(), node("app", APP)]
+        carried = self.carry(read, {POLICY}).nodes
+        self.assertEqual([n.id for n in carried], ["p1"])
+        self.assertEqual(carried[0].connections, ["app"])
+        self.assertEqual(carried[0].relationships, [("app", 7)])
+        # The tree already holds a node of that id.
+        self.assertEqual(self.carry([*read, node("p1", APP)], {POLICY}).nodes, [])
+
+    def test_every_field_of_a_node_comes_back(self) -> None:
+        full = ResourceNode(
+            id="p1",
+            name="P1",
+            depth=1,
+            source=SOURCE,
+            parent_id="root",
+            description="A Policy.",
+            resource_type=POLICY,
+            c4_level="Container",
+            extra_fields={"state": "on", "n": 3, "list": ["a", "b"], "flag": True, "none": None},
+            connections=["app"],
+            relationships=[("app", 12), ("root", "Owns")],
+            technologies=[{"name": "nginx", "version": "1.27"}],
+            known_vulnerabilities=["CVE-2026-0001"],
+            nfr_requirements={"rto": 30},
+            security_interfaces=[{"port": 443}],
+            pattern_id="pattern-1",
+            pattern_role="edge",
+            pattern_conformance="Compliant",
+            pattern_resiliency_score=4,
+            pattern_rto_minutes=30,
+            technology_catalog_status="approved",
+            policy_violations=["high rule: text"],
+        )
+        named = {item.name for item in dataclasses.fields(ResourceNode)}
+        given = dataclasses.asdict(full)
+        self.assertEqual({name for name in named if given[name] in (None, "", [], {})}, set())
+        self.keep([root(), node("app", APP), full], {POLICY})
+        (carried,) = self.carry([root(), node("app", APP)], {POLICY}).nodes
+        back = dataclasses.asdict(carried)
+        del back["extra_fields"][NOT_READ_SINCE_FIELD]
+        back["description"] = back["description"].split("\n")[0]
+        self.assertEqual(back, given)
+
+    def test_a_child_is_carried_after_its_parent_whatever_their_order_or_kinds(self) -> None:
+        # "A-child" sorts before "Z-parent", and each child is kept before its parent.
+        nodes = [
+            root(),
+            node("leaf", "A-child", parent="branch"),
+            node("twig", "Z-parent", parent="branch"),
+            node("branch", "Z-parent", parent="trunk"),
+            node("trunk", "Z-parent"),
+            node("lost", "A-child", parent="nowhere"),
+        ]
+        kinds = {"A-child", "Z-parent"}
+        self.keep(nodes, kinds)
+        carried = self.carry([root()], kinds).nodes
+        order = [n.id for n in carried]
+        self.assertEqual(sorted(order), ["branch", "leaf", "trunk", "twig"])
+        for child, parent in (("leaf", "branch"), ("twig", "branch"), ("branch", "trunk")):
+            self.assertLess(order.index(parent), order.index(child))
+        counts = {kind: self.entry["kinds"][kind]["count"] for kind in kinds}
+        self.assertEqual(counts, {"A-child": 1, "Z-parent": 3})
+
+    def test_a_kind_of_any_size_is_carried(self) -> None:
+        for size in (501, 5000):
+            with self.subTest(size=size):
+                self.entry = {}
+                many = [root(), *(node(f"p{i}", POLICY, text="x" * 500) for i in range(size))]
+                self.keep(many, {POLICY})
+                carry = self.carry([root()], {POLICY})
+                self.assertEqual((len(carry.nodes), carry.lost), (size, {}))
+                self.assertEqual(self.entry["kinds"][POLICY]["count"], size)
+                # The run's state holds none of them.
+                self.assertLess(len(json.dumps(self.entry)), 400)
+
+    def test_a_file_that_is_not_what_was_kept_loses_the_kind_and_pushes_nothing(self) -> None:
+        name = file_name(KEY, POLICY)
+        good = dataclasses.asdict(node("p1", POLICY))
+        texts: Dict[str, Optional[str]] = {
+            "gone": None,
+            "one value replaced": "",
+            "not JSON": "{",
+            "not a list": json.dumps({"id": "p1"}),
+            "not a node": json.dumps([3]),
+            "another kind": json.dumps([{**good, "resource_type": APP}]),
+            "a depth that is a text": json.dumps([{**good, "depth": "1"}]),
+            "a field the node never had": json.dumps([{**good, "invented": 1}]),
+        }
+        for case, text in texts.items():
+            with self.subTest(case=case):
+                self.entry = {}
+                self.keep(whole(), {POLICY})
+                kept = self.memory.kinds[name]
+                if case == "one value replaced":
+                    text = kept.replace('"on"', f'"{REDACTED}"')
+                    self.assertNotEqual(text, kept)
+                if text is None:
+                    del self.memory.kinds[name]
+                else:
+                    self.memory.kinds[name] = text
+                    if case not in ("one value replaced",):
+                        # Even with the digest the state expects.
+                        self.entry["kinds"][POLICY]["digest"] = _sha(text)
+                carry = self.carry([root()], {POLICY})
+                self.assertEqual((carry.nodes, carry.lost), ([], {POLICY: "2026-12-01"}))
+                self.assertEqual(self.entry["kinds"][POLICY]["state"], "absent")
+
+    def test_a_store_that_fails_loses_the_kind_and_never_raises(self) -> None:
+        broken = MagicMock()
+        broken.save_carried_kind.side_effect = IntegrationError("full")
+        broken.load_carried_kind.side_effect = IntegrationError("unreadable")
+        broken.delete_carried_kind.side_effect = OSError("busy")
+        self.assertEqual(remember(self.entry, KEY, whole(), {POLICY}, DAY1, broken), [POLICY])
+        self.assertNotIn("digest", self.entry["kinds"][POLICY])
+        carry = carry_forward(self.entry, KEY, [root()], {POLICY}, DAY2, broken)
+        self.assertEqual((carry.nodes, carry.lost), ([], {POLICY: "2026-12-01"}))
+        self.keep(whole(), {POLICY})
+        self.entry["kinds"][POLICY]["digest"] = self.entry["kinds"][POLICY]["digest"]
+        carry = carry_forward(self.entry, KEY, [root()], {POLICY}, DAY2, broken)
+        self.assertEqual(carry.lost, {POLICY: "2026-12-01"})
+        settle(self.entry, KEY, set(), set(), broken)
+        self.assertEqual(self.entry["kinds"], {})
+
+    def test_a_state_that_is_not_what_was_written_carries_nothing(self) -> None:
+        unusable: List[Dict[str, Any]] = [
+            {"kinds": "x"},
+            {"kinds": {POLICY: "x"}},
+            {"kinds": {POLICY: {"digest": 3, "last_read": DAY1.isoformat()}}},
+            {"kinds": {POLICY: {"digest": "abc"}}},
+        ]
+        for broken in unusable:
+            with self.subTest(entry=broken):
+                self.entry = json.loads(json.dumps(broken))
+                self.assertEqual(self.carry([root()], {POLICY}).nodes, [])
+        self.assertEqual(unread_summary({"kinds": "x"}), {})
+        self.assertEqual(unread_summary({"kinds": {POLICY: {"unread_since": 3}}}), {})
+        self.assertEqual(unread_rows({KEY: "x", "k": {"kinds": {POLICY: "x"}}}), [])
+        self.assertEqual(kinds_of("Policy"), frozenset())
+        self.assertEqual(kinds_of([POLICY, "", 3]), frozenset({POLICY}))
+
+
+def _sha(text: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+class TestForgetting(unittest.TestCase):
+    """What was unread once is not said to be unread for ever."""
+
+    def setUp(self) -> None:
+        self.memory = Memory()
+        self.entry: Dict[str, Any] = {}
+
+    def run_once(self, optional: Set[str], unread: Set[str], nodes: Sequence[ResourceNode]) -> None:
+        carry_forward(self.entry, KEY, nodes, unread, DAY2, self.memory)
+        remember(self.entry, KEY, nodes, optional - unread, DAY2, self.memory)
+        settle(self.entry, KEY, optional, unread, self.memory)
+
+    def test_a_kind_unread_once_without_being_optional_is_forgotten_when_listed(self) -> None:
+        self.run_once({POLICY}, {POLICY, APP}, [root()])
+        self.assertEqual(sorted(unread_summary(self.entry)), [APP, POLICY])
+        # Listed again: the kind that is not optional is dropped whole.
+        self.run_once({POLICY}, set(), whole())
+        self.assertEqual(unread_summary(self.entry), {})
+        self.assertEqual(sorted(self.entry["kinds"]), [POLICY])
+
+    def test_a_kind_no_longer_optional_is_dropped_with_its_file(self) -> None:
+        self.run_once({POLICY, APP}, set(), whole())
+        self.assertEqual(sorted(self.memory.kinds), [file_name(KEY, APP), file_name(KEY, POLICY)])
+        self.run_once({POLICY}, set(), whole())
+        self.assertEqual(sorted(self.entry["kinds"]), [POLICY])
+        self.assertEqual(sorted(self.memory.kinds), [file_name(KEY, POLICY)])
+        # While it is still unread it is kept, optional or not.
+        self.run_once(set(), {POLICY}, [root()])
+        self.assertEqual(sorted(unread_summary(self.entry)), [POLICY])
+        self.assertEqual(self.entry["kinds"][POLICY]["count"], 2)
+
+    def test_an_optional_kind_listed_again_keeps_no_trace_of_the_refusal(self) -> None:
+        self.run_once({POLICY}, set(), whole())
+        self.run_once({POLICY}, {POLICY}, [root()])
+        self.assertIn("unread_since", self.entry["kinds"][POLICY])
+        # settle alone, as when the read could not be kept again.
+        settle(self.entry, KEY, {POLICY}, set(), self.memory)
+        self.assertEqual(sorted(self.entry["kinds"][POLICY]), ["digest", "kept", "last_read"])
+
+    def test_a_source_that_is_gone_is_forgotten_with_its_files(self) -> None:
+        self.run_once({POLICY}, {POLICY}, [root()])
+        remember(self.entry, KEY, whole(), {APP}, DAY1, self.memory)
+        state: Dict[str, Any] = {
+            KEY: self.entry,
+            "ws-other|Other": {"kinds": {APP: {}}},
+            "odd": "x",
+        }
+        self.memory.kinds[file_name("ws-other|Other", APP)] = "[]"
+        self.assertEqual(forget(state, {KEY}, self.memory), ["odd", "ws-other|Other"])
+        self.assertEqual(list(state), [KEY])
+        self.assertEqual(list(self.memory.kinds), [file_name(KEY, APP)])
+        self.assertEqual(forget(state, {KEY}, self.memory), [])
+
+
+class TestNames(unittest.TestCase):
+    """A carried person is named as a person read this run would be."""
+
+    KIND = "Cloud user"
+
+    def person(self, hidden: bool) -> ResourceNode:
+        flags = FakeFlags(**{FF_FEATURE_IDENTITY_HIDE_NAMES: hidden})
+        return ResourceNode(
+            id="u1",
+            name=identity_names.person_name(flags, self.KIND, "ada.lovelace@example.com", "id-1"),
+            depth=1,
+            source=SOURCE,
+            parent_id="root",
+            description=identity_names.keyed_description(self.KIND, "id-1"),
+            resource_type=USER,
+        )
+
+    def test_the_flag_switched_on_while_a_kind_is_carried_hides_the_name_at_once(self) -> None:
+        memory = Memory()
+        entry: Dict[str, Any] = {}
+        label = identity_names.stable_label(self.KIND, "id-1")
+        remember(entry, KEY, [root(), self.person(False), node("p1", USER)], {USER}, DAY1, memory)
+        name = file_name(KEY, USER)
+        self.assertIn("ada.lovelace", memory.kinds[name])
+
+        (shown, _) = carry_forward(entry, KEY, [root()], {USER}, DAY2, memory).nodes
+        self.assertEqual(shown.name, "ada.lovelace")
+        self.assertIn("ada.lovelace", memory.kinds[name])
+
+        carried = carry_forward(entry, KEY, [root()], {USER}, DAY2, memory, hidden=True).nodes
+        self.assertEqual([n.name for n in carried], [label, "P1"])
+        # The name is no longer at rest either, and the file is still the one the state knows.
+        self.assertNotIn("lovelace", memory.kinds[name])
+        self.assertNotIn("lovelace", json.dumps(entry))
+        again = carry_forward(entry, KEY, [root()], {USER}, DAY9, memory, hidden=True)
+        self.assertEqual(([n.name for n in again.nodes], again.lost), ([label, "P1"], {}))
+        # Switched back, nothing knows the name any more: the label stays until a read.
+        back = carry_forward(entry, KEY, [root()], {USER}, DAY9, memory).nodes
+        self.assertEqual(back[0].name, label)
+
+    def test_with_names_hidden_the_label_is_what_is_kept(self) -> None:
+        memory = Memory()
+        entry: Dict[str, Any] = {}
+        remember(entry, KEY, [root(), self.person(True)], {USER}, DAY1, memory)
+        self.assertNotIn("lovelace", memory.kinds[file_name(KEY, USER)])
+        (carried,) = carry_forward(entry, KEY, [root()], {USER}, DAY2, memory, hidden=True).nodes
+        self.assertEqual(carried.name, identity_names.stable_label(self.KIND, "id-1"))
+        # The key is still where the rename in place reads it.
+        self.assertEqual(
+            identity_names.description_key(carried.description),
+            identity_names.identity_key("id-1"),
+        )
+
+    def test_a_label_that_cannot_be_kept_carries_nobody_under_a_name(self) -> None:
+        memory = Memory()
+        entry: Dict[str, Any] = {}
+        remember(entry, KEY, [root(), self.person(False)], {USER}, DAY1, memory)
+        with patch.object(memory, "save_carried_kind", side_effect=IntegrationError("full")):
+            carry = carry_forward(entry, KEY, [root()], {USER}, DAY2, memory, hidden=True)
+        self.assertEqual((carry.nodes, carry.lost), ([], {USER: "2026-12-01"}))
+
+
+def identity_fields() -> List[str]:
+    """Every field name an identity source's attribute module states, of every
+    source this checkout has."""
+    pattern = re.compile(r"^(identity|aws_iam|entra|oci_identity)_[a-z0-9_]+$")
+    found: Set[str] = set()
+
+    def walk(value: object) -> None:
+        if isinstance(value, str):
+            if pattern.match(value):
+                found.add(value)
+        elif isinstance(value, dict):
+            for key, item in cast(Dict[object, object], value).items():
+                walk(key)
+                walk(item)
+        elif isinstance(value, (list, tuple, set, frozenset)):
+            for item in cast(Collection[object], value):
+                walk(item)
+
+    for module in ("identity", "aws_iam", "entra", "oci_identity"):
+        try:
+            loaded = importlib.import_module(f"ardoq_sync.{module}_attributes")
+        except ImportError:
+            continue
+        for name, value in vars(loaded).items():
+            if not name.startswith("__"):
+                walk(value)
+    return sorted(found)
+
+
+class TestFaithfulStore(unittest.TestCase):
+    """Through the real store: a field named for a credential holds metadata, and
+    comes back as it was kept, while the run's state is still redacted."""
+
+    def setUp(self) -> None:
+        self.base = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.base, True)
+        self.store = DatabricksStore(self.base, f"{self.base}/state.json")
+
+    def test_every_identity_field_of_every_source_comes_back_as_it_was_kept(self) -> None:
+        fields = identity_fields()
+        named = (
+            "identity_credentials",
+            "identity_expired_credentials",
+            "aws_iam_unused_credentials",
+        )
+        for name in named:
+            self.assertIn(name, fields)
+        self.assertGreater(len(fields), 30)
+        values: Dict[str, Any] = {}
+        for index, name in enumerate(fields):
+            values[name] = [
+                f"key {index}: created 2026-01-0{index % 9 + 1}",
+                {"secret": f"kind {index}", "password": index},
+            ]
+        # The redaction the state and Bronze go through does replace some of them.
+        redacted = redact_sensitive_fields({"extra_fields": dict(values)})["extra_fields"]
+        replaced = sorted(name for name in fields if redacted[name] != values[name])
+        for name in named:
+            self.assertIn(name, replaced)
+
+        entry: Dict[str, Any] = {}
+        kept = node("p1", POLICY, **values)
+        self.assertEqual(remember(entry, KEY, [root(), kept], {POLICY}, DAY1, self.store), [])
+        self.store.save_state({UNREAD_STATE_KEY: {KEY: entry}})
+        loaded = self.store.load_state()[UNREAD_STATE_KEY][KEY]
+        carry = carry_forward(loaded, KEY, [root()], {POLICY}, DAY2, self.store)
+        self.assertEqual(carry.lost, {})
+        (carried,) = carry.nodes
+        for name in fields:
+            with self.subTest(field=name):
+                self.assertEqual(carried.extra_fields[name], values[name])
+        self.assertNotIn(REDACTED, json.dumps(dataclasses.asdict(carried)))
+
+    def test_a_kind_is_kept_in_a_file_of_its_own_and_removed_with_it(self) -> None:
+        name = file_name(KEY, POLICY)
+        self.assertIsNone(self.store.load_carried_kind(name))
+        self.store.save_carried_kind(name, "[1]")
+        self.assertEqual(self.store.load_carried_kind(name), "[1]")
+        self.assertNotEqual(
+            self.store._carried_kind_path(name), self.store._carried_kind_path(name.lower())
+        )
+        self.store.delete_carried_kind(name)
+        self.store.delete_carried_kind(name)
+        self.assertIsNone(self.store.load_carried_kind(name))
+        with patch.object(databricks, "MAX_RAW_SOURCE_BYTES", 8):
+            with self.assertRaises(IntegrationError):
+                self.store.save_carried_kind(name, "x" * 9)
+            self.store.save_carried_kind(name, "x" * 8)
+        with patch.object(databricks, "MAX_RAW_SOURCE_BYTES", 4):
+            with self.assertRaises(IntegrationError):
+                self.store.load_carried_kind(name)
+
+    def test_bronze_is_read_back_as_it_is_held(self) -> None:
+        self.assertIsNone(self.store.read_source_raw("X_tree"))
+        self.store.write_source_raw("X_tree", [{"id": "a", "identity_credentials": "2 keys"}])
+        self.assertEqual(
+            self.store.read_source_raw("X_tree"), [{"id": "a", "identity_credentials": REDACTED}]
+        )
+        self.store.write_source_raw("Y_tree", {"not": "a list"})
+        self.assertIsNone(self.store.read_source_raw("Y_tree"))
+        with open(f"{self.base}/z_tree_raw.json", "w", encoding="utf-8") as handle:
+            handle.write("{")
+        with self.assertRaises(IntegrationError):
+            self.store.read_source_raw("Z_tree")
+
+
+class TestLostRecords(unittest.TestCase):
+    def test_what_bronze_last_held_of_a_lost_kind_is_kept_and_says_so(self) -> None:
+        marked: Dict[str, Any] = {
+            "id": "p2",
+            "resource_type": POLICY,
+            "description": f"A Policy.\n{not_read_line('2026-11-30')}",
+            "extra_fields": {NOT_READ_SINCE_FIELD: "2026-11-30"},
+        }
+        unmarked: Dict[str, Any] = {
+            "id": "p1",
+            "resource_type": POLICY,
+            "description": "A Policy.",
+            "extra_fields": {},
+        }
+        previous: List[Any] = [
+            {"id": "app", "resource_type": APP, "description": "An App.", "extra_fields": {}},
+            unmarked,
+            marked,
+            "text",
+            {"id": "odd", "resource_type": 3},
+        ]
+        kept, altered = lost_records(previous, {POLICY: ""})
+        self.assertEqual(([r["id"] for r in kept], altered), (["p1", "p2"], set()))
+        self.assertEqual(kept[0]["extra_fields"][NOT_READ_SINCE_FIELD], "unknown")
+        self.assertEqual(kept[0]["description"], f"A Policy.\n{UNKNOWN_LINE}")
+        # One that already says since when goes on saying it, once.
+        self.assertEqual(kept[1]["extra_fields"][NOT_READ_SINCE_FIELD], "2026-11-30")
+        self.assertEqual(kept[1]["description"], marked["description"])
+        self.assertNotIn(NOT_READ_SINCE_FIELD, unmarked["extra_fields"])
+        known, _ = lost_records(previous, {POLICY: "2026-12-01"})
+        self.assertEqual(known[0]["extra_fields"][NOT_READ_SINCE_FIELD], "2026-12-01")
+        nothings: List[Any] = [None, "x", {"id": "p1"}, []]
+        for nothing in nothings:
+            self.assertEqual(lost_records(nothing, {POLICY: ""}), ([], set()))
+
+    def test_a_record_bronze_replaced_a_value_of_is_not_kept_as_the_source_s(self) -> None:
+        previous: List[Any] = [
+            {"id": "p1", "resource_type": POLICY, "extra_fields": {}},
+            {
+                "id": "p2",
+                "resource_type": POLICY,
+                "extra_fields": {"identity_credentials": REDACTED},
+            },
+            {"id": "a1", "resource_type": APP, "extra_fields": {}},
+        ]
+        kept, altered = lost_records(previous, {POLICY: "", APP: ""})
+        self.assertEqual(([r["id"] for r in kept], altered), (["a1"], {POLICY}))
+
+    def test_the_line_goes_before_the_provenance_and_is_written_once(self) -> None:
+        key_line = f"{identity_names.KEY_LABEL}: {identity_names.identity_key('id-1')}"
+        held = f"Cloud user\n{key_line}\n\nSource: {SOURCE} | Type: {USER}"
+        marked = marked_description(held, UNKNOWN_LINE)
+        self.assertEqual(
+            marked, f"Cloud user\n{key_line}\n{UNKNOWN_LINE}\n\nSource: {SOURCE} | Type: {USER}"
+        )
+        self.assertEqual((owner_of(marked), resource_type_of(marked)), (SOURCE, USER))
+        self.assertEqual(
+            identity_names.description_key(marked), identity_names.identity_key("id-1")
+        )
+        self.assertEqual(marked_description(marked, UNKNOWN_LINE), marked)
+        # A day that becomes known replaces the line.
+        dated = marked_description(marked, not_read_line("2026-12-01"))
+        self.assertEqual(dated.count("Not read since"), 1)
+        self.assertIn("Not read since 2026-12-01", dated)
+        self.assertEqual(marked_description(None, UNKNOWN_LINE), UNKNOWN_LINE)
+        self.assertIn("an unknown date", not_read_line("unknown"))
+
+
+class OptionalStub(TreeStub):
+    """A source with a kind it lists only where it is allowed to."""
+
+    def __init__(self, tree: List[ResourceNode], unread: Sequence[str] = ()) -> None:
+        super().__init__(tree, SOURCE, workspace=WS)
+        self.optional_resource_types = frozenset({POLICY})
+        self.unread_resource_types = frozenset(unread)
+
+
+def in_ardoq(*names: str, kind: str = POLICY) -> List[Dict[str, Any]]:
+    return [
+        {
+            "_id": f"c-{name}",
+            "name": name,
+            "description": f"A {kind}.\n\nSource: {SOURCE} | Type: {kind}",
+        }
+        for name in names
+    ]
+
+
+class RunnerCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self.memory = Memory()
+        self.state: Dict[str, Any] = {}
+
+    def run_with(self, stub: Any, held: Sequence[Dict[str, Any]] = (), flags: Any = None):
+        mgr = bare_manager([stub], flags or FakeFlags())
+        mgr.state.unread_kinds = self.state
+        mgr.state.canonical = MagicMock()
+        mgr.handoff.keep_canonical = MagicMock()
+        self.memory.attach(mgr)
+        as_mock(mgr.ardoq.fetch_components).return_value = list(held)
+        with self.assertLogs(level=logging.INFO) as logs:
+            logging.getLogger("test").info("run")
+            mgr.trees.push_model_trees()
+        return mgr, "\n".join(logs.output)
+
+    def pushed(self, mgr: Any) -> Dict[str, ResourceNode]:
+        self.assertIn(SOURCE, mgr.state.pushed_trees)
+        return {n.id: n for n in mgr.state.pushed_trees[SOURCE]}
+
+    def sent(self, mgr: Any) -> Dict[str, Dict[str, Any]]:
+        """The tree Ardoq was pushed, by node id."""
+        nodes = as_mock(mgr.ardoq.push_model_tree).call_args.args[0]
+        return {n.id: dataclasses.asdict(n) for n in nodes}
+
+    def bronze(self) -> Dict[str, Dict[str, Any]]:
+        """Bronze as it is held, by node id."""
+        return {record["id"]: record for record in self.memory.bronze[f"{SOURCE}_tree"]}
+
+    def canonical(self, mgr: Any) -> Dict[str, Dict[str, Any]]:
+        """The records handed to the canonical model, by node id."""
+        source, records = as_mock(mgr.handoff.keep_canonical).call_args.args
+        self.assertEqual(source, SOURCE)
+        return {record["id"]: record for record in records}
+
+    def events(self, mgr: Any) -> List[Dict[str, Any]]:
+        return [
+            dict(call.kwargs)
+            for call in as_mock(mgr.state.audit.log).call_args_list
+            if call.args == ("sync.kind.unread",)
+        ]
+
+
+class TestSteadyRefusal(RunnerCase):
+    """Through the tree runner: a kind refused on every run hides nothing else."""
+
+    def test_a_kind_refused_run_after_run_is_carried_and_the_rest_is_published(self) -> None:
+        mgr, logged = self.run_with(OptionalStub(whole()))
+        self.assertNotIn("could not be listed", logged)
+        self.assertEqual((unread_summary(self.state[KEY]), self.events(mgr)), ({}, []))
+        last_read = self.state[KEY]["kinds"][POLICY]["last_read"][:10]
+
+        since = ""
+        for run in range(3):
+            # What was read goes on changing while the kind stays refused.
+            read = [root(), node("app", APP, version=run), node(f"new{run}", APP)]
+            mgr, logged = self.run_with(OptionalStub(read, [POLICY]))
+            nodes = self.pushed(mgr)
+            self.assertEqual(sorted(nodes), sorted(["root", "app", f"new{run}", "p1", "p2"]))
+            self.assertEqual(nodes["app"].extra_fields["version"], run)
+            self.assertNotIn(NOT_READ_SINCE_FIELD, nodes["app"].extra_fields)
+            # Ardoq, Bronze and the canonical model are all given the note with the node.
+            for held in (self.sent(mgr), self.bronze(), self.canonical(mgr)):
+                self.assertEqual(sorted(held), sorted(nodes))
+                for carried_id in ("p1", "p2"):
+                    self.assertIn(f"Not read since {last_read}", held[carried_id]["description"])
+                    self.assertEqual(
+                        held[carried_id]["extra_fields"][NOT_READ_SINCE_FIELD], last_read
+                    )
+                self.assertNotIn("Not read since", held["app"]["description"])
+            # Nothing downstream is held back, and nothing is taken for an orphan.
+            self.assertNotIn(SOURCE, mgr.state.withheld_this_run)
+            self.assertEqual(mgr.state.failed_sources, set())
+            as_mock(mgr.ardoq.delete_owned_components).assert_not_called()
+            # The state and the run's summary say which kind, since when, what
+            # became of it and how many.
+            summary = unread_summary(self.state[KEY])
+            since = since or summary[POLICY]
+            self.assertEqual(summary, {POLICY: since})
+            row = {
+                "workspace_id": WS,
+                "source": SOURCE,
+                "kind": POLICY,
+                "since": since,
+                "last_read": last_read,
+                "state": "carried",
+                "count": 2,
+            }
+            self.assertEqual(unread_rows(self.state), [row])
+            self.assertEqual(self.events(mgr), [row])
+            self.assertRegex(
+                logged,
+                rf"WARNING:.*\[{SOURCE}\] Components of the kind '{POLICY}' could not be "
+                rf"listed, and have not been since {re.escape(since)} \(last read: "
+                rf"{last_read}\); 2 component\(s\) from the last read are kept in the tree",
+            )
+
+        # The read returns: one policy is gone, and nothing says unread any more.
+        back = [root(), node("app", APP), node("p1", POLICY)]
+        mgr, logged = self.run_with(OptionalStub(back))
+        nodes = self.pushed(mgr)
+        self.assertEqual(sorted(nodes), ["app", "p1", "root"])
+        self.assertNotIn(NOT_READ_SINCE_FIELD, nodes["p1"].extra_fields)
+        self.assertNotIn("Not read since", self.sent(mgr)["p1"]["description"])
+        self.assertEqual((unread_rows(self.state), self.events(mgr)), ([], []))
+        self.assertNotIn("could not be listed", logged)
+
+    def test_a_kind_of_501_components_reaches_ardoq_bronze_and_the_canonical_model(self) -> None:
+        many = [root(), node("app", APP), *(node(f"p{i}", POLICY) for i in range(501))]
+        self.run_with(OptionalStub(many))
+        mgr, _ = self.run_with(OptionalStub([root(), node("app", APP)], [POLICY]))
+        for held in (self.sent(mgr), self.bronze(), self.canonical(mgr)):
+            marked = [r for r in held.values() if NOT_READ_SINCE_FIELD in r["extra_fields"]]
+            self.assertEqual((len(held), len(marked)), (503, 501))
+        self.assertEqual(self.state[KEY]["kinds"][POLICY]["count"], 501)
+        self.assertNotIn(SOURCE, mgr.state.withheld_this_run)
+        # No component of the kind had to be spared.
+        self.assertNotIn("unread_lines", str(as_mock(mgr.ardoq.mark_unread_components).mock_calls))
+        as_mock(mgr.ardoq.mark_unread_components).assert_not_called()
+
+    def test_carried_nodes_are_stamped_with_the_rest_of_the_tree(self) -> None:
+        self.run_with(OptionalStub(whole()))
+        seen: List[List[str]] = []
+        stub = OptionalStub([root(), node("app", APP)], [POLICY])
+        mgr = bare_manager([stub], FakeFlags())
+        mgr.state.unread_kinds = self.state
+        self.memory.attach(mgr)
+        as_mock(mgr.ardoq.fetch_components).return_value = []
+        stamps = [name for name in dir(mgr.trees) if name.startswith("_stamp_")]
+        self.assertGreaterEqual(len(stamps), 6)
+        for name in stamps:
+
+            def record(source: str, nodes: Sequence[ResourceNode], *more: Any) -> None:
+                seen.append(sorted(n.id for n in nodes))
+
+            setattr(mgr.trees, name, record)
+        with self.assertLogs(level=logging.INFO):
+            mgr.trees.push_model_trees()
+        self.assertEqual(len(seen), len(stamps))
+        for ids in seen:
+            self.assertEqual(ids, ["app", "p1", "p2", "root"])
+
+    def test_a_read_the_breaker_holds_back_carries_nothing(self) -> None:
+        self.run_with(OptionalStub(whole()))
+        stub = OptionalStub([root(), node("app", APP)], [POLICY])
+        mgr = bare_manager([stub], FakeFlags())
+        mgr.state.unread_kinds = self.state
+        self.memory.attach(mgr)
+        as_mock(mgr.ardoq.fetch_components).return_value = []
+        writes = self.memory.bronze_writes
+        tripped = MagicMock(tripped_sources=frozenset({SOURCE}))
+        with patch.object(mgr.state, "lifecycle", tripped), self.assertLogs(level=logging.INFO):
+            mgr.trees.push_model_trees()
+        self.assertEqual(sorted(self.sent(mgr)), ["app", "root"])
+        self.assertEqual(self.memory.bronze_writes, writes)
+        self.assertEqual(unread_summary(self.state[KEY]), {})
+
+    def test_a_kind_never_read_holds_nothing_back(self) -> None:
+        read = [root(), node("app", APP)]
+        mgr, logged = self.run_with(OptionalStub(read, [POLICY]))
+        self.assertEqual(sorted(self.pushed(mgr)), ["app", "root"])
+        self.assertNotIn(SOURCE, mgr.state.withheld_this_run)
+        self.assertEqual(sorted(self.bronze()), ["app", "root"])
+        (row,) = unread_rows(self.state)
+        self.assertEqual((row["state"], row["count"], row["last_read"]), ("absent", 0, "unknown"))
+        self.assertIn("nothing is held of this kind", logged)
+
+    def test_a_source_with_no_optional_kind_keeps_no_state(self) -> None:
+        self.state[KEY] = {"kinds": {POLICY: {"last_read": DAY1.isoformat()}}}
+        self.memory.kinds[file_name(KEY, POLICY)] = "[]"
+        self.run_with(TreeStub(whole(), SOURCE, workspace=WS))
+        self.assertEqual((self.state, self.memory.kinds), ({}, {}))
+
+    def test_a_source_that_names_no_kind_any_more_forgets_its_own_and_no_other_s(self) -> None:
+        other_key = "ws-other|Other"
+
+        def other(unread: Sequence[str] = ()) -> TreeStub:
+            node = ResourceNode(id="o", name="O", depth=0, source="Other")
+            kept = ResourceNode(
+                id="o/p", name="P", depth=1, source="Other", parent_id="o", resource_type=POLICY
+            )
+            stub = TreeStub([node] if unread else [node, kept], "Other", workspace="ws-other")
+            stub.optional_resource_types = frozenset({POLICY})  # type: ignore[attr-defined]
+            stub.unread_resource_types = frozenset(unread)  # type: ignore[attr-defined]
+            return stub
+
+        def run(connectors: List[Any]) -> Any:
+            mgr = bare_manager(connectors, FakeFlags())
+            mgr.state.unread_kinds = self.state
+            self.memory.attach(mgr)
+            as_mock(mgr.ardoq.fetch_components).return_value = []
+            mgr.trees.push_model_trees()
+            return mgr
+
+        for first in ("the source that names none", "the other"):
+            with self.subTest(first=first):
+                self.state.clear()
+                self.memory.kinds.clear()
+                # Both sources keep a whole read of their kind.
+                run([OptionalStub(whole()), other()])
+                self.assertEqual(set(self.state), {KEY, other_key})
+                kept = self.memory.kinds[file_name(other_key, POLICY)]
+                # One names no kind any more; the other is refused its kind.
+                plain = TreeStub(whole(), SOURCE, workspace=WS)
+                refused = other([POLICY])
+                order = [plain, refused] if first.startswith("the source") else [refused, plain]
+                mgr = run(order)
+                self.assertEqual(set(self.state), {other_key})
+                self.assertEqual(self.memory.kinds, {file_name(other_key, POLICY): kept})
+                carried = {n.id: n for n in mgr.state.pushed_trees["Other"]}
+                self.assertIn(NOT_READ_SINCE_FIELD, carried["o/p"].extra_fields)
+                row = self.state[other_key]["kinds"][POLICY]
+                self.assertEqual((row["state"], row["count"]), ("carried", 1))
+
+    def test_a_source_switched_off_is_forgotten_and_one_left_out_of_a_run_is_not(self) -> None:
+        self.run_with(OptionalStub(whole()))
+        self.run_with(OptionalStub([root()], [POLICY]))
+        kept = json.loads(json.dumps(self.state))
+        other = TreeStub([ResourceNode(id="x", name="X", depth=0, source="Other")], "Other")
+
+        # Left out of a run by its filter, or with a connector that could not be built.
+        for case in ("excluded", "discovery failed"):
+            with self.subTest(case=case):
+                mgr = bare_manager([other], FakeFlags())
+                mgr.state.unread_kinds = self.state
+                self.memory.attach(mgr)
+                if case == "excluded":
+                    mgr.state.excluded = [OptionalStub([])]
+                else:
+                    mgr.state.discovery_failures = {SOURCE}
+                as_mock(mgr.ardoq.fetch_components).return_value = []
+                mgr.trees.push_model_trees()
+                self.assertEqual(self.state, kept)
+                self.assertIn(file_name(KEY, POLICY), self.memory.kinds)
+
+        # Switched off: no connector of the run names it.
+        mgr, logged = self.run_with(other)
+        self.assertEqual((self.state, self.memory.kinds), ({}, {}))
+        self.assertIn("Forgot the unread kinds of 1 source(s)", logged)
+        self.assertEqual(self.events(mgr), [])
+
+
+class TestStateLost(RunnerCase):
+    """The last read of a kind cannot be used: nothing is deleted, the kind stays
+    in Bronze and the canonical model, and Ardoq says it was not read."""
+
+    def lose(self, how: str) -> None:
+        if how == "the state":
+            self.state.clear()
+            self.memory.kinds.clear()
+        elif how == "the file":
+            self.memory.kinds.clear()
+        else:
+            name = file_name(KEY, POLICY)
+            self.memory.kinds[name] = self.memory.kinds[name].replace('"on"', f'"{REDACTED}"')
+
+    def test_the_kind_is_kept_downstream_and_marked_in_ardoq(self) -> None:
+        for how in ("the state", "the file", "a replaced value"):
+            with self.subTest(lost=how):
+                self.setUp()
+                self.run_with(OptionalStub(whole()))
+                last_read = self.state[KEY]["kinds"][POLICY]["last_read"][:10]
+                self.lose(how)
+                day = "unknown" if how == "the state" else last_read
+                line = not_read_line("" if how == "the state" else last_read)
+                for run in range(2):
+                    read = [root(), node("app", APP, version=run)]
+                    mgr, logged = self.run_with(OptionalStub(read, [POLICY]), in_ardoq("P1", "P2"))
+                    # Ardoq is not pushed a node nobody can vouch for, and deletes none.
+                    self.assertEqual(sorted(self.sent(mgr)), ["app", "root"])
+                    as_mock(mgr.ardoq.delete_owned_components).assert_not_called()
+                    # Its components there are made to say they were not read.
+                    as_mock(mgr.ardoq.mark_unread_components).assert_called_once_with(
+                        WS, ["P1", "P2"], SOURCE, {POLICY: line}
+                    )
+                    # Bronze and the canonical model keep the kind, marked, once.
+                    for held in (self.bronze(), self.canonical(mgr)):
+                        self.assertEqual(sorted(held), ["app", "p1", "p2", "root"])
+                        self.assertEqual(held["app"]["extra_fields"]["version"], run)
+                        for kept in ("p1", "p2"):
+                            self.assertEqual(held[kept]["extra_fields"][NOT_READ_SINCE_FIELD], day)
+                            self.assertEqual(held[kept]["description"].count("Not read since"), 1)
+                            self.assertTrue(held[kept]["description"].endswith(line))
+                        self.assertEqual(held["p1"]["extra_fields"]["state"], "on")
+                    self.assertNotIn(SOURCE, mgr.state.withheld_this_run)
+                    (row,) = unread_rows(self.state)
+                    self.assertEqual(
+                        (row["state"], row["count"], row["last_read"]), ("spared", 2, day)
+                    )
+                    self.assertEqual(self.events(mgr), [row])
+                    self.assertIn("2 component(s) are kept as Ardoq and Bronze last held", logged)
+
+                # The listing returns and everything is as a read leaves it.
+                mgr, _ = self.run_with(OptionalStub(whole()))
+                self.assertEqual(unread_rows(self.state), [])
+                self.assertNotIn(NOT_READ_SINCE_FIELD, self.bronze()["p1"]["extra_fields"])
+
+    def test_bronze_alone_keeping_the_kind_is_said_too(self) -> None:
+        self.run_with(OptionalStub(whole()))
+        self.lose("the state")
+        mgr, _ = self.run_with(OptionalStub([root()], [POLICY]))
+        self.assertEqual(sorted(self.bronze()), ["p1", "p2", "root"])
+        (row,) = unread_rows(self.state)
+        self.assertEqual((row["state"], row["count"]), ("spared", 2))
+        as_mock(mgr.ardoq.mark_unread_components).assert_not_called()
+
+    def test_records_bronze_altered_hold_the_source_back_downstream(self) -> None:
+        secretive = [root(), node("app", APP), node("p1", POLICY, identity_credentials="2 keys")]
+        self.run_with(OptionalStub(secretive))
+        before = json.loads(json.dumps(self.memory.bronze))
+        self.assertEqual(self.bronze()["p1"]["extra_fields"]["identity_credentials"], REDACTED)
+        self.lose("the state")
+        writes = self.memory.bronze_writes
+        for _ in range(2):
+            read = [root(), node("app", APP, version=2)]
+            mgr, logged = self.run_with(OptionalStub(read, [POLICY]), in_ardoq("P1"))
+            # The tree is pushed, and nothing downstream loses or alters the kind.
+            self.assertEqual(sorted(self.sent(mgr)), ["app", "root"])
+            self.assertEqual((self.memory.bronze, self.memory.bronze_writes), (before, writes))
+            as_mock(mgr.handoff.keep_canonical).assert_not_called()
+            self.assertIn(SOURCE, mgr.state.withheld_this_run)
+            self.assertNotIn(SOURCE, mgr.state.pushed_trees)
+            as_mock(mgr.ardoq.delete_owned_components).assert_not_called()
+            as_mock(mgr.ardoq.mark_unread_components).assert_called_once_with(
+                WS, ["P1"], SOURCE, {POLICY: UNKNOWN_LINE}
+            )
+            (row,) = unread_rows(self.state)
+            self.assertEqual((row["state"], row["count"]), ("withheld", 1))
+            self.assertIn("Bronze, the canonical model and its links keep what they had", logged)
+            self.assertIn("keep what they had of the whole source", logged)
+
+    def test_a_bronze_copy_that_cannot_be_read_holds_the_source_back(self) -> None:
+        self.run_with(OptionalStub(whole()))
+        self.lose("the state")
+        with patch.object(self.memory, "read_source_raw", side_effect=IntegrationError("corrupt")):
+            mgr, logged = self.run_with(OptionalStub([root()], [POLICY]), in_ardoq("P1", "P2"))
+        self.assertIn(SOURCE, mgr.state.withheld_this_run)
+        self.assertEqual(sorted(self.bronze()), ["app", "p1", "p2", "root"])
+        self.assertIn("The last Bronze copy could not be read", logged)
+        self.assertEqual(unread_rows(self.state)[0]["state"], "withheld")
+
+
+class TestSparedInArdoq(ConfigSandbox):
+    """Through the fake Ardoq: a spared component says it was not read, once."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        Config.TYPE_REGISTRY = {}
+        Config.ATTRIBUTE_REGISTRY = {}
+        Config.ATTRIBUTE_REGISTRY_DEFAULTS = frozenset()
+        Config.ARDOQ_COMPONENT_TYPE_ID = "ct-general"
+        Config.ARDOQ_FALLBACK_COMPONENT_TYPE_ID = "ct-general"
+        Config.ARDOQ_REFERENCE_TYPE_CONTAINS = "Contains"
+        Config.ARDOQ_REFERENCE_TYPE_CONNECTS = "Connects"
+        self.server = FakeArdoq()
+        self.ws = self.server.create_workspace("Identity")
+        self.client = ArdoqClient(
+            base_url_override=BASE_URL, token_override="t", session=fake_session(self.server)
+        )
+
+    def held(self) -> Dict[str, Dict[str, Any]]:
+        return {c["name"]: c for c in self.server.components_in(self.ws)}
+
+    def test_spared_components_are_marked_and_nothing_else_is(self) -> None:
+        aligner = ModelAligner(self.client)
+        other = ResourceNode(
+            id="o", name="Theirs", depth=0, source="Other", resource_type=POLICY, description="x"
+        )
+        self.client.push_model_tree([other], self.ws)
+        aligner.align_workspace(self.ws, whole(), SOURCE, {}, DAY1)
+        before = self.held()
+        self.server.batch_requests.clear()
+
+        read = [root(), node("app", APP)]
+        lines = {POLICY: UNKNOWN_LINE}
+        for run in range(2):
+            marks = aligner.align_workspace(
+                self.ws, read, SOURCE, {}, DAY2 + timedelta(days=30 * run), (), (), {POLICY}, lines
+            )
+            now = self.held()
+            self.assertEqual((marks, aligner.last_spared), ({}, ["P1", "P2"]))
+            self.assertEqual(aligner.last_spared_kinds, {POLICY: 2})
+            self.assertTrue(aligner.last_spared_marked)
+            for name in ("P1", "P2"):
+                self.assertEqual(now[name]["_id"], before[name]["_id"])
+                self.assertEqual(
+                    now[name]["description"],
+                    f"A Policy.\n{UNKNOWN_LINE}\n\nSource: {SOURCE} | Type: {POLICY}",
+                )
+            for name in ("APP", "Tenant", "Theirs"):
+                self.assertNotIn("Not read since", now[name]["description"])
+        updates = [
+            op
+            for request in self.server.batch_requests
+            for op in request.get("components", {}).get("update", [])
+            if "Not read since" in json.dumps(op)
+        ]
+        # Written once for each, on the first run only.
+        self.assertEqual(len(updates), 2)
+        # A day that becomes known replaces the line, and a read removes it.
+        dated = {POLICY: not_read_line("2026-12-01")}
+        aligner.align_workspace(self.ws, read, SOURCE, {}, DAY9, (), (), {POLICY}, dated)
+        self.assertEqual(self.held()["P1"]["description"].count("Not read since"), 1)
+        self.assertIn("Not read since 2026-12-01", self.held()["P1"]["description"])
+        aligner.align_workspace(self.ws, whole(), SOURCE, {}, DAY9)
+        self.assertNotIn("Not read since", self.held()["P1"]["description"])
+
+    def test_a_mark_that_fails_is_said_and_tried_again(self) -> None:
+        target = MagicMock()
+        target.fetch_components.return_value = in_ardoq("P1")
+        target.rename_calm_components.return_value = []
+        target.mark_unread_components.side_effect = APIError("down")
+        aligner = ModelAligner(target)
+        with self.assertLogs(level=logging.ERROR) as logs:
+            aligner.align_workspace(
+                "ws", [root()], SOURCE, {}, DAY2, (), (), {POLICY}, {POLICY: UNKNOWN_LINE}
+            )
+        self.assertFalse(aligner.last_spared_marked)
+        self.assertIn("could not be marked as not read", "\n".join(logs.output))
+        target.delete_owned_components.assert_not_called()
+
+    def test_every_environment_marks_its_own(self) -> None:
+        prod, uat = MagicMock(), MagicMock()
+        prod.mark_unread_components.return_value = 2
+        Config.ARDOQ_ENVIRONMENTS = {
+            4: {"url": "https://prod.ardoq.test", "token": "t", "org_label": None},
+            3: {"url": "https://uat.ardoq.test", "token": "t", "org_label": None},
+        }
+        with patch("ardoq_sync.sync.multi_client.ArdoqClient", side_effect=[prod, uat]):
+            multi = ArdoqMultiClient(FakeFlags())
+        lines = {POLICY: UNKNOWN_LINE}
+        self.assertEqual(multi.mark_unread_components("ws", ["P1"], SOURCE, lines), 2)
+        for environment in (prod, uat):
+            environment.mark_unread_components.assert_called_once_with("ws", ["P1"], SOURCE, lines)
+
+
+class TestEntraConditionalAccess(RunnerCase):
+    """A tenant whose reader is refused Conditional Access on every run."""
+
+    CA = "EntraConditionalAccessPolicy"
+    REFUSED = "/v1.0/identity/conditionalAccess/policies"
+    ENTRA_KEY = f"{WS}|EntraID"
+
+    def run_tenant(self, held: Dict[str, Any]) -> Any:
+        source = entra.connector(entra.FakeSession(held))
+        with patch.object(source, "get_ardoq_workspace_id", return_value=WS):
+            mgr, _ = self.run_with(source)
+        return mgr
+
+    def records(self) -> Dict[str, Dict[str, Any]]:
+        return {record["id"]: record for record in self.memory.bronze["EntraID_tree"]}
+
+    def test_refused_run_after_run_the_tenant_is_published_and_the_policies_marked(self) -> None:
+        self.run_tenant(entra.estate())
+        first = self.records()
+        policies = sorted(i for i, r in first.items() if r["resource_type"] == self.CA)
+        self.assertTrue(policies)
+        self.assertEqual(unread_summary(self.state[self.ENTRA_KEY]), {})
+        last_read = self.state[self.ENTRA_KEY]["kinds"][self.CA]["last_read"][:10]
+
+        since = ""
+        for run in range(2):
+            held = entra.estate()
+            held[self.REFUSED] = 403
+            # The tenant goes on changing while the listing stays refused.
+            held["/v1.0/applications"] = [
+                {**application, "displayName": f"{application['displayName']} v{run}"}
+                for application in held["/v1.0/applications"]
+            ]
+            mgr = self.run_tenant(held)
+            records = self.records()
+            self.assertEqual(sorted(records), sorted(first))
+            self.assertNotIn("EntraID", mgr.state.withheld_this_run)
+            self.assertIn("EntraID", mgr.state.pushed_trees)
+            renamed = [r["name"] for r in records.values() if r["name"].endswith(f" v{run}")]
+            self.assertTrue(renamed)
+            for policy in policies:
+                self.assertEqual(records[policy]["extra_fields"][NOT_READ_SINCE_FIELD], last_read)
+                self.assertIn(f"Not read since {last_read}", records[policy]["description"])
+                # Whole: what the policy said when it was read is all still there.
+                was = {k: v for k, v in first[policy].items() if k != "description"}
+                now = json.loads(json.dumps(records[policy]))
+                del now["description"]
+                del now["extra_fields"][NOT_READ_SINCE_FIELD]
+                self.assertEqual(now, was)
+            unread = [i for i, r in records.items() if NOT_READ_SINCE_FIELD in r["extra_fields"]]
+            self.assertEqual(sorted(unread), policies)
+            summary = unread_summary(self.state[self.ENTRA_KEY])
+            since = since or summary[self.CA]
+            self.assertEqual(summary, {self.CA: since})
+            as_mock(mgr.ardoq.delete_owned_components).assert_not_called()
+
+        self.run_tenant(entra.estate())
+        self.assertEqual(self.records(), first)
+        self.assertEqual(unread_summary(self.state[self.ENTRA_KEY]), {})
+
+    def test_a_tenant_never_allowed_the_listing_holds_nothing_back(self) -> None:
+        held = entra.estate()
+        held[self.REFUSED] = 403
+        mgr = self.run_tenant(held)
+        records = self.records()
+        self.assertFalse([r for r in records.values() if r["resource_type"] == self.CA])
+        self.assertTrue(records)
+        self.assertNotIn("EntraID", mgr.state.withheld_this_run)
+        self.assertIn("EntraID", mgr.state.pushed_trees)
+        self.assertEqual(list(unread_summary(self.state[self.ENTRA_KEY])), [self.CA])
+
+
+class TestState(unittest.TestCase):
+    def test_the_state_is_kept_across_a_reset_and_must_be_a_mapping(self) -> None:
+        self.assertIn(UNREAD_STATE_KEY, databricks._RESET_KEEPS)
+        kept: Dict[str, Any] = {UNREAD_STATE_KEY: {KEY: {"kinds": {}}}}
+        self.assertEqual(
+            DatabricksStore._validate_state_shape(dict(kept))[UNREAD_STATE_KEY],
+            kept[UNREAD_STATE_KEY],
+        )
+        broken = DatabricksStore._validate_state_shape({UNREAD_STATE_KEY: ["not", "a", "mapping"]})
+        self.assertEqual(broken[UNREAD_STATE_KEY], {})
+
+
+if __name__ == "__main__":
+    unittest.main()

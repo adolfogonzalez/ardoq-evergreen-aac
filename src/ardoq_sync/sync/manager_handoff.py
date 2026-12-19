@@ -136,6 +136,9 @@ class SyncRunState:
         self.orphan_marks: Optional[Dict[str, Dict[str, str]]] = None
         # Components a tripped aligner breaker held back, kept for the operator.
         self.withheld: Dict[str, Any] = {}
+        # The kinds of component each source could not list, since when, and the
+        # last read of each (unread_kinds.py), by "<workspace>|<source>".
+        self.unread_kinds: Dict[str, Any] = {}
         # Sources a breaker held deletions back for this run, in the catalogue or the
         # tree. What they read may be partial, so nothing is pruned on its word.
         self.withheld_this_run: Set[str] = set()

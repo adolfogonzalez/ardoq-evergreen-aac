@@ -570,6 +570,7 @@ class TestTheRun(ConfigSandbox):
         with patch("ardoq_sync.sync.manager_trees.ModelAligner") as aligner_cls:
             aligner_cls.return_value.source_is_absent.return_value = True
             aligner_cls.return_value.last_withheld = []
+            aligner_cls.return_value.last_spared = []
             mgr.trees.push_model_trees()
         self.assertNotIn("ProductReference", mgr.state.withheld_this_run)
 

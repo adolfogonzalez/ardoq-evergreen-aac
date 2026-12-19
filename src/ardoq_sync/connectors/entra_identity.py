@@ -10,56 +10,67 @@ key ID and its expiry date, never its value, its hint or its label.
 
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from ardoq_sync import identity_attributes as shared
 from ardoq_sync.connectors.entra_roles import (
     BROAD_AZURE_ROLE_IDS,
     PRIVILEGED_DIRECTORY_ACTIONS,
     PRIVILEGED_DIRECTORY_ROLE_IDS,
     SYNCHRONISATION_DIRECTORY_ROLE_IDS,
 )
-from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.connectors.identity_values import MAX_LIST_LENGTH as MAX_LIST_LENGTH
+from ardoq_sync.connectors.identity_values import MAX_TEXT_LENGTH as MAX_TEXT_LENGTH
+from ardoq_sync.connectors.identity_values import activity_fields
+from ardoq_sync.connectors.identity_values import bounded as bounded
+from ardoq_sync.connectors.identity_values import moment_of as moment_of
+from ardoq_sync.connectors.identity_values import records_of as records_of
+from ardoq_sync.connectors.identity_values import text_of as text_of
+from ardoq_sync.connectors.identity_values import texts_of as texts_of
+from ardoq_sync.utils.json_types import is_json_object
 
 # The tenant Microsoft publishes its own applications from.
 MICROSOFT_TENANT_IDS = frozenset(
     {"f8cdef31-a31e-4b4a-93e4-5f571e91255a", "72f988bf-86f1-41af-91ab-2d7cd011db47"}
 )
-CREDENTIAL_WARNING_DAYS = 30
-UNUSED_AFTER_DAYS = 90
-MAX_LIST_LENGTH = 50
-MAX_TEXT_LENGTH = 256
+CREDENTIAL_WARNING_DAYS = shared.CREDENTIAL_WARNING_DAYS
+UNUSED_AFTER_DAYS = shared.UNUSED_AFTER_DAYS
 # The scopes of one delegated grant: far more than Microsoft Graph defines.
 MAX_GRANT_SCOPES = 2000
 # The app role an assignment names when the resource defines no roles.
 DEFAULT_ACCESS_ROLE_ID = "00000000-0000-0000-0000-000000000000"
 
-NOT_REPORTED = "Not reported"
-OWNED = "Owned"
-NO_OWNER = "No owner"
-NO_CREDENTIALS = "No credentials"
-VALID = "Valid"
-EXPIRES_SOON = "Expires soon"
-EXPIRED = "Expired"
+# The words every identity source uses (ADR 0054), under the names this module
+# has always had for them.
+NOT_REPORTED = shared.NOT_REPORTED
+OWNED = shared.OWNED
+NO_OWNER = shared.NO_OWNER
+NO_CREDENTIALS = shared.NO_CREDENTIALS
+VALID = shared.VALID
+EXPIRES_SOON = shared.EXPIRES_SOON
+EXPIRED = shared.EXPIRED
 PLATFORM_MANAGED = "Managed by Azure"
-HIGH_PRIVILEGE = "High privilege"
+HIGH_PRIVILEGE = shared.HIGH_PRIVILEGE
 HIGH_PRIVILEGE_REQUESTED = "High privilege requested"
-BROAD_READ = "Broad read"
+BROAD_READ = shared.BROAD_READ
 BROAD_READ_REQUESTED = "Broad read requested"
-STANDARD = "Standard"
-NO_PERMISSIONS = "No permissions"
+STANDARD = shared.STANDARD
+NO_PERMISSIONS = shared.NO_PERMISSIONS
 COVERED = "Covered"
 REPORT_ONLY = "Report only"
 NO_POLICY = "No Conditional Access policy"
-NOT_APPLICABLE = "Not applicable"
-ACTIVE = "Active"
-UNUSED = "Unused"
-NO_SIGN_IN = "No sign-in recorded"
+NOT_APPLICABLE = shared.NOT_APPLICABLE
+ACTIVE = shared.ACTIVE
+UNUSED = shared.UNUSED
+NO_SIGN_IN = shared.NO_SIGN_IN
 THIS_TENANT = "This tenant"
 ANOTHER_TENANT = "Another tenant"
 MICROSOFT = "Microsoft"
-SYSTEM_ASSIGNED = "System assigned"
-USER_ASSIGNED = "User assigned"
+KIND_APPLICATION = shared.KIND_ENTRA_APPLICATION
+KIND_SERVICE_PRINCIPAL = shared.KIND_ENTRA_SERVICE_PRINCIPAL
+SYSTEM_ASSIGNED = shared.KIND_ENTRA_SYSTEM_ASSIGNED
+USER_ASSIGNED = shared.KIND_ENTRA_USER_ASSIGNED
 
 APPLICATION = "application"
 DELEGATED_ALL = "delegated, all users"
@@ -94,34 +105,6 @@ _SUBSCRIPTION_SCOPE = re.compile(r"/subscriptions/[^/]+", re.IGNORECASE)
 _MANAGEMENT_GROUP_SCOPE = "/providers/microsoft.management/managementgroups/"
 
 
-def text_of(value: object) -> str:
-    """``value`` as a bounded text; anything that is not a text is empty."""
-    return value.strip()[:MAX_TEXT_LENGTH] if isinstance(value, str) else ""
-
-
-def records_of(value: object) -> List[Dict[str, Any]]:
-    """The objects of a list a record holds; anything else is no objects."""
-    if not is_json_array(value):
-        return []
-    return [item for item in value if is_json_object(item)]
-
-
-def moment_of(value: object) -> Optional[datetime]:
-    """The moment an ISO 8601 text names, in UTC, or None when it names none."""
-    if not isinstance(value, str) or not value.strip():
-        return None
-    try:
-        moment = datetime.fromisoformat(value.strip())
-    except ValueError:
-        return None
-    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
-
-
-def bounded(values: Sequence[str]) -> List[str]:
-    """``values`` without repeats, sorted and bounded."""
-    return sorted({value for value in values if value})[:MAX_LIST_LENGTH]
-
-
 # --- Owners ----------------------------------------------------------------
 
 
@@ -130,11 +113,11 @@ def owner_fields(owners: Optional[Sequence[Mapping[str, Any]]]) -> Dict[str, Any
     An owner's address is never read. ``None`` is owners that were not returned,
     which is not the same as none: the identity then says so, not "No owner"."""
     if owners is None:
-        return {"entra_ownership": NOT_REPORTED}
+        return {"identity_ownership": NOT_REPORTED}
     names = bounded([text_of(owner.get("displayName")) for owner in owners])
     fields: Dict[str, Any] = {
         "entra_owner_count": len(owners),
-        "entra_ownership": OWNED if owners else NO_OWNER,
+        "identity_ownership": OWNED if owners else NO_OWNER,
     }
     if names:
         fields["entra_owners"] = names
@@ -159,26 +142,26 @@ def credential_fields(record: Mapping[str, Any], now: datetime) -> Dict[str, Any
             described.append(f"{kind} {key_id} expires {when}".replace("  ", " "))
             if expires is not None:
                 expiries.append(expires)
-    fields: Dict[str, Any] = {"entra_credential_count": len(described)}
+    fields: Dict[str, Any] = {"identity_credential_count": len(described)}
     if not described:
-        fields["entra_credential_status"] = NO_CREDENTIALS
+        fields["identity_credential_status"] = NO_CREDENTIALS
         return fields
-    fields["entra_credentials"] = bounded(described)
+    fields["identity_credentials"] = bounded(described)
     live = sorted(expires for expires in expiries if expires > now)
     lapsed = sorted(expires for expires in expiries if expires <= now)
-    fields["entra_expired_credentials"] = len(lapsed)
+    fields["identity_expired_credentials"] = len(lapsed)
     if not expiries:
-        fields["entra_credential_status"] = VALID
+        fields["identity_credential_status"] = VALID
         return fields
     # The next credential to lapse; when every one has, the last that did.
     nearest = live[0] if live else lapsed[-1]
-    fields["entra_credential_expires"] = nearest.date().isoformat()
+    fields["identity_credential_expires"] = nearest.date().isoformat()
     if not live and len(lapsed) == len(described):
-        fields["entra_credential_status"] = EXPIRED
+        fields["identity_credential_status"] = EXPIRED
     elif live and (nearest - now).days <= CREDENTIAL_WARNING_DAYS:
-        fields["entra_credential_status"] = EXPIRES_SOON
+        fields["identity_credential_status"] = EXPIRES_SOON
     else:
-        fields["entra_credential_status"] = VALID
+        fields["identity_credential_status"] = VALID
     return fields
 
 
@@ -440,9 +423,9 @@ def privilege_fields(
     reasons = [permission.text for permission in permissions if permission.high]
     reasons += [f"Directory role: {role.text}" for role in directory_roles or () if role.privileged]
     reasons += [f"Azure role: {role.text}" for role in azure_roles or () if role.broad]
-    fields: Dict[str, Any] = {"entra_permission_count": len(permissions)}
+    fields: Dict[str, Any] = {"identity_permission_count": len(permissions)}
     if permissions:
-        fields["entra_permissions"] = bounded([permission.text for permission in permissions])
+        fields["identity_permissions"] = bounded([permission.text for permission in permissions])
     if directory_roles:
         fields["entra_directory_roles"] = bounded([role.text for role in directory_roles])
     if azure_roles:
@@ -458,15 +441,17 @@ def privilege_fields(
             or not all(role.known for role in azure_roles)
         )
     if reasons:
-        fields["entra_privilege"] = HIGH_PRIVILEGE_REQUESTED if requested_only else HIGH_PRIVILEGE
-        fields["entra_high_privilege"] = bounded(reasons)
+        fields["identity_privilege"] = (
+            HIGH_PRIVILEGE_REQUESTED if requested_only else HIGH_PRIVILEGE
+        )
+        fields["identity_high_privilege"] = bounded(reasons)
     elif unread:
-        fields["entra_privilege"] = NOT_REPORTED
+        fields["identity_privilege"] = NOT_REPORTED
     elif any(permission.broad_read for permission in permissions):
-        fields["entra_privilege"] = BROAD_READ_REQUESTED if requested_only else BROAD_READ
+        fields["identity_privilege"] = BROAD_READ_REQUESTED if requested_only else BROAD_READ
     else:
         holds = bool(permissions or directory_roles or azure_roles)
-        fields["entra_privilege"] = STANDARD if holds else NO_PERMISSIONS
+        fields["identity_privilege"] = STANDARD if holds else NO_PERMISSIONS
     return fields
 
 
@@ -536,16 +521,11 @@ def sign_in_fields(
 ) -> Dict[str, Any]:
     """When the application last signed in, by any flow, and whether that is recent."""
     if sign_ins is None:
-        return {"entra_activity": NOT_REPORTED}
+        return {"identity_activity": NOT_REPORTED}
     record = sign_ins.get(app_id)
     last: object = record.get("lastSignInActivity") if record else None
     moment = moment_of(last.get("lastSignInDateTime")) if is_json_object(last) else None
-    if moment is None:
-        return {"entra_activity": NO_SIGN_IN}
-    return {
-        "entra_last_sign_in": moment.date().isoformat(),
-        "entra_activity": UNUSED if (now - moment).days > UNUSED_AFTER_DAYS else ACTIVE,
-    }
+    return activity_fields(moment, now)
 
 
 # --- Whose it is -------------------------------------------------------------
@@ -566,15 +546,10 @@ def managed_identity_fields(principal: Mapping[str, Any]) -> Dict[str, Any]:
     names = [text_of(name) for name in texts_of(principal.get("alternativeNames"))]
     resource = next((name for name in names if name.lower().startswith("/subscriptions/")), "")
     explicit = any(name.lower() == "isexplicit=true" for name in names)
-    fields: Dict[str, Any] = {"entra_identity_kind": USER_ASSIGNED if explicit else SYSTEM_ASSIGNED}
+    fields: Dict[str, Any] = {"identity_kind": USER_ASSIGNED if explicit else SYSTEM_ASSIGNED}
     if resource:
         fields["entra_azure_resource_id"] = resource
     return fields
-
-
-def texts_of(value: object) -> List[str]:
-    """The texts of a list a record holds; anything else is no texts."""
-    return [item for item in value if isinstance(item, str)] if is_json_array(value) else []
 
 
 def tags_of(record: Mapping[str, Any]) -> List[str]:

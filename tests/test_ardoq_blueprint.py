@@ -65,6 +65,14 @@ from ardoq_sync.architecture.ardoq_use_cases import (
     expected_report_names,
     use_cases_for,
 )
+from ardoq_sync.aws_iam_attributes import (
+    AWS_IAM_ATTRIBUTE_FIELDS,
+    AWS_IAM_FIELD_TYPES,
+    AWS_IAM_REPORT_NAMES,
+    AWS_IAM_TYPE_NAMES,
+    AWS_RUNS_AS_FIELDS,
+    PRODUCT_AWS_IDENTITY,
+)
 from ardoq_sync.cmdb_first.attributes import (
     PRODUCT_CMDB,
 )
@@ -91,8 +99,8 @@ from ardoq_sync.entra_attributes import (
     ENTRA_REPORTS,
     ENTRA_TYPE_NAMES,
     ENTRA_USE_CASE_ID,
-    PRODUCT_IDENTITY,
 )
+from ardoq_sync.identity_attributes import PRODUCT_IDENTITY, SHARED_IDENTITY_FIELDS
 from ardoq_sync.kubernetes_attributes import KUBERNETES_USE_CASE, PRODUCT_KUBERNETES
 from ardoq_sync.setting_parsers import WORKSPACE_ID_SETTINGS, WORKSPACE_SETTING_SOURCES
 from ardoq_sync.sync.field_model import workspace_fields
@@ -260,6 +268,9 @@ class CatalogueTest(unittest.TestCase):
             "ardoq_sync.csdm",
             "ardoq_sync.data_architecture.model",
             "ardoq_sync.entra_attributes",
+            # What every identity source says alike, and AWS IAM's own (ADR 0054).
+            "ardoq_sync.identity_attributes",
+            "ardoq_sync.aws_iam_attributes",
             "ardoq_sync.kubernetes_attributes",
             "ardoq_sync.source_descriptors",
             "ardoq_sync.security_findings.catalog",
@@ -307,9 +318,9 @@ class RequirementTest(unittest.TestCase):
         for key in DEFAULT_TYPE_REGISTRY:
             self.assertTrue(any(key.startswith(f"{source}_") for source in sources), key)
 
-    def test_there_are_seventeen_reference_types_and_nine_are_numeric(self) -> None:
-        self.assertEqual(len(REFERENCE_TYPES), 17)
-        self.assertEqual(sum(entry.numeric for entry in REFERENCE_TYPES), 9)
+    def test_there_are_eighteen_reference_types_and_ten_are_numeric(self) -> None:
+        self.assertEqual(len(REFERENCE_TYPES), 18)
+        self.assertEqual(sum(entry.numeric for entry in REFERENCE_TYPES), 10)
         every = {entry.key for entry in requirement_for("vmware").reference_types}
         self.assertEqual(every, {"contains", "connects"})
         intel = {"affects", "targets", "uses"}
@@ -322,6 +333,11 @@ class RequirementTest(unittest.TestCase):
         self.assertEqual(terraform, every | {"terraformManagedLink"})
         kubernetes = {entry.key for entry in requirement_for("kubernetes").reference_types}
         self.assertEqual(kubernetes, every | {"kubernetesCloudLink"})
+        # The link from an IAM role is asked for only with its product (ADR 0054).
+        identity = {entry.key for entry in requirement_for("identity").reference_types}
+        self.assertEqual(identity, every)
+        with_aws = requirement_for("identity", ("aws_identity",)).reference_types
+        self.assertEqual({entry.key for entry in with_aws}, every | {"awsIamResourceLink"})
 
     def test_every_type_and_field_is_a_value_of_the_default_registries(self) -> None:
         seen_types: Set[str] = set()
@@ -725,8 +741,14 @@ class ProductTest(unittest.TestCase):
         self.assertEqual(by_id["UC-16"].products, (PRODUCT_VR,))
         self.assertEqual(by_id["UC-17"].products, (PRODUCT_ROTATION,))
         self.assertEqual(by_id["UC-17"].reports, (ROTATION_REPORT,))
-        self.assertEqual(by_id[ENTRA_USE_CASE_ID].products, (PRODUCT_IDENTITY,))
-        self.assertEqual(by_id[ENTRA_USE_CASE_ID].reports, IDENTITY_REPORTS)
+        # Any identity source lets the use case in, with the report that reads what
+        # they all say; each adds its own reports while it is on (ADR 0054).
+        self.assertEqual(
+            by_id[ENTRA_USE_CASE_ID].products, (PRODUCT_IDENTITY, PRODUCT_AWS_IDENTITY)
+        )
+        self.assertEqual(by_id[ENTRA_USE_CASE_ID].reports, IDENTITY_REPORTS[:1])
+        gained = {use_case.id: use_case for use_case in use_cases_for((PRODUCT_IDENTITY,))}
+        self.assertEqual(gained[ENTRA_USE_CASE_ID].reports, IDENTITY_REPORTS)
         self.assertEqual(by_id["UC-15"].reports, (ASSET_REPORT,))
         self.assertEqual(by_id["UC-16"].reports, (EXPOSURE_REPORT,))
         for use_case in USE_CASES[:14]:
@@ -786,12 +808,15 @@ class ProductTest(unittest.TestCase):
             # Each cluster's flavour, versions and cloud footing (ADR 0052).
             PRODUCT_KUBERNETES: ["Kubernetes Cluster Footing"],
             PRODUCT_VMWARE_PLATFORM: [VMWARE_PLATFORM_NAME],
+            # The report of what every identity source says, and AWS IAM's own (ADR 0054).
+            PRODUCT_AWS_IDENTITY: [IDENTITY_REPORTS[0], *AWS_IAM_REPORT_NAMES],
         }
         added_use_case = {
             PRODUCT_VR: "UC-16",
             PRODUCT_ROTATION: "UC-17",
             PRODUCT_BUSINESS: "UC-18",
             PRODUCT_IDENTITY: ENTRA_USE_CASE_ID,
+            PRODUCT_AWS_IDENTITY: ENTRA_USE_CASE_ID,
             PRODUCT_FINDINGS: "UC-20",
             PRODUCT_EXPOSURE: INTERNET_USE_CASE,
             PRODUCT_SCORECARD: "UC-22",
@@ -846,7 +871,10 @@ class ProductTest(unittest.TestCase):
                 self.assertEqual("UC-17" in broadcasts, product == PRODUCT_ROTATION)
                 self.assertEqual("UC-18" in broadcasts, product == PRODUCT_BUSINESS)
                 self.assertEqual(INTERNET_USE_CASE in broadcasts, product == PRODUCT_EXPOSURE)
-                self.assertEqual(ENTRA_USE_CASE_ID in broadcasts, product == PRODUCT_IDENTITY)
+                self.assertEqual(
+                    ENTRA_USE_CASE_ID in broadcasts,
+                    product in (PRODUCT_IDENTITY, PRODUCT_AWS_IDENTITY),
+                )
                 self.assertEqual("UC-20" in broadcasts, product == PRODUCT_FINDINGS)
 
     def test_identity_off_leaves_no_trace_and_on_adds_all_of_it(self) -> None:
@@ -899,6 +927,87 @@ class ProductTest(unittest.TestCase):
         for role, workspace in bare["workspaces"].items():
             if role != "identity":
                 self.assertEqual(full["workspaces"][role], workspace)
+        # ADR 0054: with Entra ID alone, nothing of AWS IAM is asked for.
+        text = json.dumps(full)
+        for name in ("AWS_IAM_", "Runs_As_Identity", "IAM Role", "IAM User", *AWS_IAM_REPORT_NAMES):
+            self.assertNotIn(name, text)
+
+    def test_aws_identity_off_leaves_no_trace_and_on_adds_all_of_it(self) -> None:
+        # ADR 0054: AWS IAM is switched on like a product, by its source's flag.
+        own = set(AWS_IAM_ATTRIBUTE_FIELDS.values()) - set(SHARED_IDENTITY_FIELDS.values())
+        runs_as = set(AWS_RUNS_AS_FIELDS.values())
+        fields = set(AWS_IAM_ATTRIBUTE_FIELDS.values())
+        self.assertEqual(owned_fields(PRODUCT_AWS_IDENTITY), fields | runs_as)
+        self.assertLessEqual(set(AWS_IAM_FIELD_TYPES), own)
+        self.assertEqual(
+            set(AWS_IAM_TYPE_NAMES),
+            {name for key, name in DEFAULT_TYPE_REGISTRY.items() if key.startswith("AwsIam_")},
+        )
+        bare = build_blueprint()
+        text = json.dumps(bare)
+        for name in (*fields, *runs_as, *AWS_IAM_REPORT_NAMES, "AWS Identity and Access"):
+            self.assertNotIn(name, text)
+        full = build_blueprint(products=(PRODUCT_AWS_IDENTITY,))
+        identity = full["workspaces"]["identity"]
+        self.assertEqual(set(identity["componentTypes"]), set(AWS_IAM_TYPE_NAMES))
+        held = {field["name"]: field for field in identity["fields"]}
+        self.assertLessEqual(fields, set(held))
+        self.assertEqual(held["Identity_Created"]["type"], "Date")
+        self.assertEqual(held["AWS_IAM_Unused_Credentials"]["type"], "Number")
+        self.assertEqual(held["AWS_IAM_Trust"]["type"], "List")
+        self.assertEqual(held["Identity_Privilege"]["type"], "List")
+        self.assertEqual(
+            held["AWS_IAM_Trust"]["componentTypes"], ["IAM Role", "IAM User", "Identity Tenant"]
+        )
+        # Nothing of Entra ID is asked for.
+        self.assertEqual([name for name in held if name.startswith("Entra_")], [])
+        self.assertNotIn("App Registration", json.dumps(full))
+        # The resource side: an AWS resource names the identity it runs as.
+        aws = {field["name"] for field in full["workspaces"]["aws"]["fields"]}
+        self.assertLessEqual(runs_as, aws)
+        for role, workspace in bare["workspaces"].items():
+            if role not in ("identity", "aws"):
+                self.assertEqual(full["workspaces"][role], workspace)
+        self.assertEqual(full["useCases"][-1]["id"], ENTRA_USE_CASE_ID)
+        self.assertEqual(
+            full["useCases"][-1]["reports"], [IDENTITY_REPORTS[0], *AWS_IAM_REPORT_NAMES]
+        )
+        self.assertEqual(
+            [v["name"] for v in full["viewpoints"] if v["useCase"] == ENTRA_USE_CASE_ID],
+            ["AWS Identity and Access"],
+        )
+        self.assertEqual(
+            [b["name"] for b in full["broadcasts"] if b["useCase"] == ENTRA_USE_CASE_ID],
+            [
+                "Application credential expiring",
+                "Application identity without an owner",
+                "Console user without MFA",
+                "Role assumable by any AWS principal",
+                "Role assumable by any identity of a federated provider",
+            ],
+        )
+        ciso = next(d for d in full["dashboards"] if d["name"] == "CISO Risk and Threat")
+        charted = {w["field"] for w in ciso["widgets"] if w["workspace"] == "identity"}
+        self.assertEqual(
+            charted,
+            {
+                "AWS_IAM_Console",
+                "AWS_IAM_Trust",
+                "Identity_Credential_Status",
+                "Identity_Ownership",
+                "Identity_Privilege",
+            },
+        )
+        # Both sources on: every type and field of each, and each report once.
+        both = build_blueprint(products=(PRODUCT_IDENTITY, PRODUCT_AWS_IDENTITY))
+        identity = both["workspaces"]["identity"]
+        self.assertEqual(set(identity["componentTypes"]), {*ENTRA_TYPE_NAMES, *AWS_IAM_TYPE_NAMES})
+        names = [field["name"] for field in identity["fields"]]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertLessEqual(fields | set(ENTRA_ATTRIBUTE_FIELDS.values()), set(names))
+        self.assertEqual(
+            both["useCases"][-1]["reports"], [*IDENTITY_REPORTS, *AWS_IAM_REPORT_NAMES]
+        )
 
     def test_a_blueprint_names_nothing_it_does_not_hold(self) -> None:
         # Whatever products are on or off, every list below the workspaces names
