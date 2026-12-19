@@ -2223,7 +2223,8 @@ were missing. The next run with ServiceNow restores them.
 **E. Readiness.** Name the products switched on in
 `ardoq.readiness.servicenowProducts` (`ham`, `sam`, `vr`) so that
 `--export-ardoq-blueprint` and `--audit-ardoq-readiness` add UC-15 or UC-16
-(Runbook 29); the engine's audit follows the three flags. Each field is looked
+(Runbook 29); the engine's audit follows the three flags. The same list takes
+`exposure` for network exposure (ADR 0049), which adds UC-21. Each field is looked
 for only where its own product is on.
 
 **F. Business architecture (`feature.servicenow_business_architecture.enabled`, ADR 0046).**

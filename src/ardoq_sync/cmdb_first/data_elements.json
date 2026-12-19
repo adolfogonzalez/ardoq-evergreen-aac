@@ -1120,6 +1120,21 @@
       "enrichedBy": [
         "EntraID"
       ]
+    },
+    {
+      "element": "Network exposure",
+      "about": "Whether the internet reaches a cloud resource, through what and on which ports, as the sync works it out from the cloud inventories, with the worst answer for the resource's application and the business criticality that application's CMDB record states in the same run (ADR 0049).",
+      "home": "derived",
+      "fields": [
+        "internet_exposure",
+        "exposure_role",
+        "exposure_path",
+        "exposure_entry_points",
+        "exposure_open_ports",
+        "exposure_source_range",
+        "application_internet_exposure",
+        "exposure_application_criticality"
+      ]
     }
   ]
 }

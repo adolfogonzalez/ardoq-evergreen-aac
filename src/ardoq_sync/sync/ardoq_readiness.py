@@ -49,6 +49,7 @@ from ardoq_sync.cmdb_first.attributes import (
 )
 from ardoq_sync.default_registries import (
     PRODUCT_BUSINESS,
+    PRODUCT_EXPOSURE,
     PRODUCT_FINDINGS,
     PRODUCT_HAM,
     PRODUCT_ROTATION,
@@ -65,6 +66,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_ARDOQ_READINESS_AUDIT,
     FF_FEATURE_CLOUD_SECURITY_FINDINGS,
     FF_FEATURE_CMDB_FIRST,
+    FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
     FF_FEATURE_SERVICENOW_HAM,
     FF_FEATURE_SERVICENOW_SAM,
@@ -80,9 +82,9 @@ CONTEXT_TIMEOUT_SECONDS = 30
 # The whole check's time. Each environment sends at most the request it is in when
 # the deadline passes, so a hanging environment holds the run for about this long.
 CHECK_DEADLINE_SECONDS = 300
-# The flag that switches each ServiceNow product on (ADR 0032), and the one that
-# switches on placement and rotation attestation (ADR 0033), and the one that
-# makes the CMDB the system of record (ADR 0045).
+# The flag that switches each ServiceNow product on (ADR 0032), and the ones that
+# switch on placement and rotation attestation (ADR 0033), the CMDB as the
+# system of record (ADR 0045) and network exposure (ADR 0049).
 PRODUCT_FLAGS: Tuple[Tuple[str, str], ...] = (
     (PRODUCT_HAM, FF_FEATURE_SERVICENOW_HAM),
     (PRODUCT_SAM, FF_FEATURE_SERVICENOW_SAM),
@@ -92,6 +94,7 @@ PRODUCT_FLAGS: Tuple[Tuple[str, str], ...] = (
     (PRODUCT_BUSINESS, FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE),
     (PRODUCT_IDENTITY, FF_CONNECTOR_ENTRA_ID),
     (PRODUCT_FINDINGS, FF_FEATURE_CLOUD_SECURITY_FINDINGS),
+    (PRODUCT_EXPOSURE, FF_FEATURE_NETWORK_EXPOSURE),
 )
 STOPPED_AFTER_FAILURE = "an earlier request to this environment failed"
 STOPPED_AT_DEADLINE = "the readiness check ran out of time"

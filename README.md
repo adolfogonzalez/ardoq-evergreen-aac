@@ -82,7 +82,7 @@ answers how much AI the estate runs, at what risk and cost
 The AI Control Tower table and field names are not confirmed against a live
 instance: confirm each before turning the flag on.
 
-Ardoq's nineteen Enterprise Architecture use cases (fourteen baseline plus opt-in HAM/SAM, Vulnerability Response, Workload Rotation, Business Architecture and Application Identity) come with what each needs.
+Ardoq's twenty-one Enterprise Architecture use cases (fourteen baseline plus opt-in HAM/SAM, Vulnerability Response, Workload Rotation, Business Architecture, Application Identity, Cloud Security Findings and Internet Exposure) come with what each needs.
 Built-in type and attribute registries cover all twenty-one workspaces, so the
 published registries hold only a tenant's overrides. Each run also works out
 drift for runtime-bound architecture elements, dog-tag status for the types that

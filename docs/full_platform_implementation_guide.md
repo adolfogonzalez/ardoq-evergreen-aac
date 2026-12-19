@@ -158,12 +158,13 @@ def key_vault_secret(value: Any, where: str) -> Dict[str, str]:
     return {"keyVaultSecretId": secret_id}
 ```
 
-Three more commands serve Ardoq's twenty use cases (ADR 0031; ADR 0032 adds
+Three more commands serve Ardoq's twenty-one use cases (ADR 0031; ADR 0032 adds
 UC-15 and UC-16, which count only where their ServiceNow products are on,
 ADR 0033 adds UC-17, which counts only with rotation attestation, ADR 0046
 adds UC-18, which counts only with the business architecture, ADR 0047
-adds UC-19, which counts only with the Entra ID source, and ADR 0048 adds
-UC-20, which counts only with the cloud security findings). Ardoq's REST
+adds UC-19, which counts only with the Entra ID source, ADR 0048 adds
+UC-20, which counts only with the cloud security findings, and ADR 0049
+adds UC-21, which counts only with network exposure). Ardoq's REST
 API v2 documents no endpoint that creates a workspace, field, survey, broadcast,
 viewpoint or dashboard, so the bootstrap writes what people must build and checks
 it with GET requests only. `scripts/_bootstrap_blueprint.py` and
@@ -775,14 +776,16 @@ connector modules sit beside the abstract base in `src/ardoq_sync/connectors/`.
 
 ```python
 # --- CREATE FILE: src/ardoq_sync/connectors/base.py ---
-# Why: The base class owns the feature-flag gate and the workspace lookup, so a connector only implements extraction.
 import logging
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from ardoq_sync.config import Config
 from ardoq_sync.engine_settings import EngineSettings
-from ardoq_sync.utils.feature_flags import FF_FEATURE_SITE_ROTATION_ATTESTATION
+from ardoq_sync.utils.feature_flags import (
+    FF_FEATURE_NETWORK_EXPOSURE,
+    FF_FEATURE_SITE_ROTATION_ATTESTATION,
+)
 
 if TYPE_CHECKING:
     from ardoq_sync.architecture.product_capabilities import CapabilityLibrary
@@ -845,6 +848,12 @@ class SourceConnector(ABC):
         """Whether this run reads where each resource is active (ADR 0033)."""
         return self._flags is not None and bool(
             self._flags.is_enabled(FF_FEATURE_SITE_ROTATION_ATTESTATION, default=False)
+        )
+
+    def exposure_on(self) -> bool:
+        """Whether this run reads whether the internet reaches each resource (ADR 0049)."""
+        return self._flags is not None and bool(
+            self._flags.is_enabled(FF_FEATURE_NETWORK_EXPOSURE, default=False)
         )
 
     @property
@@ -2768,7 +2777,7 @@ manifest pass the same validator; the policy engine then runs its rules.
 | `src/ardoq_sync/architecture/calm_loader.py` | FINOS CALM detection, offline URI resolution and the bundle read ([ADR 0029](adr/0029-finos-calm-decorators-and-ccc-alignment.md)) |
 | `src/ardoq_sync/architecture/calm_model.py`, `calm_decorators.py`, `calm_projection.py` | CALM documents with closed keys and one `unique-id` namespace, the four `ardoq-sync/*` decorators, and the projection onto the schema version 2 manifest |
 | `src/ardoq_sync/architecture/calm_controls.py` | The pinned FINOS CCC core catalogue and what each control means to NFRs, rules and drift |
-| `src/ardoq_sync/architecture/ardoq_use_cases.py`, `ardoq_blueprint.py`, `ardoq_judgement.py` | Ardoq's twenty use cases (UC-15 and UC-16 gated by their ServiceNow products, ADR 0032, UC-17 by rotation attestation, ADR 0033, UC-18 by the business architecture, ADR 0046, , UC-19 by the Entra ID source, ADR 0047, and UC-20 by the cloud security findings, ADR 0048) with what each needs, the workspaces, fields and reference types they imply, and the judgement of what a tenant holds against them; they import only the standard library and pure modules (the default registries, the CSDM tables and the mapper's field model), so the bootstrap reads them too ([ADR 0031](adr/0031-automated-ardoq-use-case-enablement-and-readiness-governance.md)) |
+| `src/ardoq_sync/architecture/ardoq_use_cases.py`, `ardoq_blueprint.py`, `ardoq_judgement.py` | Ardoq's twenty-one use cases (UC-15 and UC-16 gated by their ServiceNow products, ADR 0032, UC-17 by rotation attestation, ADR 0033, UC-18 by the business architecture, ADR 0046, UC-19 by the Entra ID source, ADR 0047, UC-20 by the cloud security findings, ADR 0048, and UC-21 by network exposure, ADR 0049) with what each needs, the workspaces, fields and reference types they imply, and the judgement of what a tenant holds against them; they import only the standard library and pure modules (the default registries, the CSDM tables and the mapper's field model), so the bootstrap reads them too ([ADR 0031](adr/0031-automated-ardoq-use-case-enablement-and-readiness-governance.md)) |
 
 ```python
 # --- IN FILE: src/ardoq_sync/architecture/yaml_loader.py :: StrictArchitectureYamlLoader ---

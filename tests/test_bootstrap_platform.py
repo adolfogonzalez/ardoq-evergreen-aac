@@ -1218,6 +1218,8 @@ CATALOGUE_MODULES = (
     "ardoq_sync.architecture.ardoq_use_cases",
     # A feature's own rows of the catalogue, plain tuples (ADR 0046).
     "ardoq_sync.architecture.ardoq_business_architecture",
+    # Network exposure's fields, types and visuals, from the standard library alone (ADR 0049).
+    "ardoq_sync.architecture.network_exposure_catalogue",
     "ardoq_sync.default_registries",
     "ardoq_sync.csdm",
     # The fields and visuals of the CMDB first, held as constants (ADR 0045).

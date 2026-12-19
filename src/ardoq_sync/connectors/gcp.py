@@ -5,8 +5,9 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ardoq_sync.architecture.resiliency_evidence import RESILIENCY_SOURCE_FIELDS, select_fields
 from ardoq_sync.config import Config
-from ardoq_sync.connectors import active_placement, gcp_tags
+from ardoq_sync.connectors import active_placement, gcp_tags, network_exposure
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.network_exposure_sources import GCP_FIELDS, gcp_key, gcp_leaves
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.security_findings import readers as findings_readers
@@ -138,6 +139,7 @@ class GCPConnector(SourceConnector):
             }
             placement = self.placement_on()
             tags = self.resource_manager_tags_on()
+            exposure = self.exposure_on()
             if field_mask_pb2 is not None:
                 # The result's own state costs no request: it is one more field of
                 # the page already asked for (ADR 0033).
@@ -170,6 +172,13 @@ class GCPConnector(SourceConnector):
                 }
                 if tags:
                     result[TAGS_RECORD] = gcp_tags.as_record(gcp_tags.resource_tags(resource))
+                if exposure:
+                    # From the document the page already holds: no request (ADR 0049).
+                    result[network_exposure.LEAVES] = gcp_leaves(
+                        resource.asset_type,
+                        self._document_fields(resource, (), _fields),
+                        resource.name,
+                    )
                 if placement:
                     result["state"] = getattr(resource, "state", None)
                     result[active_placement.LEAVES] = self._document_fields(
@@ -244,6 +253,7 @@ class GCPConnector(SourceConnector):
 
         project_id = self.project_id or "gcp-project"
         placement = self.placement_on()
+        exposure = network_exposure.Assessment(self.exposure_on())
         nodes: List[ResourceNode] = [
             ResourceNode(
                 id=project_id,
@@ -283,6 +293,11 @@ class GCPConnector(SourceConnector):
                 :ASSET_ID_HASH_LENGTH
             ]
 
+            exposure.note(
+                f"{project_id}#{location}#{asset_digest}",
+                asset.get(network_exposure.LEAVES),
+                gcp_key(asset_name),
+            )
             nodes.append(
                 ResourceNode(
                     id=f"{project_id}#{location}#{asset_digest}",
@@ -301,6 +316,9 @@ class GCPConnector(SourceConnector):
 
         if skipped:
             self._log.warning("Skipped %d GCP assets without a name.", skipped)
+        if exposure.on:
+            reached = exposure.finish(nodes, project_id, self.source_name)
+            self._log.info("The internet reaches %d GCP resources.", reached)
         self._log.info(
             "Built resource tree: %d nodes (%d locations).", len(nodes), len(seen_locations)
         )
@@ -313,6 +331,11 @@ class GCPConnector(SourceConnector):
                 self.security_findings_client, self.project_id, mapping
             ),
         )
+
+
+def _fields(document: Mapping[str, Any], _: Sequence[Tuple[str, ...]]) -> Dict[str, Any]:
+    """The top-level fields of ``document`` that say something of exposure."""
+    return {name: document[name] for name in GCP_FIELDS if name in document}
 
 
 def _plain(value: Any, depth: int) -> Any:

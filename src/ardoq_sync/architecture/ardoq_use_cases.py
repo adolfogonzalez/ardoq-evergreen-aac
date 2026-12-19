@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Dict, Sequence, Tuple
 
 import ardoq_sync.architecture.ardoq_business_architecture as business
+import ardoq_sync.architecture.network_exposure_catalogue as exposure
 import ardoq_sync.security_findings.catalog as security_findings
 from ardoq_sync.cmdb_first.attributes import (
     CMDB_BROADCASTS,
@@ -51,6 +52,8 @@ BUSINESS = business.PRODUCT
 IDENTITY = PRODUCT_IDENTITY
 # And so is the reading of each cloud's security findings (ADR 0048).
 FINDINGS = security_findings.PRODUCT
+# And network exposure (ADR 0049).
+EXPOSURE = exposure.EXPOSURE_PRODUCT
 SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     HAM,
     SAM,
@@ -60,6 +63,7 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     BUSINESS,
     IDENTITY,
     FINDINGS,
+    EXPOSURE,
 )
 
 # Answered by people in Ardoq surveys; the sync never writes them.
@@ -258,6 +262,8 @@ REPORTS: Tuple[Report, ...] = (
     # Each cloud's open security findings, by the application its dog-tag names
     # (ADR 0048).
     *(Report(*report, (FINDINGS,)) for report in security_findings.REPORTS),
+    # Each cloud's resources with whether the internet reaches them (ADR 0049).
+    *(Report(*report) for report in exposure.NETWORK_EXPOSURE_REPORTS),
     Report(
         "Data Quality and Attestation",
         "default",
@@ -548,6 +554,18 @@ USE_CASES: Tuple[UseCase, ...] = (
         tuple(report[0] for report in security_findings.REPORTS),
         (FINDINGS,),
     ),
+    # Whether the internet reaches each cloud resource, through what, and the
+    # worst of it for the application (ADR 0049): one report for each cloud.
+    _use_case(
+        exposure.EXPOSURE_USE_CASE_NUMBER,
+        exposure.EXPOSURE_USE_CASE_NAME,
+        exposure.EXPOSURE_USE_CASE_SOLUTION,
+        (CISO, CTO),
+        exposure.NETWORK_EXPOSURE_ROLES,
+        exposure.NETWORK_EXPOSURE_REPORTS[0][0],
+        products=(EXPOSURE,),
+        more_reports=tuple(report[0] for report in exposure.NETWORK_EXPOSURE_REPORTS[1:]),
+    ),
 )
 
 SURVEYS: Tuple[Survey, ...] = (
@@ -697,6 +715,7 @@ BROADCASTS: Tuple[Broadcast, ...] = (
         Broadcast(name, security_findings.USE_CASE, workspace, field, operator, value, cadence)
         for name, workspace, field, operator, value, cadence in security_findings.BROADCASTS
     ),
+    *(Broadcast(*broadcast) for broadcast in exposure.NETWORK_EXPOSURE_BROADCASTS),
 )
 
 VIEWPOINTS: Tuple[Viewpoint, ...] = (
@@ -815,6 +834,7 @@ VIEWPOINTS: Tuple[Viewpoint, ...] = (
         security_findings.VIEWPOINT_REFERENCE_TYPES,
         (FINDINGS,),
     ),
+    *(Viewpoint(*viewpoint) for viewpoint in exposure.NETWORK_EXPOSURE_VIEWPOINTS),
 )
 
 DASHBOARDS: Tuple[Dashboard, ...] = (
@@ -862,7 +882,7 @@ DASHBOARDS: Tuple[Dashboard, ...] = (
     Dashboard(
         "CTO Technology",
         CTO,
-        ("UC-03", "UC-04", "UC-06", "UC-07"),
+        ("UC-03", "UC-04", "UC-06", "UC-07", exposure.EXPOSURE_USE_CASE),
         (
             Widget("architecture", "Technology_Status", "pie"),
             Widget("servicenow", "End_Of_Life_Date", "timeline"),
@@ -875,18 +895,28 @@ DASHBOARDS: Tuple[Dashboard, ...] = (
             Widget("aws", "Managed_By_Code", "pie"),
             Widget("gcp", "Managed_By_Code", "pie"),
             Widget("oci", "Managed_By_Code", "pie"),
+            *(Widget(*widget) for widget in exposure.INFRASTRUCTURE_WIDGETS),
         ),
     ),
     Dashboard(
         "CISO Risk and Threat",
         CISO,
-        ("UC-09", "UC-10", "UC-11", "UC-13", ENTRA_USE_CASE_ID, security_findings.USE_CASE),
+        (
+            "UC-09",
+            "UC-10",
+            "UC-11",
+            "UC-13",
+            ENTRA_USE_CASE_ID,
+            security_findings.USE_CASE,
+            exposure.EXPOSURE_USE_CASE,
+        ),
         (
             Widget("architecture", "Exploitation_State", "bar"),
             Widget("architecture", "Inherent_Risk_Score", "bar"),
             Widget("servicenow", "AI_Governance_Posture", "pie"),
             *(Widget(*row) for row in ENTRA_WIDGETS),
             *(Widget(*widget) for widget in security_findings.WIDGETS),
+            *(Widget(*widget) for widget in exposure.SECURITY_WIDGETS),
         ),
     ),
     Dashboard(

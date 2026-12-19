@@ -41,6 +41,11 @@ from ardoq_sync.architecture.ardoq_use_cases import (
     use_cases_for,
     wanted,
 )
+from ardoq_sync.architecture.network_exposure_catalogue import (
+    NETWORK_EXPOSURE_ATTRIBUTES,
+    NETWORK_EXPOSURE_FIELD_TYPES,
+    NETWORK_EXPOSURE_SOURCES,
+)
 from ardoq_sync.cmdb_first.attributes import (
     CMDB_COVERAGE_ATTRIBUTES,
     CMDB_FIELD_TYPES,
@@ -411,6 +416,8 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
     (("EntraID",), ENTRA_ATTRIBUTES),
     # What each cloud's findings service says of a resource, and its findings (ADR 0048).
     (_security_findings.SOURCES, _security_findings.ATTRIBUTES),
+    # Whether the internet reaches a cloud resource, and through what (ADR 0049).
+    (NETWORK_EXPOSURE_SOURCES, NETWORK_EXPOSURE_ATTRIBUTES),
     (
         (*_ARCHITECTURE, *_SERVICENOW),
         (
@@ -428,12 +435,20 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
     (ALL_SOURCES, ("data_quality_score", "data_quality_status", "missing_required_fields")),
     # Hardware and Software Asset Management and Vulnerability Response (ADR 0032).
     # Each is required only with the product that needs it switched on.
+    # Network exposure is gated like a product and written by the clouds alone.
     (
         _SERVICENOW,
         tuple(
             name
             for name in PRODUCT_ATTRIBUTES
-            if name not in ("serial_number", "fqdn", *CMDB_FIRST_ATTRIBUTES, *ENTRA_ATTRIBUTES)
+            if name
+            not in (
+                "serial_number",
+                "fqdn",
+                *CMDB_FIRST_ATTRIBUTES,
+                *ENTRA_ATTRIBUTES,
+                *NETWORK_EXPOSURE_ATTRIBUTES,
+            )
         ),
     ),
     (("ServiceNow", "Ansible"), ("serial_number", "fqdn")),
@@ -528,6 +543,7 @@ _FIELD_TYPE: Mapping[str, str] = {
     "VR_Exposure_Posture": "List",
     **BUSINESS_FIELD_TYPES,
     **_security_findings.FIELD_TYPES,
+    **NETWORK_EXPOSURE_FIELD_TYPES,
 }
 
 

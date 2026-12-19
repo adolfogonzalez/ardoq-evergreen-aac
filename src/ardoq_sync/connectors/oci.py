@@ -3,8 +3,16 @@ import logging
 from typing import Any, Dict, List, Mapping, Optional
 
 from ardoq_sync.config import Config
-from ardoq_sync.connectors import active_placement
+from ardoq_sync.connectors import active_placement, network_exposure
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.network_exposure_sources import (
+    OCI_DETAIL_TYPES,
+    OCI_NETWORK_SECURITY_GROUP,
+    OCI_QUERY,
+    oci_leaves,
+    oci_owner,
+    oci_owners,
+)
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.security_findings import readers as findings_readers
@@ -194,8 +202,80 @@ class OCIConnector(SourceConnector):
             self._log.error("OCI Resource Search failed: %s", sanitize_for_log(e))
             raise APIError(f"OCI Fetch Failed: {sanitize_for_log(e)}") from e
 
+        if self.exposure_on():
+            self._add_exposure(results)
         self._log.info("Fetched %d OCI resources.", len(results))
         return results
+
+    def _add_exposure(self, results: List[Dict[str, Any]]) -> None:
+        """Adds to each record what its type's additional fields say of exposure.
+
+        The search of all resources returns no additional fields, and a query that
+        returns them names one type, so this is one more search per type (ADR 0049).
+        A type that cannot be read leaves its resources unjudged; it never fails
+        the source.
+        """
+        # Search does not return the rules of a network security group, so a
+        # tenancy holding one cannot be said to be closed.
+        complete = not any(
+            _kind(record) == OCI_NETWORK_SECURITY_GROUP.lower() for record in results
+        )
+        details: Dict[str, object] = {}
+        for kind in OCI_DETAIL_TYPES:
+            try:
+                details.update(self._additional_fields(kind))
+            except Exception as e:
+                self._log.warning(
+                    "Network exposure: OCI %s resources are not reported: %s",
+                    kind,
+                    sanitize_for_log(e),
+                )
+        # A VNIC names its instance by nothing but a private address; the two are
+        # matched here, and only the instance's identifier is kept on the record.
+        listed = [
+            (identifier, _kind(record), record.get("compartment_id"), details.get(identifier))
+            for record in results
+            for identifier in [record.get("identifier")]
+            if isinstance(identifier, str)
+        ]
+        owners = oci_owners(
+            ((name, place, fields) for name, kind, place, fields in listed if kind == "instance"),
+            ((place, fields) for _, kind, place, fields in listed if kind == "vnic"),
+        )
+        for record in results:
+            identifier = record.get("identifier")
+            if not isinstance(identifier, str):
+                continue
+            fields = details.get(identifier)
+            leaves = oci_leaves(
+                record.get("resource_type"),
+                fields,
+                complete,
+                oci_owner(owners, record.get("compartment_id"), fields),
+            )
+            if leaves:
+                record[network_exposure.LEAVES] = leaves
+
+    def _additional_fields(self, kind: str) -> Dict[str, object]:
+        """Identifier to additional fields of every resource of one type."""
+        search_details = StructuredSearchDetails(
+            query=OCI_QUERY.format(type=kind), type="Structured", matching_context_type="NONE"
+        )
+        found: Dict[str, object] = {}
+        page: Optional[str] = None
+        for _ in range(MAX_PAGES):
+            response = (
+                self.client.search_resources(search_details, page=page)
+                if page
+                else self.client.search_resources(search_details)
+            )
+            items: List[Any] = response.data.items if response.data else []
+            for item in items:
+                found[str(item.identifier)] = getattr(item, "additional_details", None)
+            page = response.next_page if getattr(response, "has_next_page", False) else None
+            if not page:
+                break
+        return found
 
     def fetch_resource_tree(self) -> List[ResourceNode]:
         return self.resource_tree_from(self.fetch_data())
@@ -226,6 +306,7 @@ class OCIConnector(SourceConnector):
         ]
         seen_domains: Dict[str, str] = {}
         skipped = 0
+        exposure = network_exposure.Assessment(self.exposure_on())
 
         for resource in data:
             res_id = resource.get("identifier")
@@ -268,6 +349,11 @@ class OCIConnector(SourceConnector):
             stamp_dog_tag_fields(extra, extra["tags"], *namespaces)
             if placement:
                 extra.update(active_placement.oci(resource, self.region))
+            exposure.note(
+                f"{tenancy}#{domain}#{res_digest[:RESOURCE_ID_SUFFIX_CHARS]}",
+                resource.get(network_exposure.LEAVES),
+                res_id,
+            )
             nodes.append(
                 ResourceNode(
                     id=f"{tenancy}#{domain}#{res_digest[:RESOURCE_ID_SUFFIX_CHARS]}",
@@ -284,6 +370,9 @@ class OCIConnector(SourceConnector):
 
         if skipped:
             self._log.warning("Skipped %d OCI resources without an identifier.", skipped)
+        if exposure.on:
+            reached = exposure.finish(nodes, tenancy, self.source_name)
+            self._log.info("The internet reaches %d OCI resources.", reached)
         self._log.info(
             "Built resource tree: %d nodes (%d availability domains).",
             len(nodes),
@@ -296,3 +385,7 @@ class OCIConnector(SourceConnector):
             self._log,
             lambda _: findings_readers.oci_records(self.security_findings_client, self.tenancy_id),
         )
+
+
+def _kind(record: Mapping[str, Any]) -> str:
+    return str(record.get("resource_type") or "").lower()

@@ -35,7 +35,7 @@ from ardoq_sync.architecture.ardoq_judgement import (
     STATUS_UNREACHABLE,
     ReadinessCheck,
 )
-from ardoq_sync.architecture.ardoq_use_cases import EXPECTED_REPORT_NAMES
+from ardoq_sync.architecture.ardoq_use_cases import EXPECTED_REPORT_NAMES, expected_report_names
 from ardoq_sync.config import Config
 from ardoq_sync.default_registries import (
     PRODUCT_HAM,
@@ -67,6 +67,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_ENTRA_ID,
     FF_FEATURE_ARDOQ_READINESS_AUDIT,
     FF_FEATURE_MODEL_ALIGNER,
+    FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
     FF_FEATURE_SERVICENOW_HAM,
     FF_FEATURE_SERVICENOW_SAM,
@@ -305,10 +306,47 @@ class CheckTest(ReadinessCase):
             # ADR 0047: Entra ID's reports and fields are wanted only with its source on.
             ({FF_CONNECTOR_ENTRA_ID: True}, ("identity",)),
             ({FF_CONNECTOR_ENTRA_ID: False}, ()),
+            # Network exposure is switched on the same way (ADR 0049).
+            ({FF_FEATURE_NETWORK_EXPOSURE: True}, ("exposure",)),
+            (
+                {FF_FEATURE_NETWORK_EXPOSURE: True, FF_FEATURE_SERVICENOW_HAM: True},
+                ("ham", "exposure"),
+            ),
+            ({FF_FEATURE_NETWORK_EXPOSURE: False}, ()),
         )
         for flags, expected in cases:
             with self.subTest(flags=flags):
                 self.assertEqual(auditor_for(FakeFlags(**flags), settings())._products, expected)
+
+    def test_network_exposure_off_asks_a_tenant_for_nothing_more(self) -> None:
+        # ADR 0049: the four reports, the fields and the use case are checked
+        # only while the flag is on; off, the checks are the ones without it.
+        def wanted_by(**flags: bool) -> Tuple[List[str], List[Tuple[str, List[str]]]]:
+            products = auditor_for(FakeFlags(**flags), settings())._products
+            requirements = workspace_requirements(False, products)
+            fields = [(r.role, sorted(f.name for f in r.fields)) for r in requirements]
+            return list(expected_report_names(products)), fields
+
+        bare = wanted_by()
+        self.assertEqual(wanted_by(**{FF_FEATURE_NETWORK_EXPOSURE: False}), bare)
+        self.assertFalse(any("Internet Exposure" in name for name in bare[0]))
+        self.assertFalse(any("Exposure_Role" in names for _, names in bare[1]))
+        reports, fields = wanted_by(**{FF_FEATURE_NETWORK_EXPOSURE: True})
+        self.assertEqual(
+            [name for name in reports if name not in bare[0]],
+            [
+                "Internet Exposure - Azure",
+                "Internet Exposure - AWS",
+                "Internet Exposure - Google Cloud",
+                "Internet Exposure - OCI",
+            ],
+        )
+        changed = [
+            role
+            for (role, names), (_, before) in zip(fields, bare[1], strict=True)
+            if names != before
+        ]
+        self.assertEqual(sorted(changed), ["aws", "azure", "gcp", "oci"])
 
     def test_rotation_adds_uc_17_and_only_what_it_owns(self) -> None:
         self.prod.contexts["ws-snow"] = complete_context("servicenow")

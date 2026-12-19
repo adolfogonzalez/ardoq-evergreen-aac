@@ -19,6 +19,10 @@ from ardoq_sync.architecture.ardoq_blueprint import (
     TAG_MAPPED_SOURCES,
     field_sources,
 )
+from ardoq_sync.architecture.network_exposure_catalogue import (
+    NETWORK_EXPOSURE_ATTRIBUTES,
+    NETWORK_EXPOSURE_SOURCES,
+)
 from ardoq_sync.architecture.technology_products import (
     NAMED_PRODUCTS,
     NON_PRODUCT_SOURCES,
@@ -69,6 +73,7 @@ from ardoq_sync.sync.mapper import RESERVED_PAYLOAD_KEYS, SURVEY_ANSWER_FIELDS, 
 from ardoq_sync.sync.runtime_resources import PROVIDER_SOURCES
 from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_ENTRA_ID,
+    FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
     FF_FEATURE_SITE_ROTATION_ATTESTATION,
 )
@@ -441,6 +446,7 @@ class DefaultTypeRegistryTest(unittest.TestCase):
                 "ardoq_sync.entra_attributes",
                 # What the cloud security findings give the model, as data (ADR 0048).
                 "ardoq_sync.security_findings.catalog",
+                "ardoq_sync.architecture.network_exposure_catalogue",
             },
         )
 
@@ -696,7 +702,17 @@ class ServiceNowProductsTest(unittest.TestCase):
         products = set(default_registries.SERVICENOW_PRODUCTS)
         self.assertEqual(
             products,
-            {"ham", "sam", "vr", "rotation", "cmdb", "business", "identity", "findings"},
+            {
+                "ham",
+                "sam",
+                "vr",
+                "rotation",
+                "cmdb",
+                "business",
+                "identity",
+                "findings",
+                "exposure",
+            },
         )
         shared: Set[str] = set()
         for name, owners in default_registries.PRODUCT_ATTRIBUTES.items():
@@ -711,7 +727,7 @@ class ServiceNowProductsTest(unittest.TestCase):
         owned = [
             name
             for product, names in default_registries.PRODUCT_TYPE_NAMES.items()
-            if product != default_registries.PRODUCT_FINDINGS
+            if product not in (default_registries.PRODUCT_FINDINGS, "exposure")
             for name in names
         ]
         self.assertEqual(
@@ -723,6 +739,8 @@ class ServiceNowProductsTest(unittest.TestCase):
             default_registries.PRODUCT_TYPE_NAMES[default_registries.PRODUCT_FINDINGS],
             ("Security Finding",),
         )
+        # The node that stands for the internet in a cloud tree is gated too (ADR 0049).
+        self.assertEqual(default_registries.PRODUCT_TYPE_NAMES["exposure"], ("Internet",))
 
     def test_rotation_owns_eight_fields_and_no_survey_answer(self) -> None:
         # ADR 0033: the placement and rotation fields are gated by one product.
@@ -1063,6 +1081,30 @@ class RotationFieldsFollowTheFlagTest(unittest.TestCase):
         self.assertEqual(self.owned(full) - self.owned(off), fields)
         self.assertEqual(set(off.attribute_registry.values()) & fields, set())
         self.assertIs(ardoq_settings(self.flags(), full), full)
+
+    def test_network_exposure_off_leaves_its_eight_fields_alone(self) -> None:
+        # ADR 0049: a workspace that keeps a field of one of these names by hand
+        # keeps its values while the flag is off.
+        exposure = {DEFAULT_ATTRIBUTE_REGISTRY[name] for name in NETWORK_EXPOSURE_ATTRIBUTES}
+        self.assertEqual(len(exposure), 8)
+        self.assertIn("Exposure_Application_Criticality", exposure)
+
+        def owned(settings: EngineSettings) -> Set[str]:
+            fields: Set[str] = set()
+            for source in NETWORK_EXPOSURE_SOURCES:
+                fields |= ArdoqModelMapper.default_owned_fields(source, settings)
+            return fields
+
+        full = self.settings({})
+        for source in NETWORK_EXPOSURE_SOURCES:
+            with self.subTest(source=source):
+                self.assertLessEqual(exposure, ArdoqModelMapper.default_owned_fields(source, full))
+        off = ardoq_settings(self.flags(without=FF_FEATURE_NETWORK_EXPOSURE), full)
+        self.assertEqual(owned(full) - owned(off), exposure)
+        self.assertEqual(set(off.attribute_registry.values()) & exposure, set())
+        self.assertEqual(self.owned(full) - self.owned(off), exposure & self.owned(full))
+        on = ardoq_settings(FakeFlags(**{FF_FEATURE_NETWORK_EXPOSURE: True}), full)
+        self.assertLessEqual(exposure, owned(on))
 
     def test_a_shared_attribute_stays_a_default_while_either_feature_is_on(self) -> None:
         rows = (("feature.one.enabled", ("shared", "one")), ("feature.two.enabled", ("shared",)))

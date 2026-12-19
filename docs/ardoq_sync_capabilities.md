@@ -217,6 +217,7 @@ LaunchDarkly cannot be reached at start-up, or any single flag evaluation fails.
 | `feature.site_rotation_attestation.enabled` | off | Connectors read each resource's active state, site and unit from the responses they already fetch, the canonical job keeps the placement and rotation ledgers, the sync stamps the rotation fields and the readiness check adds UC-17 (ADR 0033) |
 | `feature.gcp_resource_manager_tags.enabled` | off | The GCP source reads each resource's Resource Manager tags, inherited ones included, from the search it already makes; nodes carry them, and a resource that states no dog-tag itself takes the one it inherits (ADR 0038) |
 | `feature.cmdb_first.enabled` | off | The ServiceNow CMDB is the system of record and the discovery sources enrich it (ADR 0045): each configuration item and each AWS, Azure, Google Cloud, OCI, VMware and Ansible resource says whether the other side holds it, what the other side holds that it does not and on which values the two differ. The readiness check adds its fields and reports. The map of data elements is `docs/cmdb_data_elements.md` |
+| `feature.network_exposure.enabled` | off | The Azure, AWS, GCP and OCI sources say on every resource whether the internet reaches it, through what and on which ports, from the inventories they already read; AWS lists three more resource types and OCI makes five more searches. `Not exposed` is said only on evidence, and the Ardoq fields, reports and use case `UC-21` are wanted only with the flag on (ADR 0049) |
 
 A connector is enabled only when its flag is on **and** its workspace and
 credentials are configured **and** its SDK is installed.
@@ -375,6 +376,99 @@ Entrio reports no deletions through this path.
 Entrio cleansing sends tree root names in batches of 50 to `getCleanNames` and
 renames the depth-0 nodes of every source's tree. Names it cannot resolve keep
 their original value.
+
+**Network exposure (ADR 0049).** With `feature.network_exposure.enabled` on,
+the Azure, AWS, GCP and OCI connectors say on every resource of their tree
+whether the internet reaches it. Nothing is written to a cloud, and no IP
+address, or anything derived from one, is kept: a resource is named by its
+name and a rule by its ports.
+
+| Cloud | Read from | Requests more |
+| :--- | :--- | :--- |
+| Azure | The `properties` of the Resource Graph response already held: public IP addresses and what they are attached to, network security groups and their inbound rules, network interfaces, load balancers and application gateways with their front ends and backends, virtual machines and the interfaces they name, scale sets, and `publicNetworkAccess`, `networkAcls.defaultAction` and `allowBlobPublicAccess` of a platform service | None |
+| AWS | The properties Cloud Control returns for instances (`PublicIp`, `PrivateIp`, `Ipv6Addresses`, security groups), databases (`PubliclyAccessible`), load balancers (`Scheme`) and buckets (`PublicAccessBlockConfiguration`), and the listing of `AWS::EC2::SecurityGroup`, `AWS::ApiGateway::RestApi` and `AWS::ApiGatewayV2::Api` | Three listings a region and one read for each security group and each API |
+| GCP | The resource document of the Cloud Asset search page already held: firewalls, instances and their IPv4 and IPv6 access configurations and network tags, forwarding rules, addresses, Cloud SQL instances, buckets and clusters | None, and no field more in the read mask |
+| OCI | `query <type> resources return allAdditionalFields` for `instance`, `vnic`, `subnet`, `securitylist` and `bucket` | Five searches, each to its last page. A VNIC is matched to its instance in memory; the record keeps the instance's identifier |
+
+Each resource carries `internet_exposure`:
+
+- `Internet exposed` when it states a public endpoint, when a public
+  application gateway fronts it (the gateway calls it, whatever its security
+  group admits), or when a public address or a public entry point leads to it
+  and a rule set that governs it allows the whole internet in.
+- `Not exposed` only on evidence: it states no public endpoint; or its network
+  interfaces were read and show no public address, and no door of its tree is
+  open; or every rule set that governs it was read whole and none allows the
+  whole internet in.
+- `Unknown` in every other case: an empty document, a list cut at its bound
+  (200 keys or rules; 1,000 rules of an Azure security group), a rule nobody
+  understood, a rule set not read.
+
+A door of a tree is open when a public entry point passes traffic to back ends
+the inventory does not tie to it (an AWS or Google Cloud load balancer, an API
+gateway, an Azure API Management service or front door, an OCI load balancer),
+when a public address is attached to something that was not read (a firewall,
+a bastion), or when a kind of entry point could not be listed. No resource of
+that tree is then `Not exposed` for want of a public address.
+
+The evidence has to be whole. A resource with several interfaces is judged on
+each: every interface it names or counts was read and is tied to it, and each
+one that holds an address or is fronted has a rule set of its own, read whole.
+An IPv6 address is an address. An AWS instance is never `Not exposed` for want
+of an address, because a Classic Load Balancer, an accelerator and a
+distribution's origin are not listed; with an address its security groups
+decide. A Google Cloud instance on another project's network (a Shared VPC),
+and an OCI instance with an interface that was not tied to it, say `Unknown`.
+
+A source is the whole internet when it is a range of prefix length zero,
+however written (`0.0.0.0/0`, `::/0`, `0::/0`), or the cloud's word for it. A
+private range opens nothing. Any other source (a public range, half of the
+internet, a service tag, a prefix list) is neither counted as open nor kept,
+and its rule set counts as not read whole. Every inbound rule of an Azure
+security group is weighed in priority order; a deny closes the ports it names
+only when its source is the whole of an address family and its destination is
+every destination, and nothing when it names source ports; an allow that names
+no destination port, and two rules of one priority, leave the group not read
+whole. An exposed resource also carries
+`exposure_path` (`Internet -> entry point -> resource`, by name),
+`exposure_entry_points`, `exposure_open_ports` (such as `tcp/443, tcp/80`, or
+`all`; at most 20) and `exposure_source_range`. Every resource carries
+`exposure_role`: `Resource`, `Entry point`, `Public address`, `Rule set` or
+`Network attachment`. A resource that names an application by its dog-tag
+carries `application_internet_exposure`, the worst state among the resources of
+its tree that name the same application, and `exposure_application_criticality`,
+the business criticality of that application, to rank the exposure reports by.
+The criticality is the one the ServiceNow Business Application holding the
+dog-tag states in the same run; it is left empty, never assumed, when the run
+holds no ServiceNow tree, when no application or more than one holds the key,
+and when the application states none.
+
+A tree in which anything is reached gains one node, `<root>#internet` of type
+`InternetBoundary`, connected to each attached public address and each resource
+or entry point that is open by itself; a public address and an exposed entry
+point are connected to what they lead to. The mapper sends each connection as a
+`connects` reference. The fields are written while the tree is built, so the
+Bronze copy and the Unity Catalog read model hold them too.
+
+An AWS exposure type whose listing is refused or unsupported, and an OCI search
+of one type that fails, is logged and left out: the source does not fail, and
+what it would have judged says `Unknown`; when the type is an API gateway, so
+does every instance of the region without a public address. Any other failure
+of an AWS listing fails the source as for every type. Not judged, and so
+`Unknown`: a bucket whose public access is not blocked outright, a platform
+service that says nothing of its network or whose firewall lets address ranges
+in, a Cloud SQL instance with a public address open to some networks, a Google
+Cloud instance with an address and no open rule (firewall policies are not
+read), an OCI instance in a tenancy that holds a network security group, and
+the targets behind an AWS, Google Cloud or OCI load balancer. A network ACL and
+a web application firewall are not read; each can only narrow what a security
+group opens, so `Internet exposed` can overstate and `Not exposed` cannot.
+
+In Ardoq the feature is the product `exposure`, which the flag switches on as a
+ServiceNow product is switched on (ADR 0032): the eight fields, the `Internet`
+component type, the four reports and the use case `UC-18` are asked of a tenant
+only with the flag on, and `ardoq.readiness.servicenowProducts` of the
+bootstrap takes `exposure`.
 
 ## 6. Mapping to Ardoq and pushing
 

@@ -228,6 +228,7 @@ class TestReadinessParameters(BootstrapCase):
                     "business",
                     "identity",
                     "findings",
+                    "exposure",
                     "ham",
                 ]
             },

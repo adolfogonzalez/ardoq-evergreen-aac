@@ -6,8 +6,13 @@ from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 from ardoq_sync.architecture.c4 import MAX_RUNTIME_PROPERTY_CHARS
 from ardoq_sync.architecture.product_capabilities import CAPABILITIES_FIELD
 from ardoq_sync.config import Config
-from ardoq_sync.connectors import active_placement
+from ardoq_sync.connectors import active_placement, network_exposure
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.network_exposure_sources import (
+    AWS_EXPOSURE_DETAIL_TYPES,
+    AWS_EXPOSURE_TYPES,
+    aws_leaves,
+)
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.security_findings import readers as findings_readers
@@ -80,6 +85,16 @@ NAME_PROPERTIES = ("Name", "InstanceId", "QueueName", "ServiceName")
 DETAIL_READ_WORKERS = 4
 # What Cloud Control answers for a resource deleted since it was listed.
 RESOURCE_NOT_FOUND = "ResourceNotFoundException"
+# What it answers for a type the role may not list or the region does not have.
+# A type listed only to judge exposure is then left out, and what it would have
+# said is unknown; any other failure fails the source as for every type (ADR 0049).
+TYPE_NOT_READABLE = frozenset(
+    {"AccessDeniedException", "UnsupportedActionException", "TypeNotFoundException"}
+)
+# A permission the type's own service refuses comes back from Cloud Control as
+# this code, with the service's words in the message.
+HANDLER_FAILED = "GeneralServiceException"
+NOT_AUTHORIZED = "is not authorized to perform"
 CLOUDFORMATION_STACK_TAG = "aws:cloudformation:stack-name"
 CLOUDFORMATION_STACK_TYPE = "AWS-CloudFormation-Stack"
 
@@ -133,6 +148,13 @@ def _error_code(error: BaseException) -> str:
     details = response.get("Error") if is_json_object(response) else None
     code = details.get("Code") if is_json_object(details) else None
     return code if isinstance(code, str) else ""
+
+
+def _not_readable(error: BaseException) -> bool:
+    """Whether ``error`` says the type cannot be listed at all, by this role or in
+    this region, and not that this one listing failed."""
+    code = _error_code(error)
+    return code in TYPE_NOT_READABLE or (code == HANDLER_FAILED and NOT_AUTHORIZED in str(error))
 
 
 class AWSConnector(SourceConnector):
@@ -220,7 +242,8 @@ class AWSConnector(SourceConnector):
         ai_on = self._flags is not None and bool(
             self._flags.is_enabled(FF_FEATURE_AWS_AI_DISCOVERY, default=False)
         )
-        return (*TARGET_RESOURCE_TYPES, *AI_RESOURCE_TYPES) if ai_on else TARGET_RESOURCE_TYPES
+        types = (*TARGET_RESOURCE_TYPES, *AI_RESOURCE_TYPES) if ai_on else TARGET_RESOURCE_TYPES
+        return (*types, *AWS_EXPOSURE_TYPES) if self.exposure_on() else types
 
     def fetch_data(self) -> List[Dict[str, Any]]:
         if self.client is None:
@@ -265,12 +288,19 @@ class AWSConnector(SourceConnector):
         for type_name in self.resource_types():
             try:
                 listed = self._list_type(client, type_name)
-                if type_name in DETAIL_READ_TYPES:
+                if type_name in DETAIL_READ_TYPES or type_name in AWS_EXPOSURE_DETAIL_TYPES:
                     listed = self._with_details(client, type_name, listed)
                 results.extend(listed)
             except APIError:
                 raise
             except Exception as e:
+                if type_name in AWS_EXPOSURE_TYPES and _not_readable(e):
+                    self._log.warning(
+                        "Network exposure: %s is not reported: %s",
+                        sanitize_for_log(type_name, 120),
+                        sanitize_for_log(e),
+                    )
+                    continue
                 # A missing type would read as resources deleted, so the source fails
                 # rather than returning a partial inventory.
                 self._log.error(
@@ -429,6 +459,11 @@ class AWSConnector(SourceConnector):
         seen_types: Dict[str, str] = {}
         seen_stacks: Set[str] = set()
         skipped = 0
+        exposure = network_exposure.Assessment(self.exposure_on())
+        # Cloud Control lists no Classic Load Balancer, and an accelerator or a
+        # distribution is not of this region: an entry point nobody listed may
+        # front any resource, so none is closed for want of a public address.
+        exposure.entry_points_unread()
         replicas = (
             active_placement.aws_replicas(r.get("Properties") or {} for r in data)
             if placement
@@ -498,6 +533,14 @@ class AWSConnector(SourceConnector):
                 is_replica = identifier in replicas or props.get("Arn") in replicas
                 extra.update(active_placement.aws(props, region, replica=is_replica))
                 extra["location"] = region
+            if exposure.on:
+                # Read here too, before the nested properties are dropped (ADR 0049).
+                exposure.note(
+                    f"{root_id}#{rtype}#{identifier}",
+                    aws_leaves(rtype, props),
+                    identifier,
+                    props.get("Arn"),
+                )
             nodes.append(
                 ResourceNode(
                     id=f"{root_id}#{rtype}#{identifier}",
@@ -514,5 +557,10 @@ class AWSConnector(SourceConnector):
 
         if skipped:
             self._log.warning("Skipped %d AWS resources without an Identifier.", skipped)
+        if exposure.on:
+            reached = exposure.finish(nodes, root_id, self.source_name)
+            self._log.info(
+                "The internet reaches %d AWS resources in %s.", reached, sanitize_for_log(region)
+            )
         self._log.info("Built resource tree: %d nodes (%d types).", len(nodes), len(seen_types))
         return nodes

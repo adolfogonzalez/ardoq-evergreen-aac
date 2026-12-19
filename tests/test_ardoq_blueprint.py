@@ -73,6 +73,7 @@ from ardoq_sync.default_registries import (
     DEFAULT_TYPE_REGISTRY,
     PRODUCT_ATTRIBUTES,
     PRODUCT_BUSINESS,
+    PRODUCT_EXPOSURE,
     PRODUCT_FINDINGS,
     PRODUCT_HAM,
     PRODUCT_ROTATION,
@@ -100,6 +101,14 @@ ASSET_REPORT = "IT Asset Lifecycle"
 IDENTITY_REPORTS = tuple(name for name, _, _ in ENTRA_REPORTS)
 ROTATION_REPORT = "Workload Rotation Posture"
 EXPOSURE_REPORT = "Vulnerability Response Posture"
+# Network exposure's use case and its report for each cloud (ADR 0049).
+INTERNET_USE_CASE = "UC-21"
+INTERNET_REPORTS = [
+    "Internet Exposure - Azure",
+    "Internet Exposure - AWS",
+    "Internet Exposure - Google Cloud",
+    "Internet Exposure - OCI",
+]
 BUSINESS_REPORTS = [
     "Business Capability Map",
     "Value Stream Stages",
@@ -150,10 +159,10 @@ def by_kind(checks: List[ReadinessCheck], kind: str) -> Dict[str, ReadinessCheck
 
 
 class CatalogueTest(unittest.TestCase):
-    def test_there_are_twenty_use_cases_with_distinct_ids(self) -> None:
-        self.assertEqual(len(USE_CASES), 20)
-        self.assertEqual(list(USE_CASE_IDS), [f"UC-{n:02d}" for n in range(1, 21)])
-        self.assertEqual(len({use_case.name for use_case in USE_CASES}), 20)
+    def test_there_are_twenty_one_use_cases_with_distinct_ids(self) -> None:
+        self.assertEqual(len(USE_CASES), 21)
+        self.assertEqual(list(USE_CASE_IDS), [f"UC-{n:02d}" for n in range(1, 22)])
+        self.assertEqual(len({use_case.name for use_case in USE_CASES}), 21)
 
     def test_each_use_case_is_rendered_in_the_setup_guide(self) -> None:
         guide = render_guide(build_blueprint(products=SERVICENOW_PRODUCTS))
@@ -224,6 +233,8 @@ class CatalogueTest(unittest.TestCase):
             "ardoq_sync.architecture.ardoq_business_architecture",
             "ardoq_sync.architecture.ardoq_blueprint",
             "ardoq_sync.cmdb_first.attributes",
+            # Network exposure's fields, types and visuals (ADR 0049).
+            "ardoq_sync.architecture.network_exposure_catalogue",
             "ardoq_sync.default_registries",
             "ardoq_sync.csdm",
             "ardoq_sync.entra_attributes",
@@ -741,6 +752,7 @@ class ProductTest(unittest.TestCase):
                 f"Open Security Findings by Application ({cloud})"
                 for cloud in ("Azure", "AWS", "GCP", "OCI")
             ],
+            PRODUCT_EXPOSURE: INTERNET_REPORTS,
         }
         added_use_case = {
             PRODUCT_VR: "UC-16",
@@ -748,6 +760,7 @@ class ProductTest(unittest.TestCase):
             PRODUCT_BUSINESS: "UC-18",
             PRODUCT_IDENTITY: ENTRA_USE_CASE_ID,
             PRODUCT_FINDINGS: "UC-20",
+            PRODUCT_EXPOSURE: INTERNET_USE_CASE,
         }
         for product in SERVICENOW_PRODUCTS:
             if product == PRODUCT_CMDB:
@@ -790,6 +803,7 @@ class ProductTest(unittest.TestCase):
                 broadcasts = {b["useCase"] for b in blueprint["broadcasts"]}
                 self.assertEqual("UC-17" in broadcasts, product == PRODUCT_ROTATION)
                 self.assertEqual("UC-18" in broadcasts, product == PRODUCT_BUSINESS)
+                self.assertEqual(INTERNET_USE_CASE in broadcasts, product == PRODUCT_EXPOSURE)
                 self.assertEqual(ENTRA_USE_CASE_ID in broadcasts, product == PRODUCT_IDENTITY)
                 self.assertEqual("UC-20" in broadcasts, product == PRODUCT_FINDINGS)
 
@@ -895,6 +909,63 @@ class ProductTest(unittest.TestCase):
         self.assertEqual(
             added, ["Capability_Delivery_Model", "Stage_Execution_Type", "Value_Stream_Type"]
         )
+
+    def test_the_exposure_product_off_leaves_the_blueprint_as_it_was(self) -> None:
+        # ADR 0049: with the flag off nothing of network exposure is asked of a
+        # tenant: no field, type, report, use case, broadcast, viewpoint or widget.
+        bare = build_blueprint()
+        written = json.dumps(bare)
+        for name in (INTERNET_USE_CASE, "Exposure_", "Internet_Exposure", "Internet Exposure"):
+            self.assertNotIn(name, written)
+        for workspace in bare["workspaces"].values():
+            self.assertNotIn("Internet", workspace["componentTypes"])
+        self.assertEqual(len(bare["reports"]), 16)
+        cto = {d["name"]: d for d in bare["dashboards"]}["CTO Technology"]
+        self.assertEqual(cto["useCases"], ["UC-03", "UC-04", "UC-06", "UC-07"])
+        full = build_blueprint(products=(PRODUCT_EXPOSURE,))
+        self.assertEqual(full["useCases"][:-1], bare["useCases"])
+        self.assertEqual(full["surveys"], bare["surveys"])
+        entry = full["useCases"][-1]
+        self.assertEqual((entry["id"], entry["reports"]), (INTERNET_USE_CASE, INTERNET_REPORTS))
+        self.assertEqual(entry["workspaces"], ["azure", "aws", "gcp", "oci"])
+        self.assertEqual(
+            [v for v in full["viewpoints"] if v["useCase"] != INTERNET_USE_CASE],
+            bare["viewpoints"],
+        )
+        (viewpoint,) = [v for v in full["viewpoints"] if v["useCase"] == INTERNET_USE_CASE]
+        self.assertEqual(
+            (viewpoint["name"], viewpoint["componentTypes"]),
+            ("Internet Exposure Paths", ["Internet", "Infrastructure CI", "Business Application"]),
+        )
+        self.assertEqual(len(full["broadcasts"]) - len(bare["broadcasts"]), 4)
+        before = {d["name"]: d for d in bare["dashboards"]}
+        added = {
+            dashboard["name"]: sorted(
+                {
+                    w["field"]
+                    for w in dashboard["widgets"]
+                    if w not in before[dashboard["name"]]["widgets"]
+                }
+            )
+            for dashboard in full["dashboards"]
+            if dashboard != before[dashboard["name"]]
+        }
+        self.assertEqual(
+            added,
+            {
+                "CTO Technology": ["Exposure_Role"],
+                "CISO Risk and Threat": [
+                    "Application_Internet_Exposure",
+                    "Exposure_Application_Criticality",
+                    "Internet_Exposure",
+                ],
+            },
+        )
+        for workspace in ("azure", "aws", "gcp", "oci"):
+            self.assertIn("Internet", full["workspaces"][workspace]["componentTypes"])
+            fields = {f["name"] for f in full["workspaces"][workspace]["fields"]}
+            self.assertLessEqual(owned_fields(PRODUCT_EXPOSURE), fields)
+        self.assertEqual(len(owned_fields(PRODUCT_EXPOSURE)), 8)
 
     def test_rotation_leaves_the_survey_and_the_other_use_cases_alone(self) -> None:
         # ADR 0033: DR_Plan_Verified stays a person's answer under UC-14.

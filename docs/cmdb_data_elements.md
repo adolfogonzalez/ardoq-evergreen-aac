@@ -13,7 +13,7 @@ fails when this page is not what the map gives. To change where an element
 lives, edit the map, then run
 `python -m ardoq_sync.cmdb_first.page docs/cmdb_data_elements.md`.
 
-The map describes 53 data elements: 37 at home in the CMDB, 9 that only a connector reads, and 7 the sync works out from what it read.
+The map describes 54 data elements: 37 at home in the CMDB, 9 that only a connector reads, and 8 the sync works out from what it read.
 
 ## How to read the table
 
@@ -82,6 +82,7 @@ The map describes 53 data elements: 37 at home in the CMDB, 9 that only a connec
 | Value stream stage | CMDB | - | `u_cmdb_ci_value_stream_stage.correlation_id`, `u_cmdb_ci_value_stream_stage.u_value_stream`, `u_cmdb_ci_value_stream_stage.u_sequence`, `u_cmdb_ci_value_stream_stage.u_execution_type`, `u_cmdb_ci_value_stream_stage.u_participating_entities` | - |
 | Business architecture counts | Worked out by the sync | - | - | - |
 | Application identity and access | Connector only | - | - | EntraID |
+| Network exposure | Worked out by the sync | - | - | - |
 
 ## What each element is
 
@@ -138,6 +139,7 @@ The map describes 53 data elements: 37 at home in the CMDB, 9 that only a connec
 - **Value stream stage:** One step of a value stream: its number, its stream, its place in the order and who carries it out (ADR 0046). The table is the default of SERVICENOW_BA_STAGE_TABLE.
 - **Business architecture counts:** What the sync counts from the capabilities, streams and stages it read: a capability's level, its applications, stages and streams, and the stages and capabilities of a stream or stage.
 - **Application identity and access:** What Microsoft Entra ID says of an application's identity: who owns it, when its credentials lapse, what it may do, whether a Conditional Access policy covers it and when it last signed in (ADR 0047).
+- **Network exposure:** Whether the internet reaches a cloud resource, through what and on which ports, as the sync works it out from the cloud inventories, with the worst answer for the resource's application and the business criticality that application's CMDB record states in the same run (ADR 0049).
 
 ## What the sync does with the map
 

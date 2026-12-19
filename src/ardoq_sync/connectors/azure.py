@@ -9,7 +9,7 @@ from ardoq_sync.architecture.product_capabilities import (
 )
 from ardoq_sync.architecture.resiliency_evidence import RESILIENCY_SOURCE_FIELDS, select_fields
 from ardoq_sync.config import Config
-from ardoq_sync.connectors import active_placement
+from ardoq_sync.connectors import active_placement, network_exposure, network_exposure_azure
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
@@ -117,6 +117,7 @@ class AzureConnector(SourceConnector):
         results: List[Dict[str, Any]] = []
         skip_token: Optional[str] = None
         placement = self.placement_on()
+        exposure = self.exposure_on()
         library = self.capability_library()
         for _ in range(MAX_RESOURCE_GRAPH_PAGES):
             request = QueryRequest(
@@ -139,7 +140,9 @@ class AzureConnector(SourceConnector):
             if not is_json_array(page):
                 raise APIError("Resource Graph returned an unexpected result format.")
             results.extend(
-                _pruned(resource, placement, library) if is_json_object(resource) else resource
+                _pruned(resource, placement, library, exposure)
+                if is_json_object(resource)
+                else resource
                 for resource in page
             )
             skip_token = response.skip_token
@@ -193,6 +196,7 @@ class AzureConnector(SourceConnector):
 
         sub_id = self.subscription_id or "azure-subscription"
         placement = self.placement_on()
+        exposure = network_exposure.Assessment(self.exposure_on())
         nodes: List[ResourceNode] = [
             ResourceNode(
                 id=sub_id,
@@ -230,6 +234,11 @@ class AzureConnector(SourceConnector):
             resource_digest = hashlib.sha256(resource_id.encode("utf-8")).hexdigest()[
                 :RESOURCE_ID_HASH_LENGTH
             ]
+            exposure.note(
+                f"{sub_id}#{location}#{resource_digest}",
+                resource.get(network_exposure.LEAVES),
+                resource_id,
+            )
             nodes.append(
                 ResourceNode(
                     id=f"{sub_id}#{location}#{resource_digest}",
@@ -250,6 +259,9 @@ class AzureConnector(SourceConnector):
 
         if skipped:
             self._log.warning("Skipped %d Azure resources without an ID.", skipped)
+        if exposure.on:
+            reached = exposure.finish(nodes, sub_id, self.source_name)
+            self._log.info("The internet reaches %d Azure resources.", reached)
         self._log.info("Built resource tree: %d nodes (%d regions).", len(nodes), len(seen_regions))
         return with_findings(
             "azure",
@@ -280,10 +292,12 @@ def _pruned(
     resource: Dict[str, Any],
     placement: bool = False,
     library: CapabilityLibrary = EMPTY_LIBRARY,
+    exposure: bool = False,
 ) -> Dict[str, Any]:
     """``resource`` with only the properties anything reads (_KEPT_PROPERTIES), with
-    ``placement`` the few leaves that say whether it is serving (ADR 0033) and, for
-    a product ``library`` describes, the capabilities in use (ADR 0037)."""
+    ``placement`` the few leaves that say whether it is serving (ADR 0033), for
+    a product ``library`` describes the capabilities in use (ADR 0037), and with
+    ``exposure`` the leaves that say whether the internet reaches it (ADR 0049)."""
     properties = resource.get("properties")
     if not is_json_object(properties):
         return resource
@@ -302,4 +316,8 @@ def _pruned(
         pruned[CAPABILITIES_FIELD] = capabilities
     if placement:
         pruned[active_placement.LEAVES] = active_placement.azure_leaves(properties)
+    if exposure:
+        pruned[network_exposure.LEAVES] = network_exposure_azure.azure_leaves(
+            resource.get("type"), properties
+        )
     return pruned

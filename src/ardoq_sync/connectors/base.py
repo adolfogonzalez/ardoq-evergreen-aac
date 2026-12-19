@@ -4,7 +4,10 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from ardoq_sync.config import Config
 from ardoq_sync.engine_settings import EngineSettings
-from ardoq_sync.utils.feature_flags import FF_FEATURE_SITE_ROTATION_ATTESTATION
+from ardoq_sync.utils.feature_flags import (
+    FF_FEATURE_NETWORK_EXPOSURE,
+    FF_FEATURE_SITE_ROTATION_ATTESTATION,
+)
 
 if TYPE_CHECKING:
     from ardoq_sync.architecture.product_capabilities import CapabilityLibrary
@@ -67,6 +70,12 @@ class SourceConnector(ABC):
         """Whether this run reads where each resource is active (ADR 0033)."""
         return self._flags is not None and bool(
             self._flags.is_enabled(FF_FEATURE_SITE_ROTATION_ATTESTATION, default=False)
+        )
+
+    def exposure_on(self) -> bool:
+        """Whether this run reads whether the internet reaches each resource (ADR 0049)."""
+        return self._flags is not None and bool(
+            self._flags.is_enabled(FF_FEATURE_NETWORK_EXPOSURE, default=False)
         )
 
     @property

@@ -34,6 +34,7 @@ from ardoq_sync.sync.cmdb_first import (
     stamp_cmdb_items,
     stamp_discovered,
 )
+from ardoq_sync.sync.exposure_criticality import stamp_exposure_criticality
 from ardoq_sync.sync.link_reconciler import CrossWorkspaceLinkReconciler
 from ardoq_sync.sync.manager_handoff import (
     THREAT_INTEL_EVIDENCE_CATEGORY,
@@ -70,6 +71,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_CLEANSING,
     FF_FEATURE_CMDB_FIRST,
     FF_FEATURE_MODEL_ALIGNER,
+    FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_SERVICENOW_SAM,
     FF_FEATURE_SERVICENOW_VR,
     FF_FEATURE_TERRAFORM_STATE_LINKS,
@@ -175,6 +177,7 @@ class TreeSyncRunner:
                 continue
             self._stamp_code_coverage(connector.source_name, nodes)
             self._stamp_cmdb_coverage(connector.source_name, nodes)
+            self._stamp_exposure_criticality(connector.source_name, nodes)
             try:
                 self._push_tree(aligner, connector, nodes)
             except Exception as e:
@@ -348,6 +351,23 @@ class TreeSyncRunner:
                 source,
                 managed,
                 found,
+            )
+
+    def _stamp_exposure_criticality(self, source: str, nodes: Sequence[ResourceNode]) -> None:
+        """Says on a cloud's judged resources how critical their application is, as
+        the ServiceNow tree pushed earlier in this run states it (ADR 0049). Before
+        the Bronze copy, with the exposure fields it is ranked by."""
+        stamped = stamp_exposure_criticality(
+            source,
+            nodes,
+            self._state.pushed_trees,
+            self._state.flags.is_enabled(FF_FEATURE_NETWORK_EXPOSURE, default=False),
+        )
+        if stamped:
+            self._state.log.info(
+                "[%s] %d judged resources took the business criticality of their application.",
+                source,
+                stamped,
             )
 
     def _reference_is_partial(self, reference: ProductReferenceConnector) -> bool:

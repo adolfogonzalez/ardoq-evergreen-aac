@@ -17,6 +17,13 @@ blueprint can be built from it on either side of the trust boundary.
 from typing import Dict, FrozenSet, Mapping, Tuple
 
 import ardoq_sync.security_findings.catalog as _security_findings
+from ardoq_sync.architecture.network_exposure_catalogue import (
+    EXPOSURE_PRODUCT,
+    INTERNET_COMPONENT_TYPE,
+    NETWORK_EXPOSURE_ATTRIBUTES,
+    NETWORK_EXPOSURE_FIELDS,
+    NETWORK_EXPOSURE_TYPES,
+)
 from ardoq_sync.cmdb_first.attributes import (
     CMDB_FIRST_FIELDS,
     CMDB_STAMPED_ATTRIBUTES,
@@ -265,6 +272,7 @@ DEFAULT_TYPE_REGISTRY: Dict[str, str] = {
     **_DECLARED,
     # A cloud's open security finding, under its resource (ADR 0048).
     **_security_findings.TYPE_REGISTRY,
+    **NETWORK_EXPOSURE_TYPES,
 }
 
 # The IriusRisk knowledge base was mapped under the project source before it had a
@@ -505,6 +513,8 @@ PRODUCT_BUSINESS = "business"
 # The reading of each cloud's security findings (ADR 0048) is switched on like a
 # product too.
 PRODUCT_FINDINGS = _security_findings.PRODUCT
+# Network exposure (ADR 0049) is switched on like a product too: every cloud feeds it.
+PRODUCT_EXPOSURE = EXPOSURE_PRODUCT
 SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     PRODUCT_HAM,
     PRODUCT_SAM,
@@ -514,6 +524,7 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     PRODUCT_BUSINESS,
     PRODUCT_IDENTITY,
     PRODUCT_FINDINGS,
+    PRODUCT_EXPOSURE,
 )
 
 _HAM_ATTRIBUTES: Dict[str, str] = {
@@ -605,6 +616,7 @@ PRODUCT_ATTRIBUTES: Mapping[str, Tuple[str, ...]] = {
     **{name: (PRODUCT_BUSINESS,) for name in _BUSINESS_ARCHITECTURE_ATTRIBUTES},
     **{name: (PRODUCT_IDENTITY,) for name in ENTRA_ATTRIBUTE_FIELDS},
     **{name: (PRODUCT_FINDINGS,) for name in _security_findings.ATTRIBUTES},
+    **{name: (PRODUCT_EXPOSURE,) for name in NETWORK_EXPOSURE_ATTRIBUTES},
 }
 # The component types only a product's records take.
 PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
@@ -616,6 +628,7 @@ PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
     PRODUCT_BUSINESS: (VALUE_STREAM, VALUE_STREAM_STAGE),
     PRODUCT_IDENTITY: ENTRA_TYPE_NAMES,
     PRODUCT_FINDINGS: (_security_findings.FINDING_COMPONENT_TYPE,),
+    PRODUCT_EXPOSURE: (INTERNET_COMPONENT_TYPE,),
 }
 # What the product reference says of a product and of a capability, and the
 # capabilities an instance uses (ADR 0037).
@@ -729,6 +742,7 @@ DEFAULT_ATTRIBUTE_REGISTRY: Dict[str, str] = {
     **CMDB_FIRST_FIELDS,
     **ENTRA_ATTRIBUTE_FIELDS,
     **_security_findings.ATTRIBUTE_REGISTRY,
+    **NETWORK_EXPOSURE_FIELDS,
 }
 
 # Source attributes that mean one thing under two names, so may share a field.
