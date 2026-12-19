@@ -19,6 +19,7 @@ from _bootstrap_validators import (
     _CURRENCY_CODE,
     _SAFE_ID,
     _SERVICENOW_AI_KEYWORD,
+    _SERVICENOW_RELATIONSHIP_NAME,
     _SERVICENOW_TABLE,
     _USER_NAME,
     AWS_REGION_NAME,
@@ -30,6 +31,7 @@ from _bootstrap_validators import (
     id_list,
     integer,
     pattern,
+    servicenow_ba_columns,
 )
 
 # As the engine reads them; "none", or ["none"], reads none of a table or layer.
@@ -180,6 +182,29 @@ _ASSET_AND_VULNERABILITY_TABLE: Tuple[_Choice, ...] = (
     ),
 )
 
+# Read only with feature.servicenow_business_architecture.enabled on (ADR 0046).
+# The value stream tables and the delivery columns are an instance's own.
+_BUSINESS_ARCHITECTURE_TABLE: Tuple[_Choice, ...] = (
+    (
+        "baCapabilityTable",
+        "Business capability",
+        "cmdb_ci_business_capability",
+        "SERVICENOW_BA_CAPABILITY_TABLE",
+    ),
+    (
+        "baValueStreamTable",
+        "Value stream",
+        "u_cmdb_ci_value_stream",
+        "SERVICENOW_BA_VALUE_STREAM_TABLE",
+    ),
+    (
+        "baStageTable",
+        "Value stream stage",
+        "u_cmdb_ci_value_stream_stage",
+        "SERVICENOW_BA_STAGE_TABLE",
+    ),
+)
+
 SERVICENOW_FIELDS: Tuple[Field, ...] = (
     Field(
         "servicenow",
@@ -262,6 +287,25 @@ SERVICENOW_FIELDS: Tuple[Field, ...] = (
         pattern(_CURRENCY_CODE, "a three-letter currency code"),
         False,
         named_value="SERVICENOW_ASSET_COST_CURRENCY",
+    ),
+    *(_one_table(*choice) for choice in _BUSINESS_ARCHITECTURE_TABLE),
+    Field(
+        "servicenow",
+        (*_SOURCES, "servicenow", "baColumns"),
+        "Business architecture columns to rename (field=column, comma-separated; blank: "
+        "the defaults)",
+        servicenow_ba_columns,
+        False,
+        kind="list",
+        named_value="SERVICENOW_BA_COLUMNS",
+    ),
+    Field(
+        "servicenow",
+        (*_SOURCES, "servicenow", "baEnablesRelationship"),
+        "Relationship type from a stage to a capability (blank: Enabled by::Enables)",
+        pattern(_SERVICENOW_RELATIONSHIP_NAME, "a relationship type name"),
+        False,
+        named_value="SERVICENOW_BA_ENABLES_RELATIONSHIP",
     ),
 )
 

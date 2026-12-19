@@ -613,7 +613,7 @@ and subscription classes of ServiceNow HAM and SAM (ADR 0032):
 | CSDM 5.0 domain | Classes |
 |---|---|
 | Foundation | Technology Product Model, AI Product Model, Hardware Product Model |
-| Design and Planning | Business Capability, Business Application, Information Object |
+| Design and Planning | Business Capability, Business Application, Information Object, Value Stream, Value Stream Stage |
 | Build and Integration | SDLC Component, AI Digital Asset, Software Entitlement, SaaS Subscription |
 | Service Delivery | Application Service, Technical Service, Technical Service Offering, Infrastructure CI, AI Function, AI Application, Hardware Asset |
 | Service Consumption | Business Service, Business Service Offering |
@@ -643,7 +643,7 @@ model derives the class from the entity class (`ENTITY_CLASS_CSDM` in
 | `kubernetes` | `KubernetesCluster` (0, default type `Kubernetes Cluster`); `KubernetesNamespace` (1, `Namespace`); `KubernetesDeployment`, `KubernetesStatefulSet`, `KubernetesDaemonSet` and `KubernetesCronJob` (2, `Workload`), `KubernetesService` (2, `Service Endpoint`), `KubernetesIngress` (2, `Ingress`) | The cluster `CLOUD_ACCOUNT`, a namespace `CLOUD_GROUPING`, every other resource `CLOUD_RESOURCE` |
 | `terraform_cloud` | `TerraformOrganization` (0, default type `Terraform Organization`); `TerraformProject` (1, `Terraform Project`) and `TerraformModule` (1, `Terraform Module`); `TerraformWorkspace` (2, `Terraform Workspace`); `TerraformResource` (3, `Terraform Managed Resource`) | None: infrastructure as code describes how the estate is managed and is not a CSDM class |
 | `product_reference` | `ProductVendor` (0, default type `Vendor`); `ReferenceProduct` (1, `Reference Product`); `ProductCapability` (2, `Product Capability`) | None: the reference is not in the canonical model, which holds the instances it is built from |
-| `servicenow` | The CSDM classes, by `TYPE_REGISTRY` keys `ServiceNow_<resource type>_2`: `BusinessApplication`, `TechnologyProduct`, `BusinessServiceOffering`, `TechnicalServiceOffering` and each CI class (`cmdb_ci_business_capability`, `cmdb_ci_information_object`, `cmdb_ci_sdlc_component`, `cmdb_ci_service_discovered`, `cmdb_ci_service_auto`, `cmdb_ci_service_technical`, `cmdb_ci_service_business`, `cmdb_ci_vm_instance`, `cmdb_ci_server`, `cmdb_ci_linux_server`, `cmdb_ci_win_server`, `cmdb_ci_db_instance`, `cmdb_ci_storage_volume`, `cmdb_ci_appl`); with HAM or SAM on, `HardwareProductModel`, `HardwareAsset` (an asset that names no CI read in the run), `SoftwareEntitlement` and `SaaSSubscription` (ADR 0032) | Its own, from `SERVICENOW_CLASS_CSDM` |
+| `servicenow` | The CSDM classes, by `TYPE_REGISTRY` keys `ServiceNow_<resource type>_2`: `BusinessApplication`, `TechnologyProduct`, `BusinessServiceOffering`, `TechnicalServiceOffering` and each CI class (`cmdb_ci_business_capability`, `cmdb_ci_information_object`, `cmdb_ci_sdlc_component`, `cmdb_ci_service_discovered`, `cmdb_ci_service_auto`, `cmdb_ci_service_technical`, `cmdb_ci_service_business`, `cmdb_ci_vm_instance`, `cmdb_ci_server`, `cmdb_ci_linux_server`, `cmdb_ci_win_server`, `cmdb_ci_db_instance`, `cmdb_ci_storage_volume`, `cmdb_ci_appl`); with HAM or SAM on, `HardwareProductModel`, `HardwareAsset` (an asset that names no CI read in the run), `SoftwareEntitlement` and `SaaSSubscription` (ADR 0032); with the business architecture on, `ValueStream` and `ValueStreamStage` (ADR 0046) | Its own, from `SERVICENOW_CLASS_CSDM` |
 
 Every workspace that receives a tree also needs `ARDOQ_COMPONENT_TYPE_ID` and
 `ARDOQ_FALLBACK_COMPONENT_TYPE_ID` in its model, the `Contains` and `Connects`
@@ -681,6 +681,7 @@ write, for each workspace, the fields each component type should hold.
 | Software licences, SAM (ADR 0032) | `Installed_Software_Count`, `EOL_Software`, `Entitlement_ID`, `License_Number`, `License_Metric`, `License_Cost`, `Purchase_Date`, `Purchased_Rights`, `License_Compliance_Status`, `Unlicensed_Installs`, `True_Up_Cost`, `Reclamation_Savings`, `Subscription_Count`, `Shadow_AI_Candidate` (no licence key is read or written) |
 | Vulnerability Response, VR (ADR 0032) | `VR_Open_VIT_Count`, `VR_Critical_VIT_Count`, `VR_High_VIT_Count`, `VR_Max_Risk_Score`, `VR_Overdue_SLA_Count`, `VR_Deferred_VIT_Count`, `VR_Expired_Deferral_Count`, `VR_Open_Task_Count`, `VR_Remediation_Status`, `VR_Scanner_Sources` |
 | Placement and rotation (ADR 0033) | `Active_State`, `Hosting_Site`, `Hosting_Unit` on a resource; `Active_Sites`, `Active_Hosts`, `Last_Rotation_At`, `Rotation_Compliance_Status`, `Days_Since_Last_Rotation` on a Business Application and a declared software system, from the compliance view as the last canonical run left it. What of this is still to be verified on a live system is listed in Runbook 31 and ADR 0033 |
+| Business architecture (ADR 0046) | On a Business Capability: `Business_Capability_ID`, `Capability_Level` (`L1`, `L2`, `L3`), `Capability_Parent`, `Capability_Delivery_Model`, `Capability_Executing_Entities`, `Capability_Application_Count`, `Capability_Stage_Count`, `Capability_Value_Streams`. On a Value Stream: `Value_Stream_ID`, `Value_Stream_Trigger`, `Value_Stream_Value_Delivered`, `Value_Stream_Client_Segment`, `Value_Stream_Stage_Count`. On a Value Stream and each of its stages: `Value_Stream_Type`. On a Value Stream Stage: `Value_Stream_Stage_ID`, `Value_Stream`, `Stage_Sequence`, `Stage_Execution_Type`, `Stage_Participating_Entities`, `Stage_Capability_Count`. On all three: `Business_Description` |
 | Posture the sync works out | `Drift_Status`, `Drift_Summary`, `Dog_Tag_Status`, `AI_Governance_Posture`; with HAM or SAM, `Lifecycle_Posture`; with VR, `VR_Exposure_Posture` |
 
 The four posture fields are set by the sync on each run, from what the run itself
@@ -857,6 +858,37 @@ ORDER BY budget_variance DESC
 technology catalogue, decides Track 3 exceptions with the ARB chair, and
 produces the quarterly rationalisation pack (portfolio by TIME disposition, spend
 against budget per tower, conformance trend) for the CIO and CFO.
+
+**6. Business architecture (ADR 0046).** With
+`feature.servicenow_business_architecture.enabled` on, the `servicenow`
+workspace holds the capability map and the value streams as ServiceNow records
+them. Three views are built in Ardoq from the blueprint (UC-18):
+
+- **Business Capability Map**: Business Capability components, nested by the
+  `CONTAINS` relationship (a `Connects` reference from a capability to each
+  child) or grouped by `Capability_Parent`, with conditional formatting on
+  `Capability_Delivery_Model`: one colour for each value the instance uses,
+  for example `In-House`, `Joint Execution` and `Partner/JV Orchestrated`.
+  `Capability_Level` filters the map to `L1`, `L2` or `L3`.
+- **Value Stream to Capability**: from a Value Stream to its Value Stream
+  Stages, ordered by `Stage_Sequence`, and from each stage to the capabilities
+  that enable it. Format the stages by `Stage_Execution_Type` to see where a
+  stream is handed to a partner, and filter or group the streams and their
+  stages by `Value_Stream_Type` to set the streams a client starts apart from
+  those a regulator starts.
+- **Value Stream to Runtime**: the same path carried on, from a capability to
+  the Business Applications a CMDB relationship places under it, then over
+  `Supported by` to their Application Services and over `Discovered as` to the
+  infrastructure that runs them. It needs the two link flags of section 8.
+
+The report "Partner Dependent Capabilities and Stages" lists what another
+party delivers or shares: filter it to the delivery models and execution types
+that name a partner. "Business Capability Map" and "Value Stream Stages" are
+the tables behind the first two views, and a monthly broadcast goes to the
+owner of a capability whose `Capability_Application_Count` is 0. The Business
+Owner dashboard shows capabilities by delivery model, stages by execution
+type and streams and stages by stream type. The values of the delivery model,
+the execution type, the stream type and the client segment are the instance's own text; nothing in the sync fixes them.
 
 ### 4.2 Solution Architects (SA)
 
@@ -1499,6 +1531,7 @@ none of its entities. The SA closes the Scenario; nothing was merged by hand.
 | `feature.servicenow_ham.enabled` | Off | Reading Hardware Asset Management (assets, models, life cycles, contracts and hardware CI classes) through the ServiceNow connector, and UC-15's hardware checks (ADR 0032); confirm the table names on the instance first |
 | `feature.servicenow_sam.enabled` | Off | Reading Software Asset Management (software models, installs, entitlements, compliance results, reclamation and SaaS subscriptions), and UC-15's licence checks (ADR 0032); confirm the table names first |
 | `feature.servicenow_vr.enabled` | Off | Reading Vulnerability Response's vulnerable items, and those named of remediation tasks, application items and deferrals, and UC-16's checks (ADR 0032); confirm the table names first |
+| `feature.servicenow_business_architecture.enabled` | Off | Reading the capability hierarchy with each capability's delivery model, value streams and their stages through the ServiceNow connector, and UC-18's checks (ADR 0046); confirm the table and column names on the instance first (`SERVICENOW_BA_*`) |
 | `feature.aws_ai_discovery.enabled` | Off | Listing the three Bedrock resource types in the AWS connector |
 | `feature.ardoq_readiness_audit.enabled` | Off | The readiness check after every sync's pushes (ADR 0031); a failure is logged and the sync goes on |
 | `feature.canonical_data_model.enabled` | Off | The canonical model, metric views and exceptions |

@@ -2226,6 +2226,25 @@ were missing. The next run with ServiceNow restores them.
 (Runbook 29); the engine's audit follows the three flags. Each field is looked
 for only where its own product is on.
 
+**F. Business architecture (`feature.servicenow_business_architecture.enabled`, ADR 0046).**
+1. On the instance, confirm the capability table (`cmdb_ci_business_capability`)
+   and find the tables that hold value streams and their stages, the columns
+   that hold a capability's identifier, delivery model and executing entities,
+   and the relationship type from a stage to a capability. Only the capability
+   table is ServiceNow's own; the defaults of the rest are one instance's names.
+2. Set what differs: `SERVICENOW_BA_VALUE_STREAM_TABLE`,
+   `SERVICENOW_BA_STAGE_TABLE`, `SERVICENOW_BA_COLUMNS` (`field=column` pairs)
+   and `SERVICENOW_BA_ENABLES_RELATIONSHIP`, or the `ba*` parameters of
+   `sources.servicenow` in the bootstrap. Set a table to `none` where the
+   instance has none.
+3. Add `business` to `ardoq.readiness.servicenowProducts`, export the blueprint
+   and create the component types Value Stream and Value Stream Stage, the
+   fields, the three reports and the three viewpoints of UC-18 (Runbook 29).
+4. Turn the flag on in DEV and run a sync. A warning that a business
+   architecture table is "not on this instance" names a table to correct or to
+   set to `none`; the source does not fail for it. A capability with no
+   `Capability_Level` sits in a chain of parents that loops.
+
 **Rollback:** turn the flag off. The next sync reads none of that product's
 tables, and its components and fields are handled as for any source that stops
 supplying them: the deletion breaker and orphan ownership apply unchanged. The

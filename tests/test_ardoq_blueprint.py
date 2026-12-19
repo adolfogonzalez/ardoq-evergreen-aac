@@ -2,11 +2,17 @@
 tenant against it (ADR 0031)."""
 
 import ast
+import json
 import unittest
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Set, Tuple
 
-from ardoq_sync.architecture import ardoq_blueprint, ardoq_judgement, ardoq_use_cases
+from ardoq_sync.architecture import (
+    ardoq_blueprint,
+    ardoq_business_architecture,
+    ardoq_judgement,
+    ardoq_use_cases,
+)
 from ardoq_sync.architecture.ardoq_blueprint import (
     FIELD_TYPES,
     REFERENCE_TYPES,
@@ -66,6 +72,7 @@ from ardoq_sync.default_registries import (
     DEFAULT_ATTRIBUTE_REGISTRY,
     DEFAULT_TYPE_REGISTRY,
     PRODUCT_ATTRIBUTES,
+    PRODUCT_BUSINESS,
     PRODUCT_HAM,
     PRODUCT_ROTATION,
     PRODUCT_SAM,
@@ -83,6 +90,11 @@ FIELD_NAMES = set(DEFAULT_ATTRIBUTE_REGISTRY.values()) | set(MAPPER_FIELDS)
 ASSET_REPORT = "IT Asset Lifecycle"
 ROTATION_REPORT = "Workload Rotation Posture"
 EXPOSURE_REPORT = "Vulnerability Response Posture"
+BUSINESS_REPORTS = [
+    "Business Capability Map",
+    "Value Stream Stages",
+    "Partner Dependent Capabilities and Stages",
+]
 CI_FIELDS = {"Serial_Number", "FQDN", "IP_Address"}
 
 
@@ -128,10 +140,10 @@ def by_kind(checks: List[ReadinessCheck], kind: str) -> Dict[str, ReadinessCheck
 
 
 class CatalogueTest(unittest.TestCase):
-    def test_there_are_seventeen_use_cases_with_distinct_ids(self) -> None:
-        self.assertEqual(len(USE_CASES), 17)
-        self.assertEqual(list(USE_CASE_IDS), [f"UC-{n:02d}" for n in range(1, 18)])
-        self.assertEqual(len({use_case.name for use_case in USE_CASES}), 17)
+    def test_there_are_eighteen_use_cases_with_distinct_ids(self) -> None:
+        self.assertEqual(len(USE_CASES), 18)
+        self.assertEqual(list(USE_CASE_IDS), [f"UC-{n:02d}" for n in range(1, 19)])
+        self.assertEqual(len({use_case.name for use_case in USE_CASES}), 18)
 
     def test_each_use_case_is_rendered_in_the_setup_guide(self) -> None:
         guide = render_guide(build_blueprint(products=SERVICENOW_PRODUCTS))
@@ -193,12 +205,13 @@ class CatalogueTest(unittest.TestCase):
                 self.assertEqual(set(viewpoint.reference_types) - keys, set())
                 self.assertIn(viewpoint.use_case, USE_CASE_IDS)
 
-    def test_the_three_modules_import_nothing_of_the_engine(self) -> None:
+    def test_the_catalogue_modules_import_nothing_of_the_engine(self) -> None:
         allowed = {
             "json",
             "dataclasses",
             "typing",
             "ardoq_sync.architecture.ardoq_use_cases",
+            "ardoq_sync.architecture.ardoq_business_architecture",
             "ardoq_sync.architecture.ardoq_blueprint",
             "ardoq_sync.cmdb_first.attributes",
             "ardoq_sync.default_registries",
@@ -207,7 +220,12 @@ class CatalogueTest(unittest.TestCase):
             "ardoq_sync.sync.field_model",
             "ardoq_sync.utils.json_types",
         }
-        for module in (ardoq_use_cases, ardoq_blueprint, ardoq_judgement):
+        for module in (
+            ardoq_use_cases,
+            ardoq_blueprint,
+            ardoq_judgement,
+            ardoq_business_architecture,
+        ):
             tree = ast.parse(Path(str(module.__file__)).read_text(encoding="utf-8"))
             imported: Set[str] = set()
             for node in ast.walk(tree):
@@ -698,12 +716,17 @@ class ProductTest(unittest.TestCase):
 
     def test_each_product_adds_only_its_own_types_fields_and_report(self) -> None:
         reports = {
-            PRODUCT_HAM: ASSET_REPORT,
-            PRODUCT_SAM: ASSET_REPORT,
-            PRODUCT_VR: EXPOSURE_REPORT,
-            PRODUCT_ROTATION: ROTATION_REPORT,
+            PRODUCT_HAM: [ASSET_REPORT],
+            PRODUCT_SAM: [ASSET_REPORT],
+            PRODUCT_VR: [EXPOSURE_REPORT],
+            PRODUCT_ROTATION: [ROTATION_REPORT],
+            PRODUCT_BUSINESS: BUSINESS_REPORTS,
         }
-        added_use_case = {PRODUCT_VR: "UC-16", PRODUCT_ROTATION: "UC-17"}
+        added_use_case = {
+            PRODUCT_VR: "UC-16",
+            PRODUCT_ROTATION: "UC-17",
+            PRODUCT_BUSINESS: "UC-18",
+        }
         for product in SERVICENOW_PRODUCTS:
             if product == PRODUCT_CMDB:
                 # Two reports under a use case that is always wanted, and no use
@@ -726,18 +749,71 @@ class ProductTest(unittest.TestCase):
                 self.assertTrue(added_fields)
                 self.assertLessEqual(added_fields, owned_fields(product))
                 added_reports = set(expected_report_names((product,))) - set(EXPECTED_REPORT_NAMES)
-                self.assertEqual(added_reports, {reports[product]})
+                self.assertEqual(added_reports, set(reports[product]))
                 blueprint = build_blueprint(products=(product,))
                 listed = [report["name"] for report in blueprint["reports"]]
-                self.assertEqual(listed, [*EXPECTED_REPORT_NAMES, reports[product]])
+                self.assertEqual(listed, [*EXPECTED_REPORT_NAMES, *reports[product]])
                 entries = {entry["id"]: entry for entry in blueprint["useCases"]}
                 added = added_use_case.get(product, "UC-15")
                 self.assertEqual(set(entries) - set(USE_CASE_IDS[:14]), {added})
-                self.assertEqual(entries[added]["reports"], [reports[product]])
+                self.assertEqual(entries[added]["reports"], reports[product])
                 self.assertIn(product, entries[added]["products"])
                 # A broadcast is listed only with its use case (ADR 0033).
                 broadcasts = {b["useCase"] for b in blueprint["broadcasts"]}
                 self.assertEqual("UC-17" in broadcasts, product == PRODUCT_ROTATION)
+                self.assertEqual("UC-18" in broadcasts, product == PRODUCT_BUSINESS)
+
+    def test_a_blueprint_names_nothing_it_does_not_hold(self) -> None:
+        # Whatever products are on or off, every list below the workspaces names
+        # only a use case that is included, a field of its own workspace and a
+        # component type some workspace has.
+        product_sets = [(), SERVICENOW_PRODUCTS, *((product,) for product in SERVICENOW_PRODUCTS)]
+        for products in product_sets:
+            blueprint = build_blueprint(products=products)
+            included = {entry["id"] for entry in blueprint["useCases"]}
+            workspaces = blueprint["workspaces"]
+            held = {
+                role: {f["name"] for f in w["fields"]} | set(w["surveyFields"])
+                for role, w in workspaces.items()
+            }
+            types = {name for w in workspaces.values() for name in w["componentTypes"]}
+            with self.subTest(products=products):
+                for viewpoint in blueprint["viewpoints"]:
+                    self.assertIn(viewpoint["useCase"], included)
+                    self.assertLessEqual(set(viewpoint["componentTypes"]), types)
+                for broadcast in blueprint["broadcasts"]:
+                    self.assertIn(broadcast["useCase"], included)
+                    self.assertIn(broadcast["filter"]["field"], held[broadcast["workspace"]])
+                for survey in blueprint["surveys"]:
+                    self.assertIn(survey["useCase"], included)
+                for dashboard in blueprint["dashboards"]:
+                    self.assertLessEqual(set(dashboard["useCases"]), included)
+                    self.assertTrue(dashboard["useCases"])
+                    for widget in dashboard["widgets"]:
+                        self.assertIn(widget["field"], held[widget["workspace"]])
+
+    def test_the_business_product_off_leaves_the_blueprint_as_it_was(self) -> None:
+        bare = build_blueprint()
+        self.assertNotIn("UC-18", json.dumps(bare))
+        for name in ("Value Stream", "Capability_Delivery_Model", "Value_Stream_Type"):
+            self.assertNotIn(name, json.dumps(bare))
+        full = build_blueprint(products=(PRODUCT_BUSINESS,))
+        self.assertEqual(
+            [v for v in full["viewpoints"] if v["useCase"] != "UC-18"], bare["viewpoints"]
+        )
+        self.assertEqual(len(full["viewpoints"]) - len(bare["viewpoints"]), 3)
+        owner = {d["name"]: d for d in full["dashboards"]}
+        plain = {d["name"]: d for d in bare["dashboards"]}
+        self.assertEqual(set(owner), set(plain))
+        added = [
+            widget["field"]
+            for name, dashboard in owner.items()
+            for widget in dashboard["widgets"]
+            if widget not in plain[name]["widgets"]
+        ]
+        self.assertEqual(
+            added, ["Capability_Delivery_Model", "Stage_Execution_Type", "Value_Stream_Type"]
+        )
 
     def test_rotation_leaves_the_survey_and_the_other_use_cases_alone(self) -> None:
         # ADR 0033: DR_Plan_Verified stays a person's answer under UC-14.

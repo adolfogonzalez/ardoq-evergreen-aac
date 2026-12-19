@@ -218,7 +218,7 @@ class TestReadinessParameters(BootstrapCase):
             {"servicenowProducts": ["itam"]},
             {"servicenowProducts": "ham"},
             {"servicenowProducts": ["HAM"]},
-            {"servicenowProducts": ["ham", "sam", "vr", "rotation", "cmdb", "ham"]},
+            {"servicenowProducts": ["ham", "sam", "vr", "rotation", "cmdb", "business", "ham"]},
         ):
             with self.subTest(readiness=readiness):
                 with self.assertRaises(bootstrap.ParameterError):

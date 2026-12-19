@@ -1,7 +1,9 @@
 """ServiceNow CMDB through the Table API: Business Applications, Technology Products,
 the CSDM services and discovered infrastructure, their relationships and dog-tags,
 and optionally the Apptio or Cloudability TBM cost rows (ADR 0022, ADR 0023). With
-its feature flag on, the AI Control Tower tables are read too (ADR 0030).
+its feature flag on, the AI Control Tower tables are read too (ADR 0030), and with
+its own flag the business architecture: capabilities with their hierarchy, value
+streams and their stages (ADR 0046).
 
 Every table is read whole or the source fails (ADR 0016): a page that is not 200,
 is not a ``result`` array or redirects fails the run's ServiceNow source, and so
@@ -36,6 +38,7 @@ from ardoq_sync.connectors.servicenow_ai import (
     link_ai_records,
     read_ai_control_tower,
 )
+from ardoq_sync.connectors.servicenow_business import read_business_architecture
 from ardoq_sync.connectors.servicenow_ham import read_hardware_assets
 from ardoq_sync.connectors.servicenow_licensing import read_licence_position
 from ardoq_sync.connectors.servicenow_records import (
@@ -53,6 +56,7 @@ from ardoq_sync.connectors.servicenow_records import (
     RELATIONSHIP_FIELDS,
     RELATIONSHIP_TYPES,
     TECH_PRODUCT_FIELDS,
+    MissingTableError,
     business_app_fields,
     ci_fields,
     ci_resource_type,
@@ -62,6 +66,7 @@ from ardoq_sync.connectors.servicenow_records import (
     finops_row,
     is_derived_cost,
     key_value_tags,
+    names_missing_table,
     product_technologies,
     record_node_id,
     relationship,
@@ -86,6 +91,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_SERVICENOW,
     FF_FEATURE_CMDB_FIRST,
     FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER,
+    FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
     FF_FEATURE_SERVICENOW_HAM,
     FF_FEATURE_SERVICENOW_SAM,
     FF_FEATURE_SERVICENOW_VR,
@@ -290,7 +296,8 @@ class ServiceNowConnector(SourceConnector):
             try:
                 response = self._get(url, params)
                 if response.status_code != 200:
-                    raise APIError(
+                    missing = names_missing_table(response.status_code, response.text)
+                    raise (MissingTableError if missing else APIError)(
                         f"ServiceNow Fetch Failed: {sanitize_for_log(table, 80)} answered "
                         f"status {response.status_code}."
                     )
@@ -379,6 +386,17 @@ class ServiceNowConnector(SourceConnector):
         ]
         if inventory is not None:
             self.last_relationships.extend(link_ai_records(inventory, records))
+        if self._is_on(FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE):
+            # Off, no request and no record differs (ADR 0046).
+            business = read_business_architecture(
+                self.read_table,
+                self.tables.business,
+                self.tables.relationships,
+                records,
+                self.last_relationships,
+            )
+            records.extend(business.records)
+            self.last_relationships.extend(business.links)
         derived = self._read_products(records, inventory)
         self.finops_read = bool(self.tables.tbm_costs) or derived is not None
         self.last_finops_records = [
@@ -608,7 +626,8 @@ class ServiceNowConnector(SourceConnector):
                 else None
             ),
             extra_fields=fields,
-            connections=[record_node_id(child) for child, _ in related],
+            # Two kinds of relationship to one record are still one connection.
+            connections=list(dict.fromkeys(record_node_id(child) for child, _ in related)),
             technologies=(
                 product_technologies(fields)
                 if resource_type == TECHNOLOGY_PRODUCT_TYPE

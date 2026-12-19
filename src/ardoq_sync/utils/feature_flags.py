@@ -80,6 +80,10 @@ FF_FEATURE_AWS_AI_DISCOVERY = "feature.aws_ai_discovery.enabled"
 FF_FEATURE_SERVICENOW_HAM = "feature.servicenow_ham.enabled"
 FF_FEATURE_SERVICENOW_SAM = "feature.servicenow_sam.enabled"
 FF_FEATURE_SERVICENOW_VR = "feature.servicenow_vr.enabled"
+# Business capabilities with their hierarchy and delivery model, value streams and
+# their stages (ADR 0046). Off, no request differs; a table the instance lacks is
+# reported and not read.
+FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE = "feature.servicenow_business_architecture.enabled"
 # Where each workload is active, and the placement and rotation ledgers built from it
 # (ADR 0033). Off, no connector reads a state and no tree changes.
 FF_FEATURE_SITE_ROTATION_ATTESTATION = "feature.site_rotation_attestation.enabled"

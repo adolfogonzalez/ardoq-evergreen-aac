@@ -188,6 +188,48 @@ class ServiceNowVrTables(NamedTuple):
     exceptions: Tuple[str, ...] = ()
 
 
+class ServiceNowBusinessTables(NamedTuple):
+    """The business architecture tables and columns (ADR 0046). ServiceNow ships
+    the capability table; value streams, their stages and the columns that say how
+    a capability is delivered are an instance's own, so each name is a setting and
+    these defaults are one instance's. A table set to ``none`` is not read."""
+
+    capabilities: Optional[str] = "cmdb_ci_business_capability"
+    value_streams: Optional[str] = "u_cmdb_ci_value_stream"
+    stages: Optional[str] = "u_cmdb_ci_value_stream_stage"
+    # The cmdb_rel_type name from a stage (parent) to a capability (child).
+    enables: str = "Enabled by::Enables"
+    capability_id: str = "correlation_id"
+    capability_parent: str = "parent"
+    delivery_model: str = "u_delivery_model"
+    executing_entities: str = "u_executing_entities"
+    value_stream_id: str = "correlation_id"
+    trigger_event: str = "u_trigger_event"
+    value_delivered: str = "u_value_delivered"
+    client_segment: str = "u_client_segment"
+    # What starts a stream: a client or a regulator.
+    stream_type: str = "u_stream_type"
+    stage_id: str = "correlation_id"
+    stage_value_stream: str = "u_value_stream"
+    stage_sequence: str = "u_sequence"
+    execution_type: str = "u_execution_type"
+    participating_entities: str = "u_participating_entities"
+
+
+# The fields of ServiceNowBusinessTables that name a column; SERVICENOW_BA_COLUMNS
+# renames any of them as ``field=column``.
+SERVICENOW_BUSINESS_COLUMNS: Tuple[str, ...] = tuple(
+    name
+    for name in ServiceNowBusinessTables._fields
+    if name not in ("capabilities", "value_streams", "stages", "enables")
+)
+_SERVICENOW_COLUMN = re.compile(r"^[a-z][a-z0-9_]{0,79}$")
+# Placed in a query, so it may hold letters and single spaces only around its "::".
+_WORDS = r"[A-Za-z]+(?: [A-Za-z]+){0,5}"
+_SERVICENOW_RELATIONSHIP_NAME = re.compile(rf"^{_WORDS}::{_WORDS}$")
+MAX_SERVICENOW_RELATIONSHIP_NAME = 80
+
+
 class ServiceNowTables(NamedTuple):
     """The ServiceNow tables the connector reads; the TBM cost table is optional,
     and so is the table linking an AI digital asset to its CIs. The currency is
@@ -207,6 +249,7 @@ class ServiceNowTables(NamedTuple):
     sam: ServiceNowSamTables = ServiceNowSamTables()
     vr: ServiceNowVrTables = ServiceNowVrTables()
     asset_cost_currency: Optional[str] = None
+    business: ServiceNowBusinessTables = ServiceNowBusinessTables()
 
 
 def _servicenow_table(raw: Optional[str], key: str) -> Optional[str]:
@@ -332,6 +375,49 @@ def _servicenow_vr_tables(source: SettingsSource) -> ServiceNowVrTables:
     )
 
 
+def _servicenow_business_columns(source: SettingsSource) -> Dict[str, str]:
+    """The columns SERVICENOW_BA_COLUMNS renames, as ``field=column`` pairs."""
+    key = "SERVICENOW_BA_COLUMNS"
+    raw = source.get_secret(key)
+    columns: Dict[str, str] = {}
+    for item in (raw or "").split(","):
+        if not item.strip():
+            continue
+        name, _, column = item.strip().partition("=")
+        if name not in SERVICENOW_BUSINESS_COLUMNS or name in columns:
+            raise ConfigurationError(
+                f"{key} takes field=column pairs, each field once, of: "
+                f"{', '.join(SERVICENOW_BUSINESS_COLUMNS)}."
+            )
+        if not _SERVICENOW_COLUMN.fullmatch(column):
+            raise ConfigurationError(f"{key} must name ServiceNow columns.")
+        columns[name] = column
+    return columns
+
+
+def _servicenow_business_tables(source: SettingsSource) -> ServiceNowBusinessTables:
+    defaults = ServiceNowBusinessTables()
+    key = "SERVICENOW_BA_ENABLES_RELATIONSHIP"
+    enables = (source.get_secret(key) or "").strip() or defaults.enables
+    if len(enables) > MAX_SERVICENOW_RELATIONSHIP_NAME or not (
+        _SERVICENOW_RELATIONSHIP_NAME.fullmatch(enables)
+    ):
+        raise ConfigurationError(
+            f"{key} must be a relationship type name, such as {defaults.enables}."
+        )
+    return ServiceNowBusinessTables(
+        capabilities=_servicenow_layer_table(
+            source, "SERVICENOW_BA_CAPABILITY_TABLE", defaults.capabilities
+        ),
+        value_streams=_servicenow_layer_table(
+            source, "SERVICENOW_BA_VALUE_STREAM_TABLE", defaults.value_streams
+        ),
+        stages=_servicenow_layer_table(source, "SERVICENOW_BA_STAGE_TABLE", defaults.stages),
+        enables=enables,
+        **_servicenow_business_columns(source),
+    )
+
+
 def servicenow_tables(source: SettingsSource) -> ServiceNowTables:
     """The ServiceNow tables ``source`` names, each defaulted when unset; an unsafe
     name raises ConfigurationError."""
@@ -384,6 +470,7 @@ def servicenow_tables(source: SettingsSource) -> ServiceNowTables:
         ham=_servicenow_ham_tables(source),
         sam=_servicenow_sam_tables(source),
         vr=_servicenow_vr_tables(source),
+        business=_servicenow_business_tables(source),
         asset_cost_currency=_asset_cost_currency(source),
         **named,
     )

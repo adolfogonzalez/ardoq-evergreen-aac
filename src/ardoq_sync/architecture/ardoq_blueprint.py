@@ -24,6 +24,9 @@ from typing import (
     Tuple,
 )
 
+from ardoq_sync.architecture.ardoq_business_architecture import (
+    FIELD_TYPES as BUSINESS_FIELD_TYPES,
+)
 from ardoq_sync.architecture.ardoq_use_cases import (
     AUDIENCE_FIELD,
     BROADCASTS,
@@ -516,6 +519,7 @@ _FIELD_TYPE: Mapping[str, str] = {
     "Lifecycle_Posture": "List",
     "VR_Remediation_Status": "List",
     "VR_Exposure_Posture": "List",
+    **BUSINESS_FIELD_TYPES,
 }
 
 
@@ -695,6 +699,14 @@ def build_blueprint(
             kept[name_key(name)] for name in use_case.reports if name_key(name) in kept
         ]
         use_cases.append(entry)
+    # What is listed below the workspaces may name only what they hold: a use
+    # case that is included and a field of the widget's own workspace. A product
+    # that is off then leaves no trace, whichever list it added to.
+    included = {entry["id"] for entry in use_cases}
+    held = {
+        role: {field["name"] for field in workspace["fields"]} | set(workspace["surveyFields"])
+        for role, workspace in workspaces.items()
+    }
     return {
         "version": BLUEPRINT_VERSION,
         "useCases": use_cases,
@@ -724,8 +736,7 @@ def build_blueprint(
                 "cadence": broadcast.cadence,
             }
             for broadcast in BROADCASTS
-            if broadcast.use_case in {entry["id"] for entry in use_cases}
-            and broadcast.field not in gated_fields
+            if broadcast.use_case in included and broadcast.field not in gated_fields
         ],
         "viewpoints": [
             {
@@ -735,17 +746,18 @@ def build_blueprint(
                 "referenceTypes": list(viewpoint.reference_types),
             }
             for viewpoint in VIEWPOINTS
-            if wanted(viewpoint.products, products)
+            if wanted(viewpoint.products, products) and viewpoint.use_case in included
         ],
         "dashboards": [
             {
                 "name": dashboard.name,
                 "audience": dashboard.audience,
-                "useCases": list(dashboard.use_cases),
+                "useCases": [name for name in dashboard.use_cases if name in included],
                 "widgets": [
                     {"workspace": widget.workspace, "field": widget.field, "chart": widget.chart}
                     for widget in dashboard.widgets
                     if widget.field not in gated_fields
+                    and widget.field in held.get(widget.workspace, ())
                 ],
             }
             for dashboard in DASHBOARDS

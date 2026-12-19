@@ -42,6 +42,8 @@ from ardoq_sync.csdm import (
     SOFTWARE_ENTITLEMENT_TYPE,
     TECHNICAL_OFFERING_TYPE,
     TECHNOLOGY_PRODUCT_TYPE,
+    VALUE_STREAM_STAGE_TYPE,
+    VALUE_STREAM_TYPE,
 )
 from ardoq_sync.models import ARCHITECTURE_METADATA_TYPES
 
@@ -89,6 +91,9 @@ HARDWARE_PRODUCT_MODEL = "HARDWARE_PRODUCT_MODEL"
 HARDWARE_ASSET = "HARDWARE_ASSET"
 SOFTWARE_ENTITLEMENT = "SOFTWARE_ENTITLEMENT"
 SAAS_SUBSCRIPTION = "SAAS_SUBSCRIPTION"
+# The business architecture records of ServiceNow (ADR 0046).
+VALUE_STREAM = "VALUE_STREAM"
+VALUE_STREAM_STAGE = "VALUE_STREAM_STAGE"
 # Lucidchart documents, pages and the shapes on them that declare no C4 level.
 DIAGRAM = "DIAGRAM"
 DIAGRAM_PAGE = "DIAGRAM_PAGE"
@@ -131,6 +136,8 @@ SERVICENOW_TYPE_CLASSES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     (HARDWARE_ASSET, (HARDWARE_ASSET_TYPE.lower(),)),
     (SOFTWARE_ENTITLEMENT, (SOFTWARE_ENTITLEMENT_TYPE.lower(),)),
     (SAAS_SUBSCRIPTION, (SAAS_SUBSCRIPTION_TYPE.lower(),)),
+    (VALUE_STREAM, (VALUE_STREAM_TYPE.lower(),)),
+    (VALUE_STREAM_STAGE, (VALUE_STREAM_STAGE_TYPE.lower(),)),
     (BUSINESS_CAPABILITY, ("cmdb_ci_business_capability",)),
     (INFORMATION_OBJECT, ("cmdb_ci_information_object",)),
     (SDLC_COMPONENT, ("cmdb_ci_sdlc_component",)),

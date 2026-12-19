@@ -83,6 +83,8 @@ from ardoq_sync.csdm import (
     TECHNICAL_SERVICE,
     TECHNICAL_SERVICE_OFFERING,
     TECHNOLOGY_PRODUCT_MODEL,
+    VALUE_STREAM,
+    VALUE_STREAM_STAGE,
 )
 from ardoq_sync.models import C4Level
 from ardoq_sync.store.uc_semantics import MetricView, Relation, checked_name
@@ -165,6 +167,8 @@ CSDM_SYNONYMS: Mapping[str, Tuple[str, ...]] = {
     HARDWARE_ASSET: ("hardware asset", "physical asset"),
     SOFTWARE_ENTITLEMENT: ("software entitlement", "software licence", "license entitlement"),
     SAAS_SUBSCRIPTION: ("SaaS subscription", "software subscription"),
+    VALUE_STREAM: ("value stream", "end-to-end value stream"),
+    VALUE_STREAM_STAGE: ("value stream stage", "value stage"),
 }
 CSDM_DOMAIN_SYNONYMS: Mapping[str, Tuple[str, ...]] = {
     "Foundation": ("foundation data",),

@@ -238,11 +238,11 @@ _SOURCES = ("sources",)
 _DISPLAY_NAME = re.compile(r"^[^,\x00-\x1f\x7f]{1,255}$")
 _DISPLAY_NAME_TEXT = "a name of at most 255 characters"
 MAX_EXPECTED_REPORTS = 100
-# The ServiceNow products of ADR 0032, the rotation attestation of ADR 0033 and
-# the CMDB as the system of record of ADR 0045, as ardoq_sync.default_registries
-# names them.
-_SERVICENOW_PRODUCT = re.compile(r"^(ham|sam|vr|rotation|cmdb)$")
-MAX_SERVICENOW_PRODUCTS = 5
+# The ServiceNow products of ADR 0032, the rotation attestation of ADR 0033, the
+# CMDB as the system of record of ADR 0045 and the business architecture of ADR
+# 0048, as ardoq_sync.default_registries names them.
+_SERVICENOW_PRODUCT = re.compile(r"^(ham|sam|vr|rotation|cmdb|business)$")
+MAX_SERVICENOW_PRODUCTS = 6
 _WORKSPACE_ID_TEXT = "1-128 letters, digits, '-' or '_'"
 
 # The environment, Azure and Ardoq fields and the registries, in wizard order.
@@ -522,8 +522,13 @@ PLATFORM_FIELDS: Tuple[Field, ...] = (
     Field(
         "readiness",
         ("ardoq", "readiness", "servicenowProducts"),
-        "Products whose flags are on: ham, sam, vr, rotation, cmdb (comma-separated; blank: none)",
-        id_list(_SERVICENOW_PRODUCT, "ham, sam, vr, rotation or cmdb", MAX_SERVICENOW_PRODUCTS),
+        "Products whose flags are on: ham, sam, vr, rotation, cmdb, business (comma-separated; "
+        "blank: none)",
+        id_list(
+            _SERVICENOW_PRODUCT,
+            "ham, sam, vr, rotation, cmdb or business",
+            MAX_SERVICENOW_PRODUCTS,
+        ),
         False,
         kind="list",
     ),

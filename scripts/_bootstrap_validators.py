@@ -97,6 +97,33 @@ _SERVICENOW_TABLE = re.compile(r"^[a-z][a-z0-9_]{0,79}$")
 # The words that mark a subscribed product as an AI product, and an ISO 4217 code.
 _SERVICENOW_AI_KEYWORD = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 -]{1,39}$")
 _CURRENCY_CODE = re.compile(r"^[A-Z]{3}$")
+# A business architecture column renamed as field=column, and the name of the
+# relationship type from a stage to a capability (ADR 0046), as the engine reads them.
+_SERVICENOW_BA_COLUMN = re.compile(r"^[a-z][a-z_]{0,39}=[a-z][a-z0-9_]{0,79}$")
+# The fields of the engine's ServiceNowBusinessTables that name a column. The
+# engine refuses any other name, and a name given twice, when its settings load,
+# which stops every source; so the bootstrap refuses them first.
+SERVICENOW_BA_COLUMN_FIELDS: Tuple[str, ...] = (
+    "capability_id",
+    "capability_parent",
+    "delivery_model",
+    "executing_entities",
+    "value_stream_id",
+    "trigger_event",
+    "value_delivered",
+    "client_segment",
+    "stream_type",
+    "stage_id",
+    "stage_value_stream",
+    "stage_sequence",
+    "execution_type",
+    "participating_entities",
+)
+MAX_SERVICENOW_BA_COLUMNS = len(SERVICENOW_BA_COLUMN_FIELDS)
+_RELATIONSHIP_WORDS = r"[A-Za-z]+(?: [A-Za-z]+){0,5}"
+_SERVICENOW_RELATIONSHIP_NAME = re.compile(
+    rf"^(?=.{{1,80}}$){_RELATIONSHIP_WORDS}::{_RELATIONSHIP_WORDS}$"
+)
 # A canonical schema may start with a digit (01_bronze_raw), but not be only digits.
 _CANONICAL_SCHEMA = re.compile(r"^(?![0-9]+$)[a-z0-9_]{1,255}$")
 _WAREHOUSE_ID = re.compile(r"^[A-Za-z0-9]{1,64}$")
@@ -671,6 +698,27 @@ def id_list(regex: "re.Pattern[str]", description: str, maximum: int) -> Check:
         return list(dict.fromkeys(items))
 
     return check
+
+
+def servicenow_ba_columns(value: Any, where: str) -> List[str]:
+    """``field=column`` pairs that rename a business architecture column: each
+    field one of ``SERVICENOW_BA_COLUMN_FIELDS`` and named once, as the engine
+    requires (ADR 0046)."""
+    items: List[str] = id_list(
+        _SERVICENOW_BA_COLUMN, "a field=column pair", MAX_SERVICENOW_BA_COLUMNS
+    )(value, where)
+    seen: List[str] = []
+    for item in items:
+        name = item.partition("=")[0]
+        if name not in SERVICENOW_BA_COLUMN_FIELDS:
+            raise ParameterError(
+                f"{where} names the field {name}; it must be one of "
+                f"{', '.join(SERVICENOW_BA_COLUMN_FIELDS)}."
+            )
+        if name in seen:
+            raise ParameterError(f"{where} names the field {name} more than once.")
+        seen.append(name)
+    return items
 
 
 def tags(value: Any, where: str) -> Dict[str, str]:

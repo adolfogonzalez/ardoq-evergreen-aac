@@ -48,6 +48,10 @@ HARDWARE_PRODUCT_MODEL = "Hardware Product Model"
 HARDWARE_ASSET = "Hardware Asset"
 SOFTWARE_ENTITLEMENT = "Software Entitlement"
 SAAS_SUBSCRIPTION = "SaaS Subscription"
+# Business architecture records (ADR 0046): what a business does end to end for a
+# client, and the steps it does it in. Capabilities are a CSDM class already.
+VALUE_STREAM = "Value Stream"
+VALUE_STREAM_STAGE = "Value Stream Stage"
 
 # What the asset and vulnerability records of ServiceNow say of an entity
 # (ADR 0032). Here, not with the readers: the canonical model and the read-only
@@ -87,6 +91,8 @@ CSDM_CLASS_DOMAINS: Mapping[str, str] = MappingProxyType(
         BUSINESS_CAPABILITY: DESIGN_AND_PLANNING,
         BUSINESS_APPLICATION: DESIGN_AND_PLANNING,
         INFORMATION_OBJECT: DESIGN_AND_PLANNING,
+        VALUE_STREAM: DESIGN_AND_PLANNING,
+        VALUE_STREAM_STAGE: DESIGN_AND_PLANNING,
         SDLC_COMPONENT: BUILD_AND_INTEGRATION,
         AI_DIGITAL_ASSET: BUILD_AND_INTEGRATION,
         SOFTWARE_ENTITLEMENT: BUILD_AND_INTEGRATION,
@@ -116,6 +122,14 @@ HARDWARE_PRODUCT_MODEL_TYPE = "HardwareProductModel"
 HARDWARE_ASSET_TYPE = "HardwareAsset"
 SOFTWARE_ENTITLEMENT_TYPE = "SoftwareEntitlement"
 SAAS_SUBSCRIPTION_TYPE = "SaaSSubscription"
+VALUE_STREAM_TYPE = "ValueStream"
+VALUE_STREAM_STAGE_TYPE = "ValueStreamStage"
+BUSINESS_CAPABILITY_CLASS = "cmdb_ci_business_capability"
+# The records only the business architecture read adds to a tree.
+BUSINESS_ARCHITECTURE_RESOURCE_TYPES: Tuple[str, ...] = (
+    VALUE_STREAM_TYPE,
+    VALUE_STREAM_STAGE_TYPE,
+)
 # The records only Hardware or Software Asset Management adds to a tree.
 ASSET_RESOURCE_TYPES: Tuple[str, ...] = (
     HARDWARE_PRODUCT_MODEL_TYPE,
@@ -147,9 +161,11 @@ SERVICENOW_CLASS_CSDM: Mapping[str, str] = MappingProxyType(
         HARDWARE_ASSET_TYPE.lower(): HARDWARE_ASSET,
         SOFTWARE_ENTITLEMENT_TYPE.lower(): SOFTWARE_ENTITLEMENT,
         SAAS_SUBSCRIPTION_TYPE.lower(): SAAS_SUBSCRIPTION,
+        VALUE_STREAM_TYPE.lower(): VALUE_STREAM,
+        VALUE_STREAM_STAGE_TYPE.lower(): VALUE_STREAM_STAGE,
         AI_FUNCTION_CLASS: AI_FUNCTION,
         AI_APPLICATION_CLASS: AI_APPLICATION,
-        "cmdb_ci_business_capability": BUSINESS_CAPABILITY,
+        BUSINESS_CAPABILITY_CLASS: BUSINESS_CAPABILITY,
         "cmdb_ci_information_object": INFORMATION_OBJECT,
         "cmdb_ci_sdlc_component": SDLC_COMPONENT,
         "cmdb_ci_service_discovered": APPLICATION_SERVICE,
@@ -170,6 +186,7 @@ SERVICENOW_RESOURCE_TYPES: Tuple[str, ...] = (
     AI_PRODUCT_MODEL_TYPE,
     AI_DIGITAL_ASSET_TYPE,
     *ASSET_RESOURCE_TYPES,
+    *BUSINESS_ARCHITECTURE_RESOURCE_TYPES,
     *(name for name in SERVICENOW_CLASS_CSDM if name.startswith("cmdb_ci_")),
 )
 

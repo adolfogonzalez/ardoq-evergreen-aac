@@ -30,6 +30,8 @@ from ardoq_sync.csdm import (
     SERVICENOW_RESOURCE_TYPES,
     SOFTWARE_ENTITLEMENT,
     TECHNOLOGY_PRODUCT_TYPE,
+    VALUE_STREAM,
+    VALUE_STREAM_STAGE,
     servicenow_csdm_class,
 )
 from ardoq_sync.declared_sources.definition import packaged_definitions
@@ -471,12 +473,15 @@ PRODUCT_VR = "vr"
 PRODUCT_ROTATION = "rotation"
 # The CMDB as the system of record (ADR 0045) is switched on like a product too:
 # with it off the sync neither needs nor owns its fields.
+# So is the business architecture read (ADR 0046).
+PRODUCT_BUSINESS = "business"
 SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     PRODUCT_HAM,
     PRODUCT_SAM,
     PRODUCT_VR,
     PRODUCT_ROTATION,
     PRODUCT_CMDB,
+    PRODUCT_BUSINESS,
 )
 
 _HAM_ATTRIBUTES: Dict[str, str] = {
@@ -531,6 +536,32 @@ _ROTATION_ATTRIBUTES: Dict[str, str] = {
     HOSTING_UNIT: "Hosting_Unit",
     **{name: "_".join(part.capitalize() for part in name.split("_")) for name in ROTATION_POSTURE},
 }
+# What ServiceNow says of a business capability, a value stream and a stage of
+# one (ADR 0046), as the business architecture read stamps them.
+_BUSINESS_ARCHITECTURE_ATTRIBUTES: Dict[str, str] = {
+    "business_capability_id": "Business_Capability_ID",
+    "capability_level": "Capability_Level",
+    "capability_parent": "Capability_Parent",
+    "capability_delivery_model": "Capability_Delivery_Model",
+    "capability_executing_entities": "Capability_Executing_Entities",
+    "capability_application_count": "Capability_Application_Count",
+    "capability_stage_count": "Capability_Stage_Count",
+    "capability_value_streams": "Capability_Value_Streams",
+    "value_stream_id": "Value_Stream_ID",
+    "value_stream_trigger": "Value_Stream_Trigger",
+    "value_stream_value_delivered": "Value_Stream_Value_Delivered",
+    "value_stream_client_segment": "Value_Stream_Client_Segment",
+    "value_stream_type": "Value_Stream_Type",
+    "value_stream_stage_count": "Value_Stream_Stage_Count",
+    "value_stream_stage_id": "Value_Stream_Stage_ID",
+    "value_stream_name": "Value_Stream",
+    "stage_sequence": "Stage_Sequence",
+    "stage_execution_type": "Stage_Execution_Type",
+    "stage_participating_entities": "Stage_Participating_Entities",
+    "stage_capability_count": "Stage_Capability_Count",
+    "business_description": "Business_Description",
+}
+BUSINESS_ARCHITECTURE_ATTRIBUTES: Tuple[str, ...] = tuple(_BUSINESS_ARCHITECTURE_ATTRIBUTES)
 # The products that need each attribute's field; one of them on is enough.
 PRODUCT_ATTRIBUTES: Mapping[str, Tuple[str, ...]] = {
     **{name: (PRODUCT_HAM,) for name in _HAM_ATTRIBUTES},
@@ -539,6 +570,7 @@ PRODUCT_ATTRIBUTES: Mapping[str, Tuple[str, ...]] = {
     **{name: (PRODUCT_VR,) for name in _VR_ATTRIBUTES},
     **{name: (PRODUCT_ROTATION,) for name in _ROTATION_ATTRIBUTES},
     **{name: (PRODUCT_CMDB,) for name in CMDB_FIRST_FIELDS},
+    **{name: (PRODUCT_BUSINESS,) for name in _BUSINESS_ARCHITECTURE_ATTRIBUTES},
 }
 # The component types only a product's records take.
 PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
@@ -547,6 +579,7 @@ PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
     PRODUCT_VR: (),
     PRODUCT_ROTATION: (),
     PRODUCT_CMDB: (),
+    PRODUCT_BUSINESS: (VALUE_STREAM, VALUE_STREAM_STAGE),
 }
 # What the product reference says of a product and of a capability, and the
 # capabilities an instance uses (ADR 0037).
@@ -654,6 +687,7 @@ DEFAULT_ATTRIBUTE_REGISTRY: Dict[str, str] = {
     **_SAM_ATTRIBUTES,
     **_VR_ATTRIBUTES,
     **_ROTATION_ATTRIBUTES,
+    **_BUSINESS_ARCHITECTURE_ATTRIBUTES,
     **_PRODUCT_REFERENCE_ATTRIBUTES,
     **_TERRAFORM_ATTRIBUTES,
     **CMDB_FIRST_FIELDS,

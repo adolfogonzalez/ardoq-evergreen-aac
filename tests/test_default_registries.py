@@ -65,7 +65,10 @@ from ardoq_sync.sync.field_model import workspace_fields
 from ardoq_sync.sync.gated_defaults import GATED_DEFAULTS, ardoq_settings, withheld_attributes
 from ardoq_sync.sync.mapper import RESERVED_PAYLOAD_KEYS, SURVEY_ANSWER_FIELDS, ArdoqModelMapper
 from ardoq_sync.sync.runtime_resources import PROVIDER_SOURCES
-from ardoq_sync.utils.feature_flags import FF_FEATURE_SITE_ROTATION_ATTESTATION
+from ardoq_sync.utils.feature_flags import (
+    FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
+    FF_FEATURE_SITE_ROTATION_ATTESTATION,
+)
 
 PACKAGE = Path(ardoq_sync.__file__).parent
 ARCHITECTURE = "ArchitectureAsCode"
@@ -613,6 +616,9 @@ class ServiceNowProductsTest(unittest.TestCase):
         "HardwareAsset": ("Hardware Asset", "Service Delivery"),
         "SoftwareEntitlement": ("Software Entitlement", "Build and Integration"),
         "SaaSSubscription": ("SaaS Subscription", "Build and Integration"),
+        # The business architecture read's own records (ADR 0046).
+        "ValueStream": ("Value Stream", "Design and Planning"),
+        "ValueStreamStage": ("Value Stream Stage", "Design and Planning"),
     }
 
     def test_each_node_type_has_a_class_a_domain_and_a_default_type(self) -> None:
@@ -670,7 +676,7 @@ class ServiceNowProductsTest(unittest.TestCase):
 
     def test_an_owner_is_a_product_and_only_the_support_dates_have_two(self) -> None:
         products = set(default_registries.SERVICENOW_PRODUCTS)
-        self.assertEqual(products, {"ham", "sam", "vr", "rotation", "cmdb"})
+        self.assertEqual(products, {"ham", "sam", "vr", "rotation", "cmdb", "business"})
         shared: Set[str] = set()
         for name, owners in default_registries.PRODUCT_ATTRIBUTES.items():
             self.assertTrue(owners and set(owners) <= products, name)
@@ -981,6 +987,22 @@ class RotationFieldsFollowTheFlagTest(unittest.TestCase):
                 self.assertEqual(withheld_attributes(self.flags(without=flag)), frozenset(own))
         self.assertEqual(withheld_attributes(self.flags()), frozenset())
         self.assertEqual(withheld_attributes(FakeFlags()), frozenset(seen))
+
+    def test_the_business_architecture_fields_are_left_alone_while_its_flag_is_off(self) -> None:
+        # ADR 0046: a workspace that keeps a field of one of these names by hand
+        # is not emptied by a sync that does not read the business architecture.
+        full = self.settings({})
+        fields = {
+            DEFAULT_ATTRIBUTE_REGISTRY[name]
+            for name in default_registries.BUSINESS_ARCHITECTURE_ATTRIBUTES
+        }
+        self.assertEqual(len(fields), 21)
+        self.assertTrue(fields <= self.owned(full))
+        off = ardoq_settings(self.flags(without=FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE), full)
+        self.assertEqual(self.owned(off) & fields, set())
+        self.assertEqual(self.owned(full) - self.owned(off), fields)
+        self.assertEqual(set(off.attribute_registry.values()) & fields, set())
+        self.assertIs(ardoq_settings(self.flags(), full), full)
 
     def test_a_shared_attribute_stays_a_default_while_either_feature_is_on(self) -> None:
         rows = (("feature.one.enabled", ("shared", "one")), ("feature.two.enabled", ("shared",)))

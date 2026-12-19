@@ -330,6 +330,10 @@ class TestAssetClasses(unittest.TestCase):
         ("HardwareAsset", classes.HARDWARE_ASSET, "Hardware Asset"),
         ("SoftwareEntitlement", classes.SOFTWARE_ENTITLEMENT, "Software Entitlement"),
         ("SaaSSubscription", classes.SAAS_SUBSCRIPTION, "SaaS Subscription"),
+        # The business architecture records (ADR 0046).
+        ("ValueStream", classes.VALUE_STREAM, "Value Stream"),
+        ("ValueStreamStage", classes.VALUE_STREAM_STAGE, "Value Stream Stage"),
+        ("cmdb_ci_business_capability", classes.BUSINESS_CAPABILITY, "Business Capability"),
         ("cmdb_ci_esx_server", classes.INFRASTRUCTURE_NODE, "Infrastructure CI"),
         ("cmdb_ci_rack", classes.INFRASTRUCTURE_NODE, "Infrastructure CI"),
         ("cmdb_ci_chassis_server", classes.INFRASTRUCTURE_NODE, "Infrastructure CI"),

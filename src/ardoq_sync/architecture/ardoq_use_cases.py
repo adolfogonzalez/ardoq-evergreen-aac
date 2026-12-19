@@ -15,6 +15,7 @@ script can read it.
 from dataclasses import dataclass
 from typing import Dict, Sequence, Tuple
 
+import ardoq_sync.architecture.ardoq_business_architecture as business
 from ardoq_sync.cmdb_first.attributes import (
     CMDB_BROADCASTS,
     CMDB_REPORTS,
@@ -33,7 +34,9 @@ VR = "vr"
 ROTATION = "rotation"
 # So is the CMDB as the system of record (ADR 0045).
 CMDB = PRODUCT_CMDB
-SERVICENOW_PRODUCTS: Tuple[str, ...] = (HAM, SAM, VR, ROTATION, CMDB)
+# And so is the business architecture read (ADR 0046).
+BUSINESS = business.PRODUCT
+SERVICENOW_PRODUCTS: Tuple[str, ...] = (HAM, SAM, VR, ROTATION, CMDB, BUSINESS)
 
 # Answered by people in Ardoq surveys; the sync never writes them.
 SURVEY_FIELDS: Tuple[str, ...] = (
@@ -270,6 +273,7 @@ REPORTS: Tuple[Report, ...] = (
         (ROTATION,),
     ),
     *(Report(*row, (CMDB,)) for row in CMDB_REPORTS),
+    *(Report(*row, (BUSINESS,)) for row in business.REPORTS),
 )
 
 _REPORT_COLUMNS: Dict[str, Tuple[str, ...]] = {report.name: report.columns for report in REPORTS}
@@ -284,9 +288,12 @@ def _use_case(
     report: str,
     more_fields: Tuple[str, ...] = (),
     products: Tuple[str, ...] = (),
+    more_reports: Tuple[str, ...] = (),
 ) -> UseCase:
-    """A use case needs its report's columns and whatever else it names."""
-    fields = dict.fromkeys(_REPORT_COLUMNS[report] + more_fields)
+    """A use case needs the columns of its reports and whatever else it names."""
+    reports = (report, *more_reports)
+    columns = tuple(column for name in reports for column in _REPORT_COLUMNS[name])
+    fields = dict.fromkeys(columns + more_fields)
     return UseCase(
         f"UC-{number:02d}",
         name,
@@ -294,7 +301,7 @@ def _use_case(
         audiences,
         workspaces,
         tuple(fields),
-        (report,),
+        reports,
         products,
     )
 
@@ -479,6 +486,19 @@ USE_CASES: Tuple[UseCase, ...] = (
         ("Active_State", "Hosting_Site", "Hosting_Unit"),
         (ROTATION,),
     ),
+    # Capabilities by level and delivery model, the value streams they enable
+    # and the applications under them (ADR 0046).
+    _use_case(
+        business.USE_CASE_NUMBER,
+        business.USE_CASE_NAME,
+        business.SOLUTION,
+        (CIO, BUSINESS_OWNERS, ARB),
+        (business.WORKSPACE,),
+        business.REPORT_NAMES[0],
+        business.MORE_FIELDS,
+        (BUSINESS,),
+        business.REPORT_NAMES[1:],
+    ),
 )
 
 SURVEYS: Tuple[Survey, ...] = (
@@ -622,6 +642,7 @@ BROADCASTS: Tuple[Broadcast, ...] = (
         "OVERDUE",
         "weekly",
     ),
+    Broadcast(*business.BROADCAST),
 )
 
 VIEWPOINTS: Tuple[Viewpoint, ...] = (
@@ -631,6 +652,7 @@ VIEWPOINTS: Tuple[Viewpoint, ...] = (
         ("Business Capability", "Business Application", "Application Service", "Infrastructure CI"),
         ("contains", "servicenowDogTagAppLink", "servicenowDiscoveryRuntimeLink"),
     ),
+    *(Viewpoint(*row, (BUSINESS,)) for row in business.VIEWPOINTS),
     Viewpoint(
         "Technology Standard Usage",
         "UC-03",
@@ -754,11 +776,12 @@ DASHBOARDS: Tuple[Dashboard, ...] = (
     Dashboard(
         "Business Owner",
         BUSINESS_OWNERS,
-        ("UC-01", "UC-02", "UC-09"),
+        ("UC-01", "UC-02", "UC-09", business.USE_CASE_ID),
         (
             Widget("servicenow", "Application_Criticality", "bar"),
             Widget("servicenow", "CSDM_Lifecycle_Stage", "bar"),
             Widget("architecture", "Residual_Risk_Score", "bar"),
+            *(Widget(*row) for row in business.WIDGETS),
         ),
     ),
     Dashboard(

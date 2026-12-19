@@ -45,6 +45,8 @@ from ardoq_sync.csdm import (
     TECHNICAL_SERVICE,
     TECHNICAL_SERVICE_OFFERING,
     TECHNOLOGY_PRODUCT_MODEL,
+    VALUE_STREAM,
+    VALUE_STREAM_STAGE,
 )
 
 CSDM_CLASS = "csdm_class"
@@ -83,6 +85,8 @@ ENTITY_CLASS_CSDM: Mapping[str, str] = MappingProxyType(
         classes.HARDWARE_ASSET: HARDWARE_ASSET,
         classes.SOFTWARE_ENTITLEMENT: SOFTWARE_ENTITLEMENT,
         classes.SAAS_SUBSCRIPTION: SAAS_SUBSCRIPTION,
+        classes.VALUE_STREAM: VALUE_STREAM,
+        classes.VALUE_STREAM_STAGE: VALUE_STREAM_STAGE,
     }
 )
 

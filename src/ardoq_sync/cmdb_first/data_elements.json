@@ -977,6 +977,78 @@
         "cmdb_differences",
         "cmdb_difference_count"
       ]
+    },
+    {
+      "element": "Business capability",
+      "about": "What the business does: a capability's number, its parent and how it is delivered (ADR 0046). The columns are the defaults of SERVICENOW_BA_COLUMNS.",
+      "home": "cmdb",
+      "cmdb": [
+        "cmdb_ci_business_capability.correlation_id",
+        "cmdb_ci_business_capability.parent",
+        "cmdb_ci_business_capability.short_description"
+      ],
+      "customColumns": [
+        "cmdb_ci_business_capability.u_delivery_model",
+        "cmdb_ci_business_capability.u_executing_entities"
+      ],
+      "fields": [
+        "business_capability_id",
+        "capability_parent",
+        "capability_delivery_model",
+        "capability_executing_entities",
+        "business_description"
+      ]
+    },
+    {
+      "element": "Value stream",
+      "about": "How value reaches a client or a regulator: a stream's number, what starts it and what it delivers (ADR 0046). The table is the default of SERVICENOW_BA_VALUE_STREAM_TABLE.",
+      "home": "cmdb",
+      "customColumns": [
+        "u_cmdb_ci_value_stream.correlation_id",
+        "u_cmdb_ci_value_stream.u_trigger_event",
+        "u_cmdb_ci_value_stream.u_value_delivered",
+        "u_cmdb_ci_value_stream.u_client_segment",
+        "u_cmdb_ci_value_stream.u_stream_type"
+      ],
+      "fields": [
+        "value_stream_id",
+        "value_stream_trigger",
+        "value_stream_value_delivered",
+        "value_stream_client_segment",
+        "value_stream_type"
+      ]
+    },
+    {
+      "element": "Value stream stage",
+      "about": "One step of a value stream: its number, its stream, its place in the order and who carries it out (ADR 0046). The table is the default of SERVICENOW_BA_STAGE_TABLE.",
+      "home": "cmdb",
+      "customColumns": [
+        "u_cmdb_ci_value_stream_stage.correlation_id",
+        "u_cmdb_ci_value_stream_stage.u_value_stream",
+        "u_cmdb_ci_value_stream_stage.u_sequence",
+        "u_cmdb_ci_value_stream_stage.u_execution_type",
+        "u_cmdb_ci_value_stream_stage.u_participating_entities"
+      ],
+      "fields": [
+        "value_stream_stage_id",
+        "value_stream_name",
+        "stage_sequence",
+        "stage_execution_type",
+        "stage_participating_entities"
+      ]
+    },
+    {
+      "element": "Business architecture counts",
+      "about": "What the sync counts from the capabilities, streams and stages it read: a capability's level, its applications, stages and streams, and the stages and capabilities of a stream or stage.",
+      "home": "derived",
+      "fields": [
+        "capability_level",
+        "capability_application_count",
+        "capability_stage_count",
+        "capability_value_streams",
+        "value_stream_stage_count",
+        "stage_capability_count"
+      ]
     }
   ]
 }

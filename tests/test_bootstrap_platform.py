@@ -25,9 +25,12 @@ from ardoq_sync.connectors.architecture_as_code import ArchitectureAsCodeConnect
 from ardoq_sync.setting_parsers import (
     MAX_AWS_ADDITIONAL_REGIONS,
     ROTATION_BOUND_SETTINGS,
+    SERVICENOW_BUSINESS_COLUMNS,
     RotationBounds,
     parse_aws_regions,
+    servicenow_tables,
 )
+from ardoq_sync.settings_sources import EnvironmentSettings
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.security import validate_url
 
@@ -433,6 +436,34 @@ class TestParameterFile(BootstrapCase):
                 document["sources"]["servicenow"][key] = bad
                 self.assertIn(f"sources.servicenow.{key}", self.problems_of(document))
 
+    def test_the_bootstrap_refuses_the_business_columns_the_engine_refuses(self) -> None:
+        # A value the bootstrap let through would stop every source when the
+        # engine's settings load, so both refuse the same ones.
+        self.assertEqual(validators.SERVICENOW_BA_COLUMN_FIELDS, SERVICENOW_BUSINESS_COLUMNS)
+        for bad in (
+            ["foo=bar"],
+            ["capabilities=x"],
+            ["enables=x"],
+            ["delivery_model=a", "delivery_model=b"],
+            ["delivery_model=x^ORactive=true"],
+            ["delivery_model"],
+        ):
+            with self.subTest(bad=bad):
+                document = example()
+                document["sources"]["servicenow"]["baColumns"] = bad
+                self.assertIn("sources.servicenow.baColumns", self.problems_of(document))
+                with self.assertRaises(ConfigurationError):
+                    servicenow_tables(EnvironmentSettings({"SERVICENOW_BA_COLUMNS": ",".join(bad)}))
+        every = [f"{name}=x_{name}" for name in SERVICENOW_BUSINESS_COLUMNS]
+        document = example()
+        document["sources"]["servicenow"]["baColumns"] = every
+        values = {
+            name: value for name, value, _ in bootstrap.named_values(self.validated(document))
+        }
+        read = servicenow_tables(EnvironmentSettings(values)).business
+        self.assertEqual(read.stream_type, "x_stream_type")
+        self.assertEqual(read.capability_parent, "x_capability_parent")
+
     def test_the_asset_and_vulnerability_settings_are_named_values(self) -> None:
         # ADR 0032: each table of the three products is a setting of its own.
         values = {name: value for name, value, _ in bootstrap.named_values(self.validated())}
@@ -449,6 +480,10 @@ class TestParameterFile(BootstrapCase):
                 "hamAssetTables": ["alm_hardware", "u_alm_rack"],
                 "samReclamationTable": "none",
                 "vrExceptionTables": ["none"],
+                "baValueStreamTable": "x_value_stream",
+                "baStageTable": "none",
+                "baColumns": ["delivery_model=x_model", "stage_sequence=x_order"],
+                "baEnablesRelationship": "Depends on::Used by",
             }
         )
         values = {
@@ -457,6 +492,20 @@ class TestParameterFile(BootstrapCase):
         self.assertEqual(values["SERVICENOW_HAM_ASSET_TABLES"], "alm_hardware,u_alm_rack")
         self.assertEqual(values["SERVICENOW_SAM_RECLAMATION_TABLE"], "none")
         self.assertEqual(values["SERVICENOW_VR_EXCEPTION_TABLES"], "none")
+        self.assertNotIn("SERVICENOW_BA_CAPABILITY_TABLE", values)
+        self.assertEqual(values["SERVICENOW_BA_VALUE_STREAM_TABLE"], "x_value_stream")
+        self.assertEqual(values["SERVICENOW_BA_STAGE_TABLE"], "none")
+        self.assertEqual(
+            values["SERVICENOW_BA_COLUMNS"], "delivery_model=x_model,stage_sequence=x_order"
+        )
+        self.assertEqual(values["SERVICENOW_BA_ENABLES_RELATIONSHIP"], "Depends on::Used by")
+        # The engine reads back what the bootstrap wrote.
+        read = servicenow_tables(EnvironmentSettings(values)).business
+        self.assertEqual(
+            (read.value_streams, read.stages, read.delivery_model, read.stage_sequence),
+            ("x_value_stream", None, "x_model", "x_order"),
+        )
+        self.assertEqual(read.enables, "Depends on::Used by")
         for section, key, bad in (
             ("servicenow", "hamModelTables", ["cmdb;drop"]),
             ("servicenow", "samEntitlementTables", [f"alm_license_{n}" for n in range(21)]),
@@ -465,6 +514,12 @@ class TestParameterFile(BootstrapCase):
             ("servicenow", "assetCostCurrency", "usd"),
             ("servicenow", "samAiProductKeywords", ["copilot", "x"]),
             ("servicenow", "samAiProductKeywords", [f"word{n}" for n in range(51)]),
+            ("servicenow", "baStageTable", "x stage"),
+            ("servicenow", "baColumns", ["delivery_model=x^ORactive=true"]),
+            ("servicenow", "baColumns", "delivery_model=x_model"),
+            ("servicenow", "baColumns", [f"f{n}=c" for n in range(15)]),
+            ("servicenow", "baEnablesRelationship", "Enabled by::Enables^ORtype.nameISNOTEMPTY"),
+            ("servicenow", "baEnablesRelationship", "A::" + "b" * 90),
         ):
             with self.subTest(key=key, bad=bad):
                 document = example()
@@ -1156,6 +1211,8 @@ CATALOGUE_MODULES = (
     "ardoq_sync.architecture.ardoq_blueprint",
     "ardoq_sync.architecture.ardoq_judgement",
     "ardoq_sync.architecture.ardoq_use_cases",
+    # A feature's own rows of the catalogue, plain tuples (ADR 0046).
+    "ardoq_sync.architecture.ardoq_business_architecture",
     "ardoq_sync.default_registries",
     "ardoq_sync.csdm",
     # The fields and visuals of the CMDB first, held as constants (ADR 0045).

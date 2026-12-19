@@ -50,6 +50,7 @@ from ardoq_sync.utils.dog_tag import (
     parse_dog_tag,
     stamp_tag,
 )
+from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.json_types import is_mapping
 
 MAX_FIELD_LENGTH = 512
@@ -758,6 +759,24 @@ def fields_of(record: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 TableReader = Callable[[str, Sequence[str], str], Iterable[Dict[str, Any]]]
+
+
+class MissingTableError(APIError):
+    """The instance has no table of the name asked for. A read that an instance
+    may do without, such as its value streams, reports this and goes on; any
+    other read fails its source as every APIError does (ADR 0016)."""
+
+
+# How the Table API answers a table name the instance does not have.
+MISSING_TABLE_STATUSES = frozenset({400, 404})
+MISSING_TABLE_WORDS = "invalid table"
+MAX_ERROR_BODY = 2048
+
+
+def names_missing_table(status: int, body: str) -> bool:
+    """Whether a Table API answer says the table does not exist: a 400 or 404
+    whose error message says so. Any other failure is not a missing table."""
+    return status in MISSING_TABLE_STATUSES and MISSING_TABLE_WORDS in body[:MAX_ERROR_BODY].lower()
 
 
 def read_layer(
