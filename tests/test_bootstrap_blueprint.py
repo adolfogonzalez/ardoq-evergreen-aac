@@ -230,6 +230,7 @@ class TestReadinessParameters(BootstrapCase):
                     "findings",
                     "exposure",
                     "scorecard",
+                    "data",
                     "ham",
                 ]
             },

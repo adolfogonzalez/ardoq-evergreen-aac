@@ -67,6 +67,7 @@ from ardoq_sync.connectors.architecture_scorecard import (
 from ardoq_sync.connectors.github import GitHubConnector
 from ardoq_sync.connectors.servicenow_records import finops_rollup
 from ardoq_sync.csdm import BUSINESS_APPLICATION_TYPE
+from ardoq_sync.data_architecture import model as data_model
 from ardoq_sync.default_registries import (
     DEFAULT_ATTRIBUTE_REGISTRY,
     DEFAULT_TYPE_REGISTRY,
@@ -225,6 +226,7 @@ FIELD_VALUES: Mapping[str, Sequence[str]] = {
         governance.NOT_REPORTED,
     ),
     "drift_status": posture.DRIFT_STATUSES,
+    "data_classification_level": (*data_model.LEVELS, data_model.NOT_CLASSIFIED),
 }
 
 
@@ -519,7 +521,7 @@ class TestPackagedRulesReadWhatIsWritten(unittest.TestCase):
         # a rule on the tag would be a pass given to every application.
         fields = {held.field for held in packaged_rule_book().rules}
         self.assertEqual(fields & {*DOG_TAG_FIELDS, "dog_tag_status"}, set())
-        self.assertEqual(len(packaged_rule_book().rules), 25)
+        self.assertEqual(len(packaged_rule_book().rules), 26)
 
 
 class TestConditions(unittest.TestCase):
@@ -1389,7 +1391,7 @@ class TestConnector(ConfigSandbox):
 
     def test_a_registry_entry_of_the_operators_does_not_stop_the_rules_loading(self) -> None:
         Config.ATTRIBUTE_REGISTRY = {**Config.ATTRIBUTE_REGISTRY, "custom_field": "Custom_Field"}
-        self.assertEqual(len(self.connector()._book.rules), 25)
+        self.assertEqual(len(self.connector()._book.rules), 26)
 
     def test_more_applications_than_it_holds_fail_the_source(self) -> None:
         made = self.connector()

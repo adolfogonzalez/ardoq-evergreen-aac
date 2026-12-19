@@ -216,6 +216,7 @@ LaunchDarkly cannot be reached at start-up, or any single flag evaluation fails.
 | `feature.servicenow_business_architecture.enabled` | off | The ServiceNow connector also reads the capability hierarchy with how each capability is delivered, value streams and their stages, and the readiness check adds UC-18 (ADR 0046) |
 | `feature.site_rotation_attestation.enabled` | off | Connectors read each resource's active state, site and unit from the responses they already fetch, the canonical job keeps the placement and rotation ledgers, the sync stamps the rotation fields and the readiness check adds UC-17 (ADR 0033) |
 | `feature.gcp_resource_manager_tags.enabled` | off | The GCP source reads each resource's Resource Manager tags, inherited ones included, from the search it already makes; nodes carry them, and a resource that states no dog-tag itself takes the one it inherits (ADR 0038) |
+| `feature.data_architecture.enabled` | off | The sync stamps each data store with its kind, classification, owner status, residency and what needs attention, the Databricks source reads Unity Catalog's table lineage and connects schema to schema, and the readiness check adds the nineteen fields and six reports of the stamps (ADR 0051) |
 | `feature.cmdb_first.enabled` | off | The ServiceNow CMDB is the system of record and the discovery sources enrich it (ADR 0045): each configuration item and each AWS, Azure, Google Cloud, OCI, VMware and Ansible resource says whether the other side holds it, what the other side holds that it does not and on which values the two differ. The readiness check adds its fields and reports. The map of data elements is `docs/cmdb_data_elements.md` |
 | `feature.network_exposure.enabled` | off | The Azure, AWS, GCP and OCI sources say on every resource whether the internet reaches it, through what and on which ports, from the inventories they already read; AWS lists three more resource types and OCI makes five more searches. `Not exposed` is said only on evidence, and the Ardoq fields, reports and use case `UC-21` are wanted only with the flag on (ADR 0049) |
 
@@ -640,6 +641,88 @@ out to every environment, and `CrossWorkspaceLinkReconciler`
     source and the confirmation marks them, audits `aligner.orphans.accepted`,
     and they are deleted 7 days later unless they return.
   - `feature.aligner_orphan_deletion.enabled` (on) can turn deletion off.
+
+### Data stores
+
+With `feature.data_architecture.enabled` on (ADR 0051), the tree of each source that
+reads an estate's data stores (AWS, Azure, Google Cloud, OCI, Databricks,
+Collibra, ServiceNow) is stamped after it is read and before it is pushed, by `stamp_data_architecture()`
+(`src/ardoq_sync/data_architecture/stamps.py`), from the rules in
+`src/ardoq_sync/data_architecture/rules.json`. No request is made.
+
+- **What a data store is.** A resource whose type the rules name: object
+  storage, relational and NoSQL databases, warehouses, file storage, caches,
+  search indexes, Databricks catalogs and schemas, Collibra systems and data
+  sets, and ServiceNow information objects and databases. A type is compared
+  as its source writes it (`AWS-S3-Bucket` for `AWS::S3::Bucket`). A node that
+  only groups the resources of its own type, as the AWS source's type level
+  does, is no store, and a component an architecture repository declares is
+  not judged.
+- **Classification.** Every tag, label and stamped field the rules list is
+  read, from `tags`, `labels`, GCP's `resource_manager_tags` and OCI's
+  `defined_tags` by namespace. The most sensitive of `Public`, `Internal`,
+  `Confidential` and `Restricted` that any of them states is believed;
+  otherwise `Not classified`. The origin says which tag or field was believed,
+  and where the levels stated disagree the store lists
+  `Classification disagrees`. A value that names no level is not copied, and
+  a level that is negated or part of a hyphenated word (`Not Public`,
+  `public-facing`) states none.
+- **Owner.** `Owner named` when a tag or field the rules list names one,
+  otherwise `No owner`. A placeholder the rules list (`none`, `n/a`, `tbd`,
+  `unknown`, `no owner`, `not set` and the like) names nobody, however it is
+  punctuated or capitalised, and neither does a value without a letter. What
+  the store states of its owner itself decides, a placeholder included; a
+  Google Cloud tag the resource inherits counts only where the store states
+  nothing. `managed_by` is not read as an owner.
+- **Residency.** The jurisdiction of the store's own location; without one,
+  of the nearest thing above it that states a location or is a region by its
+  type (`Region`, `GCPLocation`). The name of anything else is never read as a
+  region. Regions are listed whole, each under one jurisdiction, and a region
+  whose name ends in a digit also matches its zones, one letter or a hyphen
+  and one letter after it; anything else, an AWS local zone included, is
+  `Unknown`. A short place name only Google Cloud uses (`ca`, `de`, `in`) is
+  read on Google Cloud resources alone. An S3 bucket takes its region from its
+  own regional host name and never from the client that listed it. A store
+  that says it is `global` says `Global`, which is no jurisdiction; the level
+  Azure and Google Cloud file a resource without a location under is not read
+  as a location. A geo-redundant Azure storage account also names the region
+  of its copy in `Data_Secondary_Region`, read from the
+  `properties.secondaryLocation` Resource Graph already answers with, and is
+  counted in the jurisdiction of both: a copy in another jurisdiction lists
+  `Replicated to another jurisdiction`, a copy in a region the rules do not
+  name lists `Residency unknown`, and neither is `One jurisdiction`. A store of
+  AWS, Google Cloud or OCI replicated to another region says the region it is
+  in alone: those sources keep nothing of where a replica is.
+- **Attention.** `Sensitive data without an owner` for a `Confidential` or
+  `Restricted` store with no owner, otherwise the first gap of
+  `Not classified`, `Classification disagrees`, `No owner` and
+  `Residency unknown`, otherwise `None`.
+- **Holders.** Everything above a store says how many stores it holds, how
+  many of them state no classification, the most sensitive classification
+  among the rest and their jurisdictions. Every store below is counted, each
+  once, a schema and the catalog that holds it both, and the two counts are
+  over the same stores. The spread is `One jurisdiction`, `Several jurisdictions`,
+  or `Not all known` when a store counted has no known jurisdiction.
+- **Applications and flows.** A store that names its application says the
+  same spread of that application's stores in the same tree. A connection
+  between two stores not known to be in one jurisdiction is named on both,
+  each with the other's jurisdiction, `Global` or `Unknown`. A tree is stamped alone, so
+  reports group across sources by dog-tag.
+- **No tag supplies a field.** Every store and holder carries each of its
+  fields, with a value or with none, and a node with a tag named like a field
+  of the stamps carries that field with none, so the mapper never publishes a
+  tag's value as one.
+- **Lineage.** The Databricks source asks
+  `GET /api/2.0/lineage-tracking/table-lineage` once for each table, at most
+  500, and connects each schema to the schemas its tables feed
+  (`src/ardoq_sync/data_architecture/lineage.py`). Each schema says `Read`,
+  `Partly read` or `Not reported`; lineage never fails the source.
+- **Ardoq.** Nineteen fields, a report "Data Store Governance" for each of
+  AWS, Azure, Google Cloud, OCI and Databricks, "Lakehouse Data Lineage", the
+  viewpoints "Data Domain to Data Store" and "Lakehouse Lineage", nine
+  broadcasts and the charts on the "CDO Data and AI" dashboard. The blueprint
+  and the readiness check ask for them only while the flag is on, as for a
+  ServiceNow product (the product `data`); with it off they are as before.
 
 ## 7. Catalog lifecycle and the deletion breaker
 

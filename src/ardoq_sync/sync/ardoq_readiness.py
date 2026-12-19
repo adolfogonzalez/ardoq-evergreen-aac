@@ -49,6 +49,7 @@ from ardoq_sync.cmdb_first.attributes import (
 )
 from ardoq_sync.default_registries import (
     PRODUCT_BUSINESS,
+    PRODUCT_DATA,
     PRODUCT_EXPOSURE,
     PRODUCT_FINDINGS,
     PRODUCT_HAM,
@@ -68,6 +69,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_ARDOQ_READINESS_AUDIT,
     FF_FEATURE_CLOUD_SECURITY_FINDINGS,
     FF_FEATURE_CMDB_FIRST,
+    FF_FEATURE_DATA_ARCHITECTURE,
     FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
     FF_FEATURE_SERVICENOW_HAM,
@@ -86,7 +88,8 @@ CONTEXT_TIMEOUT_SECONDS = 30
 CHECK_DEADLINE_SECONDS = 300
 # The flag that switches each ServiceNow product on (ADR 0032), and the ones that
 # switch on placement and rotation attestation (ADR 0033), the CMDB as the
-# system of record (ADR 0045) and network exposure (ADR 0049).
+# system of record (ADR 0045), network exposure (ADR 0049) and the data store
+# stamps (ADR 0051).
 PRODUCT_FLAGS: Tuple[Tuple[str, str], ...] = (
     (PRODUCT_HAM, FF_FEATURE_SERVICENOW_HAM),
     (PRODUCT_SAM, FF_FEATURE_SERVICENOW_SAM),
@@ -98,6 +101,7 @@ PRODUCT_FLAGS: Tuple[Tuple[str, str], ...] = (
     (PRODUCT_FINDINGS, FF_FEATURE_CLOUD_SECURITY_FINDINGS),
     (PRODUCT_EXPOSURE, FF_FEATURE_NETWORK_EXPOSURE),
     (PRODUCT_SCORECARD, FF_CONNECTOR_ARCHITECTURE_SCORECARD),
+    (PRODUCT_DATA, FF_FEATURE_DATA_ARCHITECTURE),
 )
 STOPPED_AFTER_FAILURE = "an earlier request to this environment failed"
 STOPPED_AT_DEADLINE = "the readiness check ran out of time"

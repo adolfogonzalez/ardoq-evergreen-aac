@@ -254,6 +254,9 @@ governs every point below: a score is never built on data that is missing.
 
 ## Consequences
 
+- 2026-12-19: ADR 0051 adds a 26th rule, `SEC-11`, an 11th for Security: a
+  data store states a classification. It is not assessed where the data store
+  stamps are off or the resource is no store.
 - The packaged file holds 25 rules: 6 for Reliability, 10 for Security, 3 for
   Cost Optimization, 4 for Operational Excellence and 2 for Performance
   Efficiency. They read zones, product capabilities of AWS, Azure and VMware

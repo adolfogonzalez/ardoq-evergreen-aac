@@ -19,12 +19,13 @@ read: it would change the tree on every run and says nothing of the layout.
 """
 
 import logging
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 import requests
 
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.data_architecture.lineage import stamp_lineage
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.store.sql_warehouse import AZURE_DATABRICKS_SCOPE, validate_workspace_url
@@ -36,7 +37,7 @@ from ardoq_sync.utils.databricks_auth import (
 )
 from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_DATABRICKS
+from ardoq_sync.utils.feature_flags import FF_CONNECTOR_DATABRICKS, FF_FEATURE_DATA_ARCHITECTURE
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.security import create_session_with_retries, sanitize_for_log
 
@@ -241,6 +242,24 @@ class DatabricksConnector(SourceConnector):
             tally = counts.setdefault(parts[1], [0, 0])
             tally[1 if _text(row.get("table_type")) in VIEW_TABLE_TYPES else 0] += 1
         return {schema: (tally[0], tally[1]) for schema, tally in counts.items()}
+
+    def read_table_names(self, catalog: str) -> List[str]:
+        """The full name of every table and view of ``catalog``."""
+        rows = self._list(
+            "/api/2.1/unity-catalog/table-summaries",
+            "tables",
+            "table summaries",
+            {"catalog_name": catalog, "max_results": 0},
+        )
+        return [_text(row.get("full_name")) for row in rows]
+
+    def read_table_lineage(self, table: str) -> Dict[str, Any]:
+        """The tables ``table`` was written from and those written from it."""
+        return self._get(
+            "/api/2.0/lineage-tracking/table-lineage",
+            {"table_name": table, "include_entity_lineage": "false"},
+            "table lineage",
+        )
 
     def read_warehouses(self) -> List[Dict[str, Any]]:
         return self._list("/api/2.0/sql/warehouses", "warehouses", "warehouse listing")
@@ -492,5 +511,16 @@ class DatabricksConnector(SourceConnector):
         )
         for slug, label, resource_type, rows in groups:
             nodes.extend(self._group(root, slug, label, resource_type, rows))
+        self._add_lineage(nodes)
         self._log.info("Databricks: read %d nodes from %s.", len(nodes), self.host)
         return nodes
+
+    def _add_lineage(self, nodes: Sequence[ResourceNode]) -> None:
+        """Connects each schema to the schemas its tables feed (ADR 0051)."""
+        if self._flags is None or not self._flags.is_enabled(
+            FF_FEATURE_DATA_ARCHITECTURE, default=False
+        ):
+            return
+        schemas = {node.name: node for node in nodes if node.resource_type == SCHEMA_TYPE}
+        catalogs = [node.name for node in nodes if node.resource_type == CATALOG_TYPE]
+        stamp_lineage(schemas, catalogs, self, self._log)

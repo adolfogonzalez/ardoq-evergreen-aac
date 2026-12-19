@@ -834,6 +834,46 @@ class TestCollibraSensitivity(ConfigSandbox):
         with self.assertRaises(APIError):
             connector._fetch_sensitivity()
 
+    def test_a_level_that_is_negated_or_inside_a_longer_word_is_not_named(self) -> None:
+        for value in (
+            "Not Public",
+            "not public",
+            "non public",
+            "non-public",
+            "not_public",
+            "Not confidential",
+            "no restricted data",
+            "public-facing",
+            "internal-tools",
+            "semi-public",
+            "Unrestricted",
+            "Not classified",
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(collibra.sensitivity_rank(value), -1)
+        cases = {
+            "Highly Confidential": 2,
+            "Internal Use Only": 1,
+            "Not public, confidential": 2,
+            "Public (not restricted)": 0,
+            " Restricted \n": 3,
+        }
+        for value, rank in cases.items():
+            with self.subTest(value=value):
+                self.assertEqual(collibra.sensitivity_rank(value), rank)
+
+    def test_a_table_said_to_be_not_public_does_not_make_its_system_public(self) -> None:
+        nodes = self._build(
+            [self._attribute("t1", "Not Public"), self._attribute("t2", "Internal")],
+            self.contains(),
+        )
+        self.assertEqual(nodes["collibra-system-s1"].extra_fields["Data_Sensitivity"], "Internal")
+        # With nothing else said the text is kept as written, and ranks as no level.
+        nodes = self._build([self._attribute("t1", "Not Public")], self.contains())
+        kept = nodes["collibra-table-t1"].extra_fields["Data_Sensitivity"]
+        self.assertEqual(kept, "Not Public")
+        self.assertEqual(collibra.sensitivity_rank(kept), -1)
+
     def test_ranks_follow_the_sensitivity_words(self) -> None:
         cases = {"Secret": 3, "High": 3, "Medium": 2, "internal use": 1, "Public": 0, "Blue": -1}
         for value, rank in cases.items():

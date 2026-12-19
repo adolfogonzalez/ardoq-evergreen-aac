@@ -1,0 +1,542 @@
+{
+  "version": 1,
+  "stores": {
+    "Object storage": [
+      "AWS::S3::Bucket",
+      "Microsoft.Storage/storageAccounts",
+      "storage.googleapis.com/Bucket",
+      "Bucket"
+    ],
+    "Relational database": [
+      "AWS::RDS::DBInstance",
+      "AWS::RDS::DBCluster",
+      "Microsoft.Sql/servers/databases",
+      "Microsoft.Sql/managedInstances",
+      "Microsoft.DBforPostgreSQL/flexibleServers",
+      "Microsoft.DBforMySQL/flexibleServers",
+      "sqladmin.googleapis.com/Instance",
+      "spanner.googleapis.com/Instance",
+      "AutonomousDatabase",
+      "DbSystem",
+      "Database",
+      "MysqlDbSystem",
+      "cmdb_ci_database",
+      "cmdb_ci_db_*"
+    ],
+    "NoSQL database": [
+      "AWS::DynamoDB::Table",
+      "Microsoft.DocumentDB/databaseAccounts",
+      "firestore.googleapis.com/Database",
+      "bigtableadmin.googleapis.com/Instance",
+      "NoSqlTable"
+    ],
+    "Data warehouse": [
+      "AWS::Redshift::Cluster",
+      "Microsoft.Synapse/workspaces",
+      "bigquery.googleapis.com/Dataset",
+      "bigquery.googleapis.com/Table"
+    ],
+    "File storage": [
+      "AWS::EFS::FileSystem",
+      "file.googleapis.com/Instance",
+      "FileSystem"
+    ],
+    "Cache": [
+      "AWS::ElastiCache::CacheCluster",
+      "AWS::ElastiCache::ReplicationGroup",
+      "Microsoft.Cache/redis",
+      "Microsoft.Cache/redisEnterprise",
+      "redis.googleapis.com/Instance"
+    ],
+    "Search index": [
+      "AWS::OpenSearchService::Domain",
+      "Microsoft.Search/searchServices"
+    ],
+    "Lakehouse catalog": [
+      "DatabricksCatalog"
+    ],
+    "Lakehouse schema": [
+      "DatabricksSchema"
+    ],
+    "Catalogued system": [
+      "CollibraSystem"
+    ],
+    "Catalogued data set": [
+      "CollibraDataset"
+    ],
+    "Information object": [
+      "cmdb_ci_information_object"
+    ]
+  },
+  "classification": {
+    "tags": [
+      "data-classification",
+      "data_classification",
+      "dataclassification",
+      "data-sensitivity",
+      "data_sensitivity",
+      "datasensitivity",
+      "classification",
+      "sensitivity",
+      "confidentiality"
+    ],
+    "fields": [
+      "Data_Sensitivity",
+      "data_sensitivity",
+      "data_classification"
+    ]
+  },
+  "owner": {
+    "tags": [
+      "owner",
+      "data-owner",
+      "data_owner",
+      "data-steward",
+      "data_steward",
+      "steward"
+    ],
+    "fields": [
+      "owner_email",
+      "owner_name",
+      "owned_by",
+      "data_steward"
+    ],
+    "placeholders": [
+      "none",
+      "n/a",
+      "na",
+      "unknown",
+      "tbd",
+      "tba",
+      "tbc",
+      "null",
+      "nil",
+      "nobody",
+      "no one",
+      "noone",
+      "no owner",
+      "unowned",
+      "unassigned",
+      "not assigned",
+      "not set",
+      "unset",
+      "undefined",
+      "not applicable",
+      "not available",
+      "not known",
+      "to be determined",
+      "to be confirmed",
+      "to be assigned",
+      "todo",
+      "to do",
+      "changeme",
+      "change me",
+      "missing",
+      "empty"
+    ],
+    "inheritedTags": {
+      "resource_manager_tags": "resource_manager_tags_inherited"
+    }
+  },
+  "tagFields": [
+    "tags",
+    "labels",
+    "resource_manager_tags",
+    "defined_tags"
+  ],
+  "locationFields": [
+    "location",
+    "region"
+  ],
+  "secondaryLocationFields": [
+    "secondary_location"
+  ],
+  "globalLocations": [
+    "global"
+  ],
+  "regionTypes": [
+    "Region",
+    "GCPLocation"
+  ],
+  "regionHosts": {
+    "AWS::S3::Bucket": "RegionalDomainName"
+  },
+  "sourceRegions": {
+    "GCP": [
+      "us",
+      "eu",
+      "asia",
+      "ca",
+      "de",
+      "it",
+      "in",
+      "au",
+      "eur4",
+      "eur5",
+      "eur7",
+      "eur8",
+      "nam4",
+      "asia1"
+    ]
+  },
+  "residency": [
+    {
+      "jurisdiction": "United Kingdom",
+      "regions": [
+        "eu-west-2",
+        "uksouth",
+        "ukwest",
+        "europe-west2",
+        "uk-london-1",
+        "uk-cardiff-1"
+      ]
+    },
+    {
+      "jurisdiction": "Switzerland",
+      "regions": [
+        "eu-central-2",
+        "switzerlandnorth",
+        "switzerlandwest",
+        "europe-west6",
+        "eu-zurich-1"
+      ]
+    },
+    {
+      "jurisdiction": "Norway",
+      "regions": [
+        "norwayeast",
+        "norwaywest"
+      ]
+    },
+    {
+      "jurisdiction": "Serbia",
+      "regions": [
+        "eu-jovanovac-1"
+      ]
+    },
+    {
+      "jurisdiction": "European Union and United Kingdom",
+      "regions": [
+        "eur5",
+        "eur7"
+      ]
+    },
+    {
+      "jurisdiction": "European Union and Switzerland",
+      "regions": [
+        "eur8"
+      ]
+    },
+    {
+      "jurisdiction": "European Union",
+      "regions": [
+        "eu-west-1",
+        "eu-west-3",
+        "eu-central-1",
+        "eu-north-1",
+        "eu-south-1",
+        "eu-south-2",
+        "northeurope",
+        "westeurope",
+        "francecentral",
+        "francesouth",
+        "germanynorth",
+        "germanywestcentral",
+        "italynorth",
+        "polandcentral",
+        "spaincentral",
+        "swedencentral",
+        "austriaeast",
+        "belgiumcentral",
+        "denmarkeast",
+        "europe-central2",
+        "europe-north1",
+        "europe-north2",
+        "europe-southwest1",
+        "europe-west1",
+        "europe-west3",
+        "europe-west4",
+        "europe-west8",
+        "europe-west9",
+        "europe-west10",
+        "europe-west12",
+        "eu",
+        "eur4",
+        "de",
+        "it",
+        "eu-amsterdam-1",
+        "eu-stockholm-1",
+        "eu-paris-1",
+        "eu-marseille-1",
+        "eu-frankfurt-1",
+        "eu-milan-1",
+        "eu-turin-1",
+        "eu-madrid-1",
+        "eu-madrid-3"
+      ]
+    },
+    {
+      "jurisdiction": "United States",
+      "regions": [
+        "us-east-1",
+        "us-east-2",
+        "us-west-1",
+        "us-west-2",
+        "centralus",
+        "eastus",
+        "eastus2",
+        "northcentralus",
+        "southcentralus",
+        "westcentralus",
+        "westus",
+        "westus2",
+        "westus3",
+        "us-central1",
+        "us-east1",
+        "us-east4",
+        "us-east5",
+        "us-south1",
+        "us-west1",
+        "us-west2",
+        "us-west3",
+        "us-west4",
+        "us",
+        "nam4",
+        "us-ashburn-1",
+        "us-chicago-1",
+        "us-phoenix-1",
+        "us-sanjose-1"
+      ]
+    },
+    {
+      "jurisdiction": "Canada",
+      "regions": [
+        "ca-central-1",
+        "ca-west-1",
+        "canadacentral",
+        "canadaeast",
+        "northamerica-northeast1",
+        "northamerica-northeast2",
+        "ca",
+        "ca-montreal-1",
+        "ca-toronto-1"
+      ]
+    },
+    {
+      "jurisdiction": "Mexico",
+      "regions": [
+        "mx-central-1",
+        "mexicocentral",
+        "northamerica-south1",
+        "mx-queretaro-1",
+        "mx-monterrey-1"
+      ]
+    },
+    {
+      "jurisdiction": "Brazil",
+      "regions": [
+        "sa-east-1",
+        "brazilsouth",
+        "brazilsoutheast",
+        "southamerica-east1",
+        "sa-saopaulo-1",
+        "sa-vinhedo-1"
+      ]
+    },
+    {
+      "jurisdiction": "Chile",
+      "regions": [
+        "sa-west-1",
+        "chilecentral",
+        "southamerica-west1",
+        "sa-santiago-1",
+        "sa-valparaiso-1"
+      ]
+    },
+    {
+      "jurisdiction": "Colombia",
+      "regions": [
+        "sa-bogota-1"
+      ]
+    },
+    {
+      "jurisdiction": "Japan",
+      "regions": [
+        "ap-northeast-1",
+        "ap-northeast-3",
+        "japaneast",
+        "japanwest",
+        "asia-northeast1",
+        "asia-northeast2",
+        "asia1",
+        "ap-tokyo-1",
+        "ap-osaka-1"
+      ]
+    },
+    {
+      "jurisdiction": "South Korea",
+      "regions": [
+        "ap-northeast-2",
+        "koreacentral",
+        "koreasouth",
+        "asia-northeast3",
+        "ap-seoul-1",
+        "ap-chuncheon-1"
+      ]
+    },
+    {
+      "jurisdiction": "Singapore",
+      "regions": [
+        "ap-southeast-1",
+        "southeastasia",
+        "asia-southeast1",
+        "ap-singapore-1",
+        "ap-singapore-2"
+      ]
+    },
+    {
+      "jurisdiction": "Australia",
+      "regions": [
+        "ap-southeast-2",
+        "ap-southeast-4",
+        "australiacentral",
+        "australiacentral2",
+        "australiaeast",
+        "australiasoutheast",
+        "australia-southeast1",
+        "australia-southeast2",
+        "au",
+        "ap-sydney-1",
+        "ap-melbourne-1"
+      ]
+    },
+    {
+      "jurisdiction": "Indonesia",
+      "regions": [
+        "ap-southeast-3",
+        "indonesiacentral",
+        "asia-southeast2",
+        "ap-batam-1"
+      ]
+    },
+    {
+      "jurisdiction": "Malaysia",
+      "regions": [
+        "ap-southeast-5",
+        "malaysiawest",
+        "southeastasia3",
+        "ap-kulai-2"
+      ]
+    },
+    {
+      "jurisdiction": "New Zealand",
+      "regions": [
+        "ap-southeast-6",
+        "newzealandnorth"
+      ]
+    },
+    {
+      "jurisdiction": "Thailand",
+      "regions": [
+        "ap-southeast-7",
+        "asia-southeast3"
+      ]
+    },
+    {
+      "jurisdiction": "India",
+      "regions": [
+        "ap-south-1",
+        "ap-south-2",
+        "centralindia",
+        "southindia",
+        "westindia",
+        "indiasouthcentral",
+        "jioindiacentral",
+        "jioindiawest",
+        "asia-south1",
+        "asia-south2",
+        "in",
+        "ap-mumbai-1",
+        "ap-hyderabad-1"
+      ]
+    },
+    {
+      "jurisdiction": "Hong Kong",
+      "regions": [
+        "ap-east-1",
+        "eastasia",
+        "asia-east2"
+      ]
+    },
+    {
+      "jurisdiction": "Taiwan",
+      "regions": [
+        "ap-east-2",
+        "taiwannorth",
+        "asia-east1"
+      ]
+    },
+    {
+      "jurisdiction": "United Arab Emirates",
+      "regions": [
+        "me-central-1",
+        "uaecentral",
+        "uaenorth",
+        "me-abudhabi-1",
+        "me-dubai-1"
+      ]
+    },
+    {
+      "jurisdiction": "Bahrain",
+      "regions": [
+        "me-south-1"
+      ]
+    },
+    {
+      "jurisdiction": "Qatar",
+      "regions": [
+        "qatarcentral",
+        "me-central1"
+      ]
+    },
+    {
+      "jurisdiction": "Saudi Arabia",
+      "regions": [
+        "me-central2",
+        "me-riyadh-1",
+        "me-jeddah-1"
+      ]
+    },
+    {
+      "jurisdiction": "Israel",
+      "regions": [
+        "il-central-1",
+        "israelcentral",
+        "me-west1",
+        "il-jerusalem-1"
+      ]
+    },
+    {
+      "jurisdiction": "South Africa",
+      "regions": [
+        "af-south-1",
+        "southafricanorth",
+        "southafricawest",
+        "africa-south1",
+        "af-johannesburg-1"
+      ]
+    },
+    {
+      "jurisdiction": "Morocco",
+      "regions": [
+        "af-casablanca-1"
+      ]
+    },
+    {
+      "jurisdiction": "Several countries in Asia",
+      "regions": [
+        "asia"
+      ]
+    }
+  ]
+}

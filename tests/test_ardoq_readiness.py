@@ -66,6 +66,7 @@ from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_ENTRA_ID,
     FF_FEATURE_ARDOQ_READINESS_AUDIT,
+    FF_FEATURE_DATA_ARCHITECTURE,
     FF_FEATURE_MODEL_ALIGNER,
     FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
@@ -295,6 +296,11 @@ class CheckTest(ReadinessCase):
                 ("sam", "rotation"),
             ),
             ({FF_FEATURE_SITE_ROTATION_ATTESTATION: False}, ()),
+            ({FF_FEATURE_DATA_ARCHITECTURE: True}, ("data",)),
+            (
+                {FF_FEATURE_DATA_ARCHITECTURE: True, FF_FEATURE_SERVICENOW_HAM: True},
+                ("ham", "data"),
+            ),
             ({FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE: True}, ("business",)),
             (
                 {

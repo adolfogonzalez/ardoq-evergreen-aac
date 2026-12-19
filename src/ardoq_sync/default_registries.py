@@ -45,6 +45,7 @@ from ardoq_sync.csdm import (
     VALUE_STREAM_STAGE,
     servicenow_csdm_class,
 )
+from ardoq_sync.data_architecture.model import DATA_ARCHITECTURE_REGISTRY, DATA_PRODUCT
 from ardoq_sync.declared_sources.definition import packaged_definitions
 from ardoq_sync.entra_attributes import (
     ENTRA_ATTRIBUTE_FIELDS,
@@ -523,6 +524,8 @@ PRODUCT_FINDINGS = _security_findings.PRODUCT
 PRODUCT_EXPOSURE = EXPOSURE_PRODUCT
 # The architecture scorecards (ADR 0050) are switched on like a product too.
 PRODUCT_SCORECARD = "scorecard"
+# And so are the data store stamps (ADR 0051).
+PRODUCT_DATA = DATA_PRODUCT
 SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     PRODUCT_HAM,
     PRODUCT_SAM,
@@ -534,6 +537,7 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     PRODUCT_FINDINGS,
     PRODUCT_EXPOSURE,
     PRODUCT_SCORECARD,
+    PRODUCT_DATA,
 )
 
 _HAM_ATTRIBUTES: Dict[str, str] = {
@@ -621,6 +625,7 @@ PRODUCT_ATTRIBUTES: Mapping[str, Tuple[str, ...]] = {
     **{name: (PRODUCT_SAM,) for name in _SAM_ATTRIBUTES},
     **{name: (PRODUCT_VR,) for name in _VR_ATTRIBUTES},
     **{name: (PRODUCT_ROTATION,) for name in _ROTATION_ATTRIBUTES},
+    **{name: (PRODUCT_DATA,) for name in DATA_ARCHITECTURE_REGISTRY},
     **{name: (PRODUCT_CMDB,) for name in CMDB_FIRST_FIELDS},
     **{name: (PRODUCT_BUSINESS,) for name in _BUSINESS_ARCHITECTURE_ATTRIBUTES},
     **{name: (PRODUCT_IDENTITY,) for name in ENTRA_ATTRIBUTE_FIELDS},
@@ -633,6 +638,7 @@ PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
     PRODUCT_SAM: (SOFTWARE_ENTITLEMENT, SAAS_SUBSCRIPTION),
     PRODUCT_VR: (),
     PRODUCT_ROTATION: (),
+    PRODUCT_DATA: (),
     PRODUCT_CMDB: (),
     PRODUCT_BUSINESS: (VALUE_STREAM, VALUE_STREAM_STAGE),
     PRODUCT_IDENTITY: ENTRA_TYPE_NAMES,
@@ -754,6 +760,7 @@ DEFAULT_ATTRIBUTE_REGISTRY: Dict[str, str] = {
     **_BUSINESS_ARCHITECTURE_ATTRIBUTES,
     **_PRODUCT_REFERENCE_ATTRIBUTES,
     **_TERRAFORM_ATTRIBUTES,
+    **DATA_ARCHITECTURE_REGISTRY,
     **CMDB_FIRST_FIELDS,
     **ENTRA_ATTRIBUTE_FIELDS,
     **_security_findings.ATTRIBUTE_REGISTRY,

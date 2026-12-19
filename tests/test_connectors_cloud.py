@@ -879,6 +879,32 @@ class TestAzureResourceGraphPaging(ConfigSandbox):
         (found,) = AzureConnector(self.client, "sub").fetch_data()
         self.assertEqual(set(found["properties"]), {"encryption", "backupPolicy"})
 
+    def test_where_an_account_keeps_its_copy_is_kept_only_with_the_data_stamps_on(self):
+        resource = {
+            "id": "/r/1",
+            "name": "geo",
+            "type": "microsoft.storage/storageaccounts",
+            "location": "eastus",
+            "properties": {"secondaryLocation": " westus ", "primaryLocation": "eastus"},
+        }
+        self._pages(([resource], None), ([resource], None))
+        off = AzureConnector(self.client, "sub")
+        (dropped,) = off.fetch_data()
+        self.assertEqual(dropped["properties"], {})
+        self.assertNotIn("secondary_location", off.resource_tree_from([dropped])[-1].extra_fields)
+        on = AzureConnector(
+            self.client, "sub", flags=FakeFlags(**{"feature.data_architecture.enabled": True})
+        )
+        (kept,) = on.fetch_data()
+        self.assertEqual(kept["properties"], {"secondaryLocation": " westus "})
+        self.assertEqual(
+            on.resource_tree_from([kept])[-1].extra_fields["secondary_location"], "westus"
+        )
+        # The request is the one made before: nothing more is asked for.
+        for call in self.client.resources.call_args_list:
+            self.assertEqual(call.args[0].query, RESOURCE_GRAPH_QUERY)
+        self.assertNotIn("sku", RESOURCE_GRAPH_QUERY)
+
     def test_more_pages_than_the_limit_fail_the_source(self):
         self.client.resources.return_value = MagicMock(data=[{"id": "x"}], skip_token="again")
         with patch("ardoq_sync.connectors.azure.MAX_RESOURCE_GRAPH_PAGES", 3):

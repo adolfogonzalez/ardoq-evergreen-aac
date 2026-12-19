@@ -55,6 +55,7 @@ from ardoq_sync.cmdb_first.attributes import (
     CMDB_READ_ATTRIBUTES,
     CMDB_RESOURCE_ATTRIBUTES,
 )
+from ardoq_sync.data_architecture.model import DATA_ATTRIBUTE_SOURCES, DATA_FIELD_TYPES
 from ardoq_sync.default_registries import (
     CLOUD_TAGGED_SOURCES,
     DEFAULT_ATTRIBUTE_REGISTRY,
@@ -64,6 +65,7 @@ from ardoq_sync.default_registries import (
     PLACEMENT_ATTRIBUTES,
     PRODUCT_ATTRIBUTES,
     PRODUCT_CAPABILITY_ATTRIBUTES,
+    PRODUCT_DATA,
     PRODUCT_REFERENCE_ATTRIBUTES,
     PRODUCT_SOURCE_ATTRIBUTES,
     PRODUCT_TYPE_NAMES,
@@ -409,6 +411,9 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
     # (ADR 0042).
     (("TerraformCloud",), (*TERRAFORM_ATTRIBUTES, *TERRAFORM_GOVERNANCE_ATTRIBUTES)),
     (("AWS", "Azure", "GCP", "OCI"), MANAGED_BY_CODE_ATTRIBUTES),
+    # What each data store says of its data, and each lakehouse schema of its
+    # lineage (ADR 0051).
+    *DATA_ATTRIBUTE_SOURCES,
     # With the CMDB first (ADR 0045): a configuration item and the resource
     # discovered for it each say whether the other holds them.
     ((*_SERVICENOW, *_DISCOVERED), CMDB_COVERAGE_ATTRIBUTES),
@@ -442,7 +447,8 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
         _SERVICENOW,
         tuple(
             name
-            for name in PRODUCT_ATTRIBUTES
+            for name, owners in PRODUCT_ATTRIBUTES.items()
+            # The data store stamps name their own sources above (ADR 0051).
             if name
             not in (
                 "serial_number",
@@ -451,6 +457,7 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
                 *ENTRA_ATTRIBUTES,
                 *NETWORK_EXPOSURE_ATTRIBUTES,
             )
+            and owners != (PRODUCT_DATA,)
         ),
     ),
     (("ServiceNow", "Ansible"), ("serial_number", "fqdn")),
@@ -499,6 +506,7 @@ _FIELD_TYPE: Mapping[str, str] = {
     "Terraform_Workspaces_Behind": "Number",
     "Terraform_Last_Applied": "Date",
     "Managed_By_Code": "List",
+    **DATA_FIELD_TYPES,
     **CMDB_FIELD_TYPES,
     "Cloud_Link_Status": "List",
     **ENTRA_FIELD_TYPES,
@@ -775,7 +783,9 @@ def build_blueprint(
                 "cadence": broadcast.cadence,
             }
             for broadcast in BROADCASTS
-            if broadcast.use_case in included and broadcast.field not in gated_fields
+            if broadcast.use_case in included
+            and broadcast.field not in gated_fields
+            and wanted(broadcast.products, products)
         ],
         "viewpoints": [
             {

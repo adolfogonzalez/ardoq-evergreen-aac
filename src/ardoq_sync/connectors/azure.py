@@ -17,7 +17,7 @@ from ardoq_sync.security_findings import readers as findings_readers
 from ardoq_sync.security_findings.attach import with_findings
 from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_AZURE
+from ardoq_sync.utils.feature_flags import FF_CONNECTOR_AZURE, FF_FEATURE_DATA_ARCHITECTURE
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.optional_imports import optional
 from ardoq_sync.utils.security import sanitize_for_log
@@ -35,6 +35,14 @@ RESOURCE_GRAPH_QUERY = (
 _KEPT_PROPERTIES = frozenset(
     path[1] for path in RESILIENCY_SOURCE_FIELDS["azure"] if path[0] == "properties"
 )
+
+# Where a geo-redundant storage account keeps its copy: a region name in the
+# properties document Resource Graph already answers with, set only on an account
+# whose redundancy is geographic. Kept, as SECONDARY_LOCATION_FIELD, only while the
+# data store stamps are on (ADR 0051).
+SECONDARY_LOCATION_PROPERTY = "secondaryLocation"
+SECONDARY_LOCATION_FIELD = "secondary_location"
+MAX_LOCATION_CHARS = 128
 
 DEPTH_SUBSCRIPTION = 0
 DEPTH_REGION = 1
@@ -118,6 +126,9 @@ class AzureConnector(SourceConnector):
         skip_token: Optional[str] = None
         placement = self.placement_on()
         exposure = self.exposure_on()
+        secondary = self._flags is not None and bool(
+            self._flags.is_enabled(FF_FEATURE_DATA_ARCHITECTURE, default=False)
+        )
         library = self.capability_library()
         for _ in range(MAX_RESOURCE_GRAPH_PAGES):
             request = QueryRequest(
@@ -140,7 +151,7 @@ class AzureConnector(SourceConnector):
             if not is_json_array(page):
                 raise APIError("Resource Graph returned an unexpected result format.")
             results.extend(
-                _pruned(resource, placement, library, exposure)
+                _pruned(resource, placement, library, exposure, secondary)
                 if is_json_object(resource)
                 else resource
                 for resource in page
@@ -170,6 +181,12 @@ class AzureConnector(SourceConnector):
         location = resource.get("location")
         if isinstance(location, str) and location:
             extra["location"] = location
+        properties = resource.get("properties")
+        secondary = (
+            properties.get(SECONDARY_LOCATION_PROPERTY) if is_json_object(properties) else None
+        )
+        if isinstance(secondary, str) and secondary.strip():
+            extra[SECONDARY_LOCATION_FIELD] = secondary.strip()[:MAX_LOCATION_CHARS]
         # Tells a Function App (kind "functionapp,linux") from a web app on microsoft.web/sites.
         kind = resource.get("kind")
         if isinstance(kind, str) and kind:
@@ -293,17 +310,21 @@ def _pruned(
     placement: bool = False,
     library: CapabilityLibrary = EMPTY_LIBRARY,
     exposure: bool = False,
+    secondary: bool = False,
 ) -> Dict[str, Any]:
     """``resource`` with only the properties anything reads (_KEPT_PROPERTIES), with
     ``placement`` the few leaves that say whether it is serving (ADR 0033), for
-    a product ``library`` describes the capabilities in use (ADR 0037), and with
-    ``exposure`` the leaves that say whether the internet reaches it (ADR 0049)."""
+    a product ``library`` describes the capabilities in use (ADR 0037), with
+    ``exposure`` the leaves that say whether the internet reaches it (ADR 0049)
+    and, with ``secondary``, where a geo-redundant account keeps its copy (ADR
+    0051)."""
     properties = resource.get("properties")
     if not is_json_object(properties):
         return resource
+    kept = _KEPT_PROPERTIES | {SECONDARY_LOCATION_PROPERTY} if secondary else _KEPT_PROPERTIES
     pruned = {
         **resource,
-        "properties": {k: v for k, v in properties.items() if k in _KEPT_PROPERTIES},
+        "properties": {k: v for k, v in properties.items() if k in kept},
     }
     kind = resource.get("kind")
     capabilities = library.observe(

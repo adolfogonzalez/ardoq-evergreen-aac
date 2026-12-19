@@ -13,7 +13,7 @@ fails when this page is not what the map gives. To change where an element
 lives, edit the map, then run
 `python -m ardoq_sync.cmdb_first.page docs/cmdb_data_elements.md`.
 
-The map describes 56 data elements: 37 at home in the CMDB, 9 that only a connector reads, and 10 the sync works out from what it read.
+The map describes 58 data elements: 37 at home in the CMDB, 9 that only a connector reads, and 12 the sync works out from what it read.
 
 ## How to read the table
 
@@ -85,6 +85,8 @@ The map describes 56 data elements: 37 at home in the CMDB, 9 that only a connec
 | Network exposure | Worked out by the sync | - | - | - |
 | Architecture scorecard | Worked out by the sync | - | - | - |
 | Architecture scorecard finding | Worked out by the sync | - | - | - |
+| Data store governance | Worked out by the sync | - | - | - |
+| Lakehouse lineage | Worked out by the sync | - | - | - |
 
 ## What each element is
 
@@ -144,6 +146,8 @@ The map describes 56 data elements: 37 at home in the CMDB, 9 that only a connec
 - **Network exposure:** Whether the internet reaches a cloud resource, through what and on which ports, as the sync works it out from the cloud inventories, with the worst answer for the resource's application and the business criticality that application's CMDB record states in the same run (ADR 0049).
 - **Architecture scorecard:** An application's scores against the Well-Architected pillars and the cyber resiliency objectives, worked out from the fields its resources carry (ADR 0050).
 - **Architecture scorecard finding:** A scoring rule an application fails: the rule, how many resources fail it and what to change (ADR 0050).
+- **Data store governance:** What the sync says of a data store from its tags and its place: its kind, classification, owner, region and jurisdiction, where it keeps a copy of itself, and what its holder counts of its stores (ADR 0051).
+- **Lakehouse lineage:** Whether table lineage was read for a lakehouse schema, and the schemas it reads from and feeds (ADR 0051).
 
 ## What the sync does with the map
 

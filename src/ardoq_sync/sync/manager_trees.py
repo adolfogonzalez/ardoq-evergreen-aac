@@ -20,6 +20,9 @@ from ardoq_sync.connectors.architecture_as_code import ArchitectureAsCodeConnect
 from ardoq_sync.connectors.architecture_scorecard import ArchitectureScorecardConnector
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.product_reference import ProductReferenceConnector
+from ardoq_sync.data_architecture.model import DATA_STORE_SOURCES
+from ardoq_sync.data_architecture.rules import default_rules
+from ardoq_sync.data_architecture.stamps import cover_data_fields, stamp_data_architecture
 from ardoq_sync.default_registries import ROTATION_POSTURE
 from ardoq_sync.intel.enricher import THREAT_INTEL_SOURCE
 from ardoq_sync.models import ResourceNode
@@ -73,6 +76,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_ALIGNER_ORPHAN_DELETION,
     FF_FEATURE_CLEANSING,
     FF_FEATURE_CMDB_FIRST,
+    FF_FEATURE_DATA_ARCHITECTURE,
     FF_FEATURE_MODEL_ALIGNER,
     FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_SERVICENOW_SAM,
@@ -189,6 +193,7 @@ class TreeSyncRunner:
                 )
                 continue
             self._stamp_code_coverage(connector.source_name, nodes)
+            self._stamp_data_stores(connector.source_name, nodes)
             self._stamp_cmdb_coverage(connector.source_name, nodes)
             self._stamp_exposure_criticality(connector.source_name, nodes)
             try:
@@ -364,6 +369,27 @@ class TreeSyncRunner:
                 source,
                 managed,
                 found,
+            )
+
+    def _stamp_data_stores(self, source: str, nodes: Sequence[ResourceNode]) -> None:
+        """Says on the tree's data stores how sensitive their data is, who owns it
+        and where it is held (ADR 0051). Before the Bronze copy, so the catalogue
+        holds what Ardoq is sent. Only the sources that read an estate's stores are
+        judged: a declared component typed ``Database`` is a drawing of one."""
+        if not self._state.flags.is_enabled(FF_FEATURE_DATA_ARCHITECTURE, default=False):
+            return
+        if source not in DATA_STORE_SOURCES:
+            cover_data_fields(nodes)
+            return
+        found = stamp_data_architecture(nodes, default_rules())
+        if found.stores:
+            self._state.log.info(
+                "[%s] %d data stores: %d classified, %d with an owner, %d in a known jurisdiction.",
+                source,
+                found.stores,
+                found.classified,
+                found.owned,
+                found.located,
             )
 
     def _stamp_exposure_criticality(self, source: str, nodes: Sequence[ResourceNode]) -> None:

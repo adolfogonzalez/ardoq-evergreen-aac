@@ -1236,6 +1236,8 @@ CATALOGUE_MODULES = (
     "ardoq_sync.declared_sources.definition",
     # What the cloud security findings give the model, as data (ADR 0048).
     "ardoq_sync.security_findings.catalog",
+    # What the data store stamps need in Ardoq, as plain data (ADR 0051).
+    "ardoq_sync.data_architecture.model",
     # The mapper's reading of a workspace context, which the judgement shares.
     "ardoq_sync.sync.field_model",
     "ardoq_sync.utils.json_types",

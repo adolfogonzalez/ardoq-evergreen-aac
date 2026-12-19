@@ -12,7 +12,7 @@ module imports only a feature's own rows, from a module that imports nothing,
 so both sides of the trust boundary and the bootstrap script can read it.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Dict, Sequence, Tuple
 
 import ardoq_sync.architecture.ardoq_business_architecture as business
@@ -25,6 +25,17 @@ from ardoq_sync.cmdb_first.attributes import (
     CMDB_STATUS_CHARTS,
     CMDB_VIEWPOINTS,
     PRODUCT_CMDB,
+)
+from ardoq_sync.data_architecture.model import (
+    DATA_BROADCAST_ROWS,
+    DATA_PRODUCT,
+    DATA_REPORT_ROWS,
+    DATA_USE_CASE_FIELDS,
+    DATA_USE_CASE_REPORTS,
+    DATA_USE_CASE_ROLES,
+    DATA_VIEWPOINT_ROWS,
+    DATA_WIDGET_ROWS,
+    UC_DATA,
 )
 from ardoq_sync.entra_attributes import (
     ENTRA_BROADCASTS,
@@ -57,6 +68,8 @@ FINDINGS = security_findings.PRODUCT
 EXPOSURE = exposure.EXPOSURE_PRODUCT
 # And so are the architecture scorecards (ADR 0050).
 SCORECARD = scorecards.PRODUCT
+# And so are the data store stamps (ADR 0051).
+DATA = DATA_PRODUCT
 SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     HAM,
     SAM,
@@ -68,6 +81,7 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     FINDINGS,
     EXPOSURE,
     SCORECARD,
+    DATA,
 )
 
 # Answered by people in Ardoq surveys; the sync never writes them.
@@ -130,6 +144,7 @@ class Broadcast:
     operator: str
     value: str
     cadence: str
+    products: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -273,6 +288,8 @@ REPORTS: Tuple[Report, ...] = (
         "default",
         ("Data_Quality_Score", "Data_Quality_Status", "Missing_Required_Fields", AUDIENCE_FIELD),
     ),
+    # What each data store says of its data, and lakehouse lineage (ADR 0051).
+    *(Report(*row) for row in DATA_REPORT_ROWS),
     Report(
         "IT Asset Lifecycle",
         "servicenow",
@@ -723,6 +740,7 @@ BROADCASTS: Tuple[Broadcast, ...] = (
         "OVERDUE",
         "weekly",
     ),
+    *(Broadcast(*row) for row in DATA_BROADCAST_ROWS),
     Broadcast(*business.BROADCAST),
     *(Broadcast(*row) for row in ENTRA_BROADCASTS),
     *(
@@ -853,6 +871,7 @@ VIEWPOINTS: Tuple[Viewpoint, ...] = (
         (FINDINGS,),
     ),
     *(Viewpoint(*viewpoint) for viewpoint in exposure.NETWORK_EXPOSURE_VIEWPOINTS),
+    *(Viewpoint(*row) for row in DATA_VIEWPOINT_ROWS),
 )
 
 _DASHBOARDS: Tuple[Dashboard, ...] = (
@@ -944,6 +963,7 @@ _DASHBOARDS: Tuple[Dashboard, ...] = (
         (
             Widget("collibra", "Data_Sensitivity", "pie"),
             Widget("servicenow", "AI_Risk_Tier", "bar"),
+            *(Widget(*row) for row in DATA_WIDGET_ROWS),
         ),
     ),
     Dashboard(
@@ -977,9 +997,34 @@ DASHBOARDS: Tuple[Dashboard, ...] = tuple(_with_scorecards(d) for d in _DASHBOAR
 USE_CASE_IDS: Tuple[str, ...] = tuple(use_case.id for use_case in USE_CASES)
 
 
+# What a use case gains while a product is on: (use case, product, workspace
+# roles, reports, fields). With the product off the use case is as the
+# catalogue lists it. The data use case gains the stores' workspaces (ADR 0051).
+_GAINS: Tuple[Tuple[str, str, Tuple[str, ...], Tuple[str, ...], Tuple[str, ...]], ...] = (
+    (UC_DATA, DATA, DATA_USE_CASE_ROLES, DATA_USE_CASE_REPORTS, DATA_USE_CASE_FIELDS),
+)
+
+
+def _with_gains(use_case: UseCase, products: Sequence[str]) -> UseCase:
+    for use_case_id, product, roles, reports, fields in _GAINS:
+        if use_case_id == use_case.id and product in products:
+            use_case = replace(
+                use_case,
+                workspaces=tuple(dict.fromkeys(use_case.workspaces + roles)),
+                reports=tuple(dict.fromkeys(use_case.reports + reports)),
+                fields=tuple(dict.fromkeys(use_case.fields + fields)),
+            )
+    return use_case
+
+
 def use_cases_for(products: Sequence[str]) -> Tuple[UseCase, ...]:
-    """The use cases wanted with ``products`` on, in the catalogue's order."""
-    return tuple(use_case for use_case in USE_CASES if wanted(use_case.products, products))
+    """The use cases wanted with ``products`` on, in the catalogue's order, each
+    with what those products add to it."""
+    return tuple(
+        _with_gains(use_case, products)
+        for use_case in USE_CASES
+        if wanted(use_case.products, products)
+    )
 
 
 def expected_report_names(products: Sequence[str] = ()) -> Tuple[str, ...]:

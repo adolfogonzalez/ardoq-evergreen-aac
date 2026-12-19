@@ -1183,6 +1183,39 @@
         "scorecard_failing_sample",
         "scorecard_remediation"
       ]
+    },
+    {
+      "element": "Data store governance",
+      "about": "What the sync says of a data store from its tags and its place: its kind, classification, owner, region and jurisdiction, where it keeps a copy of itself, and what its holder counts of its stores (ADR 0051).",
+      "home": "derived",
+      "fields": [
+        "data_store_kind",
+        "data_classification_level",
+        "data_classification_origin",
+        "data_owner_status",
+        "data_region",
+        "data_secondary_region",
+        "data_residency",
+        "data_attention",
+        "data_governance_gaps",
+        "data_application_spread",
+        "data_cross_border_flows",
+        "data_highest_classification",
+        "data_store_count",
+        "data_stores_not_classified",
+        "data_jurisdictions",
+        "data_residency_spread"
+      ]
+    },
+    {
+      "element": "Lakehouse lineage",
+      "about": "Whether table lineage was read for a lakehouse schema, and the schemas it reads from and feeds (ADR 0051).",
+      "home": "derived",
+      "fields": [
+        "data_lineage_status",
+        "data_lineage_upstream",
+        "data_lineage_downstream"
+      ]
     }
   ]
 }

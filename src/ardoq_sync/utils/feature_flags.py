@@ -69,6 +69,9 @@ FF_FEATURE_TERRAFORM_STATE_LINKS = "feature.terraform_state_links.enabled"
 # Reads each HCP Terraform workspace's drift, last run, module and provider versions
 # and the workspaces it depends on (ADR 0043).
 FF_FEATURE_TERRAFORM_GOVERNANCE = "feature.terraform_governance.enabled"
+# Says on each data store how sensitive its data is, who owns it and where it is
+# held, and reads Unity Catalog table lineage between lakehouse schemas (ADR 0051).
+FF_FEATURE_DATA_ARCHITECTURE = "feature.data_architecture.enabled"
 # The CMDB is the system of record: each configuration item and the resource
 # discovered for it say whether the other holds them, and what they say
 # differently (ADR 0045).

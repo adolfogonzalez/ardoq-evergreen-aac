@@ -73,6 +73,7 @@ from ardoq_sync.default_registries import (
     DEFAULT_TYPE_REGISTRY,
     PRODUCT_ATTRIBUTES,
     PRODUCT_BUSINESS,
+    PRODUCT_DATA,
     PRODUCT_EXPOSURE,
     PRODUCT_FINDINGS,
     PRODUCT_HAM,
@@ -255,6 +256,7 @@ class CatalogueTest(unittest.TestCase):
             "ardoq_sync.architecture.scorecard_use_cases",
             "ardoq_sync.default_registries",
             "ardoq_sync.csdm",
+            "ardoq_sync.data_architecture.model",
             "ardoq_sync.entra_attributes",
             "ardoq_sync.source_descriptors",
             "ardoq_sync.security_findings.catalog",
@@ -784,7 +786,9 @@ class ProductTest(unittest.TestCase):
             PRODUCT_EXPOSURE: INTERNET_USE_CASE,
             PRODUCT_SCORECARD: "UC-22",
         }
-        for product in SERVICENOW_PRODUCTS:
+        # The data store stamps add to a use case that is always wanted, not a
+        # use case of their own; tests/test_data_architecture.py holds them.
+        for product in (name for name in SERVICENOW_PRODUCTS if name != PRODUCT_DATA):
             if product == PRODUCT_CMDB:
                 # Two reports under a use case that is always wanted, and no use
                 # case of its own (ADR 0045): tests/test_cmdb_first.py holds it.

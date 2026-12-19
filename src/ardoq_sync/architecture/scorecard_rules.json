@@ -189,6 +189,15 @@
       "remediation": "Resolve the critical and high findings the cloud's security service reports for the resource."
     },
     {
+      "id": "SEC-11",
+      "title": "Every data store states a classification",
+      "wafPillar": "Security",
+      "field": "data_classification_level",
+      "condition": {"notEquals": "Not classified"},
+      "weight": 2,
+      "remediation": "State how sensitive the store's data is, with one of the classification tags the data rules name or in the data catalogue."
+    },
+    {
       "id": "COST-01",
       "title": "Spend is within budget",
       "wafPillar": "Cost Optimization",

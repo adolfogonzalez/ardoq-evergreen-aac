@@ -442,6 +442,7 @@ class DefaultTypeRegistryTest(unittest.TestCase):
             {
                 "typing",
                 "ardoq_sync.csdm",
+                "ardoq_sync.data_architecture.model",
                 "ardoq_sync.cmdb_first.attributes",
                 "ardoq_sync.declared_sources.definition",
                 "ardoq_sync.entra_attributes",
@@ -716,6 +717,7 @@ class ServiceNowProductsTest(unittest.TestCase):
                 "findings",
                 "exposure",
                 "scorecard",
+                "data",
             },
         )
         shared: Set[str] = set()
