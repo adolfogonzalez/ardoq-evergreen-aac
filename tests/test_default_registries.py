@@ -7,7 +7,7 @@ import re
 import unittest
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple, cast
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from _testsupport import ConfigSandbox, FakeFlags, make_node
 
@@ -62,8 +62,8 @@ from ardoq_sync.models import (
 )
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.sync.field_model import workspace_fields
+from ardoq_sync.sync.gated_defaults import GATED_DEFAULTS, ardoq_settings, withheld_attributes
 from ardoq_sync.sync.mapper import RESERVED_PAYLOAD_KEYS, SURVEY_ANSWER_FIELDS, ArdoqModelMapper
-from ardoq_sync.sync.rotation_posture import ardoq_settings
 from ardoq_sync.sync.runtime_resources import PROVIDER_SOURCES
 from ardoq_sync.utils.feature_flags import FF_FEATURE_SITE_ROTATION_ATTESTATION
 
@@ -927,8 +927,12 @@ class RotationFieldsFollowTheFlagTest(unittest.TestCase):
         registry, defaults = RegistryManager.merged_attributes(published)
         return EngineSettings(attribute_registry=registry, attribute_registry_defaults=defaults)
 
+    def flags(self, without: str = "") -> FakeFlags:
+        """Every gated feature on, but for ``without``."""
+        return FakeFlags(**{flag: True for flag, _ in GATED_DEFAULTS if flag != without})
+
     def owned(self, settings: EngineSettings) -> Set[str]:
-        sources = ("VMware", "AWS", "ServiceNow", ARCHITECTURE)
+        sources = ("VMware", "AWS", "ServiceNow", "TerraformCloud", ARCHITECTURE)
         return ArdoqModelMapper.owned_fields(settings).union(
             *(ArdoqModelMapper.default_owned_fields(source, settings) for source in sources)
         )
@@ -944,7 +948,7 @@ class RotationFieldsFollowTheFlagTest(unittest.TestCase):
     def test_with_the_flag_off_the_sync_neither_writes_nor_empties_them(self) -> None:
         full = self.settings({})
         self.assertTrue(self.ROTATION_FIELDS <= self.owned(full))
-        off = ardoq_settings(FakeFlags(), full)
+        off = ardoq_settings(self.flags(without=FF_FEATURE_SITE_ROTATION_ATTESTATION), full)
         self.assertEqual(self.owned(off) & self.ROTATION_FIELDS, set())
         self.assertEqual(set(off.attribute_registry.values()) & self.ROTATION_FIELDS, set())
         # Every other default is left as it was.
@@ -953,8 +957,34 @@ class RotationFieldsFollowTheFlagTest(unittest.TestCase):
 
     def test_with_the_flag_on_the_settings_are_unchanged(self) -> None:
         full = self.settings({})
-        flags = FakeFlags(**{FF_FEATURE_SITE_ROTATION_ATTESTATION: True})
-        self.assertIs(ardoq_settings(flags, full), full)
+        self.assertIs(ardoq_settings(self.flags(), full), full)
+
+    def test_every_gated_feature_keeps_its_fields_out_while_its_flag_is_off(self) -> None:
+        full = self.settings({})
+        seen: Set[str] = set()
+        for flag, attributes in GATED_DEFAULTS:
+            with self.subTest(flag=flag):
+                self.assertTrue(attributes)
+                seen.update(attributes)
+                others = {a for other, row in GATED_DEFAULTS if other != flag for a in row}
+                own = set(attributes) - others
+                fields = {DEFAULT_ATTRIBUTE_REGISTRY[attribute] for attribute in own}
+                off = ardoq_settings(self.flags(without=flag), full)
+                self.assertEqual(self.owned(full) - self.owned(off), fields & self.owned(full))
+                self.assertEqual(set(off.attribute_registry.values()) & fields, set())
+                self.assertEqual(withheld_attributes(self.flags(without=flag)), frozenset(own))
+        self.assertEqual(withheld_attributes(self.flags()), frozenset())
+        self.assertEqual(withheld_attributes(FakeFlags()), frozenset(seen))
+
+    def test_a_shared_attribute_stays_a_default_while_either_feature_is_on(self) -> None:
+        rows = (("feature.one.enabled", ("shared", "one")), ("feature.two.enabled", ("shared",)))
+        with patch("ardoq_sync.sync.gated_defaults.GATED_DEFAULTS", rows):
+            one_on = withheld_attributes(FakeFlags(**{"feature.one.enabled": True}))
+            two_on = withheld_attributes(FakeFlags(**{"feature.two.enabled": True}))
+            neither = withheld_attributes(FakeFlags())
+        self.assertEqual(one_on, frozenset())
+        self.assertEqual(two_on, frozenset({"one"}))
+        self.assertEqual(neither, frozenset({"shared", "one"}))
 
     def test_a_published_mapping_stays_the_operators(self) -> None:
         published = self.settings({"hosting_site": "Data_Centre"})

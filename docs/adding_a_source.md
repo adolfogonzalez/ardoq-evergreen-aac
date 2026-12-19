@@ -125,6 +125,12 @@ that is not described. Add the new source to those that apply to it:
 | Whether its resources are expected to carry a dog-tag | `src/ardoq_sync/sync/node_quality.py` |
 | Whether its nodes carry a free-form tag map | `src/ardoq_sync/architecture/ardoq_blueprint.py` |
 
+A feature behind a flag that gives nodes new fields adds one more row by
+hand, in `src/ardoq_sync/sync/gated_defaults.py`: its flag and the attributes
+only it writes. While the flag is off the sync then neither writes nor empties
+those fields, so a field of the same name that a workspace keeps by hand is
+left alone (`tests/test_default_registries.py`).
+
 ## The sources today
 
 `-` marks a source that rides with another source's connector: it has no API

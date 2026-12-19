@@ -31,6 +31,7 @@ from ardoq_sync.sync.aligner import ORPHAN_STATE_KEY, WITHHELD_STATE_KEY
 from ardoq_sync.sync.canonical_handoff import release, release_finops, spill_finops, spilled
 from ardoq_sync.sync.catalog_ops import merge_pending, push_pending, resolve_name, should_push
 from ardoq_sync.sync.connector_discovery import discover_connectors
+from ardoq_sync.sync.gated_defaults import ardoq_settings
 from ardoq_sync.sync.lifecycle import LIFECYCLE_WITHHELD_KEY, LifecycleOrchestrator
 from ardoq_sync.sync.manager_handoff import (
     CanonicalPublisher,
@@ -48,7 +49,6 @@ from ardoq_sync.sync.native_delta import (
 from ardoq_sync.sync.read_model import ReadModelPublisher, build_read_model_publisher
 from ardoq_sync.sync.rotation_posture import (
     PinnedRotationFlag,
-    ardoq_settings,
     build_rotation_posture,
 )
 from ardoq_sync.sync.run_records import (

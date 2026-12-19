@@ -12,14 +12,12 @@ unsettled, so the mapper keeps the values Ardoq holds rather than empty them.
 Nothing here writes a survey answer: ``DR_Plan_Verified`` stays a person's.
 """
 
-import dataclasses
 import logging
 import threading
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ardoq_sync.csdm import BUSINESS_APPLICATION_TYPE
 from ardoq_sync.default_registries import (
-    PLACEMENT_ATTRIBUTES,
     ROTATION_POSTURE,
     UNSETTLED_POSTURE_FIELDS,
 )
@@ -189,25 +187,6 @@ def _keep_unsettled(node: ResourceNode) -> None:
     held: object = node.extra_fields.get(UNSETTLED_POSTURE_FIELDS)
     known = {str(name) for name in held} if is_json_array(held) else set[str]()
     node.extra_fields[UNSETTLED_POSTURE_FIELDS] = sorted(known | set(ROTATION_POSTURE))
-
-
-def ardoq_settings(flags: FeatureFlags, settings: EngineSettings) -> EngineSettings:
-    """``settings`` as the Ardoq clients take them. While the feature is off the
-    eight rotation fields are none of the sync's defaults, so it neither writes nor
-    empties a field of that name a workspace holds, as before the feature. A field
-    a published ATTRIBUTE_REGISTRY maps one to stays the operator's to own."""
-    if flags.is_enabled(FF_FEATURE_SITE_ROTATION_ATTESTATION, default=False):
-        return settings
-    gated = settings.attribute_registry_defaults & {*PLACEMENT_ATTRIBUTES, *ROTATION_POSTURE}
-    if not gated:
-        return settings
-    return dataclasses.replace(
-        settings,
-        attribute_registry={
-            key: target for key, target in settings.attribute_registry.items() if key not in gated
-        },
-        attribute_registry_defaults=settings.attribute_registry_defaults - gated,
-    )
 
 
 def build_rotation_posture(

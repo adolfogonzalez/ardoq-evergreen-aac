@@ -590,6 +590,8 @@ TERRAFORM_GOVERNANCE_ATTRIBUTES: Tuple[str, ...] = (
     "terraform_versions_in_use",
     "terraform_workspaces_behind",
 )
+# What only the link from a managed resource to its provider resource writes.
+TERRAFORM_LINK_ATTRIBUTES: Tuple[str, ...] = ("cloud_link_status", "cloud_resource_name")
 MANAGED_BY_CODE_ATTRIBUTES: Tuple[str, ...] = (
     "managed_by_code",
     "terraform_workspace",

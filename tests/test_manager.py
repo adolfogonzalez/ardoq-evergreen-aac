@@ -22,11 +22,12 @@ from ardoq_sync.sync.catalog_ops import (
     upsert_operations,
 )
 from ardoq_sync.sync.connector_discovery import close_quietly, discover_connectors
+from ardoq_sync.sync.gated_defaults import ardoq_settings
 from ardoq_sync.sync.manager import SyncManager
 from ardoq_sync.sync.manager_handoff import SyncHandoffPublisher, SyncRunState
 from ardoq_sync.sync.manager_trees import TreeSyncRunner
 from ardoq_sync.sync.native_delta import MAX_PROCESSED_ALERT_IDS, EntrioAlertReader, alert_id
-from ardoq_sync.sync.rotation_posture import PinnedRotationFlag, ardoq_settings
+from ardoq_sync.sync.rotation_posture import PinnedRotationFlag
 from ardoq_sync.utils.exceptions import (
     APIError,
     AuthenticationError,

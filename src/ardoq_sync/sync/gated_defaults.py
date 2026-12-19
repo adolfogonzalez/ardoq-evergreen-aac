@@ -1,0 +1,65 @@
+"""Keeps a feature's default Ardoq fields out of the sync while its flag is off.
+
+A default in ``DEFAULT_ATTRIBUTE_REGISTRY`` makes the sync the owner of an Ardoq
+field: it writes the field and, with unsourced fields cleared, empties it on a
+component that has no value for it. A feature that is off stamps nothing, so its
+defaults would only empty a field of the same name that a workspace keeps by
+hand. ``GATED_DEFAULTS`` names each such feature's flag and attributes; a feature
+behind a flag adds one row here for the attributes it writes; an attribute that
+several features write is listed in each of their rows.
+"""
+
+import dataclasses
+from typing import FrozenSet, Tuple
+
+from ardoq_sync.default_registries import (
+    MANAGED_BY_CODE_ATTRIBUTES,
+    PLACEMENT_ATTRIBUTES,
+    ROTATION_POSTURE,
+    TERRAFORM_GOVERNANCE_ATTRIBUTES,
+    TERRAFORM_LINK_ATTRIBUTES,
+)
+from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.utils.feature_flags import (
+    FF_FEATURE_SITE_ROTATION_ATTESTATION,
+    FF_FEATURE_TERRAFORM_GOVERNANCE,
+    FF_FEATURE_TERRAFORM_STATE_LINKS,
+    FeatureFlags,
+)
+
+# Each row: a flag that is off by default, and the attributes it writes.
+GATED_DEFAULTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
+    (FF_FEATURE_SITE_ROTATION_ATTESTATION, (*PLACEMENT_ATTRIBUTES, *ROTATION_POSTURE)),
+    (
+        FF_FEATURE_TERRAFORM_STATE_LINKS,
+        (*MANAGED_BY_CODE_ATTRIBUTES, *TERRAFORM_LINK_ATTRIBUTES),
+    ),
+    (FF_FEATURE_TERRAFORM_GOVERNANCE, TERRAFORM_GOVERNANCE_ATTRIBUTES),
+)
+
+
+def withheld_attributes(flags: FeatureFlags) -> FrozenSet[str]:
+    """The attributes whose every feature in ``GATED_DEFAULTS`` is off. An
+    attribute two features share stays a default while either of them is on."""
+    off: set[str] = set()
+    on: set[str] = set()
+    for flag, attributes in GATED_DEFAULTS:
+        (on if flags.is_enabled(flag, default=False) else off).update(attributes)
+    return frozenset(off - on)
+
+
+def ardoq_settings(flags: FeatureFlags, settings: EngineSettings) -> EngineSettings:
+    """``settings`` as the Ardoq clients take them. While a feature is off its
+    attributes are none of the sync's defaults, so it neither writes nor empties a
+    field of that name a workspace holds, as before the feature. A field a
+    published ATTRIBUTE_REGISTRY maps one to stays the operator's to own."""
+    gated = settings.attribute_registry_defaults & withheld_attributes(flags)
+    if not gated:
+        return settings
+    return dataclasses.replace(
+        settings,
+        attribute_registry={
+            key: target for key, target in settings.attribute_registry.items() if key not in gated
+        },
+        attribute_registry_defaults=settings.attribute_registry_defaults - gated,
+    )
