@@ -2605,3 +2605,189 @@ rotation, each site rotation whose soak is longer than every later one and
 every rotation whose soak may still grow, which is what the compliance view
 reads. An application with no placement within the retention before the batch
 is removed whole.
+
+---
+
+## Runbook 32: Serve the API from Lakebase Postgres
+
+**When to use:** to have the control-plane API and the read-only MCP server
+read a copy of their views in Lakebase Postgres, and the SQL warehouse only
+when the copy cannot be vouched for
+([ADR 0057](adr/0057-serve-the-api-from-a-lakebase-copy.md)). With
+`lakebase_serving_enabled` and `api_serving_store` left at their defaults
+nothing is provisioned, connected to or loaded.
+
+**Not confirmed by the platform.** The reads were compared with the warehouse
+on an Azure test workspace as a signed-in user. Minting the credential as a
+service principal or an AKS workload identity, the API principal reading a
+synced table's state with `USE_SCHEMA` on the schema and `SELECT` on each
+table, the connection from the API's own image, applying the Terraform (the
+egress port and the pod's `SSL_CERT_FILE` with it) and the refresh as the last
+task of the two jobs were not run
+([testing](testing.md#assumptions-and-how-to-settle-them)). Settle each in a
+non-production environment with step A, and record what you find as a dated
+note on ADR 0057.
+
+**Before you start.**
+- The workspace offers Lakebase Postgres (Autoscaling) in its region.
+- The sync job has run at least once on this release and, where the canonical
+  model is on, the canonical job too. A synced table is created from a view
+  that exists, and two views gained the column their copy is keyed on
+  (`check_position` on `v_evidence_ardoq_readiness`, `quarantine_summary_id` on
+  `vw_data_quality_quarantine_summary`); a view that is missing, or one of
+  those two as an older release left it, fails the apply.
+- None of the seventeen views in `src/ardoq_sync/api/serving_tables.json`
+  carries a Unity Catalog row filter or column mask. Neither carries to the
+  copy, so a view that gains one must leave that file first. The six views only
+  the MCP tools read are copied only while `api_expose_mcp` is on, so without
+  it eleven are. `ardoq-sync-mcp` run by itself with the store at `lakebase`
+  looks for all seventeen, and reads the warehouse
+  (`copy-state-unavailable` in its log) where the six are not copied.
+- `api_egress_cidrs` covers the addresses of the Lakebase endpoint. Port 5432
+  is added to the API's egress policy by step A.4; a range that leaves the
+  endpoint out refuses every connection, and the warehouse answers every read
+  with `lakebase-statement-failed`.
+- The API's image holds the operating system's certificate authorities, as the
+  image this repository builds does. Without a file of them the API set to
+  `lakebase` refuses to start and names `SSL_CERT_FILE`.
+- The identity Terraform runs as may create a Lakebase project, a schema in
+  the catalog and a pipeline, and holds `SELECT` on the views. That identity
+  owns the synced tables in Postgres, and step A.3 is run as it.
+
+**A. Switch it on, in this order.**
+1. Deploy the API image built with the `api` extra, which now holds `psycopg`
+   and `psycopg-pool` 3.3 or later. An older image set to `lakebase` refuses to
+   start and names the missing driver.
+2. Set `lakebase_serving_enabled = true` and apply Terraform, leaving
+   `api_serving_store` at `warehouse`. It creates the project (password login
+   off) and its endpoint, the schema `lakebase_synced_schema` (default
+   `ardoq_serving`), one snapshot synced table for each view on one shared
+   pipeline, the refresh job, that job as the last task of the sync job and of
+   the canonical job (it runs whether or not the tasks before it succeeded),
+   the Postgres role of the API's service principal, and that principal's
+   `USE_SCHEMA` on the schema and `SELECT` on each copied table.
+
+   | Variable | Default | Controls |
+   |---|---|---|
+   | `lakebase_min_compute_units`, `lakebase_max_compute_units` | 0.5, 2 | The size the endpoint scales between |
+   | `lakebase_suspend_after_seconds` | 300 | Idle time before the endpoint scales to zero (60 to 604800) |
+   | `lakebase_max_age_seconds` | 93600 | The age beyond which the warehouse answers (60 to 2592000) |
+   | `lakebase_database` | `databricks_postgres` | The Postgres database that holds the copy |
+
+3. Grant the API's role its reads. Terraform writes the statements, one
+   `GRANT SELECT` for each copied table by name:
+
+   ```bash
+   terraform output -raw lakebase_role_grants
+   ```
+
+   ```sql
+   GRANT USAGE ON SCHEMA "ardoq_serving" TO "<api-application-id>";
+   GRANT SELECT ON "ardoq_serving"."v_sources" TO "<api-application-id>";
+   -- ... one line for each copied table
+   ```
+
+   Connect to the endpoint as the identity that applied Terraform, with a
+   credential from
+   `databricks postgres generate-database-credential <lakebase_endpoint>`, and
+   run them as they are. Grant nothing else: no `SELECT ON ALL TABLES`, no
+   default privilege and no membership of another role. The API refuses a role
+   that could write or create, itself or through a role it belongs to. Run the
+   output again after a change that adds a table, `api_expose_mcp` turned on
+   among them; while a table lacks its grant the warehouse answers every read,
+   with `role-cannot-read`. The grants were seen to hold across a refresh.
+4. Set `api_serving_store = "lakebase"` and apply. The pod gains
+   `ARDOQ_API_SERVING_STORE`, the endpoint's host and name, the database, the
+   role, the schema, the maximum age and `SSL_CERT_FILE` (the file of
+   certificate authorities the Postgres connection trusts), and no credential.
+   The API's egress policy gains port 5432.
+5. Check with a `sync.read` token:
+
+   ```
+   GET /api/v1/serving-status
+   ```
+
+   `store` is `lakebase`, `as_of` is when the oldest table last read its source
+   and `reason` is absent. For the first seconds after a start the answer is
+   `warehouse` with `copy-state-unavailable`, until the copy's state has been
+   read once; ask again. After a pause of more than 90 seconds the answer, like
+   the first read, takes up to three seconds while the state is read anew. The API's log says
+   `Reads are served from the Lakebase copy.` once.
+
+**B. Read the state.** `configured_store` is what the setting asks for and
+`store` is what answers now. When they differ, `reason` says why:
+
+| `reason` | Meaning | What to do |
+|---|---|---|
+| `copy-state-unavailable` | The state has not been read yet since the start; or the workspace gave no database credential or did not report the state of the synced tables; or Postgres could not be asked what the role may do; or the last reading is more than 90 seconds old and the new one did not come within three seconds | Wait a few seconds and ask again. Then read the API's log line `The Lakebase copy's state is unknown`. For the workspace: check the API principal holds `USE_SCHEMA` on the copy's schema and `SELECT` on each synced table in Unity Catalog (step A.2) and that the endpoint exists. For Postgres: check the role exists and the egress policy lets port 5432 through |
+| `table-not-online` | A synced table is being created, is failed or is offline, or is in a state this release does not know | Open the pipeline of the refresh job; run the job again. The workspace was seen to report a table offline for half a minute after a refresh; that clears by itself |
+| `table-updating` | A refresh is under way: its tables are replaced one after another, so until it ends they are of different moments | Nothing; it ends with the refresh, about two minutes |
+| `table-never-synced` | A synced table has no finished sync | Run the refresh job |
+| `copy-too-old` | The oldest table last read its source longer ago than the maximum age | Find why the refresh stopped: the last task of the sync and canonical jobs |
+| `role-cannot-read` | The role the API connects as may not use the copy's schema, or a served table is missing from it or not granted to the role. The reading counts them, and a read Postgres refuses for a privilege, a table or a schema that is missing says so at once | Read the log line `The Lakebase role may read N of the M served tables`; run the output of step A.3 again, as the tables' owner. If a table is missing, apply Terraform and run the refresh job. The state is read again within 15 seconds of the next read |
+| `role-can-write` | The role the API connects as, or a role it is a member of, could change a table of the schema, create in the schema or the database, or is a superuser, may create roles or bypasses row security | Revoke what was granted beyond step A.3, and any membership |
+| `lakebase-statement-failed` | A statement found no credential held or no connection, or lost its connection; or three statements were stopped at their 15 second limit within a minute. The warehouse answers for 30 seconds and then until the copy's state has been read again | Read the API's log line for the cause; check the egress policy (port 5432, `api_egress_cidrs`), and for time limits the size of the endpoint. The copy is tried again by itself |
+
+The state is read when a read arrives and the last reading is a minute old,
+behind that read, and a state that said no after 15 seconds; so a change shows
+within that of the next read. Nothing reads it while no read arrives, which
+leaves an idle endpoint to scale to zero. No read waits for the state, but the
+first after a pause of more than 90 seconds, which waits up to three seconds
+and is answered by the copy if it is still sound. While the warehouse answers,
+every read is correct and as fresh as the views; only the latency differs. A
+single statement stopped at its time limit, and one Lakebase refuses for what
+it is, as for a value Postgres cannot hold, is logged (`Lakebase statement
+failed`, `Lakebase statement refused`) and answered by the warehouse without a
+change of state.
+
+**C. Refresh by hand.** Run the job `<name>-lakebase-refresh` (output
+`lakebase_refresh_job_id`). It copies every table and took about two minutes
+for seventeen tables on the test workspace. One refresh runs at a time; a
+second waits.
+
+**Troubleshooting.** A sync or canonical run that fails only at
+`lakebase_refresh` did its own work; the copy was not refreshed, and the API
+keeps serving it until it passes the maximum age. A refresh that fails on a
+duplicate key means a view returned two rows with one key in
+`serving_tables.json`, and one that fails on a missing column means the view
+was last created by a release before the key columns were added: run the job
+that owns it. A row whose key column is null is left out of the copy; no key
+in the file can be null. A sign-in that Postgres refuses means the
+role in `ARDOQ_API_LAKEBASE_ROLE` is not the identity the credential was
+minted for, or that the role was not created (step A.2).
+
+**Rollback.**
+1. Set `api_serving_store = "warehouse"` and apply; the API reads the warehouse
+   as before and opens no connection. The copy, its refresh and the role's
+   grants stay as they are.
+2. If the copy is to stay and the API is not to read it again, take the grants
+   of step A.3 back, connected as the tables' owner:
+
+   ```sql
+   REVOKE SELECT ON ALL TABLES IN SCHEMA "ardoq_serving" FROM "<api-application-id>";
+   REVOKE USAGE ON SCHEMA "ardoq_serving" FROM "<api-application-id>";
+   ```
+
+3. To remove the copy as well, run the two statements of step 2 first, then set
+   `lakebase_serving_enabled = false` and apply, which removes the last task of
+   the two jobs, the synced tables, the role, the endpoint and the project, and
+   with the project its database and everything in it. The revoke comes first
+   because Postgres does not drop a role that still holds a privilege; whether
+   the workspace removes the role regardless was not tried.
+
+**Turning the MCP endpoint off** (`api_expose_mcp = false`) while the copy stays
+deletes the six synced tables only the tools read. Deleting a synced table
+dropped its Postgres table, and with it the grants on it, on the test
+workspace; one page of Databricks' documentation says so and another says the
+Postgres table stays and must be dropped by hand. Check after the apply, as the
+tables' owner, and drop what is left:
+
+```sql
+SELECT tablename FROM pg_tables WHERE schemaname = 'ardoq_serving' ORDER BY 1;
+-- for each table that is no longer in the output of step A.3:
+REVOKE ALL ON "ardoq_serving"."<table>" FROM "<api-application-id>";
+DROP TABLE "ardoq_serving"."<table>";
+```
+
+A table left behind is not read by the API, which names only the tables it
+serves, but the role could still read it and it is billed as storage.

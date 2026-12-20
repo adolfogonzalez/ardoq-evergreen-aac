@@ -57,3 +57,29 @@ output "canonical_pipeline_id" {
   description = "The survivorship pipeline (DATABRICKS_DLT_PIPELINE_ID), when it is on."
   value       = one(databricks_pipeline.canonical_dlt[*].id)
 }
+
+output "lakebase_endpoint" {
+  description = "The Lakebase endpoint the API reads its copy from (ARDOQ_API_LAKEBASE_ENDPOINT), when lakebase_serving_enabled is on."
+  value       = one(databricks_postgres_endpoint.serving[*].name)
+}
+
+output "lakebase_host" {
+  description = "Host of the Lakebase endpoint (ARDOQ_API_LAKEBASE_HOST), when lakebase_serving_enabled is on."
+  value       = one(databricks_postgres_endpoint.serving[*].status.hosts.host)
+}
+
+output "lakebase_role_grants" {
+  description = "The Postgres statements that let the API's role read the copy and nothing else: USAGE on its schema and SELECT on each table that is copied, by name. Run them as the identity that owns the synced tables (Runbook 32), and again after a table is added."
+  value = local.lakebase_enabled ? join("\n", concat(
+    ["GRANT USAGE ON SCHEMA \"${var.lakebase_synced_schema}\" TO \"${databricks_service_principal.api.application_id}\";"],
+    [
+      for view in sort(keys(local.lakebase_tables)) :
+      "GRANT SELECT ON \"${var.lakebase_synced_schema}\".\"${view}\" TO \"${databricks_service_principal.api.application_id}\";"
+    ]
+  )) : ""
+}
+
+output "lakebase_refresh_job_id" {
+  description = "The job that refreshes the Lakebase copy, when lakebase_serving_enabled is on."
+  value       = one(databricks_job.lakebase_refresh[*].id)
+}

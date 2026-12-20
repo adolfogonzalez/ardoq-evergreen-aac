@@ -58,6 +58,21 @@ resource "kubernetes_config_map_v1" "api" {
     var.api_expose_mcp ? {
       ARDOQ_API_EXPOSE_MCP = "true"
     } : {},
+    # The copy of the views in Lakebase Postgres (ADR 0057). No credential is
+    # among these: the API mints one each hour as its Databricks identity.
+    var.api_serving_store == "lakebase" ? {
+      ARDOQ_API_SERVING_STORE            = "lakebase"
+      ARDOQ_API_LAKEBASE_HOST            = one(databricks_postgres_endpoint.serving[*].status.hosts.host)
+      ARDOQ_API_LAKEBASE_ENDPOINT        = one(databricks_postgres_endpoint.serving[*].name)
+      ARDOQ_API_LAKEBASE_DATABASE        = var.lakebase_database
+      ARDOQ_API_LAKEBASE_ROLE            = databricks_service_principal.api.application_id
+      ARDOQ_API_LAKEBASE_SCHEMA          = local.lakebase_synced_schema
+      ARDOQ_API_LAKEBASE_MAX_AGE_SECONDS = tostring(var.lakebase_max_age_seconds)
+      # The certificate authorities the Postgres connection verifies the server
+      # against, named so that nothing depends on where a library looks: the
+      # driver's own OpenSSL looks in a directory the image does not have.
+      SSL_CERT_FILE = "/etc/ssl/certs/ca-certificates.crt"
+    } : {},
     # The API's own Cribl settings; its token is in a Secret of its own. The API is
     # never given API Management, whose named values include every engine secret.
     var.forward_api_logs ? {
@@ -67,6 +82,10 @@ resource "kubernetes_config_map_v1" "api" {
   )
 
   lifecycle {
+    precondition {
+      condition     = var.api_serving_store != "lakebase" || var.lakebase_serving_enabled
+      error_message = "api_serving_store = lakebase needs lakebase_serving_enabled, which provisions the copy it reads."
+    }
     precondition {
       condition     = !var.forward_api_logs || var.canonical_cribl_ingest_url != ""
       error_message = "forward_api_logs needs canonical_cribl_ingest_url, the Cribl URL the API forwards to."
@@ -401,7 +420,11 @@ resource "kubernetes_network_policy_v1" "api_egress" {
       }
 
       dynamic "ports" {
-        for_each = var.api_egress_tcp_ports
+        # With the Lakebase copy, Postgres as well (ADR 0057): without its port
+        # every connection is refused and the warehouse answers every read.
+        for_each = distinct(concat(
+          var.api_egress_tcp_ports, var.api_serving_store == "lakebase" ? [5432] : []
+        ))
         content {
           port     = tostring(ports.value)
           protocol = "TCP"

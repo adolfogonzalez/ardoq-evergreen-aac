@@ -288,6 +288,35 @@ class TestWarehouse(unittest.IsolatedAsyncioTestCase):
         self.warehouse.add("other", "data_quality", self.at + timedelta(days=1), [])
         self.data = UnityCatalogData(self.warehouse, "main.ardoq")
 
+    def test_every_check_has_a_key_of_its_own_whatever_it_leaves_out(self) -> None:
+        # The copy of the view in Lakebase is keyed on the envelope and this
+        # number (ADR 0057). A row with a null in its key is left out of a copy,
+        # and two rows with one key stop it, so neither may ever happen: not for
+        # a check with a field missing, and not for two checks that are alike.
+        whole = self.newer[0].as_dict()
+        sparse = [
+            whole,
+            dict(whole),
+            {k: v for k, v in whole.items() if k not in ("name", "kind", "environment")},
+            {k: v for k, v in whole.items() if k not in ("name", "kind", "environment")},
+            {"status": "missing"},
+            {},
+        ]
+        self.warehouse.add("sparse", READINESS_CATEGORY, self.at, sparse)
+        rows = self.warehouse.connection.execute(
+            f"SELECT evidence_id, check_position FROM {ARDOQ_READINESS_VIEW.name}"  # noqa: S608
+        ).fetchall()
+        expected = {"old": len(self.older), "new": len(self.newer), "sparse": len(sparse)}
+        self.assertEqual(len(rows), sum(expected.values()))
+        self.assertEqual(len(set(rows)), len(rows))
+        for evidence_id, count in expected.items():
+            positions = sorted(position for found, position in rows if found == evidence_id)
+            self.assertEqual(positions, [*range(1, count + 1)])
+        self.assertEqual(
+            [name for name, _ in ARDOQ_READINESS_VIEW.columns if name == "check_position"],
+            ["check_position"],
+        )
+
     async def test_the_newest_result_is_named_and_counted_from_the_view(self) -> None:
         result = await self.data.ardoq_readiness()
         assert result is not None

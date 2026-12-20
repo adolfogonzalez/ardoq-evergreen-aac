@@ -4,6 +4,10 @@ The API identity needs only SELECT on ``v_sources`` and ``v_catalog_items``.
 Every value reaches SQL as a named parameter; statement text is assembled only
 from the column expressions and parameter names defined here.
 
+The same statements are written for either store the views are read from: the
+SQL warehouse, or their copy in Lakebase Postgres (ADR 0057). The ``Dialect``
+a reader is given supplies the parts that differ.
+
 Ordering matches ``InMemoryRepository``: nulls sort last ascending and first
 descending, and keyset pagination compares a null flag before each value.
 """
@@ -25,6 +29,7 @@ from typing import (
     List,
     Mapping,
     Optional,
+    Protocol,
     Sequence,
     Tuple,
     TypeVar,
@@ -41,6 +46,7 @@ from ardoq_sync.api.core.querying import (
     Query,
     Repository,
 )
+from ardoq_sync.api.core.sql_dialect import DATABRICKS, READINESS_ID, Dialect
 from ardoq_sync.api.service import site_rotations, source_catalog
 from ardoq_sync.api.service.data import (
     READINESS_CATEGORY,
@@ -51,7 +57,7 @@ from ardoq_sync.api.service.data import (
 from ardoq_sync.api.settings import validate_gold_schema
 from ardoq_sync.architecture.ardoq_judgement import READINESS_VIEW, status_counts
 from ardoq_sync.store.databricks import DatabricksStore
-from ardoq_sync.store.sql_warehouse import SqlWarehouseClient, validate_schema_name
+from ardoq_sync.store.sql_warehouse import validate_schema_name
 from ardoq_sync.sync.read_model import (
     VIEW_BACKUPS,
     VIEW_ENABLED_SOURCES,
@@ -199,11 +205,7 @@ ENVIRONMENT_COLUMNS: Dict[str, Tuple[str, FieldType]] = {
 # The ID is the digest ardoq_sync.api.service.data.readiness_check_id computes, and
 # the use cases arrive joined: their IDs (UC-01 to UC-14) hold no comma.
 READINESS_COLUMNS: Dict[str, Tuple[str, FieldType]] = {
-    "id": (
-        "sha2(to_json(named_struct('environment', environment, 'workspace_role', "
-        "workspace_role, 'kind', check_kind, 'name', name)), 256)",
-        FieldType.STRING,
-    ),
+    "id": (READINESS_ID, FieldType.STRING),
     "environment": ("environment", FieldType.STRING),
     "workspace_role": ("workspace_role", FieldType.STRING),
     "kind": ("check_kind", FieldType.STRING),
@@ -239,11 +241,6 @@ EXCEPTION_COLUMNS: Dict[str, Tuple[str, FieldType]] = {
         )
     },
 }
-_SQL_TYPES = {
-    FieldType.BOOLEAN: "BOOLEAN",
-    FieldType.DATETIME: "TIMESTAMP",
-    FieldType.INTEGER: "BIGINT",
-}
 
 
 def _to_text(value: Any) -> str:
@@ -270,23 +267,48 @@ def _from_text(value: Optional[str], field_type: FieldType) -> Any:
 
 
 class _Statement:
-    """Collects named parameters while a statement is assembled."""
+    """Collects named parameters while a statement is assembled in ``dialect``."""
 
-    def __init__(self) -> None:
+    def __init__(self, dialect: Dialect = DATABRICKS) -> None:
+        self.dialect = dialect
         self.parameters: Dict[str, str] = {}
 
     def bind(self, value: Any, field_type: FieldType = FieldType.STRING) -> str:
         name = f"p{len(self.parameters)}"
         self.parameters[name] = _to_text(value)
-        sql_type = _SQL_TYPES.get(field_type)
-        return f"CAST(:{name} AS {sql_type})" if sql_type else f":{name}"
+        return self.dialect.bound(name, field_type)
+
+    def source(self, view: str) -> str:
+        """What follows FROM for ``view``; its name is bound where the dialect
+        names a view by parameter."""
+        name = f"p{len(self.parameters)}"
+        text, named = self.dialect.source(view, self.dialect.named(name))
+        if named:
+            self.parameters[name] = view
+        return text
 
 
 ColumnMap = Mapping[str, Tuple[str, FieldType]]
 
 
+class StatementClient(Protocol):
+    """What runs a reader's statements: the SQL warehouse client or the Lakebase one.
+
+    ``execute`` returns every row of the statement's result, each value as the
+    text a warehouse returns it as, or None."""
+
+    def execute(
+        self,
+        statement: str,
+        parameters: Optional[Mapping[str, str]] = None,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> List[List[Any]]: ...
+
+
 def _filter_sql(statement: _Statement, condition: Filter, columns: ColumnMap) -> str:
-    expression, field_type = columns[condition.field]
+    dialect = statement.dialect
+    raw, field_type = columns[condition.field]
+    expression = dialect.expression(raw)
     op = condition.op
     if op in (Op.IN, Op.NIN):
         values = ", ".join(statement.bind(v, field_type) for v in condition.value)
@@ -295,22 +317,26 @@ def _filter_sql(statement: _Statement, condition: Filter, columns: ColumnMap) ->
         return f"({expression} IS NULL OR {expression} NOT IN ({values}))"
     bound = statement.bind(condition.value, field_type)
     if op is Op.NE:
-        return f"NOT ({expression} <=> {bound})"
+        return f"NOT ({dialect.null_safe_equal(expression, bound)})"
     if op is Op.PREFIX:
-        return f"startswith({expression}, {bound})"
+        return dialect.starts_with(expression, bound)
     if op is Op.CONTAINS:
-        return f"contains(lower({expression}), lower({bound}))"
-    comparison = {Op.EQ: "=", Op.GT: ">", Op.GTE: ">=", Op.LT: "<", Op.LTE: "<="}[op]
-    return f"{expression} {comparison} {bound}"
+        return dialect.contains_ignoring_case(expression, bound)
+    if op is Op.EQ:
+        return f"{expression} = {bound}"
+    comparison = {Op.GT: ">", Op.GTE: ">=", Op.LT: "<", Op.LTE: "<="}[op]
+    return f"{dialect.ordered(expression, field_type)} {comparison} {bound}"
 
 
 def _keyset_sql(statement: _Statement, query: Query, columns: ColumnMap) -> str:
     """Rows strictly after ``query.after`` in ``query.sort`` order, null flags first."""
     if query.after is None:
         return "TRUE"
+    dialect = statement.dialect
     components: List[Tuple[str, Optional[str], bool]] = []
     for key, value in zip(query.sort, query.after, strict=True):
-        expression, field_type = columns[key.field]
+        raw, field_type = columns[key.field]
+        expression = dialect.expression(raw)
         components.append(
             (
                 f"({expression} IS NULL)",
@@ -319,14 +345,16 @@ def _keyset_sql(statement: _Statement, query: Query, columns: ColumnMap) -> str:
             )
         )
         bound = None if value is None else statement.bind(value, field_type)
-        components.append((expression, bound, key.descending))
+        components.append((dialect.ordered(expression, field_type), bound, key.descending))
 
     alternatives: List[str] = []
     for index, (expression, bound, descending) in enumerate(components):
         if bound is None:
             continue  # Nothing sorts strictly after null within an equal null flag.
         equal_prefix = [
-            f"{prior} <=> {prior_bound}" if prior_bound is not None else f"{prior} IS NULL"
+            dialect.null_safe_equal(prior, prior_bound)
+            if prior_bound is not None
+            else f"{prior} IS NULL"
             for prior, prior_bound, _ in components[:index]
         ]
         strict = f"{expression} {'<' if descending else '>'} {bound}"
@@ -341,7 +369,8 @@ class UnityCatalogRepository:
     are added to every record. ``conditions`` are predicates over the view's own
     columns that every read carries: text written in this package, never a value.
     ``members`` limits the rows to those whose array column (column -> value)
-    holds the value, which is bound like the scope's.
+    holds the value, which is bound like the scope's. ``dialect`` is the SQL the
+    store behind ``execute`` speaks.
     """
 
     def __init__(
@@ -353,7 +382,9 @@ class UnityCatalogRepository:
         constants: Optional[Mapping[str, Any]] = None,
         conditions: Sequence[str] = (),
         members: Optional[Mapping[str, str]] = None,
+        dialect: Dialect = DATABRICKS,
     ) -> None:
+        self._dialect = dialect
         self._execute = execute
         self._view = view
         self._columns = columns
@@ -363,11 +394,12 @@ class UnityCatalogRepository:
         self._members = dict(members or {})
 
     def build(self, query: Query) -> Tuple[str, Dict[str, str]]:
-        statement = _Statement()
-        view = statement.bind(self._view)
+        dialect = self._dialect
+        statement = _Statement(dialect)
+        source = statement.source(self._view)
         where = [f"{column} = {statement.bind(value)}" for column, value in self._scope.items()]
         where += [
-            f"array_contains({column}, {statement.bind(value)})"
+            dialect.array_contains(column, statement.bind(value))
             for column, value in self._members.items()
         ]
         where += self._conditions
@@ -376,14 +408,18 @@ class UnityCatalogRepository:
             where.append(_keyset_sql(statement, query, self._columns))
         order: List[str] = []
         for key in query.sort:
-            expression = self._columns[key.field][0]
+            raw, field_type = self._columns[key.field]
+            expression = dialect.expression(raw)
             direction = "DESC" if key.descending else "ASC"
-            order += [f"({expression} IS NULL) {direction}", f"{expression} {direction}"]
-        selected = ", ".join(f"{expr} AS {name}" for name, (expr, _) in self._columns.items())
-        # Text comes only from the column map, the scope's column names and generated
-        # parameter names; the limit is an integer bounded by the query parser.
+            order += [
+                f"({expression} IS NULL) {direction}",
+                f"{dialect.ordered(expression, field_type)} {direction}",
+            ]
+        # Text comes only from the column map, the scope's column names, the dialect
+        # and generated parameter names; the limit is an integer bounded by the
+        # query parser.
         sql = (
-            f"SELECT {selected} FROM IDENTIFIER({view}) "  # noqa: S608
+            f"SELECT {_select(self._columns, dialect)} FROM {source} "  # noqa: S608
             f"WHERE {' AND '.join(where or ['TRUE'])} ORDER BY {', '.join(order)} "
             f"LIMIT {int(query.limit) + 1}"
         )
@@ -453,11 +489,20 @@ class _CachedSources:
 
 class UnityCatalogData:
     def __init__(
-        self, client: SqlWarehouseClient, schema: str, gold_schema: Optional[str] = None
+        self,
+        client: StatementClient,
+        schema: str,
+        gold_schema: Optional[str] = None,
+        dialect: Dialect = DATABRICKS,
+        unverified_readiness: Optional["collections.deque[str]"] = None,
     ) -> None:
         """``gold_schema`` holds the canonical model's Gold views; without it the API
-        reports no data quality exceptions."""
+        reports no data quality exceptions. ``client`` runs the statements and
+        ``dialect`` is the SQL it speaks: the warehouse's unless told otherwise.
+        ``unverified_readiness`` is another reader's record of the readiness
+        envelopes it refused, to keep in common with it."""
         self._client = client
+        self._dialect = dialect
         self._schema = validate_schema_name(schema)
         self._gold_schema = validate_gold_schema(gold_schema) if gold_schema else None
         self._sources = _CachedSources(self._load_sources)
@@ -468,12 +513,46 @@ class UnityCatalogData:
         # their checks is served, as the in-memory source serves none. Kept by ID,
         # so a request that read a newer result cannot clear the verdict on the one
         # a concurrent request is still serving.
-        self._unverified_readiness: collections.deque[str] = collections.deque(
-            maxlen=MAX_UNVERIFIED_READINESS
+        # A reader that stands in front of this one over another store is given
+        # the same verdicts: an envelope one of them refused is refused by both.
+        self._unverified_readiness: collections.deque[str] = (
+            unverified_readiness
+            if unverified_readiness is not None
+            else collections.deque(maxlen=MAX_UNVERIFIED_READINESS)
         )
+
+    @property
+    def unverified_readiness(self) -> "collections.deque[str]":
+        """The readiness envelopes found unverified, to share with a reader of
+        the same views in another store."""
+        return self._unverified_readiness
 
     def _view(self, name: str) -> str:
         return f"{self._schema}.{name}"
+
+    def _source(self, view: str) -> Tuple[str, Dict[str, str]]:
+        """What follows FROM for the read-model view ``view``, and the parameter
+        that names it where the dialect binds the name."""
+        text, named = self._dialect.source(self._view(view), self._dialect.named("view"))
+        return text, ({"view": self._view(view)} if named else {})
+
+    def _repository(
+        self,
+        view: str,
+        columns: ColumnMap,
+        scope: Optional[Mapping[str, str]] = None,
+        constants: Optional[Mapping[str, Any]] = None,
+        members: Optional[Mapping[str, str]] = None,
+    ) -> UnityCatalogRepository:
+        return UnityCatalogRepository(
+            self._client.execute,
+            view,
+            columns,
+            scope=scope,
+            constants=constants,
+            members=members,
+            dialect=self._dialect,
+        )
 
     def _execute_sql(
         self,
@@ -489,18 +568,20 @@ class UnityCatalogData:
         """Every known source: enabled when the newest run enabled it, with counts from
         the catalog view. Tree-only sources publish no catalog items, so enablement
         cannot come from the catalog, except before any run has published it."""
+        relation, parameters = self._source(VIEW_ENABLED_SOURCES)
         enabled = {
             row[0]
             for row in self._execute_sql(
-                "SELECT source_id FROM IDENTIFIER(:view)",
-                {"view": self._view(VIEW_ENABLED_SOURCES)},
+                f"SELECT source_id FROM {relation}",  # noqa: S608 - the dialect names the view
+                parameters,
                 cancel_event,
             )
             if row and row[0]
         }
+        relation, parameters = self._source(VIEW_SOURCES)
         rows = self._execute_sql(
-            "SELECT source_id, item_count, stale_count FROM IDENTIFIER(:view)",
-            {"view": self._view(VIEW_SOURCES)},
+            f"SELECT source_id, item_count, stale_count FROM {relation}",  # noqa: S608
+            parameters,
             cancel_event,
         )
         published = {row[0]: row for row in rows if row and row[0]}
@@ -532,8 +613,7 @@ class UnityCatalogData:
         source = source_catalog.by_id(source_id)
         if source is None:
             return None
-        return UnityCatalogRepository(
-            self._client.execute,
+        return self._repository(
             self._view(VIEW_CATALOG_ITEMS),
             CATALOG_COLUMNS,
             scope={"source_id": source["source_name"]},
@@ -548,20 +628,21 @@ class UnityCatalogData:
         parameters: Dict[str, str],
         suffix: str = "",
     ) -> List[Dict[str, Any]]:
-        # Text comes from the column maps and the fixed clauses of the callers below.
+        # Text comes from the column maps, the dialect and the fixed clauses of the
+        # callers below.
+        source, source_parameters = self._source(view)
         sql = (
-            f"SELECT {_select(columns)} FROM IDENTIFIER(:view) "  # noqa: S608
+            f"SELECT {_select(columns, self._dialect)} FROM {source} "  # noqa: S608
             f"WHERE {where} {suffix}"
         )
         rows = await in_warehouse_thread(
-            self._client.execute, sql, {"view": self._view(view), **parameters}
+            self._client.execute, sql, {**source_parameters, **parameters}
         )
         return [record_from_row(row, columns) for row in rows]
 
     def backups(self, workspace_id: str) -> Repository:
         """A workspace's backups; the read model keys them by the store's workspace name."""
-        return UnityCatalogRepository(
-            self._client.execute,
+        return self._repository(
             self._view(VIEW_BACKUPS),
             BACKUP_COLUMNS,
             scope={"workspace_key": DatabricksStore.workspace_key(workspace_id)},
@@ -572,15 +653,14 @@ class UnityCatalogData:
         rows = await self._rows(
             BACKUP_COLUMNS,
             VIEW_BACKUPS,
-            "workspace_key = :key AND backup_id = :id",
+            f"workspace_key = {self._dialect.named('key')} "
+            f"AND backup_id = {self._dialect.named('id')}",
             {"key": DatabricksStore.workspace_key(workspace_id), "id": backup_id},
         )
         return {**rows[0], "workspace_id": workspace_id} if rows else None
 
     def evidence(self) -> Repository:
-        return UnityCatalogRepository(
-            self._client.execute, self._view(VIEW_EVIDENCE), EVIDENCE_COLUMNS
-        )
+        return self._repository(self._view(VIEW_EVIDENCE), EVIDENCE_COLUMNS)
 
     async def evidence_record(
         self, evidence_id: str, categories: Optional[AbstractSet[str]] = None
@@ -591,10 +671,12 @@ class UnityCatalogData:
         if categories is not None and not categories:
             return None
         columns = {**EVIDENCE_COLUMNS, "content": ("content", FieldType.STRING)}
-        where, parameters = "evidence_id = :id", {"id": evidence_id}
+        named = self._dialect.named
+        where, parameters = f"evidence_id = {named('id')}", {"id": evidence_id}
         if categories is not None:
             names = sorted(categories)
-            where += " AND category IN (" + ", ".join(f":c{i}" for i in range(len(names))) + ")"
+            placeholders = ", ".join(named(f"c{i}") for i in range(len(names)))
+            where += f" AND category IN ({placeholders})"
             parameters.update({f"c{i}": name for i, name in enumerate(names)})
         rows = await self._rows(columns, VIEW_EVIDENCE, where, parameters)
         if not rows:
@@ -616,9 +698,10 @@ class UnityCatalogData:
         rows = await self._rows(
             {"content": ("content", FieldType.STRING), "signed": ("signed", FieldType.BOOLEAN)},
             VIEW_EVIDENCE,
-            "category = :category",
+            f"category = {self._dialect.named('category')}",
             {"category": category},
-            "ORDER BY created_at DESC LIMIT 1",
+            # NULLS LAST is what the warehouse does unasked and Postgres does not.
+            "ORDER BY created_at DESC NULLS LAST LIMIT 1",
         )
         if not rows:
             return None
@@ -627,7 +710,10 @@ class UnityCatalogData:
 
     async def run_results(self, request_id: str) -> List[Dict[str, Any]]:
         return await self._rows(
-            RUN_RESULT_COLUMNS, VIEW_RUN_RESULTS, "request_id = :request", {"request": request_id}
+            RUN_RESULT_COLUMNS,
+            VIEW_RUN_RESULTS,
+            f"request_id = {self._dialect.named('request')}",
+            {"request": request_id},
         )
 
     async def recent_run_results(self, limit: int) -> List[Dict[str, Any]]:
@@ -637,18 +723,20 @@ class UnityCatalogData:
         so the greatest IDs are the newest runs.
         """
         bounded_limit = max(1, min(int(limit), 1000))
+        source, _ = self._source(VIEW_RUN_RESULTS)
         return await self._rows(
             RUN_RESULT_COLUMNS,
             VIEW_RUN_RESULTS,
-            # The limit is an integer; nothing else here comes from a caller.
-            "run_id IN (SELECT DISTINCT run_id FROM IDENTIFIER(:view) "  # noqa: S608
-            f"ORDER BY run_id DESC LIMIT {bounded_limit})",
+            # The limit is an integer; nothing else here comes from a caller. Run
+            # IDs are ASCII of one shape, so every collation orders them alike.
+            f"run_id IN (SELECT DISTINCT run_id FROM {source} "  # noqa: S608
+            f"ORDER BY run_id DESC NULLS LAST LIMIT {bounded_limit})",
             {},
         )
 
     async def environments(self) -> List[Dict[str, Any]]:
         return await self._rows(
-            ENVIRONMENT_COLUMNS, VIEW_ENVIRONMENTS, "TRUE", {}, "ORDER BY env_id DESC"
+            ENVIRONMENT_COLUMNS, VIEW_ENVIRONMENTS, "TRUE", {}, "ORDER BY env_id DESC NULLS LAST"
         )
 
     async def ardoq_readiness(self) -> Optional[Dict[str, Any]]:
@@ -670,9 +758,10 @@ class UnityCatalogData:
                 "content": ("content", FieldType.STRING),
             },
             VIEW_EVIDENCE,
-            "category = :category",
+            f"category = {self._dialect.named('category')}",
             {"category": READINESS_CATEGORY},
-            "ORDER BY created_at DESC, evidence_id DESC LIMIT 1",
+            "ORDER BY created_at DESC NULLS LAST, "
+            f"{self._dialect.ordered('evidence_id', FieldType.STRING)} DESC NULLS LAST LIMIT 1",
         )
         if not latest:
             return None
@@ -700,8 +789,7 @@ class UnityCatalogData:
         if evidence_id in self._unverified_readiness:
             return InMemoryRepository([])
         return _ReadinessChecks(
-            UnityCatalogRepository(
-                self._client.execute,
+            self._repository(
                 self._view(READINESS_VIEW),
                 READINESS_COLUMNS,
                 scope={"evidence_id": evidence_id},
@@ -714,10 +802,11 @@ class UnityCatalogData:
     ) -> Dict[str, Dict[str, int]]:
         if evidence_id in self._unverified_readiness:
             return {}
-        where = "evidence_id = :id"
+        named = self._dialect.named
+        where = f"evidence_id = {named('id')}"
         parameters = {"id": evidence_id}
         if use_case:
-            where += " AND array_contains(use_cases, :use_case)"
+            where += " AND " + self._dialect.array_contains("use_cases", named("use_case"))
             parameters["use_case"] = use_case
         rows = await self._rows(
             {
@@ -740,9 +829,7 @@ class UnityCatalogData:
             return None
         # Quoted: a canonical schema may begin with digits. Each part was validated.
         catalog, schema = self._gold_schema.split(".")
-        return UnityCatalogRepository(
-            self._client.execute, f"`{catalog}`.`{schema}`.`{view}`", columns
-        )
+        return self._repository(f"`{catalog}`.`{schema}`.`{view}`", columns)
 
     def data_quality_exceptions(self) -> Repository:
         return self._gold_view(
@@ -758,5 +845,5 @@ class UnityCatalogData:
         return site_rotations.WithHours(rows) if rows else InMemoryRepository([])
 
 
-def _select(columns: ColumnMap) -> str:
-    return ", ".join(f"{expr} AS {name}" for name, (expr, _) in columns.items())
+def _select(columns: ColumnMap, dialect: Dialect = DATABRICKS) -> str:
+    return ", ".join(f"{dialect.expression(expr)} AS {name}" for name, (expr, _) in columns.items())

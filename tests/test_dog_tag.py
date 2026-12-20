@@ -197,8 +197,11 @@ class TestStamp(unittest.TestCase):
         self.assertNotIn("bob", str(fields))
 
     def test_the_whole_value_is_read_in_one_pass(self) -> None:
-        # The pattern was quadratic in a run without an "@": 40,000 characters
-        # took seconds. Each character is now looked at a bounded number of times.
+        # The pattern was quadratic in a run without an "@". Each character is now
+        # looked at a bounded number of times, whatever the length. The looks are
+        # counted, not timed, so a few thousand characters show it as well as
+        # hundreds of thousands did, and the old pattern can still be asked what
+        # it would have answered.
         looked: List[int] = [0]
         of_address = dog_tag._of_address
 
@@ -206,26 +209,49 @@ class TestStamp(unittest.TestCase):
             looked[0] += 1
             return of_address(character)
 
-        long_values = [
-            "a" * 400_000,
-            ("b" * 3_000 + " ") * 120,
-            "c" * 390_000 + "@corp.example.com",
-            "@" * 400_000,
-            "a@" * 200_000,
-            "@a" * 200_000,
-            ("d" * 999 + "@") * 400,
-            ("e" * 500 + "@ ") * 800,
-            "f" * 200_000 + "@" + "g" * 200_000,
-        ]
+        def shapes(length: int) -> List[str]:
+            return [
+                "a" * length,
+                ("b" * (length // 100) + " ") * 100,
+                "c" * length + "@corp.example.com",
+                "@" * length,
+                "a@" * (length // 2),
+                "@a" * (length // 2),
+                ("d" * (length // 40 - 1) + "@") * 40,
+                ("e" * (length // 80) + "@ ") * 80,
+                "f" * (length // 2) + "@" + "g" * (length // 2),
+            ]
+
         with patch.object(dog_tag, "_of_address", counted):
-            for value in long_values:
-                looked[0] = 0
-                redacted = dog_tag.redact_addresses(value)
-                self.assertLessEqual(looked[0], 3 * len(value) + 3, value[:20])
-                self.assertEqual(redacted, BEFORE.sub(dog_tag.ADDRESS_PLACEHOLDER, value))
-            tag = parse_dog_tag(long_values[:3])
+            for length in (4_000, 8_000):
+                for value in shapes(length):
+                    looked[0] = 0
+                    redacted = dog_tag.redact_addresses(value)
+                    self.assertLessEqual(looked[0], 3 * len(value) + 3, value[:20])
+                    self.assertEqual(redacted, BEFORE.sub(dog_tag.ADDRESS_PLACEHOLDER, value))
+            tag = parse_dog_tag(shapes(4_000)[:3])
         self.assertEqual(tag.raw[0], "a" * (MAX_TOKEN_LENGTH * 4))
         self.assertEqual(tag.raw[2], "<address>")
+
+    def test_the_one_pass_bound_refuses_a_quadratic_reading(self) -> None:
+        # What the old pattern did with a run that holds no "@": it read on from
+        # every character of the run to the run's end. The bound the test above
+        # holds the redaction to is one that reading breaks, so a return to it
+        # fails there.
+        def looks_of_the_old_pattern(text: str) -> int:
+            looks = 0
+            for start in range(len(text)):
+                end = start
+                while end < len(text) and dog_tag._of_address(text[end]):
+                    looks += 1
+                    end += 1
+            return looks
+
+        for length in (500, 1_000, 2_000):
+            with self.subTest(length=length):
+                run = "a" * length
+                self.assertEqual(looks_of_the_old_pattern(run), length * (length + 1) // 2)
+                self.assertGreater(looks_of_the_old_pattern(run), 3 * len(run) + 3)
 
     def test_an_address_of_any_length_is_replaced_whole_wherever_it_stands(self) -> None:
         raw_limit = MAX_TOKEN_LENGTH * 4

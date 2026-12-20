@@ -180,7 +180,7 @@ its SDK is absent, so you only install what you sync.
 | `gcp` | `google-cloud-asset`, `google-auth` | GCP connector |
 | `oci` | `oci` | OCI connector |
 | `b2bi` | `SQLAlchemy` | IBM Sterling B2Bi connector |
-| `api` | `fastapi`, `uvicorn`, `pyjwt[crypto]`, `redis`, `redis-entraid` | The `ardoq-sync-api` control-plane API |
+| `api` | `fastapi`, `uvicorn`, `pyjwt[crypto]`, `redis`, `redis-entraid`, `psycopg[binary]`, `psycopg-pool` | The `ardoq-sync-api` control-plane API |
 
 `azure-identity` and `azure-mgmt-apimanagement` are **core**, not extras: secret
 retrieval goes through APIM on every run. So are `openfeature-sdk` and

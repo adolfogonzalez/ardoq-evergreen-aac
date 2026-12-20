@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Mapping, Optional, Tuple
 from urllib.parse import urlsplit
 
+from ardoq_sync.api.core.lakebase import LakebaseTarget
 from ardoq_sync.store.databricks_jobs import MAX_JOB_ID
 from ardoq_sync.store.sql_warehouse import (
     validate_schema_name,
@@ -28,6 +29,22 @@ PRODUCTION_KEYS = (
     "ARDOQ_API_SQL_WAREHOUSE_ID",
     "ARDOQ_API_UNITY_CATALOG_SCHEMA",
 )
+# Where the API and the MCP server read from (ADR 0057). "warehouse": the SQL
+# warehouse, the default. "lakebase": the copy of the same views in Lakebase
+# Postgres, with the warehouse behind it whenever the copy cannot be served.
+SERVING_STORE_WAREHOUSE = "warehouse"
+SERVING_STORE_LAKEBASE = "lakebase"
+SERVING_STORES = (SERVING_STORE_WAREHOUSE, SERVING_STORE_LAKEBASE)
+LAKEBASE_KEYS = (
+    "ARDOQ_API_LAKEBASE_HOST",
+    "ARDOQ_API_LAKEBASE_ENDPOINT",
+    "ARDOQ_API_LAKEBASE_ROLE",
+    "ARDOQ_API_LAKEBASE_SCHEMA",
+)
+DEFAULT_LAKEBASE_DATABASE = "databricks_postgres"
+# How old the copy may be and still be served: 26 hours, so three of the
+# six-hourly scheduled refreshes in a row can be missed.
+DEFAULT_LAKEBASE_MAX_AGE_SECONDS = 93_600
 _WORKSPACE_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 # catalog.schema of the canonical Gold layer: its schema may start with digits, as
 # 04_gold_architecture does (ardoq_sync.canonical.layout).
@@ -54,6 +71,56 @@ def _int(env: Mapping[str, str], key: str, default: int, low: int, high: int) ->
     if not low <= value <= high:
         raise ConfigurationError(f"{key} must be between {low} and {high}.")
     return value
+
+
+@dataclass(frozen=True)
+class LakebaseServing:
+    """The Lakebase copy the API reads when ``ARDOQ_API_SERVING_STORE=lakebase``:
+    where it is, and how old it may be. Holds no credential: the API signs in
+    with the Databricks identity it already has."""
+
+    target: LakebaseTarget
+    max_age_seconds: int = DEFAULT_LAKEBASE_MAX_AGE_SECONDS
+
+
+def lakebase_serving_from_env(env: Mapping[str, str]) -> Optional[LakebaseServing]:
+    """The Lakebase settings of ``env``, or None when the warehouse serves, which
+    it does unless ``ARDOQ_API_SERVING_STORE`` says ``lakebase``. A setting that
+    is missing or refused raises ConfigurationError."""
+    store = (env.get("ARDOQ_API_SERVING_STORE") or "").strip().lower() or SERVING_STORE_WAREHOUSE
+    if store not in SERVING_STORES:
+        raise ConfigurationError(
+            f"ARDOQ_API_SERVING_STORE must be one of {', '.join(SERVING_STORES)}."
+        )
+    if store == SERVING_STORE_WAREHOUSE:
+        return None
+    missing = [key for key in LAKEBASE_KEYS if not (env.get(key) or "").strip()]
+    if missing:
+        raise ConfigurationError(f"ARDOQ_API_SERVING_STORE=lakebase needs: {', '.join(missing)}")
+    if env.get("ARDOQ_API_LAKEBASE_PASSWORD") or env.get("PGPASSWORD"):
+        # The copy is read with a credential minted each hour; a stored password
+        # would be a second, standing way in.
+        raise ConfigurationError(
+            "The Lakebase path takes no stored password: unset "
+            "ARDOQ_API_LAKEBASE_PASSWORD and PGPASSWORD."
+        )
+    target = LakebaseTarget(
+        host=env["ARDOQ_API_LAKEBASE_HOST"].strip(),
+        endpoint=env["ARDOQ_API_LAKEBASE_ENDPOINT"].strip(),
+        database=(env.get("ARDOQ_API_LAKEBASE_DATABASE") or DEFAULT_LAKEBASE_DATABASE).strip(),
+        role=env["ARDOQ_API_LAKEBASE_ROLE"].strip(),
+        synced_schema=env["ARDOQ_API_LAKEBASE_SCHEMA"].strip(),
+    )
+    return LakebaseServing(
+        target,
+        _int(
+            env,
+            "ARDOQ_API_LAKEBASE_MAX_AGE_SECONDS",
+            DEFAULT_LAKEBASE_MAX_AGE_SECONDS,
+            60,
+            2_592_000,
+        ),
+    )
 
 
 def _workspace_ids(env: Mapping[str, str], key: str) -> Tuple[str, ...]:
@@ -100,6 +167,9 @@ class ApiSettings:
     job_poll_seconds: int = 15
     # Development only: serve seeded data and stand-in jobs. Never with production.
     dev_seeded: bool = False
+    # Reads come from the Lakebase copy when set; from the SQL warehouse when
+    # None, which is the default (ADR 0057).
+    lakebase: Optional[LakebaseServing] = None
 
     @property
     def production(self) -> bool:
@@ -189,6 +259,12 @@ class ApiSettings:
                 raise ConfigurationError(
                     f"{', '.join(stray)} need ARDOQ_API_DATABRICKS_HOST; set all or none."
                 )
+        lakebase = lakebase_serving_from_env(source)
+        if lakebase is not None and not databricks_host:
+            raise ConfigurationError(
+                "ARDOQ_API_SERVING_STORE=lakebase needs ARDOQ_API_DATABRICKS_HOST: the copy "
+                "is read with the API's Databricks identity."
+            )
         dev_seeded = source.get("ARDOQ_API_DEV_SEEDED", "false").strip().lower() == "true"
         if dev_seeded and databricks_host:
             raise ConfigurationError(
@@ -231,4 +307,5 @@ class ApiSettings:
             purgeable_workspace_ids=_workspace_ids(source, "ARDOQ_API_PURGEABLE_WORKSPACE_IDS"),
             job_poll_seconds=_int(source, "ARDOQ_API_JOB_POLL_SECONDS", 15, 5, 300),
             dev_seeded=dev_seeded,
+            lakebase=lakebase,
         )

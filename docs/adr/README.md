@@ -62,6 +62,7 @@ decision supersedes an earlier one rather than editing it.
 | [0054](0054-aws-iam-identities-beside-entra-id.md) | Read AWS IAM identities beside Microsoft Entra ID, in fields every identity source shares: roles, users, credentials, privilege and trust | Accepted |
 | [0055](0055-google-cloud-identity-from-cloud-asset-inventory.md) | Read Google Cloud identity from Cloud Asset Inventory: service accounts, their keys, what each may do, who may act as it and what runs as it, in the fields every identity source shares | Accepted |
 | [0056](0056-oracle-cloud-identity-as-metadata.md) | Read Oracle Cloud identity and access as metadata | Accepted |
+| [0057](0057-serve-the-api-from-a-lakebase-copy.md) | Serve the API from a copy of its views in Lakebase Postgres | Accepted |
 
 New records copy the structure of 0001 and take the next number. A correction
 that does not change a decision is added as a dated note at the end of the

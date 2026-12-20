@@ -10,7 +10,10 @@ It reads from one of:
   canonical model's Gold views when ``ARDOQ_API_CANONICAL_GOLD_SCHEMA`` is set,
   as the service principal ``ARDOQ_API_DATABRICKS_CLIENT_ID`` and
   ``ARDOQ_API_DATABRICKS_CLIENT_SECRET`` name or, for an Azure workspace without
-  them, the identity ``DefaultAzureCredential`` finds;
+  them, the identity ``DefaultAzureCredential`` finds. With
+  ``ARDOQ_API_SERVING_STORE=lakebase`` and the ``ARDOQ_API_LAKEBASE_*`` settings
+  the same views are read from their copy in Lakebase Postgres, as the API reads
+  them, with the warehouse behind it (ADR 0057);
 
 and, with ``--architecture-path`` or ``ARDOQ_MCP_ARCHITECTURE_PATH``, a local C4
 architecture model, which can also be served on its own.
@@ -39,7 +42,7 @@ from typing import (
 )
 
 from ardoq_sync.api import SCOPE_INTEL, SCOPE_READ
-from ardoq_sync.api.settings import validate_gold_schema
+from ardoq_sync.api.settings import lakebase_serving_from_env, validate_gold_schema
 from ardoq_sync.mcp import API_EXTRA_INSTALL, architecture_model
 from ardoq_sync.mcp.prompts import PROMPTS
 from ardoq_sync.mcp.protocol import (
@@ -167,21 +170,40 @@ def _server_over_data(
     raw_gold = env.get("ARDOQ_API_CANONICAL_GOLD_SCHEMA", "").strip()
     gold_schema = validate_gold_schema(raw_gold) if raw_gold else None
     workspace = validate_workspace_url(host, "ARDOQ_API_DATABRICKS_HOST")
+    serving = lakebase_serving_from_env(env)
+    credential = workspace_credential(
+        workspace,
+        env.get("ARDOQ_API_DATABRICKS_CLIENT_ID", "").strip() or None,
+        env.get("ARDOQ_API_DATABRICKS_CLIENT_SECRET") or None,
+    )
     warehouse = SqlWarehouseClient(
         workspace,
         validate_warehouse_id(env.get("ARDOQ_API_SQL_WAREHOUSE_ID", "").strip()),
-        workspace_credential(
-            workspace,
-            env.get("ARDOQ_API_DATABRICKS_CLIENT_ID", "").strip() or None,
-            env.get("ARDOQ_API_DATABRICKS_CLIENT_SECRET") or None,
-        ),
+        credential,
         max_wait_seconds=WAREHOUSE_MAX_WAIT_SECONDS,
     )
     gold = GoldViews.over_warehouse(warehouse.execute, gold_schema) if gold_schema else None
-    server = build_server(
-        UnityCatalogData(warehouse, schema, gold_schema), gold, model_path, gold_schema, schema
-    )
-    return server, (warehouse.close,)
+    warehouse_data = UnityCatalogData(warehouse, schema, gold_schema)
+    data: "DataSource" = warehouse_data
+    closers: Tuple[Closer, ...] = (warehouse.close,)
+    if serving is not None:
+        # The same switch as the API's: the copy answers, the warehouse stays
+        # behind it, and the identity that reads both is the one above.
+        from ardoq_sync.api.service.serving_store import SwitchedData, lakebase_backend
+
+        copy = lakebase_backend(
+            workspace, credential, serving, schema, gold_schema, True, warehouse_data
+        )
+        data = SwitchedData(copy.switch, copy.data, data)
+        if gold is not None and gold_schema:
+            gold = GoldViews.switched(
+                copy.switch,
+                GoldViews.over_warehouse(copy.client.execute, gold_schema, copy.dialect),
+                gold,
+            )
+        closers = (*copy.closers, *closers)
+    server = build_server(data, gold, model_path, gold_schema, schema)
+    return server, closers
 
 
 def local_caller(env: Mapping[str, str]) -> Caller:

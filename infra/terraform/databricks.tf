@@ -114,6 +114,27 @@ resource "databricks_job" "sync" {
     }
   }
 
+  # With the Lakebase copy (ADR 0057), a run ends by refreshing it, whether or
+  # not its own work succeeded: a sync that failed after publishing has still
+  # changed the views, and the copy must not be left behind them. A refresh
+  # that fails fails the run: the alternative is a copy that goes stale with
+  # nothing to show for it.
+  dynamic "task" {
+    for_each = local.lakebase_enabled ? [one(databricks_job.lakebase_refresh[*].id)] : []
+    content {
+      task_key = "lakebase_refresh"
+      run_if   = "ALL_DONE"
+
+      depends_on {
+        task_key = "ardoq_sync"
+      }
+
+      run_job_task {
+        job_id = task.value
+      }
+    }
+  }
+
   email_notifications {
     on_failure = var.failure_notification_emails
   }
@@ -756,6 +777,25 @@ resource "databricks_job" "canonical" {
         content {
           whl = library.value
         }
+      }
+    }
+  }
+
+  # The Gold views change here, so their copy in Lakebase is refreshed here too
+  # (ADR 0057), whether or not the tasks before it succeeded: a run that failed
+  # part way has still changed some of them.
+  dynamic "task" {
+    for_each = local.lakebase_enabled ? [one(databricks_job.lakebase_refresh[*].id)] : []
+    content {
+      task_key = "lakebase_refresh"
+      run_if   = "ALL_DONE"
+
+      depends_on {
+        task_key = "gold_reconciliation"
+      }
+
+      run_job_task {
+        job_id = task.value
       }
     }
   }

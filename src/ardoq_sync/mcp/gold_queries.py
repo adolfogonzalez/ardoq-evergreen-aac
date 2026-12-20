@@ -3,8 +3,10 @@
 Every view is read through ``UnityCatalogRepository``, which names the view with
 ``IDENTIFIER(:view)`` and binds every value as a parameter, so nothing a caller
 sends is ever part of a statement's text. ``GoldViews.over_warehouse`` reads the
-views of the configured Gold schema; ``GoldViews.seeded`` holds a few rows in
-memory for development and tests. Both answer the same ``Query`` objects.
+views of the configured Gold schema, through the SQL warehouse or, given the
+Postgres dialect, from their copy in Lakebase (ADR 0057); ``GoldViews.seeded``
+holds a few rows in memory for development and tests. All answer the same
+``Query`` objects.
 """
 
 import json
@@ -12,7 +14,17 @@ import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import (
+    Any,
+    Awaitable,
+    Callable,
+    Dict,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+)
 
 from ardoq_sync.api.core.querying import (
     FieldType,
@@ -23,6 +35,8 @@ from ardoq_sync.api.core.querying import (
     Repository,
     SortKey,
 )
+from ardoq_sync.api.core.serving_switch import ServingSwitch, SwitchedRepository
+from ardoq_sync.api.core.sql_dialect import DATABRICKS, Dialect
 from ardoq_sync.api.service.data import (
     seed_rotation_compliance,
     seed_rotation_evidence,
@@ -214,12 +228,19 @@ QUARANTINE_COLUMNS: ColumnMap = {
     "latest_quarantined_at": ("latest_quarantined_at", FieldType.DATETIME),
 }
 
-# Grouped in the warehouse: a sum over a page of rows would be a sum of part of them.
-_FINOPS_ALLOCATION = (
-    "SELECT is_unallocated, currency_code, CAST(sum(actual_cost) AS STRING), count(1) "  # noqa: S608
-    "FROM IDENTIFIER(:view) WHERE (:fiscal_period = '' OR fiscal_period = :fiscal_period) "
-    "GROUP BY is_unallocated, currency_code ORDER BY currency_code, is_unallocated"
-)
+
+# Grouped in the store: a sum over a page of rows would be a sum of part of them.
+def finops_allocation_statement(dialect: Dialect, source: str) -> str:
+    """Allocated and unallocated cost per currency, read from ``source``."""
+    period = dialect.named("fiscal_period")
+    return (
+        f"SELECT is_unallocated, currency_code, {dialect.text_of('sum(actual_cost)')}, "  # noqa: S608
+        f"count(1) FROM {source} WHERE ({period} = '' OR fiscal_period = {period}) "
+        "GROUP BY is_unallocated, currency_code "
+        # Nulls first, as the warehouse orders them unasked and Postgres does not.
+        f"ORDER BY {dialect.ordered('currency_code', FieldType.STRING)} NULLS FIRST, "
+        "is_unallocated NULLS FIRST"
+    )
 
 
 def page(filters: Sequence[Filter], limit: int, sort: Sequence[SortKey]) -> Query:
@@ -263,9 +284,15 @@ class GoldViews:
     # rotation status (ADR 0033), with the columns the API reads them by.
     site_rotations: Repository = field(default_factory=_no_rows)
     site_rotation_compliance: Repository = field(default_factory=_no_rows)
+    # Set where two stores hold the views: it answers ``finops_allocation`` from
+    # whichever of them serves (ADR 0057).
+    allocation_reader: Optional[Callable[[str], Awaitable[List[Dict[str, Any]]]]] = None
 
     @classmethod
-    def over_warehouse(cls, execute: Execute, gold_schema: str) -> "GoldViews":
+    def over_warehouse(
+        cls, execute: Execute, gold_schema: str, dialect: Dialect = DATABRICKS
+    ) -> "GoldViews":
+        """The Gold views of ``gold_schema``, read by ``execute`` in ``dialect``."""
         # Quoted: a canonical schema may begin with digits. Each part was validated.
         catalog, schema = validate_gold_schema(gold_schema).split(".")
 
@@ -279,16 +306,26 @@ class GoldViews:
             conditions: Sequence[str] = (),
         ) -> Repository:
             return UnityCatalogRepository(
-                execute, relation(view), columns, constants=constants, conditions=conditions
+                execute,
+                relation(view),
+                columns,
+                constants=constants,
+                conditions=conditions,
+                dialect=dialect,
             )
+
+        source, named = dialect.source(relation(VIEW_FINOPS_CURRENT), dialect.named("view"))
+        allocation_statement = finops_allocation_statement(dialect, source)
 
         def allocation(
             fiscal_period: str, cancel_event: Optional[threading.Event] = None
         ) -> List[List[Any]]:
-            params = {"view": relation(VIEW_FINOPS_CURRENT), "fiscal_period": fiscal_period}
+            params = {"fiscal_period": fiscal_period}
+            if named:
+                params = {"view": relation(VIEW_FINOPS_CURRENT), **params}
             if accepts_cancel_event(execute):
-                return execute(_FINOPS_ALLOCATION, params, cancel_event=cancel_event)
-            return execute(_FINOPS_ALLOCATION, params)
+                return execute(allocation_statement, params, cancel_event=cancel_event)
+            return execute(allocation_statement, params)
 
         return cls(
             entities=repository(VIEW_ENTITY_CURRENT, ENTITY_COLUMNS),
@@ -305,6 +342,36 @@ class GoldViews:
             allocation=allocation,
             site_rotations=WithHours(repository(VIEW_ROTATIONS_CURRENT, ROTATION_COLUMNS)),
             site_rotation_compliance=WithHours(repository(VIEW_COMPLIANCE, COMPLIANCE_COLUMNS)),
+        )
+
+    @classmethod
+    def switched(
+        cls, switch: ServingSwitch, lakebase: "GoldViews", warehouse: "GoldViews"
+    ) -> "GoldViews":
+        """The Gold views over both stores: each read is answered by the Lakebase
+        copy while ``switch`` allows it and by the warehouse otherwise."""
+
+        def both(name: str) -> Repository:
+            return SwitchedRepository(switch, getattr(lakebase, name), getattr(warehouse, name))
+
+        def allocation(fiscal_period: str) -> Awaitable[List[Dict[str, Any]]]:
+            return switch.run(
+                lambda: lakebase.finops_allocation(fiscal_period),
+                lambda: warehouse.finops_allocation(fiscal_period),
+            )
+
+        return cls(
+            entities=both("entities"),
+            entity_summaries=both("entity_summaries"),
+            relationships=both("relationships"),
+            finops=both("finops"),
+            exposures=both("exposures"),
+            dimension_scores=both("dimension_scores"),
+            quarantine=both("quarantine"),
+            allocation=warehouse.allocation,
+            site_rotations=both("site_rotations"),
+            site_rotation_compliance=both("site_rotation_compliance"),
+            allocation_reader=allocation,
         )
 
     @classmethod
@@ -352,6 +419,8 @@ class GoldViews:
     async def finops_allocation(self, fiscal_period: str) -> List[Dict[str, Any]]:
         """Allocated and unallocated actual cost per currency, summed over every
         record of ``fiscal_period`` (every period when it is empty)."""
+        if self.allocation_reader is not None:
+            return await self.allocation_reader(fiscal_period)
         rows = await in_warehouse_thread(self.allocation, fiscal_period)
         return [
             {

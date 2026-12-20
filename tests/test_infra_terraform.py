@@ -385,7 +385,7 @@ class CanonicalTerraformTest(unittest.TestCase):
 
     def test_each_canonical_task_is_retried_once(self):
         # One transient warehouse failure failed the whole DAG.
-        block = read("databricks.tf").split('dynamic "task" {', 1)[1].split("dynamic", 1)[0]
+        block = canonical_section().split('dynamic "task" {', 1)[1].split("dynamic", 1)[0]
         self.assertRegex(block, r"\n\s*max_retries\s*=\s*1\n")
 
     def test_the_dag_runs_the_five_tasks_in_order(self):

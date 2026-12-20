@@ -115,6 +115,11 @@ _FRAGMENTS = {
     "ardoq_sync.canonical.dq_exceptions.EXCEPTIONS_REFRESH_OPENING",
     "ardoq_sync.sync.read_model._TABLE_COMMENT",
 }
+# Sent to Lakebase Postgres, never to Databricks; tests/test_api_sql_dialect.py
+# parses them as Postgres.
+POSTGRES_STATEMENTS = {
+    "ardoq_sync.api.service.serving_store.ROLE_PRIVILEGES",
+}
 SCHEMAS = CanonicalSchemas()
 # The Databricks functions the engine calls that sqlglot does not model. Any other
 # name sqlglot passes through is one DuckDB may have and Databricks may not.
@@ -203,7 +208,7 @@ def module_statements() -> Dict[str, str]:
         for name, value in vars(module).items():
             if not isinstance(value, str):
                 continue
-            if f"{info.name}.{name}" in _FRAGMENTS:
+            if f"{info.name}.{name}" in _FRAGMENTS | POSTGRES_STATEMENTS:
                 fragments.add(value)
             elif _STATEMENT.match(value):
                 found.setdefault(value, f"{info.name}.{name}")

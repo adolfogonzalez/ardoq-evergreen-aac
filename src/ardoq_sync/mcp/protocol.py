@@ -29,6 +29,7 @@ from typing import (
 
 from pydantic import BaseModel, ValidationError
 
+from ardoq_sync.api.core.store_pin import one_store
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.security import redact_sensitive_fields, sanitize_for_log
 
@@ -314,7 +315,10 @@ class McpServer:
                 is_error=True,
             )
         try:
-            return _tool_result(await tool.handler(arguments, caller), is_error=False)
+            # Every read of one tool call is answered by one store (ADR 0057).
+            with one_store():
+                found = await tool.handler(arguments, caller)
+            return _tool_result(found, is_error=False)
         except ToolError as e:
             return _tool_result({"error": sanitize_for_log(e, MAX_ERROR_LENGTH)}, is_error=True)
         except Exception as e:

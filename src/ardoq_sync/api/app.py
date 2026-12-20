@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, AsyncGenerator, Callable, Dict, Mapping, Optional, Sequence, Tuple
 
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -34,6 +34,8 @@ from ardoq_sync.api.core.jobs import (
     JobWorker,
 )
 from ardoq_sync.api.core.querying import CursorCodec
+from ardoq_sync.api.core.serving_switch import ServingSwitch
+from ardoq_sync.api.core.store_pin import pin_store
 from ardoq_sync.api.gateway.auth import GatewayAuthMiddleware, JwtVerifier, KeyResolver
 from ardoq_sync.api.gateway.rate_limit import RateLimitMiddleware, TokenBucketLimiter
 from ardoq_sync.api.gateway.request_context import RequestIdMiddleware
@@ -54,12 +56,14 @@ from ardoq_sync.api.service import (
     operations,
     quality,
     records,
+    serving_status,
     site_rotations,
     sources,
 )
 from ardoq_sync.api.service.container import ServiceContainer, SyncEngine
 from ardoq_sync.api.service.data import DataSource, ServiceData
 from ardoq_sync.api.service.handlers import build_databricks_handlers, build_handlers
+from ardoq_sync.api.service.serving_store import SwitchedData, lakebase_backend
 from ardoq_sync.api.service.workspaces import WorkspacePolicy
 from ardoq_sync.api.settings import ApiSettings
 from ardoq_sync.mcp import http_transport as mcp_http
@@ -75,6 +79,7 @@ OPENAPI_PATH = "/api/v1/openapi.json"
 
 ROUTERS: Sequence[APIRouter] = (
     health.router,
+    serving_status.router,
     sources.router,
     jobs.router,
     operations.router,
@@ -160,6 +165,9 @@ class Backends:
     engine: Optional[SyncEngine] = None
     # The canonical model's Gold views, for the MCP endpoint; None without a Gold schema.
     gold: Optional[GoldViews] = None
+    # Chooses between the Lakebase copy and the SQL warehouse; None where the
+    # warehouse alone serves (ADR 0057).
+    serving: Optional[ServingSwitch] = None
     # Called when the application stops, to release what these backends hold open.
     closers: Tuple[Callable[[], None], ...] = ()
 
@@ -191,20 +199,43 @@ def production_backends(settings: ApiSettings, redis: Any) -> Backends:
         credential,
         max_wait_seconds=API_WAREHOUSE_MAX_WAIT_SECONDS,
     )
+    gold_schema = settings.canonical_gold_schema
+    warehouse_data = UnityCatalogData(warehouse, settings.unity_catalog_schema, gold_schema)
+    data: DataSource = warehouse_data
+    gold = GoldViews.over_warehouse(warehouse.execute, gold_schema) if gold_schema else None
+    serving: Optional[ServingSwitch] = None
+    closers: Tuple[Callable[[], None], ...] = (engine.close, warehouse.close)
+    if settings.lakebase is not None:
+        # The copy in Lakebase answers; the warehouse stays behind it (ADR 0057).
+        # It is read with the same Databricks identity: no credential is added.
+        copy = lakebase_backend(
+            settings.databricks_host,
+            credential,
+            settings.lakebase,
+            settings.unity_catalog_schema,
+            gold_schema,
+            settings.expose_mcp,
+            warehouse_data,
+        )
+        serving = copy.switch
+        data = SwitchedData(serving, copy.data, data)
+        # The MCP tools' views are copied only where the tools are served.
+        if gold is not None and gold_schema and settings.expose_mcp:
+            gold = GoldViews.switched(
+                serving,
+                GoldViews.over_warehouse(copy.client.execute, gold_schema, copy.dialect),
+                gold,
+            )
+        closers = (*copy.closers, *closers)
     return Backends(
         job_store=RedisJobStore(redis),
         job_queue=RedisJobQueue(redis),
         job_handlers=build_databricks_handlers(engine, settings.job_poll_seconds),
-        data=UnityCatalogData(
-            warehouse, settings.unity_catalog_schema, settings.canonical_gold_schema
-        ),
+        data=data,
         engine=engine,
-        gold=(
-            GoldViews.over_warehouse(warehouse.execute, settings.canonical_gold_schema)
-            if settings.canonical_gold_schema
-            else None
-        ),
-        closers=(engine.close, warehouse.close),
+        gold=gold,
+        serving=serving,
+        closers=closers,
     )
 
 
@@ -254,6 +285,7 @@ def create_app(
             else WorkspacePolicy.seeded()
         ),
         engine=backends.engine,
+        serving=backends.serving,
     )
 
     @asynccontextmanager
@@ -262,6 +294,9 @@ def create_app(
             # Refuse to start unless the job itself is the sync lock (ADR 0009).
             await asyncio.to_thread(backends.engine.require_single_concurrency)
         worker.start()
+        if backends.serving is not None:
+            # The copy's state is read behind the first requests, not under them.
+            backends.serving.start()
         try:
             yield
         finally:
@@ -272,10 +307,16 @@ def create_app(
                 # The client was made here, so its connection pool is closed here.
                 await redis.aclose()
 
+    async def one_store_a_request() -> None:
+        # Every read of a request is answered by one store (ADR 0057). The task
+        # that serves the request ends with it, and the pin with the task.
+        pin_store()
+
     app = FastAPI(
         title="ardoq-sync API",
         version="1.0.0",
         lifespan=lifespan,
+        dependencies=[Depends(one_store_a_request)],
         openapi_url=OPENAPI_PATH if settings.expose_docs else None,
         docs_url=None,
         redoc_url=None,

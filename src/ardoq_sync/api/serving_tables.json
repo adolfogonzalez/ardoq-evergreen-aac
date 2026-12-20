@@ -1,0 +1,56 @@
+{
+  "description": "The views the API and the MCP server read, each copied to Lakebase as one synced table (ADR 0057). 'layer' says which Unity Catalog schema holds the view: the read model or the canonical Gold layer. 'primary_key' names the columns that identify a row; a row with a null in one of them is left out of the copy and two rows with one key fail the refresh, so only columns the view always fills, and that together are unique, belong here. 'mcp' marks a view only the MCP tools read: it is copied, and may be read, only where the MCP endpoint is on. Every table is copied in SNAPSHOT mode, the only mode a view can be copied in. infra/terraform/lakebase.tf and the API read this one file.",
+  "tables": [
+    {"view": "v_enabled_sources", "layer": "read_model", "primary_key": ["source_id"]},
+    {"view": "v_sources", "layer": "read_model", "primary_key": ["source_id"]},
+    {"view": "v_catalog_items", "layer": "read_model", "primary_key": ["source_id", "item_id"]},
+    {"view": "v_backups", "layer": "read_model", "primary_key": ["workspace_key", "backup_id"]},
+    {"view": "v_evidence", "layer": "read_model", "primary_key": ["evidence_id"]},
+    {"view": "v_sync_run_results", "layer": "read_model", "primary_key": ["run_id", "source_id"]},
+    {"view": "v_environments", "layer": "read_model", "primary_key": ["env_id"]},
+    {
+      "view": "v_evidence_ardoq_readiness",
+      "layer": "read_model",
+      "primary_key": ["evidence_id", "check_position"]
+    },
+    {
+      "view": "vw_canonical_entity_current",
+      "layer": "gold",
+      "mcp": true,
+      "primary_key": ["enterprise_entity_id"]
+    },
+    {
+      "view": "vw_fact_entity_relationships_current",
+      "layer": "gold",
+      "mcp": true,
+      "primary_key": ["relationship_id"]
+    },
+    {
+      "view": "vw_fact_entity_finops_current",
+      "layer": "gold",
+      "mcp": true,
+      "primary_key": ["finops_fact_id"]
+    },
+    {
+      "view": "vw_fact_entity_exposures_current",
+      "layer": "gold",
+      "mcp": true,
+      "primary_key": ["exposure_fact_id"]
+    },
+    {
+      "view": "vw_data_quality_dimension_scores",
+      "layer": "gold",
+      "mcp": true,
+      "primary_key": ["source_system"]
+    },
+    {
+      "view": "vw_data_quality_quarantine_summary",
+      "layer": "gold",
+      "mcp": true,
+      "primary_key": ["quarantine_summary_id"]
+    },
+    {"view": "vw_data_quality_exceptions", "layer": "gold", "primary_key": ["exception_id"]},
+    {"view": "vw_fact_app_site_rotations_current", "layer": "gold", "primary_key": ["rotation_id"]},
+    {"view": "vw_app_site_rotation_compliance", "layer": "gold", "primary_key": ["dog_tag_apm"]}
+  ]
+}

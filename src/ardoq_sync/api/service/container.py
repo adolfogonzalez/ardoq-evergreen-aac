@@ -10,6 +10,7 @@ from ardoq_sync.api.core.expiring import ExpiringValues
 from ardoq_sync.api.core.idempotency import IdempotencyStore
 from ardoq_sync.api.core.jobs import JobStore, JobWorker
 from ardoq_sync.api.core.querying import CursorCodec
+from ardoq_sync.api.core.serving_switch import ServingSwitch
 from ardoq_sync.api.service.data import DataSource
 from ardoq_sync.api.service.workspaces import WorkspacePolicy
 from ardoq_sync.api.settings import ApiSettings
@@ -39,6 +40,9 @@ class ServiceContainer:
     idempotency: IdempotencyStore
     workspaces: WorkspacePolicy
     engine: Optional[SyncEngine] = None
+    # Decides between the Lakebase copy and the SQL warehouse; None where the
+    # warehouse, or seeded data, is the only store (ADR 0057).
+    serving: Optional[ServingSwitch] = None
     # The web console overview last built, and when (``bff``). One build runs at a
     # time: readers that arrive during it await ``overview_in_flight``, and for a
     # short window after a failed build they are answered with ``overview_failure``

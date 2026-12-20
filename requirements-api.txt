@@ -9,3 +9,5 @@ uvicorn[standard]>=0.31,<1
 pyjwt[crypto]>=2.14,<3
 redis>=5.3,<8.3
 redis-entraid>=1.2,<2
+psycopg[binary]>=3.3,<4
+psycopg-pool>=3.3,<4

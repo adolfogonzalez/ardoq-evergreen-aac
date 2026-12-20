@@ -13,6 +13,7 @@ from ardoq_sync.api.core.querying import (
     Op,
     ResourceQuerySpec,
     SortKey,
+    is_storable_text,
     paginate,
     parse_query,
 )
@@ -74,12 +75,30 @@ class TestParsing(unittest.TestCase):
             "limit=\u00b2",
             "limit=\u0663",
             "limit=1\u00b2",
+            # Not text to a store: a NUL, which Postgres cannot hold, and half of
+            # a surrogate pair, which cannot be sent to one.
+            "name[eq]=a%00b",
+            "name[in]=a,b%00",
+            "size[eq]=1%00",
         ]
         for query in cases:
             with self.subTest(query=query[:40]):
                 with self.assertRaises(ApiProblem) as raised:
                     parse(query)
                 self.assertEqual(raised.exception.status, 400)
+
+
+class TestStorableText(unittest.TestCase):
+    def test_a_nul_and_half_a_surrogate_pair_are_not_text_to_a_store(self):
+        for value in ("", "caf\u00e9", "\U0001f600", "a\tb\nc", "\uffff"):
+            self.assertTrue(is_storable_text(value), ascii(value))
+        for value in ("\x00", "a\x00b", "\ud800", "x\udfff", "\udc00y"):
+            self.assertFalse(is_storable_text(value), ascii(value))
+
+    def test_a_lone_surrogate_in_a_filter_is_400(self):
+        with self.assertRaises(ApiProblem) as raised:
+            parse_query(QueryParams([("name[eq]", "a\ud800")]), SPEC, CODEC, "/api/v1/things")
+        self.assertEqual(raised.exception.status, 400)
 
 
 class TestCursors(unittest.TestCase):
@@ -183,6 +202,11 @@ class TestCatalogEndpoint(ApiTestCase):
     async def test_a_limit_int_cannot_read_is_400_not_500(self):
         response = await self.client.get("/api/v1/jobs?limit=%C2%B2", headers=auth(READ))
         self.assertEqual((response.status_code, response.json()["code"]), (400, "invalid-query"))
+
+    async def test_a_value_that_is_not_text_is_the_callers_mistake(self):
+        response = await self.client.get(f"{self.URL}?name[eq]=vm%00", headers=auth(READ))
+        self.assertEqual((response.status_code, response.json()["code"]), (400, "invalid-query"))
+        self.assertEqual(response.json()["detail"], "'name' holds a character that is not text.")
 
     async def test_unknown_source_is_404(self):
         response = await self.client.get("/api/v1/sources/nope/catalog-items", headers=auth(READ))

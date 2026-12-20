@@ -23,10 +23,10 @@ from typing import (
     cast,
 )
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from ardoq_sync.api import SCOPE_INTEL
-from ardoq_sync.api.core.querying import Filter, Op, Repository, SortKey
+from ardoq_sync.api.core.querying import Filter, Op, Repository, SortKey, is_storable_text
 from ardoq_sync.api.service import site_rotations
 from ardoq_sync.api.service.data import DataSource
 from ardoq_sync.api.service.evidence_summary import (
@@ -64,7 +64,14 @@ MAX_RUNS = 20
 # key, and sources that disagree about one entity's attribute.
 IDENTITY_REVIEW_CODES = (DUPLICATE_BUSINESS_KEY, CROSS_SOURCE_ATTRIBUTE_CONFLICT)
 
-Name = Annotated[str, Field(min_length=1, max_length=200)]
+
+def _storable(value: str) -> str:
+    if not is_storable_text(value):
+        raise ValueError("holds a character that is not text")
+    return value
+
+
+Name = Annotated[str, Field(min_length=1, max_length=200), AfterValidator(_storable)]
 SourceId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
 Limit = Annotated[int, Field(ge=1, le=MAX_ROWS)]
 ReviewLimit = Annotated[int, Field(ge=1, le=MAX_REVIEW_ROWS)]

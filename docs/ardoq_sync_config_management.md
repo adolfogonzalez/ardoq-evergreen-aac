@@ -19,7 +19,9 @@ reads API Management. It takes the API's `ARDOQ_API_DATABRICKS_HOST`,
 `ARDOQ_API_SQL_WAREHOUSE_ID`, `ARDOQ_API_UNITY_CATALOG_SCHEMA` and
 `ARDOQ_API_CANONICAL_GOLD_SCHEMA` from its environment, with
 `ARDOQ_MCP_ARCHITECTURE_PATH` and `ARDOQ_MCP_ALLOW_EXPOSURES` for the local
-process and `ARDOQ_API_EXPOSE_MCP` for the route on the API (Runbook 26).
+process and `ARDOQ_API_EXPOSE_MCP` for the route on the API (Runbook 26). It
+follows `ARDOQ_API_SERVING_STORE` and the `ARDOQ_API_LAKEBASE_*` settings as the
+API does (ADR 0057).
 
 A run reads every setting once. `Config.load()` calls
 `EngineSettings.from_sources`, which validates them all and returns one immutable
@@ -951,6 +953,22 @@ needs them (ADR 0035).
 `ARDOQ_API_CANONICAL_GOLD_SCHEMA` (`<catalog>.<schema>`, optional) names the canonical
 Gold schema `GET /api/v1/data-quality-exceptions` reads; Terraform sets it when the
 canonical job is provisioned, and without it the collection is empty (ADR 0023).
+`ARDOQ_API_SERVING_STORE` (`warehouse` by default, or `lakebase`) names the store
+the reads come from (ADR 0057, Runbook 32). It is a setting of the API's
+environment and not a feature flag: the engine does nothing differently. With
+`lakebase` the API also needs `ARDOQ_API_LAKEBASE_HOST`,
+`ARDOQ_API_LAKEBASE_ENDPOINT`, `ARDOQ_API_LAKEBASE_ROLE` and
+`ARDOQ_API_LAKEBASE_SCHEMA`, takes `ARDOQ_API_LAKEBASE_DATABASE` (default
+`databricks_postgres`) and `ARDOQ_API_LAKEBASE_MAX_AGE_SECONDS` (default 93600,
+60 to 2592000), and refuses to start with `ARDOQ_API_LAKEBASE_PASSWORD` or
+`PGPASSWORD` set: it holds no database password and mints a credential each
+hour. The connection verifies the server against a named file of certificate
+authorities: the one `SSL_CERT_FILE` names, or else the operating system's, and
+without either the API does not start. Terraform sets these from
+`api_serving_store` and `lakebase_serving_enabled`, both off by default, and
+with `lakebase` adds port 5432 to the API's egress policy;
+`api_egress_cidrs` must cover the endpoint. The six views only the MCP tools
+read are copied only while `api_expose_mcp` is on.
 
 ### Feature Flags
 

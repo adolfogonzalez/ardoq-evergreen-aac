@@ -3,7 +3,7 @@
 
 provider "registry.terraform.io/databricks/databricks" {
   version     = "1.141.0"
-  constraints = "~> 1.90"
+  constraints = "~> 1.113"
   hashes = [
     "h1:F1idSy/z2SEe0IVc6nC4//ugraiPgqsHB0Oo2QY3rlU=",
     "h1:O1o3o0qE99Pm3kz2eHHMy2USIS4Sg8BaX9ccC6U3WIo=",

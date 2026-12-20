@@ -47,6 +47,22 @@ Only the latest release on `main` receives security fixes.
   `inherent_risk_score`, need
   `intel.read`, or `ARDOQ_MCP_ALLOW_EXPOSURES=true` for the local process,
   which runs as the person who starts it and holds no credential of its own.
+- **The Lakebase copy adds no stored credential.** With
+  `ARDOQ_API_SERVING_STORE=lakebase` the API and the MCP server read a copy of
+  their views in Lakebase Postgres (ADR 0057). The API mints a one-hour
+  database credential as the Databricks identity it already has, keeps it in
+  memory only and out of every log line, error and `repr`, and refuses to start
+  with a stored Postgres password. It verifies the server's certificate and
+  name against a named file of certificate authorities, reads in a read-only
+  session, binds every value as a parameter and names only tables on an
+  allow-list. Before it serves the copy it checks that neither its role nor a
+  role that one is a member of could change a served table, create in the
+  schema or the database, or is a superuser; the check reads Postgres's
+  catalogue at each reading of the copy's state, at most once a minute, and
+  does not cover other schemas. The credential is asked for only by that
+  reading, never under a request. The API's identity
+  is granted each copied table by name, and the views only the MCP tools read
+  are copied only while the MCP endpoint is on.
 - **Outbound URLs** must be `https` and are validated against SSRF: private,
   loopback, link-local and reserved addresses are rejected in any IPv4 or
   IPv4-embedded IPv6 notation, as are single-label hosts, names under

@@ -10,6 +10,8 @@ from typing import Any, Dict, List, Optional, Set, cast
 from unittest import mock
 from unittest.mock import MagicMock
 
+import duckdb
+from _fakewarehouse import for_duckdb
 from _testsupport import as_mock, setting
 from test_canonical_gold_reconciliation import FakeWarehouse, is_semantic
 from test_genie_ontology import columns_read
@@ -44,6 +46,7 @@ from ardoq_sync.canonical.data_quality import (
     data_quality_exceptions_refresh,
     data_quality_metric_view,
     data_quality_views,
+    quarantine_summary_body,
 )
 from ardoq_sync.canonical.dq_dimensions import (
     DIMENSION_COLUMNS,
@@ -603,6 +606,69 @@ class TestGoldViews(unittest.TestCase):
 AWS_ROW = ["AWS", "10", "3", "2", "1", "4", "90.0", "100.0", "95.5", "80.0", None, "70.0", "87.1"]
 GCP_ROW = ["GCP", "4", "0", "0", "0", "0", "70.0", "90.0", "100.0", None, None, "100.0", "90.0"]
 KEY = "canonical-own-key"
+
+
+class TestTheQuarantineSummaryHasAKey(unittest.TestCase):
+    """The copy of the view in Lakebase is keyed on ``quarantine_summary_id``
+    (ADR 0057). A row with a null in its key is left out of a copy and two rows
+    with one key stop it, so each group has a digest of its own whichever of its
+    four columns is null."""
+
+    def rows(self) -> List[Dict[str, Any]]:
+        connection = duckdb.connect()
+        self.addCleanup(connection.close)
+        connection.execute(
+            "CREATE TABLE cleanse (run_id VARCHAR, source_id VARCHAR, failure_reason VARCHAR, "
+            "quarantined_at TIMESTAMP)"
+        )
+        connection.execute(
+            "CREATE TABLE survivorship (last_seen_batch_id VARCHAR, failure_reason VARCHAR, "
+            "quarantined_at TIMESTAMP, contributing_sources VARCHAR[])"
+        )
+        at = "TIMESTAMP '2026-12-20 10:00:00'"
+        connection.execute(
+            "INSERT INTO cleanse VALUES "  # noqa: S608
+            f"('r1', 'aws', 'BAD', {at}), ('r1', 'aws', 'BAD', {at}), ('r1', NULL, 'BAD', {at}), "
+            f"('r1', 'aws', NULL, {at}), (NULL, 'aws', 'BAD', {at}), (NULL, NULL, NULL, {at}), "
+            f"('r1', '', 'BAD', {at}), ('r1', 'BAD', 'aws', {at}), ('r1,aws', NULL, 'BAD', {at})"
+        )
+        connection.execute(
+            "INSERT INTO survivorship VALUES "  # noqa: S608
+            f"('r1', 'BAD', {at}, ['aws', NULL]), ('r1', NULL, {at}, ['aws']), "
+            f"(NULL, NULL, {at}, [NULL])"
+        )
+        cursor = connection.execute(for_duckdb(quarantine_summary_body("cleanse", "survivorship")))
+        names = [column[0] for column in cursor.description]
+        return [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
+
+    def test_every_group_has_a_digest_of_its_own_and_none_is_null(self) -> None:
+        rows = self.rows()
+        groups = {
+            (r["run_id"], r["source_id"], r["quarantine_layer"], r["failure_reason"]) for r in rows
+        }
+        # Eight groups of the cleansing rows and four of survivorship's, with a
+        # null in each of the columns somewhere.
+        self.assertEqual((len(rows), len(groups)), (12, 12))
+        for column in ("run_id", "source_id", "failure_reason"):
+            self.assertTrue(any(row[column] is None for row in rows), column)
+        digests = [row["quarantine_summary_id"] for row in rows]
+        self.assertEqual(len(set(digests)), len(rows))
+        for digest in digests:
+            self.assertRegex(digest, r"^[0-9a-f]{64}$")
+
+    def test_the_digest_is_the_same_from_one_run_of_the_view_to_the_next(self) -> None:
+        def by_group(rows: List[Dict[str, Any]]) -> Dict[Any, str]:
+            return {
+                (r["run_id"], r["source_id"], r["quarantine_layer"], r["failure_reason"]): r[
+                    "quarantine_summary_id"
+                ]
+                for r in rows
+            }
+
+        self.assertEqual(by_group(self.rows()), by_group(self.rows()))
+
+    def test_the_view_declares_the_column_last(self) -> None:
+        self.assertEqual(QUARANTINE_SUMMARY_COLUMNS[-1], "quarantine_summary_id")
 
 
 class TestTaskFive(unittest.TestCase):

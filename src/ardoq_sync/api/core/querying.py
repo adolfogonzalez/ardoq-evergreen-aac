@@ -133,7 +133,18 @@ def _invalid(detail: str, code: str = "invalid-query") -> ApiProblem:
     return ApiProblem(400, code, "Invalid query parameters", detail=detail)
 
 
+def is_storable_text(value: str) -> bool:
+    """Whether a store can compare ``value`` with its text: it holds no NUL,
+    which Postgres text cannot, and no half of a surrogate pair, which is not a
+    character and cannot be sent."""
+    return "\x00" not in value and not any("\ud800" <= char <= "\udfff" for char in value)
+
+
 def _coerce(value: str, field_type: FieldType, name: str) -> Any:
+    if not is_storable_text(value):
+        # Refused here as the caller's mistake; a store would refuse it later
+        # as its own failure.
+        raise _invalid(f"'{name}' holds a character that is not text.")
     try:
         if field_type is FieldType.INTEGER:
             return int(value)

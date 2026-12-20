@@ -241,6 +241,10 @@ EVIDENCE_VIEW_COLUMN_COMMENTS: Mapping[str, str] = {
         "that ARDOQ_EXPECTED_REPORTS adds and no use case names."
     ),
     "use_cases": "The IDs of the use cases that need it; empty when none does.",
+    "check_position": (
+        "A number of its own for each check of an envelope, from 1. Never null, so with "
+        "evidence_id it is the key of a copy of the view; it says nothing of the check."
+    ),
     "batch_id": "The sync run in which the rotation was observed.",
     "observed_at": "When that run started, in UTC.",
     "rotation_id": "The rotation, as fact_app_site_rotations names it.",
@@ -595,6 +599,7 @@ ARDOQ_READINESS_VIEW = EvidenceView(
         ("required", "BOOLEAN"),
         ("use_cases", "ARRAY<STRING>"),
         ("message", "STRING"),
+        ("check_position", "INT"),
     ),
     (
         EvidenceArray(
@@ -619,6 +624,14 @@ ARDOQ_READINESS_VIEW = EvidenceView(
                 "required": "f.required",
                 "use_cases": "f.use_cases",
                 "message": "f.message",
+                # A number of its own for each check of an envelope. Any of a
+                # check's own fields may be null and two checks may be alike, so
+                # with the envelope's ID it is the one key a copy of the view
+                # can have (ADR 0057).
+                "check_position": (
+                    "row_number() OVER (PARTITION BY e.evidence_id ORDER BY f.environment, "
+                    "f.workspace_role, f.kind, f.name, f.status, f.message)"
+                ),
             },
         ),
     ),

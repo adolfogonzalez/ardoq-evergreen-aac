@@ -7,8 +7,10 @@ terraform {
       version = "~> 4.40"
     }
     databricks = {
-      source  = "databricks/databricks"
-      version = "~> 1.90"
+      source = "databricks/databricks"
+      # 1.113 is the first release with the Lakebase synced table resource
+      # (lakebase.tf).
+      version = "~> 1.113"
     }
     kubernetes = {
       source  = "hashicorp/kubernetes"

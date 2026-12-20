@@ -350,9 +350,17 @@ The three examples and the exact v2 threshold are in [Versioning and evolution](
 | `ARDOQ_API_SQL_WAREHOUSE_ID` | Production only | The SQL warehouse used to read the consumer views. |
 | `ARDOQ_API_UNITY_CATALOG_SCHEMA` | Production only | `<catalog>.<schema>` holding `v_sources`, `v_enabled_sources` and `v_catalog_items`. |
 | `ARDOQ_API_CANONICAL_GOLD_SCHEMA` | Optional, production only | `<catalog>.<schema>` of the canonical Gold layer holding `vw_data_quality_exceptions`; the schema may begin with digits, as `04_gold_architecture` does. Unset, `GET /api/v1/data-quality-exceptions` lists nothing (ADR 0023), and neither do `GET /api/v1/site-rotations` and `GET /api/v1/site-rotation-compliance`, which read `vw_fact_app_site_rotations_current` and `vw_app_site_rotation_compliance` there (ADR 0033). |
+| `ARDOQ_API_SERVING_STORE` | `warehouse` | Production only. `warehouse` reads the views through the SQL warehouse. `lakebase` reads their copy in Lakebase Postgres and the warehouse whenever the copy cannot be vouched for (ADR 0057, Runbook 32); it needs the `ARDOQ_API_LAKEBASE_*` settings below and the SQL warehouse settings above. Any other value stops the start. The MCP server follows the same setting. |
+| `ARDOQ_API_LAKEBASE_HOST`, `ARDOQ_API_LAKEBASE_ENDPOINT` | Required with `lakebase` | The host of the Lakebase endpoint, and its resource name, `projects/<project>/branches/<branch>/endpoints/<endpoint>`, which the hourly database credential is minted for. |
+| `ARDOQ_API_LAKEBASE_ROLE` | Required with `lakebase` | The Postgres role the API connects as: the application ID of its service principal. It must hold `USAGE` on the copy's schema and `SELECT` on each served table, and must not be able to write, itself or through a role it is a member of; the API checks both and reads the warehouse otherwise. |
+| `ARDOQ_API_LAKEBASE_SCHEMA` | Required with `lakebase` | `<catalog>.<schema>` the synced tables are registered in. The schema is also the Postgres schema that holds the copy. |
+| `ARDOQ_API_LAKEBASE_DATABASE` | `databricks_postgres` | The Postgres database that holds the copy. |
+| `ARDOQ_API_LAKEBASE_MAX_AGE_SECONDS` | 93600 | 60-2592000. A copy whose oldest table last read its source longer ago than this is not served. |
 | `ARDOQ_API_WORKSPACE_IDS` | Empty | Comma-separated Ardoq workspace IDs the API may back up and archive; at most 100. Purgeable workspaces are included. Any other ID returns 404. |
 | `ARDOQ_API_PURGEABLE_WORKSPACE_IDS` | Empty (no destructive operations) | Comma-separated Ardoq workspace IDs the API may also purge, delete and restore; at most 100. Any other ID returns 404. |
 | `ARDOQ_API_JOB_POLL_SECONDS` | 15 | 5-300. How often a running job polls its Databricks run. |
+
+With `ARDOQ_API_SERVING_STORE=lakebase` the API holds no database password: it asks the workspace for a one-hour credential as the same Databricks identity, in the reading of the copy's state and never under a request, keeps it in memory and connects with `sslmode=verify-full`, against a named file of certificate authorities (`SSL_CERT_FILE`, or the operating system's), as a role that can only read. Its pods must reach port 5432 of the endpoint. `ARDOQ_API_LAKEBASE_PASSWORD` and `PGPASSWORD` are refused at start-up.
 
 Production authenticates to Databricks, and with `ARDOQ_API_REDIS_AUTH=entra` to Redis, with `DefaultAzureCredential`; on AKS that is the pod's workload identity. The identity needs `CAN_MANAGE_RUN` on the sync job, `CAN_USE` on the SQL warehouse, and `USE CATALOG`, `USE SCHEMA` and `SELECT` on the consumer views. It needs no APIM, Ardoq or source credentials.
 
@@ -382,6 +390,7 @@ The page loads Swagger UI 5.33.1 from jsdelivr, pinned with Subresource Integrit
 | Backups, sync-run counts, evidence, environments | Seeded | The read-model views the engine publishes (`v_backups`, `v_sync_run_results`, `v_evidence`, `v_environments`; ADR 0011) |
 | Exposure figures and risk policy | Seeded evidence | Derived from the newest threat-intel and architecture-policy evidence; `null` or omitted until some is published |
 | Data quality exceptions | Seeded | `vw_data_quality_exceptions` in the canonical Gold schema, one row per bad-data finding without payload (ADR 0023) |
+| Store the reads come from | In-memory; `GET /api/v1/serving-status` says `memory` | The SQL warehouse, or with `ARDOQ_API_SERVING_STORE=lakebase` a copy of the views in Lakebase Postgres with the warehouse behind it. `GET /api/v1/serving-status` says which answers, how old the copy is and why the warehouse answers when it does ([ADR 0057](../adr/0057-serve-the-api-from-a-lakebase-copy.md)). |
 | Idempotency store | In-memory unless `ARDOQ_API_REDIS_URL` is set | Redis (TLS); Azure Managed Redis with Entra ID when deployed by Terraform. |
 
 ## References

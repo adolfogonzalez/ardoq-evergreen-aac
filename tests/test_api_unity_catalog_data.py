@@ -448,7 +448,7 @@ class TestUnityCatalogData(unittest.IsolatedAsyncioTestCase):
 
         warehouse.rows = [[envelope, "true"]]
         self.assertEqual(await data.latest_evidence("threat_intel"), built)
-        self.assertIn("ORDER BY created_at DESC LIMIT 1", warehouse.calls[-1][0])
+        self.assertIn("ORDER BY created_at DESC NULLS LAST LIMIT 1", warehouse.calls[-1][0])
         # Asked again within the cache's time, the warehouse is not: the envelope
         # may be megabytes, and a dashboard and several tools ask for the same one.
         reads = len(warehouse.calls)

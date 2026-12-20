@@ -143,7 +143,7 @@ variable "api_jwt_audience" {
 }
 
 variable "api_egress_tcp_ports" {
-  description = "TCP ports the API's pods may connect out to: HTTPS (Entra ID, Databricks, log shipping) and Azure Managed Redis. Add the port of anything else the API is configured to call."
+  description = "TCP ports the API's pods may connect out to: HTTPS (Entra ID, Databricks, log shipping) and Azure Managed Redis. Add the port of anything else the API is configured to call. Port 5432 is added to these while api_serving_store is lakebase; api_egress_cidrs must then cover the addresses of the Lakebase endpoint."
   type        = list(number)
   default     = [443, 10000]
 
@@ -246,6 +246,89 @@ variable "api_expose_mcp" {
   description = "ARDOQ_API_EXPOSE_MCP: serve the read-only MCP endpoint, POST /api/v1/mcp, and, with the canonical model on, let the API read the Gold views its tools query (ADR 0028). Off by default."
   type        = bool
   default     = false
+}
+
+variable "lakebase_serving_enabled" {
+  description = "Provision the copy of the API's views in Lakebase Postgres (ADR 0057): a Lakebase project whose endpoint scales to zero, one synced table for each view the API reads, the job that refreshes them after each sync and canonical run, and the API identity's Postgres role. Turn it on only after the sync, and with the canonical model the canonical job, has run once: the views must exist to be copied. The API still reads the SQL warehouse until api_serving_store says lakebase."
+  type        = bool
+  default     = false
+}
+
+variable "api_serving_store" {
+  description = "ARDOQ_API_SERVING_STORE: warehouse (the default) reads the Unity Catalog views through the SQL warehouse; lakebase reads their copy in Lakebase Postgres and falls back to the warehouse whenever the copy is unreachable, incomplete or too old (ADR 0057). lakebase needs lakebase_serving_enabled and the Postgres grants of Runbook 32."
+  type        = string
+  default     = "warehouse"
+
+  validation {
+    condition     = contains(["warehouse", "lakebase"], var.api_serving_store)
+    error_message = "api_serving_store must be warehouse or lakebase."
+  }
+}
+
+variable "lakebase_synced_schema" {
+  description = "The Unity Catalog schema, in unity_catalog_catalog, that the synced tables are registered in. It is created here, and its name is also the Postgres schema that holds the copy."
+  type        = string
+  default     = "ardoq_serving"
+
+  validation {
+    condition     = can(regex("^[a-z_][a-z0-9_]{0,62}$", var.lakebase_synced_schema))
+    error_message = "lakebase_synced_schema must be a lowercase name of letters, digits and underscores."
+  }
+}
+
+variable "lakebase_database" {
+  description = "The Postgres database of the Lakebase project that holds the copy (ARDOQ_API_LAKEBASE_DATABASE)."
+  type        = string
+  default     = "databricks_postgres"
+
+  validation {
+    condition     = can(regex("^[a-z_][a-z0-9_]{0,62}$", var.lakebase_database))
+    error_message = "lakebase_database must be a lowercase name of letters, digits and underscores."
+  }
+}
+
+variable "lakebase_min_compute_units" {
+  description = "The smallest size of the Lakebase endpoint, in compute units; 0.5 is the smallest there is."
+  type        = number
+  default     = 0.5
+
+  validation {
+    condition     = var.lakebase_min_compute_units >= 0.5
+    error_message = "lakebase_min_compute_units must be at least 0.5."
+  }
+}
+
+variable "lakebase_max_compute_units" {
+  description = "The largest size the Lakebase endpoint scales to, in compute units."
+  type        = number
+  default     = 2
+
+  validation {
+    condition     = var.lakebase_max_compute_units >= 0.5 && var.lakebase_max_compute_units <= 64
+    error_message = "lakebase_max_compute_units must be between 0.5 and 64."
+  }
+}
+
+variable "lakebase_suspend_after_seconds" {
+  description = "How long the Lakebase endpoint stays idle before it scales to zero. The first read after that waits for it to wake."
+  type        = number
+  default     = 300
+
+  validation {
+    condition     = var.lakebase_suspend_after_seconds >= 60 && var.lakebase_suspend_after_seconds <= 604800
+    error_message = "lakebase_suspend_after_seconds must be between 60 and 604800."
+  }
+}
+
+variable "lakebase_max_age_seconds" {
+  description = "ARDOQ_API_LAKEBASE_MAX_AGE_SECONDS: the age beyond which the API stops reading the copy and reads the warehouse. The default, 26 hours, lets three of the six-hourly scheduled refreshes in a row be missed."
+  type        = number
+  default     = 93600
+
+  validation {
+    condition     = var.lakebase_max_age_seconds >= 60 && var.lakebase_max_age_seconds <= 2592000
+    error_message = "lakebase_max_age_seconds must be between 60 and 2592000."
+  }
 }
 
 variable "forward_api_logs" {

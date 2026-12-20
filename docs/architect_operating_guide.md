@@ -1546,6 +1546,12 @@ none of its entities. The SA closes the Scenario; nothing was merged by hand.
 | `python -m ardoq_sync.main --operation ardoq_readiness` | The same check run by the job, signed as `ardoq_readiness` evidence and read by `GET /api/v1/ardoq-readiness` and the MCP tool `get_ardoq_use_case_readiness` |
 | `ardoq-sync-mcp` | Let an assistant read the canonical entities, findings and data quality exceptions through the Model Context Protocol; it cannot change Ardoq, a source or a record (ADR 0028, Runbook 26) |
 
+The API and `ardoq-sync-mcp` read the SQL warehouse unless
+`ARDOQ_API_SERVING_STORE=lakebase`, which reads a copy of the same views in
+Lakebase Postgres and the warehouse whenever the copy cannot be vouched for.
+`GET /api/v1/serving-status` says which store answers and how old the copy is
+([ADR 0057](adr/0057-serve-the-api-from-a-lakebase-copy.md), Runbook 32).
+
 | Flag | Default | Controls |
 |---|---|---|
 | `feature.model_aligner.enabled` | On | Orphan detection and the aligned push |

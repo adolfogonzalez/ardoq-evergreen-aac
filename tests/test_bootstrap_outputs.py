@@ -153,8 +153,24 @@ TERRAFORM_ONLY_VARIABLES = {
     "service-tag CIDRs; defaults to 0.0.0.0/0 with Azure IMDS and WireServer excluded",
     "api_egress_tcp_ports": "set by hand when the API calls a port other than 443 and 10000, "
     "as a Cribl source on 10080 needs once api.forwardLogs is true",
+    "api_serving_store": "set by hand to lakebase in the last step of Runbook 32, after the "
+    "copy exists and its role holds its grants; a new platform reads the warehouse",
     "canonical_stale_discovery_days": "a data quality threshold tuned after the first runs",
     "connector_packages": "follows pyproject.toml's extras, not a platform's parameters",
+    "lakebase_database": "the Postgres database a Lakebase project is created with; set by "
+    "hand only when the copy is to live in another one",
+    "lakebase_max_age_seconds": "how old a copy the API still reads, tuned by hand to the "
+    "refresh schedule once the copy is served",
+    "lakebase_max_compute_units": "the endpoint's largest size, tuned by hand after the copy "
+    "has carried the API's reads",
+    "lakebase_min_compute_units": "the endpoint's smallest size, already the least Lakebase "
+    "offers; raised by hand when a wake from zero is too slow",
+    "lakebase_serving_enabled": "set by hand in Runbook 32 on a platform that already runs: "
+    "the copy is made from views that must exist first, and it is a service paid for",
+    "lakebase_suspend_after_seconds": "the idle time before the endpoint scales to zero, "
+    "tuned by hand against its cost",
+    "lakebase_synced_schema": "the schema that holds the synced tables; set by hand only when "
+    "the default name is taken",
 }
 
 

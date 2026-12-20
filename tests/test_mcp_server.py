@@ -424,6 +424,10 @@ class TestToolListing(McpCase):
             {"name": "list_drift_findings", "arguments": {"drift_kind": "missing"}},
             {"name": "get_sync_health", "arguments": {"run_limit": 21}},
             {"name": "search_canonical_entities", "arguments": {"name": "x" * 201}},
+            # Not text to a store: refused as the caller's mistake, never sent.
+            {"name": "search_canonical_entities", "arguments": {"name": "a\x00b"}},
+            {"name": "search_canonical_entities", "arguments": {"name": "a\ud800"}},
+            {"name": "search_catalog_items", "arguments": {"source_id": "aws", "type": "\x00"}},
             {"name": "list_app_site_rotations", "arguments": {"rotation_type": "REGION_SWITCH"}},
             {"name": "list_app_site_rotations", "arguments": {"dog_tag_apm": "APM1' OR 1=1"}},
             {"name": "list_app_site_rotations", "arguments": {"limit": MAX_ROWS + 1}},

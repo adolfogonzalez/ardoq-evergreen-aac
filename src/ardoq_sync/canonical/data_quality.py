@@ -159,6 +159,7 @@ QUARANTINE_SUMMARY_COLUMNS: Tuple[str, ...] = (
     "failure_reason",
     "quarantined_record_count",
     "latest_quarantined_at",
+    "quarantine_summary_id",
 )
 DATA_QUALITY_COLUMN_COMMENTS: Mapping[str, str] = {
     **{
@@ -195,6 +196,10 @@ DATA_QUALITY_COLUMN_COMMENTS: Mapping[str, str] = {
         "Task 4 could not survive."
     ),
     "failure_reason": "Why they were set aside, such as MALFORMED_RECORD or a survivorship rule.",
+    "quarantine_summary_id": (
+        "A digest of the run, source, layer and reason of the row. It is never null "
+        "although any of the four may be, so it can be the key of a copy of the view."
+    ),
     "quarantined_record_count": (
         "Records or entities set aside; an entity counts once for each source it has."
     ),
@@ -344,8 +349,15 @@ def scorecard_body(entity: str) -> str:
 def quarantine_summary_body(cleanse: str, survivorship: str) -> str:
     """Counts of Task 1's ``quarantine_items`` and Task 4's survivorship quarantine,
     both quoted names; an entity counts once for each source it has."""
+    # The digest is of the four grouping columns, a null left out of its JSON, so
+    # each group has one of its own whichever of them is null (ADR 0057).
     return (
-        "SELECT run_id, source_id, "  # noqa: S608
+        "SELECT s.run_id, s.source_id, s.quarantine_layer, s.failure_reason, "  # noqa: S608
+        "s.quarantined_record_count, s.latest_quarantined_at, "
+        "sha2(to_json(named_struct('run_id', s.run_id, 'source_id', s.source_id, "
+        "'quarantine_layer', s.quarantine_layer, 'failure_reason', s.failure_reason)), 256) "
+        "AS quarantine_summary_id FROM ("
+        "SELECT run_id, source_id, "
         f"'{LAYER_CLEANSE}' AS quarantine_layer, failure_reason, "
         "count(1) AS quarantined_record_count, max(quarantined_at) AS latest_quarantined_at "
         f"FROM {cleanse} GROUP BY run_id, source_id, failure_reason "
@@ -355,7 +367,7 @@ def quarantine_summary_body(cleanse: str, survivorship: str) -> str:
         "count(1) AS quarantined_record_count, max(quarantined_at) AS latest_quarantined_at "
         "FROM (SELECT last_seen_batch_id AS run_id, failure_reason, quarantined_at, "
         f"explode(contributing_sources) AS source_id FROM {survivorship}) q "
-        "GROUP BY run_id, source_id, failure_reason"
+        "GROUP BY run_id, source_id, failure_reason) s"
     )
 
 

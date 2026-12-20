@@ -69,6 +69,11 @@ api = [
     "redis>=5.3,<8.3",
     # Entra ID authentication to Azure Managed Redis (ARDOQ_API_REDIS_AUTH=entra).
     "redis-entraid>=1.2,<2",
+    # Lakebase Postgres, read when ARDOQ_API_SERVING_STORE=lakebase (ADR 0057).
+    # The pool takes its connection arguments from a function from 3.3 on, which
+    # is how each new connection gets a current database credential.
+    "psycopg[binary]>=3.3,<4",
+    "psycopg-pool>=3.3,<4",
 ]
 dev = [
     "pytest>=8,<10",
@@ -88,6 +93,8 @@ dev = [
     "pyjwt[crypto]>=2.14,<3",
     "redis>=5.3,<8.3",
     "redis-entraid>=1.2,<2",
+    "psycopg[binary]>=3.3,<4",
+    "psycopg-pool>=3.3,<4",
     # Real WATCH/MULTI semantics for the Redis job store's tests, and the lua extra
     # (lupa) so the idempotency store's Lua scripts run as Redis runs them.
     "fakeredis[lua]>=2.41,<3",
@@ -119,6 +126,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 ardoq_sync = [
     "py.typed",
+    "api/*.json",
     "connectors/*.json",
     "declared_sources/*.json",
     "cmdb_first/*.json",

@@ -1613,6 +1613,46 @@ requires `ARDOQ_API_SYNC_JOB_ID`, `ARDOQ_API_SQL_WAREHOUSE_ID`,
 At start-up the API refuses to run unless the Databricks job allows exactly one
 concurrent run.
 
+**Serving store.** `ARDOQ_API_SERVING_STORE` is `warehouse` by default. Set to
+`lakebase`, the routes and the MCP tools read a copy of their seventeen views
+in Lakebase Postgres (ADR 0057, Runbook 32):
+
+- the views are named once, in `src/ardoq_sync/api/serving_tables.json`, and
+  copied as snapshot synced tables that a job refreshes at the end of each
+  sync and canonical run, whether or not the run succeeded; the six only the
+  MCP tools read are copied only while the MCP endpoint is on;
+- the API holds no database password: it mints a one-hour credential as its
+  Databricks identity, connects with `sslmode=verify-full` against a named
+  file of certificate authorities in a read-only session, through a pool of at
+  most eight connections with a 15-second statement limit and a five-second
+  wait for a connection, and retries once a statement whose connection was
+  lost; a result is streamed and refused past 100,000 rows;
+- the copy is served only while every table is online, synced and not being
+  refreshed, the oldest is no older than `ARDOQ_API_LAKEBASE_MAX_AGE_SECONDS`
+  (26 hours by default), the role can read every served table and neither it
+  nor a role it belongs to can write or create; otherwise the warehouse
+  answers;
+- the copy's state is read behind a read that finds the last reading a minute
+  old and never while no read arrives, so an idle endpoint scales to zero;
+  only the first read after a pause of more than 90 seconds waits for a new
+  reading, three seconds at most;
+- the credential is asked for only by that reading; a statement uses the one
+  held and fails at once without one;
+- a statement that finds no credential or no connection, and three stopped at
+  their time limit within a minute, send every read to the warehouse for 30
+  seconds and until the state has been read again; one stopped alone, and one
+  Lakebase refuses for what it is, sends only that read there; a refusal for a
+  missing privilege or table sends every read there until the role can read
+  them all;
+- the reads of one request, and of one MCP tool call, are answered by one
+  store;
+- `GET /serving-status` says which store answers, how old the copy is and why
+  the warehouse answers when it does.
+
+It also needs `ARDOQ_API_LAKEBASE_HOST`, `_ENDPOINT`, `_ROLE` and `_SCHEMA`;
+`ARDOQ_API_LAKEBASE_PASSWORD` and `PGPASSWORD` are refused. Unity Catalog row
+filters and column masks do not carry to the copy.
+
 **Development mode** uses in-memory jobs, seeded sources, catalogs, backups and
 unsigned evidence, and handlers that only report progress. It runs only when
 `ARDOQ_API_DEV_SEEDED=true`, which production refuses; with neither setting the
@@ -1655,6 +1695,7 @@ All routes are under `/api/v1` except the probes.
 |---|---|---|
 | `GET /healthz` | none | Liveness |
 | `GET /readyz` | none | 503 unless the job worker is running and the idempotency store answers within 2 s |
+| `GET /serving-status` | `sync.read` | The store the reads come from now (`warehouse`, `lakebase`, or `memory` in development), the store the setting asks for, when the copy's oldest table last read its source, its age, the age allowed, and the reason the warehouse answers when it does (ADR 0057) |
 | `GET /sources` | `sync.read` | Offset pagination of the 14 known sources with `enabled` (from `v_enabled_sources` in production; until a run has published it, sources with catalog rows), item and stale counts |
 | `GET /sources/{id}` | `sync.read` | One source |
 | `GET /sources/{id}/catalog-items` | `sync.read` | Cursor pagination over `v_catalog_items` |
@@ -1715,6 +1756,9 @@ implemented on the standard library and pydantic; no MCP SDK is installed.
 
 - Every tool is listed with `readOnlyHint` true, `destructiveHint` false,
   `idempotentHint` true and `openWorldHint` false. None starts an operation.
+- The tools read the store the API reads: with `ARDOQ_API_SERVING_STORE=lakebase`
+  the copy in Lakebase Postgres, and the warehouse whenever the copy cannot be
+  vouched for (ADR 0057). `ardoq-sync-mcp` logs which store answers.
 - A tool returns at most 200 rows (100 for `list_identity_review_queue`) and
   says when more match. Credential-named fields are redacted in every result.
 - Arguments are validated against a closed schema; an unknown argument, tool or
