@@ -146,6 +146,7 @@ _LINK_REFERENCE_TYPES: Tuple[str, ...] = (
     "TERRAFORM_CLOUD_MANAGED_REFERENCE_TYPE",
     "KUBERNETES_CLOUD_REFERENCE_TYPE",
     "AWS_IAM_RESOURCE_REFERENCE_TYPE",
+    "GCP_IDENTITY_RESOURCE_REFERENCE_TYPE",
 )
 _THREAT_INTEL_REFERENCE_TYPES: Tuple[str, ...] = (
     "THREAT_INTEL_REFERENCE_TYPE_AFFECTS",
@@ -377,6 +378,8 @@ class EngineSettings:
     kubernetes_cloud_reference_type: Optional[int] = None
     # From AWS IAM: a role to the resources that run as it (ADR 0054).
     aws_iam_resource_reference_type: Optional[int] = None
+    # From Google Cloud identity: a service account to the resources that run as it (ADR 0055).
+    gcp_identity_resource_reference_type: Optional[int] = None
     # The report names the Ardoq readiness check expects; empty means the blueprint's.
     ardoq_expected_reports: Tuple[str, ...] = ()
 

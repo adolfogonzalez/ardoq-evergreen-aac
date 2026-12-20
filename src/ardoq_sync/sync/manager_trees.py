@@ -44,6 +44,11 @@ from ardoq_sync.sync.cmdb_first import (
     stamp_discovered,
 )
 from ardoq_sync.sync.exposure_criticality import stamp_exposure_criticality
+from ardoq_sync.sync.gcp_identity_links import (
+    GCP_IDENTITY_SOURCE,
+    GcpIdentityLinks,
+    stamp_runner_links,
+)
 from ardoq_sync.sync.identity_rename import hides_names
 from ardoq_sync.sync.kubernetes_links import (
     KUBERNETES_SOURCE,
@@ -177,10 +182,11 @@ class TreeSyncRunner:
         # after them all: it is built from every tree pushed before it (ADR 0037).
         # HCP Terraform goes after the providers: each resource it manages says
         # whether their inventories hold it (ADR 0042). Kubernetes too: a cluster
-        # says which of their resources it runs on (ADR 0052), and AWS IAM: a role
-        # says which of the AWS tree's resources run as it (ADR 0054). The
-        # scorecards go last of all: they are read from every tree as it was
-        # pushed (ADR 0050).
+        # says which of their resources it runs on (ADR 0052), AWS IAM: a role
+        # says which of the AWS tree's resources run as it (ADR 0054), and Google
+        # Cloud identity: a service account says which of the Google Cloud tree's
+        # resources run as it (ADR 0055). The scorecards go last of all: they
+        # are read from every tree as it was pushed (ADR 0050).
         ordered = sorted(
             self._state.connectors,
             key=lambda c: (
@@ -188,7 +194,7 @@ class TreeSyncRunner:
                 isinstance(c, ProductReferenceConnector),
                 isinstance(c, ArchitectureAsCodeConnector),
                 c.source_name == TERRAFORM_SOURCE,
-                c.source_name in (KUBERNETES_SOURCE, AWS_IAM_SOURCE),
+                c.source_name in (KUBERNETES_SOURCE, AWS_IAM_SOURCE, GCP_IDENTITY_SOURCE),
                 c.source_name != SERVICENOW_SOURCE,
             ),
         )
@@ -256,6 +262,7 @@ class TreeSyncRunner:
             self._stamp_cmdb_coverage(connector.source_name, nodes)
             self._stamp_cloud_footing(connector.source_name, nodes)
             self._stamp_role_resources(connector.source_name, nodes)
+            self._stamp_runner_links(connector.source_name, nodes)
             self._stamp_exposure_criticality(connector.source_name, nodes)
             try:
                 self._push_tree(aligner, connector, nodes)
@@ -447,6 +454,23 @@ class TreeSyncRunner:
         if linked:
             self._state.log.info(
                 "[%s] Resources of this run's AWS tree run as %d roles.", source, linked
+            )
+
+    def _stamp_runner_links(self, source: str, nodes: Sequence[ResourceNode]) -> None:
+        """Says on each Google Cloud service account which of this run's Google Cloud
+        resources run as it. Before the Bronze copy, as the code coverage is."""
+        linked = stamp_runner_links(
+            source,
+            nodes,
+            self._state.pushed_trees,
+            self._state.settings.gcp_identity_resource_reference_type is not None,
+        )
+        if linked:
+            self._state.log.info(
+                "[%s] %d service accounts have resources of this run's Google Cloud tree "
+                "running as them.",
+                source,
+                linked,
             )
 
     def _stamp_cloud_footing(self, source: str, nodes: Sequence[ResourceNode]) -> None:
@@ -1090,6 +1114,12 @@ class TreeSyncRunner:
     def reconcile_aws_iam_links(self) -> None:
         """Links AWS IAM roles to the resources that run as them."""
         self._state.unresolved_links += AwsIamLinks(self._link_reconciler()).reconcile(
+            self._state.pushed_trees
+        )
+
+    def reconcile_gcp_identity_links(self) -> None:
+        """Links Google Cloud service accounts to the resources that run as them."""
+        self._state.unresolved_links += GcpIdentityLinks(self._link_reconciler()).reconcile(
             self._state.pushed_trees
         )
 

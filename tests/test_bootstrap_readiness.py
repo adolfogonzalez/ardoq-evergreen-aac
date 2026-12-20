@@ -81,6 +81,7 @@ REFERENCE_TYPES: List[Dict[str, Any]] = [
     {"type": 15, "name": "Managed By Code"},
     {"type": 16, "name": "Runs On"},
     {"type": 17, "name": "Is Identity Of"},
+    {"type": 18, "name": "Is The Identity Of"},
 ]
 DISCOVERED_REFERENCE_TYPES = {
     "contains": "Contains",
@@ -101,6 +102,7 @@ DISCOVERED_REFERENCE_TYPES = {
     "terraformManagedLink": 15,
     "kubernetesCloudLink": 16,
     "awsIamResourceLink": 17,
+    "gcpIdentityResourceLink": 18,
 }
 
 
@@ -750,7 +752,9 @@ class TestConnectivityParity(BootstrapCase):
         self.assertEqual(set(artefacts._SERVICENOW_TYPES), keys_of(("servicenow",)))
         self.assertEqual(set(artefacts._TERRAFORM_TYPES), keys_of(("terraform_cloud",)))
         self.assertEqual(set(artefacts._KUBERNETES_TYPES), keys_of(("kubernetes",)))
-        self.assertEqual(set(artefacts._AWS_IAM_TYPES), keys_of(("identity",)))
+        self.assertEqual(
+            set(artefacts._AWS_IAM_TYPES + artefacts._GCP_IDENTITY_TYPES), keys_of(("identity",))
+        )
         every = (
             artefacts._EVERY_WORKSPACE_TYPES
             + artefacts._ARCHITECTURE_TYPES
@@ -760,6 +764,7 @@ class TestConnectivityParity(BootstrapCase):
             + artefacts._TERRAFORM_TYPES
             + artefacts._KUBERNETES_TYPES
             + artefacts._AWS_IAM_TYPES
+            + artefacts._GCP_IDENTITY_TYPES
         )
         self.assertEqual(sorted(every), sorted(REFERENCE_TYPE_KEYS))
         self.assertEqual(artefacts._DEFAULT_REFERENCE_NAMES, ardoq_blueprint._DEFAULT_NAMES)
@@ -783,8 +788,8 @@ class TestConnectivityParity(BootstrapCase):
             context_response([t for t in EVERY_TYPE if t["type"] not in servicenow_types])
         )
         lines = bootstrap.verify_connectivity(self.validated(document), ENVIRON, opener)
-        # Default, architecture, IriusRisk, HCP Terraform, Kubernetes and GitHub in
-        # each of the four environments.
+        # Default, architecture, IriusRisk, HCP Terraform, Kubernetes, identity and
+        # GitHub in each of the four environments.
         self.assertEqual(len(lines), 28)
 
     def test_a_setting_is_an_id_or_a_name_as_the_engine_reads_it(self) -> None:

@@ -57,6 +57,19 @@ from ardoq_sync.entra_attributes import (
     ENTRA_ATTRIBUTE_FIELDS,
     ENTRA_TYPE_NAMES,
 )
+from ardoq_sync.gcp_identity_attributes import (
+    ACCOUNT_TYPE as GCP_ACCOUNT_TYPE,
+)
+from ardoq_sync.gcp_identity_attributes import (
+    GCP_IDENTITY_ATTRIBUTE_FIELDS,
+    GCP_IDENTITY_NODE_ATTRIBUTES,
+    GCP_IDENTITY_TYPE_NAMES,
+    GCP_IDENTITY_TYPES,
+    PRODUCT_GCP_IDENTITY,
+)
+from ardoq_sync.gcp_identity_attributes import (
+    SOURCE as GCP_IDENTITY_SOURCE,
+)
 from ardoq_sync.identity_attributes import PRODUCT_IDENTITY, SHARED_IDENTITY_FIELDS
 from ardoq_sync.kubernetes_attributes import KUBERNETES_ATTRIBUTE_FIELDS, PRODUCT_KUBERNETES
 from ardoq_sync.vmware_property_fields import PRODUCT_VMWARE_PLATFORM, VMWARE_PROPERTY_FIELDS
@@ -289,6 +302,8 @@ DEFAULT_TYPE_REGISTRY: Dict[str, str] = {
     **_KUBERNETES,
     **_ENTRA,
     **_AWS_IAM,
+    # Google Cloud IAM: a project, its service accounts and their keys (ADR 0055).
+    **GCP_IDENTITY_TYPES,
     **_PRODUCT_REFERENCE,
     **_DECLARED,
     # A cloud's open security finding, under its resource (ADR 0048).
@@ -362,6 +377,8 @@ DOG_TAGGED_TYPES: Mapping[str, FrozenSet[str]] = {
     # AWS's own roles are not the account's to manage, and Identity_Ownership says which
     # identities name nobody.
     "AwsIam": frozenset(),
+    # A service account names its application; its keys take the tag.
+    GCP_IDENTITY_SOURCE: frozenset({GCP_ACCOUNT_TYPE}),
     "Databricks": frozenset(),
     "Kubernetes": frozenset(
         {
@@ -537,7 +554,9 @@ PRODUCT_ROTATION = "rotation"
 # So is the business architecture read (ADR 0046).
 PRODUCT_BUSINESS = "business"
 # Microsoft Entra ID (ADR 0047) is switched on like a product too, by its
-# source's flag, and AWS IAM (ADR 0054) as a product of its own by its own.
+# source's flag, and AWS IAM (ADR 0054) and Google Cloud IAM (ADR 0055) each as a
+# product of its own by its own: a tenant that reads one cloud's identities is
+# asked for nothing of another's.
 # The reading of each cloud's security findings (ADR 0048) is switched on like a
 # product too.
 PRODUCT_FINDINGS = _security_findings.PRODUCT
@@ -565,6 +584,7 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     PRODUCT_KUBERNETES,
     PRODUCT_VMWARE_PLATFORM,
     PRODUCT_AWS_IDENTITY,
+    PRODUCT_GCP_IDENTITY,
 )
 
 _HAM_ATTRIBUTES: Dict[str, str] = {
@@ -657,6 +677,7 @@ PRODUCT_ATTRIBUTES: Mapping[str, Tuple[str, ...]] = {
     **{name: (PRODUCT_BUSINESS,) for name in _BUSINESS_ARCHITECTURE_ATTRIBUTES},
     **{name: (PRODUCT_IDENTITY,) for name in ENTRA_ATTRIBUTE_FIELDS},
     **{name: (PRODUCT_AWS_IDENTITY,) for name in (*AWS_IAM_ATTRIBUTE_FIELDS, *AWS_RUNS_AS_FIELDS)},
+    **{name: (PRODUCT_GCP_IDENTITY,) for name in GCP_IDENTITY_ATTRIBUTE_FIELDS},
     # What identity sources say alike: a field is needed while a source that
     # writes it is on, and by no source that never writes it.
     **{
@@ -665,6 +686,7 @@ PRODUCT_ATTRIBUTES: Mapping[str, Tuple[str, ...]] = {
             for product, written in (
                 (PRODUCT_IDENTITY, ENTRA_ATTRIBUTE_FIELDS),
                 (PRODUCT_AWS_IDENTITY, AWS_IAM_ATTRIBUTE_FIELDS),
+                (PRODUCT_GCP_IDENTITY, GCP_IDENTITY_NODE_ATTRIBUTES),
             )
             if name in written
         )
@@ -692,6 +714,7 @@ PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
     PRODUCT_VMWARE_PLATFORM: (),
     # The account is an identity tenant, the type an Entra tenant takes.
     PRODUCT_AWS_IDENTITY: AWS_IAM_TYPE_NAMES,
+    PRODUCT_GCP_IDENTITY: GCP_IDENTITY_TYPE_NAMES,
 }
 # The attributes only one source carries, where that source is switched on as a
 # product: with it off, no workspace needs their fields.
@@ -812,6 +835,7 @@ DEFAULT_ATTRIBUTE_REGISTRY: Dict[str, str] = {
     **ENTRA_ATTRIBUTE_FIELDS,
     **AWS_IAM_ATTRIBUTE_FIELDS,
     **AWS_RUNS_AS_FIELDS,
+    **GCP_IDENTITY_ATTRIBUTE_FIELDS,
     **_security_findings.ATTRIBUTE_REGISTRY,
     **NETWORK_EXPOSURE_FIELDS,
     **SCORECARD_ATTRIBUTES,

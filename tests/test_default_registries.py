@@ -13,6 +13,7 @@ from _testsupport import ConfigSandbox, FakeFlags, make_node
 
 import ardoq_sync
 from ardoq_sync import default_registries
+from ardoq_sync import gcp_identity_attributes as gcp_identity_names
 from ardoq_sync.architecture.ai_products import AI_PRODUCTS
 from ardoq_sync.architecture.ardoq_blueprint import (
     TAG_CARRIED_KEYS,
@@ -63,7 +64,12 @@ from ardoq_sync.default_registries import (
 )
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.entra_attributes import ENTRA_ATTRIBUTE_FIELDS, ENTRA_ATTRIBUTES, ENTRA_TYPE_NAMES
-from ardoq_sync.identity_attributes import SHARED_IDENTITY_FIELDS
+from ardoq_sync.gcp_identity_attributes import (
+    GCP_IDENTITY_ATTRIBUTE_FIELDS,
+    GCP_IDENTITY_ATTRIBUTES,
+)
+from ardoq_sync.gcp_identity_attributes import SOURCE as GCP_IDENTITY_SOURCE
+from ardoq_sync.identity_attributes import SHARED_IDENTITY_ATTRIBUTES, SHARED_IDENTITY_FIELDS
 from ardoq_sync.intel import enricher
 from ardoq_sync.kubernetes_attributes import CLUSTER_FIELD, KUBERNETES_ATTRIBUTE_FIELDS
 from ardoq_sync.models import (
@@ -83,6 +89,7 @@ from ardoq_sync.sync.runtime_resources import PROVIDER_SOURCES
 from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_AWS_IAM,
     FF_CONNECTOR_ENTRA_ID,
+    FF_CONNECTOR_GCP_IDENTITY,
     FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
     FF_FEATURE_SITE_ROTATION_ATTESTATION,
@@ -160,6 +167,10 @@ CLOSED: List[Tuple[str, str, int, Optional[str]]] = [
     (entra.SOURCE, entra.MANAGED_IDENTITY_TYPE, 1, None),
     (entra.SOURCE, entra.API_TYPE, 1, None),
     (entra.SOURCE, entra.POLICY_TYPE, 1, None),
+    (GCP_IDENTITY_SOURCE, gcp_identity_names.PROJECT_TYPE, 0, None),
+    (GCP_IDENTITY_SOURCE, gcp_identity_names.ACCOUNT_TYPE, 1, None),
+    (GCP_IDENTITY_SOURCE, gcp_identity_names.EXTERNAL_ACCOUNT_TYPE, 1, None),
+    (GCP_IDENTITY_SOURCE, gcp_identity_names.KEY_TYPE, 2, None),
     *(
         (declared.source, item.record_type, item.depth, None)
         for declared in packaged_definitions()
@@ -458,6 +469,8 @@ class DefaultTypeRegistryTest(unittest.TestCase):
                 # What every identity source says alike, and AWS IAM's own (ADR 0054).
                 "ardoq_sync.identity_attributes",
                 "ardoq_sync.aws_iam_attributes",
+                # Names only; it imports nothing (ADR 0055).
+                "ardoq_sync.gcp_identity_attributes",
                 # What the cloud security findings give the model, as data (ADR 0048).
                 "ardoq_sync.security_findings.catalog",
                 "ardoq_sync.architecture.network_exposure_catalogue",
@@ -725,7 +738,7 @@ class ServiceNowProductsTest(unittest.TestCase):
         self.assertNotIn("hardware_end_of_support_date", DEFAULT_ATTRIBUTE_REGISTRY)
         self.assertNotIn("hardware_end_of_support_date", default_registries.PRODUCT_ATTRIBUTES)
 
-    def test_an_owner_is_a_product_and_only_the_support_dates_have_two(self) -> None:
+    def test_an_owner_is_a_product_and_only_what_two_sources_give_has_two(self) -> None:
         products = set(default_registries.SERVICENOW_PRODUCTS)
         self.assertEqual(
             products,
@@ -744,6 +757,7 @@ class ServiceNowProductsTest(unittest.TestCase):
                 "kubernetes",
                 "vmware",
                 "aws_identity",
+                "gcp_identity",
             },
         )
         shared: Set[str] = set()
@@ -755,13 +769,18 @@ class ServiceNowProductsTest(unittest.TestCase):
         # And what every identity source says alike is each one's (ADR 0054).
         # A field one of them never writes is not that one's: IAM has no state
         # that switches an identity off.
-        both = set(SHARED_IDENTITY_FIELDS) - {"identity_enabled"}
+        # Entra ID and Google Cloud write it (ADR 0055), so it too has two.
+        both = set(SHARED_IDENTITY_FIELDS)
         self.assertEqual(shared, {"end_of_extended_support_date", "lifecycle_posture", *both})
-        for name in both:
+        self.assertEqual(
+            default_registries.PRODUCT_ATTRIBUTES["identity_enabled"],
+            ("identity", "gcp_identity"),
+        )
+        for name in both - {"identity_enabled"}:
             self.assertEqual(
-                default_registries.PRODUCT_ATTRIBUTES[name], ("identity", "aws_identity")
+                default_registries.PRODUCT_ATTRIBUTES[name],
+                ("identity", "aws_identity", "gcp_identity"),
             )
-        self.assertEqual(default_registries.PRODUCT_ATTRIBUTES["identity_enabled"], ("identity",))
         for name, owners in default_registries.PRODUCT_ATTRIBUTES.items():
             self.assertEqual(name.startswith("vr_"), owners == ("vr",), name)
         self.assertEqual(set(default_registries.PRODUCT_TYPE_NAMES), products)
@@ -783,7 +802,12 @@ class ServiceNowProductsTest(unittest.TestCase):
         self.assertEqual(
             sorted(owned),
             sorted(
-                [*(csdm for csdm, _ in self.TYPES.values()), *ENTRA_TYPE_NAMES, *AWS_IAM_TYPE_NAMES]
+                [
+                    *(csdm for csdm, _ in self.TYPES.values()),
+                    *ENTRA_TYPE_NAMES,
+                    *AWS_IAM_TYPE_NAMES,
+                    *gcp_identity_names.GCP_IDENTITY_TYPE_NAMES,
+                ]
             ),
         )
         # A cloud's security findings are gated the same way (ADR 0048).
@@ -1084,7 +1108,11 @@ class RotationFieldsFollowTheFlagTest(unittest.TestCase):
             return mapper.owned_fields(settings) | mapper.default_owned_fields("EntraID", settings)
 
         self.assertLessEqual(fields, owned(full))
-        identity_sources = (FF_CONNECTOR_ENTRA_ID, FF_CONNECTOR_AWS_IAM)
+        identity_sources = (
+            FF_CONNECTOR_ENTRA_ID,
+            FF_CONNECTOR_AWS_IAM,
+            FF_CONNECTOR_GCP_IDENTITY,
+        )
         others = {flag: True for flag, _ in GATED_DEFAULTS if flag not in identity_sources}
         off = ardoq_settings(FakeFlags(**others), full)
         self.assertEqual(owned(off) & fields, set())
@@ -1099,9 +1127,12 @@ class RotationFieldsFollowTheFlagTest(unittest.TestCase):
         shared = set(SHARED_IDENTITY_FIELDS.values())
         self.assertLess(shared, fields)
         without_entra = ardoq_settings(self.flags(without=FF_CONNECTOR_ENTRA_ID), full)
-        # But for the one field only Entra ID writes.
+        # The field AWS IAM never writes is Google Cloud's too (ADR 0055), so
+        # it stays the sync's while that source is on, and not with AWS alone.
+        self.assertEqual(set(without_entra.attribute_registry.values()) & fields, shared)
+        only_aws = ardoq_settings(FakeFlags(**{FF_CONNECTOR_AWS_IAM: True}), full)
         self.assertEqual(
-            set(without_entra.attribute_registry.values()) & fields, shared - {"Identity_Enabled"}
+            set(only_aws.attribute_registry.values()) & fields, shared - {"Identity_Enabled"}
         )
         # A field an operator maps an attribute to by hand stays theirs.
         published = self.settings({"identity_ownership": "Identity_Owner_State"})
@@ -1158,6 +1189,42 @@ class RotationFieldsFollowTheFlagTest(unittest.TestCase):
         )
         # A role AWS manages is not the account's to tag: ownership is a field, not a rule.
         self.assertEqual(default_registries.DOG_TAGGED_TYPES["AwsIam"], frozenset())
+
+    def test_with_the_google_identity_source_off_its_fields_are_none_of_the_syncs(self) -> None:
+        # ADR 0055: a workspace's own GCP_* field is left alone until the source
+        # is on, and a field shared with Entra ID until either is.
+        self.assertIn((FF_CONNECTOR_GCP_IDENTITY, GCP_IDENTITY_ATTRIBUTES), GATED_DEFAULTS)
+        own = set(GCP_IDENTITY_ATTRIBUTE_FIELDS.values())
+        self.assertEqual(len(own), 15)
+        shared = {DEFAULT_ATTRIBUTE_REGISTRY[name] for name in SHARED_IDENTITY_ATTRIBUTES}
+        full = self.settings({})
+
+        def owned(settings: EngineSettings) -> Set[str]:
+            mapper = ArdoqModelMapper
+            return mapper.owned_fields(settings).union(
+                *(
+                    mapper.default_owned_fields(source, settings)
+                    for source in ("GCPIdentity", "GCP")
+                )
+            )
+
+        self.assertLessEqual(own | shared, owned(full))
+        off = ardoq_settings(self.flags(without=FF_CONNECTOR_GCP_IDENTITY), full)
+        self.assertEqual(owned(full) - owned(off), own)
+        self.assertEqual(set(off.attribute_registry.values()) & own, set())
+        nothing_on = ardoq_settings(FakeFlags(), full)
+        self.assertEqual(owned(nothing_on) & (own | shared), set())
+        on = ardoq_settings(FakeFlags(**{FF_CONNECTOR_GCP_IDENTITY: True}), full)
+        self.assertLessEqual(own | shared, owned(on))
+        entra_only = {DEFAULT_ATTRIBUTE_REGISTRY[name] for name in ENTRA_ATTRIBUTES} - shared
+        self.assertEqual(owned(on) & entra_only, set())
+        # A field an operator maps an attribute to by hand stays theirs.
+        published = self.settings({"gcp_default_account": "Default_Account_State"})
+        kept = ardoq_settings(FakeFlags(), published)
+        self.assertEqual(
+            kept.attribute_registry.get("gcp_default_account"), "Default_Account_State"
+        )
+        self.assertIn("Default_Account_State", owned(kept))
 
     def test_with_the_flag_on_the_settings_are_unchanged(self) -> None:
         full = self.settings({})

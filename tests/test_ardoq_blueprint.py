@@ -100,7 +100,19 @@ from ardoq_sync.entra_attributes import (
     ENTRA_TYPE_NAMES,
     ENTRA_USE_CASE_ID,
 )
-from ardoq_sync.identity_attributes import PRODUCT_IDENTITY, SHARED_IDENTITY_FIELDS
+from ardoq_sync.gcp_identity_attributes import (
+    GCP_IDENTITY_ATTRIBUTE_FIELDS,
+    GCP_IDENTITY_FIELD_TYPES,
+    GCP_IDENTITY_REPORT_NAMES,
+    GCP_IDENTITY_TYPE_NAMES,
+    GCP_IDENTITY_USE_CASE_FIELDS,
+    PRODUCT_GCP_IDENTITY,
+)
+from ardoq_sync.identity_attributes import (
+    PRODUCT_IDENTITY,
+    SHARED_IDENTITY_ATTRIBUTES,
+    SHARED_IDENTITY_FIELDS,
+)
 from ardoq_sync.kubernetes_attributes import KUBERNETES_USE_CASE, PRODUCT_KUBERNETES
 from ardoq_sync.setting_parsers import WORKSPACE_ID_SETTINGS, WORKSPACE_SETTING_SOURCES
 from ardoq_sync.sync.field_model import workspace_fields
@@ -271,6 +283,7 @@ class CatalogueTest(unittest.TestCase):
             # What every identity source says alike, and AWS IAM's own (ADR 0054).
             "ardoq_sync.identity_attributes",
             "ardoq_sync.aws_iam_attributes",
+            "ardoq_sync.gcp_identity_attributes",
             "ardoq_sync.kubernetes_attributes",
             "ardoq_sync.source_descriptors",
             "ardoq_sync.security_findings.catalog",
@@ -318,9 +331,9 @@ class RequirementTest(unittest.TestCase):
         for key in DEFAULT_TYPE_REGISTRY:
             self.assertTrue(any(key.startswith(f"{source}_") for source in sources), key)
 
-    def test_there_are_eighteen_reference_types_and_ten_are_numeric(self) -> None:
-        self.assertEqual(len(REFERENCE_TYPES), 18)
-        self.assertEqual(sum(entry.numeric for entry in REFERENCE_TYPES), 10)
+    def test_there_are_nineteen_reference_types_and_eleven_are_numeric(self) -> None:
+        self.assertEqual(len(REFERENCE_TYPES), 19)
+        self.assertEqual(sum(entry.numeric for entry in REFERENCE_TYPES), 11)
         every = {entry.key for entry in requirement_for("vmware").reference_types}
         self.assertEqual(every, {"contains", "connects"})
         intel = {"affects", "targets", "uses"}
@@ -338,6 +351,13 @@ class RequirementTest(unittest.TestCase):
         self.assertEqual(identity, every)
         with_aws = requirement_for("identity", ("aws_identity",)).reference_types
         self.assertEqual({entry.key for entry in with_aws}, every | {"awsIamResourceLink"})
+        # The link from a service account is the Google Cloud identity product's
+        # (ADR 0055): without it the identity workspace needs no such type.
+        with_google = requirement_for("identity", (PRODUCT_GCP_IDENTITY,))
+        self.assertEqual(
+            {entry.key for entry in with_google.reference_types},
+            every | {"gcpIdentityResourceLink"},
+        )
 
     def test_every_type_and_field_is_a_value_of_the_default_registries(self) -> None:
         seen_types: Set[str] = set()
@@ -744,7 +764,8 @@ class ProductTest(unittest.TestCase):
         # Any identity source lets the use case in, with the report that reads what
         # they all say; each adds its own reports while it is on (ADR 0054).
         self.assertEqual(
-            by_id[ENTRA_USE_CASE_ID].products, (PRODUCT_IDENTITY, PRODUCT_AWS_IDENTITY)
+            by_id[ENTRA_USE_CASE_ID].products,
+            (PRODUCT_IDENTITY, PRODUCT_AWS_IDENTITY, PRODUCT_GCP_IDENTITY),
         )
         self.assertEqual(by_id[ENTRA_USE_CASE_ID].reports, IDENTITY_REPORTS[:1])
         gained = {use_case.id: use_case for use_case in use_cases_for((PRODUCT_IDENTITY,))}
@@ -810,6 +831,8 @@ class ProductTest(unittest.TestCase):
             PRODUCT_VMWARE_PLATFORM: [VMWARE_PLATFORM_NAME],
             # The report of what every identity source says, and AWS IAM's own (ADR 0054).
             PRODUCT_AWS_IDENTITY: [IDENTITY_REPORTS[0], *AWS_IAM_REPORT_NAMES],
+            # And Google Cloud IAM's own (ADR 0055).
+            PRODUCT_GCP_IDENTITY: [IDENTITY_REPORTS[0], *GCP_IDENTITY_REPORT_NAMES],
         }
         added_use_case = {
             PRODUCT_VR: "UC-16",
@@ -817,6 +840,7 @@ class ProductTest(unittest.TestCase):
             PRODUCT_BUSINESS: "UC-18",
             PRODUCT_IDENTITY: ENTRA_USE_CASE_ID,
             PRODUCT_AWS_IDENTITY: ENTRA_USE_CASE_ID,
+            PRODUCT_GCP_IDENTITY: ENTRA_USE_CASE_ID,
             PRODUCT_FINDINGS: "UC-20",
             PRODUCT_EXPOSURE: INTERNET_USE_CASE,
             PRODUCT_SCORECARD: "UC-22",
@@ -873,7 +897,7 @@ class ProductTest(unittest.TestCase):
                 self.assertEqual(INTERNET_USE_CASE in broadcasts, product == PRODUCT_EXPOSURE)
                 self.assertEqual(
                     ENTRA_USE_CASE_ID in broadcasts,
-                    product in (PRODUCT_IDENTITY, PRODUCT_AWS_IDENTITY),
+                    product in (PRODUCT_IDENTITY, PRODUCT_AWS_IDENTITY, PRODUCT_GCP_IDENTITY),
                 )
                 self.assertEqual("UC-20" in broadcasts, product == PRODUCT_FINDINGS)
 
@@ -1008,6 +1032,117 @@ class ProductTest(unittest.TestCase):
         self.assertEqual(
             both["useCases"][-1]["reports"], [*IDENTITY_REPORTS, *AWS_IAM_REPORT_NAMES]
         )
+
+    def test_google_identity_off_leaves_no_trace_and_on_adds_only_its_own(self) -> None:
+        # ADR 0055: Google Cloud identity is a product of its own, and shares
+        # the identity use case and the fields that mean the same with Entra ID.
+        own = set(GCP_IDENTITY_ATTRIBUTE_FIELDS.values())
+        shared = {DEFAULT_ATTRIBUTE_REGISTRY[name] for name in SHARED_IDENTITY_ATTRIBUTES}
+        entra_only = set(ENTRA_ATTRIBUTE_FIELDS.values()) - shared
+        self.assertEqual(owned_fields(PRODUCT_GCP_IDENTITY), own | shared)
+        self.assertLessEqual(set(GCP_IDENTITY_FIELD_TYPES), own)
+        self.assertEqual(
+            set(GCP_IDENTITY_TYPE_NAMES),
+            {name for key, name in DEFAULT_TYPE_REGISTRY.items() if key.startswith("GCPIdentity_")},
+        )
+        bare = build_blueprint()
+        text = json.dumps(bare)
+        for name in (*own, *GCP_IDENTITY_REPORT_NAMES, *GCP_IDENTITY_TYPE_NAMES):
+            self.assertNotIn(name, text)
+        # Nor does a blueprint built without the product, with Entra ID on or
+        # off, name the source, its link type or anything else of Google's in
+        # the identity workspace, the use case and what hangs from it.
+        for products in ((), (PRODUCT_IDENTITY,)):
+            without = build_blueprint(products=products)
+            for word in ("GCPIdentity", "gcpIdentityResourceLink", "Is The Identity Of"):
+                self.assertNotIn(word, json.dumps(without), products)
+            about_identity = json.dumps(
+                [
+                    without["workspaces"]["identity"],
+                    # The product is named among those of the use case only
+                    # while it is on.
+                    [e for e in without["useCases"] if e["id"] == ENTRA_USE_CASE_ID],
+                    [
+                        e
+                        for key in ("reports", "viewpoints", "broadcasts")
+                        for e in without[key]
+                        if e.get("useCase") == ENTRA_USE_CASE_ID or e.get("workspace") == "identity"
+                    ],
+                ]
+            )
+            for word in ("Google", "GCP", "gcp", "Service Account", "service account"):
+                self.assertNotIn(word, about_identity, products)
+        with_it = build_blueprint(products=(PRODUCT_GCP_IDENTITY,))
+        self.assertIn("GCPIdentity", with_it["workspaces"]["identity"]["sources"])
+        full = build_blueprint(products=(PRODUCT_GCP_IDENTITY,))
+        identity = full["workspaces"]["identity"]
+        self.assertEqual(set(identity["componentTypes"]), set(GCP_IDENTITY_TYPE_NAMES))
+        named = {field["name"] for field in identity["fields"]}
+        self.assertLessEqual((own - {"GCP_Workload_Identity_Pool"}) | shared, named)
+        self.assertEqual(named & entra_only, set())
+        # The account a resource runs as, and a cluster's pool, on the inventory.
+        inventory = {field["name"] for field in full["workspaces"]["gcp"]["fields"]}
+        before = {field["name"] for field in bare["workspaces"]["gcp"]["fields"]}
+        self.assertEqual(inventory - before, {"GCP_Service_Account", "GCP_Workload_Identity_Pool"})
+        use_case = full["useCases"][-1]
+        self.assertEqual(use_case["id"], ENTRA_USE_CASE_ID)
+        self.assertEqual(use_case["reports"], [IDENTITY_REPORTS[0], *GCP_IDENTITY_REPORT_NAMES])
+        self.assertEqual(set(use_case["fields"]) & entra_only, set())
+        self.assertLessEqual(set(GCP_IDENTITY_USE_CASE_FIELDS), set(use_case["fields"]))
+        # A report both sources share lists only what Google Cloud writes.
+        columns = {c for report in full["reports"] for c in report["columns"]}
+        self.assertEqual(columns & entra_only, set())
+        added = {
+            # Entra ID's two alerts read fields Google Cloud writes too.
+            "broadcasts": [
+                "Application credential expiring",
+                "Application identity without an owner",
+                "Default service account with Editor",
+                "Default service account with Owner",
+                "Service account or project open to everyone",
+                "Service account key older than 90 days",
+            ],
+            "viewpoints": ["Service Account Access"],
+        }
+        for key, names in added.items():
+            with self.subTest(key=key):
+                mine = [e["name"] for e in full[key] if e["useCase"] == ENTRA_USE_CASE_ID]
+                self.assertEqual(mine, names)
+        for with_it, without in zip(full["dashboards"], bare["dashboards"], strict=True):
+            more = [w for w in with_it["widgets"] if w not in without["widgets"]]
+            if with_it["name"] == "CISO Risk and Threat":
+                self.assertEqual(
+                    {w["field"] for w in more},
+                    {
+                        # Entra ID's three charts read fields Google Cloud writes too.
+                        "Identity_Credential_Status",
+                        "Identity_Ownership",
+                        "Identity_Privilege",
+                        "GCP_Default_Service_Account",
+                        "GCP_Key_Age_Status",
+                    },
+                )
+            else:
+                self.assertEqual(more, [])
+        for role, workspace in bare["workspaces"].items():
+            if role not in ("identity", "gcp"):
+                self.assertEqual(full["workspaces"][role], workspace)
+        # With both identity sources on, Entra ID's reports keep every column.
+        both = build_blueprint(products=(PRODUCT_IDENTITY, PRODUCT_GCP_IDENTITY))
+        entra = build_blueprint(products=(PRODUCT_IDENTITY,))
+        by_name = {report["name"]: report for report in both["reports"]}
+        for report in entra["reports"]:
+            self.assertEqual(by_name[report["name"]], report)
+        self.assertEqual(
+            set(both["workspaces"]["identity"]["componentTypes"]),
+            {*ENTRA_TYPE_NAMES, *GCP_IDENTITY_TYPE_NAMES},
+        )
+        # And Entra ID alone is asked for nothing of Google Cloud's.
+        self.assertEqual(
+            {f["name"] for f in entra["workspaces"]["identity"]["fields"]} & own, set()
+        )
+        for name in (*GCP_IDENTITY_REPORT_NAMES, "Service Account Access", "Service Account Key"):
+            self.assertNotIn(name, json.dumps(entra))
 
     def test_a_blueprint_names_nothing_it_does_not_hold(self) -> None:
         # Whatever products are on or off, every list below the workspaces names

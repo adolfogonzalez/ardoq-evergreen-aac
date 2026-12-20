@@ -5,7 +5,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ardoq_sync.architecture.resiliency_evidence import RESILIENCY_SOURCE_FIELDS, select_fields
 from ardoq_sync.config import Config
-from ardoq_sync.connectors import active_placement, gcp_tags, network_exposure
+from ardoq_sync.connectors import active_placement, gcp_identity_facts, gcp_tags, network_exposure
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.managed_clusters import (
     CONTROL_PLANE_FIELD,
@@ -22,6 +22,7 @@ from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_GCP,
+    FF_CONNECTOR_GCP_IDENTITY,
     FF_FEATURE_GCP_RESOURCE_MANAGER_TAGS,
     FF_FEATURE_GKE_CLUSTER_CONTENTS_EXCLUDED,
 )
@@ -68,6 +69,10 @@ def in_cluster_asset(asset_type: object) -> bool:
 
 # The key a fetched record keeps its Resource Manager tags under.
 TAGS_RECORD = "resourceManagerTags"
+# The key a fetched record keeps the service account it runs as under, and the
+# field of a search result that names the project's number (ADR 0055).
+RUNS_AS_RECORD = "runsAs"
+PROJECT_FIELD = "project"
 ASSET_ID_HASH_LENGTH = 12
 
 DEPTH_PROJECT = 0
@@ -145,6 +150,13 @@ class GCPConnector(SourceConnector, FindingsReader):
             self._flags.is_enabled(FF_FEATURE_GCP_RESOURCE_MANAGER_TAGS, default=False)
         )
 
+    def identity_on(self) -> bool:
+        """Whether this run says which service account each resource runs as
+        (ADR 0055)."""
+        return self._flags is not None and bool(
+            self._flags.is_enabled(FF_CONNECTOR_GCP_IDENTITY, default=False)
+        )
+
     def leaves_cluster_contents_out(self) -> bool:
         """Whether this run leaves what runs inside a GKE cluster to the Kubernetes
         source (ADR 0052)."""
@@ -176,6 +188,7 @@ class GCPConnector(SourceConnector, FindingsReader):
             clusters = links_on(self._flags)
             left_out = 0
             exposure = self.exposure_on()
+            runs_as = self.identity_on()
             if field_mask_pb2 is not None:
                 # The result's own state costs no request: it is one more field of
                 # the page already asked for (ADR 0033).
@@ -185,6 +198,10 @@ class GCPConnector(SourceConnector, FindingsReader):
                 if tags:
                     # Two more fields of the same page (ADR 0038).
                     mask = (*mask, *gcp_tags.SEARCH_FIELDS)
+                if runs_as:
+                    # One more field of the same page: the project's number, which
+                    # names its default service account (ADR 0055).
+                    mask = (*mask, PROJECT_FIELD)
                 request["read_mask"] = field_mask_pb2.FieldMask(paths=list(mask))
             # Each page request is bounded; without a timeout a stalled call held
             # the source's worker for the whole run.
@@ -226,6 +243,9 @@ class GCPConnector(SourceConnector, FindingsReader):
                     )
                 if tags:
                     result[TAGS_RECORD] = gcp_tags.as_record(gcp_tags.resource_tags(resource))
+                if runs_as:
+                    # From the document the page already holds: no request (ADR 0055).
+                    result[RUNS_AS_RECORD] = self._runs_as(resource)
                 if exposure:
                     # From the document the page already holds: no request (ADR 0049).
                     result[network_exposure.LEAVES] = gcp_leaves(
@@ -266,6 +286,18 @@ class GCPConnector(SourceConnector, FindingsReader):
         return {}
 
     @classmethod
+    def _runs_as(cls, resource: Any) -> Dict[str, Any]:
+        """The service account ``resource`` runs as, and a cluster's workload
+        identity pool, where its own document names them."""
+        asset_type = str(resource.asset_type)
+        number = gcp_identity_facts.project_number(getattr(resource, PROJECT_FIELD, None))
+        return cls._document_fields(
+            resource,
+            (),
+            lambda document, _: gcp_identity_facts.runs_as(asset_type, document, number),
+        )
+
+    @classmethod
     def _resiliency_fields(cls, resource: Any) -> Dict[str, Any]:
         return cls._document_fields(resource, RESILIENCY_SOURCE_FIELDS["gcp"], select_fields)
 
@@ -286,6 +318,9 @@ class GCPConnector(SourceConnector, FindingsReader):
         resiliency = asset.get("resiliency")
         if is_json_object(resiliency) and resiliency:
             extra["resiliency"] = resiliency
+        runs_as = asset.get(RUNS_AS_RECORD)
+        if is_json_object(runs_as):
+            extra.update(runs_as)
         held = asset.get(CONTROL_PLANE_FIELD)
         if is_json_object(held) and held:
             extra[CONTROL_PLANE_FIELD] = held

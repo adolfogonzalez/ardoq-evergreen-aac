@@ -80,6 +80,7 @@ differently.
 | Jira | An epic's labels | The labels `dog-tag-apm10001` and `dog-tag-trmp20001` | A label holds no space, and one key. A project carries the keys of all its epics. |
 | Microsoft Entra ID | An app registration's or a service principal's tags | The tags `dog-tag-apm10001` and `dog-tag-trmp20001` | A tag holds no space, and one key. A service principal with no such tag takes its app registration's. |
 | AWS IAM | A role's or a user's tags | `dog-tag` = `APM10001, TRMP20001` | Read as a cloud's tags are. A role AWS manages and the root user are not the account's to tag and are not asked for one. |
+| Google Cloud identity | A service account's description, or a Resource Manager tag bound to it | The word `dog-tag-apm10001` in the description; the tag `dog-tag` = `APM10001` | A service account has no labels. One that states no dog-tag takes the dog-tag of the resources that run as it, read in the order of their names, then a tag it inherits; where those resources name several applications it says `Owned by several applications` and takes the first of their keys in order. A key takes its account's. |
 | Architecture as code | The manifest | The element's dog-tag | Declared, never discovered. |
 
 ## 4. What the key gives a resource

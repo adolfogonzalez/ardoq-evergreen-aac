@@ -839,6 +839,7 @@ class SettingsTest(unittest.TestCase):
     def test_every_reference_type_key_has_a_setting(self) -> None:
         keys = {
             entry.key
+            # With every product on: a product's link type is needed only with it.
             for requirement in workspace_requirements(products=SERVICENOW_PRODUCTS)
             for entry in requirement.reference_types
         }

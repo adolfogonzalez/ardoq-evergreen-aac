@@ -74,6 +74,10 @@ KIND_AWS_MANAGED_ROLE = "AWS-managed role"
 KIND_AWS_SSO_ROLE = "IAM Identity Center role"
 KIND_AWS_USER = "IAM user"
 KIND_AWS_ROOT = "AWS root user"
+KIND_GCP_USER_MANAGED = "Service account, user managed"
+KIND_GCP_DEFAULT = "Default service account"
+KIND_GCP_GOOGLE_MANAGED = "Service account, Google managed"
+KIND_GCP_ANOTHER_PROJECT = "Service account of another project"
 IDENTITY_KINDS: Tuple[str, ...] = (
     KIND_ENTRA_APPLICATION,
     KIND_ENTRA_SERVICE_PRINCIPAL,
@@ -84,6 +88,10 @@ IDENTITY_KINDS: Tuple[str, ...] = (
     KIND_AWS_SSO_ROLE,
     KIND_AWS_USER,
     KIND_AWS_ROOT,
+    KIND_GCP_USER_MANAGED,
+    KIND_GCP_DEFAULT,
+    KIND_GCP_GOOGLE_MANAGED,
+    KIND_GCP_ANOTHER_PROJECT,
 )
 
 # The values of the other list fields above. A source says ``NOT_REPORTED`` of what it

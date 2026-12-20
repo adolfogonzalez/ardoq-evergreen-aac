@@ -96,8 +96,8 @@ paths:
       description: |
         Connectors and their sync state, Lucidchart (`kind` `diagramming`) and
         Jira (`kind` `work_management`), Databricks (`kind` `data_platform`),
-        Kubernetes (`kind` `container_platform`), Microsoft Entra ID and AWS IAM
-        (`kind` `identity`) and the product reference
+        Kubernetes (`kind` `container_platform`), Microsoft Entra ID, AWS IAM and Google
+        Cloud identity (`kind` `identity`) and the product reference
         (`kind` `reference_architecture`) among them. A small, stable collection, so it uses
         offset pagination. Filterable: `id`, `display_name`, `kind`, `sync_mode`
         (string ops), `enabled` (eq), `catalog_item_count`, `stale_item_count`

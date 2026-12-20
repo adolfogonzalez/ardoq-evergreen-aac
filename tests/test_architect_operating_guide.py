@@ -23,6 +23,7 @@ from ardoq_sync.engine_settings import SETTING_NAMES
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.sync import (
     aws_iam_links,
+    gcp_identity_links,
     link_reconciler,
     servicenow_links,
     terraform_links,
@@ -159,7 +160,7 @@ class WorkspacesAndEnvironmentsTest(unittest.TestCase):
         connectors = [
             value for name, value in vars(feature_flags).items() if name.startswith("FF_CONNECTOR_")
         ]
-        self.assertEqual(len(connectors), 23)
+        self.assertEqual(len(connectors), 24)
         for flag in (*connectors, *LINK_FLAGS, *SYNC_FLAGS):
             with self.subTest(flag=flag):
                 self.assertIn(f"`{flag}`", guide())
@@ -286,7 +287,7 @@ class SyncRulesTest(unittest.TestCase):
 
     def test_every_managed_reference_type_has_its_row(self) -> None:
         managed = sorted(name for name in SETTING_NAMES if name.endswith("_REFERENCE_TYPE"))
-        self.assertEqual(len(managed), 10)
+        self.assertEqual(len(managed), 11)
         case = section(guide(), "#### Case 4: deleting a synced component or a managed")
         for name in managed:
             with self.subTest(reference_type=name):
@@ -299,6 +300,7 @@ class SyncRulesTest(unittest.TestCase):
             servicenow_links.PRODUCT_DESCRIPTION,
             terraform_links.MANAGED_DESCRIPTION,
             aws_iam_links.RUNS_AS_DESCRIPTION,
+            gcp_identity_links.RUNS_AS_DESCRIPTION,
         )
         for description in descriptions:
             with self.subTest(description=description):

@@ -82,6 +82,7 @@ EVERY_TYPE = [
     {"type": 15, "name": "Manages"},
     {"type": 16, "name": "Runs on"},
     {"type": 17, "name": "Is identity of"},
+    {"type": 18, "name": "Is the identity of"},
 ]
 
 
@@ -370,7 +371,7 @@ class TestParameterFile(BootstrapCase):
             "repositoryLink, threatLink, architectureRuntimeLink, threatEngineLink, "
             "servicenowDiscoveryRuntimeLink, servicenowDogTagAppLink, "
             "servicenowDogTagTechProductLink, terraformManagedLink, kubernetesCloudLink, "
-            "awsIamResourceLink must each be a different",
+            "awsIamResourceLink, gcpIdentityResourceLink must each be a different",
             self.problems_of(document),
         )
 
@@ -1243,6 +1244,7 @@ CATALOGUE_MODULES = (
     # What every identity source says alike, and what AWS IAM adds (ADR 0054).
     "ardoq_sync.identity_attributes",
     "ardoq_sync.aws_iam_attributes",
+    "ardoq_sync.gcp_identity_attributes",
     # Every source and workspace, described once (ADR 0040).
     "ardoq_sync.source_descriptors",
     # The mapping files of declared sources, for their types (ADR 0041).

@@ -54,6 +54,16 @@ from ardoq_sync.entra_attributes import (
     ENTRA_VIEWPOINTS,
     ENTRA_WIDGETS,
 )
+from ardoq_sync.gcp_identity_attributes import (
+    GCP_IDENTITY_BROADCASTS,
+    GCP_IDENTITY_REPORT_NAMES,
+    GCP_IDENTITY_REPORT_SCOPES,
+    GCP_IDENTITY_REPORTS,
+    GCP_IDENTITY_USE_CASE_FIELDS,
+    GCP_IDENTITY_VIEWPOINTS,
+    GCP_IDENTITY_WIDGETS,
+    PRODUCT_GCP_IDENTITY,
+)
 from ardoq_sync.identity_attributes import PRODUCT_IDENTITY
 from ardoq_sync.kubernetes_attributes import (
     KUBERNETES_REPORTS,
@@ -98,6 +108,12 @@ SCORECARD = scorecards.PRODUCT
 DATA = DATA_PRODUCT
 # And vCenter's platform properties (ADR 0053).
 VMWARE_PLATFORM = PRODUCT_VMWARE_PLATFORM
+# And Google Cloud IAM, by its own source's flag (ADR 0055). It shares the
+# identity use case and the fields that mean the same with Entra ID, so what
+# reads those fields is wanted with either on.
+GCP_IDENTITY = PRODUCT_GCP_IDENTITY
+# Every identity source: what all of them say alike is wanted by any of them.
+IDENTITY_SOURCES: Tuple[str, ...] = (IDENTITY, AWS_IDENTITY, GCP_IDENTITY)
 SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     HAM,
     SAM,
@@ -113,6 +129,7 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     KUBERNETES,
     VMWARE_PLATFORM,
     AWS_IDENTITY,
+    GCP_IDENTITY,
 )
 
 # Answered by people in Ardoq surveys; the sync never writes them.
@@ -159,6 +176,8 @@ class Report:
     workspace: str
     columns: Tuple[str, ...]
     products: Tuple[str, ...] = ()
+    # (field, operator, value) the components listed must meet; empty for all.
+    scope: Tuple[str, ...] = ()
 
 
 def wanted(needs: Tuple[str, ...], products: Sequence[str]) -> bool:
@@ -361,10 +380,15 @@ REPORTS: Tuple[Report, ...] = (
     *(Report(*row, (BUSINESS,)) for row in business.REPORTS),
     # What Entra ID says of the identities applications sign in with (ADR 0047).
     # The first reads only what every identity source says, so any of them wants it.
-    Report(*ENTRA_REPORTS[0], (IDENTITY, AWS_IDENTITY)),
+    Report(*ENTRA_REPORTS[0], IDENTITY_SOURCES),
     *(Report(*row, (IDENTITY,)) for row in ENTRA_REPORTS[1:]),
     # And what AWS IAM says of an account's roles and users (ADR 0054).
     *(Report(*row, (AWS_IDENTITY,)) for row in AWS_IAM_REPORTS),
+    # What only Google Cloud says of a service account (ADR 0055).
+    *(
+        Report(*row, (GCP_IDENTITY,), GCP_IDENTITY_REPORT_SCOPES.get(row[0], ()))
+        for row in GCP_IDENTITY_REPORTS
+    ),
     *(Report(*row, (SCORECARD,)) for row in scorecards.REPORTS),
     # Each cluster's flavour, versions and cloud footing (ADR 0052).
     *(Report(*row, (KUBERNETES,)) for row in KUBERNETES_REPORTS),
@@ -603,7 +627,7 @@ USE_CASES: Tuple[UseCase, ...] = (
     # Who owns each application identity, when its credentials lapse and what
     # it may do (ADR 0047), for every identity source that is on (ADR 0054): each
     # adds its own reports below, where the use cases gain.
-    _use_case(*ENTRA_USE_CASE, products=(IDENTITY, AWS_IDENTITY)),
+    _use_case(*ENTRA_USE_CASE, products=IDENTITY_SOURCES),
     # What each cloud's own security service found wrong with a resource, by the
     # application the resource runs (ADR 0048): a report for each cloud workspace.
     UseCase(
@@ -797,6 +821,7 @@ BROADCASTS: Tuple[Broadcast, ...] = (
     Broadcast(*business.BROADCAST),
     *(Broadcast(*row) for row in ENTRA_BROADCASTS),
     *(Broadcast(*row) for row in AWS_IAM_BROADCASTS),
+    *(Broadcast(*row, (GCP_IDENTITY,)) for row in GCP_IDENTITY_BROADCASTS),
     *(
         Broadcast(name, security_findings.USE_CASE, workspace, field, operator, value, cadence)
         for name, workspace, field, operator, value, cadence in security_findings.BROADCASTS
@@ -901,6 +926,8 @@ VIEWPOINTS: Tuple[Viewpoint, ...] = (
     # An application's identities and what each may reach (ADR 0047).
     *(Viewpoint(*row, (IDENTITY,)) for row in ENTRA_VIEWPOINTS),
     *(Viewpoint(*row, (AWS_IDENTITY,)) for row in AWS_IAM_VIEWPOINTS),
+    # A project's service accounts, their keys and whom each may act as (ADR 0055).
+    *(Viewpoint(*row, (GCP_IDENTITY,)) for row in GCP_IDENTITY_VIEWPOINTS),
     *(
         Viewpoint(v.name, scorecards.USE_CASE_ID, *v[1:], (SCORECARD,))
         for v in scorecards.VIEWPOINTS
@@ -1010,6 +1037,7 @@ _DASHBOARDS: Tuple[Dashboard, ...] = (
             Widget("architecture", "Inherent_Risk_Score", "bar"),
             Widget("servicenow", "AI_Governance_Posture", "pie"),
             *(Widget(*row) for row in ENTRA_WIDGETS),
+            *(Widget(*row) for row in GCP_IDENTITY_WIDGETS),
             *(Widget(*row) for row in AWS_IAM_WIDGETS),
             *(Widget(*widget) for widget in security_findings.WIDGETS),
             *(Widget(*widget) for widget in exposure.SECURITY_WIDGETS),
@@ -1075,6 +1103,14 @@ _GAINS: Tuple[Tuple[str, str, Tuple[str, ...], Tuple[str, ...], Tuple[str, ...]]
         (),
         AWS_IAM_REPORT_NAMES,
         _columns_of(AWS_IAM_REPORT_NAMES),
+    ),
+    # And what only Google Cloud says (ADR 0055).
+    (
+        ENTRA_USE_CASE_ID,
+        GCP_IDENTITY,
+        (),
+        GCP_IDENTITY_REPORT_NAMES,
+        GCP_IDENTITY_USE_CASE_FIELDS,
     ),
 )
 

@@ -1,0 +1,1022 @@
+{
+  "about": [
+    "How the Google Cloud identity source classes a role held on a project, a folder or an organisation (ADR",
+    "0057). This is the one place to extend. Role IDs, permissions and domains are matched exactly as written",
+    "here, as Google writes them; only the endings of an ID are compared without regard to case. A role is High",
+    "privilege when its ID is in high_roles, when the last word of its ID (a version word such as v1 left out)",
+    "ends in one of high_id_endings, or when its definition holds a permission that grants access (any",
+    "setIamPolicy), one of act_as_permissions or one of high_permissions. A role in broad_read_roles is Broad",
+    "read. Every other predefined role is Standard, which asserts only that none of these rules matched: it is",
+    "not a statement that the role is harmless. A custom role is classed by its permissions alone, by the same",
+    "lists, and says Not reported when they could not be read. The roles of high_roles and act_as_roles are also",
+    "the roles a search of what roles allow must explain wherever one is bound: witness_permissions gives, for",
+    "each of them, one permission it holds that the search asks for (each read from the role's definition on",
+    "2026-12-19), so add a role to either list together with its permission there. A role may be of one class",
+    "only: none of them may be a service agent's role, and no service agent's role may have an ID that",
+    "high_id_endings makes high. service_agent_domains.names are the domains of Google's own service agents as",
+    "its service agent reference lists them (read 2026-12-19); a domain that is not listed is another project's,",
+    "whatever it begins with, so add a new agent's domain here. service_agent_domains.roles gives, for a domain,",
+    "the service agent's role the same reference says Google grants its agent on the project (read 2026-12-19; a",
+    "role it gives that is no service agent's role, such as roles/editor of the Google APIs agent, is left out).",
+    "An agent says Managed by Google only while its address names the project read and every role it holds is its",
+    "own domain's, bound on the project itself; with any other role it is classed like any other account, so add",
+    "a role Google gives an agent here, under its domain."
+  ],
+  "high_roles": {
+    "roles/owner": "basic role that writes to everything and grants access",
+    "roles/editor": "basic role that writes to everything; holds iam.serviceAccounts.actAs (read 2026-12-19)",
+    "roles/compute.osAdminLogin": "root on every instance it reaches, and so every account those instances run as",
+    "roles/secretmanager.secretAccessor": "reads the value of every secret in scope; a secret is a credential for something else"
+  },
+  "high_id_endings": [
+    "admin",
+    "owner"
+  ],
+  "high_permissions": {
+    "secretmanager.versions.access": "reads the value of a secret, which is a credential for something else",
+    "compute.instances.setMetadata": "sets an instance's SSH keys and startup script: a way onto the host and the account it runs as",
+    "compute.projects.setCommonInstanceMetadata": "sets SSH keys for every instance of the project",
+    "compute.instances.osAdminLogin": "root on the instance, and so the account it runs as",
+    "compute.instances.osLogin": "a shell on the instance, and so the account it runs as"
+  },
+  "broad_read_roles": [
+    "roles/viewer",
+    "roles/iam.securityReviewer",
+    "roles/cloudasset.viewer"
+  ],
+  "act_as_roles": [
+    "roles/iam.serviceAccountUser",
+    "roles/iam.serviceAccountTokenCreator",
+    "roles/iam.workloadIdentityUser",
+    "roles/iam.serviceAccountOpenIdTokenCreator",
+    "roles/iam.serviceAccountKeyAdmin",
+    "roles/iam.serviceAccountAdmin",
+    "roles/iam.securityAdmin",
+    "roles/owner",
+    "roles/editor",
+    "roles/resourcemanager.projectIamAdmin",
+    "roles/resourcemanager.folderIamAdmin",
+    "roles/resourcemanager.folderAdmin",
+    "roles/resourcemanager.organizationAdmin"
+  ],
+  "act_as_permissions": [
+    "iam.serviceAccounts.actAs",
+    "iam.serviceAccounts.getAccessToken",
+    "iam.serviceAccounts.getOpenIdToken",
+    "iam.serviceAccounts.implicitDelegation",
+    "iam.serviceAccounts.signBlob",
+    "iam.serviceAccounts.signJwt",
+    "iam.serviceAccounts.setIamPolicy",
+    "iam.serviceAccountKeys.create",
+    "resourcemanager.projects.setIamPolicy",
+    "resourcemanager.folders.setIamPolicy",
+    "resourcemanager.organizations.setIamPolicy"
+  ],
+  "permission_words": [
+    "setIamPolicy",
+    "actAs",
+    "getAccessToken",
+    "getOpenIdToken",
+    "implicitDelegation",
+    "signBlob",
+    "signJwt",
+    "iam.serviceAccountKeys.create"
+  ],
+  "custom_role_words": {
+    "read": [
+      "get",
+      "list"
+    ],
+    "write": [
+      "create",
+      "update",
+      "delete",
+      "patch",
+      "setMetadata",
+      "setIamPolicy",
+      "actAs"
+    ]
+  },
+  "custom_role_broad_write_services": 3,
+  "service_agent_roles": {
+    "id_endings": [
+      "serviceagent"
+    ],
+    "roles": [
+      "roles/firebaserules.system"
+    ]
+  },
+  "service_agent_domains": {
+    "names": [
+      "bigquery-encryption.iam.gserviceaccount.com",
+      "cloud-filer.iam.gserviceaccount.com",
+      "cloud-memcache-sa.iam.gserviceaccount.com",
+      "cloud-ml.iam.gserviceaccount.com",
+      "cloud-redis.iam.gserviceaccount.com",
+      "cloud-tpu.iam.gserviceaccount.com",
+      "cloudbuild.gserviceaccount.com",
+      "cloudcomposer-accounts.iam.gserviceaccount.com",
+      "cloudservices.gserviceaccount.com",
+      "compute-system.iam.gserviceaccount.com",
+      "container-analysis.iam.gserviceaccount.com",
+      "container-engine-robot.iam.gserviceaccount.com",
+      "containerregistry.iam.gserviceaccount.com",
+      "dataflow-service-producer-prod.iam.gserviceaccount.com",
+      "dataproc-accounts.iam.gserviceaccount.com",
+      "dlp-api.iam.gserviceaccount.com",
+      "firebase-rules.iam.gserviceaccount.com",
+      "gae-api-prod.iam.gserviceaccount.com",
+      "gcf-admin-robot.iam.gserviceaccount.com",
+      "gcp-gae-service.iam.gserviceaccount.com",
+      "gcp-ri-aiplatform.iam.gserviceaccount.com",
+      "gcp-ri-contactcenterinsights.iam.gserviceaccount.com",
+      "gcp-ri-identitypool.iam.gserviceaccount.com",
+      "gcp-sa-accessapproval.iam.gserviceaccount.com",
+      "gcp-sa-adsdatahub.iam.gserviceaccount.com",
+      "gcp-sa-agentgateway.iam.gserviceaccount.com",
+      "gcp-sa-agentregistry.iam.gserviceaccount.com",
+      "gcp-sa-aiplatform-agx.iam.gserviceaccount.com",
+      "gcp-sa-aiplatform-cc.iam.gserviceaccount.com",
+      "gcp-sa-aiplatform-ft.iam.gserviceaccount.com",
+      "gcp-sa-aiplatform-is.iam.gserviceaccount.com",
+      "gcp-sa-aiplatform-pie.iam.gserviceaccount.com",
+      "gcp-sa-aiplatform-re.iam.gserviceaccount.com",
+      "gcp-sa-aiplatform-rl.iam.gserviceaccount.com",
+      "gcp-sa-aiplatform-rlw.iam.gserviceaccount.com",
+      "gcp-sa-aiplatform-vm.iam.gserviceaccount.com",
+      "gcp-sa-aiplatform.iam.gserviceaccount.com",
+      "gcp-sa-alloydb.iam.gserviceaccount.com",
+      "gcp-sa-analyticshub.iam.gserviceaccount.com",
+      "gcp-sa-anthos.iam.gserviceaccount.com",
+      "gcp-sa-anthosaudit.iam.gserviceaccount.com",
+      "gcp-sa-anthosconfigmanagement.iam.gserviceaccount.com",
+      "gcp-sa-anthosidentityservice.iam.gserviceaccount.com",
+      "gcp-sa-anthospolicycontroller.iam.gserviceaccount.com",
+      "gcp-sa-anthossupport.iam.gserviceaccount.com",
+      "gcp-sa-apigateway-mgmt.iam.gserviceaccount.com",
+      "gcp-sa-apigateway.iam.gserviceaccount.com",
+      "gcp-sa-apigee.iam.gserviceaccount.com",
+      "gcp-sa-apihub.iam.gserviceaccount.com",
+      "gcp-sa-apikeys.iam.gserviceaccount.com",
+      "gcp-sa-apim.iam.gserviceaccount.com",
+      "gcp-sa-appdevexperience.iam.gserviceaccount.com",
+      "gcp-sa-apphub.iam.gserviceaccount.com",
+      "gcp-sa-appoptimize.iam.gserviceaccount.com",
+      "gcp-sa-artifactregistry.iam.gserviceaccount.com",
+      "gcp-sa-asm-hpsa.iam.gserviceaccount.com",
+      "gcp-sa-assuredoss.iam.gserviceaccount.com",
+      "gcp-sa-assuredworkloads.iam.gserviceaccount.com",
+      "gcp-sa-audit-manager.iam.gserviceaccount.com",
+      "gcp-sa-autoannotate.iam.gserviceaccount.com",
+      "gcp-sa-backupdr-pr.iam.gserviceaccount.com",
+      "gcp-sa-backupdr-run.iam.gserviceaccount.com",
+      "gcp-sa-backupdr.iam.gserviceaccount.com",
+      "gcp-sa-biglakeidentityfed.iam.gserviceaccount.com",
+      "gcp-sa-biglakerestcatalog.iam.gserviceaccount.com",
+      "gcp-sa-bigquery-condel.iam.gserviceaccount.com",
+      "gcp-sa-bigquery-consp.iam.gserviceaccount.com",
+      "gcp-sa-bigqueryconnection.iam.gserviceaccount.com",
+      "gcp-sa-bigquerydatatransfer.iam.gserviceaccount.com",
+      "gcp-sa-bigqueryri.iam.gserviceaccount.com",
+      "gcp-sa-bigqueryspark.iam.gserviceaccount.com",
+      "gcp-sa-bigquerytardis.iam.gserviceaccount.com",
+      "gcp-sa-bigtable.iam.gserviceaccount.com",
+      "gcp-sa-binaryauthorization.iam.gserviceaccount.com",
+      "gcp-sa-bms.iam.gserviceaccount.com",
+      "gcp-sa-bqms.iam.gserviceaccount.com",
+      "gcp-sa-bundles.iam.gserviceaccount.com",
+      "gcp-sa-businessaicode.iam.gserviceaccount.com",
+      "gcp-sa-ccai-cmek.iam.gserviceaccount.com",
+      "gcp-sa-ccaip.iam.gserviceaccount.com",
+      "gcp-sa-ccinsights-cmek.iam.gserviceaccount.com",
+      "gcp-sa-certificatemanager.iam.gserviceaccount.com",
+      "gcp-sa-ces.iam.gserviceaccount.com",
+      "gcp-sa-chronicle-org.iam.gserviceaccount.com",
+      "gcp-sa-chronicle-soar.iam.gserviceaccount.com",
+      "gcp-sa-chronicle.iam.gserviceaccount.com",
+      "gcp-sa-cloud-cw-cmek.iam.gserviceaccount.com",
+      "gcp-sa-cloud-cw.iam.gserviceaccount.com",
+      "gcp-sa-cloud-ekg.iam.gserviceaccount.com",
+      "gcp-sa-cloud-sql.iam.gserviceaccount.com",
+      "gcp-sa-cloud-trace.iam.gserviceaccount.com",
+      "gcp-sa-cloudaicompanion.iam.gserviceaccount.com",
+      "gcp-sa-cloudasset.iam.gserviceaccount.com",
+      "gcp-sa-cloudbatch.iam.gserviceaccount.com",
+      "gcp-sa-cloudbuild.iam.gserviceaccount.com",
+      "gcp-sa-cloudcontrolspartner.iam.gserviceaccount.com",
+      "gcp-sa-clouddeploy.iam.gserviceaccount.com",
+      "gcp-sa-cloudkms.iam.gserviceaccount.com",
+      "gcp-sa-cloudresourcemanager.iam.gserviceaccount.com",
+      "gcp-sa-cloudscheduler.iam.gserviceaccount.com",
+      "gcp-sa-cloudtasks.iam.gserviceaccount.com",
+      "gcp-sa-compute-usage.iam.gserviceaccount.com",
+      "gcp-sa-config-worker.iam.gserviceaccount.com",
+      "gcp-sa-config.iam.gserviceaccount.com",
+      "gcp-sa-configdelivery.iam.gserviceaccount.com",
+      "gcp-sa-connectedsheets.iam.gserviceaccount.com",
+      "gcp-sa-connectors.iam.gserviceaccount.com",
+      "gcp-sa-contactcenterinsights.iam.gserviceaccount.com",
+      "gcp-sa-containerscanning.iam.gserviceaccount.com",
+      "gcp-sa-containersec.iam.gserviceaccount.com",
+      "gcp-sa-crashlytics.iam.gserviceaccount.com",
+      "gcp-sa-csc-hpsa.iam.gserviceaccount.com",
+      "gcp-sa-databasecenter.iam.gserviceaccount.com",
+      "gcp-sa-dataconnectors.iam.gserviceaccount.com",
+      "gcp-sa-dataform.iam.gserviceaccount.com",
+      "gcp-sa-datafusion.iam.gserviceaccount.com",
+      "gcp-sa-datalineage.iam.gserviceaccount.com",
+      "gcp-sa-datamigration.iam.gserviceaccount.com",
+      "gcp-sa-datapipelines.iam.gserviceaccount.com",
+      "gcp-sa-dataplex-cmek.iam.gserviceaccount.com",
+      "gcp-sa-dataplex.iam.gserviceaccount.com",
+      "gcp-sa-dataprocenvbld.iam.gserviceaccount.com",
+      "gcp-sa-dataprocrmnode.iam.gserviceaccount.com",
+      "gcp-sa-datastream.iam.gserviceaccount.com",
+      "gcp-sa-datastudio-cmek.iam.gserviceaccount.com",
+      "gcp-sa-datastudio.iam.gserviceaccount.com",
+      "gcp-sa-dbinsights.iam.gserviceaccount.com",
+      "gcp-sa-dbmonitoring.iam.gserviceaccount.com",
+      "gcp-sa-dep.iam.gserviceaccount.com",
+      "gcp-sa-designcenter.iam.gserviceaccount.com",
+      "gcp-sa-devconnect.iam.gserviceaccount.com",
+      "gcp-sa-devicerun.iam.gserviceaccount.com",
+      "gcp-sa-dialogflow-cmek.iam.gserviceaccount.com",
+      "gcp-sa-dialogflow.iam.gserviceaccount.com",
+      "gcp-sa-discoveryengine.iam.gserviceaccount.com",
+      "gcp-sa-dns.iam.gserviceaccount.com",
+      "gcp-sa-edgecontainer.iam.gserviceaccount.com",
+      "gcp-sa-edgecontainercluster.iam.gserviceaccount.com",
+      "gcp-sa-edgecontainergcr.iam.gserviceaccount.com",
+      "gcp-sa-effectivepolicy.iam.gserviceaccount.com",
+      "gcp-sa-ekms.iam.gserviceaccount.com",
+      "gcp-sa-endpoints.iam.gserviceaccount.com",
+      "gcp-sa-eventarc.iam.gserviceaccount.com",
+      "gcp-sa-filer-backup.iam.gserviceaccount.com",
+      "gcp-sa-firebase.iam.gserviceaccount.com",
+      "gcp-sa-firebaseappcheck.iam.gserviceaccount.com",
+      "gcp-sa-firebaseapphosting.iam.gserviceaccount.com",
+      "gcp-sa-firebasedatabase.iam.gserviceaccount.com",
+      "gcp-sa-firebasedataconnect.iam.gserviceaccount.com",
+      "gcp-sa-firebaseml.iam.gserviceaccount.com",
+      "gcp-sa-firebasemods.iam.gserviceaccount.com",
+      "gcp-sa-firebasestorage.iam.gserviceaccount.com",
+      "gcp-sa-firebasetelemetry.iam.gserviceaccount.com",
+      "gcp-sa-firebasevertexai.iam.gserviceaccount.com",
+      "gcp-sa-firestore.iam.gserviceaccount.com",
+      "gcp-sa-firewallinsights.iam.gserviceaccount.com",
+      "gcp-sa-fs-spanner.iam.gserviceaccount.com",
+      "gcp-sa-ftp.iam.gserviceaccount.com",
+      "gcp-sa-gcs-malware.iam.gserviceaccount.com",
+      "gcp-sa-gdchardwaremanagement.iam.gserviceaccount.com",
+      "gcp-sa-geminicloudassist.iam.gserviceaccount.com",
+      "gcp-sa-geminicodeassistmp.iam.gserviceaccount.com",
+      "gcp-sa-geminidataanalytics.iam.gserviceaccount.com",
+      "gcp-sa-generativelanguage.iam.gserviceaccount.com",
+      "gcp-sa-gkebackup.iam.gserviceaccount.com",
+      "gcp-sa-gkedataplanev2.iam.gserviceaccount.com",
+      "gcp-sa-gkehub.iam.gserviceaccount.com",
+      "gcp-sa-gkemulticloud.iam.gserviceaccount.com",
+      "gcp-sa-gkemulticloudcontainer.iam.gserviceaccount.com",
+      "gcp-sa-gkemulticloudcpmachine.iam.gserviceaccount.com",
+      "gcp-sa-gkemulticloudnpmachine.iam.gserviceaccount.com",
+      "gcp-sa-gkenode.iam.gserviceaccount.com",
+      "gcp-sa-gkeonprem.iam.gserviceaccount.com",
+      "gcp-sa-global-spanner.iam.gserviceaccount.com",
+      "gcp-sa-gsuiteaddons.iam.gserviceaccount.com",
+      "gcp-sa-healthcare.iam.gserviceaccount.com",
+      "gcp-sa-hypercomputecluster.iam.gserviceaccount.com",
+      "gcp-sa-iap.iam.gserviceaccount.com",
+      "gcp-sa-identitytoolkit.iam.gserviceaccount.com",
+      "gcp-sa-integrations.iam.gserviceaccount.com",
+      "gcp-sa-ivs.iam.gserviceaccount.com",
+      "gcp-sa-krmapihosting-dataplane.iam.gserviceaccount.com",
+      "gcp-sa-krmapihosting.iam.gserviceaccount.com",
+      "gcp-sa-ktd-control.iam.gserviceaccount.com",
+      "gcp-sa-ktd-hpsa.iam.gserviceaccount.com",
+      "gcp-sa-lakehouse.iam.gserviceaccount.com",
+      "gcp-sa-livestream.iam.gserviceaccount.com",
+      "gcp-sa-logging.iam.gserviceaccount.com",
+      "gcp-sa-looker.iam.gserviceaccount.com",
+      "gcp-sa-lustre.iam.gserviceaccount.com",
+      "gcp-sa-managedflink.iam.gserviceaccount.com",
+      "gcp-sa-managedkafka.iam.gserviceaccount.com",
+      "gcp-sa-mcmetering.iam.gserviceaccount.com",
+      "gcp-sa-mcsd.iam.gserviceaccount.com",
+      "gcp-sa-memorystore.iam.gserviceaccount.com",
+      "gcp-sa-meshconfig.iam.gserviceaccount.com",
+      "gcp-sa-meshcontrolplane.iam.gserviceaccount.com",
+      "gcp-sa-meshdataplane.iam.gserviceaccount.com",
+      "gcp-sa-metastore.iam.gserviceaccount.com",
+      "gcp-sa-mi.iam.gserviceaccount.com",
+      "gcp-sa-migcenter.iam.gserviceaccount.com",
+      "gcp-sa-modelarmor.iam.gserviceaccount.com",
+      "gcp-sa-monitoring-notification.iam.gserviceaccount.com",
+      "gcp-sa-monitoring.iam.gserviceaccount.com",
+      "gcp-sa-multiclusteringress.iam.gserviceaccount.com",
+      "gcp-sa-netapp.iam.gserviceaccount.com",
+      "gcp-sa-networkactions.iam.gserviceaccount.com",
+      "gcp-sa-networkconnectivity.iam.gserviceaccount.com",
+      "gcp-sa-networkmanagement.iam.gserviceaccount.com",
+      "gcp-sa-networksecurity.iam.gserviceaccount.com",
+      "gcp-sa-notebooks-vm.iam.gserviceaccount.com",
+      "gcp-sa-notebooks.iam.gserviceaccount.com",
+      "gcp-sa-notebooksecurityscanner.iam.gserviceaccount.com",
+      "gcp-sa-ns-authz.iam.gserviceaccount.com",
+      "gcp-sa-nss-hpsa.iam.gserviceaccount.com",
+      "gcp-sa-observability.iam.gserviceaccount.com",
+      "gcp-sa-oci.iam.gserviceaccount.com",
+      "gcp-sa-ondemandscanning.iam.gserviceaccount.com",
+      "gcp-sa-osconfig-rollout.iam.gserviceaccount.com",
+      "gcp-sa-osconfig.iam.gserviceaccount.com",
+      "gcp-sa-othercloudcfg.iam.gserviceaccount.com",
+      "gcp-sa-pam.iam.gserviceaccount.com",
+      "gcp-sa-parallelstore.iam.gserviceaccount.com",
+      "gcp-sa-playbooks.iam.gserviceaccount.com",
+      "gcp-sa-pm.iam.gserviceaccount.com",
+      "gcp-sa-privateca.iam.gserviceaccount.com",
+      "gcp-sa-prod-bigqueryomni.iam.gserviceaccount.com",
+      "gcp-sa-prod-dai-core.iam.gserviceaccount.com",
+      "gcp-sa-progrollout.iam.gserviceaccount.com",
+      "gcp-sa-pubsub.iam.gserviceaccount.com",
+      "gcp-sa-pubsublite.iam.gserviceaccount.com",
+      "gcp-sa-rbe.iam.gserviceaccount.com",
+      "gcp-sa-recommendationengine.iam.gserviceaccount.com",
+      "gcp-sa-remotebuild.iam.gserviceaccount.com",
+      "gcp-sa-retail.iam.gserviceaccount.com",
+      "gcp-sa-riskmanager.iam.gserviceaccount.com",
+      "gcp-sa-rma.iam.gserviceaccount.com",
+      "gcp-sa-routeoptim.iam.gserviceaccount.com",
+      "gcp-sa-run-ai.iam.gserviceaccount.com",
+      "gcp-sa-saasservicemgmt.iam.gserviceaccount.com",
+      "gcp-sa-scc-bulk-export.iam.gserviceaccount.com",
+      "gcp-sa-scc-notification.iam.gserviceaccount.com",
+      "gcp-sa-scc-vmtd.iam.gserviceaccount.com",
+      "gcp-sa-sccspanner.iam.gserviceaccount.com",
+      "gcp-sa-secretmanager.iam.gserviceaccount.com",
+      "gcp-sa-securewebproxy.iam.gserviceaccount.com",
+      "gcp-sa-securitycenter.iam.gserviceaccount.com",
+      "gcp-sa-servicedirectory.iam.gserviceaccount.com",
+      "gcp-sa-servicemesh.iam.gserviceaccount.com",
+      "gcp-sa-sourcemanager.iam.gserviceaccount.com",
+      "gcp-sa-spanner.iam.gserviceaccount.com",
+      "gcp-sa-spectrumsas.iam.gserviceaccount.com",
+      "gcp-sa-speech.iam.gserviceaccount.com",
+      "gcp-sa-storage-search.iam.gserviceaccount.com",
+      "gcp-sa-storage-sra.iam.gserviceaccount.com",
+      "gcp-sa-storageinsights.iam.gserviceaccount.com",
+      "gcp-sa-tpu.iam.gserviceaccount.com",
+      "gcp-sa-transcoder.iam.gserviceaccount.com",
+      "gcp-sa-transferappliance.iam.gserviceaccount.com",
+      "gcp-sa-translation.iam.gserviceaccount.com",
+      "gcp-sa-v1-remediator.iam.gserviceaccount.com",
+      "gcp-sa-vectorsearch.iam.gserviceaccount.com",
+      "gcp-sa-vertex-agent.iam.gserviceaccount.com",
+      "gcp-sa-vertex-agenv.iam.gserviceaccount.com",
+      "gcp-sa-vertex-al.iam.gserviceaccount.com",
+      "gcp-sa-vertex-bp.iam.gserviceaccount.com",
+      "gcp-sa-vertex-custapp.iam.gserviceaccount.com",
+      "gcp-sa-vertex-es.iam.gserviceaccount.com",
+      "gcp-sa-vertex-eval.iam.gserviceaccount.com",
+      "gcp-sa-vertex-ex-cc.iam.gserviceaccount.com",
+      "gcp-sa-vertex-ex.iam.gserviceaccount.com",
+      "gcp-sa-vertex-grounding.iam.gserviceaccount.com",
+      "gcp-sa-vertex-logging.iam.gserviceaccount.com",
+      "gcp-sa-vertex-memory.iam.gserviceaccount.com",
+      "gcp-sa-vertex-mm.iam.gserviceaccount.com",
+      "gcp-sa-vertex-moss-ft.iam.gserviceaccount.com",
+      "gcp-sa-vertex-nb.iam.gserviceaccount.com",
+      "gcp-sa-vertex-op.iam.gserviceaccount.com",
+      "gcp-sa-vertex-rag.iam.gserviceaccount.com",
+      "gcp-sa-vertex-sandbox.iam.gserviceaccount.com",
+      "gcp-sa-vertex-session.iam.gserviceaccount.com",
+      "gcp-sa-vertex-shtune.iam.gserviceaccount.com",
+      "gcp-sa-vertex-skills.iam.gserviceaccount.com",
+      "gcp-sa-vertex-telemetry.iam.gserviceaccount.com",
+      "gcp-sa-vertex-tune.iam.gserviceaccount.com",
+      "gcp-sa-vertex-vtc.iam.gserviceaccount.com",
+      "gcp-sa-visionai.iam.gserviceaccount.com",
+      "gcp-sa-vmmigration.iam.gserviceaccount.com",
+      "gcp-sa-vmwareengine.iam.gserviceaccount.com",
+      "gcp-sa-vpcaccess.iam.gserviceaccount.com",
+      "gcp-sa-vs-cmek.iam.gserviceaccount.com",
+      "gcp-sa-websecurityscanner.iam.gserviceaccount.com",
+      "gcp-sa-workflows.iam.gserviceaccount.com",
+      "gcp-sa-workloadmanager.iam.gserviceaccount.com",
+      "gcp-sa-workstations.iam.gserviceaccount.com",
+      "gcp-sa-workstationsvm.iam.gserviceaccount.com",
+      "gs-project-accounts.iam.gserviceaccount.com",
+      "remotebuildexecution.iam.gserviceaccount.com",
+      "security-center-api.iam.gserviceaccount.com",
+      "serverless-robot-prod.iam.gserviceaccount.com",
+      "service-consumer-management.iam.gserviceaccount.com",
+      "service-networking.iam.gserviceaccount.com",
+      "storage-transfer-service.iam.gserviceaccount.com",
+      "system.gserviceaccount.com"
+    ],
+    "roles": {
+      "cloud-filer.iam.gserviceaccount.com": [
+        "roles/file.serviceAgent"
+      ],
+      "cloud-memcache-sa.iam.gserviceaccount.com": [
+        "roles/memcache.serviceAgent"
+      ],
+      "cloud-ml.iam.gserviceaccount.com": [
+        "roles/ml.serviceAgent"
+      ],
+      "cloud-redis.iam.gserviceaccount.com": [
+        "roles/redis.serviceAgent"
+      ],
+      "cloud-tpu.iam.gserviceaccount.com": [
+        "roles/tpu.serviceAgent"
+      ],
+      "cloudcomposer-accounts.iam.gserviceaccount.com": [
+        "roles/composer.serviceAgent"
+      ],
+      "compute-system.iam.gserviceaccount.com": [
+        "roles/compute.serviceAgent"
+      ],
+      "container-analysis.iam.gserviceaccount.com": [
+        "roles/containeranalysis.ServiceAgent"
+      ],
+      "container-engine-robot.iam.gserviceaccount.com": [
+        "roles/container.serviceAgent"
+      ],
+      "containerregistry.iam.gserviceaccount.com": [
+        "roles/containerregistry.ServiceAgent"
+      ],
+      "dataflow-service-producer-prod.iam.gserviceaccount.com": [
+        "roles/dataflow.serviceAgent"
+      ],
+      "dataproc-accounts.iam.gserviceaccount.com": [
+        "roles/dataproc.serviceAgent"
+      ],
+      "dlp-api.iam.gserviceaccount.com": [
+        "roles/dlp.serviceAgent"
+      ],
+      "firebase-rules.iam.gserviceaccount.com": [
+        "roles/firebaserules.system"
+      ],
+      "gae-api-prod.iam.gserviceaccount.com": [
+        "roles/appengineflex.serviceAgent"
+      ],
+      "gcf-admin-robot.iam.gserviceaccount.com": [
+        "roles/cloudfunctions.serviceAgent"
+      ],
+      "gcp-gae-service.iam.gserviceaccount.com": [
+        "roles/appengine.serviceAgent"
+      ],
+      "gcp-sa-agentgateway.iam.gserviceaccount.com": [
+        "roles/agentgateway.serviceAgent"
+      ],
+      "gcp-sa-aiplatform-cc.iam.gserviceaccount.com": [
+        "roles/aiplatform.customCodeServiceAgent"
+      ],
+      "gcp-sa-aiplatform-ft.iam.gserviceaccount.com": [
+        "roles/aiplatform.serviceAgent"
+      ],
+      "gcp-sa-aiplatform-pie.iam.gserviceaccount.com": [
+        "roles/aiplatform.serviceAgent"
+      ],
+      "gcp-sa-aiplatform-re.iam.gserviceaccount.com": [
+        "roles/aiplatform.reasoningEngineServiceAgent"
+      ],
+      "gcp-sa-aiplatform-vm.iam.gserviceaccount.com": [
+        "roles/aiplatform.notebookServiceAgent"
+      ],
+      "gcp-sa-aiplatform.iam.gserviceaccount.com": [
+        "roles/aiplatform.serviceAgent"
+      ],
+      "gcp-sa-alloydb.iam.gserviceaccount.com": [
+        "roles/alloydb.serviceAgent"
+      ],
+      "gcp-sa-analyticshub.iam.gserviceaccount.com": [
+        "roles/analyticshub.serviceAgent"
+      ],
+      "gcp-sa-anthos.iam.gserviceaccount.com": [
+        "roles/anthos.serviceAgent"
+      ],
+      "gcp-sa-anthosaudit.iam.gserviceaccount.com": [
+        "roles/anthosaudit.serviceAgent"
+      ],
+      "gcp-sa-anthosconfigmanagement.iam.gserviceaccount.com": [
+        "roles/anthosconfigmanagement.serviceAgent"
+      ],
+      "gcp-sa-anthosidentityservice.iam.gserviceaccount.com": [
+        "roles/anthosidentityservice.serviceAgent"
+      ],
+      "gcp-sa-anthospolicycontroller.iam.gserviceaccount.com": [
+        "roles/anthospolicycontroller.serviceAgent"
+      ],
+      "gcp-sa-anthossupport.iam.gserviceaccount.com": [
+        "roles/anthossupport.serviceAgent"
+      ],
+      "gcp-sa-apigateway-mgmt.iam.gserviceaccount.com": [
+        "roles/apigateway_management.serviceAgent"
+      ],
+      "gcp-sa-apigateway.iam.gserviceaccount.com": [
+        "roles/apigateway.serviceAgent"
+      ],
+      "gcp-sa-apigee.iam.gserviceaccount.com": [
+        "roles/apigee.coreServiceAgent",
+        "roles/apigee.serviceAgent"
+      ],
+      "gcp-sa-apihub.iam.gserviceaccount.com": [
+        "roles/apihub.runtimeProjectServiceAgent"
+      ],
+      "gcp-sa-apim.iam.gserviceaccount.com": [
+        "roles/apim.apiDiscoveryServiceAgent"
+      ],
+      "gcp-sa-appdevexperience.iam.gserviceaccount.com": [
+        "roles/appdevelopmentexperience.serviceAgent"
+      ],
+      "gcp-sa-artifactregistry.iam.gserviceaccount.com": [
+        "roles/artifactregistry.serviceAgent"
+      ],
+      "gcp-sa-assuredworkloads.iam.gserviceaccount.com": [
+        "roles/assuredworkloads.serviceAgent"
+      ],
+      "gcp-sa-audit-manager.iam.gserviceaccount.com": [
+        "roles/auditmanager.serviceAgent"
+      ],
+      "gcp-sa-backupdr.iam.gserviceaccount.com": [
+        "roles/backupdr.serviceAgent"
+      ],
+      "gcp-sa-bigqueryconnection.iam.gserviceaccount.com": [
+        "roles/bigqueryconnection.serviceAgent"
+      ],
+      "gcp-sa-bigquerydatatransfer.iam.gserviceaccount.com": [
+        "roles/bigquerydatatransfer.serviceAgent"
+      ],
+      "gcp-sa-bigqueryspark.iam.gserviceaccount.com": [
+        "roles/bigqueryspark.serviceAgent"
+      ],
+      "gcp-sa-bigquerytardis.iam.gserviceaccount.com": [
+        "roles/bigquerycontinuousquery.serviceAgent"
+      ],
+      "gcp-sa-binaryauthorization.iam.gserviceaccount.com": [
+        "roles/binaryauthorization.serviceAgent"
+      ],
+      "gcp-sa-bms.iam.gserviceaccount.com": [
+        "roles/baremetalsolution.serviceAgent"
+      ],
+      "gcp-sa-businessaicode.iam.gserviceaccount.com": [
+        "roles/businessaicode.serviceAgent"
+      ],
+      "gcp-sa-certificatemanager.iam.gserviceaccount.com": [
+        "roles/certificatemanager.serviceAgent"
+      ],
+      "gcp-sa-ces.iam.gserviceaccount.com": [
+        "roles/ces.serviceAgent"
+      ],
+      "gcp-sa-chronicle.iam.gserviceaccount.com": [
+        "roles/chronicle.serviceAgent"
+      ],
+      "gcp-sa-cloud-cw.iam.gserviceaccount.com": [
+        "roles/contentwarehouse.serviceAgent"
+      ],
+      "gcp-sa-cloud-ekg.iam.gserviceaccount.com": [
+        "roles/enterpriseknowledgegraph.serviceAgent"
+      ],
+      "gcp-sa-cloud-sql.iam.gserviceaccount.com": [
+        "roles/cloudsql.serviceAgent"
+      ],
+      "gcp-sa-cloudaicompanion.iam.gserviceaccount.com": [
+        "roles/cloudaicompanion.serviceAgent"
+      ],
+      "gcp-sa-cloudasset.iam.gserviceaccount.com": [
+        "roles/cloudasset.serviceAgent"
+      ],
+      "gcp-sa-cloudbatch.iam.gserviceaccount.com": [
+        "roles/batch.serviceAgent"
+      ],
+      "gcp-sa-cloudbuild.iam.gserviceaccount.com": [
+        "roles/cloudbuild.serviceAgent"
+      ],
+      "gcp-sa-clouddeploy.iam.gserviceaccount.com": [
+        "roles/clouddeploy.serviceAgent"
+      ],
+      "gcp-sa-cloudkms.iam.gserviceaccount.com": [
+        "roles/cloudkms.serviceAgent"
+      ],
+      "gcp-sa-cloudscheduler.iam.gserviceaccount.com": [
+        "roles/cloudscheduler.serviceAgent"
+      ],
+      "gcp-sa-cloudtasks.iam.gserviceaccount.com": [
+        "roles/cloudtasks.serviceAgent"
+      ],
+      "gcp-sa-config.iam.gserviceaccount.com": [
+        "roles/cloudconfig.serviceAgent"
+      ],
+      "gcp-sa-configdelivery.iam.gserviceaccount.com": [
+        "roles/configdelivery.serviceAgent"
+      ],
+      "gcp-sa-connectedsheets.iam.gserviceaccount.com": [
+        "roles/bigquery.connectedSheetsServiceAgent"
+      ],
+      "gcp-sa-connectors.iam.gserviceaccount.com": [
+        "roles/connectors.serviceAgent"
+      ],
+      "gcp-sa-contactcenterinsights.iam.gserviceaccount.com": [
+        "roles/contactcenterinsights.serviceAgent"
+      ],
+      "gcp-sa-containerscanning.iam.gserviceaccount.com": [
+        "roles/containerscanning.ServiceAgent"
+      ],
+      "gcp-sa-crashlytics.iam.gserviceaccount.com": [
+        "roles/firebasecrashlytics.serviceAgent"
+      ],
+      "gcp-sa-csc-hpsa.iam.gserviceaccount.com": [
+        "roles/cloudsecuritycompliance.serviceAgent"
+      ],
+      "gcp-sa-dataconnectors.iam.gserviceaccount.com": [
+        "roles/dataconnectors.serviceAgent"
+      ],
+      "gcp-sa-dataform.iam.gserviceaccount.com": [
+        "roles/dataform.serviceAgent"
+      ],
+      "gcp-sa-datafusion.iam.gserviceaccount.com": [
+        "roles/datafusion.serviceAgent"
+      ],
+      "gcp-sa-datamigration.iam.gserviceaccount.com": [
+        "roles/datamigration.serviceAgent"
+      ],
+      "gcp-sa-datapipelines.iam.gserviceaccount.com": [
+        "roles/datapipelines.serviceAgent"
+      ],
+      "gcp-sa-dataplex.iam.gserviceaccount.com": [
+        "roles/dataplex.serviceAgent"
+      ],
+      "gcp-sa-dataprocrmnode.iam.gserviceaccount.com": [
+        "roles/dataprocrm.nodeServiceAgent"
+      ],
+      "gcp-sa-datastream.iam.gserviceaccount.com": [
+        "roles/datastream.serviceAgent"
+      ],
+      "gcp-sa-datastudio.iam.gserviceaccount.com": [
+        "roles/datastudio.serviceAgent"
+      ],
+      "gcp-sa-dbinsights.iam.gserviceaccount.com": [
+        "roles/databaseinsights.serviceAgent"
+      ],
+      "gcp-sa-dbmonitoring.iam.gserviceaccount.com": [
+        "roles/assuredworkloads.monitoringServiceAgent"
+      ],
+      "gcp-sa-designcenter.iam.gserviceaccount.com": [
+        "roles/designcenter.serviceAgent"
+      ],
+      "gcp-sa-devconnect.iam.gserviceaccount.com": [
+        "roles/developerconnect.serviceAgent"
+      ],
+      "gcp-sa-devicerun.iam.gserviceaccount.com": [
+        "roles/devicerun.serviceAgent"
+      ],
+      "gcp-sa-dialogflow.iam.gserviceaccount.com": [
+        "roles/dialogflow.serviceAgent"
+      ],
+      "gcp-sa-discoveryengine.iam.gserviceaccount.com": [
+        "roles/discoveryengine.serviceAgent"
+      ],
+      "gcp-sa-dns.iam.gserviceaccount.com": [
+        "roles/dns.serviceAgent"
+      ],
+      "gcp-sa-edgecontainer.iam.gserviceaccount.com": [
+        "roles/edgecontainer.serviceAgent"
+      ],
+      "gcp-sa-edgecontainercluster.iam.gserviceaccount.com": [
+        "roles/edgecontainer.clusterServiceAgent"
+      ],
+      "gcp-sa-endpoints.iam.gserviceaccount.com": [
+        "roles/endpoints.serviceAgent"
+      ],
+      "gcp-sa-eventarc.iam.gserviceaccount.com": [
+        "roles/eventarc.serviceAgent"
+      ],
+      "gcp-sa-filer-backup.iam.gserviceaccount.com": [
+        "roles/file.serviceAgent"
+      ],
+      "gcp-sa-firebase.iam.gserviceaccount.com": [
+        "roles/firebase.managementServiceAgent"
+      ],
+      "gcp-sa-firebaseappcheck.iam.gserviceaccount.com": [
+        "roles/firebaseappcheck.serviceAgent"
+      ],
+      "gcp-sa-firebaseapphosting.iam.gserviceaccount.com": [
+        "roles/firebaseapphosting.serviceAgent"
+      ],
+      "gcp-sa-firebasedatabase.iam.gserviceaccount.com": [
+        "roles/firebasedatabase.serviceAgent"
+      ],
+      "gcp-sa-firebasedataconnect.iam.gserviceaccount.com": [
+        "roles/firebasedataconnect.serviceAgent"
+      ],
+      "gcp-sa-firebaseml.iam.gserviceaccount.com": [
+        "roles/firebaseml.serviceAgent"
+      ],
+      "gcp-sa-firebasemods.iam.gserviceaccount.com": [
+        "roles/firebasemods.serviceAgent"
+      ],
+      "gcp-sa-firebasestorage.iam.gserviceaccount.com": [
+        "roles/firebasestorage.serviceAgent"
+      ],
+      "gcp-sa-firebasetelemetry.iam.gserviceaccount.com": [
+        "roles/firebasetelemetry.serviceAgent"
+      ],
+      "gcp-sa-firebasevertexai.iam.gserviceaccount.com": [
+        "roles/firebaseml.serviceAgent"
+      ],
+      "gcp-sa-firestore.iam.gserviceaccount.com": [
+        "roles/firestore.serviceAgent"
+      ],
+      "gcp-sa-firewallinsights.iam.gserviceaccount.com": [
+        "roles/firewallinsights.serviceAgent"
+      ],
+      "gcp-sa-geminicodeassistmp.iam.gserviceaccount.com": [
+        "roles/geminicodeassistmanagement.serviceAgent"
+      ],
+      "gcp-sa-gkebackup.iam.gserviceaccount.com": [
+        "roles/gkebackup.serviceAgent"
+      ],
+      "gcp-sa-gkehub.iam.gserviceaccount.com": [
+        "roles/gkehub.serviceAgent"
+      ],
+      "gcp-sa-gkemulticloud.iam.gserviceaccount.com": [
+        "roles/gkemulticloud.serviceAgent"
+      ],
+      "gcp-sa-gkemulticloudcontainer.iam.gserviceaccount.com": [
+        "roles/gkemulticloud.containerServiceAgent"
+      ],
+      "gcp-sa-gkemulticloudcpmachine.iam.gserviceaccount.com": [
+        "roles/gkemulticloud.controlPlaneMachineServiceAgent"
+      ],
+      "gcp-sa-gkemulticloudnpmachine.iam.gserviceaccount.com": [
+        "roles/gkemulticloud.nodePoolMachineServiceAgent"
+      ],
+      "gcp-sa-gkenode.iam.gserviceaccount.com": [
+        "roles/container.defaultNodeServiceAgent"
+      ],
+      "gcp-sa-gkeonprem.iam.gserviceaccount.com": [
+        "roles/gkeonprem.serviceAgent"
+      ],
+      "gcp-sa-healthcare.iam.gserviceaccount.com": [
+        "roles/healthcare.serviceAgent"
+      ],
+      "gcp-sa-hypercomputecluster.iam.gserviceaccount.com": [
+        "roles/hypercomputecluster.serviceAgent"
+      ],
+      "gcp-sa-identitytoolkit.iam.gserviceaccount.com": [
+        "roles/identitytoolkit.serviceAgent"
+      ],
+      "gcp-sa-integrations.iam.gserviceaccount.com": [
+        "roles/integrations.serviceAgent"
+      ],
+      "gcp-sa-krmapihosting-dataplane.iam.gserviceaccount.com": [
+        "roles/krmapihosting.anthosApiEndpointServiceAgent"
+      ],
+      "gcp-sa-krmapihosting.iam.gserviceaccount.com": [
+        "roles/krmapihosting.serviceAgent"
+      ],
+      "gcp-sa-ktd-control.iam.gserviceaccount.com": [
+        "roles/containerthreatdetection.serviceAgent"
+      ],
+      "gcp-sa-livestream.iam.gserviceaccount.com": [
+        "roles/livestream.serviceAgent"
+      ],
+      "gcp-sa-logging.iam.gserviceaccount.com": [
+        "roles/logging.serviceAgent"
+      ],
+      "gcp-sa-looker.iam.gserviceaccount.com": [
+        "roles/looker.restrictedServiceAgent"
+      ],
+      "gcp-sa-managedflink.iam.gserviceaccount.com": [
+        "roles/managedflink.serviceAgent"
+      ],
+      "gcp-sa-managedkafka.iam.gserviceaccount.com": [
+        "roles/managedkafka.serviceAgent"
+      ],
+      "gcp-sa-mcmetering.iam.gserviceaccount.com": [
+        "roles/multiclustermetering.serviceAgent"
+      ],
+      "gcp-sa-mcsd.iam.gserviceaccount.com": [
+        "roles/multiclusterservicediscovery.serviceAgent"
+      ],
+      "gcp-sa-memorystore.iam.gserviceaccount.com": [
+        "roles/memorystore.serviceAgent"
+      ],
+      "gcp-sa-meshconfig.iam.gserviceaccount.com": [
+        "roles/meshconfig.serviceAgent"
+      ],
+      "gcp-sa-meshcontrolplane.iam.gserviceaccount.com": [
+        "roles/meshcontrolplane.serviceAgent"
+      ],
+      "gcp-sa-meshdataplane.iam.gserviceaccount.com": [
+        "roles/meshdataplane.serviceAgent"
+      ],
+      "gcp-sa-metastore.iam.gserviceaccount.com": [
+        "roles/metastore.serviceAgent"
+      ],
+      "gcp-sa-mi.iam.gserviceaccount.com": [
+        "roles/managedidentities.serviceAgent"
+      ],
+      "gcp-sa-migcenter.iam.gserviceaccount.com": [
+        "roles/migrationcenter.serviceAgent"
+      ],
+      "gcp-sa-modelarmor.iam.gserviceaccount.com": [
+        "roles/modelarmor.serviceAgent"
+      ],
+      "gcp-sa-monitoring-notification.iam.gserviceaccount.com": [
+        "roles/monitoring.notificationServiceAgent"
+      ],
+      "gcp-sa-multiclusteringress.iam.gserviceaccount.com": [
+        "roles/multiclusteringress.serviceAgent"
+      ],
+      "gcp-sa-networkactions.iam.gserviceaccount.com": [
+        "roles/networkactions.serviceAgent"
+      ],
+      "gcp-sa-networkconnectivity.iam.gserviceaccount.com": [
+        "roles/networkconnectivity.serviceAgent"
+      ],
+      "gcp-sa-notebooks-vm.iam.gserviceaccount.com": [
+        "roles/aiplatform.notebookServiceAgent"
+      ],
+      "gcp-sa-notebooks.iam.gserviceaccount.com": [
+        "roles/notebooks.serviceAgent"
+      ],
+      "gcp-sa-ns-authz.iam.gserviceaccount.com": [
+        "roles/networksecurity.authzServiceAgent"
+      ],
+      "gcp-sa-observability.iam.gserviceaccount.com": [
+        "roles/observability.serviceAgent"
+      ],
+      "gcp-sa-oci.iam.gserviceaccount.com": [
+        "roles/oci.serviceAgent"
+      ],
+      "gcp-sa-osconfig-rollout.iam.gserviceaccount.com": [
+        "roles/osconfig.rolloutServiceAgent"
+      ],
+      "gcp-sa-osconfig.iam.gserviceaccount.com": [
+        "roles/osconfig.serviceAgent"
+      ],
+      "gcp-sa-parallelstore.iam.gserviceaccount.com": [
+        "roles/parallelstore.serviceAgent"
+      ],
+      "gcp-sa-prod-bigqueryomni.iam.gserviceaccount.com": [
+        "roles/bigqueryomni.serviceAgent"
+      ],
+      "gcp-sa-prod-dai-core.iam.gserviceaccount.com": [
+        "roles/documentaicore.serviceAgent"
+      ],
+      "gcp-sa-progrollout.iam.gserviceaccount.com": [
+        "roles/progressiverollout.serviceAgent"
+      ],
+      "gcp-sa-pubsub.iam.gserviceaccount.com": [
+        "roles/pubsub.serviceAgent"
+      ],
+      "gcp-sa-pubsublite.iam.gserviceaccount.com": [
+        "roles/pubsublite.serviceAgent"
+      ],
+      "gcp-sa-recommendationengine.iam.gserviceaccount.com": [
+        "roles/automlrecommendations.serviceAgent"
+      ],
+      "gcp-sa-remotebuild.iam.gserviceaccount.com": [
+        "roles/remotebuildexecution.serviceAgent"
+      ],
+      "gcp-sa-retail.iam.gserviceaccount.com": [
+        "roles/retail.serviceAgent"
+      ],
+      "gcp-sa-rma.iam.gserviceaccount.com": [
+        "roles/rapidmigrationassessment.serviceAgent"
+      ],
+      "gcp-sa-routeoptim.iam.gserviceaccount.com": [
+        "roles/routeoptimization.serviceAgent"
+      ],
+      "gcp-sa-saasservicemgmt.iam.gserviceaccount.com": [
+        "roles/saasservicemgmt.serviceAgent"
+      ],
+      "gcp-sa-scc-notification.iam.gserviceaccount.com": [
+        "roles/securitycenter.notificationServiceAgent"
+      ],
+      "gcp-sa-securitycenter.iam.gserviceaccount.com": [
+        "roles/securitycenter.serviceAgent"
+      ],
+      "gcp-sa-servicedirectory.iam.gserviceaccount.com": [
+        "roles/servicedirectory.serviceAgent"
+      ],
+      "gcp-sa-servicemesh.iam.gserviceaccount.com": [
+        "roles/anthosservicemesh.serviceAgent"
+      ],
+      "gcp-sa-sourcemanager.iam.gserviceaccount.com": [
+        "roles/securesourcemanager.serviceAgent"
+      ],
+      "gcp-sa-spanner.iam.gserviceaccount.com": [
+        "roles/spanner.serviceAgent"
+      ],
+      "gcp-sa-spectrumsas.iam.gserviceaccount.com": [
+        "roles/spectrumsas.serviceAgent"
+      ],
+      "gcp-sa-speech.iam.gserviceaccount.com": [
+        "roles/speech.serviceAgent"
+      ],
+      "gcp-sa-storageinsights.iam.gserviceaccount.com": [
+        "roles/storageinsights.serviceAgent"
+      ],
+      "gcp-sa-tpu.iam.gserviceaccount.com": [
+        "roles/cloudtpu.serviceAgent"
+      ],
+      "gcp-sa-transcoder.iam.gserviceaccount.com": [
+        "roles/transcoder.serviceAgent"
+      ],
+      "gcp-sa-translation.iam.gserviceaccount.com": [
+        "roles/cloudtranslate.serviceAgent"
+      ],
+      "gcp-sa-vectorsearch.iam.gserviceaccount.com": [
+        "roles/vectorsearch.serviceAgent"
+      ],
+      "gcp-sa-vertex-bp.iam.gserviceaccount.com": [
+        "roles/aiplatform.batchPredictionServiceAgent"
+      ],
+      "gcp-sa-vertex-eval.iam.gserviceaccount.com": [
+        "roles/aiplatform.rapidevalServiceAgent"
+      ],
+      "gcp-sa-vertex-ex-cc.iam.gserviceaccount.com": [
+        "roles/aiplatform.extensionCustomCodeServiceAgent"
+      ],
+      "gcp-sa-vertex-ex.iam.gserviceaccount.com": [
+        "roles/aiplatform.extensionServiceAgent"
+      ],
+      "gcp-sa-vertex-mm.iam.gserviceaccount.com": [
+        "roles/aiplatform.modelMonitoringServiceAgent"
+      ],
+      "gcp-sa-vertex-moss-ft.iam.gserviceaccount.com": [
+        "roles/aiplatform.tuningServiceAgent"
+      ],
+      "gcp-sa-vertex-nb.iam.gserviceaccount.com": [
+        "roles/aiplatform.colabServiceAgent"
+      ],
+      "gcp-sa-vertex-op.iam.gserviceaccount.com": [
+        "roles/aiplatform.onlinePredictionServiceAgent"
+      ],
+      "gcp-sa-vertex-rag.iam.gserviceaccount.com": [
+        "roles/aiplatform.ragServiceAgent"
+      ],
+      "gcp-sa-vertex-sandbox.iam.gserviceaccount.com": [
+        "roles/aiplatform.agentSandboxServiceAgent"
+      ],
+      "gcp-sa-vertex-telemetry.iam.gserviceaccount.com": [
+        "roles/aiplatform.telemetryServiceAgent"
+      ],
+      "gcp-sa-vertex-tune.iam.gserviceaccount.com": [
+        "roles/aiplatform.tuningServiceAgent"
+      ],
+      "gcp-sa-visionai.iam.gserviceaccount.com": [
+        "roles/visionai.serviceAgent"
+      ],
+      "gcp-sa-vmmigration.iam.gserviceaccount.com": [
+        "roles/vmmigration.serviceAgent"
+      ],
+      "gcp-sa-vmwareengine.iam.gserviceaccount.com": [
+        "roles/vmwareengine.serviceAgent"
+      ],
+      "gcp-sa-vpcaccess.iam.gserviceaccount.com": [
+        "roles/vpcaccess.serviceAgent"
+      ],
+      "gcp-sa-websecurityscanner.iam.gserviceaccount.com": [
+        "roles/websecurityscanner.serviceAgent"
+      ],
+      "gcp-sa-workflows.iam.gserviceaccount.com": [
+        "roles/workflows.serviceAgent"
+      ],
+      "gcp-sa-workloadmanager.iam.gserviceaccount.com": [
+        "roles/workloadmanager.serviceAgent"
+      ],
+      "gcp-sa-workstations.iam.gserviceaccount.com": [
+        "roles/workstations.serviceAgent"
+      ],
+      "remotebuildexecution.iam.gserviceaccount.com": [
+        "roles/remotebuildexecution.serviceAgent"
+      ],
+      "serverless-robot-prod.iam.gserviceaccount.com": [
+        "roles/run.serviceAgent"
+      ],
+      "service-networking.iam.gserviceaccount.com": [
+        "roles/servicenetworking.serviceAgent"
+      ]
+    }
+  },
+  "witness_permissions": {
+    "roles/owner": "resourcemanager.projects.setIamPolicy",
+    "roles/editor": "iam.serviceAccounts.actAs",
+    "roles/compute.osAdminLogin": "compute.instances.osAdminLogin",
+    "roles/secretmanager.secretAccessor": "secretmanager.versions.access",
+    "roles/iam.serviceAccountUser": "iam.serviceAccounts.actAs",
+    "roles/iam.serviceAccountTokenCreator": "iam.serviceAccounts.getAccessToken",
+    "roles/iam.workloadIdentityUser": "iam.serviceAccounts.getAccessToken",
+    "roles/iam.serviceAccountOpenIdTokenCreator": "iam.serviceAccounts.getOpenIdToken",
+    "roles/iam.serviceAccountKeyAdmin": "iam.serviceAccountKeys.create",
+    "roles/iam.serviceAccountAdmin": "iam.serviceAccounts.setIamPolicy",
+    "roles/iam.securityAdmin": "resourcemanager.projects.setIamPolicy",
+    "roles/resourcemanager.projectIamAdmin": "resourcemanager.projects.setIamPolicy",
+    "roles/resourcemanager.folderIamAdmin": "resourcemanager.folders.setIamPolicy",
+    "roles/resourcemanager.folderAdmin": "resourcemanager.folders.setIamPolicy",
+    "roles/resourcemanager.organizationAdmin": "resourcemanager.organizations.setIamPolicy"
+  }
+}

@@ -234,6 +234,7 @@ class TestReadinessParameters(BootstrapCase):
                     "kubernetes",
                     "vmware",
                     "aws_identity",
+                    "gcp_identity",
                     "ham",
                 ]
             },

@@ -280,6 +280,7 @@ _DEDICATED_LINK_TYPES = (
     "terraformManagedLink",
     "kubernetesCloudLink",
     "awsIamResourceLink",
+    "gcpIdentityResourceLink",
 )
 
 

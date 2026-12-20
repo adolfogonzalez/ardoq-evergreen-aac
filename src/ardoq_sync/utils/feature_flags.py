@@ -47,6 +47,7 @@ FF_CONNECTOR_JIRA = "connector.jira.enabled"
 FF_CONNECTOR_TERRAFORM_CLOUD = "connector.terraform_cloud.enabled"
 FF_CONNECTOR_ENTRA_ID = "connector.entra_id.enabled"
 FF_CONNECTOR_AWS_IAM = "connector.aws_iam.enabled"
+FF_CONNECTOR_GCP_IDENTITY = "connector.gcp_identity.enabled"
 FF_CONNECTOR_DATABRICKS = "connector.databricks.enabled"
 FF_CONNECTOR_KUBERNETES = "connector.kubernetes.enabled"
 FF_CONNECTOR_PRODUCT_REFERENCE = "connector.product_reference.enabled"
@@ -80,6 +81,10 @@ FF_FEATURE_CMDB_FIRST = "feature.cmdb_first.enabled"
 # Reads when each Entra ID application last signed in, from a report Microsoft
 # Graph offers as a preview only (ADR 0047).
 FF_FEATURE_ENTRA_SIGN_IN_ACTIVITY = "feature.entra_sign_in_activity.enabled"
+# Reads when each Google Cloud service account and key last authenticated, from
+# Policy Analyzer's activity report, which a project offers only once its API is
+# switched on (ADR 0055).
+FF_FEATURE_GCP_IDENTITY_ACTIVITY = "feature.gcp_identity_activity.enabled"
 # Reads each cloud's own open security posture findings and says them on the
 # resources they name (ADR 0048).
 FF_FEATURE_CLOUD_SECURITY_FINDINGS = "feature.cloud_security_findings.enabled"

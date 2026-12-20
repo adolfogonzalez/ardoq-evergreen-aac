@@ -225,6 +225,7 @@ SURVIVORSHIP_SOURCES: FrozenSet[str] = frozenset(
         "EntraID",
         "Entrio",
         "GCP",
+        "GCPIdentity",
         "GitHub",
         "IBM_ACE",
         "IBM_B2BI",

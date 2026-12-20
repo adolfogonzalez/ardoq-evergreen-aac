@@ -24,6 +24,7 @@ from ardoq_sync.connectors.databricks import DatabricksConnector
 from ardoq_sync.connectors.entra import EntraIdConnector
 from ardoq_sync.connectors.entrio import EntrioConnector
 from ardoq_sync.connectors.gcp import GCPConnector
+from ardoq_sync.connectors.gcp_identity import GcpIdentityConnector
 from ardoq_sync.connectors.github import GitHubConnector
 from ardoq_sync.connectors.iriusrisk import IriusRiskConnector
 from ardoq_sync.connectors.jira import JiraConnector
@@ -60,6 +61,7 @@ CONNECTOR_CLASSES: List[Type[SourceConnector]] = [
     EntraIdConnector,
     AwsIamConnector,
     ArchitectureScorecardConnector,
+    GcpIdentityConnector,
 ]
 
 
@@ -86,7 +88,7 @@ class TestConnectorRegistry(unittest.TestCase):
                 ):
                     discovered.append(obj)
         self.assertEqual(set(discovered), set(CONNECTOR_CLASSES))
-        self.assertEqual(len(CONNECTOR_CLASSES), 22)
+        self.assertEqual(len(CONNECTOR_CLASSES), 23)
 
     def test_all_connectors_are_concrete(self):
         # SyncManager instantiates these during discovery; an unimplemented
@@ -137,6 +139,7 @@ class TestFactoryContract(ConfigSandbox):
                 "connector.architecture_as_code.enabled": True,
                 "connector.servicenow.enabled": True,
                 "connector.lucidchart.enabled": True,
+                "connector.gcp_identity.enabled": True,
             }
         )
         for cls in CONNECTOR_CLASSES:

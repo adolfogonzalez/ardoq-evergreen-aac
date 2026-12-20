@@ -249,6 +249,7 @@ class Config(metaclass=_SettingsFacade):
     TERRAFORM_CLOUD_MANAGED_REFERENCE_TYPE: Optional[int]
     KUBERNETES_CLOUD_REFERENCE_TYPE: Optional[int]
     AWS_IAM_RESOURCE_REFERENCE_TYPE: Optional[int]
+    GCP_IDENTITY_RESOURCE_REFERENCE_TYPE: Optional[int]
 
     DATABRICKS_HOST: Optional[str]
     DATABRICKS_CLIENT_ID: Optional[str]

@@ -33,6 +33,7 @@ from ardoq_sync.architecture.ardoq_use_cases import (
     AUDIENCE_FIELD,
     BROADCASTS,
     DASHBOARDS,
+    IDENTITY_SOURCES,
     REPORTS,
     SERVICENOW_PRODUCTS,
     SURVEYS,
@@ -84,6 +85,16 @@ from ardoq_sync.default_registries import (
     TERRAFORM_GOVERNANCE_ATTRIBUTES,
 )
 from ardoq_sync.entra_attributes import ENTRA_ATTRIBUTES, ENTRA_FIELD_TYPES
+from ardoq_sync.gcp_identity_attributes import (
+    GCP_IDENTITY_ATTRIBUTE_FIELDS,
+    GCP_IDENTITY_FIELD_TYPES,
+    GCP_IDENTITY_NODE_ATTRIBUTES,
+    GCP_RESOURCE_IDENTITY_FIELDS,
+    PRODUCT_GCP_IDENTITY,
+)
+from ardoq_sync.gcp_identity_attributes import RESOURCE_LINK_KEY as GCP_RESOURCE_LINK_KEY
+from ardoq_sync.gcp_identity_attributes import RESOURCE_LINK_NAME as GCP_RESOURCE_LINK_NAME
+from ardoq_sync.gcp_identity_attributes import SOURCE as GCP_IDENTITY_SOURCE
 from ardoq_sync.kubernetes_attributes import (
     KUBERNETES_CLUSTER_ATTRIBUTES,
     KUBERNETES_FIELD_COMPONENT_TYPES,
@@ -213,6 +224,7 @@ REFERENCE_TYPES: Tuple[ReferenceType, ...] = (
     ReferenceType("terraformManagedLink", True, ("terraform_cloud",), "Managed By Code"),
     ReferenceType("kubernetesCloudLink", True, ("kubernetes",), "Runs On"),
     ReferenceType(RESOURCE_LINK_KEY, True, ("identity",), RESOURCE_LINK_NAME),
+    ReferenceType(GCP_RESOURCE_LINK_KEY, True, ("identity",), GCP_RESOURCE_LINK_NAME),
 )
 # What the sync uses for a reference type no setting names: the threat links fall
 # back to the connection type, and the CALM links to their own default names.
@@ -449,6 +461,10 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
     # inventory the identity it runs as (ADR 0054).
     ((AWS_IAM_SOURCE_NAME,), tuple(AWS_IAM_ATTRIBUTE_FIELDS)),
     (("AWS",), tuple(AWS_RUNS_AS_FIELDS)),
+    # What Google Cloud IAM says of a service account, the shared fields among
+    # them, and the account each resource of the inventory runs as (ADR 0055).
+    ((GCP_IDENTITY_SOURCE,), GCP_IDENTITY_NODE_ATTRIBUTES),
+    (("GCP",), tuple(GCP_RESOURCE_IDENTITY_FIELDS)),
     # What each cloud's findings service says of a resource, and its findings (ADR 0048).
     (_security_findings.SOURCES, _security_findings.ATTRIBUTES),
     # Whether the internet reaches a cloud resource, and through what (ADR 0049).
@@ -486,6 +502,7 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
                 *CMDB_FIRST_ATTRIBUTES,
                 *ENTRA_ATTRIBUTES,
                 *AWS_IAM_ATTRIBUTES,
+                *GCP_IDENTITY_ATTRIBUTE_FIELDS,
                 *NETWORK_EXPOSURE_ATTRIBUTES,
                 *KUBERNETES_CLUSTER_ATTRIBUTES,
                 *VMWARE_PROPERTY_ATTRIBUTES,
@@ -546,6 +563,7 @@ _FIELD_TYPE: Mapping[str, str] = {
     **KUBERNETES_FIELD_TYPES,
     **ENTRA_FIELD_TYPES,
     **AWS_IAM_FIELD_TYPES,
+    **GCP_IDENTITY_FIELD_TYPES,
     "AI_Guardrails_Required": "Checkbox",
     "AI_Human_In_The_Loop": "Checkbox",
     "Drift_Status": "List",
@@ -625,6 +643,18 @@ def _gated_names(products: Sequence[str]) -> Tuple[FrozenSet[str], FrozenSet[str
     return types, fields
 
 
+def _identity_fields_off(products: Sequence[str]) -> FrozenSet[str]:
+    """The fields only the identity sources give, of those no source of
+    ``products`` gives. The identity sources share one use case and its reports
+    (ADR 0055), so each lists only what a source that is on writes."""
+    return frozenset(
+        DEFAULT_ATTRIBUTE_REGISTRY[attribute]
+        for attribute, owners in PRODUCT_ATTRIBUTES.items()
+        if all(owner in IDENTITY_SOURCES for owner in owners)
+        and not any(owner in products for owner in owners)
+    )
+
+
 def field_sources() -> Dict[str, Tuple[str, ...]]:
     """Each field the sync writes, with the sources whose nodes carry it."""
     by_field: Dict[str, List[str]] = {}
@@ -683,11 +713,17 @@ def products_on(products: Sequence[str]) -> Tuple[str, ...]:
 
 # A source, and a reference type, that a workspace is asked for only while the
 # product that brings it is on: with the product off the workspace's
-# requirement is what it was without the source (ADR 0054).
-PRODUCT_SOURCES: Mapping[str, str] = {AWS_IAM_SOURCE_NAME: PRODUCT_AWS_IDENTITY}
-PRODUCT_REFERENCE_TYPES: Mapping[str, str] = {RESOURCE_LINK_KEY: PRODUCT_AWS_IDENTITY}
+# requirement is what it was without the source (ADR 0054, ADR 0055).
+PRODUCT_SOURCES: Mapping[str, str] = {
+    AWS_IAM_SOURCE_NAME: PRODUCT_AWS_IDENTITY,
+    GCP_IDENTITY_SOURCE: PRODUCT_GCP_IDENTITY,
+}
+PRODUCT_REFERENCE_TYPES: Mapping[str, str] = {
+    RESOURCE_LINK_KEY: PRODUCT_AWS_IDENTITY,
+    GCP_RESOURCE_LINK_KEY: PRODUCT_GCP_IDENTITY,
+}
 # A product a use case names only while it is on, for the same reason.
-_QUIET_PRODUCTS = frozenset({PRODUCT_AWS_IDENTITY})
+_QUIET_PRODUCTS = frozenset({PRODUCT_AWS_IDENTITY, PRODUCT_GCP_IDENTITY})
 
 
 def _brought(names: Mapping[str, str], name: str, products: Sequence[str]) -> bool:
@@ -804,6 +840,7 @@ def build_blueprint(
     # A broadcast, a viewpoint or a widget of a product that is off names a field
     # no workspace is asked to hold.
     gated_fields = _gated_names(products)[1]
+    identity_off = _identity_fields_off(products)
     kept = {name_key(report["name"]): report["name"] for report in reports}
     use_cases: List[Dict[str, Any]] = []
     for use_case in use_cases_for(products):
@@ -820,6 +857,8 @@ def build_blueprint(
         entry["reports"] = [
             kept[name_key(name)] for name in use_case.reports if name_key(name) in kept
         ]
+        # And, of the identity sources' fields, only those one that is on gives.
+        entry["fields"] = [name for name in use_case.fields if name not in identity_off]
         use_cases.append(entry)
     # What is listed below the workspaces may name only what they hold: a use
     # case that is included and a field of the widget's own workspace. A product
@@ -1010,10 +1049,19 @@ def render_guide(blueprint: Mapping[str, Any]) -> str:
     lines += ["## Reports", "", "| Name | Workspace | Columns |", "| --- | --- | --- |"]
     lines.extend(
         f"| {report['name']} | {report['workspace']} | "
-        f"{', '.join(f'`{column}`' for column in report['columns'])} |"
+        f"{', '.join(f'`{column}`' for column in report['columns'])}{_scope_text(report)} |"
         for report in blueprint["reports"]
     )
     return "\n".join(lines) + "\n"
+
+
+def _scope_text(report: Mapping[str, Any]) -> str:
+    """The components a report is limited to, as the setup guide says it."""
+    scope = report.get("scope")
+    if not scope:
+        return ""
+    field, operator, value = scope
+    return f"; only where `{field}` {operator} `{value}`"
 
 
 def name_key(name: str) -> str:
@@ -1031,15 +1079,19 @@ def _report_entries(
     by_key = {name_key(report.name): report for report in REPORTS}
     entries: List[Dict[str, Any]] = []
     names = expected_report_names(products) if expected_reports is None else expected_reports
+    # A report the identity sources share lists only the columns one that is on gives.
+    identity_off = _identity_fields_off(products)
     for name in names:
         report = by_key.get(name_key(name))
-        entries.append(
-            {
-                "name": name,
-                "workspace": report.workspace if report else "",
-                "columns": list(report.columns) if report else [],
-            }
-        )
+        entry: Dict[str, Any] = {
+            "name": name,
+            "workspace": report.workspace if report else "",
+            "columns": [c for c in report.columns if c not in identity_off] if report else [],
+        }
+        if report and report.scope:
+            # Which components the report lists, where it is not all of them.
+            entry["scope"] = list(report.scope)
+        entries.append(entry)
     return entries
 
 

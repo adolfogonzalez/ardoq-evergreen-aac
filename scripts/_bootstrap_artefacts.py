@@ -670,6 +670,8 @@ _TERRAFORM_TYPES = ("terraformManagedLink",)
 _KUBERNETES_TYPES = ("kubernetesCloudLink",)
 # The link from an IAM role starts in the identity workspace.
 _AWS_IAM_TYPES = ("awsIamResourceLink",)
+# The link from a Google Cloud service account starts in the identity workspace.
+_GCP_IDENTITY_TYPES = ("gcpIdentityResourceLink",)
 # What the engine uses for a reference type the parameter file leaves unset: the
 # CALM links and the two every workspace holds by their default names, and the
 # threat links the connection type (ardoq_blueprint.effective_reference_types).
@@ -707,6 +709,7 @@ def _effective_reference_types(parameters: PlatformParameters) -> Dict[str, obje
         + _TERRAFORM_TYPES
         + _KUBERNETES_TYPES
         + _AWS_IAM_TYPES
+        + _GCP_IDENTITY_TYPES
     )
     resolved: Dict[str, object] = {}
     for key in keys:
@@ -792,6 +795,13 @@ def _workspace_checks(
             (
                 _workspace_of(parameters, "identity"),
                 _EVERY_WORKSPACE_TYPES + _AWS_IAM_TYPES,
+            )
+        )
+    if configured("gcpIdentityResourceLink"):
+        roles.append(
+            (
+                _workspace_of(parameters, "identity"),
+                _EVERY_WORKSPACE_TYPES + _GCP_IDENTITY_TYPES,
             )
         )
     if enriched("github"):

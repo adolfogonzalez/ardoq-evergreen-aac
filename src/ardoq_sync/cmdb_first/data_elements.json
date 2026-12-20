@@ -1135,7 +1135,7 @@
     },
     {
       "element": "Application identity and access",
-      "about": "What Microsoft Entra ID says of an application's identity: who owns it, when its credentials lapse, what it may do, whether a Conditional Access policy covers it and when it last signed in (ADR 0047). The identity_ fields mean the same for every identity source: AWS IAM writes them for a role and a user, all but identity_enabled, which IAM has no fact for (ADR 0054).",
+      "about": "What Microsoft Entra ID says of an application's identity: who owns it, when its credentials lapse, what it may do, whether a Conditional Access policy covers it and when it last signed in (ADR 0047). The identity_ fields mean the same for every identity source: AWS IAM writes them for a role and a user, all but identity_enabled, which IAM has no fact for (ADR 0054). Google Cloud IAM writes them for a service account and its keys (ADR 0055).",
       "home": "connector",
       "fields": [
         "entra_app_id",
@@ -1170,7 +1170,8 @@
       ],
       "enrichedBy": [
         "EntraID",
-        "AwsIam"
+        "AwsIam",
+        "GCPIdentity"
       ]
     },
     {
@@ -1196,6 +1197,32 @@
       "enrichedBy": [
         "AwsIam",
         "AWS"
+      ]
+    },
+    {
+      "element": "Google Cloud service account",
+      "about": "What only Google Cloud says of a service account: the account each resource runs as, a cluster's workload identity pool, whether a default account still holds Editor or Owner, whether everyone may act as it (it says nothing of another role everyone may hold on its policy), the age, algorithm and origin of its user-managed keys, who may act as it, whom it may act as, what runs as it and whether it is linked to those resources (ADR 0055).",
+      "home": "connector",
+      "fields": [
+        "gcp_service_account",
+        "gcp_workload_identity_pool",
+        "gcp_service_account_id",
+        "gcp_default_account",
+        "gcp_public_access",
+        "gcp_key_age_status",
+        "gcp_key_age_days",
+        "gcp_key_algorithm",
+        "gcp_key_origin",
+        "gcp_impersonated_by",
+        "gcp_impersonator_count",
+        "gcp_can_impersonate",
+        "gcp_used_by",
+        "gcp_used_by_count",
+        "gcp_resource_link_status"
+      ],
+      "enrichedBy": [
+        "GCPIdentity",
+        "GCP"
       ]
     },
     {

@@ -489,6 +489,7 @@ class SyncManager:
         self.trees.reconcile_terraform_links()
         self.trees.reconcile_kubernetes_links()
         self.trees.reconcile_aws_iam_links()
+        self.trees.reconcile_gcp_identity_links()
 
         # Before the state: it records these sources' alerts as processed, and a
         # catalog written after it could be lost with nothing to read them again.

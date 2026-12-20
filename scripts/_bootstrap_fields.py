@@ -255,7 +255,7 @@ MAX_EXPECTED_REPORTS = 100
 # ardoq_sync.default_registries names them.
 _SERVICENOW_PRODUCT = re.compile(
     r"^(ham|sam|vr|rotation|cmdb|business|identity|findings|exposure|scorecard|data|kubernetes"
-    r"|vmware|aws_identity)$"
+    r"|vmware|aws_identity|gcp_identity)$"
 )
 MAX_SERVICENOW_PRODUCTS = 14
 _WORKSPACE_ID_TEXT = "1-128 letters, digits, '-' or '_'"
@@ -518,6 +518,11 @@ PLATFORM_FIELDS: Tuple[Field, ...] = (
                 "AWS IAM role-to-resource",
                 "AWS_IAM_RESOURCE_REFERENCE_TYPE",
             ),
+            (
+                "gcpIdentityResourceLink",
+                "Google Cloud service-account-to-resource",
+                "GCP_IDENTITY_RESOURCE_REFERENCE_TYPE",
+            ),
         )
     ),
     # What discovery and the readiness audit look for, where a tenant's names
@@ -548,12 +553,13 @@ PLATFORM_FIELDS: Tuple[Field, ...] = (
         "readiness",
         ("ardoq", "readiness", "servicenowProducts"),
         "Products whose flags are on: ham, sam, vr, rotation, cmdb, business, identity, findings, "
-        "exposure, scorecard, data, kubernetes, vmware, aws_identity (comma-separated; "
+        "exposure, scorecard, data, kubernetes, vmware, aws_identity, gcp_identity "
+        "(comma-separated; "
         "blank: none)",
         id_list(
             _SERVICENOW_PRODUCT,
             "ham, sam, vr, rotation, cmdb, business, identity, findings, exposure, scorecard, "
-            "data, kubernetes, vmware or aws_identity",
+            "data, kubernetes, vmware, aws_identity or gcp_identity",
             MAX_SERVICENOW_PRODUCTS,
         ),
         False,

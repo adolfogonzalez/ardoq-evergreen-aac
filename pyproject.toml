@@ -122,6 +122,7 @@ ardoq_sync = [
     "connectors/*.json",
     "declared_sources/*.json",
     "cmdb_first/*.json",
+    "connectors/gcp_role_classes.json",
     "security_findings/*.json",
     "architecture/scorecard_rules.json",
     "data_architecture/*.json",
