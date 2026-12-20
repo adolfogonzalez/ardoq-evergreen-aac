@@ -1145,6 +1145,40 @@ Components of other sources and components added by hand are never deleted.
   stale from then, the next run publishes the source again, and they leave the
   catalogue 7 days later unless they return. The audit event carries
   `accepted_items`. Until you accept, the breaker trips on every run.
+- **A kind a source cannot list.** A source that is refused an optional
+  listing (Microsoft Entra ID's Conditional Access policies; Oracle Cloud's
+  dynamic groups, policies and identity domains) deletes nothing and trips no
+  breaker, for as long as the refusal lasts (ADR 0056). No age limit ends it,
+  so it is said in each of these places on every run:
+  - the sync's log, at the end of the push where the breaker's warning is: one
+    warning a kind, `Components of the kind '<kind>' could not be listed, and
+    have not been since <date> (last read: <day>)`, with the count and what
+    became of them;
+  - the audit event `sync.kind.unread`, one a kind and run, with
+    `workspace_id`, `source`, `kind`, `since`, `last_read`, `state` and
+    `count`: alert on it as on `aligner.deletion_breaker.tripped`;
+  - sync state, under `unread_kinds` beside `aligner_withheld`, by
+    `<workspace>|<source>` and kind: `unread_since`, `last_read`, `state` and
+    `count`;
+  - Ardoq, where each component of the kind says `Not read since <date>`, or
+    `Not read since an unknown date`, in its description;
+  - Bronze and the canonical model, where each record of the kind carries
+    `not_read_since`.
+  `state` is `carried` when the last whole read of the kind was put back in
+  the tree (it is kept in a file of its own under `carried_kinds/` beside the
+  state file), `spared` when that file is gone or altered and Ardoq and Bronze
+  keep what they last held, `withheld` when Bronze could not supply the kind
+  either and the source's Bronze copy, canonical batch and links keep what they
+  had for the run, and `absent` when nothing is held of the kind. Grant the
+  permission the connector's warning names; the next run that lists the kind
+  replaces what was kept and clears the entry. Switching the source off, or
+  removing the kind from those it may go without, clears it too.
+- **Two components with one identity key.** `ardoq.identity.key_conflict`
+  (`keys`, `components`) says that more than one component of an identity
+  source carries the same `Identity key:` line in a workspace, usually because
+  a component was copied by hand. The sync renames, marks and deletes none of
+  them and logs no name. Find them in Ardoq by the key line of the description,
+  delete the copy, and the next run goes on as usual.
 - **A source that returns nothing.** A tree source that returns no tree at all
   is still aligned: every component it left in the workspace is an orphan, so
   the aligner's breaker trips and names them. Accept them as above when the

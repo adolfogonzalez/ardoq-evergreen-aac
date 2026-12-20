@@ -1,4 +1,4 @@
-"""A person's Ardoq component is found by a key, not by its name (ADR 0058): when
+"""A person's Ardoq component is found by a key, not by its name (ADR 0056): when
 the name it is shown under changes, the same component is renamed in place, so
 nothing is deleted, no deletion breaker trips and the old name is neither kept
 nor logged. Through the fake Ardoq and the aligner, for any identity source."""

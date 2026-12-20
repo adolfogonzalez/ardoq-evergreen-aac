@@ -287,6 +287,14 @@ SOURCES: Tuple[Source, ...] = (
         "identity",
         "connector.gcp_identity.enabled",
     ),
+    Source(
+        "OCIIdentity",
+        "identity",
+        "oci_identity",
+        "Oracle Cloud identity",
+        "identity",
+        "connector.oci_identity.enabled",
+    ),
     Source("Jira", "jira", "jira", "Jira", "work_management", "connector.jira.enabled"),
     Source(
         "ArchitectureAsCode",

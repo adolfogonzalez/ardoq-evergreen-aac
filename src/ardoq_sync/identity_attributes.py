@@ -1,11 +1,12 @@
 """What every identity source says of an identity, in the same words (ADR 0054).
 
-Microsoft Entra ID (ADR 0047) and AWS IAM (ADR 0054) each read who owns an
-identity, how its credentials stand, what it may do and whether it is used.
+Microsoft Entra ID (ADR 0047), AWS IAM (ADR 0054) and Oracle Cloud (ADR 0056)
+each read who owns an identity, how its credentials stand, what it may do and whether it is used.
 Those facts mean the same in every cloud, so each is one field with one list of
 values, and one report in Ardoq and one query of the catalogue answer for all
 of them. A fact only one cloud has stays a field of that cloud's own
-(``ardoq_sync.entra_attributes``, ``ardoq_sync.aws_iam_attributes``).
+(``ardoq_sync.entra_attributes``, ``ardoq_sync.aws_iam_attributes``,
+``ardoq_sync.oci_identity_attributes``).
 
 This module imports nothing, so both sides of the trust boundary and the
 bootstrap script can read it.
@@ -78,6 +79,10 @@ KIND_GCP_USER_MANAGED = "Service account, user managed"
 KIND_GCP_DEFAULT = "Default service account"
 KIND_GCP_GOOGLE_MANAGED = "Service account, Google managed"
 KIND_GCP_ANOTHER_PROJECT = "Service account of another project"
+KIND_OCI_USER = "OCI user"
+KIND_OCI_GROUP = "OCI group"
+KIND_OCI_DYNAMIC_GROUP = "OCI dynamic group"
+KIND_OCI_POLICY = "OCI policy"
 IDENTITY_KINDS: Tuple[str, ...] = (
     KIND_ENTRA_APPLICATION,
     KIND_ENTRA_SERVICE_PRINCIPAL,
@@ -92,6 +97,10 @@ IDENTITY_KINDS: Tuple[str, ...] = (
     KIND_GCP_DEFAULT,
     KIND_GCP_GOOGLE_MANAGED,
     KIND_GCP_ANOTHER_PROJECT,
+    KIND_OCI_USER,
+    KIND_OCI_GROUP,
+    KIND_OCI_DYNAMIC_GROUP,
+    KIND_OCI_POLICY,
 )
 
 # The values of the other list fields above. A source says ``NOT_REPORTED`` of what it

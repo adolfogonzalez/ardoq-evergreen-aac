@@ -256,6 +256,20 @@ def topic_dog_tags(topics: Iterable[object]) -> List[str]:
     ]
 
 
+def names_a_token(*sources: object) -> bool:
+    """Whether the dog-tag of ``sources`` holds anything but delimiters: a key,
+    or a token that is none. A tag of delimiters alone, such as ``","``, was
+    set and names nothing."""
+    values: List[object] = []
+    for source in sources:
+        values.extend(dog_tag_values(source))
+    return any(
+        token
+        for text in _flatten(values)[:MAX_DOG_TAG_TOKENS]
+        for token in _DELIMITERS.split(text)[:MAX_DOG_TAG_TOKENS]
+    )
+
+
 def read_dog_tag(*sources: object) -> DogTag:
     """The dog-tag across every mapping or tag list in ``sources``."""
     values: List[object] = []

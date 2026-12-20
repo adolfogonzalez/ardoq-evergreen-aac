@@ -497,7 +497,7 @@ instance profile, `instance-profile/<name>` where only the name is known, or
 A user's component carries the user name; of a name that is a mail address,
 what stands before the `@`. With `feature.identity_hide_names.enabled` on, the
 one flag for every identity source, it is named by its kind and the first
-eight characters of a digest of IAM's unique ID (`IAM user 4f2a9c1b07de`), its `AWS_IAM_ARN`
+twelve characters of a digest of IAM's unique ID (`IAM user 4f2a9c1b07de`), its `AWS_IAM_ARN`
 is left out and a trust policy names a user of the account by the same label.
 The whole unique ID, the one `aws iam list-users` shows, is in
 `AWS_IAM_Unique_ID` either way. Changing the flag, either way, deletes
@@ -507,6 +507,163 @@ in place before the push. No mail address is kept whatever the flag: each one in
 an ARN, a policy name or a tag the sync reads is replaced by `<address>`. A
 list has an entry for each thing it lists, and one cut at fifty ends with
 `... and N more`.
+
+### Optional Oracle Cloud Identity Settings
+
+Read on every `Config.load()`, used only when `connector.oci_identity.enabled`
+is on (ADR 0056). The source has no secret of its own and one optional setting: it signs
+its requests with the API key of the OCI source (`OCI_CONFIG_TENANCY`,
+`OCI_CONFIG_USER`, `OCI_CONFIG_FINGERPRINT`, `OCI_CONFIG_REGION` and
+`OCI_CONFIG_KEY_CONTENT`, a key without a passphrase) and pushes to
+`IDENTITY_ARDOQ_WORKSPACE_ID`, the workspace the identity sources share.
+Without the workspace, the tenancy or the key the source stays off. It works
+with `connector.oci.enabled` on or off.
+
+It reads the Identity API of the tenancy's home region for the default identity
+domain, and Resource Search, in every region the tenancy is subscribed to, for
+the resources a dynamic group's matching rule is resolved against. Every
+request is a read. These are the policy statements the key's group needs, each
+`Allow group <group> to ... in tenancy`:
+
+| Statement | Read with it | Without it |
+| :--- | :--- | :--- |
+| `inspect all-resources` | Users with their second factor and last sign-in, groups and their members, dynamic groups and their matching rules, policies and their statements, compartments, identity domains, the tenancy's name, its region subscriptions, and the resources a matching rule is resolved against | Refused users or groups fail the source for the run. A refused listing of dynamic groups, policies, compartments, memberships, identity domains, regions or resources says `Not reported` on what it would have filled, with one warning. Dynamic groups, policies and identity domains that were listed before are kept from the last read that listed them, however many, each with `Not read since <date>` in its description and no part in making or removing a link, and everything else the source read is pushed, published and linked as usual |
+| `read users` | Each user's API keys, auth tokens, customer secret keys, OAuth client credentials, SMTP credentials and database credentials: when each was made, when it lapses and whether it is switched off | Oracle answers 404 for every user but the key's own: `Identity_Credential_Status` and `OCI_Identity_Credential_Rotation` say `Not reported` for those users, with one warning that counts them |
+
+The OCI source's group already holds the first statement. The second is the one
+to add for this source. It was granted on the test tenancy; verified live on
+2026-12-19: with `inspect all-resources` alone the listings of another user's
+credentials were refused, and with `read users` beside it the whole read, as
+the reader, returned every user's credentials and left no kind unread.
+
+Only metadata is kept. Of a credential the source keeps its kind, the day it
+was made, the day it lapses and whether it is inactive: never its value, its
+fingerprint, its identifier or its description. A failed request is logged
+with its status and the service's code only, since the SDK's own text names the
+address asked, which holds an OCID; the SDK's error is not chained to the one
+the source raises, so a traceback holds none either. A statement or a matching
+rule is kept in 256 characters, with any address and any value compared with
+`user.name` replaced and characters that are not printed removed. A dog-tag's
+raw or invalid value that holds an address is kept with the address replaced,
+for every source.
+
+A user's component is named as the console names the user: for a sign-in name
+that is an address, what stands before the `@`, never the address or its
+domain, the description or another field of the profile. With
+`feature.identity_hide_names.enabled` on, the one flag for every identity
+source, a user is named `OCI user` and the first twelve characters of a digest
+of its OCID instead (`OCI user 4f2a9c1b07d3`), and Microsoft Entra ID's owners are
+counted and not named. The OCID is in the component's `oci_id` either way.
+Switching the flag deletes nothing: each user's component carries a key in its
+description, a digest of the OCID, and the sync renames that same component
+in place before the push, so no orphan is made, the deletion breaker counts
+nothing and neither name is logged (`ardoq.identity.renamed` carries a count).
+With the flag on, the component of a user who has left is given the label too.
+
+Two components of the source that carry one key are not renamed, marked or
+deleted, and `ardoq.identity.key_conflict` says how many; a component whose
+type is not a person's is never renamed, whatever its description says. A
+source may key a person only by an identifier that is no address: the helper
+refuses one that holds an `@`.
+
+A kind the key's group is refused for good is not lost and holds nothing
+back, however many components it has. Each run that lists the kind keeps it
+whole in a file of its own under `carried_kinds/` beside the state file, and a
+run that is refused it puts that read back in the tree. The run's state keeps,
+under `unread_kinds`, the kind, the day it was first refused, the day it was
+last read, whether it is `carried`, `spared` or `withheld`, and how many
+components that is; each run logs one warning for it and audits
+`sync.kind.unread`; and when the statement is granted the next read replaces
+what was carried. Where the file is gone or altered the components Ardoq holds
+are kept and say `Not read since`, Bronze keeps the records it last held of
+the kind, and nothing is deleted. A kind that was never listed has nothing to
+carry (Runbook 17).
+
+`Identity_Privilege` on an Oracle Cloud identity is read from the policy
+statements that name it, in the words every identity source uses: `High
+privilege` for a statement that manages or uses `all-resources` in the tenancy,
+that manages `policies`, `users`, `groups`, `dynamic-groups`, `domains`,
+`credentials`, `identity-providers` or `authentication-policies` there, that
+uses `dynamic-groups` there, two statements of one holder that together change
+users and groups, or, where any statement read tests a tag, one that uses or
+manages `tag-namespaces` there; `Broad read` for one that reads
+`all-resources` in the tenancy; `Standard` for anything narrower. The root
+compartment, named by the tenancy's OCID or its name, is the tenancy. A
+condition after `where` and a `deny` statement are not weighed, so the level
+is the most the statements allow. A statement that grants a list of
+permissions, one outside the documented grammar (a subject keyword given
+twice, words after `in tenancy`, another tenancy on an `allow`), a compartment
+whose policies were refused and a user whose groups were not returned say
+`Not reported` unless something read is high. One statement that cannot be
+read may grant anyone anything, so it leaves every identity that is not
+already high at `Not reported`; the policy's own component shows the
+statement to correct. `Identity_Permission_Count` is written only when the
+policies were read whole.
+
+`OCI_Identity_MFA` says what the Identity API's flag says: `MFA enabled`, or
+`MFA not activated` for a user who may use a console password and has no
+factor the flag knows of. It does not say whether a sign-on policy of the
+identity domain demands a factor at sign-in. `Identity_Last_Used` and
+`Identity_Activity` say `Not reported` when no user of the read carries a day of
+sign-in, since the answer then cannot tell a user who never signed in from a
+tenancy that does not record it.
+
+`OCI_Identity_Rule_Resolution` reads a matching rule made of `instance.id`,
+`instance.compartment.id`, `resource.id` and `resource.type` (with or without
+`resource.compartment.id`) compared with `=`, alone or in one `ANY` or `ALL`.
+A rule that names a tag, uses `!=`, nests a group, names a compartment without
+a type or is malformed says `Not resolved` and lists no resource. For a rule
+that can be read it says `Resolved`, with a count, only when every subscribed
+region was searched whole, the search lists every type the rule names, and the
+policies show the key's group to see every resource of the tenancy (the first
+statement above does); `Resolved in part`, with the resources found and no
+count, when the key is not shown to see everything; and `Not reported` when a
+region failed, is not ready or carries a name that is no region name, a type
+is not one the search lists, or the
+inventory holds more than 200,000 records. It never writes a zero that the
+read does not prove.
+
+A resolved dynamic group is linked to each resource it admits that the OCI
+source's tree of the same run holds, by OCID: a reference from the group, in
+the identity workspace, to the resource's component in the OCI source's
+workspace. The identity tree is pushed after the OCI tree for that.
+`OCI_Identity_Resource_Link_Status` says what became of them: `Linked`, `Partly linked`, `Found, no reference type`, `Not in inventory`, `OCI source not read this run`, `No resources admitted`, `Rule not resolved` or `Not reported`.
+`OCI_Identity_Resource_Applications` names the applications of the resources
+found, by their dog-tags. A link is written only to a resource that tree
+holds, never to one that is not there. Links no group declares any more are
+deleted, unless the read was partial: dynamic groups that were not listed, a
+rule or an inventory that was not read, a rule resolved in part, an OCID the
+OCI tree lacks and a rule that admits more than 2,000 resources each keep
+every link as it is, and with `connector.oci.enabled` off, or the OCI source
+failed, its workspace is not touched.
+
+A dog-tag or an owner is read from a defined tag where one carries a value,
+and from a free-form tag only where no defined tag does, since a defined tag
+is set only by who may use its namespace. A defined tag that is empty, or a
+defined dog-tag of delimiters alone, carries nothing and hides no free-form tag, and the namespaces are read in the order
+the service gives them. The OCI source reads a resource's owner and dog-tag
+by the same rule.
+
+| Key | Description | Required |
+| :--- | :--- | :--- |
+| `OCI_IDENTITY_RESOURCE_REFERENCE_TYPE` | The identity workspace's numeric reference type of the link from a dynamic group to the resources its matching rule admits, used for nothing else: links of this type that no dynamic group declares any more are deleted. Without it the group's fields are still written, its status reads `Found, no reference type` and never `Linked`, and a warning names this setting when there was a link to write (ADR 0056). | No |
+
+The tenancy this was built against keeps its users in identity domains, and the
+Identity API answers for the default domain. An identity domain that is not the
+default is drawn with `OCI_Identity_Coverage` `Not reported`: its users, groups
+and credentials are held by the domain's own API, which this source does not
+read. A tenancy without identity domains was not available to verify.
+
+The flag also switches on the readiness product `oci_identity`: the six
+`OCI ...` component types, the sixteen `OCI_Identity_*` fields, three reports,
+the viewpoint and the link's reference type are checked only with it, and the
+bootstrap's blueprint and audit want them only where
+`ardoq.readiness.servicenowProducts` names `oci_identity`; for any other set of
+products the blueprint and the requirements name nothing of Oracle Cloud's.
+Use case `UC-19`, the report "Expiring Application Credentials" and the fifteen
+`Identity_*` fields every identity source writes are wanted with `identity`,
+`aws_identity`, `gcp_identity` or `oci_identity`, each for the fields its
+source writes.
 
 ### Optional Architecture Scorecard Settings
 
@@ -823,6 +980,7 @@ A flag is removed once it is on by default and turning it off no longer protects
 | `connector.entra_id.enabled` | Off | Microsoft Entra ID connector: a tenant's app registrations, service principals and managed identities with their owners, credential end dates, permissions, roles and Conditional Access coverage, as metadata only (ADR 0047). While it is off the blueprint and the readiness audit ask for none of its types, fields, reports or use case (`UC-19`), and the sync neither writes nor empties an `Entra_*` field, nor an `Identity_*` field unless another identity source is on; the bootstrap is told with `identity` in `ardoq.readiness.servicenowProducts` |
 | `connector.aws_iam.enabled` | Off | AWS IAM connector: an account's roles, users and root user with who answers for each, how its credentials stand, what its policies allow, who may assume a role, which workloads run as it and when it was last used, as metadata only (ADR 0054). It pushes to the identity workspace and writes the `Identity_*` fields Microsoft Entra ID writes, with `AWS_IAM_*` fields for what only AWS says; the AWS source then writes `Runs_As_Identity` on functions, clusters and instances. While it is off the sync makes no IAM call, neither writes nor empties an `AWS_IAM_*` field or `Runs_As_Identity`, nor an `Identity_*` field unless another identity source is on, and the blueprint and the readiness audit ask for none of its types, fields, reports or viewpoint; on, they ask for them and for the use case (`UC-19`), whether or not the Entra ID source is on. The bootstrap is told with `aws_identity` in `ardoq.readiness.servicenowProducts` |
 | `connector.gcp_identity.enabled` | Off | Google Cloud identity connector: a project's service accounts and their user-managed keys, with what each account may do in the project and above it, who may act as it, what runs as it and the application its dog-tag names, as metadata only and from the Cloud Asset searches the reader may already make (ADR 0055). With it on the GCP source also stamps `GCP_Service_Account` on each resource that runs as an account, and `GCP_Workload_Identity_Pool` on a GKE cluster, and each account is linked to those resources where `GCP_IDENTITY_RESOURCE_REFERENCE_TYPE` is set. While it is off the blueprint and the readiness audit ask for none of its types, fields or reports, and the sync neither writes nor empties a `GCP_*` identity field, nor a shared `Identity_*` field unless another identity source is on; the bootstrap is told with `gcp_identity` in `ardoq.readiness.servicenowProducts` |
+| `connector.oci_identity.enabled` | Off | Oracle Cloud identity connector: a tenancy's users, groups, dynamic groups and policies, with each user's second factor, last sign-in and credential dates, each identity's privilege from the policy statements that name it and the resources a dynamic group's matching rule admits, as metadata only (ADR 0056). It signs with the OCI source's key and pushes to the identity workspace. While it is off the blueprint and the readiness audit ask for none of its types, fields, reports or viewpoint, and the sync neither writes nor empties an `OCI_Identity_*` field, nor an `Identity_*` field unless another identity source is on; the bootstrap is told with `oci_identity` in `ardoq.readiness.servicenowProducts` |
 | `connector.databricks.enabled` | Off | Databricks connector: one workspace's catalogs, schemas, SQL warehouses, clusters, jobs, pipelines and serving endpoints (ADR 0035) |
 | `connector.kubernetes.enabled` | Off | Kubernetes connector: the namespaces, workloads, Services and Ingresses of one or more clusters of any flavour (ADR 0036) |
 | `connector.product_reference.enabled` | Off | Product reference: each technology product the other sources hold, with its instances, applications and neighbouring products, and the capabilities in use of those the library describes (ADR 0037) |
@@ -843,7 +1001,7 @@ A flag is removed once it is on by default and turning it off no longer protects
 | `feature.dog_tag_links.enabled` | Off | References from ServiceNow Business Applications and Technology Products to every pushed component whose dog-tag names their APMnnnnn or TRMPnnnnn, per target workspace; also needs `SERVICENOW_DOG_TAG_APP_REFERENCE_TYPE` or `SERVICENOW_DOG_TAG_TECH_PRODUCT_REFERENCE_TYPE` and the ServiceNow connector |
 | `feature.terraform_state_links.enabled` | Off | Reads each HCP Terraform workspace's current state for the `arn`, `id` and `self_link` of its managed AWS, Azure, Google Cloud and OCI resources and nothing else, stamps each managed resource with its provider and those IDs, and, with `TERRAFORM_CLOUD_MANAGED_REFERENCE_TYPE` set, links it to the cloud resource a tree pushed this run holds under one of them (ADR 0042). Each managed resource that names a cloud resource then says whether the inventory holds it (`cloud_link_status`: `Linked`, `Not in inventory` or `Provider not read this run`), and each AWS, Azure, GCP and OCI resource says whether code manages it (`managed_by_code`: `Managed by code`, `Not managed by code`, or `Unknown` when a workspace's state could not be read) with the workspace and address; the HCP Terraform tree is read before the provider trees and pushed after them. A VMware resource says nothing. The state is never stored; the token goes to `TERRAFORM_CLOUD_BASE_URL` only. A state that cannot be read whole fails the source for the run. Also needs `connector.terraform_cloud.enabled`. |
 | `feature.kubernetes_cloud_links.enabled` | Off | Reads, from the node listing the Kubernetes source already makes, each cluster's node pools, kubelet versions, operating system images, architectures, instance types and the cloud instances its nodes are, and makes no further request. Says on the cluster whether this run's AWS, Azure, Google Cloud or OCI inventory holds those instances and the managed cluster they belong to, and with `KUBERNETES_CLOUD_REFERENCE_TYPE` set links the cluster to them. A managed cluster's instances are linked only where the `server` the cluster is read from is an address the cloud holds for that managed cluster, so with the flag on the AWS, Azure and Google Cloud sources keep each managed cluster's addresses (and an AKS cluster's node resource group) on its record; a cluster on plain virtual machines is linked on its nodes' word and says so. With it off the sync writes none of the cluster's twelve `Kubernetes_*` fields, the version and flavour included, and the readiness check wants none of them, nor the report `Kubernetes Cluster Footing`, the viewpoint or UC-23 (the `kubernetes` product of `ardoq.readiness.servicenowProducts`). **Prerequisite:** with it on the AWS source also lists `AWS::EKS::Cluster` and reads each cluster for its endpoint, so its reader must hold `eks:ListClusters` and `eks:DescribeCluster` first; without them the AWS source fails, as for any type it cannot list, because clusters that were not read would otherwise be taken for clusters that were deleted (ADR 0052). |
-| `feature.identity_hide_names.enabled` | Off | One flag for every identity source. Off, the component of a person carries the name the cloud shows: of a sign-in name that is a mail address, what stands before the `@`, and never the address, its domain or another field of the profile. On, for an estate that must hold no person's name, the component is named by its kind and the first twelve characters of a digest of its identifier (`IAM user 4f2a9c1b07de`), the same on every run, and the names of Microsoft Entra ID's owners are left out while their count stays. The identifier is kept in a field (`AWS_IAM_Unique_ID`), so an administrator still finds the person in the console. Switching it, either way, deletes nothing: the description of a person's component ends with `Identity key:` and a digest of the identifier, the sync finds the component by it and renames it in place before the push, so no orphan is made, the deletion breaker counts nothing and no name is logged; with the flag on, the component of a person who has left is given the label too (ADR 0054). The Google Cloud identity source makes no component for a person, so it renames nothing and writes no key: with the flag on, the people, groups, domains and federated identities that may act as a service account are counted by kind in one entry and none is named, and a display name, which is free text, is not kept (ADR 0055) |
+| `feature.identity_hide_names.enabled` | Off | One flag for every identity source. Off, the component of a person carries the name the cloud shows: of a sign-in name that is a mail address, what stands before the `@`, and never the address, its domain or another field of the profile. On, for an estate that must hold no person's name, the component is named by its kind and the first twelve characters of a digest of its identifier (`IAM user 4f2a9c1b07de`, `OCI user 4f2a9c1b07d3`), the same on every run, and the names of Microsoft Entra ID's owners are left out while their count stays. The identifier is kept in a field (`AWS_IAM_Unique_ID`, `oci_id`), so an administrator still finds the person in the console. Switching it, either way, deletes nothing: the description of a person's component ends with `Identity key:` and a digest of the identifier, the sync finds the component by it and renames it in place before the push, so no orphan is made, the deletion breaker counts nothing and no name is logged; with the flag on, the component of a person who has left is given the label too (ADR 0054, ADR 0056). The Google Cloud identity source makes no component for a person, so it renames nothing and writes no key: with the flag on, the people, groups, domains and federated identities that may act as a service account are counted by kind in one entry and none is named, and a display name, which is free text, is not kept (ADR 0055) |
 | `feature.gke_cluster_contents_excluded.enabled` | Off | The Google Cloud source leaves out what GKE publishes to the asset inventory from inside each cluster (the asset types of a `k8s.io` API group: Pods, roles and the rest). Turn it on only where the Kubernetes source reads every GKE cluster of the scope, since those objects are then read there. The search cannot leave a type out on the server, so the objects are passed over as they are paged, counted in the log and bounded at 100,000, above which the source fails. Turning it on removes the components already pushed for those objects: above the disappearance breaker's share the Google Cloud tree is withheld until an operator accepts the deletion once (ADR 0052). |
 | `feature.terraform_governance.enabled` | Off | Reads, for each HCP Terraform organisation, its private registry's modules and its explorer listing of workspaces, and for each workspace its inbound run triggers and remote state consumers (ADR 0043). Each workspace the explorer lists then says whether it drifted (`Drifted`, `In sync`, or `Not assessed` when HCP Terraform made no assessment), how its last run ended, which modules and providers it used and whether a private registry module is behind the registry's newest released version (`Behind latest version`, `Current`, `No modules`, or `Not reported` when HCP Terraform never ran the workspace itself); each registry module says its newest version, the versions in use and how many workspaces are behind. Dependencies and module use are `connects` references inside the HCP Terraform workspace. Nothing is written to HCP Terraform and no state is read by this step. A listing that is not read whole fails the source for the run, so a Terraform Enterprise host without the explorer must leave the flag off |
 | `feature.data_architecture.enabled` | Off | Says on each data store of each source's tree, a bucket, a database, a warehouse, a cache, a lakehouse catalog or schema, a Collibra system or data set, a ServiceNow information object, what kind of store it is, its classification (`Public`, `Internal`, `Confidential`, `Restricted`, or `Not classified`; of levels that disagree the most sensitive, with `Classification disagrees`) and where that was read, whether an owner is named, its region and jurisdiction (`Unknown` for a region the rules do not name) and what most needs attention; on everything that holds stores how many there are, how many state no classification, the most sensitive classification and the jurisdictions below it (`Not all known` where a store's is unknown); and with the Databricks source connects each schema to the schemas its tables feed, from Unity Catalog's table lineage, one GET for each table and at most 500 (`Read`, `Partly read` or `Not reported`; lineage never fails the source). The rules are `src/ardoq_sync/data_architecture/rules.json`. The readiness check then also asks for the nineteen fields, the six reports "Data Store Governance (AWS)", "(Azure)", "(Google Cloud)", "(OCI)", "(Databricks)" and "Lakehouse Data Lineage", and widens UC-08 to the stores' workspaces; the bootstrap's own audit does so when `ardoq.readiness.servicenowProducts` names `data`. With the flag off none of it is asked for, written or emptied. No setting, no credential and nothing written to any source (ADR 0051). |

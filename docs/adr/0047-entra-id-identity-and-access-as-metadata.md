@@ -236,7 +236,7 @@ only in Graph's beta version.
   `Entra_Credentials`, `Entra_Credential_Expires`, `Entra_Credential_Status`,
   `Entra_Permission_Count`, `Entra_Permissions`, `Entra_Privilege`,
   `Entra_High_Privilege` and `Entra_Activity` take `Identity_` in place of
-  `Entra_`, and   `Entra_Last_Sign_In` becomes `Identity_Last_Used`. Their
+  `Entra_`, and `Entra_Last_Sign_In` becomes `Identity_Last_Used`. Their
   values and rules are unchanged. The decisions above stand.
 - **2026-12-19.** Four more fields of this record are facts every cloud
   states and are renamed the same way: `Entra_Identity_Kind` is
@@ -261,3 +261,9 @@ only in Graph's beta version.
   flag every identity source shares, `Entra_Owners` is not written and the
   owners are still counted; it is off by default, and an owner is named as
   before.
+- **2026-12-19.** ADR 0056 adds an Oracle Cloud identity source to the identity
+  workspace. Its identities write the fifteen `Identity_*` fields with the
+  values given here and no `Entra_*` field, so the report "Expiring Application
+  Credentials" lists every cloud that is on, and use case UC-19 is wanted with
+  any identity source on. With the Entra ID source off and another identity
+  source on, the sync still owns those fifteen fields.

@@ -44,7 +44,8 @@ from ardoq_sync.architecture.ardoq_judgement import (
     unreachable_reports,
     unreachable_workspace,
 )
-from ardoq_sync.aws_iam_attributes import PRODUCT_AWS_IDENTITY, RESOURCE_LINK_KEY
+from ardoq_sync.aws_iam_attributes import PRODUCT_AWS_IDENTITY
+from ardoq_sync.aws_iam_attributes import RESOURCE_LINK_KEY as AWS_IAM_LINK_KEY
 from ardoq_sync.cmdb_first.attributes import (
     PRODUCT_CMDB,
 )
@@ -65,6 +66,7 @@ from ardoq_sync.gcp_identity_attributes import RESOURCE_LINK_KEY as GCP_IDENTITY
 from ardoq_sync.identity_attributes import PRODUCT_IDENTITY
 from ardoq_sync.intel.enricher import threat_intel_configured
 from ardoq_sync.kubernetes_attributes import PRODUCT_KUBERNETES
+from ardoq_sync.oci_identity_attributes import PRODUCT_OCI_IDENTITY, RESOURCE_LINK_KEY
 from ardoq_sync.sync.ardoq_reports import ArdoqReportError, ArdoqReports
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import (
@@ -72,6 +74,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_AWS_IAM,
     FF_CONNECTOR_ENTRA_ID,
     FF_CONNECTOR_GCP_IDENTITY,
+    FF_CONNECTOR_OCI_IDENTITY,
     FF_FEATURE_ARDOQ_READINESS_AUDIT,
     FF_FEATURE_CLOUD_SECURITY_FINDINGS,
     FF_FEATURE_CMDB_FIRST,
@@ -118,6 +121,8 @@ PRODUCT_FLAGS: Tuple[Tuple[str, str], ...] = (
     (PRODUCT_VMWARE_PLATFORM, FF_FEATURE_VMWARE_PLATFORM_PROPERTIES),
     # Google Cloud IAM, by its source's flag (ADR 0055).
     (PRODUCT_GCP_IDENTITY, FF_CONNECTOR_GCP_IDENTITY),
+    # Oracle Cloud identity, by its source's flag (ADR 0056).
+    (PRODUCT_OCI_IDENTITY, FF_CONNECTOR_OCI_IDENTITY),
 )
 STOPPED_AFTER_FAILURE = "an earlier request to this environment failed"
 STOPPED_AT_DEADLINE = "the readiness check ran out of time"
@@ -142,8 +147,9 @@ REFERENCE_TYPE_SETTINGS: Mapping[str, str] = {
     "servicenowDogTagTechProductLink": "servicenow_dog_tag_tech_product_reference_type",
     "terraformManagedLink": "terraform_cloud_managed_reference_type",
     "kubernetesCloudLink": "kubernetes_cloud_reference_type",
-    RESOURCE_LINK_KEY: "aws_iam_resource_reference_type",
+    AWS_IAM_LINK_KEY: "aws_iam_resource_reference_type",
     GCP_IDENTITY_LINK_KEY: "gcp_identity_resource_reference_type",
+    RESOURCE_LINK_KEY: "oci_identity_resource_reference_type",
 }
 
 

@@ -170,6 +170,7 @@ keeps tables for it.
 | `EntraID` | `entra_id` | `connector.entra_id.enabled` | `identity` | yes |
 | `AwsIam` | `aws_iam` | `connector.aws_iam.enabled` | `identity` | yes |
 | `GCPIdentity` | `gcp_identity` | `connector.gcp_identity.enabled` | `identity` | yes |
+| `OCIIdentity` | `oci_identity` | `connector.oci_identity.enabled` | `identity` | yes |
 | `Jira` | `jira` | `connector.jira.enabled` | `jira` | yes |
 | `ArchitectureAsCode` | `architecture_as_code` | `connector.architecture_as_code.enabled` | `architecture` | yes |
 

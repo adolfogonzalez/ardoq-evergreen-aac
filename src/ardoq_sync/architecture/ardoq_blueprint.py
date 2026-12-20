@@ -55,9 +55,9 @@ from ardoq_sync.aws_iam_attributes import (
     AWS_IAM_SOURCE_NAME,
     AWS_RUNS_AS_FIELDS,
     PRODUCT_AWS_IDENTITY,
-    RESOURCE_LINK_KEY,
-    RESOURCE_LINK_NAME,
 )
+from ardoq_sync.aws_iam_attributes import RESOURCE_LINK_KEY as AWS_IAM_LINK_KEY
+from ardoq_sync.aws_iam_attributes import RESOURCE_LINK_NAME as AWS_IAM_LINK_NAME
 from ardoq_sync.cmdb_first.attributes import (
     CMDB_COVERAGE_ATTRIBUTES,
     CMDB_FIELD_TYPES,
@@ -100,6 +100,15 @@ from ardoq_sync.kubernetes_attributes import (
     KUBERNETES_FIELD_COMPONENT_TYPES,
     KUBERNETES_FIELD_TYPES,
 )
+from ardoq_sync.oci_identity_attributes import (
+    OCI_IDENTITY_ATTRIBUTES,
+    OCI_IDENTITY_FIELD_TYPES,
+    OCI_IDENTITY_OWN_ATTRIBUTES,
+    PRODUCT_OCI_IDENTITY,
+    RESOURCE_LINK_KEY,
+    RESOURCE_LINK_NAME,
+)
+from ardoq_sync.oci_identity_attributes import SOURCE as OCI_IDENTITY_SOURCE
 from ardoq_sync.source_descriptors import (
     DEFAULT_WORKSPACE_ROLES as DESCRIBED_DEFAULT_WORKSPACE_ROLES,
 )
@@ -223,8 +232,9 @@ REFERENCE_TYPES: Tuple[ReferenceType, ...] = (
     ),
     ReferenceType("terraformManagedLink", True, ("terraform_cloud",), "Managed By Code"),
     ReferenceType("kubernetesCloudLink", True, ("kubernetes",), "Runs On"),
-    ReferenceType(RESOURCE_LINK_KEY, True, ("identity",), RESOURCE_LINK_NAME),
+    ReferenceType(AWS_IAM_LINK_KEY, True, ("identity",), AWS_IAM_LINK_NAME),
     ReferenceType(GCP_RESOURCE_LINK_KEY, True, ("identity",), GCP_RESOURCE_LINK_NAME),
+    ReferenceType(RESOURCE_LINK_KEY, True, ("identity",), RESOURCE_LINK_NAME),
 )
 # What the sync uses for a reference type no setting names: the threat links fall
 # back to the connection type, and the CALM links to their own default names.
@@ -465,6 +475,8 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
     # them, and the account each resource of the inventory runs as (ADR 0055).
     ((GCP_IDENTITY_SOURCE,), GCP_IDENTITY_NODE_ATTRIBUTES),
     (("GCP",), tuple(GCP_RESOURCE_IDENTITY_FIELDS)),
+    # What Oracle Cloud says of a tenancy's identities, in part in the same fields (ADR 0056).
+    ((OCI_IDENTITY_SOURCE,), OCI_IDENTITY_ATTRIBUTES),
     # What each cloud's findings service says of a resource, and its findings (ADR 0048).
     (_security_findings.SOURCES, _security_findings.ATTRIBUTES),
     # Whether the internet reaches a cloud resource, and through what (ADR 0049).
@@ -503,6 +515,7 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
                 *ENTRA_ATTRIBUTES,
                 *AWS_IAM_ATTRIBUTES,
                 *GCP_IDENTITY_ATTRIBUTE_FIELDS,
+                *OCI_IDENTITY_OWN_ATTRIBUTES,
                 *NETWORK_EXPOSURE_ATTRIBUTES,
                 *KUBERNETES_CLUSTER_ATTRIBUTES,
                 *VMWARE_PROPERTY_ATTRIBUTES,
@@ -564,6 +577,7 @@ _FIELD_TYPE: Mapping[str, str] = {
     **ENTRA_FIELD_TYPES,
     **AWS_IAM_FIELD_TYPES,
     **GCP_IDENTITY_FIELD_TYPES,
+    **OCI_IDENTITY_FIELD_TYPES,
     "AI_Guardrails_Required": "Checkbox",
     "AI_Human_In_The_Loop": "Checkbox",
     "Drift_Status": "List",
@@ -713,17 +727,19 @@ def products_on(products: Sequence[str]) -> Tuple[str, ...]:
 
 # A source, and a reference type, that a workspace is asked for only while the
 # product that brings it is on: with the product off the workspace's
-# requirement is what it was without the source (ADR 0054, ADR 0055).
+# requirement is what it was without the source (ADR 0054, ADR 0055, ADR 0056).
 PRODUCT_SOURCES: Mapping[str, str] = {
     AWS_IAM_SOURCE_NAME: PRODUCT_AWS_IDENTITY,
     GCP_IDENTITY_SOURCE: PRODUCT_GCP_IDENTITY,
+    OCI_IDENTITY_SOURCE: PRODUCT_OCI_IDENTITY,
 }
 PRODUCT_REFERENCE_TYPES: Mapping[str, str] = {
-    RESOURCE_LINK_KEY: PRODUCT_AWS_IDENTITY,
+    AWS_IAM_LINK_KEY: PRODUCT_AWS_IDENTITY,
     GCP_RESOURCE_LINK_KEY: PRODUCT_GCP_IDENTITY,
+    RESOURCE_LINK_KEY: PRODUCT_OCI_IDENTITY,
 }
 # A product a use case names only while it is on, for the same reason.
-_QUIET_PRODUCTS = frozenset({PRODUCT_AWS_IDENTITY, PRODUCT_GCP_IDENTITY})
+_QUIET_PRODUCTS = frozenset({PRODUCT_AWS_IDENTITY, PRODUCT_GCP_IDENTITY, PRODUCT_OCI_IDENTITY})
 
 
 def _brought(names: Mapping[str, str], name: str, products: Sequence[str]) -> bool:

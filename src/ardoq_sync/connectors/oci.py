@@ -3,7 +3,7 @@ import logging
 from typing import Any, Dict, List, Mapping, Optional
 
 from ardoq_sync.config import Config
-from ardoq_sync.connectors import active_placement, network_exposure
+from ardoq_sync.connectors import active_placement, network_exposure, oci_tags
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.network_exposure_sources import (
     OCI_DETAIL_TYPES,
@@ -38,24 +38,6 @@ DEPTH_DOMAIN = 1
 DEPTH_RESOURCE = 2
 # Hard stop for paging, as the other connectors have.
 MAX_PAGES = 1000
-# The tags an owner is read from (OWNER_EMAIL_KEYS reads them among the free-form tags).
-OWNER_TAGS = ("Owner", "owner_email")
-
-
-def defined_owner(freeform: Mapping[str, Any], defined: object) -> str:
-    """The owner a defined tag names when no free-form tag does. A tag a
-    compartment requires is a defined one, and the owner is otherwise read from
-    the free-form tags alone. Namespaces are taken in name order."""
-    if any(freeform.get(name) for name in OWNER_TAGS) or not is_json_object(defined):
-        return ""
-    for _, namespace in sorted(defined.items()):
-        if not is_json_object(namespace):
-            continue
-        for name in OWNER_TAGS:
-            value: object = namespace.get(name)
-            if isinstance(value, str) and value.strip():
-                return value.strip()
-    return ""
 
 
 class OCIConnector(SourceConnector, FindingsReader):
@@ -343,12 +325,15 @@ class OCIConnector(SourceConnector, FindingsReader):
             namespaces = list(defined.values()) if is_json_object(defined) else []
             if namespaces:
                 extra["defined_tags"] = defined
-            owner = defined_owner(extra["tags"], defined)
+            # A defined tag is governed and a free-form one is not: where both
+            # name an owner or a dog-tag, the defined one is read (ADR 0056).
+            owner = oci_tags.defined_owner(defined)
             if owner:
                 extra["owner_email"] = owner
+                extra["tags"] = oci_tags.without_owner(extra["tags"])
             if self.region:
                 extra["region"] = self.region
-            stamp_dog_tag_fields(extra, extra["tags"], *namespaces)
+            stamp_dog_tag_fields(extra, *oci_tags.dog_tag_sources(extra["tags"], defined))
             if placement:
                 extra.update(active_placement.oci(resource, self.region))
             exposure.note(

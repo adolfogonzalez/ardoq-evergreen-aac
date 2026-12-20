@@ -83,6 +83,7 @@ EVERY_TYPE = [
     {"type": 16, "name": "Runs on"},
     {"type": 17, "name": "Is identity of"},
     {"type": 18, "name": "Is the identity of"},
+    {"type": 19, "name": "Admits"},
 ]
 
 
@@ -371,7 +372,8 @@ class TestParameterFile(BootstrapCase):
             "repositoryLink, threatLink, architectureRuntimeLink, threatEngineLink, "
             "servicenowDiscoveryRuntimeLink, servicenowDogTagAppLink, "
             "servicenowDogTagTechProductLink, terraformManagedLink, kubernetesCloudLink, "
-            "awsIamResourceLink, gcpIdentityResourceLink must each be a different",
+            "awsIamResourceLink, gcpIdentityResourceLink, ociIdentityResourceLink must each be a "
+            "different",
             self.problems_of(document),
         )
 
@@ -1245,6 +1247,8 @@ CATALOGUE_MODULES = (
     "ardoq_sync.identity_attributes",
     "ardoq_sync.aws_iam_attributes",
     "ardoq_sync.gcp_identity_attributes",
+    # The Oracle Cloud identity fields, reports and viewpoint (ADR 0056).
+    "ardoq_sync.oci_identity_attributes",
     # Every source and workspace, described once (ADR 0040).
     "ardoq_sync.source_descriptors",
     # The mapping files of declared sources, for their types (ADR 0041).

@@ -5,7 +5,7 @@ kept of a document. Every tree here is built by the connector from search
 results in the shape the live searches returned, never from records written by
 hand."""
 
-import importlib
+import importlib.util
 import json
 import tempfile
 import unittest
@@ -58,6 +58,7 @@ from ardoq_sync.architecture.ardoq_use_cases import (
     REPORTS,
     wanted,
 )
+from ardoq_sync.connectors import gcp as gcp_source
 from ardoq_sync.connectors import gcp_identity, gcp_role_rules
 from ardoq_sync.connectors import gcp_identity_facts as facts
 from ardoq_sync.connectors.gcp_identity import GcpIdentityConnector, resource_record
@@ -899,7 +900,8 @@ class TestTheKindIsOneOfTheSharedList(IdentityCase):
                 facts.GOOGLE_MANAGED,
                 facts.ANOTHER_PROJECT,
             },
-            set(identity.IDENTITY_KINDS[-4:]),
+            # Google Cloud's four, together, wherever another source's follow them.
+            set(identity.IDENTITY_KINDS[identity.IDENTITY_KINDS.index(facts.USER_MANAGED) :][:4]),
         )
 
 
@@ -1217,8 +1219,16 @@ class TestTheRuleFile(IdentityCase):
         # The source imports the identity rules for the run-as stamp; neither
         # the import nor the stamp reads the file.
         with self.broken_file():
-            reloaded = importlib.reload(importlib.import_module("ardoq_sync.connectors.gcp"))
-            self.assertTrue(hasattr(reloaded, "GCPConnector"))
+            held = gcp_source.GCPConnector
+            # A second copy of the module, run from its file: reloading the one
+            # every other test holds would give it a new connector class.
+            spec = importlib.util.find_spec("ardoq_sync.connectors.gcp")
+            assert spec is not None and spec.loader is not None
+            again = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(again)
+            self.assertTrue(hasattr(again, "GCPConnector"))
+            self.assertIsNot(again.GCPConnector, held)
+            self.assertIs(gcp_source.GCPConnector, held)
             stamped = facts.runs_as(
                 "compute.googleapis.com/Instance", {"serviceAccounts": [{"email": APP}]}, NUMBER
             )

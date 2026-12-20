@@ -31,12 +31,14 @@ from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.entra_attributes import ENTRA_ATTRIBUTES
 from ardoq_sync.gcp_identity_attributes import GCP_IDENTITY_ATTRIBUTES
 from ardoq_sync.kubernetes_attributes import KUBERNETES_CLUSTER_ATTRIBUTES
+from ardoq_sync.oci_identity_attributes import OCI_IDENTITY_ATTRIBUTES
 from ardoq_sync.security_findings.catalog import ATTRIBUTES as SECURITY_FINDINGS_ATTRIBUTES
 from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_ARCHITECTURE_SCORECARD,
     FF_CONNECTOR_AWS_IAM,
     FF_CONNECTOR_ENTRA_ID,
     FF_CONNECTOR_GCP_IDENTITY,
+    FF_CONNECTOR_OCI_IDENTITY,
     FF_FEATURE_CLOUD_SECURITY_FINDINGS,
     FF_FEATURE_CMDB_FIRST,
     FF_FEATURE_DATA_ARCHITECTURE,
@@ -71,6 +73,7 @@ GATED_DEFAULTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     (FF_CONNECTOR_ARCHITECTURE_SCORECARD, SCORECARD_ATTRIBUTES),
     (FF_FEATURE_KUBERNETES_CLOUD_LINKS, KUBERNETES_CLUSTER_ATTRIBUTES),
     (FF_FEATURE_VMWARE_PLATFORM_PROPERTIES, VMWARE_PROPERTY_ATTRIBUTES),
+    (FF_CONNECTOR_OCI_IDENTITY, OCI_IDENTITY_ATTRIBUTES),
 )
 
 

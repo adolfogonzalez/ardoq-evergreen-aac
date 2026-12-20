@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 from _testsupport import ConfigSandbox, FakeFlags, make_node
 
 import ardoq_sync
-from ardoq_sync import default_registries
+from ardoq_sync import default_registries, oci_identity_attributes
 from ardoq_sync import gcp_identity_attributes as gcp_identity_names
 from ardoq_sync.architecture.ai_products import AI_PRODUCTS
 from ardoq_sync.architecture.ardoq_blueprint import (
@@ -81,6 +81,11 @@ from ardoq_sync.models import (
     TECHNOLOGY_STANDARD_TYPE,
     C4Level,
 )
+from ardoq_sync.oci_identity_attributes import (
+    OCI_IDENTITY_ATTRIBUTE_FIELDS,
+    OCI_IDENTITY_ATTRIBUTES,
+    OCI_IDENTITY_TYPE_NAMES,
+)
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.sync.field_model import workspace_fields
 from ardoq_sync.sync.gated_defaults import GATED_DEFAULTS, ardoq_settings, withheld_attributes
@@ -90,6 +95,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_AWS_IAM,
     FF_CONNECTOR_ENTRA_ID,
     FF_CONNECTOR_GCP_IDENTITY,
+    FF_CONNECTOR_OCI_IDENTITY,
     FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
     FF_FEATURE_SITE_ROTATION_ATTESTATION,
@@ -171,6 +177,17 @@ CLOSED: List[Tuple[str, str, int, Optional[str]]] = [
     (GCP_IDENTITY_SOURCE, gcp_identity_names.ACCOUNT_TYPE, 1, None),
     (GCP_IDENTITY_SOURCE, gcp_identity_names.EXTERNAL_ACCOUNT_TYPE, 1, None),
     (GCP_IDENTITY_SOURCE, gcp_identity_names.KEY_TYPE, 2, None),
+    (oci_identity_attributes.SOURCE, oci_identity_attributes.TENANCY_TYPE, 0, None),
+    *(
+        (oci_identity_attributes.SOURCE, name, 1, None)
+        for name in (
+            oci_identity_attributes.DOMAIN_TYPE,
+            oci_identity_attributes.USER_TYPE,
+            oci_identity_attributes.GROUP_TYPE,
+            oci_identity_attributes.DYNAMIC_GROUP_TYPE,
+            oci_identity_attributes.POLICY_TYPE,
+        )
+    ),
     *(
         (declared.source, item.record_type, item.depth, None)
         for declared in packaged_definitions()
@@ -471,6 +488,8 @@ class DefaultTypeRegistryTest(unittest.TestCase):
                 "ardoq_sync.aws_iam_attributes",
                 # Names only; it imports nothing (ADR 0055).
                 "ardoq_sync.gcp_identity_attributes",
+                # The Oracle Cloud identity fields and types, kept together (ADR 0056).
+                "ardoq_sync.oci_identity_attributes",
                 # What the cloud security findings give the model, as data (ADR 0048).
                 "ardoq_sync.security_findings.catalog",
                 "ardoq_sync.architecture.network_exposure_catalogue",
@@ -758,6 +777,7 @@ class ServiceNowProductsTest(unittest.TestCase):
                 "vmware",
                 "aws_identity",
                 "gcp_identity",
+                "oci_identity",
             },
         )
         shared: Set[str] = set()
@@ -766,20 +786,20 @@ class ServiceNowProductsTest(unittest.TestCase):
             self.assertIn(name, DEFAULT_ATTRIBUTE_REGISTRY)
             if len(owners) > 1:
                 shared.add(name)
-        # And what every identity source says alike is each one's (ADR 0054).
+        # And what every identity source says alike is each one's (ADR 0054, ADR 0056).
         # A field one of them never writes is not that one's: IAM has no state
         # that switches an identity off.
-        # Entra ID and Google Cloud write it (ADR 0055), so it too has two.
+        # Entra ID, Google Cloud (ADR 0055) and Oracle Cloud (ADR 0056) write it.
         both = set(SHARED_IDENTITY_FIELDS)
         self.assertEqual(shared, {"end_of_extended_support_date", "lifecycle_posture", *both})
         self.assertEqual(
             default_registries.PRODUCT_ATTRIBUTES["identity_enabled"],
-            ("identity", "gcp_identity"),
+            ("identity", "gcp_identity", "oci_identity"),
         )
         for name in both - {"identity_enabled"}:
             self.assertEqual(
                 default_registries.PRODUCT_ATTRIBUTES[name],
-                ("identity", "aws_identity", "gcp_identity"),
+                ("identity", "aws_identity", "gcp_identity", "oci_identity"),
             )
         for name, owners in default_registries.PRODUCT_ATTRIBUTES.items():
             self.assertEqual(name.startswith("vr_"), owners == ("vr",), name)
@@ -807,6 +827,7 @@ class ServiceNowProductsTest(unittest.TestCase):
                     *ENTRA_TYPE_NAMES,
                     *AWS_IAM_TYPE_NAMES,
                     *gcp_identity_names.GCP_IDENTITY_TYPE_NAMES,
+                    *OCI_IDENTITY_TYPE_NAMES,
                 ]
             ),
         )
@@ -1112,6 +1133,7 @@ class RotationFieldsFollowTheFlagTest(unittest.TestCase):
             FF_CONNECTOR_ENTRA_ID,
             FF_CONNECTOR_AWS_IAM,
             FF_CONNECTOR_GCP_IDENTITY,
+            FF_CONNECTOR_OCI_IDENTITY,
         )
         others = {flag: True for flag, _ in GATED_DEFAULTS if flag not in identity_sources}
         off = ardoq_settings(FakeFlags(**others), full)
@@ -1119,6 +1141,9 @@ class RotationFieldsFollowTheFlagTest(unittest.TestCase):
         self.assertEqual(set(off.attribute_registry.values()) & fields, set())
         only_entra = ardoq_settings(FakeFlags(**others, **{FF_CONNECTOR_ENTRA_ID: True}), full)
         self.assertEqual(owned(only_entra) - owned(off), fields)
+        oracle = set(OCI_IDENTITY_ATTRIBUTE_FIELDS.values())
+        self.assertEqual(set(off.attribute_registry.values()) & oracle, set())
+        self.assertIn((FF_CONNECTOR_OCI_IDENTITY, OCI_IDENTITY_ATTRIBUTES), GATED_DEFAULTS)
         self.assertEqual(owned(ardoq_settings(FakeFlags(), full)) & fields, set())
         on = ardoq_settings(FakeFlags(**{FF_CONNECTOR_ENTRA_ID: True}), full)
         self.assertLessEqual(fields, owned(on))

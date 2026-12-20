@@ -114,6 +114,7 @@ from ardoq_sync.identity_attributes import (
     SHARED_IDENTITY_FIELDS,
 )
 from ardoq_sync.kubernetes_attributes import KUBERNETES_USE_CASE, PRODUCT_KUBERNETES
+from ardoq_sync.oci_identity_attributes import OCI_IDENTITY_REPORT_NAMES, PRODUCT_OCI_IDENTITY
 from ardoq_sync.setting_parsers import WORKSPACE_ID_SETTINGS, WORKSPACE_SETTING_SOURCES
 from ardoq_sync.sync.field_model import workspace_fields
 from ardoq_sync.sync.mapper import MAPPER_FIELDS, OWNER_EMAIL_FIELD, SURVEY_ANSWER_FIELDS
@@ -284,6 +285,7 @@ class CatalogueTest(unittest.TestCase):
             "ardoq_sync.identity_attributes",
             "ardoq_sync.aws_iam_attributes",
             "ardoq_sync.gcp_identity_attributes",
+            "ardoq_sync.oci_identity_attributes",
             "ardoq_sync.kubernetes_attributes",
             "ardoq_sync.source_descriptors",
             "ardoq_sync.security_findings.catalog",
@@ -331,9 +333,9 @@ class RequirementTest(unittest.TestCase):
         for key in DEFAULT_TYPE_REGISTRY:
             self.assertTrue(any(key.startswith(f"{source}_") for source in sources), key)
 
-    def test_there_are_nineteen_reference_types_and_eleven_are_numeric(self) -> None:
-        self.assertEqual(len(REFERENCE_TYPES), 19)
-        self.assertEqual(sum(entry.numeric for entry in REFERENCE_TYPES), 11)
+    def test_there_are_twenty_reference_types_and_twelve_are_numeric(self) -> None:
+        self.assertEqual(len(REFERENCE_TYPES), 20)
+        self.assertEqual(sum(entry.numeric for entry in REFERENCE_TYPES), 12)
         every = {entry.key for entry in requirement_for("vmware").reference_types}
         self.assertEqual(every, {"contains", "connects"})
         intel = {"affects", "targets", "uses"}
@@ -358,6 +360,9 @@ class RequirementTest(unittest.TestCase):
             {entry.key for entry in with_google.reference_types},
             every | {"gcpIdentityResourceLink"},
         )
+        # And Oracle Cloud's only with its own (ADR 0056).
+        oracle = requirement_for("identity", ("oci_identity",)).reference_types
+        self.assertEqual({entry.key for entry in oracle}, every | {"ociIdentityResourceLink"})
 
     def test_every_type_and_field_is_a_value_of_the_default_registries(self) -> None:
         seen_types: Set[str] = set()
@@ -762,10 +767,15 @@ class ProductTest(unittest.TestCase):
         self.assertEqual(by_id["UC-17"].products, (PRODUCT_ROTATION,))
         self.assertEqual(by_id["UC-17"].reports, (ROTATION_REPORT,))
         # Any identity source lets the use case in, with the report that reads what
-        # they all say; each adds its own reports while it is on (ADR 0054).
+        # they all say; each adds its own reports while it is on (ADR 0054, ADR 0056).
         self.assertEqual(
             by_id[ENTRA_USE_CASE_ID].products,
-            (PRODUCT_IDENTITY, PRODUCT_AWS_IDENTITY, PRODUCT_GCP_IDENTITY),
+            (
+                PRODUCT_IDENTITY,
+                PRODUCT_AWS_IDENTITY,
+                PRODUCT_GCP_IDENTITY,
+                PRODUCT_OCI_IDENTITY,
+            ),
         )
         self.assertEqual(by_id[ENTRA_USE_CASE_ID].reports, IDENTITY_REPORTS[:1])
         gained = {use_case.id: use_case for use_case in use_cases_for((PRODUCT_IDENTITY,))}
@@ -833,6 +843,8 @@ class ProductTest(unittest.TestCase):
             PRODUCT_AWS_IDENTITY: [IDENTITY_REPORTS[0], *AWS_IAM_REPORT_NAMES],
             # And Google Cloud IAM's own (ADR 0055).
             PRODUCT_GCP_IDENTITY: [IDENTITY_REPORTS[0], *GCP_IDENTITY_REPORT_NAMES],
+            # And Oracle Cloud identity's own (ADR 0056).
+            PRODUCT_OCI_IDENTITY: [IDENTITY_REPORTS[0], *OCI_IDENTITY_REPORT_NAMES],
         }
         added_use_case = {
             PRODUCT_VR: "UC-16",
@@ -841,6 +853,7 @@ class ProductTest(unittest.TestCase):
             PRODUCT_IDENTITY: ENTRA_USE_CASE_ID,
             PRODUCT_AWS_IDENTITY: ENTRA_USE_CASE_ID,
             PRODUCT_GCP_IDENTITY: ENTRA_USE_CASE_ID,
+            PRODUCT_OCI_IDENTITY: ENTRA_USE_CASE_ID,
             PRODUCT_FINDINGS: "UC-20",
             PRODUCT_EXPOSURE: INTERNET_USE_CASE,
             PRODUCT_SCORECARD: "UC-22",
@@ -897,7 +910,13 @@ class ProductTest(unittest.TestCase):
                 self.assertEqual(INTERNET_USE_CASE in broadcasts, product == PRODUCT_EXPOSURE)
                 self.assertEqual(
                     ENTRA_USE_CASE_ID in broadcasts,
-                    product in (PRODUCT_IDENTITY, PRODUCT_AWS_IDENTITY, PRODUCT_GCP_IDENTITY),
+                    product
+                    in (
+                        PRODUCT_IDENTITY,
+                        PRODUCT_AWS_IDENTITY,
+                        PRODUCT_GCP_IDENTITY,
+                        PRODUCT_OCI_IDENTITY,
+                    ),
                 )
                 self.assertEqual("UC-20" in broadcasts, product == PRODUCT_FINDINGS)
 

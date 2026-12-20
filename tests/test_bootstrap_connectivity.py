@@ -50,6 +50,7 @@ class TestConnectivity(BootstrapCase):
         del document["ardoq"]["referenceTypes"]["kubernetesCloudLink"]
         del document["ardoq"]["referenceTypes"]["awsIamResourceLink"]
         del document["ardoq"]["referenceTypes"]["gcpIdentityResourceLink"]
+        del document["ardoq"]["referenceTypes"]["ociIdentityResourceLink"]
         for name in ("uat", "qa", "development"):
             del document["ardoq"]["environments"][name]
         opener = FakeOpener(context_response(EVERY_TYPE[:2]))

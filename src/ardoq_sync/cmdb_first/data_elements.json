@@ -1135,7 +1135,7 @@
     },
     {
       "element": "Application identity and access",
-      "about": "What Microsoft Entra ID says of an application's identity: who owns it, when its credentials lapse, what it may do, whether a Conditional Access policy covers it and when it last signed in (ADR 0047). The identity_ fields mean the same for every identity source: AWS IAM writes them for a role and a user, all but identity_enabled, which IAM has no fact for (ADR 0054). Google Cloud IAM writes them for a service account and its keys (ADR 0055).",
+      "about": "What Microsoft Entra ID says of an application's identity: who owns it, when its credentials lapse, what it may do, whether a Conditional Access policy covers it and when it last signed in (ADR 0047). The identity_ fields mean the same for every identity source: AWS IAM writes them for a role and a user, all but identity_enabled, which IAM has no fact for (ADR 0054). Google Cloud IAM writes them for a service account and its keys (ADR 0055). An Oracle Cloud user, group, dynamic group or policy carries the same fields wherever the meaning is the same (ADR 0056).",
       "home": "connector",
       "fields": [
         "entra_app_id",
@@ -1171,7 +1171,8 @@
       "enrichedBy": [
         "EntraID",
         "AwsIam",
-        "GCPIdentity"
+        "GCPIdentity",
+        "OCIIdentity"
       ]
     },
     {
@@ -1223,6 +1224,32 @@
       "enrichedBy": [
         "GCPIdentity",
         "GCP"
+      ]
+    },
+    {
+      "element": "Oracle Cloud identity and access",
+      "about": "What Oracle Cloud says of a tenancy's users, groups, dynamic groups and policies beyond the fields every identity source writes: a console user's second factor, how old a user's credentials are, a group's members, the resources a dynamic group's matching rule admits, whether the group is linked to them in the OCI workspace and which applications they belong to, and where a policy is attached (ADR 0056).",
+      "home": "connector",
+      "fields": [
+        "oci_identity_mfa",
+        "oci_identity_credential_rotation",
+        "oci_identity_oldest_credential",
+        "oci_identity_inactive_credentials",
+        "oci_identity_groups",
+        "oci_identity_member_count",
+        "oci_identity_matching_rule",
+        "oci_identity_rule_resolution",
+        "oci_identity_matched_resources",
+        "oci_identity_matched_count",
+        "oci_identity_resource_link_status",
+        "oci_identity_resource_applications",
+        "oci_identity_compartment",
+        "oci_identity_domain_type",
+        "oci_identity_domain_license",
+        "oci_identity_coverage"
+      ],
+      "enrichedBy": [
+        "OCIIdentity"
       ]
     },
     {

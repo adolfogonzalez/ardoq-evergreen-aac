@@ -23,6 +23,7 @@ from ardoq_sync.connectors.gcp import GCPConnector
 from ardoq_sync.connectors.oci import OCIConnector
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.sync.mapper import ArdoqModelMapper
 from ardoq_sync.sync.runtime_resources import resource_keys
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import FF_FEATURE_AWS_AI_DISCOVERY
@@ -1247,11 +1248,121 @@ class TestOCIConnector(ConfigSandbox):
             "o@example.com",
         )
 
-    def test_a_free_form_owner_is_left_to_the_free_form_tags(self):
+    def test_a_defined_owner_wins_over_a_free_form_one(self):
+        # Anyone who may update the resource can set a free-form tag; only who
+        # may use the namespace can set a defined one.
         defined = {"Governance": {"Owner": "defined@example.com"}}
-        self.assertIsNone(
-            self._owner(defined_tags=defined, freeform_tags={"Owner": "free@example.com"})
+        self.assertEqual(
+            self._owner(defined_tags=defined, freeform_tags={"Owner": "free@example.com"}),
+            "defined@example.com",
         )
+
+    def test_an_overruled_free_form_owner_is_not_kept(self):
+        # An owner is read from the first field that holds an address: a defined
+        # value that is none must not let the free-form tag answer after all.
+        resource = {
+            "identifier": "ocid1.bucket.oc1.eu.b1",
+            "resource_type": "Bucket",
+            "defined_tags": {"Governance": {"Owner": "Payments team"}},
+            "freeform_tags": {
+                "Owner": "free@example.com",
+                "OwnerEmail": "f@example.com",
+                "env": "p",
+            },
+        }
+        fields = by_depth(self._tree([resource]), 2)[0].extra_fields
+        self.assertEqual(fields["owner_email"], "Payments team")
+        self.assertEqual(fields["tags"], {"env": "p"})
+        flat = ArdoqModelMapper._flatten_extra_fields(fields)
+        self.assertIsNone(ArdoqModelMapper._resolve_owner_email(flat))
+
+    def test_a_free_form_owner_alone_is_left_to_the_free_form_tags(self):
+        for defined in (None, {}, {"Governance": {"Owner": ""}}, {"Governance": {"Team": "x"}}):
+            with self.subTest(defined=defined):
+                resource = {
+                    "identifier": "ocid1.bucket.oc1.eu.b1",
+                    "resource_type": "Bucket",
+                    "freeform_tags": {"Owner": "free@example.com"},
+                    "defined_tags": defined,
+                }
+                fields = by_depth(self._tree([resource]), 2)[0].extra_fields
+                self.assertNotIn("owner_email", fields)
+                self.assertEqual(fields["tags"], {"Owner": "free@example.com"})
+
+    def _dog_tag(self, **tags: Any) -> Any:
+        resource = {"identifier": "ocid1.bucket.oc1.eu.b1", "resource_type": "Bucket", **tags}
+        return by_depth(self._tree([resource]), 2)[0].extra_fields.get("dog_tag_apm")
+
+    def test_a_defined_dog_tag_wins_over_a_free_form_one(self):
+        found = self._dog_tag(
+            defined_tags={"Governance": {"dog-tag": "APM10001"}},
+            freeform_tags={"dog-tag": "APM99999"},
+        )
+        self.assertEqual(found, self._dog_tag(defined_tags={"Governance": {"dog-tag": "APM10001"}}))
+        self.assertNotEqual(found, self._dog_tag(freeform_tags={"dog-tag": "APM99999"}))
+
+    def test_a_free_form_dog_tag_fills_in_where_no_defined_tag_carries_one(self):
+        alone = self._dog_tag(freeform_tags={"dog-tag": "APM99999"})
+        self.assertIsNotNone(alone)
+        for defined in (None, {}, {"Governance": {"Owner": "o@example.com"}}):
+            with self.subTest(defined=defined):
+                self.assertEqual(
+                    self._dog_tag(defined_tags=defined, freeform_tags={"dog-tag": "APM99999"}),
+                    alone,
+                )
+
+    def test_an_empty_defined_dog_tag_does_not_silence_a_free_form_one(self):
+        alone = self._dog_tag(freeform_tags={"dog-tag": "APM99999"})
+        self.assertEqual(alone, "APM99999")
+        empties: List[object] = ["", "   ", None, [], {}]
+        for empty in empties:
+            with self.subTest(empty=empty):
+                found = self._dog_tag(
+                    defined_tags={"Governance": {"dog-tag": empty, "Owner": "o@example.com"}},
+                    freeform_tags={"dog-tag": "APM99999"},
+                )
+                self.assertEqual(found, alone)
+
+    def test_a_defined_dog_tag_of_delimiters_alone_does_not_silence_a_free_form_one(self):
+        alone = self._dog_tag(freeform_tags={"dog-tag": "APM99999"})
+        for nothing in (",", " ; ", "__", "|", [",", ";"]):
+            with self.subTest(nothing=nothing):
+                resource = {
+                    "identifier": "ocid1.bucket.oc1.eu.b1",
+                    "resource_type": "Bucket",
+                    "defined_tags": {"Governance": {"dog-tag": nothing}},
+                    "freeform_tags": {"dog-tag": "APM99999"},
+                }
+                fields = by_depth(self._tree([resource]), 2)[0].extra_fields
+                self.assertEqual(fields["dog_tag_apm"], alone)
+                self.assertEqual(fields["dog_tag_raw"], "APM99999")
+                self.assertNotIn("dog_tag_invalid", fields)
+        # A token that is no key is a token: the defined tag is still read alone.
+        self.assertIsNone(
+            self._dog_tag(
+                defined_tags={"Governance": {"dog-tag": "tbd"}},
+                freeform_tags={"dog-tag": "APM99999"},
+            )
+        )
+        # With no free-form dog-tag, the defined one is shown as it stands.
+        resource = {
+            "identifier": "ocid1.bucket.oc1.eu.b1",
+            "resource_type": "Bucket",
+            "defined_tags": {"Governance": {"dog-tag": ","}},
+            "freeform_tags": {"env": "p"},
+        }
+        fields = by_depth(self._tree([resource]), 2)[0].extra_fields
+        self.assertEqual((fields["dog_tag_raw"], fields["dog_tag_invalid"]), (",", [","]))
+
+    def test_defined_namespaces_are_read_in_the_order_the_service_gave_them(self):
+        resource = {
+            "identifier": "ocid1.bucket.oc1.eu.b1",
+            "resource_type": "Bucket",
+            "defined_tags": {"Zeta": {"dog-tag": "tbd-z"}, "Alpha": {"dog-tag": "tbd-a"}},
+            "freeform_tags": {"env": "p"},
+        }
+        fields = by_depth(self._tree([resource]), 2)[0].extra_fields
+        self.assertEqual(fields["dog_tag_raw"], "tbd-z, tbd-a")
 
     def test_the_first_namespace_by_name_names_the_owner(self):
         defined = {"Zeta": {"Owner": "z@example.com"}, "Alpha": {"Owner": "a@example.com"}}

@@ -63,6 +63,11 @@ from ardoq_sync.sync.manager_handoff import (
     SyncHandoffPublisher,
     SyncRunState,
 )
+from ardoq_sync.sync.oci_identity_links import (
+    OCI_IDENTITY_SOURCE,
+    OciIdentityLinks,
+    stamp_admitted_resources,
+)
 from ardoq_sync.sync.posture import SERVICENOW_SOURCE, ArchitectureRun, stamp_posture
 from ardoq_sync.sync.rotation_posture import ROTATION_INPUT, stamp_rotation_posture
 from ardoq_sync.sync.run_records import (
@@ -183,10 +188,12 @@ class TreeSyncRunner:
         # HCP Terraform goes after the providers: each resource it manages says
         # whether their inventories hold it (ADR 0042). Kubernetes too: a cluster
         # says which of their resources it runs on (ADR 0052), AWS IAM: a role
-        # says which of the AWS tree's resources run as it (ADR 0054), and Google
+        # says which of the AWS tree's resources run as it (ADR 0054), Google
         # Cloud identity: a service account says which of the Google Cloud tree's
-        # resources run as it (ADR 0055). The scorecards go last of all: they
-        # are read from every tree as it was pushed (ADR 0050).
+        # resources run as it (ADR 0055), and Oracle Cloud identity: a dynamic
+        # group says which of the OCI tree's resources it admits (ADR 0056). The
+        # scorecards go last of all: they are read from every tree as it was
+        # pushed (ADR 0050).
         ordered = sorted(
             self._state.connectors,
             key=lambda c: (
@@ -194,7 +201,8 @@ class TreeSyncRunner:
                 isinstance(c, ProductReferenceConnector),
                 isinstance(c, ArchitectureAsCodeConnector),
                 c.source_name == TERRAFORM_SOURCE,
-                c.source_name in (KUBERNETES_SOURCE, AWS_IAM_SOURCE, GCP_IDENTITY_SOURCE),
+                c.source_name
+                in (KUBERNETES_SOURCE, AWS_IAM_SOURCE, GCP_IDENTITY_SOURCE, OCI_IDENTITY_SOURCE),
                 c.source_name != SERVICENOW_SOURCE,
             ),
         )
@@ -263,6 +271,7 @@ class TreeSyncRunner:
             self._stamp_cloud_footing(connector.source_name, nodes)
             self._stamp_role_resources(connector.source_name, nodes)
             self._stamp_runner_links(connector.source_name, nodes)
+            self._stamp_admitted_resources(connector.source_name, nodes)
             self._stamp_exposure_criticality(connector.source_name, nodes)
             try:
                 self._push_tree(aligner, connector, nodes)
@@ -471,6 +480,20 @@ class TreeSyncRunner:
                 "running as them.",
                 source,
                 linked,
+            )
+
+    def _stamp_admitted_resources(self, source: str, nodes: Sequence[ResourceNode]) -> None:
+        """Says on each Oracle Cloud dynamic group which of this run's OCI resources
+        it admits. Before the Bronze copy, as the code coverage is."""
+        linked = stamp_admitted_resources(
+            source,
+            nodes,
+            self._state.pushed_trees,
+            self._state.settings.oci_identity_resource_reference_type is not None,
+        )
+        if linked:
+            self._state.log.info(
+                "[%s] %d dynamic groups admit resources of this run's OCI tree.", source, linked
             )
 
     def _stamp_cloud_footing(self, source: str, nodes: Sequence[ResourceNode]) -> None:
@@ -1120,6 +1143,12 @@ class TreeSyncRunner:
     def reconcile_gcp_identity_links(self) -> None:
         """Links Google Cloud service accounts to the resources that run as them."""
         self._state.unresolved_links += GcpIdentityLinks(self._link_reconciler()).reconcile(
+            self._state.pushed_trees
+        )
+
+    def reconcile_oci_identity_links(self) -> None:
+        """Links Oracle Cloud dynamic groups to the resources they admit."""
+        self._state.unresolved_links += OciIdentityLinks(self._link_reconciler()).reconcile(
             self._state.pushed_trees
         )
 

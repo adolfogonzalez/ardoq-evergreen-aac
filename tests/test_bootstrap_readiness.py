@@ -82,6 +82,7 @@ REFERENCE_TYPES: List[Dict[str, Any]] = [
     {"type": 16, "name": "Runs On"},
     {"type": 17, "name": "Is Identity Of"},
     {"type": 18, "name": "Is The Identity Of"},
+    {"type": 19, "name": "Admits"},
 ]
 DISCOVERED_REFERENCE_TYPES = {
     "contains": "Contains",
@@ -103,6 +104,7 @@ DISCOVERED_REFERENCE_TYPES = {
     "kubernetesCloudLink": 16,
     "awsIamResourceLink": 17,
     "gcpIdentityResourceLink": 18,
+    "ociIdentityResourceLink": 19,
 }
 
 
@@ -753,7 +755,12 @@ class TestConnectivityParity(BootstrapCase):
         self.assertEqual(set(artefacts._TERRAFORM_TYPES), keys_of(("terraform_cloud",)))
         self.assertEqual(set(artefacts._KUBERNETES_TYPES), keys_of(("kubernetes",)))
         self.assertEqual(
-            set(artefacts._AWS_IAM_TYPES + artefacts._GCP_IDENTITY_TYPES), keys_of(("identity",))
+            set(
+                artefacts._AWS_IAM_TYPES
+                + artefacts._GCP_IDENTITY_TYPES
+                + artefacts._OCI_IDENTITY_TYPES
+            ),
+            keys_of(("identity",)),
         )
         every = (
             artefacts._EVERY_WORKSPACE_TYPES
@@ -765,6 +772,7 @@ class TestConnectivityParity(BootstrapCase):
             + artefacts._KUBERNETES_TYPES
             + artefacts._AWS_IAM_TYPES
             + artefacts._GCP_IDENTITY_TYPES
+            + artefacts._OCI_IDENTITY_TYPES
         )
         self.assertEqual(sorted(every), sorted(REFERENCE_TYPE_KEYS))
         self.assertEqual(artefacts._DEFAULT_REFERENCE_NAMES, ardoq_blueprint._DEFAULT_NAMES)

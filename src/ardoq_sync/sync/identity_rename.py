@@ -1,4 +1,4 @@
-"""Keeps a person's Ardoq component when the name it is shown under changes (ADR 0058).
+"""Keeps a person's Ardoq component when the name it is shown under changes (ADR 0056).
 
 The tree is upserted by ``(rootWorkspace, name)``, so a node pushed under a new
 name would make a new component and leave the old one to age out as an orphan,

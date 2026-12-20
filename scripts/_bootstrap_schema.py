@@ -281,6 +281,7 @@ _DEDICATED_LINK_TYPES = (
     "kubernetesCloudLink",
     "awsIamResourceLink",
     "gcpIdentityResourceLink",
+    "ociIdentityResourceLink",
 )
 
 

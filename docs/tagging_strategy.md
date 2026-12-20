@@ -33,7 +33,7 @@ onto what they deploy. The keys are never invented in a cloud account.
 | Tag | Required | Value | What reads it |
 | :--- | :--- | :--- | :--- |
 | `dog-tag` | Yes, on every resource a team deploys | One `APM` key, and the `TRMP` keys of the products the resource runs | Every connector. Stamped as `dog_tag_apm`, `dog_tag_trmp` and their `_all` lists; mapped to `Dog_Tag_APM` and `Dog_Tag_TRMP` in Ardoq; joins the resource to its application in the canonical model. |
-| `Owner` | Yes on Azure, AWS and OCI; not possible on GCP | The accountable person's or team's email address | The owner of the resource in Ardoq and in the canonical model, when no earlier source names one. On OCI a defined tag named `Owner` is read when no free-form tag names one. Read from a tag named exactly `Owner` or `owner_email`. |
+| `Owner` | Yes on Azure, AWS and OCI; not possible on GCP | The accountable person's or team's email address | The owner of the resource in Ardoq and in the canonical model, when no earlier source names one. On OCI a defined tag named `Owner` is read before a free-form one, which answers only where no defined tag names an owner (ADR 0056). Read from a tag named exactly `Owner` or `owner_email`. |
 | `Application` | Recommended | The application's name, for people reading the console | Kept with the resource's tags. Not mapped to a field: the name comes from the Business Application. |
 | `Environment` | Recommended | `prod`, `test` or `dev` | Kept with the resource's tags. Not mapped to a field. |
 
@@ -69,7 +69,7 @@ differently.
 | Azure | Resource tags | `dog-tag` = `APM10001, TRMP20001` | Tags are not inherited from the resource group; tag each resource, or assign a policy that copies the tag down. |
 | AWS | Resource tags | `dog-tag` = `APM10001 TRMP20001` | A tag value may hold no comma: separate the keys with a space. Tag the CloudFormation stack and its resources inherit the tags; the stack name is read from `aws:cloudformation:stack-name` and each resource is linked to its stack. |
 | GCP | Labels | `dog-tag` = `apm10001__trmp20001` | A label holds only lowercase letters, digits, hyphens and underscores, so the keys are lowercase and joined by a double underscore. A label cannot hold an email address, so GCP carries no `Owner`; the owner comes from the application. |
-| OCI | Free-form tags, or a defined tag in any namespace | `dog-tag` = `APM10001, TRMP20001` | A tag default on a compartment can apply the tag to everything created in it. |
+| OCI | A defined tag in any namespace; free-form tags where no defined tag carries a dog-tag | `dog-tag` = `APM10001, TRMP20001` | A tag default on a compartment can apply the tag to everything created in it. A defined tag is set only by who may use its namespace, so where both kinds carry a dog-tag the defined one is read alone (ADR 0056). |
 | VMware vSphere | vSphere tags on the virtual machine | A tag named after the key in a category named `dog-tag` | The account needs the tagging privilege; without it the inventory syncs with no tags. |
 | Ansible AWX | Host variables | `dog_tag: APM10001, TRMP20001` | A variable name may hold no hyphen: use `dog_tag`. |
 | GitHub | Repository topics, or a custom property | The topics `dog-tag-apm10001` and `dog-tag-trmp20001` | A topic holds only lowercase letters, digits and hyphens, and one key. |
@@ -81,6 +81,7 @@ differently.
 | Microsoft Entra ID | An app registration's or a service principal's tags | The tags `dog-tag-apm10001` and `dog-tag-trmp20001` | A tag holds no space, and one key. A service principal with no such tag takes its app registration's. |
 | AWS IAM | A role's or a user's tags | `dog-tag` = `APM10001, TRMP20001` | Read as a cloud's tags are. A role AWS manages and the root user are not the account's to tag and are not asked for one. |
 | Google Cloud identity | A service account's description, or a Resource Manager tag bound to it | The word `dog-tag-apm10001` in the description; the tag `dog-tag` = `APM10001` | A service account has no labels. One that states no dog-tag takes the dog-tag of the resources that run as it, read in the order of their names, then a tag it inherits; where those resources name several applications it says `Owned by several applications` and takes the first of their keys in order. A key takes its account's. |
+| Oracle Cloud identity | A user's, group's, dynamic group's or policy's free-form tags, or its defined tags of any namespace | `dog-tag` = `APM10001, TRMP20001`; `Owner` or `owner_email` | Read as an OCI resource's tags are: a defined tag before a free-form one, for the owner and for the dog-tag (ADR 0056). A dog-tag or an owner tag makes the identity `Owned`; the owner's address is not kept. Only a dynamic group is judged for its dog-tag, since it is a workload's identity. |
 | Architecture as code | The manifest | The element's dog-tag | Declared, never discovered. |
 
 ## 4. What the key gives a resource
@@ -133,8 +134,13 @@ without the tag is the deny statement above.
 
 On OCI a required tag is a defined tag, in a namespace. The sync reads the
 dog-tag from a defined tag in any namespace, and the owner from a defined tag
-named `Owner` when no free-form tag names one, so a compartment that requires
-both needs no free-form copy.
+named `Owner`, so a compartment that requires both needs no free-form copy.
+Where a defined tag and a free-form tag both state the owner or the dog-tag,
+the defined one is read and the free-form one is not: anyone who may update a
+resource can set a free-form tag, and only who may use the namespace a defined
+one. A free-form tag still answers where no defined tag speaks. The OCI source
+and the Oracle Cloud identity source read their tags by this one rule
+(`src/ardoq_sync/connectors/oci_tags.py`).
 
 Enforce after the keys are issued and the deployment templates carry them:
 the control stops a deployment, and a team with no key to write is stopped

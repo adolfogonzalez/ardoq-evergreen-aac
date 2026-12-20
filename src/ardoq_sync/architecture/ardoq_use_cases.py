@@ -72,6 +72,14 @@ from ardoq_sync.kubernetes_attributes import (
     KUBERNETES_VIEWPOINTS,
     PRODUCT_KUBERNETES,
 )
+from ardoq_sync.oci_identity_attributes import (
+    OCI_IDENTITY_BROADCASTS,
+    OCI_IDENTITY_GAIN,
+    OCI_IDENTITY_REPORTS,
+    OCI_IDENTITY_VIEWPOINTS,
+    OCI_IDENTITY_WIDGETS,
+    PRODUCT_OCI_IDENTITY,
+)
 from ardoq_sync.vmware_property_fields import (
     PRODUCT_VMWARE_PLATFORM,
     VMWARE_PLATFORM_BROADCASTS,
@@ -112,8 +120,10 @@ VMWARE_PLATFORM = PRODUCT_VMWARE_PLATFORM
 # identity use case and the fields that mean the same with Entra ID, so what
 # reads those fields is wanted with either on.
 GCP_IDENTITY = PRODUCT_GCP_IDENTITY
+# And Oracle Cloud identity, by its source's flag (ADR 0056).
+OCI_IDENTITY = PRODUCT_OCI_IDENTITY
 # Every identity source: what all of them say alike is wanted by any of them.
-IDENTITY_SOURCES: Tuple[str, ...] = (IDENTITY, AWS_IDENTITY, GCP_IDENTITY)
+IDENTITY_SOURCES: Tuple[str, ...] = (IDENTITY, AWS_IDENTITY, GCP_IDENTITY, OCI_IDENTITY)
 SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     HAM,
     SAM,
@@ -130,6 +140,7 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     VMWARE_PLATFORM,
     AWS_IDENTITY,
     GCP_IDENTITY,
+    OCI_IDENTITY,
 )
 
 # Answered by people in Ardoq surveys; the sync never writes them.
@@ -389,6 +400,8 @@ REPORTS: Tuple[Report, ...] = (
         Report(*row, (GCP_IDENTITY,), GCP_IDENTITY_REPORT_SCOPES.get(row[0], ()))
         for row in GCP_IDENTITY_REPORTS
     ),
+    # What Oracle Cloud alone says of its identities (ADR 0056).
+    *(Report(*row, (OCI_IDENTITY,)) for row in OCI_IDENTITY_REPORTS),
     *(Report(*row, (SCORECARD,)) for row in scorecards.REPORTS),
     # Each cluster's flavour, versions and cloud footing (ADR 0052).
     *(Report(*row, (KUBERNETES,)) for row in KUBERNETES_REPORTS),
@@ -625,8 +638,8 @@ USE_CASES: Tuple[UseCase, ...] = (
         business.REPORT_NAMES[1:],
     ),
     # Who owns each application identity, when its credentials lapse and what
-    # it may do (ADR 0047), for every identity source that is on (ADR 0054): each
-    # adds its own reports below, where the use cases gain.
+    # it may do (ADR 0047), for every identity source that is on (ADR 0054,
+    # ADR 0055, ADR 0056): each adds its own reports below, where the use cases gain.
     _use_case(*ENTRA_USE_CASE, products=IDENTITY_SOURCES),
     # What each cloud's own security service found wrong with a resource, by the
     # application the resource runs (ADR 0048): a report for each cloud workspace.
@@ -822,6 +835,7 @@ BROADCASTS: Tuple[Broadcast, ...] = (
     *(Broadcast(*row) for row in ENTRA_BROADCASTS),
     *(Broadcast(*row) for row in AWS_IAM_BROADCASTS),
     *(Broadcast(*row, (GCP_IDENTITY,)) for row in GCP_IDENTITY_BROADCASTS),
+    *(Broadcast(*row) for row in OCI_IDENTITY_BROADCASTS),
     *(
         Broadcast(name, security_findings.USE_CASE, workspace, field, operator, value, cadence)
         for name, workspace, field, operator, value, cadence in security_findings.BROADCASTS
@@ -928,6 +942,7 @@ VIEWPOINTS: Tuple[Viewpoint, ...] = (
     *(Viewpoint(*row, (AWS_IDENTITY,)) for row in AWS_IAM_VIEWPOINTS),
     # A project's service accounts, their keys and whom each may act as (ADR 0055).
     *(Viewpoint(*row, (GCP_IDENTITY,)) for row in GCP_IDENTITY_VIEWPOINTS),
+    *(Viewpoint(*row, (OCI_IDENTITY,)) for row in OCI_IDENTITY_VIEWPOINTS),
     *(
         Viewpoint(v.name, scorecards.USE_CASE_ID, *v[1:], (SCORECARD,))
         for v in scorecards.VIEWPOINTS
@@ -1039,6 +1054,7 @@ _DASHBOARDS: Tuple[Dashboard, ...] = (
             *(Widget(*row) for row in ENTRA_WIDGETS),
             *(Widget(*row) for row in GCP_IDENTITY_WIDGETS),
             *(Widget(*row) for row in AWS_IAM_WIDGETS),
+            *(Widget(*row) for row in OCI_IDENTITY_WIDGETS),
             *(Widget(*widget) for widget in security_findings.WIDGETS),
             *(Widget(*widget) for widget in exposure.SECURITY_WIDGETS),
             *(Widget(*row) for row in VMWARE_SECURITY_WIDGETS),
@@ -1112,6 +1128,8 @@ _GAINS: Tuple[Tuple[str, str, Tuple[str, ...], Tuple[str, ...], Tuple[str, ...]]
         GCP_IDENTITY_REPORT_NAMES,
         GCP_IDENTITY_USE_CASE_FIELDS,
     ),
+    # The identity use case gains Oracle Cloud's reports (ADR 0056).
+    OCI_IDENTITY_GAIN,
 )
 
 

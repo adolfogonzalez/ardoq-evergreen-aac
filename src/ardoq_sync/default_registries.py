@@ -72,6 +72,12 @@ from ardoq_sync.gcp_identity_attributes import (
 )
 from ardoq_sync.identity_attributes import PRODUCT_IDENTITY, SHARED_IDENTITY_FIELDS
 from ardoq_sync.kubernetes_attributes import KUBERNETES_ATTRIBUTE_FIELDS, PRODUCT_KUBERNETES
+from ardoq_sync.oci_identity_attributes import (
+    OCI_IDENTITY_ATTRIBUTE_FIELDS,
+    OCI_IDENTITY_TYPE_NAMES,
+    OCI_IDENTITY_TYPES,
+    PRODUCT_OCI_IDENTITY,
+)
 from ardoq_sync.vmware_property_fields import PRODUCT_VMWARE_PLATFORM, VMWARE_PROPERTY_FIELDS
 
 INFRASTRUCTURE_CI = "Infrastructure CI"
@@ -304,6 +310,8 @@ DEFAULT_TYPE_REGISTRY: Dict[str, str] = {
     **_AWS_IAM,
     # Google Cloud IAM: a project, its service accounts and their keys (ADR 0055).
     **GCP_IDENTITY_TYPES,
+    # The identities and policies of an Oracle Cloud tenancy (ADR 0056).
+    **OCI_IDENTITY_TYPES,
     **_PRODUCT_REFERENCE,
     **_DECLARED,
     # A cloud's open security finding, under its resource (ADR 0048).
@@ -379,6 +387,8 @@ DOG_TAGGED_TYPES: Mapping[str, FrozenSet[str]] = {
     "AwsIam": frozenset(),
     # A service account names its application; its keys take the tag.
     GCP_IDENTITY_SOURCE: frozenset({GCP_ACCOUNT_TYPE}),
+    # A dynamic group is what a workload signs in as, so it names its application.
+    "OCIIdentity": frozenset({"OciDynamicGroup"}),
     "Databricks": frozenset(),
     "Kubernetes": frozenset(
         {
@@ -569,6 +579,7 @@ PRODUCT_DATA = DATA_PRODUCT
 # A cluster's flavour and cloud footing (ADR 0052) is switched on like a product
 # too.
 # So are vCenter's platform properties (ADR 0053).
+# And so is Oracle Cloud identity (ADR 0056), by its source's flag.
 SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     PRODUCT_HAM,
     PRODUCT_SAM,
@@ -585,6 +596,7 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     PRODUCT_VMWARE_PLATFORM,
     PRODUCT_AWS_IDENTITY,
     PRODUCT_GCP_IDENTITY,
+    PRODUCT_OCI_IDENTITY,
 )
 
 _HAM_ATTRIBUTES: Dict[str, str] = {
@@ -687,6 +699,7 @@ PRODUCT_ATTRIBUTES: Mapping[str, Tuple[str, ...]] = {
                 (PRODUCT_IDENTITY, ENTRA_ATTRIBUTE_FIELDS),
                 (PRODUCT_AWS_IDENTITY, AWS_IAM_ATTRIBUTE_FIELDS),
                 (PRODUCT_GCP_IDENTITY, GCP_IDENTITY_NODE_ATTRIBUTES),
+                (PRODUCT_OCI_IDENTITY, SHARED_IDENTITY_FIELDS),
             )
             if name in written
         )
@@ -696,6 +709,7 @@ PRODUCT_ATTRIBUTES: Mapping[str, Tuple[str, ...]] = {
     **{name: (PRODUCT_EXPOSURE,) for name in NETWORK_EXPOSURE_ATTRIBUTES},
     **{name: (PRODUCT_KUBERNETES,) for name in KUBERNETES_ATTRIBUTE_FIELDS},
     **{name: (PRODUCT_VMWARE_PLATFORM,) for name in VMWARE_PROPERTY_FIELDS},
+    **{name: (PRODUCT_OCI_IDENTITY,) for name in OCI_IDENTITY_ATTRIBUTE_FIELDS},
 }
 # The component types only a product's records take.
 PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
@@ -715,6 +729,7 @@ PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
     # The account is an identity tenant, the type an Entra tenant takes.
     PRODUCT_AWS_IDENTITY: AWS_IAM_TYPE_NAMES,
     PRODUCT_GCP_IDENTITY: GCP_IDENTITY_TYPE_NAMES,
+    PRODUCT_OCI_IDENTITY: OCI_IDENTITY_TYPE_NAMES,
 }
 # The attributes only one source carries, where that source is switched on as a
 # product: with it off, no workspace needs their fields.
@@ -836,6 +851,7 @@ DEFAULT_ATTRIBUTE_REGISTRY: Dict[str, str] = {
     **AWS_IAM_ATTRIBUTE_FIELDS,
     **AWS_RUNS_AS_FIELDS,
     **GCP_IDENTITY_ATTRIBUTE_FIELDS,
+    **OCI_IDENTITY_ATTRIBUTE_FIELDS,
     **_security_findings.ATTRIBUTE_REGISTRY,
     **NETWORK_EXPOSURE_FIELDS,
     **SCORECARD_ATTRIBUTES,

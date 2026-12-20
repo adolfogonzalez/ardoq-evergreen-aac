@@ -1,4 +1,4 @@
-"""A kind of component a source could not list this run (ADR 0058): what was read
+"""A kind of component a source could not list this run (ADR 0056): what was read
 is published; the last whole read of the kind, of any size, is carried forward
 whole and says since when it was not read; a kind whose last read is lost is
 spared and marked in Ardoq and kept in Bronze and the canonical model; and the

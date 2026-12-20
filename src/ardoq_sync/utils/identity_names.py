@@ -1,4 +1,4 @@
-"""The name an identity source gives the component of a person (ADR 0058).
+"""The name an identity source gives the component of a person (ADR 0056).
 
 Every identity source shows a person's component under the name its cloud
 shows: for a sign-in name that is a mail address, what stands before the ``@``,

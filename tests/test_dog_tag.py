@@ -76,6 +76,16 @@ class TestParse(unittest.TestCase):
         self.assertEqual((tag.apm, tag.trmp), ((), ()))
         self.assertTrue(tag.present)
 
+    def test_a_tag_of_delimiters_alone_names_no_token(self) -> None:
+        for nothing in ("", "   ", ",", " ; ", "__", "|", [",", ";"], None):
+            with self.subTest(nothing=nothing):
+                self.assertFalse(dog_tag.names_a_token({"dog-tag": nothing}))
+        for something in ("APM12345", "tbd", ", tbd", ["", "x"]):
+            with self.subTest(something=something):
+                self.assertTrue(dog_tag.names_a_token({"dog-tag": something}))
+        self.assertTrue(dog_tag.names_a_token({"dog-tag": ","}, {"dog-tag": "x"}))
+        self.assertFalse(dog_tag.names_a_token({"env": "x"}, "text", None))
+
     def test_no_value_is_no_tag(self) -> None:
         self.assertFalse(parse_dog_tag([]).present)
         self.assertFalse(parse_dog_tag(["", "  ", None]).present)

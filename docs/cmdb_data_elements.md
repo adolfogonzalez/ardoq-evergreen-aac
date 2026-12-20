@@ -13,7 +13,7 @@ fails when this page is not what the map gives. To change where an element
 lives, edit the map, then run
 `python -m ardoq_sync.cmdb_first.page docs/cmdb_data_elements.md`.
 
-The map describes 63 data elements: 37 at home in the CMDB, 13 that only a connector reads, and 13 the sync works out from what it read.
+The map describes 64 data elements: 37 at home in the CMDB, 14 that only a connector reads, and 13 the sync works out from what it read.
 
 ## How to read the table
 
@@ -84,9 +84,10 @@ The map describes 63 data elements: 37 at home in the CMDB, 13 that only a conne
 | Value stream stage | CMDB | - | `u_cmdb_ci_value_stream_stage.correlation_id`, `u_cmdb_ci_value_stream_stage.u_value_stream`, `u_cmdb_ci_value_stream_stage.u_sequence`, `u_cmdb_ci_value_stream_stage.u_execution_type`, `u_cmdb_ci_value_stream_stage.u_participating_entities` | - |
 | Business architecture counts | Worked out by the sync | - | - | - |
 | Kubernetes cloud links | Worked out by the sync | - | - | - |
-| Application identity and access | Connector only | - | - | EntraID, AwsIam, GCPIdentity |
+| Application identity and access | Connector only | - | - | EntraID, AwsIam, GCPIdentity, OCIIdentity |
 | AWS identity and access | Connector only | - | - | AwsIam, AWS |
 | Google Cloud service account | Connector only | - | - | GCPIdentity, GCP |
+| Oracle Cloud identity and access | Connector only | - | - | OCIIdentity |
 | Network exposure | Worked out by the sync | - | - | - |
 | Architecture scorecard | Worked out by the sync | - | - | - |
 | Architecture scorecard finding | Worked out by the sync | - | - | - |
@@ -150,9 +151,10 @@ The map describes 63 data elements: 37 at home in the CMDB, 13 that only a conne
 - **Value stream stage:** One step of a value stream: its number, its stream, its place in the order and who carries it out (ADR 0046). The table is the default of SERVICENOW_BA_STAGE_TABLE.
 - **Business architecture counts:** What the sync counts from the capabilities, streams and stages it read: a capability's level, its applications, stages and streams, and the stages and capabilities of a stream or stage.
 - **Kubernetes cloud links:** Whether the cloud inventory of the same run holds the instances a Kubernetes cluster's nodes are and confirms the managed cluster they belong to (Linked, Partly linked, Linked on the nodes' word, Not confirmed, Found, no reference type, Not in inventory or Provider not read this run), on how many of its nodes, and the confirmed managed cluster's name (ADR 0052).
-- **Application identity and access:** What Microsoft Entra ID says of an application's identity: who owns it, when its credentials lapse, what it may do, whether a Conditional Access policy covers it and when it last signed in (ADR 0047). The identity_ fields mean the same for every identity source: AWS IAM writes them for a role and a user, all but identity_enabled, which IAM has no fact for (ADR 0054). Google Cloud IAM writes them for a service account and its keys (ADR 0055).
+- **Application identity and access:** What Microsoft Entra ID says of an application's identity: who owns it, when its credentials lapse, what it may do, whether a Conditional Access policy covers it and when it last signed in (ADR 0047). The identity_ fields mean the same for every identity source: AWS IAM writes them for a role and a user, all but identity_enabled, which IAM has no fact for (ADR 0054). Google Cloud IAM writes them for a service account and its keys (ADR 0055). An Oracle Cloud user, group, dynamic group or policy carries the same fields wherever the meaning is the same (ADR 0056).
 - **AWS identity and access:** What only AWS IAM says of a role, a user and the root user: who may assume a role and which workloads run as it, whether this run's AWS inventory holds resources that run as it and whose applications they are, whether a user signs in to the console with MFA and how many of its credentials lie unused; and, on an AWS function, cluster or instance, the role or instance profile it runs as, or Not reported where that was not read (ADR 0054).
 - **Google Cloud service account:** What only Google Cloud says of a service account: the account each resource runs as, a cluster's workload identity pool, whether a default account still holds Editor or Owner, whether everyone may act as it (it says nothing of another role everyone may hold on its policy), the age, algorithm and origin of its user-managed keys, who may act as it, whom it may act as, what runs as it and whether it is linked to those resources (ADR 0055).
+- **Oracle Cloud identity and access:** What Oracle Cloud says of a tenancy's users, groups, dynamic groups and policies beyond the fields every identity source writes: a console user's second factor, how old a user's credentials are, a group's members, the resources a dynamic group's matching rule admits, whether the group is linked to them in the OCI workspace and which applications they belong to, and where a policy is attached (ADR 0056).
 - **Network exposure:** Whether the internet reaches a cloud resource, through what and on which ports, as the sync works it out from the cloud inventories, with the worst answer for the resource's application and the business criticality that application's CMDB record states in the same run (ADR 0049).
 - **Architecture scorecard:** An application's scores against the Well-Architected pillars and the cyber resiliency objectives, worked out from the fields its resources carry (ADR 0050).
 - **Architecture scorecard finding:** A scoring rule an application fails: the rule, how many resources fail it and what to change (ADR 0050).

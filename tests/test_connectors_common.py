@@ -31,6 +31,7 @@ from ardoq_sync.connectors.jira import JiraConnector
 from ardoq_sync.connectors.kubernetes import KubernetesConnector
 from ardoq_sync.connectors.lucidchart import LucidchartConnector
 from ardoq_sync.connectors.oci import OCIConnector
+from ardoq_sync.connectors.oci_identity import OciIdentityConnector
 from ardoq_sync.connectors.product_reference import ProductReferenceConnector
 from ardoq_sync.connectors.servicenow import ServiceNowConnector
 from ardoq_sync.connectors.vmware import VMwareConnector
@@ -62,6 +63,7 @@ CONNECTOR_CLASSES: List[Type[SourceConnector]] = [
     AwsIamConnector,
     ArchitectureScorecardConnector,
     GcpIdentityConnector,
+    OciIdentityConnector,
 ]
 
 
@@ -88,7 +90,7 @@ class TestConnectorRegistry(unittest.TestCase):
                 ):
                     discovered.append(obj)
         self.assertEqual(set(discovered), set(CONNECTOR_CLASSES))
-        self.assertEqual(len(CONNECTOR_CLASSES), 23)
+        self.assertEqual(len(CONNECTOR_CLASSES), 24)
 
     def test_all_connectors_are_concrete(self):
         # SyncManager instantiates these during discovery; an unimplemented

@@ -35,6 +35,7 @@ from ardoq_sync.default_registries import SERVICENOW_PRODUCTS
 from ardoq_sync.setting_parsers import parse_report_names
 
 blueprint_script = importlib.import_module("_bootstrap_blueprint")
+fields_script = importlib.import_module("_bootstrap_fields")
 
 BLUEPRINT = ".bootstrap/ardoq-use-case-blueprint.json"
 GUIDE = ".bootstrap/ardoq-use-case-setup-guide.md"
@@ -235,6 +236,7 @@ class TestReadinessParameters(BootstrapCase):
                     "vmware",
                     "aws_identity",
                     "gcp_identity",
+                    "oci_identity",
                     "ham",
                 ]
             },
@@ -243,6 +245,16 @@ class TestReadinessParameters(BootstrapCase):
             with self.subTest(readiness=readiness):
                 with self.assertRaises(bootstrap.ParameterError):
                     self.validated(with_readiness(**readiness))
+
+    def test_every_product_may_be_named_at_once_and_no_more(self) -> None:
+        everything = list(SERVICENOW_PRODUCTS)
+        self.assertEqual(len(everything), 16)
+        self.assertEqual(fields_script.MAX_SERVICENOW_PRODUCTS, len(everything))
+        parameters = self.validated(with_readiness(servicenowProducts=everything))
+        self.assertEqual(blueprint_script.servicenow_products(parameters), SERVICENOW_PRODUCTS)
+        with self.assertRaises(bootstrap.ParameterError) as refused:
+            self.validated(with_readiness(servicenowProducts=[*everything, everything[0]]))
+        self.assertIn("at most 16 items", str(refused.exception))
 
     def test_the_parameter_file_names_override_the_blueprint(self) -> None:
         parameters = self.validated(with_readiness(workspaceNames={"aws": "Amazon"}))

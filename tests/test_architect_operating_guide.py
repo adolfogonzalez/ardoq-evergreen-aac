@@ -160,7 +160,7 @@ class WorkspacesAndEnvironmentsTest(unittest.TestCase):
         connectors = [
             value for name, value in vars(feature_flags).items() if name.startswith("FF_CONNECTOR_")
         ]
-        self.assertEqual(len(connectors), 24)
+        self.assertEqual(len(connectors), 25)
         for flag in (*connectors, *LINK_FLAGS, *SYNC_FLAGS):
             with self.subTest(flag=flag):
                 self.assertIn(f"`{flag}`", guide())
@@ -287,7 +287,7 @@ class SyncRulesTest(unittest.TestCase):
 
     def test_every_managed_reference_type_has_its_row(self) -> None:
         managed = sorted(name for name in SETTING_NAMES if name.endswith("_REFERENCE_TYPE"))
-        self.assertEqual(len(managed), 11)
+        self.assertEqual(len(managed), 12)
         case = section(guide(), "#### Case 4: deleting a synced component or a managed")
         for name in managed:
             with self.subTest(reference_type=name):
