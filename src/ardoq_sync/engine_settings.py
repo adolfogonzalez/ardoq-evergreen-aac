@@ -16,6 +16,14 @@ from dataclasses import dataclass, field, fields
 from types import MappingProxyType
 from typing import Any, ClassVar, Dict, FrozenSet, List, Mapping, Optional, Set, Tuple, TypeGuard
 
+from ardoq_sync.architecture.cloud_network_catalogue import (
+    NETWORK_REFERENCE_SETTINGS,
+    REFERENCE_ATTACHED_TO,
+    REFERENCE_GOVERNED_BY,
+    REFERENCE_LOCATED_IN,
+    REFERENCE_PEERS_WITH,
+    REFERENCE_ROUTES_THROUGH,
+)
 from ardoq_sync.canonical.layout import EXECUTION_SYNC, CanonicalSchemas
 from ardoq_sync.entrio.settings import EntrioEnrichmentSettings, entrio_enrichment_settings
 from ardoq_sync.intel.gti import DEFAULT_REQUEST_BUDGET as DEFAULT_GTI_REQUEST_BUDGET
@@ -240,6 +248,13 @@ class EngineSettings:
     ardoq_reference_type_conforms_to: Optional[ReferenceType] = None
     calm_reference_type_uses: ReferenceType = DEFAULT_REF_TYPE_USES
     calm_reference_type_flows_to: ReferenceType = DEFAULT_REF_TYPE_FLOWS_TO
+    # The references of the cloud network model (ADR 0060): each a numeric ID
+    # or a label, the type's default name unless set.
+    cloud_network_reference_type_located_in: ReferenceType = REFERENCE_LOCATED_IN
+    cloud_network_reference_type_peers_with: ReferenceType = REFERENCE_PEERS_WITH
+    cloud_network_reference_type_attached_to: ReferenceType = REFERENCE_ATTACHED_TO
+    cloud_network_reference_type_routes_through: ReferenceType = REFERENCE_ROUTES_THROUGH
+    cloud_network_reference_type_governed_by: ReferenceType = REFERENCE_GOVERNED_BY
 
     dbfs_base_path: str = ""
     state_file: str = ""
@@ -467,6 +482,7 @@ class EngineSettings:
         values.update(_threat_intel_settings(s, values["ardoq_reference_type_connects"]))
         values.update(_canonical_settings(s, values["unity_catalog_schema"]))
         values.update(_log_forwarding_settings(s))
+        _refuse_shared_reference_types(values)
         cls._log.info("Engine settings loaded - all secrets read from APIM.")
         return cls(**values)
 
@@ -612,10 +628,33 @@ def _core_settings(s: SecretsManager) -> Dict[str, Any]:
         DEFAULT_REF_TYPE_FLOWS_TO,
         "CALM_REFERENCE_TYPE_FLOWS_TO",
     )
+    for name, setting in NETWORK_REFERENCE_SETTINGS.items():
+        values[setting] = parse_reference_type(s.get_secret(setting.upper()), name, setting.upper())
     dbfs_base_path = s.require_secret("DBFS_BASE_PATH")
     values["dbfs_base_path"] = dbfs_base_path
     values["state_file"] = os.path.join(dbfs_base_path, STATE_FILENAME)
     return values
+
+
+def _refuse_shared_reference_types(values: Mapping[str, Any]) -> None:
+    """A reference of the network model is removed when the tree stops stating
+    it (ADR 0060), so each of its types must be its own: not the type of the
+    references every tree is built from (parents, connections, conformance),
+    not that of any other relationship or link the sync writes, and not that
+    of another reference of the model, whose listing may have been refused
+    when its own was not."""
+    network = set(NETWORK_REFERENCE_SETTINGS.values())
+    others = {
+        name: held for name, held in values.items() if "reference_type" in name and held is not None
+    }
+    for setting in sorted(network):
+        for other in sorted(others):
+            if other != setting and str(values.get(setting)) == str(others[other]):
+                raise ConfigurationError(
+                    f"{setting.upper()} must not be the reference type of {other.upper()}: "
+                    "the network model removes its own references when a tree no longer "
+                    "states them, and would take the others for them."
+                )
 
 
 def _source_settings(s: SecretsManager) -> Dict[str, Any]:

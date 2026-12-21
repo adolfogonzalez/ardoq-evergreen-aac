@@ -13,8 +13,9 @@ AI governance, asset life cycle, vulnerable items, elements bound to a pattern, 
 workload that moves to another site, stays a run and moves back, one that never
 moves, a CMDB item that becomes one entity with its cloud record, a record that
 goes stale, a catalogue source that empties, the security findings of four
-clouds, and ServiceNow records stamped with the names of the name exchange
-(ADR 0059).
+clouds, ServiceNow records stamped with the names of the name exchange
+(ADR 0059), and an AWS network, its subnet and a workload in it as the network
+model stamps them (ADR 0060).
 
 Nothing here is a credential: the signing key is a constant of the tests.
 """
@@ -39,6 +40,7 @@ from typing import (
 )
 
 import test_canonical_ai_governance as ai_fixtures
+import test_canonical_cloud_network_views as network_fixtures
 import test_canonical_exposure_and_assets as asset_fixtures
 import test_security_findings as finding_fixtures
 from _sqlbackends import SqlBackend
@@ -164,6 +166,24 @@ def patterned() -> List[ResourceNode]:
     ]
 
 
+def networked() -> List[ResourceNode]:
+    """The resources of an AWS tree that the network model said something of, as
+    it stamps them, with no dog-tag and without the tree's root: a network, its
+    subnet and a workload in it."""
+    stamped = network_fixtures.tree(network_fixtures.NETWORK)
+    return [
+        dataclasses.replace(
+            node,
+            id=f"net-{node.id}",
+            parent_id=None,
+            depth=2,
+            extra_fields={k: v for k, v in node.extra_fields.items() if k != "dog_tag_apm"},
+        )
+        for node in stamped
+        if node.parent_id and any(key.startswith("network_") for key in node.extra_fields)
+    ]
+
+
 def settled_workload() -> ResourceNode:
     return cloud(
         "w2",
@@ -222,7 +242,7 @@ def estate(step: int) -> Dict[str, List[object]]:
             # Applications, products and a discovered title as the name exchange stamps them.
             *named_records(),
         ],
-        "AWS": [*ai["AWS"], *assets["AWS"], *aws, workload, settled[0]],
+        "AWS": [*ai["AWS"], *assets["AWS"], *aws, workload, settled[0], *networked()],
         "Azure": [
             *ai["Azure"],
             unnamed,

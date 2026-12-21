@@ -19,6 +19,7 @@ from ardoq_sync.api.service.handlers import JOB_PARAMETER_NAMES
 from ardoq_sync.architecture.ardoq_judgement import READINESS_VIEW
 from ardoq_sync.canonical import data_quality, finops, gold_reconciliation
 from ardoq_sync.canonical.bronze_silver import QUARANTINE_TABLE as BRONZE_SILVER_QUARANTINE
+from ardoq_sync.canonical.cloud_network_views import CLOUD_NETWORK_VIEWS
 from ardoq_sync.canonical.data_quality import DATA_QUALITY_VIEWS
 from ardoq_sync.canonical.dlt_pipeline import CATALOG_KEY, SCHEMA_KEYS, SURVIVORSHIP_KEY
 from ardoq_sync.canonical.exposure_and_assets import VIEW_VR_EXPOSURE_CURRENT
@@ -482,13 +483,19 @@ class CanonicalTerraformTest(unittest.TestCase):
         self.assertIn("], local.canonical_rotation_views)", databricks)
         exposure = re.search(r"canonical_exposure_views\s+= \[([^\]]*)\]", databricks)
         assert shared is not None and exposure is not None
-        # The exposure facts, the vulnerability response rollup (ADR 0032) and the
-        # cloud security findings (ADR 0048) are read by the exposure readers
+        # The exposure facts, the vulnerability response rollup (ADR 0032), the
+        # cloud security findings (ADR 0048) and the cloud network model, which
+        # holds address ranges (ADR 0060), are read by the exposure readers
         # only, never by every consumer.
         restricted = set(re.findall(r'"(\w+)"', exposure.group(1)))
         self.assertEqual(
             restricted,
-            {VIEW_EXPOSURES_CURRENT, VIEW_VR_EXPOSURE_CURRENT, *SECURITY_FINDINGS_VIEWS},
+            {
+                VIEW_EXPOSURES_CURRENT,
+                VIEW_VR_EXPOSURE_CURRENT,
+                *SECURITY_FINDINGS_VIEWS,
+                *CLOUD_NETWORK_VIEWS,
+            },
         )
         open_to_consumers = set(re.findall(r'"(\w+)"', shared.group(1))) | set(ROTATION_VIEWS)
         self.assertFalse(open_to_consumers & restricted)
@@ -498,7 +505,8 @@ class CanonicalTerraformTest(unittest.TestCase):
             | set(DATA_QUALITY_VIEWS)
             | set(ROTATION_VIEWS)
             | set(SECURITY_FINDINGS_VIEWS)
-            | set(NAME_NORMALISATION_VIEWS),
+            | set(NAME_NORMALISATION_VIEWS)
+            | set(CLOUD_NETWORK_VIEWS),
         )
         # The sync reads the portfolio view, and only that one, of the name views.
         self.assertIn(f"{{local.canonical_schemas.gold}}.{NAME_NORMALISATION_VIEWS[1]}", databricks)

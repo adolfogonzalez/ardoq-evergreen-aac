@@ -1,10 +1,21 @@
 import hashlib
 import logging
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Set
 
 from ardoq_sync.config import Config
-from ardoq_sync.connectors import active_placement, network_exposure, oci_tags
+from ardoq_sync.connectors import (
+    active_placement,
+    cloud_network,
+    cloud_network_oci_api,
+    network_exposure,
+    oci_tags,
+)
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.cloud_network_oci import (
+    OCI_NETWORK_TYPES,
+    oci_interface_owners,
+    oci_network_leaves,
+)
 from ardoq_sync.connectors.network_exposure_sources import (
     OCI_DETAIL_TYPES,
     OCI_NETWORK_SECURITY_GROUP,
@@ -56,17 +67,28 @@ class OCIConnector(SourceConnector, FindingsReader):
         self.tenancy_id = tenancy_id
         # Resource search answers for the region its endpoint is in.
         self.region = region
+        # One fetch's searches by type, so that two readers of a type's
+        # additional fields ask for them once, and the types whose pages ran out.
+        self._details: Dict[str, Dict[str, object]] = {}
+        self._details_cut: Set[str] = set()
+        # What the last fetch could not read of the network, for the tree.
+        self._network_unread: List[str] = []
+        self._network_cut: List[str] = []
+        # The Networking and DNS clients that complete what the search leaves
+        # out of the network, built only with the model's flag on (ADR 0060).
+        self.network_clients: Dict[str, Any] = {}
 
     def close(self) -> None:
-        base_client = getattr(self.client, "base_client", None)
-        oci_session = getattr(base_client, "session", None)
-        close_session = getattr(oci_session, "close", None)
-        close_client = getattr(self.client, "close", None)
         try:
-            if callable(close_session):
-                close_session()
-            elif callable(close_client):
-                close_client()
+            for client in (self.client, *self.network_clients.values()):
+                base_client = getattr(client, "base_client", None)
+                oci_session = getattr(base_client, "session", None)
+                close_session = getattr(oci_session, "close", None)
+                close_client = getattr(client, "close", None)
+                if callable(close_session):
+                    close_session()
+                elif callable(close_client):
+                    close_client()
         finally:
             super().close()
 
@@ -118,6 +140,17 @@ class OCIConnector(SourceConnector, FindingsReader):
             connector.security_findings_client = cloud_guard.CloudGuardClient(
                 config=oci_config, signer=signer
             )
+        if connector.network_on():
+            # Signed as the resource search is; a module the SDK lacks is said to
+            # be unread when its type is met.
+            makers = {
+                cloud_network_oci_api.SERVICE_NETWORKING: ("core", "VirtualNetworkClient"),
+                cloud_network_oci_api.SERVICE_DNS: ("dns", "DnsClient"),
+            }
+            for service, (module, name) in makers.items():
+                maker = getattr(getattr(oci, module, None), name, None)
+                if callable(maker):
+                    connector.network_clients[service] = maker(config=oci_config, signer=signer)
         return connector
 
     def get_ardoq_workspace_id(self) -> str:
@@ -133,6 +166,10 @@ class OCIConnector(SourceConnector, FindingsReader):
             return []
 
         results: List[Dict[str, Any]] = []
+        self._details = {}
+        self._details_cut = set()
+        self._network_unread = []
+        self._network_cut = []
         try:
             search_details = StructuredSearchDetails(
                 query=RESOURCE_SEARCH_QUERY, type="Structured", matching_context_type="NONE"
@@ -186,8 +223,74 @@ class OCIConnector(SourceConnector, FindingsReader):
 
         if self.exposure_on():
             self._add_exposure(results)
+        if self.network_on():
+            self._add_network(results)
         self._log.info("Fetched %d OCI resources.", len(results))
         return results
+
+    def _add_network(self, results: List[Dict[str, Any]]) -> None:
+        """Adds to each record what its type's additional fields say of its place
+        in the network: one more search for each network type the tenancy holds
+        (ADR 0060), and for the types the search returns no detail of a listing
+        through their own API. A type that cannot be read is said to be unread
+        on the root of the tree; it never fails the source.
+        """
+        held = {_kind(record) for record in results}
+        details: Dict[str, object] = {}
+        for kind in OCI_NETWORK_TYPES:
+            if kind not in held:
+                continue
+            try:
+                details.update(self._additional_fields(kind))
+            except Exception as e:
+                self._log.warning(
+                    "Network model: OCI %s resources are not reported: %s",
+                    kind,
+                    sanitize_for_log(e),
+                )
+                self._network_unread.append(kind)
+                continue
+            if kind in self._details_cut:
+                self._log.warning(
+                    "Network model: the list of OCI %s resources was truncated at %d pages.",
+                    kind,
+                    MAX_PAGES,
+                )
+                self._network_cut.append(kind)
+        compartments: Dict[str, List[str]] = {}
+        for record in results:
+            compartment = record.get("compartment_id")
+            if isinstance(compartment, str) and compartment:
+                compartments.setdefault(_kind(record), []).append(compartment)
+        reader = cloud_network_oci_api.NetworkingReader(self.network_clients, self._log)
+        completed, gaps = reader.read(compartments)
+        for ocid, stated in completed.items():
+            known = details.get(ocid)
+            details[ocid] = {**(known if is_json_object(known) else {}), **stated}
+        self._network_unread.extend(gaps.unread)
+        self._network_cut.extend(gaps.truncated)
+        listed = [
+            (identifier, _kind(record), record.get("compartment_id"), details.get(identifier))
+            for record in results
+            for identifier in [record.get("identifier")]
+            if isinstance(identifier, str)
+        ]
+        owners = oci_interface_owners(
+            [(name, place, fields) for name, kind, place, fields in listed if kind == "instance"],
+            [(name, place, fields) for name, kind, place, fields in listed if kind == "vnic"],
+        )
+        for record in results:
+            identifier = record.get("identifier")
+            if not isinstance(identifier, str):
+                continue
+            leaves = oci_network_leaves(
+                record.get("resource_type"),
+                details.get(identifier),
+                record.get("display_name"),
+                owners.get(identifier, ""),
+            )
+            if leaves:
+                record[cloud_network.LEAVES] = leaves
 
     def _add_exposure(self, results: List[Dict[str, Any]]) -> None:
         """Adds to each record what its type's additional fields say of exposure.
@@ -239,7 +342,11 @@ class OCIConnector(SourceConnector, FindingsReader):
                 record[network_exposure.LEAVES] = leaves
 
     def _additional_fields(self, kind: str) -> Dict[str, object]:
-        """Identifier to additional fields of every resource of one type."""
+        """Identifier to additional fields of every resource of one type, asked
+        for once in a fetch."""
+        known = self._details.get(kind)
+        if known is not None:
+            return known
         search_details = StructuredSearchDetails(
             query=OCI_QUERY.format(type=kind), type="Structured", matching_context_type="NONE"
         )
@@ -257,6 +364,9 @@ class OCIConnector(SourceConnector, FindingsReader):
             page = response.next_page if getattr(response, "has_next_page", False) else None
             if not page:
                 break
+        else:
+            self._details_cut.add(kind)
+        self._details[kind] = found
         return found
 
     def fetch_resource_tree(self) -> List[ResourceNode]:
@@ -291,6 +401,11 @@ class OCIConnector(SourceConnector, FindingsReader):
         seen_domains: Dict[str, str] = {}
         skipped = 0
         exposure = network_exposure.Assessment(self.exposure_on())
+        network = self.network_model()
+        for kind in self._network_unread:
+            network.unread(kind)
+        for kind in self._network_cut:
+            network.truncated(kind)
 
         for resource in data:
             res_id = resource.get("identifier")
@@ -341,6 +456,11 @@ class OCIConnector(SourceConnector, FindingsReader):
                 resource.get(network_exposure.LEAVES),
                 res_id,
             )
+            network.note(
+                f"{tenancy}#{domain}#{res_digest[:RESOURCE_ID_SUFFIX_CHARS]}",
+                resource.get(cloud_network.LEAVES),
+                res_id,
+            )
             nodes.append(
                 ResourceNode(
                     id=f"{tenancy}#{domain}#{res_digest[:RESOURCE_ID_SUFFIX_CHARS]}",
@@ -360,6 +480,10 @@ class OCIConnector(SourceConnector, FindingsReader):
         if exposure.on:
             reached = exposure.finish(nodes, tenancy, self.source_name)
             self._log.info("The internet reaches %d OCI resources.", reached)
+        if network.on:
+            parts = network.finish(nodes, tenancy)
+            self.own_network_references()
+            self._log.info("The OCI network model holds %d components.", parts)
         self._log.info(
             "Built resource tree: %d nodes (%d availability domains).",
             len(nodes),

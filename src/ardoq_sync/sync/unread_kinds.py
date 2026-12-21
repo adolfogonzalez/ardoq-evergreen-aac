@@ -36,6 +36,17 @@ keep what they had for the run.
 A kind that was never listed and of which nothing is held anywhere has nothing
 to carry or to spare, and nothing is held back for it.
 
+A source that reads several trees, as a cloud's regions, may say that a kind
+is unread under some of their roots alone. What is said above then holds of
+those roots only: under any other root this run read, the kind was listed,
+and a component the tree lacks there is gone (``stated_unread``, ``in_scope``).
+Which root a component stood under is read from the records the sync kept, by
+their own ids (``root_of``, ``listed_whole``), never from Ardoq's hierarchy;
+and whatever cannot be placed that way is spared. A component found gone so
+keeps its record in Bronze, saying so, until Ardoq has deleted it, so a run
+that could not tell what is gone does not leave it spared for good
+(``lost_records``).
+
 The state, by ``<workspace>|<source>``, is what an operator reads to see which
 kinds are not being read, since when, whether each is carried, spared or held
 back, and how many components that is, as the deletion breaker's is.
@@ -81,10 +92,19 @@ CARRIED = "carried"
 SPARED = "spared"
 WITHHELD = "withheld"
 ABSENT = "absent"
-_RUN_KEYS = (UNREAD_SINCE, STATE, COUNT)
+# By name, the root of each component a run found gone under a root that
+# listed the kind whole, while it was unread under another.
+LISTED_GONE = "listed_gone"
+_RUN_KEYS = (UNREAD_SINCE, STATE, COUNT, LISTED_GONE)
 # On a carried node: the day its kind was last read. No Ardoq field has this
 # name, so it is not pushed; Bronze and the canonical model keep it with the record.
 NOT_READ_SINCE_FIELD = "not_read_since"
+# On a record Bronze keeps of a component a run found gone under a root that
+# listed its kind whole: the day it was found. Ardoq deletes the component
+# after the grace period; until then Bronze keeps the record, so a later run
+# can still place it, and nothing reads the record as part of the estate
+# (``is_found_gone``).
+FOUND_GONE_FIELD = "found_gone_since"
 UNKNOWN_DAY = "unknown"
 _LINE_START = "Not read since "
 _PROVENANCE_START = "\n\nSource: "
@@ -98,6 +118,54 @@ class KindStore(Protocol):
     def load_carried_kind(self, name: str) -> Optional[str]: ...
 
     def delete_carried_kind(self, name: str) -> None: ...
+
+
+@dataclass(frozen=True)
+class FoundGone:
+    """What one run does with the records Bronze keeps of components found
+    gone (``lost_records``). ``day``: the day this run finds one. ``stated``:
+    by kind and name, the roots this run's tree holds a component under: a
+    record of that name under one of those roots goes, as the component is
+    back. ``kept``: by kind, the names of the records an earlier run kept as
+    found gone that the sync still vouches for: Ardoq was given no component
+    of that name since. Any other such record is kept as not read.
+    ``deleted``: by kind, the names of the components Ardoq no longer holds,
+    whose records go. ``anew``: whether a record this run finds gone is kept
+    so; when no deletion can follow it, as with the deletion of orphans off,
+    it goes, as a record Ardoq has no component of does, and Bronze does not
+    grow with what goes while the gap lasts."""
+
+    day: str
+    stated: Mapping[str, Mapping[str, Collection[str]]] = field(
+        default_factory=dict[str, Mapping[str, Collection[str]]]
+    )
+    kept: Mapping[str, Collection[str]] = field(default_factory=dict[str, Collection[str]])
+    deleted: Mapping[str, Collection[str]] = field(default_factory=dict[str, Collection[str]])
+    anew: bool = True
+
+    def is_back(self, kind: str, name: object, root: Optional[str]) -> bool:
+        """Whether the tree holds a component of ``kind`` and ``name`` under
+        ``root``, or anywhere when the root is not known."""
+        roots = self.stated.get(kind, {}).get(name) if isinstance(name, str) else None
+        if not roots:
+            return False
+        return root is None or root in roots
+
+
+def stated_roots(records: object) -> Dict[str, Dict[str, Set[str]]]:
+    """By kind and name, the roots ``records``, a Bronze copy, holds a
+    component under; a record whose root cannot be told counts under none."""
+    parents = _parents(records)
+    stated: Dict[str, Dict[str, Set[str]]] = {}
+    for record in records if is_json_array(records) else ():
+        if not is_json_object(record):
+            continue
+        kind: object = record.get("resource_type")
+        name: object = record.get("name")
+        root = root_of(record.get("id"), parents)
+        if isinstance(kind, str) and isinstance(name, str) and root is not None:
+            stated.setdefault(kind, {}).setdefault(name, set()).add(root)
+    return stated
 
 
 @dataclass
@@ -117,6 +185,237 @@ def kinds_of(value: object) -> FrozenSet[str]:
         return frozenset()
     items = cast(Collection[object], value)
     return frozenset(item for item in items if isinstance(item, str) and item)
+
+
+# By resource type, the ids of the root nodes under which it is unread; a type
+# that is not named is unread wherever it is.
+Scopes = Mapping[str, Collection[str]]
+
+
+def kinds_by_root(value: object) -> Dict[str, FrozenSet[str]]:
+    """The resource types a connector names by the id of a tree's root, or none
+    when it names them in no mapping of ids to collections of texts."""
+    if not isinstance(value, Mapping):
+        return {}
+    found: Dict[str, FrozenSet[str]] = {}
+    for root, kinds in cast(Mapping[object, object], value).items():
+        named = kinds_of(kinds)
+        if isinstance(root, str) and root and named:
+            found[root] = named
+    return found
+
+
+def named_roots(value: object) -> FrozenSet[str]:
+    """The ids of the roots a connector says, by root, what it could not
+    read under, a root read whole among them; none when it says nothing so."""
+    if not isinstance(value, Mapping):
+        return frozenset()
+    roots = cast(Mapping[object, object], value)
+    return frozenset(root for root in roots if isinstance(root, str) and root)
+
+
+def stated_unread(
+    everywhere: object, by_root: object
+) -> Tuple[FrozenSet[str], Dict[str, Set[str]]]:
+    """What a connector says it could not read: every resource type it names,
+    and for each it names under some roots alone, those roots. ``everywhere``
+    is what it names for the whole source and ``by_root`` by the id of a tree's
+    root; a type named both ways is unread everywhere."""
+    whole = kinds_of(everywhere)
+    scopes: Dict[str, Set[str]] = {}
+    for root, kinds in kinds_by_root(by_root).items():
+        for kind in kinds - whole:
+            scopes.setdefault(kind, set()).add(root)
+    return whole | frozenset(scopes), scopes
+
+
+def root_of(identifier: object, parents: Mapping[str, Optional[str]]) -> Optional[str]:
+    """The id of the root above ``identifier``, by each id's parent in
+    ``parents``; None when the way up leaves ``parents`` or turns on itself."""
+    seen: Set[str] = set()
+    current = identifier
+    while isinstance(current, str) and current in parents and current not in seen:
+        seen.add(current)
+        parent = parents[current]
+        if parent is None:
+            return current
+        current = parent
+    return None
+
+
+def in_scope(
+    kind: str,
+    root: Optional[str],
+    scopes: Optional[Scopes],
+    roots: Optional[Collection[str]] = None,
+) -> bool:
+    """Whether ``kind`` is to be held unread under ``root``. It is where
+    ``scopes`` does not name the kind, where the root is not known, and where
+    the root is not among ``roots``, the roots of the tree this run read:
+    nothing then says the kind was listed there. Only under a root this run
+    read, which ``scopes`` does not name for the kind, was it listed whole."""
+    if not scopes or kind not in scopes or root is None:
+        return True
+    if roots is not None and root not in roots:
+        return True
+    return root in scopes[kind]
+
+
+def _parents(records: object) -> Dict[str, Optional[str]]:
+    parents: Dict[str, Optional[str]] = {}
+    for record in records if is_json_array(records) else ():
+        identifier: object = record.get("id") if is_json_object(record) else None
+        above: object = record.get("parent_id") if is_json_object(record) else None
+        if isinstance(identifier, str):
+            parents[identifier] = above if isinstance(above, str) else None
+    return parents
+
+
+def listed_whole(
+    previous: object,
+    scopes: Scopes,
+    roots: Collection[str],
+    entry: Optional[Mapping[str, Any]] = None,
+) -> Dict[str, Dict[str, str]]:
+    """By each resource type ``scopes`` names, the components that may be taken
+    for gone when this run's tree lacks them, by name, each with the id of the
+    root it stood under: those the source's last Bronze copy held of the type
+    that stood, every one of that name, under a root this run read and listed
+    the type under whole; and those an earlier run found gone in that way
+    (``remember_gone`` on ``entry``), under a root that is still so. Any other
+    is to be spared: one neither knows, one whose root cannot be established
+    from the records' own ids, one under a root that is unread or was not read
+    at all, one the copy holds only as kept from an earlier read, and one
+    whose name a component under such a root shares. A record the copy holds
+    as found gone by an earlier run (``lost_records``) is placed as one that
+    was read: it stood where it says. ``previous`` is that
+    copy, or anything else when there is none or it is not to be trusted; the
+    caller then also drops what earlier runs found (``forget_gone``).
+
+    Which tree a component belongs to is read from what the sync itself
+    recorded, never from where the component stands in Ardoq, where a person
+    or another tree may have moved or renamed what is above it."""
+    parents = _parents(previous)
+    whole: Dict[str, Dict[str, str]] = {kind: {} for kind in scopes}
+    elsewhere: Dict[str, Set[str]] = {kind: set() for kind in scopes}
+    kinds: object = entry.get(KINDS) if entry is not None else None
+    for kind in scopes:
+        state: object = kinds.get(kind) if is_json_object(kinds) else None
+        gone: object = state.get(LISTED_GONE) if is_json_object(state) else None
+        for name, root in gone.items() if is_json_object(gone) else ():
+            if isinstance(root, str) and not in_scope(kind, root, scopes, roots):
+                whole[kind][str(name)] = root
+    for record in previous if is_json_array(previous) else ():
+        if not is_json_object(record):
+            continue
+        kind_held: object = record.get("resource_type")
+        name_held: object = record.get("name")
+        if not isinstance(kind_held, str) or kind_held not in scopes:
+            continue
+        if not isinstance(name_held, str):
+            continue
+        root_held = root_of(record.get("id"), parents)
+        if (
+            root_held is None
+            or _says_not_read(record)
+            or in_scope(kind_held, root_held, scopes, roots)
+        ):
+            elsewhere[kind_held].add(name_held)
+        else:
+            whole[kind_held][name_held] = root_held
+    return {
+        kind: {name: root for name, root in whole[kind].items() if name not in elsewhere[kind]}
+        for kind in scopes
+    }
+
+
+def _says_not_read(record: Mapping[str, Any]) -> bool:
+    extra: object = record.get("extra_fields")
+    return is_json_object(extra) and NOT_READ_SINCE_FIELD in extra
+
+
+def is_found_gone(record: object) -> bool:
+    """Whether ``record`` is one Bronze keeps of a component a run found gone
+    (``lost_records``): it is not part of the estate."""
+    extra: object = record.get("extra_fields") if is_json_object(record) else None
+    return is_json_object(extra) and FOUND_GONE_FIELD in extra
+
+
+def found_gone_names(records: object) -> Dict[str, List[str]]:
+    """By kind, the names of the records ``records`` keeps as found gone."""
+    found: Dict[str, Set[str]] = {}
+    for record in records if is_json_array(records) else ():
+        if not is_found_gone(record):
+            continue
+        kind: object = record.get("resource_type")
+        name: object = record.get("name")
+        if isinstance(kind, str) and isinstance(name, str):
+            found.setdefault(kind, set()).add(name)
+    return {kind: sorted(found[kind]) for kind in sorted(found)}
+
+
+def copy_digest(records: object) -> Optional[str]:
+    """A digest of what a Bronze copy says of where each record stands: its
+    id, its parent, its name, its type, whether it was read and whether it
+    was found gone. Two copies
+    with one digest place every component alike, so the copy a run reads back
+    can be told from the one the last push wrote. Each value is taken as JSON
+    holds it, so no two values read alike (a missing parent and one named
+    "None", a number and its digits), and the order of the records, which
+    places nothing, does not count. None for a copy that cannot say where its
+    records stand: one that holds something other than a record, or an id
+    twice, where which of the two is meant would depend on their order."""
+    places: List[str] = []
+    seen: Set[str] = set()
+    for record in records if is_json_array(records) else ():
+        if not is_json_object(record):
+            return None
+        place: List[object] = [
+            record.get("id"),
+            record.get("parent_id"),
+            record.get("name"),
+            record.get("resource_type"),
+            _says_not_read(record),
+            is_found_gone(record),
+        ]
+        identity = json.dumps(place[0], default=str)
+        if identity in seen:
+            return None
+        seen.add(identity)
+        places.append(json.dumps(place, separators=(",", ":"), default=str))
+    return _digest(json.dumps(sorted(places), separators=(",", ":")))
+
+
+def forget_gone(entry: Dict[str, Any]) -> None:
+    """Drops what earlier runs found gone under a root that listed its kind
+    whole: a tree was pushed since that the sync's records do not hold, and
+    what they place may stand elsewhere now."""
+    for state in _kinds(entry).values():
+        if is_json_object(state):
+            state.pop(LISTED_GONE, None)
+
+
+def remember_gone(
+    entry: Dict[str, Any],
+    listed: Mapping[str, Mapping[str, str]],
+    found: Mapping[str, Collection[str]],
+) -> None:
+    """Keeps on ``entry``, by resource type, the components of ``listed`` that
+    a run ``found`` in Ardoq and gone from a tree that listed their type
+    whole, each with its root: the runs of their grace period must go on
+    telling them from what was not read. One
+    that is back in the tree, or deleted, is in ``found`` no more and is
+    forgotten."""
+    kinds = _kinds(entry)
+    for kind, names in listed.items():
+        state: object = kinds.get(kind)
+        if not is_json_object(state):
+            continue
+        kept = {name: names[name] for name in sorted(found.get(kind, ())) if name in names}
+        if kept:
+            state[LISTED_GONE] = kept
+        else:
+            state.pop(LISTED_GONE, None)
 
 
 def file_name(key: str, kind: str) -> str:
@@ -300,6 +599,7 @@ def carry_forward(
     now: datetime,
     store: KindStore,
     hidden: bool = False,
+    gone: Optional[Mapping[str, Collection[str]]] = None,
 ) -> Carry:
     """The nodes last read of each kind in ``unread`` that the tree lacks, each
     saying since when it was not read, for the caller to add to the tree: a
@@ -307,7 +607,10 @@ def carry_forward(
     the tree nor the carried nodes hold is left out, as is a connection to a node
     that is gone. Records on ``entry`` since when each kind is unread, what
     became of it and how many nodes were carried; a kind whose last read cannot
-    be used is named in the result's ``lost``."""
+    be used is named in the result's ``lost``. A kind ``gone`` names is
+    unread under some roots alone: a node of it whose name ``gone`` holds
+    stood under a root that listed the kind whole and is not carried
+    (``listed_whole``); every other is, as the aligner spares it."""
     kinds = _kinds(entry)
     held: Set[str] = {node.id for node in nodes}
     result = Carry()
@@ -326,6 +629,8 @@ def carry_forward(
             result.lost[kind] = last_read
             continue
         state[STATE] = CARRIED
+        if gone is not None and kind in gone:
+            restored = [node for node in restored if node.name not in gone[kind]]
         waiting.extend((node, last_read) for node in restored)
     placed = True
     while waiting and placed:
@@ -403,27 +708,60 @@ def record_outcome(entry: Dict[str, Any], kind: str, state: str, count: int) -> 
 
 
 def lost_records(
-    previous: object, lost: Mapping[str, str]
+    previous: object,
+    lost: Mapping[str, str],
+    gone: Optional[Mapping[str, Collection[str]]] = None,
+    found: Optional[FoundGone] = None,
 ) -> Tuple[List[Dict[str, Any]], Set[str]]:
     """What Bronze last held of the kinds in ``lost``, for the caller to keep in
     this run's Bronze copy and canonical records, each record saying it was not
     read; and the kinds whose records cannot be kept, because one holds a value
     Bronze replaced, so it is no longer what the source said. ``previous`` is the
-    source's last Bronze copy, or anything else when there is none."""
+    source's last Bronze copy, or anything else when there is none.
+
+    A kind ``gone`` names is unread under some roots alone: a record of it whose
+    name ``gone`` holds stood under a root that listed the kind whole and this
+    run's tree lacks it (``listed_whole``), so Ardoq marks that component and
+    deletes it after the grace period. With ``found``, the record is kept,
+    saying it was found gone, until Ardoq no longer holds a component of its
+    kind and name or a tree states them again under its root, so a later run
+    can still place it; without, or when ``found`` keeps none anew, it is not
+    kept. A record kept as found gone by an earlier run stays so while
+    ``found`` vouches for it, and is kept as not read when it does not.
+    Bronze then keeps every component the aligner spares in Ardoq. A record
+    kept as found gone never reaches the canonical model (``is_found_gone``),
+    so a value Bronze replaced in one holds nothing back."""
     kept: List[Dict[str, Any]] = []
     altered: Set[str] = set()
+    parents = _parents(previous) if found is not None else {}
     for record in previous if is_json_array(previous) else ():
         if not is_json_object(record):
             continue
         kind: object = record.get("resource_type")
         if not isinstance(kind, str) or kind not in lost:
             continue
+        name: object = record.get("name")
+        placed = gone is not None and kind in gone and name in gone[kind]
+        if placed or is_found_gone(record):
+            if found is None:
+                if placed:
+                    continue
+            elif name in found.deleted.get(kind, ()) or found.is_back(
+                kind, name, root_of(record.get("id"), parents)
+            ):
+                continue
+            elif name in found.kept.get(kind, ()) or (placed and found.anew):
+                kept.append(_as_found_gone(record, found.day))
+                continue
+            elif placed:
+                continue
         if REDACTED in json.dumps(record, default=str):
             altered.add(kind)
             continue
         copy: Dict[str, Any] = json.loads(json.dumps(record, default=str))
         extra: object = copy.get("extra_fields")
         fields: Dict[str, Any] = extra if is_json_object(extra) else {}
+        fields.pop(FOUND_GONE_FIELD, None)
         day = lost[kind] or UNKNOWN_DAY
         fields.setdefault(NOT_READ_SINCE_FIELD, day)
         copy["extra_fields"] = fields
@@ -432,6 +770,16 @@ def lost_records(
         )
         kept.append(copy)
     return [record for record in kept if record.get("resource_type") not in altered], altered
+
+
+def _as_found_gone(record: Mapping[str, Any], day: str) -> Dict[str, Any]:
+    """``record`` saying it was found gone: on ``day``, or on the day it says."""
+    copy: Dict[str, Any] = json.loads(json.dumps(record, default=str))
+    extra: object = copy.get("extra_fields")
+    fields: Dict[str, Any] = extra if is_json_object(extra) else {}
+    fields.setdefault(FOUND_GONE_FIELD, day)
+    copy["extra_fields"] = fields
+    return copy
 
 
 def unread_summary(entry: Mapping[str, Any]) -> Dict[str, str]:

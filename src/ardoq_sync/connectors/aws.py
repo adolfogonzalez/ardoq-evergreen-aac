@@ -7,7 +7,13 @@ from ardoq_sync.architecture.c4 import MAX_RUNTIME_PROPERTY_CHARS
 from ardoq_sync.architecture.product_capabilities import CAPABILITIES_FIELD
 from ardoq_sync.aws_iam_attributes import RUNS_AS_ATTRIBUTE
 from ardoq_sync.config import Config
-from ardoq_sync.connectors import active_placement, aws_iam_identity, network_exposure
+from ardoq_sync.connectors import (
+    active_placement,
+    aws_iam_identity,
+    cloud_network,
+    cloud_network_aws,
+    network_exposure,
+)
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.managed_clusters import CONTROL_PLANE_FIELD, aws_control_plane
 from ardoq_sync.connectors.network_exposure_sources import (
@@ -287,6 +293,11 @@ class AWSConnector(SourceConnector, FindingsReader):
         # EC2's own client of each region read, built only with the IAM source
         # on: it names the instance profile each instance runs as (ADR 0054).
         self.instance_clients: Dict[str, Any] = {}
+        # The clients the network model reads each region through, by region and
+        # service, built only with its flag on (ADR 0060); and what the last
+        # fetch could not read of each region's network, for its tree.
+        self.network_clients: Dict[str, Dict[str, Any]] = {}
+        self._network_gaps: Dict[str, cloud_network_aws.Gaps] = {}
 
     def close(self) -> None:
         try:
@@ -294,6 +305,7 @@ class AWSConnector(SourceConnector, FindingsReader):
                 self.client,
                 *self._additional_clients.values(),
                 *self.instance_clients.values(),
+                *(c for held in self.network_clients.values() for c in held.values()),
             ):
                 close_client = getattr(client, "close", None)
                 if callable(close_client):
@@ -334,6 +346,15 @@ class AWSConnector(SourceConnector, FindingsReader):
             config = boto3.session.Config(**client_settings())
             connector.instance_clients = {
                 name: boto_session.client("ec2", region_name=name, config=config)
+                for name in dict.fromkeys((region, *active.aws_additional_regions))
+            }
+        if connector.network_on():
+            config = boto3.session.Config(**client_settings())
+            connector.network_clients = {
+                name: {
+                    service: boto_session.client(service, region_name=name, config=config)
+                    for service in cloud_network_aws.SERVICES
+                }
                 for name in dict.fromkeys((region, *active.aws_additional_regions))
             }
         if findings_on(flags):
@@ -405,8 +426,46 @@ class AWSConnector(SourceConnector, FindingsReader):
             self._log.info("Skipped %d AWS buckets an earlier region listed.", repeated)
         if self.identities_on():
             self._name_instance_profiles(results)
+        if self.network_on():
+            self._add_network(results)
         self._log.info("Fetched %d AWS resources.", len(results))
         return results
+
+    def _add_network(self, results: List[Dict[str, Any]]) -> None:
+        """Adds each region's network to ``results`` (ADR 0060). What is not of
+        a region is read with the primary one, once. A listing the role may not
+        make is said to be unread on the region's root; any other failure fails
+        the source, as a type that cannot be listed does."""
+        self._network_gaps = {}
+        primary = self.region or "global"
+        for region in dict.fromkeys((primary, *self._additional_clients)):
+            reader = cloud_network_aws.NetworkReader(
+                self.network_clients.get(region, {}), account_wide=region == primary
+            )
+            try:
+                records, gaps = reader.read()
+            except Exception as e:
+                # By its code or its class alone: an AWS message can name the caller.
+                reason = sanitize_for_log(cloud_network_aws.error_code(e) or type(e).__name__)
+                self._log.error("Network read failed in %s: %s", sanitize_for_log(region), reason)
+                # And without the SDK's error behind it, whose text a traceback prints.
+                raise APIError(
+                    f"AWS Fetch Failed for the network of {sanitize_for_log(region)}: {reason}"
+                ) from None
+            self._network_gaps[region] = gaps
+            if region != primary:
+                records = [{**record, REGION_KEY: region} for record in records]
+            cloud_network_aws.merge_records(results, records, REGION_KEY)
+        # A component of a type that was not listed whole is not gone: the
+        # aligner spares what Ardoq holds of it (the types as the nodes name
+        # them). Said of each region's tree alone: a listing refused in one
+        # region says nothing of what another region listed whole. Every
+        # region read is named, one listed whole with no type, so the run
+        # keeps the record of the Bronze copy that a later gap is judged by.
+        self.unread_resource_types_by_root = {
+            f"aws-{region}": frozenset(type_name.replace("::", "-") for type_name in gaps.types)
+            for region, gaps in self._network_gaps.items()
+        }
 
     @staticmethod
     def _listed(item: Mapping[str, Any]) -> Optional[Tuple[str, str]]:
@@ -629,6 +688,7 @@ class AWSConnector(SourceConnector, FindingsReader):
         nodes: List[ResourceNode] = []
         for region, resources in by_region.items():
             nodes.extend(self._region_tree(region, resources, placement))
+        self.own_network_references()
         # Every region's hub is asked; one without a hub leaves the read partial
         # (ADR 0048, second note).
         hubs = findings_readers.AwsHubs(self.security_findings_client)
@@ -666,6 +726,12 @@ class AWSConnector(SourceConnector, FindingsReader):
         # distribution is not of this region: an entry point nobody listed may
         # front any resource, so none is closed for want of a public address.
         exposure.entry_points_unread()
+        network = self.network_model()
+        gaps = self._network_gaps.get(region)
+        for what in gaps.unread if gaps else ():
+            network.unread(what, gaps.between if gaps else ())
+        for what in gaps.truncated if gaps else ():
+            network.truncated(what, gaps.between if gaps else ())
         # With the IAM source on, a resource names the identity it runs as (ADR 0054).
         identities = self.identities_on()
         replicas = (
@@ -756,6 +822,14 @@ class AWSConnector(SourceConnector, FindingsReader):
                     identifier,
                     props.get("Arn"),
                 )
+            if network.on:
+                network.note(
+                    f"{root_id}#{rtype}#{identifier}",
+                    resource.get(cloud_network.LEAVES)
+                    or cloud_network_aws.aws_workload_leaves(rtype, props),
+                    identifier,
+                    props.get("Arn"),
+                )
             nodes.append(
                 ResourceNode(
                     id=f"{root_id}#{rtype}#{identifier}",
@@ -776,6 +850,13 @@ class AWSConnector(SourceConnector, FindingsReader):
             reached = exposure.finish(nodes, root_id, self.source_name)
             self._log.info(
                 "The internet reaches %d AWS resources in %s.", reached, sanitize_for_log(region)
+            )
+        if network.on:
+            parts = network.finish(nodes, root_id)
+            self._log.info(
+                "The AWS network model holds %d components in %s.",
+                parts,
+                sanitize_for_log(region),
             )
         self._log.info("Built resource tree: %d nodes (%d types).", len(nodes), len(seen_types))
         return nodes

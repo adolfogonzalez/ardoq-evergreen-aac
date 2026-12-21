@@ -3,6 +3,7 @@ import logging
 import re
 from typing import (
     Any,
+    Callable,
     Dict,
     FrozenSet,
     Iterable,
@@ -15,6 +16,11 @@ from typing import (
 )
 
 from ardoq_sync.architecture.ardoq_blueprint import field_sources
+from ardoq_sync.architecture.cloud_network_catalogue import (
+    NETWORK_KIND,
+    NETWORK_REFERENCE_SETTINGS,
+    network_type_key,
+)
 from ardoq_sync.config import Config
 from ardoq_sync.default_registries import (
     DEFAULT_TYPE_REGISTRY,
@@ -33,6 +39,7 @@ from ardoq_sync.models import (
 from ardoq_sync.setting_parsers import ReferenceType
 from ardoq_sync.sync.field_model import WorkspaceFields
 from ardoq_sync.sync.node_quality import NodeQuality, node_quality
+from ardoq_sync.sync.tree_references import owned_description, owned_types
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.security import redact_sensitive_fields, sanitize_for_log
 
@@ -144,6 +151,40 @@ class _NodeReference(NamedTuple):
     inbound: bool
 
 
+_REFERENCE_TYPE_ID_KEYS = ("id", "type")
+
+
+def _reference_type_ids(reference_types: object) -> Dict[str, int]:
+    """Name to ID for each reference type of a model: an object keyed by ID or a
+    list, of entries that name themselves and state their ID as ``id`` or
+    ``type``. A name two types answer to names neither."""
+    entries: List[Tuple[object, object]]
+    if is_json_object(reference_types):
+        entries = list(reference_types.items())
+    elif is_json_array(reference_types):
+        entries = [(None, entry) for entry in reference_types]
+    else:
+        return {}
+    found: Dict[str, Optional[int]] = {}
+    for key, entry in entries:
+        if not is_json_object(entry):
+            continue
+        name = entry.get("name")
+        type_id: object = next(
+            (entry[k] for k in _REFERENCE_TYPE_ID_KEYS if _is_type_id(entry.get(k))), key
+        )
+        if isinstance(type_id, str) and type_id.isdecimal():
+            type_id = int(type_id)
+        if not isinstance(name, str) or not name or not _is_type_id(type_id):
+            continue
+        found[name] = None if name in found and found[name] != type_id else int(str(type_id))
+    return {name: type_id for name, type_id in found.items() if type_id is not None}
+
+
+def _is_type_id(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
 class ArdoqModelMapper:
     """
     Converts ResourceNode objects into Ardoq Batch API operations
@@ -163,6 +204,10 @@ class ArdoqModelMapper:
         self._metamodel: Dict[str, Any] = {}
         self._valid_component_types: Set[str] = set()
         self._name_to_id: Dict[str, str] = {}
+        # The workspace model's reference types by name (ADR 0060).
+        self._reference_type_ids: Dict[str, int] = {}
+        # Network references left out of the current build, by the type's name.
+        self._network_references_skipped: Dict[str, int] = {}
         self._fields: Optional[WorkspaceFields] = None
         self._clear_unsourced = True
         # Pattern attributes set on nodes in the current build with no registry entry.
@@ -175,6 +220,7 @@ class ArdoqModelMapper:
         self._defaults_withheld: Set[str] = set()
         # Built-in type names left unresolved because no workspace model listed types.
         self._default_types_unresolved: Set[str] = set()
+        self._types_passed_over: Set[str] = set()
         # The sync's own fields each component type holds for a source's nodes, in
         # order, for the settings and the workspace fields they were worked out from.
         self._owned_for: Optional[Tuple[EngineSettings, WorkspaceFields]] = None
@@ -202,6 +248,7 @@ class ArdoqModelMapper:
             self._valid_component_types.add(type_id)
             if name:
                 self._name_to_id[name] = type_id
+        self._reference_type_ids = _reference_type_ids(self._metamodel.get("referenceTypes"))
 
     def set_workspace_fields(
         self, fields: Optional[WorkspaceFields], clear_unsourced: bool = True
@@ -237,12 +284,18 @@ class ArdoqModelMapper:
 
     @staticmethod
     def type_registry_keys(node: ResourceNode) -> List[str]:
-        """TYPE_REGISTRY keys tried for ``node``, most specific first: its type at its
+        """TYPE_REGISTRY keys tried for ``node``, most specific first: for a node
+        of the network model its kind there, then its type at its
         depth, then for a C4 element its level at its depth and its level alone, then
         its depth, then its type at any depth. A C4 key lets a workspace give each C4
         level its own type; the last key types a source whose nodes nest to no fixed
         depth, such as a drawing's shapes."""
         keys = [f"{node.source}_{node.resource_type}_{node.depth}"]
+        kind = node.extra_fields.get(NETWORK_KIND)
+        if isinstance(kind, str) and kind:
+            # What the network model says a resource is comes before what its
+            # source calls it, so one type holds every cloud's networks (ADR 0060).
+            keys.insert(0, network_type_key(node.source, kind))
         if node.c4_level:
             keys += [
                 f"{node.source}_{node.c4_level}_{node.depth}",
@@ -253,13 +306,25 @@ class ArdoqModelMapper:
             keys.append(f"{node.source}_{node.resource_type}")
         return keys
 
+    def _registry_entry(self, node: ResourceNode) -> Tuple[str, Optional[str]]:
+        """The TYPE_REGISTRY key that types ``node`` and the type it holds: the
+        first of the node's keys with a type. Where the workspace model lists
+        its types, a key whose type the model holds comes before a more specific
+        one whose type it lacks, so a type the workspace has yet to be given
+        leaves a component the type it had. Each type passed over that way is
+        kept for the build's warning: the model lacks it, and nothing else says so."""
+        registry = self.settings.type_registry
+        held = [(key, registry[key]) for key in self.type_registry_keys(node) if registry.get(key)]
+        if self._valid_component_types:
+            for place, (key, value) in enumerate(held):
+                if self._name_to_id.get(value, value) in self._valid_component_types:
+                    self._types_passed_over.update(str(missing) for _, missing in held[:place])
+                    return key, value
+        return held[0] if held else ("", None)
+
     def _get_type_id(self, node: ResourceNode) -> str:
         """Resolves a component type id via TYPE_REGISTRY, then the live metamodel."""
-        registry = self.settings.type_registry
-        key, registry_value = next(
-            ((key, registry[key]) for key in self.type_registry_keys(node) if registry.get(key)),
-            ("", None),
-        )
+        key, registry_value = self._registry_entry(node)
         if (
             registry_value
             and not self._valid_component_types
@@ -681,10 +746,12 @@ class ArdoqModelMapper:
         dangling: List[str] = []
         conforms_skipped = 0
         self._unmapped_pattern_fields = set()
+        self._network_references_skipped = {}
         self._survey_fields_dropped = set()
         self._fields_outside_model = set()
         self._defaults_withheld = set()
         self._default_types_unresolved = set()
+        self._types_passed_over = set()
 
         for node in parents_first(nodes):
             batch_id = self._safe_batch_id(node.id)
@@ -739,9 +806,45 @@ class ArdoqModelMapper:
         )
         return ops
 
-    def _node_references(self, node: ResourceNode, parent_known: bool) -> List[_NodeReference]:
+    def stated_references(self, nodes: Sequence[ResourceNode]) -> Set[Tuple[str, str, str]]:
+        """Every reference ``build_ops`` pushes for ``nodes``, as ``(source node
+        id, target node id, type)``: parents, connections, conformance and
+        relationships alike, under the current metamodel. Nothing is counted
+        or logged, so a caller that only compares may ask."""
+        node_ids = {node.id for node in nodes}
+        stated: Set[Tuple[str, str, str]] = set()
+        for node in nodes:
+            parent_known = bool(node.parent_id) and node.parent_id in node_ids
+            for reference in self._node_references(node, parent_known, self.reference_type_for):
+                if reference.reference_type is None or reference.other_id not in node_ids:
+                    continue
+                ends = (
+                    (reference.other_id, node.id)
+                    if reference.inbound
+                    else (node.id, reference.other_id)
+                )
+                if ends[0] != ends[1]:
+                    stated.add((*ends, str(reference.reference_type)))
+        return stated
+
+    def _node_references(
+        self,
+        node: ResourceNode,
+        parent_known: bool,
+        resolve: Optional[Callable[[ReferenceType], Optional[ReferenceType]]] = None,
+    ) -> List[_NodeReference]:
         """Every reference a node declares. A ConformsTo whose type is not configured
-        has ``reference_type`` None, so the caller can report it."""
+        has ``reference_type`` None, so the caller can report it. ``resolve``
+        gives the type a declared relationship is pushed with; left out, the
+        one that counts what it leaves out.
+
+        A relationship of a type the node's source may own inside its own
+        tree says so in its description (sync/tree_references.py): only a
+        reference that says so is ever removed because a tree stopped stating
+        it. The same type stated by any other source is written as it always
+        was."""
+        resolve = resolve or self._relationship_type
+        owned = owned_types(self.settings, node.source) if node.relationships else ()
         references: List[_NodeReference] = []
         if parent_known:
             references.append(
@@ -756,10 +859,13 @@ class ArdoqModelMapper:
             _NodeReference(peer_id, self.settings.ardoq_reference_type_connects, "Connects", False)
             for peer_id in node.connections
         )
-        references.extend(
-            _NodeReference(peer_id, reference_type, str(reference_type), False)
-            for peer_id, reference_type in node.relationships
-        )
+        for peer_id, reference_type in node.relationships:
+            resolved = resolve(reference_type)
+            if resolved is not None:
+                said = str(reference_type)
+                if reference_type in owned:
+                    said = owned_description(said, node.source)
+                references.append(_NodeReference(peer_id, resolved, said, False))
         target = self._conformance_target(node)
         if target is not None:
             references.append(
@@ -772,6 +878,40 @@ class ArdoqModelMapper:
             )
         return references
 
+    def _relationship_type(self, reference_type: ReferenceType) -> Optional[ReferenceType]:
+        """The type a declared relationship is pushed with. A reference of the
+        network model whose setting holds a label is pushed with the ID the
+        workspace's model gives that label, and where the model lists its
+        reference types and holds none of that name the reference is left out
+        and counted, so one missing type does not fail a batch. With no model
+        to ask, the label is sent as it is, as any labelled setting is (ADR
+        0060). Any other relationship is pushed as it was declared."""
+        found = self.reference_type_for(reference_type)
+        if found is None and isinstance(reference_type, str):
+            skipped = self._network_references_skipped
+            skipped[reference_type] = skipped.get(reference_type, 0) + 1
+        return found
+
+    def reference_type_for(self, reference_type: ReferenceType) -> Optional[ReferenceType]:
+        """The type a relationship declared as ``reference_type`` is pushed with
+        under the current metamodel, or None where it is left out; nothing is
+        counted, so a caller that only compares may ask."""
+        if not isinstance(reference_type, str) or not self._reference_type_ids:
+            return reference_type
+        if reference_type not in self._network_reference_labels():
+            return reference_type
+        return self._reference_type_ids.get(reference_type)
+
+    def _network_reference_labels(self) -> FrozenSet[str]:
+        settings = self.settings
+        return frozenset(
+            value
+            for value in (
+                getattr(settings, setting) for setting in NETWORK_REFERENCE_SETTINGS.values()
+            )
+            if isinstance(value, str)
+        )
+
     def _warn_build_issues(
         self, workspace_id: str, conforms_skipped: int, dangling: List[str]
     ) -> None:
@@ -781,6 +921,14 @@ class ArdoqModelMapper:
                 "reference(s) for workspace '%s'.",
                 conforms_skipped,
                 workspace_id,
+            )
+        if self._network_references_skipped:
+            self._log.warning(
+                "The model of workspace '%s' holds no reference type named %s; "
+                "%d network reference(s) were not published.",
+                sanitize_for_log(workspace_id, 64),
+                sanitize_for_log(", ".join(sorted(self._network_references_skipped))),
+                sum(self._network_references_skipped.values()),
             )
         if self._survey_fields_dropped:
             self._log.warning(
@@ -816,6 +964,13 @@ class ArdoqModelMapper:
                 "name(s) %s were not resolved; their components use ARDOQ_COMPONENT_TYPE_ID.",
                 sanitize_for_log(workspace_id, 64),
                 sorted(self._default_types_unresolved),
+            )
+        for missing in sorted(self._types_passed_over):
+            self._log.warning(
+                "The model of workspace '%s' holds no component type '%s'; the components "
+                "TYPE_REGISTRY gives it took the next type their keys name.",
+                sanitize_for_log(workspace_id, 64),
+                sanitize_for_log(missing, 64),
             )
         if dangling:
             self._log.warning(

@@ -1471,6 +1471,40 @@
         "vendor_product_count",
         "vendor_discovered_software_count"
       ]
+    },
+    {
+      "element": "Cloud network model",
+      "about": "Where a cloud resource sits in its network and what the network is, in one vocabulary for Azure, AWS, Google Cloud and OCI: networks and subnets with their address ranges, route tables and where the default route leads, peerings and whether they cross environments, gateways, rule sets by rule count, load balancers, private endpoints and DNS zones, as the sync works it out from the cloud inventories, with what was not read (ADR 0060).",
+      "home": "derived",
+      "fields": [
+        "network_kind",
+        "network_address_ranges",
+        "network_name",
+        "network_subnets",
+        "network_subnet_count",
+        "network_workload_count",
+        "network_peer_networks",
+        "network_connection_state",
+        "network_peering_scope",
+        "network_environment_crossing",
+        "network_cross_environment_peers",
+        "network_route_table",
+        "network_route_count",
+        "network_routes",
+        "network_default_route",
+        "network_gateway_type",
+        "network_rule_sets",
+        "network_inbound_rule_count",
+        "network_outbound_rule_count",
+        "network_load_balancer_scheme",
+        "network_private_service",
+        "network_dns_zone_name",
+        "network_dns_visibility",
+        "network_dns_record_count",
+        "network_sharing",
+        "network_read_status",
+        "network_unread"
+      ]
     }
   ]
 }

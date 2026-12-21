@@ -20,6 +20,7 @@ from ardoq_sync.architecture.ardoq_blueprint import (
     TAG_MAPPED_SOURCES,
     field_sources,
 )
+from ardoq_sync.architecture.cloud_network_catalogue import NETWORK_COMPONENT_TYPES
 from ardoq_sync.architecture.network_exposure_catalogue import (
     NETWORK_EXPOSURE_ATTRIBUTES,
     NETWORK_EXPOSURE_SOURCES,
@@ -493,6 +494,8 @@ class DefaultTypeRegistryTest(unittest.TestCase):
                 # What the cloud security findings give the model, as data (ADR 0048).
                 "ardoq_sync.security_findings.catalog",
                 "ardoq_sync.architecture.network_exposure_catalogue",
+                # The network model's names, as data (ADR 0060).
+                "ardoq_sync.architecture.cloud_network_catalogue",
                 # Names only: the module imports nothing of the package.
                 "ardoq_sync.architecture.scorecard_fields",
                 "ardoq_sync.kubernetes_attributes",
@@ -780,6 +783,7 @@ class ServiceNowProductsTest(unittest.TestCase):
                 "gcp_identity",
                 "oci_identity",
                 "names",
+                "network",
             },
         )
         shared: Set[str] = set()
@@ -818,7 +822,8 @@ class ServiceNowProductsTest(unittest.TestCase):
         owned = [
             name
             for product, names in default_registries.PRODUCT_TYPE_NAMES.items()
-            if product not in (default_registries.PRODUCT_FINDINGS, "exposure", "scorecard")
+            if product
+            not in (default_registries.PRODUCT_FINDINGS, "exposure", "scorecard", "network")
             for name in names
         ]
         self.assertEqual(
@@ -836,6 +841,11 @@ class ServiceNowProductsTest(unittest.TestCase):
                     "Discovered Software",
                 ]
             ),
+        )
+        # The network model's types are named by its own catalogue (ADR 0060).
+        self.assertEqual(
+            default_registries.PRODUCT_TYPE_NAMES[default_registries.PRODUCT_NETWORK],
+            tuple(NETWORK_COMPONENT_TYPES),
         )
         # A cloud's security findings are gated the same way (ADR 0048).
         self.assertEqual(

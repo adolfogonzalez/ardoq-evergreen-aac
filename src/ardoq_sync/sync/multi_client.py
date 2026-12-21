@@ -20,10 +20,12 @@ from ardoq_sync.architecture.ardoq_blueprint import environment_label
 from ardoq_sync.config import Config
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode, qualify_duplicate_names
+from ardoq_sync.setting_parsers import ReferenceType
 from ardoq_sync.sync.calm_identity import Rename
 from ardoq_sync.sync.catalog_ops import delete_operations
 from ardoq_sync.sync.client import ArdoqClient, owner_of
 from ardoq_sync.sync.link_sets import CrossWorkspaceLink, LinkReconciliation, LinkTarget
+from ardoq_sync.sync.tree_references import TreeReferences
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_CLEAR_UNSOURCED_FIELDS,
@@ -497,6 +499,45 @@ class ArdoqMultiClient:
             "reconcile_link_targets", source_workspace, targets
         )
         return results
+
+    def reconcile_tree_references(
+        self,
+        workspace_id: str,
+        nodes: Sequence[ResourceNode],
+        source: str,
+        reference_types: Sequence[ReferenceType],
+        limit: int,
+        day: str,
+    ) -> TreeReferences:
+        """The references a source's tree no longer states between its own
+        components, removed in each environment by its own IDs; the result is
+        the primary environment's.
+
+        This is a clean-up after the push, not a push: it records no
+        environment as pushed, a failure of the primary is the caller's to
+        report as it sees fit, and a secondary that fails is tried once, said,
+        and not recorded as drifted: its next run does the same work. Whatever
+        a secondary does, the primary's count is returned."""
+        result = self.primary.reconcile_tree_references(
+            workspace_id, nodes, source, reference_types, limit, day
+        )
+        for env_id, client in self._clients[1:]:
+            with self._status_lock:
+                drifted = self._statuses[env_id].drifted
+            if drifted:
+                continue
+            try:
+                client.reconcile_tree_references(
+                    workspace_id, nodes, source, reference_types, limit, day
+                )
+            except Exception as e:
+                self._log.warning(
+                    "%s: the references a tree no longer states were not removed; "
+                    "tried again next run: %s",
+                    label_for(env_id),
+                    sanitize_for_log(e),
+                )
+        return result
 
     def rename_calm_components(
         self,

@@ -83,6 +83,12 @@ class ModelAligner:
         self.last_withheld: List[str] = []
         self.last_spared: List[str] = []
         self.last_spared_kinds: Dict[str, int] = {}
+        # By type, the components found gone from a tree that listed it whole.
+        self.last_listed_gone: Dict[str, List[str]] = {}
+        # By type, the names of the source's orphans the last push deleted.
+        self.last_deleted: Dict[str, List[str]] = {}
+        # By type, the names the caller said may be taken for gone this push.
+        self._listed_whole: Mapping[str, Collection[str]] = {}
         self.last_spared_marked = True
         self.last_push_succeeded = False
         self.last_source_absent = False
@@ -98,6 +104,7 @@ class ModelAligner:
         replaced: Collection[str] = (),
         unread_types: Collection[str] = (),
         unread_lines: Optional[Mapping[str, str]] = None,
+        listed_whole: Optional[Mapping[str, Collection[str]]] = None,
     ) -> Optional[OrphanMarks]:
         """Pushes the tree and returns the updated marks; ``marks`` itself is not
         changed. Without marks, or when nothing can safely change, the marks given
@@ -121,10 +128,22 @@ class ModelAligner:
         treated as present: a listing that was refused says nothing of them.
         ``unread_lines`` gives, by resource type, the line each of them is to say
         in its description, so that none passes for current.
+        ``listed_whole`` narrows a type that a source reading several trees
+        could not list in some of them alone: by resource type, the names of
+        the components known, from what the sync itself last recorded, to
+        have stood in a tree that listed the type whole this run
+        (``unread_kinds.listed_whole``). Only those are not spared, and
+        ``last_listed_gone`` names the ones found. Every other component of
+        the type is spared, wherever it stands in Ardoq: a parent a person
+        or another tree moved or renamed says nothing of which tree a
+        component was read from. A type it does not name is unread everywhere.
         """
         self.last_withheld = []
         self.last_spared = []
         self.last_spared_kinds = {}
+        self.last_listed_gone = {}
+        self.last_deleted = {}
+        self._listed_whole = listed_whole or {}
         self.last_spared_marked = True
         self.last_push_succeeded = False
         self.last_source_absent = False
@@ -194,7 +213,13 @@ class ModelAligner:
         )
         if source is not None and unread_types:
             target_names = target_names | self._spared(
-                workspace_id, source, existing, target_names, unread_types, unread_lines or {}
+                workspace_id,
+                source,
+                existing,
+                target_names,
+                unread_types,
+                unread_lines or {},
+                listed_whole or {},
             )
         target_names = target_names | shared_key
         if source is None or marks is None:
@@ -222,11 +247,15 @@ class ModelAligner:
         target_names: Set[str],
         unread_types: Collection[str],
         lines: Mapping[str, str],
+        listed_whole: Mapping[str, Collection[str]],
     ) -> Set[str]:
         """The names of ``source``'s components of a type it could not list this
         run that the tree lacks, which are kept, each made to say that its kind
         was not read. ``last_spared_kinds`` counts them by type, and
-        ``last_spared_marked`` is False when they could not be made to say so."""
+        ``last_spared_marked`` is False when they could not be made to say so.
+        ``listed_whole`` gives, for a type that is unread in some trees alone,
+        the names known to have stood in a tree that listed it whole: one of
+        those is not spared and is named in ``last_listed_gone``; any other is."""
         unread = set(unread_types)
         spared: Set[str] = set()
         for component in existing:
@@ -238,6 +267,11 @@ class ModelAligner:
                 and owner_of(description) == source
                 and kind in unread
             ):
+                name = str(component["name"])
+                if kind in listed_whole and name in listed_whole[kind]:
+                    # Its own tree listed the kind whole, and it is not there.
+                    self.last_listed_gone.setdefault(str(kind), []).append(name)
+                    continue
                 spared.add(str(component["name"]))
                 self.last_spared_kinds[str(kind)] = self.last_spared_kinds.get(str(kind), 0) + 1
         self.last_spared = sorted(spared)
@@ -557,9 +591,13 @@ class ModelAligner:
 
         moment = now or datetime.now().astimezone()
         missing = orphans | (set(renamed_away) - target_names)
-        updated: OrphanMarks = {
-            name: marks.get(name) or moment.isoformat() for name in sorted(missing)
-        }
+        # A mark that is no date, as one an earlier release saved redacted for a
+        # name ending in a credential's word, would never come due: it starts over.
+        updated: OrphanMarks = {}
+        for name in sorted(missing):
+            since = marks.get(name)
+            dated = since is not None and parse_iso_utc(since) is not None
+            updated[name] = since if since is not None and dated else moment.isoformat()
         # Gone from the primary environment, a marked name may still be held by
         # another, so it stays marked until it is due there too.
         held = {str(c["name"]) for c in existing if isinstance(c.get("name"), str)}
@@ -614,6 +652,7 @@ class ModelAligner:
                 sanitize_for_log(e),
             )
             return updated
+        self.last_deleted = deleted_by_kind(due, existing, self._listed_whole)
         self._log.info(
             "Workspace '%s': deleted %d %s orphan(s) missing for %d days or more.",
             workspace_id,
@@ -644,6 +683,47 @@ class ModelAligner:
             reconcile(workspace_id, keep_names, sorted(owners), sorted(dependants))
         else:
             reconcile(workspace_id, keep_names, sorted(owners))
+
+
+def deleted_by_kind(
+    due: Collection[str],
+    existing: Sequence[Mapping[str, Any]],
+    listed_whole: Mapping[str, Collection[str]],
+) -> Dict[str, List[str]]:
+    """By resource type, the names in ``due`` that were deleted. A component's
+    type is read from its description. A name this environment no longer
+    holds, as one a person deleted, is taken as of each type ``listed_whole``
+    names, the types unread under some roots alone, whatever names it gives
+    this run; but not of a type of which a component is known by that name
+    under its parent's (``<name> (<parent>)``): that one may be what the name
+    stood for, and is still there. Such a component whose type cannot be read
+    keeps the name from every type."""
+    kinds: Dict[str, Set[str]] = {}
+    untyped: Set[str] = set()
+    for component in existing:
+        name: object = component.get("name")
+        if isinstance(name, str):
+            kind = resource_type_of(component.get("description"))
+            kinds.setdefault(name, set()).update([kind] if kind else [])
+            if not kind:
+                untyped.add(name)
+    missing = {name for name in due if name not in kinds}
+    qualified: Dict[str, Set[str]] = {}
+    for name, held in kinds.items():
+        cut = name.find(" (")
+        while cut > 0:
+            if name[:cut] in missing:
+                spared = set(listed_whole) if name in untyped else held
+                qualified.setdefault(name[:cut], set()).update(spared)
+            cut = name.find(" (", cut + 1)
+    deleted: Dict[str, List[str]] = {}
+    for name in sorted(due):
+        types = kinds.get(name)
+        if types is None:
+            types = set(listed_whole) - qualified.get(name, set())
+        for kind in sorted(types):
+            deleted.setdefault(kind, []).append(name)
+    return deleted
 
 
 def _loggable_orphans(

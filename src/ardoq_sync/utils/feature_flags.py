@@ -92,6 +92,10 @@ FF_FEATURE_CLOUD_SECURITY_FINDINGS = "feature.cloud_security_findings.enabled"
 # Says of each cloud resource whether the internet can reach it, and through what
 # (ADR 0049).
 FF_FEATURE_NETWORK_EXPOSURE = "feature.network_exposure.enabled"
+# Reads each cloud's networks, subnets, routes, peerings, gateways, rule sets,
+# private endpoints and DNS zones into one model, and says where each resource
+# sits in it (ADR 0060).
+FF_FEATURE_CLOUD_NETWORK_MODEL = "feature.cloud_network_model.enabled"
 # Reads the machines each Kubernetes cluster runs on from its node listing, and
 # links the cluster to them and to the managed cluster a cloud source lists (ADR 0052).
 FF_FEATURE_KUBERNETES_CLOUD_LINKS = "feature.kubernetes_cloud_links.enabled"

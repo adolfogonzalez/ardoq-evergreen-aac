@@ -14,7 +14,9 @@ from typing import (
     Iterable,
     Iterator,
     List,
+    Mapping,
     Optional,
+    Sequence,
     Set,
     Tuple,
 )
@@ -93,6 +95,44 @@ _RESET_KEEPS = (
     # The last read of a kind a source cannot list: Ardoq still holds it.
     "unread_kinds",
 )
+# Maps of the state whose keys are names the estate gives, of a component or
+# of a kind of component, and never the name of a field: where each is, a "*"
+# standing for every key. A name that ends in a credential's word ("edge-token",
+# "AWS-SecretsManager-Secret") is not a field that holds one.
+_NAME_KEYED_STATE = (
+    ("aligner_orphans", "*"),
+    ("unread_kinds", "*", "kinds"),
+    ("unread_kinds", "*", "kinds", "*", "listed_gone"),
+    ("tree_copies", "*", "gone"),
+    ("tree_copies", "*", "deleted"),
+)
+
+
+def _maps_at(held: object, kept: object, path: Sequence[str]) -> Iterator[Tuple[Any, Any]]:
+    """Each map ``path`` leads to in ``held``, with its copy in ``kept``."""
+    if not is_json_object(held) or not is_json_object(kept):
+        return
+    if not path:
+        yield held, kept
+        return
+    for key in list(held) if path[0] == "*" else [path[0]]:
+        if key in held and key in kept:
+            yield from _maps_at(held[key], kept[key], path[1:])
+
+
+def redact_state(state: Mapping[str, Any]) -> Dict[str, Any]:
+    """``state`` as it is saved: every credential-named value replaced, as
+    anywhere else, except that in the maps keyed by a component's or a kind's
+    name (``_NAME_KEYED_STATE``) the key is not read as a field's name. What
+    such a key holds is still redacted inside, field by field."""
+    kept: Dict[str, Any] = redact_sensitive_fields(dict(state))
+    for path in _NAME_KEYED_STATE:
+        for held, copy in _maps_at(state, kept, path):
+            for name, value in held.items():
+                copy[name] = redact_sensitive_fields(value)
+    return kept
+
+
 _ITEM_ID_KEYS = ("id", "Identifier", "identifier", "entrioID", "name")
 
 
@@ -224,6 +264,7 @@ class DatabricksStore:
             "aligner_orphans",
             "aligner_withheld",
             "unread_kinds",
+            "tree_copies",
         ):
             if not isinstance(state.get(key, {}), dict):
                 state[key] = {}
@@ -280,9 +321,7 @@ class DatabricksStore:
         return IntegrationError(f"Sync state file {problem}; reset it to start over.")
 
     def save_state(self, state: Dict[str, Any]) -> None:
-        self._atomic_write(
-            self.state_file, redact_sensitive_fields(state), max_bytes=MAX_STATE_FILE_BYTES
-        )
+        self._atomic_write(self.state_file, redact_state(state), max_bytes=MAX_STATE_FILE_BYTES)
 
     def mark_restore(self, workspace_id: str, started: bool) -> None:
         """Records, or with ``started`` False forgets, that a restore of
@@ -303,6 +342,8 @@ class DatabricksStore:
         state = self.load_state()
         stale = state.get("stale_items")
         buffers = state.get("pending_buffers")
+        held = state.get("tree_copies")
+        copies: Dict[str, Any] = held if is_json_object(held) else {}
         for source in sorted(sources):
             markers = stale.get(source) if is_json_object(stale) else None
             path = self._resolve_within_base(self._catalog_path(source))
@@ -324,6 +365,10 @@ class DatabricksStore:
                         ) from e
             if is_json_object(buffers):
                 buffers.pop(source, None)
+            # No push is known to have left its Bronze copy: a tree stage that
+            # tells from it what is gone spares everything until it has.
+            for key in [key for key in copies if key.endswith(f"|{source}")]:
+                del copies[key]
         if forget_alert_window:
             for key in ("last_run_timestamp", "last_processed_date", "processed_alert_ids"):
                 state.pop(key, None)

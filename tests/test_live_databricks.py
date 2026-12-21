@@ -50,6 +50,7 @@ from test_integration_canonical_pipeline import (
 from ardoq_sync.canonical import name_normalisation as name_views
 from ardoq_sync.canonical import security_findings_views as findings_views
 from ardoq_sync.canonical.classification import SECURITY_FINDING_TYPE
+from ardoq_sync.canonical.cloud_network_views import CLOUD_NETWORK_VIEWS
 from ardoq_sync.canonical.data_quality import DATA_QUALITY_VIEWS
 from ardoq_sync.canonical.dlt_pipeline import CATALOG_KEY, SCHEMA_KEYS
 from ardoq_sync.canonical.dq_exceptions import VIEW_DQ_EXCEPTIONS
@@ -116,6 +117,7 @@ JOB_VIEWS: Tuple[str, ...] = (
     *ROTATION_VIEWS,
     *findings_views.SECURITY_FINDINGS_VIEWS,
     *name_views.NAME_NORMALISATION_VIEWS,
+    *CLOUD_NETWORK_VIEWS,
     *DATA_QUALITY_VIEWS,
 )
 EXCEPTION_COLUMNS = ("anomaly_code", "source_system", "canonical_name", "dog_tag")

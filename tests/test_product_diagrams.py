@@ -41,6 +41,7 @@ from ardoq_sync.config import Config
 from ardoq_sync.connectors.architecture_as_code import ArchitectureAsCodeConnector
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.sync.run_records import canonical_records
+from ardoq_sync.sync.unread_kinds import FOUND_GONE_FIELD
 
 
 def node(
@@ -871,6 +872,12 @@ class TestLoading(InventoryDirectory):
         self.assertEqual(sorted(loaded), ["IBM_ACE", "VMware"])
         self.assertEqual(len(loaded["VMware"]), len(vmware_tree()))
         self.assertEqual(loaded["IBM_ACE"], [{"id": "raw"}])
+
+    def test_a_record_kept_of_a_component_found_gone_is_left_out(self) -> None:
+        tree = vmware_tree()
+        gone = {**tree[-1], "extra_fields": {FOUND_GONE_FIELD: "2026-01-02"}}
+        self.write("vmware_tree_raw.json", [*tree, gone])
+        self.assertEqual(load_all_connector_sources(str(self.base))["VMware"], tree)
 
     def test_unreadable_files_fail(self) -> None:
         cases = {

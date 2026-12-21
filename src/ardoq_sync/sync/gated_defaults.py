@@ -12,6 +12,7 @@ several features write is listed in each of their rows.
 import dataclasses
 from typing import FrozenSet, Tuple
 
+from ardoq_sync.architecture.cloud_network_catalogue import NETWORK_ATTRIBUTES
 from ardoq_sync.architecture.network_exposure_catalogue import NETWORK_EXPOSURE_ATTRIBUTES
 from ardoq_sync.architecture.scorecard_fields import ALL_ATTRIBUTES as SCORECARD_ATTRIBUTES
 from ardoq_sync.aws_iam_attributes import AWS_IAM_ATTRIBUTES
@@ -40,6 +41,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_ENTRA_ID,
     FF_CONNECTOR_GCP_IDENTITY,
     FF_CONNECTOR_OCI_IDENTITY,
+    FF_FEATURE_CLOUD_NETWORK_MODEL,
     FF_FEATURE_CLOUD_SECURITY_FINDINGS,
     FF_FEATURE_CMDB_FIRST,
     FF_FEATURE_DATA_ARCHITECTURE,
@@ -73,6 +75,7 @@ GATED_DEFAULTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     (FF_CONNECTOR_GCP_IDENTITY, GCP_IDENTITY_ATTRIBUTES),
     (FF_FEATURE_CLOUD_SECURITY_FINDINGS, SECURITY_FINDINGS_ATTRIBUTES),
     (FF_FEATURE_NETWORK_EXPOSURE, NETWORK_EXPOSURE_ATTRIBUTES),
+    (FF_FEATURE_CLOUD_NETWORK_MODEL, NETWORK_ATTRIBUTES),
     (FF_CONNECTOR_ARCHITECTURE_SCORECARD, SCORECARD_ATTRIBUTES),
     (FF_FEATURE_KUBERNETES_CLOUD_LINKS, KUBERNETES_CLUSTER_ATTRIBUTES),
     (FF_FEATURE_VMWARE_PLATFORM_PROPERTIES, VMWARE_PROPERTY_ATTRIBUTES),

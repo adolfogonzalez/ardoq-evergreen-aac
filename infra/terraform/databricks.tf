@@ -316,6 +316,7 @@ locals {
   canonical_exposure_views = [
     "vw_fact_entity_exposures_current", "vw_vr_exposure_current",
     "vw_security_findings_current", "vw_security_finding_counts_current",
+    "vw_cloud_network_current",
   ]
   # Product owners' Genie space reads exposures, so its groups are exposure readers.
   canonical_exposure_groups = distinct(concat(var.canonical_exposure_reader_groups, var.genie_product_owner_groups))

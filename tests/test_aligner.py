@@ -1,13 +1,18 @@
 import json
 import unittest
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 from unittest.mock import MagicMock
 
 from _testsupport import make_node
 
 from ardoq_sync.models import ResourceNode
-from ardoq_sync.sync.aligner import ModelAligner, accept_withheld_orphans, component_owner
+from ardoq_sync.sync.aligner import (
+    ModelAligner,
+    accept_withheld_orphans,
+    component_owner,
+    deleted_by_kind,
+)
 from ardoq_sync.utils.exceptions import APIError
 
 
@@ -149,6 +154,97 @@ class TestOrphanDeletion(unittest.TestCase):
         self.ardoq.delete_owned_components.assert_called_once_with(
             "ws1", ["Gone"], ["AWS", "ThreatEngine"]
         )
+
+    def scoped(self) -> List[Dict[str, Any]]:
+        """What Ardoq holds of a source with two trees, with three policies the
+        tree lacks; where each stands in Ardoq is of no account."""
+
+        def held(name: str, parent: Optional[str], resource_type: str = "Policy") -> Dict[str, Any]:
+            return {
+                "_id": f"id-{name}",
+                "name": name,
+                "parent": f"id-{parent}" if parent else None,
+                "description": f"Source: AWS | Type: {resource_type}",
+            }
+
+        return [
+            held("East", None, "Root"),
+            held("West", None, "Root"),
+            held("Types", "East", "Group"),
+            *(held(f"Kept {n}", "West", "Bucket") for n in range(9)),
+            held("In the east", "Types"),
+            held("In the west", "West"),
+            held("Adrift", "nowhere"),
+        ]
+
+    def scoped_tree(self) -> List[ResourceNode]:
+        return [
+            make_node("east", "East", source="AWS"),
+            make_node("west", "West", source="AWS"),
+            make_node("types", "Types", source="AWS", parent_id="east"),
+            *(make_node(f"k{n}", f"Kept {n}", source="AWS", parent_id="west") for n in range(9)),
+        ]
+
+    def align_scoped(self, listed_whole: Optional[Dict[str, Any]]) -> Any:
+        return self.aligner.align_workspace(
+            "ws1",
+            self.scoped_tree(),
+            "AWS",
+            {},
+            NOW,
+            unread_types=("Policy",),
+            unread_lines={"Policy": "Not read."},
+            listed_whole=listed_whole,
+        )
+
+    def test_only_a_component_known_to_stand_in_a_tree_listed_whole_is_not_spared(self):
+        self.ardoq.fetch_components.return_value = self.scoped()
+        marks = self.align_scoped({"Policy": {"In the west"}})
+        self.assertEqual(self.aligner.last_spared, ["Adrift", "In the east"])
+        self.assertEqual(self.aligner.last_spared_kinds, {"Policy": 2})
+        self.assertEqual(self.aligner.last_listed_gone, {"Policy": ["In the west"]})
+        # The west listed its policies whole, and this one is not among them.
+        self.assertEqual(marks, {"In the west": NOW.isoformat()})
+        # A kind of which no name is known is spared whole; so is one that is
+        # not scoped at all, as it always was.
+        nothing: List[Optional[Dict[str, Any]]] = [{"Policy": set[str]()}, {}, None]
+        for nothing_known in nothing:
+            self.align_scoped(nothing_known)
+            self.assertEqual(self.aligner.last_spared, ["Adrift", "In the east", "In the west"])
+            self.assertEqual(self.aligner.last_listed_gone, {})
+
+    def test_where_a_component_stands_in_ardoq_decides_nothing(self):
+        # Each of these put a component of the unread tree under another top
+        # component, or under one of another name, and it was then deleted.
+        def moved(change: Any) -> List[Dict[str, Any]]:
+            held = self.scoped()
+            change({str(component["name"]): component for component in held}, held)
+            return held
+
+        def reparented_by_the_other_tree(by_name: Dict[str, Any], _: Any) -> None:
+            by_name["Types"]["parent"] = "id-West"
+
+        def root_under_a_folder(by_name: Dict[str, Any], held: List[Dict[str, Any]]) -> None:
+            held.append({"_id": "id-Folder", "name": "Folder", "parent": None, "description": ""})
+            by_name["East"]["parent"] = "id-Folder"
+
+        def root_renamed(by_name: Dict[str, Any], _: Any) -> None:
+            by_name["East"]["name"] = "East (renamed by hand)"
+
+        def a_second_root_of_the_name(_: Any, held: List[Dict[str, Any]]) -> None:
+            held.append({"_id": "id-other", "name": "East", "parent": None, "description": ""})
+
+        for change in (
+            reparented_by_the_other_tree,
+            root_under_a_folder,
+            root_renamed,
+            a_second_root_of_the_name,
+        ):
+            with self.subTest(change.__name__):
+                self.ardoq.fetch_components.return_value = moved(change)
+                marks = self.align_scoped({"Policy": {"In the west"}})
+                self.assertIn("In the east", self.aligner.last_spared)
+                self.assertNotIn("In the east", marks or {})
 
     def test_a_kind_that_was_read_is_not_spared_and_another_source_s_never_is(self):
         foreign = {
@@ -409,6 +505,58 @@ class TestOrphanDeletion(unittest.TestCase):
         self.ardoq.reconcile_carried_orphans.assert_called_once_with(
             "ws1", set(), ["AWS", "ThreatEngine"]
         )
+
+
+class TestDeletedByKind(unittest.TestCase):
+    """What the aligner says it deleted is said by resource type, so that a
+    record of one type is never taken for a component of another of its name."""
+
+    @staticmethod
+    def typed(name: str, resource_type: Optional[str]) -> Dict[str, Any]:
+        line = f"\n\nSource: AWS | Type: {resource_type}" if resource_type else ""
+        return {"_id": f"id-{name}", "name": name, "description": f"About it{line}"}
+
+    def test_a_component_is_said_deleted_as_its_description_types_it(self):
+        existing = [self.typed("dup", "Subnet"), self.typed("keep", "Firewall")]
+        listed = {"Firewall": ["keep"]}
+        self.assertEqual(deleted_by_kind(["dup"], existing, listed), {"Subnet": ["dup"]})
+
+    def test_a_name_ardoq_no_longer_holds_is_said_of_every_type_listed_whole(self):
+        listed = {"Firewall": ["other"], "Subnet": []}
+        self.assertEqual(
+            deleted_by_kind(["gone"], [], listed), {"Firewall": ["gone"], "Subnet": ["gone"]}
+        )
+        self.assertEqual(deleted_by_kind(["gone"], [], {}), {})
+
+    def test_a_type_still_known_by_the_name_under_its_parent_is_left_out(self):
+        existing = [self.typed("gone (Firewall (AWS (us-west-1)))", "Firewall")]
+        listed: Dict[str, List[str]] = {"Firewall": [], "Subnet": []}
+        self.assertEqual(deleted_by_kind(["gone"], existing, listed), {"Subnet": ["gone"]})
+        untyped = [self.typed("gone (somewhere)", None)]
+        self.assertEqual(deleted_by_kind(["gone"], untyped, listed), {})
+        # A namesake that only starts like the name takes nothing from it.
+        near = [self.typed("gone2 (Firewall (AWS (us-west-1)))", "Firewall")]
+        self.assertEqual(
+            deleted_by_kind(["gone"], near, listed), {"Firewall": ["gone"], "Subnet": ["gone"]}
+        )
+
+    def test_the_aligner_reports_what_it_deleted_by_type(self):
+        ardoq = MagicMock()
+        aligner = ModelAligner(ardoq)
+        week_ago = (NOW - timedelta(days=7)).isoformat()
+        ardoq.fetch_components.return_value = [
+            owned("Keep"),
+            {**owned("dup"), "description": "About it\n\nSource: AWS | Type: Subnet"},
+        ]
+        aligner.align_workspace(
+            "ws1",
+            [make_node("n", "Keep")],
+            "AWS",
+            {"dup": week_ago, "lost": week_ago},
+            NOW,
+            listed_whole={"Firewall": []},
+        )
+        self.assertEqual(aligner.last_deleted, {"Firewall": ["lost"], "Subnet": ["dup"]})
 
 
 if __name__ == "__main__":

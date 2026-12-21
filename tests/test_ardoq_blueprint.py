@@ -66,6 +66,13 @@ from ardoq_sync.architecture.ardoq_use_cases import (
     expected_report_names,
     use_cases_for,
 )
+from ardoq_sync.architecture.cloud_network_catalogue import (
+    NETWORK_PRODUCT as PRODUCT_NETWORK,
+)
+from ardoq_sync.architecture.cloud_network_catalogue import (
+    NETWORK_REPORTS,
+    NETWORK_USE_CASE,
+)
 from ardoq_sync.aws_iam_attributes import (
     AWS_IAM_ATTRIBUTE_FIELDS,
     AWS_IAM_FIELD_TYPES,
@@ -200,10 +207,10 @@ def by_kind(checks: List[ReadinessCheck], kind: str) -> Dict[str, ReadinessCheck
 
 
 class CatalogueTest(unittest.TestCase):
-    def test_there_are_twenty_four_use_cases_with_distinct_ids(self) -> None:
-        self.assertEqual(len(USE_CASES), 24)
-        self.assertEqual(list(USE_CASE_IDS), [f"UC-{n:02d}" for n in range(1, 25)])
-        self.assertEqual(len({use_case.name for use_case in USE_CASES}), 24)
+    def test_there_are_twenty_five_use_cases_with_distinct_ids(self) -> None:
+        self.assertEqual(len(USE_CASES), 25)
+        self.assertEqual(list(USE_CASE_IDS), [f"UC-{n:02d}" for n in range(1, 26)])
+        self.assertEqual(len({use_case.name for use_case in USE_CASES}), 25)
 
     def test_each_use_case_is_rendered_in_the_setup_guide(self) -> None:
         guide = render_guide(build_blueprint(products=SERVICENOW_PRODUCTS))
@@ -276,6 +283,7 @@ class CatalogueTest(unittest.TestCase):
             "ardoq_sync.cmdb_first.attributes",
             # Network exposure's fields, types and visuals (ADR 0049).
             "ardoq_sync.architecture.network_exposure_catalogue",
+            "ardoq_sync.architecture.cloud_network_catalogue",
             "ardoq_sync.architecture.scorecard_fields",
             "ardoq_sync.architecture.scorecard_use_cases",
             "ardoq_sync.default_registries",
@@ -335,8 +343,8 @@ class RequirementTest(unittest.TestCase):
         for key in DEFAULT_TYPE_REGISTRY:
             self.assertTrue(any(key.startswith(f"{source}_") for source in sources), key)
 
-    def test_there_are_twenty_reference_types_and_twelve_are_numeric(self) -> None:
-        self.assertEqual(len(REFERENCE_TYPES), 20)
+    def test_there_are_twenty_five_reference_types_and_twelve_are_numeric(self) -> None:
+        self.assertEqual(len(REFERENCE_TYPES), 25)
         self.assertEqual(sum(entry.numeric for entry in REFERENCE_TYPES), 12)
         every = {entry.key for entry in requirement_for("vmware").reference_types}
         self.assertEqual(every, {"contains", "connects"})
@@ -365,6 +373,10 @@ class RequirementTest(unittest.TestCase):
         # And Oracle Cloud's only with its own (ADR 0056).
         oracle = requirement_for("identity", ("oci_identity",)).reference_types
         self.assertEqual({entry.key for entry in oracle}, every | {"ociIdentityResourceLink"})
+        # And the five of the network model only with it, in a cloud's workspace (ADR 0060).
+        self.assertEqual({entry.key for entry in requirement_for("oci").reference_types}, every)
+        modelled = requirement_for("oci", ("network",)).reference_types
+        self.assertEqual(len({entry.key for entry in modelled} - every), 5)
 
     def test_every_type_and_field_is_a_value_of_the_default_registries(self) -> None:
         seen_types: Set[str] = set()
@@ -849,6 +861,8 @@ class ProductTest(unittest.TestCase):
             PRODUCT_OCI_IDENTITY: [IDENTITY_REPORTS[0], *OCI_IDENTITY_REPORT_NAMES],
             # The names Entrio and the overrides give, and the vendors (ADR 0059).
             entrio_attributes.PRODUCT_NAMES: list(entrio_attributes.REPORT_NAMES),
+            # Three reports for each cloud workspace (ADR 0060).
+            PRODUCT_NETWORK: [report[0] for report in NETWORK_REPORTS],
         }
         added_use_case = {
             entrio_attributes.PRODUCT_NAMES: entrio_attributes.USE_CASE_ID,
@@ -863,6 +877,7 @@ class ProductTest(unittest.TestCase):
             PRODUCT_EXPOSURE: INTERNET_USE_CASE,
             PRODUCT_SCORECARD: "UC-22",
             PRODUCT_KUBERNETES: KUBERNETES_USE_CASE,
+            PRODUCT_NETWORK: NETWORK_USE_CASE,
         }
         # The data store stamps add to a use case that is always wanted, not a
         # use case of their own; tests/test_data_architecture.py holds them.

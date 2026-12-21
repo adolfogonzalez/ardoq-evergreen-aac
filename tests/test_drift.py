@@ -23,6 +23,7 @@ from ardoq_sync.architecture.drift import (
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.architecture_as_code import ArchitectureAsCodeConnector
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.sync.unread_kinds import FOUND_GONE_FIELD
 
 EXAMPLE_REPOSITORY = Path(__file__).resolve().parents[1] / "examples" / "architecture-repository"
 EXAMPLE_PATTERNS = Path(__file__).resolve().parents[1] / "examples" / "reference-architectures"
@@ -289,6 +290,14 @@ class TestInventoryAndCli(DriftTestCase):
     def test_reads_only_the_bronze_files_present(self):
         self.write("azure_tree_raw.json", [azure_node(ARM_DB)])
         self.assertEqual(list(load_inventory(self.inventory)), ["azure"])
+
+    def test_a_record_kept_of_a_component_found_gone_is_no_inventory(self):
+        gone = azure_node(ARM_DB, **{FOUND_GONE_FIELD: "2026-01-02"})
+        live = azure_node(f"{ARM_DB}2")
+        self.write("azure_tree_raw.json", [gone, live])
+        self.write("servicenow_tree_raw.json", [{**gone, "name": "web01"}, live])
+        self.assertEqual(load_inventory(self.inventory), {"azure": [live]})
+        self.assertEqual(load_servicenow_tree(self.inventory), [live])
 
     def test_a_file_that_links_out_of_the_directory_is_refused(self):
         outside = Path(tempfile.mkdtemp())

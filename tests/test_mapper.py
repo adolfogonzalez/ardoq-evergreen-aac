@@ -60,6 +60,40 @@ class TestTypeResolution(MapperTestCase):
         node = make_node(source="Source", resource_type="Type", depth=0)
         self.assertEqual(self.mapper._get_type_id(node), "ct-1")
 
+    def test_a_key_whose_type_the_model_lacks_gives_way_to_the_next_that_resolves(self):
+        # A more specific key that names a type the workspace has yet to be
+        # given must not send the component to the fallback type.
+        Config.TYPE_REGISTRY = {
+            "Source_Type_0": "Not In Metamodel",
+            "Source_0": "Infrastructure CI",
+        }
+        node = make_node(source="Source", resource_type="Type", depth=0)
+        self.assertEqual(self.mapper._get_type_id(node), "ct-2")
+        self.assertEqual(self.mapper._registry_entry(node), ("Source_0", "Infrastructure CI"))
+        # With no model to ask, the most specific key is taken as it was.
+        unasked = ArdoqModelMapper()
+        self.assertEqual(unasked._registry_entry(node), ("Source_Type_0", "Not In Metamodel"))
+        self.assertEqual(unasked._registry_entry(make_node(source="Other", depth=3)), ("", None))
+
+    def test_a_type_passed_over_is_named_once_a_build(self):
+        Config.TYPE_REGISTRY = {
+            "Source_Type_0": "Not In Metamodel",
+            "Source_0": "Infrastructure CI",
+        }
+        nodes = [
+            make_node(f"n{n}", f"N{n}", source="Source", resource_type="Type", depth=0)
+            for n in range(3)
+        ]
+        with self.assertLogs("ardoq_sync.sync.mapper", "WARNING") as logs:
+            self.mapper.build_ops(nodes, "ws-1")
+        said = [line for line in logs.output if "holds no component type" in line]
+        self.assertEqual(len(said), 1)
+        self.assertIn("'Not In Metamodel'", said[0])
+        # A build in which every key resolves says nothing of it.
+        Config.TYPE_REGISTRY = {"Source_0": "Infrastructure CI"}
+        with self.assertNoLogs("ardoq_sync.sync.mapper", "WARNING"):
+            self.mapper.build_ops(nodes, "ws-1")
+
     def test_unknown_types_fall_back_when_absent_from_the_metamodel(self):
         Config.TYPE_REGISTRY = {"Source_0": "Not In Metamodel"}
         node = make_node(source="Source", depth=0)

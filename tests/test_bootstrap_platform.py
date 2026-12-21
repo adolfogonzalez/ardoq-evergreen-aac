@@ -1233,6 +1233,7 @@ CATALOGUE_MODULES = (
     "ardoq_sync.architecture.ardoq_business_architecture",
     # Network exposure's fields, types and visuals, from the standard library alone (ADR 0049).
     "ardoq_sync.architecture.network_exposure_catalogue",
+    "ardoq_sync.architecture.cloud_network_catalogue",
     # The names an application scorecard is published under (ADR 0050).
     "ardoq_sync.architecture.scorecard_fields",
     # What the scorecards add to the use-case catalogue (ADR 0050).

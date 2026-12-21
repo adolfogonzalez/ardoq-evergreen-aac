@@ -49,6 +49,7 @@ from ardoq_sync.canonical.bronze_silver import (
     exposures_table,
     validate_run_id,
 )
+from ardoq_sync.canonical.cloud_network_views import CloudNetworkViews
 from ardoq_sync.canonical.data_quality import GoldDataQuality
 from ardoq_sync.canonical.finops import (
     CREATE_FINOPS_CLEAN,
@@ -612,6 +613,7 @@ def canonical_orchestrator(
                 ledger,
                 SecurityFindingsViews(catalog, schemas),
                 NameNormalisationViews(catalog, schemas),
+                CloudNetworkViews(catalog, schemas),
                 quality,
             ),
             ledger=ledger,

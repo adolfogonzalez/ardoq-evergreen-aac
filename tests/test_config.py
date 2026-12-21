@@ -844,6 +844,53 @@ class TestConfigLoad(ConfigSandbox):
                 Config.load(secrets_manager=self._secrets(overrides))
                 self.assertEqual(Config.ARDOQ_REFERENCE_TYPE_CONFORMS_TO, expected)
 
+    def test_a_network_reference_typed_as_a_tree_s_own_reference_is_refused(self):
+        # The network model removes its own references when a tree stops
+        # stating them, so its types may not be the tree's own (ADR 0060).
+        for other, held, given in (
+            ("ARDOQ_REFERENCE_TYPE_CONTAINS", "Contains", "Contains"),
+            ("ARDOQ_REFERENCE_TYPE_CONNECTS", "7", " 7 "),
+            ("ARDOQ_REFERENCE_TYPE_CONFORMS_TO", "ConformsTo", "ConformsTo"),
+        ):
+            for setting in ("LOCATED_IN", "PEERS_WITH", "GOVERNED_BY"):
+                name = f"CLOUD_NETWORK_REFERENCE_TYPE_{setting}"
+                with self.subTest(other=other, setting=name):
+                    with self.assertRaises(ConfigurationError) as refused:
+                        Config.load(secrets_manager=self._secrets({other: held, name: given}))
+                    self.assertIn(name, str(refused.exception))
+                    self.assertIn(other, str(refused.exception))
+        # Nor the type of any other relationship or link the sync writes, nor
+        # that of another reference of the model: a tree that owns the one
+        # would take the other's references for its own and remove them.
+        for other in (
+            "AWS_IAM_RESOURCE_REFERENCE_TYPE",
+            "GCP_IDENTITY_RESOURCE_REFERENCE_TYPE",
+            "CALM_REFERENCE_TYPE_USES",
+            "KUBERNETES_CLOUD_REFERENCE_TYPE",
+            "TERRAFORM_CLOUD_MANAGED_REFERENCE_TYPE",
+            "THREAT_INTEL_REFERENCE_TYPE_TARGETS",
+            "ARCHITECTURE_RUNTIME_REFERENCE_TYPE",
+            "CLOUD_NETWORK_REFERENCE_TYPE_ATTACHED_TO",
+        ):
+            name = "CLOUD_NETWORK_REFERENCE_TYPE_PEERS_WITH"
+            with self.subTest(other=other):
+                with self.assertRaises(ConfigurationError) as refused:
+                    Config.load(secrets_manager=self._secrets({other: "77", name: " 77 "}))
+                self.assertIn("CLOUD_NETWORK_REFERENCE_TYPE", str(refused.exception))
+                self.assertIn(other, str(refused.exception))
+                # Two of the others may share a type, as they always could.
+                Config.load(secrets_manager=self._secrets({other: "77"}))
+        Config.load(
+            secrets_manager=self._secrets(
+                {"AWS_IAM_RESOURCE_REFERENCE_TYPE": "78", "KUBERNETES_CLOUD_REFERENCE_TYPE": "78"}
+            )
+        )
+        # Unset, the conformance type is no type at all and refuses nothing.
+        Config.load(
+            secrets_manager=self._secrets({"CLOUD_NETWORK_REFERENCE_TYPE_LOCATED_IN": "None"})
+        )
+        self.assertEqual(Config.CLOUD_NETWORK_REFERENCE_TYPE_LOCATED_IN, "None")
+
     def test_reference_patterns_path_is_read(self):
         Config.load(secrets_manager=self._secrets({"REFERENCE_PATTERNS_PATH": "/mnt/patterns"}))
         self.assertEqual(Config.REFERENCE_PATTERNS_PATH, "/mnt/patterns")

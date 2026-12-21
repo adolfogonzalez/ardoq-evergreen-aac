@@ -9,8 +9,14 @@ from ardoq_sync.architecture.product_capabilities import (
 )
 from ardoq_sync.architecture.resiliency_evidence import RESILIENCY_SOURCE_FIELDS, select_fields
 from ardoq_sync.config import Config
-from ardoq_sync.connectors import active_placement, network_exposure, network_exposure_azure
+from ardoq_sync.connectors import (
+    active_placement,
+    cloud_network,
+    network_exposure,
+    network_exposure_azure,
+)
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.cloud_network_azure import azure_network_leaves
 from ardoq_sync.connectors.managed_clusters import (
     AZURE_CLUSTER_TYPE,
     CONTROL_PLANE_FIELD,
@@ -78,6 +84,10 @@ class AzureConnector(SourceConnector, FindingsReader):
         self.client = client
         self.subscription_id = subscription_id
         self._credential = credential
+        # By the ID of a virtual network, the subnets its last read held, until
+        # the tree is built from that read; and whether it was.
+        self._subnets: Dict[str, List[Any]] = {}
+        self._subnets_spent = False
 
     def close(self) -> None:
         first_error: Optional[BaseException] = None
@@ -129,9 +139,11 @@ class AzureConnector(SourceConnector, FindingsReader):
             return []
 
         results: List[Dict[str, Any]] = []
+        self._subnets, self._subnets_spent = {}, False
         skip_token: Optional[str] = None
         placement = self.placement_on()
         exposure = self.exposure_on()
+        network = self.network_on()
         secondary = self._flags is not None and bool(
             self._flags.is_enabled(FF_FEATURE_DATA_ARCHITECTURE, default=False)
         )
@@ -158,7 +170,9 @@ class AzureConnector(SourceConnector, FindingsReader):
             if not is_json_array(page):
                 raise APIError("Resource Graph returned an unexpected result format.")
             results.extend(
-                _pruned(resource, placement, library, exposure, secondary, clusters)
+                self._without_subnets(
+                    _pruned(resource, placement, library, exposure, secondary, clusters, network)
+                )
                 if is_json_object(resource)
                 else resource
                 for resource in page
@@ -210,6 +224,31 @@ class AzureConnector(SourceConnector, FindingsReader):
             extra["resiliency"] = resiliency
         return extra
 
+    def _without_subnets(self, record: Dict[str, Any]) -> Dict[str, Any]:
+        """``record`` with the subnets of a virtual network taken out of what it
+        keeps of the network and held here for the tree, where each becomes a
+        node of its own (ADR 0060). A network of some 1,200 subnets would
+        otherwise make a record longer than a catalogue line may be, and the
+        catalogue would hold a marker in its place."""
+        leaves: object = record.get(cloud_network.LEAVES)
+        resource_id: object = record.get("id")
+        if not is_json_object(leaves) or not isinstance(resource_id, str):
+            return record
+        subnets: object = leaves.get("children")
+        if not is_json_array(subnets) or not subnets:
+            return record
+        self._subnets[resource_id] = list(subnets)
+        kept = {key: value for key, value in leaves.items() if key != "children"}
+        return {**record, cloud_network.LEAVES: kept}
+
+    def _with_subnets(self, resource_id: str, leaves: object) -> object:
+        """What a record keeps of the network, with the subnets this run's
+        read held out of it; as it is when it holds its own or none is held."""
+        held = self._subnets.get(resource_id)
+        if held is None or not is_json_object(leaves) or "children" in leaves:
+            return leaves
+        return {**leaves, "children": held}
+
     def fetch_resource_tree(self) -> List[ResourceNode]:
         return self.resource_tree_from(self.fetch_data())
 
@@ -218,6 +257,13 @@ class AzureConnector(SourceConnector, FindingsReader):
         Builds a three-tier tree from Resource Graph data:
         Subscription (root) -> Azure region -> resource.
         """
+        if self._subnets_spent:
+            # A tree built again from those records would lack every subnet,
+            # and Ardoq would take them for gone.
+            raise APIError(
+                "Azure: the subnets held out of this read's records went with the tree "
+                "built from it; read again to build another."
+            )
         if not data:
             # Nothing is asked of the findings service for an empty tree.
             self.findings_read_failed = False
@@ -226,6 +272,7 @@ class AzureConnector(SourceConnector, FindingsReader):
         sub_id = self.subscription_id or "azure-subscription"
         placement = self.placement_on()
         exposure = network_exposure.Assessment(self.exposure_on())
+        network = self.network_model()
         nodes: List[ResourceNode] = [
             ResourceNode(
                 id=sub_id,
@@ -268,6 +315,11 @@ class AzureConnector(SourceConnector, FindingsReader):
                 resource.get(network_exposure.LEAVES),
                 resource_id,
             )
+            network.note(
+                f"{sub_id}#{location}#{resource_digest}",
+                self._with_subnets(resource_id, resource.get(cloud_network.LEAVES)),
+                resource_id,
+            )
             nodes.append(
                 ResourceNode(
                     id=f"{sub_id}#{location}#{resource_digest}",
@@ -291,6 +343,16 @@ class AzureConnector(SourceConnector, FindingsReader):
         if exposure.on:
             reached = exposure.finish(nodes, sub_id, self.source_name)
             self._log.info("The internet reaches %d Azure resources.", reached)
+        if network.on:
+            parts = network.finish(nodes, sub_id)
+            self.own_network_references()
+            # A subnet past the bound of a network's own list is no node of the
+            # tree and is not gone: the aligner spares what Ardoq holds of it.
+            self.unread_resource_types = network.cut_types
+            self._log.info("The Azure network model holds %d components.", parts)
+        if self._subnets:
+            # Each network's subnets are nodes of the tree now: the read lets them go.
+            self._subnets, self._subnets_spent = {}, True
         self._log.info("Built resource tree: %d nodes (%d regions).", len(nodes), len(seen_regions))
         return with_findings(
             "azure",
@@ -325,13 +387,14 @@ def _pruned(
     exposure: bool = False,
     secondary: bool = False,
     clusters: bool = False,
+    network: bool = False,
 ) -> Dict[str, Any]:
     """``resource`` with only the properties anything reads (_KEPT_PROPERTIES), with
     ``placement`` the few leaves that say whether it is serving (ADR 0033), for
     a product ``library`` describes the capabilities in use (ADR 0037), with
-    ``exposure`` the leaves that say whether the internet reaches it (ADR 0049)
-    and, with ``secondary``, where a geo-redundant account keeps its copy (ADR
-    0051)."""
+    ``exposure`` the leaves that say whether the internet reaches it (ADR 0049),
+    with ``secondary`` where a geo-redundant account keeps its copy (ADR 0051)
+    and, with ``network``, its place in the network (ADR 0060)."""
     properties = resource.get("properties")
     if not is_json_object(properties):
         return resource
@@ -357,5 +420,9 @@ def _pruned(
     if exposure:
         pruned[network_exposure.LEAVES] = network_exposure_azure.azure_leaves(
             resource.get("type"), properties
+        )
+    if network:
+        pruned[cloud_network.LEAVES] = azure_network_leaves(
+            resource.get("type"), resource.get("id"), properties
         )
     return pruned

@@ -674,14 +674,30 @@ _AWS_IAM_TYPES = ("awsIamResourceLink",)
 _GCP_IDENTITY_TYPES = ("gcpIdentityResourceLink",)
 # The link from a dynamic group starts in the identity workspace.
 _OCI_IDENTITY_TYPES = ("ociIdentityResourceLink",)
+# The references of the cloud network model, each between two components of one
+# cloud's workspace; the engine sends them only with the model switched on.
+_NETWORK_ROLES = ("azure", "aws", "gcp", "oci")
+_NETWORK_TYPES = (
+    "networkLocationLink",
+    "networkPeeringLink",
+    "networkAttachmentLink",
+    "networkRouteLink",
+    "networkRuleLink",
+)
 # What the engine uses for a reference type the parameter file leaves unset: the
-# CALM links and the two every workspace holds by their default names, and the
+# CALM links, the network model's and the two every workspace holds by their
+# default names, and the
 # threat links the connection type (ardoq_blueprint.effective_reference_types).
 _DEFAULT_REFERENCE_NAMES: Mapping[str, str] = {
     "contains": "Contains",
     "connects": "Connects",
     "calmUses": "Uses",
     "calmFlowsTo": "Flows To",
+    "networkLocationLink": "Located In",
+    "networkPeeringLink": "Peers With",
+    "networkAttachmentLink": "Attached To",
+    "networkRouteLink": "Routes Through",
+    "networkRuleLink": "Governed By",
 }
 _FALLBACK_REFERENCE_KEYS: Mapping[str, str] = {
     "affects": "connects",
@@ -713,6 +729,7 @@ def _effective_reference_types(parameters: PlatformParameters) -> Dict[str, obje
         + _AWS_IAM_TYPES
         + _GCP_IDENTITY_TYPES
         + _OCI_IDENTITY_TYPES
+        + _NETWORK_TYPES
     )
     resolved: Dict[str, object] = {}
     for key in keys:
@@ -813,6 +830,11 @@ def _workspace_checks(
                 _workspace_of(parameters, "identity"),
                 _EVERY_WORKSPACE_TYPES + _OCI_IDENTITY_TYPES,
             )
+        )
+    if any(configured(key) for key in _NETWORK_TYPES):
+        roles.extend(
+            (_workspace_of(parameters, role), _EVERY_WORKSPACE_TYPES + _NETWORK_TYPES)
+            for role in _NETWORK_ROLES
         )
     if enriched("github"):
         roles.append(

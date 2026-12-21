@@ -251,14 +251,14 @@ MAX_EXPECTED_REPORTS = 100
 # 0050, the network exposure of ADR 0049, the architecture scorecards of ADR
 # 0052, the data store stamps of ADR 0051, the Kubernetes cloud footing of
 # ADR 0052, vCenter's platform properties of ADR 0053, the AWS IAM source of
-# ADR 0054, the Oracle Cloud identity source of ADR 0056 and the name
-# normalisation of ADR 0059, as
+# ADR 0054, the Oracle Cloud identity source of ADR 0056, the name
+# normalisation of ADR 0059 and the cloud network model of ADR 0060, as
 # ardoq_sync.default_registries names them.
 _SERVICENOW_PRODUCT = re.compile(
     r"^(ham|sam|vr|rotation|cmdb|business|identity|findings|exposure|scorecard|data|kubernetes"
-    r"|vmware|aws_identity|gcp_identity|oci_identity|names)$"
+    r"|vmware|aws_identity|gcp_identity|oci_identity|names|network)$"
 )
-MAX_SERVICENOW_PRODUCTS = 17
+MAX_SERVICENOW_PRODUCTS = 18
 _WORKSPACE_ID_TEXT = "1-128 letters, digits, '-' or '_'"
 
 # The environment, Azure and Ardoq fields and the registries, in wizard order.
@@ -442,6 +442,26 @@ PLATFORM_FIELDS: Tuple[Field, ...] = (
         kind="reftype",
         named_value="CALM_REFERENCE_TYPE_FLOWS_TO",
     ),
+    # The references of the cloud network model (ADR 0060): each defaults to
+    # its own name, as ardoq_sync.architecture.cloud_network_catalogue holds it.
+    *(
+        Field(
+            "referenceTypes",
+            ("ardoq", "referenceTypes", key),
+            f"Cloud network '{name}' reference type (blank: {name})",
+            reference_type,
+            False,
+            kind="reftype",
+            named_value=named_value,
+        )
+        for key, name, named_value in (
+            ("networkLocationLink", "Located In", "CLOUD_NETWORK_REFERENCE_TYPE_LOCATED_IN"),
+            ("networkPeeringLink", "Peers With", "CLOUD_NETWORK_REFERENCE_TYPE_PEERS_WITH"),
+            ("networkAttachmentLink", "Attached To", "CLOUD_NETWORK_REFERENCE_TYPE_ATTACHED_TO"),
+            ("networkRouteLink", "Routes Through", "CLOUD_NETWORK_REFERENCE_TYPE_ROUTES_THROUGH"),
+            ("networkRuleLink", "Governed By", "CLOUD_NETWORK_REFERENCE_TYPE_GOVERNED_BY"),
+        )
+    ),
     Field(
         "referenceTypes",
         ("ardoq", "referenceTypes", "repositoryLink"),
@@ -560,11 +580,11 @@ PLATFORM_FIELDS: Tuple[Field, ...] = (
         ("ardoq", "readiness", "servicenowProducts"),
         "Products whose flags are on: ham, sam, vr, rotation, cmdb, business, identity, findings, "
         "exposure, scorecard, data, kubernetes, vmware, aws_identity, gcp_identity, "
-        "oci_identity, names (comma-separated; blank: none)",
+        "oci_identity, names, network (comma-separated; blank: none)",
         id_list(
             _SERVICENOW_PRODUCT,
             "ham, sam, vr, rotation, cmdb, business, identity, findings, exposure, scorecard, "
-            "data, kubernetes, vmware, aws_identity, gcp_identity, oci_identity or names",
+            "data, kubernetes, vmware, aws_identity, gcp_identity, oci_identity, names or network",
             MAX_SERVICENOW_PRODUCTS,
         ),
         False,

@@ -83,6 +83,11 @@ REFERENCE_TYPES: List[Dict[str, Any]] = [
     {"type": 17, "name": "Is Identity Of"},
     {"type": 18, "name": "Is The Identity Of"},
     {"type": 19, "name": "Admits"},
+    {"type": 20, "name": "Located In"},
+    {"type": 21, "name": "Peers With"},
+    {"type": 22, "name": "Attached To"},
+    {"type": 23, "name": "Routes Through"},
+    {"type": 24, "name": "Governed By"},
 ]
 DISCOVERED_REFERENCE_TYPES = {
     "contains": "Contains",
@@ -105,6 +110,11 @@ DISCOVERED_REFERENCE_TYPES = {
     "awsIamResourceLink": 17,
     "gcpIdentityResourceLink": 18,
     "ociIdentityResourceLink": 19,
+    "networkLocationLink": "Located In",
+    "networkPeeringLink": "Peers With",
+    "networkAttachmentLink": "Attached To",
+    "networkRouteLink": "Routes Through",
+    "networkRuleLink": "Governed By",
 }
 
 
@@ -773,7 +783,9 @@ class TestConnectivityParity(BootstrapCase):
             + artefacts._AWS_IAM_TYPES
             + artefacts._GCP_IDENTITY_TYPES
             + artefacts._OCI_IDENTITY_TYPES
+            + artefacts._NETWORK_TYPES
         )
+        self.assertEqual(set(artefacts._NETWORK_TYPES), keys_of(artefacts._NETWORK_ROLES))
         self.assertEqual(sorted(every), sorted(REFERENCE_TYPE_KEYS))
         self.assertEqual(artefacts._DEFAULT_REFERENCE_NAMES, ardoq_blueprint._DEFAULT_NAMES)
         self.assertEqual(artefacts._FALLBACK_REFERENCE_KEYS, ardoq_blueprint._FALLBACK_KEYS)

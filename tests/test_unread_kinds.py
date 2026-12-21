@@ -14,7 +14,7 @@ import shutil
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
-from typing import Any, Collection, Dict, List, Optional, Sequence, Set, cast
+from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Set, cast
 from unittest.mock import MagicMock, patch
 
 import test_connector_entra as entra
@@ -25,24 +25,40 @@ from test_manager import TreeStub, bare_manager
 from ardoq_sync.config import Config
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.store import databricks
-from ardoq_sync.store.databricks import DatabricksStore
+from ardoq_sync.store.databricks import DatabricksStore, redact_state
 from ardoq_sync.sync.aligner import ModelAligner
 from ardoq_sync.sync.client import ArdoqClient, owner_of, resource_type_of
+from ardoq_sync.sync.manager_tree_gaps import TREE_COPY_STATE_KEY
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.sync.unread_kinds import (
+    FOUND_GONE_FIELD,
+    LISTED_GONE,
     NOT_READ_SINCE_FIELD,
     UNREAD_STATE_KEY,
     Carry,
+    FoundGone,
     carry_forward,
+    copy_digest,
     file_name,
     forget,
+    forget_gone,
+    found_gone_names,
+    in_scope,
     is_carried,
+    is_found_gone,
+    kinds_by_root,
     kinds_of,
+    listed_whole,
     lost_records,
     marked_description,
+    named_roots,
     not_read_line,
     remember,
+    remember_gone,
+    root_of,
     settle,
+    stated_roots,
+    stated_unread,
     unread_rows,
     unread_summary,
 )
@@ -558,6 +574,359 @@ class TestFaithfulStore(unittest.TestCase):
         with self.assertRaises(IntegrationError):
             self.store.read_source_raw("Z_tree")
 
+    def test_the_copy_read_back_has_the_digest_of_the_one_written(self) -> None:
+        # The store replaces values on writing; none of them is one the
+        # digest reads, or no copy would ever be told for the last one.
+        records: List[Any] = [
+            {"id": "east", "parent_id": None, "name": "East", "resource_type": "Tenant"},
+            {
+                "id": "pe",
+                "parent_id": "east",
+                "name": "PE",
+                "resource_type": POLICY,
+                "identity_credentials": "2 keys",
+                "extra_fields": {NOT_READ_SINCE_FIELD: "2026-11-30", "password": "x"},
+            },
+        ]
+        self.store.write_source_raw("X_tree", records)
+        held = self.store.read_source_raw("X_tree")
+        self.assertNotEqual(held, records)
+        self.assertEqual(copy_digest(held), copy_digest(records))
+        # And the digest itself comes back from the run's state as it was kept.
+        digest = copy_digest(records)
+        self.store.save_state({TREE_COPY_STATE_KEY: {KEY: digest}})
+        self.assertEqual(self.store.load_state()[TREE_COPY_STATE_KEY], {KEY: digest})
+
+
+class TestScopes(unittest.TestCase):
+    """A kind a source could not list under some of its trees' roots alone."""
+
+    def test_what_a_connector_states_by_root_is_read_and_anything_else_is_nothing(self) -> None:
+        stated = {"east": frozenset({POLICY}), "west": [APP, 3, ""], "": {POLICY}, 4: {POLICY}}
+        self.assertEqual(
+            kinds_by_root(stated), {"east": frozenset({POLICY}), "west": frozenset({APP})}
+        )
+        nothings: List[Any] = [None, (), [("east", {POLICY})], "east", {"east": POLICY}]
+        for nothing in nothings:
+            self.assertEqual(kinds_by_root(nothing), {})
+
+    def test_a_kind_named_for_the_whole_source_is_unread_everywhere(self) -> None:
+        by_root = {"east": {POLICY, USER}, "west": {USER}}
+        self.assertEqual(stated_unread((), ()), (frozenset(), {}))
+        self.assertEqual(stated_unread({APP}, None), (frozenset({APP}), {}))
+        kinds, scopes = stated_unread({POLICY}, by_root)
+        self.assertEqual(kinds, {POLICY, USER})
+        self.assertEqual(scopes, {USER: {"east", "west"}})
+
+    def test_the_root_above_a_node_is_found_or_is_not_known(self) -> None:
+        parents = {"root": None, "a": "root", "b": "a", "lost": "gone", "x": "y", "y": "x"}
+        self.assertEqual([root_of(i, parents) for i in ("root", "b")], ["root", "root"])
+        for unknown in ("lost", "x", "missing", None, 3):
+            self.assertIsNone(root_of(unknown, parents))
+
+    def test_a_kind_is_unread_under_the_roots_named_and_wherever_nothing_says(self) -> None:
+        scopes = {POLICY: {"east"}}
+        self.assertTrue(in_scope(POLICY, "east", scopes))
+        self.assertFalse(in_scope(POLICY, "west", scopes))
+        self.assertTrue(in_scope(POLICY, None, scopes))
+        self.assertTrue(in_scope(APP, "west", scopes))
+        self.assertTrue(in_scope(POLICY, "west", None))
+        # A root this run did not read was not listed whole, whatever is named.
+        self.assertFalse(in_scope(POLICY, "west", scopes, {"east", "west"}))
+        self.assertTrue(in_scope(POLICY, "west", scopes, {"east"}))
+        self.assertTrue(in_scope(POLICY, "east", scopes, {"east", "west"}))
+
+    BRONZE: List[Any] = [
+        {"id": "east", "parent_id": None, "name": "East", "resource_type": "Tenant"},
+        {"id": "west", "parent_id": None, "name": "West", "resource_type": "Tenant"},
+        {"id": "south", "parent_id": None, "name": "South", "resource_type": "Tenant"},
+        {"id": "pe", "parent_id": "east", "name": "PE", "resource_type": POLICY},
+        {"id": "pw", "parent_id": "west", "name": "PW", "resource_type": POLICY},
+        {"id": "ps", "parent_id": "south", "name": "PS", "resource_type": POLICY},
+        # One name under two roots, one of them unread: which one Ardoq holds
+        # under that name cannot be told.
+        {"id": "se", "parent_id": "east", "name": "Shared", "resource_type": POLICY},
+        {"id": "sw", "parent_id": "west", "name": "Shared", "resource_type": POLICY},
+        {"id": "adrift", "parent_id": "gone", "name": "Adrift", "resource_type": POLICY},
+        {"id": "aw", "parent_id": "west", "name": "AW", "resource_type": APP},
+        {"id": "odd", "parent_id": "west", "name": 3, "resource_type": POLICY},
+        "text",
+    ]
+
+    def test_only_what_the_last_copy_places_under_a_root_listed_whole_may_go(self) -> None:
+        scopes = {POLICY: {"east"}}
+        # The south was not read this run: nothing says its policies were listed.
+        listed = listed_whole(self.BRONZE, scopes, {"east", "west"})
+        # A name an unread root shares is spared under every root: which of
+        # the two Ardoq holds under it cannot be told.
+        self.assertEqual(listed, {POLICY: {"PW": "west"}})
+        self.assertEqual(
+            listed_whole(self.BRONZE, scopes, {"east", "west", "south"})[POLICY],
+            {"PW": "west", "PS": "south"},
+        )
+        # A record kept as found gone stood where it says, as one read did.
+        found = {"extra_fields": {FOUND_GONE_FIELD: "2026-11-30"}}
+        moved = [{**r, **found} if r.get("id") == "pw" else r for r in self.BRONZE[:-1]]
+        self.assertEqual(listed_whole(moved, scopes, {"east", "west"}), listed)
+        nothings: List[Any] = [None, "x", [], [{"id": "pw"}], {"id": "pw"}]
+        for nothing in nothings:
+            self.assertEqual(listed_whole(nothing, scopes, {"east", "west"}), {POLICY: {}})
+
+    def test_what_a_run_found_gone_is_remembered_while_its_root_lists_whole(self) -> None:
+        scopes = {POLICY: {"east"}}
+        entry: Dict[str, Any] = {"kinds": {POLICY: {}}}
+        listed = listed_whole(self.BRONZE, scopes, {"east", "west"}, entry)
+        remember_gone(entry, listed, {POLICY: ["PW", "Unknown"], APP: ["AW"]})
+        self.assertEqual(entry["kinds"][POLICY][LISTED_GONE], {"PW": "west"})
+        # The next copy holds it no longer; the state still places it.
+        after = [record for record in self.BRONZE[:3]]
+        self.assertEqual(listed_whole(after, scopes, {"east", "west"}), {POLICY: {}})
+        self.assertEqual(
+            listed_whole(after, scopes, {"east", "west"}, entry), {POLICY: {"PW": "west"}}
+        )
+        # Not once its root is unread too, was not read, or a component of the
+        # name stands under an unread root.
+        self.assertEqual(
+            listed_whole(after, {POLICY: {"east", "west"}}, {"east", "west"}, entry), {POLICY: {}}
+        )
+        self.assertEqual(listed_whole(after, scopes, {"east"}, entry), {POLICY: {}})
+        again = [*after, {"id": "x", "parent_id": "east", "name": "PW", "resource_type": POLICY}]
+        self.assertEqual(listed_whole(again, scopes, {"east", "west"}, entry), {POLICY: {}})
+        # Back in the tree or deleted, it is found no more and is forgotten;
+        # and a kind that is read everywhere again keeps nothing of it.
+        remember_gone(entry, listed, {})
+        self.assertNotIn(LISTED_GONE, entry["kinds"][POLICY])
+        remember_gone(entry, listed, {POLICY: ["PW"]})
+        settle(entry, KEY, {POLICY}, set(), Memory())
+        self.assertNotIn(LISTED_GONE, entry["kinds"][POLICY])
+
+    def two_roots(self) -> List[ResourceNode]:
+        east, west = root(), root()
+        east.id, west.id = "east", "west"
+        return [east, west, node("pe", POLICY, "east"), node("pw", POLICY, "west")]
+
+    def test_a_kind_is_carried_but_for_what_may_be_taken_for_gone(self) -> None:
+        memory, entry = Memory(), dict[str, Any]()
+        tree = self.two_roots()
+        self.assertEqual(remember(entry, KEY, tree, {POLICY}, DAY1, memory), [])
+        read = tree[:2]
+        gone = {POLICY: {tree[3].name: "west"}}
+        carried = carry_forward(entry, KEY, read, {POLICY}, DAY2, memory, False, gone)
+        self.assertEqual([n.id for n in carried.nodes], ["pe"])
+        self.assertEqual(entry["kinds"][POLICY]["count"], 1)
+        everywhere = carry_forward(entry, KEY, read, {POLICY}, DAY2, memory)
+        self.assertEqual([n.id for n in everywhere.nodes], ["pe", "pw"])
+        # Nothing may be taken for gone: every node is carried, as with a
+        # last copy that is not to be trusted.
+        spared = carry_forward(entry, KEY, read, {POLICY}, DAY2, memory, False, {POLICY: {}})
+        self.assertEqual([n.id for n in spared.nodes], ["pe", "pw"])
+
+    def test_bronze_keeps_exactly_what_ardoq_spares(self) -> None:
+        # Ardoq spares every component whose name is not among those that may
+        # be taken for gone; Bronze must keep the same, or the two disagree.
+        scopes = {POLICY: {"east"}}
+        every = {"PE", "PW", "PS", "Shared", "Adrift", 3}
+        for roots in ({"east"}, {"east", "west"}, {"east", "west", "south"}):
+            gone = listed_whole(self.BRONZE, scopes, roots)
+            kept, altered = lost_records(self.BRONZE, {POLICY: ""}, gone)
+            self.assertEqual({r["name"] for r in kept}, every - set(gone[POLICY]), roots)
+            self.assertEqual(altered, set())
+            # Kept as found gone, what Ardoq marks stays too, and says so.
+            kept, _ = lost_records(self.BRONZE, {POLICY: ""}, gone, FoundGone("2026-12-02"))
+            self.assertEqual({r["name"] for r in kept}, every, roots)
+            self.assertEqual(
+                {r["name"] for r in kept if is_found_gone(r)}, set(gone[POLICY]), roots
+            )
+        gone = listed_whole(self.BRONZE, scopes, {"east", "west"})
+        kept, _ = lost_records(self.BRONZE, {POLICY: ""}, gone)
+        # Both of a name shared with an unread root stay, and the one whose
+        # root is not known.
+        self.assertEqual([r["id"] for r in kept], ["pe", "ps", "se", "sw", "adrift", "odd"])
+        # A copy that is not to be trusted names nothing, and all is kept.
+        kept, _ = lost_records(self.BRONZE, {POLICY: ""}, listed_whole(None, scopes, {"east"}))
+        self.assertEqual({r["name"] for r in kept}, every)
+        kept, _ = lost_records(self.BRONZE, {POLICY: ""})
+        self.assertEqual({r["name"] for r in kept}, every)
+
+    def test_a_record_found_gone_stays_while_the_sync_vouches_for_it(self) -> None:
+        scopes = {POLICY: {"east"}}
+        lost = {POLICY: "2026-11-01"}
+        gone = listed_whole(self.BRONZE, scopes, {"east", "west"})
+        kept, _ = lost_records(self.BRONZE, lost, gone, FoundGone("2026-12-02"))
+        found = next(r for r in kept if r["id"] == "pw")
+        # Found gone this run: kept as it was read, saying since when.
+        self.assertEqual(found["extra_fields"], {FOUND_GONE_FIELD: "2026-12-02"})
+        self.assertNotIn("description", found)
+        self.assertEqual(found_gone_names(kept), {POLICY: ["PW"]})
+        self.assertEqual(found_gone_names([found, "text", {**found, "name": 3}]), {POLICY: ["PW"]})
+        later: List[Any] = [*self.BRONZE[:3], found]
+        vouched = FoundGone("2026-12-05", kept={POLICY: {"PW"}})
+        # The west unread this time: nothing is placed, and the record stays
+        # as it was found, while the sync vouches for it; placed again, too.
+        choices: List[Optional[Mapping[str, Collection[str]]]] = [
+            {POLICY: {}},
+            {POLICY: {"PW": "west"}},
+            None,
+        ]
+        for placed in choices:
+            self.assertEqual(lost_records(later, lost, placed, vouched), ([found], set()))
+        # A run that may delete nothing keeps none anew: the record goes, as
+        # it did before records were kept so; one vouched for stays.
+        quiet, _ = lost_records(self.BRONZE, lost, gone, FoundGone("2026-12-02", anew=False))
+        self.assertEqual(quiet, [r for r in kept if r["id"] != "pw"])
+        still = FoundGone("2026-12-05", kept={POLICY: {"PW"}}, anew=False)
+        self.assertEqual(lost_records(later, lost, gone, still), ([found], set()))
+        # Not vouched for, it is kept as not read, as any other record is.
+        for nobody in (FoundGone("2026-12-05"), None):
+            again, _ = lost_records(later, lost, {POLICY: {}}, nobody)
+            self.assertEqual([is_found_gone(r) for r in again], [False])
+            self.assertEqual(again[0]["extra_fields"], {NOT_READ_SINCE_FIELD: "2026-11-01"})
+            self.assertEqual(again[0]["description"], not_read_line("2026-11-01"))
+        # A tree that states its name again under its root, or an Ardoq
+        # that holds it no more, takes it; the name under another root or of
+        # another kind takes nothing.
+        taken = [
+            FoundGone("2026-12-05", stated={POLICY: {"PW": {"west"}}}, kept={POLICY: {"PW"}}),
+            FoundGone("2026-12-05", kept={POLICY: {"PW"}}, deleted={POLICY: {"PW"}}),
+        ]
+        for done in taken:
+            self.assertEqual(lost_records(later, lost, {POLICY: {}}, done), ([], set()))
+        others = [
+            FoundGone("2026-12-05", stated={APP: {"PW": {"west"}}}, kept={POLICY: {"PW"}}),
+            FoundGone("2026-12-05", stated={POLICY: {"PW": {"east"}}}, kept={POLICY: {"PW"}}),
+            # A component of another kind deleted under the name takes nothing.
+            FoundGone("2026-12-05", kept={POLICY: {"PW"}}, deleted={APP: {"PW"}}),
+        ]
+        for other in others:
+            self.assertEqual(lost_records(later, lost, {POLICY: {}}, other), ([found], set()))
+        # Where a record's root cannot be told, its name anywhere takes it.
+        adrift: List[Any] = [{**found, "parent_id": "gone"}]
+        back = FoundGone("2026-12-05", stated={POLICY: {"PW": {"east"}}}, kept={POLICY: {"PW"}})
+        self.assertEqual(lost_records(adrift, lost, {POLICY: {}}, back), ([], set()))
+        self.assertEqual(
+            stated_roots([*self.BRONZE, {"id": "x", "parent_id": "gone", "name": "X"}]),
+            {
+                "Tenant": {"East": {"east"}, "West": {"west"}, "South": {"south"}},
+                POLICY: {
+                    "PE": {"east"},
+                    "PW": {"west"},
+                    "PS": {"south"},
+                    "Shared": {"east", "west"},
+                },
+                APP: {"AW": {"west"}},
+            },
+        )
+        # Without a word on what was found gone, a placed record goes, as
+        # it always did.
+        self.assertNotIn("pw", [r["id"] for r in lost_records(self.BRONZE, lost, gone)[0]])
+
+    def test_a_replaced_value_holds_back_only_what_the_canonical_model_reads(self) -> None:
+        record = {"id": "pw", "parent_id": "west", "name": "PW", "resource_type": POLICY}
+        held: List[Any] = [*self.BRONZE[:3], {**record, "token": REDACTED}]
+        gone = {POLICY: {"PW": "west"}}
+        # A record kept as found gone is read by nothing downstream.
+        kept, altered = lost_records(held, {POLICY: ""}, gone, FoundGone("2026-12-02"))
+        self.assertEqual(([r["id"] for r in kept], altered), (["pw"], set()))
+        self.assertEqual(lost_records(held, {POLICY: ""}, gone), ([], set()))
+        # Kept as not read, it would reach the canonical model: held back.
+        later: List[Any] = [*self.BRONZE[:3], kept[0]]
+        self.assertEqual(
+            lost_records(later, {POLICY: ""}, {POLICY: {}}, FoundGone("d")), ([], {POLICY})
+        )
+
+    def test_the_roots_a_connector_names_whatever_it_read_under_them(self) -> None:
+        named: Dict[object, Collection[str]] = {
+            "east": frozenset(),
+            "west": {POLICY},
+            "": {POLICY},
+            3: {POLICY},
+        }
+        self.assertEqual(named_roots(named), {"east", "west"})
+        nothings: List[Any] = [None, (), ["east"], "east"]
+        for nothing in nothings:
+            self.assertEqual(named_roots(nothing), frozenset())
+
+    def test_a_record_kept_from_an_earlier_read_places_nothing(self) -> None:
+        scopes = {POLICY: {"east"}}
+        kept_before = {
+            "id": "old",
+            "parent_id": "west",
+            "name": "Old",
+            "resource_type": POLICY,
+            "extra_fields": {NOT_READ_SINCE_FIELD: "2026-11-30"},
+        }
+        listed = listed_whole([*self.BRONZE, kept_before], scopes, {"east", "west"})
+        self.assertEqual(listed, {POLICY: {"PW": "west"}})
+        # And a name it shares is spared with it.
+        shared = dict(kept_before, id="old2", name="PW")
+        listed = listed_whole([*self.BRONZE, shared], scopes, {"east", "west"})
+        self.assertEqual(listed, {POLICY: {}})
+
+    def test_the_digest_of_a_copy_tells_one_copy_from_another(self) -> None:
+        records: List[Dict[str, Any]] = [
+            cast(Dict[str, Any], r) for r in self.BRONZE if isinstance(r, dict)
+        ]
+        digest = copy_digest(records)
+        self.assertEqual(copy_digest(list(reversed(records))), digest)
+        self.assertEqual(copy_digest(json.loads(json.dumps(records))), digest)
+        moved: List[Dict[str, Any]] = [
+            dict(r, parent_id="east") if r["id"] == "pw" else r for r in records
+        ]
+        renamed: List[Dict[str, Any]] = [
+            dict(r, name="Other") if r["id"] == "pw" else r for r in records
+        ]
+        said: List[Dict[str, Any]] = [
+            dict(r, extra_fields={NOT_READ_SINCE_FIELD: "unknown"}) if r["id"] == "pw" else r
+            for r in records
+        ]
+        others: List[Any] = [moved, renamed, said, records[1:], [], None, "x"]
+        digests = {copy_digest(other) for other in others}
+        self.assertNotIn(digest, digests)
+        self.assertEqual(len(digest or ""), 64)
+
+    def test_the_digest_reads_no_two_values_alike(self) -> None:
+        base: Dict[str, Any] = {"id": "a", "parent_id": "r", "name": "A", "resource_type": "K"}
+        pairs: List[Any] = [
+            # A missing parent and one named for it; a number and its digits.
+            ({"parent_id": None}, {"parent_id": "None"}),
+            ({"id": 5}, {"id": "5"}),
+            ({"name": True}, {"name": "True"}),
+            # Where one value ends and the next begins.
+            ({"id": 'a","b', "parent_id": "c"}, {"id": "a", "parent_id": 'b","c'}),
+            ({"extra_fields": {NOT_READ_SINCE_FIELD: "x"}}, {"extra_fields": {}}),
+            ({"extra_fields": {FOUND_GONE_FIELD: "x"}}, {"extra_fields": {}}),
+        ]
+        for one, other in pairs:
+            with self.subTest(one=one):
+                self.assertNotEqual(
+                    copy_digest([{**base, **one}]), copy_digest([{**base, **other}])
+                )
+        # What places nothing does not count.
+        self.assertEqual(
+            copy_digest([{**base, "description": "x", "extra_fields": {"y": 1}}]),
+            copy_digest([base]),
+        )
+
+    def test_a_copy_that_cannot_say_where_its_records_stand_has_no_digest(self) -> None:
+        root: Dict[str, Any] = {"id": "r", "parent_id": None, "name": "R", "resource_type": "Root"}
+        here: Dict[str, Any] = {"id": "a", "parent_id": "r", "name": "A", "resource_type": "K"}
+        there = {**here, "parent_id": "x"}
+        # An id twice: which record is meant would depend on their order.
+        self.assertIsNone(copy_digest([root, here, there]))
+        self.assertIsNone(copy_digest([root, there, here]))
+        self.assertIsNone(copy_digest([root, here, here]))
+        # Something that is not a record.
+        self.assertIsNone(copy_digest([root, "text"]))
+        self.assertIsNotNone(copy_digest([root, here]))
+        self.assertEqual(copy_digest(None), copy_digest([]))
+
+    def test_what_earlier_runs_found_gone_can_be_dropped(self) -> None:
+        entry: Dict[str, Any] = {"kinds": {POLICY: {LISTED_GONE: {"PW": "west"}}, APP: {}}}
+        forget_gone(entry)
+        self.assertEqual(entry, {"kinds": {POLICY: {}, APP: {}}})
+        forget_gone({})
+        forget_gone({"kinds": "odd"})
+
 
 class TestLostRecords(unittest.TestCase):
     def test_what_bronze_last_held_of_a_lost_kind_is_kept_and_says_so(self) -> None:
@@ -889,6 +1258,36 @@ class TestSteadyRefusal(RunnerCase):
         self.assertIn("Forgot the unread kinds of 1 source(s)", logged)
         self.assertEqual(self.events(mgr), [])
 
+    def test_a_source_switched_off_loses_its_copy_record_and_one_left_out_does_not(self) -> None:
+        record: Dict[str, Any] = {"copy": "0" * 64, "trusted": True, "gone": {}, "deleted": {}}
+        other = TreeStub([ResourceNode(id="x", name="X", depth=0, source="Other")], "Other")
+        copies: Dict[str, Any] = {}
+
+        def run(case: str) -> str:
+            copies.clear()
+            copies[KEY] = dict(record)
+            mgr = bare_manager([other], FakeFlags())
+            mgr.state.unread_kinds = {}
+            mgr.state.tree_copies = copies
+            self.memory.attach(mgr)
+            if case == "excluded":
+                mgr.state.excluded = [OptionalStub([])]
+            elif case == "discovery failed":
+                mgr.state.discovery_failures = {SOURCE}
+            as_mock(mgr.ardoq.fetch_components).return_value = []
+            with self.assertLogs(level=logging.INFO) as logs:
+                logging.getLogger("test").info("run")
+                mgr.trees.push_model_trees()
+            return "\n".join(logs.output)
+
+        for case in ("excluded", "discovery failed"):
+            with self.subTest(case=case):
+                run(case)
+                self.assertEqual(copies, {KEY: record})
+        logged = run("switched off")
+        self.assertEqual(copies, {})
+        self.assertIn("Forgot the Bronze copy records of 1 source(s)", logged)
+
 
 class TestStateLost(RunnerCase):
     """The last read of a kind cannot be used: nothing is deleted, the kind stays
@@ -1166,6 +1565,73 @@ class TestState(unittest.TestCase):
         )
         broken = DatabricksStore._validate_state_shape({UNREAD_STATE_KEY: ["not", "a", "mapping"]})
         self.assertEqual(broken[UNREAD_STATE_KEY], {})
+
+    def test_the_digests_do_not_outlive_a_reset_and_must_be_a_mapping(self) -> None:
+        # After a reset no push is known to have left the copy: all is spared.
+        self.assertNotIn(TREE_COPY_STATE_KEY, databricks._RESET_KEEPS)
+        broken = DatabricksStore._validate_state_shape({TREE_COPY_STATE_KEY: ["x"]})
+        self.assertEqual(broken[TREE_COPY_STATE_KEY], {})
+
+    def test_a_name_the_estate_gives_is_not_read_as_the_name_of_a_field(self) -> None:
+        # A component or a kind may be named for a credential; what the state
+        # holds under that name is a date, a root or a count, and is kept.
+        kind = "AWS-SecretsManager-Secret"
+        state: Dict[str, Any] = {
+            "aligner_orphans": {KEY: {"edge-token": "2026-12-01T08:00:00+00:00", "db-secret": "d"}},
+            UNREAD_STATE_KEY: {
+                KEY: {
+                    "kinds": {
+                        kind: {
+                            "count": 2,
+                            LISTED_GONE: {"edge-token": "aws-us-west-1", "api-keys": "r"},
+                            # A field named for a credential is still one.
+                            "password": "hunter2",
+                        }
+                    },
+                    "token": "t0p",
+                }
+            },
+            "pending_buffers": {"Stub": [{"name": "x", "api_token": "t0p", "edge-token": "v"}]},
+            TREE_COPY_STATE_KEY: {
+                KEY: {
+                    "copy": "d",
+                    "trusted": True,
+                    "gone": {kind: ["db-secret"]},
+                    "deleted": {kind: ["db-secret"]},
+                }
+            },
+            "client_secret": "s3cret",
+        }
+        kept = redact_state(state)
+        self.assertEqual(kept["aligner_orphans"], state["aligner_orphans"])
+        self.assertEqual(kept[TREE_COPY_STATE_KEY], state[TREE_COPY_STATE_KEY])
+        held = kept[UNREAD_STATE_KEY][KEY]["kinds"][kind]
+        self.assertEqual(held[LISTED_GONE], {"edge-token": "aws-us-west-1", "api-keys": "r"})
+        self.assertEqual((held["count"], held["password"]), (2, REDACTED))
+        self.assertEqual(kept[UNREAD_STATE_KEY][KEY]["token"], REDACTED)
+        self.assertEqual(kept["client_secret"], REDACTED)
+        self.assertEqual(
+            kept["pending_buffers"]["Stub"],
+            [{"name": "x", "api_token": REDACTED, "edge-token": REDACTED}],
+        )
+        self.assertNotIn("hunter2", json.dumps(kept))
+        self.assertNotIn("t0p", json.dumps(kept))
+        # The caller's state is as it was, and a state of another shape is
+        # redacted as it always was.
+        self.assertEqual(state["client_secret"], "s3cret")
+        odd: Dict[str, Any] = {"aligner_orphans": ["x"], UNREAD_STATE_KEY: {KEY: {"kinds": 3}}}
+        self.assertEqual(redact_state(odd), odd)
+        # Through the store: the mark and the place come back as they were.
+        base = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, base, True)
+        store = DatabricksStore(base, f"{base}/state.json")
+        store.save_state(state)
+        back = store.load_state()
+        self.assertEqual(back["aligner_orphans"], state["aligner_orphans"])
+        self.assertEqual(
+            back[UNREAD_STATE_KEY][KEY]["kinds"][kind][LISTED_GONE]["edge-token"], "aws-us-west-1"
+        )
+        self.assertEqual(back["client_secret"], REDACTED)
 
 
 if __name__ == "__main__":

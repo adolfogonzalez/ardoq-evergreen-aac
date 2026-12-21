@@ -1,10 +1,13 @@
 import logging
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Any, Dict, FrozenSet, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, FrozenSet, List, Mapping, Optional, Tuple
 
 from ardoq_sync.config import Config
+from ardoq_sync.connectors import cloud_network
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.setting_parsers import ReferenceType
 from ardoq_sync.utils.feature_flags import (
+    FF_FEATURE_CLOUD_NETWORK_MODEL,
     FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_SITE_ROTATION_ATTESTATION,
 )
@@ -45,6 +48,22 @@ class SourceConnector(ABC):
         # whole read of each, and carries it into the tree, marked as not read,
         # while the listing stays refused (sync/unread_kinds.py).
         self.optional_resource_types: FrozenSet[str] = frozenset()
+        # The same as ``unread_resource_types`` for a source that reads several
+        # trees: by the id of a tree's root node, the resource types it could
+        # not read under that root. A type named here is unread under those
+        # roots alone; one named in ``unread_resource_types`` is unread everywhere.
+        # A source that names any root, one read whole with no type included,
+        # has the run keep a record of its Bronze copy (sync/manager_tree_gaps.py).
+        self.unread_resource_types_by_root: Mapping[str, FrozenSet[str]] = {}
+        # The reference types this source owns between components of its own
+        # tree, and which the latest tree stated whole: after a push, a
+        # reference of one of them that the sync wrote between two components
+        # the tree states, which two whole reads in a row do not state, is
+        # deleted (sync/tree_references.py). Named only for a read with no gap
+        # that could hide such a reference; none by default, so nothing is
+        # deleted. The setting that holds such a type is named in that module.
+        self.owned_reference_types: Tuple[ReferenceType, ...] = ()
+        self._network_models: List[cloud_network.Model] = []
         self._log = logging.getLogger(f"{type(self).__module__}.{type(self).__name__}")
 
     @abstractmethod
@@ -84,6 +103,33 @@ class SourceConnector(ABC):
         """Whether this run reads whether the internet reaches each resource (ADR 0049)."""
         return self._flags is not None and bool(
             self._flags.is_enabled(FF_FEATURE_NETWORK_EXPOSURE, default=False)
+        )
+
+    def network_on(self) -> bool:
+        """Whether this run reads the cloud's network into the network model
+        (ADR 0060)."""
+        return self._flags is not None and bool(
+            self._flags.is_enabled(FF_FEATURE_CLOUD_NETWORK_MODEL, default=False)
+        )
+
+    def network_model(self) -> cloud_network.Model:
+        """This run's network model of one tree: off unless its flag is on, and
+        sending each reference with the type the settings hold for it."""
+        model = cloud_network.Model(self.network_on(), cloud_network.reference_types(self.settings))
+        if model.on:
+            self._network_models.append(model)
+        return model
+
+    def own_network_references(self) -> None:
+        """Declares the network's references this source owns (ADR 0060): those
+        every network model handed out since the last call stated whole, and
+        none with the model off or where a tree was not finished."""
+        models, self._network_models = self._network_models, []
+        whole = [model.stated_whole() for model in models]
+        self.owned_reference_types = tuple(
+            reference
+            for reference in (whole[0] if whole else ())
+            if all(reference in stated for stated in whole)
         )
 
     @property

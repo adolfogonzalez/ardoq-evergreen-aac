@@ -40,7 +40,11 @@ from typing import (
 
 from ardoq_sync.architecture import lucid_import as lucid
 from ardoq_sync.architecture.diagrams import ViewContent, label_text
-from ardoq_sync.architecture.drift import PROVIDER_ID_FIELDS, read_inventory_json
+from ardoq_sync.architecture.drift import (
+    PROVIDER_ID_FIELDS,
+    read_inventory_json,
+    without_found_gone,
+)
 from ardoq_sync.architecture.manifest_parser import NODE_ID_PREFIX
 from ardoq_sync.architecture.resiliency_evidence import observe
 from ardoq_sync.architecture.technology_products import (
@@ -852,8 +856,10 @@ MAX_INVENTORY_FILE_BYTES = 256 * 1024 * 1024
 
 
 def _read_inventory_file(path: str) -> List[Any]:
-    return read_inventory_json(
-        path, ProductDiagramError, "records", max_bytes=MAX_INVENTORY_FILE_BYTES
+    return without_found_gone(
+        read_inventory_json(
+            path, ProductDiagramError, "records", max_bytes=MAX_INVENTORY_FILE_BYTES
+        )
     )
 
 

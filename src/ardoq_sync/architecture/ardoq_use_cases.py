@@ -16,6 +16,7 @@ from dataclasses import dataclass, replace
 from typing import Dict, Sequence, Tuple
 
 import ardoq_sync.architecture.ardoq_business_architecture as business
+import ardoq_sync.architecture.cloud_network_catalogue as network
 import ardoq_sync.architecture.network_exposure_catalogue as exposure
 import ardoq_sync.architecture.scorecard_use_cases as scorecards
 import ardoq_sync.entrio_attributes as entrio
@@ -111,6 +112,8 @@ AWS_IDENTITY = PRODUCT_AWS_IDENTITY
 FINDINGS = security_findings.PRODUCT
 # And network exposure (ADR 0049).
 EXPOSURE = exposure.EXPOSURE_PRODUCT
+# And the network model of the four clouds (ADR 0060).
+NETWORK = network.NETWORK_PRODUCT
 # And so are the architecture scorecards (ADR 0050).
 SCORECARD = scorecards.PRODUCT
 # And so are the data store stamps (ADR 0051).
@@ -145,6 +148,7 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     GCP_IDENTITY,
     OCI_IDENTITY,
     NAMES,
+    NETWORK,
 )
 
 # Answered by people in Ardoq surveys; the sync never writes them.
@@ -348,6 +352,7 @@ REPORTS: Tuple[Report, ...] = (
     *(Report(*report, (FINDINGS,)) for report in security_findings.REPORTS),
     # Each cloud's resources with whether the internet reaches them (ADR 0049).
     *(Report(*report) for report in exposure.NETWORK_EXPOSURE_REPORTS),
+    *(Report(*report) for report in network.NETWORK_REPORTS),
     Report(
         "Data Quality and Attestation",
         "default",
@@ -706,6 +711,19 @@ USE_CASES: Tuple[UseCase, ...] = (
         (NAMES,),
         entrio.REPORT_NAMES[1:],
     ),
+    # Each cloud's networks, subnets, routes, peerings and gateways in one
+    # vocabulary, and where each resource sits in them (ADR 0060): three
+    # reports for each cloud.
+    _use_case(
+        network.NETWORK_USE_CASE_NUMBER,
+        network.NETWORK_USE_CASE_NAME,
+        network.NETWORK_USE_CASE_SOLUTION,
+        (CTO, CISO, ARB),
+        network.NETWORK_ROLES,
+        network.NETWORK_REPORTS[0][0],
+        products=(NETWORK,),
+        more_reports=tuple(report[0] for report in network.NETWORK_REPORTS[1:]),
+    ),
 )
 
 SURVEYS: Tuple[Survey, ...] = (
@@ -991,6 +1009,7 @@ VIEWPOINTS: Tuple[Viewpoint, ...] = (
         (FINDINGS,),
     ),
     *(Viewpoint(*viewpoint) for viewpoint in exposure.NETWORK_EXPOSURE_VIEWPOINTS),
+    *(Viewpoint(*viewpoint) for viewpoint in network.NETWORK_VIEWPOINTS),
     *(Viewpoint(*row) for row in DATA_VIEWPOINT_ROWS),
 )
 
@@ -1040,7 +1059,7 @@ _DASHBOARDS: Tuple[Dashboard, ...] = (
     Dashboard(
         "CTO Technology",
         CTO,
-        ("UC-03", "UC-04", "UC-06", "UC-07", exposure.EXPOSURE_USE_CASE),
+        ("UC-03", "UC-04", "UC-06", "UC-07", exposure.EXPOSURE_USE_CASE, network.NETWORK_USE_CASE),
         (
             Widget("architecture", "Technology_Status", "pie"),
             Widget("servicenow", "End_Of_Life_Date", "timeline"),
@@ -1054,6 +1073,7 @@ _DASHBOARDS: Tuple[Dashboard, ...] = (
             Widget("gcp", "Managed_By_Code", "pie"),
             Widget("oci", "Managed_By_Code", "pie"),
             *(Widget(*widget) for widget in exposure.INFRASTRUCTURE_WIDGETS),
+            *(Widget(*widget) for widget in network.NETWORK_WIDGETS),
             *(Widget(*row) for row in VMWARE_UPKEEP_WIDGETS),
         ),
     ),

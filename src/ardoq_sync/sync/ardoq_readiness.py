@@ -44,6 +44,7 @@ from ardoq_sync.architecture.ardoq_judgement import (
     unreachable_reports,
     unreachable_workspace,
 )
+from ardoq_sync.architecture.cloud_network_catalogue import NETWORK_REFERENCE_KEY_SETTINGS
 from ardoq_sync.aws_iam_attributes import PRODUCT_AWS_IDENTITY
 from ardoq_sync.aws_iam_attributes import RESOURCE_LINK_KEY as AWS_IAM_LINK_KEY
 from ardoq_sync.cmdb_first.attributes import (
@@ -55,6 +56,7 @@ from ardoq_sync.default_registries import (
     PRODUCT_EXPOSURE,
     PRODUCT_FINDINGS,
     PRODUCT_HAM,
+    PRODUCT_NETWORK,
     PRODUCT_ROTATION,
     PRODUCT_SAM,
     PRODUCT_SCORECARD,
@@ -77,6 +79,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_GCP_IDENTITY,
     FF_CONNECTOR_OCI_IDENTITY,
     FF_FEATURE_ARDOQ_READINESS_AUDIT,
+    FF_FEATURE_CLOUD_NETWORK_MODEL,
     FF_FEATURE_CLOUD_SECURITY_FINDINGS,
     FF_FEATURE_CMDB_FIRST,
     FF_FEATURE_DATA_ARCHITECTURE,
@@ -127,6 +130,8 @@ PRODUCT_FLAGS: Tuple[Tuple[str, str], ...] = (
     (PRODUCT_OCI_IDENTITY, FF_CONNECTOR_OCI_IDENTITY),
     # The name normalisation and vendor profile (ADR 0059).
     (PRODUCT_NAMES, FF_FEATURE_ENTRIO_NAME_NORMALISATION),
+    # The network model of the four clouds (ADR 0060).
+    (PRODUCT_NETWORK, FF_FEATURE_CLOUD_NETWORK_MODEL),
 )
 STOPPED_AFTER_FAILURE = "an earlier request to this environment failed"
 STOPPED_AT_DEADLINE = "the readiness check ran out of time"
@@ -154,6 +159,7 @@ REFERENCE_TYPE_SETTINGS: Mapping[str, str] = {
     AWS_IAM_LINK_KEY: "aws_iam_resource_reference_type",
     GCP_IDENTITY_LINK_KEY: "gcp_identity_resource_reference_type",
     RESOURCE_LINK_KEY: "oci_identity_resource_reference_type",
+    **NETWORK_REFERENCE_KEY_SETTINGS,
 }
 
 

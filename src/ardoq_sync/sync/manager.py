@@ -39,6 +39,7 @@ from ardoq_sync.sync.manager_handoff import (
     SyncHandoffPublisher,
     SyncRunState,
 )
+from ardoq_sync.sync.manager_tree_gaps import TREE_COPY_STATE_KEY
 from ardoq_sync.sync.manager_trees import TreeSyncRunner
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.sync.native_delta import (
@@ -363,6 +364,8 @@ class SyncManager:
                 self.state.withheld = dict(withheld) if is_json_object(withheld) else {}
                 unread = state.get(UNREAD_STATE_KEY)
                 self.state.unread_kinds = dict(unread) if is_json_object(unread) else {}
+                copies = state.get(TREE_COPY_STATE_KEY)
+                self.state.tree_copies = dict(copies) if is_json_object(copies) else {}
                 self.state.withheld_this_run = set()
                 self.trees.push_model_trees()
                 state.update(
@@ -373,6 +376,7 @@ class SyncManager:
                         DRIFTED_ENVIRONMENTS_KEY: self.ardoq.drifted_environments(full_run=False),
                     }
                 )
+                self._keep_tree_copies(state)
                 self._save_state(state, loaded)
                 # An enrichment exists to re-push every tree, so one that could not
                 # be read fails it as one Ardoq refused does.
@@ -484,6 +488,8 @@ class SyncManager:
         self.state.withheld = withheld if is_json_object(withheld) else {}
         unread = state.get(UNREAD_STATE_KEY)
         self.state.unread_kinds = unread if is_json_object(unread) else {}
+        copies = state.get(TREE_COPY_STATE_KEY)
+        self.state.tree_copies = copies if is_json_object(copies) else {}
         self.trees.push_model_trees()
         self.trees.reconcile_repository_links()
         self.trees.reconcile_threat_model_links()
@@ -550,6 +556,7 @@ class SyncManager:
                 ),
             }
         )
+        self._keep_tree_copies(state)
         self._save_state(state, loaded)
         # Only now: the saved state holds every change these catalogs would hide. One
         # that cannot be written is logged there, and its next diff finds its changes.
@@ -655,6 +662,14 @@ class SyncManager:
             elif source not in failed:
                 withheld.pop(source, None)
         return withheld
+
+    def _keep_tree_copies(self, state: Dict[str, Any]) -> None:
+        """Puts the run's records of the trees' Bronze copies in ``state``, and
+        no key at all when no source keeps one (sync/manager_tree_gaps.py)."""
+        if self.state.tree_copies:
+            state[TREE_COPY_STATE_KEY] = self.state.tree_copies
+        else:
+            state.pop(TREE_COPY_STATE_KEY, None)
 
     def _save_state(self, state: Dict[str, Any], loaded: Mapping[str, Any]) -> None:
         """Saves the run's state, joined with what an operator's command saved since

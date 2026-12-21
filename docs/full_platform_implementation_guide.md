@@ -158,7 +158,7 @@ def key_vault_secret(value: Any, where: str) -> Dict[str, str]:
     return {"keyVaultSecretId": secret_id}
 ```
 
-Three more commands serve Ardoq's twenty-four use cases (ADR 0031; ADR 0032 adds
+Three more commands serve Ardoq's twenty-five use cases (ADR 0031; ADR 0032 adds
 UC-15 and UC-16, which count only where their ServiceNow products are on,
 ADR 0033 adds UC-17, which counts only with rotation attestation, ADR 0046
 adds UC-18, which counts only with the business architecture, ADR 0047
@@ -167,8 +167,9 @@ the AWS IAM source or, by ADR 0055, the Google Cloud identity source, ADR 0048 a
 UC-20, which counts only with the cloud security findings, ADR 0049
 adds UC-21, which counts only with network exposure, ADR 0050 adds
 UC-22, which counts only with the architecture scorecards, ADR 0052
-adds UC-23, which counts only with the Kubernetes cloud links, and ADR 0059
-adds UC-24, which counts only with the name normalisation). Ardoq's REST
+adds UC-23, which counts only with the Kubernetes cloud links, ADR 0059
+adds UC-24, which counts only with the name normalisation, and ADR 0060
+adds UC-25, which counts only with the cloud network model). Ardoq's REST
 API v2 documents no endpoint that creates a workspace, field, survey, broadcast,
 viewpoint or dashboard, so the bootstrap writes what people must build and checks
 it with GET requests only. `scripts/_bootstrap_blueprint.py` and
@@ -782,11 +783,14 @@ connector modules sit beside the abstract base in `src/ardoq_sync/connectors/`.
 # --- CREATE FILE: src/ardoq_sync/connectors/base.py ---
 import logging
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Any, Dict, FrozenSet, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, FrozenSet, List, Mapping, Optional, Tuple
 
 from ardoq_sync.config import Config
+from ardoq_sync.connectors import cloud_network
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.setting_parsers import ReferenceType
 from ardoq_sync.utils.feature_flags import (
+    FF_FEATURE_CLOUD_NETWORK_MODEL,
     FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_SITE_ROTATION_ATTESTATION,
 )
@@ -827,6 +831,22 @@ class SourceConnector(ABC):
         # whole read of each, and carries it into the tree, marked as not read,
         # while the listing stays refused (sync/unread_kinds.py).
         self.optional_resource_types: FrozenSet[str] = frozenset()
+        # The same as ``unread_resource_types`` for a source that reads several
+        # trees: by the id of a tree's root node, the resource types it could
+        # not read under that root. A type named here is unread under those
+        # roots alone; one named in ``unread_resource_types`` is unread everywhere.
+        # A source that names any root, one read whole with no type included,
+        # has the run keep a record of its Bronze copy (sync/manager_tree_gaps.py).
+        self.unread_resource_types_by_root: Mapping[str, FrozenSet[str]] = {}
+        # The reference types this source owns between components of its own
+        # tree, and which the latest tree stated whole: after a push, a
+        # reference of one of them that the sync wrote between two components
+        # the tree states, which two whole reads in a row do not state, is
+        # deleted (sync/tree_references.py). Named only for a read with no gap
+        # that could hide such a reference; none by default, so nothing is
+        # deleted. The setting that holds such a type is named in that module.
+        self.owned_reference_types: Tuple[ReferenceType, ...] = ()
+        self._network_models: List[cloud_network.Model] = []
         self._log = logging.getLogger(f"{type(self).__module__}.{type(self).__name__}")
 
     @abstractmethod
@@ -866,6 +886,33 @@ class SourceConnector(ABC):
         """Whether this run reads whether the internet reaches each resource (ADR 0049)."""
         return self._flags is not None and bool(
             self._flags.is_enabled(FF_FEATURE_NETWORK_EXPOSURE, default=False)
+        )
+
+    def network_on(self) -> bool:
+        """Whether this run reads the cloud's network into the network model
+        (ADR 0060)."""
+        return self._flags is not None and bool(
+            self._flags.is_enabled(FF_FEATURE_CLOUD_NETWORK_MODEL, default=False)
+        )
+
+    def network_model(self) -> cloud_network.Model:
+        """This run's network model of one tree: off unless its flag is on, and
+        sending each reference with the type the settings hold for it."""
+        model = cloud_network.Model(self.network_on(), cloud_network.reference_types(self.settings))
+        if model.on:
+            self._network_models.append(model)
+        return model
+
+    def own_network_references(self) -> None:
+        """Declares the network's references this source owns (ADR 0060): those
+        every network model handed out since the last call stated whole, and
+        none with the model off or where a tree was not finished."""
+        models, self._network_models = self._network_models, []
+        whole = [model.stated_whole() for model in models]
+        self.owned_reference_types = tuple(
+            reference
+            for reference in (whole[0] if whole else ())
+            if all(reference in stated for stated in whole)
         )
 
     @property
@@ -2620,16 +2667,22 @@ def qualify_duplicate_names(nodes: List[ResourceNode]) -> int:
         return f"{node_id[:room].replace(' ', '_')}_{digest}"
 ```
 ```python
-# --- IN FILE: src/ardoq_sync/sync/mapper.py :: ArdoqModelMapper.type_registry_keys, ArdoqModelMapper._get_type_id ---
+# --- IN FILE: src/ardoq_sync/sync/mapper.py :: ArdoqModelMapper.type_registry_keys, ArdoqModelMapper._registry_entry, ArdoqModelMapper._get_type_id ---
 # Why: TYPE_REGISTRY first (type at depth, then a C4 element's level at depth and level alone, then depth), then the live metamodel's names, then the general type: the platform never hardcodes an Ardoq type. A built-in default is a type's name, so without a model to resolve it the general type is sent instead.
     @staticmethod
     def type_registry_keys(node: ResourceNode) -> List[str]:
-        """TYPE_REGISTRY keys tried for ``node``, most specific first: its type at its
+        """TYPE_REGISTRY keys tried for ``node``, most specific first: for a node
+        of the network model its kind there, then its type at its
         depth, then for a C4 element its level at its depth and its level alone, then
         its depth, then its type at any depth. A C4 key lets a workspace give each C4
         level its own type; the last key types a source whose nodes nest to no fixed
         depth, such as a drawing's shapes."""
         keys = [f"{node.source}_{node.resource_type}_{node.depth}"]
+        kind = node.extra_fields.get(NETWORK_KIND)
+        if isinstance(kind, str) and kind:
+            # What the network model says a resource is comes before what its
+            # source calls it, so one type holds every cloud's networks (ADR 0060).
+            keys.insert(0, network_type_key(node.source, kind))
         if node.c4_level:
             keys += [
                 f"{node.source}_{node.c4_level}_{node.depth}",
@@ -2640,13 +2693,25 @@ def qualify_duplicate_names(nodes: List[ResourceNode]) -> int:
             keys.append(f"{node.source}_{node.resource_type}")
         return keys
 
+    def _registry_entry(self, node: ResourceNode) -> Tuple[str, Optional[str]]:
+        """The TYPE_REGISTRY key that types ``node`` and the type it holds: the
+        first of the node's keys with a type. Where the workspace model lists
+        its types, a key whose type the model holds comes before a more specific
+        one whose type it lacks, so a type the workspace has yet to be given
+        leaves a component the type it had. Each type passed over that way is
+        kept for the build's warning: the model lacks it, and nothing else says so."""
+        registry = self.settings.type_registry
+        held = [(key, registry[key]) for key in self.type_registry_keys(node) if registry.get(key)]
+        if self._valid_component_types:
+            for place, (key, value) in enumerate(held):
+                if self._name_to_id.get(value, value) in self._valid_component_types:
+                    self._types_passed_over.update(str(missing) for _, missing in held[:place])
+                    return key, value
+        return held[0] if held else ("", None)
+
     def _get_type_id(self, node: ResourceNode) -> str:
         """Resolves a component type id via TYPE_REGISTRY, then the live metamodel."""
-        registry = self.settings.type_registry
-        key, registry_value = next(
-            ((key, registry[key]) for key in self.type_registry_keys(node) if registry.get(key)),
-            ("", None),
-        )
+        key, registry_value = self._registry_entry(node)
         if (
             registry_value
             and not self._valid_component_types
@@ -2789,7 +2854,7 @@ manifest pass the same validator; the policy engine then runs its rules.
 | `src/ardoq_sync/architecture/calm_loader.py` | FINOS CALM detection, offline URI resolution and the bundle read ([ADR 0029](adr/0029-finos-calm-decorators-and-ccc-alignment.md)) |
 | `src/ardoq_sync/architecture/calm_model.py`, `calm_decorators.py`, `calm_projection.py` | CALM documents with closed keys and one `unique-id` namespace, the four `ardoq-sync/*` decorators, and the projection onto the schema version 2 manifest |
 | `src/ardoq_sync/architecture/calm_controls.py` | The pinned FINOS CCC core catalogue and what each control means to NFRs, rules and drift |
-| `src/ardoq_sync/architecture/ardoq_use_cases.py`, `ardoq_blueprint.py`, `ardoq_judgement.py` | Ardoq's twenty-four use cases (UC-15 and UC-16 gated by their ServiceNow products, ADR 0032, UC-17 by rotation attestation, ADR 0033, UC-18 by the business architecture, ADR 0046, UC-19 by the Entra ID source, ADR 0047, the AWS IAM source, ADR 0054, or the Google Cloud identity source, ADR 0055, UC-20 by the cloud security findings, ADR 0048, UC-21 by network exposure, ADR 0049, UC-22 by the architecture scorecards, ADR 0050, UC-23 by the Kubernetes cloud links, ADR 0052, and UC-24 by the name normalisation, ADR 0059) with what each needs, the workspaces, fields and reference types they imply, and the judgement of what a tenant holds against them; they import only the standard library and pure modules (the default registries, the CSDM tables and the mapper's field model), so the bootstrap reads them too ([ADR 0031](adr/0031-automated-ardoq-use-case-enablement-and-readiness-governance.md)) |
+| `src/ardoq_sync/architecture/ardoq_use_cases.py`, `ardoq_blueprint.py`, `ardoq_judgement.py` | Ardoq's twenty-five use cases (UC-15 and UC-16 gated by their ServiceNow products, ADR 0032, UC-17 by rotation attestation, ADR 0033, UC-18 by the business architecture, ADR 0046, UC-19 by the Entra ID source, ADR 0047, the AWS IAM source, ADR 0054, or the Google Cloud identity source, ADR 0055, UC-20 by the cloud security findings, ADR 0048, UC-21 by network exposure, ADR 0049, UC-22 by the architecture scorecards, ADR 0050, UC-23 by the Kubernetes cloud links, ADR 0052, UC-24 by the name normalisation, ADR 0059, and UC-25 by the cloud network model, ADR 0060) with what each needs, the workspaces, fields and reference types they imply, and the judgement of what a tenant holds against them; they import only the standard library and pure modules (the default registries, the CSDM tables and the mapper's field model), so the bootstrap reads them too ([ADR 0031](adr/0031-automated-ardoq-use-case-enablement-and-readiness-governance.md)) |
 
 ```python
 # --- IN FILE: src/ardoq_sync/architecture/yaml_loader.py :: StrictArchitectureYamlLoader ---

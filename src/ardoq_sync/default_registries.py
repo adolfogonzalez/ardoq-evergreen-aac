@@ -17,6 +17,13 @@ blueprint can be built from it on either side of the trust boundary.
 from typing import Dict, FrozenSet, Mapping, Tuple
 
 import ardoq_sync.security_findings.catalog as _security_findings
+from ardoq_sync.architecture.cloud_network_catalogue import (
+    NETWORK_ATTRIBUTES,
+    NETWORK_COMPONENT_TYPES,
+    NETWORK_FIELDS,
+    NETWORK_PRODUCT,
+    NETWORK_TYPES,
+)
 from ardoq_sync.architecture.network_exposure_catalogue import (
     EXPOSURE_PRODUCT,
     INTERNET_COMPONENT_TYPE,
@@ -326,6 +333,8 @@ DEFAULT_TYPE_REGISTRY: Dict[str, str] = {
     # A cloud's open security finding, under its resource (ADR 0048).
     **_security_findings.TYPE_REGISTRY,
     **NETWORK_EXPOSURE_TYPES,
+    # What the network model says a cloud resource is (ADR 0060).
+    **NETWORK_TYPES,
     **SCORECARD_TYPES,
 }
 
@@ -590,6 +599,8 @@ PRODUCT_DATA = DATA_PRODUCT
 # So are vCenter's platform properties (ADR 0053).
 # And so is Oracle Cloud identity (ADR 0056), by its source's flag.
 # And the name normalisation and vendor profile (ADR 0059).
+# And the network model of the four clouds (ADR 0060).
+PRODUCT_NETWORK = NETWORK_PRODUCT
 SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     PRODUCT_HAM,
     PRODUCT_SAM,
@@ -608,6 +619,7 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     PRODUCT_GCP_IDENTITY,
     PRODUCT_OCI_IDENTITY,
     PRODUCT_NAMES,
+    PRODUCT_NETWORK,
 )
 
 _HAM_ATTRIBUTES: Dict[str, str] = {
@@ -722,6 +734,7 @@ PRODUCT_ATTRIBUTES: Mapping[str, Tuple[str, ...]] = {
     **{name: (PRODUCT_VMWARE_PLATFORM,) for name in VMWARE_PROPERTY_FIELDS},
     **{name: (PRODUCT_NAMES,) for name in ENTRIO_ATTRIBUTE_FIELDS},
     **{name: (PRODUCT_OCI_IDENTITY,) for name in OCI_IDENTITY_ATTRIBUTE_FIELDS},
+    **{name: (PRODUCT_NETWORK,) for name in NETWORK_ATTRIBUTES},
 }
 # The component types only a product's records take.
 PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
@@ -743,6 +756,7 @@ PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
     PRODUCT_GCP_IDENTITY: GCP_IDENTITY_TYPE_NAMES,
     PRODUCT_OCI_IDENTITY: OCI_IDENTITY_TYPE_NAMES,
     PRODUCT_NAMES: NAME_TYPE_NAMES,
+    PRODUCT_NETWORK: NETWORK_COMPONENT_TYPES,
 }
 # The attributes only one source carries, where that source is switched on as a
 # product: with it off, no workspace needs their fields.
@@ -867,6 +881,7 @@ DEFAULT_ATTRIBUTE_REGISTRY: Dict[str, str] = {
     **OCI_IDENTITY_ATTRIBUTE_FIELDS,
     **_security_findings.ATTRIBUTE_REGISTRY,
     **NETWORK_EXPOSURE_FIELDS,
+    **NETWORK_FIELDS,
     **SCORECARD_ATTRIBUTES,
     **KUBERNETES_ATTRIBUTE_FIELDS,
     **VMWARE_PROPERTY_FIELDS,

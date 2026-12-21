@@ -26,6 +26,7 @@ from ardoq_sync.connectors.iriusrisk import SOURCE_NAME as IRIUSRISK_SOURCE_NAME
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode, qualify_duplicate_names
 from ardoq_sync.security_findings.catalog import FINDING_TYPE, findings_owner
+from ardoq_sync.setting_parsers import ReferenceType
 from ardoq_sync.sync.batch_ops import (
     COLLECTIONS,
     QUICK_BATCH_SIZE,
@@ -49,6 +50,7 @@ from ardoq_sync.sync.link_sets import (
     resolve_links,
 )
 from ardoq_sync.sync.mapper import ArdoqModelMapper
+from ardoq_sync.sync.tree_references import TreeReferences, plan_unstated
 from ardoq_sync.sync.unread_kinds import marked_description
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError
 from ardoq_sync.utils.json_types import EMPTY_OBJECT, is_json_array, is_json_object
@@ -757,6 +759,80 @@ class ArdoqClient:
         if unread is not None:
             raise unread
         return results
+
+    def reconcile_tree_references(
+        self,
+        workspace_id: str,
+        nodes: Sequence[ResourceNode],
+        source: str,
+        reference_types: Sequence[ReferenceType],
+        limit: int,
+        day: str,
+    ) -> TreeReferences:
+        """Removes this environment's references of ``reference_types`` that the
+        sync wrote between two components ``source`` owns and that ``nodes`` no
+        longer states. ``nodes`` is the source's tree as it was just pushed, and
+        the caller vouches that it was read whole: with no gap that could hide
+        a reference of those types (``tree_references.plan_unstated`` says which
+        are looked at, and which are left).
+
+        A reference found unstated for the first time is made to say so, with
+        ``day``, and stays; one that already says so is deleted, by ID and as
+        ``stale_link``, at most ``limit`` in this call. One the sync did not
+        write is left and counted."""
+        workspace = self.resolve_workspace(workspace_id)
+        own = [
+            component
+            for component in self._cached_read("components", workspace)
+            if owner_of(component.get("description")) == source
+        ]
+        plan = plan_unstated(
+            nodes,
+            source,
+            own,
+            self._cached_read("references", workspace),
+            self._workspace_mapper(workspace),
+            reference_types,
+            day,
+            limit,
+        )
+        result = plan.result
+        operations: List[Dict[str, Any]] = [
+            {
+                "op": "update",
+                "type": "reference",
+                "match": {"type": "reference", "where": {"_id": reference_id}},
+                "data": {"description": description},
+            }
+            for reference_id, description in plan.mark
+        ]
+        operations.extend(link_operations([], plan.delete, 0, ""))
+        if operations:
+            self.push_batch(operations, workspace_id=workspace, deletion_reason="stale_link")
+        if operations or result.left or result.unresolved:
+            self._log.info(
+                "References between %s components of '%s' that its tree no longer states: "
+                "%d deleted, %d first found unstated and kept, %d left for a later run, "
+                "%d not written by the sync and left; %d node(s) unresolved.",
+                sanitize_for_log(source, 64),
+                sanitize_for_log(workspace, 64),
+                result.deleted,
+                result.marked,
+                result.left,
+                result.by_hand,
+                result.unresolved,
+            )
+        if operations or result.left:
+            self._audit.log(
+                "tree_references.reconciled",
+                workspace_id=workspace,
+                source=source,
+                deleted=result.deleted,
+                marked=result.marked,
+                left=result.left,
+                by_hand=result.by_hand,
+            )
+        return result
 
     @staticmethod
     def _managed_references(

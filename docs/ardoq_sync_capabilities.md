@@ -121,7 +121,7 @@ least one Ardoq environment.
 | Group | Named values | Notes |
 |---|---|---|
 | Ardoq environments | `ARDOQ_BASE_URL_<n>`, `ARDOQ_API_TOKEN_<n>`, `ARDOQ_ORG_LABEL_<n>` for `n` 1-10 | Priority 4 PROD, 3 UAT, 2 QA, 1 DEV. Per-environment token and org label fall back to `ARDOQ_API_TOKEN` and `ARDOQ_ORG_LABEL`. Without any `_n` URL, `ARDOQ_BASE_URL` becomes environment 4. |
-| Ardoq model | `ARDOQ_COMPONENT_TYPE_ID`, `ARDOQ_FALLBACK_COMPONENT_TYPE_ID`, `ARDOQ_REFERENCE_TYPE_CONTAINS`, `ARDOQ_REFERENCE_TYPE_CONNECTS`, `ARDOQ_REFERENCE_TYPE_CONFORMS_TO`, `CALM_REFERENCE_TYPE_USES`, `CALM_REFERENCE_TYPE_FLOWS_TO` | Reference types are a numeric ID or a label; defaults `Contains`, `Connects`, `Uses` and `Flows To`. Without `CONFORMS_TO`, pattern references are skipped. The two CALM types are what a FINOS CALM relationship and flow become when no decorator names another. |
+| Ardoq model | `ARDOQ_COMPONENT_TYPE_ID`, `ARDOQ_FALLBACK_COMPONENT_TYPE_ID`, `ARDOQ_REFERENCE_TYPE_CONTAINS`, `ARDOQ_REFERENCE_TYPE_CONNECTS`, `ARDOQ_REFERENCE_TYPE_CONFORMS_TO`, `CALM_REFERENCE_TYPE_USES`, `CALM_REFERENCE_TYPE_FLOWS_TO`, `CLOUD_NETWORK_REFERENCE_TYPE_LOCATED_IN`, `CLOUD_NETWORK_REFERENCE_TYPE_PEERS_WITH`, `CLOUD_NETWORK_REFERENCE_TYPE_ATTACHED_TO`, `CLOUD_NETWORK_REFERENCE_TYPE_ROUTES_THROUGH`, `CLOUD_NETWORK_REFERENCE_TYPE_GOVERNED_BY` | Reference types are a numeric ID or a label; defaults `Contains`, `Connects`, `Uses` and `Flows To`, and `Located In`, `Peers With`, `Attached To`, `Routes Through` and `Governed By` for the cloud network model (ADR 0060). Without `CONFORMS_TO`, pattern references are skipped. The two CALM types are what a FINOS CALM relationship and flow become when no decorator names another. |
 | Workspaces | `ARDOQ_WORKSPACE_ID` and one `<SOURCE>_ARDOQ_WORKSPACE_ID` per connector | A connector is built only with its own workspace ID. Architecture as code, IriusRisk and Lucidchart use `ARDOQ_WORKSPACE_ID` when theirs is not set; Entrio always does. |
 | Storage | `DBFS_BASE_PATH` | State is `<base>/sync_state.json`. |
 | Registries | `TYPE_REGISTRY`, `ATTRIBUTE_REGISTRY`, `THREAT_REGISTRY` | JSON objects of string to string. Absent or empty uses the built-in defaults, which cover the sources of all nineteen workspaces (`src/ardoq_sync/default_registries.py`, ADR 0031); a published registry is merged over them, its own entries winning (ADR 0024, ADR 0025), so it holds only overrides; malformed JSON stops the run. |
@@ -219,6 +219,7 @@ LaunchDarkly cannot be reached at start-up, or any single flag evaluation fails.
 | `feature.data_architecture.enabled` | off | The sync stamps each data store with its kind, classification, owner status, residency and what needs attention, the Databricks source reads Unity Catalog's table lineage and connects schema to schema, and the readiness check adds the nineteen fields and six reports of the stamps (ADR 0051) |
 | `feature.cmdb_first.enabled` | off | The ServiceNow CMDB is the system of record and the discovery sources enrich it (ADR 0045): each configuration item and each AWS, Azure, Google Cloud, OCI, VMware and Ansible resource says whether the other side holds it, what the other side holds that it does not and on which values the two differ. The readiness check adds its fields and reports. The map of data elements is `docs/cmdb_data_elements.md` |
 | `feature.network_exposure.enabled` | off | The Azure, AWS, GCP and OCI sources say on every resource whether the internet reaches it, through what and on which ports, from the inventories they already read; AWS lists three more resource types and OCI makes five more searches. `Not exposed` is said only on evidence, and the Ardoq fields, reports and use case `UC-21` are wanted only with the flag on (ADR 0049) |
+| `feature.cloud_network_model.enabled` | off | The Azure, AWS, GCP and OCI sources build one network model in one vocabulary: networks, subnets, route tables and routes, peerings, transit hubs, gateways, rule sets, load balancers, private endpoints and DNS zones, with workloads placed in their subnet and network. Azure and GCP make no request more; OCI makes one more search for each network type; AWS makes eighteen listings a region. A refused read says `Not reported` and does not fail the source. The Ardoq types, fields, reports, viewpoints and use case `UC-25` are wanted only with the flag on (ADR 0060) |
 | `feature.vmware_platform_properties.enabled` | off | The VMware source also reads secure boot, virtual TPM and encryption of each virtual machine, and maintenance mode, version and vSAN of each host, from vCenter's Virtual Infrastructure JSON API (ADR 0053) |
 | `feature.entrio_name_normalisation.enabled` | off | Each ServiceNow application and technology product is given the names Entrio or an override file gives, how the match stands, how old the answer is and whether a correction is due; each application says how it was sourced (`In-House` for `application_type` Homegrown); each technology product carries the lifecycle dates Entrio states for its version, which fill a date only where ServiceNow states none; with Software Asset Management on, each discovered software title is named the same way; four findings on names join the data quality exceptions; the portfolio Gold holds is written to a CSV file for upload to Entrio (ADR 0059) |
 | `feature.entrio_vendor_profile.enabled` | off | What Entrio publishes of each matched vendor, its hosting, cloud providers and taxonomy and those of each product among them, and a vendor component beside the applications and products it supplies (ADR 0059) |
@@ -387,6 +388,251 @@ on and `vendor` in `ENTRIO_NAMES_SENT`, a depth-0 node of a source's tree whose
 name is a vendor's, by an override or by an answer of Entrio's that is fresh
 and the only one, takes the vendor's normalised name. Every other root keeps
 the name its source gave, and no root's name leaves the estate (ADR 0059).
+
+**Cloud network model (ADR 0060).** With `feature.cloud_network_model.enabled`
+on, the Azure, AWS, GCP and OCI connectors say of every network resource what it
+is and how it connects, in the same fields and the same words whichever cloud
+wrote them. Nothing is written to a cloud. It is metadata only: address ranges,
+names, states and counts. No rule, no key and no address of a single host is
+kept; a route to one host (`/32`, `/128` or a bare address) is counted and
+neither shown nor kept, and a next hop given as an address says only what it
+is.
+
+| Cloud | Read from | Requests more |
+| :--- | :--- | :--- |
+| Azure | The `properties` of the Resource Graph response already held: virtual networks with their address space, subnets and peerings, route tables, NAT, virtual network, VPN and ExpressRoute gateways, connections, ExpressRoute circuits, local network gateways, Virtual WANs, virtual hubs and their connections, Azure Firewalls, network security groups, load balancers, application gateways, private endpoints, public and private DNS zones and their virtual network links, and the subnets of network interfaces, virtual machines, scale sets, clusters and web apps | None. A subnet that Resource Graph returns only inside its virtual network becomes a component beneath it |
+| AWS | `DescribeVpcs`, `DescribeSubnets`, `DescribeRouteTables`, `DescribeVpcPeeringConnections`, `DescribeInternetGateways`, `DescribeNatGateways`, `DescribeTransitGateways`, `DescribeTransitGatewayAttachments`, `DescribeVpnGateways`, `DescribeVpnConnections`, `DescribeCustomerGateways`, `DescribeVpcEndpoints`, `DescribeSecurityGroups` and `DescribeNetworkAcls` of EC2, `DescribeConnections` and `DescribeDirectConnectGateways` of Direct Connect, `ListHostedZones` and `GetHostedZone` of Route 53, `ListFirewalls` and `DescribeFirewall` of Network Firewall | Eighteen listings a region, each to at most 50 pages and 5,000 items, and at most 50 reads of one hosted zone or one firewall. Hosted zones and Direct Connect gateways, which belong to the account, are listed in the first region only |
+| GCP | The resource document of the Cloud Asset search page already held: networks with their peerings, subnetworks, routes, firewalls, routers and their NAT, VPN gateways and tunnels, interconnects and attachments, forwarding rules, Network Connectivity hubs and spokes, managed zones and record sets, the Shared VPC role of a project, and the network interfaces of instances and clusters | None, and no field more in the read mask |
+| OCI | `query <type> resources return allAdditionalFields` for VCNs, subnets, route tables, security lists, network security groups, internet, NAT and service gateways, local peering gateways, remote peering connections, DRGs and their attachments, IPSec connections, virtual circuits, CPEs, load balancers, network load balancers, network firewalls, DNS zones, VNICs and instances | One search for each of those types the tenancy holds, each to its last page; a search network exposure already made is not made again. For local peering gateways, remote peering connections and DNS zones, of which the search returns too little, one listing more through the Networking or DNS API in each compartment that holds one (two for DNS zones, one a scope) |
+
+Each network resource carries `network_kind`, one of `Network`, `Subnet`,
+`Route table`, `Route`, `Peering`, `Gateway`, `Transit hub`, `Firewall`,
+`Rule set`, `Load balancer`, `Private endpoint` and `DNS zone`. Beside it:
+
+- A network: `network_address_ranges`, `network_subnet_count`,
+  `network_workload_count`, `network_peer_networks` with the state of each,
+  `network_connection_state` (the state furthest from connected among its
+  peerings), `network_peering_scope`, `network_environment_crossing` and
+  `network_cross_environment_peers`. Two networks cross environments only when
+  each states one in its own `environment` or `env` tag and they differ; a
+  network that states none says `Not known`, never `Same environment`.
+- A subnet: its ranges, `network_name`, `network_route_table`,
+  `network_default_route` (where `0.0.0.0/0` leads: a gateway type, a transit
+  hub, a peering, a virtual appliance, `System route`, `Blackhole` for an AWS
+  route whose target is gone, `None`, or `Not reported` when no route table
+  was read for it), `network_rule_sets` and `network_workload_count`. A
+  default route of the subnet's table comes first. Without one an Azure subnet
+  says `NAT gateway` when it has one and else `System route`; a route of the
+  table to `Internet` still leaves through the subnet's NAT gateway. Google
+  Cloud's default route is the one of lowest priority that applies to every
+  instance, not the first listed; one for tagged instances alone is said only
+  when there is no other.
+- A route table: `network_route_count` and `network_routes`, the first 20
+  routes as destination and next hop, in sorted order.
+- A gateway: `network_gateway_type`. A rule set: `network_inbound_rule_count`
+  and `network_outbound_rule_count`, never a rule. A load balancer:
+  `network_load_balancer_scheme`. A private endpoint: `network_private_service`.
+  A DNS zone: `network_dns_zone_name`, `network_dns_visibility` and
+  `network_dns_record_count`.
+- Any other resource that sits in a subnet: `network_subnets` and
+  `network_name`.
+
+`network_workload_count` counts the resources read in the same run that sit in
+the subnet or network, load balancers and private endpoints among them. Zero
+means none that the inventory lists, not that nothing runs there.
+
+The root of each tree carries `network_read_status`: `Reported` when every part
+was read, `Partly reported` when a read was refused or failed, or a list was cut
+at its bound, and `Not reported` when no network resource was read at all;
+`network_unread` names what is missing. A read the identity is refused never
+fails the source. Any other error from AWS fails the source for the run, as
+a failed listing of resources does, except a service other than EC2 that has
+no endpoint in a region, which is unread there, and a zone or firewall deleted
+between its listing and its detail read, which stays as listed. An AWS
+resource type that was not listed whole (refused, cut at its bound, or without
+an endpoint) is also named to the aligner: the components Ardoq holds of it
+are kept and marked as not read, never orphaned or deleted for being absent.
+That is said of the region's own tree: a type refused in one region spares
+nothing in a region that listed it whole. An Azure virtual network with more
+than 3,000 subnets names the subnet type for the whole source, so a subnet
+beyond the bound is not taken for deleted: until that network's subnets are
+listed whole again, no subnet is deleted in any network of the subscription.
+A network's subnets are records of their own and are not kept inside the
+network's catalogue record, which stays far below the length a catalogue line
+may have at 3,000 subnets.
+
+Which region a component belongs to is read from the sync's own records (the
+source's last Bronze copy and the run's state), never from where the
+component stands in Ardoq. A component is taken for gone only when those
+records place it under a region that listed its type whole this run; one they
+cannot place is kept, in Ardoq and in Bronze alike. A component is known by
+its name as read, never by the name it was pushed under, so of two firewalls
+of one name, the one a region that listed whole no longer holds and its
+namesake in a region that is refused are both kept while the refusal lasts.
+A component Ardoq knows by a name qualified because of a namesake,
+`<name> (<parent's name>)`, is never one of the names as read: it is kept,
+saying it was not read, while any region of its source is refused its type,
+whether its resource is gone or not, and goes after the grace period once
+every region has listed the type whole. Moving a region's top component under
+a parent of your own, or renaming it, therefore deletes nothing. The Bronze
+copy keeps the record of a component found gone, with `found_gone_since`,
+until Ardoq has deleted a component of its type and name or the region lists
+it again, so a run that could not tell what is gone does not keep the
+component for good; the aligner says what it deleted by type, so a deletion
+of another type under the same name takes no such record. The canonical
+model, drift and the product diagrams leave such a record out. A run with
+the aligner or orphan deletion off keeps none, so nothing grows while a
+refusal lasts; the record of a source that is no longer configured is
+dropped.
+
+The records are used only while they are what the last push left. For a
+source that says per region what it read, the run's state keeps a digest of
+its Bronze copy, whether the last push left that copy, and the records found
+gone it vouches for (`tree_copies`); any other source keeps none. When the
+copy cannot be read, when a run pushed the tree without writing it (a
+deletion breaker held the source back, or the copy could not be kept), or
+when the copy is another than the digest names (a Bronze copy restored
+without the state, a state reset, the first run after an upgrade), every
+component of a type that was not listed everywhere is kept, what earlier runs
+found gone is forgotten, and the run warns that the last Bronze copy is not
+used. Deletion under the regions that listed whole resumes with the run after
+one that wrote the copy and pushed; a component that went missing during such
+a run stays until its type is listed in every region again. A job that is
+stopped leaves no copy trusted: as soon as a source's Bronze copy is written,
+the saved state says that it is not yet trusted, and the run's own save
+trusts it once the tree was pushed, at the cost of one more read and write
+of the state file a run for each such source. A tree that would be pushed
+without its Bronze copy first has the saved state say so, and is not pushed
+when that write fails. A volume restored whole, state and Bronze together, is
+not detected: after restoring it, reset the sync state, or the sources
+restored, before the next run. Reset it as well after rolling back across
+the release that keeps this record.
+
+A network's `network_peer_networks` lists every peer with its state, the ones
+the tree does not hold among them: an AWS VPC of another account or region by
+its ID, an OCI gateway elsewhere as "another network". A peering that is
+`Disconnected` draws no `Peers With` reference and no environment crossing. A
+VPC peering that is deleted, rejected, failed or expired stays in EC2's
+listing for two hours to two days; it is not a component.
+
+A reference of the model that no longer holds is deleted. After a cloud's
+tree is pushed, a reference of the five types below between two of that
+source's components which the tree no longer states is removed, so a peering
+that was deleted, or asked for and rejected, leaves no `Peers With` behind.
+That happens only for a tree read with no gap that could hide such a
+reference: a refused or cut listing of peerings leaves `Peers With` alone, one
+of transit gateway attachments `Attached To`, a list cut inside a resource
+all five, and a source held back or a tripped deletion breaker everything.
+References to or from another source's component, of any other type, or of a
+component carried from an earlier read are never touched. At most 1,000 go in
+a run; a run that removed any logs how many went for each source and audits
+`sync.tree_references.removed`.
+
+Only a reference the sync itself wrote is removed, and only after two whole
+reads in a row. The description of each reference of the five types ends with
+`Source: <source> | Synced reference`; a reference without that line was
+drawn by hand or by another tool, is never deleted, and is counted in the
+audit event `sync.tree_references.by_hand`. The mapper writes the line only
+for the four clouds; another source's relationship of the same type is
+written as it always was. The first whole read that does not state a reference adds
+`Not stated since <day>` to its description and leaves it; the next whole
+read that still does not state it deletes it, and a read that states it again
+restores its description. A reference drawn by hand between the same two
+components and of the same type as one the tree states is that reference: the
+push takes it over. The clean-up does not run while
+`feature.model_aligner.enabled` or `feature.aligner_orphan_deletion.enabled`
+is off. None of the five `CLOUD_NETWORK_REFERENCE_TYPE_*` settings may equal
+another reference type setting: `ARDOQ_REFERENCE_TYPE_CONTAINS`,
+`ARDOQ_REFERENCE_TYPE_CONNECTS`, `ARDOQ_REFERENCE_TYPE_CONFORMS_TO`, the type
+of another source's relationship or link, or another of the five; the
+settings refuse to load if one does.
+
+Four limits of that line, each on the side of keeping a reference. One that a
+run with the model on wrote before the line existed, and that no tree states
+any more, is never removed and is counted as drawn by hand until somebody
+deletes it in Ardoq. A person who copies the line exactly into a reference
+they drew makes it the sync's to remove. A description cut at a length limit
+loses the line, and the reference is then left. And changing a reference's
+description by its ID, which marks one `Not stated since <day>`, is tested
+against a fake Ardoq and has not been run against a live tenant.
+
+References join the model: a resource is `Located In` its subnet and a subnet
+in its network; a network `Peers With` another; a gateway, a peering, a private
+endpoint or a DNS zone is `Attached To` its network; a subnet or a route table
+`Routes Through` the gateway, hub or peering its routes name; a subnet is
+`Governed By` its rule sets. Each reference type has a setting
+(`CLOUD_NETWORK_REFERENCE_TYPE_*`), a numeric ID or a label, defaulting to the
+name. In Ardoq a network, subnet, route table, peering, gateway, transit hub,
+private endpoint and DNS zone become the component types `Network`, `Subnet`,
+`Route Table`, `Network Peering`, `Network Gateway`, `Transit Hub`,
+`Private Endpoint` and `DNS Zone`; a load balancer, a firewall, a rule set and
+a route keep the type they had. A resource that was a component before the
+flag is the same component after it, with a new type; where the workspace has
+not been given the new types yet, it keeps the type it had until it has.
+
+The flag adds components in two clouds. AWS had none of the network, because
+Cloud Control lists no network type: each VPC, subnet, route table, peering,
+gateway, endpoint, security group, network ACL, hosted zone, Direct Connect
+resource, firewall and transit gateway attachment is a new component under its
+region, beneath a type component for its kind, and a transit gateway
+attachment carries no `network_kind`. Each is named by its identifier
+(`vpc-...`, `sg-...`), never by its `Name` tag; a hosted zone and a Direct
+Connect resource are named `<name> (<identifier>)`. Azure gains a component
+for each subnet, a sibling of its virtual network under the same parent, named
+`<network>/<subnet>`. Google Cloud and OCI gain none.
+
+A DNS zone's component is named by its domain, in AWS with the zone's ID after
+it. The catalogue lists the fields that hold an address range
+(`ADDRESS_BEARING_ATTRIBUTES`) or a host name (`HOSTNAME_BEARING_ATTRIBUTES`)
+and the kinds whose name is one (`HOSTNAME_NAMED_KINDS`), for whatever masks
+them outside production: the name of a `DNS zone`, and so the `resource_name`
+of its row in the Gold view, is masked with those fields.
+
+The use case `UC-25`, "Cloud Network Topology and Connectivity", holds for each
+cloud the reports "Network Topology", "Networks and Subnets Without Workloads"
+and "Peerings Across Environments", a viewpoint for each cloud and the
+cross-cloud viewpoint "Cloud Network Topology". The Gold view
+`vw_cloud_network_current` holds one row for each resource the model said
+something of in the newest batch of its cloud; it holds address ranges, so it
+is granted with the exposure views to the restricted readers only.
+
+The AWS identity needs these read-only actions for the network model, beside
+what it already holds: `ec2:DescribeVpcs`, `ec2:DescribeSubnets`,
+`ec2:DescribeRouteTables`, `ec2:DescribeVpcPeeringConnections`,
+`ec2:DescribeInternetGateways`, `ec2:DescribeNatGateways`,
+`ec2:DescribeTransitGateways`, `ec2:DescribeTransitGatewayAttachments`,
+`ec2:DescribeVpnGateways`, `ec2:DescribeVpnConnections`,
+`ec2:DescribeCustomerGateways`, `ec2:DescribeVpcEndpoints`,
+`ec2:DescribeSecurityGroups`, `ec2:DescribeNetworkAcls`,
+`directconnect:DescribeConnections`,
+`directconnect:DescribeDirectConnectGateways`, `route53:ListHostedZones`,
+`route53:GetHostedZone`, `network-firewall:ListFirewalls` and
+`network-firewall:DescribeFirewall`. Without one of them that part of the model
+says `Not reported`. The Azure, Google Cloud and OCI identities need nothing
+more than they hold. The shipped least-privilege policy of the AWS source
+(`examples/sample-estate/aws/reader-policy.json`) holds the twenty in a
+statement of their own, `NetworkMetadataRead`; a reader made from an earlier
+copy of it needs them added before the flag is switched on.
+
+OCI's resource search returns no detail of a local peering gateway and no
+scope of a DNS zone. For local peering gateways, remote peering connections and
+DNS zones the connector therefore lists the type through the Networking or the
+DNS API, in each compartment that holds one: at most 50 compartments a type and
+20 pages of 100 a listing. It keeps of a peering its VCN or DRG, its peer, its
+state and whether the peer is in another tenancy, and of a zone its scope, so
+two VCNs joined by local peering gateways are joined by a `Peers With`
+reference and a zone says `Public` or `Private`. A group that may
+`inspect all-resources` in the tenancy may make the three listings. One that is
+refused or fails is named on the root, and what it would have said stays
+`Not reported`. A DRG is joined to its VCNs through its attachments, which the
+search returns whole.
+
+Bounds: 200 entries read of any list inside one resource, 500 routes of one
+route table, 3,000 subnets made beside one Azure virtual network (Azure's own
+limit, so a network within it is never cut), 200 peers of
+one network, 20 names shown in one field, 256 characters a name and 1,000 a
+field. A list cut at a bound, inside a resource or of resources, is named in
+`network_unread`, and the root then says `Partly reported`.
 
 **Network exposure (ADR 0049).** With `feature.network_exposure.enabled` on,
 the Azure, AWS, GCP and OCI connectors say on every resource of their tree

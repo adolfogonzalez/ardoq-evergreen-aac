@@ -71,6 +71,7 @@ from ardoq_sync.architecture.resiliency_evidence import (
     Observation,
     observe,
 )
+from ardoq_sync.sync.unread_kinds import is_found_gone
 from ardoq_sync.utils.json_types import is_json_array, is_mapping
 from ardoq_sync.utils.logging import AuditLogger
 from ardoq_sync.utils.security import sanitize_for_log
@@ -725,7 +726,13 @@ def _tree_file(directory: str, filename: str) -> Optional[List[Any]]:
         raise DriftError(f"{filename} resolves outside the inventory directory.")
     if not os.path.isfile(path):
         return None
-    return read_inventory_json(path, DriftError, "tree nodes")
+    return without_found_gone(read_inventory_json(path, DriftError, "tree nodes"))
+
+
+def without_found_gone(records: List[Any]) -> List[Any]:
+    """``records`` but those a Bronze tree keeps of components a run found
+    gone, until Ardoq has deleted them (ADR 0060): they are not inventory."""
+    return [record for record in records if not is_found_gone(record)]
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

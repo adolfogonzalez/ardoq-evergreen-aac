@@ -43,6 +43,15 @@ from ardoq_sync.architecture.ardoq_use_cases import (
     use_cases_for,
     wanted,
 )
+from ardoq_sync.architecture.cloud_network_catalogue import (
+    NETWORK_ATTRIBUTES,
+    NETWORK_FIELD_TYPES,
+    NETWORK_PRODUCT,
+    NETWORK_REFERENCE_NAMES,
+    NETWORK_REFERENCE_TYPES,
+    NETWORK_ROLES,
+    NETWORK_SOURCES,
+)
 from ardoq_sync.architecture.network_exposure_catalogue import (
     NETWORK_EXPOSURE_ATTRIBUTES,
     NETWORK_EXPOSURE_FIELD_TYPES,
@@ -236,6 +245,8 @@ REFERENCE_TYPES: Tuple[ReferenceType, ...] = (
     ReferenceType(AWS_IAM_LINK_KEY, True, ("identity",), AWS_IAM_LINK_NAME),
     ReferenceType(GCP_RESOURCE_LINK_KEY, True, ("identity",), GCP_RESOURCE_LINK_NAME),
     ReferenceType(RESOURCE_LINK_KEY, True, ("identity",), RESOURCE_LINK_NAME),
+    # The network model's own, sent by name and found by it (ADR 0060).
+    *(ReferenceType(key, False, NETWORK_ROLES, name) for key, name, _ in NETWORK_REFERENCE_TYPES),
 )
 # What the sync uses for a reference type no setting names: the threat links fall
 # back to the connection type, and the CALM links to their own default names.
@@ -249,6 +260,7 @@ _DEFAULT_NAMES: Mapping[str, str] = {
     "connects": "Connects",
     "calmUses": "Uses",
     "calmFlowsTo": "Flows To",
+    **NETWORK_REFERENCE_NAMES,
 }
 
 
@@ -482,6 +494,8 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
     (_security_findings.SOURCES, _security_findings.ATTRIBUTES),
     # Whether the internet reaches a cloud resource, and through what (ADR 0049).
     (NETWORK_EXPOSURE_SOURCES, NETWORK_EXPOSURE_ATTRIBUTES),
+    # Where a cloud resource sits in its network, and what the network is (ADR 0060).
+    (NETWORK_SOURCES, NETWORK_ATTRIBUTES),
     # A cluster's flavour, versions, pools and cloud footing (ADR 0052).
     (("Kubernetes",), KUBERNETES_CLUSTER_ATTRIBUTES),
     (
@@ -518,6 +532,7 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
                 *GCP_IDENTITY_ATTRIBUTE_FIELDS,
                 *OCI_IDENTITY_OWN_ATTRIBUTES,
                 *NETWORK_EXPOSURE_ATTRIBUTES,
+                *NETWORK_ATTRIBUTES,
                 *KUBERNETES_CLUSTER_ATTRIBUTES,
                 *VMWARE_PROPERTY_ATTRIBUTES,
             )
@@ -627,6 +642,7 @@ _FIELD_TYPE: Mapping[str, str] = {
     **BUSINESS_FIELD_TYPES,
     **_security_findings.FIELD_TYPES,
     **NETWORK_EXPOSURE_FIELD_TYPES,
+    **NETWORK_FIELD_TYPES,
 }
 
 
@@ -739,6 +755,7 @@ PRODUCT_REFERENCE_TYPES: Mapping[str, str] = {
     AWS_IAM_LINK_KEY: PRODUCT_AWS_IDENTITY,
     GCP_RESOURCE_LINK_KEY: PRODUCT_GCP_IDENTITY,
     RESOURCE_LINK_KEY: PRODUCT_OCI_IDENTITY,
+    **dict.fromkeys(NETWORK_REFERENCE_NAMES, NETWORK_PRODUCT),
 }
 # A product a use case names only while it is on, for the same reason.
 _QUIET_PRODUCTS = frozenset({PRODUCT_AWS_IDENTITY, PRODUCT_GCP_IDENTITY, PRODUCT_OCI_IDENTITY})

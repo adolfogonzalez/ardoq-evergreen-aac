@@ -5,7 +5,14 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ardoq_sync.architecture.resiliency_evidence import RESILIENCY_SOURCE_FIELDS, select_fields
 from ardoq_sync.config import Config
-from ardoq_sync.connectors import active_placement, gcp_identity_facts, gcp_tags, network_exposure
+from ardoq_sync.connectors import (
+    active_placement,
+    cloud_network,
+    cloud_network_gcp,
+    gcp_identity_facts,
+    gcp_tags,
+    network_exposure,
+)
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.managed_clusters import (
     CONTROL_PLANE_FIELD,
@@ -188,6 +195,7 @@ class GCPConnector(SourceConnector, FindingsReader):
             clusters = links_on(self._flags)
             left_out = 0
             exposure = self.exposure_on()
+            network = self.network_on()
             runs_as = self.identity_on()
             if field_mask_pb2 is not None:
                 # The result's own state costs no request: it is one more field of
@@ -251,6 +259,13 @@ class GCPConnector(SourceConnector, FindingsReader):
                     result[network_exposure.LEAVES] = gcp_leaves(
                         resource.asset_type,
                         self._document_fields(resource, (), _fields),
+                        resource.name,
+                    )
+                if network:
+                    # From the document the page already holds: no request (ADR 0060).
+                    result[cloud_network.LEAVES] = cloud_network_gcp.gcp_network_leaves(
+                        resource.asset_type,
+                        self._document_fields(resource, (), _network_fields),
                         resource.name,
                     )
                 if placement:
@@ -352,6 +367,7 @@ class GCPConnector(SourceConnector, FindingsReader):
         project_id = self.project_id or "gcp-project"
         placement = self.placement_on()
         exposure = network_exposure.Assessment(self.exposure_on())
+        network = self.network_model()
         nodes: List[ResourceNode] = [
             ResourceNode(
                 id=project_id,
@@ -396,6 +412,11 @@ class GCPConnector(SourceConnector, FindingsReader):
                 asset.get(network_exposure.LEAVES),
                 gcp_key(asset_name),
             )
+            network.note(
+                f"{project_id}#{location}#{asset_digest}",
+                asset.get(cloud_network.LEAVES),
+                cloud_network_gcp.gcp_key(asset_name),
+            )
             nodes.append(
                 ResourceNode(
                     id=f"{project_id}#{location}#{asset_digest}",
@@ -417,6 +438,10 @@ class GCPConnector(SourceConnector, FindingsReader):
         if exposure.on:
             reached = exposure.finish(nodes, project_id, self.source_name)
             self._log.info("The internet reaches %d GCP resources.", reached)
+        if network.on:
+            parts = network.finish(nodes, project_id)
+            self.own_network_references()
+            self._log.info("The GCP network model holds %d components.", parts)
         self._log.info(
             "Built resource tree: %d nodes (%d locations).", len(nodes), len(seen_locations)
         )
@@ -435,6 +460,11 @@ class GCPConnector(SourceConnector, FindingsReader):
 def _fields(document: Mapping[str, Any], _: Sequence[Tuple[str, ...]]) -> Dict[str, Any]:
     """The top-level fields of ``document`` that say something of exposure."""
     return {name: document[name] for name in GCP_FIELDS if name in document}
+
+
+def _network_fields(document: Mapping[str, Any], _: Sequence[Tuple[str, ...]]) -> Dict[str, Any]:
+    """The top-level fields of ``document`` that say something of the network."""
+    return cloud_network_gcp.gcp_network_fields(document)
 
 
 def _plain(value: Any, depth: int) -> Any:

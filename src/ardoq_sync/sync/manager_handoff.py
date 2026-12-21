@@ -142,6 +142,9 @@ class SyncRunState:
         # The kinds of component each source could not list, since when, and the
         # last read of each (unread_kinds.py), by "<workspace>|<source>".
         self.unread_kinds: Dict[str, Any] = {}
+        # By workspace and source, the digest of the Bronze copy the last push
+        # left (sync/manager_tree_gaps.py).
+        self.tree_copies: Dict[str, Any] = {}
         # Sources a breaker held deletions back for this run, in the catalogue or the
         # tree. What they read may be partial, so nothing is pruned on its word.
         self.withheld_this_run: Set[str] = set()
@@ -153,6 +156,9 @@ class SyncRunState:
         # the cross-workspace link declarations the run could not resolve.
         self.node_quality: Dict[str, SourceQuality] = {}
         self.unresolved_links = 0
+        # By source, the references removed this run because its tree no
+        # longer states them (ArdoqClient.reconcile_tree_references).
+        self.tree_references_removed: Dict[str, int] = {}
         # Each source's tree as this run pushed it, for the links that join trees.
         self.pushed_trees: Dict[str, List[ResourceNode]] = {}
         # The runtime providers' trees this run pushed, and the architecture tree's

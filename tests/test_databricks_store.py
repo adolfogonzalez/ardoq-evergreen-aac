@@ -508,10 +508,16 @@ class TestScopedReset(StoreTestCase):
                 "pending_buffers": {"AWS": [{"id": "a1"}], "GCP": [{"id": "g1"}]},
                 "stale_items": {"AWS": {"a2": "2026-11-30T00:00:00+00:00"}},
                 "aligner_orphans": {"ws|GCP": {"Old": "t"}},
+                "tree_copies": {"ws|AWS": "d1", "ws2|AWS": "d2", "ws|GCP": "d3", "ws|AWSIam": "d4"},
             }
         )
         with self.assertLogs("ardoq_sync.audit", "INFO"):
             self.store.reset_sources({"AWS", "Azure"})
+        # No push is known to have left the Bronze copy of a source that was
+        # reset; the others' digests stay.
+        self.assertEqual(
+            self.store.load_state()["tree_copies"], {"ws|GCP": "d3", "ws|AWSIam": "d4"}
+        )
         # AWS keeps only the item still in its grace period; Azure's catalogue is gone.
         self.assertEqual([i["id"] for i in self.store.stream_catalog("AWS")], ["a2"])
         self.assertEqual(list(self.store.stream_catalog("Azure")), [])

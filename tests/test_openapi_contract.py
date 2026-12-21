@@ -169,7 +169,7 @@ class TestDataQualityExceptionCodes(unittest.TestCase):
 
     def test_the_readiness_resource_names_every_use_case_of_the_catalogue(self):
         span = f"`{USE_CASE_IDS[0]}` to `{USE_CASE_IDS[-1]}`"
-        self.assertEqual(span, "`UC-01` to `UC-24`")
+        self.assertEqual(span, "`UC-01` to `UC-25`")
         operation = _SPEC["paths"]["/api/v1/ardoq-readiness"]["get"]
         self.assertIn(span, " ".join(operation["description"].split()))
         self.assertIn(span, _SPEC["components"]["parameters"]["UseCase"]["description"])

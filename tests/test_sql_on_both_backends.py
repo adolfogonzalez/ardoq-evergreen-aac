@@ -76,6 +76,7 @@ from ardoq_sync.canonical import (
     site_rotation_upkeep,
     tombstone,
 )
+from ardoq_sync.canonical import cloud_network_views as network_views
 from ardoq_sync.canonical import name_normalisation as name_views
 from ardoq_sync.canonical import security_findings_views as findings_views
 from ardoq_sync.canonical.ai_governance import VIEW_AI_GOVERNANCE_CURRENT
@@ -121,6 +122,7 @@ JOB_VIEWS: Tuple[str, ...] = (
     *ROTATION_VIEWS,
     *findings_views.SECURITY_FINDINGS_VIEWS,
     *name_views.NAME_NORMALISATION_VIEWS,
+    *network_views.CLOUD_NETWORK_VIEWS,
     *DATA_QUALITY_VIEWS,
 )
 READ_MODEL_VIEWS: Tuple[str, ...] = (
