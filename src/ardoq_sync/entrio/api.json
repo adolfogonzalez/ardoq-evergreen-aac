@@ -1,0 +1,42 @@
+{
+  "$comment": "Entrio's published API (docs.entrio.io), as read on 2026-12-19. Verified from documentation; not verified against a tenant. Change a path or a code here, not in the client.",
+  "signIn": {"path": "auth/getToken", "keyHeader": "x-api-key", "tokenField": "accessToken"},
+  "calls": {
+    "cleanNames": {"method": "POST", "path": "web_api/cleanNames"},
+    "mapIds": {"method": "POST", "path": "web_api/MapIds"},
+    "company": {"method": "GET", "path": "web_api/companies/GetCompanyById"},
+    "alerts": {"method": "GET", "path": "web_api/alerts/GetAlerts"},
+    "versions": {"method": "GET", "path": "web_api/getVersions"},
+    "catalogue": {"method": "GET", "path": "web_api/getAllMyOrgCatalog"}
+  },
+  "typeOfId": {"organisation": 0, "entrio": 1},
+  "alertTypes": {
+    "0": "Acquisitions",
+    "1": "Funding",
+    "2": "Headcount reductions",
+    "3": "Key executive changes",
+    "5": "Product updates",
+    "7": "Integrations",
+    "8": "Partnerships",
+    "9": "Vulnerabilities",
+    "10": "Certifications",
+    "11": "Litigations",
+    "12": "Recognitions"
+  },
+  "versionNotes": {
+    "$comment": "Only the notes whose number means the same in both lists of the getVersions page: its parameter list and its 400 message number the others differently, so a product is given no note for them and its dates speak for themselves.",
+    "1": "End of support expired",
+    "2": "End of life expired",
+    "3": "Could not identify version"
+  },
+  "alertTypesRead": [0, 1, 2, 8, 10, 11],
+  "alertTypesOfPeople": [3],
+  "noDataMessages": [
+    "Company/Product not available",
+    "Restricted Company/Product- Please Contact Entrio Sales",
+    "No companies with this ID",
+    "No data found.",
+    "Not valid IDs/names",
+    "Matching ids were not found"
+  ]
+}

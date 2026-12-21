@@ -57,6 +57,12 @@ from ardoq_sync.entra_attributes import (
     ENTRA_ATTRIBUTE_FIELDS,
     ENTRA_TYPE_NAMES,
 )
+from ardoq_sync.entrio_attributes import (
+    ENTRIO_ATTRIBUTE_FIELDS,
+    NAME_TYPE_NAMES,
+    NAME_TYPES,
+    PRODUCT_NAMES,
+)
 from ardoq_sync.gcp_identity_attributes import (
     ACCOUNT_TYPE as GCP_ACCOUNT_TYPE,
 )
@@ -210,6 +216,9 @@ _SERVICENOW: Dict[str, str] = {
         for resource_type in SERVICENOW_RESOURCE_TYPES
     },
     "ServiceNow_2": INFRASTRUCTURE_CI,
+    # The vendor of an application or a product, by its normalised name, and a
+    # software title as discovery found it (ADR 0059).
+    **NAME_TYPES,
 }
 
 # Documents and pages at their depth; shapes and groups, which nest to any depth,
@@ -580,6 +589,7 @@ PRODUCT_DATA = DATA_PRODUCT
 # too.
 # So are vCenter's platform properties (ADR 0053).
 # And so is Oracle Cloud identity (ADR 0056), by its source's flag.
+# And the name normalisation and vendor profile (ADR 0059).
 SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     PRODUCT_HAM,
     PRODUCT_SAM,
@@ -597,6 +607,7 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     PRODUCT_AWS_IDENTITY,
     PRODUCT_GCP_IDENTITY,
     PRODUCT_OCI_IDENTITY,
+    PRODUCT_NAMES,
 )
 
 _HAM_ATTRIBUTES: Dict[str, str] = {
@@ -709,6 +720,7 @@ PRODUCT_ATTRIBUTES: Mapping[str, Tuple[str, ...]] = {
     **{name: (PRODUCT_EXPOSURE,) for name in NETWORK_EXPOSURE_ATTRIBUTES},
     **{name: (PRODUCT_KUBERNETES,) for name in KUBERNETES_ATTRIBUTE_FIELDS},
     **{name: (PRODUCT_VMWARE_PLATFORM,) for name in VMWARE_PROPERTY_FIELDS},
+    **{name: (PRODUCT_NAMES,) for name in ENTRIO_ATTRIBUTE_FIELDS},
     **{name: (PRODUCT_OCI_IDENTITY,) for name in OCI_IDENTITY_ATTRIBUTE_FIELDS},
 }
 # The component types only a product's records take.
@@ -730,6 +742,7 @@ PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
     PRODUCT_AWS_IDENTITY: AWS_IAM_TYPE_NAMES,
     PRODUCT_GCP_IDENTITY: GCP_IDENTITY_TYPE_NAMES,
     PRODUCT_OCI_IDENTITY: OCI_IDENTITY_TYPE_NAMES,
+    PRODUCT_NAMES: NAME_TYPE_NAMES,
 }
 # The attributes only one source carries, where that source is switched on as a
 # product: with it off, no workspace needs their fields.
@@ -857,6 +870,7 @@ DEFAULT_ATTRIBUTE_REGISTRY: Dict[str, str] = {
     **SCORECARD_ATTRIBUTES,
     **KUBERNETES_ATTRIBUTE_FIELDS,
     **VMWARE_PROPERTY_FIELDS,
+    **ENTRIO_ATTRIBUTE_FIELDS,
 }
 
 # Source attributes that mean one thing under two names, so may share a field.

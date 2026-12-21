@@ -47,6 +47,13 @@ not changed site within its interval), ``OVERDUE_ESXI_HOST_ROTATION`` (timelines
 one with a workload on an ESXi host and no move of any kind within its interval)
 and ``UNCONFIRMED_SHORT_SOAK_ROTATION`` (validity: a rotation whose soak ended
 below its minimum).
+
+Four more read the names the name normalisation stamps on the ServiceNow
+records (ADR 0059): ``UNRESOLVED_NAME`` (completeness: Entrio has no answer for
+the name), ``AMBIGUOUS_NAME`` (uniqueness: it has more than one),
+``VENDOR_NAME_MISMATCH`` (consistency: two sources name the vendor differently)
+and ``OVERDUE_NAME_CORRECTION`` (timeliness: a correction pending, refused or
+not held for more than three runs).
 """
 
 from typing import List, Mapping, Optional, Tuple
@@ -94,6 +101,17 @@ from ardoq_sync.canonical.exposure_and_assets import (
     past_support_sql,
 )
 from ardoq_sync.canonical.finops import FINOPS_SUFFIX
+from ardoq_sync.canonical.name_quality import (
+    AMBIGUOUS_NAME,
+    AMBIGUOUS_SQL,
+    MISMATCH_SQL,
+    NAME_ANOMALY_CODES,
+    OVERDUE_NAME_CORRECTION,
+    OVERDUE_SQL,
+    UNRESOLVED_NAME,
+    UNRESOLVED_SQL,
+    VENDOR_NAME_MISMATCH,
+)
 from ardoq_sync.canonical.relationships import SERVICENOW
 from ardoq_sync.canonical.site_rotation_views import (
     OVERDUE_APP_SITE_ROTATION,
@@ -146,6 +164,7 @@ ANOMALY_CODES: Tuple[str, ...] = (
     *AI_ANOMALY_CODES,
     *EXPOSURE_AND_ASSET_ANOMALY_CODES,
     *ROTATION_ANOMALY_CODES,
+    *NAME_ANOMALY_CODES,
 )
 HIGH, MEDIUM, LOW = "HIGH", "MEDIUM", "LOW"
 
@@ -258,6 +277,19 @@ _REMEDIATION: Mapping[str, str] = {
     ),
     UNCONFIRMED_SHORT_SOAK_ROTATION: (
         "Repeat the rotation and keep the application at its destination for the minimum soak."
+    ),
+    UNRESOLVED_NAME: (
+        "Correct the name in ServiceNow, add an override or ask Entrio to add the solution."
+    ),
+    AMBIGUOUS_NAME: (
+        "Set the name to use in the override file or remove the duplicate from the portfolio."
+    ),
+    VENDOR_NAME_MISMATCH: (
+        "Agree one vendor name and correct the override or the normalisation that differs."
+    ),
+    OVERDUE_NAME_CORRECTION: (
+        "Apply the correction through the import set, mend the transform map where it is "
+        "refused or not held, or correct the record in ServiceNow."
     ),
 }
 
@@ -728,6 +760,61 @@ def _rotation_findings(compliance: str, rotations: str) -> List[str]:
     ]
 
 
+def _name_findings() -> List[str]:
+    """The findings on names (ADR 0059) over ``name_records``, the stamped
+    ServiceNow records. Each names the record and a field; its summary is constant
+    text, with no vendor or product name."""
+    record = {
+        "source": f"'{SERVICENOW}'",
+        "record": "n.source_record_id",
+        "name": "coalesce(a.canonical_name, n.record_name)",
+        "run": "n.batch_id",
+    }
+    rows = (
+        (
+            UNRESOLVED_NAME,
+            "completeness",
+            LOW,
+            "name_match_status",
+            "Entrio holds no normalised name for the names of the record.",
+            UNRESOLVED_SQL,
+        ),
+        (
+            AMBIGUOUS_NAME,
+            "uniqueness",
+            MEDIUM,
+            "name_match_candidates",
+            "Entrio holds more than one answer for the names of the record.",
+            AMBIGUOUS_SQL,
+        ),
+        (
+            VENDOR_NAME_MISMATCH,
+            "consistency",
+            MEDIUM,
+            "vendor_name_comparison",
+            "Two sources give the vendor of the record different names.",
+            MISMATCH_SQL,
+        ),
+        (
+            OVERDUE_NAME_CORRECTION,
+            "timeliness",
+            LOW,
+            "name_correction",
+            "A corrected name or date has waited more than three runs for ServiceNow.",
+            OVERDUE_SQL,
+        ),
+    )
+    located = (
+        f"FROM name_records n LEFT JOIN located a ON a.source_system = '{SERVICENOW}' "
+        "AND a.source_record_id = n.source_record_id"
+    )
+    findings: List[str] = []
+    for code, dimension, severity, field, summary, condition in rows:
+        row = _row(code, dimension, severity, **record, field=_lit(field), summary=_lit(summary))
+        findings.append(f"SELECT {row} {located} WHERE {condition}")  # noqa: S608
+    return findings
+
+
 def _lit(text: str) -> str:
     """A text literal of constant prose; it may hold no quote or backslash."""
     if "'" in text or "\\" in text:
@@ -757,9 +844,11 @@ def exceptions_body(
     stale_discovery_days: int = DEFAULT_STALE_DISCOVERY_DAYS,
     batch_log: Optional[str] = None,
     rotation: Optional[Tuple[str, str]] = None,
+    names: Optional[str] = None,
 ) -> str:
     """The body of ``vw_data_quality_exceptions``; every name is quoted. ``rotation``
-    is the compliance view and the rotation view, when Task 5 keeps the ledger."""
+    is the compliance view and the rotation view, when Task 5 keeps the ledger;
+    ``names`` is the query of the ServiceNow records that carry a name."""
     logged_run = f"(SELECT max(_ingest_batch_id) FROM {batch_log}), " if batch_log else ""  # noqa: S608
     ctes = {
         "attributes": attributes_union(clean, batch_log),
@@ -784,6 +873,8 @@ def exceptions_body(
             "'initial') AS run_id FROM attributes"
         ),
         "cost_batches": cost_batches_body(finops, quarantine, batch_log),
+        # The newest ServiceNow batch's records that carry a kind of name.
+        **({"name_records": names} if names else {}),
     }
     findings = " UNION ALL ".join(
         (
@@ -793,6 +884,7 @@ def exceptions_body(
             *_ai_findings(relationships),
             *_asset_findings(),
             *(_rotation_findings(*rotation) if rotation else ()),
+            *(_name_findings() if names else ()),
         )
     )
     parts = (

@@ -120,6 +120,16 @@ FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE = "feature.servicenow_business_archi
 # Where each workload is active, and the placement and rotation ledgers built from it
 # (ADR 0033). Off, no connector reads a state and no tree changes.
 FF_FEATURE_SITE_ROTATION_ATTESTATION = "feature.site_rotation_attestation.enabled"
+# Stamps the names Entrio and the override file give for each ServiceNow vendor,
+# product and application, and how an application was sourced (ADR 0059). Off,
+# no ServiceNow request differs, nothing is exported and Entrio is not asked.
+FF_FEATURE_ENTRIO_NAME_NORMALISATION = "feature.entrio_name_normalisation.enabled"
+# Reads each matched vendor's profile and events from Entrio and publishes
+# vendors beside the applications and products they supply (ADR 0059).
+FF_FEATURE_ENTRIO_VENDOR_PROFILE = "feature.entrio_vendor_profile.enabled"
+# Plans, and with SERVICENOW_WRITE_BACK_MODE=apply sends, the corrected names to
+# an import set staging table of ServiceNow (ADR 0059). Off, nothing is written.
+FF_FEATURE_SERVICENOW_NAME_WRITE_BACK = "feature.servicenow_name_write_back.enabled"
 # The Resource Manager tags of each GCP resource, inherited ones included, and a
 # dog-tag read from them where a resource states none itself (ADR 0038).
 FF_FEATURE_GCP_RESOURCE_MANAGER_TAGS = "feature.gcp_resource_manager_tags.enabled"

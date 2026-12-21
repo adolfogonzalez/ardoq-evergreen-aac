@@ -1,0 +1,26 @@
+{
+  "$comment": "The dedicated fields an instance creates to hold a corrected name, and the columns of the import set staging table the corrections are sent to. The names are a default: change them here to the ones the instance uses. The engine never writes a name field ServiceNow itself owns.",
+  "dedicatedFields": {
+    "normalised_vendor_name": "u_normalised_vendor_name",
+    "normalised_product_name": "u_normalised_product_name",
+    "name_match_status": "u_name_match_status",
+    "entrio_id": "u_entrio_id",
+    "entrio_end_of_support_date": "u_entrio_end_of_support_date",
+    "entrio_end_of_life_date": "u_entrio_end_of_life_date"
+  },
+  "stagingColumns": {
+    "table": "u_target_table",
+    "record": "u_target_sys_id"
+  },
+  "discoveryModels": {
+    "$comment": "Software Asset Management's discovery models: the table and the columns that hold a title as discovery found it and as SAM normalised it. Only read, never written. The statuses are those SAM gives a model whose publisher and product it has normalised.",
+    "table": "cmdb_sam_sw_discovery_model",
+    "publisher": "publisher",
+    "product": "display_name",
+    "version": "version",
+    "status": "status",
+    "normalisedPublisher": "norm_publisher",
+    "normalisedProduct": "norm_product",
+    "normalisedStatuses": ["normalized", "manually normalized"]
+  }
+}

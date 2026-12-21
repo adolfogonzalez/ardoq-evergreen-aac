@@ -434,6 +434,23 @@ predicates. `active_state`, `hosting_site` and `hosting_unit` are left out of
 API names the two views it serves itself (`api/service/site_rotations.py`):
 neither imports the canonical package.
 
+`canonical/name_normalisation.py` holds the four Gold views of the name
+normalisation (ADR 0059): `vw_name_normalisation`, `vw_entrio_portfolio`,
+`vw_name_corrections` and `vw_vendor_concentration`. They read the newest
+cleansed batch of ServiceNow, where each business application, technology
+product and discovered software title carries the fields the sync stamped on it before the Bronze copy: its
+names as ServiceNow holds them, how it was sourced, the names Entrio or an
+override gives, how the match stands, how old the answer is, Entrio's dates
+for its version, how it is hosted and classed, and whether a correction is
+due. `canonical/name_quality.py` holds the predicates of the four findings on
+names, which `canonical/dq_exceptions.py` reads from the same records. They are
+created always and are empty while the flag is off. The sync reads
+`vw_entrio_portfolio` by name (`sync/entrio_enrichment.py`) to write the file
+an operator uploads to Entrio, so what leaves is what the view holds; it keeps
+Entrio's answers and their bounded history, the vendor and solution profiles,
+the version dates and the correction plan in its own store
+and imports nothing of the canonical package.
+
 Every statement takes table names through `IDENTIFIER(:name)` and values as
 parameters. The tables that consumers follow incrementally have Change Data
 Feed, and each task fails at setup when one of its own lacks it. Consumers
@@ -569,6 +586,12 @@ Threat-intel lookups embed values in provider queries, so only constrained value
   | `aligner.orphans.spared` | `sync/aligner.py` | A source's components of a kind it could not list this run, and which the tree could not carry from the last read (none was kept, or what was kept is not the text the state knows), kept: not marked as orphans, not counted by the deletion breaker and not deleted, and each made to say in its description, in every environment, that its kind was not read. The count is in the run's state beside the unread kind. `workspace_id`, `source`, `count` (ADR 0054) |
   | `ardoq.identity.renamed` | `sync/identity_rename.py` | Components of people renamed in place, each found by the key in its description and not by its name, because `feature.identity_hide_names.enabled` was switched or the cloud renamed the person. Nothing is deleted, no orphan is marked, and neither the old name nor the new one is logged: `environment` (host), `workspace_id`, `count` (ADR 0054) |
   | `ardoq.identity.key_conflict` | `sync/identity_rename.py` | An identity key is carried by more than one component of a source, so it names no one of them: none is renamed, none is treated as an orphan, and no name is logged, until one component carries each key: `environment` (host), `workspace_id`, `keys`, `components` (ADR 0054) |
+  | `entrio.names.refreshed` | `sync/entrio_enrichment.py` | The names of the portfolio were resolved at the end of a run: `names`, `matched`, `changed` (answers that differ from the one kept), `exported` (how many were in this run's file), `answers_read` (whether Entrio's answer was read) and `names_asked` (how many names the answer was read for: 0 when it was not read, fewer than `names` when the whole answer was too large to read); never a name (ADR 0059) |
+  | `entrio.versions.refreshed` | `sync/entrio_enrichment.py` | The release, end-of-support and end-of-life dates Entrio states for the versions of the portfolio were read: `versions` (rows kept); never a product name (ADR 0059) |
+  | `entrio.portfolio.exported` | `sync/entrio_enrichment.py` | A portfolio file was written for upload to Entrio: `file`, `rows`, `sha256`; never a name. An unchanged portfolio writes no file and logs no event (ADR 0059) |
+  | `servicenow.write_back.planned` | `sync/entrio_enrichment.py` | The corrected names were planned and none was sent, in dry run or without a writer: `planned`, `written` (0), `refused` (0), `not_held` (0), `requests` (0). Not logged by a run that did not read ServiceNow's tree, which leaves the last plan (ADR 0059) |
+  | `servicenow.write_back.account_refused` | `sync/entrio_enrichment.py` | ServiceNow refused the account that sends the corrected names, by a 401 or 403 on the run's first request or by the same 4xx status on three requests in a row: `status` (the HTTP status) and `requests` (requests that write made in this run). The run's sending ended, nothing of the streak was remembered as refused, and the next run tries again (ADR 0059) |
+  | `servicenow.write_back.applied` | `sync/entrio_enrichment.py` | Corrected names were sent to the import set staging table: `planned` (rows of the plan), `written` (rows ServiceNow updated its record from in this run), `refused` (rows it did not take, in this run or remembered), `not_held` (rows sent in an earlier run whose record does not hold them) and `requests` (requests that write made in this run, at most 200, those ServiceNow gave no answer for among them); the rules are in `sync/name_corrections.py` (ADR 0059) |
   | `aligner.replaced.removed` | `sync/aligner.py` | Components of an owner the run read whole, and no longer reads, deleted in that run without an orphan window: the security findings of a cloud that have closed (ADR 0048) |
   | `aligner.foreign_names.qualified` | `sync/aligner.py` | Tree nodes pushed under `<name> (<source>)` because a component of another source, or one made by hand, already held their name |
   | `ardoq.calm.renamed` | `sync/calm_identity.py` | A component of a FINOS CALM source renamed in place because its `unique-id` moved to a new name, once per component and environment: `environment` (host), `workspace_id`, `item` (the component ID) and `name` (the new name) (ADR 0029) |

@@ -34,6 +34,7 @@ from ardoq_sync.sync.canonical_handoff import (
     spilled,
     staged_records,
 )
+from ardoq_sync.sync.entrio_enrichment import EntrioEnrichment
 from ardoq_sync.sync.lifecycle import LifecycleOrchestrator
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.sync.native_delta import (
@@ -129,6 +130,8 @@ class SyncRunState:
         self.read_model: Optional[ReadModelPublisher] = None
         # The rotation ledger's summaries, read once a run; None while the feature is off.
         self.rotation_posture: Optional[RotationPosture] = None
+        # The names and vendors Entrio and the overrides give; None while it is off.
+        self.entrio_enrichment: Optional[EntrioEnrichment] = None
         self.run_id: Optional[str] = None
         self.request_id: Optional[str] = None
         # The aligner's orphan marks, "<workspace>|<source>" -> {name: first missing};

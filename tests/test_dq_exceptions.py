@@ -4,7 +4,7 @@ audits and signs, the evidence view, and the API that lists the findings."""
 
 import re
 import unittest
-from typing import Any, Dict, List, cast
+from typing import Any, Dict, List, Tuple, cast
 from unittest import mock
 from unittest.mock import MagicMock
 
@@ -72,6 +72,14 @@ def dimensions_sql(stale_days: int = DEFAULT_STALE_DISCOVERY_DAYS) -> str:
     return statement.removeprefix(DIMENSIONS_REFRESH_OPENING).removesuffix(
         DIMENSIONS_REFRESH_CLOSING
     )
+
+
+def run_of(codes: Tuple[str, ...]) -> Tuple[str, ...]:
+    """The stretch of the registry that starts at the first of ``codes`` and is as
+    long as they are: theirs, in their order, when they are one run of it. A
+    family of findings added after them does not move it."""
+    first = ANOMALY_CODES.index(codes[0])
+    return ANOMALY_CODES[first : first + len(codes)]
 
 
 class TestDimensions(unittest.TestCase):
@@ -151,8 +159,8 @@ class TestExceptionsView(unittest.TestCase):
         self.assertIn("payload", semantics.comment)
 
     def test_every_anomaly_code_is_reported(self) -> None:
-        self.assertEqual(len(ANOMALY_CODES), 27)
-        self.assertEqual(len(set(ANOMALY_CODES)), 27)
+        self.assertEqual(len(ANOMALY_CODES), 31)
+        self.assertEqual(len(set(ANOMALY_CODES)), 31)
         for code in ANOMALY_CODES:
             with self.subTest(code=code):
                 self.assertIn(f"'{code}' AS anomaly_code", self.body)
@@ -167,7 +175,7 @@ class TestExceptionsView(unittest.TestCase):
             "OVERDUE_CRITICAL_VULNERABILITY": ("timeliness", "HIGH"),
             "EXPIRED_VULNERABILITY_DEFERRAL": ("validity", "HIGH"),
         }
-        self.assertEqual(ANOMALY_CODES[-9:-3], tuple(expected))
+        self.assertEqual(run_of(tuple(expected)), tuple(expected))
         for code, (dimension, severity) in expected.items():
             with self.subTest(code=code):
                 self.assertIn(
@@ -182,7 +190,7 @@ class TestExceptionsView(unittest.TestCase):
             "OVERDUE_ESXI_HOST_ROTATION": ("timeliness", "MEDIUM"),
             "UNCONFIRMED_SHORT_SOAK_ROTATION": ("validity", "MEDIUM"),
         }
-        self.assertEqual(ANOMALY_CODES[-3:], tuple(expected))
+        self.assertEqual(run_of(tuple(expected)), tuple(expected))
         self.assertEqual(ROTATION_ANOMALY_CODES, tuple(expected))
         for code, (dimension, severity) in expected.items():
             with self.subTest(code=code):
@@ -191,6 +199,41 @@ class TestExceptionsView(unittest.TestCase):
                     f"'{code}' AS anomaly_code",
                     self.body,
                 )
+
+    def test_the_findings_on_names_have_their_dimension_and_severity(self) -> None:
+        expected = {
+            "UNRESOLVED_NAME": (
+                "completeness",
+                "LOW",
+                "n.name_match_status = 'No match' "
+                "AND coalesce(n.application_sourcing, '') <> 'In-House'",
+            ),
+            "AMBIGUOUS_NAME": ("uniqueness", "MEDIUM", "n.name_match_candidates > 1"),
+            "VENDOR_NAME_MISMATCH": (
+                "consistency",
+                "MEDIUM",
+                "n.vendor_name_comparison = 'Differ'",
+            ),
+            "OVERDUE_NAME_CORRECTION": (
+                "timeliness",
+                "LOW",
+                "n.name_correction IN ('Pending', 'Refused', 'Not held') "
+                "AND n.name_correction_runs > 3",
+            ),
+        }
+        self.assertEqual(run_of(tuple(expected)), tuple(expected))
+        for code, (dimension, severity, condition) in expected.items():
+            with self.subTest(code=code):
+                self.assertIn(
+                    f"'{dimension}' AS dama_dimension, '{severity}' AS severity, "
+                    f"'{code}' AS anomaly_code",
+                    self.body,
+                )
+                self.assertIn(f"WHERE {condition}", self.body)
+        # The findings read the newest ServiceNow batch's stamped records, by name.
+        self.assertIn("name_records AS (SELECT source_record_id, natural_name", self.body)
+        self.assertEqual(self.body.count("`servicenow_clean` WHERE _ingest_batch_id = ("), 1)
+        self.assertIn("FROM name_records n LEFT JOIN located a", self.body)
 
     def test_the_rotation_findings_are_read_only_where_the_ledger_is_kept(self) -> None:
         without = data_quality_exceptions_refresh("arch", SCHEMAS)

@@ -1,34 +1,31 @@
-import unittest
-from typing import Any, List
+"""The Entrio connector over the calls Entrio publishes (ADR 0059), against the
+answers its documentation shows."""
+
 from unittest.mock import MagicMock
 
 import requests
-from _testsupport import ConfigSandbox, FakeResponse, make_node
+from _fake_entrio import API_KEY, BASE_URL, CATALOGUE, FakeEntrio, envelope
+from _testsupport import ConfigSandbox, FakeResponse
 
 from ardoq_sync.config import Config
-from ardoq_sync.connectors.entrio import ENTRIO_PAGE_SIZE, EntrioConnector
+from ardoq_sync.connectors.entrio import (
+    ENTRIO_PAGE_SIZE,
+    EntrioConnector,
+)
+from ardoq_sync.entrio.settings import EntrioEnrichmentSettings
 from ardoq_sync.utils.exceptions import APIError, IntegrationError, ValidationError
-
-# Responses that are not an object holding a list of objects under "data".
-MALFORMED_PAYLOADS: List[Any] = [
-    ["not", "an", "object"],
-    {"data": None},
-    {"data": {}},
-    {"data": [1]},
-    {"items": []},
-]
 
 
 class EntrioTestCase(ConfigSandbox):
     def setUp(self):
         super().setUp()
-        self.session = MagicMock()
-        self.connector = EntrioConnector(self.session, "https://entrio.example.com/")
+        self.entrio = FakeEntrio()
+        self.connector = EntrioConnector(self.entrio, BASE_URL + "/", api_key=API_KEY)
 
 
 class TestConstruction(EntrioTestCase):
     def test_trailing_slash_is_stripped(self):
-        self.assertEqual(self.connector.base_url, "https://entrio.example.com")
+        self.assertEqual(self.connector.base_url, BASE_URL)
 
     def test_declares_native_delta_support(self):
         self.assertTrue(self.connector.supports_native_delta)
@@ -43,145 +40,149 @@ class TestConstruction(EntrioTestCase):
         Config.ARDOQ_WORKSPACE_ID = "ws-default"
         self.assertEqual(self.connector.get_ardoq_workspace_id(), "ws-default")
 
+    def test_the_key_is_no_header_of_the_session(self):
+        self.assertNotIn(API_KEY, self.entrio.headers.values())
+
 
 class TestFullCatalog(EntrioTestCase):
     def test_pages_until_a_short_page(self):
-        self.session.get.side_effect = [
-            FakeResponse(payload={"data": [{"entrioID": str(i)} for i in range(ENTRIO_PAGE_SIZE)]}),
-            FakeResponse(payload={"data": [{"entrioID": "last"}]}),
+        self.entrio.catalogue = [
+            {"entrioId": str(i), "productName": f"p{i}"} for i in range(ENTRIO_PAGE_SIZE + 1)
         ]
-        self.assertEqual(len(self.connector.fetch_full_catalog()), ENTRIO_PAGE_SIZE + 1)
+        catalog = self.connector.fetch_full_catalog()
+        self.assertEqual(len(catalog), ENTRIO_PAGE_SIZE + 1)
+        self.assertEqual(self.entrio.paths().count("web_api/getAllMyOrgCatalog"), 2)
 
     def test_stops_on_an_empty_page(self):
-        self.session.get.return_value = FakeResponse(payload={"data": []})
+        self.entrio.catalogue = []
         self.assertEqual(self.connector.fetch_full_catalog(), [])
-        self.assertEqual(self.session.get.call_count, 1)
+        self.assertEqual(self.entrio.paths().count("web_api/getAllMyOrgCatalog"), 1)
+
+    def test_a_record_is_keyed_and_named_as_the_engine_knows_it(self):
+        (record,) = self.connector.fetch_full_catalog()
+        self.assertEqual(record["entrioID"], "E-100")
+        self.assertEqual(record["name"], "Jira")
+
+    def test_the_people_who_manage_a_product_are_never_kept(self):
+        self.assertIn("managers", CATALOGUE[0]["statuses"][0])
+        (record,) = self.connector.fetch_full_catalog()
+        self.assertEqual(
+            record["statuses"],
+            [
+                {
+                    "status": "Production",
+                    "country": "United States",
+                    "installTypes": ["SaaS"],
+                    "versions": ["9.4"],
+                }
+            ],
+        )
 
     def test_more_pages_than_the_limit_fail_instead_of_truncating(self):
-        # A server that always returns a full page must not loop forever, and the
-        # pages read are not the whole catalog.
-        self.session.get.return_value = FakeResponse(
-            payload={"data": [{"entrioID": "x"}] * ENTRIO_PAGE_SIZE}
-        )
-        with self.assertRaisesRegex(APIError, "more than 10000 pages"):
-            self.connector.fetch_full_catalog()
-        self.assertEqual(self.session.get.call_count, 10_000)
+        from unittest.mock import patch
+
+        self.entrio.catalogue = [{"entrioId": str(i)} for i in range(ENTRIO_PAGE_SIZE * 3)]
+        with patch("ardoq_sync.connectors.entrio.MAX_CATALOG_PAGES", 2):
+            with self.assertRaisesRegex(APIError, "more than 2 pages"):
+                self.connector.fetch_full_catalog()
 
     def test_network_failure_raises_api_error(self):
-        self.session.get.side_effect = requests.RequestException("timeout")
-        with self.assertRaises(APIError):
+        self.entrio.queued.append(
+            FakeResponse(status_code=500, raise_for_status=requests.HTTPError("boom"))
+        )
+        with self.assertRaises(APIError) as raised:
             self.connector.fetch_full_catalog()
-
-    def test_malformed_json_raises_api_error(self):
-        self.session.get.return_value = FakeResponse(payload=ValueError("bad json"))
-        with self.assertRaises(APIError):
-            self.connector.fetch_full_catalog()
+        self.assertIsInstance(raised.exception, IntegrationError)
 
     def test_a_page_of_another_shape_fails_instead_of_ending_the_read(self):
-        # A missing or null "data" used to read as an empty last page.
-        for payload in MALFORMED_PAYLOADS:
-            with self.subTest(payload=payload):
-                self.session.get.return_value = FakeResponse(payload=payload)
-                with self.assertRaisesRegex(APIError, "malformed catalog response"):
+        for data in ({"total": 0}, {"vendors": [1]}, [1]):
+            with self.subTest(data=data):
+                self.entrio.queued.append(envelope(data))
+                with self.assertRaises(APIError):
                     self.connector.fetch_full_catalog()
 
 
 class TestAlerts(EntrioTestCase):
     def test_dates_must_be_dd_mm_yyyy(self):
-        for start, end in (("2024-01-01", "01-01-2024"), ("01-01-2024", "bad"), ("", "01-01-2024")):
-            with self.assertRaises(ValidationError):
-                self.connector.fetch_alerts(start, end)
-        self.session.get.assert_not_called()
+        with self.assertRaises(ValidationError):
+            self.connector.fetch_alerts("2026-12-01", "02-12-2026")
+        self.assertEqual(self.entrio.calls, [])
 
-    def test_valid_dates_are_forwarded(self):
-        self.session.get.return_value = FakeResponse(payload={"data": [{"id": "a1"}]})
-        self.assertEqual(self.connector.fetch_alerts("01-01-2024", "02-01-2024"), [{"id": "a1"}])
+    def test_an_alert_names_its_company_as_the_delta_reads_it(self):
+        (alert,) = self.connector.fetch_alerts("06-12-2026", "10-12-2026")
+        self.assertEqual(alert["companyId"], "E-100")
+
+    def test_the_delta_asks_for_every_kind_of_alert_but_the_one_that_names_people(self):
+        # Any kind may mean a record changed; asked for fewer, the delta would miss it.
+        self.connector.fetch_alerts("06-12-2026", "10-12-2026")
+        asked = self.entrio.calls[-1][2]["params"]["alert_types"].split(",")
+        self.assertIn("5", asked)
+        self.assertNotIn("3", asked)
+
+    def test_a_long_span_is_read_in_windows_of_five_days(self):
+        self.connector.fetch_alerts("01-12-2026", "14-12-2026")
+        windows = [
+            (sent["params"]["start_date"], sent["params"]["end_date"])
+            for _, path, sent in self.entrio.calls
+            if path == "web_api/alerts/GetAlerts"
+        ]
         self.assertEqual(
-            self.session.get.call_args.kwargs["params"],
-            {"start_date": "01-01-2024", "end_date": "02-01-2024"},
+            windows,
+            [
+                ("01-12-2026", "05-12-2026"),
+                ("06-12-2026", "10-12-2026"),
+                ("11-12-2026", "14-12-2026"),
+            ],
         )
+        # Five days with both ends, and no day asked for twice.
+        self.assertEqual(len(self.entrio.alert_days), 14)
+        self.assertEqual(len(set(self.entrio.alert_days)), 14)
+
+    def test_a_span_of_too_many_windows_fails_instead_of_being_cut(self):
+        with self.assertRaisesRegex(APIError, "too long"):
+            self.connector.fetch_alerts("01-01-2020", "01-12-2026")
 
     def test_network_failure_raises_api_error(self):
-        self.session.get.side_effect = requests.RequestException("down")
+        self.entrio.queued.append(
+            FakeResponse(status_code=502, raise_for_status=requests.HTTPError("boom"))
+        )
         with self.assertRaises(APIError):
-            self.connector.fetch_alerts("01-01-2024", "02-01-2024")
+            self.connector.fetch_alerts("06-12-2026", "10-12-2026")
 
     def test_alerts_of_another_shape_fail(self):
-        for payload in MALFORMED_PAYLOADS:
-            with self.subTest(payload=payload):
-                self.session.get.return_value = FakeResponse(payload=payload)
-                with self.assertRaisesRegex(APIError, "malformed alerts response"):
-                    self.connector.fetch_alerts("01-01-2024", "02-01-2024")
+        self.entrio.queued.append(envelope({"total": 1}))
+        with self.assertRaises(APIError):
+            self.connector.fetch_alerts("06-12-2026", "10-12-2026")
 
 
 class TestCompanyLookup(EntrioTestCase):
     def test_identifier_is_validated_before_the_request(self):
         with self.assertRaises(IntegrationError):
-            self.connector.fetch_company_by_id("../../admin")
-        self.session.get.assert_not_called()
+            self.connector.fetch_company_by_id("../etc/passwd")
+        self.assertEqual(self.entrio.calls, [])
 
-    def test_returns_the_payload_data(self):
-        self.session.get.return_value = FakeResponse(payload={"data": {"entrioID": "c1"}})
-        self.assertEqual(self.connector.fetch_company_by_id("c1"), {"entrioID": "c1"})
+    def test_returns_the_first_company_keyed_as_the_engine_knows_it(self):
+        company = self.connector.fetch_company_by_id("E-100")
+        assert company is not None
+        self.assertEqual((company["name"], company["entrioID"]), ("Atlassian", "E-100"))
 
     def test_a_company_entrio_has_no_data_for_is_none(self):
-        for payload in ({"data": None}, {}):
-            with self.subTest(payload=payload):
-                self.session.get.return_value = FakeResponse(payload=payload)
-                self.assertIsNone(self.connector.fetch_company_by_id("c1"))
+        self.assertIsNone(self.connector.fetch_company_by_id("E-404"))
 
     def test_a_company_of_another_shape_is_an_error(self):
-        for payload in ([{"entrioID": "c1"}], {"data": "c1"}, {"data": [{"entrioID": "c1"}]}):
-            with self.subTest(payload=payload):
-                self.session.get.return_value = FakeResponse(payload=payload)
-                with self.assertRaisesRegex(APIError, "malformed company response"):
-                    self.connector.fetch_company_by_id("c1")
+        self.entrio.queued.append(envelope({"company": "text"}))
+        with self.assertRaises(APIError):
+            self.connector.fetch_company_by_id("E-100")
 
     def test_a_company_that_could_not_be_read_is_an_error_not_an_absent_company(self):
-        # None here would let the sync record the alert as processed and lose the change.
-        self.session.get.side_effect = requests.RequestException("down")
-        with self.assertRaises(APIError):
-            self.connector.fetch_company_by_id("c1")
-        self.session.get.side_effect = None
-        self.session.get.return_value = FakeResponse(payload=ValueError("not json"))
-        with self.assertRaises(APIError):
-            self.connector.fetch_company_by_id("c1")
-
-
-class TestNameCleansing(EntrioTestCase):
-    def test_empty_input_short_circuits(self):
-        self.assertEqual(self.connector.cleanse_names([]), {})
-        self.session.post.assert_not_called()
-
-    def test_a_response_of_another_shape_leaves_names_as_they_are(self):
-        self.session.post.return_value = FakeResponse(payload=["Acme"])
-        self.assertEqual(self.connector.cleanse_names(["Acme Inc"]), {"Acme Inc": "Acme Inc"})
-
-    def test_mapping_response_is_used(self):
-        self.session.post.return_value = FakeResponse(payload={"data": {"Acme Inc": "Acme"}})
-        self.assertEqual(self.connector.cleanse_names(["Acme Inc"]), {"Acme Inc": "Acme"})
-
-    def test_list_response_is_normalised(self):
-        self.session.post.return_value = FakeResponse(
-            payload={"data": [{"name": "Acme Inc", "cleanName": "Acme"}]}
+        self.entrio.queued.append(
+            FakeResponse(status_code=500, raise_for_status=requests.HTTPError("boom"))
         )
-        self.assertEqual(self.connector.cleanse_names(["Acme Inc"])["Acme Inc"], "Acme")
-
-    def test_unresolved_names_map_to_themselves(self):
-        # Callers rely on a total mapping, so a partial API response must not
-        # silently drop names.
-        self.session.post.return_value = FakeResponse(payload={"data": {}})
-        self.assertEqual(self.connector.cleanse_names(["Untouched"]), {"Untouched": "Untouched"})
-
-    def test_api_failure_raises_instead_of_returning_raw_names(self):
-        self.session.post.side_effect = requests.RequestException("down")
         with self.assertRaises(APIError):
-            self.connector.cleanse_names(["A", "B"])
-        self.session.post.side_effect = None
-        self.session.post.return_value = FakeResponse(payload=ValueError("bad json"))
-        with self.assertRaises(APIError):
-            self.connector.cleanse_names(["A"])
+            self.connector.fetch_company_by_id("E-100")
 
+
+class TestCreation(EntrioTestCase):
     def test_create_enables_idempotent_post_retries_and_stages_catalog_until_commit(self):
         import os
         import shutil
@@ -198,11 +199,14 @@ class TestNameCleansing(EntrioTestCase):
         from ardoq_sync.utils.feature_flags import FF_CONNECTOR_ENTRIO
         from ardoq_sync.utils.security import PostRetry
 
-        Config.ENTRIO_BASE_URL = "https://entrio.example.com"
+        Config.ENTRIO_BASE_URL = "https://api.entrio.io"
         Config.ENTRIO_API_KEY = "k"
+        Config.ENTRIO_ENRICHMENT = EntrioEnrichmentSettings(answers="api")
         with patch("ardoq_sync.connectors.entrio.create_session_with_retries") as create_sess:
             EntrioConnector.create(FakeFlags(**{FF_CONNECTOR_ENTRIO: True}))
-        create_sess.assert_called_once_with(post_retry=PostRetry.IDEMPOTENT)
+        create_sess.assert_called_once_with(
+            post_retry=PostRetry.IDEMPOTENT, max_response_bytes=64 * 1024 * 1024
+        )
 
         base = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, base, ignore_errors=True)
@@ -217,38 +221,32 @@ class TestNameCleansing(EntrioTestCase):
         self.assertEqual(lifecycle.commit_native_catalogs(), [])
         self.assertEqual([i["entrioID"] for i in store.stream_catalog(ENTRIO_CATALOG)], ["e1"])
 
-    def test_requests_are_batched(self):
-        self.session.post.return_value = FakeResponse(payload={"data": {}})
-        self.connector.cleanse_names([f"n{i}" for i in range(120)])
-        self.assertEqual(self.session.post.call_count, 3)
+    def test_until_an_operator_says_entrio_answers_there_is_no_connector(self):
+        from unittest.mock import patch
 
-    def test_malformed_list_entries_are_skipped(self):
-        self.session.post.return_value = FakeResponse(payload={"data": ["oops", {"name": "A"}]})
-        self.assertEqual(self.connector.cleanse_names(["A"]), {"A": "A"})
+        from _testsupport import FakeFlags
 
+        from ardoq_sync.utils.feature_flags import FF_CONNECTOR_ENTRIO
 
-class TestResourceNodeCleansing(EntrioTestCase):
-    def test_only_root_nodes_are_renamed(self):
-        self.session.post.return_value = FakeResponse(
-            payload={"data": {"Acme Inc": "Acme", "Child": "ChildClean"}}
-        )
-        nodes = [make_node("n1", "Acme Inc", depth=0), make_node("n2", "Child", depth=2)]
-        cleansed = self.connector.cleanse_resource_nodes(nodes)
-        self.assertEqual([n.name for n in cleansed], ["Acme", "Child"])
-        # New nodes: the tree the caller copied for the canonical model keeps its names.
-        self.assertEqual(nodes[0].name, "Acme Inc")
-        self.assertIs(cleansed[1], nodes[1])
+        Config.ENTRIO_BASE_URL = "https://api.entrio.io"
+        Config.ENTRIO_API_KEY = "k"
+        flags = FakeFlags(**{FF_CONNECTOR_ENTRIO: True})
+        self.assertEqual(Config.current().entrio_enrichment.answers, "none")
+        with (
+            patch("ardoq_sync.connectors.entrio.create_session_with_retries") as create_sess,
+            self.assertLogs("ardoq_sync.connectors.entrio", "INFO") as logs,
+        ):
+            self.assertIsNone(EntrioConnector.create(flags))
+            # A session handed in is not used either.
+            self.assertIsNone(EntrioConnector.create(flags, session=self.entrio))
+        create_sess.assert_not_called()
+        self.assertEqual(self.entrio.calls, [])
+        self.assertIn("ENTRIO_ANSWERS", logs.output[0])
+        Config.ENTRIO_ENRICHMENT = EntrioEnrichmentSettings(answers="api")
+        self.assertIsNotNone(EntrioConnector.create(flags, session=self.entrio))
 
-    def test_no_root_nodes_skips_the_api_entirely(self):
-        self.connector.cleanse_resource_nodes([make_node("n1", "Child", depth=1)])
-        self.session.post.assert_not_called()
-
-    def test_names_absent_from_the_mapping_are_preserved(self):
-        self.session.post.return_value = FakeResponse(payload={"data": {}})
-        nodes = [make_node("n1", "Keep me", depth=0)]
-        self.connector.cleanse_resource_nodes(nodes)
-        self.assertEqual(nodes[0].name, "Keep me")
-
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_the_connector_has_no_call_that_sends_a_name(self):
+        # A name is cleansed from what the name exchange already holds (ADR 0059):
+        # nothing here posts one, so no root of a source tree can leave by it.
+        calls = [name for name in dir(EntrioConnector) if "cleanse" in name or "clean_" in name]
+        self.assertEqual(calls, [])

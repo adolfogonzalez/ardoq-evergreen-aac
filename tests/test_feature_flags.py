@@ -200,7 +200,7 @@ class TestFlagKeys(unittest.TestCase):
             for name, value in vars(ff).items()
             if name.startswith(("FF_CONNECTOR_", "FF_FEATURE_"))
         ]
-        self.assertEqual(len(keys), 61)
+        self.assertEqual(len(keys), 64)
 
     def test_gcp_resource_manager_tags_are_off_unless_set(self):
         # ADR 0038: on, unlabelled resources of a tagged project gain an application.
@@ -255,7 +255,7 @@ class TestFlagKeys(unittest.TestCase):
         kept_on = {
             ff.FF_CONNECTOR_AZURE,  # a source is switched by its flag like any other
             ff.FF_CONNECTOR_ENTRIO,  # the same
-            ff.FF_FEATURE_CLEANSING,  # stops the calls to an outside service
+            ff.FF_FEATURE_CLEANSING,  # stops a tree's root being renamed; it sends nothing now
             ff.FF_FEATURE_MODEL_ALIGNER,  # stops the aligner reading and changing a workspace
             ff.FF_FEATURE_ALIGNER_ORPHAN_DELETION,  # stops deletes in Ardoq
             ff.FF_FEATURE_CLEAR_UNSOURCED_FIELDS,  # stops fields being emptied in Ardoq

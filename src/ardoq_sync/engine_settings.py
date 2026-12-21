@@ -17,6 +17,7 @@ from types import MappingProxyType
 from typing import Any, ClassVar, Dict, FrozenSet, List, Mapping, Optional, Set, Tuple, TypeGuard
 
 from ardoq_sync.canonical.layout import EXECUTION_SYNC, CanonicalSchemas
+from ardoq_sync.entrio.settings import EntrioEnrichmentSettings, entrio_enrichment_settings
 from ardoq_sync.intel.gti import DEFAULT_REQUEST_BUDGET as DEFAULT_GTI_REQUEST_BUDGET
 from ardoq_sync.intel.sentinel import DEFAULT_LOOKBACK_DAYS as DEFAULT_SENTINEL_LOOKBACK_DAYS
 from ardoq_sync.intel.sentinel import MAX_LOOKBACK_DAYS as MAX_SENTINEL_LOOKBACK_DAYS
@@ -291,6 +292,8 @@ class EngineSettings:
     servicenow_api_password: Optional[str] = field(default=None, repr=False)
     servicenow_ardoq_workspace_id: Optional[str] = None
     servicenow_tables: ServiceNowTables = ServiceNowTables()
+    # How names are exchanged with Entrio and written back to ServiceNow (ADR 0059).
+    entrio_enrichment: EntrioEnrichmentSettings = EntrioEnrichmentSettings()
 
     # A static Lucid API key with the DocumentReadonly grant (ADR 0026).
     lucidchart_api_key: Optional[str] = field(default=None, repr=False)
@@ -623,6 +626,7 @@ def _source_settings(s: SecretsManager) -> Dict[str, Any]:
     for key in ("COLLIBRA_SENSITIVITY_ATTRIBUTE_TYPE_IDS", "COLLIBRA_DOG_TAG_ATTRIBUTE_TYPE_IDS"):
         values[key.lower()] = parse_attribute_type_ids(s.get_secret(key), key)
     values["servicenow_tables"] = servicenow_tables(s)
+    values["entrio_enrichment"] = entrio_enrichment_settings(s)
     values["aws_additional_regions"] = parse_aws_regions(
         s.get_secret("AWS_ADDITIONAL_REGIONS"), "AWS_ADDITIONAL_REGIONS"
     )

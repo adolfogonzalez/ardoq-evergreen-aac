@@ -27,6 +27,7 @@ from ardoq_sync.canonical.gold_reconciliation import (
 from ardoq_sync.canonical.identity_resolution import IdentityResolver
 from ardoq_sync.canonical.identity_tables import CANONICAL_ENTITY_TABLE
 from ardoq_sync.canonical.layout import EXECUTION_SYNC, CanonicalSchemas
+from ardoq_sync.canonical.name_normalisation import NameNormalisationViews
 from ardoq_sync.canonical.orchestrator import CanonicalPipelineOrchestrator, DerivedChain
 from ardoq_sync.canonical.site_rotation import EvidenceStore, SiteRotationLedger
 from ardoq_sync.canonical.statements import quoted
@@ -109,8 +110,8 @@ def gold_tasks(
     signing_key: Optional[str] = None,
 ) -> CanonicalPipelineOrchestrator:
     """The five tasks with Task 5's views chained as the canonical job chains them
-    (``canonical_orchestrator``): the rotation ledger's, the findings views, then
-    data quality over both, and the metric views. On any warehouse and volume: the
+    (``canonical_orchestrator``): the rotation ledger's, the findings views, the
+    name views, then data quality, and the metric views. On any warehouse and volume: the
     stateful model here, a real warehouse in the live suite. The rotation ledger
     records a batch only when it can sign its evidence, so it stays empty unless
     ``evidence`` and ``signing_key`` are given."""
@@ -141,6 +142,7 @@ def gold_tasks(
             derived=DerivedChain(
                 ledger,
                 views.SecurityFindingsViews(catalog, schemas),
+                NameNormalisationViews(catalog, schemas),
                 GoldDataQuality(client, catalog, schemas, evidence, signing_key, rotation=True),
             ),
             ledger=ledger,

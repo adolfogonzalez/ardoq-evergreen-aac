@@ -69,3 +69,36 @@ longer protected anything:
   let environments drift unrecorded.
 - **Retire the aligner's flag too.** Rejected: off still stops the aligner, and
   is the way to push a tree while an alignment fault is looked into.
+
+## Note, 2026-12-20
+
+`connector.entrio.enabled` and `feature.entrio_cleansing.enabled` stay on by
+default, and neither is now enough to reach Entrio. A setting,
+`ENTRIO_ANSWERS`, decides whether any request goes there, and its default is
+`none` (ADR 0059): until an operator sets it to `api` no Entrio connector is
+built, so the catalogue and the alerts are not read and no root name is
+posted to be cleansed. The two flags keep their reasons, a source and calls
+to an outside service, for a deployment that has set it. A deployment whose
+tenant was read before that record sets `ENTRIO_ANSWERS=api` to keep what it
+had. A cleansing that fails no longer fails its tree: the names the source
+gave are pushed and a warning says so.
+
+## Note, 2026-12-20: cleansing sends no name
+
+A changed behaviour. The cleansing behind `feature.entrio_cleansing.enabled`
+posted the name of every tree's root to Entrio's clean-names call. A root's
+name is whatever its source gives it: an AWS account's number, a tenant's
+name with a person's address in it, a vCenter host. `ENTRIO_NAMES_SENT` did
+not govern that call, so with `ENTRIO_ANSWERS=api` those names left the
+estate. They no longer do: the call is removed, and nothing in the engine
+posts a name to Entrio. A root is now renamed only from the names the name
+exchange already holds (ADR 0059), when an override or a fresh, single answer
+of Entrio's says the root is named as a vendor, and only while `vendor` is
+among the kinds `ENTRIO_NAMES_SENT` lets leave; with
+`feature.entrio_name_normalisation.enabled` off nothing is renamed. A
+deployment that relied on its roots being cleansed turns that flag on and
+loads the portfolio.
+
+The flag therefore no longer stops a call to an outside service. Off, it
+still stops a root being renamed in Ardoq, which is why it is left as it is
+here; whether that is reason enough to keep it is for a record of its own.

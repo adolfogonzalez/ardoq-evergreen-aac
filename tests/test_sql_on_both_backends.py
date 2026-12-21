@@ -76,6 +76,7 @@ from ardoq_sync.canonical import (
     site_rotation_upkeep,
     tombstone,
 )
+from ardoq_sync.canonical import name_normalisation as name_views
 from ardoq_sync.canonical import security_findings_views as findings_views
 from ardoq_sync.canonical.ai_governance import VIEW_AI_GOVERNANCE_CURRENT
 from ardoq_sync.canonical.csdm import CSDM_DOMAIN_SQL, csdm_class_sql
@@ -96,6 +97,7 @@ from ardoq_sync.canonical.site_rotation_views import (
     VIEW_ROTATIONS_CURRENT,
 )
 from ardoq_sync.canonical.statements import TABLE_COMMENT, affected_rows
+from ardoq_sync.entrio.portfolio import rows_from_view
 from ardoq_sync.mcp.gold_queries import GoldViews, finops_allocation_statement, page
 from ardoq_sync.mcp.protocol import Caller
 from ardoq_sync.mcp.tools import (
@@ -118,6 +120,7 @@ JOB_VIEWS: Tuple[str, ...] = (
     *GOLD_VIEWS,
     *ROTATION_VIEWS,
     *findings_views.SECURITY_FINDINGS_VIEWS,
+    *name_views.NAME_NORMALISATION_VIEWS,
     *DATA_QUALITY_VIEWS,
 )
 READ_MODEL_VIEWS: Tuple[str, ...] = (
@@ -588,9 +591,12 @@ class GoldViewCases(PublishedCases):
                 "is_past_end_of_life",
             ),
         )
-        self.assertEqual(len(rows), 11)
+        self.assertEqual(len(rows), 12)
         past = sorted(str(r["canonical_name"]) for r in rows if r["is_past_end_of_life"] == "true")
-        self.assertEqual(past, ["ServiceNow gone", "ServiceNow old", "ServiceNow zombie"])
+        # A product whose end of life only Entrio states (ADR 0059) is past it too.
+        self.assertEqual(
+            past, ["ServiceNow gone", "ServiceNow old", "ServiceNow p1", "ServiceNow zombie"]
+        )
         licences = {
             str(r["canonical_name"]): r["license_compliance_status"]
             for r in rows
@@ -909,8 +915,8 @@ class GoldViewCases(PublishedCases):
             "mv_ai_governance_posture.active_ai_entities": 9,
             "mv_ai_governance_posture.shadow_ai_entities": 2,
             "mv_ai_governance_posture.ai_actual_spend": 100.25,
-            "mv_it_asset_lifecycle_posture.tracked_assets": 11,
-            "mv_it_asset_lifecycle_posture.assets_past_end_of_life": 3,
+            "mv_it_asset_lifecycle_posture.tracked_assets": 12,
+            "mv_it_asset_lifecycle_posture.assets_past_end_of_life": 4,
             "mv_it_asset_lifecycle_posture.disposed_assets_still_discovered": 1,
             "mv_vr_exposure_posture.open_vulnerable_items": 7,
             "mv_vr_exposure_posture.critical_vulnerable_items": 2,
@@ -980,6 +986,11 @@ class EngineStatementCases(PublishedCases):
             posture[SETTLED_APPLICATION]["rotation_compliance_status"], "NEVER_ROTATED"
         )
         self.assertTrue(all(row["in_rotation_scope"] for row in posture.values()))
+
+    def test_the_engine_reads_the_portfolio_of_names_the_view_holds(self) -> None:
+        held = self.gold(name_views.VIEW_PORTFOLIO, name_views.VIEW_PORTFOLIO_COLUMNS)
+        self.assertTrue(self.estate.portfolio)
+        self.assertEqual(self.estate.portfolio, rows_from_view(held))
 
     def test_a_table_s_keys_read_back_as_their_fingerprint(self) -> None:
         self.assertRegex(str(self.estate.keys_fingerprint), r"^[0-9a-f]{64}$")

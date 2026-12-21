@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Callable, ClassVar, Dict, List, Mapping, Optional, Sequence, Tuple, cast
 
 from _sqlbackends import WarehouseBackend, requires_workspace
+from test_canonical_name_normalisation import NamesScenario, named_records
 from test_canonical_resolution_scenarios import START, run_id
 from test_canonical_security_findings_views import (
     STEPS,
@@ -46,6 +47,7 @@ from test_integration_canonical_pipeline import (
     node_id,
 )
 
+from ardoq_sync.canonical import name_normalisation as name_views
 from ardoq_sync.canonical import security_findings_views as findings_views
 from ardoq_sync.canonical.classification import SECURITY_FINDING_TYPE
 from ardoq_sync.canonical.data_quality import DATA_QUALITY_VIEWS
@@ -64,10 +66,12 @@ from ardoq_sync.canonical.identity_tables import (
     HISTORY_TABLE,
 )
 from ardoq_sync.canonical.layout import EXECUTION_JOB, EXECUTION_SYNC, CanonicalSchemas
+from ardoq_sync.canonical.name_quality import NAME_ANOMALY_CODES
 from ardoq_sync.canonical.orchestrator import CANONICAL_TASKS, CanonicalPipelineOrchestrator
 from ardoq_sync.canonical.site_rotation_views import ROTATION_VIEWS
 from ardoq_sync.canonical.statements import CHANGE_DATA_FEED_CHECK, quoted
 from ardoq_sync.canonical.survivorship import SNAPSHOT_TABLE
+from ardoq_sync.entrio.portfolio import rows_from_view
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
 
@@ -111,9 +115,18 @@ JOB_VIEWS: Tuple[str, ...] = (
     *GOLD_VIEWS,
     *ROTATION_VIEWS,
     *findings_views.SECURITY_FINDINGS_VIEWS,
+    *name_views.NAME_NORMALISATION_VIEWS,
     *DATA_QUALITY_VIEWS,
 )
 EXCEPTION_COLUMNS = ("anomaly_code", "source_system", "canonical_name", "dog_tag")
+NAME_FINDING_COLUMNS = (
+    "anomaly_code",
+    "source_system",
+    "dama_dimension",
+    "severity",
+    "field_name",
+    "canonical_name",
+)
 Tasks = Callable[
     [SqlWarehouseClient, DatabricksStore, str, CanonicalSchemas, Callable[[], datetime]],
     CanonicalPipelineOrchestrator,
@@ -424,6 +437,75 @@ class Read:
         self.counts = counts
         self.exceptions = exceptions
         self.entities = entities
+
+
+@requires_workspace
+class LiveNameViews(unittest.TestCase):
+    """The four name views on a real warehouse (ADR 0059): one sync run of
+    ServiceNow records stamped from the answers Entrio's documentation shows,
+    beside the same run on the DuckDB model."""
+
+    live: ClassVar[LivePlatform]
+    model: ClassVar[NamesScenario]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.live = LivePlatform()
+        cls.addClassCleanup(cls.live.drop)
+        cls.live.create()
+        cls.model = NamesScenario()
+        records: Dict[str, List[object]] = {"ServiceNow": list(named_records())}
+        cls.live.run(run_id(0), START, records, gold_tasks)
+        cls.model.sync(0, records)
+
+    def test_each_view_holds_the_rows_the_model_holds(self) -> None:
+        columns = {
+            name_views.VIEW_NAMES: name_views.VIEW_NAMES_COLUMNS[1:-1],
+            name_views.VIEW_PORTFOLIO: name_views.VIEW_PORTFOLIO_COLUMNS,
+            name_views.VIEW_CORRECTIONS: name_views.VIEW_CORRECTIONS_COLUMNS[1:-1],
+            name_views.VIEW_VENDORS: name_views.VIEW_VENDORS_COLUMNS[:-1],
+        }
+        gold = self.live.schemas.gold
+        for view, named in columns.items():
+            with self.subTest(view=view):
+                live = self.live.select(gold, view, named)
+                self.assertTrue(live)
+                self.assertEqual(ordered(live), ordered(model_rows(self.model, view, named)))
+
+    def test_a_vendor_s_share_is_the_share_the_model_gives(self) -> None:
+        named = ("vendor_name", "application_share")
+        live = {
+            row["vendor_name"]: row["application_share"]
+            for row in self.live.select(self.live.schemas.gold, name_views.VIEW_VENDORS, named)
+        }
+        for row in self.model.gold(name_views.VIEW_VENDORS):
+            with self.subTest(vendor=row["vendor_name"]):
+                share, got = row["application_share"], live[row["vendor_name"]]
+                if share is None or got is None:
+                    self.assertEqual(got, share)
+                else:
+                    self.assertAlmostEqual(float(got), float(share), places=6)
+
+    def test_the_findings_on_names_are_those_the_model_reports(self) -> None:
+        def on_names(rows: Rows) -> Rows:
+            return [row for row in rows if row["anomaly_code"] in NAME_ANOMALY_CODES]
+
+        live = on_names(
+            self.live.select(self.live.schemas.gold, VIEW_DQ_EXCEPTIONS, NAME_FINDING_COLUMNS)
+        )
+        self.assertEqual({row["anomaly_code"] for row in live}, set(NAME_ANOMALY_CODES))
+        self.assertEqual(
+            ordered(live),
+            ordered(on_names(model_rows(self.model, VIEW_DQ_EXCEPTIONS, NAME_FINDING_COLUMNS))),
+        )
+
+    def test_the_engine_reads_the_portfolio_the_warehouse_holds(self) -> None:
+        rows = self.live.select(
+            self.live.schemas.gold, name_views.VIEW_PORTFOLIO, name_views.VIEW_PORTFOLIO_COLUMNS
+        )
+        self.assertEqual(
+            rows_from_view(rows), rows_from_view(self.model.gold(name_views.VIEW_PORTFOLIO))
+        )
 
 
 @requires_workspace

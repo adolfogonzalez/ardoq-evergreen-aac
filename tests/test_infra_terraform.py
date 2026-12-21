@@ -31,6 +31,7 @@ from ardoq_sync.canonical.identity_resolution import (
     HISTORY_TABLE,
 )
 from ardoq_sync.canonical.layout import EXECUTION_JOB, CanonicalSchemas
+from ardoq_sync.canonical.name_normalisation import NAME_NORMALISATION_VIEWS
 from ardoq_sync.canonical.orchestrator import CANONICAL_TASKS
 from ardoq_sync.canonical.security_findings_views import SECURITY_FINDINGS_VIEWS
 from ardoq_sync.canonical.settings import (
@@ -496,8 +497,11 @@ class CanonicalTerraformTest(unittest.TestCase):
             set(GOLD_VIEWS)
             | set(DATA_QUALITY_VIEWS)
             | set(ROTATION_VIEWS)
-            | set(SECURITY_FINDINGS_VIEWS),
+            | set(SECURITY_FINDINGS_VIEWS)
+            | set(NAME_NORMALISATION_VIEWS),
         )
+        # The sync reads the portfolio view, and only that one, of the name views.
+        self.assertIn(f"{{local.canonical_schemas.gold}}.{NAME_NORMALISATION_VIEWS[1]}", databricks)
         self.assertIn(
             "setproduct(local.canonical_exposure_views, local.canonical_exposure_groups)",
             databricks,
@@ -548,8 +552,13 @@ class CanonicalIdentityTerraformTest(unittest.TestCase):
             r'\s+permission_level       = "CAN_RUN"',
         )
         # The sync identity holds nothing of the canonical model but the one view
-        # its rotation posture step reads (ADR 0033).
-        self.assertEqual(canonical_section().count("databricks_service_principal.sync"), 2)
+        # its rotation posture step reads (ADR 0033) and the one it hands to
+        # Entrio (ADR 0059).
+        self.assertEqual(canonical_section().count("databricks_service_principal.sync"), 3)
+        portfolio = blocks["databricks_grant.sync_entrio_portfolio"]
+        self.assertIn(".vw_entrio_portfolio", portfolio)
+        self.assertIn(f"principal  = {SYNC_PRINCIPAL}", portfolio)
+        self.assertIn('privileges = ["SELECT"]', portfolio)
         gold = '"${var.unity_catalog_catalog}.${local.canonical_schemas.gold}'
         schema = blocks["databricks_grant.sync_gold_schema"]
         self.assertIn(f'schema     = {gold}"', schema)

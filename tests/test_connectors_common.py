@@ -36,6 +36,7 @@ from ardoq_sync.connectors.product_reference import ProductReferenceConnector
 from ardoq_sync.connectors.servicenow import ServiceNowConnector
 from ardoq_sync.connectors.vmware import VMwareConnector
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.entrio.settings import EntrioEnrichmentSettings
 from ardoq_sync.sync.native_delta import EntrioDeltaSource
 from ardoq_sync.utils.exceptions import APIError, AuthenticationError
 
@@ -306,7 +307,7 @@ class TestFactoriesWithoutTheirSdkOrKey(ConfigSandbox):
             self.assertIsNone(AzureConnector.create(FakeFlags(**{"connector.azure.enabled": True})))
 
     def test_http_connectors_without_their_key_are_off(self):
-        cases: List[Tuple[Type[SourceConnector], str, Dict[str, str], str]] = [
+        cases: List[Tuple[Type[SourceConnector], str, Dict[str, Any], str]] = [
             (
                 CollibraConnector,
                 "connector.collibra.enabled",
@@ -316,7 +317,10 @@ class TestFactoriesWithoutTheirSdkOrKey(ConfigSandbox):
             (
                 EntrioConnector,
                 "connector.entrio.enabled",
-                {"ENTRIO_BASE_URL": "https://e.example.com"},
+                {
+                    "ENTRIO_BASE_URL": "https://e.example.com",
+                    "ENTRIO_ENRICHMENT": EntrioEnrichmentSettings(answers="api"),
+                },
                 "ENTRIO_API_KEY",
             ),
             (

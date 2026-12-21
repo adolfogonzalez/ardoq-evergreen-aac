@@ -18,6 +18,7 @@ from typing import Dict, Sequence, Tuple
 import ardoq_sync.architecture.ardoq_business_architecture as business
 import ardoq_sync.architecture.network_exposure_catalogue as exposure
 import ardoq_sync.architecture.scorecard_use_cases as scorecards
+import ardoq_sync.entrio_attributes as entrio
 import ardoq_sync.security_findings.catalog as security_findings
 from ardoq_sync.aws_iam_attributes import (
     AWS_IAM_BROADCASTS,
@@ -122,6 +123,8 @@ VMWARE_PLATFORM = PRODUCT_VMWARE_PLATFORM
 GCP_IDENTITY = PRODUCT_GCP_IDENTITY
 # And Oracle Cloud identity, by its source's flag (ADR 0056).
 OCI_IDENTITY = PRODUCT_OCI_IDENTITY
+# And the name normalisation and vendor profile (ADR 0059).
+NAMES = entrio.PRODUCT_NAMES
 # Every identity source: what all of them say alike is wanted by any of them.
 IDENTITY_SOURCES: Tuple[str, ...] = (IDENTITY, AWS_IDENTITY, GCP_IDENTITY, OCI_IDENTITY)
 SERVICENOW_PRODUCTS: Tuple[str, ...] = (
@@ -141,6 +144,7 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     AWS_IDENTITY,
     GCP_IDENTITY,
     OCI_IDENTITY,
+    NAMES,
 )
 
 # Answered by people in Ardoq surveys; the sync never writes them.
@@ -407,6 +411,8 @@ REPORTS: Tuple[Report, ...] = (
     *(Report(*row, (KUBERNETES,)) for row in KUBERNETES_REPORTS),
     # What vCenter's other API says of virtual machines and hosts (ADR 0053).
     *(Report(*row, (VMWARE_PLATFORM,)) for row in VMWARE_PLATFORM_REPORTS),
+    # How each ServiceNow name stands against Entrio and the overrides (ADR 0059).
+    *(Report(*row[:3], (NAMES,), row[3]) for row in entrio.REPORTS),
 )
 
 _REPORT_COLUMNS: Dict[str, Tuple[str, ...]] = {report.name: report.columns for report in REPORTS}
@@ -686,6 +692,20 @@ USE_CASES: Tuple[UseCase, ...] = (
         (),
         (KUBERNETES,),
     ),
+    # Which names ServiceNow holds differ from the ones Entrio or an operator
+    # gives, which applications are built in-house and how much each vendor
+    # supplies (ADR 0059).
+    _use_case(
+        entrio.USE_CASE_NUMBER,
+        entrio.USE_CASE_NAME,
+        entrio.SOLUTION,
+        (CIO, ARB, PRODUCT_OWNERS),
+        (entrio.WORKSPACE,),
+        entrio.REPORT_NAMES[0],
+        entrio.MORE_FIELDS,
+        (NAMES,),
+        entrio.REPORT_NAMES[1:],
+    ),
 )
 
 SURVEYS: Tuple[Survey, ...] = (
@@ -928,6 +948,7 @@ VIEWPOINTS: Tuple[Viewpoint, ...] = (
         ("contains", "terraformManagedLink"),
     ),
     *(Viewpoint(*row) for row in KUBERNETES_VIEWPOINTS),
+    *(Viewpoint(*row, (NAMES,)) for row in entrio.VIEWPOINTS),
     # Which workspace's run or state another depends on, and which registry modules
     # each uses (ADR 0043).
     Viewpoint(
@@ -1008,11 +1029,12 @@ _DASHBOARDS: Tuple[Dashboard, ...] = (
     Dashboard(
         "CIO Portfolio",
         CIO,
-        ("UC-01", "UC-02", "UC-11", "UC-12"),
+        ("UC-01", "UC-02", "UC-11", "UC-12", entrio.USE_CASE_ID),
         (
             Widget("servicenow", "CSDM_Lifecycle_Stage", "pie"),
             Widget("servicenow", "TBM_Actual_Cost", "number"),
             Widget("architecture", "NFR_Tier", "bar"),
+            *(Widget(*row) for row in entrio.WIDGETS),
         ),
     ),
     Dashboard(

@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Set, Tuple
 
+from ardoq_sync import entrio_attributes
 from ardoq_sync.architecture import (
     ardoq_blueprint,
     ardoq_business_architecture,
@@ -199,10 +200,10 @@ def by_kind(checks: List[ReadinessCheck], kind: str) -> Dict[str, ReadinessCheck
 
 
 class CatalogueTest(unittest.TestCase):
-    def test_there_are_twenty_three_use_cases_with_distinct_ids(self) -> None:
-        self.assertEqual(len(USE_CASES), 23)
-        self.assertEqual(list(USE_CASE_IDS), [f"UC-{n:02d}" for n in range(1, 24)])
-        self.assertEqual(len({use_case.name for use_case in USE_CASES}), 23)
+    def test_there_are_twenty_four_use_cases_with_distinct_ids(self) -> None:
+        self.assertEqual(len(USE_CASES), 24)
+        self.assertEqual(list(USE_CASE_IDS), [f"UC-{n:02d}" for n in range(1, 25)])
+        self.assertEqual(len({use_case.name for use_case in USE_CASES}), 24)
 
     def test_each_use_case_is_rendered_in_the_setup_guide(self) -> None:
         guide = render_guide(build_blueprint(products=SERVICENOW_PRODUCTS))
@@ -293,6 +294,7 @@ class CatalogueTest(unittest.TestCase):
             "ardoq_sync.utils.json_types",
             # Names only; it imports nothing.
             "ardoq_sync.vmware_property_fields",
+            "ardoq_sync.entrio_attributes",
         }
         for module in (
             ardoq_use_cases,
@@ -845,8 +847,11 @@ class ProductTest(unittest.TestCase):
             PRODUCT_GCP_IDENTITY: [IDENTITY_REPORTS[0], *GCP_IDENTITY_REPORT_NAMES],
             # And Oracle Cloud identity's own (ADR 0056).
             PRODUCT_OCI_IDENTITY: [IDENTITY_REPORTS[0], *OCI_IDENTITY_REPORT_NAMES],
+            # The names Entrio and the overrides give, and the vendors (ADR 0059).
+            entrio_attributes.PRODUCT_NAMES: list(entrio_attributes.REPORT_NAMES),
         }
         added_use_case = {
+            entrio_attributes.PRODUCT_NAMES: entrio_attributes.USE_CASE_ID,
             PRODUCT_VR: "UC-16",
             PRODUCT_ROTATION: "UC-17",
             PRODUCT_BUSINESS: "UC-18",

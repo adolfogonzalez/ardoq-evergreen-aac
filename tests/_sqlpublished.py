@@ -12,12 +12,14 @@ measure: exposures and a source whose exposures are gone, costs with a forecast,
 AI governance, asset life cycle, vulnerable items, elements bound to a pattern, a
 workload that moves to another site, stays a run and moves back, one that never
 moves, a CMDB item that becomes one entity with its cloud record, a record that
-goes stale, a catalogue source that empties, and the security findings of four
-clouds.
+goes stale, a catalogue source that empties, the security findings of four
+clouds, and ServiceNow records stamped with the names of the name exchange
+(ADR 0059).
 
 Nothing here is a credential: the signing key is a constant of the tests.
 """
 
+import dataclasses
 import json
 import logging
 from datetime import date, datetime, timedelta
@@ -42,6 +44,7 @@ import test_security_findings as finding_fixtures
 from _sqlbackends import SqlBackend
 from _testsupport import make_node
 from test_canonical_finops import cost
+from test_canonical_name_normalisation import named_records
 from test_canonical_resolution_scenarios import START, run_id
 from test_canonical_security_findings_views import (
     LOG,
@@ -61,11 +64,15 @@ from ardoq_sync.canonical.identity_tables import CANONICAL_ENTITY_TABLE
 from ardoq_sync.canonical.orchestrator import CanonicalPipelineOrchestrator
 from ardoq_sync.canonical.site_rotation import SiteRotationLedger
 from ardoq_sync.canonical.site_rotation_views import VIEW_COMPLIANCE
+from ardoq_sync.config import Config
+from ardoq_sync.entrio.client import EntrioApiClient
+from ardoq_sync.entrio.portfolio import PortfolioRow
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.security_findings.attach import with_findings
 from ardoq_sync.store.evidence import build_envelope
 from ardoq_sync.store.uc_semantics import KEYS_PROPERTY_READ, Relation, UnityCatalogSemantics
+from ardoq_sync.sync.entrio_enrichment import EntrioEnrichment
 from ardoq_sync.sync.multi_client import EnvironmentStatus
 from ardoq_sync.sync.read_model import ReadModelPublisher
 from ardoq_sync.sync.rotation_posture import RotationPosture
@@ -207,7 +214,14 @@ def estate(step: int) -> Dict[str, List[object]]:
     # A record with neither an ID nor a name is set aside, and the quarantine view says so.
     unnamed = {"resource_type": "database"}
     return {
-        "ServiceNow": [*ai["ServiceNow"], *assets["ServiceNow"], application, *settled[1:]],
+        "ServiceNow": [
+            *ai["ServiceNow"],
+            *assets["ServiceNow"],
+            application,
+            *settled[1:],
+            # Applications, products and a discovered title as the name exchange stamps them.
+            *named_records(),
+        ],
         "AWS": [*ai["AWS"], *assets["AWS"], *aws, workload, settled[0]],
         "Azure": [
             *ai["Azure"],
@@ -416,6 +430,10 @@ def _backups_of(
     return unknown
 
 
+def _no_entrio() -> EntrioApiClient:
+    raise AssertionError("The seeded estate asks Entrio nothing.")
+
+
 class Published:
     """The estate, published on ``backend`` as a deployment publishes it."""
 
@@ -428,6 +446,7 @@ class Published:
         self.posture: Optional[Mapping[str, Mapping[str, Any]]] = None
         self.keys_fingerprint: Optional[str] = None
         self.reanchored: List[str] = []
+        self.portfolio: List[PortfolioRow] = []
         # The statements building the estate sent, before any case sent its own.
         self.built: FrozenSet[str] = frozenset()
 
@@ -511,6 +530,14 @@ class Published:
         finally:
             backend.store.remove_publish_batch(batch)
         self.reanchored = [str(event.retired_enterprise_id) for event in resolution.events]
+        # The portfolio of names, which the name exchange reads before it writes
+        # a file or asks Entrio anything. Entrio itself is never asked here.
+        settings = dataclasses.replace(
+            Config.current(), unity_catalog_catalog=catalog, canonical_schemas=schemas
+        )
+        self.portfolio = EntrioEnrichment(
+            settings, backend.store, lambda: client, _no_entrio
+        )._portfolio()
 
     def publish_read_side(self) -> None:
         backend = self.backend

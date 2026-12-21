@@ -13,7 +13,6 @@ from typing import (
     Sequence,
     Set,
     Tuple,
-    cast,
 )
 
 from ardoq_sync.architecture.technology_products import enrich_resource_nodes
@@ -23,6 +22,7 @@ from ardoq_sync.connectors.architecture_as_code import ArchitectureAsCodeConnect
 from ardoq_sync.connectors.architecture_scorecard import ArchitectureScorecardConnector
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.product_reference import ProductReferenceConnector
+from ardoq_sync.connectors.servicenow import ServiceNowConnector
 from ardoq_sync.data_architecture.model import DATA_STORE_SOURCES
 from ardoq_sync.data_architecture.rules import default_rules
 from ardoq_sync.data_architecture.stamps import cover_data_fields, stamp_data_architecture
@@ -43,6 +43,7 @@ from ardoq_sync.sync.cmdb_first import (
     stamp_cmdb_items,
     stamp_discovered,
 )
+from ardoq_sync.sync.entrio_enrichment import cleansed_roots, stamp_names, vendor_nodes
 from ardoq_sync.sync.exposure_criticality import stamp_exposure_criticality
 from ardoq_sync.sync.gcp_identity_links import (
     GCP_IDENTITY_SOURCE,
@@ -159,12 +160,6 @@ class TreeSyncRunner:
         self._state = state
         self._handoff = handoff
 
-    def _apply_entrio_cleansing(self, nodes: List[ResourceNode]) -> List[ResourceNode]:
-        cleanse = getattr(self._state.entrio_connector, "cleanse_resource_nodes", None)
-        if cleanse is None:
-            return nodes
-        return cast(List[ResourceNode], cleanse(nodes))
-
     def push_model_trees(self) -> None:
         """Builds and pushes the hierarchical model tree for every capable connector."""
         aligner = ModelAligner(self._state.ardoq)
@@ -175,6 +170,9 @@ class TreeSyncRunner:
         self._whole_without_tree = set()
         if self._state.rotation_posture is not None:
             self._state.rotation_posture.start_run()
+        if self._state.entrio_enrichment is not None:
+            # Judged by the run's own start, so the same run stamps the same.
+            self._state.entrio_enrichment.start_run(run_started_at(self._state.run_id or ""))
         self._state.runtime_index = RuntimeResourceIndex()
         self._state.runtime_bindings = None
         self._lost, self._kept_of_lost, self._kinds_held_back = {}, {}, {}
@@ -284,6 +282,28 @@ class TreeSyncRunner:
                     exc_info=True,
                 )
         self._report_unread()
+        self._refresh_names(ordered)
+
+    def _refresh_names(self, connectors: Sequence[SourceConnector]) -> None:
+        """Once the trees are pushed: exports the portfolio, reads Entrio and plans
+        or sends the corrected names, as the settings ask (ADR 0059). The
+        corrections go out only when ServiceNow's tree was read whole."""
+        enrichment = self._state.entrio_enrichment
+        if enrichment is None:
+            return
+        whole = (
+            SERVICENOW_SOURCE not in self._state.withheld_this_run
+            and SERVICENOW_SOURCE not in self._state.failed_sources
+        )
+        writer = next(
+            (
+                connector
+                for connector in connectors
+                if whole and isinstance(connector, ServiceNowConnector)
+            ),
+            None,
+        )
+        enrichment.refresh(writer)
 
     def _read_terraform_first(
         self, ordered: Sequence[SourceConnector]
@@ -699,6 +719,10 @@ class TreeSyncRunner:
                 source,
             )
             return
+        if source == SERVICENOW_SOURCE:
+            # Before the Bronze copy: the names are data Databricks holds as well
+            # as Ardoq (ADR 0059).
+            stamp_names(nodes, self._state.entrio_enrichment)
         if held_back:
             # More of the catalogue went missing than the breaker allows, so this read
             # may be partial: Bronze and the canonical model keep the last whole one.
@@ -750,9 +774,14 @@ class TreeSyncRunner:
         # What the rotation ledger says of each application (ADR 0033), after the
         # step above has dropped any unsettled mark a node arrived with.
         stamp_rotation_posture(nodes, self._state.rotation_posture)
+        if source == SERVICENOW_SOURCE:
+            # The vendors of the records above, for Ardoq alone (ADR 0059).
+            nodes.extend(vendor_nodes(nodes, self._state.entrio_enrichment))
         self._keep_cmdb_unsettled(source, nodes)
         if self._state.flags.is_enabled(FF_FEATURE_CLEANSING, default=True):
-            nodes = self._apply_entrio_cleansing(nodes)
+            # From the names the run already holds: no name of a tree is sent
+            # anywhere to be cleansed (ADR 0059).
+            nodes = cleansed_roots(nodes, self._state.entrio_enrichment)
 
         matches = self._match_threats(source, nodes)
         inputs_missing = self._software_inputs_missing(source, links)

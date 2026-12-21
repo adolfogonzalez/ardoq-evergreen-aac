@@ -33,6 +33,7 @@ from typing import (
 
 from ardoq_sync.canonical.layout import CanonicalSchemas
 from ardoq_sync.engine_settings import SETTING_NAMES, EngineSettings
+from ardoq_sync.entrio.settings import EntrioEnrichmentSettings
 from ardoq_sync.setting_parsers import ReferenceType, RotationBounds, ServiceNowTables
 from ardoq_sync.settings_sources import SecretsManager
 
@@ -265,6 +266,7 @@ class Config(metaclass=_SettingsFacade):
     DATABRICKS_DLT_PIPELINE_ID: Optional[str]
     CANONICAL_STALE_DISCOVERY_DAYS: int
     CANONICAL_ROTATION: RotationBounds
+    ENTRIO_ENRICHMENT: EntrioEnrichmentSettings
     CANONICAL_SURVIVORSHIP_REGISTRY: Mapping[str, Sequence[str]]
     CANONICAL_MATCH_REGISTRY: Mapping[str, Mapping[str, Any]]
 

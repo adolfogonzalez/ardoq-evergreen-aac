@@ -29,6 +29,7 @@ from ardoq_sync.default_registries import (
 )
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.entra_attributes import ENTRA_ATTRIBUTES
+from ardoq_sync.entrio_attributes import NAME_ATTRIBUTES, VENDOR_ATTRIBUTES
 from ardoq_sync.gcp_identity_attributes import GCP_IDENTITY_ATTRIBUTES
 from ardoq_sync.kubernetes_attributes import KUBERNETES_CLUSTER_ATTRIBUTES
 from ardoq_sync.oci_identity_attributes import OCI_IDENTITY_ATTRIBUTES
@@ -42,6 +43,8 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_CLOUD_SECURITY_FINDINGS,
     FF_FEATURE_CMDB_FIRST,
     FF_FEATURE_DATA_ARCHITECTURE,
+    FF_FEATURE_ENTRIO_NAME_NORMALISATION,
+    FF_FEATURE_ENTRIO_VENDOR_PROFILE,
     FF_FEATURE_KUBERNETES_CLOUD_LINKS,
     FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
@@ -74,6 +77,9 @@ GATED_DEFAULTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     (FF_FEATURE_KUBERNETES_CLOUD_LINKS, KUBERNETES_CLUSTER_ATTRIBUTES),
     (FF_FEATURE_VMWARE_PLATFORM_PROPERTIES, VMWARE_PROPERTY_ATTRIBUTES),
     (FF_CONNECTOR_OCI_IDENTITY, OCI_IDENTITY_ATTRIBUTES),
+    # The names with one flag, what is public about a vendor with another (ADR 0059).
+    (FF_FEATURE_ENTRIO_NAME_NORMALISATION, NAME_ATTRIBUTES),
+    (FF_FEATURE_ENTRIO_VENDOR_PROFILE, VENDOR_ATTRIBUTES),
 )
 
 

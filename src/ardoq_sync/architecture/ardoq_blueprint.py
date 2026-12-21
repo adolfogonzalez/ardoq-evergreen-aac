@@ -85,6 +85,7 @@ from ardoq_sync.default_registries import (
     TERRAFORM_GOVERNANCE_ATTRIBUTES,
 )
 from ardoq_sync.entra_attributes import ENTRA_ATTRIBUTES, ENTRA_FIELD_TYPES
+from ardoq_sync.entrio_attributes import ENTRIO_FIELD_TYPES
 from ardoq_sync.gcp_identity_attributes import (
     GCP_IDENTITY_ATTRIBUTE_FIELDS,
     GCP_IDENTITY_FIELD_TYPES,
@@ -578,6 +579,7 @@ _FIELD_TYPE: Mapping[str, str] = {
     **AWS_IAM_FIELD_TYPES,
     **GCP_IDENTITY_FIELD_TYPES,
     **OCI_IDENTITY_FIELD_TYPES,
+    **ENTRIO_FIELD_TYPES,
     "AI_Guardrails_Required": "Checkbox",
     "AI_Human_In_The_Loop": "Checkbox",
     "Drift_Status": "List",

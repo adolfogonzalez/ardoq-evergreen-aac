@@ -232,10 +232,15 @@
   "sources": {
     "$comment": "entrio is required. Every other source is optional: leave its object out to skip it.",
     "entrio": {
+      "$comment": "baseUrl below is a reserved example host; Entrio's API reference documents https://api.entrio.io. The other four keys are optional (ADR 0059). portfolioTransport, answers and namesSent are shown at their defaults, which send and ask nothing: portfolioTransport file writes the CSV export an operator uploads to Entrio, and answers api is what lets any request go to Entrio (the cleaned names, the catalogue and the alerts alike; no request carries a name). nameOverridesPath has no default: the path below is an example, and the key is left out when there is no override file.",
       "baseUrl": "https://api.entrio.example.com",
       "apiKey": {
         "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/entrio-api-key"
-      }
+      },
+      "portfolioTransport": "none",
+      "answers": "none",
+      "namesSent": ["vendor", "product", "application", "discovery"],
+      "nameOverridesPath": "/Volumes/main/ardoq_sync/config/name_overrides.json"
     },
     "github": {
       "orgName": "acme-platform",
@@ -302,6 +307,8 @@
         "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/servicenow-client-secret"
       },
       "tbmCostTable": "u_tbm_cost_allocation",
+      "writeBackMode": "dry_run",
+      "writeBackStagingTable": "u_ardoq_sync_name_import",
       "aiCiClasses": [
         "cmdb_ci_function_ai",
         "cmdb_ci_appl_ai_application"

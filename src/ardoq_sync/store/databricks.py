@@ -47,6 +47,7 @@ MAX_RAW_SOURCE_BYTES: int = 256 * 1024 * 1024
 # The folder of the last read of each kind a source may be refused, one file a
 # kind, each within the limit of a source's raw copy.
 CARRIED_KINDS_DIR = "carried_kinds"
+_EXPORT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,120}")
 # A backup holds a whole workspace: 50 MiB of indented JSON was about 25,000
 # components and references. Written compact, this holds several hundred thousand.
 MAX_BACKUP_FILE_BYTES: int = 512 * 1024 * 1024
@@ -645,6 +646,27 @@ class DatabricksStore:
             return
         except OSError as e:
             raise IntegrationError(f"Storage Error: {sanitize_for_log(e)}") from e
+
+    def save_export(self, folder: str, filename: str, text: str) -> Optional[str]:
+        """Writes ``text`` as a file an operator takes away, under ``folder`` of the
+        store, and returns its path; None when a file of that name is there, which
+        a name made from the content's hash means is the same export."""
+        if not _EXPORT_NAME.fullmatch(filename):
+            raise IntegrationError("An export file name holds only letters, digits, '.', '-'.")
+        if len(text.encode("utf-8")) > MAX_RAW_SOURCE_BYTES:
+            raise IntegrationError(
+                f"Refusing to write an export of {MAX_RAW_SOURCE_BYTES} bytes or more."
+            )
+        directory = self._ensure_dir(os.path.join(self.dbfs_base_path, self.safe_name(folder)))
+        path = self._resolve_within_base(os.path.join(directory, filename))
+        if os.path.exists(path):
+            return None
+
+        def write(handle: Any) -> None:
+            handle.write(text)
+
+        self._atomic_replace(path, write)
+        return path
 
     @staticmethod
     def _raw_item(item: Any) -> Any:

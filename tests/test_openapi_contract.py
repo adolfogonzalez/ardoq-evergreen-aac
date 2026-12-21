@@ -36,6 +36,7 @@ from ardoq_sync.canonical.exposure_and_assets import (
     EXPOSURE_AND_ASSET_ANOMALY_CODES,
     VR_ANOMALY_CODES,
 )
+from ardoq_sync.canonical.name_quality import NAME_ANOMALY_CODES
 from ardoq_sync.canonical.site_rotation_views import ROTATION_ANOMALY_CODES
 from ardoq_sync.mcp.http_transport import MCP_PATH
 from ardoq_sync.utils.json_types import is_json_object
@@ -135,7 +136,7 @@ class TestDataQualityExceptionCodes(unittest.TestCase):
         schema = _SPEC["components"]["schemas"]["DataQualityException"]
         listed = schema["properties"]["anomaly_code"]["enum"]
         self.assertEqual(listed, list(ANOMALY_CODES))
-        self.assertEqual(len(listed), 27)
+        self.assertEqual(len(listed), 31)
         for code in (
             "SHADOW_AI_RESOURCE",
             "UNAPPROVED_AI_IN_PROD",
@@ -144,7 +145,10 @@ class TestDataQualityExceptionCodes(unittest.TestCase):
             *ROTATION_ANOMALY_CODES,
         ):
             self.assertIn(code, listed)
-        self.assertEqual(tuple(listed[-3:]), ROTATION_ANOMALY_CODES)
+        # Each family is one run of the list, in its own order, wherever it stands.
+        for family in (ROTATION_ANOMALY_CODES, NAME_ANOMALY_CODES):
+            first = listed.index(family[0])
+            self.assertEqual(tuple(listed[first : first + len(family)]), family)
 
     def test_the_vulnerability_codes_are_described_as_needing_intel_read(self):
         operation = _SPEC["paths"]["/api/v1/data-quality-exceptions"]["get"]
@@ -165,7 +169,7 @@ class TestDataQualityExceptionCodes(unittest.TestCase):
 
     def test_the_readiness_resource_names_every_use_case_of_the_catalogue(self):
         span = f"`{USE_CASE_IDS[0]}` to `{USE_CASE_IDS[-1]}`"
-        self.assertEqual(span, "`UC-01` to `UC-23`")
+        self.assertEqual(span, "`UC-01` to `UC-24`")
         operation = _SPEC["paths"]["/api/v1/ardoq-readiness"]["get"]
         self.assertIn(span, " ".join(operation["description"].split()))
         self.assertIn(span, _SPEC["components"]["parameters"]["UseCase"]["description"])

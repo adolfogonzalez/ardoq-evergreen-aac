@@ -41,6 +41,21 @@ from ardoq_sync.connectors.servicenow_ai import (
 from ardoq_sync.connectors.servicenow_business import read_business_architecture
 from ardoq_sync.connectors.servicenow_ham import read_hardware_assets
 from ardoq_sync.connectors.servicenow_licensing import read_licence_position
+from ardoq_sync.connectors.servicenow_names import (
+    NAME_APP_FIELDS,
+    SIGN_IN_REFUSED,
+    UNANSWERED_STATUSES,
+    NameFields,
+    SignInRefused,
+    app_name_fields,
+    check_taken,
+    load_name_fields,
+    name_products,
+    product_name_fields,
+    read_discovered_software,
+    refused_request,
+    written_fields,
+)
 from ardoq_sync.connectors.servicenow_records import (
     APPS,
     BUSINESS_APP_FIELDS,
@@ -90,18 +105,27 @@ from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_SERVICENOW,
     FF_FEATURE_CMDB_FIRST,
+    FF_FEATURE_ENTRIO_NAME_NORMALISATION,
     FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
     FF_FEATURE_SERVICENOW_HAM,
+    FF_FEATURE_SERVICENOW_NAME_WRITE_BACK,
     FF_FEATURE_SERVICENOW_SAM,
     FF_FEATURE_SERVICENOW_VR,
 )
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
-from ardoq_sync.utils.security import PostRetry, create_session_with_retries, sanitize_for_log
+from ardoq_sync.utils.security import (
+    PostRetry,
+    create_session_with_retries,
+    sanitize_for_log,
+    validate_id,
+)
 
 SOURCE_NAME = "ServiceNow"
 TABLE_PATH = "/api/now/table/"
 OAUTH_ENDPOINT = "/oauth_token.do"
+# The Import Set API: one row into a staging table, which a transform map reads.
+IMPORT_SET_ENDPOINT = "/api/now/import"
 # Seconds before a bearer token lapses that it is renewed.
 TOKEN_RENEWAL_MARGIN_SECONDS = 60
 HTTP_TIMEOUT_LONG = 30
@@ -134,8 +158,12 @@ class ServiceNowConnector(SourceConnector):
         flags: Any = None,
         client_credentials: Optional[Tuple[str, str]] = None,
         settings: Optional[EngineSettings] = None,
+        write_session: Optional[requests.Session] = None,
     ) -> None:
         super().__init__(source_name=SOURCE_NAME, flags=flags, session=session, settings=settings)
+        # The one request that writes goes out on a session of its own, which
+        # never sends a POST again; made when first needed.
+        self._write_session = write_session
         self.base_url = instance_url.rstrip("/")
         self.tables = tables
         self._client_credentials = client_credentials
@@ -152,6 +180,12 @@ class ServiceNowConnector(SourceConnector):
         self.last_relationships = []
         self.last_finops_records = []
         self.finops_read = False
+
+    def close(self) -> None:
+        if self._write_session is not None:
+            self._write_session.close()
+            self._write_session = None
+        super().close()
 
     @classmethod
     def create(
@@ -176,8 +210,9 @@ class ServiceNowConnector(SourceConnector):
             )
             return None
         try:
-            # The only POST is the token request, which is safe to send again: a
-            # second token is issued and the first is never used.
+            # The only POST on this session is the token request, which is safe to
+            # send again: a second token is issued and the first is never used.
+            # A corrected name is posted on another session, which never retries.
             http_session = session or create_session_with_retries(post_retry=PostRetry.IDEMPOTENT)
             http_session.headers.update({"Accept": "application/json"})
             if credentials is None and active.servicenow_api_token:
@@ -254,6 +289,53 @@ class ServiceNowConnector(SourceConnector):
                 url, params=params, timeout=HTTP_TIMEOUT_LONG, allow_redirects=False
             )
         return response
+
+    def send_name_correction(
+        self, staging_table: str, target_table: str, sys_id: str, values: Mapping[str, str]
+    ) -> None:
+        """Loads one corrected name into ``staging_table`` through the Import Set
+        API (ADR 0059). The instance's transform map decides what becomes of it;
+        the engine writes no CMDB table itself. The request is made once and
+        never sent again: a second copy would be a second row. ServiceNow's own
+        answer for the row raises CorrectionRefused when it is not taken: any row
+        of the result with a status other than updated, an empty result, or an
+        HTTP 4xx other than 401, 408 and 429, which the refusal carries as its
+        ``http_status``. Those three, a 5xx, a body that is not JSON and no
+        response at all raise APIError, a 401 as SignInRefused: they say nothing
+        of the row."""
+        names: NameFields = load_name_fields()
+        body = {
+            names.table_column: target_table,
+            names.record_column: validate_id(sys_id, "ServiceNow record ID"),
+            **{names.dedicated[key]: value for key, value in values.items()},
+        }
+        url = f"{self.base_url}{IMPORT_SET_ENDPOINT}/{validate_id(staging_table, 'Staging table')}"
+        if self._token_renew_at is not None and time.monotonic() >= self._token_renew_at:
+            self._authenticate()
+        if self._write_session is None:
+            self._write_session = create_session_with_retries(post_retry=PostRetry.NEVER)
+        headers = {"Accept": "application/json"}
+        if authorization := self.session.headers.get("Authorization"):
+            headers["Authorization"] = str(authorization)
+        try:
+            response = self._write_session.post(
+                url,
+                json=body,
+                headers=headers,
+                auth=self.session.auth,
+                timeout=HTTP_TIMEOUT_LONG,
+                allow_redirects=False,
+            )
+            code = response.status_code
+            if 400 <= code < 500 and code not in UNANSWERED_STATUSES:
+                raise refused_request(code)
+            if code == SIGN_IN_REFUSED:
+                raise SignInRefused("ServiceNow import failed: HTTP 401.")
+            response.raise_for_status()
+            answer: object = response.json()
+        except (requests.RequestException, ValueError) as e:
+            raise APIError(f"ServiceNow import failed: {sanitize_for_log(e)}") from e
+        check_taken(answer)
 
     def read_table(
         self, table: str, fields: Sequence[str], query: str = ""
@@ -352,12 +434,33 @@ class ServiceNowConnector(SourceConnector):
         records: List[Dict[str, Any]] = []
         # Off, no request and no record differs (ADR 0033).
         placement = self.placement_on()
-        app_fields = (*BUSINESS_APP_FIELDS, *PLACEMENT_APP_FIELDS) if placement else None
-        for row in self.read_table(self.tables.business_apps, app_fields or BUSINESS_APP_FIELDS):
+        # Off, no request and no record differs (ADR 0059). The dedicated fields
+        # of a corrected name are read only when the write-back is on as well.
+        names = self._is_on(FF_FEATURE_ENTRIO_NAME_NORMALISATION)
+        written = (
+            load_name_fields()
+            if names and self._is_on(FF_FEATURE_SERVICENOW_NAME_WRITE_BACK)
+            else None
+        )
+        dedicated = tuple(written.dedicated.values()) if written is not None else ()
+        app_fields = (
+            *BUSINESS_APP_FIELDS,
+            *(PLACEMENT_APP_FIELDS if placement else ()),
+            *((*NAME_APP_FIELDS, *dedicated) if names else ()),
+        )
+        for row in self.read_table(self.tables.business_apps, app_fields):
             fields = business_app_fields(row, self._tags(row, tags), placement)
+            if names:
+                fields.update(app_name_fields(row))
+            if written is not None:
+                fields.update(written_fields(row, written, self.tables.business_apps))
             records.append(self._record(APPS, row, fields))
-        for row in self.read_table(self.tables.tech_products, TECH_PRODUCT_FIELDS):
+        for row in self.read_table(self.tables.tech_products, (*TECH_PRODUCT_FIELDS, *dedicated)):
             fields = tech_product_fields(row, self._tags(row, tags))
+            if names:
+                fields.update(product_name_fields(fields))
+            if written is not None:
+                fields.update(written_fields(row, written, self.tables.tech_products))
             records.append(self._record(PRODUCTS, row, fields))
         # None unless AI Control Tower is read: off, no request differs.
         inventory = AiInventory() if self._reads_ai_control_tower() else None
@@ -398,6 +501,12 @@ class ServiceNowConnector(SourceConnector):
             records.extend(business.records)
             self.last_relationships.extend(business.links)
         derived = self._read_products(records, inventory)
+        if names:
+            # The products Software Asset Management added have names too, and
+            # with it on so do the titles discovery found (ADR 0059).
+            name_products(records)
+            if self._is_on(FF_FEATURE_SERVICENOW_SAM):
+                records.extend(read_discovered_software(self.stream_table))
         self.finops_read = bool(self.tables.tbm_costs) or derived is not None
         self.last_finops_records = [
             *(

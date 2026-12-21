@@ -31,6 +31,7 @@ from ardoq_sync.sync.aligner import ORPHAN_STATE_KEY, WITHHELD_STATE_KEY
 from ardoq_sync.sync.canonical_handoff import release, release_finops, spill_finops, spilled
 from ardoq_sync.sync.catalog_ops import merge_pending, push_pending, resolve_name, should_push
 from ardoq_sync.sync.connector_discovery import discover_connectors
+from ardoq_sync.sync.entrio_enrichment import build_entrio_enrichment
 from ardoq_sync.sync.gated_defaults import ardoq_settings
 from ardoq_sync.sync.lifecycle import LIFECYCLE_WITHHELD_KEY, LifecycleOrchestrator
 from ardoq_sync.sync.manager_handoff import (
@@ -168,6 +169,9 @@ class SyncManager:
         self.read_model = self._init_read_model()
         self.state.rotation_posture = build_rotation_posture(
             flags, self._shared_warehouse, self.state.settings
+        )
+        self.state.entrio_enrichment = build_entrio_enrichment(
+            flags, self.store, self._shared_warehouse, self.state.settings
         )
         self.ardoq = ArdoqMultiClient(flags, settings=ardoq_settings(flags, active))
 

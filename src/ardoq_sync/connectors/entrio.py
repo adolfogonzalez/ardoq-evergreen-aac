@@ -1,4 +1,4 @@
-import dataclasses
+import datetime as dt
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -7,31 +7,41 @@ import requests
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.engine_settings import EngineSettings
-from ardoq_sync.models import ResourceNode
+from ardoq_sync.entrio.client import (
+    ALERT_DATE_FORMAT,
+    MAX_ALERT_WINDOW_DAYS,
+    MAX_PAGE_SIZE,
+    MAX_RESPONSE_BYTES,
+    EntrioApiClient,
+)
+from ardoq_sync.entrio.settings import ANSWERS_API
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import FF_CONNECTOR_ENTRIO
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.security import (
     PostRetry,
     create_session_with_retries,
-    sanitize_for_log,
     validate_date,
     validate_id,
 )
 
-ENTRIO_PAGE_SIZE = 100
-ENTRIO_CLEANSE_BATCH_SIZE = 50
-HTTP_TIMEOUT_SHORT = 10
+ENTRIO_PAGE_SIZE = MAX_PAGE_SIZE
 # Hard stop so a server that ignores `page` cannot spin the fetch loop forever.
 MAX_CATALOG_PAGES = 10_000
-
-ROOT_DEPTH = 0
+# An alert read reaches back at most this many windows of five days.
+MAX_ALERT_WINDOWS = 73
+# The key the engine's catalogue, state and delta know an Entrio record by. The
+# documentation spells it ``entrioId`` in the catalogue and the alerts.
+ENGINE_ID = "entrioID"
+DOCUMENTED_ID = "entrioId"
+# Who manages a product inside the organisation: people, so never kept.
+PEOPLE_KEYS = frozenset({"managers"})
 
 
 class EntrioConnector(SourceConnector):
     """
-    Connector for Entrio (legacy/primary source).
-    Implements delta updates via the Alerts API.
+    Connector for Entrio (legacy/primary source), over the calls Entrio publishes
+    (ADR 0059). Implements delta updates via the Alerts API.
     """
 
     def __init__(
@@ -40,9 +50,11 @@ class EntrioConnector(SourceConnector):
         base_url: str,
         flags: Any = None,
         settings: Optional[EngineSettings] = None,
+        api_key: str = "",
     ) -> None:
         super().__init__(source_name="Entrio", flags=flags, session=session, settings=settings)
         self.base_url = base_url.rstrip("/")
+        self.client = EntrioApiClient(session, self.base_url, api_key)
 
     @classmethod
     def create(
@@ -53,19 +65,29 @@ class EntrioConnector(SourceConnector):
             return None
         if not active.entrio_base_url:
             return None
+        if active.entrio_enrichment.answers != ANSWERS_API:
+            # Nothing is asked of Entrio until an operator says a tenant answers:
+            # not the catalogue and not an alert (ADR 0059).
+            logging.getLogger(f"{__name__}.EntrioConnector").info(
+                "ENTRIO_ANSWERS is not api: nothing is asked of Entrio and the Entrio "
+                "connector is off."
+            )
+            return None
         if not active.entrio_api_key:
             logging.getLogger(f"{__name__}.EntrioConnector").error(
                 "ENTRIO_API_KEY is not configured - the Entrio connector is off."
             )
             return None
-        http_session = session or create_session_with_retries(post_retry=PostRetry.IDEMPOTENT)
-        http_session.headers.update(
-            {
-                "t-api-key": active.entrio_api_key,
-                "Content-Type": "application/json",
-            }
+        http_session = session or create_session_with_retries(
+            post_retry=PostRetry.IDEMPOTENT, max_response_bytes=MAX_RESPONSE_BYTES
         )
-        return cls(http_session, active.entrio_base_url, flags=flags, settings=settings)
+        return cls(
+            http_session,
+            active.entrio_base_url,
+            flags=flags,
+            settings=settings,
+            api_key=active.entrio_api_key,
+        )
 
     @property
     def supports_native_delta(self) -> bool:
@@ -80,29 +102,12 @@ class EntrioConnector(SourceConnector):
 
     def fetch_full_catalog(self) -> List[Dict[str, Any]]:
         self._log.info("Fetching full Entrio catalog...")
-        url = f"{self.base_url}/web_api/getAllMyOrgCatalog"
         all_data: List[Dict[str, Any]] = []
-
         for page in range(1, MAX_CATALOG_PAGES + 1):
-            try:
-                resp = self.session.get(
-                    url,
-                    params={"page": page, "limit": ENTRIO_PAGE_SIZE},
-                    timeout=HTTP_TIMEOUT_SHORT,
-                )
-                resp.raise_for_status()
-                items = self._records(resp.json(), "catalog")
-            except requests.RequestException as e:
-                self._log.error("Full-catalog fetch error: %s", sanitize_for_log(e))
-                raise APIError(f"Failed to fetch Entrio catalog: {sanitize_for_log(e)}") from e
-            except ValueError as e:
-                raise APIError(
-                    f"Entrio returned a malformed catalog response: {sanitize_for_log(e)}"
-                ) from e
-
+            items = self.client.catalogue_page(page, ENTRIO_PAGE_SIZE)
             if not items:
                 break
-            all_data.extend(items)
+            all_data.extend(self._catalogue_record(item) for item in items)
             if len(items) < ENTRIO_PAGE_SIZE:
                 break
         else:
@@ -112,26 +117,49 @@ class EntrioConnector(SourceConnector):
         self._log.info("Fetched %d Entrio catalog entries.", len(all_data))
         return all_data
 
+    @staticmethod
+    def _catalogue_record(item: Dict[str, Any]) -> Dict[str, Any]:
+        """A catalogue entry as the engine keeps it: keyed and named as its other
+        records are, and without the people Entrio lists as its managers."""
+        record: Dict[str, Any] = {key: value for key, value in item.items() if key != "statuses"}
+        statuses: object = item.get("statuses")
+        if is_json_array(statuses):
+            record["statuses"] = [
+                {key: value for key, value in status.items() if key not in PEOPLE_KEYS}
+                for status in statuses
+                if is_json_object(status)
+            ]
+        entrio_id = item.get(ENGINE_ID) or item.get(DOCUMENTED_ID)
+        if entrio_id:
+            record[ENGINE_ID] = str(entrio_id)
+        if not record.get("name") and item.get("productName"):
+            record["name"] = str(item["productName"])
+        return record
+
     def fetch_alerts(self, start_date_str: str, end_date_str: str) -> List[Dict[str, Any]]:
+        """The alerts between two days, each given as DD-MM-YYYY. Entrio answers
+        for at most five days at a time, so a longer span is read in windows."""
         validate_date(start_date_str, "Alert start date")
         validate_date(end_date_str, "Alert end date")
-
-        url = f"{self.base_url}/web_api/getAlerts"
         try:
-            resp = self.session.get(
-                url,
-                params={"start_date": start_date_str, "end_date": end_date_str},
-                timeout=HTTP_TIMEOUT_SHORT,
-            )
-            resp.raise_for_status()
-            return self._records(resp.json(), "alerts")
-        except requests.RequestException as e:
-            self._log.error("Alert fetch error: %s", sanitize_for_log(e))
-            raise APIError(f"Failed to fetch Entrio alerts: {sanitize_for_log(e)}") from e
-        except ValueError as e:
-            raise APIError(
-                f"Entrio returned a malformed alerts response: {sanitize_for_log(e)}"
-            ) from e
+            start = dt.datetime.strptime(start_date_str, ALERT_DATE_FORMAT).date()
+            end = dt.datetime.strptime(end_date_str, ALERT_DATE_FORMAT).date()
+        except ValueError:
+            raise APIError("An Entrio alert date must be DD-MM-YYYY.") from None
+        alerts: List[Dict[str, Any]] = []
+        windows = 0
+        while start <= end:
+            windows += 1
+            if windows > MAX_ALERT_WINDOWS:
+                # Read as whole, a cut span would mark its later alerts as seen.
+                raise APIError("Failed to fetch Entrio alerts: the span is too long.")
+            stop = min(end, start + dt.timedelta(days=MAX_ALERT_WINDOW_DAYS - 1))
+            # Any kind of alert may mean a record changed; none that names people.
+            for alert in self.client.alerts(start, stop, every_type=True):
+                company = alert.get(DOCUMENTED_ID) or alert.get("companyId")
+                alerts.append({**alert, "companyId": str(company)} if company else dict(alert))
+            start = stop + dt.timedelta(days=1)
+        return alerts
 
     def fetch_company_by_id(self, company_id: str) -> Optional[Dict[str, Any]]:
         """The company, or None when Entrio holds no data for it.
@@ -141,88 +169,7 @@ class EntrioConnector(SourceConnector):
         recorded as processed and the change never read.
         """
         validate_id(company_id, "Company ID")
-        url = f"{self.base_url}/web_api/getCompanyByID"
-        try:
-            resp = self.session.get(url, params={"id": company_id}, timeout=HTTP_TIMEOUT_SHORT)
-            resp.raise_for_status()
-            payload: object = resp.json()
-        except requests.RequestException as e:
-            self._log.error("Fetch company error: %s", sanitize_for_log(e))
-            raise APIError(f"Failed to fetch Entrio company: {sanitize_for_log(e)}") from e
-        except ValueError as e:
-            raise APIError(
-                f"Entrio returned a malformed company response: {sanitize_for_log(e)}"
-            ) from e
-        company: object = payload.get("data") if is_json_object(payload) else payload
+        company = self.client.company(company_id)
         if company is None:
             return None
-        if not is_json_object(payload) or not is_json_object(company):
-            raise APIError("Entrio returned a malformed company response.")
-        return company
-
-    @staticmethod
-    def _records(payload: object, what: str) -> List[Dict[str, Any]]:
-        """The ``data`` list of an Entrio response; any other shape raises, since an
-        empty list in its place would end the read early and look like a full one."""
-        data: object = payload.get("data") if is_json_object(payload) else None
-        if not is_json_array(data) or not all(is_json_object(item) for item in data):
-            raise APIError(f"Entrio returned a malformed {what} response.")
-        return data
-
-    def cleanse_names(self, names: List[str]) -> Dict[str, str]:
-        """
-        Normalises vendor names via Entrio. Names the API cannot resolve are mapped
-        to themselves so callers always get a total mapping.
-        """
-        if not names:
-            return {}
-
-        url = f"{self.base_url}/web_api/getCleanNames"
-        cleaned: Dict[str, str] = {}
-
-        for start in range(0, len(names), ENTRIO_CLEANSE_BATCH_SIZE):
-            batch = names[start : start + ENTRIO_CLEANSE_BATCH_SIZE]
-            try:
-                resp = self.session.post(url, json={"names": batch}, timeout=HTTP_TIMEOUT_SHORT)
-                resp.raise_for_status()
-                payload: object = resp.json()
-            except requests.RequestException as e:
-                self._log.error("Clean Names API failed: %s", sanitize_for_log(e))
-                raise APIError(f"Failed to cleanse names via Entrio: {sanitize_for_log(e)}") from e
-            except ValueError as e:
-                raise APIError(
-                    f"Entrio returned a malformed clean-names response: {sanitize_for_log(e)}"
-                ) from e
-            data: object = payload.get("data", {}) if is_json_object(payload) else None
-
-            if is_json_object(data):
-                cleaned.update(data)
-            elif is_json_array(data):
-                for entry in data:
-                    if not is_json_object(entry):
-                        continue
-                    original = entry.get("name") or entry.get("original")
-                    normalised = entry.get("cleanName") or entry.get("normalised")
-                    if original and normalised:
-                        cleaned[original] = normalised
-
-        for name in names:
-            cleaned.setdefault(name, name)
-
-        self._log.info("Cleansed %d names via Entrio.", len(names))
-        return cleaned
-
-    def cleanse_resource_nodes(self, nodes: List[ResourceNode]) -> List[ResourceNode]:
-        """Rewrites root-level node names to their Entrio-normalised form."""
-        root_names = [n.name for n in nodes if n.depth == ROOT_DEPTH and n.name]
-        if not root_names:
-            return nodes
-
-        name_map = self.cleanse_names(root_names)
-        # New nodes, so a caller's tree (copied for the canonical model) keeps its names.
-        return [
-            dataclasses.replace(node, name=name_map.get(node.name, node.name))
-            if node.depth == ROOT_DEPTH
-            else node
-            for node in nodes
-        ]
+        return {**company, ENGINE_ID: str(company.get(ENGINE_ID) or company_id)}

@@ -995,7 +995,9 @@ paths:
         `UNLICENSED_SOFTWARE_EXPOSURE`, `EOL_ASSET_IN_PROD`,
         `OVERDUE_CRITICAL_VULNERABILITY` and `EXPIRED_VULNERABILITY_DEFERRAL`; ADR 0033
         for the three rotation codes `OVERDUE_APP_SITE_ROTATION`,
-        `OVERDUE_ESXI_HOST_ROTATION` and `UNCONFIRMED_SHORT_SOAK_ROTATION`): what is
+        `OVERDUE_ESXI_HOST_ROTATION` and `UNCONFIRMED_SHORT_SOAK_ROTATION`; ADR 0059
+        for the four codes on names `UNRESOLVED_NAME`, `AMBIGUOUS_NAME`,
+        `VENDOR_NAME_MISMATCH` and `OVERDUE_NAME_CORRECTION`): what is
         wrong (`anomaly_code`, `issue_summary`),
         where (the source, its record, the enterprise entity, the dog-tag and the
         field), how bad (`severity`) and what to do (`remediation_action`). No
@@ -1145,9 +1147,9 @@ paths:
         `ardoq_readiness` operation, or a sync with
         `feature.ardoq_readiness_audit.enabled`, writes the evidence. Before any is
         published, `data` is empty and `result` is null. `use_case` keeps the
-        checks one use case of the catalogue needs (`UC-01` to `UC-23`; `UC-15`
-        to `UC-23` are checked only while a product they need is
-        switched on, ADR 0032, ADR 0033, ADR 0046, ADR 0047, ADR 0048, ADR 0049, ADR 0050 and ADR 0052); another
+        checks one use case of the catalogue needs (`UC-01` to `UC-24`; `UC-15`
+        to `UC-24` are checked only while a product they need is
+        switched on, ADR 0032, ADR 0033, ADR 0046, ADR 0047, ADR 0048, ADR 0049, ADR 0050, ADR 0052 and ADR 0059); another
         value is a 400. Filterable: `environment`, `workspace_role`, `kind`, `name`,
         `status` (string ops), `required` (`eq`). An `environment` filter of `eq`,
         `ne`, `in` or `nin` also takes the labels of `/api/v1/environments` (`PROD`,
@@ -1654,7 +1656,7 @@ components:
       name: use_case
       in: query
       required: false
-      description: An Ardoq use case of the catalogue, `UC-01` to `UC-23` (ADR 0031, ADR 0032, ADR 0033, ADR 0046, ADR 0047, ADR 0048, ADR 0049, ADR 0050, ADR 0052).
+      description: An Ardoq use case of the catalogue, `UC-01` to `UC-24` (ADR 0031, ADR 0032, ADR 0033, ADR 0046, ADR 0047, ADR 0048, ADR 0049, ADR 0050, ADR 0052, ADR 0059).
       schema: {type: string, pattern: '^UC-[0-9]{2}$'}
   headers:
     XRequestId:
@@ -2301,7 +2303,7 @@ components:
         severity: {type: string, enum: [HIGH, MEDIUM, LOW]}
         anomaly_code:
           type: string
-          enum: [QUARANTINED_RECORD, QUARANTINED_ENTITY, MALFORMED_DOG_TAG, MISSING_DOG_TAG, ORPHAN_APM_DOG_TAG, ORPHAN_TRMP_DOG_TAG, DOG_TAG_CMDB_REL_CONFLICT, PHANTOM_CMDB_CI, UNTRACKED_CLOUD_RESOURCE, INVALID_CSDM_LIFECYCLE, UNALLOCATED_FINOPS_COST, STALE_DISCOVERY_CI, DUPLICATE_BUSINESS_KEY, CROSS_SOURCE_ATTRIBUTE_CONFLICT, CRITICAL_COMPLETENESS_GAP, SHADOW_AI_RESOURCE, UNAPPROVED_AI_IN_PROD, RESTRICTED_DATA_TO_EXTERNAL_AI, ZOMBIE_DISPOSED_HARDWARE, HARDWARE_ASSET_WITHOUT_CI, UNLICENSED_SOFTWARE_EXPOSURE, EOL_ASSET_IN_PROD, OVERDUE_CRITICAL_VULNERABILITY, EXPIRED_VULNERABILITY_DEFERRAL, OVERDUE_APP_SITE_ROTATION, OVERDUE_ESXI_HOST_ROTATION, UNCONFIRMED_SHORT_SOAK_ROTATION]
+          enum: [QUARANTINED_RECORD, QUARANTINED_ENTITY, MALFORMED_DOG_TAG, MISSING_DOG_TAG, ORPHAN_APM_DOG_TAG, ORPHAN_TRMP_DOG_TAG, DOG_TAG_CMDB_REL_CONFLICT, PHANTOM_CMDB_CI, UNTRACKED_CLOUD_RESOURCE, INVALID_CSDM_LIFECYCLE, UNALLOCATED_FINOPS_COST, STALE_DISCOVERY_CI, DUPLICATE_BUSINESS_KEY, CROSS_SOURCE_ATTRIBUTE_CONFLICT, CRITICAL_COMPLETENESS_GAP, SHADOW_AI_RESOURCE, UNAPPROVED_AI_IN_PROD, RESTRICTED_DATA_TO_EXTERNAL_AI, ZOMBIE_DISPOSED_HARDWARE, HARDWARE_ASSET_WITHOUT_CI, UNLICENSED_SOFTWARE_EXPOSURE, EOL_ASSET_IN_PROD, OVERDUE_CRITICAL_VULNERABILITY, EXPIRED_VULNERABILITY_DEFERRAL, OVERDUE_APP_SITE_ROTATION, OVERDUE_ESXI_HOST_ROTATION, UNCONFIRMED_SHORT_SOAK_ROTATION, UNRESOLVED_NAME, AMBIGUOUS_NAME, VENDOR_NAME_MISMATCH, OVERDUE_NAME_CORRECTION]
         source_system: {type: string, description: The source at fault, or the sources of the entity, comma separated.}
         source_record_id: {type: string}
         enterprise_entity_id: {type: string}

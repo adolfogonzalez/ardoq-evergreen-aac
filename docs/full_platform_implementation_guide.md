@@ -158,7 +158,7 @@ def key_vault_secret(value: Any, where: str) -> Dict[str, str]:
     return {"keyVaultSecretId": secret_id}
 ```
 
-Three more commands serve Ardoq's twenty-three use cases (ADR 0031; ADR 0032 adds
+Three more commands serve Ardoq's twenty-four use cases (ADR 0031; ADR 0032 adds
 UC-15 and UC-16, which count only where their ServiceNow products are on,
 ADR 0033 adds UC-17, which counts only with rotation attestation, ADR 0046
 adds UC-18, which counts only with the business architecture, ADR 0047
@@ -166,8 +166,9 @@ adds UC-19, which counts only with the Entra ID source or, by ADR 0054,
 the AWS IAM source or, by ADR 0055, the Google Cloud identity source, ADR 0048 adds
 UC-20, which counts only with the cloud security findings, ADR 0049
 adds UC-21, which counts only with network exposure, ADR 0050 adds
-UC-22, which counts only with the architecture scorecards, and ADR 0052
-adds UC-23, which counts only with the Kubernetes cloud links). Ardoq's REST
+UC-22, which counts only with the architecture scorecards, ADR 0052
+adds UC-23, which counts only with the Kubernetes cloud links, and ADR 0059
+adds UC-24, which counts only with the name normalisation). Ardoq's REST
 API v2 documents no endpoint that creates a workspace, field, survey, broadcast,
 viewpoint or dashboard, so the bootstrap writes what people must build and checks
 it with GET requests only. `scripts/_bootstrap_blueprint.py` and
@@ -2788,7 +2789,7 @@ manifest pass the same validator; the policy engine then runs its rules.
 | `src/ardoq_sync/architecture/calm_loader.py` | FINOS CALM detection, offline URI resolution and the bundle read ([ADR 0029](adr/0029-finos-calm-decorators-and-ccc-alignment.md)) |
 | `src/ardoq_sync/architecture/calm_model.py`, `calm_decorators.py`, `calm_projection.py` | CALM documents with closed keys and one `unique-id` namespace, the four `ardoq-sync/*` decorators, and the projection onto the schema version 2 manifest |
 | `src/ardoq_sync/architecture/calm_controls.py` | The pinned FINOS CCC core catalogue and what each control means to NFRs, rules and drift |
-| `src/ardoq_sync/architecture/ardoq_use_cases.py`, `ardoq_blueprint.py`, `ardoq_judgement.py` | Ardoq's twenty-three use cases (UC-15 and UC-16 gated by their ServiceNow products, ADR 0032, UC-17 by rotation attestation, ADR 0033, UC-18 by the business architecture, ADR 0046, UC-19 by the Entra ID source, ADR 0047, the AWS IAM source, ADR 0054, or the Google Cloud identity source, ADR 0055, UC-20 by the cloud security findings, ADR 0048, UC-21 by network exposure, ADR 0049, UC-22 by the architecture scorecards, ADR 0050, and UC-23 by the Kubernetes cloud links, ADR 0052) with what each needs, the workspaces, fields and reference types they imply, and the judgement of what a tenant holds against them; they import only the standard library and pure modules (the default registries, the CSDM tables and the mapper's field model), so the bootstrap reads them too ([ADR 0031](adr/0031-automated-ardoq-use-case-enablement-and-readiness-governance.md)) |
+| `src/ardoq_sync/architecture/ardoq_use_cases.py`, `ardoq_blueprint.py`, `ardoq_judgement.py` | Ardoq's twenty-four use cases (UC-15 and UC-16 gated by their ServiceNow products, ADR 0032, UC-17 by rotation attestation, ADR 0033, UC-18 by the business architecture, ADR 0046, UC-19 by the Entra ID source, ADR 0047, the AWS IAM source, ADR 0054, or the Google Cloud identity source, ADR 0055, UC-20 by the cloud security findings, ADR 0048, UC-21 by network exposure, ADR 0049, UC-22 by the architecture scorecards, ADR 0050, UC-23 by the Kubernetes cloud links, ADR 0052, and UC-24 by the name normalisation, ADR 0059) with what each needs, the workspaces, fields and reference types they imply, and the judgement of what a tenant holds against them; they import only the standard library and pure modules (the default registries, the CSDM tables and the mapper's field model), so the bootstrap reads them too ([ADR 0031](adr/0031-automated-ardoq-use-case-enablement-and-readiness-governance.md)) |
 
 ```python
 # --- IN FILE: src/ardoq_sync/architecture/yaml_loader.py :: StrictArchitectureYamlLoader ---

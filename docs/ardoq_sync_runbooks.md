@@ -2791,3 +2791,184 @@ DROP TABLE "ardoq_serving"."<table>";
 
 A table left behind is not read by the API, which names only the tables it
 serves, but the role could still read it and it is billed as storage.
+
+---
+
+## Runbook 33: Normalise Vendor and Product Names with Entrio
+
+**When to use:** to give each ServiceNow business application and technology
+product one clean vendor and product name, to show which applications the
+organisation built itself, and to hand the corrected names back to ServiceNow
+([ADR 0059](adr/0059-entrio-name-normalisation-and-vendor-enrichment.md)).
+With the three flags off no request, tree, blueprint, readiness check or file
+differs from before; the four Gold views exist and are empty.
+
+**Not confirmed by the platform.** No Entrio tenant has answered this code.
+The host, the sign-in, the clean-names, map-IDs, company, alerts and versions
+calls and their fields are taken from Entrio's published API reference; the layout of
+the file Entrio accepts for upload is not published, so the columns below are
+the platform's own and Entrio may ask for others. The Import Set API is
+ServiceNow's documented one; the staging table, its transform map and the six
+`u_` fields are the instance's to create. The discovery model table of
+Software Asset Management was read on no instance: the developer instance
+holds no discovery model. The table in `docs/testing.md` lists
+each of these with how it stands.
+
+1. Check the portfolio. With the canonical model on, read
+   `vw_entrio_portfolio` in the Gold schema: one row for each distinct vendor,
+   each product, each application and each discovered software title, with `sourcing` saying `In-House` for an
+   application whose `application_type` is Homegrown. This is all that can
+   leave. Grant the sync's identity `SELECT` on the view (Terraform does).
+2. Turn on `feature.entrio_name_normalisation.enabled`. Every application and
+   product now carries `Application_Sourcing`, `Name_Match_Status` (`Not sent`
+   until step 3) and the other name fields, in Ardoq and in
+   `vw_name_normalisation`.
+3. Set `ENTRIO_PORTFOLIO_TRANSPORT=file`. To hold a kind back, set
+   `ENTRIO_NAMES_SENT` to the kinds that may leave; a vendor's name leaves
+   only while a kind of record that names it does, so without `application`
+   the vendor of nothing but applications stays. At the end of the next run
+   the engine store holds `entrio_portfolio/portfolio-<hash>.csv` and
+   `portfolio-<hash>.manifest.json`; the same portfolio writes the same file
+   once. The columns are `originalID`, `originalName` (the vendor),
+   `originalProductName`, `version`, `kind` and `sourcing`; `originalID` is an
+   opaque key, never a ServiceNow `sys_id`. Check the manifest's row count and
+   SHA-256, then upload the CSV file to Entrio by hand. The records say `Sent`.
+4. When Entrio has processed the file, set `ENTRIO_ANSWERS=api`. Until then
+   no request of any kind goes to Entrio: the Entrio source builds no
+   connector, so the catalogue and the alerts wait for the same setting. No
+   name of a source tree's root is sent to Entrio under any setting: a root
+   is renamed only when the names already held say it is a vendor's, and
+   only while `vendor` is in `ENTRIO_NAMES_SENT`. The next run
+   signs in with `ENTRIO_API_KEY`, reads the cleaned names of the tenant's
+   catalogue, asks Entrio's identifier for at most 2,000 of them a run, 50 at
+   a time, and keeps both in the engine store; the run after stamps them. A
+   record Entrio has no name for says `No match`, which is not an error: an
+   in-house application is expected to. The same run reads the release,
+   end-of-support and end-of-life dates Entrio states for the versions of the
+   portfolio. A technology product then carries `Entrio_End_Of_Life_Date` and
+   its fellows; where ServiceNow states no date Entrio's fills it and
+   `End_Of_Life_Date_Source` says `Entrio`, and where both state one
+   ServiceNow's stands and `Lifecycle_Date_Comparison` says `Agree` or
+   `Differ`.
+
+   An answer Entrio has not confirmed for 90 days says `Stale`: it keeps its
+   names and plans no correction until Entrio is read again. `Name_Answered_On`
+   says when an answer was last confirmed, and
+   `Previous_Normalised_Vendor_Name` and `Previous_Normalised_Product_Name`
+   what it said before it last changed; the engine store keeps the last five
+   changes of a name for two years.
+5. To correct a name Entrio gets wrong or leaves out, add it to the file
+   `ENTRIO_NAME_OVERRIDES_PATH` names:
+
+   ```json
+   {"overrides": [{"kind": "application", "vendor": "Atlassian", "product": "JIRA",
+     "normalisedVendor": "Atlassian", "normalisedProduct": "Jira Software",
+     "reason": "Entrio names the family, not the product"}]}
+   ```
+
+   An override wins over Entrio and needs no answer from it.
+6. For the vendors, turn on `feature.entrio_vendor_profile.enabled`. Each
+   matched vendor's profile and its alerts of the last 30 days are read (in
+   windows of five days), at most 500 vendors a run, those never read first
+   and then those read longest ago, so a larger estate is read over several
+   runs and loses nothing meanwhile, and a `CMDB Vendor` is published beside the records
+   it supplies. `vw_vendor_concentration` counts them. The vendor also carries
+   how its solutions are hosted, on which public clouds and where Entrio's
+   taxonomy places them, and an application or product that is one of those
+   solutions carries its own `Product_Hosting_Model`, `Product_Cloud_Providers`,
+   `Product_Categories` and `Product_Taxonomy`.
+7. To hand the names back, create in ServiceNow an import set staging table
+   with the columns `u_target_table`, `u_target_sys_id` and the six `u_`
+   fields of `servicenow_name_fields.json` (four for the names, two for
+   Entrio's end-of-support and end-of-life dates), and a transform map that writes
+   them to the target record. Turn on
+   `feature.servicenow_name_write_back.enabled`: with
+   `SERVICENOW_WRITE_BACK_MODE=dry_run` each correction is listed in
+   `vw_name_corrections` and the report `Name Corrections Pending`, and
+   nothing is sent. Set `SERVICENOW_WRITE_BACK_STAGING_TABLE` and the mode to
+   `apply` to send them, at most 200 requests a run and only in a run that
+   read ServiceNow whole. `Name_Correction` says `Written` once the record's
+   own fields hold the names. `Name_Correction_Runs` counts the runs a
+   correction has waited.
+
+   The same values are sent to a record once ServiceNow has answered for
+   them, and what was sent is kept in the engine store
+   (`servicenow_name_corrections_sent`) after each request. A record whose
+   fields do not hold them says `Not held`: the instance took the row and
+   its transform map did not write it, or someone emptied the fields since,
+   and they are not filled again. One whose row ServiceNow did not take says
+   `Refused`: any row of the answer with a status other than `updated`
+   (`inserted` means the transform made a new record, which it must never
+   do; check its coalesce field), an empty answer, or an HTTP 4xx other than
+   401, 408 and 429 for that one request. `Name_Correction_Reason` says why,
+   and neither is sent again until its values change. The reports
+   `Name Corrections Refused` and `Name Corrections Not Held` list them.
+
+   An account ServiceNow refuses is not a refused record. A 401 or 403 on a
+   run's first request, or the same 4xx status three times in a row, ends
+   that run's sending with the warning `ServiceNow refuses the account that
+   sends the corrected names` and the audit event
+   `servicenow.write_back.account_refused`; the records stay `Pending`,
+   nothing is remembered as refused, and once the account's role on the
+   staging table is mended the next run sends them with nothing else to do.
+
+   **To have corrections sent again**, after mending the transform map or a
+   field someone emptied, make one run with the mode at
+   `dry_run`: it forgets everything that was sent, and the next `apply` run
+   sends every correction that is still due, at most 200 a run.
+
+   A value is checked before it is planned. One that starts with `=`, `+`,
+   `-` or `@`, holds `<` or `>`, or holds a control or Unicode format
+   character, and an Entrio ID that is not an identifier, is not sent:
+   `Name_Correction` says `None`, `Name_Correction_Reason` names the field,
+   and a warning names the record. Set the name in the override file if it
+   is a true one. Only a record read from the application or
+   product table is corrected; a product Software Asset Management added
+   from a software model is named and left alone. Nothing is corrected from
+   a `Stale` answer, from dates read more than 90 days ago, or while
+   `Name_Match_Candidates` is over 1 and no override chooses.
+8. For discovered software, have `feature.servicenow_sam.enabled` on as well.
+   The ServiceNow source then reads Software Asset Management's discovery
+   models (the table and columns of `servicenow_name_fields.json`; change them
+   there if the instance names them otherwise) and publishes one
+   `Discovered Software` for each publisher and product, with
+   `SAM_Normalisation` saying how far SAM has normalised it. Its names go to
+   Entrio under the kind `discovery`; leave `discovery` out of
+   `ENTRIO_NAMES_SENT` to hold them back. At most 100,000 models are read and
+   2,000 titles kept, the unnormalised first. Nothing is ever written to a
+   discovery model.
+9. Read the findings. The data quality exceptions (`vw_data_quality_exceptions`,
+   and `GET /api/v1/data-quality-exceptions`) list `UNRESOLVED_NAME` (a bought product or
+   application Entrio has no name for), `AMBIGUOUS_NAME` (Entrio holds more
+   than one answer; set the one to use in the override file),
+   `VENDOR_NAME_MISMATCH` (an override and Entrio, or Entrio and SAM, name the
+   vendor differently) and `OVERDUE_NAME_CORRECTION` (a correction, pending,
+   refused or not held, that has waited more than three runs).
+
+**If it goes wrong.** A logged `A step of the name normalisation did not
+finish` with a permission or missing-view error means the sync's warehouse
+identity lacks `SELECT` on `vw_entrio_portfolio`, or the canonical job has not
+run; no file is written and the run goes on. A failed Entrio call
+is logged with its status and never with the key; what was known is kept. A
+correction ServiceNow refuses is logged and says `Refused` with the reason;
+a request ServiceNow gives no answer for (no response, a 5xx, 401, 408 or
+429) leaves its record `Pending` for the next run, and three of them in a
+row end that run's sending. A logged `Entrio answered with no cleaned name where
+names were matched before` or `The portfolio view holds no name` means an
+empty answer was not believed: what was known stands, and the cause is on
+Entrio's side or in the canonical job. A logged `The portfolio holds more
+than 200000 rows` means nothing was exported or asked; narrow
+`ENTRIO_NAMES_SENT`. An answer of
+Entrio larger than 64 MiB or 200,000 rows is not read in part: for the cleaned
+names the engine asks instead for 2,000 names a run, those confirmed longest
+ago first, so a large portfolio is refreshed over several runs; the audit
+event `entrio.names.refreshed` says how many were asked. A logged `The
+discovery models could not be read` means the engine's account cannot read the table or
+the instance has none; the titles are not reported in that run and nothing
+else changes.
+
+**Rollback:** turn the flags off, or set the transport and the answers back to
+`none`; with the answers at `none` nothing at all is asked of Entrio. The fields are then none of the sync's defaults, so it neither writes
+nor empties them and Ardoq keeps their last values. Files already written stay
+in the engine store until removed; nothing was sent that the file does not
+show. Names already written to ServiceNow stay there.

@@ -19,6 +19,7 @@ from ardoq_sync.config import Config
 from ardoq_sync.connectors.entrio import EntrioConnector
 from ardoq_sync.connectors.lucidchart import LucidchartConnector
 from ardoq_sync.engine_settings import SETTING_NAMES, EngineSettings, frozen, thawed
+from ardoq_sync.entrio.settings import EntrioEnrichmentSettings
 from ardoq_sync.setting_parsers import (
     ServiceNowHamTables,
     ServiceNowSamTables,
@@ -496,6 +497,7 @@ class TestTwoSettingsInOneProcess(unittest.TestCase):
                 settings,
                 entrio_base_url=f"https://{name}.entrio.test",
                 entrio_api_key=f"key-{name}",
+                entrio_enrichment=EntrioEnrichmentSettings(answers="api"),
                 lucidchart_api_key=f"lucid-{name}",
             )
             entrio = EntrioConnector.create(flags, session=MagicMock(), settings=configured)

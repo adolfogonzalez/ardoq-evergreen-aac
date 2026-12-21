@@ -13,7 +13,7 @@ fails when this page is not what the map gives. To change where an element
 lives, edit the map, then run
 `python -m ardoq_sync.cmdb_first.page docs/cmdb_data_elements.md`.
 
-The map describes 64 data elements: 37 at home in the CMDB, 14 that only a connector reads, and 13 the sync works out from what it read.
+The map describes 70 data elements: 40 at home in the CMDB, 16 that only a connector reads, and 14 the sync works out from what it read.
 
 ## How to read the table
 
@@ -93,6 +93,12 @@ The map describes 64 data elements: 37 at home in the CMDB, 14 that only a conne
 | Architecture scorecard finding | Worked out by the sync | - | - | - |
 | Data store governance | Worked out by the sync | - | - | - |
 | Lakehouse lineage | Worked out by the sync | - | - | - |
+| Application sourcing | CMDB | `cmdb_ci_business_app.application_type` | - | - |
+| Normalised vendor and product names | CMDB | `cmdb_ci_business_app.manufacturer`, `cmdb_software_product_model.manufacturer` | `cmdb_ci_business_app.u_normalised_vendor_name`, `cmdb_ci_business_app.u_normalised_product_name`, `cmdb_ci_business_app.u_name_match_status`, `cmdb_ci_business_app.u_entrio_id` | Entrio |
+| Discovered software titles | CMDB | `cmdb_sam_sw_discovery_model.publisher`, `cmdb_sam_sw_discovery_model.display_name`, `cmdb_sam_sw_discovery_model.version`, `cmdb_sam_sw_discovery_model.status`, `cmdb_sam_sw_discovery_model.norm_publisher`, `cmdb_sam_sw_discovery_model.norm_product` | - | Entrio |
+| Version lifecycle dates from Entrio | Connector only | - | - | Entrio |
+| Vendor profile | Connector only | - | - | Entrio |
+| Vendor concentration | Worked out by the sync | - | - | - |
 
 ## What each element is
 
@@ -160,6 +166,12 @@ The map describes 64 data elements: 37 at home in the CMDB, 14 that only a conne
 - **Architecture scorecard finding:** A scoring rule an application fails: the rule, how many resources fail it and what to change (ADR 0050).
 - **Data store governance:** What the sync says of a data store from its tags and its place: its kind, classification, owner, region and jurisdiction, where it keeps a copy of itself, and what its holder counts of its stores (ADR 0051).
 - **Lakehouse lineage:** Whether table lineage was read for a lakehouse schema, and the schemas it reads from and feeds (ADR 0051).
+- **Application sourcing:** Whether the organisation built an application itself: In-House where its application type says Homegrown, otherwise what the type says, and Not reported where it says nothing (ADR 0059).
+- **Normalised vendor and product names:** The vendor and product names Entrio, or an operator override, gives a business application or a technology product in place of the ones typed into the CMDB, how the match stands (Matched, No match, Sent, Not sent, Stale or Not reported), why, who gave it, when, what the answer was before it changed, how many of Entrio's entries the name matched, whether an override and Entrio name the same vendor, Entrio's identifier of the vendor, whether the CMDB has taken the corrected names (None, Pending, Written, Refused or Not held), why it has not, and for how many runs a correction has waited (ADR 0059). The custom columns are the ones an instance adds to hold the corrected names.
+- **Discovered software titles:** The software Software Asset Management's discovery found, one record for each publisher and product, with how many discovery models and versions stand behind it, whether SAM has normalised it and the names SAM gave it. The names are normalised as a product's are; the CMDB takes no correction for them, because SAM owns its own normalisation (ADR 0059).
+- **Version lifecycle dates from Entrio:** The release, end-of-support and end-of-life dates Entrio states for a version of a product, the domain it files the product under and its note on the version. A date ServiceNow states is never replaced: Entrio's fills an empty one and the source field says so, and where both state a date the comparison says whether they agree (ADR 0059). An instance that adds a field for Entrio's dates takes them with the corrected names.
+- **Vendor profile:** What Entrio publishes of a vendor: where its headquarters are, its website, what it sells, how the organisation engages it, its categories and taxonomy, how its products are hosted and on which public clouds, and its newest event; and, for a product Entrio lists under that vendor, the product's own hosting, clouds, categories and taxonomy (ADR 0059).
+- **Vendor concentration:** How many business applications, technology products and discovered software titles each vendor supplies, counted by the normalised name where there is one (ADR 0059).
 
 ## What the sync does with the map
 

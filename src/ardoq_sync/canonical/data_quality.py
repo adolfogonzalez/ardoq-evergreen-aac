@@ -75,6 +75,7 @@ from ardoq_sync.canonical.layout import (
     SOURCE_TABLE_TOKENS,
     CanonicalSchemas,
 )
+from ardoq_sync.canonical.name_normalisation import name_records_sql
 from ardoq_sync.canonical.site_rotation_views import VIEW_COMPLIANCE, VIEW_ROTATIONS_CURRENT
 from ardoq_sync.canonical.statements import COLUMN_COMMENTS, evolve_table, quoted
 from ardoq_sync.canonical.survivorship import QUARANTINE_TABLE as SURVIVORSHIP_QUARANTINE_TABLE
@@ -469,6 +470,7 @@ def data_quality_exceptions_refresh(
             stale_discovery_days,
             batch_log=r.batch_log,
             rotation=views if rotation else None,
+            names=name_records_sql(catalog, schemas),
         )
     )
 

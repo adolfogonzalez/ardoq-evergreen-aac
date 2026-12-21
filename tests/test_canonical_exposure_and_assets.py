@@ -539,9 +539,13 @@ class TestFindingsAndViews(unittest.TestCase):
             ea.EXPIRED_VULNERABILITY_DEFERRAL: ("validity", "HIGH"),
         }
         self.assertEqual(tuple(dimensions), ea.EXPOSURE_AND_ASSET_ANOMALY_CODES)
-        # The three rotation codes of ADR 0033 follow them.
-        self.assertEqual(ANOMALY_CODES[-9:-3], ea.EXPOSURE_AND_ASSET_ANOMALY_CODES)
-        self.assertEqual(len(ANOMALY_CODES), 27)
+        # One run of the registry, in their own order, wherever a later family
+        # of findings is added after them; no code is listed twice.
+        first = ANOMALY_CODES.index(ea.EXPOSURE_AND_ASSET_ANOMALY_CODES[0])
+        self.assertEqual(
+            ANOMALY_CODES[first : first + len(dimensions)], ea.EXPOSURE_AND_ASSET_ANOMALY_CODES
+        )
+        self.assertEqual(len(set(ANOMALY_CODES)), len(ANOMALY_CODES))
         for code, (dimension, severity) in dimensions.items():
             rows = self.scenario.findings(code)
             self.assertTrue(rows, code)

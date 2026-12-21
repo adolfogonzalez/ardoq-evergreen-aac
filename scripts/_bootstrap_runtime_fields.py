@@ -68,6 +68,8 @@ from _bootstrap_validators import (
     wheel_path,
 )
 
+_ENTRIO_NAME_KIND = re.compile(r"vendor|product|application|discovery")
+
 RUNTIME_FIELDS: Tuple[Field, ...] = (
     Field(
         "databricks",
@@ -492,6 +494,40 @@ RUNTIME_FIELDS: Tuple[Field, ...] = (
         named_value="ENTRIO_BASE_URL",
     ),
     secret_field("entrio", (*_SOURCES, "entrio", "apiKey"), "Entrio API key", "ENTRIO_API_KEY"),
+    # The name exchange of ADR 0059: each blank sends and asks nothing.
+    Field(
+        "entrio",
+        (*_SOURCES, "entrio", "portfolioTransport"),
+        "How the portfolio of names reaches Entrio (none or file; blank: none)",
+        choice(("NONE", "FILE")),
+        False,
+        named_value="ENTRIO_PORTFOLIO_TRANSPORT",
+    ),
+    Field(
+        "entrio",
+        (*_SOURCES, "entrio", "answers"),
+        "Where Entrio's cleaned names are read from (none or api; blank: none)",
+        choice(("NONE", "API")),
+        False,
+        named_value="ENTRIO_ANSWERS",
+    ),
+    Field(
+        "entrio",
+        (*_SOURCES, "entrio", "namesSent"),
+        "Kinds of name that may leave (vendor, product, application, discovery; blank: all four)",
+        id_list(_ENTRIO_NAME_KIND, "vendor, product, application or discovery", 4),
+        False,
+        kind="list",
+        named_value="ENTRIO_NAMES_SENT",
+    ),
+    Field(
+        "entrio",
+        (*_SOURCES, "entrio", "nameOverridesPath"),
+        "Absolute path of the name override file (blank: none)",
+        absolute_runtime_path,
+        False,
+        named_value="ENTRIO_NAME_OVERRIDES_PATH",
+    ),
     Field(
         "github",
         (*_SOURCES, "github", "orgName"),

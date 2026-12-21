@@ -308,6 +308,10 @@ locals {
     "vw_it_asset_lifecycle_current",
     "vw_data_quality_entity_scorecard", "vw_data_quality_quarantine_summary",
     "vw_data_quality_dimension_scores", "vw_data_quality_exceptions",
+    # The names ServiceNow holds and the names given for them (ADR 0059): names
+    # of vendors, products and applications, and no payload.
+    "vw_name_normalisation", "vw_entrio_portfolio", "vw_name_corrections",
+    "vw_vendor_concentration",
   ], local.canonical_rotation_views)
   canonical_exposure_views = [
     "vw_fact_entity_exposures_current", "vw_vr_exposure_current",
@@ -921,6 +925,17 @@ resource "databricks_grant" "sync_gold_schema" {
 resource "databricks_grant" "sync_rotation_compliance" {
   count      = local.canonical_enabled ? 1 : 0
   table      = "${var.unity_catalog_catalog}.${local.canonical_schemas.gold}.vw_app_site_rotation_compliance"
+  principal  = data.databricks_service_principal.sync.application_id
+  privileges = ["SELECT"]
+  depends_on = [databricks_grant.sync_gold_schema]
+}
+
+# The sync reads the portfolio it hands to Entrio from Gold, and from nowhere
+# else (ADR 0059). The canonical job creates the view on its first run, so this
+# grant fails until then; apply again.
+resource "databricks_grant" "sync_entrio_portfolio" {
+  count      = local.canonical_enabled ? 1 : 0
+  table      = "${var.unity_catalog_catalog}.${local.canonical_schemas.gold}.vw_entrio_portfolio"
   principal  = data.databricks_service_principal.sync.application_id
   privileges = ["SELECT"]
   depends_on = [databricks_grant.sync_gold_schema]

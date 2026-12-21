@@ -818,7 +818,7 @@ class TestSyncHook(unittest.TestCase):
                 each.name = "Web 01"
             return nodes
 
-        mgr.entrio_connector = MagicMock(cleanse_resource_nodes=cleanse)
+        mgr.state.entrio_enrichment = MagicMock(cleansed_roots=cleanse)
         mgr.trees.push_model_trees()
         self.assertEqual(list(mgr.state.canonical_records["AWS"])[0]["name"], "web-01.prod")
         self.assertEqual(node.name, "Web 01")

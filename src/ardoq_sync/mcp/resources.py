@@ -35,7 +35,9 @@ def anomaly_catalogue() -> List[Dict[str, Any]]:
     """Every anomaly code with the DAMA dimensions and severities the exceptions view
     gives it and the remediation it tells the owner, read from the view's own SQL."""
     # Placeholder relation names: only the constants of the statement are read.
-    sql = exceptions_body("e", "s", "x", "q", "sq", {}, "f", "fv", "r", rotation=("c", "m"))
+    sql = exceptions_body(
+        "e", "s", "x", "q", "sq", {}, "f", "fv", "r", rotation=("c", "m"), names="n"
+    )
     found: Dict[str, Dict[str, Any]] = {}
     for match in _FINDING.finditer(sql):
         entry = found.setdefault(

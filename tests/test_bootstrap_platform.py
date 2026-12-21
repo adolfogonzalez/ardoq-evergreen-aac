@@ -1259,6 +1259,8 @@ CATALOGUE_MODULES = (
     "ardoq_sync.data_architecture.model",
     # The names of VMware's platform fields (ADR 0053).
     "ardoq_sync.vmware_property_fields",
+    # The names of the name normalisation's fields (ADR 0059).
+    "ardoq_sync.entrio_attributes",
     # The mapper's reading of a workspace context, which the judgement shares.
     "ardoq_sync.sync.field_model",
     "ardoq_sync.utils.json_types",
@@ -1391,6 +1393,27 @@ class TestScriptModules(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(tree(target), [])
+
+
+class TestTheExampleOfEntrio(unittest.TestCase):
+    def test_only_the_keys_that_have_a_default_are_called_defaults(self) -> None:
+        from ardoq_sync.entrio.settings import EntrioEnrichmentSettings
+
+        entrio: Dict[str, Any] = json.loads(EXAMPLE.read_text(encoding="utf-8"))["sources"][
+            "entrio"
+        ]
+        comment = str(entrio["$comment"])
+        defaults = EntrioEnrichmentSettings()
+        self.assertEqual(
+            (entrio["portfolioTransport"], entrio["answers"], tuple(entrio["namesSent"])),
+            (defaults.transport, defaults.answers, defaults.names_sent),
+        )
+        self.assertIn("portfolioTransport, answers and namesSent", comment)
+        # A path is set in the example and none is the default.
+        self.assertIsNone(defaults.overrides_path)
+        self.assertIn("nameOverridesPath has no default", comment)
+        # No name of a tree is sent to be cleansed, so the comment promises none.
+        self.assertNotIn("cleansing", comment)
 
 
 if __name__ == "__main__":

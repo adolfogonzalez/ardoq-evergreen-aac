@@ -251,13 +251,14 @@ MAX_EXPECTED_REPORTS = 100
 # 0050, the network exposure of ADR 0049, the architecture scorecards of ADR
 # 0052, the data store stamps of ADR 0051, the Kubernetes cloud footing of
 # ADR 0052, vCenter's platform properties of ADR 0053, the AWS IAM source of
-# ADR 0054 and the Oracle Cloud identity source of ADR 0056, as
+# ADR 0054, the Oracle Cloud identity source of ADR 0056 and the name
+# normalisation of ADR 0059, as
 # ardoq_sync.default_registries names them.
 _SERVICENOW_PRODUCT = re.compile(
     r"^(ham|sam|vr|rotation|cmdb|business|identity|findings|exposure|scorecard|data|kubernetes"
-    r"|vmware|aws_identity|gcp_identity|oci_identity)$"
+    r"|vmware|aws_identity|gcp_identity|oci_identity|names)$"
 )
-MAX_SERVICENOW_PRODUCTS = 16
+MAX_SERVICENOW_PRODUCTS = 17
 _WORKSPACE_ID_TEXT = "1-128 letters, digits, '-' or '_'"
 
 # The environment, Azure and Ardoq fields and the registries, in wizard order.
@@ -559,11 +560,11 @@ PLATFORM_FIELDS: Tuple[Field, ...] = (
         ("ardoq", "readiness", "servicenowProducts"),
         "Products whose flags are on: ham, sam, vr, rotation, cmdb, business, identity, findings, "
         "exposure, scorecard, data, kubernetes, vmware, aws_identity, gcp_identity, "
-        "oci_identity (comma-separated; blank: none)",
+        "oci_identity, names (comma-separated; blank: none)",
         id_list(
             _SERVICENOW_PRODUCT,
             "ham, sam, vr, rotation, cmdb, business, identity, findings, exposure, scorecard, "
-            "data, kubernetes, vmware, aws_identity, gcp_identity or oci_identity",
+            "data, kubernetes, vmware, aws_identity, gcp_identity, oci_identity or names",
             MAX_SERVICENOW_PRODUCTS,
         ),
         False,

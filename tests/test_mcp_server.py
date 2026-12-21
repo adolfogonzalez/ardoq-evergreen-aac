@@ -996,7 +996,7 @@ class TestResourcesAndPrompts(McpCase):
         )
         anomalies = documents[ANOMALIES_URI]["anomalies"]
         self.assertEqual([a["anomaly_code"] for a in anomalies], list(ANOMALY_CODES))
-        self.assertEqual(len(anomalies), 27)
+        self.assertEqual(len(anomalies), 31)
         for anomaly in anomalies:
             self.assertTrue(anomaly["dama_dimensions"] and anomaly["severities"])
             self.assertTrue(anomaly["remediation_action"].endswith("."))

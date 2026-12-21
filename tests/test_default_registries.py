@@ -498,6 +498,7 @@ class DefaultTypeRegistryTest(unittest.TestCase):
                 "ardoq_sync.kubernetes_attributes",
                 # Names only; it imports nothing.
                 "ardoq_sync.vmware_property_fields",
+                "ardoq_sync.entrio_attributes",
             },
         )
 
@@ -778,6 +779,7 @@ class ServiceNowProductsTest(unittest.TestCase):
                 "aws_identity",
                 "gcp_identity",
                 "oci_identity",
+                "names",
             },
         )
         shared: Set[str] = set()
@@ -828,6 +830,10 @@ class ServiceNowProductsTest(unittest.TestCase):
                     *AWS_IAM_TYPE_NAMES,
                     *gcp_identity_names.GCP_IDENTITY_TYPE_NAMES,
                     *OCI_IDENTITY_TYPE_NAMES,
+                    # The vendor and the discovered software title the name
+                    # normalisation adds (ADR 0059).
+                    "CMDB Vendor",
+                    "Discovered Software",
                 ]
             ),
         )

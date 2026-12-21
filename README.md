@@ -82,7 +82,7 @@ answers how much AI the estate runs, at what risk and cost
 The AI Control Tower table and field names are not confirmed against a live
 instance: confirm each before turning the flag on.
 
-Ardoq's twenty-three Enterprise Architecture use cases (fourteen baseline plus opt-in HAM/SAM, Vulnerability Response, Workload Rotation, Business Architecture, Application Identity, Cloud Security Findings, Internet Exposure, Architecture Scorecards and Kubernetes Cloud Footing) come with what each needs.
+Ardoq's twenty-four Enterprise Architecture use cases (fourteen baseline plus opt-in HAM/SAM, Vulnerability Response, Workload Rotation, Business Architecture, Application Identity, Cloud Security Findings, Internet Exposure, Architecture Scorecards, Kubernetes Cloud Footing and Vendor and Name Normalisation) come with what each needs.
 Built-in type and attribute registries cover all twenty-two workspaces, so the
 published registries hold only a tenant's overrides. Each run also works out
 drift for runtime-bound architecture elements, dog-tag status for the types that
@@ -386,6 +386,8 @@ behind the gateway and the `sync.read` scope
 | `src/ardoq_sync/aws_iam_attributes.py` | The Ardoq fields, reports, viewpoint, alerts and charts of AWS IAM, wanted only while its source's flag is on (ADR 0054) |
 | `src/ardoq_sync/gcp_identity_attributes.py` | The Ardoq types, fields, report, viewpoint, alerts and charts of Google Cloud identity and the fields only it writes, wanted only while its source's flag is on (ADR 0055) |
 | `src/ardoq_sync/oci_identity_attributes.py` | The Ardoq component types, fields, reports, viewpoint, alert and chart of Oracle Cloud identity, beside the fields every identity source shares, wanted only while its source's flag is on (ADR 0056) |
+| `src/ardoq_sync/entrio/` | The name exchange with Entrio, without a request of its own: the client of Entrio's published API and its data file, the settings, the portfolio file, the override file, the answers kept and their history, the vendor profile and the lifecycle dates (ADR 0061) |
+| `src/ardoq_sync/entrio_attributes.py` | The Ardoq fields, reports, use case, viewpoint and charts of the name normalisation, wanted only while its flags are on (ADR 0061) |
 | `src/ardoq_sync/engine_settings.py` | Every setting of a run as one immutable value, read from APIM and the JSON registries and passed to what the run builds (ADR 0027) |
 | `src/ardoq_sync/data_architecture/` | What a data architect acts on, said on every data store: the rules file of store types, classification and owner tags and the jurisdiction of each region, the stamps, lakehouse lineage from Unity Catalog, and the fields and visuals they need in Ardoq |
 | `src/ardoq_sync/declared_sources/` | Sources declared in a mapping file: the parser, the one reader, the files, HCP Terraform's among them, and the named steps a declared source runs beyond its listings |

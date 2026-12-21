@@ -34,6 +34,7 @@ from _bootstrap_validators import (
     servicenow_ba_columns,
 )
 
+_WRITE_BACK_MODE = re.compile(r"dry_run|apply")
 # As the engine reads them; "none", or ["none"], reads none of a table or layer.
 _TABLE = pattern(_SERVICENOW_TABLE, "a ServiceNow table name")
 _TABLES = id_list(_SERVICENOW_TABLE, "a ServiceNow table name", MAX_SERVICENOW_AI_TABLES)
@@ -306,6 +307,21 @@ SERVICENOW_FIELDS: Tuple[Field, ...] = (
         pattern(_SERVICENOW_RELATIONSHIP_NAME, "a relationship type name"),
         False,
         named_value="SERVICENOW_BA_ENABLES_RELATIONSHIP",
+    ),
+    # Corrected names go back through an import set the instance owns (ADR 0059).
+    Field(
+        "servicenow",
+        (*_SOURCES, "servicenow", "writeBackMode"),
+        "What the name write-back does (dry_run or apply; blank: dry_run)",
+        pattern(_WRITE_BACK_MODE, "dry_run or apply"),
+        False,
+        named_value="SERVICENOW_WRITE_BACK_MODE",
+    ),
+    _one_table(
+        "writeBackStagingTable",
+        "Import set staging",
+        "none, so nothing is written",
+        "SERVICENOW_WRITE_BACK_STAGING_TABLE",
     ),
 )
 

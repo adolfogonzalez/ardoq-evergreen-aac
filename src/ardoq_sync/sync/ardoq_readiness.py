@@ -61,6 +61,7 @@ from ardoq_sync.default_registries import (
     PRODUCT_VR,
 )
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.entrio_attributes import PRODUCT_NAMES
 from ardoq_sync.gcp_identity_attributes import PRODUCT_GCP_IDENTITY
 from ardoq_sync.gcp_identity_attributes import RESOURCE_LINK_KEY as GCP_IDENTITY_LINK_KEY
 from ardoq_sync.identity_attributes import PRODUCT_IDENTITY
@@ -79,6 +80,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_CLOUD_SECURITY_FINDINGS,
     FF_FEATURE_CMDB_FIRST,
     FF_FEATURE_DATA_ARCHITECTURE,
+    FF_FEATURE_ENTRIO_NAME_NORMALISATION,
     FF_FEATURE_KUBERNETES_CLOUD_LINKS,
     FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
@@ -123,6 +125,8 @@ PRODUCT_FLAGS: Tuple[Tuple[str, str], ...] = (
     (PRODUCT_GCP_IDENTITY, FF_CONNECTOR_GCP_IDENTITY),
     # Oracle Cloud identity, by its source's flag (ADR 0056).
     (PRODUCT_OCI_IDENTITY, FF_CONNECTOR_OCI_IDENTITY),
+    # The name normalisation and vendor profile (ADR 0059).
+    (PRODUCT_NAMES, FF_FEATURE_ENTRIO_NAME_NORMALISATION),
 )
 STOPPED_AFTER_FAILURE = "an earlier request to this environment failed"
 STOPPED_AT_DEADLINE = "the readiness check ran out of time"
