@@ -10,8 +10,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Set
 
-import duckdb
-from _fakewarehouse import SPARK_MACROS, for_duckdb
+from _fakewarehouse import connect, for_duckdb
 from test_canonical_site_rotation import SIGNING_KEY, RotationScenario, batch, workload
 from test_drift import ARM_DB, ARM_UNMODELLED, GROUPING_NODE, DriftTestCase, aws_node, azure_node
 from test_drift import manifest as drift_manifest
@@ -202,9 +201,7 @@ class TestSiteRotations(EvidenceViewCase):
             self.assert_reads_what_is_written(array, envelope["content"])
 
     def test_it_gives_one_row_for_each_rotation_an_envelope_holds(self) -> None:
-        connection = duckdb.connect()
-        for macro in SPARK_MACROS:
-            connection.execute(f"CREATE MACRO {macro}")
+        connection = connect()
         connection.execute(
             "CREATE TABLE evidence (evidence_id VARCHAR, category VARCHAR, source VARCHAR, "
             "created_at TIMESTAMP, sha256 VARCHAR, signed BOOLEAN, content VARCHAR)"

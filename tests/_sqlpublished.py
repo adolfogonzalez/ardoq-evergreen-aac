@@ -1,0 +1,593 @@
+"""A seeded estate published on a back end, for the tests that run on both (ADR 0058).
+
+``Published`` runs what a deployment runs, on whichever back end it is given: a
+run of one record, four sync runs of one estate through the five canonical tasks
+chained as the canonical job chains them, a start of the job with nothing staged,
+the reads the engine makes of the canonical layer, then the catalogue, twice, and
+the API's read model through their own publishers.
+
+The estate is put together from the fixtures of the unit tests and seeded so that
+every statement the package holds is sent and every measure has something to
+measure: exposures and a source whose exposures are gone, costs with a forecast,
+AI governance, asset life cycle, vulnerable items, elements bound to a pattern, a
+workload that moves to another site, stays a run and moves back, one that never
+moves, a CMDB item that becomes one entity with its cloud record, a record that
+goes stale, a catalogue source that empties, and the security findings of four
+clouds.
+
+Nothing here is a credential: the signing key is a constant of the tests.
+"""
+
+import json
+import logging
+from datetime import date, datetime, timedelta
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    FrozenSet,
+    Iterable,
+    Iterator,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+)
+
+import test_canonical_ai_governance as ai_fixtures
+import test_canonical_exposure_and_assets as asset_fixtures
+import test_security_findings as finding_fixtures
+from _sqlbackends import SqlBackend
+from _testsupport import make_node
+from test_canonical_finops import cost
+from test_canonical_resolution_scenarios import START, run_id
+from test_canonical_security_findings_views import (
+    LOG,
+    ON,
+    WITH_A_LOW_ONE,
+    finding,
+    gold_tasks,
+    read_tree,
+)
+from test_canonical_servicenow import cloud, snow
+from test_sql_databricks_dialect import sample_envelopes
+
+from ardoq_sync.architecture import scorecard_fields
+from ardoq_sync.canonical.identity_clustering import SINGLETON_RULE, Resolution
+from ardoq_sync.canonical.identity_resolution import IdentityResolver
+from ardoq_sync.canonical.identity_tables import CANONICAL_ENTITY_TABLE
+from ardoq_sync.canonical.orchestrator import CanonicalPipelineOrchestrator
+from ardoq_sync.canonical.site_rotation import SiteRotationLedger
+from ardoq_sync.canonical.site_rotation_views import VIEW_COMPLIANCE
+from ardoq_sync.models import ResourceNode
+from ardoq_sync.registries import RegistryManager
+from ardoq_sync.security_findings.attach import with_findings
+from ardoq_sync.store.evidence import build_envelope
+from ardoq_sync.store.uc_semantics import KEYS_PROPERTY_READ, Relation, UnityCatalogSemantics
+from ardoq_sync.sync.multi_client import EnvironmentStatus
+from ardoq_sync.sync.read_model import ReadModelPublisher
+from ardoq_sync.sync.rotation_posture import RotationPosture
+from ardoq_sync.sync.unity_catalog import UnityCatalogPublisher
+
+SIGNING_KEY = "k" * 32
+STEPS = 4
+# The application whose workload moves from one region to the other between the runs.
+ROTATING_APPLICATION = "APM00007"
+SITES = ("eu-west-1", "eu-central-1")
+# Where the workload runs in each run: it moves, stays for a run, which confirms
+# the soak, and moves back, which freezes it.
+SITE_OF_RUN = (SITES[0], SITES[1], SITES[1], SITES[0])
+# The day of each run, counted from the first. The last comes a week after the
+# others, so a record the second run no longer returned is stale by then.
+RUN_DAYS = (0, 1, 2, 9)
+
+
+# A run the day before the first, of one record alone: the driver assigns nothing
+# in it, and every record keeps or mints its own ID.
+PRELUDE_DAY = -1
+
+
+def run_of(step: int) -> str:
+    """The ID of sync run ``step``."""
+    return run_id(RUN_DAYS[step])
+
+
+# The application the resources with findings are tagged with.
+FINDINGS_APPLICATION = "APM00042"
+FINDINGS_DAY = date(2026, 12, 18)
+EXPOSED_RECORD = "aws-i-0abc"
+BACKUP_ID = "backup-2"
+CATALOGUE_SOURCES = ("AWS", "Azure")
+# A source whose catalogue held an item in the run before the newest and holds
+# none in the newest.
+EMPTIED_SOURCE = "GCP"
+STALE_ITEM = "i-gone"
+REQUESTS = tuple(f"req-{step}" for step in range(STEPS))
+SCORED_APPLICATION = "APM00001"
+# An application whose workload never leaves its site.
+SETTLED_APPLICATION = "APM00008"
+BOUND_TO_ITS_WORKLOAD: Mapping[str, Any] = {
+    "runtime_bindings": ["aws|i-w2"],
+    "runtime_provider": "aws",
+    "runtime_resource_id": "i-w2",
+}
+PATTERN = "PAT-WEB"
+CONFORMANCE = ("Compliant", "Non-Compliant", "Exempt")
+
+
+def other_cloud(
+    provider: str, source: str, identity: Mapping[str, str], record: object, step: int
+) -> List[ResourceNode]:
+    """A cloud other than AWS as its connector hands it to the run: one resource,
+    and the finding its security service reports on it."""
+    tree = [
+        make_node(f"{provider}-root", f"{source} root", 0, source, resource_type=f"{source}Root"),
+        make_node(
+            f"{provider}-res",
+            f"{provider}-resource",
+            2,
+            source,
+            parent_id=f"{provider}-root",
+            resource_type=f"{provider}-thing",
+            extra_fields={**identity, "dog_tag_apm": FINDINGS_APPLICATION},
+        ),
+    ]
+    today = FINDINGS_DAY + timedelta(days=step)
+    return with_findings(provider, tree, ON, LOG, lambda mapping: [record], today=today)
+
+
+def patterned() -> List[ResourceNode]:
+    """Three elements of the architecture repository bound to one pattern, one of
+    each conformance."""
+    return [
+        ResourceNode(
+            id=f"aac-pattern-{index}",
+            name=f"Pattern element {index}",
+            depth=2,
+            source="ArchitectureAsCode",
+            resource_type="web app",
+            c4_level="Container",
+            pattern_id=PATTERN,
+            pattern_role="frontend",
+            pattern_conformance=conformance,
+        )
+        for index, conformance in enumerate(CONFORMANCE)
+    ]
+
+
+def settled_workload() -> ResourceNode:
+    return cloud(
+        "w2",
+        "i-w2",
+        dog_tag_apm=SETTLED_APPLICATION,
+        active_state="active",
+        hosting_site=SITES[0],
+    )
+
+
+def estate(step: int) -> Dict[str, List[object]]:
+    """What every source returns in sync run ``step``."""
+    settled = [
+        settled_workload(),
+        snow(
+            "app-w2",
+            "BusinessApplication",
+            dog_tag_apm=SETTLED_APPLICATION,
+            csdm_class="Business Application",
+            application_criticality="TIER_1",
+        ),
+        # The CMDB's item for that workload. From the second run on it names the
+        # resource it runs as, the cloud's own record bears it out, and the two,
+        # entities of their own until then, become one.
+        snow("ci-w2", "cmdb_ci_server", **(BOUND_TO_ITS_WORKLOAD if step else {})),
+    ]
+    workload = cloud(
+        "w1",
+        "i-w1",
+        dog_tag_apm=ROTATING_APPLICATION,
+        active_state="active",
+        hosting_site=SITE_OF_RUN[step],
+    )
+    application = snow(
+        "app-w1",
+        "BusinessApplication",
+        dog_tag_apm=ROTATING_APPLICATION,
+        csdm_class="Business Application",
+        application_criticality="TIER_1",
+    )
+    ai, assets = ai_fixtures.estate(), asset_fixtures.estate()
+    # From the second run on: one AWS finding closed and a bucket gone. The findings
+    # are those of the second run's day in every later run.
+    day = min(step, 1)
+    aws = (
+        read_tree((0, 1), WITH_A_LOW_ONE) if step == 0 else read_tree((0,), [finding(0, 0)], day=1)
+    )
+    # A record with neither an ID nor a name is set aside, and the quarantine view says so.
+    unnamed = {"resource_type": "database"}
+    return {
+        "ServiceNow": [*ai["ServiceNow"], *assets["ServiceNow"], application, *settled[1:]],
+        "AWS": [*ai["AWS"], *assets["AWS"], *aws, workload, settled[0]],
+        "Azure": [
+            *ai["Azure"],
+            unnamed,
+            *other_cloud(
+                "azure",
+                "Azure",
+                {"azure_id": finding_fixtures.AZURE_VM},
+                finding_fixtures.azure_row(),
+                day,
+            ),
+        ],
+        "GCP": [
+            *other_cloud(
+                "gcp",
+                "GCP",
+                {"full_name": finding_fixtures.GCP_BUCKET},
+                finding_fixtures.gcp_finding(),
+                day,
+            )
+        ],
+        "OCI": [
+            *other_cloud(
+                "oci",
+                "OCI",
+                {"oci_id": finding_fixtures.OCI_BUCKET},
+                finding_fixtures.oci_problem(),
+                day,
+            )
+        ],
+        "ArchitectureAsCode": [*ai["ArchitectureAsCode"], *patterned()],
+        "Collibra": ai["Collibra"],
+    }
+
+
+def costs() -> Dict[str, List[object]]:
+    return {
+        "ServiceNow": [
+            cost("claims-oct", ci_sys_id="claims", actual_cost="100.25"),
+            cost(
+                "crm-oct",
+                dog_tag_apm="APM00001",
+                actual_cost="900",
+                forecast_cost="950",
+                rightsizing_savings_opportunity="40",
+                commitment_coverage_pct="62.5",
+            ),
+            cost("orphan", dog_tag_apm="APM09999", actual_cost="7"),
+        ]
+    }
+
+
+def exposures() -> Dict[str, List[Dict[str, Optional[str]]]]:
+    return {
+        "AWS": [
+            {
+                "source_record_id": EXPOSED_RECORD,
+                "provider": "GTI",
+                "intel_key": "GTI:vuln-1",
+                "intel_kind": "vulnerability",
+                "cve_id": "CVE-2026-0001",
+                "exploitation_state": "Confirmed",
+                "match_method": "cpe",
+                "matched_on": "cpe:/a:x",
+            }
+        ],
+        # A source that was matched and has no exposure left: its rows are cleared.
+        "Azure": [],
+    }
+
+
+def run_results(step: int) -> List[Dict[str, Any]]:
+    """What each source did in run ``step``; the breaker of one tripped in the second."""
+    return [
+        {
+            "source_id": "AWS",
+            "extracted": 10 + step,
+            "upserts": 4,
+            "deletes": step,
+            "stale": 1,
+            "breaker_tripped": False,
+        },
+        {
+            "source_id": "Azure",
+            "extracted": 20,
+            "upserts": 2,
+            "deletes": 0,
+            "stale": 0,
+            "breaker_tripped": step == 1,
+        },
+    ]
+
+
+def _scorecard_row(columns: Sequence[Tuple[str, str]], application: str) -> Dict[str, Any]:
+    row: Dict[str, Any] = {}
+    for name, kind in columns:
+        if name in ("run_id", "published_at"):
+            continue
+        if name == scorecard_fields.APPLICATION:
+            row[name] = application
+        else:
+            row[name] = 80 if kind == "BIGINT" else f"{name} of {application}"
+    return row
+
+
+class EvidenceShelf:
+    """An evidence store in memory, on either back end: real envelopes, named as
+    the volume store names them, written once and read back. Evidence is a file
+    and no statement, so it is the same shelf whatever runs the SQL."""
+
+    def __init__(self) -> None:
+        self.files: Dict[str, str] = {}
+        self.now = START
+
+    def write_evidence(
+        self, category: str, source: str, content: Dict[str, Any], signing_key: Optional[str] = None
+    ) -> str:
+        created = self.now + timedelta(microseconds=len(self.files) + 1)
+        envelope = build_envelope(category, source, content, created, signing_key)
+        name = f"{created.strftime('%Y%m%dT%H%M%S%fZ')}_{envelope['sha256'][:12]}.json"
+        path = f"/Volumes/evidence/{category}/{name}"
+        self.files[path] = json.dumps(envelope, separators=(",", ":"), sort_keys=True)
+        return path
+
+    def read_evidence(self, path: str) -> str:
+        return self.files[path]
+
+    def list_evidence(self, since: Optional[datetime] = None) -> List[str]:
+        return sorted(self.files, key=lambda path: path.rsplit("/", 1)[1])
+
+    def ids(self, category: str) -> List[str]:
+        return sorted(
+            path.rsplit("/", 1)[1][: -len(".json")]
+            for path in self.files
+            if f"/{category}/" in path
+        )
+
+
+class ReadSideStore:
+    """The store the two publishers are handed: the back end's volume for the files
+    a warehouse reads, with the catalogue and the evidence held in memory."""
+
+    def __init__(
+        self,
+        backend: SqlBackend,
+        catalogues: Mapping[str, List[Dict[str, Any]]],
+        shelf: EvidenceShelf,
+    ) -> None:
+        self._volume = backend.store
+        self.dbfs_base_path = backend.store.dbfs_base_path
+        self._catalogues = catalogues
+        self._shelf = shelf
+
+    def stream_catalog(self, source_name: str = "master") -> Iterator[Dict[str, Any]]:
+        return iter(self._catalogues.get(source_name, []))
+
+    def write_publish_batch(self, run_id: str, source_name: str, rows: Iterable[Any]) -> str:
+        return self._volume.write_publish_batch(run_id, source_name, rows)
+
+    def remove_publish_batch(self, run_id: str) -> None:
+        self._volume.remove_publish_batch(run_id)
+
+    def list_evidence(self, since: Optional[datetime] = None) -> List[str]:
+        return self._shelf.list_evidence(since)
+
+    def read_evidence(self, path: str) -> str:
+        return self._shelf.read_evidence(path)
+
+
+CATALOGUES: Mapping[str, List[Dict[str, Any]]] = {
+    "AWS": [
+        {"id": "i-1", "name": "web-1", "type": "AWS::EC2::Instance", "region": "eu-west-1"},
+        {"id": "i-2", "name": "web-2", "type": "AWS::EC2::Instance", "region": "eu-west-2"},
+        {"id": "b-1", "name": "assets", "type": "AWS::S3::Bucket", "region": "eu-west-1"},
+    ],
+    "Azure": [{"id": "vm-1", "name": "vm-1", "type": "virtualMachine", "region": "eastus"}],
+}
+
+
+BACKUPS: List[Dict[str, Any]] = [
+    {
+        "workspace_key": "ws-1",
+        "backup_id": f"backup-{n}",
+        "kind": "full" if n == 1 else "delta",
+        "created_at": f"2026-11-0{n}T00:00:00+00:00",
+        "base_backup_id": None if n == 1 else "backup-1",
+        "component_count": 10 * n,
+        "reference_count": n,
+    }
+    for n in (1, 2, 3)
+]
+
+
+def _backups_of(
+    kept: Sequence[Dict[str, Any]],
+) -> Callable[[Set[str]], Tuple[List[Dict[str, Any]], Set[str]]]:
+    """A volume that holds ``kept``, as the publisher asks it: the backups it does
+    not know yet, and the IDs of all that are there."""
+
+    def unknown(known: Set[str]) -> Tuple[List[Dict[str, Any]], Set[str]]:
+        return (
+            [row for row in kept if row["backup_id"] not in known],
+            {str(row["backup_id"]) for row in kept},
+        )
+
+    return unknown
+
+
+class Published:
+    """The estate, published on ``backend`` as a deployment publishes it."""
+
+    def __init__(self, backend: SqlBackend) -> None:
+        self.backend = backend
+        self.now = START
+        self.shelf = EvidenceShelf()
+        self.envelope_ids: Dict[str, str] = {}
+        # What the engine's own reads answered, for the cases that hold them.
+        self.posture: Optional[Mapping[str, Mapping[str, Any]]] = None
+        self.keys_fingerprint: Optional[str] = None
+        self.reanchored: List[str] = []
+        # The statements building the estate sent, before any case sent its own.
+        self.built: FrozenSet[str] = frozenset()
+
+    def clock(self) -> datetime:
+        return self.now
+
+    def build(self) -> "Published":
+        logging.disable(logging.CRITICAL)
+        try:
+            self.prelude()
+            for step in range(STEPS):
+                self.sync(step)
+            self.run_with_nothing_staged()
+            self.read_as_the_engine_does()
+            self.publish_read_side()
+            self.built = frozenset(self.backend.executed)
+        finally:
+            logging.disable(logging.NOTSET)
+        return self
+
+    def tasks(self) -> CanonicalPipelineOrchestrator:
+        backend = self.backend
+        return gold_tasks(
+            backend.client,
+            backend.store,
+            backend.catalog,
+            backend.schemas,
+            self.clock,
+            evidence=self.shelf,
+            signing_key=SIGNING_KEY,
+        )
+
+    def prelude(self) -> None:
+        self.now = self.shelf.now = START + timedelta(days=PRELUDE_DAY)
+        outcome = self.tasks().publish(run_id(PRELUDE_DAY), {"AWS": [settled_workload()]}, {})
+        assert outcome.ok, outcome
+
+    def sync(self, step: int) -> None:
+        self.now = self.shelf.now = START + timedelta(days=RUN_DAYS[step])
+        outcome = self.tasks().publish(run_of(step), estate(step), exposures(), finops=costs())
+        assert outcome.ok, outcome
+        assert self.backend.staged() == [], self.backend.staged()
+
+    def run_with_nothing_staged(self) -> None:
+        """The job started again with no new batch: it asks which batch was
+        reconciled last, finds the newest was, and runs nothing."""
+        outcome = self.tasks().publish(run_id(RUN_DAYS[-1] + 1), {}, {})
+        assert outcome.ok, outcome
+        assert len(outcome.tasks) == 1, outcome
+
+    def read_as_the_engine_does(self) -> None:
+        """The reads the sync engine makes of the canonical layer outside the five
+        tasks, each through the code that makes it."""
+        backend = self.backend
+        client, catalog, schemas = backend.client, backend.catalog, backend.schemas
+        # A ledger with no signing key writes nothing, and asks first whether any
+        # source gave a state, to say what it then misses.
+        SiteRotationLedger(client, catalog, schemas).reconcile(run_of(STEPS - 1), self.now)
+        self.posture = RotationPosture(
+            lambda: client, Relation(catalog, schemas.gold, VIEW_COMPLIANCE)
+        ).summaries()
+        entity = Relation(catalog, schemas.silver_canonical, CANONICAL_ENTITY_TABLE)
+        self.keys_fingerprint = UnityCatalogSemantics(client)._current(
+            entity.quoted, KEYS_PROPERTY_READ
+        )
+        # After a split the resolver asks which of the IDs to re-anchor history
+        # names as retired; none of these is, so no merge is written for them.
+        resolver = IdentityResolver(
+            client,
+            backend.store,
+            catalog,
+            schemas,
+            RegistryManager.DEFAULT_CANONICAL_MATCH_REGISTRY,
+            clock=self.clock,
+        )
+        resolution = Resolution()
+        resolution.reanchors = [("ENT-0000000000000000", "ENT-1111111111111111", SINGLETON_RULE)]
+        batch = f"canonical-reanchor-{run_of(STEPS - 1)}"
+        try:
+            resolver._reanchor(resolver.tables(), batch, resolution)
+        finally:
+            backend.store.remove_publish_batch(batch)
+        self.reanchored = [str(event.retired_enterprise_id) for event in resolution.events]
+
+    def publish_read_side(self) -> None:
+        backend = self.backend
+        store: Any = ReadSideStore(backend, CATALOGUES, self.shelf)
+        newest = run_of(STEPS - 1)
+        before: Any = ReadSideStore(
+            backend,
+            {EMPTIED_SOURCE: [{"id": "b-9", "name": "gone", "type": "bucket", "region": "eu"}]},
+            self.shelf,
+        )
+        earlier = UnityCatalogPublisher(
+            backend.client, before, backend.catalog, backend.read_model_schema, clock=self.clock
+        ).publish((EMPTIED_SOURCE,), {}, START, run_id=run_of(STEPS - 2))
+        assert earlier.published == [EMPTIED_SOURCE], earlier
+        catalogue = UnityCatalogPublisher(
+            backend.client, store, backend.catalog, backend.read_model_schema, clock=self.clock
+        )
+        result = catalogue.publish(
+            (*CATALOGUE_SOURCES, EMPTIED_SOURCE),
+            {"AWS": {STALE_ITEM: "2026-11-01T00:00:00+00:00"}},
+            START,
+            ardoq_pending={"AWS": 2},
+            run_id=newest,
+        )
+        assert sorted(result.published) == sorted((*CATALOGUE_SOURCES, EMPTIED_SOURCE)), result
+        publisher = ReadModelPublisher(
+            backend.client,
+            store,
+            backend.read_model_name(),
+            clock=self.clock,
+            canonical_signing_keys=(SIGNING_KEY,),
+        )
+        pushed = datetime(2026, 11, 1, 5, 0, tzinfo=START.tzinfo)
+        sent = [
+            publisher.publish_environments(
+                [EnvironmentStatus(1, "production", "primary", "prod", True, False, pushed)]
+            )
+        ]
+        for step in range(STEPS):
+            run = run_of(step)
+            sent.append(publisher.publish_run_results(run, REQUESTS[step], run_results(step)))
+            sent.append(
+                publisher.publish_enabled_sources(
+                    run, ["AWS", "Azure", "GitHub"][: min(3, 2 + step)]
+                )
+            )
+            cards = [
+                _scorecard_row(scorecard_fields.READ_MODEL_SCORECARD_COLUMNS, SCORED_APPLICATION)
+            ]
+            failed = [
+                _scorecard_row(scorecard_fields.READ_MODEL_FINDING_COLUMNS, SCORED_APPLICATION)
+            ]
+            # The first run fails a rule for a second application too; the views show
+            # the newest run alone.
+            if step == 0:
+                failed.append(
+                    _scorecard_row(scorecard_fields.READ_MODEL_FINDING_COLUMNS, "APM00002")
+                )
+            sent.append(publisher.publish_scorecards(run, cards, failed))
+        # A push that failed keeps the time of the last that succeeded.
+        sent.append(
+            publisher.publish_environments(
+                [EnvironmentStatus(1, "production", "primary", "prod", True, True, None)]
+            )
+        )
+        for name, category, source, content in sample_envelopes():
+            path = self.shelf.write_evidence(category, source, content)
+            self.envelope_ids[name] = path.rsplit("/", 1)[1][: -len(".json")]
+        sent.append(publisher.publish_evidence())
+        # Three backups, then the first gone from the volume: retention removed it.
+        for kept in (BACKUPS, BACKUPS[1:]):
+            sent.append(publisher.publish_backups(_backups_of(kept)))
+        assert min(sent) >= 0, sent
+
+
+def relation_names(published: Published) -> Tuple[str, str]:
+    """The read model's and the Gold schema's ``<catalog>.<schema>``, as the API
+    and the MCP server are configured with them."""
+    backend = published.backend
+    return backend.read_model_name(), f"{backend.catalog}.{backend.schemas.gold}"

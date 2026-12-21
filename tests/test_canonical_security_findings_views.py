@@ -28,7 +28,7 @@ from ardoq_sync.canonical.identity_resolution import IdentityResolver
 from ardoq_sync.canonical.identity_tables import CANONICAL_ENTITY_TABLE
 from ardoq_sync.canonical.layout import EXECUTION_SYNC, CanonicalSchemas
 from ardoq_sync.canonical.orchestrator import CanonicalPipelineOrchestrator, DerivedChain
-from ardoq_sync.canonical.site_rotation import SiteRotationLedger
+from ardoq_sync.canonical.site_rotation import EvidenceStore, SiteRotationLedger
 from ardoq_sync.canonical.statements import quoted
 from ardoq_sync.canonical.survivorship import CanonicalSurvivorship
 from ardoq_sync.canonical.tombstone import CanonicalTombstoneSynchronizer
@@ -105,12 +105,16 @@ def gold_tasks(
     schemas: CanonicalSchemas,
     clock: Callable[[], datetime],
     resolver: Optional[IdentityResolver] = None,
+    evidence: Optional[EvidenceStore] = None,
+    signing_key: Optional[str] = None,
 ) -> CanonicalPipelineOrchestrator:
     """The five tasks with Task 5's views chained as the canonical job chains them
     (``canonical_orchestrator``): the rotation ledger's, the findings views, then
     data quality over both, and the metric views. On any warehouse and volume: the
-    stateful model here, a real warehouse in the live suite."""
-    ledger = SiteRotationLedger(client, catalog, schemas)
+    stateful model here, a real warehouse in the live suite. The rotation ledger
+    records a batch only when it can sign its evidence, so it stays empty unless
+    ``evidence`` and ``signing_key`` are given."""
+    ledger = SiteRotationLedger(client, catalog, schemas, evidence, signing_key)
     return CanonicalPipelineOrchestrator(
         client,
         store,
@@ -137,7 +141,7 @@ def gold_tasks(
             derived=DerivedChain(
                 ledger,
                 views.SecurityFindingsViews(catalog, schemas),
-                GoldDataQuality(client, catalog, schemas, rotation=True),
+                GoldDataQuality(client, catalog, schemas, evidence, signing_key, rotation=True),
             ),
             ledger=ledger,
         ),

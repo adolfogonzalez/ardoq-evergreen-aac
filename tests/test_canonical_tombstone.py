@@ -6,8 +6,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 from unittest.mock import MagicMock
 
-import duckdb
-import sqlglot
+from _fakewarehouse import connect, for_duckdb
 from _testsupport import as_mock
 
 from ardoq_sync.canonical.bronze_silver import CREATE_BATCH_LOG
@@ -273,7 +272,7 @@ class TestTombstoneSynchronizer(unittest.TestCase):
         )
         self.assertTrue(MERGE_SCOPE_SELECT.endswith("WHERE h.recency = 1"))
         self.assertTrue(MERGE_SCOPE_REFRESH.endswith(MERGE_SCOPE_SELECT))
-        connection = duckdb.connect()
+        connection = connect()
         self.addCleanup(connection.close)
         connection.execute(
             "CREATE TABLE history (event_id VARCHAR, retired_enterprise_id VARCHAR, "
@@ -292,9 +291,7 @@ class TestTombstoneSynchronizer(unittest.TestCase):
         select = MERGE_SCOPE_SELECT.replace("IDENTIFIER(:history)", "history").replace(
             "IDENTIFIER(:xref)", "xref"
         )
-        rows = connection.execute(
-            sqlglot.transpile(select, read="databricks", write="duckdb")[0]
-        ).fetchall()
+        rows = connection.execute(for_duckdb(select)).fetchall()
         self.assertEqual(
             sorted(rows),
             [

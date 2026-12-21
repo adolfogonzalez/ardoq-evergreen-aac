@@ -11,9 +11,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
-import duckdb
 from _api_support import INTEL, READ, ApiTestCase, auth
-from _fakewarehouse import for_duckdb
+from _fakewarehouse import connect, for_duckdb
 
 from ardoq_sync.api.core.querying import (
     CursorCodec,
@@ -213,7 +212,7 @@ class DuckDbWarehouse(SqlWarehouseClient):
     each statement is transpiled from the Databricks dialect it was written in."""
 
     def __init__(self) -> None:
-        self.connection = duckdb.connect()
+        self.connection = connect()
         self.connection.execute(
             "CREATE TABLE evidence (evidence_id VARCHAR, category VARCHAR, source VARCHAR, "
             "created_at TIMESTAMP, sha256 VARCHAR, signed BOOLEAN, content VARCHAR)"

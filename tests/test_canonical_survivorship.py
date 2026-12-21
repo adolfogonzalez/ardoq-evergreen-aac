@@ -10,8 +10,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, cast
 from unittest.mock import MagicMock
 
-import duckdb
-from _fakewarehouse import duckdb_snapshot, for_duckdb
+from _fakewarehouse import connect, duckdb_snapshot, for_duckdb
 from _testsupport import as_mock
 
 from ardoq_sync.canonical.layout import (
@@ -492,7 +491,7 @@ class TestSqlRenderingsAndRulesInDuckDB(unittest.TestCase):
                 sql_literal(bad)
 
     def test_entity_rules_and_failure_reasons_evaluate_in_duckdb(self) -> None:
-        conn = duckdb.connect()
+        conn = connect()
         self.addCleanup(conn.close)
         keys = ", ".join(f"'k{n}'" for n in range(len(ENTITY_ATTRIBUTES)))
         vals = ", ".join("'AWS'" for _ in range(len(ENTITY_ATTRIBUTES)))

@@ -10,8 +10,7 @@ from typing import Any, Dict, List, Optional, Set, cast
 from unittest import mock
 from unittest.mock import MagicMock
 
-import duckdb
-from _fakewarehouse import for_duckdb
+from _fakewarehouse import connect, for_duckdb
 from _testsupport import as_mock, setting
 from test_canonical_gold_reconciliation import FakeWarehouse, is_semantic
 from test_genie_ontology import columns_read
@@ -615,7 +614,7 @@ class TestTheQuarantineSummaryHasAKey(unittest.TestCase):
     four columns is null."""
 
     def rows(self) -> List[Dict[str, Any]]:
-        connection = duckdb.connect()
+        connection = connect()
         self.addCleanup(connection.close)
         connection.execute(
             "CREATE TABLE cleanse (run_id VARCHAR, source_id VARCHAR, failure_reason VARCHAR, "

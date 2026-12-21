@@ -6,7 +6,7 @@ in memory and are read back by path, as ``read_files`` reads them.
 
 import hashlib
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import (
     Any,
@@ -123,8 +123,10 @@ def struct_json(fields: Mapping[str, Any]) -> str:
 
 def result_cell(value: Any) -> Optional[str]:
     """A result cell as the SQL Statement API returns it in ``JSON_ARRAY`` format:
-    null, or text. A boolean is ``true`` or ``false``, a number its digits, and an
-    array, map or struct its JSON."""
+    null, or text. A boolean is ``true`` or ``false``, a number its digits, a
+    timestamp its instant in UTC to the millisecond with a ``Z``, as a SQL warehouse
+    wrote ``2026-11-02T06:00:00.000Z`` on 2026-12-20 (ADR 0058), and an array, map
+    or struct its JSON."""
     if value is None:
         return None
     if isinstance(value, str):
@@ -134,7 +136,8 @@ def result_cell(value: Any) -> Optional[str]:
     if isinstance(value, Decimal):
         return format(value, "f")
     if isinstance(value, datetime):
-        return value.isoformat()
+        moment = value if value.tzinfo is None else value.astimezone(timezone.utc)
+        return f"{moment:%Y-%m-%dT%H:%M:%S}.{moment.microsecond // 1000:03d}Z"
     if isinstance(value, date):
         return value.isoformat()
     if isinstance(value, (list, tuple, dict)):

@@ -63,6 +63,7 @@ decision supersedes an earlier one rather than editing it.
 | [0055](0055-google-cloud-identity-from-cloud-asset-inventory.md) | Read Google Cloud identity from Cloud Asset Inventory: service accounts, their keys, what each may do, who may act as it and what runs as it, in the fields every identity source shares | Accepted |
 | [0056](0056-oracle-cloud-identity-as-metadata.md) | Read Oracle Cloud identity and access as metadata | Accepted |
 | [0057](0057-serve-the-api-from-a-lakebase-copy.md) | Serve the API from a copy of its views in Lakebase Postgres | Accepted |
+| [0058](0058-sql-tests-on-duckdb-and-on-databricks.md) | Run the SQL tests on the embedded DuckDB model in CI and on a real SQL warehouse on request, from one test body, and retire DuckDB only under stated conditions | Accepted |
 
 New records copy the structure of 0001 and take the next number. A correction
 that does not change a decision is added as a dated note at the end of the

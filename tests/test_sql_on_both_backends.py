@@ -1,0 +1,1870 @@
+"""The SQL the product sends to a warehouse, run on both back ends (ADR 0058).
+
+Each class of cases here is one test body. It runs on the embedded DuckDB model
+in every run of the suite, and on a real Databricks SQL warehouse when the
+variables of the live suite are set (``docs/testing.md``); without them the
+warehouse classes are skipped. Both run the same statements over the same seeded
+estate (``_sqlpublished``), so a view or a read that holds no row and a measure
+that answers NULL is a failure on either.
+
+The last class runs on the warehouse alone: it reads every view and every measure
+on both back ends and holds the warehouse's answer to the model's.
+"""
+
+import asyncio
+import json
+import logging
+import unittest
+from typing import Any, ClassVar, Dict, List, Mapping, Optional, Sequence, Tuple
+from unittest.mock import patch
+
+import _sqlbackends
+import duckdb
+from _live import have
+from _sqlbackends import (
+    DATABRICKS,
+    DUCKDB,
+    LIVE_VARIABLES,
+    BackendCases,
+    DuckDbBackend,
+    Rows,
+    SqlBackend,
+    WarehouseBackend,
+    checked_identifier,
+    comparable,
+    differing_rows,
+    on_both_backends,
+    open_backend,
+    refused_as,
+    requires_workspace,
+    same_measure,
+)
+from _sqlpublished import (
+    BACKUP_ID,
+    CONFORMANCE,
+    EMPTIED_SOURCE,
+    EXPOSED_RECORD,
+    FINDINGS_APPLICATION,
+    REQUESTS,
+    ROTATING_APPLICATION,
+    SCORED_APPLICATION,
+    SETTLED_APPLICATION,
+    SITES,
+    STALE_ITEM,
+    STEPS,
+    Published,
+    relation_names,
+    run_of,
+)
+from starlette.datastructures import QueryParams
+from test_api_unity_catalog_data import CATALOG_SPEC, CODEC, QUERIES
+from test_sql_databricks_dialect import module_statements, problems
+
+from ardoq_sync.api import SCOPE_INTEL, SCOPE_READ
+from ardoq_sync.api.core import sql_dialect
+from ardoq_sync.api.core.querying import Filter, Op, Query, SortKey, parse_query
+from ardoq_sync.api.service.unity_catalog_data import UnityCatalogData
+from ardoq_sync.architecture.ardoq_judgement import READINESS_VIEW
+from ardoq_sync.canonical import (
+    ai_governance,
+    bronze_silver,
+    classification,
+    dog_tags,
+    gold_reconciliation,
+    identity_resolution,
+    site_rotation,
+    site_rotation_upkeep,
+    tombstone,
+)
+from ardoq_sync.canonical import security_findings_views as findings_views
+from ardoq_sync.canonical.ai_governance import VIEW_AI_GOVERNANCE_CURRENT
+from ardoq_sync.canonical.csdm import CSDM_DOMAIN_SQL, csdm_class_sql
+from ardoq_sync.canonical.data_quality import DATA_QUALITY_VIEWS, VIEW_DQ_QUARANTINE
+from ardoq_sync.canonical.dq_exceptions import VIEW_DQ_EXCEPTIONS
+from ardoq_sync.canonical.exposure_and_assets import (
+    VIEW_IT_ASSET_LIFECYCLE_CURRENT,
+    VIEW_VR_EXPOSURE_CURRENT,
+)
+from ardoq_sync.canonical.finops import VIEW_FINOPS_CURRENT
+from ardoq_sync.canonical.genie_metric_views import canonical_metric_views
+from ardoq_sync.canonical.gold_reconciliation import GOLD_VIEWS, VIEW_EXPOSURES_CURRENT
+from ardoq_sync.canonical.identity_tables import CANONICAL_ENTITY_TABLE, HISTORY_TABLE
+from ardoq_sync.canonical.site_rotation_views import (
+    ROTATION_VIEWS,
+    VIEW_COMPLIANCE,
+    VIEW_PLACEMENT_CURRENT,
+    VIEW_ROTATIONS_CURRENT,
+)
+from ardoq_sync.canonical.statements import TABLE_COMMENT, affected_rows
+from ardoq_sync.mcp.gold_queries import GoldViews, finops_allocation_statement, page
+from ardoq_sync.mcp.protocol import Caller
+from ardoq_sync.mcp.tools import (
+    EntityLookup,
+    EntitySearch,
+    FinopsAllocation,
+    NoArguments,
+    RotationCompliance,
+    RotationSearch,
+    ToolData,
+)
+from ardoq_sync.store import uc_semantics
+from ardoq_sync.store.uc_semantics import MetricView
+from ardoq_sync.sync import read_model, rotation_posture, unity_catalog
+from ardoq_sync.sync.evidence_views import EVIDENCE_VIEWS
+from ardoq_sync.utils.exceptions import StatementRefusedError
+
+# Every view the canonical job creates in Gold, whatever a feature flag says.
+JOB_VIEWS: Tuple[str, ...] = (
+    *GOLD_VIEWS,
+    *ROTATION_VIEWS,
+    *findings_views.SECURITY_FINDINGS_VIEWS,
+    *DATA_QUALITY_VIEWS,
+)
+READ_MODEL_VIEWS: Tuple[str, ...] = (
+    *(view for _, view in read_model.TABLES.values()),
+    *(view.name for view in EVIDENCE_VIEWS),
+    unity_catalog.VIEW_CATALOG_ITEMS,
+    unity_catalog.VIEW_SOURCES,
+    unity_catalog.VIEW_SYNC_RUNS,
+)
+NEWEST = run_of(STEPS - 1)
+# What a view reads from the day it is asked on, not from the estate: equal on
+# both back ends only when both are asked on the same UTC day.
+READ_FROM_TODAY = frozenset({"days_since_last_rotation", "days_since_last_host_rotation"})
+# An exposure's ID is a hash over its row, the path of the staged file it was
+# read from included, and each back end stages under a path of its own.
+HASHED_FROM_A_PATH = frozenset({"exposure_fact_id"})
+NOT_COMPARED = READ_FROM_TODAY | HASHED_FROM_A_PATH
+# What the compliance view says of an application that rotated: which of the two
+# depends on the day it is asked.
+ROTATED_STATUSES = ("COMPLIANT", "OVERDUE")
+# The measures that count one of those statuses: one of the two is zero on any day.
+COUNTED_FROM_TODAY = frozenset(
+    {
+        "mv_app_site_rotation_posture.compliant_applications",
+        "mv_app_site_rotation_posture.overdue_applications",
+    }
+)
+CALLER = Caller("test", frozenset({SCOPE_READ, SCOPE_INTEL}))
+# A statement the package keeps as a constant that no sync run and no publisher
+# sends. There is none: one a reader builds, such as the allocation the MCP
+# server groups in the store, is held by the case that reads through it.
+RUN_BY_A_CASE: Tuple[str, ...] = ()
+# The measures of the canonical metric views, and those of the read model's.
+CANONICAL_MEASURES = 59
+# The envelopes the estate holds: the seven signed by the canonical job and the
+# seven samples of the other writers.
+EVIDENCE = 14
+SYNC_MEASURES = 9
+
+_PUBLISHED: Dict[str, Published] = {}
+_UNBUILT: Dict[str, BaseException] = {}
+
+
+def published(name: str) -> Published:
+    """The seeded estate on the named back end, built once for the module. A back
+    end whose estate did not build is not built again for the next class: on a
+    warehouse each attempt is several thousand statements."""
+    if name in _UNBUILT:
+        raise AssertionError(f"the estate did not build on {name}") from _UNBUILT[name]
+    if name not in _PUBLISHED:
+        backend = open_backend(name)
+        estate = Published(backend)
+        try:
+            estate.build()
+        except BaseException as error:
+            # Closed here: no test of the module is given it.
+            _UNBUILT[name] = error
+            backend.close()
+            raise
+        _PUBLISHED[name] = estate
+    return _PUBLISHED[name]
+
+
+def tearDownModule() -> None:
+    """Drops what every back end of the module created, a failed run's too."""
+    failures: List[BaseException] = []
+    while _PUBLISHED:
+        _, done = _PUBLISHED.popitem()
+        try:
+            done.backend.close()
+        except Exception as error:  # noqa: BLE001 - every back end is closed
+            failures.append(error)
+    if failures:
+        raise failures[0]
+
+
+class PublishedCases(BackendCases):
+    """Cases over the seeded estate of the class's back end."""
+
+    estate: ClassVar[Published]
+    backend: ClassVar[SqlBackend]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.estate = published(cls.backend_name)
+        cls.backend = cls.estate.backend
+
+    def gold(self, view: str, columns: Sequence[str], where: str = "", **values: str) -> Rows:
+        return self.backend.select(self.backend.schemas.gold, view, columns, where, **values)
+
+    def read(self, view: str, columns: Sequence[str], where: str = "", **values: str) -> Rows:
+        return self.backend.select(self.backend.read_model_schema, view, columns, where, **values)
+
+    def measures(self, schema: str, metric: MetricView) -> Dict[str, Optional[str]]:
+        return self.backend.metric_measures(schema, metric, [m.name for m in metric.measures])
+
+    def assert_number(self, got: Optional[str], expected: float) -> None:
+        self.assertIsNotNone(got)
+        self.assertAlmostEqual(float(str(got)), expected, places=4)
+
+
+class DeltaRefusalCases(PublishedCases):
+    """What a SQL warehouse refuses and DuckDB would run, the model refuses, by the
+    name the warehouse gives the refusal; and what the warehouse answers where
+    DuckDB answers otherwise, the model answers. Each case here was first a single
+    statement sent to a warehouse to learn what it does (ADR 0058)."""
+
+    TABLE = "refusal_cases"
+
+    def setUp(self) -> None:
+        backend = self.backend
+        self.table = backend.relation(backend.schemas.silver_cleansed, self.TABLE)
+        backend.client.execute(
+            f"CREATE TABLE IF NOT EXISTS IDENTIFIER(:table) (source STRING, n BIGINT) "
+            f"{TABLE_COMMENT}",
+            {"table": self.table},
+        )
+        self.run_sql("DELETE FROM IDENTIFIER(:table)")  # noqa: S608
+        self.run_sql("INSERT INTO IDENTIFIER(:table) VALUES ('a', 1), ('b', 2)")  # noqa: S608
+
+    def run_sql(self, statement: str, **values: str) -> List[List[Optional[str]]]:
+        return self.backend.execute(statement, {"table": self.table, **values})
+
+    def assert_refused(self, statement: str, named: str, **values: str) -> None:
+        """The back end refuses ``statement`` and names ``named`` as why."""
+        with self.subTest(statement=statement):
+            said = self.backend.refusal(statement, {"table": self.table, **values})
+            self.assertTrue(refused_as(said, named), f"{named} is not in {said!r}")
+
+    def rows(self) -> List[Tuple[Optional[str], Optional[str]]]:
+        held = self.backend.select(
+            self.backend.schemas.silver_cleansed, self.TABLE, ("source", "n")
+        )
+        return sorted((row["source"], row["n"]) for row in held)
+
+    def test_a_row_outside_the_replace_where_predicate_is_refused_and_nothing_is_written(
+        self,
+    ) -> None:
+        replace = (
+            "INSERT INTO IDENTIFIER(:table) BY NAME REPLACE WHERE source = :source "  # noqa: S608
+            "SELECT CAST(5 AS BIGINT) AS n, :written AS source"
+        )
+        self.assert_refused(replace, "DELTA_REPLACE_WHERE_MISMATCH", source="a", written="c")
+        self.assertEqual(self.rows(), [("a", "1"), ("b", "2")])
+        self.run_sql(replace, source="a", written="a")
+        self.assertEqual(self.rows(), [("a", "5"), ("b", "2")])
+
+    def test_a_merge_source_that_matches_one_row_twice_is_refused_unless_it_deletes(self) -> None:
+        twice = "DELTA_MULTIPLE_SOURCE_ROW_MATCHING_TARGET_ROW_IN_MERGE"
+        source = "(SELECT 'a' AS source, 7 AS n UNION ALL SELECT 'a' AS source, 8 AS n) s"
+        merge = f"MERGE INTO IDENTIFIER(:table) t USING {source} ON t.source = s.source "  # noqa: S608
+        self.assert_refused(merge + "WHEN MATCHED THEN UPDATE SET n = s.n", twice)
+        # A condition that both source rows meet narrows nothing, also when it deletes.
+        self.assert_refused(merge + "WHEN MATCHED AND s.n > 1 THEN UPDATE SET n = s.n", twice)
+        self.assert_refused(merge + "WHEN MATCHED AND s.n > 1 THEN DELETE", twice)
+        self.assert_refused(
+            merge + "WHEN MATCHED AND s.n = 8 THEN UPDATE SET n = s.n "  # noqa: S608
+            "WHEN MATCHED THEN UPDATE SET n = 0",
+            twice,
+        )
+        self.assertEqual(self.rows(), [("a", "1"), ("b", "2")])
+        # When every clause has a condition and one source row meets one, the row
+        # is matched once.
+        self.run_sql(merge + "WHEN MATCHED AND s.n = 8 THEN UPDATE SET n = s.n")
+        self.assertEqual(self.rows(), [("a", "8"), ("b", "2")])
+        # Every match deleted is not ambiguous, and Delta takes it.
+        self.run_sql(merge + "WHEN MATCHED THEN DELETE")
+        self.assertEqual(self.rows(), [("b", "2")])
+
+    def test_a_delete_under_a_subquery_answers_the_rows_it_removed(self) -> None:
+        deleted = self.run_sql(
+            "DELETE FROM IDENTIFIER(:table) WHERE n > "  # noqa: S608
+            "(SELECT min(n) FROM IDENTIFIER(:table))"
+        )
+        self.assertEqual(affected_rows(deleted), 1)
+        self.assertEqual(self.rows(), [("a", "1")])
+
+    def test_a_subquery_in_a_merge_condition_is_refused_and_nothing_is_written(self) -> None:
+        self.assert_refused(
+            "MERGE INTO IDENTIFIER(:table) t USING (SELECT 'a' AS source) s "  # noqa: S608
+            "ON t.source = s.source AND t.source IN "
+            "(SELECT source FROM IDENTIFIER(:table) WHERE n > "
+            "(SELECT min(n) FROM IDENTIFIER(:table))) WHEN MATCHED THEN DELETE",
+            "DELTA_UNSUPPORTED_SUBQUERY",
+        )
+        self.assertEqual(self.rows(), [("a", "1"), ("b", "2")])
+
+    def test_a_division_by_zero_is_refused_and_try_divide_answers_null(self) -> None:
+        self.assert_refused("SELECT n / (n - n) FROM IDENTIFIER(:table)", "DIVIDE_BY_ZERO")  # noqa: S608
+        self.assert_refused("SELECT n DIV (n - n) FROM IDENTIFIER(:table)", "DIVIDE_BY_ZERO")  # noqa: S608
+        self.assert_refused("SELECT n % (n - n) FROM IDENTIFIER(:table)", "REMAINDER_BY_ZERO")  # noqa: S608
+        self.assert_refused("SELECT mod(n, 0) FROM IDENTIFIER(:table)", "REMAINDER_BY_ZERO")  # noqa: S608
+        answered = self.run_sql(
+            "SELECT try_divide(n, n - n) FROM IDENTIFIER(:table) ORDER BY n"  # noqa: S608
+        )
+        self.assertEqual(answered, [[None], [None]])
+
+    def test_a_statement_that_fails_for_another_reason_names_no_refusal_of_these(self) -> None:
+        """A misspelt column in a statement that divides is no division by zero:
+        the warehouse names the column it cannot resolve, and the model raises
+        DuckDB's own error for it, which is no refusal."""
+        for statement in (
+            "SELECT nosuchcolumn / 2 FROM IDENTIFIER(:table)",  # noqa: S608
+            "SELECT split(source, ',')[0], nosuchcolumn FROM IDENTIFIER(:table)",  # noqa: S608
+        ):
+            with self.subTest(statement=statement):
+                try:
+                    said = self.backend.refusal(statement, {"table": self.table})
+                except duckdb.BinderException as error:
+                    said = type(error).__name__
+                self.assertTrue(
+                    refused_as(said, "UNRESOLVED_COLUMN") or said == "BinderException", said
+                )
+                self.assertFalse(refused_as(said, "DIVIDE_BY_ZERO"), said)
+                self.assertFalse(refused_as(said, "INVALID_ARRAY_INDEX"), said)
+
+    def test_an_array_read_past_its_end_or_by_text_is_refused(self) -> None:
+        self.assert_refused("SELECT array(10, 20)[2]", "INVALID_ARRAY_INDEX")
+        self.assert_refused("SELECT array(10, 20)[-1]", "INVALID_ARRAY_INDEX")
+        self.assert_refused(
+            "SELECT element_at(array(10, 20), 3)", "INVALID_ARRAY_INDEX_IN_ELEMENT_AT"
+        )
+        self.assert_refused("SELECT element_at(array(10, 20), 0)", "INVALID_INDEX_OF_ZERO")
+        by_text = "DATATYPE_MISMATCH.UNEXPECTED_INPUT_TYPE"
+        self.assert_refused("SELECT array(10, 20)['1']", by_text)
+        self.assert_refused("SELECT element_at(array(10, 20), '1')", by_text)
+        self.assert_refused("SELECT try_element_at(array(10, 20), '1')", by_text)
+        answered = self.run_sql(
+            "SELECT array(10, 20)[1], element_at(array(10, 20), -1), get(array(10, 20), 2), "
+            "try_element_at(array(10, 20), 3), map(1, 'one')[1], map(1, 'one')[2], "
+            "element_at(map(1, 'one'), 2), map('k', 1)['z'], map('k', 1)['k']"
+        )
+        self.assertEqual(answered, [["20", "20", None, None, "one", None, None, None, "1"]])
+
+    def test_a_cast_of_text_that_is_no_value_of_the_type_is_refused_and_try_cast_is_null(
+        self,
+    ) -> None:
+        for statement in (
+            "SELECT CAST('1.5' AS INT)",
+            "SELECT CAST(:text AS BIGINT)",
+            "SELECT CAST('2026/11/02' AS DATE)",
+            "SELECT to_date('2026/11/02')",
+            "SELECT CAST('2026-11-02xyz' AS DATE)",
+            "SELECT CAST('2026/11/02 06:00:00' AS TIMESTAMP)",
+        ):
+            self.assert_refused(statement, "CAST_INVALID_INPUT", text="1.5")
+        answered = self.run_sql(
+            "SELECT try_cast('1.5' AS INT), try_cast('x' AS INT), try_cast(' 7 ' AS INT), "
+            "try_cast('+7' AS INT), try_cast('1e3' AS INT), try_cast('7.0' AS BIGINT), "
+            "try_cast('' AS INT), try_cast('true' AS INT), try_cast('1.5' AS DOUBLE), "
+            "try_cast('1.5' AS DECIMAL(10, 0)), CAST(true AS INT)"
+        )
+        self.assertEqual(
+            answered, [[None, None, "7", "7", None, None, None, None, "1.5", "2", "1"]]
+        )
+        dates = self.run_sql(
+            "SELECT try_cast('2026/11/02' AS DATE), try_to_date('2026/11/02'), "
+            "try_to_timestamp('2026/11/02'), try_cast('2026' AS DATE), "
+            "try_cast('2026-11' AS DATE), try_cast('2026-11-2' AS DATE), "
+            "try_cast(' 2026-11-02 ' AS DATE), CAST('2026-11-02T23:30:00-05:00' AS DATE)"
+        )
+        self.assertEqual(
+            dates,
+            [
+                [
+                    None,
+                    None,
+                    None,
+                    "2026-01-01",
+                    "2026-11-01",
+                    "2026-11-02",
+                    "2026-11-02",
+                    "2026-11-02",
+                ]
+            ],
+        )
+
+    def test_a_fraction_cast_to_a_whole_number_is_cut_not_rounded(self) -> None:
+        answered = self.run_sql(
+            "SELECT CAST(1.5 AS INT), CAST(-1.5 AS INT), CAST(1.7 AS BIGINT), "
+            "CAST(CAST(2.5 AS DOUBLE) AS INT), CAST(1.9 AS INT), CAST(n + 0.9 AS BIGINT) "
+            "FROM IDENTIFIER(:table) WHERE source = 'a'"  # noqa: S608
+        )
+        self.assertEqual(answered, [["1", "-1", "1", "2", "1", "1"]])
+        # A cast to a decimal rounds, half away from zero, on both.
+        rounded = self.run_sql(
+            "SELECT CAST(1.5 AS DECIMAL(10, 0)), CAST(2.5 AS DECIMAL(10, 0)), "
+            "CAST(-1.5 AS DECIMAL(10, 0)), round(2.5), round(-2.5)"
+        )
+        self.assertEqual(rounded, [["2", "3", "-2", "3", "-3"]])
+
+    def test_text_that_names_an_offset_is_the_instant_it_names(self) -> None:
+        (answered,) = self.run_sql(
+            "SELECT CAST('2026-11-02T06:00:00+02:00' AS TIMESTAMP), "
+            "to_timestamp('2026-11-02T06:00:00+02:00'), "
+            "try_to_timestamp('2026-11-02T06:00:00-05:00'), "
+            "CAST('2026-11-02T06:00:00Z' AS TIMESTAMP), "
+            "CAST('2026-11-02 06:00:00' AS TIMESTAMP), try_cast('2026-11' AS TIMESTAMP)"
+        )
+        self.assertEqual(
+            [comparable(cell) for cell in answered],
+            [
+                "2026-11-02T04:00:00",
+                "2026-11-02T04:00:00",
+                "2026-11-02T11:00:00",
+                "2026-11-02T06:00:00",
+                "2026-11-02T06:00:00",
+                "2026-11-01T00:00:00",
+            ],
+        )
+
+    def test_a_timestamp_is_answered_in_utc_to_the_millisecond(self) -> None:
+        """The text itself, not as ``comparable`` holds it: the engine reads it
+        back and writes it into signed evidence (ADR 0058)."""
+        (answered,) = self.run_sql(
+            "SELECT CAST('2026-11-02 06:00:00.123987' AS TIMESTAMP), "
+            "CAST('2026-11-02T08:00:00+02:00' AS TIMESTAMP), CAST('2026-11-02' AS DATE)"
+        )
+        self.assertEqual(
+            list(answered),
+            ["2026-11-02T06:00:00.123Z", "2026-11-02T06:00:00.000Z", "2026-11-02"],
+        )
+
+    def test_a_slice_counts_from_one_and_takes_no_zero(self) -> None:
+        self.assert_refused("SELECT slice(array(1, 2, 3), 0, 1)", "INVALID_PARAMETER_VALUE.START")
+        self.assert_refused("SELECT slice(array(1, 2, 3), 1, -1)", "INVALID_PARAMETER_VALUE.LENGTH")
+        (answered,) = self.run_sql(
+            "SELECT slice(array(1, 2, 3), 1, 2), slice(array(1, 2, 3), -2, 2), "
+            "slice(array(1, 2, 3), 2, 9), slice(array(1, 2, 3), 1, 0), slice(array(1, 2, 3), 5, 1)"
+        )
+        # A warehouse writes each number in an array as text, ["1","2"], and the
+        # model as a number (ADR 0058): the elements are compared as numbers.
+        self.assertEqual(
+            [[int(element) for element in json.loads(str(cell))] for cell in answered],
+            [[1, 2], [2, 3], [2, 3], [], []],
+        )
+
+    def test_a_where_resolves_against_from_alone(self) -> None:
+        self.assert_refused(
+            "SELECT n AS x FROM IDENTIFIER(:table) WHERE x = 1",  # noqa: S608
+            "UNRESOLVED_COLUMN",
+        )
+        grouped = self.run_sql(
+            "SELECT source AS s2, sum(n) AS total FROM IDENTIFIER(:table) GROUP BY s2 "  # noqa: S608
+            "HAVING total > 1 ORDER BY total"
+        )
+        self.assertEqual(grouped, [["b", "2"]])
+
+    def test_a_limit_takes_no_bare_parameter(self) -> None:
+        ordered = "SELECT n FROM IDENTIFIER(:table) ORDER BY n "  # noqa: S608
+        named = "INVALID_LIMIT_LIKE_EXPRESSION"
+        self.assert_refused(ordered + "LIMIT :n", named, n="1")
+        self.assert_refused(ordered + "LIMIT 1 OFFSET :n", named, n="1")
+        self.assertEqual(self.run_sql(ordered + "LIMIT CAST(:n AS INT)", n="1"), [["1"]])
+
+    def test_what_only_duckdb_takes_is_refused(self) -> None:
+        for statement, named in (
+            ("SELECT * EXCLUDE (source) FROM IDENTIFIER(:table)", "PARSE_SYNTAX_ERROR"),  # noqa: S608
+            ("SELECT CAST(1 AS HUGEINT)", "UNSUPPORTED_DATATYPE"),
+            ("SELECT [1, 2, 3]", "PARSE_SYNTAX_ERROR"),
+            ("INSERT OR REPLACE INTO IDENTIFIER(:table) VALUES ('a', 9)", "PARSE_SYNTAX_ERROR"),
+            ("SELECT * FROM IDENTIFIER(:table) USING SAMPLE 1", "PARSE_SYNTAX_ERROR"),  # noqa: S608
+            ("PIVOT IDENTIFIER(:table) ON source USING sum(n)", "PARSE_SYNTAX_ERROR"),
+            ("SELECT * FROM read_csv('/tmp/x.csv')", "UNRESOLVABLE_TABLE_VALUED_FUNCTION"),
+            ("SELECT list(n) FROM IDENTIFIER(:table)", "UNRESOLVED_ROUTINE"),  # noqa: S608
+            ("SELECT $1", "PARSE_SYNTAX_ERROR"),
+        ):
+            self.assert_refused(statement, named)
+        self.assertEqual(self.rows(), [("a", "1"), ("b", "2")])
+        answered = self.run_sql("SELECT * EXCEPT (source) FROM IDENTIFIER(:table) ORDER BY n")  # noqa: S608
+        self.assertEqual(answered, [["1"], ["2"]])
+
+    def test_an_identifier_takes_a_name_and_nothing_else(self) -> None:
+        select = "SELECT n FROM IDENTIFIER(:table) ORDER BY n"  # noqa: S608
+        for value in (f"{self.table} WHERE 1 = 0", "(SELECT 99 AS n)"):
+            with self.subTest(value=value):
+                said = self.backend.refusal(select, {"table": value})
+                self.assertTrue(refused_as(said, "PARSE_SYNTAX_ERROR"), said)
+        said = self.backend.refusal(select, {"table": "a.b.c.d"})
+        self.assertTrue(refused_as(said, "IDENTIFIER_TOO_MANY_NAME_PARTS"), said)
+
+
+class GoldViewCases(PublishedCases):
+    """Every view and metric view the canonical job creates, over rows."""
+
+    def test_every_view_the_job_creates_holds_rows_and_answers_every_column(self) -> None:
+        """Every column is read, not the rows counted: a column that divides by
+        zero or reads past an array over these rows fails here, on DuckDB too."""
+        for view in JOB_VIEWS:
+            with self.subTest(view=view):
+                rows = self.backend.read_whole(self.backend.schemas.gold, view)
+                self.assertGreater(len(rows), 0)
+                self.assertGreater(len(rows[0]), 0)
+
+    def test_an_exposure_is_a_row_with_its_provider_and_its_state(self) -> None:
+        rows = self.gold(
+            VIEW_EXPOSURES_CURRENT,
+            ("source_record_id", "provider", "cve_id", "exploitation_state", "batch_id"),
+            "batch_id = :batch",
+            batch=NEWEST,
+        )
+        self.assertEqual(
+            rows,
+            [
+                {
+                    "source_record_id": EXPOSED_RECORD,
+                    "provider": "GTI",
+                    "cve_id": "CVE-2026-0001",
+                    "exploitation_state": "Confirmed",
+                    "batch_id": NEWEST,
+                }
+            ],
+        )
+
+    def test_the_costs_are_allocated_by_record_and_by_dog_tag_or_left_unallocated(self) -> None:
+        rows = self.gold(
+            VIEW_FINOPS_CURRENT,
+            (
+                "cost_record_id",
+                "allocation_method",
+                "is_unallocated",
+                "actual_cost",
+                "currency_code",
+            ),
+        )
+        by_record = {str(row["cost_record_id"]): row for row in rows}
+        self.assertEqual(sorted(by_record), ["claims-oct", "crm-oct", "orphan"])
+        self.assertEqual(
+            {name: row["is_unallocated"] for name, row in by_record.items()},
+            {"claims-oct": "false", "crm-oct": "false", "orphan": "true"},
+        )
+        self.assert_number(by_record["claims-oct"]["actual_cost"], 100.25)
+        self.assertEqual({row["currency_code"] for row in rows}, {"USD"})
+
+    def test_the_ai_posture_names_each_system_with_its_tier_and_its_approval(self) -> None:
+        rows = self.gold(
+            VIEW_AI_GOVERNANCE_CURRENT,
+            (
+                "canonical_name",
+                "ai_risk_tier",
+                "ai_approval_status",
+                "ai_hosting_type",
+                "is_shadow_ai",
+            ),
+        )
+        by_name = {str(row["canonical_name"]): row for row in rows}
+        self.assertEqual(len(by_name), 9)
+        self.assertEqual(
+            by_name["ServiceNow claims"],
+            {
+                "canonical_name": "ServiceNow claims",
+                "ai_risk_tier": "HIGH",
+                "ai_approval_status": "APPROVED",
+                "ai_hosting_type": "EXTERNAL",
+                "is_shadow_ai": "false",
+            },
+        )
+        shadow = sorted(name for name, row in by_name.items() if row["is_shadow_ai"] == "true")
+        self.assertEqual(shadow, ["agent-shadow", "claims-openai"])
+
+    def test_the_asset_life_cycle_says_what_is_past_its_end_of_life(self) -> None:
+        rows = self.gold(
+            VIEW_IT_ASSET_LIFECYCLE_CURRENT,
+            (
+                "canonical_name",
+                "asset_lifecycle_state",
+                "license_compliance_status",
+                "is_past_end_of_life",
+            ),
+        )
+        self.assertEqual(len(rows), 11)
+        past = sorted(str(r["canonical_name"]) for r in rows if r["is_past_end_of_life"] == "true")
+        self.assertEqual(past, ["ServiceNow gone", "ServiceNow old", "ServiceNow zombie"])
+        licences = {
+            str(r["canonical_name"]): r["license_compliance_status"]
+            for r in rows
+            if r["license_compliance_status"]
+        }
+        self.assertEqual(
+            licences,
+            {"ServiceNow short": "NON_COMPLIANT", "ServiceNow spare-seats": "OVER_LICENSED"},
+        )
+
+    def test_the_vulnerable_items_are_counted_on_the_entity_they_are_open_on(self) -> None:
+        rows = self.gold(
+            VIEW_VR_EXPOSURE_CURRENT,
+            (
+                "canonical_name",
+                "vr_remediation_status",
+                "vr_open_vit_count",
+                "vr_critical_vit_count",
+                "vr_overdue_sla_count",
+                "vr_max_risk_score",
+                "is_unpatchable",
+            ),
+        )
+        by_name = {str(row["canonical_name"]): row for row in rows}
+        self.assertEqual(len(by_name), 5)
+        self.assertEqual(
+            by_name["ServiceNow critical"],
+            {
+                "canonical_name": "ServiceNow critical",
+                "vr_remediation_status": "PAST_DUE_TTR",
+                "vr_open_vit_count": "3",
+                "vr_critical_vit_count": "1",
+                "vr_overdue_sla_count": "2",
+                "vr_max_risk_score": "90",
+                "is_unpatchable": "true",
+            },
+        )
+
+    def test_a_move_between_sites_is_placed_recorded_and_judged(self) -> None:
+        placed = self.gold(
+            VIEW_PLACEMENT_CURRENT,
+            ("dog_tag_apm", "site_id", "site_kind", "active_state", "batch_id"),
+        )
+        self.assertEqual(
+            sorted(placed, key=lambda row: str(row["dog_tag_apm"])),
+            [
+                {
+                    "dog_tag_apm": application,
+                    "site_id": SITES[0],
+                    "site_kind": "REGION",
+                    "active_state": "ACTIVE",
+                    "batch_id": NEWEST,
+                }
+                for application in (ROTATING_APPLICATION, SETTLED_APPLICATION)
+            ],
+        )
+        moves = self.gold(
+            VIEW_ROTATIONS_CURRENT,
+            (
+                "rotation_type",
+                "dog_tag_apm",
+                "from_site",
+                "to_site",
+                "batch_id",
+                "prior_batch_id",
+                "active_workload_count",
+                "soak_batch_count",
+                "soak_duration_hours",
+                "min_soak_hours",
+                "soak_met",
+                "soak_open",
+                "evidence_id",
+                "soak_evidence_id",
+            ),
+        )
+        there, back = sorted(moves, key=lambda row: str(row["batch_id"]))
+        proofs = self.estate.shelf.ids("site_rotation")
+        self.assertEqual(len(proofs), 2)
+        self.assert_number(there.pop("soak_duration_hours"), 24)
+        self.assert_number(back.pop("soak_duration_hours"), 0)
+        # The move away: the third run found the workload still there and confirmed
+        # the soak, and the move back, in the fourth, froze it.
+        self.assertEqual(
+            there,
+            {
+                "rotation_type": "REGION_FAILOVER",
+                "dog_tag_apm": ROTATING_APPLICATION,
+                "from_site": SITES[0],
+                "to_site": SITES[1],
+                "batch_id": run_of(1),
+                "prior_batch_id": run_of(0),
+                "active_workload_count": "1",
+                "soak_batch_count": "2",
+                "min_soak_hours": "4",
+                "soak_met": "true",
+                "soak_open": "false",
+                "evidence_id": proofs[0],
+                "soak_evidence_id": proofs[1],
+            },
+        )
+        self.assertEqual(
+            back,
+            {
+                "rotation_type": "REGION_FAILOVER",
+                "dog_tag_apm": ROTATING_APPLICATION,
+                "from_site": SITES[1],
+                "to_site": SITES[0],
+                "batch_id": NEWEST,
+                "prior_batch_id": run_of(2),
+                "active_workload_count": "1",
+                "soak_batch_count": "1",
+                "min_soak_hours": "4",
+                "soak_met": "false",
+                "soak_open": "true",
+                "evidence_id": proofs[1],
+                "soak_evidence_id": None,
+            },
+        )
+        judged = self.gold(
+            VIEW_COMPLIANCE,
+            (
+                "dog_tag_apm",
+                "application_criticality",
+                "active_sites",
+                "last_rotation_type",
+                "in_rotation_scope",
+                "rotation_compliance_status",
+            ),
+        )
+        moved, settled = sorted(judged, key=lambda row: str(row["dog_tag_apm"]))
+        # The status is read from the day the view is asked on: a rotation is
+        # compliant until it is older than the application's limit.
+        self.assertIn(moved.pop("rotation_compliance_status"), ROTATED_STATUSES)
+        self.assertEqual(
+            moved,
+            {
+                "dog_tag_apm": ROTATING_APPLICATION,
+                "application_criticality": "TIER_1",
+                "active_sites": SITES[0],
+                "last_rotation_type": "REGION_FAILOVER",
+                "in_rotation_scope": "true",
+            },
+        )
+        self.assertEqual(
+            settled,
+            {
+                "dog_tag_apm": SETTLED_APPLICATION,
+                "application_criticality": "TIER_1",
+                "active_sites": SITES[0],
+                "last_rotation_type": None,
+                "in_rotation_scope": "true",
+                "rotation_compliance_status": "NEVER_ROTATED",
+            },
+        )
+
+    def test_each_cloud_s_finding_is_a_row_with_its_service_and_its_resource_s_status(
+        self,
+    ) -> None:
+        rows = self.gold(findings_views.VIEW_FINDINGS_CURRENT, findings_views.VIEW_FINDINGS_COLUMNS)
+        found = {
+            str(row["provider"]): (
+                row["finding_name"],
+                row["finding_severity"],
+                row["finding_status"],
+                row["security_findings_service"],
+                row["resource_name"],
+                row["dog_tag_apm"],
+                row["security_findings_status"],
+                row["batch_id"],
+            )
+            for row in rows
+        }
+        application, status = FINDINGS_APPLICATION, "Reported"
+        self.assertEqual(
+            found,
+            {
+                "AWS": (
+                    "control-0 on bucket-0",
+                    "High",
+                    "Open",
+                    "AWS Security Hub",
+                    "bucket-0",
+                    application,
+                    status,
+                    NEWEST,
+                ),
+                "Azure": (
+                    "Machines should have vulnerability findings resolved on azure-resource",
+                    "High",
+                    "Open",
+                    "Microsoft Defender for Cloud",
+                    "azure-resource",
+                    application,
+                    status,
+                    NEWEST,
+                ),
+                "GCP": (
+                    "PUBLIC_BUCKET_ACL on gcp-resource",
+                    "High",
+                    "Open",
+                    "Security Command Center",
+                    "gcp-resource",
+                    application,
+                    status,
+                    NEWEST,
+                ),
+                "OCI": (
+                    "BUCKET_IS_PUBLIC on oci-resource",
+                    "Critical",
+                    "Open",
+                    "Oracle Cloud Guard",
+                    "oci-resource",
+                    application,
+                    status,
+                    NEWEST,
+                ),
+            },
+        )
+        # One AWS finding closed and a bucket went: neither is in the newest batch.
+        self.assertEqual(len(rows), 4)
+        azure = next(row for row in rows if row["provider"] == "Azure")
+        self.assertEqual(
+            (azure["finding_first_seen"], azure["finding_last_seen"], azure["finding_age_days"]),
+            ("2026-12-10", "2026-12-16", "9"),
+        )
+
+    def test_each_resource_asked_for_carries_its_counts_and_its_status(self) -> None:
+        rows = self.gold(
+            findings_views.VIEW_FINDING_COUNTS_CURRENT,
+            findings_views.VIEW_FINDING_COUNTS_COLUMNS,
+            "security_findings_status IS NOT NULL",
+        )
+        counted = {
+            str(row["provider"]): (
+                row["resource_name"],
+                row["security_findings_status"],
+                row["security_findings_open"],
+                row["security_findings_critical"],
+                row["security_findings_high"],
+                row["security_highest_severity"],
+            )
+            for row in rows
+        }
+        self.assertEqual(
+            counted,
+            {
+                "AWS": ("bucket-0", "Reported", "1", "0", "1", "High"),
+                "Azure": ("azure-resource", "Reported", "1", "0", "1", "High"),
+                "GCP": ("gcp-resource", "Reported", "1", "0", "1", "High"),
+                "OCI": ("oci-resource", "Reported", "1", "1", "0", "Critical"),
+            },
+        )
+
+    def test_a_record_set_aside_is_counted_by_run_source_and_reason(self) -> None:
+        rows = self.gold(
+            VIEW_DQ_QUARANTINE,
+            (
+                "run_id",
+                "source_id",
+                "quarantine_layer",
+                "failure_reason",
+                "quarantined_record_count",
+            ),
+        )
+        self.assertEqual(
+            sorted(rows, key=lambda row: str(row["run_id"])),
+            [
+                {
+                    "run_id": run_of(step),
+                    "source_id": "Azure",
+                    "quarantine_layer": "SILVER_CLEANSE",
+                    "failure_reason": "MISSING_IDENTITY",
+                    "quarantined_record_count": "1",
+                }
+                for step in range(STEPS)
+            ],
+        )
+
+    def test_the_exceptions_name_the_findings_of_every_family(self) -> None:
+        codes = {
+            str(row["anomaly_code"]) for row in self.gold(VIEW_DQ_EXCEPTIONS, ("anomaly_code",))
+        }
+        for code in (
+            "ORPHAN_APM_DOG_TAG",
+            "ZOMBIE_DISPOSED_HARDWARE",
+            "EOL_ASSET_IN_PROD",
+            "UNLICENSED_SOFTWARE_EXPOSURE",
+            "OVERDUE_CRITICAL_VULNERABILITY",
+        ):
+            with self.subTest(code=code):
+                self.assertIn(code, codes)
+
+    def test_every_measure_of_every_metric_view_answers(self) -> None:
+        answered: Dict[str, Optional[str]] = {}
+        gold = self.backend.schemas.gold
+        for _, metric in canonical_metric_views(self.backend.catalog, self.backend.schemas):
+            with self.subTest(metric_view=metric.name):
+                found = self.measures(gold, metric)
+                self.assertEqual(sorted(found), sorted(m.name for m in metric.measures))
+                answered.update({f"{metric.name}.{name}": value for name, value in found.items()})
+        expected = {
+            "mv_enterprise_risk_posture.exploited_entities": 1,
+            "mv_pattern_and_resiliency_conformance.bound_elements": len(CONFORMANCE),
+            "mv_pattern_and_resiliency_conformance.compliant_elements": 1,
+            "mv_pattern_and_resiliency_conformance.non_compliant_elements": 1,
+            "mv_pattern_and_resiliency_conformance.exempt_elements": 1,
+            "mv_pattern_and_resiliency_conformance.conformance_rate": 1 / len(CONFORMANCE),
+            "mv_estate_and_provenance_health.stale_entities": 1,
+            "mv_finops_tbm_posture.cost_records": 3,
+            "mv_finops_tbm_posture.actual_spend": 1007.25,
+            "mv_finops_tbm_posture.forecast": 950,
+            "mv_finops_tbm_posture.rightsizing_savings": 40,
+            "mv_finops_tbm_posture.average_commitment_coverage": 62.5,
+            "mv_finops_tbm_posture.unallocated_spend": 7,
+            "mv_finops_tbm_posture.unallocated_share": 7 / 1007.25,
+            "mv_ai_governance_posture.active_ai_entities": 9,
+            "mv_ai_governance_posture.shadow_ai_entities": 2,
+            "mv_ai_governance_posture.ai_actual_spend": 100.25,
+            "mv_it_asset_lifecycle_posture.tracked_assets": 11,
+            "mv_it_asset_lifecycle_posture.assets_past_end_of_life": 3,
+            "mv_it_asset_lifecycle_posture.disposed_assets_still_discovered": 1,
+            "mv_vr_exposure_posture.open_vulnerable_items": 7,
+            "mv_vr_exposure_posture.critical_vulnerable_items": 2,
+            "mv_vr_exposure_posture.unpatchable_exposures": 1,
+            "mv_app_site_rotation_posture.applications": 2,
+            "mv_app_site_rotation_posture.never_rotated_applications": 1,
+            "mv_data_quality_six_dimensions.sources": 7,
+            "mv_data_quality_six_dimensions.accuracy_score": 100,
+            "mv_data_quality_six_dimensions.quarantined_records": 1,
+        }
+        for name, value in expected.items():
+            with self.subTest(measure=name):
+                self.assert_number(answered[name], value)
+        # The estate is seeded so that a measure has something to measure: none
+        # is NULL, and none is zero but the one of the two that count a status
+        # read from today.
+        self.assertEqual(len(answered), CANONICAL_MEASURES)
+        self.assertEqual([name for name, value in answered.items() if value is None], [])
+        zero = {name for name, value in answered.items() if float(str(value)) == 0}
+        self.assertLessEqual(zero, COUNTED_FROM_TODAY)
+        self.assertEqual(len(zero), 1, zero)
+
+
+class EngineStatementCases(PublishedCases):
+    """Every statement the package holds runs on the back end, and the reads the
+    engine makes outside the five tasks answer."""
+
+    def test_every_statement_of_the_package_ran_while_the_estate_was_built(self) -> None:
+        """A statement is a module's own, or a part one is built from. The estate
+        is seeded so that each runs: nothing is left to run on DuckDB alone."""
+        sent = self.estate.built
+        self.assertGreater(len(sent), 100)
+        statements = module_statements()
+        self.assertGreater(len(statements), 100)
+        never = sorted(
+            name for name, text in statements.items() if not any(text in one for one in sent)
+        )
+        self.assertEqual(never, sorted(RUN_BY_A_CASE))
+
+    def test_the_statements_the_estate_was_extended_for_ran(self) -> None:
+        sent = self.estate.built
+        for name, statement in (
+            ("EXPOSURES_CLEAR", bronze_silver.EXPOSURES_CLEAR),
+            ("LAST_RECONCILED", gold_reconciliation.LAST_RECONCILED),
+            ("ANY_STATE", site_rotation.ANY_STATE),
+            ("SOAK_CONFIRM", site_rotation_upkeep.SOAK_CONFIRM),
+            ("SOAK_FREEZE", site_rotation_upkeep.SOAK_FREEZE),
+            ("KEYS_PROPERTY_READ", uc_semantics.KEYS_PROPERTY_READ),
+            ("COMPLIANCE_READ", rotation_posture.COMPLIANCE_READ),
+            ("_DELETE_CATALOG_ITEMS", unity_catalog._DELETE_CATALOG_ITEMS),
+            ("_RECORD_SYNC_RUN", unity_catalog._RECORD_SYNC_RUN),
+            ("REANCHOR_RETIRED", identity_resolution.REANCHOR_RETIRED),
+            ("XREF_MERGE_SINGLETONS", identity_resolution.XREF_MERGE_SINGLETONS),
+            ("HISTORY_APPEND", identity_resolution.HISTORY_APPEND),
+            ("STATUS_MERGE", tombstone.STATUS_MERGE),
+        ):
+            with self.subTest(statement=name):
+                self.assertIn(statement, sent)
+
+    def test_the_engine_reads_each_application_s_rotation_posture(self) -> None:
+        posture = self.estate.posture
+        assert posture is not None
+        self.assertEqual(sorted(posture), [ROTATING_APPLICATION, SETTLED_APPLICATION])
+        self.assertEqual(posture[ROTATING_APPLICATION]["active_sites"], SITES[0])
+        self.assertIn(posture[ROTATING_APPLICATION]["rotation_compliance_status"], ROTATED_STATUSES)
+        self.assertEqual(
+            posture[SETTLED_APPLICATION]["rotation_compliance_status"], "NEVER_ROTATED"
+        )
+        self.assertTrue(all(row["in_rotation_scope"] for row in posture.values()))
+
+    def test_a_table_s_keys_read_back_as_their_fingerprint(self) -> None:
+        self.assertRegex(str(self.estate.keys_fingerprint), r"^[0-9a-f]{64}$")
+
+    def test_an_id_history_never_retired_is_not_re_anchored(self) -> None:
+        self.assertEqual(self.estate.reanchored, [])
+
+    def test_two_entities_that_became_one_leave_a_merge_and_a_redirect(self) -> None:
+        """The CMDB's item named its workload from the second run on."""
+        backend = self.backend
+        merged = backend.select(
+            backend.schemas.silver_canonical,
+            HISTORY_TABLE,
+            ("event_type", "retired_enterprise_id", "surviving_enterprise_id"),
+        )
+        self.assertEqual([row["event_type"] for row in merged], ["MERGE"])
+        retired, kept = merged[0]["retired_enterprise_id"], merged[0]["surviving_enterprise_id"]
+        entities = backend.select(
+            backend.schemas.silver_canonical,
+            CANONICAL_ENTITY_TABLE,
+            ("enterprise_entity_id", "record_status"),
+            "enterprise_entity_id IN (:retired, :kept)",
+            retired=str(retired),
+            kept=str(kept),
+        )
+        self.assertEqual(
+            {row["enterprise_entity_id"]: row["record_status"] for row in entities},
+            {retired: "MERGED", kept: "ACTIVE"},
+        )
+
+
+class ReadModelCases(PublishedCases):
+    """The catalogue and the API's read model, published by their own publishers:
+    their tables, views, typed evidence views and the run metric view."""
+
+    def test_every_view_of_the_read_side_holds_rows_and_answers_every_column(self) -> None:
+        for view in READ_MODEL_VIEWS:
+            with self.subTest(view=view):
+                rows = self.backend.read_whole(self.backend.read_model_schema, view)
+                self.assertGreater(len(rows), 0)
+                self.assertGreater(len(rows[0]), 0)
+
+    def test_the_run_results_are_one_row_a_source_a_run(self) -> None:
+        rows = self.read(
+            read_model.VIEW_RUN_RESULTS,
+            ("run_id", "request_id", "source_id", "extracted", "deletes", "breaker_tripped"),
+        )
+        self.assertEqual(
+            sorted(
+                (r["run_id"], r["source_id"], r["extracted"], r["breaker_tripped"]) for r in rows
+            ),
+            [
+                (run_of(step), source, extracted, tripped)
+                for step in range(STEPS)
+                for source, extracted, tripped in (
+                    ("AWS", str(10 + step), "false"),
+                    ("Azure", "20", "true" if step == 1 else "false"),
+                )
+            ],
+        )
+        self.assertEqual({r["request_id"] for r in rows}, set(REQUESTS))
+
+    def test_the_sync_metric_view_measures_the_runs(self) -> None:
+        backend = self.backend
+        metric = read_model.platform_sync_slo(backend.catalog, backend.read_model_schema)
+        found = self.measures(backend.read_model_schema, metric)
+        self.assertEqual(sorted(found), sorted(m.name for m in metric.measures))
+        for name, value in (
+            ("runs", 4),
+            ("source_runs", 8),
+            ("items_extracted", 126),
+            ("upserts", 24),
+            ("deletes", 6),
+            ("stale_items", 4),
+            ("breaker_trips", 1),
+            ("breaker_trip_rate", 0.125),
+        ):
+            with self.subTest(measure=name):
+                self.assert_number(found[name], value)
+        self.assertEqual(found["latest_run_date"], "2026-11-10")
+        self.assertEqual(len(found), SYNC_MEASURES)
+
+    def test_the_views_of_the_newest_run_show_that_run_alone(self) -> None:
+        enabled = self.read(read_model.VIEW_ENABLED_SOURCES, ("run_id", "source_id"))
+        self.assertEqual({r["run_id"] for r in enabled}, {NEWEST})
+        self.assertEqual(sorted(str(r["source_id"]) for r in enabled), ["AWS", "Azure", "GitHub"])
+        cards = self.read(read_model.VIEW_SCORECARDS, ("run_id", "application"))
+        self.assertEqual(cards, [{"run_id": NEWEST, "application": SCORED_APPLICATION}])
+        failed = self.read(read_model.VIEW_SCORECARD_FINDINGS, ("run_id", "application"))
+        self.assertEqual(failed, [{"run_id": NEWEST, "application": SCORED_APPLICATION}])
+
+    def test_a_failed_push_keeps_the_time_of_the_last_that_succeeded(self) -> None:
+        (environment,) = self.read(
+            read_model.VIEW_ENVIRONMENTS, ("env_id", "label", "drift_status", "last_push_at")
+        )
+        self.assertEqual(
+            (environment["env_id"], environment["label"], environment["drift_status"]),
+            ("1", "production", "drifted"),
+        )
+        self.assertEqual(comparable(environment["last_push_at"]), "2026-11-01T05:00:00")
+
+    def test_a_backup_retention_removed_leaves_the_read_model(self) -> None:
+        rows = self.read(read_model.VIEW_BACKUPS, ("backup_id", "kind", "component_count"))
+        self.assertEqual(
+            sorted((r["backup_id"], r["kind"], r["component_count"]) for r in rows),
+            [(BACKUP_ID, "delta", "20"), ("backup-3", "delta", "30")],
+        )
+
+    def test_the_catalogue_replaces_a_source_s_items_and_counts_them(self) -> None:
+        items = self.read(unity_catalog.VIEW_CATALOG_ITEMS, ("source_id", "item_id", "stale"))
+        self.assertEqual(
+            sorted((r["source_id"], r["item_id"], r["stale"]) for r in items),
+            [
+                ("AWS", "b-1", "false"),
+                ("AWS", "i-1", "false"),
+                ("AWS", "i-2", "false"),
+                ("AWS", STALE_ITEM, "true"),
+                ("Azure", "vm-1", "false"),
+            ],
+        )
+        sources = self.read(
+            unity_catalog.VIEW_SOURCES, ("source_id", "item_count", "stale_count", "ardoq_pending")
+        )
+        self.assertEqual(
+            sorted(tuple(r.values()) for r in sources),
+            [("AWS", "3", "1", "2"), ("Azure", "1", "0", "0")],
+        )
+        # A source whose catalogue is empty in the newest run has no item left
+        # and no row among the sources; the run counted it.
+        self.assertNotIn(EMPTIED_SOURCE, {r["source_id"] for r in items})
+        runs = self.read(
+            unity_catalog.VIEW_SYNC_RUNS, ("run_id", "source_count", "item_count", "stale_count")
+        )
+        self.assertEqual(
+            sorted(tuple(r.values()) for r in runs),
+            [(run_of(STEPS - 2), "1", "1", "0"), (NEWEST, "3", "4", "1")],
+        )
+
+    def test_an_envelope_is_signed_only_when_its_writer_s_key_verifies(self) -> None:
+        rows = self.read(read_model.VIEW_EVIDENCE, ("evidence_id", "category", "signed"))
+        signed = sorted(str(r["category"]) for r in rows if r["signed"] == "true")
+        # One data quality envelope a run, the prelude's too, and one for each move.
+        self.assertEqual(signed, ["canonical_data_quality"] * (STEPS + 1) + ["site_rotation"] * 2)
+        self.assertEqual(len(rows), EVIDENCE)
+
+    def typed(
+        self, view: str, columns: Sequence[str], order: Sequence[str]
+    ) -> List[Tuple[Any, ...]]:
+        rows = self.read(view, columns)
+        return sorted(
+            (tuple(row[column] for column in columns) for row in rows),
+            key=lambda row: tuple(str(row[columns.index(name)]) for name in order),
+        )
+
+    def test_the_policy_and_drift_views_read_each_finding_of_an_envelope(self) -> None:
+        ids = self.estate.envelope_ids
+        policy = self.typed(
+            "v_evidence_policy_violations",
+            ("evidence_id", "rule", "element_id", "risk_id", "elevated_risks"),
+            ("evidence_id", "rule"),
+        )
+        self.assertEqual(
+            sorted(policy, key=str),
+            sorted(
+                [
+                    (ids["ev-pol-1"], "approved-technology", "api-svc", None, "3"),
+                    (ids["ev-pol-1"], "risk-mitigation", None, "RISK-01", "3"),
+                    (ids["ev-pol-2"], "owner-required", "legacy-svc", None, None),
+                ],
+                key=str,
+            ),
+        )
+        controls = self.read(
+            "v_evidence_policy_violations",
+            ("ccc_control_ids", "aigf_control_ids"),
+            "rule = :rule",
+            rule="approved-technology",
+        )
+        self.assertEqual(
+            [
+                (json.loads(str(r["ccc_control_ids"])), json.loads(str(r["aigf_control_ids"])))
+                for r in controls
+            ],
+            [(["CCC.Core.C01"], ["MI-03", "MI-17"])],
+        )
+        drift = self.typed(
+            "v_evidence_drift_findings",
+            ("drift_kind", "element_id", "resource_id"),
+            ("drift_kind", "resource_id"),
+        )
+        self.assertEqual(
+            sorted(drift, key=str),
+            sorted(
+                [
+                    ("configuration", "app-node", None),
+                    ("not_observable", "vm-node", "vm-1"),
+                    ("phantom", "db-node", "orders-db"),
+                    ("resiliency", "db-node", "orders-db"),
+                    ("resiliency", "legacy-db", "legacy-rds"),
+                    ("shadow", None, "i-shadow"),
+                ],
+                key=str,
+            ),
+        )
+
+    def test_the_threat_readiness_and_rotation_views_read_theirs(self) -> None:
+        threat = self.read(
+            "v_evidence_threat_exposures",
+            ("component_id", "provider", "cve_id", "exploitation_state"),
+        )
+        self.assertEqual(
+            [tuple(r.values()) for r in threat], [("comp-1", "GTI", "CVE-2021-44228", "Confirmed")]
+        )
+        readiness = self.read(
+            READINESS_VIEW,
+            (
+                "environment",
+                "workspace_role",
+                "check_kind",
+                "name",
+                "status",
+                "required",
+                "use_cases",
+            ),
+        )
+        self.assertEqual(
+            sorted(
+                (
+                    r["environment"],
+                    r["workspace_role"],
+                    r["check_kind"],
+                    r["name"],
+                    r["status"],
+                    r["required"],
+                    tuple(json.loads(str(r["use_cases"]))),
+                )
+                for r in readiness
+            ),
+            [
+                ("production", "", "report", "Missing One", "missing", "true", ()),
+                ("production", "", "report", "Runtime Drift", "present", "true", ("UC-06",)),
+                ("uat", "oci", "workspace", "OCI", "not_configured", "true", ("UC-06",)),
+            ],
+        )
+        moves = self.read(
+            "v_evidence_site_rotations",
+            ("evidence_id", "signed", "rotation_type", "dog_tag_apm", "from_site", "to_site"),
+        )
+        there, back = self.estate.shelf.ids("site_rotation")
+        self.assertEqual(
+            sorted(tuple(move.values()) for move in moves),
+            [
+                (there, "true", "REGION_FAILOVER", ROTATING_APPLICATION, SITES[0], SITES[1]),
+                (back, "true", "REGION_FAILOVER", ROTATING_APPLICATION, SITES[1], SITES[0]),
+            ],
+        )
+
+    def test_the_data_quality_view_reads_the_sync_s_and_the_canonical_job_s_envelopes(
+        self,
+    ) -> None:
+        ids = self.estate.envelope_ids
+        rows = self.read(
+            "v_evidence_data_quality",
+            (
+                "evidence_id",
+                "category",
+                "source_id",
+                "scored_nodes",
+                "overall_dq_score",
+                "anomaly_code",
+                "exception_count",
+            ),
+            "evidence_id IN (:sync, :canonical)",
+            sync=ids["ev-dq-1"],
+            canonical=ids["ev-dq-2"],
+        )
+        found = [
+            (
+                r["category"],
+                r["source_id"],
+                r["scored_nodes"],
+                comparable(r["overall_dq_score"]),
+                r["anomaly_code"],
+                r["exception_count"],
+            )
+            for r in rows
+        ]
+        self.assertEqual(
+            sorted(found, key=str),
+            sorted(
+                [
+                    ("canonical_data_quality", None, None, None, "MISSING_DOG_TAG", "4"),
+                    ("canonical_data_quality", "ServiceNow", None, comparable("95.6"), None, None),
+                    ("data_quality", "Azure", "1", None, None, None),
+                ],
+                key=str,
+            ),
+        )
+
+
+class ApiAndMcpReadCases(PublishedCases):
+    """Every read the API and the MCP tools make, through their own code, over the
+    views as the publishers created them."""
+
+    data: ClassVar[UnityCatalogData]
+    tools: ClassVar[ToolData]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        read_side, gold = relation_names(cls.estate)
+        client = cls.backend.client
+
+        def execute(sql: str, parameters: Dict[str, str]) -> List[List[Any]]:
+            return client.execute(sql, parameters)
+
+        cls.data = UnityCatalogData(client, read_side, gold)
+        cls.tools = ToolData(gold=GoldViews.over_warehouse(execute, gold))
+
+    def test_the_api_lists_the_sources_with_their_counts(self) -> None:
+        records = {r["id"]: r for r in asyncio.run(self.data.source_records())}
+        self.assertEqual(
+            (records["aws"]["enabled"], records["aws"]["catalog_item_count"]), (True, 3)
+        )
+        self.assertEqual(records["aws"]["stale_item_count"], 1)
+        self.assertTrue(records["github"]["enabled"])
+        self.assertFalse(records["gcp"]["enabled"])
+
+    def test_the_api_pages_a_catalogue_under_every_sort(self) -> None:
+        catalogue = self.data.catalog("aws")
+        assert catalogue is not None
+        read = 0
+        for raw in QUERIES:
+            with self.subTest(query=raw):
+                query = parse_query(QueryParams(raw), CATALOG_SPEC, CODEC, "/catalog")
+                rows = asyncio.run(catalogue.fetch(query))
+                read += len(rows)
+        # A query that filters on a value the catalogue lacks answers no row; the
+        # ones that only sort answer its items.
+        self.assertGreater(read, len(QUERIES))
+
+    def test_the_api_reads_the_runs_the_environments_and_the_backups(self) -> None:
+        first = Query(filters=(), sort=(SortKey("id"),), limit=10)
+
+        async def read() -> Tuple[Any, ...]:
+            return (
+                await self.data.run_results(REQUESTS[1]),
+                await self.data.recent_run_results(10),
+                await self.data.environments(),
+                await self.data.backups("ws-1").fetch(first),
+                await self.data.backup("ws-1", BACKUP_ID),
+            )
+
+        results, recent, environments, backups, backup = asyncio.run(read())
+        self.assertEqual(sorted(r["source_id"] for r in results), ["AWS", "Azure"])
+        self.assertEqual(len(recent), 2 * STEPS)
+        self.assertEqual([e["label"] for e in environments], ["production"])
+        self.assertEqual(len(backups), 2)
+        self.assertEqual(backup["id"], BACKUP_ID)
+
+    def test_the_api_reads_evidence_by_page_by_id_and_by_category(self) -> None:
+        ids = self.estate.envelope_ids
+        first = Query(filters=(), sort=(SortKey("id"),), limit=20)
+        after = Query(filters=(), sort=(SortKey("id", True),), limit=3, after=("x",))
+
+        async def read() -> Tuple[Any, ...]:
+            return (
+                await self.data.evidence().fetch(first),
+                await self.data.evidence().fetch(after),
+                await self.data.evidence_record(ids["ev-thr-1"]),
+                await self.data.latest_evidence("threat_intel"),
+                await self.data.ardoq_readiness(),
+            )
+
+        listed, page_after, record, latest, readiness = asyncio.run(read())
+        self.assertEqual(len(listed), EVIDENCE)
+        # A page is read one row past its limit, to say whether more follow.
+        self.assertEqual(len(page_after), 4)
+        metadata, content = record
+        self.assertEqual(metadata["id"], ids["ev-thr-1"])
+        self.assertEqual(json.loads(content)["category"], "threat_intel")
+        # The newest envelope of a category is decoded: its digest matched.
+        self.assertIsNotNone(latest)
+        self.assertEqual(readiness["evidence_id"], ids["ev-rdy-1"])
+        self.assertEqual(sum(readiness["summary"].values()), 3)
+
+    def test_the_api_reads_the_gold_views_it_serves(self) -> None:
+        first = Query(filters=(), sort=(SortKey("id"),), limit=200)
+        tagged = Query(
+            filters=(Filter("dog_tag_apm", Op.IN, (ROTATING_APPLICATION,)),),
+            sort=(SortKey("id"),),
+            limit=10,
+        )
+
+        async def read() -> Tuple[Any, ...]:
+            return (
+                await self.data.data_quality_exceptions().fetch(first),
+                await self.data.site_rotations().fetch(tagged),
+                await self.data.site_rotation_compliance().fetch(tagged),
+            )
+
+        exceptions, moves, judged = asyncio.run(read())
+        self.assertGreater(len(exceptions), 50)
+        self.assertEqual(sorted(m["to_site"] for m in moves), sorted(SITES))
+        self.assertEqual(len(judged), 1)
+        self.assertIn(judged[0]["rotation_compliance_status"], ROTATED_STATUSES)
+
+    def test_the_mcp_tools_search_and_read_an_entity_with_its_facts(self) -> None:
+        tools = self.tools
+        found: Any = asyncio.run(
+            tools.search_canonical_entities(EntitySearch(name="i-0abc"), CALLER)
+        )
+        (item,) = found["items"]
+        one: Any = asyncio.run(
+            tools.get_canonical_entity(EntityLookup(entity_id=item["id"]), CALLER)
+        )
+        self.assertEqual(one["entity"]["canonical_name"], "i-0abc")
+        self.assertEqual({e["cve_id"] for e in one["exposures"]["items"]}, {"CVE-2026-0001"})
+        risky: Any = asyncio.run(
+            tools.search_canonical_entities(EntitySearch(ai_risk_tier="HIGH"), CALLER)
+        )
+        self.assertEqual([i["canonical_name"] for i in risky["items"]], ["ServiceNow claims"])
+        overdue: Any = asyncio.run(
+            tools.search_canonical_entities(
+                EntitySearch(vr_remediation_status="EXPIRED_DEFERRAL"), CALLER
+            )
+        )
+        self.assertEqual([i["canonical_name"] for i in overdue["items"]], ["ServiceNow deferred"])
+
+    def test_the_mcp_tools_read_rotations_costs_and_data_quality(self) -> None:
+        tools = self.tools
+        moves: Any = asyncio.run(
+            tools.list_app_site_rotations(
+                RotationSearch(dog_tag_apm=ROTATING_APPLICATION, to_site=SITES[1]), CALLER
+            )
+        )
+        self.assertEqual([m["rotation_type"] for m in moves["items"]], ["REGION_FAILOVER"])
+        judged: Any = asyncio.run(
+            tools.get_app_site_rotation_compliance(
+                RotationCompliance(dog_tag_apm=ROTATING_APPLICATION), CALLER
+            )
+        )
+        self.assertEqual(len(judged["items"]), 1)
+        allocation: Any = asyncio.run(
+            tools.get_finops_allocation(FinopsAllocation(fiscal_period="2026-10"), CALLER)
+        )
+        self.assertEqual(
+            sorted((a["allocated"], a["actual_cost"]) for a in allocation["by_currency"]),
+            [(False, "7.0000"), (True, "1000.2500")],
+        )
+        grouped = finops_allocation_statement(sql_dialect.DATABRICKS, "IDENTIFIER(:view)")
+        self.assertEqual(problems(grouped), [])
+        self.assertIn(grouped, self.backend.executed)
+        summary: Any = asyncio.run(tools.get_data_quality_summary(NoArguments(), CALLER))
+        self.assertEqual(set(summary), {"dimension_scores_by_source", "quarantine"})
+        self.assertTrue(summary["quarantine"])
+
+    def test_every_repository_of_the_gold_views_pages(self) -> None:
+        gold = self.tools.gold
+        assert gold is not None
+        for name in (
+            "entities",
+            "entity_summaries",
+            "relationships",
+            "finops",
+            "exposures",
+            "dimension_scores",
+            "quarantine",
+        ):
+            with self.subTest(repository=name):
+                rows = asyncio.run(getattr(gold, name).fetch(page((), 5, (SortKey("id"),))))
+                self.assertGreater(len(rows), 0)
+
+
+def cleansed(document: Mapping[str, Any], **columns: Optional[str]) -> Dict[str, Optional[str]]:
+    return {"attributes_json": json.dumps(document), **columns}
+
+
+class ExpressionCases(PublishedCases):
+    """The expressions the cleanse and survivorship statements are built from,
+    each over rows of its own: what the unit tests evaluate one row at a time on
+    DuckDB, here in one statement on either back end."""
+
+    def test_the_dog_tag_class_and_governance_expressions_read_a_cleansed_row(self) -> None:
+        rows = [
+            cleansed({"extra_fields": {"dog_tag_apm": " apm00001 "}}),
+            cleansed(
+                {
+                    "extra_fields": {
+                        "dog_tag_apm": "APM00002",
+                        "dog_tag_apm_all": ["APM00002", "x", "apm00003"],
+                    }
+                }
+            ),
+            cleansed({"dog_tag_apm": "APM1"}),
+            cleansed({}, csdm_class="Business Application", entity_type="businessapplication"),
+            cleansed(
+                {"depth": 2, "extra_fields": {"ai_risk_tier": " high ", "kind": "OpenAI"}},
+                entity_type="microsoft.cognitiveservices/accounts",
+            ),
+        ]
+        expressions = (
+            dog_tags.primary_sql("aws", dog_tags.APM),
+            dog_tags.all_sql("gcp", dog_tags.APM),
+            dog_tags.primary_sql("aws", dog_tags.TRMP),
+            CSDM_DOMAIN_SQL,
+            csdm_class_sql("servicenow"),
+            classification.class_sql("aws"),
+            ai_governance.ai_runtime_record_sql("azure"),
+        )
+        answered = self.backend.evaluate(expressions, rows)
+        self.assertEqual(len(answered), len(rows))
+        primary = [row[0] for row in answered]
+        self.assertEqual(primary, ["APM00001", "APM00002", None, None, None])
+        every = [json.loads(str(row[1])) for row in answered]
+        self.assertEqual(every, [["APM00001"], ["APM00002", "APM00003"], [], [], []])
+        self.assertEqual([row[2] for row in answered], [None] * len(rows))
+        self.assertEqual(answered[3][3], "Design and Planning")
+        self.assertEqual([row[6] for row in answered], ["false"] * 4 + ["true"])
+        # Every row is of some class: the expression has an answer for any record.
+        self.assertTrue(all(row[5] for row in answered))
+
+
+class StubClient:
+    """A warehouse client that reaches nothing: it keeps what it is sent, fails a
+    statement that names one of ``failing``, as the real client fails one, and is
+    interrupted at a schema of ``interrupted``."""
+
+    def __init__(self, failing: Sequence[str] = (), interrupted: str = "") -> None:
+        self.sent: List[Tuple[str, Dict[str, str]]] = []
+        self.failing = tuple(failing)
+        self.interrupted = interrupted
+        self.closed = False
+
+    def execute(
+        self, statement: str, parameters: Optional[Mapping[str, str]] = None
+    ) -> List[List[Any]]:
+        values = dict(parameters or {})
+        self.sent.append((statement, values))
+        named = statement + " " + " ".join(values.values())
+        if self.interrupted and statement.startswith("DROP") and self.interrupted in named:
+            raise KeyboardInterrupt
+        for text in self.failing:
+            if text in named:
+                logging.getLogger("ardoq_sync.store.sql_warehouse.SqlWarehouseClient").error(
+                    "SQL statement %s ended %s (%s): %s",
+                    "0000",
+                    "FAILED",
+                    "BAD_REQUEST",
+                    "[SCHEMA_ALREADY_EXISTS] it is there. [DIVIDE_BY_ZERO] SQLSTATE: 22012",
+                )
+                raise StatementRefusedError("SQL statement ended FAILED (BAD_REQUEST).")
+        return []
+
+    def close(self) -> None:
+        self.closed = True
+
+    def dropped(self) -> List[str]:
+        return [values["schema"] for statement, values in self.sent if statement.startswith("DROP")]
+
+
+class StubWorkspace:
+    host = "https://workspace.example"
+    credential = None
+
+    def __init__(self) -> None:
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def offline_backend(client: object, workspace: Optional[StubWorkspace] = None) -> WarehouseBackend:
+    """The warehouse back end over ``client``, built with no variable set and no
+    network. ``client`` may be an error, which building the client then raises."""
+
+    def built(*_: object, **__: object) -> object:
+        if isinstance(client, BaseException):
+            raise client
+        return client
+
+    with (
+        patch.object(_sqlbackends, "setting", return_value="cat"),
+        patch.object(
+            _sqlbackends.Workspace, "from_environment", return_value=workspace or StubWorkspace()
+        ),
+        patch.object(
+            _sqlbackends,
+            "SqlWarehouseClient",
+            side_effect=built,
+        ),
+        patch.object(_sqlbackends, "LiveVolume"),
+    ):
+        return WarehouseBackend()
+
+
+class TestTheWarehouseBackEndOffline(unittest.TestCase):
+    """What the warehouse back end does with its schemas and with a refusal, held
+    with a client that reaches nothing."""
+
+    def test_it_creates_its_schemas_and_drops_each_one(self) -> None:
+        client = StubClient()
+        backend = offline_backend(client)
+        backend.open()
+        self.assertEqual(len(backend.created), 7)
+        self.assertEqual(backend.created, backend.all_schemas())
+        backend.close()
+        self.assertEqual(
+            client.dropped(), [f"`cat`.`{schema}`" for schema in backend.all_schemas()]
+        )
+        self.assertTrue(client.closed)
+        self.assertEqual(
+            [statement for statement in backend.executed if statement.startswith("DROP")],
+            ["DROP SCHEMA IF EXISTS IDENTIFIER(:schema) CASCADE"] * 7,
+        )
+
+    def test_a_schema_it_could_not_create_is_another_s_and_is_never_dropped(self) -> None:
+        client = StubClient(failing=("_identity`",))
+        backend = offline_backend(client)
+        with self.assertRaises(StatementRefusedError):
+            backend.open()
+        self.assertEqual(backend.created, backend.all_schemas()[:2])
+        backend.close()
+        self.assertEqual(client.dropped(), [f"`cat`.`{schema}`" for schema in backend.created])
+        self.assertFalse(any("_identity" in name for name in client.dropped()))
+
+    def test_an_interruption_while_dropping_leaves_no_schema_untried_and_is_raised(self) -> None:
+        client = StubClient(interrupted="_cleansed")
+        workspace = StubWorkspace()
+        backend = offline_backend(client, workspace)
+        backend.open()
+        with self.assertRaises(KeyboardInterrupt):
+            backend.close()
+        self.assertEqual(len(client.dropped()), 7)
+        self.assertTrue(client.closed)
+        self.assertTrue(workspace.closed)
+
+    def test_a_schema_that_would_not_drop_is_named_after_every_other_was_tried(self) -> None:
+        client = StubClient()
+        backend = offline_backend(client)
+        backend.open()
+        client.failing = ("_gold`",)
+        with self.assertRaisesRegex(AssertionError, "_gold: StatementRefusedError"):
+            backend.close()
+        self.assertEqual(len(client.dropped()), 7)
+
+    def test_the_workspace_session_is_closed_when_the_client_cannot_be_built(self) -> None:
+        workspace = StubWorkspace()
+        with self.assertRaisesRegex(ValueError, "no client"):
+            offline_backend(ValueError("no client"), workspace)
+        self.assertTrue(workspace.closed)
+
+    def test_a_refusal_is_named_as_the_warehouse_named_it_in_the_client_s_log(self) -> None:
+        backend = offline_backend(StubClient(failing=("n / 0",)))
+        said = backend.refusal("SELECT n / 0 FROM IDENTIFIER(:t)", {"t": "x"})
+        self.assertEqual(said, "SCHEMA_ALREADY_EXISTS DIVIDE_BY_ZERO")
+        with self.assertRaisesRegex(AssertionError, "ran a statement"):
+            backend.refusal("SELECT 1")
+        log = logging.getLogger("ardoq_sync.store.sql_warehouse.SqlWarehouseClient")
+        self.assertEqual([h for h in log.handlers if type(h).__name__ == "_Said"], [])
+
+    def test_the_model_names_a_refusal_and_fails_a_statement_that_ran(self) -> None:
+        backend = published(DUCKDB).backend
+        self.assertTrue(refused_as(backend.refusal("SELECT 1 / 0"), "DIVIDE_BY_ZERO"))
+        with self.assertRaisesRegex(AssertionError, "ran a statement"):
+            backend.refusal("SELECT 1")
+        with self.assertRaises(duckdb.Error):
+            backend.refusal("SELECT nosuchcolumn / 0")
+
+
+class TestTheHarness(unittest.TestCase):
+    """What the harness itself promises, whatever the back end."""
+
+    def test_a_name_that_is_not_a_plain_identifier_never_reaches_a_statement(self) -> None:
+        backend = published(DUCKDB).backend
+        for name in ("a b", "a;DROP", "a`b", "a.b", "", "x" * 129, "a-b", "a'b"):
+            with self.subTest(name=name):
+                with self.assertRaises(ValueError):
+                    checked_identifier(name)
+                with self.assertRaises(ValueError):
+                    backend.select(backend.schemas.gold, VIEW_FINOPS_CURRENT, (name,))
+                with self.assertRaises(ValueError):
+                    backend.count(name, VIEW_FINOPS_CURRENT)
+                with self.assertRaises(ValueError):
+                    backend.count(backend.schemas.gold, name)
+        self.assertEqual(checked_identifier("04_gold_architecture"), "04_gold_architecture")
+
+    def test_a_value_is_bound_and_not_written_into_the_statement(self) -> None:
+        backend = published(DUCKDB).backend
+        hostile = "x' OR '1'='1"
+        rows = backend.select(
+            backend.schemas.gold,
+            VIEW_FINOPS_CURRENT,
+            ("cost_record_id",),
+            "cost_record_id = :wanted",
+            wanted=hostile,
+        )
+        self.assertEqual(rows, [])
+        self.assertEqual(backend.count(backend.schemas.gold, VIEW_FINOPS_CURRENT), 3)
+
+    def test_a_timestamp_is_compared_to_the_millisecond_a_warehouse_answers(self) -> None:
+        self.assertEqual(
+            comparable("2026-11-02T06:00:00.000Z"), comparable("2026-11-02 06:00:00.000006")
+        )
+        self.assertEqual(
+            comparable("2026-11-02T06:00:00.000Z"), comparable("2026-11-02 06:00:00+00:00")
+        )
+        self.assertNotEqual(
+            comparable("2026-11-02T06:00:00.001Z"), comparable("2026-11-02 06:00:00")
+        )
+
+    def test_only_a_number_as_an_engine_writes_one_is_compared_as_a_number(self) -> None:
+        """Python reads '007', ' 7 ' and '1_0' as numbers, and two whole numbers
+        past 2 to the 53rd as one double."""
+        for one, other in (
+            ("007", "7"),
+            (" 7 ", "7"),
+            ("1_0", "10"),
+            ("00e12345", "0e99999"),
+            ("9007199254740993", "9007199254740992"),
+            ("0.0000001", "0.0000004"),
+            ("+7", "7"),
+            ("0x10", "16"),
+            ("inf", "Infinity"),
+            ("nan", "NaN"),
+        ):
+            with self.subTest(one=one, other=other):
+                self.assertNotEqual(comparable(one), comparable(other))
+        for one, other in (
+            ("7", "7.0"),
+            ("1.50", "1.5"),
+            ("1E2", "100"),
+            ("-0.5", "-5e-1"),
+            ("0.30000000000000004", "0.3"),
+            ("77.08571428571427", "77.08571428571428"),
+            ("1e400", "1.0e400"),
+        ):
+            with self.subTest(one=one, other=other):
+                self.assertEqual(comparable(one), comparable(other))
+        self.assertEqual(comparable("9007199254740993"), 9007199254740993)
+
+    def test_a_number_and_a_json_value_are_compared_by_what_they_say(self) -> None:
+        self.assertEqual(comparable("7"), comparable("7.0"))
+        self.assertEqual(comparable('{"a":"x","b":[1,2]}'), comparable('{"b": [1, 2], "a": "x"}'))
+        self.assertNotEqual(comparable("[1,2]"), comparable("[2,1]"))
+        self.assertEqual(comparable("{not json"), "{not json")
+        self.assertIsNone(comparable(None))
+
+    def test_a_measure_is_compared_to_the_scale_a_warehouse_answers_a_quotient(self) -> None:
+        """A warehouse answers a quotient of two decimal sums as a DECIMAL(38,9),
+        rounded half up, where the model answers a double."""
+        for one, other in (
+            ("0.006949615", "0.00694961528915"),
+            ("0.006949616", "0.0069496155"),
+            ("-1.250000", "-1.2500004"),
+            ("24.000000", "24.0"),
+            ("7", "7.0"),
+            (None, None),
+        ):
+            with self.subTest(one=one, other=other):
+                self.assertTrue(same_measure(one, other))
+                self.assertTrue(same_measure(other, one))
+        for one, other in (
+            ("0.006949615", "0.0069496155"),
+            ("0.5", "0.54"),
+            ("2", "2.4"),
+            ("0.0000001", "0.0000004"),
+            ("0.006949615", "6.9496155e-3"),
+            ("0.006949615", None),
+            ("0.006949615", "x.006949615"),
+        ):
+            with self.subTest(one=one, other=other):
+                self.assertFalse(same_measure(one, other))
+                self.assertFalse(same_measure(other, one))
+
+    def test_a_refusal_is_named_by_its_whole_class_and_not_by_a_longer_one(self) -> None:
+        """What each back end's ``refusal`` answers: the model's text begins with
+        the name, and the warehouse's names are those in brackets in its log."""
+        model = "INVALID_ARRAY_INDEX_IN_ELEMENT_AT: the statement reads an array. A SQL warehouse"
+        self.assertTrue(refused_as(model, "INVALID_ARRAY_INDEX_IN_ELEMENT_AT"))
+        self.assertFalse(refused_as(model, "INVALID_ARRAY_INDEX"))
+        warehouse = "UNRESOLVED_COLUMN.WITH_SUGGESTION"
+        self.assertTrue(refused_as(warehouse, "UNRESOLVED_COLUMN"))
+        self.assertTrue(refused_as(warehouse, "UNRESOLVED_COLUMN.WITH_SUGGESTION"))
+        self.assertFalse(refused_as(warehouse, "UNRESOLVED"))
+        self.assertFalse(refused_as("INVALID_LIMIT_LIKE_EXPRESSION_X", "INVALID_LIMIT_LIKE"))
+        self.assertTrue(refused_as("SCHEMA_ALREADY_EXISTS DIVIDE_BY_ZERO", "DIVIDE_BY_ZERO"))
+        self.assertFalse(refused_as("", "DIVIDE_BY_ZERO"))
+
+    def test_rows_that_differ_are_named_and_rows_in_another_order_are_not(self) -> None:
+        one: Rows = [{"a": "1", "b": None}, {"a": "2", "b": "x"}]
+        self.assertEqual(differing_rows(one, list(reversed(one))), "")
+        said = differing_rows(one, one[:1])
+        self.assertIn("2 rows against 1", said)
+        self.assertIn("1 only here", said)
+
+    def test_the_warehouse_classes_are_skipped_without_the_live_variables(self) -> None:
+        skipped = getattr(TestGoldViewOnDatabricks, "__unittest_skip__", False)
+        self.assertEqual(skipped, not have(*LIVE_VARIABLES))
+        self.assertFalse(getattr(TestGoldViewOnDuckDb, "__unittest_skip__", False))
+        self.assertEqual(getattr(TestGoldViewOnDatabricks, "backend_name", None), DATABRICKS)
+        self.assertEqual(getattr(TestGoldViewOnDuckDb, "backend_name", None), DUCKDB)
+
+
+@requires_workspace
+class TestTheWarehouseAnswersAsTheModelDoes(unittest.TestCase):
+    """The warehouse beside the DuckDB model, over the one estate: every view by
+    its rows, every column the model's view has, and every measure. A difference
+    is a fault of the model or its translation, to be corrected there."""
+
+    live: ClassVar[Published]
+    model: ClassVar[Published]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.live = published(DATABRICKS)
+        cls.model = published(DUCKDB)
+
+    def columns(self, schema: str, view: str) -> List[str]:
+        model = self.model.backend
+        assert isinstance(model, DuckDbBackend)
+        return [name for name in model.columns(schema, view) if name not in NOT_COMPARED]
+
+    def assert_same_rows(self, layer: str, views: Sequence[str]) -> None:
+        for view in views:
+            with self.subTest(view=view):
+                live, model = self.live.backend, self.model.backend
+                live_schema = live.schemas.gold if layer == "gold" else live.read_model_schema
+                model_schema = model.schemas.gold if layer == "gold" else model.read_model_schema
+                columns = self.columns(model_schema, view)
+                expected = model.select(model_schema, view, columns)
+                self.assertTrue(expected)
+                answered = live.select(live_schema, view, columns)
+                self.assertEqual(differing_rows(answered, expected), "")
+
+    def test_every_view_the_job_creates_holds_the_model_s_rows(self) -> None:
+        self.assert_same_rows("gold", JOB_VIEWS)
+
+    def test_every_view_of_the_read_side_holds_the_model_s_rows(self) -> None:
+        self.assert_same_rows("read", READ_MODEL_VIEWS)
+
+    def test_every_measure_answers_as_the_model_s_does(self) -> None:
+        live, model = self.live.backend, self.model.backend
+        pairs: List[Tuple[str, str, MetricView, MetricView]] = [
+            (live.schemas.gold, model.schemas.gold, mine, theirs)
+            for (_, mine), (_, theirs) in zip(
+                canonical_metric_views(live.catalog, live.schemas),
+                canonical_metric_views(model.catalog, model.schemas),
+                strict=True,
+            )
+        ]
+        pairs.append(
+            (
+                live.read_model_schema,
+                model.read_model_schema,
+                read_model.platform_sync_slo(live.catalog, live.read_model_schema),
+                read_model.platform_sync_slo(model.catalog, model.read_model_schema),
+            )
+        )
+        compared: List[str] = []
+        for live_schema, model_schema, mine, theirs in pairs:
+            names = [measure.name for measure in mine.measures]
+            answered = live.metric_measures(live_schema, mine, names)
+            expected = model.metric_measures(model_schema, theirs, names)
+            for name in names:
+                with self.subTest(metric_view=mine.name, measure=name):
+                    self.assertTrue(
+                        same_measure(answered[name], expected[name]),
+                        f"{answered[name]!r} against {expected[name]!r}",
+                    )
+                if answered[name] is not None and expected[name] is not None:
+                    compared.append(f"{mine.name}.{name}")
+        # No measure is compared as NULL beside NULL: the estate gives each rows.
+        self.assertEqual(len(compared), CANONICAL_MEASURES + SYNC_MEASURES)
+
+
+TestDeltaRefusalOnDuckDb, TestDeltaRefusalOnDatabricks = on_both_backends(DeltaRefusalCases)
+TestGoldViewOnDuckDb, TestGoldViewOnDatabricks = on_both_backends(GoldViewCases)
+TestEngineStatementOnDuckDb, TestEngineStatementOnDatabricks = on_both_backends(
+    EngineStatementCases
+)
+TestReadModelOnDuckDb, TestReadModelOnDatabricks = on_both_backends(ReadModelCases)
+TestApiAndMcpReadOnDuckDb, TestApiAndMcpReadOnDatabricks = on_both_backends(ApiAndMcpReadCases)
+TestExpressionOnDuckDb, TestExpressionOnDatabricks = on_both_backends(ExpressionCases)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -6,8 +6,7 @@ import unittest
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple, cast
 
-import duckdb
-from _fakewarehouse import eval_cleansed_sql, for_duckdb
+from _fakewarehouse import connect, eval_cleansed_sql, for_duckdb
 
 from ardoq_sync import registries
 from ardoq_sync.canonical import classification as classes
@@ -438,7 +437,7 @@ class TestDiagramClasses(unittest.TestCase):
         self.assertEqual(rows, {"drawing": 0, "estate": 1, "both": 1})
 
     def test_estate_entity_sql_excludes_drawings_library_and_unmerged_aac_metadata(self) -> None:
-        conn = duckdb.connect()
+        conn = connect()
         self.addCleanup(conn.close)
         conn.execute(
             "CREATE TABLE e (id VARCHAR, contributing_sources VARCHAR[], "

@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Mapping, Optional, Set, Tuple, cast
 from unittest import mock
 
 from _fakewarehouse import eval_cleansed_sql
+from _fakewarehouse_state import result_cell
 from test_canonical_ai_governance import AiScenario
 from test_canonical_resolution_scenarios import DEFAULTS, SCHEMAS, START, Records
 from test_canonical_servicenow import ServiceNowScenario, cloud, snow, system
@@ -413,8 +414,14 @@ def batch(hours: float) -> str:
 
 
 def when(hours: float) -> str:
-    """The time of ``batch(hours)`` as the warehouse returns a timestamp."""
+    """The time of ``batch(hours)`` as the stand-in holds a timestamp in a table."""
     return (START + timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def answered(hours: float) -> str:
+    """The time of ``batch(hours)`` as a SQL warehouse answers a timestamp in a
+    result, which is the text the engine reads back and writes into evidence."""
+    return (START + timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
 def application(tag: str = APP, **extra: Any) -> ResourceNode:
@@ -1020,7 +1027,7 @@ class TestRecordedMoves(unittest.TestCase):
             for e in scenario.files.envelopes()
             for s in e["content"]["soak_confirmations"]
         ]
-        self.assertEqual(set(held), {(first["rotation_id"], when(4), 0.0)})
+        self.assertEqual(set(held), {(first["rotation_id"], answered(4), 0.0)})
 
     def test_a_staged_failover_keeps_the_soak_of_its_first_move(self) -> None:
         scenario = RotationScenario()
@@ -2380,8 +2387,8 @@ class TestEnvelope(unittest.TestCase):
                 {
                     "rotation_id": row["rotation_id"],
                     "dog_tag_apm": APP,
-                    "observed_at": when(4),
-                    "last_confirmed_at": when(8),
+                    "observed_at": answered(4),
+                    "last_confirmed_at": answered(8),
                     "soak_duration_hours": 4.0,
                     "soak_batch_count": 2,
                 }
@@ -2873,7 +2880,9 @@ class TestComplianceAndFindings(unittest.TestCase):
                 expected = {
                     "active_sites": row["active_sites"],
                     "active_hosts": row["active_hosts"],
-                    "last_rotation_at": None if rotated is None else str(rotated),
+                    "last_rotation_at": (
+                        None if rotated is None else result_cell(datetime.fromisoformat(rotated))
+                    ),
                     "rotation_compliance_status": row["rotation_compliance_status"],
                     "days_since_last_rotation": row["days_since_last_rotation"],
                     # Whether the view holds the application to an interval,

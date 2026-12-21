@@ -24,12 +24,20 @@ import unittest
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterator, List, Mapping, Optional, Set, Tuple, cast
+from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Set, Tuple, cast
 
 import duckdb
 import sqlglot
 import yaml
-from _fakewarehouse import SPARK_MACROS, DeltaRefusal, StatefulWarehouse, for_duckdb
+from _fakewarehouse import (
+    DeltaRefusal,
+    StatefulWarehouse,
+    connect,
+    duckdb_only_forms,
+    for_duckdb,
+    is_unsafe_array_read,
+    number_as_text_keys,
+)
 from sqlglot import exp
 from sqlglot.errors import ParseError, TokenError
 from starlette.datastructures import QueryParams
@@ -160,19 +168,42 @@ def problems(sql: str) -> List[str]:
         - DATABRICKS_FUNCTIONS
     )
     found.extend(f"function {name!r} is not one Databricks is known to have" for name in unknown)
+    parsed = [tree for tree in trees if tree is not None]
+    found.extend(unsafe_array_reads(parsed))
+    found.extend(duckdb_only_forms(text, parsed))
+    found.extend(number_as_text_keys(parsed))
     return found
+
+
+def unsafe_array_reads(trees: Iterable[exp.Expr]) -> List[str]:
+    """Each read of an element with ``[n]`` or ``element_at``. A SQL warehouse fails
+    the statement when the index is past the array's end; ``get`` and
+    ``try_element_at`` answer NULL. A map read by a text key is not one."""
+    return [
+        f"{node.sql('databricks')!r} fails past the end of an array: use get or try_element_at"
+        for tree in trees
+        for node in tree.find_all(exp.Bracket)
+        if is_unsafe_array_read(node)
+    ]
 
 
 def expression_problems(text: str) -> List[str]:
     try:
         tokens = sqlglot.tokenize(text, read="databricks")
-        sqlglot.parse_one(text, read="databricks")
+        tree = sqlglot.parse_one(text, read="databricks")
     except (ParseError, TokenError) as error:
         return [f"{text!r}: {str(error).splitlines()[0]}"]
     return [
         f"{text!r}: unquoted identifier {t.text!r} begins with a digit"
         for t in tokens
         if t.token_type.name == "VAR" and t.text[:1].isdigit()
+    ] + [
+        f"{text!r}: {problem}"
+        for problem in (
+            *unsafe_array_reads([tree]),
+            *duckdb_only_forms(text, [tree]),
+            *number_as_text_keys([tree]),
+        )
     ]
 
 
@@ -232,9 +263,61 @@ class TestTheCheck(unittest.TestCase):
             "SELECT 1 FROM t WHERE x IN (SELECT y FROM u",
             "SELECT list_has_any(a, b) FROM t",
             "SELECT epoch_ms(1) FROM t",
+            "SELECT split(a, ',')[0] FROM t",
+            "SELECT element_at(a, 1) FROM t",
+            "SELECT a[n] FROM t",
+            "SELECT 1 FROM t WHERE element_at(split(a, ','), -1) = 'x'",
         ):
             with self.subTest(sql=sql):
                 self.assertNotEqual(problems(sql), [])
+
+    def test_it_refuses_what_only_duckdb_takes(self) -> None:
+        """Each of these a SQL warehouse refused on 2026-12-20, by the name given;
+        sqlglot reads every one under its Databricks dialect and DuckDB runs it."""
+        for sql, named in (
+            ("SELECT * EXCLUDE (a) FROM t", "PARSE_SYNTAX_ERROR"),
+            ("SELECT CAST(1 AS HUGEINT)", "UNSUPPORTED_DATATYPE"),
+            ("SELECT [1, 2, 3]", "PARSE_SYNTAX_ERROR"),
+            ("INSERT OR REPLACE INTO t VALUES ('a', 9)", "PARSE_SYNTAX_ERROR"),
+            ("SELECT * FROM t USING SAMPLE 1", "PARSE_SYNTAX_ERROR"),
+            ("PIVOT t ON source USING sum(n)", "PARSE_SYNTAX_ERROR"),
+            ("SELECT * FROM read_csv('/tmp/x.csv')", "UNRESOLVABLE_TABLE_VALUED_FUNCTION"),
+            ("SELECT list(n) FROM t", "UNRESOLVED_ROUTINE"),
+            ("SELECT $1", "PARSE_SYNTAX_ERROR"),
+            ("SELECT n FROM t ORDER BY n LIMIT :n", "INVALID_LIMIT_LIKE_EXPRESSION"),
+            ("SELECT n FROM t ORDER BY n LIMIT 1 OFFSET :n", "INVALID_LIMIT_LIKE_EXPRESSION"),
+        ):
+            with self.subTest(sql=sql):
+                found = problems(sql)
+                self.assertEqual(len(found), 1, found)
+                self.assertIn(named, found[0])
+        for sql in ("SELECT a['0'] FROM t", "SELECT element_at(a, '1') FROM t"):
+            with self.subTest(sql=sql):
+                self.assertIn("no text index", " ".join(problems(sql)))
+        yaml_text = "version: 1.1\nsource: c.s.t\nmeasures:\n- name: m\n  expr: sum(a['0'])\n"
+        self.assertIn(
+            "no text index",
+            " ".join(
+                problems(
+                    "CREATE VIEW IF NOT EXISTS IDENTIFIER(:view) WITH METRICS LANGUAGE YAML "
+                    f"AS $$\n{yaml_text}$$"
+                )
+            ),
+        )
+
+    def test_it_takes_the_databricks_form_beside_each_duckdb_one(self) -> None:
+        for sql in (
+            "SELECT * EXCEPT (a) FROM t",
+            "SELECT array(1, 2, 3)",
+            "SELECT * FROM t TABLESAMPLE (10 PERCENT)",
+            "SELECT * FROM t PIVOT (sum(n) FOR source IN ('a', 'b'))",
+            "SELECT collect_list(n) FROM t",
+            "SELECT n FROM t ORDER BY n LIMIT CAST(:n AS INT)",
+            "SELECT n FROM t ORDER BY n LIMIT 5 OFFSET 2",
+            "SELECT get_json_object(j, '$.a[0]'), '$1', '[1, 2]', m['a1'] FROM t",
+        ):
+            with self.subTest(sql=sql):
+                self.assertEqual(problems(sql), [])
 
     def test_it_accepts_the_databricks_shapes_the_engine_uses(self) -> None:
         for sql in (
@@ -245,14 +328,17 @@ class TestTheCheck(unittest.TestCase):
             "WHEN MATCHED THEN DELETE",
             "SELECT try_cast(a AS INT), get_json_object(j, '$.x') FROM IDENTIFIER(:t)",
             "SHOW TBLPROPERTIES IDENTIFIER(:table) ('delta.enableChangeDataFeed')",
+            "SELECT get(split(a, ','), 0), try_element_at(b, 1), try_element_at(m, k) FROM t",
+            "SELECT m['key'], element_at(m, 'key') FROM t",
         ):
             with self.subTest(sql=sql):
                 self.assertEqual(problems(sql), [])
 
 
 class TestTheTestWarehouseRefusesWhatDeltaRefuses(unittest.TestCase):
-    """DuckDB runs statements Delta refuses; the test warehouse refuses them too, so
-    a statement that passes here is one a SQL warehouse takes."""
+    """DuckDB runs statements a SQL warehouse refuses, and answers some otherwise.
+    The test warehouse refuses and answers as the warehouse did, in the cases held
+    here; a case nobody has held is not shown by passing on it (ADR 0058)."""
 
     TABLE = "`c`.`s`.`t`"
 
@@ -306,6 +392,33 @@ class TestTheTestWarehouseRefusesWhatDeltaRefuses(unittest.TestCase):
         )
         self.assertEqual(self.rows(), [("b", 2)])
 
+    def test_a_merge_whose_conditions_leave_one_match_is_taken(self) -> None:
+        """When every WHEN MATCHED clause has a condition, a source row matches
+        only where one holds. A SQL warehouse took the first two of these and
+        refused the others on 2026-12-20."""
+        source = "(SELECT 'b' AS source, 7 AS n UNION ALL SELECT 'b' AS source, 8 AS n) s"
+        merge = f"MERGE INTO IDENTIFIER(:table) t USING {source} ON t.source = s.source "  # noqa: S608
+        self.run_sql(merge + "WHEN MATCHED AND s.n = 8 THEN UPDATE SET n = s.n")
+        self.assertEqual(self.rows(), [("a", 1), ("b", 8)])
+        self.run_sql(
+            merge + "WHEN MATCHED AND s.n = 7 THEN UPDATE SET n = s.n "
+            "WHEN MATCHED AND s.n = 99 THEN DELETE"
+        )
+        self.assertEqual(self.rows(), [("a", 1), ("b", 7)])
+        for clauses in (
+            "WHEN MATCHED AND s.n = 8 THEN UPDATE SET n = s.n "
+            "WHEN MATCHED AND s.n = 7 THEN UPDATE SET n = 70",
+            "WHEN MATCHED AND s.n = 8 THEN UPDATE SET n = s.n WHEN MATCHED THEN UPDATE SET n = 0",
+            "WHEN MATCHED AND s.n > 1 THEN UPDATE SET n = s.n",
+            "WHEN MATCHED AND s.n > 1 THEN DELETE",
+        ):
+            with (
+                self.subTest(clauses=clauses),
+                self.assertRaisesRegex(DeltaRefusal, "MULTIPLE_SOURCE_ROW_MATCHING_TARGET_ROW"),
+            ):
+                self.run_sql(merge + clauses)
+        self.assertEqual(self.rows(), [("a", 1), ("b", 7)])
+
     def test_a_subquery_inside_a_subquery_in_a_condition(self) -> None:
         nested = (
             "source IN (SELECT source FROM IDENTIFIER(:table) WHERE n > "
@@ -318,7 +431,10 @@ class TestTheTestWarehouseRefusesWhatDeltaRefuses(unittest.TestCase):
             "MERGE INTO IDENTIFIER(:table) t USING (SELECT 'a' AS source) s "
             f"ON t.source = s.source AND t.{nested} WHEN MATCHED THEN DELETE",
         ):
-            with self.subTest(statement=statement), self.assertRaises(DeltaRefusal):
+            with (
+                self.subTest(statement=statement),
+                self.assertRaisesRegex(DeltaRefusal, "DELTA_UNSUPPORTED_SUBQUERY"),
+            ):
                 self.run_sql(statement)
         self.assertEqual(self.rows(), [("a", 1), ("b", 2)])
         deleted = self.run_sql(
@@ -326,6 +442,337 @@ class TestTheTestWarehouseRefusesWhatDeltaRefuses(unittest.TestCase):
         )
         self.assertEqual(affected_rows(deleted), 1)
         self.assertEqual(self.rows(), [("a", 1)])
+
+    def assert_refused(self, statement: str, named: str, **params: str) -> None:
+        with self.subTest(statement=statement):
+            with self.assertRaises(DeltaRefusal) as refused:
+                self.run_sql(statement, **params)
+            self.assertTrue(str(refused.exception).startswith(f"{named}: "), refused.exception)
+
+    def test_an_array_read_past_its_end(self) -> None:
+        """A SQL warehouse fails ``[n]`` and ``element_at`` outside the array, each
+        by a name of its own; DuckDB answers NULL. ``get`` and ``try_element_at``
+        answer NULL on both."""
+        for statement in (
+            "SELECT array(10, 20)[2]",
+            "SELECT array(10, 20)[-1]",
+            "SELECT split(source, ',')[n] FROM IDENTIFIER(:table)",  # noqa: S608
+            "SELECT array(array(1))[0][1]",
+            "SELECT 6 / array(1, 2)[2]",
+        ):
+            self.assert_refused(statement, "INVALID_ARRAY_INDEX")
+        for statement in (
+            "SELECT element_at(array(10, 20), 3)",
+            "SELECT element_at(array(10, 20), -3)",
+            "SELECT 1 FROM IDENTIFIER(:table) WHERE element_at(split(source, ','), 2) = 'x'",  # noqa: S608
+        ):
+            self.assert_refused(statement, "INVALID_ARRAY_INDEX_IN_ELEMENT_AT")
+        self.assert_refused("SELECT element_at(array(10, 20), 0)", "INVALID_INDEX_OF_ZERO")
+        inside = (
+            "SELECT array(10, 20)[0], array(10, 20)[1], element_at(array(10, 20), 1), "
+            "element_at(array(10, 20), -1), array(array(1, 7))[0][1], "
+            "split('a,b', ',')[1], CAST(NULL AS ARRAY<INT>)[4]"
+        )
+        self.assertEqual(self.run_sql(inside), [["10", "20", "10", "20", "7", "b", None]])
+        tolerant = (
+            "SELECT get(array(10, 20), 2), try_element_at(array(10, 20), 3), "
+            "get(array(10, 20), 1), try_element_at(array(10, 20), 2)"
+        )
+        self.assertEqual(self.run_sql(tolerant), [[None, None, "20", "20"]])
+
+    def test_a_map_is_read_by_its_key_and_an_array_by_no_text(self) -> None:
+        """A map has no end: a key it does not hold answers NULL, and a key that is
+        a number is a key, not a position. An array read by text is refused in
+        every form, ``try_element_at`` included."""
+        maps = (
+            "SELECT map('k', 1)['k'], element_at(map('k', 1), 'k'), map('k', 1)['z'], "
+            "try_element_at(map('k', 1), 'z'), element_at(map(1, 'one'), 1), "
+            "map(1, 'one')[1], map(1, 'one')[2], element_at(map(1, 'one'), 2), "
+            "map(0, 'zero')[0]"
+        )
+        self.assertEqual(
+            self.run_sql(maps), [["1", "1", None, None, "one", "one", None, None, "zero"]]
+        )
+        for statement in (
+            "SELECT array(10, 20)['1']",
+            "SELECT array(10, 20)['5']",
+            "SELECT element_at(array(10, 20), '1')",
+            "SELECT try_element_at(array(10, 20), '1')",
+        ):
+            self.assert_refused(statement, "DATATYPE_MISMATCH.UNEXPECTED_INPUT_TYPE")
+        # An index that is a column of text does not bind in DuckDB either.
+        with self.assertRaises(duckdb.BinderException):
+            self.run_sql("SELECT split(source, ',')[source] FROM IDENTIFIER(:table)")  # noqa: S608
+
+    def test_a_division_by_zero(self) -> None:
+        """A SQL warehouse runs in ANSI mode and fails a division, an integer
+        division or a remainder by zero; DuckDB answers NULL. ``try_divide`` is the
+        division that answers NULL on both."""
+        for statement in (
+            "SELECT n / (n - n) FROM IDENTIFIER(:table)",  # noqa: S608
+            "SELECT sum(n) / (count(*) - count(*)) FROM IDENTIFIER(:table)",  # noqa: S608
+            "SELECT 1.5 / 0",
+            "SELECT n DIV (n - n) FROM IDENTIFIER(:table)",  # noqa: S608
+        ):
+            self.assert_refused(statement, "DIVIDE_BY_ZERO")
+        for statement in (
+            "SELECT n % (n - n) FROM IDENTIFIER(:table)",  # noqa: S608
+            "SELECT mod(n, 0) FROM IDENTIFIER(:table)",  # noqa: S608
+        ):
+            self.assert_refused(statement, "REMAINDER_BY_ZERO")
+        self.assertEqual(self.run_sql("SELECT n / n FROM IDENTIFIER(:table)"), [["1.0"], ["1.0"]])  # noqa: S608
+        self.assertEqual(
+            self.run_sql("SELECT try_divide(n, n - n) FROM IDENTIFIER(:table)"),  # noqa: S608
+            [[None], [None]],
+        )
+        self.assertEqual(
+            self.run_sql("SELECT n % 2, n DIV 2 FROM IDENTIFIER(:table) ORDER BY n"),  # noqa: S608
+            [["1", "0"], ["0", "1"]],
+        )
+
+    def test_another_error_in_a_statement_that_divides_is_not_called_a_division(self) -> None:
+        """DuckDB quotes the statement in the errors of its binder and its catalog,
+        and the translated statement holds the names of the refusals."""
+        for statement in (
+            "SELECT nosuchcolumn / 2 FROM IDENTIFIER(:table)",  # noqa: S608
+            "SELECT n / 2 FROM `c`.`s`.`nosuchtable`",
+            "SELECT nosuchfunction(n) / 2 FROM IDENTIFIER(:table)",  # noqa: S608
+            "SELECT split(source, ',')[0], nosuchcolumn FROM IDENTIFIER(:table)",  # noqa: S608
+            "SELECT 'DIVIDE_BY_ZERO' AS label, nosuchcolumn FROM IDENTIFIER(:table)",  # noqa: S608
+            "SELECT CAST(nosuchcolumn AS INT) % 2 FROM IDENTIFIER(:table)",  # noqa: S608
+        ):
+            with self.subTest(statement=statement):
+                with self.assertRaises(duckdb.Error) as raised:
+                    self.run_sql(statement)
+                self.assertNotIsInstance(raised.exception, duckdb.InvalidInputException)
+
+    def test_a_cast_is_made_as_a_warehouse_makes_it(self) -> None:
+        """A fraction cast to a whole number is cut where DuckDB rounds it. Text is
+        a whole number only as digits under a sign and a date only in ISO form:
+        CAST refuses other text and try_cast answers NULL, where DuckDB reads
+        '1.5' as 2 and '2026/11/02' as a date."""
+        self.assertEqual(
+            self.run_sql(
+                "SELECT CAST(1.5 AS INT), CAST(-1.5 AS INT), CAST(1.7 AS BIGINT), "
+                "CAST(CAST(2.5 AS DOUBLE) AS INT), CAST(1.9 AS SMALLINT), CAST(true AS INT), "
+                "CAST(' 7 ' AS INT), CAST('+7' AS BIGINT), CAST(n AS INT), CAST(NULL AS INT) "
+                "FROM IDENTIFIER(:table) WHERE source = 'a'"  # noqa: S608
+            ),
+            [["1", "-1", "1", "2", "1", "1", "7", "7", "1", None]],
+        )
+        self.assertEqual(
+            self.run_sql(
+                "SELECT try_cast('1.5' AS INT), try_cast('x' AS INT), try_cast('1e3' AS INT), "
+                "try_cast('7.0' AS BIGINT), try_cast('' AS INT), try_cast('1_000' AS INT), "
+                "try_cast('true' AS INT), try_cast('1.5' AS DOUBLE), "
+                "try_cast('1.5' AS DECIMAL(10, 0))"
+            ),
+            [[None, None, None, None, None, None, None, "1.5", "2"]],
+        )
+        self.assertEqual(
+            self.run_sql(
+                "SELECT try_cast('2026/11/02' AS DATE), try_to_date('2026/11/02'), "
+                "try_to_timestamp('2026/11/02'), try_cast('2026' AS DATE), "
+                "try_cast('2026-11' AS DATE), try_cast('2026-11-2' AS DATE), "
+                "try_cast(' 2026-11-02 ' AS DATE), CAST('2026-11-02T23:30:00-05:00' AS DATE), "
+                "try_cast('2026-11' AS TIMESTAMP)"
+            ),
+            [
+                [
+                    None,
+                    None,
+                    None,
+                    "2026-01-01",
+                    "2026-11-01",
+                    "2026-11-02",
+                    "2026-11-02",
+                    "2026-11-02",
+                    "2026-11-01T00:00:00.000Z",
+                ]
+            ],
+        )
+        for statement in (
+            "SELECT CAST('1.5' AS INT)",
+            "SELECT CAST(:text AS BIGINT)",
+            "SELECT CAST('2026/11/02' AS DATE)",
+            "SELECT to_date('2026/11/02')",
+            "SELECT CAST('2026-11-02xyz' AS DATE)",
+            "SELECT CAST('2026/11/02 06:00:00' AS TIMESTAMP)",
+            "SELECT to_timestamp('02.11.2026')",
+        ):
+            self.assert_refused(statement, "CAST_INVALID_INPUT", text="1.5")
+
+    def test_text_that_names_an_offset_is_the_instant_it_names(self) -> None:
+        """A SQL warehouse's session is in UTC and a timestamp is an instant;
+        DuckDB reads the same text and drops the offset."""
+        self.assertEqual(
+            self.run_sql(
+                "SELECT CAST('2026-11-02T06:00:00+02:00' AS TIMESTAMP), "
+                "to_timestamp('2026-11-02T06:00:00+02:00'), "
+                "try_to_timestamp('2026-11-02T06:00:00+02:00'), "
+                "try_cast('2026-11-02T06:00:00-05:00' AS TIMESTAMP), "
+                "CAST('2026-11-02T06:00:00Z' AS TIMESTAMP), "
+                "CAST('2026-11-02 06:00:00' AS TIMESTAMP), CAST('2026-11-02' AS TIMESTAMP)"
+            ),
+            [
+                [
+                    "2026-11-02T04:00:00.000Z",
+                    "2026-11-02T04:00:00.000Z",
+                    "2026-11-02T04:00:00.000Z",
+                    "2026-11-02T11:00:00.000Z",
+                    "2026-11-02T06:00:00.000Z",
+                    "2026-11-02T06:00:00.000Z",
+                    "2026-11-02T00:00:00.000Z",
+                ]
+            ],
+        )
+
+    def test_a_timestamp_is_answered_as_a_warehouse_writes_one(self) -> None:
+        """In UTC, to the millisecond with what is finer cut off, and with a
+        ``Z``, as a SQL warehouse wrote each on 2026-12-20; a date as its day."""
+        self.assertEqual(
+            self.run_sql(
+                "SELECT CAST('2026-11-02 06:00:00.123987' AS TIMESTAMP), "
+                "CAST('2026-11-02 06:00:00.000999' AS TIMESTAMP), "
+                "CAST('2026-11-02 06:00:00' AS TIMESTAMP), CAST('2026-11-02' AS DATE)"
+            ),
+            [
+                [
+                    "2026-11-02T06:00:00.123Z",
+                    "2026-11-02T06:00:00.000Z",
+                    "2026-11-02T06:00:00.000Z",
+                    "2026-11-02",
+                ]
+            ],
+        )
+
+    def test_a_slice_counts_from_one(self) -> None:
+        self.assertEqual(
+            self.run_sql(
+                "SELECT slice(array(1, 2, 3), 1, 2), slice(array(1, 2, 3), -2, 2), "
+                "slice(array(1, 2, 3), 2, 9), slice(array(1, 2, 3), 1, 0), "
+                "slice(array(1, 2, 3), 5, 1)"
+            ),
+            [["[1,2]", "[2,3]", "[2,3]", "[]", "[]"]],
+        )
+        self.assert_refused("SELECT slice(array(1, 2, 3), 0, 1)", "INVALID_PARAMETER_VALUE.START")
+        self.assert_refused(
+            "SELECT slice(array(1, 2, 3), CAST(n AS INT) - 1, 1) FROM IDENTIFIER(:table) "  # noqa: S608
+            "WHERE source = 'a'",
+            "INVALID_PARAMETER_VALUE.START",
+        )
+        self.assert_refused("SELECT slice(array(1, 2, 3), 1, -1)", "INVALID_PARAMETER_VALUE.LENGTH")
+
+    def test_a_where_that_names_a_column_of_the_select_list(self) -> None:
+        """DuckDB resolves a name in WHERE against the select list when FROM has no
+        such column; a SQL warehouse does not."""
+        for statement in (
+            "SELECT n AS x FROM IDENTIFIER(:table) WHERE x = 1",  # noqa: S608
+            "SELECT count(*) FROM (SELECT n + 1 AS m FROM IDENTIFIER(:table) WHERE m > 1) s",  # noqa: S608
+            "INSERT INTO IDENTIFIER(:table) SELECT source, n + 1 AS m FROM IDENTIFIER(:table) "  # noqa: S608
+            "WHERE m > 5",
+            "DELETE FROM IDENTIFIER(:table) WHERE n IN "  # noqa: S608
+            "(SELECT n * 2 AS twice FROM IDENTIFIER(:table) WHERE twice = 2)",
+        ):
+            self.assert_refused(statement, "UNRESOLVED_COLUMN.WITH_SUGGESTION")
+        self.assertEqual(self.rows(), [("a", 1), ("b", 2)])
+        taken = self.run_sql(
+            "SELECT upper(source) AS source, n AS x, n + 1 AS y FROM IDENTIFIER(:table) "  # noqa: S608
+            "WHERE source = 'a' AND n = 1"
+        )
+        self.assertEqual(taken, [["A", "1", "2"]])
+        # Where a warehouse does take a name of the select list.
+        grouped = self.run_sql(
+            "SELECT source AS s2, sum(n) AS total FROM IDENTIFIER(:table) GROUP BY s2 "  # noqa: S608
+            "HAVING total > 1 ORDER BY total"
+        )
+        self.assertEqual(grouped, [["b", "2"]])
+        with self.assertRaisesRegex(DeltaRefusal, "UNRESOLVED_COLUMN"):
+            self.warehouse.execute(
+                "CREATE VIEW IF NOT EXISTS IDENTIFIER(:view) AS "
+                "SELECT n AS x FROM `c`.`s`.`t` WHERE x = 1",
+                {"view": "`c`.`s`.`v`"},
+            )
+
+    def test_a_limit_given_as_a_parameter(self) -> None:
+        """A parameter is text, and a SQL warehouse takes no text for a LIMIT."""
+        ordered = "SELECT n FROM IDENTIFIER(:table) ORDER BY n "  # noqa: S608
+        self.assert_refused(ordered + "LIMIT :n", "INVALID_LIMIT_LIKE_EXPRESSION.DATA_TYPE", n="1")
+        self.assert_refused(
+            ordered + "LIMIT 1 OFFSET :n", "INVALID_LIMIT_LIKE_EXPRESSION.DATA_TYPE", n="1"
+        )
+        self.assertEqual(self.run_sql(ordered + "LIMIT CAST(:n AS INT)", n="1"), [["1"]])
+
+    def test_what_only_duckdb_takes(self) -> None:
+        for statement, named in (
+            ("SELECT * EXCLUDE (source) FROM IDENTIFIER(:table)", "PARSE_SYNTAX_ERROR"),  # noqa: S608
+            ("SELECT CAST(1 AS HUGEINT)", "UNSUPPORTED_DATATYPE"),
+            ("SELECT [1, 2, 3]", "PARSE_SYNTAX_ERROR"),
+            ("INSERT OR REPLACE INTO IDENTIFIER(:table) VALUES ('a', 9)", "PARSE_SYNTAX_ERROR"),
+            ("SELECT * FROM IDENTIFIER(:table) USING SAMPLE 1", "PARSE_SYNTAX_ERROR"),  # noqa: S608
+            ("PIVOT IDENTIFIER(:table) ON source USING sum(n)", "PARSE_SYNTAX_ERROR"),
+            ("SELECT * FROM read_csv('/tmp/x.csv')", "UNRESOLVABLE_TABLE_VALUED_FUNCTION"),
+            ("SELECT list(n) FROM IDENTIFIER(:table)", "UNRESOLVED_ROUTINE"),  # noqa: S608
+            ("SELECT $1", "PARSE_SYNTAX_ERROR"),
+        ):
+            self.assert_refused(statement, named)
+        self.assertEqual(self.rows(), [("a", 1), ("b", 2)])
+        self.assertEqual(
+            self.run_sql("SELECT * EXCEPT (source) FROM IDENTIFIER(:table) ORDER BY n"),  # noqa: S608
+            [["1"], ["2"]],
+        )
+
+    def test_an_identifier_that_is_more_than_a_name(self) -> None:
+        """IDENTIFIER() takes a name; the model writes the value into the statement
+        DuckDB runs, so it refuses what a name cannot be."""
+        select = "SELECT n FROM IDENTIFIER(:table) ORDER BY n"  # noqa: S608
+        for value in (
+            f"{self.TABLE} WHERE 1 = 0",
+            "(SELECT 99 AS n)",
+            f"{self.TABLE}; DROP TABLE x",
+            f"{self.TABLE} --",
+            "",
+        ):
+            with self.subTest(value=value):
+                with self.assertRaises(DeltaRefusal) as refused:
+                    self.warehouse.execute(select, {"table": value})
+                self.assertTrue(str(refused.exception).startswith("PARSE_SYNTAX_ERROR: "))
+        with self.assertRaisesRegex(DeltaRefusal, "^IDENTIFIER_TOO_MANY_NAME_PARTS: "):
+            self.warehouse.execute(select, {"table": "a.b.c.d"})
+        for value in (self.TABLE, "c.s.t"):
+            with self.subTest(value=value):
+                self.assertEqual(self.warehouse.execute(select, {"table": value}), [["1"], ["2"]])
+
+    def test_a_fraction_stored_in_a_whole_number_column(self) -> None:
+        """A SQL warehouse cuts the fraction, storing 1 for 1.7, and DuckDB rounds
+        it to 2. The model refuses the statement, which is to cast the value."""
+        for statement in (
+            "INSERT INTO IDENTIFIER(:table) VALUES ('c', 1.7)",
+            "INSERT INTO IDENTIFIER(:table) SELECT 'c', n / 2 FROM IDENTIFIER(:table)",  # noqa: S608
+            "INSERT INTO IDENTIFIER(:table) (n, source) SELECT 0.5, 'c'",
+            "INSERT INTO IDENTIFIER(:table) BY NAME SELECT CAST(0.5 AS DOUBLE) AS n, 'c' AS source",
+            "UPDATE IDENTIFIER(:table) SET n = n + 0.9 WHERE source = 'a'",  # noqa: S608
+            "MERGE INTO IDENTIFIER(:table) t USING (SELECT 'a' AS source, 2.9 AS n) s "
+            "ON t.source = s.source WHEN MATCHED THEN UPDATE SET n = s.n",
+            "MERGE INTO IDENTIFIER(:table) t USING (SELECT 'z' AS source, 2.9 AS n) s "
+            "ON t.source = s.source WHEN NOT MATCHED THEN INSERT (source, n) "
+            "VALUES (s.source, s.n)",
+            "MERGE INTO IDENTIFIER(:table) t USING (SELECT 'z' AS source, 2.9 AS n) s "
+            "ON t.source = s.source WHEN NOT MATCHED THEN INSERT *",
+        ):
+            with (
+                self.subTest(statement=statement),
+                self.assertRaisesRegex(DeltaRefusal, "whole-number column n"),
+            ):
+                self.run_sql(statement)
+        self.assertEqual(self.rows(), [("a", 1), ("b", 2)])
+        self.run_sql("INSERT INTO IDENTIFIER(:table) VALUES ('c', CAST(1.7 AS BIGINT))")
+        self.run_sql("UPDATE IDENTIFIER(:table) SET n = CAST(n + 0.9 AS BIGINT) WHERE source = 'a'")  # noqa: S608
+        self.run_sql(
+            "MERGE INTO IDENTIFIER(:table) t USING (SELECT 'b' AS source, 5 AS n) s "
+            "ON t.source = s.source WHEN MATCHED THEN UPDATE SET n = s.n"
+        )
+        self.assertEqual(self.rows(), [("a", 1), ("b", 5), ("c", 1)])
 
 
 class TestModuleStatements(DialectTestCase):
@@ -585,9 +1032,7 @@ def rotation_ledger() -> SiteRotationLedger:
 def connection_with_views() -> "duckdb.DuckDBPyConnection":
     """A DuckDB database holding every canonical table, created from the engine's
     statements, and every Gold and data quality view, created from its bodies."""
-    connection = duckdb.connect()
-    for macro in SPARK_MACROS:
-        connection.execute(f"CREATE MACRO {macro}")
+    connection = connect()
     for name, statement in _canonical_tables().items():
         # The comment and table properties are Databricks's own.
         ddl = re.sub(r"\) COMMENT '.*$", ")", statement, flags=re.S)
@@ -600,6 +1045,174 @@ def connection_with_views() -> "duckdb.DuckDBPyConnection":
     for name, body in views:
         connection.execute(f'CREATE VIEW "{SCHEMAS.gold}__{name}" AS {for_duckdb(body)}')
     return connection
+
+
+def sample_envelopes() -> List[Tuple[str, str, str, Dict[str, Any]]]:
+    """An envelope of each category the evidence views read, as its writer builds
+    it, with one written before ADR 0029 and one before ADR 0030: the evidence ID,
+    the category, the source and the content."""
+    # 1. PolicyReport.to_dict() (with "location") + pre-ADR-0029 without cccControlIds
+    policy_report = PolicyReport(
+        violations=[
+            Violation(
+                rule="approved-technology",
+                severity="error",
+                message="Deprecated technology",
+                element_id="api-svc",
+                location="manifest.yaml:12",
+                ccc_control_ids=("CCC.Core.C01",),
+                aigf_control_ids=("MI-03", "MI-17"),
+            )
+        ]
+    )
+    policy_content = {
+        **policy_report.to_dict(),
+        "riskPolicy": {"elevated": 3, "exceptionsExpiring30d": 1},
+        "riskPolicyViolations": [
+            {"riskId": "RISK-01", "message": "Unmitigated critical risk", "extra": "ignored"}
+        ],
+    }
+    legacy_policy_content = {
+        "violations": [
+            {
+                "rule": "owner-required",
+                "severity": "warning",
+                "message": "Missing owner",
+                "elementId": "legacy-svc",
+                "location": "manifest.yaml:4",
+            }
+        ]
+    }
+    # 2. DriftReport.to_dict() + pre-ADR-0029 resiliency finding without cccControlIds
+    drift_report = DriftReport(
+        generated_at="2026-11-01T00:00:00Z",
+        providers_evaluated=["aws"],
+        phantom=[
+            {"elementId": "db-node", "provider": "aws", "resourceId": "orders-db", "extra": 1}
+        ],
+        shadow=[
+            {
+                "provider": "aws",
+                "resourceId": "i-shadow",
+                "name": "rogue",
+                "resourceType": "EC2",
+            }
+        ],
+        shadow_total=1,
+        configuration=[
+            {
+                "elementId": "app-node",
+                "attribute": "region",
+                "declared": "us-east-1",
+                "actual": "us-west-2",
+                "note": "Region mismatch",
+            }
+        ],
+        resiliency_drift=[
+            {
+                "elementId": "db-node",
+                "provider": "aws",
+                "resourceId": "orders-db",
+                "property": "multiZone",
+                "expected": "true",
+                "actual": "false",
+                "severity": "high",
+                "cccControlIds": ["CCC.RDBMS.C05"],
+                "aigfControlIds": ["MI-14"],
+            },
+            {
+                "elementId": "legacy-db",
+                "provider": "aws",
+                "resourceId": "legacy-rds",
+                "property": "encryptionAtRest",
+                "expected": "true",
+                "actual": "false",
+                "severity": "high",
+            },
+        ],
+        resiliency_not_observable=[
+            {
+                "elementId": "vm-node",
+                "provider": "vmware",
+                "resourceId": "vm-1",
+                "property": "backup",
+                "expected": "daily",
+                "reason": "vCenter reports no backup policy",
+            }
+        ],
+    )
+    # 3. Real ThreatIntelReport.to_evidence() (includes extra providerId, description, cpes)
+    intel_obj = IntelObject.build(
+        provider="GTI",
+        provider_id="vuln-1",
+        kind="vulnerability",
+        name="Log4Shell",
+        description="Remote code execution",
+        cve_id="CVE-2021-44228",
+        cpes=("cpe:2.3:a:apache:log4j:2.14.1",),
+        attributes={"exploitation_state": "Confirmed"},
+    )
+    threat_report = ThreatIntelReport(
+        generated_at=datetime(2026, 11, 1, tzinfo=timezone.utc),
+        providers=["GTI"],
+        objects={intel_obj.key: intel_obj},
+        exposures={
+            Exposure(
+                component_node_id="comp-1",
+                intel_key=intel_obj.key,
+                match="cpe",
+                matched_on="cpe:2.3:a:apache:log4j:2.14.1",
+            )
+        },
+        components_considered=1,
+    )
+    threat_content = threat_report.to_evidence()
+    # 4. Sync data_quality_evidence + Canonical GoldDataQuality envelopes
+    sq = SourceQuality("Azure")
+    sq.add(NodeQuality(score=80, status="Incomplete", missing=("Owner",)))
+    sync_dq_content = data_quality_evidence("20261101T000000Z-00000001", {"Azure": sq}, 2)
+    canonical_dq_content = {
+        "runId": "20261101T000000Z-00000001",
+        "sources": [
+            {
+                "source_system": "ServiceNow",
+                "active_entities": 10,
+                "missing_owner_entities": 1,
+                "unclassified_entities": 2,
+                "defaulted_entities": 2,
+                "quarantined_records": 0,
+                "completeness_pct": 90.0,
+                "validity_pct": 100.0,
+                "uniqueness_pct": 100.0,
+                "consistency_pct": 95.0,
+                "accuracy_pct": 88.5,
+                "timeliness_pct": 100.0,
+                "overall_dq_score": 95.6,
+            }
+        ],
+        "exceptions": [
+            {"anomaly_code": "MISSING_DOG_TAG", "dama_dimension": "completeness", "count": 4}
+        ],
+    }
+    # 5. The readiness envelope, with the checks as the judgement gives them.
+    readiness_checks = [
+        *judge_reports("production", ["Runtime Drift"], ["Runtime Drift", "Missing One"]),
+        unconfigured_workspace("uat", requirement_for("oci")),
+    ]
+    readiness_content = {
+        "runId": "20261101T000000Z-00000001",
+        "summary": summarise(readiness_checks),
+        "checks": [check.as_dict() for check in readiness_checks],
+    }
+    return [
+        ("ev-pol-1", "architecture_policy", "ArchitectureAsCode", policy_content),
+        ("ev-pol-2", "architecture_policy", "ArchitectureAsCode", legacy_policy_content),
+        ("ev-drf-1", "architecture_drift", "ArchitectureAsCode", drift_report.to_dict()),
+        ("ev-thr-1", "threat_intel", "GTI", threat_content),
+        ("ev-dq-1", "data_quality", "SyncManager", sync_dq_content),
+        ("ev-dq-2", "canonical_data_quality", "GoldDataQuality", canonical_dq_content),
+        ("ev-rdy-1", EVIDENCE_CATEGORY, EVIDENCE_SOURCE, readiness_content),
+    ]
 
 
 class TestViewsRunInDuckDB(unittest.TestCase):
@@ -805,168 +1418,7 @@ class TestViewsRunInDuckDB(unittest.TestCase):
     def test_all_four_evidence_views_return_non_empty_rows_on_real_and_legacy_envelopes(
         self,
     ) -> None:
-        # 1. PolicyReport.to_dict() (with "location") + pre-ADR-0029 without cccControlIds
-        policy_report = PolicyReport(
-            violations=[
-                Violation(
-                    rule="approved-technology",
-                    severity="error",
-                    message="Deprecated technology",
-                    element_id="api-svc",
-                    location="manifest.yaml:12",
-                    ccc_control_ids=("CCC.Core.C01",),
-                    aigf_control_ids=("MI-03", "MI-17"),
-                )
-            ]
-        )
-        policy_content = {
-            **policy_report.to_dict(),
-            "riskPolicy": {"elevated": 3, "exceptionsExpiring30d": 1},
-            "riskPolicyViolations": [
-                {"riskId": "RISK-01", "message": "Unmitigated critical risk", "extra": "ignored"}
-            ],
-        }
-        legacy_policy_content = {
-            "violations": [
-                {
-                    "rule": "owner-required",
-                    "severity": "warning",
-                    "message": "Missing owner",
-                    "elementId": "legacy-svc",
-                    "location": "manifest.yaml:4",
-                }
-            ]
-        }
-        # 2. DriftReport.to_dict() + pre-ADR-0029 resiliency finding without cccControlIds
-        drift_report = DriftReport(
-            generated_at="2026-11-01T00:00:00Z",
-            providers_evaluated=["aws"],
-            phantom=[
-                {"elementId": "db-node", "provider": "aws", "resourceId": "orders-db", "extra": 1}
-            ],
-            shadow=[
-                {
-                    "provider": "aws",
-                    "resourceId": "i-shadow",
-                    "name": "rogue",
-                    "resourceType": "EC2",
-                }
-            ],
-            shadow_total=1,
-            configuration=[
-                {
-                    "elementId": "app-node",
-                    "attribute": "region",
-                    "declared": "us-east-1",
-                    "actual": "us-west-2",
-                    "note": "Region mismatch",
-                }
-            ],
-            resiliency_drift=[
-                {
-                    "elementId": "db-node",
-                    "provider": "aws",
-                    "resourceId": "orders-db",
-                    "property": "multiZone",
-                    "expected": "true",
-                    "actual": "false",
-                    "severity": "high",
-                    "cccControlIds": ["CCC.RDBMS.C05"],
-                    "aigfControlIds": ["MI-14"],
-                },
-                {
-                    "elementId": "legacy-db",
-                    "provider": "aws",
-                    "resourceId": "legacy-rds",
-                    "property": "encryptionAtRest",
-                    "expected": "true",
-                    "actual": "false",
-                    "severity": "high",
-                },
-            ],
-            resiliency_not_observable=[
-                {
-                    "elementId": "vm-node",
-                    "provider": "vmware",
-                    "resourceId": "vm-1",
-                    "property": "backup",
-                    "expected": "daily",
-                    "reason": "vCenter reports no backup policy",
-                }
-            ],
-        )
-        # 3. Real ThreatIntelReport.to_evidence() (includes extra providerId, description, cpes)
-        intel_obj = IntelObject.build(
-            provider="GTI",
-            provider_id="vuln-1",
-            kind="vulnerability",
-            name="Log4Shell",
-            description="Remote code execution",
-            cve_id="CVE-2021-44228",
-            cpes=("cpe:2.3:a:apache:log4j:2.14.1",),
-            attributes={"exploitation_state": "Confirmed"},
-        )
-        threat_report = ThreatIntelReport(
-            generated_at=datetime(2026, 11, 1, tzinfo=timezone.utc),
-            providers=["GTI"],
-            objects={intel_obj.key: intel_obj},
-            exposures={
-                Exposure(
-                    component_node_id="comp-1",
-                    intel_key=intel_obj.key,
-                    match="cpe",
-                    matched_on="cpe:2.3:a:apache:log4j:2.14.1",
-                )
-            },
-            components_considered=1,
-        )
-        threat_content = threat_report.to_evidence()
-        # 4. Sync data_quality_evidence + Canonical GoldDataQuality envelopes
-        sq = SourceQuality("Azure")
-        sq.add(NodeQuality(score=80, status="Incomplete", missing=("Owner",)))
-        sync_dq_content = data_quality_evidence("20261101T000000Z-00000001", {"Azure": sq}, 2)
-        canonical_dq_content = {
-            "runId": "20261101T000000Z-00000001",
-            "sources": [
-                {
-                    "source_system": "ServiceNow",
-                    "active_entities": 10,
-                    "missing_owner_entities": 1,
-                    "unclassified_entities": 2,
-                    "defaulted_entities": 2,
-                    "quarantined_records": 0,
-                    "completeness_pct": 90.0,
-                    "validity_pct": 100.0,
-                    "uniqueness_pct": 100.0,
-                    "consistency_pct": 95.0,
-                    "accuracy_pct": 88.5,
-                    "timeliness_pct": 100.0,
-                    "overall_dq_score": 95.6,
-                }
-            ],
-            "exceptions": [
-                {"anomaly_code": "MISSING_DOG_TAG", "dama_dimension": "completeness", "count": 4}
-            ],
-        }
-        # 5. The readiness envelope, with the checks as the judgement gives them.
-        readiness_checks = [
-            *judge_reports("production", ["Runtime Drift"], ["Runtime Drift", "Missing One"]),
-            unconfigured_workspace("uat", requirement_for("oci")),
-        ]
-        readiness_content = {
-            "runId": "20261101T000000Z-00000001",
-            "summary": summarise(readiness_checks),
-            "checks": [check.as_dict() for check in readiness_checks],
-        }
-        envelopes = [
-            ("ev-pol-1", "architecture_policy", "ArchitectureAsCode", policy_content),
-            ("ev-pol-2", "architecture_policy", "ArchitectureAsCode", legacy_policy_content),
-            ("ev-drf-1", "architecture_drift", "ArchitectureAsCode", drift_report.to_dict()),
-            ("ev-thr-1", "threat_intel", "GTI", threat_content),
-            ("ev-dq-1", "data_quality", "SyncManager", sync_dq_content),
-            ("ev-dq-2", "canonical_data_quality", "GoldDataQuality", canonical_dq_content),
-            ("ev-rdy-1", EVIDENCE_CATEGORY, EVIDENCE_SOURCE, readiness_content),
-        ]
+        envelopes = sample_envelopes()
         for ev_id, category, src, body in envelopes:
             self.connection.execute(
                 'INSERT INTO "ardoq_sync__evidence" (evidence_id, category, source, created_at, '

@@ -9,7 +9,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 from unittest.mock import patch
 
 import duckdb
-from _fakewarehouse import SPARK_MACROS, duckdb_snapshot, for_duckdb, stored_cell
+from _fakewarehouse import connect, duckdb_snapshot, for_duckdb, stored_cell
 from test_canonical_survivorship import generated_rows
 from test_sql_databricks_dialect import SCHEMAS, _canonical_tables
 
@@ -397,9 +397,7 @@ class TestThePipelineSqlRunsOverRows(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.connection = duckdb.connect()
-        for macro in SPARK_MACROS:
-            cls.connection.execute(f"CREATE MACRO {macro}")
+        cls.connection = connect()
         tables = {
             **_canonical_tables(),
             f"{SCHEMAS.silver_cleansed}__exposures_clean": bronze_silver.CREATE_EXPOSURES,

@@ -244,3 +244,18 @@ now fixed:
   into the query text.
 
 Production is still to be confirmed (Runbook 19, section F).
+
+## Note, 2026-12-20
+
+The note of 2026-12-04 left two statements "to be verified on a warehouse": the
+cleansed-row retention as a `MERGE` of the table with itself, and the inserts
+that replace a batch with `BY NAME`. Both have run on a serverless SQL
+warehouse in every live run since 2026-12-17 (`docs/testing.md`).
+
+The forms they replaced were tried on the same warehouse, version 2026.49, on
+2026-12-20, and it took both: an `INSERT` with a column list before `REPLACE
+WHERE`, and a `DELETE` whose condition holds a subquery inside a subquery. A
+subquery in the condition of a `MERGE` it still refuses, with
+`DELTA_UNSUPPORTED_SUBQUERY`. The product's statements stay as they are, since
+they run on a warehouse that refuses the older forms and on one that takes
+them, and the tests' DuckDB model keeps refusing the older forms (ADR 0058).

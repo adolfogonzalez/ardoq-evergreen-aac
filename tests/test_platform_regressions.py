@@ -15,9 +15,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping
 from unittest.mock import MagicMock, patch
 
-import duckdb
 import requests
 from _fake_ardoq import BASE_URL, FakeArdoq, fake_session
+from _fakewarehouse import connect
 from _testsupport import ConfigSandbox, FakeResponse, as_mock, make_node
 from test_canonical_finops import cost
 from test_canonical_servicenow import ServiceNowScenario, snow
@@ -802,14 +802,8 @@ class TestCanonicalFinOpsDqAndGenieCompleteness(ConfigSandbox):
         self.assertTrue(fact_row["is_unallocated"])
 
     def test_dq_exceptions_null_safety_and_provider_specific_accuracy_in_duckdb(self) -> None:
-        conn = duckdb.connect()
+        conn = connect()
         self.addCleanup(conn.close)
-        for macro in (
-            "try_to_timestamp(x) AS TRY_CAST(x AS TIMESTAMP)",
-            "try_to_date(x) AS TRY_CAST(x AS DATE)",
-            "arrays_overlap(a, b) AS list_has_any(a, b)",
-        ):
-            conn.execute(f"CREATE MACRO {macro}")
         for name, statement in _canonical_tables().items():
             ddl = statement.split(") COMMENT '", 1)[0] + (")" if ") COMMENT '" in statement else "")
             conn.execute(for_duckdb(ddl.replace("IDENTIFIER(:table)", f"`{name}`")))

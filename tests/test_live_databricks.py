@@ -27,16 +27,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, ClassVar, Dict, List, Mapping, Optional, Sequence, Tuple, cast
 
-from _live import (
-    DATABRICKS_CATALOG,
-    DATABRICKS_HOST,
-    DATABRICKS_WAREHOUSE_ID,
-    LiveVolume,
-    Workspace,
-    have,
-    setting,
-    unique_prefix,
-)
+from _sqlbackends import WarehouseBackend, requires_workspace
 from test_canonical_resolution_scenarios import START, run_id
 from test_canonical_security_findings_views import (
     STEPS,
@@ -80,14 +71,7 @@ from ardoq_sync.canonical.survivorship import SNAPSHOT_TABLE
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
 
-requires_workspace = unittest.skipUnless(
-    have(DATABRICKS_HOST, DATABRICKS_WAREHOUSE_ID, DATABRICKS_CATALOG),
-    f"set {DATABRICKS_HOST}, {DATABRICKS_WAREHOUSE_ID} and {DATABRICKS_CATALOG} to run",
-)
-
 REPO_ROOT = Path(__file__).resolve().parents[1]
-# Statements wait for a warehouse that may be starting.
-STATEMENT_WAIT_SECONDS = 900
 PIPELINE_WAIT_SECONDS = 1800
 PIPELINE_SOURCE = (
     "from ardoq_sync.canonical.dlt_pipeline import register\n\nregister(spark)  # noqa: F821\n"
@@ -141,66 +125,26 @@ Events = List[Tuple[str, str, str, str]]
 
 
 class LivePlatform:
-    """The five tasks on a real warehouse and volume, in schemas of this run's own."""
+    """The five tasks on a real warehouse and volume, in schemas of this run's own:
+    the warehouse back end of ``_sqlbackends``, with a schema more for the
+    pipeline's datasets."""
 
     def __init__(self) -> None:
-        self.prefix = unique_prefix()
-        self.catalog = setting(DATABRICKS_CATALOG)
-        self.schemas = CanonicalSchemas(
-            bronze=f"{self.prefix}_bronze",
-            silver_cleansed=f"{self.prefix}_cleansed",
-            silver_identity=f"{self.prefix}_identity",
-            silver_canonical=f"{self.prefix}_canonical",
-            gold=f"{self.prefix}_gold",
-        )
-        self.files_schema = f"{self.prefix}_files"
-        self.pipeline_schema = f"{self.prefix}_pipeline"
-        self.workspace = Workspace.from_environment()
-        self.client = SqlWarehouseClient(
-            self.workspace.host,
-            setting(DATABRICKS_WAREHOUSE_ID),
-            self.workspace.credential,
-            max_wait_seconds=STATEMENT_WAIT_SECONDS,
-        )
-        self.volume = LiveVolume(
-            self.workspace, f"/Volumes/{self.catalog}/{self.files_schema}/stage"
-        )
+        self.backend = WarehouseBackend(extra_schemas=("pipeline",))
+        self.prefix = self.backend.prefix
+        self.catalog = self.backend.catalog
+        self.schemas = self.backend.schemas
+        self.pipeline_schema = self.backend.extra["pipeline"]
+        self.workspace = self.backend.workspace
+        self.client = self.backend.client
+        self.volume = self.backend.volume
         self.clock = Clock()
-        self.created: List[str] = []
-
-    def all_schemas(self) -> List[str]:
-        layers = self.schemas
-        return [
-            layers.bronze,
-            layers.silver_cleansed,
-            layers.silver_identity,
-            layers.silver_canonical,
-            layers.gold,
-            self.files_schema,
-            self.pipeline_schema,
-        ]
 
     def create(self) -> None:
-        for schema in self.all_schemas():
-            self.client.execute(
-                "CREATE SCHEMA IDENTIFIER(:schema)", {"schema": quoted(self.catalog, schema)}
-            )
-            self.created.append(schema)
-        self.client.execute(
-            "CREATE VOLUME IDENTIFIER(:volume)",
-            {"volume": quoted(self.catalog, self.files_schema, "stage")},
-        )
+        self.backend.open()
 
     def drop(self) -> None:
-        try:
-            for schema in self.created:
-                self.client.execute(
-                    "DROP SCHEMA IF EXISTS IDENTIFIER(:schema) CASCADE",
-                    {"schema": quoted(self.catalog, schema)},
-                )
-        finally:
-            self.client.close()
-            self.workspace.close()
+        self.backend.close()
 
     def sync(self, run: int, job: bool = False) -> None:
         run_id, at = RUNS[run]
