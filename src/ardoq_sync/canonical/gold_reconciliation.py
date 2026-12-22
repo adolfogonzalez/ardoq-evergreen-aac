@@ -99,6 +99,7 @@ from ardoq_sync.canonical.identity_resolution import (
     XREF_TABLE,
 )
 from ardoq_sync.canonical.layout import ACTIVE, SOURCE_TABLE_TOKENS, CanonicalSchemas
+from ardoq_sync.canonical.masking_agreement import SyncMasking
 from ardoq_sync.canonical.redirects import REDIRECTS, TOUCHED, redirects
 from ardoq_sync.canonical.relationships import (
     CANONICAL_RELATIONSHIP_TABLE,
@@ -125,6 +126,8 @@ from ardoq_sync.canonical.survivorship import (
     ENTITY_ATTRIBUTES,
     EVOLVED_ATTRIBUTES,
 )
+from ardoq_sync.masking.views import ViewMasking
+from ardoq_sync.store.masking_record import TABLE_MASKING_RECORD, MaskingRecord, MaskingSetting
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
 from ardoq_sync.store.uc_semantics import (
     ForeignKey,
@@ -722,8 +725,12 @@ class GoldReconciler:
         derived: Optional[DerivedViews] = None,
         created: Optional[CreatedTables] = None,
         ledger: Optional[Ledger] = None,
+        masking: Optional[ViewMasking] = None,
+        sync_masking: Optional[SyncMasking] = None,
     ) -> None:
-        """``metric_views`` gives the governed metric views over the Gold views
+        """``sync_masking`` is given by a job that runs on its own, which checks
+        its masking against the sync's (ADR 0061).
+        ``metric_views`` gives the governed metric views over the Gold views
         (``ardoq_sync.canonical.genie_ontology``); they are refreshed after the views
         and never fail the task. ``derived`` views are refreshed after the redirect
         views and evaluated after the metric views; evaluating never fails the task."""
@@ -732,7 +739,12 @@ class GoldReconciler:
         self.catalog, self.schemas = validated_names(catalog, schemas)
         self._client = client
         self._created = created or CreatedTables()
-        self._semantics = UnityCatalogSemantics(client)
+        self._masks = masking is not None
+        self._sync_masking = sync_masking
+        self._semantics = UnityCatalogSemantics(client, masking, self._unmasking)
+        self._masking_record = MaskingRecord(
+            client, Relation(self.catalog, self.schemas.gold, TABLE_MASKING_RECORD)
+        )
         self._metric_views = metric_views
         self._derived = derived
         self._ledger = ledger
@@ -770,6 +782,8 @@ class GoldReconciler:
             }
             stage = "setup"
             self._ensure_objects()
+            stage = "masking_record"
+            self._record_masking()
             stage = "watermark"
             values["watermark"] = _first_value(self._execute(WATERMARK_READ, values)) or ""
             high = _first_value(self._execute(HISTORY_HIGH, values)) or values["watermark"]
@@ -789,6 +803,9 @@ class GoldReconciler:
                 stage = "data_quality"
                 self._derived.materialise()
                 self._derived.evaluate(run_id)
+            # Last: the masked rows are of the tables as this run leaves them.
+            stage = "masked_rows"
+            self._semantics.materialise_masked()
             stage = "log"
             self._execute(LOG_MERGE, {**values, "high_watermark": high})
             result.history_watermark = high
@@ -865,6 +882,25 @@ class GoldReconciler:
                 "canonical.gold.evolved", table=FINOPS_FACT_TABLE, columns=",".join(added)
             )
         self._ready = True
+
+    def _record_masking(self) -> None:
+        """Where this job masks its views: refuses unless the sync masks with the
+        same key, then writes down the fingerprint of that key for the sync to
+        check before it pushes (ADR 0061). A job that cannot say so does not
+        publish; one that masks nothing reads and writes nothing here."""
+        if not self._masks:
+            return
+        own = MaskingSetting(True, self._semantics.key_fingerprint(self.catalog, self.schemas.gold))
+        if self._sync_masking is not None:
+            self._sync_masking.agree(own)
+        self._masking_record.write(own)
+
+    def _unmasking(self) -> None:
+        """Called before the first masked view is published unmasked: a job on
+        its own refuses unless it was told to, and the record says so after."""
+        if self._sync_masking is not None:
+            self._sync_masking.confirm_removed()
+        self._masking_record.write(MaskingSetting(False))
 
     def _refresh_views(self) -> None:
         """Refreshes each view whose body or comments changed. ALTER VIEW ... AS keeps

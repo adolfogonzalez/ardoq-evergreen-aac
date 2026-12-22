@@ -905,6 +905,10 @@ Terraform provisions the canonical job and pipeline when
 | `canonical_schemas` | The five schema names, equal to the `CANONICAL_SCHEMA_*` named values | The medallion names |
 | `canonical_survivorship_registry` | Overrides of `CANONICAL_SURVIVORSHIP_REGISTRY` for the job and the pipeline, as JSON | Empty |
 | `canonical_match_registry` | Overrides of `CANONICAL_MATCH_REGISTRY` for the job, as JSON | Empty |
+| `read_model_masking_secret_scope`, `read_model_masking_secret_key` | Where the key is that the published views are masked with (`READ_MODEL_MASKING_SECRET_SCOPE`, `READ_MODEL_MASKING_SECRET_KEY`; ADR 0061); set with the group or not at all. Terraform gives the sync's and the job's identities `READ` on the scope, and nobody else | Empty |
+| `read_model_unmasked_group` | Account group that reads the masked views unmasked (`READ_MODEL_UNMASKED_GROUP`); required with the secret, and the sync's and the job's identities must be members | Empty |
+| `read_model_masking_removed` | Tells a canonical job that finds its Gold views masked and holds no masking secret that the masking was taken away on purpose (`READ_MODEL_MASKING_REMOVED`); without it the job refuses to publish them unmasked. Never set with the secret | `false` |
+| `masking_public_domains` | Domains whose hosts free text keeps in a masked deployment, beside the built-in list (`ARDOQ_MASKING_PUBLIC_DOMAINS` on the sync's and the canonical job's tasks; ADR 0061): each of two labels or more and no public suffix such as `co.uk`, at most 200; nothing is set where the list is empty | `[]` |
 | `canonical_consumer_groups` | Groups that read `vw_canonical_entity_current` and `vw_fact_entity_relationships_current` | `[]` |
 | `canonical_exposure_reader_groups` | Groups that read `vw_fact_entity_exposures_current`; product owner Genie groups read it too | `[]` |
 | `genie_arb_groups`, `genie_product_owner_groups`, `genie_business_owner_groups`, `genie_c_suite_groups` | Groups of each persona's Genie space, each granted `SELECT` on exactly what its space reads (`python -m ardoq_sync.canonical.genie_ontology`), in Gold and the read schema. Product owner groups are exposure readers | `[]` |
@@ -921,6 +925,253 @@ that are not distinct or include `UNITY_CATALOG_SCHEMA`, and, with the job, a
 scope that is the sync's. Terraform refuses a canonical schema that is
 `unity_catalog_schema` too. A missing catalog, an invalid name or an
 invalid registry stops the pipeline update before it defines a dataset.
+
+### Optional Environment Masking
+
+Sensitive values go to the Ardoq DEV and QA environments as pseudonyms, and to
+UAT and production as they are ([ADR 0061](adr/0061-mask-sensitive-data-in-dev-and-qa.md)).
+Off unless `feature.environment_masking.enabled` is on.
+
+| Key | Description | Required |
+| :--- | :--- | :--- |
+| `ARDOQ_MASKING_KEY` | The deployment's masking key: 64 hexadecimal digits (32 random bytes), kept in Key Vault and read like every other secret. The bootstrap's `--ensure-masking-key` makes it, so nobody handles it (`governance.maskingKey` in its parameter file). Never logged, and kept out of the settings' text form with the tokens. | Once the flag is on and an environment that is not UAT or production is configured; and until an environment that was masked has been renamed back |
+| `READ_MODEL_MASKING_SECRET_SCOPE`, `READ_MODEL_MASKING_SECRET_KEY` | The Databricks secret scope, and the key in it, that hold the same masking key for the SQL warehouse, so the published views and Ardoq show one pseudonym for one value. The scope holds nothing else, and only the sync's and the canonical job's identities may read it. Each is 1-128 letters, digits, `.`, `-` or `_`. Set both, with the group below, or none of the three. They name where the key is and are not the key. | With the flag on, in a deployment that publishes to Unity Catalog and whose Ardoq environment of the highest priority is masked; never otherwise |
+| `READ_MODEL_UNMASKED_GROUP` | The account group whose members read the published views unmasked. The identities of the sync and the canonical job belong in it, because the platform reads its own views. The API's identity stays out of it in a DEV or QA deployment, and serves pseudonyms. | With the two above |
+| `ARDOQ_MASKING_PUBLIC_DOMAINS` | Domains whose hosts free text keeps, added to the built-in list of well-known public vendor, service and project domains (`PUBLIC_DOMAINS` in `src/ardoq_sync/masking/public_domains.py`): comma-separated, each of two labels or more (`vendor.example`) and none a public suffix (a country's code with `co`, `com`, `net`, `org`, `gov`, `ac` or `edu` before it, such as `co.uk`), at most 200. The bootstrap writes it from `governance.maskingPublicDomains`, and Terraform from `masking_public_domains`, to the sync and the canonical job; a change rebuilds the masked views. A value of another shape is left out when the settings load and its fault logged as a warning, without the value; with `feature.environment_masking.enabled` on the run then stops with an error that does not repeat it (audited as `masking.environment.refused`, reason `public_domains`), and with the flag off it goes on. Masked views refuse such a value where their settings load. | No |
+
+**What is masked.** One file says what is sensitive:
+`src/ardoq_sync/masking/classification.json`. It names every attribute of the
+built-in `ATTRIBUTE_REGISTRY` either as sensitive, with its kind, or as plain;
+the kind of a component's name for each source and resource type; and every
+column of a published view. `tests/test_masking_classification.py` fails when
+an attribute, a source or a view column is in neither list, so a new one cannot
+be added without deciding.
+
+| Kind | What it is for | What a masked environment holds |
+| :--- | :--- | :--- |
+| `name` | A person, an identity, an account, a host, a resource | `masked-` and twelve hexadecimal digits |
+| `email` | A mail address | `u-<twelve digits>@masked.invalid` |
+| `id` | A cloud account, subscription, tenant or project ID | Another value of the same shape: a UUID for a UUID, twelve digits for twelve digits, `masked-<twelve digits>` for anything else |
+| `ip` | An IP address or a range | An address in `10.0.0.0/8` or `fd00::/16` with the same prefix length; the addresses that name no one machine are kept (`0.0.0.0`, `0.0.0.0/0`, `::`, `::/0`, `::1`, `127.0.0.1` and the networks of private, shared, link-local and documentation addresses, such as `10.0.0.0/8`), and so is a MAC address, which is not on the approved list |
+| `cost` | A cost figure | The figure times one secret factor between 0.5 and 2.0, the same for every figure of the environment |
+| `text` | Free text | The text with each mail address, UUID, twelve-digit account number, Google Cloud project, OCID and IP address in it replaced by its pseudonym, each Azure resource identifier, identity ARN and Google Cloud resource path keeping its shape and losing its names, and every name of the same tree replaced by its pseudonym; its other words as written |
+| `<kind>_list` | Several values in one text, separated by commas, semicolons or line breaks | Each value masked as its kind |
+| `plain` | Not sensitive | The value |
+
+The same value always gives the same pseudonym (HMAC-SHA256 with the
+deployment's key), so a dashboard's groupings, joins and counts hold whether
+the environment is masked or not. Every masked environment of one deployment
+shows the same pseudonyms, and so do the deployment's published views; two
+deployments, each with its own key, show different ones. A pseudonym cannot be
+turned back into its value without the key and the value to compare with.
+
+**What is not classified is masked.** A field that a published
+`ATTRIBUTE_REGISTRY` entry adds, and the classification does not name, goes as
+a `name` pseudonym, or as another number of as many digits if it is a number.
+A source or resource type the classification does not name has its
+components' names masked. A view with a column the classification does not
+name is not published while the views are masked; the publish fails and says
+which column. In an evidence envelope, a key that is neither a column, an
+attribute nor listed under `envelope_keys` is replaced with everything under
+it. A number that is sensitive and is not a cost becomes another number of
+the same sign and number of digits.
+
+**Two names, one pseudonym.** Twelve hexadecimal digits make it unlikely, not
+impossible. Where two names of one workspace share a pseudonym, each is pushed
+under a longer one of 24 digits, so they stay two components, and
+`ardoq.masking.qualified` is audited. In a flat catalogue, which is pushed a
+batch at a time, the later of two such names takes the long form: each
+masked component ends its description with a mark, 24 digits of a keyed
+digest of its name in brackets, by which the client knows whose it is. After
+a change of an environment's masking state, the first run of a flat source
+sends its whole catalogue to that environment and to no other, so that no
+item keeps the name of the state before. Two names of one tree
+that read alike once its masked names are replaced inside them are told apart
+by their parents' pseudonyms, then by eight digits of a digest under the key,
+and a component whose name is kept carries a `Masking mark:` line by which it
+is found again. An IPv4 pseudonym has 24 bits, the size
+of `10.0.0.0/8`: among 10,000 addresses about three pairs read alike, which
+merges nothing, since no component is matched on an address.
+
+**Costs.** A cost is scaled and not replaced, so a chart keeps its shape:
+order, ratios and each total's share of the whole are as in production; the
+amounts are not. The factor is secret, yet one figure a reader knows from
+elsewhere gives it away, and with it every other figure of that deployment.
+Where that matters, keep cost fields out of DEV and QA by leaving their
+attributes out of the published `ATTRIBUTE_REGISTRY` there, which only a
+separate deployment can do.
+
+**Free text.** A description, a finding's summary or a failure reason keeps
+its wording, and loses the addresses and identifiers in it. What is pushed to
+Ardoq also loses the names of its own tree: each node's name, and each value
+of a field of the kind name or id, wherever it occurs as a whole word in a
+description or text field of that tree, and in a name kept as text or as it
+is (a Kubernetes namespace, `<cluster>/<namespace>`, shows its cluster's
+pseudonym). Free text stays readable to the people who develop and test
+against DEV and QA: the approved kinds are found in the forms they are
+normally written in, and ADR 0061 lists the few ordinary texts that still
+change and the rarer forms that are not found. A host's qualified name is
+found by its shape and replaced: two labels under a private suffix (`corp`,
+`internal`, `prod`, `lab`, `home.arpa` and the others in
+`HOST_PRIVATE_SUFFIXES`, `src/ardoq_sync/masking/text_patterns.py`), three
+under a public one, with underscores, accented letters, wildcards and service
+records. A vendor's own host under a well-known public domain
+(`PUBLIC_DOMAINS` in `src/ardoq_sync/masking/public_domains.py`, and those
+`ARDOQ_MASKING_PUBLIC_DOMAINS` adds) stays, subdomains included, so links,
+registries and the keys of Kubernetes labels read as written. Under a
+vendor's tenant suffix (`TENANT_SUFFIXES` in the same file, such as
+`blob.core.windows.net`, `<region>.rds.amazonaws.com` or `atlassian.net`)
+the estate's labels are replaced and the suffix stays. An estate's host
+under a vendor's domain that is no tenant's suffix stays unless its tree
+holds it, and so does a host under a suffix the list does not hold. A version after
+its word (`Oracle 19.3.0.0`), a file's name (`config.prod`), a package and
+its version (`react@18.2.0`) and a Windows path stay; the server of a UNC
+path and the account of a home directory are replaced. Nothing can find a
+person's name in a sentence, or a host named by one word that the tree does
+not hold: those stay. Classify a field as `name` where it holds little
+else.
+
+**What masking does not hide.** A masked environment is pseudonymised, not
+anonymous. Plain attributes (operating system, version, size, region,
+location, support group, vendor, lifecycle dates), the shape of each tree and
+the references between components go as they are, so someone who holds a list
+of the estate's hosts or assets can recognise a host with a rare combination
+of them. ADR 0061 lists the decision for each field that was in doubt.
+
+**The two switches.** `feature.environment_masking_unmask_dev.enabled` and
+`feature.environment_masking_unmask_qa.enabled` send real values to DEV or to
+QA for as long as one is on, for work that needs them. Nothing sends pseudonyms
+to UAT or production: there is no flag for it, and the code has no path to it.
+Switching either way renames each component in place, by its ID, on the next
+run of each source, so a component keeps its identity, its references, its
+place in every dashboard and whatever people added to it. A run that fails half
+way is finished by the next. Each change of an environment's state is audited
+as `ardoq.masking.state_changed`, with the environment's label and no value.
+
+**A masked environment may be the only one.** A deployment that pushes to DEV
+alone, or to QA alone, is masked like any other: a run works out the pseudonym
+of every name in its model, so it finds each component under its pseudonym,
+changes it, and marks and deletes what the model no longer holds, without any
+record of which pseudonym stands for which name. Where the deployment also
+pushes to an environment that holds real names, the run reads that one.
+Environments numbered 5 to 10 are masked like DEV and QA; only UAT (3) and
+production (4) never are. A backup of a masked environment is a backup of its
+pseudonyms.
+
+**What the run refuses.** The run stops before any push when the flag is on
+and no environment it can mask is configured: a deployment's one tenant under
+the unnumbered `ARDOQ_BASE_URL` is production, so a DEV tenant is given as
+`ARDOQ_BASE_URL_1` and `ARDOQ_API_TOKEN_1` and a QA tenant as `_2`
+(`masking.environment.refused`); when the flag is on, an
+environment that is not UAT or production is configured and there is no key;
+when the key is not 64 hexadecimal digits; when the sync's state says an
+environment holds pseudonyms and the key is missing or is not the key they
+were made with (the state holds the key's fingerprint, never the key); and
+when the masking of Ardoq, of the read model and of the canonical job's views
+do not agree, which is audited as `masking.agreement.refused` with the reason
+(Runbook 34 lists them). The last check reads one row a canonical job that
+masks writes each run into `masking_settings` in its Gold schema: whether it
+masks, and its key's fingerprint. The sync writes the same of itself into
+`masking_settings` in the read model's schema first, and the job reads that
+before it refreshes a view and refuses for its part
+(`canonical.masking.refused`). A job that does not mask and finds a Gold view
+masked refuses to unmask it unless `READ_MODEL_MASKING_REMOVED` is true. A
+deployment that masks nothing has neither table and issues no statement for
+any of this.
+
+**Turning the flag off.** Turn `feature.environment_masking.enabled` off and
+leave the key set. The sync's state says which environments hold pseudonyms,
+so the next run of each source renames them back in place (state
+`reverting`), and after a whole run without a failure the state is cleared
+(`off`). No component is made twice and none is lost.
+
+**Changing the key.** Every pseudonym changes with the key. Turn the feature
+off, let a whole run rename everything back, run the bootstrap's
+`--rotate-masking-key`, and turn the feature on: components keep their IDs and
+take their new pseudonyms in place. The run refuses a changed key while its
+state says pseudonyms are held. Where the Key Vault and the secret scope hold
+different keys, `--repair-masking-key` writes the scope again from the Key
+Vault. Runbook 34 says what to do when the old key is lost.
+
+**The published views.** With the secret named, the sync and the canonical job
+write, beside every view, a table of its masked rows (`<view>__masked`), and
+a view that has a sensitive column serves those rows to everyone outside
+`READ_MODEL_UNMASKED_GROUP` and its own query to the members. The masked rows
+are worked out by SQL functions (`ardoq_mask_*`, made in the view's schema)
+that read the key with `secret()`, and only the publisher runs them:
+Databricks reads a secret as whoever runs the query, so a view that called
+them would need every reader to hold `READ` on the scope, and a reader who
+holds that can read the key. A reader needs `SELECT` on the view and nothing
+else; the scope, the functions and the tables of masked rows are granted to no
+reader. The key is in no statement. The rows are written again after each
+publication, so a masked reader sees the data as of the last one.
+
+A name, a mail address, an identifier and an IP address read the same in a
+view as in the deployment's Ardoq environment, and a cost is scaled by the
+same factor, rounded to two decimals, or to a whole number in an integer
+column. A UUID and a twelve-digit AWS account, in a column or in free text,
+show their last four characters in both (`********-****-****-****-********950e`,
+`********9012`). Two things differ from Ardoq: free text has its mail
+addresses, resource identifiers, OCIDs, projects and IP addresses replaced
+by `<address>`, `<resource>`, `<ocid>`, `<project>` and `<ip>`, a host's
+qualified name by `<host>`, the
+user of a URL and a home directory's account by `<user>`, an account with its
+domain by `<login>` and the value of a part of a distinguished name by
+`<name>`, and a host named by one word or a person's name in it is not found,
+since SQL has no tree to take names from; and a
+sensitive column that is not text or a number (a list, for example) reads as
+null. Base tables are not masked; they are not granted to readers, and in a
+masked deployment a steward group is granted the ones it reviews only where
+it is `READ_MODEL_UNMASKED_GROUP`.
+
+**The API and the MCP server** read the published views and nothing else, and
+hold no key. In a masked deployment they return what the views hold,
+pseudonyms, and work as they do anywhere. An evidence envelope is masked by
+the sync before it is published: each value by the key it is under, as the
+column or attribute of that name is masked, and a key nobody classified is
+replaced with everything under it. Its digest is taken
+again over the masked form, and both are published beside the real envelope
+(`masked_content`, `masked_sha256`); a masked reader is served them as
+`content` and `sha256`, so `digest_valid` is true and the endpoints that read
+a result from an envelope (the threat-intelligence snapshot, the readiness
+result) find it. `signed` says whether the signature of the real envelope
+verified when it was published; the masked form carries no signature of its
+own. The typed evidence views (`v_evidence_*`) keep the digest of the real
+envelope in `sha256`: join them to `v_evidence` on `evidence_id`. Envelopes
+published before the views were masked are given their masked form 25 a
+publication, newest first; one that cannot be read or verified is marked
+`unmaskable` and a masked reader is served none of it. Only a masked read
+model holds the two columns.
+
+The engine's flags do not reach the canonical job, so the views are switched
+by these settings and not by the two flags: to work unmasked in Databricks,
+add yourself to `READ_MODEL_UNMASKED_GROUP`.
+
+**The platform reads its own views.** The canonical job builds its data
+quality tables from the Gold views, and the sync reads Gold views for fields
+it writes to Ardoq. Read masked, they would put pseudonyms into those tables
+and into every Ardoq environment, production included. The group is therefore
+required with the secret, and before a publisher masks its first view it asks
+the warehouse whether it is itself a member; if it is not, the publish fails
+and nothing is masked. Set the three settings for the sync (named values) and
+for the canonical job (Terraform) together, and put both identities in the
+group first. The sync checks that they were, before every run.
+
+**Lakebase.** A synced table copies what its source holds, as the identity
+of its pipeline reads it, and carries no mask of its own; a masked view
+answers by who reads it. So where `read_model_masking_secret_scope` is set,
+Terraform makes each synced table of the schema `ardoq_serving` from the
+view's table of masked rows (`<view>__masked`), which the publishers write for
+every view, and not from the view: the copy holds pseudonyms for every reader,
+whoever owns or refreshes it, and `ARDOQ_API_SERVING_STORE=lakebase` serves
+the same rows as `warehouse`. The copy keeps the view's name. Setting or
+clearing the scope replaces the synced tables, and deleting one drops its
+Postgres table with the grants on it (Runbook 34, step 6). The copy's
+pipeline reads as the identity Terraform runs as, which needs `SELECT` on the
+`<view>__masked` tables the sync's identity owns. Never sync from a base
+table: `infra/terraform/lakebase.tf` names each source from the served views
+(`src/ardoq_sync/api/serving_tables.json`), and
+`tests/test_infra_lakebase.py` holds it to that.
 
 ### Optional Log Forwarding (Cribl Stream)
 
@@ -1057,6 +1308,9 @@ A flag is removed once it is on by default and turning it off no longer protects
 | `feature.gcp_resource_manager_tags.enabled` | Off | The GCP source asks Cloud Asset search for `tags` and `effective_tags` in the request it already makes, and needs no further permission. Each node carries the tags in force on its resource under `resource_manager_tags`, short key to short value, and the keys it inherits from its project, folder or organisation under `resource_manager_tags_inherited`. The dog-tag is read from the resource's labels and its own tags together, and from an inherited tag only when those hold none, so turning the flag on gives an application to the unlabelled resources of a tagged project and changes no labelled one. Network tags are not read (ADR 0038) |
 | `feature.ardoq_readiness_audit.enabled` | Off | After a sync's pushes, checks every configured Ardoq environment against the use-case blueprint with GET requests only (workspace contexts and the report list) and signs the result as `ardoq_readiness` evidence, read through `v_evidence_ardoq_readiness`, `GET /api/v1/ardoq-readiness` and the MCP tool `get_ardoq_use_case_readiness` (ADR 0031). A check that fails is logged and audited as `ardoq.readiness.failed`; the sync's result is unchanged |
 | `feature.canonical_data_model.enabled` | Off | The canonical data model: each run hands its accepted sources' records over, and runs Tasks 1 to 5 itself with `CANONICAL_EXECUTION` `sync` or stages them for the canonical job with `job`; also needs the settings under Optional Canonical Data Model. The canonical job's own steps read no flag |
+| `feature.environment_masking.enabled` | Off | Sends pseudonyms for sensitive values to every configured Ardoq environment that is not UAT or production, and real values to those two (ADR 0061). The values are those `masking/classification.json` names; anything it does not name is masked. Needs `ARDOQ_MASKING_KEY`; the run stops before any push without it. A masked environment may be the only one the deployment pushes to. Off, every environment is sent the same values, and one that was masked is renamed back in place by the next run (see Optional Environment Masking). |
+| `feature.environment_masking_unmask_dev.enabled` | Off | While on, DEV is sent real values, for work that needs them; off, pseudonyms again. Each switch renames the environment's components in place on the next run and is audited as `ardoq.masking.state_changed`. Read only with `feature.environment_masking.enabled`. |
+| `feature.environment_masking_unmask_qa.enabled` | Off | The same switch for QA. |
 
 ---
 

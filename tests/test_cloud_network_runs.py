@@ -20,6 +20,7 @@ import test_connector_cloud_network as fixtures
 from _fake_ardoq import BASE_URL, FakeArdoq, fake_session
 from _testsupport import ConfigSandbox, FakeFlags, as_mock
 from test_manager import TreeStub, bare_manager
+from test_masked_client import colliding_names
 from test_unread_kinds import Memory
 
 from ardoq_sync.architecture import cloud_network_catalogue as names
@@ -44,6 +45,7 @@ from ardoq_sync.sync.tree_references import (
     unstated_description,
 )
 from ardoq_sync.sync.unread_kinds import (
+    LISTED_GONE,
     NOT_READ_SINCE_FIELD,
     UNREAD_STATE_KEY,
     copy_digest,
@@ -53,6 +55,7 @@ from ardoq_sync.utils.exceptions import APIError, IntegrationError
 from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_ALIGNER_ORPHAN_DELETION,
     FF_FEATURE_CLOUD_NETWORK_MODEL,
+    FF_FEATURE_ENVIRONMENT_MASKING,
     FF_FEATURE_MODEL_ALIGNER,
 )
 from ardoq_sync.utils.json_types import is_json_object
@@ -973,6 +976,67 @@ class FoundGoneTest(RunsTest):
             self.assertIn("w2", self.held(), day)
             self.assertNotIn("w2", self.marked(), day)
             self.assertEqual(self.bronze()["w2"], "unknown", day)
+
+
+class MaskedFoundGoneTest(RunsTest):
+    """The same through a deployment whose one environment, its primary, is a
+    masked DEV tenant (ADR 0061): Ardoq holds each component under a
+    pseudonym where the tree and Bronze hold its name, and one found gone
+    goes as it goes from an unmasked one."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        Config.ARDOQ_ENVIRONMENTS = {1: {"url": BASE_URL, "token": "t", "org_label": None}}
+        Config.ARDOQ_MASKING_KEY = "11" * 32
+        self.masking: Dict[str, Any] = {}
+        self.departed: Any = None
+
+    def keep_departed(self, record: Mapping[str, Any]) -> None:
+        self.departed = json.loads(json.dumps(record))
+
+    def gap(self, west: Sequence[str], east: Optional[Sequence[str]] = None) -> Clients:
+        return {EAST: region("vpc-e", PAD, east), WEST: region("vpc-w", PAD, west)}
+
+    def run_once(self, clients: Clients, day: int, *args: Any, **how: Any) -> AWSConnector:
+        flags = FakeFlags(**{FF_FEATURE_ENVIRONMENT_MASKING: True})
+        self.multi = ArdoqMultiClient(flags, session=fake_session(self.server))
+        self.masking = self.multi.masking_states(self.masking)
+        today = (DAY + timedelta(days=day)).date()
+        self.multi.read_departed_names(self.departed, today, self.keep_departed)
+        self.client = self.multi  # type: ignore[assignment]
+        connector = super().run_once(clients, day, *args, **how)
+        self.masking = self.multi.settled_masking_states(True)
+        self.multi.keep_departed_names(True)
+        self.assertNotIn("w2", self.held())
+        return connector
+
+    def test_one_found_gone_goes_from_a_masked_primary_as_from_any(self) -> None:
+        self.run_once(self.gap(["w1", "w2"], ["e1"]), 0)
+        (w2,) = self.multi._stored_names(self.multi._reader(), ["w2"]) & set(self.held())
+        self.run_once(self.gap(["w1"]), 1)
+        self.assertIn(w2, self.marked())
+        self.assertIn("w2", self.found())
+        # The state keeps it by its name, for the runs of its grace period.
+        kinds = self.unread[f"{self.workspace}|AWS"]["kinds"]
+        self.assertEqual(list(kinds[FIREWALL][LISTED_GONE]), ["w2"])
+        self.run_once(self.gap(["w1"]), 8)
+        self.assertNotIn(w2, self.held())
+        self.assertIn("w2", self.found())
+        self.run_once(self.gap(["w1"]), 9)
+        self.assertNotIn("w2", self.bronze())
+        self.assertEqual(self.found(), set())
+
+    def test_two_names_that_share_a_pseudonym_are_neither_taken_for_gone(self) -> None:
+        # Which of the two components is whose is unknown once one name
+        # leaves, so each is kept as one of a kind that was not read.
+        with colliding_names("w1", "w2"):
+            self.run_once(self.gap(["w1", "w2"], ["e1"]), 0)
+            held = set(self.held())
+            self.run_once(self.gap(["w1"]), 1)
+        kinds = self.unread[f"{self.workspace}|AWS"]["kinds"]
+        self.assertNotIn(LISTED_GONE, kinds[FIREWALL])
+        self.assertEqual(held - set(self.held()), set())
+        self.assertEqual(self.marked() & held, set())
 
 
 class SavedDigestTest(ConfigSandbox):

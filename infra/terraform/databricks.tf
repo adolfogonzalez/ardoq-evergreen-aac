@@ -414,7 +414,14 @@ locals {
   canonical_reader_groups = local.canonical_enabled ? toset(concat(
     var.canonical_consumer_groups, local.canonical_exposure_groups, tolist(local.genie_gold_groups)
   )) : toset([])
-  canonical_steward_groups = local.canonical_enabled ? toset(var.canonical_steward_groups) : toset([])
+  # In a masked deployment (ADR 0061) a steward group is granted the tables it
+  # reviews, which hold the real values, only where it is the group that reads
+  # unmasked; any other is granted nothing, and stewards the masked views.
+  canonical_steward_group_names = [
+    for group in var.canonical_steward_groups : group
+    if var.read_model_masking_secret_scope == "" || group == var.read_model_unmasked_group
+  ]
+  canonical_steward_groups = local.canonical_enabled ? toset(local.canonical_steward_group_names) : toset([])
   # One USE_CATALOG grant per group, whether it reads Gold, stewards or reads the
   # read schema through a Genie space.
   canonical_catalog_groups = setunion(
@@ -430,11 +437,11 @@ locals {
     canonical_entity_survivorship_quarantine = local.canonical_schemas.silver_canonical
   }
   canonical_steward_read_grants = local.canonical_enabled ? {
-    for pair in setproduct(keys(local.canonical_steward_reads), var.canonical_steward_groups) :
+    for pair in setproduct(keys(local.canonical_steward_reads), local.canonical_steward_group_names) :
     "${pair[0]}|${pair[1]}" => { table = "${local.canonical_steward_reads[pair[0]]}.${pair[0]}", group = pair[1] }
   } : {}
   canonical_steward_schema_grants = local.canonical_enabled ? {
-    for pair in setproduct(distinct(values(local.canonical_steward_reads)), var.canonical_steward_groups) :
+    for pair in setproduct(distinct(values(local.canonical_steward_reads)), local.canonical_steward_group_names) :
     "${pair[0]}|${pair[1]}" => { schema = pair[0], group = pair[1] }
   } : {}
 }
@@ -499,6 +506,15 @@ locals {
     local.canonical_pipeline ? { DATABRICKS_DLT_PIPELINE_ID = one(databricks_pipeline.canonical_dlt[*].id) } : {},
     var.canonical_survivorship_registry == "" ? {} : { CANONICAL_SURVIVORSHIP_REGISTRY = var.canonical_survivorship_registry },
     var.canonical_match_registry == "" ? {} : { CANONICAL_MATCH_REGISTRY = var.canonical_match_registry },
+    var.read_model_masking_secret_scope == "" ? {} : {
+      READ_MODEL_MASKING_SECRET_SCOPE = var.read_model_masking_secret_scope
+      READ_MODEL_MASKING_SECRET_KEY   = var.read_model_masking_secret_key
+      READ_MODEL_UNMASKED_GROUP       = var.read_model_unmasked_group
+    },
+    var.read_model_masking_removed ? { READ_MODEL_MASKING_REMOVED = "true" } : {},
+    length(var.masking_public_domains) == 0 ? {} : {
+      ARDOQ_MASKING_PUBLIC_DOMAINS = join(",", var.masking_public_domains)
+    },
     (var.canonical_cribl_ingest_url == "" || var.canonical_cribl_token_key == "") ? {} : {
       CRIBL_INGEST_URL = var.canonical_cribl_ingest_url
       CRIBL_AUTH_TOKEN = "{{secrets/${var.canonical_secret_scope}/${var.canonical_cribl_token_key}}}"
@@ -542,6 +558,25 @@ resource "databricks_service_principal" "canonical" {
 resource "databricks_secret_acl" "canonical" {
   count      = local.canonical_enabled ? 1 : 0
   scope      = var.canonical_secret_scope
+  principal  = local.canonical_principal
+  permission = "READ"
+}
+
+# The masking key of a DEV or QA deployment (ADR 0061) is read, with secret(),
+# by the two identities that write the masked rows of the published views, and
+# by nobody else: a reader of a view is given no access to the scope, because
+# whoever can read it can read the key. The bootstrap's --ensure-masking-key
+# makes the scope and the key before this is applied.
+resource "databricks_secret_acl" "masking_key_sync" {
+  count      = var.read_model_masking_secret_scope == "" ? 0 : 1
+  scope      = var.read_model_masking_secret_scope
+  principal  = data.databricks_service_principal.sync.application_id
+  permission = "READ"
+}
+
+resource "databricks_secret_acl" "masking_key_canonical" {
+  count      = local.canonical_enabled && var.read_model_masking_secret_scope != "" ? 1 : 0
+  scope      = var.read_model_masking_secret_scope
   principal  = local.canonical_principal
   permission = "READ"
 }
@@ -921,6 +956,37 @@ resource "databricks_grant" "sync_gold_schema" {
   principal  = data.databricks_service_principal.sync.application_id
   privileges = ["USE_SCHEMA"]
   depends_on = [databricks_schema.canonical]
+}
+
+# What the canonical job of a masked deployment says of its masking, which the
+# sync checks before every run (ADR 0061). The job creates the table on its
+# first masked run, so this grant fails until then; apply again. A deployment
+# that masks nothing has neither the table nor the grant.
+resource "databricks_grant" "sync_masking_record" {
+  count      = local.canonical_enabled && var.read_model_masking_secret_scope != "" ? 1 : 0
+  table      = "${var.unity_catalog_catalog}.${local.canonical_schemas.gold}.masking_settings"
+  principal  = data.databricks_service_principal.sync.application_id
+  privileges = ["SELECT"]
+  depends_on = [databricks_grant.sync_gold_schema]
+}
+
+# What the sync of a masked deployment says of its masking, which the canonical
+# job checks before it refreshes a view (ADR 0061), and nothing else of the read
+# model. The sync creates the table on its first masked run, so the table grant
+# fails until then; apply again.
+resource "databricks_grant" "canonical_read_schema" {
+  count      = local.canonical_enabled && var.read_model_masking_secret_scope != "" ? 1 : 0
+  schema     = "${var.unity_catalog_catalog}.${var.unity_catalog_schema}"
+  principal  = local.canonical_principal
+  privileges = ["USE_SCHEMA"]
+}
+
+resource "databricks_grant" "canonical_sync_masking_record" {
+  count      = local.canonical_enabled && var.read_model_masking_secret_scope != "" ? 1 : 0
+  table      = "${var.unity_catalog_catalog}.${var.unity_catalog_schema}.masking_settings"
+  principal  = local.canonical_principal
+  privileges = ["SELECT"]
+  depends_on = [databricks_grant.canonical_read_schema]
 }
 
 resource "databricks_grant" "sync_rotation_compliance" {

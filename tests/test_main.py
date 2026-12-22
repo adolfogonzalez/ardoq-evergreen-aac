@@ -7,7 +7,7 @@ from contextlib import redirect_stdout
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional
 from unittest.mock import MagicMock, patch
 
 from _testsupport import ConfigValues, as_mock, same_workspace, setting
@@ -402,6 +402,65 @@ class TestOperations(unittest.TestCase):
             )
             self.assertEqual(cli.run_accept_orphans("ws1", "AWS", "ws1"), cli.EXIT_FAILURE)
         store.save_state.assert_not_called()
+
+    def test_reset_masking_names_routes_with_its_confirmation(self):
+        with patch.object(cli, "run_reset_masking_names", return_value=cli.EXIT_OK) as reset:
+            self.assertEqual(cli.main(["--reset-masking-names", "anything"]), cli.EXIT_OK)
+        reset.assert_called_once_with("anything")
+        for more in (["--operation", "sync"], ["--backup"], ["--sources", "AWS"]):
+            with (
+                self.subTest(more=more),
+                self.assertRaises(SystemExit),
+                patch("sys.stderr", io.StringIO()),
+            ):
+                cli.main(["--reset-masking-names", "forget-departed-names", *more])
+
+    def test_an_empty_reset_confirmation_is_refused_and_never_a_sync(self):
+        # A job or a shell that passes an empty value still asked for a reset.
+        with (
+            patch.object(cli, "run_scheduled") as scheduled,
+            patch.object(cli, "_load_config") as load,
+            patch.object(cli._audit, "log") as audit,
+            self.assertLogs("ardoq_sync.main", "ERROR") as logs,
+        ):
+            self.assertEqual(cli.main(["--reset-masking-names", ""]), cli.EXIT_FAILURE)
+        scheduled.assert_not_called()
+        load.assert_not_called()
+        audit.assert_called_once_with("ardoq.masking.record_reset_cancelled")
+        self.assertIn("forget-departed-names", logs.output[0])
+        with self.assertRaises(SystemExit), patch("sys.stderr", io.StringIO()):
+            cli.main(["--reset-masking-names", "", "--backup"])
+
+    def test_run_reset_masking_names_removes_the_record_and_is_audited(self):
+        store = MagicMock()
+        store.reset_masking_names.return_value = 7
+        with (
+            patch.object(cli, "_load_config"),
+            patch.object(cli, "_new_store", return_value=store),
+            patch.object(cli._audit, "log") as audit,
+            self.assertLogs("ardoq_sync.main", "WARNING") as logs,
+        ):
+            self.assertEqual(cli.run_reset_masking_names("forget-departed-names"), cli.EXIT_OK)
+        store.reset_masking_names.assert_called_once_with()
+        audit.assert_called_once_with(
+            "ardoq.masking.record_reset", generation=7, trigger="operator"
+        )
+        self.assertIn("was reset", logs.output[0])
+
+    def test_run_reset_masking_names_refuses_another_confirmation(self):
+        for confirm in ("", "yes", "forget-departed-names ", "FORGET-DEPARTED-NAMES"):
+            with (
+                self.subTest(confirm=confirm),
+                patch.object(cli, "_load_config") as load,
+                patch.object(cli, "_new_store") as store,
+                patch.object(cli._audit, "log") as audit,
+                self.assertLogs("ardoq_sync.main", "ERROR") as logs,
+            ):
+                self.assertEqual(cli.run_reset_masking_names(confirm), cli.EXIT_FAILURE)
+                audit.assert_called_once_with("ardoq.masking.record_reset_cancelled")
+                self.assertIn("forget-departed-names", logs.output[0])
+                load.assert_not_called()
+                store.assert_not_called()
 
     def test_run_restore_refuses_a_mismatched_confirmation(self):
         with (
@@ -847,6 +906,61 @@ class TestIriusRiskModes(unittest.TestCase):
             "IriusRiskLibrary_tree", ["node"]
         )
         connector.close.assert_called_once_with()
+
+    def migrate(self, multi: MagicMock, store: MagicMock) -> None:
+        connector = MagicMock()
+        connector.parse_libraries.return_value = ["node"]
+        with (
+            patch.object(Config, "load", side_effect=Config.current),
+            patch.object(cli, "_build_flags", return_value=MagicMock()),
+            patch.object(cli, "_new_store", return_value=store),
+            patch.object(cli, "build_canonical_publisher", return_value=None),
+            patch(
+                "ardoq_sync.connectors.iriusrisk.IriusRiskConnector.create", return_value=connector
+            ),
+            patch.object(cli, "ArdoqMultiClient", return_value=multi),
+        ):
+            self.assertEqual(cli.migrate_iriusrisk(), cli.EXIT_OK)
+
+    def test_the_client_is_handed_the_masking_record_before_it_pushes(self):
+        multi, store = MagicMock(may_mask=True), MagicMock()
+        state: Dict[str, Any] = {"environment_masking": {"states": {"1": "masked"}}, "other": 1}
+        store.load_state.return_value = state
+        self.migrate(multi, store)
+        self.assertEqual(
+            [name for name, _, _ in multi.mock_calls][:3],
+            ["masking_states", "open_departed_names", "push_model_tree"],
+        )
+        multi.masking_states.assert_called_once_with(state["environment_masking"])
+        multi.open_departed_names.assert_called_once_with(store, state)
+        # Nothing of the state changed, so it is not written.
+        store.save_state.assert_not_called()
+
+    def test_a_record_the_state_held_is_moved_and_the_state_saved_without_it(self):
+        multi, store = MagicMock(may_mask=True), MagicMock()
+        state: Dict[str, Any] = {"masking_departed_names": {"ws": {}}, "other": 1}
+        store.load_state.return_value = state
+
+        def moved(_: object, held: Dict[str, Any]) -> None:
+            del held["masking_departed_names"]
+
+        multi.open_departed_names.side_effect = moved
+        self.migrate(multi, store)
+        store.save_state.assert_called_once_with({"other": 1})
+        # One that could not be moved stays in the state as it is.
+        store.reset_mock()
+        store.load_state.return_value = {"masking_departed_names": {"ws": {}}}
+        multi.open_departed_names.side_effect = None
+        self.migrate(multi, store)
+        store.save_state.assert_not_called()
+
+    def test_a_deployment_without_a_masking_key_reads_no_state_for_it(self):
+        multi, store = MagicMock(may_mask=False), MagicMock()
+        self.migrate(multi, store)
+        store.load_state.assert_not_called()
+        multi.masking_states.assert_not_called()
+        multi.open_departed_names.assert_not_called()
+        multi.push_model_tree.assert_called_once()
 
     def test_the_library_is_staged_for_the_canonical_model_when_it_is_on(self):
         connector = MagicMock()

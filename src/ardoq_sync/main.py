@@ -26,6 +26,7 @@ from ardoq_sync.canonical.orchestrator import (
 from ardoq_sync.canonical.settings import CanonicalSettings, reads_environment
 from ardoq_sync.cli_arguments import (
     EXIT_DRIFT,
+    RESET_MASKING_NAMES_CONFIRMATION,
     build_parser,
     parse_providers,
     parse_sources,
@@ -34,6 +35,8 @@ from ardoq_sync.cli_arguments import (
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.architecture_as_code import ArchitectureAsCodeConnector
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.masking.departed import EARLIER_STATE_KEY
+from ardoq_sync.masking.policy import MASKING_STATE_KEY
 from ardoq_sync.setting_parsers import STATE_FILENAME, load_schedule_owner
 from ardoq_sync.settings_sources import EnvironmentSettings
 from ardoq_sync.store.databricks import DatabricksStore
@@ -508,6 +511,44 @@ def run_migration() -> None:
         flags.close()
 
 
+def _open_masking_record(ardoq: ArdoqMultiClient, store: DatabricksStore) -> None:
+    """Hands ``ardoq`` what a push outside a sync run needs of the sync state
+    to push to an environment that may be masked (ADR 0061): the state each
+    environment was left in, and the record of the names of the masked trees.
+    A record the state itself held is moved to its store. A deployment
+    without a masking key reads nothing."""
+    if not ardoq.may_mask:
+        return
+    state = store.load_state()
+    ardoq.masking_states(state.get(MASKING_STATE_KEY))
+    earlier = EARLIER_STATE_KEY in state
+    ardoq.open_departed_names(store, state)
+    if earlier and EARLIER_STATE_KEY not in state:
+        store.save_state(state)
+
+
+def run_reset_masking_names(confirm: str) -> int:
+    """Removes the record of the names of the masked trees, for an operator
+    who accepts that the names that left their trees before are then known
+    to nothing (Runbook 34): the way out where the record is lost or cannot
+    be read. ``confirm`` must be ``RESET_MASKING_NAMES_CONFIRMATION``."""
+    if confirm != RESET_MASKING_NAMES_CONFIRMATION:
+        logger.error(
+            "The confirmation of --reset-masking-names must be %s.",
+            RESET_MASKING_NAMES_CONFIRMATION,
+        )
+        _audit.log("ardoq.masking.record_reset_cancelled")
+        return EXIT_FAILURE
+    settings = _load_config()
+    generation = _new_store(settings).reset_masking_names()
+    _audit.log("ardoq.masking.record_reset", generation=generation, trigger="operator")
+    logger.warning(
+        "The record of the names of the masked trees was reset: the next masked run "
+        "starts a new one (Runbook 34)."
+    )
+    return EXIT_OK
+
+
 def migrate_iriusrisk() -> int:
     """Pushes the IriusRisk threat library into Ardoq as a knowledge base, writes its
     tree to Bronze beside the sync's trees, and stages it for the canonical data model
@@ -535,6 +576,7 @@ def migrate_iriusrisk() -> int:
         store.write_source_raw(f"{LIBRARY_SOURCE_NAME}_tree", nodes)
         _audit.log("iriusrisk.migrate.start", workspace_id=workspace_id, nodes=len(nodes))
         ardoq = ArdoqMultiClient(flags, settings=settings)
+        _open_masking_record(ardoq, store)
         ardoq.push_model_tree(nodes, workspace_id)
         _stage_for_canonical(flags, store, LIBRARY_SOURCE_NAME, nodes, settings)
         logger.info("IriusRisk threat library migration complete.")
@@ -746,6 +788,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         if args.verify_secrets:
             return verify_secrets()
+        if args.reset_masking_names is not None:
+            return run_reset_masking_names(args.reset_masking_names)
         if args.migrate:
             run_migration()
         elif args.migrate_iriusrisk:

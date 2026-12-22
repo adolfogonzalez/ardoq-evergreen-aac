@@ -47,7 +47,7 @@ module's tests. A module is done when its tests pass unchanged.
   from `AuditLogger("ClassName")`, listed in the event catalogue of
   [the architecture document](ardoq_sync_architecture.md).
 - ASCII only in source, tests, scripts and build files (`tests/test_source_hygiene.py`).
-- `mypy` with the strict flag set for `ardoq_sync`, `bootstrap_platform` and its eight sibling modules,
+- `mypy` with the strict flag set for `ardoq_sync`, `bootstrap_platform` and its nine sibling modules,
   `pyright` at the strict level across `src/`, `tests/` and `scripts/`,
   Ruff `E,F,W,I,B,S`, 100-character lines, and at least 90% line coverage
   ([CONTRIBUTING.md](../CONTRIBUTING.md#quality-gates)).
@@ -72,7 +72,7 @@ src/ardoq_sync/            the package (Modules 1-9)
   main.py cli_arguments.py migration.py
   utils/ connectors/ store/ sync/ architecture/ intel/ api/ mcp/
 tests/                     one test module per behaviour (docs/testing.md)
-scripts/                   bootstrap_platform.py, its eight sibling modules and its parameter template (Module 0)
+scripts/                   bootstrap_platform.py, its nine sibling modules and its parameter template (Module 0)
 infra/terraform/           AKS, Redis, Databricks job, APIM named value (Module 10)
 typings/                   type stubs for redis-entraid, which ships none
 examples/                  architecture repository, manifests, reference patterns
@@ -1649,7 +1649,10 @@ readers and Databricks Genie know what each column means
 Each surface keeps one glossary beside its columns; a column without an entry
 fails when its module loads. `ALTER VIEW ... AS` keeps grants but drops comments,
 so a view is refreshed and commented only when the fingerprint of its body and
-comments, held in the property `ardoq_sync.semantics_sha256`, changes:
+comments, held in the property `ardoq_sync.semantics_sha256`, changes. Where the
+read model is masked (ADR 0061), the view is built over its body with each
+sensitive column replaced by its pseudonym, and the masking is part of the
+fingerprint:
 
 ```python
 # --- IN FILE: src/ardoq_sync/store/uc_semantics.py :: UnityCatalogSemantics.refresh_view ---
@@ -1665,14 +1668,29 @@ comments, held in the property `ardoq_sync.semantics_sha256`, changes:
         makes the caller its owner."""
         identifier = relation.quoted
         params = {"view": identifier}
-        expected = fingerprint("view", body, semantics.key())
-        if self._current(identifier) == expected:
+        masking = self._masking.fingerprint() if self._masking is not None else ()
+        expected = fingerprint("view", body, semantics.key(), *masking)
+        if self._masking is not None:
+            self._masked_views[relation] = body
+            expected = MASKED_MARK + expected
+        current = self._current(identifier)
+        if current == expected:
             return False
+        if self._masking is None and current is not None and current.startswith(MASKED_MARK):
+            self._confirm_unmasking()
+        if self._masking is not None:
+            body = self._masked(self._masking, relation, body)
         self._client.execute(f"CREATE VIEW IF NOT EXISTS IDENTIFIER(:view) AS {body}", params)
         self._client.execute(f"ALTER VIEW IDENTIFIER(:view) AS {body}", params)
-        self._describe(relation, "VIEW", semantics, (), expected)
+        if not self._describe(relation, "VIEW", semantics, (), expected) and self._masking:
+            self._mark_masked(relation)
         return True
 ```
+
+A masked view's fingerprint starts with a mark. A publisher told to mask
+nothing that finds it asks its owner before it unmasks the view: the canonical
+job on its own refuses unless it was told that the masking was taken away
+(`src/ardoq_sync/canonical/masking_agreement.py`).
 
 The read model publisher also publishes `v_evidence_drift_findings`,
 `v_evidence_policy_violations` and `v_evidence_threat_exposures`: one typed row
@@ -2367,16 +2385,18 @@ def label_for(env_id: int) -> str:
 ```
 ```python
 # --- IN FILE: src/ardoq_sync/sync/multi_client.py :: ArdoqMultiClient._fan_out ---
-# Why: PROD runs first and synchronously; its failure aborts the run. Lower environments then run concurrently, and the caller gets PROD's answer.
+# Why: The primary environment runs first and synchronously; its failure aborts the run. Lower environments then run concurrently, and the caller gets the primary's answer. A primary that is masked or being renamed back (ADR 0061) is pushed through the client that masks for it.
     def _fan_out(self, method: str, *args: Any, **kwargs: Any) -> Any:
         """Runs the primary environment first, then the secondaries concurrently;
         returns what the primary returned, as the authoritative environment's answer."""
         primary_env_id, primary_client = self._clients[0]
         primary_label = label_for(primary_env_id)
+        # A masked primary takes the model through its masking like any other.
+        primary_target: Any = self._boundary(primary_env_id) or primary_client
 
         try:
             self._log.debug("Syncing to Primary %s...", primary_label)
-            primary_result = getattr(primary_client, method)(*args, **kwargs)
+            primary_result = getattr(primary_target, method)(*args, **kwargs)
             self._record_push(primary_env_id, succeeded=True)
         except Exception as e:
             self._log.critical(
@@ -2406,14 +2426,25 @@ def label_for(env_id: int) -> str:
 ```
 ```python
 # --- IN FILE: src/ardoq_sync/sync/multi_client.py :: ArdoqMultiClient._sync_secondary ---
-# Why: A secondary is retried with exponential backoff (1 s, 2 s) and, if it still fails, reported as drifted rather than failing the run. A call that is not a push, such as a CALM rename, does not record a successful push.
+# Why: A secondary is retried with exponential backoff (1 s, 2 s) and, if it still fails, reported as drifted rather than failing the run. A call that is not a push, such as a CALM rename, does not record a successful push. An environment that is masked (ADR 0061) is reached through the client that masks for it, unless the arguments were read from that environment.
     def _sync_secondary(
-        self, env_id: int, method: str, *args: Any, record_success: bool = True, **kwargs: Any
+        self,
+        env_id: int,
+        method: str,
+        *args: Any,
+        record_success: bool = True,
+        as_held: bool = False,
+        **kwargs: Any,
     ) -> None:
         """Retries a secondary environment, raising a drift alert if it never succeeds.
-        Without ``record_success``, a call that succeeds is not recorded as a push."""
+        Without ``record_success``, a call that succeeds is not recorded as a push.
+        ``as_held`` says the arguments name what the environment itself holds,
+        read from it, so they go to its client as they are; anything else is
+        the model's and goes through the environment's masking."""
         label = label_for(env_id)
-        client = dict(self._clients)[env_id]
+        client: Any = dict(self._clients)[env_id]
+        if not as_held:
+            client = self._boundary(env_id) or client
         self._log.debug("Syncing to Secondary %s...", label)
 
         for attempt in range(SECONDARY_SYNC_ATTEMPTS):

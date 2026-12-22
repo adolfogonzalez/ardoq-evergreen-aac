@@ -9,6 +9,9 @@ Usage:
     python scripts/bootstrap_platform.py --config params.json --export-ardoq-blueprint
     python scripts/bootstrap_platform.py --config params.json --discover-ardoq [--out FILE]
     python scripts/bootstrap_platform.py --config params.json --audit-ardoq-readiness
+    python scripts/bootstrap_platform.py --config params.json --ensure-masking-key
+    python scripts/bootstrap_platform.py --config params.json --rotate-masking-key
+    python scripts/bootstrap_platform.py --config params.json --repair-masking-key
 
 Under the target directory (default: the current directory) it writes:
 
@@ -40,12 +43,21 @@ environment against the blueprint and exits 1 on a gap. They need ``--config``,
 send GET requests only, and read the use-case catalogue from the ardoq_sync
 package: the checkout's ``src`` when the script runs from a checkout.
 
+The three masking key commands (ADR 0061) write none of those files either, and
+are the only ones that write a secret: ``--ensure-masking-key`` makes the
+masking key of a DEV or QA deployment where it is missing, in Key Vault and in
+the Databricks secret scope, ``--rotate-masking-key`` replaces it, and
+``--repair-masking-key`` writes the scope again from the Key Vault. They
+need ``--config`` and two bearer tokens from the environment, and never print
+the key.
+
 Beside this script, ``_bootstrap_validators.py`` holds the platform constants and
 the validators, ``_bootstrap_fields.py``, ``_bootstrap_runtime_fields.py`` and
 ``_bootstrap_servicenow_fields.py`` the field catalogue, ``_bootstrap_schema.py``
 loading and validation, ``_bootstrap_artefacts.py`` the generated artefacts and
-connectivity checks, ``_bootstrap_blueprint.py`` the use-case blueprint export and
-``_bootstrap_readiness.py`` Ardoq discovery and the readiness audit. This module
+connectivity checks, ``_bootstrap_blueprint.py`` the use-case blueprint export,
+``_bootstrap_readiness.py`` Ardoq discovery and the readiness audit and
+``_bootstrap_masking.py`` the masking key of a DEV or QA deployment. This module
 holds the wizard, the report and the command line, and imports from the others
 only what it uses.
 """
@@ -89,6 +101,7 @@ from _bootstrap_fields import (
     Field,
     KeyPath,
 )
+from _bootstrap_masking import ensure_masking_key
 from _bootstrap_schema import (
     FIELDS,
     PlatformParameters,
@@ -367,12 +380,36 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Check each Ardoq environment against the use-case blueprint; exit 1 on a gap.",
     )
+    command.add_argument(
+        "--ensure-masking-key",
+        action="store_true",
+        help="Make the masking key of a DEV or QA deployment where it is missing: in the "
+        "Key Vault secret governance.maskingKey names and in the secret scope "
+        "databricks.readModelMasking names. Tokens come from AZURE_KEY_VAULT_TOKEN and "
+        "DATABRICKS_TOKEN; the key is never printed.",
+    )
+    command.add_argument(
+        "--rotate-masking-key",
+        action="store_true",
+        help="Write a new masking key to both, whatever they hold. Every pseudonym "
+        "changes: switch environment masking off and let a whole run rename back first.",
+    )
+    command.add_argument(
+        "--repair-masking-key",
+        action="store_true",
+        help="Write the secret scope again from the masking key the Key Vault holds, "
+        "whatever the scope holds, and make no key: for the two stores that disagree.",
+    )
     parser.add_argument(
         "--out",
         help="With --discover-ardoq: also write the candidate block to this file, "
         "relative to the target directory.",
     )
     return parser
+
+
+def _masking_command(args: argparse.Namespace) -> bool:
+    return bool(args.ensure_masking_key or args.rotate_masking_key or args.repair_masking_key)
 
 
 def _ardoq_command(args: argparse.Namespace) -> bool:
@@ -455,6 +492,8 @@ def run(
         parser.error("--out goes with --discover-ardoq only")
     if _ardoq_command(args) and args.config is None:
         parser.error("the Ardoq use-case commands need --config")
+    if _masking_command(args) and args.config is None:
+        parser.error("the masking key commands need --config")
     root = Path(os.path.realpath(args.target_dir))
     try:
         if not root.is_dir():
@@ -466,6 +505,24 @@ def run(
             ("scaffold", "architectureRepositoryPath"), DEFAULT_ARCHITECTURE_REPOSITORY
         )
         contained_path(root, repository)
+        if _masking_command(args):
+            if args.dry_run:
+                out.write("Dry run: the masking key is neither read nor written.\n")
+                return 0
+            try:
+                made = ensure_masking_key(
+                    parameters,
+                    os.environ if environ is None else environ,
+                    opener or default_opener(),
+                    rotate=bool(args.rotate_masking_key),
+                    repair=bool(args.repair_masking_key),
+                )
+            except ConnectivityError as error:
+                err.write(f"The masking key was not made:\n{printable(error, 4000)}\n")
+                return 1
+            for line in made.lines:
+                out.write(f"{printable(line)}\n")
+            return 0
         if _ardoq_command(args):
             return run_ardoq_command(
                 args,

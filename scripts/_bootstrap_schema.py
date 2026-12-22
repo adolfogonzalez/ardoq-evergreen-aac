@@ -184,9 +184,37 @@ def validate_parameters(document: Mapping[str, Any]) -> PlatformParameters:
             problems.append(str(error))
     parameters = PlatformParameters(values, active)
     problems.extend(_cross_field_problems(parameters))
+    problems.extend(_lone_environment_problems(parameters))
     if problems:
         raise ParameterError("\n".join(f"- {problem}" for problem in problems))
     return parameters
+
+
+def _lone_environment_problems(parameters: PlatformParameters) -> List[str]:
+    """Says, of a parameter file that names a lower Ardoq environment and no
+    production one, why this script does not build it and how its tenant has to
+    be numbered: the engine never masks the unnumbered tenant (ADR 0061)."""
+    if parameters.get(("ardoq", "environments", "production", "baseUrl")):
+        return []
+    lower = [
+        (name, priority)
+        for name, priority in ENVIRONMENT_PRIORITIES.items()
+        if name != "production" and parameters.get(("ardoq", "environments", name, "baseUrl"))
+    ]
+    if not lower:
+        return []
+    numbered = " or ".join(
+        f"ARDOQ_BASE_URL_{priority} and ARDOQ_API_TOKEN_{priority} ({name})"
+        for name, priority in sorted(lower, key=lambda item: item[1])
+    )
+    return [
+        "This script builds a deployment that has a production Ardoq tenant, from which it "
+        "reads the workspaces and the types. A deployment of a lower environment alone is "
+        f"configured by hand, and its tenant is numbered: {numbered}. Never give it the "
+        "unnumbered ARDOQ_BASE_URL and ARDOQ_API_TOKEN, which are priority 4 and are never "
+        "masked; the sync refuses to run with environment masking on and no environment "
+        "it can mask (Runbook 34)."
+    ]
 
 
 def _cross_field_problems(parameters: PlatformParameters) -> List[str]:
@@ -213,7 +241,7 @@ def _cross_field_problems(parameters: PlatformParameters) -> List[str]:
         ("observability", "cribl", "ingestUrl")
     ):
         problems.append("api.forwardLogs needs observability.cribl.ingestUrl.")
-    return problems + _canonical_problems(parameters)
+    return problems + _canonical_problems(parameters) + _masking_problems(parameters)
 
 
 def environment_workspace_routes(parameters: PlatformParameters, name: str) -> Dict[str, str]:
@@ -339,6 +367,35 @@ def canonical_schemas(parameters: PlatformParameters) -> Dict[str, str]:
         tf_key: parameters.get(("databricks", "canonical", "schemas", key), default)
         for key, tf_key, default in CANONICAL_SCHEMA_DEFAULTS
     }
+
+
+def _masking_problems(parameters: PlatformParameters) -> List[str]:
+    """The published views are masked with a scope, a key and a group, and with
+    the key the sync masks Ardoq with: all four, or none of the first three."""
+    names = ("secretScope", "secretKey", "unmaskedGroup")
+    held = [name for name in names if parameters.get(("databricks", "readModelMasking", name))]
+    if not held:
+        return []
+    problems: List[str] = []
+    if len(held) != len(names):
+        problems.append(
+            "databricks.readModelMasking needs secretScope, secretKey and unmaskedGroup together."
+        )
+    if not parameters.get(("governance", "maskingKey")):
+        problems.append(
+            "databricks.readModelMasking needs governance.maskingKey: the views are masked "
+            "with the key the sync masks Ardoq with."
+        )
+    reserved = {
+        parameters.get(("databricks", "secretScope"), "ardoq-sync"),
+        parameters.get(("databricks", "canonical", "secretScope")),
+    }
+    if parameters.get(("databricks", "readModelMasking", "secretScope")) in reserved:
+        problems.append(
+            "databricks.readModelMasking.secretScope must be a scope of its own: READ on a "
+            "scope reads every secret in it."
+        )
+    return problems
 
 
 def _volume_id(path: Any) -> str:

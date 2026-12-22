@@ -14,13 +14,16 @@ on both back ends and holds the warehouse's answer to the model's.
 import asyncio
 import json
 import logging
+import re
 import unittest
-from typing import Any, ClassVar, Dict, List, Mapping, Optional, Sequence, Tuple
+from dataclasses import replace
+from typing import Any, Callable, ClassVar, Dict, List, Mapping, Optional, Sequence, Tuple
 from unittest.mock import patch
 
 import _sqlbackends
 import duckdb
 from _live import have
+from _masked_warehouse import masking_functions
 from _sqlbackends import (
     DATABRICKS,
     DUCKDB,
@@ -45,6 +48,8 @@ from _sqlpublished import (
     EMPTIED_SOURCE,
     EXPOSED_RECORD,
     FINDINGS_APPLICATION,
+    MASKING,
+    MASKING_KEY,
     REQUESTS,
     ROTATING_APPLICATION,
     SCORED_APPLICATION,
@@ -99,6 +104,19 @@ from ardoq_sync.canonical.site_rotation_views import (
 )
 from ardoq_sync.canonical.statements import TABLE_COMMENT, affected_rows
 from ardoq_sync.entrio.portfolio import rows_from_view
+from ardoq_sync.masking.classification import load_classification
+from ardoq_sync.masking.pseudonyms import (
+    KIND_COST,
+    KIND_EMAIL,
+    KIND_ID,
+    KIND_IP,
+    KIND_NAME,
+    KIND_PLAIN,
+    KIND_TEXT,
+    LIST_SUFFIX,
+    Pseudonymizer,
+)
+from ardoq_sync.masking.views import FUNCTION_PREFIX, PREPARED_PREFIX
 from ardoq_sync.mcp.gold_queries import GoldViews, finops_allocation_statement, page
 from ardoq_sync.mcp.protocol import Caller
 from ardoq_sync.mcp.tools import (
@@ -1516,6 +1534,164 @@ class ExpressionCases(PublishedCases):
         self.assertTrue(all(row[5] for row in answered))
 
 
+MASKING_SECRET = f"secret('{MASKING.secret_scope}', '{MASKING.secret_key}')"
+KNOWN = load_classification()
+# The real value of a column, read beside its masked one in the same row.
+REAL_COPY = "masking_real_"
+# The SQL function that masks a text column of each kind; a kind with no
+# function of its own, a cost held as text, reads as a name.
+TEXT_FUNCTIONS = {
+    KIND_NAME: "name",
+    KIND_EMAIL: "email",
+    KIND_ID: "id",
+    KIND_IP: "ip",
+    KIND_TEXT: "text",
+}
+_MASKING_CALL = re.compile(rf"`\w+`\.`\w+`\.`{FUNCTION_PREFIX}(\w+)`\(`(\w+)`\)")
+_COST_FACTOR_CALL = re.compile(rf"`\w+`\.`\w+`\.`{FUNCTION_PREFIX}cost_factor`\(\)")
+_NUMERIC_TYPE = re.compile(r"^(tinyint|smallint|int|bigint|float|double|decimal(\(.*\))?)$")
+# The views of the name exchange and of the cloud network model: each of their
+# sensitive columns is read masked over a value the estate gives it.
+NEWER_VIEWS: Tuple[str, ...] = (
+    *name_views.NAME_NORMALISATION_VIEWS,
+    *network_views.CLOUD_NETWORK_VIEWS,
+)
+
+
+class MaskedViewCases(PublishedCases):
+    """Every view the job creates and every view of the read side, as a masked
+    deployment's publisher writes the rows a reader outside the unmasked group
+    is served (ADR 0061): each sensitive column through the masking functions,
+    each other column as it is, each row beside the real one. On a warehouse the
+    functions are the ones the publisher creates, so their SQL is held to the
+    engine's Python over the estate's values. DuckDB cannot run their bodies;
+    there each call answers what the Python gives, and what is checked is which
+    column is masked by which function, as what type."""
+
+    pseudonyms: ClassVar[Pseudonymizer]
+    functions: ClassVar[Dict[str, Callable[[str], str]]]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls.pseudonyms = Pseudonymizer(MASKING_KEY)
+        cls.functions = masking_functions(cls.pseudonyms)
+        if cls.backend.name != DATABRICKS:
+            return
+        statements = MASKING.function_statements(cls.backend.catalog, cls.backend.read_model_schema)
+        if not any(MASKING_SECRET in statement for statement in statements):
+            raise AssertionError("the masking functions no longer read their key with secret()")
+        for statement in statements:
+            cls.backend.execute(statement.replace(MASKING_SECRET, f"'{MASKING_KEY.hex()}'"))
+
+    def runnable(self, select: str, schema: str, view: str) -> Tuple[str, Dict[str, str]]:
+        """``select`` as this back end runs it, with its parameters."""
+        if self.backend.name == DATABRICKS:
+            return select, {}
+        names = [name for name, _ in self.backend.described(schema, view)]
+        rows = self.backend.read_whole(schema, view)
+        values: Dict[str, str] = {}
+
+        def answered(call: "re.Match[str]") -> str:
+            function, column = self.functions[call.group(1)], call.group(2)
+            quoted = f"`{column}`"
+            index = names.index(column)
+            cases = [f"WHEN {quoted} IS NULL OR {quoted} = '' THEN {quoted}"]
+            for value in sorted({row[index] for row in rows if row[index]}, key=str):
+                given, shown = f"masking_{len(values)}", f"masking_{len(values) + 1}"
+                values[given], values[shown] = str(value), function(str(value))
+                cases.append(f"WHEN {quoted} = :{given} THEN :{shown}")
+            return f"CASE {' '.join(cases)} ELSE NULL END"
+
+        factor = f"CAST({self.pseudonyms.cost_factor!r} AS DOUBLE)"
+        return _COST_FACTOR_CALL.sub(factor, _MASKING_CALL.sub(answered, select)), values
+
+    def masked_beside_real(
+        self, schema: str, view: str
+    ) -> Tuple[List[Tuple[str, str]], List[List[Optional[str]]]]:
+        """The view's columns, and its rows with each column masked as the
+        publisher masks it followed by every column's real value; no rows for a
+        view with no sensitive column."""
+        columns = self.backend.described(schema, view)
+        copies = [(f"{REAL_COPY}{index}", kind) for index, (_, kind) in enumerate(columns)]
+        listed = ", ".join(
+            f"`{checked_identifier(name)}` AS `{copy}`"
+            for (name, _), (copy, _) in zip(columns, copies, strict=True)
+        )
+        body = f"SELECT *, {listed} FROM {self.backend.relation(schema, view)}"  # noqa: S608
+        known = replace(
+            KNOWN, view_columns={**KNOWN.view_columns, **{copy: KIND_PLAIN for copy, _ in copies}}
+        )
+        select = MASKING.masked_select(
+            self.backend.catalog, self.backend.read_model_schema, body, [*columns, *copies], known
+        )
+        if select is None:
+            return columns, []
+        statement, values = self.runnable(select, schema, view)
+        return columns, self.backend.execute(statement, values)
+
+    def expected(
+        self, column: str, data_type: str, real: Optional[str], prepared: Optional[str]
+    ) -> Optional[str]:
+        """What the masked rows hold for ``real``, worked out in Python; a cost
+        is checked apart."""
+        kind = KNOWN.column_kind(column)
+        if prepared is not None:
+            return prepared
+        if kind == KIND_PLAIN:
+            return real
+        if data_type != "string":
+            return None
+        if not real:
+            return real
+        single = kind[: -len(LIST_SUFFIX)] if kind.endswith(LIST_SUFFIX) else kind
+        return self.functions[TEXT_FUNCTIONS.get(single, "name")](real)
+
+    def test_every_view_serves_each_sensitive_column_masked_and_the_rest_as_it_is(self) -> None:
+        compared: Dict[Tuple[str, str], int] = {}
+        masked_views = 0
+        views = [(self.backend.schemas.gold, view) for view in JOB_VIEWS] + [
+            (self.backend.read_model_schema, view) for view in READ_MODEL_VIEWS
+        ]
+        for schema, view in views:
+            columns, rows = self.masked_beside_real(schema, view)
+            names = [name for name, _ in columns]
+            masked_views += bool(rows)
+            for row in rows:
+                real = row[len(columns) :]
+                for index, (column, data_type) in enumerate(columns):
+                    prepared_name = f"{PREPARED_PREFIX}{column}"
+                    prepared = real[names.index(prepared_name)] if prepared_name in names else None
+                    kind = KNOWN.column_kind(column)
+                    scaled = kind == KIND_COST and _NUMERIC_TYPE.match(data_type)
+                    with self.subTest(view=view, column=column, real=real[index]):
+                        if prepared is None and scaled:
+                            self.assert_cost(row[index], real[index])
+                        else:
+                            self.assertEqual(
+                                row[index], self.expected(column, data_type, real[index], prepared)
+                            )
+                    if kind != KIND_PLAIN and real[index]:
+                        compared[(view, column)] = compared.get((view, column), 0) + 1
+        self.assertGreater(masked_views, 25)
+        self.assertGreater(sum(compared.values()), 300)
+        for view in NEWER_VIEWS:
+            for column, _ in self.backend.described(self.backend.schemas.gold, view):
+                if KNOWN.column_kind(column) == KIND_PLAIN:
+                    continue
+                with self.subTest(newer=view, column=column):
+                    self.assertIn((view, column), compared)
+
+    def assert_cost(self, shown: Optional[str], real: Optional[str]) -> None:
+        if real is None:
+            self.assertIsNone(shown)
+            return
+        self.assertIsNotNone(shown)
+        scaled = float(real) * self.pseudonyms.cost_factor
+        # Rounded to the cent by the warehouse, half away from zero.
+        self.assertAlmostEqual(float(str(shown)), scaled, delta=0.0051 + abs(scaled) * 1e-12)
+
+
 class StubClient:
     """A warehouse client that reaches nothing: it keeps what it is sent, fails a
     statement that names one of ``failing``, as the real client fails one, and is
@@ -1877,6 +2053,7 @@ TestEngineStatementOnDuckDb, TestEngineStatementOnDatabricks = on_both_backends(
 TestReadModelOnDuckDb, TestReadModelOnDatabricks = on_both_backends(ReadModelCases)
 TestApiAndMcpReadOnDuckDb, TestApiAndMcpReadOnDatabricks = on_both_backends(ApiAndMcpReadCases)
 TestExpressionOnDuckDb, TestExpressionOnDatabricks = on_both_backends(ExpressionCases)
+TestMaskedViewOnDuckDb, TestMaskedViewOnDatabricks = on_both_backends(MaskedViewCases)
 
 
 if __name__ == "__main__":

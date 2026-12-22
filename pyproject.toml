@@ -135,6 +135,7 @@ ardoq_sync = [
     "security_findings/*.json",
     "architecture/scorecard_rules.json",
     "data_architecture/*.json",
+    "masking/*.json",
 ]
 
 [tool.pytest.ini_options]
@@ -214,6 +215,7 @@ module = [
     "_bootstrap_artefacts",
     "_bootstrap_blueprint",
     "_bootstrap_readiness",
+    "_bootstrap_masking",
 ]
 enable_error_code = ["method-assign"]
 warn_unused_ignores = true

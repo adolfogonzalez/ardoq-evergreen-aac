@@ -66,6 +66,7 @@ Exactly one mode runs. With none, the command runs one sync.
 | `--migrate` | The interactive purge and delete wizard (section 11). |
 | `--migrate-iriusrisk` | Pushes the IriusRisk threat libraries into Ardoq. |
 | `--archive-iriusrisk` | Saves every non-archived IriusRisk project to storage. |
+| `--reset-masking-names forget-departed-names` | Removes the record of the names of the masked trees and the sync state's count of its writes, for an operator who accepts that the names that left their trees before are then known to nothing (ADR 0061, Runbook 34); audited as `ardoq.masking.record_reset`. Any other word, an empty one included, changes nothing, is audited as `ardoq.masking.record_reset_cancelled` and exits 1; it never runs a sync. |
 | `--drift [--fail-on-drift]` | Drift against the last synced cloud inventory; writes signed evidence; exit 3 on drift with `--fail-on-drift`. |
 | `--operation OP` | What the Databricks job runs. `OP` is one of `scheduled`, `sync`, `resync`, `purge`, `delete`, `archive`, `backup`, `restore`, `iriusrisk_migrate`, `intel_enrich`, `accept_orphans`, or a canonical data model task: `canonical_cleanse`, `canonical_identity_xref`, `canonical_tombstone_sync`, `canonical_survivorship`, `canonical_gold_reconcile` (the canonical job's steps; they take no other argument). |
 
@@ -224,6 +225,8 @@ LaunchDarkly cannot be reached at start-up, or any single flag evaluation fails.
 | `feature.entrio_name_normalisation.enabled` | off | Each ServiceNow application and technology product is given the names Entrio or an override file gives, how the match stands, how old the answer is and whether a correction is due; each application says how it was sourced (`In-House` for `application_type` Homegrown); each technology product carries the lifecycle dates Entrio states for its version, which fill a date only where ServiceNow states none; with Software Asset Management on, each discovered software title is named the same way; four findings on names join the data quality exceptions; the portfolio Gold holds is written to a CSV file for upload to Entrio (ADR 0059) |
 | `feature.entrio_vendor_profile.enabled` | off | What Entrio publishes of each matched vendor, its hosting, cloud providers and taxonomy and those of each product among them, and a vendor component beside the applications and products it supplies (ADR 0059) |
 | `feature.servicenow_name_write_back.enabled` | off | Corrected names are planned and, when applying is asked for, sent to an import set staging table of ServiceNow (ADR 0059) |
+| `feature.environment_masking.enabled` | off | Every configured Ardoq environment that is not UAT or production is sent pseudonyms for the values `masking/classification.json` names as sensitive, and for anything it does not name; UAT and production are sent the model as it is (ADR 0061) |
+| `feature.environment_masking_unmask_dev.enabled`, `feature.environment_masking_unmask_qa.enabled` | off | While one is on, DEV or QA is sent real values; each switch renames the environment's components in place and is audited |
 
 A connector is enabled only when its flag is on **and** its workspace and
 credentials are configured **and** its SDK is installed.
@@ -896,6 +899,149 @@ out to every environment, and `CrossWorkspaceLinkReconciler`
     source and the confirmation marks them, audits `aligner.orphans.accepted`,
     and they are deleted 7 days later unless they return.
   - `feature.aligner_orphan_deletion.enabled` (on) can turn deletion off.
+
+### Environment masking
+
+With `feature.environment_masking.enabled` (ADR 0061), each configured Ardoq
+environment that is neither UAT nor production stands behind a
+`MaskedEnvironmentClient` (`sync/masked_client.py`), and everything the fan-out
+sends it from the model passes through it just before it is sent.
+
+- **What is replaced.** A component's name, by the kind its source and resource
+  type have in `masking/classification.json`; its description, with the mail
+  addresses, project IDs, OCIDs, IP addresses, hosts (an estate's labels
+  under a vendor's tenant suffix included), costs, distinguished names,
+  accounts with their domain, URL users, Kubernetes service accounts and home
+  directories' accounts in it replaced, encoded forms included, and its UUIDs
+  and account IDs shown by their last four characters
+  (`masking/text_patterns.py`, `masking/public_domains.py`), cloud
+  resource identifiers losing their names, and every name of the same tree
+  replaced by its pseudonym (`masking/names.py`), its other words kept as
+  written so that DEV and QA stay readable; each field, by the kind of the attribute the registry maps to it;
+  and the identifiers a batch names its own components by, which are cloud
+  resource IDs. The provenance line of a description is kept, since ownership
+  is read from it.
+- **Pseudonyms.** HMAC-SHA256 of the value with the deployment's key
+  (`ARDOQ_MASKING_KEY`, made by the bootstrap's `--ensure-masking-key`), cut
+  to a form that keeps the value's shape: a name, a mail address, an
+  identifier, an IP address. A cloud account, subscription or tenant ID in a
+  field or in text is shown by its last four characters (`********9012`,
+  `********-****-****-****-********950e`), and keeps a keyed pseudonym where
+  it is a component's name, so two that end alike stay two components. A
+  cost is scaled by one secret factor. The same
+  value gives the same pseudonym on every run, in every masked environment of
+  the deployment and in its published views; another deployment, with its own
+  key, gives another.
+- **Fail closed.** A field, a source or a resource type the classification
+  does not name is masked, and so is a key of an evidence envelope nobody
+  listed, with everything under it. Two names of one workspace that share a
+  pseudonym are pushed under a longer one each (`ardoq.masking.qualified`),
+  in a tree and in a flat catalogue. A kept name is kept as text, so an
+  address, an account or a host written into it is replaced, and so is the
+  masked name of another component of its tree; a Lakebase
+  copy of a masked deployment is made from the masked rows, never from a
+  view.
+  The run stops before any push when the feature is on and no environment it
+  can mask is configured (`masking.environment.refused`), when a masked
+  environment has no key, when the key is malformed, when it is not the key
+  the sync's state says the pseudonyms were made with, and when the masking of
+  Ardoq, of the read model and of the canonical job's views disagree
+  (`masking/agreement.py`, `masking.agreement.refused`). A canonical job that
+  runs on its own refuses for itself before it refreshes a view
+  (`canonical/masking_agreement.py`, `canonical.masking.refused`): against
+  what the sync recorded of its masking where the job masks, and against
+  unmasking a view it was not told to where it does not. A deployment that
+  masks nothing reads and writes nothing for either check.
+- **A masked environment may be the only one.** The pseudonym of a name is
+  worked out from the name and the key, so a run finds each component of its
+  model under its pseudonym without any record of the pairs: the masked client
+  serves the aligner what the environment holds under the model's names
+  (`held_as_modelled`), and the run compares, updates, marks and deletes as it
+  does anywhere. A name the model no longer holds cannot be worked out, so
+  such a component is handled under the name it is held by, which is the same
+  in every masked environment of the deployment. Where an environment that
+  holds real names is configured too, the run reads that one. Where a list of
+  bare names reaches an environment (the orphans to delete, the components to
+  mark as unread), every form a name can be held under there is looked for.
+- **Switching.** Before each push, a component the source owns that is held
+  under the other form of its name, masked or real, is renamed in place by its
+  ID, in atomic batches, and `ardoq.masking.renamed` is audited with a count.
+  Where both forms exist, the push updates the right one and the other is
+  deleted once it holds no component. This runs in both directions on every
+  push, so nothing is left twice and a half-done switch is finished by the next
+  run.
+- **State.** The state each such environment is in (`masked`, `unmasked`,
+  `reverting`) is kept with the sync state under `environment_masking`, with
+  the fingerprint of the key; a run that sees it change audits
+  `ardoq.masking.state_changed` with the environment's label. Every name
+  a masked tree holds is kept in a file of its own beside the sync state
+  (`masking_departed_names.json`), by workspace and source: a digest of the
+  name under the key, its pseudonym and its number of words, and no real
+  value (51 to 75 bytes a name, 19.5 MiB for 100,000 nodes with three name
+  fields, at most 1,000,000 names and 128 MiB). It is written before each
+  masked push that brings a new name. A name on record that the tree no
+  longer holds has
+  left, and a run of words of the tree's kept names, descriptions and
+  free-text fields is replaced by its pseudonym only when the digest of that
+  run is the one on record (`masking/departed.py`); nothing is read back
+  from an environment to decide it, so an environment masked again, or added
+  later, is sent the same. The text fields are read as they are sent, from
+  the operations of the push. No entry and no part is dropped for its age
+  and no reset of the state touches the record: only a change of key
+  discards a part of it, and only `--reset-masking-names` removes it. A full
+  record makes room from the names that left and that no text named in the
+  last whole run, nor the text of the tree being pushed, and where they are
+  too few the masked push is refused
+  (`ardoq.masking.withheld`), as it is where the record cannot be written
+  or is not provably whole: unreadable for any reason but that none was
+  ever written, malformed in any part, gone, or older than the count of its
+  writes that the sync state keeps (`masking_names_generation`). Nothing is
+  sent with a record that is incomplete, and a deleted file is never taken
+  for a first run. A record another process wrote over this run's is found
+  after the fact, before the next write and at the end of the run, whose
+  state then refuses the next run's masked pushes (`record_replaced`): a
+  volume offers no exclusive create, so this is detection, not prevention. The names a source has on record are looked up in every
+  workspace it is pushed to, and are written down while every environment
+  is unmasked too. A read that comes back empty, partial or failed dates
+  and drops nothing.
+- **Turned off.** With the flag off, an environment the state says holds
+  pseudonyms is renamed back in place by the next run of each source
+  (`reverting`), and the state is cleared after a whole run without a failure.
+  Nothing is made twice, however often the feature is turned on and off.
+- **What is not masked.** Backup, restore, purge and the readiness check act
+  on what an environment holds and are given its own client: a backup of DEV
+  holds DEV's pseudonyms, and restores them. Reference types, component types,
+  workspace names and the names of fields are not values and go as they are.
+  A person's name inside free text cannot be found and stays. Plain
+  attributes and the shape of a tree go as they are, so a masked environment
+  is pseudonymised and not anonymous (ADR 0061, "Consequences").
+- **Unity Catalog.** With `READ_MODEL_MASKING_SECRET_SCOPE`,
+  `READ_MODEL_MASKING_SECRET_KEY` and `READ_MODEL_UNMASKED_GROUP`, the
+  publisher writes the masked rows of every view into a table beside it, with
+  SQL functions that give the same pseudonyms from a Databricks secret, and a
+  view with a sensitive column serves those rows to everyone outside the
+  group (`masking/views.py`, `UnityCatalogSemantics.refresh_view` and
+  `materialise_masked`). No view calls anything that reads the key: Databricks
+  reads a secret as whoever runs the query, so a reader is granted the view
+  and nothing else, and only the sync and the canonical job may read the
+  scope. The platform reads its own views, so a publisher that is not itself
+  a member of the group refuses to mask. Section 2 of the configuration
+  guide lists what differs between a view and Ardoq.
+- **The API and the MCP server** read only those views and work on masked
+  data as on any other. An evidence envelope is published with its masked
+  form beside it, its digest taken over that form (`masking/documents.py`,
+  `store/evidence.py::with_content`), so a masked reader's `digest_valid` is
+  true and the snapshot and readiness endpoints find their envelopes.
+- **The key.** The bootstrap makes it (`--ensure-masking-key`) in Key Vault
+  and in the secret scope, replaces it on `--rotate-masking-key` and writes
+  the scope again from the Key Vault on `--repair-masking-key`; it is never
+  printed, and is in no Terraform state.
+
+Not verified against a live Ardoq tenant: the client is tested through the
+fake Ardoq (`tests/test_masked_client.py`). The SQL, the masked rows and what
+a reader with `SELECT` on a view can and cannot read were checked on a
+Databricks SQL warehouse (`docs/testing.md`). The bootstrap's key commands
+were tested against a fake Key Vault and a fake workspace, not live ones.
 
 ### Data stores
 

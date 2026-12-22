@@ -5,9 +5,10 @@ import stat
 import tempfile
 import unittest
 from datetime import datetime, timezone
-from typing import List
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from unittest.mock import patch
 
+from ardoq_sync.masking import departed
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.store import databricks, stage_batches
 from ardoq_sync.store.databricks import (
@@ -16,8 +17,9 @@ from ardoq_sync.store.databricks import (
     DatabricksStore,
     StagedBatch,
 )
-from ardoq_sync.store.volume_files import ORPHAN_AGE_SECONDS, OVERSIZE_FIELD
+from ardoq_sync.store.volume_files import ORPHAN_AGE_SECONDS, OVERSIZE_FIELD, TEMP_SUFFIX
 from ardoq_sync.utils.exceptions import IntegrationError, SecurityError
+from ardoq_sync.utils.security import redact_sensitive_fields
 
 
 class StoreTestCase(unittest.TestCase):
@@ -395,6 +397,36 @@ class TestState(StoreTestCase):
         self.store.save_state({"last_run_timestamp": "2024-01-01T00:00:00+00:00"})
         self.assertEqual(self.store.load_state()["last_run_timestamp"], "2024-01-01T00:00:00+00:00")
 
+    def test_a_state_the_volume_cannot_look_at_is_never_an_empty_one(self):
+        # A look at the file that failed read as no state, and the run that
+        # followed wrote over it, the count of the record of the masked names
+        # with it. Only a file that is not there is no state.
+        kept = {"masking_names_generation": 2}
+        with open(self.state_file, "w", encoding="utf-8") as handle:
+            json.dump(kept, handle)
+        real_stat = os.stat
+        real_open: Callable[..., Any] = open
+
+        def stat_fails(path: Any, *args: Any, **kwargs: Any) -> Any:
+            if str(path) == os.path.realpath(self.state_file):
+                raise OSError(5, "Input/output error")
+            return real_stat(path, *args, **kwargs)
+
+        def open_fails(path: Any, *args: Any, **kwargs: Any) -> Any:
+            if str(path) == os.path.realpath(self.state_file):
+                raise OSError(5, "Input/output error")
+            return real_open(path, *args, **kwargs)
+
+        with patch.object(os, "stat", stat_fails):
+            self.assertEqual(DatabricksStore(self.base, self.state_file).load_state(), kept)
+        with (
+            patch("builtins.open", open_fails),
+            self.assertLogs("ardoq_sync.store.databricks", "ERROR"),
+            self.assertRaisesRegex(IntegrationError, "reading sync state"),
+        ):
+            DatabricksStore(self.base, self.state_file).load_state()
+        self.assertEqual(self.store.load_state(), kept)
+
     def test_a_damaged_state_file_stops_the_run_and_is_kept(self):
         # It read as empty, so queued deletions and stale markers
         # were forgotten and the next save overwrote the file for good.
@@ -532,6 +564,602 @@ class TestScopedReset(StoreTestCase):
         self.assertNotIn("last_run_timestamp", state)
         self.assertNotIn("processed_alert_ids", state)
         self.assertEqual(state["pending_buffers"], {"GCP": [{"id": "g1"}]})
+
+
+class TestTheRecordOfMaskedNames(StoreTestCase):
+    """The record of the names of the masked trees (ADR 0061): a file of its
+    own beside the sync state, which no reset touches."""
+
+    KEPT = {
+        "ws1": {
+            "AWS": {"key": "0123456789abcdef", "names": {"a" * 24: "masked-000000000001 1"}},
+            "GCP": {"key": "0123456789abcdef", "names": {"b" * 24: "masked-000000000002 2"}},
+        }
+    }
+
+    def names_file(self) -> str:
+        return os.path.join(self.base, "masking_departed_names.json")
+
+    def written(self) -> str:
+        with open(self.names_file(), encoding="utf-8") as handle:
+            return handle.read()
+
+    def write(self, content: object) -> None:
+        with open(self.names_file(), "w", encoding="utf-8") as handle:
+            handle.write(content if isinstance(content, str) else json.dumps(content))
+
+    def refused(self, problem: str) -> None:
+        with (
+            self.assertLogs(databricks.__name__ + ".DatabricksStore", "ERROR"),
+            self.assertRaisesRegex(IntegrationError, problem),
+        ):
+            self.store.load_masking_names()
+
+    def test_it_is_a_file_of_its_own_beside_the_state_read_back_as_written(self):
+        self.assertEqual(self.store.load_masking_names(), {})
+        self.assertFalse(os.path.exists(self.names_file()))
+        self.store.save_masking_names(self.KEPT)
+        self.assertEqual(self.store.load_masking_names(), self.KEPT)
+        self.assertEqual(os.path.dirname(self.names_file()), os.path.dirname(self.state_file))
+        self.assertEqual(self.store.load_state(), {})
+        written = self.written()
+        # One line, without indentation: 51 bytes a name, not 63.
+        self.assertNotIn("\n", written)
+        self.assertNotIn(": ", written)
+        self.assertIn('"' + "a" * 24 + '":"masked-000000000001 1"', written)
+        self.assertEqual(json.loads(written), {"generation": 1, "names": self.KEPT})
+
+    def test_no_part_of_it_is_left_out_by_its_name(self):
+        # It holds digests and pseudonyms: a source or a workspace named as
+        # a credential is, is a source or a workspace.
+        named = {
+            workspace: {source: self.KEPT["ws1"]["AWS"] for source in ("Secrets", "API Keys")}
+            for workspace in ("token", "authorization", "ws1")
+        }
+        self.assertNotEqual(redact_sensitive_fields(named), named)
+        self.store.save_masking_names(named)
+        self.assertEqual(self.store.load_masking_names(), named)
+        self.assertEqual(DatabricksStore(self.base, self.state_file).load_masking_names(), named)
+
+    def test_what_the_file_holds_is_what_was_meant_or_the_save_fails(self):
+        self.store.save_masking_names(self.KEPT)
+        replace = self.store._atomic_replace
+
+        def other(
+            filepath: str,
+            write: Callable[[Any], Any],
+            before_replace: Optional[Callable[[], None]] = None,
+        ) -> None:
+            replace(
+                filepath, lambda handle: handle.write('{"generation":2,"names":{}}'), before_replace
+            )
+
+        with (
+            patch.object(self.store, "_atomic_replace", other),
+            self.assertLogs(databricks.__name__ + ".DatabricksStore", "ERROR"),
+            self.assertRaisesRegex(IntegrationError, "not written whole"),
+        ):
+            self.store.save_masking_names(self.KEPT)
+        # One that cannot be read back at all is no better.
+        with (
+            patch.object(self.store, "_file_digest", side_effect=IntegrationError("Storage Error")),
+            self.assertRaises(IntegrationError),
+        ):
+            self.store.save_masking_names(self.KEPT)
+        # The file counts the write this store tried and holds another text:
+        # this store cannot tell its own from another process's, and writes
+        # over neither. A store that reads it writes on.
+        with (
+            self.assertLogs(databricks.__name__ + ".DatabricksStore", "ERROR"),
+            self.assertRaisesRegex(IntegrationError, "written by another process"),
+        ):
+            self.store.save_masking_names(self.KEPT)
+        self.assertEqual(json.loads(self.written()), {"generation": 2, "names": {}})
+        fresh = DatabricksStore(self.base, self.state_file)
+        self.assertEqual(fresh.load_masking_names(), {})
+        fresh.save_masking_names(self.KEPT)
+        self.assertEqual(fresh.load_masking_names(), self.KEPT)
+
+    def test_a_write_that_failed_is_written_over_only_where_the_file_holds_its_text(self):
+        self.store.save_masking_names(self.KEPT)
+        self.store.save_state({})
+        sync = DatabricksStore(self.base, self.state_file)
+        maintenance = DatabricksStore(self.base, self.state_file)
+        sync.load_masking_names()
+        maintenance.load_masking_names()
+        # The sync's write fails before its file is in place, and another
+        # process writes the record: the sync's next write would drop its names.
+        with (
+            patch("os.replace", side_effect=OSError(28, "No space left on device")),
+            self.assertLogs(databricks.__name__ + ".DatabricksStore", "ERROR"),
+            self.assertRaises(IntegrationError),
+        ):
+            sync.save_masking_names({**self.KEPT, "tried": 1})
+        added = {**self.KEPT, "added": 1}
+        maintenance.save_masking_names(added)
+        with (
+            self.assertLogs(databricks.__name__ + ".DatabricksStore", "ERROR") as logs,
+            self.assertRaisesRegex(IntegrationError, "written by another process"),
+        ):
+            sync.save_masking_names({**self.KEPT, "tried": 2})
+        self.assertIn("write number 2 and this run read or wrote number 1", logs.output[0])
+        self.assertEqual(json.loads(self.written()), {"generation": 2, "names": added})
+        # A write whose file is in place, and which could not be read back,
+        # left the very text the store tried: it writes over its own.
+        digest = maintenance._file_digest
+        calls: List[str] = []
+
+        def unread_once(filepath: str) -> str:
+            # The check before the write reads the file; the read-back fails.
+            calls.append(filepath)
+            return "" if len(calls) == 2 else digest(filepath)
+
+        with (
+            patch.object(maintenance, "_file_digest", unread_once),
+            self.assertLogs(databricks.__name__ + ".DatabricksStore", "ERROR"),
+            self.assertRaisesRegex(IntegrationError, "not written whole"),
+        ):
+            maintenance.save_masking_names({**added, "again": 1})
+        maintenance.save_masking_names(added)
+        self.assertEqual(json.loads(self.written()), {"generation": 3, "names": added})
+
+    def test_a_record_another_process_wrote_while_one_was_written_is_not_written_over(self):
+        # The check is made once the new text is written beside the file, last
+        # before the rename: what another process wrote while the text was
+        # written is found, and the temporary file goes.
+        self.store.save_masking_names(self.KEPT)
+        self.store.save_state({})
+        first = DatabricksStore(self.base, self.state_file)
+        second = DatabricksStore(self.base, self.state_file)
+        first.load_masking_names()
+        second.load_masking_names()
+        replace = DatabricksStore._atomic_replace
+        lost = {**self.KEPT, "lost": 1}
+
+        def while_written(
+            store: DatabricksStore,
+            filepath: str,
+            write: Callable[[Any], Any],
+            before_replace: Optional[Callable[[], None]] = None,
+        ) -> None:
+            def written_then_another(handle: Any) -> None:
+                write(handle)
+                if store is first:
+                    second.save_masking_names(lost)
+
+            replace(store, filepath, written_then_another, before_replace)
+
+        with (
+            patch.object(DatabricksStore, "_atomic_replace", while_written),
+            self.assertLogs(databricks.__name__ + ".DatabricksStore", "ERROR") as logs,
+            self.assertRaisesRegex(IntegrationError, "written by another process"),
+        ):
+            first.save_masking_names(self.KEPT)
+        self.assertIn("write number 2 and this run read or wrote number 1", logs.output[0])
+        self.assertEqual(json.loads(self.written()), {"generation": 2, "names": lost})
+        self.assertEqual([name for name in os.listdir(self.base) if TEMP_SUFFIX in name], [])
+
+    def test_a_record_gone_when_the_state_is_saved_is_one_written_over(self):
+        # Gone after this run wrote it, it holds the names this run added no
+        # more: the state says so, and the next run pushes nothing masked.
+        self.store.save_masking_names(self.KEPT)
+        os.remove(self.names_file())
+        with (
+            self.assertLogs(databricks.__name__ + ".DatabricksStore", "ERROR") as logs,
+            self.assertLogs("ardoq_sync.audit", "INFO") as audit,
+        ):
+            self.store.save_state({})
+        self.assertIn("no longer the one this run wrote", logs.output[0])
+        self.assertIn("record_replaced", audit.output[0])
+        self.assertEqual(self.store.load_state(), {"masking_names_generation": "unreadable"})
+
+    def test_a_record_another_process_wrote_over_between_check_and_write_is_found(self):
+        # A volume offers no exclusive create to hold between the check and the
+        # rename: two writers that checked the same count both write it, and
+        # the one whose text was replaced finds out and refuses.
+        self.store.save_masking_names(self.KEPT)
+        self.store.save_state({})
+        first = DatabricksStore(self.base, self.state_file)
+        second = DatabricksStore(self.base, self.state_file)
+        first.load_masking_names()
+        second.load_masking_names()
+        replace = DatabricksStore._atomic_replace
+        lost = {**self.KEPT, "lost": 1}
+
+        def between(
+            store: DatabricksStore,
+            filepath: str,
+            write: Callable[[Any], Any],
+            before_replace: Optional[Callable[[], None]] = None,
+        ) -> None:
+            def checked_then_written_over() -> None:
+                if before_replace is not None:
+                    before_replace()
+                if store is first and not json.loads(self.written()).get("names", {}).get("lost"):
+                    second.save_masking_names(lost)
+
+            replace(store, filepath, write, checked_then_written_over)
+
+        with patch.object(DatabricksStore, "_atomic_replace", between):
+            first.save_masking_names(self.KEPT)
+        self.assertEqual(json.loads(self.written()), {"generation": 2, "names": self.KEPT})
+        # Its next write is refused.
+        with (
+            self.assertLogs(databricks.__name__ + ".DatabricksStore", "ERROR") as logs,
+            self.assertRaisesRegex(IntegrationError, "written by another process"),
+        ):
+            second.save_masking_names(lost)
+        self.assertIn("write number 2 and this run read or wrote number 2", logs.output[0])
+        # So is the next run, by the state it saves.
+        with (
+            self.assertLogs(databricks.__name__ + ".DatabricksStore", "ERROR") as logs,
+            self.assertLogs("ardoq_sync.audit", "INFO") as audit,
+        ):
+            second.save_state({})
+        self.assertIn("no longer the one this run wrote", logs.output[0])
+        self.assertIn("ardoq.masking.withheld", audit.output[0])
+        self.assertIn("record_replaced", audit.output[0])
+        self.assertEqual(second.load_state(), {"masking_names_generation": "unreadable"})
+        with (
+            self.assertLogs(databricks.__name__ + ".DatabricksStore", "ERROR"),
+            self.assertRaisesRegex(IntegrationError, "does not say which record"),
+        ):
+            DatabricksStore(self.base, self.state_file).load_masking_names()
+        # The writer whose text the file holds is not stopped by it.
+        first.save_masking_names(self.KEPT)
+        self.assertEqual(json.loads(self.written())["generation"], 3)
+
+    def test_each_write_counts_one_more_and_the_state_keeps_the_count(self):
+        for count in (1, 2, 3):
+            self.store.save_masking_names(self.KEPT)
+            self.assertEqual(json.loads(self.written())["generation"], count)
+        # A deployment that never wrote the record has no count in its state.
+        other = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, other, ignore_errors=True)
+        never = DatabricksStore(other, os.path.join(other, "state.json"))
+        never.load_masking_names()
+        never.save_state({"other": 1})
+        self.assertEqual(never.load_state(), {"other": 1})
+        self.store.save_state({"other": 1})
+        self.assertEqual(self.store.load_state(), {"other": 1, "masking_names_generation": 3})
+        # Whatever the state it is given says: the count is the store's.
+        again = DatabricksStore(self.base, self.state_file)
+        state = again.load_state()
+        state["masking_names_generation"] = 1
+        again.save_state(state)
+        self.assertEqual(again.load_state()["masking_names_generation"], 3)
+        # A run that stopped before its state was saved left a newer record.
+        again.save_masking_names(self.KEPT)
+        later = DatabricksStore(self.base, self.state_file)
+        self.assertEqual(later.load_masking_names(), self.KEPT)
+        later.save_state(later.load_state())
+        self.assertEqual(later.load_state()["masking_names_generation"], 4)
+
+    def test_a_record_that_is_gone_while_the_state_counts_one_is_an_error(self):
+        self.store.save_masking_names(self.KEPT)
+        self.store.save_state({})
+        os.remove(self.names_file())
+        for store in (self.store, DatabricksStore(self.base, self.state_file)):
+            with self.subTest(fresh=store is not self.store):
+                with (
+                    self.assertLogs(databricks.__name__ + ".DatabricksStore", "ERROR") as logs,
+                    self.assertRaisesRegex(IntegrationError, "is gone"),
+                ):
+                    store.load_masking_names()
+                self.assertIn("write number 1", logs.output[0])
+                # And it is not written over as if there had never been one.
+                with self.assertRaises(IntegrationError):
+                    DatabricksStore(self.base, self.state_file).save_masking_names({})
+                self.assertFalse(os.path.exists(self.names_file()))
+
+    def test_an_older_copy_of_the_record_is_an_error(self):
+        self.store.save_masking_names(self.KEPT)
+        older = self.written()
+        self.store.save_masking_names({})
+        self.store.save_state({})
+        self.write(older)
+        fresh = DatabricksStore(self.base, self.state_file)
+        with (
+            self.assertLogs(databricks.__name__ + ".DatabricksStore", "ERROR") as logs,
+            self.assertRaisesRegex(IntegrationError, "older than the one last written"),
+        ):
+            fresh.load_masking_names()
+        self.assertIn("write number 1 and the sync state saw number 2", logs.output[0])
+        with self.assertRaises(IntegrationError):
+            fresh.save_masking_names(self.KEPT)
+        self.assertEqual(self.written(), older)
+
+    def test_a_count_in_the_state_that_is_none_is_an_error_and_is_kept(self):
+        counts: Tuple[object, ...] = ("3", -1, True, 1.5, None, [])
+        for damaged in counts:
+            with self.subTest(damaged=damaged):
+                self.write({"generation": 5, "names": self.KEPT})
+                with open(self.state_file, "w", encoding="utf-8") as handle:
+                    json.dump({"masking_names_generation": damaged}, handle)
+                store = DatabricksStore(self.base, self.state_file)
+                with (
+                    self.assertLogs(databricks.__name__ + ".DatabricksStore", "ERROR"),
+                    self.assertRaisesRegex(IntegrationError, "does not say which record"),
+                ):
+                    store.load_masking_names()
+                store.save_state(store.load_state())
+                with open(self.state_file, encoding="utf-8") as handle:
+                    self.assertEqual(json.load(handle), {"masking_names_generation": damaged})
+
+    def test_no_reset_of_the_state_touches_it_or_forgets_its_count(self):
+        self.store.save_masking_names(self.KEPT)
+        self.store.save_state({"pending_buffers": {"AWS": [{"id": "a1"}]}})
+        self.store.reset_sources({"AWS"})
+        self.assertEqual(self.store.load_masking_names(), self.KEPT)
+        self.store.reset_sources({"AWS", "GCP"}, forget_alert_window=True)
+        self.assertEqual(self.store.load_masking_names(), self.KEPT)
+        for store in (self.store, DatabricksStore(self.base, self.state_file)):
+            store.reset_state()
+            self.assertEqual(store.load_masking_names(), self.KEPT)
+            self.assertEqual(store.load_state(), {"masking_names_generation": 1})
+
+    def test_a_reset_of_a_damaged_state_takes_the_count_from_the_record(self):
+        self.store.save_masking_names(self.KEPT)
+        self.store.save_masking_names(self.KEPT)
+        with open(self.state_file, "w", encoding="utf-8") as handle:
+            handle.write("{not json")
+        store = DatabricksStore(self.base, self.state_file)
+        with self.assertLogs(databricks.__name__ + ".DatabricksStore", "ERROR"):
+            store.reset_state()
+        self.assertEqual(store.load_state(), {"masking_names_generation": 2})
+        # Where the record cannot be read either, the state that replaces the
+        # damaged one says so: no masked push is made until the operator puts
+        # the record back or resets it, also once the file is gone.
+        self.write("{not json")
+        with open(self.state_file, "w", encoding="utf-8") as handle:
+            handle.write("{not json")
+        store = DatabricksStore(self.base, self.state_file)
+        with self.assertLogs(databricks.__name__ + ".DatabricksStore", "ERROR"):
+            store.reset_state()
+        self.assertEqual(store.load_state(), {"masking_names_generation": "unreadable"})
+        os.remove(self.names_file())
+        for fresh in (store, DatabricksStore(self.base, self.state_file)):
+            with (
+                self.assertLogs(databricks.__name__ + ".DatabricksStore", "ERROR"),
+                self.assertRaisesRegex(IntegrationError, "does not say which record"),
+            ):
+                fresh.load_masking_names()
+            with self.assertRaises(IntegrationError), self.assertLogs(level="ERROR"):
+                fresh.save_masking_names({})
+        self.assertFalse(os.path.exists(self.names_file()))
+        # The operator accepts the loss: a new record starts.
+        with self.assertLogs(databricks.__name__ + ".DatabricksStore", "WARNING"):
+            store.reset_masking_names()
+        self.assertEqual(store.load_state(), {})
+        self.assertEqual(store.load_masking_names(), {})
+
+    def test_a_lower_count_in_a_state_read_later_lowers_none_the_store_holds(self):
+        self.store.save_masking_names(self.KEPT)
+        self.store.save_masking_names(self.KEPT)
+        self.store.save_state({})
+        store = DatabricksStore(self.base, self.state_file)
+        self.assertEqual(store.load_state(), {"masking_names_generation": 2})
+        # An older copy of the state is put back while the run holds the newer.
+        with open(self.state_file, "w", encoding="utf-8") as handle:
+            json.dump({"masking_names_generation": 1}, handle)
+        store.load_state()
+        store.save_state({})
+        self.assertEqual(store.load_state(), {"masking_names_generation": 2})
+        # So an older copy of the record is still refused.
+        self.write({"generation": 1, "names": self.KEPT})
+        with (
+            self.assertLogs(databricks.__name__ + ".DatabricksStore", "ERROR"),
+            self.assertRaisesRegex(IntegrationError, "older than the one last written"),
+        ):
+            DatabricksStore(self.base, self.state_file).load_masking_names()
+
+    def test_a_record_another_process_wrote_since_it_was_read_is_not_written_over(self):
+        self.store.save_masking_names(self.KEPT)
+        self.store.save_state({})
+        sync = DatabricksStore(self.base, self.state_file)
+        maintenance = DatabricksStore(self.base, self.state_file)
+        self.assertEqual(sync.load_masking_names(), self.KEPT)
+        self.assertEqual(maintenance.load_masking_names(), self.KEPT)
+        added = {**self.KEPT, "added": 1}
+        maintenance.save_masking_names(added)
+        with (
+            self.assertLogs(databricks.__name__ + ".DatabricksStore", "ERROR") as logs,
+            self.assertRaisesRegex(IntegrationError, "written by another process"),
+        ):
+            sync.save_masking_names(self.KEPT)
+        self.assertIn("write number 2 and this run read or wrote number 1", logs.output[0])
+        self.assertEqual(json.loads(self.written()), {"generation": 2, "names": added})
+        # A file written in another order is read whole for its count.
+        self.write({"names": added, "generation": 3})
+        with self.assertRaises(IntegrationError), self.assertLogs(level="ERROR"):
+            maintenance.save_masking_names(self.KEPT)
+        self.assertEqual(json.loads(self.written()), {"names": added, "generation": 3})
+        # One that cannot be read is not written over either.
+        self.write("{not json")
+        with self.assertRaises(IntegrationError), self.assertLogs(level="ERROR"):
+            maintenance.save_masking_names(self.KEPT)
+        self.assertEqual(self.written(), "{not json")
+        # A store that read the newest writes on.
+        self.write({"generation": 3, "names": added})
+        latest = DatabricksStore(self.base, self.state_file)
+        self.assertEqual(latest.load_masking_names(), added)
+        latest.save_masking_names(self.KEPT)
+        self.assertEqual(json.loads(self.written())["generation"], 4)
+
+    def test_a_record_another_process_started_after_a_reset_is_not_written_over(self):
+        # A reset forgets the writes the store tried with the record it removes,
+        # so the first record written after it is no older than they were.
+        self.store.save_masking_names(self.KEPT)
+        self.store.save_masking_names(self.KEPT)
+        self.store.save_state({})
+        with self.assertLogs(databricks.__name__ + ".DatabricksStore", "WARNING"):
+            self.store.reset_masking_names()
+        other = DatabricksStore(self.base, self.state_file)
+        self.assertEqual(other.load_masking_names(), {})
+        added = {**self.KEPT, "added": 1}
+        other.save_masking_names(added)
+        with (
+            self.assertLogs(databricks.__name__ + ".DatabricksStore", "ERROR") as logs,
+            self.assertRaisesRegex(IntegrationError, "written by another process"),
+        ):
+            self.store.save_masking_names(self.KEPT)
+        self.assertIn("write number 1 and this run read or wrote number 0", logs.output[0])
+        self.assertEqual(json.loads(self.written()), {"generation": 1, "names": added})
+
+    def test_only_its_own_reset_removes_it_and_starts_a_new_one(self):
+        self.store.save_masking_names(self.KEPT)
+        self.store.save_masking_names(self.KEPT)
+        self.store.save_state({"other": 1})
+        store = DatabricksStore(self.base, self.state_file)
+        with self.assertLogs(databricks.__name__ + ".DatabricksStore", "WARNING") as logs:
+            self.assertEqual(store.reset_masking_names(), 2)
+        self.assertIn("write number 2", logs.output[0])
+        self.assertFalse(os.path.exists(self.names_file()))
+        self.assertEqual(store.load_state(), {"other": 1})
+        for fresh in (store, DatabricksStore(self.base, self.state_file)):
+            self.assertEqual(fresh.load_masking_names(), {})
+        store.save_masking_names(self.KEPT)
+        self.assertEqual(json.loads(self.written())["generation"], 1)
+
+    def test_its_reset_is_for_a_record_that_is_gone_or_cannot_be_read_too(self):
+        self.store.save_masking_names(self.KEPT)
+        self.store.save_state({})
+        for damage in (lambda: os.remove(self.names_file()), lambda: self.write("{not json")):
+            damage()
+            store = DatabricksStore(self.base, self.state_file)
+            with self.assertLogs(databricks.__name__ + ".DatabricksStore", "WARNING"):
+                self.assertEqual(store.reset_masking_names(), 1)
+            self.assertEqual(store.load_masking_names(), {})
+            store.save_masking_names(self.KEPT)
+            store.save_state(store.load_state())
+        # A count that was none is forgotten with it.
+        with open(self.state_file, "w", encoding="utf-8") as handle:
+            json.dump({"masking_names_generation": "x", "other": 1}, handle)
+        store = DatabricksStore(self.base, self.state_file)
+        with self.assertLogs(databricks.__name__ + ".DatabricksStore", "WARNING"):
+            store.reset_masking_names()
+        self.assertEqual(store.load_state(), {"other": 1})
+
+    def test_a_reset_removes_nothing_out_of_the_base(self):
+        outside = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, outside, ignore_errors=True)
+        target = os.path.join(outside, "elsewhere.json")
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write("{}")
+        os.symlink(target, self.names_file())
+        with self.assertRaises(SecurityError):
+            self.store.reset_masking_names()
+        self.assertTrue(os.path.islink(self.names_file()))
+        self.assertTrue(os.path.exists(target))
+
+    def test_a_reset_that_cannot_remove_the_file_leaves_the_state_refusing(self):
+        self.store.save_masking_names(self.KEPT)
+        self.store.save_state({})
+        with (
+            patch.object(os, "remove", side_effect=PermissionError("denied")),
+            self.assertRaisesRegex(IntegrationError, "removing the record"),
+        ):
+            self.store.reset_masking_names()
+        self.assertEqual(self.store.load_state(), {"masking_names_generation": 1})
+        self.assertEqual(self.store.load_masking_names(), self.KEPT)
+
+    def test_a_reset_no_longer_takes_a_part_of_the_state_by_workspace_and_source(self):
+        by_source = {"ws1": {"AWS": {"x": 1}, "GCP": {"x": 2}}}
+        self.store.save_state({"masking_departed_names": by_source})
+        self.store.reset_sources({"AWS"})
+        self.assertEqual(self.store.load_state()["masking_departed_names"], by_source)
+
+    def test_one_that_cannot_be_read_is_an_error_and_never_an_empty_record(self):
+        whole: Dict[str, Any] = {"generation": 1, "names": self.KEPT}
+        contents: Tuple[object, ...] = (
+            "{not json",
+            "",
+            "[1, 2]",
+            '"text"',
+            "null",
+            "{}",
+            # As an earlier version wrote it: the names alone.
+            self.KEPT,
+            {"names": self.KEPT},
+            {"generation": 1},
+            {**whole, "generation": 0},
+            {**whole, "generation": -1},
+            {**whole, "generation": "1"},
+            {**whole, "generation": True},
+            {**whole, "names": []},
+            {**whole, "names": None},
+            {**whole, "more": 1},
+            # Nested deeper than the parser goes: an error of its own.
+            "[" * 100_000 + "]" * 100_000,
+        )
+        for damaged in contents:
+            with self.subTest(damaged=str(damaged)[:40]):
+                self.write(damaged)
+                before = self.written()
+                self.refused("record of the names")
+                # Nor is it written over by a store that could not read it.
+                with self.assertRaises(IntegrationError), self.assertLogs(level="ERROR"):
+                    DatabricksStore(self.base, self.state_file).save_masking_names({})
+                self.assertEqual(self.written(), before)
+
+    def test_only_a_file_that_is_not_there_is_no_record(self):
+        self.store.save_masking_names(self.KEPT)
+        real_open: Any = open
+        for error in (
+            OSError(5, "Input/output error"),
+            PermissionError(13, "Permission denied"),
+            IsADirectoryError(21, "Is a directory"),
+            TimeoutError(60, "Operation timed out"),
+        ):
+            with self.subTest(error=type(error).__name__):
+
+                def failing(path: Any, *args: Any, error: OSError = error, **kwargs: Any) -> Any:
+                    if str(path).endswith("masking_departed_names.json"):
+                        raise error
+                    return real_open(path, *args, **kwargs)
+
+                with patch("builtins.open", failing):
+                    self.refused("could not be read")
+        with patch.object(os, "fstat", side_effect=OSError(5, "Input/output error")):
+            self.refused("could not be read")
+        # No look at the file comes before the read that could say it is not there.
+        with (
+            patch.object(os.path, "exists", side_effect=AssertionError),
+            patch.object(os.path, "getsize", side_effect=AssertionError),
+        ):
+            self.assertEqual(self.store.load_masking_names(), self.KEPT)
+        os.remove(self.names_file())
+        fresh_base = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, fresh_base, ignore_errors=True)
+        fresh = DatabricksStore(fresh_base, os.path.join(fresh_base, "state.json"))
+        self.assertEqual(fresh.load_masking_names(), {})
+
+    def test_one_too_large_to_read_back_is_refused_and_the_one_before_stays(self):
+        self.store.save_masking_names(self.KEPT)
+        with (
+            patch.object(databricks, "MAX_MASKING_NAMES_BYTES", 64),
+            self.assertRaisesRegex(IntegrationError, "exceed"),
+        ):
+            self.store.save_masking_names(self.KEPT)
+        self.assertEqual(self.store.load_masking_names(), self.KEPT)
+        with patch.object(databricks, "MAX_MASKING_NAMES_BYTES", 64):
+            self.refused("could not be read")
+
+    def test_it_may_be_larger_than_the_state_and_holds_a_full_record(self):
+        self.assertEqual(databricks.MAX_MASKING_NAMES_BYTES, 128 * 1024 * 1024)
+        # The longest a name is written: a dated one under a longer pseudonym.
+        longest = len('"' + "a" * 24 + '":"masked-' + "0" * 24 + ' 24 2026-12-21",')
+        self.assertEqual(longest, 75)
+        self.assertLess(departed.MAX_ENTRIES * longest, databricks.MAX_MASKING_NAMES_BYTES * 0.6)
+
+    def test_a_link_out_of_the_base_is_refused(self):
+        outside = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, outside, ignore_errors=True)
+        os.symlink(os.path.join(outside, "elsewhere.json"), self.names_file())
+        with self.assertRaises(SecurityError):
+            self.store.save_masking_names(self.KEPT)
+        with self.assertRaises(SecurityError):
+            self.store.load_masking_names()
 
 
 class TestRawAndBackups(StoreTestCase):

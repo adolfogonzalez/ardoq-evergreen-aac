@@ -34,6 +34,7 @@ from typing import (
 from ardoq_sync.canonical.layout import CanonicalSchemas
 from ardoq_sync.engine_settings import SETTING_NAMES, EngineSettings
 from ardoq_sync.entrio.settings import EntrioEnrichmentSettings
+from ardoq_sync.masking.views import ViewMasking
 from ardoq_sync.setting_parsers import ReferenceType, RotationBounds, ServiceNowTables
 from ardoq_sync.settings_sources import SecretsManager
 
@@ -135,6 +136,9 @@ class Config(metaclass=_SettingsFacade):
     ARDOQ_BATCH_DELAY_MS: int
     ARDOQ_ENVIRONMENTS: Mapping[int, Mapping[str, Optional[str]]]
     ARDOQ_WORKSPACE_ROUTES: Mapping[int, Mapping[str, str]]
+    ARDOQ_MASKING_KEY: Optional[str]
+    ARDOQ_MASKING_PUBLIC_DOMAINS: Sequence[str]
+    ARDOQ_MASKING_PUBLIC_DOMAINS_FAULT: Optional[str]
     ARDOQ_EXPECTED_REPORTS: Sequence[str]
     ARDOQ_WORKSPACE_ID: str
     ARDOQ_COMPONENT_TYPE_ID: str
@@ -271,6 +275,7 @@ class Config(metaclass=_SettingsFacade):
     DATABRICKS_DLT_PIPELINE_ID: Optional[str]
     CANONICAL_STALE_DISCOVERY_DAYS: int
     CANONICAL_ROTATION: RotationBounds
+    READ_MODEL_MASKING: Optional[ViewMasking]
     ENTRIO_ENRICHMENT: EntrioEnrichmentSettings
     CANONICAL_SURVIVORSHIP_REGISTRY: Mapping[str, Sequence[str]]
     CANONICAL_MATCH_REGISTRY: Mapping[str, Mapping[str, Any]]

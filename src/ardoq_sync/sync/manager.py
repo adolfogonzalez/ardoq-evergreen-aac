@@ -11,6 +11,7 @@ from typing import (
     Collection,
     Dict,
     Generic,
+    Iterable,
     List,
     Mapping,
     Optional,
@@ -25,15 +26,28 @@ from ardoq_sync.config import Config
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.intel.enricher import ThreatIntelEnricher, build_enricher
+from ardoq_sync.masking.agreement import check_masking_agreement
+from ardoq_sync.masking.departed import MaskingRecordError
+from ardoq_sync.masking.policy import MASKING_STATE_KEY
 from ardoq_sync.store.databricks import RESTORES_STATE_KEY, DatabricksStore
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
 from ardoq_sync.sync.aligner import ORPHAN_STATE_KEY, WITHHELD_STATE_KEY
 from ardoq_sync.sync.canonical_handoff import release, release_finops, spill_finops, spilled
-from ardoq_sync.sync.catalog_ops import merge_pending, push_pending, resolve_name, should_push
+from ardoq_sync.sync.catalog_ops import (
+    merge_pending,
+    push_pending,
+    resolve_name,
+    should_push,
+    upsert_operations,
+)
 from ardoq_sync.sync.connector_discovery import discover_connectors
 from ardoq_sync.sync.entrio_enrichment import build_entrio_enrichment
 from ardoq_sync.sync.gated_defaults import ardoq_settings
-from ardoq_sync.sync.lifecycle import LIFECYCLE_WITHHELD_KEY, LifecycleOrchestrator
+from ardoq_sync.sync.lifecycle import (
+    LIFECYCLE_WITHHELD_KEY,
+    LifecycleOrchestrator,
+    catalog_item_id,
+)
 from ardoq_sync.sync.manager_handoff import (
     CanonicalPublisher,
     SyncHandoffPublisher,
@@ -156,6 +170,9 @@ class SyncManager:
         # True while a run re-sends the flat catalogues to an environment that drifted,
         # and then the names each flat source should have there.
         self._resync_flat_for_drift = False
+        # The whole catalogue of each flat source a change of masking made due
+        # again, for the environments whose state changed (ADR 0061).
+        self._flat_resends: Dict[str, Tuple[List[Any], Set[str]]] = {}
         self._flat_keep: Dict[str, Set[str]] = {}
         # Guards the alert-dedup set shared by the connector worker threads.
         self._alert_lock = threading.Lock()
@@ -357,6 +374,7 @@ class SyncManager:
                 )
                 if carried_drift:
                     self.ardoq.carry_drift(carried_drift)
+                self._record_masking(state)
                 self._hold_back_restoring(state)
                 marks = state.get(ORPHAN_STATE_KEY)
                 self.state.orphan_marks = dict(marks) if is_json_object(marks) else {}
@@ -376,6 +394,7 @@ class SyncManager:
                         DRIFTED_ENVIRONMENTS_KEY: self.ardoq.drifted_environments(full_run=False),
                     }
                 )
+                self._keep_departed_names()
                 self._keep_tree_copies(state)
                 self._save_state(state, loaded)
                 # An enrichment exists to re-push every tree, so one that could not
@@ -455,9 +474,11 @@ class SyncManager:
         )
         if carried_drift:
             self.ardoq.carry_drift(carried_drift)
+        self._record_masking(state)
 
         self._hold_back_restoring(state)
         self._resync_flat_for_drift = bool(carried_drift)
+        self._flat_resends = {}
         self.state.withheld_this_run = set()
         # Each source's markers as they were: _run_connectors replaces a source's
         # mapping, it never changes one in place.
@@ -471,8 +492,11 @@ class SyncManager:
             pending_deletes,
         )
 
+        # Whatever is buffered for an environment being renamed back is pushed
+        # now: after the last such run it would go there without its masking.
+        at_once = carried_drift or self.ardoq.renaming_back is True
         if should_push(pending_buffers, pending_deletes, last_ardoq_push_iso, now) or (
-            carried_drift and (any(pending_buffers.values()) or any(pending_deletes.values()))
+            at_once and (any(pending_buffers.values()) or any(pending_deletes.values()))
         ):
             self._push_pending(pending_buffers, pending_deletes)
             self._catch_up_flat_deletes()
@@ -481,6 +505,7 @@ class SyncManager:
                 last_ardoq_push_iso = now.isoformat()
         elif carried_drift and self._flat_keep:
             self._catch_up_flat_deletes()
+        self._resend_flat_catalogues()
 
         marks = state.get(ORPHAN_STATE_KEY)
         self.state.orphan_marks = marks if is_json_object(marks) else {}
@@ -535,6 +560,19 @@ class SyncManager:
         discovery_failures = self.state.discovery_failures
         unpushed = self._roll_back_unpushed_trees(stale_items, prior_stale)
         has_tripped = bool(self.lifecycle.tripped_sources)
+        full_run = (
+            self._source_filter is None
+            and not self.state.push_failures
+            and not self.state.failed_sources
+            and not self.state.failed_trees
+            and not self.state.delta_incomplete
+            and not has_tripped
+            and not discovery_failures
+        )
+        if MASKING_STATE_KEY in state:
+            # An environment that was being renamed back is done after a whole run.
+            state[MASKING_STATE_KEY] = self.ardoq.settled_masking_states(full_run)
+        self._keep_departed_names(full_run and not self.state.withheld_this_run)
         state.update(
             {
                 "pending_buffers": pending_buffers,
@@ -545,15 +583,7 @@ class SyncManager:
                 WITHHELD_STATE_KEY: self.state.withheld,
                 UNREAD_STATE_KEY: self.state.unread_kinds,
                 LIFECYCLE_WITHHELD_KEY: self._lifecycle_withheld(state, now),
-                DRIFTED_ENVIRONMENTS_KEY: self.ardoq.drifted_environments(
-                    full_run=self._source_filter is None
-                    and not self.state.push_failures
-                    and not self.state.failed_sources
-                    and not self.state.failed_trees
-                    and not self.state.delta_incomplete
-                    and not has_tripped
-                    and not discovery_failures
-                ),
+                DRIFTED_ENVIRONMENTS_KEY: self.ardoq.drifted_environments(full_run=full_run),
             }
         )
         self._keep_tree_copies(state)
@@ -596,6 +626,38 @@ class SyncManager:
             self._log.warning("Sync complete; %s did not finish.", ", ".join(failed))
             return
         self._log.info("Sync complete.")
+
+    def _record_masking(self, state: Dict[str, Any]) -> None:
+        """Keeps, with the sync state, the state each Ardoq environment that may be
+        masked is in (ADR 0061); the client audits each change, and refuses the
+        run where an environment holds pseudonyms it could not find again. A
+        deployment that never masked keeps nothing. Before that, the run is
+        refused where the deployment's masking settings do not agree."""
+        check_masking_agreement(
+            self._flags,
+            self.state.settings,
+            self._shared_warehouse,
+            formerly_masked=bool(state.get(MASKING_STATE_KEY)),
+        )
+        states = self.ardoq.masking_states(state.get(MASKING_STATE_KEY))
+        if states or MASKING_STATE_KEY in state:
+            state[MASKING_STATE_KEY] = states
+        self.ardoq.open_departed_names(self.store, state, self.state.run_id)
+
+    def _keep_departed_names(self, whole_run: bool = False) -> None:
+        """Has the record of the names of the masked trees (ADR 0061) kept in
+        its store at the end of a run; each push had it written before, so
+        this adds only what the end of a run decides. After a ``whole_run``,
+        one that failed nowhere and held nothing back, what left is dated. A
+        record that cannot be written is logged: the names are in the store
+        already, and the next whole run dates them again."""
+        try:
+            self.ardoq.keep_departed_names(whole_run)
+        except MaskingRecordError as e:
+            self._log.error(
+                "Could not keep the record of the names of the masked trees: %s",
+                sanitize_for_log(e),
+            )
 
     def _hold_back_restoring(self, state: Mapping[str, Any]) -> None:
         """Takes out of this run every source whose workspace a phased restore has
@@ -811,6 +873,17 @@ class SyncManager:
                     whole = self._whole_flat_catalog(connector, new_stale)
                     effective_updates = merge_pending(whole, updates)
                     self._flat_keep[source_name] = self._names_to_keep(source_name, whole, deletes)
+                if self.ardoq.flat_resend_due(source_name) is True:
+                    # Sent this run to the environments whose masking changed
+                    # alone; until one of them takes it, it stays due there.
+                    # The items still in their grace period go too: they are
+                    # held there under the names the state before gave them.
+                    # Those are for the environments that hold them alone: one
+                    # that never did is not given an item about to be deleted.
+                    self._flat_resends[source_name] = (
+                        self._whole_flat_catalog(connector, new_stale, in_grace=deletes),
+                        set(new_stale),
+                    )
                 if effective_updates:
                     pending_buffers[source_name] = merge_pending(
                         pending_buffers.get(source_name, []), effective_updates
@@ -827,17 +900,20 @@ class SyncManager:
         """The names of the flat components ``source_name`` should have in Ardoq: its
         active items and the stored ones still in their grace period, without those
         this run deletes."""
-        catalog_key = ENTRIO_CATALOG if not self._has_own_catalog(source_name) else source_name
-        has_staged = getattr(self.lifecycle, "has_staged_catalog", None)
-        prefer_staged = bool(callable(has_staged) and has_staged(catalog_key))
-        stored = (
-            self.store.stream_latest_catalog(catalog_key, prefer_staged=prefer_staged)
-            if type(self.store) is DatabricksStore and hasattr(self.store, "_batches")
-            else self.store.stream_catalog(catalog_key)
-        )
+        stored = self._stored_flat_catalog(source_name)
         names = {resolve_name(item) for item in (*active, *stored) if is_json_object(item)}
         gone = {resolve_name(item) for item in deletes if is_json_object(item)}
         return {name for name in names - gone if name}
+
+    def _stored_flat_catalog(self, source_name: str) -> Iterable[Any]:
+        """The catalogue a flat source keeps between runs, as this run left it
+        where it staged one."""
+        catalog_key = ENTRIO_CATALOG if not self._has_own_catalog(source_name) else source_name
+        has_staged = getattr(self.lifecycle, "has_staged_catalog", None)
+        prefer_staged = bool(callable(has_staged) and has_staged(catalog_key))
+        if type(self.store) is DatabricksStore and hasattr(self.store, "_batches"):
+            return self.store.stream_latest_catalog(catalog_key, prefer_staged=prefer_staged)
+        return self.store.stream_catalog(catalog_key)
 
     def _has_own_catalog(self, source_name: str) -> bool:
         connector = self.handoff.connector_for(source_name)
@@ -854,16 +930,56 @@ class SyncManager:
                 connector.get_ardoq_workspace_id(), keep, source_name
             )
 
+    def _resend_flat_catalogues(self) -> None:
+        """Sends the whole catalogue of each flat source a change of masking made
+        due to the environments whose state changed, and to no other: the
+        names its unchanged items have there are those of the state before. A
+        source whose catalogue one of them did not take is sent it again by
+        the next run; where that was the primary environment, the source's
+        push failed this run."""
+        for source_name, (items, stale) in sorted(self._flat_resends.items()):
+            connector = self.handoff.connector_for(source_name)
+            if connector is None:
+                continue
+            workspace = connector.get_ardoq_workspace_id()
+            in_grace: List[Any] = []
+            active: List[Any] = []
+            for item in items:
+                kept_only = is_json_object(item) and str(catalog_item_id(item) or "") in stale
+                (in_grace if kept_only else active).append(item)
+            configured = self.state.configured
+            operations = upsert_operations(active, workspace, source_name, configured)
+            kept = upsert_operations(in_grace, workspace, source_name, configured)
+            try:
+                self.ardoq.resend_flat_catalogue(source_name, operations, workspace, kept)
+            except Exception as e:
+                self.state.record_push_failure([source_name])
+                self._log.error(
+                    "Sending the whole %s catalogue again after a change of masking failed; "
+                    "it is sent again next run: %s",
+                    sanitize_for_log(source_name, 64),
+                    sanitize_for_log(e),
+                )
+        self._flat_resends = {}
+
     def _whole_flat_catalog(
-        self, connector: SourceConnector, stale_markers: Mapping[str, Any]
+        self,
+        connector: SourceConnector,
+        stale_markers: Mapping[str, Any],
+        in_grace: Optional[Sequence[Any]] = None,
     ) -> List[Any]:
         """Every active item of a flat source, to send again to an environment that
         drifted: what the source returned this run, or, for a native-delta source
         whose read holds only what changed, its stored catalogue without the items
-        marked stale."""
+        marked stale. Given this run's deletes as ``in_grace``, the stored items
+        still in their grace period too, for an environment whose masking changed:
+        it holds them under the names the state before gave them. The ones this
+        run deletes are not among them."""
         source_name = connector.source_name
         with self.state.results_lock:
             records = self.state.extracted_records.get(source_name)
+        if in_grace is not None:
+            return self._catalog_in_grace(connector, records, stale_markers, in_grace)
         if records is not None:
             return list(records)
         if not connector.supports_native_delta:
@@ -880,6 +996,31 @@ class SyncManager:
                 if not (is_json_object(item) and str(item.get("entrioID") or "") in stale_ids)
             ]
         return self.handoff.native_catalog(stale_markers)
+
+    def _catalog_in_grace(
+        self,
+        connector: SourceConnector,
+        records: Optional[Collection[Any]],
+        stale_markers: Mapping[str, Any],
+        deletes: Sequence[Any],
+    ) -> List[Any]:
+        """The items of a flat source this run read and the stored ones marked
+        stale and still kept, without this run's deletes. A native-delta source's
+        stored catalogue holds both."""
+        gone = {resolve_name(item) for item in deletes if is_json_object(item)}
+        if records is not None:
+            stale = set(stale_markers)
+            kept = [
+                item
+                for item in self._stored_flat_catalog(connector.source_name)
+                if is_json_object(item) and str(catalog_item_id(item) or "") in stale
+            ]
+            items = merge_pending(kept, list(records))
+        elif connector.supports_native_delta:
+            items = list(self._stored_flat_catalog(connector.source_name))
+        else:
+            return []
+        return [item for item in items if not (is_json_object(item) and resolve_name(item) in gone)]
 
     def _push_pending(
         self, pending_buffers: Dict[str, List[Any]], pending_deletes: Dict[str, List[Any]]

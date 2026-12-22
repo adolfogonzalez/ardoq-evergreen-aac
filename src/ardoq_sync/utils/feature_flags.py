@@ -105,6 +105,12 @@ FF_FEATURE_IDENTITY_HIDE_NAMES = "feature.identity_hide_names.enabled"
 # group) out of the Google Cloud inventory, for an estate whose Kubernetes source
 # reads those clusters (ADR 0052). Off, the inventory holds them as before.
 FF_FEATURE_GKE_CLUSTER_CONTENTS_EXCLUDED = "feature.gke_cluster_contents_excluded.enabled"
+# Sends pseudonyms for sensitive values to every Ardoq environment but UAT and
+# production (ADR 0061). The two switches below send real values to DEV or QA
+# while one is on; each change of state is audited.
+FF_FEATURE_ENVIRONMENT_MASKING = "feature.environment_masking.enabled"
+FF_FEATURE_ENVIRONMENT_MASKING_UNMASK_DEV = "feature.environment_masking_unmask_dev.enabled"
+FF_FEATURE_ENVIRONMENT_MASKING_UNMASK_QA = "feature.environment_masking_unmask_qa.enabled"
 # Reads secure boot, virtual TPM, encryption, maintenance mode, host version and
 # vSAN from vCenter's Virtual Infrastructure JSON API (ADR 0053).
 FF_FEATURE_VMWARE_PLATFORM_PROPERTIES = "feature.vmware_platform_properties.enabled"

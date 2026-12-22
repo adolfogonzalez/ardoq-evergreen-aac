@@ -249,6 +249,7 @@ ardoq-sync --restore WS_ID 20240101T120000Z   # or 'latest'; add --environment N
 ardoq-sync --migrate            # interactive workspace purge/delete wizard
 ardoq-sync --migrate-iriusrisk  # push the IriusRisk threat library into Ardoq
 ardoq-sync --archive-iriusrisk  # archive IriusRisk projects before decommissioning
+ardoq-sync --reset-masking-names forget-departed-names   # accept the loss of the record of masked names (Runbook 34)
 ardoq-sync --drift              # declared architecture vs the last synced cloud inventory
 ardoq-sync --drift --fail-on-drift   # exit 3 on drift, including high resiliency drift
 ardoq-sync --operation scheduled     # what the Databricks sync job runs (see below)
@@ -393,6 +394,7 @@ behind the gateway and the `sync.read` scope
 | `src/ardoq_sync/declared_sources/` | Sources declared in a mapping file: the parser, the one reader, the files, HCP Terraform's among them, and the named steps a declared source runs beyond its listings |
 | `src/ardoq_sync/cmdb_first/` | The map of data elements: for each one the ServiceNow CMDB table and column that is its system of record, or that only a connector holds it, and the sources that enrich it; with the loader that checks it |
 | `src/ardoq_sync/security_findings/` | Cloud security findings: the mapping file that says where each cloud keeps a finding's parts, the four reads, the stamping of each resource and the fields and Ardoq visuals built from them |
+| `src/ardoq_sync/masking/` | Masking of the Ardoq environments that are neither UAT nor production (ADR 0061): the file that says what is sensitive, the keyed pseudonyms, which environments are masked and what is refused, and the SQL of the masked Unity Catalog views; `sync/masked_client.py` is the one place where what is sent is masked, `masking/text_patterns.py` holds the patterns free text is searched with, the same for the engine and the views, `masking/public_domains.py` the vendors' domains whose hosts are kept and the suffixes under which only the estate's labels are masked, `masking/departed.py` keeps the keyed record by which a name that left a tree stays masked, and `sync/masked_departed.py` reads and writes that record for the trees one environment is pushed |
 | `src/ardoq_sync/source_descriptors.py` | Every source and every Ardoq workspace, described once; the lists of sources are built from it |
 | `src/ardoq_sync/setting_parsers.py` | The names, defaults and parsers of the engine's settings |
 | `src/ardoq_sync/config.py` | The `Config` facade over the settings in force, for code that is not handed any |
@@ -414,7 +416,7 @@ behind the gateway and the `sync.read` scope
 | `src/ardoq_sync/mcp/` | The read-only Model Context Protocol server: the protocol, its tools, resources and prompts, the Gold view queries, and the stdin and HTTP transports (ADR 0028) |
 | `src/ardoq_sync/utils/` | Security helpers, logging, Cribl log forwarding, feature flags, GitHub workflow commands, typed narrowing of decoded JSON, hardware serial numbers as keys, exceptions |
 | `tests/` | Test suite |
-| `scripts/` | `bootstrap_platform.py`, its parameter schema (`_bootstrap_validators.py`, `_bootstrap_fields.py`, `_bootstrap_runtime_fields.py`, `_bootstrap_servicenow_fields.py` and `_bootstrap_schema.py`) and artefact (`_bootstrap_artefacts.py`) modules, the read-only Ardoq use-case commands (`_bootstrap_blueprint.py` and `_bootstrap_readiness.py`, ADR 0031), and its parameter template |
+| `scripts/` | `bootstrap_platform.py`, its parameter schema (`_bootstrap_validators.py`, `_bootstrap_fields.py`, `_bootstrap_runtime_fields.py`, `_bootstrap_servicenow_fields.py` and `_bootstrap_schema.py`) and artefact (`_bootstrap_artefacts.py`) modules, the read-only Ardoq use-case commands (`_bootstrap_blueprint.py` and `_bootstrap_readiness.py`, ADR 0031), the masking key commands (`_bootstrap_masking.py`, ADR 0061), and its parameter template |
 | `infra/terraform/` | The Databricks sync job, the API on AKS, Azure Managed Redis and the API's identity (ADR 0010), and the opt-in canonical job and pipeline with their own identity and warehouse (ADR 0015) |
 | `typings/` | Type stubs for dependencies that ship no type information, read by mypy and pyright |
 | `docs/` | Reference documentation |

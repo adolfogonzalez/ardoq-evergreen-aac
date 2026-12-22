@@ -1217,6 +1217,7 @@ SIBLING_MODULES = (
     "_bootstrap_servicenow_fields",
     "_bootstrap_schema",
     "_bootstrap_artefacts",
+    "_bootstrap_masking",
 )
 # The Ardoq use-case commands (ADR 0031): imported only when one of them runs, and
 # reading the use-case catalogue from the package.
@@ -1284,7 +1285,7 @@ def _imported_modules(path: Path, top_level_only: bool) -> List[str]:
 
 
 class TestScriptModules(unittest.TestCase):
-    """The script is split into nine files; the seven that build the environment
+    """The script is split into ten files; the eight that build the environment
     still run before the package is installed."""
 
     def test_every_sibling_is_held_to_the_strict_flags(

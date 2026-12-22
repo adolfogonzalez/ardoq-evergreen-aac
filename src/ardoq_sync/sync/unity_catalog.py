@@ -34,6 +34,7 @@ from typing import (
     Tuple,
 )
 
+from ardoq_sync.masking.views import ViewMasking
 from ardoq_sync.models import REGION_KEYS
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
@@ -143,6 +144,14 @@ READ_SURFACE_COLUMN_COMMENTS: Mapping[str, str] = {
         "platform signing key when it was published."
     ),
     "content": "The whole signed evidence envelope as JSON; the v_evidence_ views type it.",
+    "masked_sha256": (
+        "SHA-256 digest of masked_content; the word unmaskable where an envelope published "
+        "before the read model was masked could not be read."
+    ),
+    "masked_content": (
+        "The envelope with its content masked and its digest taken over that, which a "
+        "reader of a masked read model is served as content; empty where it is not masked."
+    ),
     "request_id": "The API request that started the run, if any.",
     "extracted": "Items the source returned in the run.",
     "upserts": "Items created or changed in the run.",
@@ -393,6 +402,7 @@ class UnityCatalogPublisher:
         catalog: str,
         schema: str,
         clock: Callable[[], datetime] = utc_now,
+        masking: Optional[ViewMasking] = None,
     ) -> None:
         for label, value in (("catalog", catalog), ("schema", schema)):
             if type(value) is not str or not _IDENTIFIER.fullmatch(value):
@@ -411,7 +421,7 @@ class UnityCatalogPublisher:
         self._clock = clock
         self.schema_name = f"{catalog}.{schema}"
         self._catalog, self._schema = catalog, schema
-        self._semantics = UnityCatalogSemantics(client)
+        self._semantics = UnityCatalogSemantics(client, masking)
         self._objects_ready = False
 
     def _name(self, obj: str) -> str:
@@ -516,6 +526,7 @@ class UnityCatalogPublisher:
             self._record_runs_batch(result, started_at, published_at, loaded_runs)
         finally:
             self._store.remove_publish_batch(result.run_id)
+        self._write_masked_rows(result.run_id)
 
         if result.published:
             self._audit.log(
@@ -534,6 +545,24 @@ class UnityCatalogPublisher:
                 result.stale_count,
             )
         return result
+
+    def _write_masked_rows(self, run_id: str) -> None:
+        """Has a masked deployment's readers see this publication (ADR 0061). A
+        failure leaves them the rows of the publication before, still masked."""
+        try:
+            self._semantics.materialise_masked()
+        except (APIError, IntegrationError, ValidationError) as error:
+            self._log.error(
+                "Writing the masked rows of %s failed: %s",
+                self.schema_name,
+                sanitize_for_log(error),
+            )
+            self._audit.log(
+                "unity_catalog.publish.failure",
+                run_id=run_id,
+                stage="masked_rows",
+                reason=type(error).__name__,
+            )
 
     def _record_failure(
         self, result: PublishResult, source_id: str, stage: str, error: Exception
@@ -720,5 +749,9 @@ def build_publisher(
         return None
     client = client_factory() if client_factory else configured_warehouse_client(settings)
     return UnityCatalogPublisher(
-        client, store, str(active.unity_catalog_catalog), str(active.unity_catalog_schema)
+        client,
+        store,
+        str(active.unity_catalog_catalog),
+        str(active.unity_catalog_schema),
+        masking=active.read_model_masking,
     )

@@ -68,6 +68,16 @@ from _bootstrap_validators import (
     wheel_path,
 )
 
+# As Terraform's read_model_unmasked_group and the engine check it.
+_UNMASKED_GROUP = re.compile(r"^[A-Za-z0-9_.-][A-Za-z0-9 _.-]{0,127}$")
+# As Terraform's masking_public_domains and the engine's ARDOQ_MASKING_PUBLIC_DOMAINS
+# check it: a domain name of two labels or more, and no public suffix under which
+# every host of a country would be kept (co.uk, com.au).
+_PUBLIC_DOMAIN = re.compile(
+    r"^(?!(?i:co|com|net|org|gov|ac|edu)\.[A-Za-z]{2}$)"
+    r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.){1,8}[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$"
+)
+MAX_PUBLIC_DOMAINS = 200
 _ENTRIO_NAME_KIND = re.compile(r"vendor|product|application|discovery")
 
 RUNTIME_FIELDS: Tuple[Field, ...] = (
@@ -285,6 +295,34 @@ RUNTIME_FIELDS: Tuple[Field, ...] = (
         pattern(_SECRET_SCOPE, "a secret key name"),
         False,
         tfvar="canonical_cribl_token_key",
+    ),
+    # The three go together, with governance.maskingKey (ADR 0061).
+    Field(
+        "databricks",
+        ("databricks", "readModelMasking", "secretScope"),
+        "Secret scope holding only the masking key the published views are masked with",
+        pattern(_SECRET_SCOPE, "a Databricks secret scope"),
+        False,
+        named_value="READ_MODEL_MASKING_SECRET_SCOPE",
+        tfvar="read_model_masking_secret_scope",
+    ),
+    Field(
+        "databricks",
+        ("databricks", "readModelMasking", "secretKey"),
+        "Key of the masking key in that scope",
+        pattern(_SECRET_SCOPE, "a secret key name"),
+        False,
+        named_value="READ_MODEL_MASKING_SECRET_KEY",
+        tfvar="read_model_masking_secret_key",
+    ),
+    Field(
+        "databricks",
+        ("databricks", "readModelMasking", "unmaskedGroup"),
+        "Account group whose members, the platform's identities among them, read unmasked",
+        pattern(_UNMASKED_GROUP, "an account group name"),
+        False,
+        named_value="READ_MODEL_UNMASKED_GROUP",
+        tfvar="read_model_unmasked_group",
     ),
     Field(
         "databricks",
@@ -854,6 +892,30 @@ RUNTIME_FIELDS: Tuple[Field, ...] = (
     ),
     secret_field(
         "governance", ("governance", "hmacSaltKey"), "Evidence signing key", "HMAC_SALT_KEY"
+    ),
+    # A DEV or QA deployment only (ADR 0061). --ensure-masking-key makes the secret.
+    secret_field(
+        "governance",
+        ("governance", "maskingKey"),
+        "Masking key of a DEV or QA deployment",
+        "ARDOQ_MASKING_KEY",
+        required=False,
+    ),
+    # Public domains beyond the built-in list whose hosts masking shows as
+    # written, in Ardoq and in the published views alike (ADR 0061).
+    Field(
+        "governance",
+        ("governance", "maskingPublicDomains"),
+        "Public domains whose hosts masking keeps (comma-separated)",
+        id_list(
+            _PUBLIC_DOMAIN,
+            "a domain name of two labels or more, and no public suffix such as co.uk",
+            MAX_PUBLIC_DOMAINS,
+        ),
+        False,
+        kind="list",
+        named_value="ARDOQ_MASKING_PUBLIC_DOMAINS",
+        tfvar="masking_public_domains",
     ),
     # Only when the sync runs the canonical tasks itself: the canonical job takes its
     # own key from its scope (databricks.canonical.signingKeyKey).

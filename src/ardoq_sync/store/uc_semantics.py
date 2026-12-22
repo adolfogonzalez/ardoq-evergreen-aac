@@ -21,18 +21,37 @@ Statement text holds only validated, backtick-quoted names, comment text checked
 when it is declared, and hex fingerprints. Comments, keys and metric views
 describe published data rather than being it, so failing to apply them is logged
 and audited and never fails the publish; refreshing a view's body raises as before.
+
+In a deployment whose read model is masked (ADR 0061) the publisher writes the
+masked rows of each view into a table beside it, and the view serves those to
+every reader outside one group (``ardoq_sync.masking.views``); the masking is
+part of the fingerprint. ``materialise_masked`` writes the rows again once the
+tables the views read have changed.
 """
 
 import hashlib
 import logging
 import re
 from dataclasses import dataclass
-from typing import Any, Dict, Mapping, Optional, Sequence, Tuple, Union
+from typing import (
+    Any,
+    Callable,
+    Collection,
+    Dict,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+    Union,
+)
 
 import yaml
 
+from ardoq_sync.masking.views import MASKED_TABLE_SUFFIX, ViewMasking
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
-from ardoq_sync.utils.exceptions import IntegrationError
+from ardoq_sync.utils.exceptions import ConfigurationError, IntegrationError
 from ardoq_sync.utils.logging import AuditLogger
 from ardoq_sync.utils.security import sanitize_for_log
 
@@ -49,6 +68,13 @@ _COMMENT = re.compile(rf"^[^'\\\x00-\x1f\x7f]{{1,{MAX_COMMENT_LENGTH}}}$")
 _NAME_PART = re.compile(r"^[A-Za-z0-9_]{1,255}$")
 _CONSTRAINT_NAME = re.compile(r"^[a-z][a-z0-9_]{0,127}$")
 _FINGERPRINT = re.compile(r"^[0-9a-f]{64}$")
+# A masked view's fingerprint starts with this mark, so that a publisher told
+# to mask nothing learns, from the one read it makes of a view anyway, that it
+# is about to take a view's masking away (ADR 0061).
+MASKED_MARK = "m"
+_VIEW_FINGERPRINT = re.compile(rf"^{MASKED_MARK}?[0-9a-f]{{64}}$")
+# What a masked view holds when its comments failed: masked, and to be refreshed.
+_MASKED_UNDESCRIBED = MASKED_MARK + "0" * 64
 
 PROPERTY_READ = f"SHOW TBLPROPERTIES IDENTIFIER(:relation) ('{SEMANTICS_PROPERTY}')"
 KEYS_PROPERTY_READ = f"SHOW TBLPROPERTIES IDENTIFIER(:relation) ('{KEYS_PROPERTY}')"
@@ -337,8 +363,23 @@ def fingerprint(*parts: str) -> str:
 class UnityCatalogSemantics:
     """Applies comments, keys and metric views through one warehouse client."""
 
-    def __init__(self, client: SqlWarehouseClient) -> None:
+    def __init__(
+        self,
+        client: SqlWarehouseClient,
+        masking: Optional[ViewMasking] = None,
+        unmasking: Optional[Callable[[], None]] = None,
+    ) -> None:
+        """``masking`` has every view serve, outside one group, rows with its
+        sensitive columns replaced by pseudonyms (ADR 0061); without it a view
+        is its query."""
         self._client = client
+        self._masking = masking
+        self._unmasking = unmasking
+        self._unmasking_confirmed = False
+        # Each view this object refreshed or found current, and its query.
+        self._masked_views: Dict[Relation, str] = {}
+        self._masked_schemas: Set[Tuple[str, str]] = set()
+        self._reads_unmasked = False
         self._log = logging.getLogger(f"{__name__}.UnityCatalogSemantics")
         self._audit = AuditLogger("UnityCatalogSemantics")
 
@@ -353,13 +394,133 @@ class UnityCatalogSemantics:
         makes the caller its owner."""
         identifier = relation.quoted
         params = {"view": identifier}
-        expected = fingerprint("view", body, semantics.key())
-        if self._current(identifier) == expected:
+        masking = self._masking.fingerprint() if self._masking is not None else ()
+        expected = fingerprint("view", body, semantics.key(), *masking)
+        if self._masking is not None:
+            self._masked_views[relation] = body
+            expected = MASKED_MARK + expected
+        current = self._current(identifier)
+        if current == expected:
             return False
+        if self._masking is None and current is not None and current.startswith(MASKED_MARK):
+            self._confirm_unmasking()
+        if self._masking is not None:
+            body = self._masked(self._masking, relation, body)
         self._client.execute(f"CREATE VIEW IF NOT EXISTS IDENTIFIER(:view) AS {body}", params)
         self._client.execute(f"ALTER VIEW IDENTIFIER(:view) AS {body}", params)
-        self._describe(relation, "VIEW", semantics, (), expected)
+        if not self._describe(relation, "VIEW", semantics, (), expected) and self._masking:
+            self._mark_masked(relation)
         return True
+
+    def _confirm_unmasking(self) -> None:
+        """Asks, once, whoever owns this publisher whether a masked view may be
+        published unmasked; the owner raises to refuse."""
+        if self._unmasking is not None and not self._unmasking_confirmed:
+            self._unmasking()
+        self._unmasking_confirmed = True
+
+    def _mark_masked(self, relation: Relation) -> None:
+        try:
+            self._set_fingerprint(relation.quoted, "VIEW", _MASKED_UNDESCRIBED)
+        except IntegrationError as error:
+            self._failed(relation, "the masked mark", error)
+
+    def _masked(self, masking: ViewMasking, relation: Relation, body: str) -> str:
+        """The query of the masked view over ``body``, after writing the table of
+        its masked rows; ``body`` itself when none of its columns is sensitive."""
+        columns = self._columns(masking, relation, body)
+        table = self._write_masked_rows(masking, relation, body, columns)
+        return body if table is None else masking.guarded_body(body, table.quoted, columns)
+
+    def _columns(
+        self, masking: ViewMasking, relation: Relation, body: str
+    ) -> List[Tuple[str, str]]:
+        """What the warehouse says ``body`` returns, so each column is masked as
+        its own type; the functions the masks call are made once for each schema."""
+        self._check_reads_unmasked(masking)
+        self._ensure_functions(masking, relation.catalog, relation.schema)
+        described = self._client.execute(f"DESCRIBE QUERY {body}")
+        return [
+            (str(row[0]), str(row[1]).lower())
+            for row in described
+            if len(row) > 1 and row[0] and not str(row[0]).startswith("#")
+        ]
+
+    def _ensure_functions(self, masking: ViewMasking, catalog: str, schema: str) -> None:
+        place = (catalog, schema)
+        if place not in self._masked_schemas:
+            for statement in masking.function_statements(*place):
+                self._client.execute(statement)
+            self._masked_schemas.add(place)
+
+    def _write_masked_rows(
+        self,
+        masking: ViewMasking,
+        relation: Relation,
+        body: str,
+        columns: Sequence[Tuple[str, str]],
+    ) -> Optional[Relation]:
+        """Writes the rows a masked reader is served of the view over ``body``
+        into the table beside it, and returns the table when the view must read
+        it: None for a view with no sensitive column, whose table holds the
+        view's own rows and is read only by a copy of the view (a Lakebase
+        synced table, which must not depend on who copies). The statement runs
+        as the publisher, the one identity that reads the key."""
+        select = masking.masked_select(relation.catalog, relation.schema, body, columns)
+        table = Relation(relation.catalog, relation.schema, relation.name + MASKED_TABLE_SUFFIX)
+        rows = select if select is not None else masking.copied_select(body, columns)
+        self._client.execute(
+            f"CREATE OR REPLACE TABLE {table.quoted} COMMENT 'The masked rows of "
+            f"{relation.name}, written by ardoq-sync. Query the view instead.' AS {rows}"
+        )
+        return table if select is not None else None
+
+    def materialise_masked(self, views: Optional[Collection[str]] = None) -> int:
+        """Writes again the masked rows of each view this object refreshed, or
+        of those named in ``views``: a publisher calls it once the tables its
+        views read have changed, so a masked reader, and a copy, see them as of
+        this publication. Returns how many were written; raises as a refresh does."""
+        if self._masking is None:
+            return 0
+        written = 0
+        for relation, body in self._masked_views.items():
+            if views is not None and relation.name not in views:
+                continue
+            columns = self._columns(self._masking, relation, body)
+            self._write_masked_rows(self._masking, relation, body, columns)
+            written += 1
+        if written:
+            self._audit.log("unity_catalog.masked_rows.written", views=written)
+        return written
+
+    def key_fingerprint(self, catalog: str, schema: str) -> Optional[str]:
+        """The fingerprint of the key the masking of this deployment's views
+        reads, as the warehouse works it out for this identity; None when the
+        views are not masked."""
+        if self._masking is None:
+            return None
+        self._ensure_functions(self._masking, catalog, schema)
+        rows = self._client.execute(self._masking.key_fingerprint_query(catalog, schema))
+        found: object = rows[0][0] if rows and rows[0] else None
+        if not isinstance(found, str) or not found:
+            raise IntegrationError("The warehouse gave no fingerprint of the masking key.")
+        return found
+
+    def _check_reads_unmasked(self, masking: ViewMasking) -> None:
+        """Refuses to mask unless the identity that publishes reads the views
+        unmasked itself. The platform reads its own views; masked, it would
+        write pseudonyms into its tables and send them to Ardoq."""
+        if self._reads_unmasked:
+            return
+        rows = self._client.execute(masking.membership_probe())
+        answer: object = rows[0][0] if rows and rows[0] else None
+        if answer is not True and str(answer).lower() != "true":
+            raise ConfigurationError(
+                "The identity that publishes the views is not a member of the group "
+                "READ_MODEL_UNMASKED_GROUP names; the views are not masked until it is, "
+                "because the platform reads them itself."
+            )
+        self._reads_unmasked = True
 
     def describe_table(
         self,
@@ -532,7 +693,8 @@ class UnityCatalogSemantics:
         *,
         keys_fingerprint: Optional[str] = None,
     ) -> None:
-        if not _FINGERPRINT.fullmatch(expected) or kind not in ("TABLE", "VIEW"):
+        shape = _VIEW_FINGERPRINT if kind == "VIEW" else _FINGERPRINT
+        if not shape.fullmatch(expected) or kind not in ("TABLE", "VIEW"):
             raise ValueError("Invalid fingerprint or relation kind.")
         props = f"'{SEMANTICS_PROPERTY}' = '{expected}'"
         if kind == "TABLE" and keys_fingerprint is not None:

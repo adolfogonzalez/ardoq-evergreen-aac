@@ -45,6 +45,8 @@ _REQUEST_ID = re.compile(JOB_ID_PATTERN)
 _WORKSPACE_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _RESTORE_TARGET = re.compile(r"^([0-9]{8}T[0-9]{6}Z|latest)$")
 _ENVIRONMENT = re.compile(r"^([1-9]|10)$")
+# What --reset-masking-names must be given: the operator says what is lost.
+RESET_MASKING_NAMES_CONFIRMATION = "forget-departed-names"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -89,6 +91,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--drift",
         action="store_true",
         help="Compare the declared architecture with the last synced cloud inventory.",
+    )
+    modes.add_argument(
+        "--reset-masking-names",
+        default=None,
+        metavar="CONFIRM",
+        help="Remove the record of the names of the masked trees and start a new one "
+        f"(ADR 0061); CONFIRM must be {RESET_MASKING_NAMES_CONFIRMATION}.",
     )
     modes.add_argument(
         "--operation",
@@ -178,6 +187,9 @@ def validate_operation_args(parser: argparse.ArgumentParser, args: argparse.Name
             args.backup,
             args.restore,
             args.drift,
+            # Given at all, even empty, it is the reset's mode: an empty
+            # confirmation is refused there, never taken for a sync.
+            args.reset_masking_names is not None,
             operation,
         )
     )

@@ -17,6 +17,7 @@ from typing import Any, ClassVar, Dict, List, Mapping, Optional
 from ardoq_sync.canonical.layout import CanonicalSchemas
 from ardoq_sync.config import Config
 from ardoq_sync.engine_settings import EngineSettings, thawed
+from ardoq_sync.masking.views import MASKING_REMOVED_SETTING, ViewMasking, view_masking_from
 from ardoq_sync.registries import RegistryManager, parse_registry
 from ardoq_sync.setting_parsers import (
     DEFAULT_STALE_DISCOVERY_DAYS,
@@ -70,6 +71,14 @@ class CanonicalSettings:
     stale_discovery_days: int = DEFAULT_STALE_DISCOVERY_DAYS
     # The limits of the placement and rotation ledgers (ADR 0033).
     rotation: RotationBounds = RotationBounds()
+    # The masking of the Gold views, where a secret is named for it (ADR 0061).
+    view_masking: Optional[ViewMasking] = None
+    # Set for a job that runs on its own, which checks its masking against the
+    # sync's: the schema the sync records its masking in, and whether the
+    # masking of this deployment was taken away on purpose.
+    standalone: bool = False
+    read_schema: Optional[str] = None
+    masking_removed: bool = False
     # A workspace service principal's OAuth client, for a workspace outside Azure
     # (ADR 0035). Kept out of repr with the secret.
     client_id: Optional[str] = None
@@ -107,6 +116,7 @@ class CanonicalSettings:
             signing_key=active.canonical_evidence_signing_key or None,
             stale_discovery_days=active.canonical_stale_discovery_days,
             rotation=active.canonical_rotation,
+            view_masking=active.read_model_masking,
             client_id=active.databricks_client_id or None,
             client_secret=active.databricks_client_secret or None,
         )
@@ -119,7 +129,17 @@ class CanonicalSettings:
         missing = [key for key in REQUIRED_SETTINGS if not source.get_secret(key)]
         if missing:
             raise ConfigurationError(f"The canonical job's environment lacks {', '.join(missing)}.")
-        layout = canonical_layout(source, source.get_secret("UNITY_CATALOG_SCHEMA"))
+        read_schema = (source.get_secret("UNITY_CATALOG_SCHEMA") or "").strip() or None
+        layout = canonical_layout(source, read_schema)
+        view_masking = view_masking_from(source)
+        removed = (source.get_secret(MASKING_REMOVED_SETTING) or "").strip().lower()
+        if removed not in ("", "true", "false"):
+            raise ConfigurationError(f"{MASKING_REMOVED_SETTING} is true or false.")
+        if removed == "true" and view_masking is not None:
+            raise ConfigurationError(
+                f"{MASKING_REMOVED_SETTING} says the masking was taken away, and the masking "
+                "secret is still named: set one or the other."
+            )
         return cls(
             host=validate_workspace_url(environ["DATABRICKS_HOST"]),
             warehouse_id=environ["DATABRICKS_SQL_WAREHOUSE_ID"],
@@ -137,6 +157,10 @@ class CanonicalSettings:
             signing_key=signing_key(source.get_secret(SIGNING_KEY_SETTING), SIGNING_KEY_SETTING),
             stale_discovery_days=layout.stale_discovery_days,
             rotation=layout.rotation,
+            view_masking=view_masking,
+            standalone=True,
+            read_schema=read_schema,
+            masking_removed=removed == "true",
             client_id=source.get_secret(CLIENT_ID_SETTING) or None,
             client_secret=source.get_secret(CLIENT_SECRET_SETTING) or None,
         )

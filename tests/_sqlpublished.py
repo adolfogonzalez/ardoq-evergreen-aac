@@ -14,8 +14,9 @@ workload that moves to another site, stays a run and moves back, one that never
 moves, a CMDB item that becomes one entity with its cloud record, a record that
 goes stale, a catalogue source that empties, the security findings of four
 clouds, ServiceNow records stamped with the names of the name exchange
-(ADR 0059), and an AWS network, its subnet and a workload in it as the network
-model stamps them (ADR 0060).
+(ADR 0059), and two AWS networks peered across environments, a subnet with
+its route table, rule set and private endpoint, a DNS zone and a workload as the
+network model stamps them (ADR 0060).
 
 Nothing here is a credential: the signing key is a constant of the tests.
 """
@@ -59,6 +60,7 @@ from test_canonical_security_findings_views import (
 from test_canonical_servicenow import cloud, snow
 from test_sql_databricks_dialect import sample_envelopes
 
+from ardoq_sync.architecture import cloud_network_catalogue as network_names
 from ardoq_sync.architecture import scorecard_fields
 from ardoq_sync.canonical.identity_clustering import SINGLETON_RULE, Resolution
 from ardoq_sync.canonical.identity_resolution import IdentityResolver
@@ -68,19 +70,33 @@ from ardoq_sync.canonical.site_rotation import SiteRotationLedger
 from ardoq_sync.canonical.site_rotation_views import VIEW_COMPLIANCE
 from ardoq_sync.config import Config
 from ardoq_sync.entrio.client import EntrioApiClient
+from ardoq_sync.entrio.lifecycle import ENTRIO_NOTE
 from ardoq_sync.entrio.portfolio import PortfolioRow
+from ardoq_sync.masking.pseudonyms import Pseudonymizer
+from ardoq_sync.masking.views import ViewMasking
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.security_findings.attach import with_findings
 from ardoq_sync.store.evidence import build_envelope
-from ardoq_sync.store.uc_semantics import KEYS_PROPERTY_READ, Relation, UnityCatalogSemantics
+from ardoq_sync.store.masking_record import TABLE_MASKING_RECORD, MaskingRecord, MaskingSetting
+from ardoq_sync.store.uc_semantics import (
+    KEYS_PROPERTY_READ,
+    Relation,
+    UnityCatalogSemantics,
+    evolve_table,
+)
 from ardoq_sync.sync.entrio_enrichment import EntrioEnrichment
 from ardoq_sync.sync.multi_client import EnvironmentStatus
-from ardoq_sync.sync.read_model import ReadModelPublisher
+from ardoq_sync.sync.read_model import TABLE_EVIDENCE, ReadModelPublisher, table_columns
 from ardoq_sync.sync.rotation_posture import RotationPosture
 from ardoq_sync.sync.unity_catalog import UnityCatalogPublisher
 
 SIGNING_KEY = "k" * 32
+# The masking key of the estate and of the masked cases, no deployment's. On a
+# warehouse the masked cases write it into the functions where a deployment's
+# read theirs with ``secret()``, so the run makes no secret scope.
+MASKING_KEY = bytes(range(32))
+MASKING = ViewMasking("ardoq-test-scope", "ardoq-test-key", "ardoq-test-nobody")
 STEPS = 4
 # The application whose workload moves from one region to the other between the runs.
 ROTATING_APPLICATION = "APM00007"
@@ -166,11 +182,61 @@ def patterned() -> List[ResourceNode]:
     ]
 
 
+# A network of each kind the view of the network model names: two networks of
+# two environments peered, a subnet with its route table, rule set and private
+# endpoint, a DNS zone and a workload.
+NETWORK: Dict[str, Dict[str, Any]] = {
+    **network_fixtures.NETWORK,
+    "vpc-b": {"kind": network_names.KIND_NETWORK, "ranges": ["10.2.0.0/16"]},
+    "rtb-app": {
+        "kind": network_names.KIND_ROUTE_TABLE,
+        "network": "vpc-a",
+        "serves": ["subnet-app"],
+        "routes": [
+            {"destination": "10.2.0.0/16", "hop": network_names.HOP_PEERING, "via": "pcx-1"},
+            {"destination": "0.0.0.0/0", "hop": network_names.GATEWAY_INTERNET, "via": "igw-1"},
+        ],
+        "route_count": 2,
+    },
+    "igw-1": {
+        "kind": network_names.KIND_GATEWAY,
+        "gateway": network_names.GATEWAY_INTERNET,
+        "network": "vpc-a",
+    },
+    "pcx-1": {
+        "kind": network_names.KIND_PEERING,
+        "joins": ["vpc-a", "vpc-b"],
+        "state": network_names.STATE_CONNECTED,
+        "scope": network_names.SCOPE_SAME,
+    },
+    "acl-1": {
+        "kind": network_names.KIND_RULE_SET,
+        "network": "vpc-a",
+        "serves": ["subnet-app"],
+        "inbound": 2,
+        "outbound": 1,
+    },
+    "vpce-1": {
+        "kind": network_names.KIND_PRIVATE_ENDPOINT,
+        "network": "vpc-a",
+        "subnets": ["subnet-app"],
+        "service": "com.amazonaws.us-east-1.s3",
+    },
+    "zone-1": {
+        "kind": network_names.KIND_DNS_ZONE,
+        "dns_name": "payments.corp.internal",
+        "visibility": network_names.DNS_PRIVATE,
+        "records": 4,
+        "attaches": ["vpc-a"],
+    },
+}
+NETWORK_TAGS = {"vpc-a": {"Environment": "Dev"}, "vpc-b": {"Environment": "Prod"}}
+
+
 def networked() -> List[ResourceNode]:
     """The resources of an AWS tree that the network model said something of, as
-    it stamps them, with no dog-tag and without the tree's root: a network, its
-    subnet and a workload in it."""
-    stamped = network_fixtures.tree(network_fixtures.NETWORK)
+    it stamps them, with no dog-tag and without the tree's root."""
+    stamped = network_fixtures.tree(NETWORK, tags=NETWORK_TAGS)
     return [
         dataclasses.replace(
             node,
@@ -182,6 +248,13 @@ def networked() -> List[ResourceNode]:
         for node in stamped
         if node.parent_id and any(key.startswith("network_") for key in node.extra_fields)
     ]
+
+
+def noted(records: List[ResourceNode]) -> List[ResourceNode]:
+    """``records``, the first with Entrio's note on its dates."""
+    first = records[0]
+    note = {ENTRIO_NOTE: "Dates estimated from the vendor's notice"}
+    return [dataclasses.replace(first, extra_fields={**first.extra_fields, **note}), *records[1:]]
 
 
 def settled_workload() -> ResourceNode:
@@ -240,7 +313,7 @@ def estate(step: int) -> Dict[str, List[object]]:
             application,
             *settled[1:],
             # Applications, products and a discovered title as the name exchange stamps them.
-            *named_records(),
+            *noted(named_records()),
         ],
         "AWS": [*ai["AWS"], *assets["AWS"], *aws, workload, settled[0], *networked()],
         "Azure": [
@@ -482,6 +555,7 @@ class Published:
             self.run_with_nothing_staged()
             self.read_as_the_engine_does()
             self.publish_read_side()
+            self.record_the_masking()
             self.built = frozenset(self.backend.executed)
         finally:
             logging.disable(logging.NOTSET)
@@ -631,6 +705,37 @@ class Published:
         for kept in (BACKUPS, BACKUPS[1:]):
             sent.append(publisher.publish_backups(_backups_of(kept)))
         assert min(sent) >= 0, sent
+
+    def record_the_masking(self) -> None:
+        """What a deployment that turns masking on sends besides its views
+        (ADR 0061): the record of its masking, written and read back, and the
+        masked form of each envelope published before it masked. The views stay
+        unmasked; their masked rows are the masked cases' own."""
+        backend = self.backend
+        record = MaskingRecord(
+            backend.client,
+            Relation(backend.catalog, backend.read_model_schema, TABLE_MASKING_RECORD),
+        )
+        record.write(MaskingSetting(False))
+        assert record.read() == MaskingSetting(False)
+        # The two columns a masked publisher gives the evidence table.
+        evolve_table(
+            backend.client,
+            backend.catalog,
+            backend.read_model_schema,
+            TABLE_EVIDENCE,
+            table_columns(TABLE_EVIDENCE, masked=True),
+        )
+        store: Any = ReadSideStore(backend, CATALOGUES, self.shelf)
+        masked = ReadModelPublisher(
+            backend.client,
+            store,
+            backend.read_model_name(),
+            clock=self.clock,
+            masking=MASKING,
+            pseudonymizer=Pseudonymizer(MASKING_KEY),
+        )
+        assert masked._mask_earlier_evidence()  # pyright: ignore[reportPrivateUsage]
 
 
 def relation_names(published: Published) -> Tuple[str, str]:

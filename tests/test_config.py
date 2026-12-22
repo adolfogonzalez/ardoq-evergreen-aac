@@ -15,6 +15,7 @@ from azure.core.exceptions import (
 )
 
 from ardoq_sync import config as config_module
+from ardoq_sync import engine_settings
 from ardoq_sync.canonical.layout import CANONICAL_ATTRIBUTES, MATCH_RULES, CanonicalSchemas
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.lucidchart import page_contents as lucidchart_page_contents
@@ -820,6 +821,56 @@ class TestConfigLoad(ConfigSandbox):
         ):
             with self.subTest(overrides=overrides), self.assertRaises(ConfigurationError):
                 Config.load(secrets_manager=self._secrets(overrides))
+
+    def test_the_public_domains_of_masked_text_are_read_and_checked(self):
+        Config.load(secrets_manager=self._secrets())
+        self.assertEqual(Config.ARDOQ_MASKING_PUBLIC_DOMAINS, ())
+        Config.load(
+            secrets_manager=self._secrets(
+                {"ARDOQ_MASKING_PUBLIC_DOMAINS": "Vendorfake.example, docs.partner.example"}
+            )
+        )
+        self.assertEqual(
+            Config.ARDOQ_MASKING_PUBLIC_DOMAINS, ("docs.partner.example", "vendorfake.example")
+        )
+        self.assertIsNone(Config.ARDOQ_MASKING_PUBLIC_DOMAINS_FAULT)
+
+    def test_public_domains_masking_cannot_use_never_stop_the_load(self):
+        # Whether the feature is on is known only when the clients are built,
+        # from its flag: with a masking key or without one, the value is
+        # reported, without itself, and left out, and why is kept for a run
+        # with the feature on to refuse (test_masked_client).
+        for key in ({}, {"ARDOQ_MASKING_KEY": "ab" * 32}):
+            for value in ("com.au, example", "co.uk"):
+                with (
+                    self.subTest(key=bool(key), value=value),
+                    self.assertLogs("ardoq_sync.engine_settings", "WARNING") as logged,
+                ):
+                    Config.load(
+                        secrets_manager=self._secrets(
+                            {**key, "ARDOQ_MASKING_PUBLIC_DOMAINS": value}
+                        )
+                    )
+                self.assertEqual(Config.ARDOQ_MASKING_PUBLIC_DOMAINS, ())
+                fault = Config.ARDOQ_MASKING_PUBLIC_DOMAINS_FAULT
+                assert fault is not None
+                for said in (logged.output[0], fault):
+                    self.assertIn("ARDOQ_MASKING_PUBLIC_DOMAINS", said)
+                    self.assertNotIn(value.split(",")[0], said)
+
+    def test_the_public_domains_fault_is_logged_without_control_characters(self):
+        class Unreadable:
+            def get_secret(
+                self, key: str, default: Optional[str] = None, required: bool = False
+            ) -> Optional[str]:
+                raise ConfigurationError(f"{key} could not be read\x1b[2J")
+
+        with self.assertLogs("ardoq_sync.engine_settings", "WARNING") as logged:
+            domains, fault = engine_settings._masking_public_domains(Unreadable())
+        self.assertEqual(domains, ())
+        self.assertIn("ARDOQ_MASKING_PUBLIC_DOMAINS could not be read", logged.output[0])
+        self.assertNotIn("\x1b", logged.output[0])
+        self.assertEqual(fault, "ARDOQ_MASKING_PUBLIC_DOMAINS could not be read\x1b[2J")
 
     def test_reference_type_defaults_do_not_abort_the_load(self):
         Config.load(secrets_manager=self._secrets())

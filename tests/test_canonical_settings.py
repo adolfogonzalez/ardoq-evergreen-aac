@@ -1,6 +1,7 @@
 """The canonical tasks' settings: from the sync's configuration, or from the canonical
 job's environment for its own identity."""
 
+import dataclasses
 import json
 import os
 import unittest
@@ -241,7 +242,30 @@ class TestFromConfig(ConfigSandbox):
                 DATABRICKS_DLT_PIPELINE_ID=PIPELINE,
             )
         )
+        # But for what only a job on its own holds: it checks its masking
+        # against the sync's, which the sync has no need to (ADR 0061).
+        self.assertTrue(expected.standalone)
+        self.assertEqual(expected.read_schema, "ardoq_sync")
+        expected = dataclasses.replace(expected, standalone=False, read_schema=None)
         self.assertEqual(CanonicalSettings.from_config(), expected)
+
+    def test_a_job_is_told_that_masking_was_taken_away_or_masks_never_both(self) -> None:
+        self.assertFalse(CanonicalSettings.from_environment(environment()).masking_removed)
+        removed = CanonicalSettings.from_environment(environment(READ_MODEL_MASKING_REMOVED="true"))
+        self.assertTrue(removed.masking_removed)
+        self.assertIsNone(removed.view_masking)
+        for extra in (
+            {"READ_MODEL_MASKING_REMOVED": "yes"},
+            {
+                "READ_MODEL_MASKING_REMOVED": "true",
+                "READ_MODEL_MASKING_SECRET_SCOPE": "ardoq-sync-masking",
+                "READ_MODEL_MASKING_SECRET_KEY": "masking-key",
+                "READ_MODEL_UNMASKED_GROUP": "ardoq-sync-unmasked",
+            },
+        ):
+            with self.subTest(extra=sorted(extra)), self.assertRaises(ConfigurationError) as raised:
+                CanonicalSettings.from_environment(environment(**extra))
+            self.assertIn("READ_MODEL_MASKING_REMOVED", str(raised.exception))
 
     def test_the_sync_signs_with_the_canonical_named_value_not_its_own_key(self) -> None:
         Config.DATABRICKS_HOST = HOST

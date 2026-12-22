@@ -5,7 +5,7 @@ loaded by the real tasks into DuckDB, and read back through the view's own SQL.
 """
 
 import unittest
-from typing import Any, Dict, List, Mapping
+from typing import Any, Dict, List, Mapping, Optional
 
 from _testsupport import make_node
 from test_canonical_resolution_scenarios import SCHEMAS
@@ -30,12 +30,18 @@ NETWORK: Dict[str, Leaves] = {
 }
 
 
-def tree(parts: Mapping[str, Leaves], on: bool = True) -> List[ResourceNode]:
-    """An AWS tree of a root, one resource for each of ``parts`` and one the
-    model says nothing of, stamped as the connector stamps it."""
+def tree(
+    parts: Mapping[str, Leaves],
+    on: bool = True,
+    tags: Optional[Mapping[str, Mapping[str, str]]] = None,
+) -> List[ResourceNode]:
+    """An AWS tree of a root, one resource for each of ``parts``, with the
+    ``tags`` named for it, and one the model says nothing of, stamped as the
+    connector stamps it."""
     nodes = [make_node(ROOT, "AWS (us-east-1)", 0, "AWS", resource_type="AWSAccount")]
     model = Model(on)
     for key, leaves in parts.items():
+        tagged: Dict[str, Any] = {"tags": dict(tags[key])} if tags and key in tags else {}
         nodes.append(
             make_node(
                 f"arn:aws:ec2:us-east-1:000000000000:{key}",
@@ -44,7 +50,7 @@ def tree(parts: Mapping[str, Leaves], on: bool = True) -> List[ResourceNode]:
                 "AWS",
                 parent_id=ROOT,
                 resource_type="AWS-EC2",
-                extra_fields={"dog_tag_apm": "APM00042"},
+                extra_fields={"dog_tag_apm": "APM00042", **tagged},
             )
         )
         model.note(nodes[-1].id, leaves, key)

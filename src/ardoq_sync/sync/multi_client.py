@@ -10,8 +10,8 @@ import logging
 import threading
 import time
 from dataclasses import dataclass, replace
-from datetime import datetime
-from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+from datetime import date, datetime
+from typing import Any, Collection, Dict, List, Mapping, Optional, Protocol, Sequence, Set, Tuple
 from urllib.parse import urlsplit
 
 import requests
@@ -19,18 +19,43 @@ import requests
 from ardoq_sync.architecture.ardoq_blueprint import environment_label
 from ardoq_sync.config import Config
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.masking.departed import (
+    EARLIER_STATE_KEY,
+    DepartedNames,
+    Saver,
+    with_earlier,
+)
+from ardoq_sync.masking.policy import (
+    FLAT_SENT_STATE,
+    KEY_FINGERPRINT_STATE,
+    MASKED_SOURCES_STATE,
+    STATE_OFF,
+    STATE_REVERTING,
+    environment_masking,
+    flat_sent_record,
+    key_fingerprint,
+    maskable,
+    recorded_fingerprint,
+    recorded_flat_sent,
+    recorded_sources,
+    recorded_states,
+    state_changes,
+)
+from ardoq_sync.masking.pseudonyms import KEY_SETTING
 from ardoq_sync.models import ResourceNode, qualify_duplicate_names
 from ardoq_sync.setting_parsers import ReferenceType
 from ardoq_sync.sync.calm_identity import Rename
 from ardoq_sync.sync.catalog_ops import delete_operations
 from ardoq_sync.sync.client import ArdoqClient, owner_of
 from ardoq_sync.sync.link_sets import CrossWorkspaceLink, LinkReconciliation, LinkTarget
+from ardoq_sync.sync.masked_client import MaskedEnvironmentClient
 from ardoq_sync.sync.tree_references import TreeReferences
-from ardoq_sync.utils.exceptions import ConfigurationError
+from ardoq_sync.utils.exceptions import ConfigurationError, IntegrationError
 from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_CLEAR_UNSOURCED_FIELDS,
     FeatureFlags,
 )
+from ardoq_sync.utils.logging import AuditLogger
 from ardoq_sync.utils.security import is_session, sanitize_for_log, session_like
 from ardoq_sync.utils.timeutils import utc_now
 
@@ -76,6 +101,15 @@ class ArdoqEnvironment:
     client: ArdoqClient
 
 
+class NamesStore(Protocol):
+    """Where the record of the names of the masked trees is kept
+    (``store.databricks.DatabricksStore``)."""
+
+    def load_masking_names(self) -> Dict[str, Any]: ...
+
+    def save_masking_names(self, record: Mapping[str, Any]) -> None: ...
+
+
 class ArdoqMultiClient:
     """
     Fan-out wrapper that synchronises to multiple Ardoq environments in priority
@@ -97,7 +131,39 @@ class ArdoqMultiClient:
         if not self.settings.ardoq_environments:
             raise ConfigurationError("No Ardoq environments configured - load the settings first.")
 
+        self._audit = AuditLogger("ArdoqMultiClient")
         self._clients: List[Tuple[int, ArdoqClient]] = []
+        # The environments that are sent pseudonyms, or real values while their
+        # switch is on, each behind the client that masks for it (ADR 0061).
+        # Refused here, before any client exists, where the key is missing.
+        self._masking = environment_masking(
+            flags,
+            self.settings.ardoq_masking_key,
+            list(self.settings.ardoq_environments),
+            self.settings.ardoq_masking_public_domains,
+            self.settings.ardoq_masking_public_domains_fault,
+        )
+        self._masked: Dict[int, MaskedEnvironmentClient] = {}
+        # The record of the names the masked trees had, shared by the masked
+        # environments and kept in a store of its own (``departed_names``).
+        # It refuses every masked push until it is handed what the run before
+        # kept (``open_departed_names``): a client that was never given the
+        # record knows no name that left.
+        self._departed = DepartedNames(fingerprint=self._key_fingerprint(), loaded=False)
+        # The ones pushed through their masking client now. With the feature off
+        # that is none, until the state of the run before says one of them may
+        # still hold pseudonyms (``masking_states``).
+        self._through_masking: Set[int] = {
+            env_id for env_id, masking in self._masking.items() if not masking.reverting
+        }
+        self._masking_states: Dict[int, str] = {}
+        # The sources whose trees a masked environment holds, as the run before
+        # kept them, and the ones this run pushed to every environment.
+        self._masked_sources: Set[str] = set()
+        self._pushed_sources: Set[str] = set()
+        # For each environment, the flat sources whose whole catalogue it was
+        # sent in the state it is in now (``flat_resend_targets``).
+        self._flat_sent: Dict[int, Set[str]] = {}
         self._statuses: Dict[int, EnvironmentStatus] = {}
         self._status_lock = threading.Lock()
         clear_unsourced = flags.is_enabled(FF_FEATURE_CLEAR_UNSOURCED_FIELDS, default=True)
@@ -121,6 +187,10 @@ class ArdoqMultiClient:
                 cache_reads=True,
             )
             self._clients.append((env_id, client))
+            if env_id in self._masking:
+                self._masked[env_id] = MaskedEnvironmentClient(
+                    client, self._masking[env_id], label_for(env_id), departed=self._departed
+                )
             self._statuses[env_id] = EnvironmentStatus(
                 env_id=env_id,
                 label=label_for(env_id),
@@ -202,13 +272,353 @@ class ArdoqMultiClient:
                 last_push_at=utc_now() if succeeded else status.last_push_at,
             )
 
+    def masking_states(self, previous: object) -> Dict[str, Any]:
+        """The state each environment that may be masked is in, to keep with the
+        sync state before anything is pushed; ``previous`` is what the run
+        before kept. Each environment whose state changed is logged and audited
+        by its label, with no value.
+
+        With the feature off, an environment the run before left masked,
+        unmasked or still being renamed back is pushed through its masking
+        client from here on, so its components are renamed back in place
+        instead of being made a second time under their real names. Raises
+        ConfigurationError where that cannot be done: the key is gone, or is
+        not the one the pseudonyms were made with."""
+        before = {
+            env_id: state
+            for env_id, state in recorded_states(previous).items()
+            if env_id in self.settings.ardoq_environments
+        }
+        if not self._masking:
+            if before and maskable(before):
+                raise ConfigurationError(
+                    f"The sync state says Ardoq {label_for(min(before))} holds pseudonyms, and "
+                    f"{KEY_SETTING} is not set: its components cannot be renamed back. Set the "
+                    "key they were masked with."
+                )
+            return {}
+        fingerprint = key_fingerprint(next(iter(self._masking.values())).pseudonymizer)
+        written_with = recorded_fingerprint(previous)
+        if before and written_with is not None and written_with != fingerprint:
+            raise ConfigurationError(
+                f"{KEY_SETTING} is not the key Ardoq {label_for(min(before))} was masked with: "
+                "its components could not be found again. Put the key back, switch "
+                "environment masking off until a whole run has renamed them back, then "
+                "change the key (Runbook 34)."
+            )
+        current: Dict[int, str] = {}
+        for env_id, masking in self._masking.items():
+            if not masking.reverting:
+                current[env_id] = masking.state
+            elif env_id in before:
+                current[env_id] = STATE_REVERTING
+                self._through_masking.add(env_id)
+        self._audit_states(state_changes(before, current))
+        self._masking_states = current
+        self._masked_sources = set(recorded_sources(previous)) if current else set()
+        self._flat_sent = recorded_flat_sent(previous, current) if current else {}
+        return self._kept_states(fingerprint)
+
+    @property
+    def may_mask(self) -> bool:
+        """Whether the deployment has a masking key: an environment of it is
+        masked, unmasked by its switch or, with the feature off, may still
+        hold pseudonyms to rename back."""
+        return bool(self._masking)
+
+    @property
+    def keeps_departed_names(self) -> bool:
+        """Whether environment masking is on for the deployment, and so a
+        record of the names of its trees to read and to keep: while every
+        environment is unmasked by its switch too, so that a name that came
+        and left in that time is known once one is masked again. With the
+        feature off nothing is read and nothing is kept."""
+        return any(not masking.reverting for masking in self._masking.values())
+
+    def open_departed_names(
+        self,
+        store: "NamesStore",
+        state: Dict[str, Any],
+        run_id: Optional[str] = None,
+        day: Optional[date] = None,
+    ) -> None:
+        """Reads the record of the names of the masked trees (ADR 0061) from
+        ``store``, which each push has it written to before it sends
+        anything. Whatever pushes a tree through this client calls it first:
+        until it has, no tree is pushed masked. A record an earlier version
+        kept in the sync state (``state``) is moved into the store and taken
+        out of ``state``, which the caller saves. Where the record cannot be
+        read, is not there while the state says one was written, or is not
+        wholly a record, no tree is pushed masked and the rest of the run
+        goes on: the names that left their trees are in it. With the feature
+        off nothing is read."""
+        if not self.keeps_departed_names:
+            return
+        try:
+            previous: object = store.load_masking_names()
+            if EARLIER_STATE_KEY in state:
+                previous = with_earlier(previous, state[EARLIER_STATE_KEY])
+                store.save_masking_names(previous)
+                del state[EARLIER_STATE_KEY]
+        except IntegrationError as e:
+            self._log.error(
+                "No tree is pushed masked this run (Runbook 34): %s", sanitize_for_log(e)
+            )
+            self._refuse_departed_names(run_id, day)
+            return
+        if not self.read_departed_names(previous, day, store.save_masking_names):
+            self._log.error(
+                "No tree is pushed masked this run (Runbook 34): the record of the names of "
+                "the masked trees is not wholly a record."
+            )
+            self._refuse_departed_names(run_id, day)
+
+    def _refuse_departed_names(self, run_id: Optional[str], day: Optional[date]) -> None:
+        self._audit.log("ardoq.masking.record_unreadable", run_id=run_id)
+        self.read_departed_names(None, day, unreadable=True)
+
+    def read_departed_names(
+        self,
+        previous: object,
+        day: Optional[date] = None,
+        saver: Optional[Saver] = None,
+        unreadable: bool = False,
+    ) -> bool:
+        """Starts from the record of the names of the masked trees that the
+        run before kept (``DepartedNames``), and says whether it is one; a
+        part written with another key is none. ``day`` is today where it is
+        not given. ``saver`` writes the record to its store, which each push
+        has it do before it sends anything. ``unreadable`` says the store
+        holds a record that could not be read: no tree is then pushed
+        masked, as none is beside what is not wholly a record."""
+        return self._departed.load(previous, self._key_fingerprint(), day, saver, unreadable)
+
+    def _key_fingerprint(self) -> Optional[str]:
+        """The fingerprint of the deployment's masking key, or None where
+        nothing is masked."""
+        for masking in self._masking.values():
+            return key_fingerprint(masking.pseudonymizer)
+        return None
+
+    def departed_names(self, full_run: bool = False) -> Dict[str, Any]:
+        """The record of the names of the masked trees as its store keeps
+        it: digests under the key, pseudonyms and counts.
+
+        Only after a ``full_run``, one that pushed every tree without a
+        failure and held nothing back, in which a masked environment was
+        reached, is anything dated: a name that left its source and that no
+        text of the run named. A run that reached no masked environment read
+        no text, and dates nothing."""
+        with self._status_lock:
+            reached = {
+                env_id
+                for env_id, status in self._statuses.items()
+                if status.attempted and not status.drifted
+            }
+        read = any(
+            env_id in reached and env_id in self._through_masking and client.masked
+            for env_id, client in self._masked.items()
+        )
+        return dict(self._departed.record(full_run and read))
+
+    def keep_departed_names(self, full_run: bool = False) -> None:
+        """Dates what the end of a run decides (``departed_names``) and has
+        the record written to its store where that changed it; each push had
+        its names written before. Raises ``MaskingRecordError`` where it
+        cannot be written. With the feature off nothing is kept."""
+        if not self.keeps_departed_names:
+            return
+        self.departed_names(full_run)
+        self._departed.save()
+
+    def flat_resend_targets(self, source: str) -> List[int]:
+        """The environments the whole flat catalogue of ``source`` is to be
+        sent to again: each that is masked, unmasked or being renamed back and
+        was not sent the catalogue since it came to be in that state. A flat
+        source sends only what changed, so without it a component nothing
+        changed would keep the name an earlier state gave it. Production, UAT
+        and an environment whose state did not change are none of them."""
+        with self._status_lock:
+            return sorted(
+                env_id
+                for env_id in self._masking_states
+                if source not in self._flat_sent.get(env_id, set())
+            )
+
+    def flat_resend_due(self, source: str) -> bool:
+        """Whether an environment is to be sent the whole flat catalogue of
+        ``source`` again (``flat_resend_targets``)."""
+        return bool(self.flat_resend_targets(source))
+
+    def resend_flat_catalogue(
+        self,
+        source: str,
+        operations: List[Dict[str, Any]],
+        workspace_id: str,
+        in_grace: Sequence[Dict[str, Any]] = (),
+    ) -> None:
+        """Sends ``operations``, the whole flat catalogue of ``source``, to each
+        environment ``flat_resend_targets`` names, through its masking, and to
+        no other. ``in_grace`` are the items the source no longer reads and
+        still keeps: each goes to the environments that hold it, where it is
+        named as the state before named it, and to no environment that never
+        held it, where it would be made only to be deleted. Each that took it
+        is recorded as sent it in its state; one that did not is sent it again
+        by the next run. Once every one took it,
+        the source counts as pushed to them, so an environment being renamed
+        back is not done before it was. A failure of the primary environment
+        raises, as any push to it does."""
+        primary_id = self._clients[0][0]
+        targets = self.flat_resend_targets(source)
+        sent: List[int] = []
+        for env_id in targets:
+            boundary = self._boundary(env_id)
+            if boundary is None:
+                continue
+            if env_id == primary_id:
+                boundary.push_flat_catalogue(operations, in_grace, workspace_id)
+                self._record_push(env_id, succeeded=True)
+                sent.append(env_id)
+                continue
+            with self._status_lock:
+                drifted = self._statuses[env_id].drifted
+            if drifted:
+                continue
+            self._sync_secondary(env_id, "push_flat_catalogue", operations, in_grace, workspace_id)
+            with self._status_lock:
+                if not self._statuses[env_id].drifted:
+                    sent.append(env_id)
+        with self._status_lock:
+            for env_id in sent:
+                self._flat_sent.setdefault(env_id, set()).add(source)
+            if len(sent) == len(targets):
+                self._pushed_sources.add(source)
+        self._log.info(
+            "Sent the whole %s catalogue again to %d environment(s) whose masking changed.",
+            sanitize_for_log(source, 64),
+            len(sent),
+        )
+
+    @property
+    def renaming_back(self) -> bool:
+        """Whether an environment is being renamed back to its real names. What
+        is buffered for it is then pushed at once: after the last such run the
+        buffer would go to it without its masking client."""
+        return STATE_REVERTING in self._masking_states.values()
+
+    def settled_masking_states(self, full_run: bool) -> Dict[str, Any]:
+        """The states to keep once the run is over. An environment that was being
+        renamed back is done, and off the record, when ``full_run`` says the run
+        pushed every tree without a failure, the environment was reached, and
+        every source a masked environment was ever pushed has been pushed since
+        the feature went off. A source switched off in the meantime keeps its
+        pseudonyms: without this, the run that enabled it again would have made
+        each of its components a second time under its real name."""
+        if not self._masking:
+            return {}
+        with self._status_lock:
+            reached = {
+                env_id
+                for env_id, status in self._statuses.items()
+                if status.attempted and not status.drifted
+            }
+            pushed = set(self._pushed_sources)
+        reverting = [e for e, state in self._masking_states.items() if state == STATE_REVERTING]
+        if len(reverting) < len(self._masking_states):
+            # An environment is masked, or unmasked by its switch: what was
+            # pushed to it is what a later revert has to push again.
+            self._masked_sources |= pushed
+        elif reverting and all(env_id in reached for env_id in reverting):
+            self._masked_sources -= pushed
+        done = [
+            env_id
+            for env_id in reverting
+            if full_run and env_id in reached and not self._masked_sources
+        ]
+        if reverting and not done and self._masked_sources:
+            self._log.warning(
+                "Ardoq %s still hold(s) pseudonyms: the tree(s) of %s were masked and have "
+                "not been pushed since environment masking went off. Run with those sources "
+                "enabled; %s is needed until then (Runbook 34).",
+                ", ".join(label_for(env_id) for env_id in sorted(reverting)),
+                ", ".join(sanitize_for_log(source, 64) for source in sorted(self._masked_sources)),
+                KEY_SETTING,
+            )
+        for env_id in done:
+            del self._masking_states[env_id]
+            self._through_masking.discard(env_id)
+        self._audit_states([(env_id, STATE_REVERTING, STATE_OFF) for env_id in done])
+        return self._kept_states(key_fingerprint(next(iter(self._masking.values())).pseudonymizer))
+
+    def _kept_states(self, fingerprint: str) -> Dict[str, Any]:
+        states: Dict[str, Any] = {
+            str(env_id): state for env_id, state in sorted(self._masking_states.items())
+        }
+        if states:
+            states[KEY_FINGERPRINT_STATE] = fingerprint
+            if self._masked_sources:
+                states[MASKED_SOURCES_STATE] = sorted(self._masked_sources)
+            with self._status_lock:
+                sent = flat_sent_record(self._masking_states, self._flat_sent)
+            if sent:
+                states[FLAT_SENT_STATE] = sent
+        return states
+
+    def _audit_states(self, changes: Sequence[Tuple[int, Optional[str], str]]) -> None:
+        for env_id, before, now in changes:
+            self._log.warning(
+                "Ardoq %s is now %s (it was %s).", label_for(env_id), now, before or "not recorded"
+            )
+            self._audit.log(
+                "ardoq.masking.state_changed",
+                environment=label_for(env_id),
+                previous=before or "none",
+                state=now,
+            )
+
+    def _boundary(self, env_id: int) -> Optional[MaskedEnvironmentClient]:
+        """The masking client environment ``env_id`` is pushed through, if any."""
+        return self._masked.get(env_id) if env_id in self._through_masking else None
+
+    def _reader(self) -> int:
+        """The environment a run compares its model with: the one of the highest
+        priority that holds real names, so that a name the model no longer
+        holds is read as every environment can find it; the primary when each
+        holds pseudonyms, which they then share."""
+        for env_id, _ in self._clients:
+            boundary = self._boundary(env_id)
+            if boundary is None or not boundary.masked:
+                return env_id
+        return self._clients[0][0]
+
+    def _stored_names(
+        self, env_id: int, names: Collection[str], workspace_id: Optional[str] = None
+    ) -> Set[str]:
+        """``names`` as environment ``env_id`` holds them; in ``workspace_id``,
+        also as the components of a model tree that carry their marks do."""
+        masked = self._boundary(env_id)
+        if masked is None:
+            return set(names)
+        return set(masked.stored_names(sorted(names), workspace_id))
+
     def _sync_secondary(
-        self, env_id: int, method: str, *args: Any, record_success: bool = True, **kwargs: Any
+        self,
+        env_id: int,
+        method: str,
+        *args: Any,
+        record_success: bool = True,
+        as_held: bool = False,
+        **kwargs: Any,
     ) -> None:
         """Retries a secondary environment, raising a drift alert if it never succeeds.
-        Without ``record_success``, a call that succeeds is not recorded as a push."""
+        Without ``record_success``, a call that succeeds is not recorded as a push.
+        ``as_held`` says the arguments name what the environment itself holds,
+        read from it, so they go to its client as they are; anything else is
+        the model's and goes through the environment's masking."""
         label = label_for(env_id)
-        client = dict(self._clients)[env_id]
+        client: Any = dict(self._clients)[env_id]
+        if not as_held:
+            client = self._boundary(env_id) or client
         self._log.debug("Syncing to Secondary %s...", label)
 
         for attempt in range(SECONDARY_SYNC_ATTEMPTS):
@@ -241,10 +651,12 @@ class ArdoqMultiClient:
         returns what the primary returned, as the authoritative environment's answer."""
         primary_env_id, primary_client = self._clients[0]
         primary_label = label_for(primary_env_id)
+        # A masked primary takes the model through its masking like any other.
+        primary_target: Any = self._boundary(primary_env_id) or primary_client
 
         try:
             self._log.debug("Syncing to Primary %s...", primary_label)
-            primary_result = getattr(primary_client, method)(*args, **kwargs)
+            primary_result = getattr(primary_target, method)(*args, **kwargs)
             self._record_push(primary_env_id, succeeded=True)
         except Exception as e:
             self._log.critical(
@@ -322,12 +734,12 @@ class ArdoqMultiClient:
             ]
         if not drifted_ids:
             return
-        keep = set(keep_names)
         owners = set(sources)
         clients = dict(self._clients)
         for env_id in drifted_ids:
             client = clients[env_id]
             try:
+                keep = self._stored_names(env_id, keep_names, workspace_id)
                 existing = client.fetch_components(workspace_id)
             except Exception as e:
                 self._log.warning(
@@ -355,10 +767,11 @@ class ArdoqMultiClient:
                     workspace_id,
                     sorted({*missed, *under_missed}),
                     sorted({*sources, *dependants}),
+                    as_held=True,
                 )
             elif missed:
                 self._sync_secondary(
-                    env_id, "delete_owned_components", workspace_id, missed, sources
+                    env_id, "delete_owned_components", workspace_id, missed, sources, as_held=True
                 )
             else:
                 with self._status_lock:
@@ -407,10 +820,10 @@ class ArdoqMultiClient:
                 for env_id, _ in self._clients[1:]
                 if self._statuses[env_id].carried_drift and not self._statuses[env_id].drifted
             ]
-        keep = set(keep_names)
         written = f"Synced from {source}. Type:"
         clients = dict(self._clients)
         for env_id in drifted_ids:
+            keep = self._stored_names(env_id, keep_names)
             try:
                 existing = clients[env_id].fetch_components(workspace_id)
             except Exception as e:
@@ -455,13 +868,39 @@ class ArdoqMultiClient:
                 workspace_id,
                 deletion_reason="catalog_gc",
                 trigger="automatic",
+                as_held=True,
             )
 
     def push_model_tree(self, nodes: List[ResourceNode], workspace_id: str) -> None:
         # Once, here: the environments then read the same names from several threads,
         # and push_qualified_tree never changes a node.
         qualify_duplicate_names(nodes)
+        self._read_ahead(nodes, workspace_id)
         self._fan_out("push_qualified_tree", nodes, workspace_id)
+        if self._masking_states:
+            with self._status_lock:
+                self._pushed_sources.update(node.source for node in nodes)
+
+    def _read_ahead(self, nodes: Sequence[ResourceNode], workspace_id: str) -> None:
+        """Has each masked environment that is not drifted read its workspace
+        before any is pushed, and put on record the names it holds unmasked
+        that the model no longer names, so that each masks what any of them
+        holds (ADR 0061). A read that fails is logged: the push that follows
+        reads again, and fails as any does."""
+        with self._status_lock:
+            drifted = {env_id for env_id, status in self._statuses.items() if status.drifted}
+        for env_id, _ in self._clients:
+            boundary = self._boundary(env_id)
+            if boundary is None or not boundary.masked or env_id in drifted:
+                continue
+            try:
+                boundary.read_ahead(workspace_id, nodes)
+            except Exception as e:
+                self._log.warning(
+                    "Could not read what Ardoq %s holds before its push: %s",
+                    label_for(env_id),
+                    sanitize_for_log(e),
+                )
 
     def reconcile_cross_workspace_links(
         self,
@@ -500,6 +939,18 @@ class ArdoqMultiClient:
         )
         return results
 
+    def _rename_in(
+        self,
+        env_id: int,
+        workspace_id: str,
+        nodes: Sequence[ResourceNode],
+        components: Optional[Sequence[Dict[str, Any]]],
+    ) -> List[Rename]:
+        boundary = self._boundary(env_id)
+        if boundary is not None:
+            return boundary.rename_calm_components(workspace_id, nodes)
+        return dict(self._clients)[env_id].rename_calm_components(workspace_id, nodes, components)
+
     def reconcile_tree_references(
         self,
         workspace_id: str,
@@ -517,8 +968,10 @@ class ArdoqMultiClient:
         environment as pushed, a failure of the primary is the caller's to
         report as it sees fit, and a secondary that fails is tried once, said,
         and not recorded as drifted: its next run does the same work. Whatever
-        a secondary does, the primary's count is returned."""
-        result = self.primary.reconcile_tree_references(
+        a secondary does, the primary's count is returned. A masked environment
+        is given the nodes as it holds them, through its masking."""
+        primary_id, primary = self._clients[0]
+        result: TreeReferences = (self._boundary(primary_id) or primary).reconcile_tree_references(
             workspace_id, nodes, source, reference_types, limit, day
         )
         for env_id, client in self._clients[1:]:
@@ -527,7 +980,7 @@ class ArdoqMultiClient:
             if drifted:
                 continue
             try:
-                client.reconcile_tree_references(
+                (self._boundary(env_id) or client).reconcile_tree_references(
                     workspace_id, nodes, source, reference_types, limit, day
                 )
             except Exception as e:
@@ -546,16 +999,24 @@ class ArdoqMultiClient:
         components: Optional[Sequence[Dict[str, Any]]] = None,
     ) -> List[Rename]:
         """Each environment renames its own components by its own IDs, the primary
-        first; the renames returned are the primary environment's. ``components`` are
-        the primary's, as ``fetch_components`` served them; each secondary reads its
-        own. A rename is not a push, so it records no environment as pushed; a
-        secondary whose rename fails is recorded as drifted. A failed rename may still
-        have been made on the primary, so the secondaries are then left alone and
-        recorded as drifted too: the catch-up of the next full run removes what they
-        hold under old names."""
+        first; the renames returned are those of the environment the run reads
+        (``held_as_modelled``), which is the primary unless it holds pseudonyms
+        and another holds real names. ``components`` are that environment's, as
+        it served them; every other reads its own. A rename is not a push, so it
+        records no environment as pushed; a secondary whose rename fails is
+        recorded as drifted. A failed rename may still have been made on the
+        primary, so the secondaries are then left alone and recorded as drifted
+        too: the catch-up of the next full run removes what they hold under old
+        names."""
+        primary_id = self._clients[0][0]
+        reader = self._reader()
         secondaries = self._clients[1:]
         try:
-            renamed = self.primary.rename_calm_components(workspace_id, nodes, components)
+            renamed = self._rename_in(
+                primary_id, workspace_id, nodes, components if reader == primary_id else None
+            )
+            if reader != primary_id:
+                renamed = self._rename_in(reader, workspace_id, nodes, components)
         except Exception:
             for env_id, _ in secondaries:
                 self._record_push(env_id, succeeded=False)
@@ -563,7 +1024,9 @@ class ArdoqMultiClient:
         if secondaries:
             with self._status_lock:
                 active_ids = [
-                    env_id for env_id, _ in secondaries if not self._statuses[env_id].drifted
+                    env_id
+                    for env_id, _ in secondaries
+                    if env_id != reader and not self._statuses[env_id].drifted
                 ]
             if active_ids:
                 with concurrent.futures.ThreadPoolExecutor(max_workers=len(active_ids)) as executor:
@@ -581,8 +1044,28 @@ class ArdoqMultiClient:
                     concurrent.futures.wait(futures)
         return renamed
 
+    def stored_names(self, names: Collection[str], workspace_id: Optional[str] = None) -> List[str]:
+        """``names`` as the environment a run compares its model with holds
+        them (``held_as_modelled``), where a component the model no longer
+        holds keeps the name it was given there."""
+        return sorted(self._stored_names(self._reader(), names, workspace_id))
+
+    def held_as_modelled(
+        self, workspace_id: str, nodes: Sequence[ResourceNode]
+    ) -> List[Dict[str, Any]]:
+        """What a run compares its model with: the components of the environment
+        it reads, each under the name ``nodes`` give it. An environment that
+        holds real names serves them as they are; one that holds pseudonyms
+        says which component is which node's (ADR 0061)."""
+        reader = self._reader()
+        boundary = self._boundary(reader)
+        if boundary is not None:
+            return boundary.held_as_modelled(workspace_id, nodes)
+        return dict(self._clients)[reader].fetch_components(workspace_id)
+
     def fetch_components(self, workspace_id: str) -> List[Dict[str, Any]]:
-        """Reads are served by the highest-priority environment only."""
+        """Reads are served by the highest-priority environment only, as it holds
+        them: a backup of a masked environment is a backup of pseudonyms."""
         return self.primary.fetch_components(workspace_id)
 
     def fetch_references(self, workspace_id: str) -> List[Dict[str, Any]]:

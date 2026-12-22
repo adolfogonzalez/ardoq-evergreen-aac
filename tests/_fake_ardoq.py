@@ -74,6 +74,10 @@ real contract is confirmed; the tests will then show exactly what breaks.
       From Ardoq's developer guide on 2026-12-05 (ADR 0031); the page size and
       the query a next link carries are the fake's own. Not yet confirmed by
       the live contract test.
+  A17. Two component upserts of one request that address one (rootWorkspace,
+      name) under two batchIds are refused. What a live Ardoq does with them is
+      not documented and was not tried; the fake refuses, so the tests show the
+      engine never sends two records to one component (ADR 0061).
 """
 
 import copy
@@ -272,6 +276,19 @@ class FakeArdoq:
             # A9: an upsert may not share a request with a create or an update.
             if "upsert" in section and ("create" in section or "update" in section):
                 raise ValueError(f"A request may not upsert and create or update {name}.")
+
+        # A17: two upserts of one request that address one component by its name
+        # under two batchIds are two records written to one; a real workspace
+        # would keep the second and lose the first without a word.
+        addressed: Dict[Tuple[str, str], Any] = {}
+        for entry in components.get("upsert", []):
+            body: Dict[str, Any] = entry.get("body") or {}
+            key = (str(body.get("rootWorkspace")), str(body.get("name")))
+            if addressed.setdefault(key, entry.get("batchId")) != entry.get("batchId"):
+                raise ValueError(
+                    f"Two upserts of one request address component {key[1]!r} in workspace "
+                    f"{key[0]!r} (assumption A17)."
+                )
 
         # A2: batchIds live only for the duration of this request.
         batch_ids: Dict[str, str] = {}

@@ -26,9 +26,16 @@ locals {
   # MCP tools read are copied only while the endpoint is on: the API's identity
   # is granted those views on the same condition (api_mcp_gold_views), the view
   # of exposures among them.
+  #
+  # A copy carries no mask and holds what the identity of its pipeline reads. A
+  # masked view (ADR 0061) answers by who asks, and that identity may read it
+  # unmasked, so in a masked deployment each copy is made from the table of the
+  # view's masked rows, which the publisher writes for every view and which
+  # reads the same to everyone. The copy keeps the view's name either way.
+  lakebase_source_suffix = var.read_model_masking_secret_scope == "" ? "" : "__masked"
   lakebase_tables = {
     for table in local.lakebase_served : table.view => {
-      source      = "${var.unity_catalog_catalog}.${local.lakebase_layer_schema[table.layer]}.${table.view}"
+      source      = "${var.unity_catalog_catalog}.${local.lakebase_layer_schema[table.layer]}.${table.view}${local.lakebase_source_suffix}"
       primary_key = table.primary_key
     }
     if local.lakebase_enabled && (

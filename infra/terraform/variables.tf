@@ -521,6 +521,76 @@ variable "canonical_match_registry" {
   }
 }
 
+variable "read_model_masking_secret_scope" {
+  description = "Secret scope holding only the masking key of a DEV or QA deployment (sets READ_MODEL_MASKING_SECRET_SCOPE; ADR 0061). Empty publishes the views unmasked. The sync and the canonical job are given READ on it, to write the masked rows of the views, and no reader is. The key is never given to Terraform, only where it is: the bootstrap's --ensure-masking-key makes the scope and the key."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.read_model_masking_secret_scope == "" || can(regex("^[A-Za-z0-9_.-]{1,128}$", var.read_model_masking_secret_scope))
+    error_message = "read_model_masking_secret_scope is 1-128 letters, digits, '.', '-' or '_'."
+  }
+}
+
+variable "read_model_masking_secret_key" {
+  description = "Key, in read_model_masking_secret_scope, of the masking key: 64 hexadecimal digits, the same the sync reads as ARDOQ_MASKING_KEY (sets READ_MODEL_MASKING_SECRET_KEY). Set with the scope or not at all."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.read_model_masking_secret_key == "" || can(regex("^[A-Za-z0-9_.-]{1,128}$", var.read_model_masking_secret_key))
+    error_message = "read_model_masking_secret_key is 1-128 letters, digits, '.', '-' or '_'."
+  }
+
+  validation {
+    condition     = (var.read_model_masking_secret_key == "") == (var.read_model_masking_secret_scope == "")
+    error_message = "Set read_model_masking_secret_scope and read_model_masking_secret_key together."
+  }
+}
+
+variable "read_model_unmasked_group" {
+  description = "Account group whose members read the published views unmasked; everyone else is served their masked rows (sets READ_MODEL_UNMASKED_GROUP). Required with the masking secret; the sync's and the canonical job's own identities must be members, since they read the views they publish."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.read_model_unmasked_group == "" || can(regex("^[A-Za-z0-9_.-][A-Za-z0-9 _.-]{0,127}$", var.read_model_unmasked_group))
+    error_message = "read_model_unmasked_group is 1-128 letters, digits, spaces, '.', '-' or '_'."
+  }
+
+  validation {
+    condition     = (var.read_model_unmasked_group == "") == (var.read_model_masking_secret_scope == "")
+    error_message = "Set read_model_unmasked_group with read_model_masking_secret_scope and read_model_masking_secret_key, or none of the three: the job reads its own views and must be a member."
+  }
+}
+
+variable "masking_public_domains" {
+  description = "Public domains, beyond those built in, whose hosts a masked deployment shows as they are written, in Ardoq and in the published views alike (sets ARDOQ_MASKING_PUBLIC_DOMAINS for the canonical job; the sync reads the same list as an API Management named value). Each is a domain name of two labels or more and no public suffix such as co.uk, and every host under it is kept (ADR 0061)."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition = length(var.masking_public_domains) <= 200 && alltrue([
+      for domain in var.masking_public_domains : (
+        can(regex("^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.){1,8}[A-Za-z]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$", domain))
+        && !can(regex("^(?i)(co|com|net|org|gov|ac|edu)\\.[a-z]{2}$", domain))
+      )
+    ])
+    error_message = "masking_public_domains holds at most 200 domain names, each of two labels or more, such as vendor.example, and none a public suffix such as co.uk, under which every host of a country would be kept."
+  }
+}
+
+variable "read_model_masking_removed" {
+  description = "Tells the canonical job that the masking of this deployment's views was taken away on purpose (sets READ_MODEL_MASKING_REMOVED; ADR 0061). Without it, a job that finds a Gold view masked and holds no masking secret refuses to publish the view unmasked. Never set with read_model_masking_secret_scope."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !(var.read_model_masking_removed && var.read_model_masking_secret_scope != "")
+    error_message = "read_model_masking_removed says the masking was taken away: unset read_model_masking_secret_scope, read_model_masking_secret_key and read_model_unmasked_group with it."
+  }
+}
+
 variable "canonical_stale_discovery_days" {
   description = "Days since ServiceNow Discovery last saw a CI after which data quality reports it as stale (ADR 0023)."
   type        = number

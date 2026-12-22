@@ -1,17 +1,23 @@
 import logging
 import re
 from datetime import datetime
-from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Set
+from typing import Any, Callable, Collection, Dict, List, Mapping, Optional, Sequence, Set
 
 from ardoq_sync.models import (
     MAX_QUALIFIED_NAME_LENGTH,
     ResourceNode,
     qualify_duplicate_names,
-    with_digest,
+    source_qualified_names,
 )
 from ardoq_sync.security_findings.catalog import findings_owner, says_reported
 from ardoq_sync.sync.calm_identity import Rename, node_unique_id
-from ardoq_sync.sync.client import ArdoqTarget, node_owner, owner_of, resource_type_of
+from ardoq_sync.sync.client import (
+    HELD_NAME,
+    ArdoqTarget,
+    node_owner,
+    owner_of,
+    resource_type_of,
+)
 from ardoq_sync.sync.identity_rename import carries_identities, conflicting_holders, hides_names
 from ardoq_sync.sync.lifecycle import GC_SAFETY_THRESHOLD_PERCENT, GC_STALE_DAYS_LIMIT
 from ardoq_sync.utils.exceptions import APIError
@@ -87,8 +93,9 @@ class ModelAligner:
         self.last_listed_gone: Dict[str, List[str]] = {}
         # By type, the names of the source's orphans the last push deleted.
         self.last_deleted: Dict[str, List[str]] = {}
-        # By type, the names the caller said may be taken for gone this push.
-        self._listed_whole: Mapping[str, Collection[str]] = {}
+        # By type, the names the caller said may be taken for gone this push,
+        # each under every name the workspace may hold it by.
+        self._listed_whole: Mapping[str, Mapping[str, str]] = {}
         self.last_spared_marked = True
         self.last_push_succeeded = False
         self.last_source_absent = False
@@ -143,7 +150,9 @@ class ModelAligner:
         self.last_spared_kinds = {}
         self.last_listed_gone = {}
         self.last_deleted = {}
-        self._listed_whole = listed_whole or {}
+        self._listed_whole = {
+            kind: self._held_names(names) for kind, names in (listed_whole or {}).items()
+        }
         self.last_spared_marked = True
         self.last_push_succeeded = False
         self.last_source_absent = False
@@ -156,7 +165,7 @@ class ModelAligner:
         )
 
         try:
-            existing = self.ardoq.fetch_components(workspace_id)
+            existing = self._held(workspace_id, target_nodes)
         except APIError as e:
             self._log.error(
                 "ModelAligner: cannot fetch existing components: %s",
@@ -239,6 +248,38 @@ class ModelAligner:
             self._remove_replaced(workspace_id, existing, target_names, replaced, heard)
         return updated
 
+    def _held(self, workspace_id: str, nodes: Sequence[ResourceNode]) -> List[Dict[str, Any]]:
+        """The components the workspace holds, each under the name ``nodes`` give
+        it. A destination that holds pseudonyms (ADR 0061) says which component
+        is which node's; any other holds the names themselves."""
+        # Looked up on the class: a stand-in that answers to every name offers nothing.
+        held: Optional[Callable[[Any, str, Sequence[ResourceNode]], List[Dict[str, Any]]]] = (
+            getattr(type(self.ardoq), "held_as_modelled", None)
+        )
+        if held is not None:
+            return held(self.ardoq, workspace_id, nodes)
+        return self.ardoq.fetch_components(workspace_id)
+
+    def _held_names(self, names: Collection[str]) -> Dict[str, str]:
+        """Each name the workspace may hold one of ``names`` under, with that
+        name. A destination that holds pseudonyms (ADR 0061) says which; any
+        other holds the names themselves. Two names that share a pseudonym may
+        each be held under the other's forms, so which component is whose is
+        unknown: neither is given, and each such component is kept as one of a
+        kind that was not read rather than taken for gone."""
+        stored: Optional[Callable[[Any, List[str]], Collection[str]]] = getattr(
+            type(self.ardoq), "stored_names", None
+        )
+        if stored is None:
+            return {name: name for name in names}
+        forms = {name: set(stored(self.ardoq, [name])) for name in names}
+        owners: Dict[str, Set[str]] = {}
+        for name, held in forms.items():
+            for form in held:
+                owners.setdefault(form, set()).add(name)
+        shared = {name for named in owners.values() if len(named) > 1 for name in named}
+        return {form: name for name, held in forms.items() if name not in shared for form in held}
+
     def _spared(
         self,
         workspace_id: str,
@@ -268,9 +309,10 @@ class ModelAligner:
                 and kind in unread
             ):
                 name = str(component["name"])
-                if kind in listed_whole and name in listed_whole[kind]:
+                held = self._listed_whole.get(str(kind), {})
+                if kind in listed_whole and name in held:
                     # Its own tree listed the kind whole, and it is not there.
-                    self.last_listed_gone.setdefault(str(kind), []).append(name)
+                    self.last_listed_gone.setdefault(str(kind), []).append(held[name])
                     continue
                 spared.add(str(component["name"]))
                 self.last_spared_kinds[str(kind)] = self.last_spared_kinds.get(str(kind), 0) + 1
@@ -372,7 +414,7 @@ class ModelAligner:
         aligning anything. False when the workspace could not be read: nothing
         then says the source is gone."""
         try:
-            existing = self.ardoq.fetch_components(workspace_id)
+            existing = self._held(workspace_id, ())
         except APIError as e:
             self._log.error(
                 "ModelAligner: cannot fetch existing components: %s",
@@ -398,7 +440,7 @@ class ModelAligner:
             self._log.info("No target nodes for workspace '%s' - skipping align.", workspace_id)
             return marks
         try:
-            existing = self.ardoq.fetch_components(workspace_id)
+            existing = self._held(workspace_id, ())
         except APIError as e:
             self._log.error(
                 "ModelAligner: cannot fetch existing components: %s",
@@ -471,13 +513,13 @@ class ModelAligner:
             }
             if node.name not in owners or owners[node.name] <= ours:
                 continue
-            name = f"{node.name} ({node.source})"
+            name, distinct = source_qualified_names(node)
             if (
                 len(name) > MAX_QUALIFIED_NAME_LENGTH
                 or name in tree_names
                 or (name in owners and not (owners[name] <= ours))
             ):
-                name = with_digest(name, node.id)
+                name = distinct
             qualified.append(node.name)
             node.name = name
         if not qualified:
@@ -601,6 +643,11 @@ class ModelAligner:
         # Gone from the primary environment, a marked name may still be held by
         # another, so it stays marked until it is due there too.
         held = {str(c["name"]) for c in existing if isinstance(c.get("name"), str)}
+        # An environment that holds pseudonyms serves a component under the name
+        # the model gives it, and says the name it is held under (ADR 0061): a
+        # mark made under that name while the model did not name it is the
+        # component's, and goes once the model names it again.
+        held.update(str(c[HELD_NAME]) for c in existing if isinstance(c.get(HELD_NAME), str))
         for name, since in marks.items():
             if name not in held and name not in target_names and parse_iso_utc(since):
                 updated.setdefault(name, since)
@@ -652,7 +699,10 @@ class ModelAligner:
                 sanitize_for_log(e),
             )
             return updated
-        self.last_deleted = deleted_by_kind(due, existing, self._listed_whole)
+        self.last_deleted = {
+            kind: sorted(self._listed_whole.get(kind, {}).get(name, name) for name in names)
+            for kind, names in deleted_by_kind(due, existing, self._listed_whole).items()
+        }
         self._log.info(
             "Workspace '%s': deleted %d %s orphan(s) missing for %d days or more.",
             workspace_id,

@@ -36,8 +36,12 @@ from typing import (
 )
 
 from ardoq_sync.architecture import scorecard_fields
+from ardoq_sync.masking.classification import load_classification
+from ardoq_sync.masking.documents import masked_document
+from ardoq_sync.masking.pseudonyms import KEY_SETTING, Pseudonymizer, checked_key
+from ardoq_sync.masking.views import ViewMasking
 from ardoq_sync.store.databricks import DatabricksStore
-from ardoq_sync.store.evidence import EvidenceError, verify_envelope
+from ardoq_sync.store.evidence import EvidenceError, verify_envelope, with_content
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient, validate_schema_name
 from ardoq_sync.store.uc_semantics import (
     Dimension,
@@ -128,6 +132,30 @@ EVIDENCE_COLUMNS: Columns = (
     ("content", "STRING"),
     ("published_at", "TIMESTAMP"),
 )
+# The envelope as a masked deployment's readers are served it, and its digest
+# (ADR 0061). Only a masked read model holds the two columns.
+MASKED_EVIDENCE_COLUMNS: Columns = (
+    ("masked_sha256", "STRING"),
+    ("masked_content", "STRING"),
+)
+# The most envelopes published before the read model was masked that one
+# publication masks; the newest first, so the next ones follow.
+MASKED_EVIDENCE_BACKFILL = 25
+# In masked_sha256, where an earlier envelope could not be masked.
+UNMASKABLE_EVIDENCE = "unmaskable"
+_BACKFILL_READ = (
+    "SELECT evidence_id, content FROM IDENTIFIER(:table) "  # noqa: S608
+    "WHERE masked_content IS NULL AND masked_sha256 IS NULL "
+    f"ORDER BY created_at DESC LIMIT {MASKED_EVIDENCE_BACKFILL}"
+)
+_BACKFILL_MERGE = (
+    "MERGE INTO IDENTIFIER(:table) t USING (SELECT evidence_id, masked_sha256, masked_content "
+    "FROM read_files(:path, format => 'json', schema => "
+    "'evidence_id STRING, masked_sha256 STRING, masked_content STRING')) s "
+    "ON t.evidence_id = s.evidence_id AND t.masked_content IS NULL AND t.masked_sha256 IS NULL "
+    "WHEN MATCHED THEN UPDATE SET masked_sha256 = s.masked_sha256, "
+    "masked_content = s.masked_content"
+)
 RUN_RESULT_COLUMNS: Columns = (
     ("run_id", "STRING"),
     ("request_id", "STRING"),
@@ -213,8 +241,17 @@ VIEW_COMMENTS: Mapping[str, str] = {
 }
 
 
-def _create_table(table: str) -> str:
+def table_columns(table: str, masked: bool = False) -> Columns:
+    """The columns of ``table``; a masked read model's evidence holds two more,
+    before the time of publication."""
     columns, _ = TABLES[table]
+    if masked and table == TABLE_EVIDENCE:
+        return (*columns[:-1], *MASKED_EVIDENCE_COLUMNS, columns[-1])
+    return columns
+
+
+def _create_table(table: str, masked: bool = False) -> str:
+    columns = table_columns(table, masked)
     keys = _KEYS[table]
     return (
         "CREATE TABLE IF NOT EXISTS IDENTIFIER(:table) ("
@@ -223,9 +260,9 @@ def _create_table(table: str) -> str:
     )
 
 
-def _source_query(table: str) -> str:
+def _source_query(table: str, masked: bool = False) -> str:
     """Rows of a batch file, typed; timestamps are read as text and cast."""
-    columns, _ = TABLES[table]
+    columns = table_columns(table, masked)
     read_schema = ", ".join(f"{n} {'STRING' if t == 'TIMESTAMP' else t}" for n, t in columns)
     select = ", ".join(
         f"CAST({n} AS TIMESTAMP) AS {n}" if t == "TIMESTAMP" else n for n, t in columns
@@ -245,24 +282,26 @@ _ENVIRONMENT_UPDATE = (
 )
 
 
-def _merge(table: str) -> str:
+def _merge(table: str, masked: bool = False) -> str:
     """Inserts rows whose key is new; environments also update existing rows."""
-    columns, _ = TABLES[table]
+    columns = table_columns(table, masked)
     col_names = ", ".join(n for n, _ in columns)
     col_values = ", ".join(f"s.{n}" for n, _ in columns)
     on = " AND ".join(f"t.{k} = s.{k}" for k in _KEYS[table])
-    statement = f"MERGE INTO IDENTIFIER(:table) t USING ({_source_query(table)}) s ON {on} "
+    statement = f"MERGE INTO IDENTIFIER(:table) t USING ({_source_query(table, masked)}) s ON {on} "
     if table == TABLE_ENVIRONMENTS:
         statement += _ENVIRONMENT_UPDATE
     # Column names come solely from constant TABLES tuples above.
     return f"{statement}WHEN NOT MATCHED THEN INSERT ({col_names}) VALUES ({col_values})"  # noqa: S608
 
 
-def _view(table: str, quoted_table: str, quoted_newest: Optional[str] = None) -> str:
+def _view(
+    table: str, quoted_table: str, quoted_newest: Optional[str] = None, masked: bool = False
+) -> str:
     """The view's query. ``quoted_newest`` names the table whose newest run the
     view follows, for a caller whose tables are not in one schema; left out, it
     is the table itself or its neighbour in the same schema."""
-    columns, _ = TABLES[table]
+    columns = table_columns(table, masked)
     names = ", ".join(n for n, _ in columns if n != "published_at")
     query = f"SELECT {names} FROM {quoted_table}"  # noqa: S608
     newest = _NEWEST_RUN_OF.get(table)
@@ -280,8 +319,8 @@ def _view(table: str, quoted_table: str, quoted_newest: Optional[str] = None) ->
     return query
 
 
-def view_semantics(table: str) -> Semantics:
-    columns, view = TABLES[table]
+def view_semantics(table: str, masked: bool = False) -> Semantics:
+    columns, view = table_columns(table, masked), TABLES[table][1]
     return semantics_for(
         VIEW_COMMENTS[view],
         [n for n, _ in columns if n != "published_at"],
@@ -408,12 +447,19 @@ class ReadModelPublisher:
         signing_keys: Sequence[str] = (),
         canonical_signing_keys: Sequence[str] = (),
         evidence_stores: Sequence[DatabricksStore] = (),
+        masking: Optional[ViewMasking] = None,
+        pseudonymizer: Optional[Pseudonymizer] = None,
     ) -> None:
         """``signing_keys`` are the keys the sync signs evidence with, and
         ``canonical_signing_keys`` the keys the canonical job signs its categories
         with: an envelope is published as ``signed`` only when its HMAC verifies with
         a key of the process that writes its category. Evidence is listed from
-        ``store`` and from each of ``evidence_stores``, as the canonical stage."""
+        ``store`` and from each of ``evidence_stores``, as the canonical stage.
+
+        With ``masking``, the views are masked, and ``pseudonymizer``, the
+        deployment's, is needed: each envelope is published with its masked
+        form beside it, digest and all, which is what a masked reader is served
+        and can verify (ADR 0061)."""
         self._log = logging.getLogger(f"{__name__}.ReadModelPublisher")
         self._audit = AuditLogger("ReadModelPublisher")
         try:
@@ -425,8 +471,15 @@ class ReadModelPublisher:
                 f"DBFS_BASE_PATH must be a Unity Catalog volume ({VOLUMES_PREFIX}...) "
                 "so the SQL warehouse can read the publish files."
             )
+        if masking is not None and pseudonymizer is None:
+            raise ConfigurationError(
+                "The read model is masked and the deployment has no masking key to mask "
+                "its evidence with."
+            )
         self._client = client
-        self._semantics = UnityCatalogSemantics(client)
+        self._semantics = UnityCatalogSemantics(client, masking)
+        self._pseudonymizer = pseudonymizer if masking is not None else None
+        self._masked = masking is not None
         self._store = store
         self._clock = clock
         self._signing_keys = tuple(key for key in signing_keys if key)
@@ -471,11 +524,13 @@ class ReadModelPublisher:
 
     def _ensure_table(self, table: str) -> None:
         catalog, schema = self.schema_name.split(".")
-        columns, view = TABLES[table]
-        self._client.execute(_create_table(table), {"table": self._name(table)})
+        columns, view = table_columns(table, self._masked), TABLES[table][1]
+        self._client.execute(_create_table(table, self._masked), {"table": self._name(table)})
         evolve_table(self._client, catalog, schema, table, columns)
-        query = _view(table, self._quoted(table))
-        self._semantics.refresh_view(self._relation(view), query, view_semantics(table))
+        query = _view(table, self._quoted(table), masked=self._masked)
+        self._semantics.refresh_view(
+            self._relation(view), query, view_semantics(table, self._masked)
+        )
 
     def _ensure_scorecard_objects(self) -> None:
         """Creates the scorecard tables and views, the scorecards' first: the
@@ -490,20 +545,28 @@ class ReadModelPublisher:
         self,
         table: str,
         rows: List[Dict[str, Any]],
-        prepare: Optional[Callable[[], None]] = None,
+        prepare: Optional[Callable[[], object]] = None,
     ) -> int:
-        """Merges ``rows`` into ``table``; returns how many were sent, or -1 on failure."""
+        """Merges ``rows`` into ``table``; returns how many were sent, or -1 on
+        failure. ``prepare`` runs first and says whether it changed rows of
+        the table itself, by deleting some or writing to others."""
         batch = f"read-model-{uuid.uuid4().hex}"
         try:
             self._ensure_objects()
-            if prepare is not None:
-                prepare()
+            changed = prepare is not None and bool(prepare())
             if rows:
                 published_at = self._clock().isoformat()
                 path = self._store.write_publish_batch(
                     batch, table, ({**row, "published_at": published_at} for row in rows)
                 )
-                self._client.execute(_merge(table), {"table": self._name(table), "path": path})
+                self._client.execute(
+                    _merge(table, self._masked), {"table": self._name(table), "path": path}
+                )
+            if rows or changed:
+                # A masked deployment's readers, and a copy made from the
+                # masked rows, see the rows as of this publication: also the
+                # ones a publication took away and nothing replaced.
+                self._semantics.materialise_masked(self._views_over(table))
         except (APIError, IntegrationError, SecurityError, ValidationError) as e:
             self._log.error(
                 "Publishing %s to %s failed: %s", table, self.schema_name, sanitize_for_log(e)
@@ -515,6 +578,14 @@ class ReadModelPublisher:
         if rows:
             self._audit.log("read_model.publish.success", table=table, rows=len(rows))
         return len(rows)
+
+    @staticmethod
+    def _views_over(table: str) -> Set[str]:
+        """The views whose rows change when ``table`` does."""
+        views = {TABLES[name][1] for name in TABLES if table in (name, _NEWEST_RUN_OF.get(name))}
+        if table == TABLE_EVIDENCE:
+            views.update(typed.name for typed in EVIDENCE_VIEWS)
+        return views
 
     def publish_run_results(
         self, run_id: str, request_id: Optional[str], results: Iterable[Mapping[str, Any]]
@@ -584,7 +655,7 @@ class ReadModelPublisher:
         removed: List[str] = []
         rows: List[Dict[str, Any]] = []
 
-        def prepare() -> None:
+        def prepare() -> bool:
             table = {"table": self._name(TABLE_BACKUPS)}
             known = {
                 str(row[0])
@@ -603,6 +674,7 @@ class ReadModelPublisher:
                     f"DELETE FROM IDENTIFIER(:table) WHERE backup_id IN ({placeholders})",  # noqa: S608
                     {**table, **batch},
                 )
+            return bool(removed)
 
         sent = self._publish(TABLE_BACKUPS, rows, prepare=prepare)
         if removed and sent >= 0:
@@ -616,7 +688,7 @@ class ReadModelPublisher:
         listed for a while is read again from where it stopped."""
         rows: List[Dict[str, Any]] = []
 
-        def prepare() -> None:
+        def prepare() -> bool:
             own, *stages = self._evidence_stores
             marks = (None,) if not stages else (False, *(True for _ in stages))
             for store, canonical in zip((own, *stages), marks, strict=True):
@@ -624,8 +696,62 @@ class ReadModelPublisher:
                     row = self._evidence_row(store, path)
                     if row is not None:
                         rows.append(row)
+            return self._mask_earlier_evidence()
 
         return self._publish(TABLE_EVIDENCE, rows, prepare=prepare)
+
+    def _masked_form(self, envelope: Dict[str, Any]) -> Dict[str, Optional[str]]:
+        """The envelope as a masked reader is served it, and its digest: its
+        content masked, and the digest taken over that. Nothing where the read
+        model is not masked."""
+        if self._pseudonymizer is None:
+            return {}
+        content = masked_document(envelope["content"], self._pseudonymizer, load_classification())
+        masked = with_content(envelope, content)
+        return {
+            "masked_sha256": str(masked["sha256"]),
+            "masked_content": json.dumps(masked, separators=(",", ":"), ensure_ascii=True),
+        }
+
+    def _mask_earlier_evidence(self) -> bool:
+        """Gives the envelopes published before the read model was masked their
+        masked form, the newest MASKED_EVIDENCE_BACKFILL of them each time.
+        Returns whether any was given one."""
+        if self._pseudonymizer is None:
+            return False
+        table = {"table": self._name(TABLE_EVIDENCE)}
+        rows: List[Dict[str, Any]] = []
+        unreadable = 0
+        for found in self._client.execute(_BACKFILL_READ, table):
+            if len(found) < 2:
+                continue
+            try:
+                envelope = json.loads(str(found[1]))
+                verify_envelope(envelope)
+                masked = self._masked_form(envelope)
+            except (ValueError, TypeError, KeyError, EvidenceError):
+                # Marked, with nothing to serve: read again each time, the
+                # newest of them would keep every older envelope waiting.
+                masked = {"masked_sha256": UNMASKABLE_EVIDENCE, "masked_content": None}
+                unreadable += 1
+            rows.append({"evidence_id": str(found[0]), **masked})
+        if not rows:
+            return False
+        if unreadable:
+            self._log.warning(
+                "%d envelope(s) published before the read model was masked could not be "
+                "read or verified; a masked reader is served none of their content.",
+                unreadable,
+            )
+            self._audit.log("read_model.evidence.unmaskable", rows=unreadable)
+        batch = f"read-model-masked-{uuid.uuid4().hex}"
+        try:
+            path = self._store.write_publish_batch(batch, TABLE_EVIDENCE, rows)
+            self._client.execute(_BACKFILL_MERGE, {**table, "path": path})
+        finally:
+            self._store.remove_publish_batch(batch)
+        self._audit.log("read_model.evidence.masked", rows=len(rows) - unreadable)
+        return True
 
     def _evidence_since(self, canonical: Optional[bool]) -> Optional[datetime]:
         """When the newest published envelope was created, less the overlap: of the
@@ -704,6 +830,7 @@ class ReadModelPublisher:
             "sha256": envelope.get("sha256"),
             "signed": self._verifies(envelope),
             "content": text,
+            **self._masked_form(envelope),
         }
 
 
@@ -741,6 +868,15 @@ def build_read_model_publisher(
             key for key in (active.canonical_evidence_signing_key,) if key
         ),
         evidence_stores=stages,
+        masking=active.read_model_masking,
+        pseudonymizer=(
+            Pseudonymizer(
+                checked_key(active.ardoq_masking_key, KEY_SETTING),
+                active.ardoq_masking_public_domains,
+            )
+            if active.ardoq_masking_key
+            else None
+        ),
     )
 
 

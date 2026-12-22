@@ -29,6 +29,9 @@ from ardoq_sync.entrio.settings import EntrioEnrichmentSettings, entrio_enrichme
 from ardoq_sync.intel.gti import DEFAULT_REQUEST_BUDGET as DEFAULT_GTI_REQUEST_BUDGET
 from ardoq_sync.intel.sentinel import DEFAULT_LOOKBACK_DAYS as DEFAULT_SENTINEL_LOOKBACK_DAYS
 from ardoq_sync.intel.sentinel import MAX_LOOKBACK_DAYS as MAX_SENTINEL_LOOKBACK_DAYS
+from ardoq_sync.masking.policy import masking_key
+from ardoq_sync.masking.public_domains import PUBLIC_DOMAINS_SETTING, public_domains
+from ardoq_sync.masking.views import ViewMasking, view_masking_from
 from ardoq_sync.models import (
     DEFAULT_REF_TYPE_CONNECTS,
     DEFAULT_REF_TYPE_CONTAINS,
@@ -71,7 +74,7 @@ from ardoq_sync.settings_sources import SecretsManager, SettingsSource
 from ardoq_sync.store.sql_warehouse import validate_workspace_url
 from ardoq_sync.utils.cribl import bulk_endpoint
 from ardoq_sync.utils.exceptions import ConfigurationError
-from ardoq_sync.utils.security import validate_url
+from ardoq_sync.utils.security import sanitize_for_log, validate_url
 
 # Optional base URLs, each validated when it is set.
 _OPTIONAL_BASE_URLS: Tuple[str, ...] = (
@@ -238,6 +241,16 @@ class EngineSettings:
     ardoq_environments: Mapping[int, Mapping[str, Optional[str]]] = field(
         default_factory=_no_entries, repr=False
     )
+    # The key the deployment's masked Ardoq environments are sent pseudonyms
+    # with (ADR 0061). Kept out of repr with the tokens.
+    ardoq_masking_key: Optional[str] = field(default=None, repr=False)
+    # The public domains, beyond those built in, whose hosts masking keeps as
+    # they are written; the published views read the same setting.
+    ardoq_masking_public_domains: Tuple[str, ...] = ()
+    # Why the setting of those domains was left out, where it was: a run with
+    # environment masking on refuses it (``masking.policy``), one with the
+    # feature off goes on without it. The message never repeats the value.
+    ardoq_masking_public_domains_fault: Optional[str] = None
     # Priority -> configured workspace ID -> that environment's own ID, where it differs.
     ardoq_workspace_routes: Mapping[int, Mapping[str, str]] = field(default_factory=_no_entries)
     ardoq_workspace_id: str = ""
@@ -419,6 +432,8 @@ class EngineSettings:
     databricks_dlt_pipeline_id: Optional[str] = None
     canonical_stale_discovery_days: int = DEFAULT_STALE_DISCOVERY_DAYS
     canonical_rotation: RotationBounds = RotationBounds()
+    # The masking of the published views, where a secret is named for it (ADR 0061).
+    read_model_masking: Optional[ViewMasking] = None
     canonical_survivorship_registry: Mapping[str, Tuple[str, ...]] = field(
         default_factory=_no_entries
     )
@@ -479,6 +494,11 @@ class EngineSettings:
             {key: values[key.lower()] for key in WORKSPACE_ID_SETTINGS},
             values["ardoq_environments"],
         )
+        values["ardoq_masking_key"] = masking_key(s)
+        (
+            values["ardoq_masking_public_domains"],
+            values["ardoq_masking_public_domains_fault"],
+        ) = _masking_public_domains(s)
         values.update(_threat_intel_settings(s, values["ardoq_reference_type_connects"]))
         values.update(_canonical_settings(s, values["unity_catalog_schema"]))
         values.update(_log_forwarding_settings(s))
@@ -567,6 +587,22 @@ def _ardoq_environments(
             "org_label": org_label,
         }
     return environments
+
+
+def _masking_public_domains(s: SettingsSource) -> Tuple[Tuple[str, ...], Optional[str]]:
+    """The public domains masking keeps, and why the setting was left out
+    where it was. Whether a value masking cannot use matters is decided with
+    the feature's flag, which is read when the clients are built: with the
+    feature off the value is reported and left out, so the load goes on; with
+    it on the run is refused (``masking.policy.environment_masking``)."""
+    try:
+        return public_domains(s.get_secret(PUBLIC_DOMAINS_SETTING)), None
+    except ConfigurationError as error:
+        logging.getLogger(__name__).warning(
+            "Left out, and refused where environment masking is on: %s",
+            sanitize_for_log(error),
+        )
+        return (), str(error)
 
 
 def _core_settings(s: SecretsManager) -> Dict[str, Any]:
@@ -747,6 +783,7 @@ def _canonical_settings(s: SettingsSource, unity_catalog_schema: Optional[str]) 
         "canonical_stale_discovery_days": layout.stale_discovery_days,
         "canonical_rotation": layout.rotation,
         "canonical_stage_path": stage_path,
+        "read_model_masking": view_masking_from(s),
     }
 
 

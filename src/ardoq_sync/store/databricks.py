@@ -44,6 +44,27 @@ from ardoq_sync.utils.security import (
 # Files read whole with json.load: state and backups. Writes are capped too, so a
 # file the store could not read back is refused while the previous one is intact.
 MAX_STATE_FILE_BYTES: int = 50 * 1024 * 1024
+# The record of the names of the masked trees (ADR 0061): a file of its own
+# beside the sync state, written without indentation. A reset of the state,
+# of all of it or of a source, leaves it as it is: it holds digests under the
+# masking key and pseudonyms, and a name that left a tree is known by it alone.
+# Only ``reset_masking_names`` removes it.
+MASKING_NAMES_FILE: str = "masking_departed_names.json"
+# The file is ``{"generation": n, "names": {...}}``: each write counts one
+# more, and the sync state keeps the count of the last write it saw under
+# this key. A state that says a record was written, beside no file or one
+# that counts less, is a record that was lost or put back from an older copy.
+MASKING_NAMES_GENERATION_KEY: str = "masking_names_generation"
+# What that key holds after a reset of a damaged state found the record
+# unreadable too: no count, so that every masked push refuses until the
+# operator puts the record back or resets it.
+NAMES_MARKER_UNREADABLE: str = "unreadable"
+_GENERATION = "generation"
+_GENERATION_NAMES = "names"
+# How the store writes the start of the record: its count comes first.
+_GENERATION_LEAD = re.compile(rb'\{"generation":([0-9]{1,18}),')
+# A full record (``masking.departed.MAX_ENTRIES``) is some 49 to 72 MiB.
+MAX_MASKING_NAMES_BYTES: int = 128 * 1024 * 1024
 # Raw Bronze tree inventories read whole by drift and diagram generation (256 MiB).
 MAX_RAW_SOURCE_BYTES: int = 256 * 1024 * 1024
 # The folder of the last read of each kind a source may be refused, one file a
@@ -95,6 +116,7 @@ _RESET_KEEPS = (
     # The last read of a kind a source cannot list: Ardoq still holds it.
     "unread_kinds",
 )
+_HASH_CHUNK_BYTES: int = 1024 * 1024
 # Maps of the state whose keys are names the estate gives, of a component or
 # of a kind of component, and never the name of a field: where each is, a "*"
 # standing for every key. A name that ends in a credential's word ("edge-token",
@@ -136,6 +158,14 @@ def redact_state(state: Mapping[str, Any]) -> Dict[str, Any]:
 _ITEM_ID_KEYS = ("id", "Identifier", "identifier", "entrioID", "name")
 
 
+def _generation(value: object) -> Optional[int]:
+    """``value`` as the count of the writes of the record of the names of the
+    masked trees, or None for what is none."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
 def _catalog_item_id(item: Dict[str, Any]) -> Optional[str]:
     for key in _ITEM_ID_KEYS:
         value = item.get(key)
@@ -155,6 +185,19 @@ class DatabricksStore:
         self.dbfs_base_path = dbfs_base_path
         self._base_real = os.path.realpath(dbfs_base_path)
         self.state_file = state_file
+        # What this store knows of the record of the names of the masked
+        # trees: the count the sync state last read said (None until a state
+        # is read), a count in the state that is none, kept as it was found,
+        # the count of the record's file (None until it is read), the count
+        # and digest of the text this store last tried to write, which it may
+        # find in the file after a write that failed, and those of the last
+        # text it wrote, which the file must still hold.
+        self._names_marker: Optional[int] = None
+        self._names_marker_damaged = False
+        self._names_marker_found: object = None
+        self._names_generation: Optional[int] = None
+        self._names_tried: Tuple[int, str] = (0, "")
+        self._names_written: Optional[Tuple[int, str]] = None
         self._batches = StageBatches(
             dbfs_base_path,
             self._log,
@@ -274,13 +317,17 @@ class DatabricksStore:
 
     def load_state(self) -> Dict[str, Any]:
         # As save_state writes it: inside the base, a link out of it refused.
+        # Only a file that is not there is no state: the state holds the count
+        # of the writes of the record of the names of the masked trees, so a
+        # file that cannot be looked at is an error, never an empty state.
         path = self._resolve_within_base(self.state_file)
-        if not os.path.exists(path):
-            return {}
         try:
             self._check_file_size(path)
             with open(path, "r", encoding="utf-8") as f:
                 raw = json.load(f)
+        except FileNotFoundError:
+            self._names_marker = max(self._names_marker or 0, 0)
+            return {}
         except json.JSONDecodeError as e:
             raise self._corrupt_state("is not valid JSON") from e
         except OSError as e:
@@ -293,7 +340,47 @@ class DatabricksStore:
 
         if not is_json_object(raw):
             raise self._corrupt_state("is not a JSON object")
+        self._read_names_marker(raw)
         return self._validate_state_shape(raw)
+
+    def _read_names_marker(self, state: Mapping[str, Any]) -> None:
+        self._names_marker = max(self._names_marker or 0, 0)
+        if MASKING_NAMES_GENERATION_KEY not in state:
+            return
+        marker = _generation(state[MASKING_NAMES_GENERATION_KEY])
+        if marker is None:
+            self._names_marker_damaged = True
+            self._names_marker_found = state[MASKING_NAMES_GENERATION_KEY]
+        else:
+            self._names_marker = max(self._names_marker, marker)
+
+    def _with_names_marker(self, state: Dict[str, Any]) -> Dict[str, Any]:
+        """``state`` with the count of the writes of the record of the names
+        of the masked trees: the highest this store read or wrote, whatever
+        ``state`` says. A deployment that never wrote the record has none,
+        and its state is as it would be without masking."""
+        marker = max(self._names_marker or 0, self._names_generation or 0)
+        stamped: object = marker
+        if not self._names_marker_damaged and self._replaced_since_written():
+            # Another process wrote the record over this run's, and the names
+            # this run added are gone: the next run pushes nothing masked
+            # until the operator puts the record back or resets it.
+            self._log.error(
+                "The record of the names of the masked trees is no longer the one this run "
+                "wrote: another process wrote it since (Runbook 34)."
+            )
+            self._audit.log("ardoq.masking.withheld", reason="record_replaced")
+            self._names_marker_damaged = True
+            self._names_marker_found = NAMES_MARKER_UNREADABLE
+        if self._names_marker_damaged:
+            # A count that could not be read is kept: it still says that a
+            # record was written.
+            stamped = self._names_marker_found
+        elif marker == 0:
+            if MASKING_NAMES_GENERATION_KEY not in state:
+                return state
+            return {k: v for k, v in state.items() if k != MASKING_NAMES_GENERATION_KEY}
+        return {**state, MASKING_NAMES_GENERATION_KEY: stamped}
 
     def _corrupt_state(self, problem: str) -> IntegrationError:
         """The error a damaged state file stops the run with, after keeping a copy.
@@ -321,7 +408,242 @@ class DatabricksStore:
         return IntegrationError(f"Sync state file {problem}; reset it to start over.")
 
     def save_state(self, state: Dict[str, Any]) -> None:
-        self._atomic_write(self.state_file, redact_state(state), max_bytes=MAX_STATE_FILE_BYTES)
+        self._atomic_write(
+            self.state_file,
+            redact_state(self._with_names_marker(state)),
+            max_bytes=MAX_STATE_FILE_BYTES,
+        )
+
+    def _masking_names_file(self) -> str:
+        return os.path.join(os.path.dirname(self.state_file), MASKING_NAMES_FILE)
+
+    def _names_marker_now(self) -> int:
+        """The count of the writes of the record of the names of the masked
+        trees that the sync state holds. Raises ``IntegrationError`` where the
+        state cannot say."""
+        if self._names_marker is None:
+            self.load_state()
+        if self._names_marker_damaged:
+            self._log.error(
+                "The sync state's count of the writes of the record of the names of the "
+                "masked trees is not a count."
+            )
+            raise IntegrationError(
+                "The sync state does not say which record of the names of the masked trees "
+                "was last written."
+            )
+        # What this store wrote itself counts as what the state saw.
+        return max(self._names_marker or 0, self._names_generation or 0)
+
+    def _read_masking_names(self) -> Optional[Tuple[int, Dict[str, Any]]]:
+        """The count and the names of the record's file, or None where there
+        is no file. Whatever else the file is, or whatever keeps it from
+        being read, is an ``IntegrationError``: only a file that is not there
+        is no record."""
+        path = self._resolve_within_base(self._masking_names_file())
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                if os.fstat(f.fileno()).st_size > MAX_MASKING_NAMES_BYTES:
+                    raise IntegrationError(
+                        f"{MASKING_NAMES_FILE} exceeds maximum allowed size "
+                        f"({MAX_MASKING_NAMES_BYTES} bytes)."
+                    )
+                raw = json.load(f)
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, RecursionError, IntegrationError) as e:
+            # RecursionError: JSON nested deeper than the parser goes, which
+            # the sync never writes.
+            self._log.error(
+                "Failed to read the record of the names of the masked trees: %s",
+                sanitize_for_log(e),
+            )
+            raise IntegrationError(
+                "The record of the names of the masked trees could not be read."
+            ) from e
+        generation = _generation(raw.get(_GENERATION)) if is_json_object(raw) else None
+        names: object = raw.get(_GENERATION_NAMES) if is_json_object(raw) else None
+        if (
+            not is_json_object(raw)
+            or set(raw) != {_GENERATION, _GENERATION_NAMES}
+            or not generation
+            or not is_json_object(names)
+        ):
+            self._log.error("The record of the names of the masked trees is not one.")
+            raise IntegrationError("The record of the names of the masked trees is not one.")
+        return generation, names
+
+    def load_masking_names(self) -> Dict[str, Any]:
+        """The record of the names of the masked trees as it was last saved,
+        empty where none ever was. One that cannot be read, that is not
+        there while the sync state says one was written, or that was written
+        before the one the state saw, is an error: the names that left their
+        trees are in the record that is missing, and nothing says them
+        again (Runbook 34)."""
+        marker = self._names_marker_now()
+        found = self._read_masking_names()
+        if found is None:
+            if marker > 0:
+                self._log.error(
+                    "The record of the names of the masked trees is gone: the sync state "
+                    "saw its write number %d (Runbook 34).",
+                    marker,
+                )
+                raise IntegrationError("The record of the names of the masked trees is gone.")
+            self._names_generation = 0
+            return {}
+        generation, names = found
+        if generation < marker:
+            self._log.error(
+                "The record of the names of the masked trees is an older one: it is write "
+                "number %d and the sync state saw number %d (Runbook 34).",
+                generation,
+                marker,
+            )
+            raise IntegrationError(
+                "The record of the names of the masked trees is older than the one last written."
+            )
+        self._names_generation = generation
+        return names
+
+    def save_masking_names(self, record: Mapping[str, Any]) -> None:
+        """Replaces the record of the names of the masked trees with
+        ``record``, as it is: it holds digests and pseudonyms, and no part of
+        it is left out by its name. What the file then holds is read again
+        and compared with what was meant; one that differs, or one too large
+        to be read back, is an error. A store that has not read the record
+        reads it first, and writes over none it could not read, nor one
+        another process wrote since it was read, checked once the new text is
+        written beside the file and last before it replaces it. That is
+        found, not prevented: a volume offers no exclusive create or lock to
+        hold between the check and the rename (ADR 0061), so a write of
+        another process in that time is found by the next write or state
+        save of the process whose text it replaced."""
+        if self._names_generation is None:
+            self.load_masking_names()
+        known = max(self._names_generation or 0, self._names_marker or 0)
+        generation = known + 1
+        text = json.dumps(
+            {_GENERATION: generation, _GENERATION_NAMES: record}, separators=(",", ":")
+        )
+        if len(text) > MAX_MASKING_NAMES_BYTES:
+            raise IntegrationError(
+                f"Refusing to write {MASKING_NAMES_FILE}: it would exceed the "
+                f"{MAX_MASKING_NAMES_BYTES}-byte read limit."
+            )
+        # json.dumps writes ASCII only: a character is a byte.
+        meant = hashlib.sha256(text.encode("ascii")).hexdigest()
+
+        def checked() -> None:
+            # Last before the rename, so that only the time between the two
+            # is left for another process's write to be lost in.
+            self._refuse_a_newer_record(known)
+            self._names_tried = (generation, meant)
+
+        filepath = self._masking_names_file()
+        self._atomic_replace(filepath, lambda handle: handle.write(text), checked)
+        if self._file_digest(filepath) != meant:
+            self._log.error(
+                "The record of the names of the masked trees is not what was written to it."
+            )
+            raise IntegrationError(
+                "The record of the names of the masked trees was not written whole."
+            )
+        self._names_generation = generation
+        self._names_written = (generation, meant)
+
+    def _refuse_a_newer_record(self, known: int) -> None:
+        """Raises ``IntegrationError`` where another process, such as a
+        maintenance command run beside a sync, wrote the record's file since
+        this store read or wrote it, and a write now would drop the names it
+        added: the file counts more writes than ``known``, unless it holds the
+        very text this store last tried to write, or it counts as many as
+        this store's last write and holds another text. The count is read
+        from the start of the file, where the store writes it, and from the
+        whole file where something else wrote it."""
+        path = self._resolve_within_base(self._masking_names_file())
+        try:
+            with open(path, "rb") as f:
+                lead = f.read(64)
+        except FileNotFoundError:
+            return
+        except OSError as e:
+            self._log.error(
+                "Failed to read the record of the names of the masked trees: %s",
+                sanitize_for_log(e),
+            )
+            raise IntegrationError(
+                "The record of the names of the masked trees could not be read."
+            ) from e
+        match = _GENERATION_LEAD.match(lead)
+        if match is not None:
+            now = int(match.group(1))
+        else:
+            found = self._read_masking_names()
+            now = found[0] if found is not None else 0
+        if now > known and (now, self._file_digest(path)) == self._names_tried:
+            return
+        if now > known or self._replaced_since_written():
+            self._log.error(
+                "The record of the names of the masked trees is write number %d and this "
+                "run read or wrote number %d: another process wrote it since (Runbook 34).",
+                now,
+                known,
+            )
+            raise IntegrationError(
+                "The record of the names of the masked trees was written by another process."
+            )
+
+    def _replaced_since_written(self) -> bool:
+        """Whether the record's file no longer holds the text this store last
+        wrote, though it may count as many writes, or is gone."""
+        if self._names_written is None:
+            return False
+        try:
+            return self._file_digest(self._masking_names_file()) != self._names_written[1]
+        except IntegrationError:
+            return True
+
+    def _file_digest(self, filepath: str) -> str:
+        digest = hashlib.sha256()
+        try:
+            with open(self._resolve_within_base(filepath), "rb") as f:
+                for chunk in iter(lambda: f.read(_HASH_CHUNK_BYTES), b""):
+                    digest.update(chunk)
+        except OSError as e:
+            raise IntegrationError(f"Storage Error: {sanitize_for_log(e)}") from e
+        return digest.hexdigest()
+
+    def reset_masking_names(self) -> int:
+        """Removes the record of the names of the masked trees and the sync
+        state's count of its writes, and returns that count: the next masked
+        run starts a record as a first run does. A name that left its tree
+        before is then known to nothing, and a text that still says it is
+        sent as it is (Runbook 34). The file goes first: a reset that stops
+        half way leaves a state that still refuses."""
+        state = self.load_state()
+        marker = max(self._names_marker or 0, self._names_generation or 0)
+        path = self._resolve_within_base(self._masking_names_file())
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            raise IntegrationError(
+                "Storage access failed while removing the record of the names of the masked trees."
+            ) from e
+        self._names_marker = 0
+        self._names_marker_damaged = False
+        self._names_generation = 0
+        self._names_tried = (0, "")
+        self._names_written = None
+        self.save_state(state)
+        self._log.warning(
+            "The record of the names of the masked trees was removed (write number %d): "
+            "a name that left its tree before is no longer known (Runbook 34).",
+            marker,
+        )
+        return marker
 
     def mark_restore(self, workspace_id: str, started: bool) -> None:
         """Records, or with ``started`` False forgets, that a restore of
@@ -387,11 +709,31 @@ class DatabricksStore:
         except IntegrationError:
             # A damaged file is what a reset is for; its copy is kept beside it.
             state = {}
+            self._keep_names_marker()
         kept = {key: state[key] for key in _RESET_KEEPS if isinstance(state.get(key), dict)}
         self._forget_synced_items(kept.get("stale_items", {}))
         self.save_state(kept)
         self._log.info("Sync state reset - next run will perform a full sync.")
         self._audit.log("state.reset")
+
+    def _keep_names_marker(self) -> None:
+        """Takes the count of the writes of the record of the names of the
+        masked trees from the record's own file, for a state that can no
+        longer say it: the state that replaces it still says that a record
+        was written."""
+        self._names_marker = max(self._names_marker or 0, 0)
+        try:
+            found = self._read_masking_names()
+        except IntegrationError:
+            # The file is there and cannot be read. The state that replaces
+            # this one says so, and no masked push is made until the operator
+            # puts the record back or resets it: a file deleted later would
+            # otherwise read as a deployment that never wrote one.
+            self._names_marker_damaged = True
+            self._names_marker_found = NAMES_MARKER_UNREADABLE
+            return
+        if found is not None:
+            self._names_marker = max(self._names_marker, found[0])
 
     def _forget_synced_items(self, stale_items: Dict[str, Any]) -> None:
         """Reduces each catalog to the items still marked stale; removes the others."""
@@ -722,9 +1064,16 @@ class DatabricksStore:
             item = {name: getattr(item, name) for name in fields}
         return redact_sensitive_fields(item)
 
-    def _atomic_replace(self, filepath: str, write: Callable[[Any], None]) -> None:
+    def _atomic_replace(
+        self,
+        filepath: str,
+        write: Callable[[Any], None],
+        before_replace: Optional[Callable[[], None]] = None,
+    ) -> None:
         """Writes a file through ``write`` to a temporary file beside it, then renames
-        it into place, so a reader never finds part of it."""
+        it into place, so a reader never finds part of it. ``before_replace`` is
+        called once the temporary file is written, last before the rename: what
+        it raises leaves the file as it was."""
         resolved = self._resolve_within_base(filepath)
         temp_name: Optional[str] = None
         try:
@@ -743,6 +1092,8 @@ class DatabricksStore:
 
             if os.path.islink(filepath) or self._resolve_within_base(filepath) != resolved:
                 raise SecurityError("Refusing to replace a symbolic link or moved target.")
+            if before_replace is not None:
+                before_replace()
             os.replace(temp_name, resolved)
             temp_name = None
         except (OSError, TypeError, ValueError) as e:

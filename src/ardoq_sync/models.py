@@ -12,7 +12,8 @@ DEFAULT_REF_TYPE_FLOWS_TO = "Flows To"
 MAX_HIERARCHY_DEPTH = 100
 # Bound for a name this module builds; names from a source are never shortened.
 MAX_QUALIFIED_NAME_LENGTH = 250
-_NAME_DIGEST_HEX = 8
+# How many hex digits of a node ID's digest tell two names apart (``with_digest``).
+NAME_DIGEST_HEX = 8
 
 
 class C4Level(str, Enum):
@@ -285,9 +286,17 @@ def qualify_duplicate_names(nodes: List[ResourceNode]) -> int:
 def with_digest(name: str, node_id: str) -> str:
     """``name`` made distinct by a digest of ``node_id``, within the length limit; the
     same node always gets the same name."""
-    digest = hashlib.sha256(node_id.encode("utf-8")).hexdigest()[:_NAME_DIGEST_HEX]
-    room = MAX_QUALIFIED_NAME_LENGTH - _NAME_DIGEST_HEX - 3
+    digest = hashlib.sha256(node_id.encode("utf-8")).hexdigest()[:NAME_DIGEST_HEX]
+    room = MAX_QUALIFIED_NAME_LENGTH - NAME_DIGEST_HEX - 3
     return f"{name[:room]} [{digest}]"
+
+
+def source_qualified_names(node: ResourceNode) -> Tuple[str, str]:
+    """The names a node is pushed under when a component that is not its
+    source's holds its own: ``<name> (<source>)``, and that name with a digest
+    of the node's ID for when it is taken or too long."""
+    name = f"{node.name} ({node.source})"
+    return name, with_digest(name, node.id)
 
 
 def _qualified_name(node: ResourceNode, by_id: Dict[str, ResourceNode]) -> str:

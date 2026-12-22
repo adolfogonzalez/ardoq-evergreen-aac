@@ -67,6 +67,7 @@ from ardoq_sync.canonical.layout import (
     SOURCE_TABLE_TOKENS,
     CanonicalSchemas,
 )
+from ardoq_sync.canonical.masking_agreement import SyncMasking
 from ardoq_sync.canonical.name_normalisation import NameNormalisationViews
 from ardoq_sync.canonical.security_findings_views import SecurityFindingsViews
 from ardoq_sync.canonical.settings import CanonicalSettings
@@ -77,6 +78,7 @@ from ardoq_sync.canonical.tombstone import CanonicalTombstoneSynchronizer
 from ardoq_sync.config import Config
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.store.databricks import DatabricksStore, StagedBatch
+from ardoq_sync.store.masking_record import TABLE_MASKING_RECORD
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
 from ardoq_sync.store.uc_semantics import Relation, Semantics
 from ardoq_sync.sync.unity_catalog import VOLUMES_PREFIX
@@ -617,10 +619,27 @@ def canonical_orchestrator(
                 quality,
             ),
             ledger=ledger,
+            masking=settings.view_masking,
+            sync_masking=_sync_masking(client, catalog, settings),
         ),
         execution=settings.execution,
         created=created,
     )
+
+
+def _sync_masking(
+    client: SqlWarehouseClient, catalog: str, settings: CanonicalSettings
+) -> Optional[SyncMasking]:
+    """The check of a job on its own against the sync's masking (ADR 0061); the
+    sync builds the model with its own settings and has nothing to compare."""
+    if not settings.standalone:
+        return None
+    record = (
+        Relation(catalog, settings.read_schema, TABLE_MASKING_RECORD)
+        if settings.read_schema
+        else None
+    )
+    return SyncMasking(client, record, settings.masking_removed)
 
 
 def _stage_store(

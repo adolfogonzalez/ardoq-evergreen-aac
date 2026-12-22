@@ -1153,6 +1153,20 @@ class StatefulWarehouse(WarehouseState):
             cursor = self._db.execute(f'SELECT * FROM "{flat}" LIMIT 0')  # noqa: S608
             return [column[0] for column in cursor.description]
 
+    def relation_types(self, relation: str) -> List[Tuple[str, str]]:
+        """The columns of a table or view, in order, each with its type as a SQL
+        warehouse's ``DESCRIBE QUERY`` writes it."""
+        with self._lock:
+            self.refresh_views()
+            described = self._db.execute(f'DESCRIBE "{flat_relation_name(relation)}"').fetchall()
+            return [
+                (
+                    str(row[0]),
+                    exp.DataType.build(str(row[1]), dialect="duckdb").sql("databricks").lower(),
+                )
+                for row in described
+            ]
+
     def refresh_views(self) -> None:
         """Binds every view again to its tables as they are now, in the order the
         views were created: a table that gained a column since leaves a view of

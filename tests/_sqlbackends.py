@@ -238,6 +238,12 @@ class SqlBackend(ABC):
         """Measures of a metric view over all of its rows."""
 
     @abstractmethod
+    def described(self, schema: str, name: str) -> List[Tuple[str, str]]:
+        """The columns of a table or view, in its order, each with its type as
+        the warehouse's ``DESCRIBE QUERY`` writes it, as a publisher of masked
+        views reads them."""
+
+    @abstractmethod
     def _before_read(self) -> None:
         """Whatever the back end needs before a view is read."""
 
@@ -386,6 +392,10 @@ class DuckDbBackend(SqlBackend):
         """The columns of a table or view, in its order."""
         self._before_read()
         return self.warehouse.relation_columns(self.relation(schema, name))
+
+    def described(self, schema: str, name: str) -> List[Tuple[str, str]]:
+        self._before_read()
+        return self.warehouse.relation_types(self.relation(schema, name))
 
     def metric_measures(
         self, schema: str, metric: MetricView, names: Sequence[str]
@@ -558,6 +568,16 @@ class WarehouseBackend(SqlBackend):
         finally:
             log.removeHandler(said)
         raise AssertionError("the warehouse ran a statement it was to refuse")
+
+    def described(self, schema: str, name: str) -> List[Tuple[str, str]]:
+        rows = self.execute(
+            f"DESCRIBE QUERY SELECT * FROM {self.relation(schema, name)}"  # noqa: S608 - checked names
+        )
+        return [
+            (str(row[0]), str(row[1]).lower())
+            for row in rows
+            if len(row) > 1 and row[0] and not str(row[0]).startswith("#")
+        ]
 
     def metric_measures(
         self, schema: str, metric: MetricView, names: Sequence[str]

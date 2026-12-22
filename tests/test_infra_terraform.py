@@ -46,6 +46,7 @@ from ardoq_sync.canonical.site_rotation_views import ROTATION_VIEWS
 from ardoq_sync.canonical.survivorship import QUARANTINE_TABLE as SURVIVORSHIP_QUARANTINE
 from ardoq_sync.setting_parsers import ROTATION_BOUND_SETTINGS, RotationBounds
 from ardoq_sync.store.databricks import STAGE_DIRNAME
+from ardoq_sync.store.masking_record import TABLE_MASKING_RECORD
 from ardoq_sync.sync.read_model import SCORECARD_TABLES, TABLES
 from ardoq_sync.sync.unity_catalog import VIEW_CATALOG_ITEMS, VIEW_SOURCES, VIEW_SYNC_RUNS
 
@@ -560,9 +561,10 @@ class CanonicalIdentityTerraformTest(unittest.TestCase):
             r'\s+permission_level       = "CAN_RUN"',
         )
         # The sync identity holds nothing of the canonical model but the one view
-        # its rotation posture step reads (ADR 0033) and the one it hands to
-        # Entrio (ADR 0059).
-        self.assertEqual(canonical_section().count("databricks_service_principal.sync"), 3)
+        # its rotation posture step reads (ADR 0033), the one it hands to
+        # Entrio (ADR 0059) and the row that says what the job masks, with READ
+        # on the masking key's scope (ADR 0061).
+        self.assertEqual(canonical_section().count("databricks_service_principal.sync"), 5)
         portfolio = blocks["databricks_grant.sync_entrio_portfolio"]
         self.assertIn(".vw_entrio_portfolio", portfolio)
         self.assertIn(f"principal  = {SYNC_PRINCIPAL}", portfolio)
@@ -758,6 +760,126 @@ class CanonicalIdentityTerraformTest(unittest.TestCase):
         outputs = read("outputs.tf")
         self.assertIn('output "canonical_warehouse_id"', outputs)
         self.assertIn('output "canonical_service_principal"', outputs)
+
+
+class MaskingKeyTerraformTest(unittest.TestCase):
+    """The masking key of a DEV or QA deployment (ADR 0061): the two identities
+    that write the masked rows read it, and no reader of a view does."""
+
+    def setUp(self) -> None:
+        self.resources = resources("databricks.tf")
+
+    def test_only_the_publishers_are_given_the_scope_and_only_to_read(self) -> None:
+        on_scope = {
+            name: block
+            for name, block in self.resources.items()
+            if "var.read_model_masking_secret_scope" in block
+            and name.startswith("databricks_secret_acl.")
+        }
+        self.assertEqual(
+            sorted(on_scope),
+            [
+                "databricks_secret_acl.masking_key_canonical",
+                "databricks_secret_acl.masking_key_sync",
+            ],
+        )
+        principals = {
+            name: re.search(r"principal\s+= (\S+)", block) for name, block in on_scope.items()
+        }
+        found = {name: match.group(1) for name, match in principals.items() if match}
+        self.assertEqual(
+            found,
+            {
+                "databricks_secret_acl.masking_key_sync": SYNC_PRINCIPAL,
+                "databricks_secret_acl.masking_key_canonical": CANONICAL_PRINCIPAL,
+            },
+        )
+        for block in on_scope.values():
+            self.assertIn('permission = "READ"', block)
+            # Neither exists where the deployment is not masked.
+            self.assertRegex(block, r'var\.read_model_masking_secret_scope [!=]= ""')
+
+    def test_nothing_else_names_the_scope_and_terraform_never_holds_the_key(self) -> None:
+        text = read("databricks.tf") + read("main.tf") + read("variables.tf")
+        self.assertNotIn('databricks_secret_scope" "masking', text)
+        self.assertNotIn('databricks_secret" "masking', text)
+        for name, block in self.resources.items():
+            if "read_model_masking_secret_scope" in block and "secret_acl" in name:
+                self.assertNotIn(API_PRINCIPAL, block)
+        self.assertNotIn('masking_key"', read("variables.tf"))
+
+    def test_the_sync_may_read_what_the_canonical_job_says_it_masks(self) -> None:
+        grant = self.resources["databricks_grant.sync_masking_record"]
+        self.assertIn(f'.{TABLE_MASKING_RECORD}"', grant)
+        self.assertIn(f"principal  = {SYNC_PRINCIPAL}", grant)
+        self.assertIn('privileges = ["SELECT"]', grant)
+        self.assertIn(self.MASKED_CANONICAL, grant)
+
+    MASKED_CANONICAL = (
+        'local.canonical_enabled && var.read_model_masking_secret_scope != "" ? 1 : 0'
+    )
+
+    def test_the_canonical_job_may_read_what_the_sync_says_it_masks_and_no_more(self) -> None:
+        grant = self.resources["databricks_grant.canonical_sync_masking_record"]
+        self.assertIn(
+            f'"${{var.unity_catalog_catalog}}.${{var.unity_catalog_schema}}.{TABLE_MASKING_RECORD}"',
+            grant,
+        )
+        self.assertIn(f"principal  = {CANONICAL_PRINCIPAL}", grant)
+        self.assertIn('privileges = ["SELECT"]', grant)
+        schema = self.resources["databricks_grant.canonical_read_schema"]
+        self.assertIn('privileges = ["USE_SCHEMA"]', schema)
+        self.assertIn(f"principal  = {CANONICAL_PRINCIPAL}", schema)
+
+    def test_a_deployment_that_masks_nothing_has_no_grant_of_the_masking_records(self) -> None:
+        for name in (
+            "databricks_grant.sync_masking_record",
+            "databricks_grant.canonical_sync_masking_record",
+            "databricks_grant.canonical_read_schema",
+        ):
+            self.assertIn(self.MASKED_CANONICAL, self.resources[name], name)
+
+    def test_a_steward_group_reads_the_base_tables_of_a_masked_deployment_only_unmasked(
+        self,
+    ) -> None:
+        databricks = read("databricks.tf")
+        names = re.search(r"canonical_steward_group_names = \[\n(.*?)\n  \]", databricks, re.DOTALL)
+        assert names is not None
+        self.assertIn("for group in var.canonical_steward_groups : group", names.group(1))
+        self.assertIn(
+            'if var.read_model_masking_secret_scope == "" || '
+            "group == var.read_model_unmasked_group",
+            names.group(1),
+        )
+        # Every steward grant is made from the filtered groups, none from the variable.
+        self.assertEqual(databricks.count("var.canonical_steward_groups"), 1)
+        for local in ("canonical_steward_read_grants", "canonical_steward_schema_grants"):
+            block = re.search(rf"{local} = .*?\n  \}} : \{{\}}", databricks, re.DOTALL)
+            assert block is not None
+            self.assertIn("local.canonical_steward_group_names", block.group(0))
+        self.assertIn(
+            "toset(local.canonical_steward_group_names)",
+            databricks,
+        )
+        self.assertIn(
+            "for_each   = local.canonical_steward_groups",
+            self.resources["databricks_grant.canonical_steward_exclusions"],
+        )
+
+    def test_the_job_is_told_that_masking_was_taken_away_and_never_while_it_masks(self) -> None:
+        self.assertIn(
+            'var.read_model_masking_removed ? { READ_MODEL_MASKING_REMOVED = "true" } : {}',
+            read("databricks.tf"),
+        )
+        variable = re.search(
+            r'variable "read_model_masking_removed" \{(.*?)\n\}\n', read("variables.tf"), re.DOTALL
+        )
+        assert variable is not None
+        self.assertIn("default     = false", variable.group(1))
+        self.assertIn(
+            '!(var.read_model_masking_removed && var.read_model_masking_secret_scope != "")',
+            variable.group(1),
+        )
 
 
 class GenieAndSigningTerraformTest(unittest.TestCase):

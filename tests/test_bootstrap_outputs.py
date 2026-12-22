@@ -171,6 +171,9 @@ TERRAFORM_ONLY_VARIABLES = {
     "tuned by hand against its cost",
     "lakebase_synced_schema": "the schema that holds the synced tables; set by hand only when "
     "the default name is taken",
+    "read_model_masking_removed": "set by hand, once, when the masking is taken away from a "
+    "platform whose views are masked (Runbook 34): a new platform has no masked view to unmask, "
+    "and Terraform refuses it beside a masking secret scope, which is what the bootstrap writes",
 }
 
 

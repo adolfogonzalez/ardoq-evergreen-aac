@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 from _testsupport import ConfigSandbox, FakeFlags, as_mock
 
 from ardoq_sync.config import Config
+from ardoq_sync.masking.views import ViewMasking
 from ardoq_sync.store.databricks import MAX_PUBLISHED_EVIDENCE_BYTES, DatabricksStore
 from ardoq_sync.store.evidence import build_envelope
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
@@ -640,6 +641,24 @@ class TestBuildReadModelPublisher(ConfigSandbox):
         self.assertEqual(publisher._signing_keys, ("s" * 32,))
         self.assertEqual(publisher._canonical_keys, ("c" * 32,))
         self.assertEqual(publisher._evidence_stores, (store,))
+
+    def test_the_publisher_masks_with_the_public_domains_the_operator_adds(self):
+        flags = FakeFlags(**{"feature.unity_catalog_publish.enabled": True})
+        Config.DATABRICKS_HOST = "https://adb-1.2.azuredatabricks.net"
+        Config.DATABRICKS_SQL_WAREHOUSE_ID = "abc123"
+        Config.UNITY_CATALOG_CATALOG = "arch"
+        Config.UNITY_CATALOG_SCHEMA = "inventory"
+        Config.ARDOQ_MASKING_KEY = "11" * 32
+        Config.ARDOQ_MASKING_PUBLIC_DOMAINS = ("vendorfake.example",)
+        Config.READ_MODEL_MASKING = ViewMasking(
+            "masking-scope", "masking-key", "ardoq-sync unmasked", ("vendorfake.example",)
+        )
+        with patch("azure.identity.DefaultAzureCredential"):
+            publisher = build_read_model_publisher(flags, FakeStore())
+        assert publisher is not None and publisher._pseudonymizer is not None
+        shown = publisher._pseudonymizer.text("wiki.vendorfake.example and db01.corpfake.example")
+        self.assertTrue(shown.startswith("wiki.vendorfake.example and "))
+        self.assertNotIn("db01.corpfake.example", shown)
 
     def test_the_publisher_lists_the_canonical_stage_when_it_is_elsewhere(self):
         flags = FakeFlags(**{"feature.unity_catalog_publish.enabled": True})

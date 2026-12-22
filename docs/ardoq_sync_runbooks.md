@@ -2635,7 +2635,9 @@ note on ADR 0057.
   that exists, and two views gained the column their copy is keyed on
   (`check_position` on `v_evidence_ardoq_readiness`, `quarantine_summary_id` on
   `vw_data_quality_quarantine_summary`); a view that is missing, or one of
-  those two as an older release left it, fails the apply.
+  those two as an older release left it, fails the apply. Where the views are
+  masked (Runbook 34) each copy is made from the view's table of masked rows,
+  `<view>__masked`, which the same runs write.
 - None of the seventeen views in `src/ardoq_sync/api/serving_tables.json`
   carries a Unity Catalog row filter or column mask. Neither carries to the
   copy, so a view that gains one must leave that file first. The six views only
@@ -2972,3 +2974,719 @@ else changes.
 nor empties them and Ardoq keeps their last values. Files already written stay
 in the engine store until removed; nothing was sent that the file does not
 show. Names already written to ServiceNow stay there.
+
+---
+
+## Runbook 34: Mask the Development and Test Environments
+
+**When:** DEV or QA must not hold the names, addresses, identifiers and costs
+of the estate, and dashboards are still to be built there
+([ADR 0061](adr/0061-mask-sensitive-data-in-dev-and-qa.md)). The configuration
+guide's section on environment masking says what is masked and how.
+
+**What is supported.** A deployment that pushes to DEV or to QA alone, which is
+the usual shape (one deployment for each environment), and one that pushes to
+several environments at once. UAT (3) and production (4) are never masked. An
+environment of any other priority is masked when the feature is on.
+
+**Number the tenant.** An environment is DEV or QA by its number and by
+nothing else. A deployment of one DEV tenant names it `ARDOQ_BASE_URL_1` and
+`ARDOQ_API_TOKEN_1`, one of a QA tenant `ARDOQ_BASE_URL_2` and
+`ARDOQ_API_TOKEN_2`. The unnumbered `ARDOQ_BASE_URL` and `ARDOQ_API_TOKEN` are
+priority 4, production, and are never masked: with the feature on and no
+environment it can mask, the run is refused and `masking.environment.refused`
+is audited with `no_maskable_environment`. So the flag is turned on in the
+DEV or QA deployment only, never in one that pushes to UAT and production
+alone. The bootstrap builds a deployment that has a production tenant, from
+which it reads the workspaces and the types; for a lower environment alone it
+says so and names the numbered settings, and the named values of such a
+deployment are set by hand.
+
+1. **Name where the key is kept.** In the bootstrap's parameter file, set
+   `governance.maskingKey.keyVaultSecretId` to the Key Vault secret the key is
+   to be kept in. To mask the published views too (step 4), set
+   `databricks.readModelMasking.secretScope`, `secretKey` and `unmaskedGroup`
+   as well: a secret scope that holds nothing else, the name of the key in it,
+   and the account group whose members read unmasked. It has to be a group of
+   the Databricks account: a group made in the workspace alone is not seen,
+   and everyone would be served the masked rows. Optionally, list in
+   `governance.maskingPublicDomains` the public domains of vendors and
+   services the estate's text links to that the built-in list does not hold
+   (`["vendor.example", "partner-docs.example"]`): their hosts are then kept
+   in free text, in Ardoq and in the views (`ARDOQ_MASKING_PUBLIC_DOMAINS`).
+   Never list a domain of the estate's own, and never a public suffix such
+   as `co.uk` or `com.au`, which the bootstrap, Terraform and the sync
+   refuse.
+2. **Have the bootstrap make the key.** Nobody types, copies or sees it:
+
+   ```bash
+   export AZURE_KEY_VAULT_TOKEN="$(az account get-access-token \
+     --resource https://vault.azure.net --query accessToken -o tsv)"
+   export DATABRICKS_TOKEN="$(az account get-access-token \
+     --resource 2ff814a6-3304-4ab8-85cb-cd0e6f879c1d --query accessToken -o tsv)"
+   python scripts/bootstrap_platform.py --config platform_parameters.json \
+     --ensure-masking-key
+   ```
+
+   Where the Key Vault secret does not exist, 32 random bytes are generated and
+   stored in it; where the secret scope or its key does not exist, the scope is
+   created and given the same key. Run again, it changes nothing. (The second
+   resource is the application ID of Azure Databricks, the same in every
+   tenant.) It prints
+   what it did and never the key. Then run the bootstrap as usual and apply its
+   named values and Terraform variables: the sync reads the key as
+   `ARDOQ_MASKING_KEY`, a Key Vault reference like the Ardoq tokens.
+3. **Check the classification.** Read
+   `src/ardoq_sync/masking/classification.json`. A value that should be masked
+   and is listed as `plain` is moved to `sensitive` with its kind; a pull
+   request that adds an attribute, a source or a view column must classify it,
+   or `tests/test_masking_classification.py` fails.
+4. **Prepare the published views** (a deployment that publishes to Unity
+   Catalog; skip it otherwise). Such a deployment must mask its views with
+   its Ardoq environment, and its runs are refused until both are set (see
+   "A run that is refused" below), so this comes before the flag. Make the
+   account group `unmaskedGroup` names and add the sync's identity, the
+   canonical job's identity and the people who need real values; a publisher
+   that is not a member refuses to mask, because the platform reads its own
+   views. Apply the Terraform: it gives the sync and the canonical job `READ`
+   on the scope, and nobody else, and hands the job the same three settings.
+   Two grants, on the tables in which the sync and the job say what they mask,
+   fail until those tables exist; they are applied in step 5.
+   **Give no reader access to the scope**: a reader needs `SELECT` on the view
+   and nothing else, and whoever can read the scope can read the key.
+   A steward group that is not the unmasked group loses its grants on the
+   base tables it reviews with this apply, since they hold the real values:
+   make the stewards who need them members of the unmasked group, or let them
+   read the masked views.
+5. **Turn on `feature.environment_masking.enabled`.** The next run of each
+   source renames the components DEV and QA hold to their pseudonyms, in place,
+   and rewrites their fields. The log says how many were renamed in each
+   workspace; `ardoq.masking.state_changed` records that each environment is
+   now `masked`. Nothing changes in UAT or production. In DEV, open a
+   workspace: names read `masked-...`, mail addresses `u-...@masked.invalid`,
+   and the component count is what it was.
+
+   Where the canonical job runs on its own, the sync and the job take turns
+   the first time, because each checks what the other says it masks:
+
+   1. Run the sync. It writes what it masks into `masking_settings` in the
+      read model's schema and is refused with `no_record`; nothing is pushed.
+   2. Apply the Terraform, so the job may read that table. Run the canonical
+      job: it finds the sync masked with its own key, masks the Gold views and
+      writes its own `masking_settings` in the Gold schema.
+   3. Apply the Terraform again, so the sync may read the job's table. Run the
+      sync: it pushes the pseudonyms and publishes the masked read model.
+
+   The next publication writes, beside every view, a table of its masked rows
+   (`<view>__masked`), and rebuilds each view that has a sensitive column to
+   serve those rows to everyone outside the group. Query a view as a reader outside
+   the group: the names are the pseudonyms Ardoq shows. Query it as a member:
+   the names are real.
+6. **A Lakebase serving copy (Runbook 32).** A synced table carries no mask, so
+   in a masked deployment Terraform makes each one from the table of masked
+   rows (`<view>__masked`) and not from the view: the copy holds pseudonyms
+   for every reader, whoever owns it. Setting `read_model_masking_secret_scope`
+   changes the source of every synced table, and the apply replaces them:
+   Databricks updates no synced table's definition in place, and the
+   Terraform provider plans a new source as a replacement, deleting the old
+   table first. Deleting a synced table drops its Postgres table, and the
+   Postgres grants on it go with it. Between the two the copy does not exist.
+   The pipeline of the new tables runs as the identity Terraform runs as and
+   reads each `<view>__masked` table with that identity's privileges. The
+   sync's identity owns those tables, and owning the schema is not enough:
+   Terraform's identity needs `SELECT` on them, from a grant on the schema
+   (or the catalog), which covers every table made later, or on each table.
+   That the synced table's pipeline reads as that identity is from
+   Databricks' documentation of pipelines and was not tried on a live
+   workspace, so check it before the first apply. In this order:
+   1. Set `api_serving_store = "warehouse"` and apply, so the API reads the
+      views while the copy is rebuilt.
+   2. Finish step 5, so every `<view>__masked` table exists: a synced table
+      whose source is missing fails the apply.
+   3. As the identity Terraform runs as, `SELECT` one row from one
+      `<view>__masked` table in each schema the copy reads (the read model's
+      and, with the canonical model, the Gold schema). Where it is refused,
+      have a schema owner grant that identity `SELECT` on the schema, or on
+      each `<view>__masked` table.
+   4. Apply the Terraform with the masking secret scope set, run the grants
+      of Runbook 32 step A.3 again for the new tables, and run the refresh
+      job.
+   5. Check a name in Postgres: it is a pseudonym. Set `api_serving_store`
+      back to `lakebase` and apply.
+
+   Taking the masking away is the same in reverse: the copies are made from
+   the views again. A member of the unmasked group who needs real values
+   reads the view on the warehouse; the copy of a masked deployment never
+   holds them.
+
+**To work with real values in DEV or QA.** Turn on
+`feature.environment_masking_unmask_dev.enabled` or
+`feature.environment_masking_unmask_qa.enabled`. The next run of each source
+renames that environment's components back to their real names, in place, and
+sends real values. `ardoq.masking.state_changed` records that the environment
+is now `unmasked`, and again when it is masked: alert on the event, and turn
+the flag off when the work is done. Dashboards, references and what people
+added to a component are kept across both switches, however often they are
+made, because no component is made or deleted. After any change of state the
+first run of a source with a flat catalogue sends its whole catalogue to that
+environment, not only what changed, so that no item keeps the name of the
+state before; that run takes longer, and the other environments, production
+among them, are sent only what changed. In Databricks, join the group
+`READ_MODEL_UNMASKED_GROUP` names for the same effect on the views; the
+switches do not change who reads the views unmasked.
+
+**To turn the feature off.** Turn `feature.environment_masking.enabled` off and
+do nothing else. The sync's state says which environments hold pseudonyms, so
+the next run of each source renames them back in place
+(`ardoq.masking.state_changed` records `reverting`), and once a whole run has
+reached every source without a failure the state is cleared (`off`). Keep
+`ARDOQ_MASKING_KEY` set until then: a run that finds pseudonyms on record and
+no key stops, since it could not find the components again. Take the three
+`READ_MODEL_*` masking settings away with the flag, in the same change, to
+publish the views unmasked again. A canonical job that runs on its own does
+not unmask a view because its settings are gone: in the same Terraform change
+set `read_model_masking_removed = true`, which tells it
+(`READ_MODEL_MASKING_REMOVED`) that the masking was taken away on purpose.
+Without it the job stops at its views and audits `canonical.masking.refused`
+with `views_masked`. Unset the variable again before the deployment is masked
+another time; Terraform refuses the two together.
+
+A source that was switched off while its environment was renamed back keeps
+the environment `reverting`, and the log names it at the end of each run:
+its components still carry pseudonyms. Enable the source for one whole run,
+then switch it off again.
+
+**A run that is refused.** Before it pushes or publishes anything, the sync
+checks that the deployment's masking settings agree, and audits
+`masking.agreement.refused` with the reason when they do not:
+
+| Reason | What to do |
+|---|---|
+| `read_model_unmasked` | The Ardoq environment is masked and the views are not: set the three `READ_MODEL_*` settings (step 5). |
+| `ardoq_unmasked` | The views are masked and Ardoq is not: turn the flag on, or take the three settings away. |
+| `no_key` | The views are masked and `ARDOQ_MASKING_KEY` is not set: run `--ensure-masking-key` and apply the named values. |
+| `key` | The secret scope does not hold the key the Key Vault holds, as after a key command that wrote one and failed on the other: run `--repair-masking-key`, which writes the scope again from the Key Vault and makes no key. `--ensure-masking-key` leaves a scope that holds a key as it is and does not clear this. |
+| `canonical_masked`, `canonical_key` | The canonical job masks differently: give its Terraform variables the same three settings, apply, and run the job. |
+| `no_record` | The canonical job has not yet said what it masks: run it once, then apply the Terraform again so the sync may read `masking_settings` in the Gold schema (step 5). |
+
+Before that check, the sync refuses with `masking.environment.refused`:
+`no_maskable_environment` where the feature is on and the deployment has no
+DEV or QA tenant (see "Number the tenant" above), `public_domains` where it
+has one and `ARDOQ_MASKING_PUBLIC_DOMAINS` holds a value masking cannot use
+(the message names the fault, not the value: correct the setting, or the
+bootstrap's `governance.maskingPublicDomains`), and `no_key` where it has one
+and no key.
+
+A canonical job that runs on its own checks for itself before it refreshes a
+view, fails its Gold task and audits `canonical.masking.refused`:
+
+| Reason | What to do |
+|---|---|
+| `no_sync_record` | The sync has not yet said what it masks, or the job may not read it: run the sync once (it writes the row before it checks the job), then apply the Terraform so the job may read `masking_settings` in the read model's schema. |
+| `sync_unmasked` | The job masks and the sync does not: the job's Terraform variables name a masking secret the sync's named values do not. Give both the same three settings, or take them from the job. |
+| `sync_key` | The two mask with different keys: give both the same scope and key name, and run `--repair-masking-key` if the scope is stale. |
+| `no_read_schema` | The job masks and its environment lacks `UNITY_CATALOG_SCHEMA`: apply the Terraform. |
+| `views_masked` | The job does not mask and found a Gold view masked: its settings went missing. Put them back, or, to take the masking away on purpose, set `read_model_masking_removed = true` (see "To turn the feature off"). |
+
+After a change to the masking settings the sync is refused once; run the
+canonical job, then the sync.
+
+**To change the key.** Every pseudonym is worked out from the key, so a new key
+gives every component a new name. The sync refuses to run with a key other
+than the one its state says the pseudonyms were made with. So:
+
+1. Turn `feature.environment_masking.enabled` off and take the `READ_MODEL_*`
+   settings away; let a whole run rename every environment back (the state
+   reads `off`).
+2. `python scripts/bootstrap_platform.py --config platform_parameters.json
+   --rotate-masking-key`: a new key is written to Key Vault and to the secret
+   scope.
+3. Put the settings back and turn the flag on. The next run renames in place
+   to the new pseudonyms, and the next publication rewrites the masked rows.
+
+Component IDs, references and dashboards are kept throughout. A saved Ardoq
+search or a dashboard filter that names a pseudonym no longer matches, and the
+old key is in Key Vault's version history until that version is purged.
+
+**When the old key is lost** while an environment still holds its pseudonyms
+(the key was rotated before the rename back, or the secret was deleted), the
+sync refuses every run: it cannot find the components again, and nothing can
+turn a pseudonym back into its name.
+
+1. Look for the key first. Key Vault keeps every earlier version of the
+   secret until it is purged, and a deleted secret for its retention period:
+   make the old version the current one (or recover the secret), run
+   `--repair-masking-key`, and change the key as above.
+2. If it is gone, the masked environments are built again. In each DEV or QA
+   tenant the deployment pushes to, purge the workspaces the sync writes to
+   (Runbook 2). What people added to those components there, and every
+   dashboard reference to them by ID, is lost; UAT and production are not
+   touched.
+3. Run `--rotate-masking-key`, or `--ensure-masking-key` where the secret is
+   gone, so that both stores hold one new key.
+4. Reset the sync state (Runbook 3 gives the command), which forgets the
+   fingerprint of the lost key and makes the next run a whole one. Run the
+   sync, and the canonical job where it runs on its own: every component is
+   created under its new pseudonym, and UAT and production are aligned by
+   name as on any whole run.
+
+**Known limits.** Masking is pseudonymisation. Someone who holds a list of the
+estate's hosts or assets can match parts of a masked environment to it: plain
+attributes go as they are (operating system, version, size, region, location,
+support group, vendor, lifecycle dates), and so do the shape of each tree and
+the references between components, so a host with a rare combination of them
+can be recognised. Do not give DEV or QA to someone who may not know the
+estate. A name kept as text (a job's, a diagram's, a product's) keeps its
+words, except the masked names of its own tree, which read as their
+pseudonyms there too (a Kubernetes namespace shows its cluster's pseudonym,
+and two IBM ACE applications of one name the pseudonyms of their servers). A
+DEV and QA stay readable to the people who develop and test against them:
+free text keeps its words and loses only the values of the approved kinds,
+in the forms they are normally written in (ADR 0061 lists them, the
+ordinary texts that still change and the rarer forms that are not found).
+A host's qualified name in free text is found by its shape (`web01.corp`,
+`sql07.corp.example.com`, also `db_01.corp.example.com`,
+`_ldap._tcp.dc01.corp.example.com`, `*.apps.corp.example.com` and a name with
+an accented letter) and replaced; a person's name inside free text is not
+found, nor is a host a sentence names by one word that its tree does not
+hold. A host under a suffix that the lists in
+`src/ardoq_sync/masking/text_patterns.py` (`HOST_PRIVATE_SUFFIXES`,
+`HOST_PUBLIC_SUFFIXES`) do not hold stays: `.prod` and `.lab` are listed
+among the private suffixes, under which two labels make a host
+(`host1.prod`); `.eu`, `.ai`, `.global` and `.ad` among the public ones,
+under which it takes three, so `acme.eu` and `sql07.ad.acme` stay and
+`db01.corp.ad` does not; `.systems`, `.aws` and every other suffix not
+listed keep their hosts until the suffix is added to the list. A vendor's
+own host under a well-known public domain (`PUBLIC_DOMAINS` in
+`src/ardoq_sync/masking/public_domains.py`: `kubernetes.io`, `istio.io`,
+`github.com`, `learn.microsoft.com`, `docs.aws.amazon.com` and the other
+vendors' sites it lists) stays, subdomains included, so links, registries and the keys of
+Kubernetes labels (`sidecar.istio.io/inject`) read as written. Under a
+suffix a vendor names its customers' hosts under (`TENANT_SUFFIXES` in the
+same file: Azure Storage, SQL, Service Bus, Redis, Cosmos DB, PostgreSQL,
+MySQL, MariaDB, AI Search, AI services accounts, Key Vault, App
+Service, Container Registry, Databricks and public IP names; S3, RDS,
+load balancers, API Gateway, EKS, ElastiCache, OpenSearch, Redshift and
+EC2 names and an account's sign-in page; Databricks, Salesforce, Oracle
+Fusion, ServiceNow, Atlassian, Okta, Slack, Collibra, IriusRisk and Ardoq
+sites), the labels in front are the estate's and are replaced and the
+suffix stays: `sqlfake01.database.windows.net` reads
+`<host>.database.windows.net` in a view. An estate's host under a vendor's
+domain that is no tenant's suffix (`orders.corp.azure.com`,
+`corpfake.servicenow.com`) stays in Ardoq unless its tree holds it, and in a
+view always. To keep the hosts of another public domain, list it in
+`ARDOQ_MASKING_PUBLIC_DOMAINS` (bootstrap `governance.maskingPublicDomains`,
+Terraform `masking_public_domains`): comma-separated domains of two labels
+or more, none a public suffix such as `co.uk`, at most 200; the next run and
+the next publication of the views use it, and the views are rebuilt. The
+sync logs a value it cannot use as a warning, without the value, and leaves
+it out; with `feature.environment_masking.enabled` on it then refuses to
+start (`masking.environment.refused`, reason `public_domains`), and with the
+flag off it runs. Masked views refuse the value too. A file's name (`config.prod`, `.env.local`) and a
+package's named in reverse (`com.example.app`) stay. A name of more than 64
+labels before its suffix is not found, and an IPv4 address written with
+leading zeros (`010.001.002.003`), in hexadecimal or straight after a
+version word (`version 10.20.30.40`) stays; a dotted quad after a version
+word or a listed product (`Oracle 19.3.0.0`, `v4.0.0.0`) is a version and
+stays, unless a port or a word of an address follows the product
+(`Oracle 10.1.2.3:1521`, `Oracle listener 10.1.2.3`) or its first number
+has three digits (`Oracle 192.168.1.10`), which no listed product's
+version has. A version after a
+product that is not listed (`NSX 4.1.2.1`, `iDRAC 6.10.30.00`) reads as an
+address: another address in Ardoq, `<ip>` in a view. A cost written into
+text (`Cost: $12,450.00/month`, `48,000 EUR`, `budget 50,000`,
+`cost of 1200 per month`, `Cost: 4500`, `cost=1200`, `budget 250k`,
+`CHF 1'200.00`, `$10,000-15,000`, `$5 a month`, `$5/user/month`) loses its
+figure to `<amount>` and keeps what says it is money; shell text
+(`kill -9 $PID`, `rotate.sh $1 $2`, `cd $1/src && make`, `seq $1 100`,
+`echo $10 $11`), a setting or a count after a cost word
+(`ip ospf cost 100`, `ip ospf cost: 100`, `token budget 4096`,
+`budget 1,500 hours`, `amount 1 1000`), a document's number
+(`Bill 1042`) and a code that is also a word beside a bare number
+(`CAD 2024 licence server`) read as written, and so does a bare figure
+after a cost word with no colon, no equals sign and no period after it
+(`budget 50000`, `price 499`), which is a limit. A dollar sign and one
+digit before a price's period or unit changes in shell text too
+(`echo $1/day`), and so do three digits after a cost word and a period
+(`amount 100 per hour limit`); ADR 0061 lists both. A MAC address is not
+on the approved list and stays.
+An account written `DOMAIN\user` in a sentence is found and replaced, by
+the engine and by the views alike (see the shapes of names below). One
+real cost that
+someone knows
+reveals the factor every cost is scaled by. In a view, free text has its
+addresses, account numbers, resource identifiers and projects replaced by
+fixed placeholders, a host's qualified name by `<host>`, and a host named by
+one word or a person's name in it is not found at all: SQL has no tree to
+take the names from, so a column that may hold one is classified `name`. An
+address is found at the end of a sentence, next to punctuation and joined to
+a word by a hyphen; an IPv6 address glued to a letter is not, since a
+letter may be one of its digits, and an address followed by `:<port>` keeps
+the port. A host or a mail address next to punctuation or a space of any
+script (an ideographic full stop, a guillemet, a no-break space) is found,
+and the word beside it kept: only a letter, a mark or a digit continues a
+name. A host ends at its last label, so a letter that is not ASCII straight
+after it (the next word of Chinese, Japanese, Korean or Thai text) does not
+keep it; a word of such a script written straight before a host is taken into
+its pseudonym. A UUID written without hyphens is found glued to a letter or an
+underscore, and held in only by another hexadecimal digit. A word of a tree
+name may be in any alphabet, and a name is found whatever its capitals and
+however its letters are written (an accent as one character or two, a
+full-width letter, a sharp s as `ss`, a Turkish dotted or dotless I as `i`);
+a name inside a run of a script written without spaces, with no change of
+script around it, is not found, and nor is one written with an invisible
+character inside it (a soft hyphen, a zero-width joiner). A value
+with a shape is found before the names of its tree are replaced, so a
+component named `prod` or `10` leaves a host and an address whole, to be
+replaced as such, and a name kept as it is (a region) loses an account or a
+tenant written into it. The names of vendors, clouds and products in
+`PUBLIC_WORDS` (`src/ardoq_sync/masking/names.py`), and a part of a
+told-apart name shorter than three characters (`db` of `db (eu-west-1)`),
+are not looked for alone where they are only part of a masked name, so
+`AWS Config should be enabled` keeps `AWS`; one that is the exact name of a
+masked component (a host named `sap`, an account named `Snowflake`) or a
+masked field's value (an owner `jo`) is replaced wherever it stands. Two names of one workspace that share a pseudonym are
+pushed under a longer one each (`ardoq.masking.qualified`); in a flat
+catalogue the later of the two is, found by the mark each masked component
+carries at the end of its description. Two names of one tree that read alike
+once their tree's names are replaced are told apart by their parents'
+pseudonyms, and where that is not enough by eight digits of a digest under
+the key; a component whose name is kept carries a `Masking mark:` line in its
+description, by which it is found again. The mark, the qualifier and the
+longer pseudonym share no digits with any pseudonym. A value of the tree that
+left it stays masked in a kept name, a description and a free-text field that
+name it, however they write it. A file beside the sync state keeps, for every
+name a masked tree holds, a digest under the key, its pseudonym and its number
+of words (`masking_departed_names.json`, by workspace and source, holding no
+real value and nothing made without the key: 51 to 75 bytes a name, 19.5 MiB
+for a tree of 100,000 nodes with three name fields, at most 1,000,000 names
+and 128 MiB). It is written before each masked push that brings a new name,
+so a run that stops has left its names on record. A name on record that
+the tree no longer holds has left, and a run of words of the tree's text is
+replaced by its pseudonym only when the digest of that run is the one on
+record. Nothing is read back from an environment to decide it, so a
+description or a `Masking mark:` line changed by hand in DEV or QA no longer
+loses a name. An environment masked again, or added later, is sent the same.
+A kept name dropped before masking started, or while the feature was off,
+is masked whole, and the names and text that hold it are masked in
+the same run, in every masked environment: each reads its workspace once
+before the tree is pushed.
+
+**When the record withholds a push.** A masked environment is sent nothing
+of a tree whose record cannot be trusted; the run logs an error that says
+`the tree is not pushed masked`, the audit trail holds
+`ardoq.masking.withheld` with the environment, the workspace and a reason,
+and the environment is left drifted as after any failed push. Unmasked
+environments are pushed as usual.
+
+| Reason | What it means | What to do |
+|---|---|---|
+| `unreadable` | The record is not provably whole (`ardoq.masking.record_unreadable`, once a run, with a log line `No tree is pushed masked this run`). The names that left are in the record that is missing, so no tree is pushed masked this run. The log says which case it is: see the table below. | Follow the case in the table below. |
+| `unsaved` | The record could not be written before a push: the volume is full or read-only, the file would pass 128 MiB, what the file held after the write was not what was written to it, or another process wrote the file since this run read or wrote it (the log says `another process wrote it since`: a maintenance command such as `--migrate-iriusrisk` run while a job syncs). A file at the count of a write of this run that failed is this run's own only where it holds the text the run tried. | Fix the volume and run again; the record in memory was not lost, and the next push writes it again before it sends. Where another process wrote it, let that process finish and run again: the next run reads what it wrote. Do not run a command that pushes masked trees beside a sync. |
+| `record_replaced` | At the end of the run, the record's file no longer held what this run last wrote, or was gone: another process wrote it over between this run's check and its rename, the last step of a write, or took it away, and the names this run added are gone from it (the log says `no longer the one this run wrote`). The state's count is stamped `unreadable`, so the next run refuses every masked push with `does not say which record`. The store checks as late as it can, once the new text is written beside the file, so only a write within the time of one rename is lost; it finds that after the fact and cannot prevent it, since a volume offers no exclusive create. | Stop the other process. Put back the newest copy of the record and set `masking_names_generation` in the state to the `generation` it starts with; or reset the record (below). |
+| `full` | The record holds 1,000,000 names and too few of them are names that left and that no text names, which are the only ones dropped to make room. | Tell the platform team: the estate has outgrown the bound (`MAX_ENTRIES` in `src/ardoq_sync/masking/departed.py`, with `MAX_MASKING_NAMES_BYTES` in `src/ardoq_sync/store/databricks.py`). Nothing is lost meanwhile; the environment stays as the last push left it. |
+
+A warning that names were dropped from a full record, without a refusal,
+says that room was made from names that had left and that no text named,
+the text of the tree being pushed included: tell the platform team as well,
+since the next step is the refusal.
+
+**The record is whole, or the run refuses.** The file is one JSON object,
+`{"generation": <count of its writes>, "names": {<workspace>: {<source>:
+{"key": <fingerprint>, "names": {...}}}}}`, and the sync state holds the
+count it last saw under `masking_names_generation`. A masked push needs a
+record that is whole and well formed, or a deployment that never wrote one
+(no file and no count in the state). Each other case refuses with
+`unreadable`:
+
+| What the log says | What happened | What to do |
+|---|---|---|
+| `could not be read` | The file could not be opened or read: a permission, an input or output error, a time-out, a folder or a link in its place, not JSON, or larger than 128 MiB. Only a file that is not there is taken for absent. | Fix the volume or the permission and run again. A damaged file: put back the newest good copy of it. A copy is accepted where its count is at least the one the state saw, but after a run whose state could not be saved the file counts more writes than the state does, and only the newest copy holds every name written. |
+| `is not one` or `is not wholly a record` | The file is JSON but not the record: another member than `generation` and `names`, no count, or a workspace, source, part, key or name of the wrong shape. Nothing of it is read as empty. | Put back the last good copy, as above. |
+| `is gone` | There is no file, and the state says one was written. | Put the file back from its newest copy. If there is none, reset the record (below). |
+| `is an older one` | The file's count is lower than the one the state saw: it was put back from an older copy, and lacks the names written since. | Put back the newest copy. If there is none, reset the record (below). |
+| `does not say which record` | The state's `masking_names_generation` is not a count. It reads `unreadable` where the state was reset while it could not be read and the record file could not be read either, so nothing could say which record the deployment had. | Once the record file reads again (put back the newest copy of it), set the key in the state file to the `generation` the record file starts with; or reset the record (below). Deleting the file does not help: the run still refuses. |
+| `was not read` | A push was made by code that never read the record. | This is a defect: report it. Nothing was sent masked. |
+
+**Resetting the record.** Where the record is lost and no copy can be put
+back, accept the loss explicitly:
+
+```bash
+python -m ardoq_sync.main --reset-masking-names forget-departed-names
+```
+
+It removes `masking_departed_names.json` and the count in the sync state,
+and writes the audit event `ardoq.masking.record_reset` with the count it
+removed. The next masked run starts a record as a first run does. Every
+name that left its tree before the reset is then known to nothing: a kept
+name, a description or a free-text field that still writes one is sent to
+DEV and QA with the real name in it, until that text changes. Any other
+word after the option, an empty one included, changes nothing, exits with an
+error and is audited as `ardoq.masking.record_reset_cancelled`; it never
+runs a sync. Never delete the file by hand:
+the next run refuses (`is gone`).
+
+No other reset touches the record: `reset_state` and `reset_sources` start
+the sync state over, keep the count and leave the file as it is. A reset of
+a sync state that could not be read takes the count from the record file;
+where that file cannot be read either, the new state holds `unreadable` in
+the count's place, and every masked push refuses with `does not say which
+record` until the count is corrected or the record reset (see the table
+above). Never
+delete it to "clean up" DEV or QA; it is what keeps a name that left out of
+them. A part of it is discarded only when the masking key changes.
+
+A record an earlier version kept inside the sync state
+(`masking_departed_names`) is moved into the file by the first run that
+reads it, and the key is taken out of the state; nothing is to be done.
+
+Known limits of that record, each sending a real name in clear where a text
+still writes it:
+
+- A name of more than 24 words is replaced only where it is the whole of a
+  text.
+- A name of several words written with other characters between its words
+  than the component had (`fake-srv-2` for `Fake Srv 2`) is not found.
+- A component's exact name that is a vendor's or product's word
+  (`Snowflake`) is that word again once the component has left, which shows
+  a reader who kept the earlier text what that pseudonym stood for.
+- A name that left before the key was changed is not known under the new
+  key, unless an environment still holds its component.
+- A name that came and left while the feature was off, or before a key was
+  set.
+- A record that was reset knows no name that left before the reset.
+- A name that came and left while every push that held it was refused
+  (`unreadable` or `unsaved`): fix the record before the name can leave.
+- A record lost together with the sync state reads as a first deployment,
+  and so does a file deleted after a deployment's first masked push and
+  before the first save of its state. A record and a sync state put back
+  together from copies of the same time lack the names that came and left
+  since. A record put back alone is refused where its count is lower than
+  the one the state last saved. After a run whose state could not be saved,
+  the file counts more writes than the state says, and an older copy whose
+  count lies between the two is accepted though it lacks the names of the
+  later writes: always put back the newest copy of the file.
+- A name dropped from a full record (see the warning above) that the text
+  of a later push names again.
+
+A name that is a common word is replaced wherever the word is written while
+its component is in the tree and after it left; nothing is shown, and the
+text reads worse.
+
+A cloud account, subscription or tenant ID reads by its last four
+characters, in a field, in free text and in a view alike:
+`0f8fad5b-d9cb-469f-a165-70867728950e` reads
+`********-****-****-****-********950e`, the same 32 hexadecimal digits
+without hyphens read 28 asterisks and `950e`, `123456789012` reads
+`********9012` and `1234-5678-9012` reads `****-****-9012`. Two IDs that end
+in the same four characters read alike: tell them apart by what surrounds
+them (the account's or the subscription's component, the region, the
+source), not by the string alone, and do not join two masked tables on such
+a column. Where an ID is a component's name or a part of one, it keeps a
+keyed pseudonym of its own instead (a UUID becomes another UUID, twelve
+digits twelve other digits), so two accounts that end alike stay two
+components with their own IDs. A number held as a number in an identifier's
+field becomes another number of as many digits.
+
+Free text also loses these shapes of names of people, accounts and
+directories, in the engine and in the views alike:
+
+- A URL that names a password (`https://svcfake:...@host`): the user, the
+  password and the host are replaced together, by one mail pseudonym and in
+  a view by `<address>`, whatever the host is (a name of one label or
+  several, an IPv4 address, an IPv6 address in brackets) and whatever the
+  password holds but a space, a tab, a new line or a slash (one is written
+  `%2F` in a URL). The two slashes may stand without a scheme or be written
+  `\/\/` as in JSON.
+- The user a URL names without a password (`ftp://jofake@host`), up to the
+  first slash after the scheme: `https://host:8443/path/jo@example.com`
+  loses the mail address only.
+- A mail address with its local part between quotes (`"jo fake"@example.com`),
+  with an address in brackets for its domain (`jo@[10.1.2.3]`), and a
+  guest's (`jo_example.com#EXT#@corpfake.onmicrosoft.com`), whole. A package
+  and its version (`react@18.2.0`), an image's digest (`nginx@sha256:...`), a
+  file (`icon@2x.png`) and `git@github.com:org/repo.git` stay.
+- The values of the parts of an LDAP distinguished name, whose keys are kept
+  (`CN=Jo Fake,OU=Staff,DC=corpfake` is shown as
+  `CN=masked-...,OU=masked-...,DC=masked-...`, and by a view as
+  `CN=<name>,OU=<name>,DC=<name>`), with spaces around the equals sign
+  (`CN = Jo Fake, OU = Staff`), between quotes (`CN="Fake, Jo"`) and parted
+  by commas, semicolons, plus signs, slashes, new lines or a full stop and a
+  space. A DN needs a `CN`, `UID`, `OU` or `DC` part, or one that names a
+  person (`givenName`, `sAMAccountName`, `userPrincipalName`,
+  `emailAddress`): `CN` and `UID` are read alone unless the value is a bare
+  number or one word in small letters (`uid=1000`, `cn=config` stay), `OU`
+  and `DC` only beside another part, and `O`, `L`, `ST`, `C`, `E`, `SN`,
+  `street` and `mail` only beside one of those, so `O=1, L=2` and
+  `Priority: O=Open, C=Closed` stay. A value in a sentence stops before a
+  word in small letters: `the admin CN=Jo is on call` becomes
+  `the admin CN=<name> is on call`.
+- A Windows account written with its domain, both parts: a NetBIOS domain
+  in capitals (`CORPFAKE\svc-fake`, `CORP_FAKE\jo`), a qualified one
+  (`corp.fake.example\jo`) or `.` for the machine, with the backslash
+  doubled as in JSON or written `%5C`. The account has an account's shape:
+  a small letter first, a full stop between two names, a `$` last or a
+  service account's prefix (`svc`, `srv`, `sa_`, `adm-`); a capitalised
+  word is a folder (`HR\Payroll`, `FY27\Q1`, `BIN\Release`), and so are
+  `WINDOWS\system32` and the other folders of Windows. After `log on as`,
+  `logon as`, `run as`, `runas /user:` or `user:` any domain and account are
+  one (`run as Corpfake\Jdoe`). The engine also takes a domain of one
+  word in small letters (`corpfake\jo`) where the tree's mail addresses,
+  user principal names or hosts use it; a view does not. `either\or`,
+  `Dev\Test`, `50\50`, `NT AUTHORITY\SYSTEM`, `BUILTIN\Users` and the other
+  principals Windows names, a registry path (`HKLM\SOFTWARE\...`),
+  `logs\app.log`, `line1\nline2` and `name\s+value` are no account.
+- A Windows path is kept to its end (`C:\Program Files\Fake`,
+  `\\filesrv\share\dir one\file.txt`, `HKLM\SOFTWARE\Microsoft\Windows NT`),
+  but for the server of a UNC path (`\\<host>\share` in a view) and the
+  account of a home directory.
+- The account of a home directory: `/home/<user>/`, `/Users/<user>/`,
+  `/export/home/<user>/`, `~<user>/` (in a URL's path too),
+  `C:\Users\<user>\` and a file server's home share
+  (`\\fs01\users\<user>`, `home$`, `profiles$`). `Public`, `Default`,
+  `All Users`, `Administrator` and the other directories every machine has
+  stay, and so do the accounts of cloud images (`ubuntu`, `ec2-user`,
+  `azureuser`, `opc`, `centos`, `root` and a few others).
+- A Kubernetes service account's name in
+  `system:serviceaccount:<namespace>:<name>`; the namespace stays.
+- A mail address a URL encodes (`jo.fake%40corpfake.example`), an encoded
+  Azure identifier, ARN or GUID, and the step of a OneDrive personal site
+  (`/personal/<user>/`). A mail address needs a full stop in its domain
+  (`main@4f2a9c1` stays) unless `ssh`, `scp`, `sftp` or `mosh` writes it;
+  `user@example.com` and the other placeholders of documentation stay, and
+  so do a vendor's role addresses under its own domain
+  (`noreply@github.com`).
+
+The engine and a view differ in these, and in nothing else known: the
+engine replaces the tree's names wherever its text repeats them, an account
+whose domain is one word in small letters that the tree's names use, and a
+host the tree holds under a vendor's domain, none of which a view, holding
+no tree, can know; a view shows an Azure identifier, an ARN of an identity
+and a Google Cloud path as one `<resource>` where the engine keeps their
+shape, a tenant's host as `<host>` and its suffix where the engine shows a
+pseudonym and the suffix, and a version read as an address as `<ip>` where
+the engine shows another address; a view replaces an IPv6 address written
+straight after an IPv4 address with nothing between them
+(`10.9.8.7D::1:2:3`) and the user of a URL before a placeholder a text
+copied out of a view already holds (`https://svcfake<address>/x`); and a
+view shows the character U+FDD0 as a full stop.
+
+A few ordinary texts still change, in both forms, because they have the
+shape of an approved kind. Expect these in DEV and QA, and do not report
+them as defects:
+
+| Text | What a view shows |
+|---|---|
+| `order 123456789012`, `phone 1234-5678-9012` | `order ********9012`, `phone ****-****-9012`: the shape of an AWS account, by its last four digits. |
+| `md5 d41d8cd98f00b204e9800998ecf8427e`, a GUID of a build or a request, a trace's 32 digits | `md5 ****************************427e`, `********-****-****-****-********7890`: the shape of a tenant or subscription, by its last four characters. |
+| `project: my-project-01` | `project: <project>`: an ID after the words that say a project's ID follows. |
+| `docs.example.com`, `feature.flags.app` | `<host>`: three labels under a public suffix. List a public site's domain in `ARDOQ_MASKING_PUBLIC_DOMAINS` to keep it. |
+| `NSX 4.1.2.1`, `iDRAC 6.10.30.00`, `Splunk forwarder 9.1.2.0` | `<ip>`: a dotted quad after a product that is not listed. |
+| `uid=svc_backup`, `Issued by CN=Microsoft Azure RSA TLS Issuing CA 03` | `uid=<name>`, `CN=<name>`: the value of a `UID` or a `CN`, a certificate authority's too. |
+| `\\fileserver\share\dir` | `\\<host>\share\dir`. |
+| `invoice 12345` | `invoice <amount>`: a figure after a word that says it is a cost. |
+
+ADR 0061 lists every one, with how many texts of its two corpora each
+changes.
+
+What these shapes do not find, and what to do where a field holds one
+(classify the field as `name`, or as `id` for a credential-like value);
+the tree's own names are replaced wherever its text repeats them, so each of
+these stays only where the tree does not hold the value:
+
+- A person's name inside a sentence (`Owner: Jo Fake`) and a user named by
+  one word in a command (`sudo -u jofake`).
+- An estate's host under a vendor's domain that is no tenant's suffix
+  (`orders.corp.azure.com`, `corpfake.servicenow.com`) or under a suffix
+  that is not listed; an IPv4 address written with leading zeros, in
+  hexadecimal or as one number, or straight after a version word or a listed
+  product with no port and no word of an address; an IPv6 address of two
+  groups (`fd12::5`); a GUID glued to a word that ends in a hexadecimal
+  letter; a project after `project` alone with no digit
+  (`project payments-prod`); a figure after a cost word of fewer than three
+  digits, a year or a percentage; a range written with a hyphen and one sign
+  (`$12,500-15,000`), and the second figure of `budget 12,500 to 15,000`.
+- An attribute written with a colon (`sAMAccountName: jfake01`), one joined
+  to a word before it (`x-CN=Jo Fake`), one outside the list, one of the
+  attributes read only beside another part where none stands
+  (`O=Corpfake Ltd, L=Fakeville, C=GB`), and a `UID` or `CN` whose value is
+  one word in small letters (`UID=jofake`) or begins with a number and a
+  space (`CN=1234 Jo Fake`).
+- An account whose domain is in small letters or dotted without a host's
+  ending (`corpfake\jo`, `corp.fake\jo`) unless the tree uses it, and in a
+  view always; one whose domain mixes capitals and small letters
+  (`Corpfake\jdoe`) or whose account is a capitalised word
+  (`CORPFAKE\Jdoe`), unless a word of a login stands before it; one with a
+  space in it (`CORPFAKE\Jo Fake` keeps `Fake`);
+  one written with a slash (`CORPFAKE/jo`); and one straight after a path
+  with one space between them where it begins with a capital letter or a
+  digit (`C:\Temp CORPFAKE\jo`).
+- A user or a password in a query string or after a semicolon
+  (`?user=jofake`, `;user=dbfake;password=...`); a URL's user or password
+  with a space, a tab, a new line or a slash in it; a password longer than
+  256 characters between two at signs.
+- The path of `git@host:org/repo`, and an organisation on a public host
+  (`git@github.com:corpfake/x`).
+
+A source's part of the record is kept through a read that comes back empty,
+partial, withheld or failed, and names are dated as having left only by a
+whole run, for the sources that run pushed. The names a source has on record
+are looked up in every workspace it has a part in, so a source moved to
+another workspace is read against the record it left behind, and a name that
+left the source's tree in one workspace is masked in its text in every
+other. No part is dropped for its age: that of a source whose connector was
+removed stays, and is read again when the source is put back. With the
+feature on and a key set, a push to an environment unmasked by its switch
+writes its tree's names down too, so a name that came and left in that time
+is known once an environment is masked again; a record that cannot be read
+or written does not stop such a push, which logs
+`the names of the tree were not written down while the environment is
+unmasked`. While a
+name of a tree has left and is on record, each push of that tree to a masked
+environment digests every word of its text, about six seconds for 100,000
+nodes described in fifty words each; while none has, no word is digested.
+
+A flat item in its grace period is
+not sent to an environment that never held it. Two items of one source whose
+`item_id` share a pseudonym, once in about 2^48 pairs, fail the refresh of
+that one Lakebase copy. Among 10,000 IPv4 addresses about three pairs read
+alike. An evidence envelope published before the views were masked that
+cannot be read or verified is marked (`read_model.evidence.unmaskable`) and a
+masked reader is served none of it. A
+component the model no longer holds cannot be renamed back to a real name
+nobody knows any more: it keeps its pseudonym until it is deleted after its
+grace period. The masked rows of a view are as of the last
+publication. Evidence published before the views were masked is given its
+masked form 25 envelopes a publication, newest first; until then a masked
+reader is served no content for it.
+
+**Check:** `tests/test_masked_client.py` runs every switch through a fake
+Ardoq, with DEV as the only environment and with several. It was not run
+against a live Ardoq tenant: make the first switch in DEV and compare the
+component count before and after. The views were checked on a Databricks SQL
+warehouse (`docs/testing.md`), and so were the free-text patterns, every case
+of the tests in both forms with a generated corpus of 2,450 texts, on
+2026-12-21. `tests/test_masked_runs.py` runs several days of runs that carry
+the sync state: a node that leaves and comes back, with every environment
+masked and with production; names that read alike through an unmask; a flat
+catalogue renamed back; a value of every approved kind that left the tree,
+in a kept name, a description and a free-text field; an environment masked
+again or added later; a flat item in its grace period when masking starts.
+`tests/test_masked_text.py` holds the order in which text loses its
+shaped values and its tree's names, and the names found whatever their
+capitals, letters and script. `tests/test_masking_departed.py` holds the
+record of the names of the masked trees: that only a keyed digest makes a
+run of text a name that left, what the record costs in digests, and when an
+entry or a source's part is dropped. `tests/test_masking_record_runs.py`
+holds what a run does with it: that every text field sent is read, that the
+record is written before the first request of a push, and that a record
+which is full, unreadable or unwritable withholds the masked push.
+The free-text patterns were run again on 2026-12-21 over 125,764 texts, every
+character beyond ASCII that is no letter, mark or digit among them, and once
+more that day over 132,700, with a word of Chinese, Japanese, Korean, Thai
+and fourteen other scripts straight beside each value, with the same result
+in SQL as in Python. With the distinguished names, the accounts and the URL
+users they were run a fourth time that day over 131,803 texts, 6,000 of them
+of the new shapes, and no text differed.
+
+**Rollback:** turn the feature off, as above.

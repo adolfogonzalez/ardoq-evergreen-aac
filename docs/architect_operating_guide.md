@@ -1598,6 +1598,7 @@ none of its entities. The SA closes the Scenario; nothing was merged by hand.
 | `python scripts/bootstrap_platform.py --config <file> --export-ardoq-blueprint` | Write the use-case setup blueprint and guide under `.bootstrap/`: workspaces, fields, reference types, reports, broadcasts, dashboards, surveys and viewpoints (ADR 0031) |
 | `python scripts/bootstrap_platform.py --config <file> --discover-ardoq [--out <file>]` | Read each environment's workspaces and print a candidate `ardoq.workspaces` block, holding no secret |
 | `python scripts/bootstrap_platform.py --config <file> --audit-ardoq-readiness` | Check every environment against the blueprint with read requests only, and print what is present, missing, ambiguous, unreachable or not configured |
+| `python scripts/bootstrap_platform.py --config <file> --ensure-masking-key` | Make the masking key of a DEV or QA deployment where it is missing, in Key Vault and in the Databricks secret scope, without printing it; `--rotate-masking-key` replaces it, and `--repair-masking-key` writes the scope again from the Key Vault where the two disagree (ADR 0061, Runbook 34) |
 | `python -m ardoq_sync.main --operation ardoq_readiness` | The same check run by the job, signed as `ardoq_readiness` evidence and read by `GET /api/v1/ardoq-readiness` and the MCP tool `get_ardoq_use_case_readiness` |
 | `ardoq-sync-mcp` | Let an assistant read the canonical entities, findings and data quality exceptions through the Model Context Protocol; it cannot change Ardoq, a source or a record (ADR 0028, Runbook 26) |
 
@@ -1640,6 +1641,9 @@ Lakebase Postgres and the warehouse whenever the copy cannot be vouched for.
 | `feature.aws_ai_discovery.enabled` | Off | Listing the three Bedrock resource types in the AWS connector |
 | `feature.ardoq_readiness_audit.enabled` | Off | The readiness check after every sync's pushes (ADR 0031); a failure is logged and the sync goes on |
 | `feature.canonical_data_model.enabled` | Off | The canonical model, metric views and exceptions |
+| `feature.environment_masking.enabled` | Off | Pseudonyms for sensitive values in every Ardoq environment but UAT and production (ADR 0061); needs the deployment's masking key, which the bootstrap makes |
+| `feature.environment_masking_unmask_dev.enabled` | Off | Real values in DEV while it is on, for dashboard work that needs them; audited |
+| `feature.environment_masking_unmask_qa.enabled` | Off | Real values in QA while it is on; audited |
 
 Further reading: [Architecture-as-Code](architecture_as_code.md),
 [Configuration](ardoq_sync_config_management.md),

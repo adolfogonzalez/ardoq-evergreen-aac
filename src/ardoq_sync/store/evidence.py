@@ -70,6 +70,17 @@ def build_envelope(
     return envelope
 
 
+def with_content(envelope: Dict[str, Any], content: Dict[str, Any]) -> Dict[str, Any]:
+    """``envelope`` holding ``content`` instead of its own, as an envelope a
+    reader can verify: its digest is of what it now holds. It carries no
+    signature, because the key signed the content it replaced; whether that
+    one verified is for whoever publishes this one to say beside it."""
+    changed: Dict[str, Any] = {**envelope, "content": content}
+    changed["sha256"] = hashlib.sha256(_signed_payload(changed)).hexdigest()
+    changed["hmacSha256"] = None
+    return changed
+
+
 def verify_envelope(
     envelope: Any, signing_key: Optional[str] = None, expected_category: Optional[str] = None
 ) -> Dict[str, Any]:

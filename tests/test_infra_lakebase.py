@@ -19,6 +19,9 @@ from ardoq_sync.api.settings import (
     LAKEBASE_KEYS,
     SERVING_STORES,
 )
+from ardoq_sync.masking.classification import load_classification
+from ardoq_sync.masking.pseudonyms import KIND_ID, KIND_NAME, KIND_PLAIN
+from ardoq_sync.masking.views import MASKED_TABLE_SUFFIX
 
 ROOT = Path(__file__).resolve().parent.parent
 TERRAFORM = ROOT / "infra" / "terraform"
@@ -143,6 +146,38 @@ class LakebaseTerraformTest(unittest.TestCase):
             r'table\.layer == "read_model" \|\|\n\s+\(local\.canonical_enabled && '
             r"\(var\.api_expose_mcp \|\| !try\(table\.mcp, false\)\)\)",
         )
+
+    def test_a_masked_deployment_copies_the_masked_rows_and_never_the_guarded_view(self) -> None:
+        # A copy carries no mask and holds what its pipeline's identity reads,
+        # and a guarded view answers by who reads it (ADR 0061).
+        text = read("lakebase.tf")
+        self.assertIn(
+            'lakebase_source_suffix = var.read_model_masking_secret_scope == "" ? "" : '
+            f'"{MASKED_TABLE_SUFFIX}"',
+            text,
+        )
+        self.assertIn("${table.view}${local.lakebase_source_suffix}", text)
+        # The source is written once, so no table can be copied from elsewhere.
+        self.assertEqual(len(re.findall(r"^\s+source\s+= ", text, re.MULTILINE)), 1)
+        copied = re.findall(r"^\s+source_table_full_name\s+= (.+)$", text, re.MULTILINE)
+        self.assertEqual(
+            copied,
+            ["local.lakebase_tables[local.lakebase_first_table].source", "each.value.source"],
+        )
+
+    def test_a_key_of_a_copy_stays_a_key_when_its_rows_are_masked(self) -> None:
+        # Two key columns are masked, and no other: the pseudonym of a name
+        # and of an identifier is never null and differs where the real
+        # values do. A key column of any other sensitive kind is a decision
+        # to take here: a cost, a text or an address could repeat or be absent.
+        classification = load_classification()
+        masked = {
+            (column, classification.column_kind(column))
+            for table in served_tables()
+            for column in table.primary_key
+            if classification.column_kind(column) != KIND_PLAIN
+        }
+        self.assertEqual(masked, {("item_id", KIND_NAME), ("quarantine_summary_id", KIND_ID)})
 
     def test_the_views_only_the_mcp_tools_read_are_copied_only_with_the_endpoint(self) -> None:
         declared = ROOT / "src" / "ardoq_sync" / "api" / "serving_tables.json"

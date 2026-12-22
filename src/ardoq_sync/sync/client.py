@@ -74,6 +74,10 @@ MAX_PAGES = 1000
 
 # The provenance line the mapper writes on every model-tree component.
 _PROVENANCE = re.compile(r"(?:^|\n)Source: ([^|\n]+?) \| Type:[ \t]*([^\n]*)")
+# What an environment that holds pseudonyms (ADR 0061) adds to a component it
+# serves under the name the model gives it: the name it is held under there.
+# It is read by the run that compares, and never sent.
+HELD_NAME = "heldName"
 
 
 def owner_of(description: Any) -> Optional[str]:
@@ -88,6 +92,16 @@ def owner_of(description: Any) -> Optional[str]:
         return None
     source, resource_type = (part.strip() for part in lines[-1])
     return node_owner(source, resource_type)
+
+
+def provenance_of(description: Any) -> Optional[Tuple[str, str]]:
+    """(source, resource type) of a model-tree component's last provenance line;
+    None for a component that has none."""
+    lines = _PROVENANCE.findall(description) if isinstance(description, str) else []
+    if not lines:
+        return None
+    source, resource_type = (part.strip() for part in lines[-1])
+    return source, resource_type
 
 
 def resource_type_of(description: Any) -> Optional[str]:
@@ -479,8 +493,15 @@ class ArdoqClient:
         The mapper is built per call: it holds one environment's metamodel, and the
         lower-priority environments push the same tree in parallel.
         """
+        ops = self.tree_operations(nodes, workspace_id)
+        if ops:
+            self.push_batch(ops, workspace_id=workspace_id)
+
+    def tree_operations(self, nodes: List[ResourceNode], workspace_id: str) -> List[Dict[str, Any]]:
+        """The operations that push ``nodes`` to this environment's workspace,
+        mapped against its metamodel and fields; none for no nodes."""
         if not nodes:
-            return
+            return []
         workspace_id = self.resolve_workspace(workspace_id)
         active_mapper = ArdoqModelMapper(self.settings)
 
@@ -503,7 +524,7 @@ class ArdoqClient:
             len(ops),
             sanitize_for_log(workspace_id, 64),
         )
-        self.push_batch(ops, workspace_id=workspace_id)
+        return ops
 
     def _fetch_paginated(
         self, endpoint: str, workspace_id: str, collection: str
