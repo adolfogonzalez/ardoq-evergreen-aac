@@ -609,7 +609,7 @@ class NetworkReader:
                 gaps.between.extend(listing.between)
                 continue
             try:
-                items, cut = self._list(client, listing)
+                items, cut, malformed = self._list(client, listing)
             except Exception as e:
                 reason = _unreadable(listing, e)
                 if not reason:
@@ -636,27 +636,37 @@ class NetworkReader:
             if listing.ended is not None:
                 items = [item for item in items if not listing.ended(item)]
             items = self._with_details(client, listing, items, gaps)
-            records.extend(
-                record
-                for record in (_record(listing, item) for item in items)
-                if record is not None
-            )
+            kept = [record for record in (_record(listing, item) for item in items) if record]
+            if malformed or len(kept) < len(items):
+                # An item the tree cannot name is there and is not gone, and
+                # neither is any reference it holds.
+                self._log.warning(
+                    "Network model: %s holds an item without an identifier.", listing.label
+                )
+                gaps.unread.append(f"{listing.label} without an identifier")
+                gaps.types.append(listing.type_name)
+                gaps.between.extend(listing.between)
+            records.extend(kept)
         return records, gaps
 
-    def _list(self, client: Any, listing: Listing) -> Tuple[List[Mapping[str, Any]], bool]:
+    def _list(self, client: Any, listing: Listing) -> Tuple[List[Mapping[str, Any]], bool, bool]:
         """The items of one listing, at most ``MAX_ITEMS`` of them from at most
-        ``MAX_PAGES`` pages, and whether there were more."""
+        ``MAX_PAGES`` pages, whether there were more, and whether an item was
+        not an object."""
         items: List[Mapping[str, Any]] = []
+        malformed = False
         for count, page in enumerate(self._pages(client, listing), 1):
             if count > MAX_PAGES:
-                return items, True
+                return items, True, malformed
             listed = page.get(listing.result) if is_mapping(page) else None
             for item in listed if is_json_array(listed) else ():
                 if len(items) >= MAX_ITEMS:
-                    return items, True
+                    return items, True, malformed
                 if is_mapping(item):
                     items.append(item)
-        return items, False
+                else:
+                    malformed = True
+        return items, False, malformed
 
     @staticmethod
     def _pages(client: Any, listing: Listing) -> Iterator[Any]:

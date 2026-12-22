@@ -69,6 +69,7 @@ from ardoq_sync.gcp_identity_attributes import RESOURCE_LINK_KEY as GCP_IDENTITY
 from ardoq_sync.identity_attributes import PRODUCT_IDENTITY
 from ardoq_sync.intel.enricher import threat_intel_configured
 from ardoq_sync.kubernetes_attributes import PRODUCT_KUBERNETES
+from ardoq_sync.messaging.model import MESSAGING_PRODUCT
 from ardoq_sync.oci_identity_attributes import PRODUCT_OCI_IDENTITY, RESOURCE_LINK_KEY
 from ardoq_sync.sync.ardoq_reports import ArdoqReportError, ArdoqReports
 from ardoq_sync.utils.exceptions import APIError
@@ -85,6 +86,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_DATA_ARCHITECTURE,
     FF_FEATURE_ENTRIO_NAME_NORMALISATION,
     FF_FEATURE_KUBERNETES_CLOUD_LINKS,
+    FF_FEATURE_MESSAGING_INTERNALS,
     FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
     FF_FEATURE_SERVICENOW_HAM,
@@ -132,6 +134,8 @@ PRODUCT_FLAGS: Tuple[Tuple[str, str], ...] = (
     (PRODUCT_NAMES, FF_FEATURE_ENTRIO_NAME_NORMALISATION),
     # The network model of the four clouds (ADR 0060).
     (PRODUCT_NETWORK, FF_FEATURE_CLOUD_NETWORK_MODEL),
+    # The internals of cloud messaging (ADR 0062).
+    (MESSAGING_PRODUCT, FF_FEATURE_MESSAGING_INTERNALS),
 )
 STOPPED_AFTER_FAILURE = "an earlier request to this environment failed"
 STOPPED_AT_DEADLINE = "the readiness check ran out of time"

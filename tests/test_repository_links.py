@@ -329,6 +329,53 @@ class TestOwnerScopedTargets(ReconciliationTestCase):
         self.assertEqual(result.deleted, 2)
         self.assertEqual(self.links(), [])
 
+    def test_a_link_to_a_type_its_source_could_not_list_stays(self):
+        def reconcile(kept: Dict[str, List[str]], folded: Sequence[str] = ()) -> LinkReconciliation:
+            owners = ["AWS", "Azure"]
+            link_set = LinkSet([], LINK_TYPE, "Threatens", None, (), owners, kept, folded)
+            (result,) = self.client.reconcile_link_sets([link_set], self.arch_ws, self.cloud_ws)
+            return result
+
+        vms = "Microsoft.Compute/VirtualMachines"
+        # Azure names its types in no set case and could not list its virtual
+        # machines: the link to one stays, whatever the case, and AWS's goes.
+        result = reconcile({"Azure": [vms], "AWS": ["Other"]}, ["Azure"])
+        self.assertEqual((result.kept, result.deleted), (0, 1))
+        self.assertEqual(self.links(), ["vm-1"])
+        # For a source that names them in a set case, a type in another case
+        # is another type.
+        result = reconcile({"Azure": [vms]})
+        self.assertEqual(result.deleted, 1)
+        self.assertEqual(self.links(), [])
+        # The type of another source says nothing of Azure's.
+        self.reconcile_owned([self.vm], ["Azure"])
+        result = reconcile({"AWS": ["microsoft.compute/virtualmachines"]}, ["AWS", "Azure"])
+        self.assertEqual(result.deleted, 1)
+        self.assertEqual(self.links(), [])
+
+    def test_an_owner_that_names_its_types_in_one_case_keeps_that_case_alone(self):
+        instance = ResourceNode(
+            id="i-1", name="i-1", depth=0, source="AWS", resource_type="AWS::EC2::Instance"
+        )
+        self.client.push_model_tree([instance], self.cloud_ws)
+        self.reconcile_owned([self.vm, self.bucket, instance], ["AWS", "Azure"])
+        self.assertEqual(self.links(), ["bucket-1", "i-1", "vm-1"])
+
+        def reconcile(kind: str) -> LinkReconciliation:
+            link_set = LinkSet([], LINK_TYPE, "Threatens", None, (), ["AWS"], {"AWS": [kind]})
+            (result,) = self.client.reconcile_link_sets([link_set], self.arch_ws, self.cloud_ws)
+            return result
+
+        # AWS, which folds no case, could not list its instances: the link to
+        # one stays, and the bucket's goes.
+        result = reconcile("AWS::EC2::Instance")
+        self.assertEqual((result.kept, result.deleted), (0, 1))
+        self.assertEqual(self.links(), ["i-1", "vm-1"])
+        # The type in another case is another type: the instance's link goes.
+        result = reconcile("aws::ec2::instance")
+        self.assertEqual(result.deleted, 1)
+        self.assertEqual(self.links(), ["vm-1"])
+
 
 class TestManagerWiring(ConfigSandbox):
     def setUp(self):

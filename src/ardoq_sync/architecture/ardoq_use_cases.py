@@ -74,6 +74,17 @@ from ardoq_sync.kubernetes_attributes import (
     KUBERNETES_VIEWPOINTS,
     PRODUCT_KUBERNETES,
 )
+from ardoq_sync.messaging.model import (
+    MESSAGING_BROADCAST_ROWS,
+    MESSAGING_PRODUCT,
+    MESSAGING_REPORT_ROWS,
+    MESSAGING_USE_CASE_FIELDS,
+    MESSAGING_USE_CASE_REPORTS,
+    MESSAGING_USE_CASE_ROLES,
+    MESSAGING_VIEWPOINT_ROWS,
+    MESSAGING_WIDGET_ROWS,
+    UC_MESSAGING,
+)
 from ardoq_sync.oci_identity_attributes import (
     OCI_IDENTITY_BROADCASTS,
     OCI_IDENTITY_GAIN,
@@ -128,6 +139,8 @@ GCP_IDENTITY = PRODUCT_GCP_IDENTITY
 OCI_IDENTITY = PRODUCT_OCI_IDENTITY
 # And the name normalisation and vendor profile (ADR 0059).
 NAMES = entrio.PRODUCT_NAMES
+# And the internals of cloud messaging (ADR 0062).
+MESSAGING = MESSAGING_PRODUCT
 # Every identity source: what all of them say alike is wanted by any of them.
 IDENTITY_SOURCES: Tuple[str, ...] = (IDENTITY, AWS_IDENTITY, GCP_IDENTITY, OCI_IDENTITY)
 SERVICENOW_PRODUCTS: Tuple[str, ...] = (
@@ -149,6 +162,7 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     OCI_IDENTITY,
     NAMES,
     NETWORK,
+    MESSAGING,
 )
 
 # Answered by people in Ardoq surveys; the sync never writes them.
@@ -418,6 +432,8 @@ REPORTS: Tuple[Report, ...] = (
     *(Report(*row, (VMWARE_PLATFORM,)) for row in VMWARE_PLATFORM_REPORTS),
     # How each ServiceNow name stands against Entrio and the overrides (ADR 0059).
     *(Report(*row[:3], (NAMES,), row[3]) for row in entrio.REPORTS),
+    # What each cloud's messaging resources feed, take from and lack (ADR 0062).
+    *(Report(*row) for row in MESSAGING_REPORT_ROWS),
 )
 
 _REPORT_COLUMNS: Dict[str, Tuple[str, ...]] = {report.name: report.columns for report in REPORTS}
@@ -874,6 +890,7 @@ BROADCASTS: Tuple[Broadcast, ...] = (
     *(Broadcast(*row) for row in AWS_IAM_BROADCASTS),
     *(Broadcast(*row, (GCP_IDENTITY,)) for row in GCP_IDENTITY_BROADCASTS),
     *(Broadcast(*row) for row in OCI_IDENTITY_BROADCASTS),
+    *(Broadcast(*row) for row in MESSAGING_BROADCAST_ROWS),
     *(
         Broadcast(name, security_findings.USE_CASE, workspace, field, operator, value, cadence)
         for name, workspace, field, operator, value, cadence in security_findings.BROADCASTS
@@ -987,6 +1004,7 @@ VIEWPOINTS: Tuple[Viewpoint, ...] = (
         for v in scorecards.VIEWPOINTS
     ),
     *(Viewpoint(*row, (VMWARE_PLATFORM,)) for row in VMWARE_PLATFORM_VIEWPOINTS),
+    *(Viewpoint(*row) for row in MESSAGING_VIEWPOINT_ROWS),
     Viewpoint(
         "Threat Exposure",
         "UC-10",
@@ -1075,6 +1093,7 @@ _DASHBOARDS: Tuple[Dashboard, ...] = (
             *(Widget(*widget) for widget in exposure.INFRASTRUCTURE_WIDGETS),
             *(Widget(*widget) for widget in network.NETWORK_WIDGETS),
             *(Widget(*row) for row in VMWARE_UPKEEP_WIDGETS),
+            *(Widget(*row) for row in MESSAGING_WIDGET_ROWS),
         ),
     ),
     Dashboard(
@@ -1172,6 +1191,14 @@ _GAINS: Tuple[Tuple[str, str, Tuple[str, ...], Tuple[str, ...], Tuple[str, ...]]
     ),
     # The identity use case gains Oracle Cloud's reports (ADR 0056).
     OCI_IDENTITY_GAIN,
+    # The integration use case gains the clouds' messaging (ADR 0062).
+    (
+        UC_MESSAGING,
+        MESSAGING,
+        MESSAGING_USE_CASE_ROLES,
+        MESSAGING_USE_CASE_REPORTS,
+        MESSAGING_USE_CASE_FIELDS,
+    ),
 )
 
 

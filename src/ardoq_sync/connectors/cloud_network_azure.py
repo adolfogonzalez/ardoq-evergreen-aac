@@ -157,23 +157,36 @@ def _network(resource_id: str, properties: Mapping[str, Any]) -> Leaves:
             }
         )
     subnets = properties.get("subnets")
+    listed = _items(subnets, MAX_SUBNETS_PER_NETWORK)
     children = [
         child
-        for child in (
-            _subnet(resource_id, subnet)
-            for subnet in _items(subnets, MAX_SUBNETS_PER_NETWORK)
-            if is_mapping(subnet)
-        )
+        for child in (_subnet(resource_id, subnet) for subnet in listed if is_mapping(subnet))
         if child is not None
     ]
-    return {
+    over = is_json_array(subnets) and len(subnets) > MAX_SUBNETS_PER_NETWORK
+    # A list that is not one, or an entry the tree cannot make a subnet of:
+    # a subnet the document holds is missing from the tree, and is not gone.
+    unusable = (subnets is not None and not is_json_array(subnets)) or len(children) < len(listed)
+    leaves: Leaves = {
         "kind": names.KIND_NETWORK,
         "ranges": _texts(_at(properties, "addressSpace", "addressPrefixes")),
         "peers": peers,
         "children": children,
-        "cut": is_json_array(subnets) and len(subnets) > MAX_SUBNETS_PER_NETWORK,
-        "children_cut": is_json_array(subnets) and len(subnets) > MAX_SUBNETS_PER_NETWORK,
+        "cut": over,
+        "children_cut": over or unusable,
     }
+    if over:
+        # The subnet list itself past its bound: "cut" may say another list was.
+        leaves["children_over"] = True
+    if unusable:
+        leaves["children_types"] = [_SUBNET_TYPE]
+    return leaves
+
+
+def _network_unread(_: str) -> Leaves:
+    """A virtual network whose document Resource Graph gave no properties of:
+    its subnets are not in the tree, and are not gone."""
+    return {"kind": names.KIND_NETWORK, "children_cut": True, "children_types": [_SUBNET_TYPE]}
 
 
 def _route_table(_: str, properties: Mapping[str, Any]) -> Leaves:
@@ -439,8 +452,11 @@ _READERS: Mapping[str, Callable[[str, Mapping[str, Any]], Leaves]] = {
 @saying_cut
 def azure_network_leaves(resource_type: object, resource_id: object, properties: object) -> Leaves:
     """The leaves of one Resource Graph record; empty for a type that has no
-    place in the network model, and for a document that is not one."""
+    place in the network model, and for a document that is not one, but for a
+    virtual network, whose subnets the tree then lacks and says it lacks."""
     reader = _READERS.get(key_of(resource_type))
-    if reader is None or not isinstance(resource_id, str) or not is_mapping(properties):
+    if reader is None or not isinstance(resource_id, str):
         return {}
+    if not is_mapping(properties):
+        return _network_unread(resource_id) if reader is _network else {}
     return reader(resource_id, properties)

@@ -1,7 +1,7 @@
 import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Set, Tuple
 
 from ardoq_sync.architecture.c4 import MAX_RUNTIME_PROPERTY_CHARS
 from ardoq_sync.architecture.product_capabilities import CAPABILITIES_FIELD
@@ -23,6 +23,18 @@ from ardoq_sync.connectors.network_exposure_sources import (
 )
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.identity_attributes import NOT_REPORTED
+from ardoq_sync.messaging.aws_types import (
+    DETAIL_UNREAD_KEY,
+    MAX_DETAIL_READS,
+    MAX_PARENT_FAILURES,
+    MAX_PARENTS,
+    AwsMessagingTypes,
+    ReadBudget,
+    node_type,
+)
+from ardoq_sync.messaging.rules import default_rules as messaging_rules
+from ardoq_sync.messaging.rules import kept_properties as messaging_kept
+from ardoq_sync.messaging.rules import resource_name as messaging_name
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.security_findings import readers as findings_readers
 from ardoq_sync.security_findings.attach import FindingsReader, findings_on, with_findings
@@ -298,6 +310,10 @@ class AWSConnector(SourceConnector, FindingsReader):
         # fetch could not read of each region's network, for its tree.
         self.network_clients: Dict[str, Dict[str, Any]] = {}
         self._network_gaps: Dict[str, cloud_network_aws.Gaps] = {}
+        # The types listed for the messaging internals, with their flag on (ADR 0062).
+        self._messaging: Optional[AwsMessagingTypes] = None
+        # By messaging type, the regions it could not be listed in this run.
+        self._messaging_unread: Dict[str, Set[str]] = {}
 
     def close(self) -> None:
         try:
@@ -386,7 +402,14 @@ class AWSConnector(SourceConnector, FindingsReader):
             *(AI_RESOURCE_TYPES if ai_on else ()),
             *(MANAGED_KUBERNETES_TYPES if clusters_on else ()),
             *(AWS_EXPOSURE_TYPES if self.exposure_on() else ()),
+            *(self.messaging_types().listed if self.messaging_on() else ()),
         )
+
+    def messaging_types(self) -> AwsMessagingTypes:
+        """The types the messaging internals add to the listing (ADR 0062)."""
+        if self._messaging is None:
+            self._messaging = AwsMessagingTypes(messaging_rules(), TARGET_RESOURCE_TYPES)
+        return self._messaging
 
     def identities_on(self) -> bool:
         """Whether the IAM source reads this account, so that a resource names
@@ -401,21 +424,26 @@ class AWSConnector(SourceConnector, FindingsReader):
 
     def _reads_details(self, type_name: str) -> bool:
         """Whether each resource of a type is read again by its identifier."""
-        return type_name in DETAIL_READ_TYPES or type_name in AWS_EXPOSURE_DETAIL_TYPES
+        return (
+            type_name in DETAIL_READ_TYPES
+            or type_name in AWS_EXPOSURE_DETAIL_TYPES
+            or (self.messaging_on() and type_name in self.messaging_types().all)
+        )
 
     def fetch_data(self) -> List[Dict[str, Any]]:
         if self.client is None:
             self._log.warning("AWS client not available - skipping AWS fetch.")
             return []
 
-        results = self._fetch_region(self.client)
+        self._messaging_unread = {}
+        results = self._fetch_region(self.client, self.region or "global")
         # A bucket more than one region lists is read once, under the first that
         # listed it: else it would be active in each.
         seen = {self._listed(item) for item in results}
         repeated = 0
         for region, client in self._additional_clients.items():
             # A region that cannot be read fails the source, as a type does.
-            for item in self._fetch_region(client):
+            for item in self._fetch_region(client, region):
                 key = self._listed(item)
                 if key is not None and key in seen:
                     repeated += 1
@@ -428,8 +456,29 @@ class AWSConnector(SourceConnector, FindingsReader):
             self._name_instance_profiles(results)
         if self.network_on():
             self._add_network(results)
+        if self.messaging_on():
+            self._name_messaging_unread()
         self._log.info("Fetched %d AWS resources.", len(results))
         return results
+
+    def _name_messaging_unread(self) -> None:
+        """Names on each region's root the messaging types that region could not
+        list (ADR 0062), beside what the network model names there. A kind that
+        was not listed is not gone, but only in the region it was not listed
+        in: a refusal in one region holds back no deletion in another, and the
+        channels of another are judged. Every region read is named, one that
+        listed every type with none."""
+        primary = self.region or "global"
+        by_root: Dict[str, FrozenSet[str]] = (
+            dict(self.unread_resource_types_by_root) if self.network_on() else {}
+        )
+        for region in dict.fromkeys((primary, *self._additional_clients)):
+            root = f"aws-{region}"
+            unread = frozenset(
+                kind for kind, regions in self._messaging_unread.items() if region in regions
+            )
+            by_root[root] = by_root.get(root, frozenset[str]()) | unread
+        self.unread_resource_types_by_root = by_root
 
     def _add_network(self, results: List[Dict[str, Any]]) -> None:
         """Adds each region's network to ``results`` (ADR 0060). What is not of
@@ -480,18 +529,28 @@ class AWSConnector(SourceConnector, FindingsReader):
             return None
         return str(type_name), identifier
 
-    def _fetch_region(self, client: Any) -> List[Dict[str, Any]]:
-        """Every listed type of the region ``client`` answers for."""
+    def _fetch_region(self, client: Any, region: str) -> List[Dict[str, Any]]:
+        """Every listed type of ``region``, which ``client`` answers for."""
         results: List[Dict[str, Any]] = []
+        messaging = self.messaging_types().all if self.messaging_on() else frozenset[str]()
+        budget = ReadBudget(MAX_DETAIL_READS)
         for type_name in self.resource_types():
             try:
                 listed = self._list_type(client, type_name)
+                if type_name in messaging:
+                    listed = self.messaging_types().identified(type_name, listed)
+                    listed = self._within_budget(type_name, region, listed, budget)
                 if self._reads_details(type_name):
                     listed = self._with_details(client, type_name, listed)
                 results.extend(listed)
-            except APIError:
-                raise
+            except APIError as e:
+                if type_name not in messaging:
+                    raise
+                self._messaging_not_read(type_name, region, e)
             except Exception as e:
+                if type_name in messaging:
+                    self._messaging_not_read(type_name, region, e)
+                    continue
                 if type_name in AWS_EXPOSURE_TYPES and _not_readable(e):
                     self._log.warning(
                         "Network exposure: %s is not reported: %s",
@@ -510,7 +569,97 @@ class AWSConnector(SourceConnector, FindingsReader):
                     f"AWS Fetch Failed for {sanitize_for_log(type_name, 120)}: "
                     f"{sanitize_for_log(e)}"
                 ) from e
+        if messaging:
+            results.extend(self._fetch_nested_messaging(client, region, results, budget))
         return results
+
+    def _messaging_not_read(self, type_name: str, region: str, error: BaseException) -> None:
+        """A messaging type that could not be listed is left out and named as
+        unread in its region, whatever the failure: the flag never costs the
+        source its inventory, and what the type would have said is not reported
+        (ADR 0062). The SDK's code alone is logged: its message names the caller
+        and the account."""
+        self._messaging_partly_read(
+            type_name, region, str(error_code(error) or type(error).__name__)
+        )
+
+    def _messaging_partly_read(self, type_name: str, region: str, why: str) -> None:
+        """Names a messaging type as unread in ``region``, once, with why."""
+        regions = self._messaging_unread.setdefault(node_type(type_name), set())
+        if region in regions:
+            return
+        regions.add(region)
+        self._log.warning(
+            "Messaging: %s is not reported in %s: %s",
+            sanitize_for_log(type_name, 120),
+            sanitize_for_log(region, 64),
+            sanitize_for_log(why),
+        )
+
+    def _unread_in(self, type_name: str, region: str) -> bool:
+        return region in self._messaging_unread.get(node_type(type_name), ())
+
+    def _within_budget(
+        self, type_name: str, region: str, listed: List[Dict[str, Any]], budget: ReadBudget
+    ) -> List[Dict[str, Any]]:
+        """``listed`` cut to the reads the region has left: each resource of a
+        messaging type costs one. A type that is cut is named as unread, so what
+        was left out is neither taken for deleted nor said to have no consumer."""
+        allowed = budget.take(len(listed))
+        if allowed < len(listed):
+            self._messaging_partly_read(
+                type_name, region, f"more than {MAX_DETAIL_READS} messaging resources to read"
+            )
+        return listed[:allowed]
+
+    def _fetch_nested_messaging(
+        self, client: Any, region: str, results: List[Dict[str, Any]], budget: ReadBudget
+    ) -> List[Dict[str, Any]]:
+        """The types Cloud Control lists only under a resource of another type: a
+        stream's registered consumers, a cluster's topics. One listing for each
+        resource above them, in the order the rules name the types. A resource
+        that does not answer leaves the type unread in the region and the next
+        is asked; after a few that do not, no more are. So does one kept as
+        listed without the property its listing is asked by."""
+        found: List[Dict[str, Any]] = []
+        for type_name, list_by in self.messaging_types().nested:
+            if any(self._unread_in(parent, region) for parent in list_by.parents):
+                # What holds them was not listed, so neither can they be.
+                self._messaging_unread.setdefault(node_type(type_name), set()).add(region)
+                continue
+            parents = AwsMessagingTypes.models(list_by, [*results, *found])
+            if parents.cut:
+                self._messaging_partly_read(
+                    type_name, region, f"more than {MAX_PARENTS} resources hold it"
+                )
+            if parents.unnamed:
+                # A resource above it kept as listed, without its own read,
+                # holds what cannot be asked for: none of it is gone.
+                self._messaging_partly_read(
+                    type_name,
+                    region,
+                    f"{parents.unnamed} resource(s) holding it were read without what lists it",
+                )
+            failures = 0
+            for model in parents.models:
+                if failures >= MAX_PARENT_FAILURES:
+                    break
+                if budget.left <= 0:
+                    # No read is left for what a listing would return.
+                    self._messaging_partly_read(
+                        type_name,
+                        region,
+                        f"more than {MAX_DETAIL_READS} messaging resources to read",
+                    )
+                    break
+                try:
+                    listed = self._list_type(client, type_name, model)
+                    listed = self._within_budget(type_name, region, listed, budget)
+                    found.extend(self._with_details(client, type_name, listed))
+                except Exception as e:
+                    failures += 1
+                    self._messaging_not_read(type_name, region, e)
+        return found
 
     def _name_instance_profiles(self, results: List[Dict[str, Any]]) -> None:
         """Gives each listed instance, under ``RUNS_AS_KEY``, the instance
@@ -568,12 +717,16 @@ class AWSConnector(SourceConnector, FindingsReader):
             )
         return profiles
 
-    def _list_type(self, client: Any, type_name: str) -> List[Dict[str, Any]]:
-        """Every resource of ``type_name`` as Cloud Control lists it."""
+    def _list_type(
+        self, client: Any, type_name: str, model: Optional[Mapping[str, str]] = None
+    ) -> List[Dict[str, Any]]:
+        """Every resource of ``type_name`` as Cloud Control lists it; with
+        ``model``, those under the resource the model names."""
         results: List[Dict[str, Any]] = []
         paginator = client.get_paginator("list_resources")
+        scope: Dict[str, Any] = {"ResourceModel": json.dumps(dict(model))} if model else {}
         pages = paginator.paginate(
-            TypeName=type_name, PaginationConfig={"PageSize": CLOUD_CONTROL_PAGE_SIZE}
+            TypeName=type_name, PaginationConfig={"PageSize": CLOUD_CONTROL_PAGE_SIZE}, **scope
         )
         for page_count, page in enumerate(pages, 1):
             if page_count > self.MAX_PAGES_PER_TYPE:
@@ -639,14 +792,15 @@ class AWSConnector(SourceConnector, FindingsReader):
         except Exception as e:
             if error_code(e) == RESOURCE_NOT_FOUND:
                 # Deleted since the list: kept as listed, and gone from the next run.
-                return resource
+                return {**resource, DETAIL_UNREAD_KEY: True}
             raise
         description = response.get("ResourceDescription") if is_json_object(response) else None
         if not is_json_object(description):
-            return resource
+            return {**resource, DETAIL_UNREAD_KEY: True}
         read = self._properties(description, type_name)
         if not read:
-            return resource
+            # Kept as listed, and said to be unread: its document was not.
+            return {**resource, DETAIL_UNREAD_KEY: True}
         return {**resource, "Properties": with_arn({**resource["Properties"], **read})}
 
     @staticmethod
@@ -734,6 +888,7 @@ class AWSConnector(SourceConnector, FindingsReader):
             network.truncated(what, gaps.between if gaps else ())
         # With the IAM source on, a resource names the identity it runs as (ADR 0054).
         identities = self.identities_on()
+        messaging = messaging_rules() if self.messaging_on() else None
         replicas = (
             active_placement.aws_replicas(r.get("Properties") or {} for r in data)
             if placement
@@ -796,6 +951,17 @@ class AWSConnector(SourceConnector, FindingsReader):
             capabilities = library.observe(self.source_name, rtype, props)
             if capabilities is not None:
                 extra[CAPABILITIES_FIELD] = capabilities
+            named = ""
+            if messaging is not None:
+                # Read here, before the nested properties are dropped (ADR 0062).
+                kind = messaging.kind(self.source_name, rtype)
+                if kind is not None:
+                    # A resource whose own read gave nothing has no document:
+                    # what the listing says of it is not what it is.
+                    unread = resource.get(DETAIL_UNREAD_KEY) is True
+                    extra.update(messaging.facts(kind, None if unread else props))
+                    extra["properties"] = messaging_kept(kind, extra["properties"])
+                    named = messaging_name(kind, props)
             if resource.get("TypeName") in MANAGED_KUBERNETES_TYPES:
                 held = aws_control_plane(props)
                 if held:
@@ -833,7 +999,7 @@ class AWSConnector(SourceConnector, FindingsReader):
             nodes.append(
                 ResourceNode(
                     id=f"{root_id}#{rtype}#{identifier}",
-                    name=self._display_name(props, identifier),
+                    name=named or self._display_name(props, identifier),
                     depth=DEPTH_RESOURCE,
                     source=self.source_name,
                     parent_id=seen_types[rtype],

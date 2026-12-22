@@ -122,6 +122,7 @@ from ardoq_sync.identity_attributes import (
     SHARED_IDENTITY_FIELDS,
 )
 from ardoq_sync.kubernetes_attributes import KUBERNETES_USE_CASE, PRODUCT_KUBERNETES
+from ardoq_sync.messaging.model import MESSAGING_PRODUCT
 from ardoq_sync.oci_identity_attributes import OCI_IDENTITY_REPORT_NAMES, PRODUCT_OCI_IDENTITY
 from ardoq_sync.setting_parsers import WORKSPACE_ID_SETTINGS, WORKSPACE_SETTING_SOURCES
 from ardoq_sync.sync.field_model import workspace_fields
@@ -289,6 +290,8 @@ class CatalogueTest(unittest.TestCase):
             "ardoq_sync.default_registries",
             "ardoq_sync.csdm",
             "ardoq_sync.data_architecture.model",
+            # The messaging internals, as plain data (ADR 0062).
+            "ardoq_sync.messaging.model",
             "ardoq_sync.entra_attributes",
             # What every identity source says alike, and AWS IAM's own (ADR 0054).
             "ardoq_sync.identity_attributes",
@@ -880,8 +883,10 @@ class ProductTest(unittest.TestCase):
             PRODUCT_NETWORK: NETWORK_USE_CASE,
         }
         # The data store stamps add to a use case that is always wanted, not a
-        # use case of their own; tests/test_data_architecture.py holds them.
-        for product in (name for name in SERVICENOW_PRODUCTS if name != PRODUCT_DATA):
+        # use case of their own; tests/test_data_architecture.py holds them. So do
+        # the messaging internals (ADR 0062); tests/test_messaging.py holds those.
+        elsewhere = (PRODUCT_DATA, MESSAGING_PRODUCT)
+        for product in (name for name in SERVICENOW_PRODUCTS if name not in elsewhere):
             if product == PRODUCT_CMDB:
                 # Two reports under a use case that is always wanted, and no use
                 # case of its own (ADR 0045): tests/test_cmdb_first.py holds it.

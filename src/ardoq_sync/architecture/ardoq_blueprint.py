@@ -110,6 +110,11 @@ from ardoq_sync.kubernetes_attributes import (
     KUBERNETES_FIELD_COMPONENT_TYPES,
     KUBERNETES_FIELD_TYPES,
 )
+from ardoq_sync.messaging.model import (
+    MESSAGING_ATTRIBUTE_SOURCES,
+    MESSAGING_ATTRIBUTES,
+    MESSAGING_FIELD_TYPES,
+)
 from ardoq_sync.oci_identity_attributes import (
     OCI_IDENTITY_ATTRIBUTES,
     OCI_IDENTITY_FIELD_TYPES,
@@ -498,6 +503,8 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
     (NETWORK_SOURCES, NETWORK_ATTRIBUTES),
     # A cluster's flavour, versions, pools and cloud footing (ADR 0052).
     (("Kubernetes",), KUBERNETES_CLUSTER_ATTRIBUTES),
+    # What a cloud's messaging resources are, feed and take from (ADR 0062).
+    *MESSAGING_ATTRIBUTE_SOURCES,
     (
         (*_ARCHITECTURE, *_SERVICENOW),
         (
@@ -535,6 +542,7 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
                 *NETWORK_ATTRIBUTES,
                 *KUBERNETES_CLUSTER_ATTRIBUTES,
                 *VMWARE_PROPERTY_ATTRIBUTES,
+                *MESSAGING_ATTRIBUTES,
             )
             and owners != (PRODUCT_DATA,)
         ),
@@ -595,6 +603,7 @@ _FIELD_TYPE: Mapping[str, str] = {
     **GCP_IDENTITY_FIELD_TYPES,
     **OCI_IDENTITY_FIELD_TYPES,
     **ENTRIO_FIELD_TYPES,
+    **MESSAGING_FIELD_TYPES,
     "AI_Guardrails_Required": "Checkbox",
     "AI_Human_In_The_Loop": "Checkbox",
     "Drift_Status": "List",

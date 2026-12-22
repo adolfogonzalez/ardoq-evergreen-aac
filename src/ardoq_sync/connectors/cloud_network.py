@@ -106,6 +106,11 @@ def reference_types(settings: EngineSettings) -> Dict[str, ReferenceType]:
     }
 
 
+# What a root says of a network whose subnets were not read whole, other than
+# by the bound.
+UNREAD_SUBNETS = "subnets of a network whose document could not be read whole"
+
+
 def key_of(value: object) -> str:
     """``value`` as a key: lower case, without surrounding space; nothing when it
     is not text."""
@@ -468,16 +473,29 @@ class Model:
         if not is_mapping(leaves):
             return
         children = leaves.get("children")
+        kept: List[Mapping[str, Any]] = []
         if is_json_array(children) and children:
             kept = [c for c in children[:MAX_SUBNETS_PER_NETWORK] if is_mapping(c)]
             self._children[node_id] = kept
-            if len(children) > MAX_SUBNETS_PER_NETWORK or leaves.get("children_cut") is True:
+        over = is_json_array(children) and len(children) > MAX_SUBNETS_PER_NETWORK
+        if over or leaves.get("children_cut") is True:
+            if over or leaves.get("children_over") is True:
                 self._truncated[f"{names.KIND_SUBNET} of a network"] = None
-                self._leave_unstated(None)
-                for child in kept:
-                    kind = str(child.get("type") or "")[:MAX_TEXT]
-                    if kind:
-                        self._cut_types[kind] = None
+            else:
+                # Not cut at a bound: the network's document, or its list of
+                # subnets, could not be read whole. ``cut`` is no guide: it says
+                # any list of the network was, its peerings among them.
+                self._unread[UNREAD_SUBNETS] = None
+            self._leave_unstated(None)
+            # The types of what the network holds, and those it says it holds
+            # where it holds none the tree could keep.
+            said = leaves.get("children_types")
+            for kind in (
+                *(child.get("type") for child in kept),
+                *(said[:MAX_KEYS] if is_json_array(said) else ()),
+            ):
+                if isinstance(kind, str) and kind:
+                    self._cut_types[kind[:MAX_TEXT]] = None
 
     def unread(self, what: str, between: Optional[Iterable[str]] = None) -> None:
         """Says that ``what`` of the network could not be read this run.

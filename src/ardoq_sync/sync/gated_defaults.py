@@ -22,6 +22,7 @@ from ardoq_sync.cmdb_first.attributes import (
 from ardoq_sync.data_architecture.model import DATA_ARCHITECTURE_REGISTRY
 from ardoq_sync.default_registries import (
     BUSINESS_ARCHITECTURE_ATTRIBUTES,
+    DEFAULT_TYPE_REGISTRY,
     MANAGED_BY_CODE_ATTRIBUTES,
     PLACEMENT_ATTRIBUTES,
     ROTATION_POSTURE,
@@ -33,6 +34,7 @@ from ardoq_sync.entra_attributes import ENTRA_ATTRIBUTES
 from ardoq_sync.entrio_attributes import NAME_ATTRIBUTES, VENDOR_ATTRIBUTES
 from ardoq_sync.gcp_identity_attributes import GCP_IDENTITY_ATTRIBUTES
 from ardoq_sync.kubernetes_attributes import KUBERNETES_CLUSTER_ATTRIBUTES
+from ardoq_sync.messaging.model import MESSAGING_ATTRIBUTES, MESSAGING_TYPES
 from ardoq_sync.oci_identity_attributes import OCI_IDENTITY_ATTRIBUTES
 from ardoq_sync.security_findings.catalog import ATTRIBUTES as SECURITY_FINDINGS_ATTRIBUTES
 from ardoq_sync.utils.feature_flags import (
@@ -48,6 +50,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_ENTRIO_NAME_NORMALISATION,
     FF_FEATURE_ENTRIO_VENDOR_PROFILE,
     FF_FEATURE_KUBERNETES_CLOUD_LINKS,
+    FF_FEATURE_MESSAGING_INTERNALS,
     FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
     FF_FEATURE_SITE_ROTATION_ATTESTATION,
@@ -83,6 +86,13 @@ GATED_DEFAULTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     # The names with one flag, what is public about a vendor with another (ADR 0059).
     (FF_FEATURE_ENTRIO_NAME_NORMALISATION, NAME_ATTRIBUTES),
     (FF_FEATURE_ENTRIO_VENDOR_PROFILE, VENDOR_ATTRIBUTES),
+    (FF_FEATURE_MESSAGING_INTERNALS, MESSAGING_ATTRIBUTES),
+)
+# Each row: a flag that is off by default, and the type registry keys whose
+# default gives a resource the inventory already lists a component type of the
+# feature's own. While the flag is off such a resource keeps the type it had.
+GATED_TYPE_DEFAULTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
+    (FF_FEATURE_MESSAGING_INTERNALS, tuple(MESSAGING_TYPES)),
 )
 
 
@@ -102,7 +112,8 @@ def ardoq_settings(flags: FeatureFlags, settings: EngineSettings) -> EngineSetti
     field of that name a workspace holds, as before the feature. A field a
     published ATTRIBUTE_REGISTRY maps one to stays the operator's to own."""
     gated = settings.attribute_registry_defaults & withheld_attributes(flags)
-    if not gated:
+    types = withheld_types(flags, settings)
+    if not gated and not types:
         return settings
     return dataclasses.replace(
         settings,
@@ -110,4 +121,20 @@ def ardoq_settings(flags: FeatureFlags, settings: EngineSettings) -> EngineSetti
             key: target for key, target in settings.attribute_registry.items() if key not in gated
         },
         attribute_registry_defaults=settings.attribute_registry_defaults - gated,
+        type_registry={
+            key: target for key, target in settings.type_registry.items() if key not in types
+        },
     )
+
+
+def withheld_types(flags: FeatureFlags, settings: EngineSettings) -> FrozenSet[str]:
+    """The type registry keys of ``GATED_TYPE_DEFAULTS`` whose flag is off and
+    whose entry is still the default. An entry a published TYPE_REGISTRY names
+    another type for stays the operator's to own."""
+    off: set[str] = set()
+    for flag, keys in GATED_TYPE_DEFAULTS:
+        if not flags.is_enabled(flag, default=False):
+            off.update(
+                key for key in keys if settings.type_registry.get(key) == DEFAULT_TYPE_REGISTRY[key]
+            )
+    return frozenset(off)

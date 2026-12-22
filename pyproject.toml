@@ -136,6 +136,7 @@ ardoq_sync = [
     "architecture/scorecard_rules.json",
     "data_architecture/*.json",
     "masking/*.json",
+    "messaging/*.json",
 ]
 
 [tool.pytest.ini_options]

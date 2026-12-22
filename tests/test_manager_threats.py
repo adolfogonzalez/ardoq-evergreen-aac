@@ -162,6 +162,60 @@ class TestThreatEngineLinks(ConfigSandbox):
             self.mgr.trees.reconcile_threat_engine_links()
         as_mock(self.mgr.ardoq.reconcile_link_targets).assert_not_called()
 
+    def test_a_read_of_something_of_no_type_leaves_the_source_s_links_alone(self):
+        from ardoq_sync.sync.threat_engine import ThreatMatch
+
+        source = TreeStub([self.bucket], "AWS", workspace="ws-aws")
+        source.untyped_resources = 1
+        mgr = bare_manager(
+            [source, self.iriusrisk],
+            FakeFlags(**{self.flag: True, "feature.model_aligner.enabled": False}),
+        )
+        as_mock(mgr.threat_engine.process).return_value = [ThreatMatch(self.bucket, "t1")]
+        mgr.trees.push_model_trees()
+        self.assertEqual((mgr.state.threat_matches, mgr.state.threat_unread), ({}, {}))
+        mgr.trees.reconcile_threat_engine_links()
+        as_mock(mgr.ardoq.reconcile_link_targets).assert_not_called()
+        # A read that names a type for everything reconciles them again.
+        source.untyped_resources = 0
+        mgr.trees.push_model_trees()
+        self.assertEqual(list(mgr.state.threat_matches), ["AWS"])
+
+    def test_links_to_a_type_the_source_could_not_list_stay(self):
+        from ardoq_sync.sync.threat_engine import ThreatMatch
+
+        source = TreeStub([self.bucket], "AWS", workspace="ws-aws")
+        source.unread_resource_types = frozenset({"aws-s3-bucket"})
+        source.unread_resource_types_by_root = {"r": frozenset({"AWS-SQS-Queue"})}
+        mgr = bare_manager(
+            [source, self.iriusrisk],
+            FakeFlags(**{self.flag: True, "feature.model_aligner.enabled": False}),
+        )
+        as_mock(mgr.threat_engine.process).return_value = [
+            ThreatMatch(self.bucket, "iriusrisk_threat_s3")
+        ]
+        mgr.trees.push_model_trees()
+        self.assertEqual(
+            mgr.state.threat_unread, {"AWS": frozenset({"aws-s3-bucket", "AWS-SQS-Queue"})}
+        )
+        mgr.trees.reconcile_threat_engine_links()
+        ((_, target_ws, link_set),) = target_calls(mgr.ardoq)
+        self.assertEqual(target_ws, "ws-aws")
+        self.assertEqual(
+            link_set.kept_target_types, {"AWS": frozenset({"aws-s3-bucket", "AWS-SQS-Queue"})}
+        )
+        self.assertEqual(link_set.case_folded_owners, [])
+        # A source that names its types in no set case has them matched so.
+        source.case_insensitive_types = True
+        mgr.trees.push_model_trees()
+        mgr.trees.reconcile_threat_engine_links()
+        self.assertEqual(target_calls(mgr.ardoq)[-1][2].case_folded_owners, ["AWS"])
+        # A source that lists every type keeps no type's links on its own word.
+        source.unread_resource_types = frozenset()
+        source.unread_resource_types_by_root = {}
+        mgr.trees.push_model_trees()
+        self.assertEqual(mgr.state.threat_unread, {})
+
     def test_tree_pushes_record_matches_and_push_no_threat_components(self):
         from ardoq_sync.sync.threat_engine import ThreatMatch
 

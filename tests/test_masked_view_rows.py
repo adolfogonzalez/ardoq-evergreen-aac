@@ -379,6 +379,44 @@ class MaskedViewRowsTest(unittest.TestCase):
                 self.assertAlmostEqual(float(served[index]), float(row[index]) * factor, delta=1)
                 self.assertNotEqual(float(served[index]), float(row[index]))
 
+    def test_a_broker_s_name_is_served_in_no_column_that_names_a_resource(self) -> None:
+        # A view holds no tree, so text masking finds no broker's name, which
+        # has no shape of its own: each column of the messaging view that may
+        # hold one is masked whole (ADR 0062).
+        view = f"`{CATALOG}`.`{SCHEMAS.gold}`.`vw_messaging_current`"
+        named = {
+            "messaging_parent": ("ns-parent", "ns-parent/eventhubs/orders"),
+            "messaging_source": ("ns-source", "ns-source/topics/events"),
+            "messaging_delivery_target": ("ns-target", "ns-target/queues/forwarded"),
+            "messaging_dead_letter_target": ("ns-dlq", "ns-dlq/queues/failed"),
+            "messaging_geo_pairing": ("ns-partner", "pair (Primary; ns-partner)"),
+        }
+        relation = Relation(CATALOG, SEED_SCHEMA, "messaging")
+        rows_table = f"`{CATALOG}`.`{SEED_SCHEMA}`.`messaging_rows`"
+        columns = self.columns(view)
+        self.assertLessEqual(set(named), {column for column, _ in columns})
+        row = [
+            named[column][1] if column in named else seed(column, duck_type, 0)[0]
+            for column, duck_type in columns
+        ]
+        self.warehouse.seed(rows_table, view, [row])
+        UnityCatalogSemantics(cast(SqlWarehouseClient, self.warehouse), MASKING).refresh_view(
+            relation,
+            f"SELECT * FROM {rows_table}",  # noqa: S608
+            Semantics("Seeded.", tuple((column, "Seeded.") for column, _ in columns)),
+        )
+        inside = readable(self.rows(relation.quoted, member=True))
+        at = {column: index for index, (column, _) in enumerate(columns)}
+        for reads in (relation.quoted, masked_table(relation.quoted)):
+            (served,) = self.rows(reads, member=False)
+            outside = readable([served])
+            for column, (broker, value) in named.items():
+                with self.subTest(reads=reads, column=column):
+                    self.assertIn(broker, inside)
+                    self.assertNotIn(broker, outside)
+                    # Its pseudonym as a name, the one ``resource_name`` shows.
+                    self.assertEqual(served[at[column]], self.warehouse.pseudonyms.name(value))
+
 
 class QuietVolume(FakeVolume):
     """A volume on which no evidence was written since the last publication."""

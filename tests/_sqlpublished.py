@@ -43,6 +43,7 @@ from typing import (
 import test_canonical_ai_governance as ai_fixtures
 import test_canonical_cloud_network_views as network_fixtures
 import test_canonical_exposure_and_assets as asset_fixtures
+import test_canonical_messaging_views as messaging_fixtures
 import test_security_findings as finding_fixtures
 from _sqlbackends import SqlBackend
 from _testsupport import make_node
@@ -315,7 +316,17 @@ def estate(step: int) -> Dict[str, List[object]]:
             # Applications, products and a discovered title as the name exchange stamps them.
             *noted(named_records()),
         ],
-        "AWS": [*ai["AWS"], *assets["AWS"], *aws, workload, settled[0], *networked()],
+        # The messaging services of one region, as the source stages them with
+        # the stamp's links, so that the messaging view holds rows.
+        "AWS": [
+            *ai["AWS"],
+            *assets["AWS"],
+            *aws,
+            workload,
+            settled[0],
+            *networked(),
+            *messaging_fixtures.staged(),
+        ],
         "Azure": [
             *ai["Azure"],
             unnamed,

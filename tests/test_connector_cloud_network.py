@@ -458,10 +458,61 @@ class AzureTest(FlagOffAndOn):
             _, _, nodes = self.fetch(True, page)
             (root,) = [node for node in nodes if node.parent_id is None]
             self.assertEqual(network(root)[names.READ_STATUS], status)
-            self.assertEqual("cut short" in str(network(root).get(names.UNREAD)), held is subnets)
+            said = str(network(root).get(names.UNREAD))
+            self.assertEqual(f"{names.KIND_SUBNET} of a network" in said, held is subnets)
+            self.assertNotIn(cloud_network.UNREAD_SUBNETS, said)
             self.assertEqual(network(named(nodes)["vnet-a"])[names.SUBNET_COUNT], 3000)
             made = [node for node in nodes if node.resource_type == subnet_type]
             self.assertEqual(len(made), 3000)
+
+    def test_a_subnet_the_tree_cannot_keep_leaves_its_type_unread(self) -> None:
+        subnet_type = "microsoft.network/virtualnetworks/subnets"
+        kept: Dict[str, Any] = {"id": f"{VNET_A}/subnets/a", "name": "a", "properties": {}}
+        documents: Dict[str, Any] = {
+            "an entry without its ID": {"subnets": [kept, {"name": "b", "properties": {}}]},
+            "an entry that is no object": {"subnets": [kept, "b"]},
+            "a list that is none": {"subnets": "a"},
+            "no document at all": None,
+        }
+        for label, properties in documents.items():
+            with self.subTest(document=label):
+                record = azure_resource(VNET_A, "microsoft.network/virtualnetworks", {})
+                record["properties"] = properties
+                connector = self.connector_of([record])
+                # The subnet the document holds and the tree lacks is not gone,
+                # and no reference is taken as gone with it.
+                self.assertEqual(connector.unread_resource_types, {subnet_type})
+                self.assertEqual(connector.owned_reference_types, ())
+                # Not read whole, and not cut at a bound: the root says which.
+                _, _, nodes = self.fetch(True, [record])
+                (root,) = [node for node in nodes if node.parent_id is None]
+                said = str(network(root).get(names.UNREAD))
+                self.assertIn(cloud_network.UNREAD_SUBNETS, said)
+                self.assertNotIn("cut short", said)
+                self.assertEqual(network(root)[names.READ_STATUS], names.READ_PARTLY)
+        # Beside another list cut at its bound, the subnets are still said to
+        # be unread, not cut: the subnet list was not past its own bound.
+        peers = [peering(f"{VNET_B}{n}", "Connected") for n in range(cloud_network.MAX_KEYS + 1)]
+        record = azure_resource(
+            VNET_A,
+            "microsoft.network/virtualnetworks",
+            {"subnets": [kept, {"name": "b", "properties": {}}], "virtualNetworkPeerings": peers},
+        )
+        self.assertEqual(self.connector_of([record]).unread_resource_types, {subnet_type})
+        _, _, nodes = self.fetch(True, [record])
+        (root,) = [node for node in nodes if node.parent_id is None]
+        said = str(network(root).get(names.UNREAD))
+        self.assertIn(cloud_network.UNREAD_SUBNETS, said)
+        self.assertNotIn(f"{names.KIND_SUBNET} of a network", said)
+        # A network that holds no subnet says so, and nothing is unread.
+        whole = self.connector_of(
+            [azure_resource(VNET_A, "microsoft.network/virtualnetworks", {"subnets": [kept]})]
+        )
+        self.assertEqual(whole.unread_resource_types, frozenset())
+        empty = self.connector_of(
+            [azure_resource(VNET_A, "microsoft.network/virtualnetworks", {"subnets": []})]
+        )
+        self.assertEqual(empty.unread_resource_types, frozenset())
 
     def test_the_subnets_of_a_network_are_not_kept_in_its_own_record(self) -> None:
         # Each subnet is a record of its own in the tree. Kept inside the
@@ -1711,6 +1762,24 @@ class AwsTest(FlagOffAndOn):
         clients = services(ec2={**EC2_ANSWERS, "describe_route_tables": tables})
         self.assertEqual(self.owned(clients), ())
 
+    def test_a_peering_the_tree_cannot_name_leaves_peers_with_unowned(self) -> None:
+        listed = EC2_ANSWERS["describe_vpc_peering_connections"]["VpcPeeringConnections"]
+        unnamed = {**listed[0], "VpcPeeringConnectionId": ""}
+        answers = {"VpcPeeringConnections": [*listed, unnamed]}
+        clients = services(ec2={**EC2_ANSWERS, "describe_vpc_peering_connections": answers})
+        with self.assertLogs(cloud_network_aws.__name__, "WARNING"):
+            owned = self.owned(clients)
+        # The peering it holds may join two networks the tree holds: no
+        # reference of the kind is taken as gone, and those read are kept.
+        self.assertNotIn(names.REFERENCE_PEERS_WITH, owned)
+        self.assertEqual(
+            owned,
+            tuple(n for n in names.NETWORK_REFERENCE_SETTINGS if n != names.REFERENCE_PEERS_WITH),
+        )
+        with self.assertLogs(cloud_network_aws.__name__, "WARNING"):
+            _, _, nodes = self.tree(True, clients)
+        self.assertEqual(peered(nodes), {("vpc-a", "vpc-b")})
+
     def test_a_refusal_in_the_middle_of_the_pages_leaves_the_listing_unread(self) -> None:
         page = {"Subnets": [{"SubnetId": "subnet-1", "VpcId": "vpc-a"}]}
         halfway = [page, _ClientError("UnauthorizedOperation")]
@@ -1808,6 +1877,23 @@ class AwsTest(FlagOffAndOn):
             records, gaps = reader.read()
         self.assertIn("VPCs", gaps.truncated)
         self.assertEqual(sum(1 for r in records if r["TypeName"] == "AWS::EC2::VPC"), 1)
+
+    def test_an_item_the_tree_cannot_name_leaves_its_type_unread(self) -> None:
+        held = {"VpcId": "vpc-9", "CidrBlock": "10.9.0.0/16"}
+        for label, item in (("no identifier", {"CidrBlock": "10.8.0.0/16"}), ("no object", "x")):
+            with self.subTest(item=label):
+                clients = services(ec2={**EC2_ANSWERS, "describe_vpcs": {"Vpcs": [held, item]}})
+                with self.assertLogs(cloud_network_aws.__name__, "WARNING"):
+                    types, nodes = self.unread_types(clients)
+                # The VPC the listing holds and the tree lacks is not gone.
+                self.assertIn("AWS-EC2-VPC", types)
+                self.assertIn("vpc-9", named(nodes))
+                root = network(next(node for node in nodes if node.depth == 0))
+                self.assertIn("VPCs without an identifier", root[names.UNREAD])
+        types, _ = self.unread_types(
+            services(ec2={**EC2_ANSWERS, "describe_vpcs": {"Vpcs": [held]}})
+        )
+        self.assertNotIn("AWS-EC2-VPC", types)
 
     def test_a_region_beside_the_primary_reads_its_own_network_and_no_account_wide_one(
         self,

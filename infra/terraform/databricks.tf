@@ -312,6 +312,7 @@ locals {
     # of vendors, products and applications, and no payload.
     "vw_name_normalisation", "vw_entrio_portfolio", "vw_name_corrections",
     "vw_vendor_concentration",
+    "vw_messaging_current",
   ], local.canonical_rotation_views)
   canonical_exposure_views = [
     "vw_fact_entity_exposures_current", "vw_vr_exposure_current",

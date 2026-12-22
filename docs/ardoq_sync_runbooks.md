@@ -1173,6 +1173,35 @@ Components of other sources and components added by hand are never deleted.
   permission the connector's warning names; the next run that lists the kind
   replaces what was kept and clears the entry. Switching the source off, or
   removing the kind from those it may go without, clears it too.
+- **A read held for something of no type.** When Azure Resource Graph lists
+  a resource with neither an ID nor a type, the sync cannot tell what it is,
+  so for that run it takes every type the Azure source holds for unread
+  (ADR 0062): no Azure component is newly marked as an orphan or deleted, an
+  orphan mark already running keeps its date, a component the tree lacks is
+  kept and says `Not read since`, no reference the source owns and none of
+  its threat links is removed, and Bronze and the canonical model keep what
+  they last held of what the read lacks. It is said once a run for the
+  source:
+  - the connector's warning, `Skipped <n> Azure resources with neither an ID
+    nor a type`;
+  - at the end of the push, `[Azure] <n> resource(s) were read with neither
+    an ID nor a type, as on every run since <date>`, with how many
+    components the read lacks are kept;
+  - the audit event `sync.read.held`, with `workspace_id`, `source`,
+    `untyped`, `since` and `count`: alert on it as on `sync.kind.unread`;
+  - sync state, under `unread_kinds` by `<workspace>|<source>`, as `held`.
+  The types it holds for that alone get no `sync.kind.unread` line of their
+  own. A hold that lasts holds every Azure deletion for as long as it lasts:
+  what was deleted in Azure stays in Ardoq, saying it was not read, and its
+  grace period starts only at the first read that names a type for every
+  resource. To find the rows, run the connector's Resource Graph query
+  (`Resources | project id, name, type, kind, location, resourceGroup, tags,
+  properties, zones`) over the subscription as the reader identity and keep
+  those whose `id` and `type` are empty: their `name` and `resourceGroup` say
+  which resources they are. Have the cause fixed, or move those resources
+  out of the subscription the reader reads; the next run that lists a type
+  for everything clears the hold and the state, and marking resumes. Accepting
+  orphans does not end a hold.
 - **Two components with one identity key.** `ardoq.identity.key_conflict`
   (`keys`, `components`) says that more than one component of an identity
   source carries the same `Identity key:` line in a workspace, usually because

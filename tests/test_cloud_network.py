@@ -748,6 +748,15 @@ class StatedWholeTest(unittest.TestCase):
         self.assertEqual(model.cut_types, {"x/subnets"})
         self.assertEqual(self.finished(model), ())
 
+    def test_children_a_network_holds_and_the_tree_lacks_name_their_type(self) -> None:
+        said = {"kind": names.KIND_NETWORK, "children_cut": True, "children_types": ["x/subnets"]}
+        model = self.model(said)
+        self.assertEqual(model.cut_types, {"x/subnets"})
+        self.assertEqual(self.finished(model), ())
+        # Said only of a network that lacks some: a type alone cuts nothing.
+        model = self.model({"kind": names.KIND_NETWORK, "children_types": ["x/subnets"]})
+        self.assertEqual(model.cut_types, frozenset())
+
 
 class ChildrenTest(unittest.TestCase):
     """A subnet an Azure network holds in its own document becomes a node."""

@@ -2,7 +2,7 @@
 each environment's components can carry."""
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.sync.mapper import ArdoqModelMapper
@@ -24,7 +24,11 @@ class CrossWorkspaceLink:
 class LinkSet:
     """The links of one reference type between two workspaces. ``known_unresolved``
     names declarations the caller could not turn into links; ``target_template``
-    and ``target_owners`` narrow the references the set speaks for."""
+    and ``target_owners`` narrow the references the set speaks for.
+    ``kept_target_types`` names, by owner, the resource types the owner could
+    not list this run: a reference to one of its components of such a type is
+    kept whatever the links say, as the component is. The type is matched in
+    any case for an owner ``case_folded_owners`` names, as it is otherwise."""
 
     links: List[CrossWorkspaceLink]
     reference_type: int
@@ -32,6 +36,10 @@ class LinkSet:
     target_template: Optional[ResourceNode] = None
     known_unresolved: Sequence[str] = ()
     target_owners: Optional[Sequence[str]] = None
+    kept_target_types: Mapping[str, Collection[str]] = field(
+        default_factory=dict[str, Collection[str]]
+    )
+    case_folded_owners: Collection[str] = ()
 
 
 # A target workspace and the link sets that reach it.

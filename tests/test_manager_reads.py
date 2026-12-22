@@ -394,6 +394,20 @@ class TestOrphanMarkWiring(ConfigSandbox):
             "ws-aws|AWS", as_mock(mgr.store.save_state).call_args.args[0]["aligner_withheld"]
         )
 
+    def test_a_run_that_holds_every_type_keeps_what_the_breaker_held_back(self):
+        held = {"ws-aws|AWS": {"names": ["A"], "at": "2026-11-01"}}
+        self.source.untyped_resources = 1
+        mgr = bare_manager([self.source], FakeFlags())
+        as_mock(mgr.store.load_state).return_value = {"aligner_withheld": dict(held)}
+        with patch("ardoq_sync.sync.manager_trees.ModelAligner") as aligner_cls:
+            aligner_cls.return_value.align_workspace.return_value = {}
+            aligner_cls.return_value.last_withheld = []
+            aligner_cls.return_value.last_spared_kinds = {}
+            mgr.run()
+        call = aligner_cls.return_value.align_workspace.call_args
+        self.assertIs(call.kwargs["every_type_unread"], True)
+        self.assertEqual(as_mock(mgr.store.save_state).call_args.args[0]["aligner_withheld"], held)
+
     def test_outside_a_sync_run_orphans_are_only_logged(self):
         mgr = bare_manager([self.source])
         with patch("ardoq_sync.sync.manager_trees.ModelAligner") as aligner_cls:

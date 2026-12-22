@@ -49,7 +49,12 @@ that could not tell what is gone does not leave it spared for good
 
 The state, by ``<workspace>|<source>``, is what an operator reads to see which
 kinds are not being read, since when, whether each is carried, spared or held
-back, and how many components that is, as the deletion breaker's is.
+back, and how many components that is, as the deletion breaker's is. A source
+that read something it could name no type for holds every type it has for
+unread (``sync/manager_tree_gaps.py``); its state then also says so once, with
+how many such resources the read held and since when it has held one
+(``note_held``), and the kinds it names for that reason alone are said there
+and not one by one.
 """
 
 import dataclasses
@@ -96,6 +101,15 @@ ABSENT = "absent"
 # listed the kind whole, while it was unread under another.
 LISTED_GONE = "listed_gone"
 _RUN_KEYS = (UNREAD_SINCE, STATE, COUNT, LISTED_GONE)
+# On a source's entry while its reads hold something of no type: how many such
+# resources the last read held, since when a read has held one, the kinds held
+# unread for that alone, and how many components of those the read lacks are kept.
+# And whether the source names its types in no set case, so that those kinds
+# are matched whatever their case.
+HELD = "held"
+SINCE = "since"
+UNTYPED = "untyped"
+FOLDED = "folded"
 # On a carried node: the day its kind was last read. No Ardoq field has this
 # name, so it is not pushed; Bronze and the canonical model keep it with the record.
 NOT_READ_SINCE_FIELD = "not_read_since"
@@ -185,6 +199,41 @@ def kinds_of(value: object) -> FrozenSet[str]:
         return frozenset()
     items = cast(Collection[object], value)
     return frozenset(item for item in items if isinstance(item, str) and item)
+
+
+def folds_case(connector: object) -> bool:
+    """Whether ``connector`` says its source names a resource type in no set
+    case (``case_insensitive_types``), as Resource Graph does: two types that
+    differ in case alone are then one type. For any other source they are two."""
+    return getattr(connector, "case_insensitive_types", False) is True
+
+
+def _key(kind: str, fold: bool) -> str:
+    return kind.casefold() if fold else kind
+
+
+def folded_kinds(kinds: Collection[str], fold: bool = False) -> Dict[str, str]:
+    """By the form ``kind_among`` looks a kind up by, the kind of ``kinds``
+    that stands for it. With ``fold``, the form is case-folded and stands for
+    every kind of that form: the last of them in sorted order, whatever order
+    they come in. Without, each kind stands for itself alone."""
+    return {_key(kind, fold): kind for kind in sorted(kinds)}
+
+
+def kind_among(kinds: Mapping[str, str], kind: object, fold: bool = False) -> Optional[str]:
+    """The kind ``kinds``, as ``folded_kinds`` gives it with the same ``fold``,
+    has for ``kind``, whatever its case with ``fold``; None when it has none or
+    ``kind`` is no text."""
+    return kinds.get(_key(kind, fold)) if isinstance(kind, str) else None
+
+
+def _held_as(found: Mapping[str, Any], kind: str, fold: bool) -> str:
+    """The key ``found`` holds ``kind`` under: itself, or with ``fold`` the
+    first of those in another case, or ``kind`` when it holds none."""
+    if kind in found or not fold:
+        return kind
+    folded = kind.casefold()
+    return next((held for held in sorted(found) if held.casefold() == folded), kind)
 
 
 # By resource type, the ids of the root nodes under which it is unread; a type
@@ -600,6 +649,7 @@ def carry_forward(
     store: KindStore,
     hidden: bool = False,
     gone: Optional[Mapping[str, Collection[str]]] = None,
+    fold: bool = False,
 ) -> Carry:
     """The nodes last read of each kind in ``unread`` that the tree lacks, each
     saying since when it was not read, for the caller to add to the tree: a
@@ -610,19 +660,24 @@ def carry_forward(
     be used is named in the result's ``lost``. A kind ``gone`` names is
     unread under some roots alone: a node of it whose name ``gone`` holds
     stood under a root that listed the kind whole and is not carried
-    (``listed_whole``); every other is, as the aligner spares it."""
+    (``listed_whole``); every other is, as the aligner spares it.
+
+    With ``fold`` (``folds_case``), kinds that differ in case alone are one
+    kind: its state stays under the case it was first kept in, and ``lost``
+    names it as ``folded_kinds`` does."""
     kinds = _kinds(entry)
     held: Set[str] = {node.id for node in nodes}
     result = Carry()
     waiting: List[Tuple[ResourceNode, str]] = []
-    for kind in sorted(unread):
-        known: object = kinds.get(kind)
+    for kind in sorted(folded_kinds(unread, fold).values()):
+        kept_as = _held_as(kinds, kind, fold)
+        known: object = kinds.get(kept_as)
         state: Dict[str, Any] = known if is_json_object(known) else {}
-        kinds[kind] = state
+        kinds[kept_as] = state
         if not isinstance(state.get(UNREAD_SINCE), str):
             state[UNREAD_SINCE] = now.isoformat()
         last_read = _day(state.get(LAST_READ))
-        restored = _load(state, file_name(key, kind), kind, store, hidden)
+        restored = _load(state, file_name(key, kept_as), kept_as, store, hidden)
         state[COUNT] = 0
         if restored is None:
             state[STATE] = ABSENT
@@ -661,14 +716,16 @@ def settle(
     optional: Collection[str],
     unread: Collection[str],
     store: KindStore,
+    fold: bool = False,
 ) -> None:
     """Forgets what no longer holds: a kind that was listed this run is unread no
     more, whether or not it is optional, and a kind that is neither optional nor
-    unread is dropped with its file."""
+    unread, in any case with ``fold``, is dropped with its file."""
     kinds = _kinds(entry)
+    folded = folded_kinds(unread, fold)
     for kind in sorted(kinds):
         state: object = kinds[kind]
-        if kind in unread and is_json_object(state):
+        if kind_among(folded, kind, fold) is not None and is_json_object(state):
             continue
         if kind in optional and is_json_object(state):
             for name in _RUN_KEYS:
@@ -700,10 +757,21 @@ def _delete(store: KindStore, name: str) -> None:
         return
 
 
-def record_outcome(entry: Dict[str, Any], kind: str, state: str, count: int) -> None:
-    """Says on ``entry`` what became of the unread ``kind`` this run."""
-    held: object = _kinds(entry).get(kind)
-    if is_json_object(held):
+def state_of(entry: object, kind: str, fold: bool = False) -> Optional[Dict[str, Any]]:
+    """What ``entry`` holds of ``kind``, with ``fold`` in whatever case it was
+    kept; None when it holds nothing of it."""
+    kinds: object = entry.get(KINDS) if is_json_object(entry) else None
+    held: object = kinds.get(_held_as(kinds, kind, fold)) if is_json_object(kinds) else None
+    return held if is_json_object(held) else None
+
+
+def record_outcome(
+    entry: Dict[str, Any], kind: str, state: str, count: int, fold: bool = False
+) -> None:
+    """Says on ``entry`` what became of the unread ``kind`` this run, kept
+    under that kind, with ``fold`` in whatever case."""
+    held = state_of(entry, kind, fold)
+    if held is not None:
         held[STATE], held[COUNT] = state, count
 
 
@@ -712,12 +780,18 @@ def lost_records(
     lost: Mapping[str, str],
     gone: Optional[Mapping[str, Collection[str]]] = None,
     found: Optional[FoundGone] = None,
+    read: Collection[str] = (),
+    fold: bool = False,
 ) -> Tuple[List[Dict[str, Any]], Set[str]]:
     """What Bronze last held of the kinds in ``lost``, for the caller to keep in
     this run's Bronze copy and canonical records, each record saying it was not
     read; and the kinds whose records cannot be kept, because one holds a value
     Bronze replaced, so it is no longer what the source said. ``previous`` is the
-    source's last Bronze copy, or anything else when there is none.
+    source's last Bronze copy, or anything else when there is none. With
+    ``fold``, a record is of a lost kind whatever the case of its type, and the
+    kinds are named as ``lost`` names them. A record whose id is in ``read``,
+    the ids of this run's records, is of no account: this run's read of it
+    stands.
 
     A kind ``gone`` names is unread under some roots alone: a record of it whose
     name ``gone`` holds stood under a root that listed the kind whole and this
@@ -731,14 +805,19 @@ def lost_records(
     Bronze then keeps every component the aligner spares in Ardoq. A record
     kept as found gone never reaches the canonical model (``is_found_gone``),
     so a value Bronze replaced in one holds nothing back."""
-    kept: List[Dict[str, Any]] = []
+    kept: List[Tuple[str, Dict[str, Any]]] = []
     altered: Set[str] = set()
     parents = _parents(previous) if found is not None else {}
+    folded = folded_kinds(lost, fold)
     for record in previous if is_json_array(previous) else ():
         if not is_json_object(record):
             continue
         kind: object = record.get("resource_type")
-        if not isinstance(kind, str) or kind not in lost:
+        stated = kind if isinstance(kind, str) and kind in lost else kind_among(folded, kind, fold)
+        if not isinstance(kind, str) or stated is None:
+            continue
+        identifier: object = record.get("id")
+        if isinstance(identifier, str) and identifier in read:
             continue
         name: object = record.get("name")
         placed = gone is not None and kind in gone and name in gone[kind]
@@ -751,25 +830,25 @@ def lost_records(
             ):
                 continue
             elif name in found.kept.get(kind, ()) or (placed and found.anew):
-                kept.append(_as_found_gone(record, found.day))
+                kept.append((stated, _as_found_gone(record, found.day)))
                 continue
             elif placed:
                 continue
         if REDACTED in json.dumps(record, default=str):
-            altered.add(kind)
+            altered.add(stated)
             continue
         copy: Dict[str, Any] = json.loads(json.dumps(record, default=str))
         extra: object = copy.get("extra_fields")
         fields: Dict[str, Any] = extra if is_json_object(extra) else {}
         fields.pop(FOUND_GONE_FIELD, None)
-        day = lost[kind] or UNKNOWN_DAY
+        day = lost[stated] or UNKNOWN_DAY
         fields.setdefault(NOT_READ_SINCE_FIELD, day)
         copy["extra_fields"] = fields
         copy["description"] = marked_description(
             copy.get("description"), not_read_line(str(fields[NOT_READ_SINCE_FIELD]))
         )
-        kept.append(copy)
-    return [record for record in kept if record.get("resource_type") not in altered], altered
+        kept.append((stated, copy))
+    return [record for stated, record in kept if stated not in altered], altered
 
 
 def _as_found_gone(record: Mapping[str, Any], day: str) -> Dict[str, Any]:
@@ -780,6 +859,69 @@ def _as_found_gone(record: Mapping[str, Any], day: str) -> Dict[str, Any]:
     fields.setdefault(FOUND_GONE_FIELD, day)
     copy["extra_fields"] = fields
     return copy
+
+
+def note_held(
+    entry: Dict[str, Any], untyped: int, kinds: Collection[str], now: datetime, fold: bool = False
+) -> None:
+    """Says on ``entry`` that this run's read held ``untyped`` resources it
+    could name no type for, so ``kinds`` are unread for that alone, in any
+    case with ``fold`` (``folds_case``); since when is kept from the run that
+    began it."""
+    held: object = entry.get(HELD)
+    since: object = held.get(SINCE) if is_json_object(held) else None
+    entry[HELD] = {
+        SINCE: since if isinstance(since, str) else now.isoformat(),
+        UNTYPED: untyped,
+        KINDS: sorted(kinds),
+        FOLDED: fold,
+        COUNT: 0,
+    }
+
+
+def held_only(entry: object, kind: str) -> bool:
+    """Whether ``entry`` holds ``kind`` unread only because its source read
+    something it could name no type for: in any case when ``note_held`` was
+    told the source names its types so, and as it is otherwise."""
+    held: object = entry.get(HELD) if is_json_object(entry) else None
+    kinds: object = held.get(KINDS) if is_json_object(held) else None
+    found = [item for item in kinds if isinstance(item, str)] if is_json_array(kinds) else []
+    fold = is_json_object(held) and held.get(FOLDED) is True
+    return kind_among(folded_kinds(found, fold), kind, fold) is not None
+
+
+def record_held(entry: object, count: int) -> None:
+    """Says on ``entry`` how many components of the kinds it holds unread for
+    a read of something of no type alone are kept this run."""
+    held: object = entry.get(HELD) if is_json_object(entry) else None
+    if is_json_object(held):
+        held[COUNT] = count
+
+
+def held_rows(unread_state: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    """Every source the state says read something it could name no type for,
+    for the run's summary: the workspace, the source, how many such resources
+    the last read held, since when a read has held one, and how many
+    components the read lacks are kept for it."""
+    rows: List[Dict[str, Any]] = []
+    for key in sorted(unread_state):
+        entry: object = unread_state[key]
+        held: object = entry.get(HELD) if is_json_object(entry) else None
+        if not is_json_object(held) or not isinstance(held.get(SINCE), str):
+            continue
+        workspace, _, source = str(key).partition("|")
+        untyped: object = held.get(UNTYPED)
+        count: object = held.get(COUNT)
+        rows.append(
+            {
+                "workspace_id": workspace,
+                "source": source,
+                "untyped": untyped if type(untyped) is int else 0,
+                "since": held[SINCE],
+                "count": count if type(count) is int else 0,
+            }
+        )
+    return rows
 
 
 def unread_summary(entry: Mapping[str, Any]) -> Dict[str, str]:
@@ -796,7 +938,8 @@ def unread_summary(entry: Mapping[str, Any]) -> Dict[str, str]:
 def unread_rows(unread_state: Mapping[str, Any]) -> List[Dict[str, Any]]:
     """Every unread kind the state names, for the run's summary: the workspace,
     the source, the kind, since when it is unread, the day it was last read,
-    what became of it and how many components that is."""
+    what became of it and how many components that is. A kind unread only for
+    a read of something of no type is said in ``held_rows`` instead."""
     rows: List[Dict[str, Any]] = []
     for key in sorted(unread_state):
         entry: object = unread_state[key]
@@ -805,6 +948,8 @@ def unread_rows(unread_state: Mapping[str, Any]) -> List[Dict[str, Any]]:
         workspace, _, source = str(key).partition("|")
         for kind in sorted(kinds):
             state: object = kinds[kind]
+            if held_only(entry, kind):
+                continue
             since: object = state.get(UNREAD_SINCE) if is_json_object(state) else None
             if not is_json_object(state) or not isinstance(since, str):
                 continue

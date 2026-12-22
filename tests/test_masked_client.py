@@ -11,7 +11,7 @@ import logging
 import unittest
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 from unittest.mock import patch
 
 import requests
@@ -21,6 +21,7 @@ from _testsupport import ConfigSandbox, FakeFlags, as_mock, make_node
 from test_manager import StubConnector, bare_manager
 
 from ardoq_sync.config import Config
+from ardoq_sync.masking.classification import Classification
 from ardoq_sync.masking.names import NamesInText, base_names
 from ardoq_sync.masking.policy import (
     KEY_FINGERPRINT_STATE,
@@ -40,7 +41,13 @@ from ardoq_sync.masking.policy import (
     recorded_states,
     state_changes,
 )
-from ardoq_sync.masking.pseudonyms import KEY_SETTING, NAME_PREFIX, Pseudonymizer
+from ardoq_sync.masking.pseudonyms import (
+    KEY_SETTING,
+    KIND_NAME,
+    KIND_TEXT,
+    NAME_PREFIX,
+    Pseudonymizer,
+)
 from ardoq_sync.models import ResourceNode, source_qualified_names
 from ardoq_sync.sync.aligner import ModelAligner
 from ardoq_sync.sync.catalog_ops import delete_operations, upsert_operations
@@ -1146,11 +1153,14 @@ class Deployment(ThreeEnvironments):
         full_run: bool = True,
         source: str = "AWS",
         whole: bool = False,
+        **unread: Any,
     ) -> Dict[str, str]:
         """One run: the states read, the tree aligned, the states settled.
         ``state`` is the sync state the runs share, which here holds the
         record of the names of the masked trees too; ``marks`` the orphan
-        marks. A ``whole`` run dates what left."""
+        marks. A ``whole`` run dates what left. ``unread`` is what the run
+        says it did not read, as the aligner is told it; the aligner is kept
+        in ``self.aligner``."""
         multi = self.multi(flags)
         kept = state if state is not None else {}
         kept[MASKING_STATE_KEY] = multi.masking_states(kept.get(MASKING_STATE_KEY))
@@ -1161,8 +1171,9 @@ class Deployment(ThreeEnvironments):
             kept[DEPARTED_STATE_KEY] = self.departed = json.loads(json.dumps(record))
 
         multi.read_departed_names(kept.get(DEPARTED_STATE_KEY, self.departed), today, save)
-        updated = ModelAligner(multi).align_workspace(
-            WS, nodes, source=source, marks=marks, now=self.NOW + timedelta(days=days)
+        self.aligner = ModelAligner(multi)
+        updated = self.aligner.align_workspace(
+            WS, nodes, source=source, marks=marks, now=self.NOW + timedelta(days=days), **unread
         )
         kept[MASKING_STATE_KEY] = multi.settled_masking_states(full_run)
         multi.keep_departed_names(full_run and whole)
@@ -1188,6 +1199,33 @@ class TestAMaskedPrimary(Deployment):
         sent = self.sent(DEV)
         for real in ("Payments Account", "vm-prod-01", OWNER):
             self.assertNotIn(real, sent)
+
+    def test_a_name_its_type_now_reads_as_text_keeps_the_pseudonym_it_is_held_under(
+        self,
+    ) -> None:
+        # A type the classification file came to read as text (ADR 0062): the
+        # component pushed before is found under its whole pseudonym and keeps
+        # it, and nothing is pushed twice; a component pushed anew reads as text.
+        self.deploy(DEV)
+        classified = Classification.name_kind
+
+        def hosts_as(kind: str) -> Callable[[Classification, str, str], str]:
+            def name_kind(known: Classification, source: str, resource_type: str) -> str:
+                if resource_type == "Instance":
+                    return kind
+                return classified(known, source, resource_type)
+
+            return name_kind
+
+        with patch.object(Classification, "name_kind", hosts_as(KIND_NAME)):
+            marks = self.run_once(MASKING_ON, fleet(7), {})
+        held, ids = sorted(self.held(DEV)), self.ids(DEV)
+        self.assertIn(self.pseudonyms[DEV].name("vm-prod-01"), held)
+        with patch.object(Classification, "name_kind", hosts_as(KIND_TEXT)):
+            marks = self.run_once(MASKING_ON, fleet(), marks)
+        self.assertEqual(marks, {})
+        self.assertEqual(sorted(self.held(DEV)), sorted([*held, "vm-prod-08"]))
+        self.assertEqual((len(self.ids(DEV)), set(ids) - set(self.ids(DEV))), (len(ids) + 1, set()))
 
     def test_a_component_the_model_drops_is_marked_and_deleted_under_its_pseudonym(self) -> None:
         self.deploy(DEV)
@@ -1304,6 +1342,136 @@ class TestAMaskedPrimary(Deployment):
         self.assertEqual(len(self.held(DEV)), 8)
 
 
+class TestAMaskedPrimaryAfterARunThatDidNotReadAll(Deployment):
+    """A run that could not list a kind, or held every kind back because it
+    read something it could not type, keeps what it lacks of it in a masked
+    environment as in any other: the component is found under its pseudonym,
+    and one known to have stood in a tree that listed its kind whole is
+    found gone, and said gone, by the name the tree knows."""
+
+    def test_a_kind_that_was_not_read_keeps_its_components_under_their_pseudonyms(
+        self,
+    ) -> None:
+        self.deploy(DEV)
+        gone = self.pseudonyms[DEV].name("vm-prod-08")
+        cases: Tuple[Tuple[Dict[str, Any], str], ...] = (
+            ({"unread_types": ["Instance"]}, "Instance"),
+            # A source that names its types in no set case, naming it otherwise.
+            ({"unread_types": ["INSTANCE"], "case_insensitive_types": True}, "INSTANCE"),
+            # Held back: something it read had no type.
+            ({"every_type_unread": True}, "Instance"),
+        )
+        for unread, counted in cases:
+            with self.subTest(unread=unread):
+                marks = self.run_once(MASKING_ON, fleet(), {})
+                for days in (0, GC_STALE_DAYS_LIMIT):
+                    marks = self.run_once(MASKING_ON, fleet(7), marks, days=days, **unread)
+                    self.assertEqual(marks, {})
+                    self.assertEqual(self.aligner.last_spared, [gone])
+                    self.assertEqual(self.aligner.last_spared_kinds, {counted: 1})
+                    self.assertIn(gone, self.held(DEV))
+                self.assertNotIn("vm-prod-08", self.sent(DEV))
+
+    def test_one_a_tree_listed_whole_is_said_gone_by_its_name_in_any_case(self) -> None:
+        self.deploy(DEV)
+        gone = self.pseudonyms[DEV].name("vm-prod-08")
+        for stated, fold in (("Instance", False), ("INSTANCE", True)):
+            unread: Dict[str, Any] = {
+                "unread_types": [stated],
+                "case_insensitive_types": fold,
+                "listed_whole": {stated: ["vm-prod-08"]},
+            }
+            with self.subTest(stated=stated):
+                marks = self.run_once(MASKING_ON, fleet(), {})
+                marks = self.run_once(MASKING_ON, fleet(7), marks, **unread)
+                self.assertEqual(self.aligner.last_listed_gone, {stated: ["vm-prod-08"]})
+                self.assertEqual((self.aligner.last_spared, list(marks)), ([], [gone]))
+                marks = self.run_once(
+                    MASKING_ON, fleet(7), marks, days=GC_STALE_DAYS_LIMIT, **unread
+                )
+                self.assertNotIn(gone, self.held(DEV))
+                # Deleted under its pseudonym, and said deleted by its name.
+                self.assertEqual(self.aligner.last_deleted, {"Instance": ["vm-prod-08"]})
+                self.assertNotIn("vm-prod-08", self.sent(DEV))
+
+    def test_a_hold_keeps_the_mark_of_a_name_still_missing_and_drops_one_held_again(
+        self,
+    ) -> None:
+        # A run held back judges nothing gone, so a mark it already holds keeps
+        # its day; a name the tree holds again is no longer missing, as the
+        # workspace holds it, under its pseudonym.
+        self.deploy(DEV)
+        gone = self.pseudonyms[DEV].name("vm-prod-08")
+        held: Dict[str, Any] = {"every_type_unread": True}
+        marks = self.run_once(MASKING_ON, fleet(), {})
+        marks = self.run_once(MASKING_ON, fleet(7), marks, days=1)
+        self.assertEqual(list(marks), [gone])
+        since = marks[gone]
+        marks = self.run_once(MASKING_ON, fleet(7), marks, days=GC_STALE_DAYS_LIMIT + 3, **held)
+        self.assertEqual(marks, {gone: since})
+        self.assertIn(gone, self.held(DEV))
+        marks = self.run_once(MASKING_ON, fleet(), marks, days=GC_STALE_DAYS_LIMIT + 4, **held)
+        self.assertEqual(marks, {})
+        # Missing again, it is marked anew, not deleted on the old mark's day.
+        marks = self.run_once(MASKING_ON, fleet(7), marks, days=GC_STALE_DAYS_LIMIT + 5)
+        self.assertEqual((list(marks), self.aligner.last_deleted), ([gone], {}))
+        self.assertIn(gone, self.held(DEV))
+
+    def test_a_channel_named_after_its_masked_broker_is_found_gone(self) -> None:
+        # A queue is named after its namespace, whose name is masked whole, so
+        # the name it is held under holds the namespace's pseudonym: only the
+        # mark its component carries says whose it is.
+        self.deploy(DEV)
+        named = f"{NAMESPACE}/queues/q-08"
+        held_as = f"{self.pseudonyms[DEV].name(NAMESPACE)}/queues/q-08"
+        unread: Dict[str, Any] = {
+            "source": "Azure",
+            "unread_types": [QUEUE],
+            "listed_whole": {QUEUE: [named]},
+        }
+        marks = self.run_once(MASKING_ON, service_bus(), {}, source="Azure")
+        self.assertIn(held_as, self.held(DEV))
+        marks = self.run_once(MASKING_ON, service_bus(7), marks, **unread)
+        self.assertEqual(self.aligner.last_listed_gone, {QUEUE: [named]})
+        self.assertEqual((self.aligner.last_spared, list(marks)), ([], [held_as]))
+        marks = self.run_once(MASKING_ON, service_bus(7), marks, days=GC_STALE_DAYS_LIMIT, **unread)
+        self.assertNotIn(held_as, self.held(DEV))
+        self.assertEqual(self.aligner.last_deleted, {QUEUE: [named]})
+        self.assertNotIn(NAMESPACE, self.sent(DEV))
+
+
+NAMESPACE = "ns-bus"
+QUEUE = "microsoft.servicebus/namespaces/queues"
+
+
+def service_bus(queues: int = 8) -> List[ResourceNode]:
+    """A Service Bus namespace, a broker's host name and masked whole, and its
+    queues, each named after it and read as named (ADR 0062)."""
+    nodes = [
+        make_node("sub", "Payments Subscription", source="Azure", resource_type="Subscription"),
+        make_node(
+            "ns",
+            NAMESPACE,
+            depth=1,
+            source="Azure",
+            parent_id="sub",
+            resource_type="microsoft.servicebus/namespaces",
+        ),
+    ]
+    nodes.extend(
+        make_node(
+            f"ns/queues/q-{number:02d}",
+            f"{NAMESPACE}/queues/q-{number:02d}",
+            depth=2,
+            source="Azure",
+            parent_id="ns",
+            resource_type=QUEUE,
+        )
+        for number in range(1, queues + 1)
+    )
+    return nodes
+
+
 ACE = "IBM_ACE"
 SERVER = "ACEQA02"
 BILLING = f"Billing ({SERVER})"
@@ -1365,6 +1533,23 @@ class TestANameKeptAsTextInItsTree(Deployment):
                 if line.startswith(TREE_MARK_LABEL):
                     found[line] = str(component["_id"])
         return found
+
+    def test_the_name_a_run_pushed_is_one_it_is_held_under_without_its_mark(self) -> None:
+        # Nothing outside the tree gives the server's pseudonym inside the
+        # name, so a component whose mark a person cut from its description is
+        # found, in the run that pushed it, by the name it was pushed as.
+        multi = self.push(MASKING_ON, integration())
+        held_as = f"{self.server}/orders"
+        for component in self.servers[DEV].components_in(WS):
+            lines = str(component.get("description") or "").splitlines()
+            component["description"] = "\n".join(
+                line for line in lines if not line.startswith(TREE_MARK_LABEL)
+            )
+        self.assertEqual(self.ids_by_mark(), {})
+        self.assertIn(held_as, self.masked_client(multi, DEV).stored_names([ORDERS], WS))
+        # A run that did not push it has its mark alone to find it by.
+        later = self.masked_client(self.multi(MASKING_ON), DEV)
+        self.assertNotIn(held_as, later.stored_names([ORDERS], WS))
 
     def test_each_is_sent_with_the_pseudonym_of_the_name_inside_it(self) -> None:
         self.run_tree(MASKING_ON, integration(), {})

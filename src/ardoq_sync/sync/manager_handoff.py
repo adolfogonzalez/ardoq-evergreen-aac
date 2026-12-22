@@ -9,6 +9,7 @@ from typing import (
     Callable,
     Collection,
     Dict,
+    FrozenSet,
     Iterable,
     List,
     Mapping,
@@ -152,6 +153,9 @@ class SyncRunState:
         # A source with no entry was not evaluated; one with an empty list has no
         # matches left, which is what removes its last links.
         self.threat_matches: Dict[str, List[ThreatMatch]] = {}
+        # By source in threat_matches, the resource types it could not list this
+        # run: its components of those types keep their threat links.
+        self.threat_unread: Dict[str, FrozenSet[str]] = {}
         # How complete the nodes of each source whose tree this run pushed were, and
         # the cross-workspace link declarations the run could not resolve.
         self.node_quality: Dict[str, SourceQuality] = {}

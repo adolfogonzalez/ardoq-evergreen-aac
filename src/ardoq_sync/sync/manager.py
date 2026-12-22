@@ -776,6 +776,7 @@ class SyncManager:
         """Drops the trees this run pushed and the indexes built from them."""
         self.state.pushed_trees = {}
         self.state.threat_matches = {}
+        self.state.threat_unread = {}
         self.state.runtime_index = RuntimeResourceIndex()
         self.state.runtime_bindings = None
 

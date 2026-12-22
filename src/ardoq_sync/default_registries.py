@@ -85,6 +85,12 @@ from ardoq_sync.gcp_identity_attributes import (
 )
 from ardoq_sync.identity_attributes import PRODUCT_IDENTITY, SHARED_IDENTITY_FIELDS
 from ardoq_sync.kubernetes_attributes import KUBERNETES_ATTRIBUTE_FIELDS, PRODUCT_KUBERNETES
+from ardoq_sync.messaging.model import (
+    MESSAGING_COMPONENT_TYPES,
+    MESSAGING_PRODUCT,
+    MESSAGING_REGISTRY,
+    MESSAGING_TYPES,
+)
 from ardoq_sync.oci_identity_attributes import (
     OCI_IDENTITY_ATTRIBUTE_FIELDS,
     OCI_IDENTITY_TYPE_NAMES,
@@ -336,6 +342,9 @@ DEFAULT_TYPE_REGISTRY: Dict[str, str] = {
     # What the network model says a cloud resource is (ADR 0060).
     **NETWORK_TYPES,
     **SCORECARD_TYPES,
+    # A cloud's messaging resources, while their flag is on (ADR 0062); the
+    # sync withholds these while it is off (ardoq_sync.sync.gated_defaults).
+    **MESSAGING_TYPES,
 }
 
 # The IriusRisk knowledge base was mapped under the project source before it had a
@@ -601,6 +610,8 @@ PRODUCT_DATA = DATA_PRODUCT
 # And the name normalisation and vendor profile (ADR 0059).
 # And the network model of the four clouds (ADR 0060).
 PRODUCT_NETWORK = NETWORK_PRODUCT
+# And the internals of cloud messaging (ADR 0062).
+PRODUCT_MESSAGING = MESSAGING_PRODUCT
 SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     PRODUCT_HAM,
     PRODUCT_SAM,
@@ -620,6 +631,7 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     PRODUCT_OCI_IDENTITY,
     PRODUCT_NAMES,
     PRODUCT_NETWORK,
+    PRODUCT_MESSAGING,
 )
 
 _HAM_ATTRIBUTES: Dict[str, str] = {
@@ -735,6 +747,7 @@ PRODUCT_ATTRIBUTES: Mapping[str, Tuple[str, ...]] = {
     **{name: (PRODUCT_NAMES,) for name in ENTRIO_ATTRIBUTE_FIELDS},
     **{name: (PRODUCT_OCI_IDENTITY,) for name in OCI_IDENTITY_ATTRIBUTE_FIELDS},
     **{name: (PRODUCT_NETWORK,) for name in NETWORK_ATTRIBUTES},
+    **{name: (PRODUCT_MESSAGING,) for name in MESSAGING_REGISTRY},
 }
 # The component types only a product's records take.
 PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
@@ -757,6 +770,7 @@ PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
     PRODUCT_OCI_IDENTITY: OCI_IDENTITY_TYPE_NAMES,
     PRODUCT_NAMES: NAME_TYPE_NAMES,
     PRODUCT_NETWORK: NETWORK_COMPONENT_TYPES,
+    PRODUCT_MESSAGING: MESSAGING_COMPONENT_TYPES,
 }
 # The attributes only one source carries, where that source is switched on as a
 # product: with it off, no workspace needs their fields.
@@ -886,6 +900,7 @@ DEFAULT_ATTRIBUTE_REGISTRY: Dict[str, str] = {
     **KUBERNETES_ATTRIBUTE_FIELDS,
     **VMWARE_PROPERTY_FIELDS,
     **ENTRIO_ATTRIBUTE_FIELDS,
+    **MESSAGING_REGISTRY,
 }
 
 # Source attributes that mean one thing under two names, so may share a field.

@@ -791,6 +791,7 @@ from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.setting_parsers import ReferenceType
 from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_CLOUD_NETWORK_MODEL,
+    FF_FEATURE_MESSAGING_INTERNALS,
     FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_SITE_ROTATION_ATTESTATION,
 )
@@ -827,6 +828,15 @@ class SourceConnector(ABC):
         # was refused). A component of one of them that the tree lacks is not
         # gone: it is neither marked as an orphan nor deleted.
         self.unread_resource_types: FrozenSet[str] = frozenset()
+        # How many resources the latest tree read that the source named no type
+        # for. With any, the type of what the tree lacks cannot be told, so the
+        # run takes every type the source holds anywhere for unread, and nothing
+        # of the source is marked, deleted or removed (sync/manager_tree_gaps.py).
+        self.untyped_resources = 0
+        # Whether the source names a resource type in no set case, so that two
+        # types that differ in case alone are one type wherever a type it could
+        # not list is matched (sync/unread_kinds.py). For any other, two.
+        self.case_insensitive_types = False
         # The resource types whose listing is optional: the run keeps the last
         # whole read of each, and carries it into the tree, marked as not read,
         # while the listing stays refused (sync/unread_kinds.py).
@@ -915,6 +925,12 @@ class SourceConnector(ABC):
             if all(reference in stated for stated in whole)
         )
 
+    def messaging_on(self) -> bool:
+        """Whether this run reads the internals of messaging services (ADR 0062)."""
+        return self._flags is not None and bool(
+            self._flags.is_enabled(FF_FEATURE_MESSAGING_INTERNALS, default=False)
+        )
+
     @property
     def source_name(self) -> str:
         """Human-readable name for the source (e.g. 'Entrio', 'Azure')."""
@@ -994,11 +1010,20 @@ class SourceConnector(ABC):
         ]
         seen_regions: Dict[str, str] = {}
         skipped = 0
+        # The types of the resources listed without an ID, and how many had no
+        # type either: each is no node, and is not gone.
+        nameless: Set[str] = set()
+        typeless = 0
 
         for resource in data:
             resource_id = resource.get("id")
             if not isinstance(resource_id, str) or not resource_id:
                 skipped += 1
+                kind: object = resource.get("type")
+                if isinstance(kind, str) and kind.strip():
+                    nameless.add(kind)
+                else:
+                    typeless += 1
                 continue
             location = str(resource.get("location") or "global").lower().replace(" ", "-")
             if location not in seen_regions:
@@ -1038,7 +1063,7 @@ class SourceConnector(ABC):
             )
 
         if skipped:
-            self._log.warning("Skipped %d Azure resources without an ID.", skipped)
+            self._warn_nameless(skipped - typeless, nameless, typeless)
         self._log.info("Built resource tree: %d nodes (%d regions).", len(nodes), len(seen_regions))
         return with_findings(
             "azure",

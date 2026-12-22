@@ -1,6 +1,6 @@
 import hashlib
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Collection, Dict, FrozenSet, List, Optional, Sequence, Set
 
 from ardoq_sync.architecture.product_capabilities import (
     CAPABILITIES_FIELD,
@@ -17,6 +17,7 @@ from ardoq_sync.connectors import (
 )
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.cloud_network_azure import azure_network_leaves
+from ardoq_sync.connectors.entra_graph import PagedReader
 from ardoq_sync.connectors.managed_clusters import (
     AZURE_CLUSTER_TYPE,
     CONTROL_PLANE_FIELD,
@@ -24,6 +25,12 @@ from ardoq_sync.connectors.managed_clusters import (
     links_on,
 )
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.messaging.azure_reader import (
+    MESSAGING_RECORD,
+    AzureMessagingReader,
+    listed_types,
+)
+from ardoq_sync.messaging.rules import default_rules as messaging_rules
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.security_findings import readers as findings_readers
 from ardoq_sync.security_findings.attach import FindingsReader, with_findings
@@ -32,7 +39,7 @@ from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import FF_CONNECTOR_AZURE, FF_FEATURE_DATA_ARCHITECTURE
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.optional_imports import optional
-from ardoq_sync.utils.security import sanitize_for_log
+from ardoq_sync.utils.security import create_session_with_retries, sanitize_for_log
 
 ResourceGraphClient = optional("azure.mgmt.resourcegraph", "ResourceGraphClient")
 QueryRequest = optional("azure.mgmt.resourcegraph.models", "QueryRequest")
@@ -61,12 +68,29 @@ DEPTH_REGION = 1
 DEPTH_RESOURCE = 2
 
 SUBSCRIPTION_LABEL_CHARS = 8
+# At most this many types the warning on resources listed without an ID names,
+# each cut to this many characters.
+MAX_NAMED_TYPES = 20
+MAX_TYPE_LOG_CHARS = 120
 # Resource Graph returns at most 1,000 records per response; larger results page
 # by skip token.
 RESOURCE_GRAPH_PAGE_SIZE = 1000
 MAX_RESOURCE_GRAPH_PAGES = 1000
 # ARM IDs exceed the 128-character batch ID limit; node IDs use a digest instead.
 RESOURCE_ID_HASH_LENGTH = 12
+# Where the listings under a messaging namespace are read from (ADR 0062).
+ARM_BASE_URL = "https://management.azure.com"
+
+
+def nameless_types(listed: Collection[str], nodes: Sequence[ResourceNode]) -> FrozenSet[str]:
+    """The types to hold unread for the resources Resource Graph listed without
+    an ID: each type so listed, in every case this read's nodes give it, since
+    Resource Graph does not promise the case of a type. One of no type at all
+    is counted in ``untyped_resources`` instead: the tree stage then holds
+    every type the source holds."""
+    read = {node.resource_type for node in nodes if node.resource_type}
+    folded = {kind.casefold() for kind in listed}
+    return frozenset({*listed, *(kind for kind in read if kind.casefold() in folded)})
 
 
 class AzureConnector(SourceConnector, FindingsReader):
@@ -81,6 +105,9 @@ class AzureConnector(SourceConnector, FindingsReader):
         credential: Any = None,
     ) -> None:
         super().__init__(source_name="Azure", flags=flags, settings=settings)
+        # Resource Graph does not promise the case of a type: two that differ
+        # in case alone are one type.
+        self.case_insensitive_types = True
         self.client = client
         self.subscription_id = subscription_id
         self._credential = credential
@@ -88,6 +115,9 @@ class AzureConnector(SourceConnector, FindingsReader):
         # the tree is built from that read; and whether it was.
         self._subnets: Dict[str, List[Any]] = {}
         self._subnets_spent = False
+        # The messaging kinds the last read could not list (ADR 0062), which
+        # the tree names unread beside what the network model cut.
+        self._messaging_unread: FrozenSet[str] = frozenset()
 
     def close(self) -> None:
         first_error: Optional[BaseException] = None
@@ -140,6 +170,7 @@ class AzureConnector(SourceConnector, FindingsReader):
 
         results: List[Dict[str, Any]] = []
         self._subnets, self._subnets_spent = {}, False
+        self._messaging_unread = frozenset()
         skip_token: Optional[str] = None
         placement = self.placement_on()
         exposure = self.exposure_on()
@@ -188,8 +219,49 @@ class AzureConnector(SourceConnector, FindingsReader):
                 f"{MAX_RESOURCE_GRAPH_PAGES} pages."
             )
 
+        if self.messaging_on():
+            results.extend(self._messaging_children(results))
         self._log.info("Fetched %d Azure resources.", len(results))
         return results
+
+    def _messaging_children(self, results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """What each Event Hubs and Service Bus namespace of ``results`` holds, as
+        records of the same shape; each namespace is told what its own document
+        says (ADR 0062). Read with GET requests to Resource Manager, as the
+        identity the inventory is read with. Without that identity, or when it
+        cannot sign in, nothing inside a namespace is reported and the inventory
+        is as it was."""
+        rules = messaging_rules()
+        if self._credential is None:
+            self._log.warning(
+                "Messaging: no credential to read Resource Manager with; what the "
+                "namespaces hold is not reported."
+            )
+            # What was not listed is not gone: its components are kept.
+            self._messaging_unread = frozenset(listed_types(rules))
+            self.unread_resource_types = self._messaging_unread
+            return []
+        credential = self._credential
+        session = self.session or create_session_with_retries()
+        self.session = session
+        reader = AzureMessagingReader(
+            PagedReader(
+                session,
+                ARM_BASE_URL,
+                lambda: str(credential.get_token(f"{ARM_BASE_URL}/.default").token),
+                self._log,
+                source=self.source_name,
+                required=False,
+            ),
+            rules,
+            self._log,
+        )
+        read = reader.read(results)
+        # A kind that was not listed is not gone: its components are kept.
+        self._messaging_unread = frozenset(read.unread_types)
+        self.unread_resource_types = self._messaging_unread
+        self._log.info("Messaging: %d resources inside Azure namespaces.", len(read.records))
+        return read.records
 
     @staticmethod
     def _extra_fields(resource: Dict[str, Any], resource_id: str) -> Dict[str, Any]:
@@ -218,6 +290,9 @@ class AzureConnector(SourceConnector, FindingsReader):
         held = resource.get(CONTROL_PLANE_FIELD)
         if is_json_object(held) and held:
             extra[CONTROL_PLANE_FIELD] = held
+        said = resource.get(MESSAGING_RECORD)
+        if is_json_object(said):
+            extra.update(said)
         # Only the bounded fields drift reads, not the whole properties document.
         resiliency = select_fields(resource, RESILIENCY_SOURCE_FIELDS["azure"])
         if resiliency:
@@ -252,6 +327,33 @@ class AzureConnector(SourceConnector, FindingsReader):
     def fetch_resource_tree(self) -> List[ResourceNode]:
         return self.resource_tree_from(self.fetch_data())
 
+    def _warn_nameless(self, typed: int, nameless: Collection[str], typeless: int) -> None:
+        """Says how many resources Resource Graph listed without an ID, and names
+        their types, the first ``MAX_NAMED_TYPES`` of them; and apart, how many
+        it listed with no type either."""
+        shown = sorted(nameless)
+        named = ", ".join(
+            sanitize_for_log(kind, MAX_TYPE_LOG_CHARS) for kind in shown[:MAX_NAMED_TYPES]
+        )
+        if len(shown) > MAX_NAMED_TYPES:
+            named = f"{named} and {len(shown) - MAX_NAMED_TYPES} more"
+        if typed:
+            self._log.warning(
+                "Skipped %d Azure resources without an ID; %d resource types are not "
+                "reported as read whole: %s.",
+                typed,
+                len(shown),
+                named,
+            )
+        if typeless:
+            self._log.warning(
+                "Skipped %d Azure resources with neither an ID nor a type: what they are "
+                "cannot be told, so every type the source holds is taken for unread, and "
+                "none of its deletions is made, until a read names a type for every "
+                "resource.",
+                typeless,
+            )
+
     def resource_tree_from(self, data: List[Dict[str, Any]]) -> List[ResourceNode]:
         """
         Builds a three-tier tree from Resource Graph data:
@@ -264,6 +366,7 @@ class AzureConnector(SourceConnector, FindingsReader):
                 "Azure: the subnets held out of this read's records went with the tree "
                 "built from it; read again to build another."
             )
+        self.untyped_resources = 0
         if not data:
             # Nothing is asked of the findings service for an empty tree.
             self.findings_read_failed = False
@@ -285,11 +388,20 @@ class AzureConnector(SourceConnector, FindingsReader):
         ]
         seen_regions: Dict[str, str] = {}
         skipped = 0
+        # The types of the resources listed without an ID, and how many had no
+        # type either: each is no node, and is not gone.
+        nameless: Set[str] = set()
+        typeless = 0
 
         for resource in data:
             resource_id = resource.get("id")
             if not isinstance(resource_id, str) or not resource_id:
                 skipped += 1
+                kind: object = resource.get("type")
+                if isinstance(kind, str) and kind.strip():
+                    nameless.add(kind)
+                else:
+                    typeless += 1
                 continue
             location = str(resource.get("location") or "global").lower().replace(" ", "-")
             if location not in seen_regions:
@@ -339,17 +451,25 @@ class AzureConnector(SourceConnector, FindingsReader):
             )
 
         if skipped:
-            self._log.warning("Skipped %d Azure resources without an ID.", skipped)
+            self._warn_nameless(skipped - typeless, nameless, typeless)
         if exposure.on:
             reached = exposure.finish(nodes, sub_id, self.source_name)
             self._log.info("The internet reaches %d Azure resources.", reached)
+        cut_types: FrozenSet[str] = frozenset()
         if network.on:
             parts = network.finish(nodes, sub_id)
             self.own_network_references()
             # A subnet past the bound of a network's own list is no node of the
-            # tree and is not gone: the aligner spares what Ardoq holds of it.
-            self.unread_resource_types = network.cut_types
+            # tree and is not gone: the aligner spares what Ardoq holds of it,
+            # as it does a messaging kind the read could not list.
+            cut_types = network.cut_types
             self._log.info("The Azure network model holds %d components.", parts)
+        self.unread_resource_types = (
+            cut_types | self._messaging_unread | nameless_types(nameless, nodes)
+        )
+        # What a resource of no type was cannot be told: the tree stage holds
+        # every type the source holds, in this tree, Ardoq or Bronze.
+        self.untyped_resources = typeless
         if self._subnets:
             # Each network's subnets are nodes of the tree now: the read lets them go.
             self._subnets, self._subnets_spent = {}, True
@@ -397,7 +517,12 @@ def _pruned(
     and, with ``network``, its place in the network (ADR 0060)."""
     properties = resource.get("properties")
     if not is_json_object(properties):
-        return resource
+        # A virtual network without its document still says that the
+        # subnets it holds are not in the tree.
+        leaves = (
+            azure_network_leaves(resource.get("type"), resource.get("id"), None) if network else {}
+        )
+        return {**resource, cloud_network.LEAVES: leaves} if leaves else resource
     kept = _KEPT_PROPERTIES | {SECONDARY_LOCATION_PROPERTY} if secondary else _KEPT_PROPERTIES
     pruned = {
         **resource,

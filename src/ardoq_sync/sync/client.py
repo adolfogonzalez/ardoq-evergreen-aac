@@ -3,6 +3,7 @@ import re
 import time
 from typing import (
     Any,
+    Collection,
     Dict,
     List,
     Mapping,
@@ -51,7 +52,7 @@ from ardoq_sync.sync.link_sets import (
 )
 from ardoq_sync.sync.mapper import ArdoqModelMapper
 from ardoq_sync.sync.tree_references import TreeReferences, plan_unstated
-from ardoq_sync.sync.unread_kinds import marked_description
+from ardoq_sync.sync.unread_kinds import folded_kinds, kind_among, marked_description
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError
 from ardoq_sync.utils.json_types import EMPTY_OBJECT, is_json_array, is_json_object
 from ardoq_sync.utils.logging import AuditLogger
@@ -109,6 +110,30 @@ def resource_type_of(description: Any) -> Optional[str]:
     provenance line; None for a component that has none."""
     lines = _PROVENANCE.findall(description) if isinstance(description, str) else []
     return lines[-1][1].strip() if lines else None
+
+
+def kept_targets(
+    components: Sequence[Dict[str, Any]],
+    kept_types: Mapping[str, Collection[str]],
+    case_folded_owners: Collection[str] = (),
+) -> Set[str]:
+    """The ids of ``components`` an owner ``kept_types`` names pushed as one of
+    the resource types it names for that owner: whatever the case of either
+    for an owner ``case_folded_owners`` names, as named for any other."""
+    kinds_of_owner = {
+        owner: folded_kinds(kinds, owner in case_folded_owners)
+        for owner, kinds in kept_types.items()
+    }
+    found: Set[str] = set()
+    for component in components if kinds_of_owner else ():
+        description = component.get("description")
+        owner, kind = owner_of(description), resource_type_of(description)
+        if not component.get("_id") or owner is None or kind is None:
+            continue
+        fold = owner in case_folded_owners
+        if kind_among(kinds_of_owner.get(owner, {}), kind, fold) is not None:
+            found.add(str(component["_id"]))
+    return found
 
 
 def node_owner(source: str, resource_type: Optional[str]) -> str:
@@ -738,7 +763,14 @@ class ArdoqClient:
                     managed_type,
                     link_set.target_owners,
                 )
-                stale = set[Tuple[str, str]]() if result.unresolved else set(existing) - desired
+                kept = kept_targets(
+                    target_components, link_set.kept_target_types, link_set.case_folded_owners
+                )
+                stale = (
+                    set[Tuple[str, str]]()
+                    if result.unresolved
+                    else {pair for pair in set(existing) - desired if pair[1] not in kept}
+                )
                 operations.extend(
                     link_operations(
                         sorted(desired - set(existing)),

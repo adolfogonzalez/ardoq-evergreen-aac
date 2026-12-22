@@ -73,6 +73,7 @@ from ardoq_sync.gcp_identity_attributes import SOURCE as GCP_IDENTITY_SOURCE
 from ardoq_sync.identity_attributes import SHARED_IDENTITY_ATTRIBUTES, SHARED_IDENTITY_FIELDS
 from ardoq_sync.intel import enricher
 from ardoq_sync.kubernetes_attributes import CLUSTER_FIELD, KUBERNETES_ATTRIBUTE_FIELDS
+from ardoq_sync.messaging.model import MESSAGING_COMPONENT_TYPES
 from ardoq_sync.models import (
     PATTERN_BUILDING_BLOCK_TYPE,
     PATTERN_TYPE,
@@ -481,6 +482,8 @@ class DefaultTypeRegistryTest(unittest.TestCase):
                 "typing",
                 "ardoq_sync.csdm",
                 "ardoq_sync.data_architecture.model",
+                # The messaging fields and types, as plain data (ADR 0062).
+                "ardoq_sync.messaging.model",
                 "ardoq_sync.cmdb_first.attributes",
                 "ardoq_sync.declared_sources.definition",
                 "ardoq_sync.entra_attributes",
@@ -784,6 +787,7 @@ class ServiceNowProductsTest(unittest.TestCase):
                 "oci_identity",
                 "names",
                 "network",
+                "messaging",
             },
         )
         shared: Set[str] = set()
@@ -839,6 +843,8 @@ class ServiceNowProductsTest(unittest.TestCase):
                     # normalisation adds (ADR 0059).
                     "CMDB Vendor",
                     "Discovered Software",
+                    # The four parts of a messaging service (ADR 0062).
+                    *MESSAGING_COMPONENT_TYPES,
                 ]
             ),
         )

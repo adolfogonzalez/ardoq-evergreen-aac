@@ -114,6 +114,10 @@ FF_FEATURE_ENVIRONMENT_MASKING_UNMASK_QA = "feature.environment_masking_unmask_q
 # Reads secure boot, virtual TPM, encryption, maintenance mode, host version and
 # vSAN from vCenter's Virtual Infrastructure JSON API (ADR 0053).
 FF_FEATURE_VMWARE_PLATFORM_PROPERTIES = "feature.vmware_platform_properties.enabled"
+# Reads what is inside each cloud's messaging and streaming services: namespaces,
+# streams, topics, queues, consumers and schemas, and what feeds and takes from
+# them. Metadata of the control plane only (ADR 0062).
+FF_FEATURE_MESSAGING_INTERNALS = "feature.messaging_internals.enabled"
 # AI Control Tower tables and Bedrock types are read only when asked for: a table or
 # type the tenant lacks fails its whole source (ADR 0030).
 FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER = "feature.servicenow_ai_control_tower.enabled"

@@ -20,6 +20,7 @@ from ardoq_sync.sync.client import (
 )
 from ardoq_sync.sync.identity_rename import carries_identities, conflicting_holders, hides_names
 from ardoq_sync.sync.lifecycle import GC_SAFETY_THRESHOLD_PERCENT, GC_STALE_DAYS_LIMIT
+from ardoq_sync.sync.unread_kinds import folded_kinds, kind_among, not_read_line
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.identity_names import description_key
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
@@ -96,6 +97,8 @@ class ModelAligner:
         # By type, the names the caller said may be taken for gone this push,
         # each under every name the workspace may hold it by.
         self._listed_whole: Mapping[str, Mapping[str, str]] = {}
+        # Whether the source of this push names its types in no set case.
+        self._fold = False
         self.last_spared_marked = True
         self.last_push_succeeded = False
         self.last_source_absent = False
@@ -112,6 +115,8 @@ class ModelAligner:
         unread_types: Collection[str] = (),
         unread_lines: Optional[Mapping[str, str]] = None,
         listed_whole: Optional[Mapping[str, Collection[str]]] = None,
+        every_type_unread: bool = False,
+        case_insensitive_types: bool = False,
     ) -> Optional[OrphanMarks]:
         """Pushes the tree and returns the updated marks; ``marks`` itself is not
         changed. Without marks, or when nothing can safely change, the marks given
@@ -144,15 +149,25 @@ class ModelAligner:
         the type is spared, wherever it stands in Ardoq: a parent a person
         or another tree moved or renamed says nothing of which tree a
         component was read from. A type it does not name is unread everywhere.
+
+        ``every_type_unread`` says the source read something whose type it
+        could not tell: every one of its components the tree lacks is spared,
+        whatever its type, and nothing is marked, deleted or replaced. The
+        marks are returned less those of the names the tree holds, a renamed
+        component's under its new name; a name still missing keeps its date.
+
+        ``case_insensitive_types`` says the source names a type in no set case
+        (``unread_kinds.folds_case``): an unread type is then matched whatever
+        its case. For any other source, two types that differ in case alone
+        are two types.
         """
         self.last_withheld = []
         self.last_spared = []
         self.last_spared_kinds = {}
         self.last_listed_gone = {}
         self.last_deleted = {}
-        self._listed_whole = {
-            kind: self._held_names(names) for kind, names in (listed_whole or {}).items()
-        }
+        self._listed_whole = self._held_names(workspace_id, listed_whole or {})
+        self._fold = case_insensitive_types
         self.last_spared_marked = True
         self.last_push_succeeded = False
         self.last_source_absent = False
@@ -220,7 +235,10 @@ class ModelAligner:
             workspace_id,
             len(target_nodes),
         )
-        if source is not None and unread_types:
+        # The names this run holds, before any spared name joins them, and the
+        # name an environment that holds pseudonyms holds each under.
+        present = target_names | shared_key | held_names(existing)
+        if source is not None and (unread_types or every_type_unread):
             target_names = target_names | self._spared(
                 workspace_id,
                 source,
@@ -228,11 +246,16 @@ class ModelAligner:
                 target_names,
                 unread_types,
                 unread_lines or {},
-                listed_whole or {},
+                every_type_unread,
+                case_insensitive_types,
             )
         target_names = target_names | shared_key
         if source is None or marks is None:
             return marks
+        if every_type_unread:
+            # What the tree lacks may be anything of the source's: nothing is gone,
+            # and a name the tree holds again is no longer missing.
+            return {name: since for name, since in marks.items() if name not in present}
         updated = self._remove_own_orphans(
             workspace_id,
             source,
@@ -260,25 +283,49 @@ class ModelAligner:
             return held(self.ardoq, workspace_id, nodes)
         return self.ardoq.fetch_components(workspace_id)
 
-    def _held_names(self, names: Collection[str]) -> Dict[str, str]:
-        """Each name the workspace may hold one of ``names`` under, with that
-        name. A destination that holds pseudonyms (ADR 0061) says which; any
-        other holds the names themselves. Two names that share a pseudonym may
-        each be held under the other's forms, so which component is whose is
-        unknown: neither is given, and each such component is kept as one of a
-        kind that was not read rather than taken for gone."""
-        stored: Optional[Callable[[Any, List[str]], Collection[str]]] = getattr(
-            type(self.ardoq), "stored_names", None
+    def _held_names(
+        self, workspace_id: str, listed: Mapping[str, Collection[str]]
+    ) -> Dict[str, Dict[str, str]]:
+        """By kind, each name the workspace may hold one of ``listed``'s names
+        under, with that name. A destination that holds pseudonyms (ADR 0061)
+        says which, from one reading of the workspace for every kind, so that a
+        name whose masked form holds another name's pseudonym is found by the
+        mark its component carries; any other holds the names themselves. Two
+        names that share a form may each be held under the other's, so which
+        component is whose is unknown: neither is given, and each such
+        component is kept as one of a kind that was not read rather than taken
+        for gone."""
+        names = sorted({name for kind_names in listed.values() for name in kind_names})
+        stored: Optional[Callable[[Any, List[str], str], Mapping[str, Collection[str]]]] = getattr(
+            type(self.ardoq), "stored_forms", None
         )
-        if stored is None:
-            return {name: name for name in names}
-        forms = {name: set(stored(self.ardoq, [name])) for name in names}
+        if stored is None or not names:
+            return {kind: {name: name for name in named} for kind, named in listed.items()}
+        forms = {name: set(held) for name, held in stored(self.ardoq, names, workspace_id).items()}
         owners: Dict[str, Set[str]] = {}
         for name, held in forms.items():
             for form in held:
                 owners.setdefault(form, set()).add(name)
         shared = {name for named in owners.values() if len(named) > 1 for name in named}
-        return {form: name for name, held in forms.items() if name not in shared for form in held}
+        return {
+            kind: {
+                form: name
+                for name in kind_names
+                if name not in shared
+                for form in forms.get(name, {name})
+            }
+            for kind, kind_names in listed.items()
+        }
+
+    def _listed_names(self, kind: str) -> Mapping[str, str]:
+        """By each name the workspace may hold it under, the name the tree knows
+        of each component of ``kind`` that may be taken for gone this push; the
+        type matched whatever its case for a source that names it in no set
+        case, as ``_spared`` matches it."""
+        if kind in self._listed_whole or not self._fold:
+            return self._listed_whole.get(kind, {})
+        stated = kind_among(folded_kinds(self._listed_whole, True), kind, True)
+        return self._listed_whole.get(stated, {}) if stated is not None else {}
 
     def _spared(
         self,
@@ -288,34 +335,55 @@ class ModelAligner:
         target_names: Set[str],
         unread_types: Collection[str],
         lines: Mapping[str, str],
-        listed_whole: Mapping[str, Collection[str]],
+        every_type: bool = False,
+        fold: bool = False,
     ) -> Set[str]:
         """The names of ``source``'s components of a type it could not list this
         run that the tree lacks, which are kept, each made to say that its kind
         was not read. ``last_spared_kinds`` counts them by type, and
         ``last_spared_marked`` is False when they could not be made to say so.
-        ``listed_whole`` gives, for a type that is unread in some trees alone,
-        the names known to have stood in a tree that listed it whole: one of
-        those is not spared and is named in ``last_listed_gone``; any other is."""
-        unread = set(unread_types)
+        For a type that is unread in some trees alone, the names known to have
+        stood in a tree that listed it whole (``_listed_whole``, under every
+        name the workspace may hold each by): one of those is not spared and
+        is named in ``last_listed_gone`` by the name the tree knows; any other
+        is.
+        With ``fold``, a type is matched whatever its case: such a source may
+        name it in another case than a component was pushed with, as Resource
+        Graph does not promise the case of a type, and the component is counted
+        under the type as named.
+        With ``every_type``, a component of a type the source did not name is
+        spared too, counted under its own type, and says that its kind was not
+        read where ``lines`` gives no line for that type."""
+        # By the type, case-folded with ``fold``, the type as the source names it.
+        unread = folded_kinds(unread_types, fold)
+        marked = dict(lines)
         spared: Set[str] = set()
         for component in existing:
             description = component.get("description")
             kind = resource_type_of(description)
+            stated = kind_among(unread, kind, fold)
+            if every_type and stated is None:
+                stated = kind
             if (
                 component.get("name")
                 and str(component["name"]) not in target_names
                 and owner_of(description) == source
-                and kind in unread
+                and kind is not None
+                and stated is not None
             ):
                 name = str(component["name"])
-                held = self._listed_whole.get(str(kind), {})
-                if kind in listed_whole and name in held:
+                # Each name it may be held under, with the name the tree knows.
+                held = self._listed_whole.get(kind, self._listed_whole.get(stated, {}))
+                if name in held:
                     # Its own tree listed the kind whole, and it is not there.
-                    self.last_listed_gone.setdefault(str(kind), []).append(held[name])
+                    self.last_listed_gone.setdefault(stated, []).append(held[name])
                     continue
-                spared.add(str(component["name"]))
-                self.last_spared_kinds[str(kind)] = self.last_spared_kinds.get(str(kind), 0) + 1
+                if kind not in marked and stated in marked:
+                    marked[kind] = marked[stated]
+                elif kind not in marked and every_type:
+                    marked[kind] = not_read_line("")
+                spared.add(name)
+                self.last_spared_kinds[stated] = self.last_spared_kinds.get(stated, 0) + 1
         self.last_spared = sorted(spared)
         if spared:
             self._log.warning(
@@ -325,7 +393,7 @@ class ModelAligner:
                 len(spared),
                 sanitize_for_log(source, 64),
             )
-            self._mark_spared(workspace_id, source, lines)
+            self._mark_spared(workspace_id, source, marked)
             self._audit.log(
                 "aligner.orphans.spared",
                 workspace_id=workspace_id,
@@ -647,7 +715,7 @@ class ModelAligner:
         # the model gives it, and says the name it is held under (ADR 0061): a
         # mark made under that name while the model did not name it is the
         # component's, and goes once the model names it again.
-        held.update(str(c[HELD_NAME]) for c in existing if isinstance(c.get(HELD_NAME), str))
+        held.update(held_names(existing))
         for name, since in marks.items():
             if name not in held and name not in target_names and parse_iso_utc(since):
                 updated.setdefault(name, since)
@@ -700,7 +768,7 @@ class ModelAligner:
             )
             return updated
         self.last_deleted = {
-            kind: sorted(self._listed_whole.get(kind, {}).get(name, name) for name in names)
+            kind: sorted(self._listed_names(kind).get(name, name) for name in names)
             for kind, names in deleted_by_kind(due, existing, self._listed_whole).items()
         }
         self._log.info(
@@ -774,6 +842,12 @@ def deleted_by_kind(
         for kind in sorted(types):
             deleted.setdefault(kind, []).append(name)
     return deleted
+
+
+def held_names(existing: Sequence[Dict[str, Any]]) -> Set[str]:
+    """The names an environment that holds pseudonyms (ADR 0061) says it holds
+    the components it serves under the model's names under (``HELD_NAME``)."""
+    return {str(c[HELD_NAME]) for c in existing if isinstance(c.get(HELD_NAME), str)}
 
 
 def _loggable_orphans(

@@ -153,14 +153,17 @@ class MaskedWarehouse(StatefulWarehouse):
 
     def _learn(self, select: str) -> None:
         """Works out, for each value a masking function is about to be given,
-        what it returns."""
+        what it returns: in every column the statement gives it, so each
+        function's table is emptied once, before any of them is read."""
         source = for_duckdb("SELECT * " + select[select.index(" FROM (") :])  # noqa: S608
-        for name, column in set(_CALL.findall(select)):
+        calls = set(_CALL.findall(select))
+        for name in {name for name, _ in calls}:
+            self._db.execute(f"DELETE FROM {_MAP}{name}")  # noqa: S608
+        for name, column in calls:
             values = self._db.execute(
                 f'SELECT DISTINCT "{column}" FROM ({source}) WHERE "{column}" <> \'\''  # noqa: S608
             ).fetchall()
             function = self._functions[name]
-            self._db.execute(f"DELETE FROM {_MAP}{name}")  # noqa: S608
             if values:
                 self._db.executemany(
                     f"INSERT INTO {_MAP}{name} VALUES (?, ?)",  # noqa: S608

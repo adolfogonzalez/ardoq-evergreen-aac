@@ -1,0 +1,552 @@
+{
+  "version": 1,
+  "sources": {
+    "Azure": {
+      "keyCase": "lower",
+      "readStatus": "Read",
+      "kinds": [
+        {
+          "type": "microsoft.eventhub/namespaces",
+          "kind": "Namespace",
+          "service": "Azure Event Hubs",
+          "role": "broker",
+          "apiVersion": "2026-01-01",
+          "keys": [{"path": "id"}],
+          "fields": {
+            "messaging_tier": {"path": "sku.tier"},
+            "messaging_capacity": {"path": "sku.capacity"},
+            "messaging_zone_redundant": {"path": "properties.zoneRedundant"},
+            "messaging_network_access": {
+              "path": "properties.publicNetworkAccess",
+              "map": {"Enabled": "Public", "Disabled": "Private", "SecuredByPerimeter": "Private"},
+              "absent": "Not reported"
+            },
+            "messaging_kafka_surface": {"path": "properties.kafkaEnabled"},
+            "messaging_encryption": {
+              "path": "properties.encryption.keyVaultProperties",
+              "present": "Customer-managed key",
+              "absent": "Provider-managed key"
+            },
+            "messaging_authentication": {
+              "path": "properties.disableLocalAuth",
+              "map": {
+                "Yes": "Microsoft Entra ID only",
+                "No": "Microsoft Entra ID and shared access keys"
+              }
+            },
+            "messaging_geo_replication": {
+              "path": "properties.geoDataReplication.locations",
+              "parts": ["locationName", "roleType"]
+            }
+          },
+          "children": ["eventhubs", {"path": "schemagroups", "notInTiers": ["Basic"]}],
+          "summaries": {
+            "messaging_access_rules": {"path": "authorizationRules", "parts": ["name", "properties.rights"]},
+            "messaging_network_rules": {
+              "path": "networkRuleSets",
+              "parts": [
+                {"label": "Default action", "path": "properties.defaultAction"},
+                {"label": "IP rules", "path": "properties.ipRules", "count": true},
+                {"label": "Virtual network rules", "path": "properties.virtualNetworkRules", "count": true},
+                {"label": "Public network access", "path": "properties.publicNetworkAccess"},
+                {"label": "Trusted services", "path": "properties.trustedServiceAccessEnabled"}
+              ]
+            },
+            "messaging_geo_pairing": {
+              "path": "disasterRecoveryConfigs",
+              "parts": ["name", "properties.role", "properties.partnerNamespace"]
+            },
+            "messaging_application_groups": {
+              "path": "applicationGroups",
+              "notInTiers": ["Basic", "Standard"],
+              "parts": ["name", "properties.policies.name"]
+            }
+          }
+        },
+        {
+          "type": "microsoft.eventhub/namespaces/eventhubs",
+          "kind": "Event hub",
+          "service": "Azure Event Hubs",
+          "role": "channel",
+          "consumers": "some",
+          "keys": [{"path": "id"}],
+          "fields": {
+            "messaging_partitions": {"path": "properties.partitionCount"},
+            "messaging_retention_hours": {
+              "path": "properties.retentionDescription.retentionTimeInHours",
+              "or": {"path": "properties.messageRetentionInDays", "unit": "days"}
+            },
+            "messaging_delivery_kind": {
+              "path": "properties.captureDescription.enabled",
+              "map": {"Yes": "Capture"},
+              "other": ""
+            }
+          },
+          "links": [
+            {"role": "held_by", "path": "messagingParent"},
+            {
+              "role": "delivers",
+              "path": "properties.captureDescription.destination.properties.storageAccountResourceId",
+              "when": "properties.captureDescription.enabled"
+            }
+          ],
+          "children": ["consumergroups"],
+          "summaries": {
+            "messaging_access_rules": {"path": "authorizationRules", "parts": ["name", "properties.rights"]}
+          }
+        },
+        {
+          "type": "microsoft.eventhub/namespaces/eventhubs/consumergroups",
+          "kind": "Consumer group",
+          "service": "Azure Event Hubs",
+          "role": "consumer",
+          "defaultNames": ["$Default"],
+          "keys": [{"path": "id"}],
+          "links": [
+            {"role": "held_by", "path": "messagingParent"},
+            {"role": "consumes", "path": "messagingParent"}
+          ]
+        },
+        {
+          "type": "microsoft.eventhub/namespaces/schemagroups",
+          "kind": "Schema group",
+          "service": "Azure Event Hubs",
+          "role": "schema",
+          "keys": [{"path": "id"}],
+          "fields": {
+            "messaging_schema": {"join": ["properties.schemaType", "properties.schemaCompatibility"]}
+          },
+          "links": [{"role": "held_by", "path": "messagingParent"}]
+        },
+        {
+          "type": "microsoft.servicebus/namespaces",
+          "kind": "Namespace",
+          "service": "Azure Service Bus",
+          "role": "broker",
+          "apiVersion": "2021-11-01",
+          "keys": [{"path": "id"}],
+          "fields": {
+            "messaging_tier": {"path": "sku.tier"},
+            "messaging_capacity": {"path": "sku.capacity"},
+            "messaging_zone_redundant": {"path": "properties.zoneRedundant"},
+            "messaging_network_access": {
+              "path": "properties.publicNetworkAccess",
+              "map": {"Enabled": "Public", "Disabled": "Private", "SecuredByPerimeter": "Private"},
+              "absent": "Not reported"
+            },
+            "messaging_encryption": {
+              "path": "properties.encryption.keyVaultProperties",
+              "present": "Customer-managed key",
+              "absent": "Provider-managed key"
+            },
+            "messaging_authentication": {
+              "path": "properties.disableLocalAuth",
+              "map": {
+                "Yes": "Microsoft Entra ID only",
+                "No": "Microsoft Entra ID and shared access keys"
+              }
+            }
+          },
+          "children": ["queues", {"path": "topics", "notInTiers": ["Basic"]}],
+          "summaries": {
+            "messaging_access_rules": {"path": "authorizationRules", "parts": ["name", "properties.rights"]},
+            "messaging_network_rules": {
+              "path": "networkRuleSets",
+              "parts": [
+                {"label": "Default action", "path": "properties.defaultAction"},
+                {"label": "IP rules", "path": "properties.ipRules", "count": true},
+                {"label": "Virtual network rules", "path": "properties.virtualNetworkRules", "count": true},
+                {"label": "Public network access", "path": "properties.publicNetworkAccess"},
+                {"label": "Trusted services", "path": "properties.trustedServiceAccessEnabled"}
+              ]
+            },
+            "messaging_geo_pairing": {
+              "path": "disasterRecoveryConfigs",
+              "parts": ["name", "properties.role", "properties.partnerNamespace"]
+            }
+          }
+        },
+        {
+          "type": "microsoft.servicebus/namespaces/queues",
+          "kind": "Queue",
+          "service": "Azure Service Bus",
+          "role": "channel",
+          "namedInRoot": true,
+          "keys": [{"path": "id"}],
+          "fields": {"messaging_dead_letter": {"value": "Built in"}},
+          "links": [
+            {"role": "held_by", "path": "messagingParent"},
+            {"role": "delivers", "path": "properties.forwardTo", "inRoot": true},
+            {"role": "dead_letter", "path": "properties.forwardDeadLetteredMessagesTo", "inRoot": true}
+          ]
+        },
+        {
+          "type": "microsoft.servicebus/namespaces/topics",
+          "kind": "Topic",
+          "service": "Azure Service Bus",
+          "role": "channel",
+          "consumers": "all",
+          "namedInRoot": true,
+          "keys": [{"path": "id"}],
+          "links": [{"role": "held_by", "path": "messagingParent"}],
+          "children": ["subscriptions"]
+        },
+        {
+          "type": "microsoft.servicebus/namespaces/topics/subscriptions",
+          "kind": "Subscription",
+          "service": "Azure Service Bus",
+          "role": "consumer",
+          "keys": [{"path": "id"}],
+          "fields": {"messaging_dead_letter": {"value": "Built in"}},
+          "links": [
+            {"role": "held_by", "path": "messagingParent"},
+            {"role": "consumes", "path": "messagingParent"},
+            {"role": "delivers", "path": "properties.forwardTo", "inRoot": true},
+            {"role": "dead_letter", "path": "properties.forwardDeadLetteredMessagesTo", "inRoot": true}
+          ]
+        }
+      ]
+    },
+    "AWS": {
+      "readStatus": "Read",
+      "kinds": [
+        {
+          "type": "AWS-Kinesis-Stream",
+          "kind": "Stream",
+          "service": "Amazon Kinesis Data Streams",
+          "role": "channel",
+          "consumers": "some",
+          "keys": [{"path": "Arn"}],
+          "fields": {
+            "messaging_tier": {
+              "path": "StreamModeDetails.StreamMode",
+              "map": {"ON_DEMAND": "On-demand", "PROVISIONED": "Provisioned"}
+            },
+            "messaging_partitions": {"path": "ShardCount"},
+            "messaging_retention_hours": {"path": "RetentionPeriodHours"},
+            "messaging_encryption": {
+              "path": "StreamEncryption.KeyId",
+              "map": {"alias/aws/kinesis": "Provider-managed key"},
+              "other": "Customer-managed key",
+              "absent": "None"
+            }
+          }
+        },
+        {
+          "type": "AWS-Kinesis-StreamConsumer",
+          "name": "ConsumerName",
+          "kind": "Registered consumer",
+          "service": "Amazon Kinesis Data Streams",
+          "role": "consumer",
+          "listBy": {"parents": ["AWS-Kinesis-Stream"], "model": {"StreamARN": "Arn"}},
+          "keys": [{"path": "ConsumerARN"}],
+          "links": [{"role": "consumes", "path": "StreamARN"}]
+        },
+        {
+          "type": "AWS-KinesisFirehose-DeliveryStream",
+          "name": "DeliveryStreamName",
+          "kind": "Delivery stream",
+          "service": "Amazon Data Firehose",
+          "role": "channel",
+          "keys": [{"path": "Arn"}],
+          "fields": {
+            "messaging_delivery_kind": {
+              "path": "DeliveryStreamType",
+              "map": {
+                "DirectPut": "Direct put",
+                "KinesisStreamAsSource": "Kinesis stream source",
+                "MSKAsSource": "MSK source",
+                "DatabaseAsSource": "Database source"
+              }
+            },
+            "messaging_encryption": {
+              "path": "DeliveryStreamEncryptionConfigurationInput.KeyType",
+              "map": {
+                "AWS_OWNED_CMK": "Provider-managed key",
+                "CUSTOMER_MANAGED_CMK": "Customer-managed key"
+              }
+            }
+          },
+          "links": [
+            {"role": "source", "path": "KinesisStreamSourceConfiguration.KinesisStreamARN"},
+            {"role": "source", "path": "MSKSourceConfiguration.MSKClusterARN"},
+            {"role": "delivers", "path": "ExtendedS3DestinationConfiguration.BucketARN"},
+            {"role": "delivers", "path": "S3DestinationConfiguration.BucketARN"},
+            {"role": "delivers", "path": "AmazonopensearchserviceDestinationConfiguration.DomainARN"},
+            {"role": "delivers", "path": "ElasticsearchDestinationConfiguration.DomainARN"}
+          ]
+        },
+        {
+          "type": "AWS-MSK-Cluster",
+          "name": "ClusterName",
+          "kind": "Kafka cluster",
+          "service": "Amazon MSK",
+          "role": "broker",
+          "keys": [{"path": "Arn"}],
+          "fields": {
+            "messaging_tier": {"value": "Provisioned"},
+            "messaging_capacity": {"path": "NumberOfBrokerNodes"},
+            "messaging_engine_version": {"path": "KafkaVersion"},
+            "messaging_kafka_surface": {"value": "Yes"},
+            "messaging_network_access": {
+              "path": "BrokerNodeGroupInfo.ConnectivityInfo.PublicAccess.Type",
+              "map": {"DISABLED": "Private", "SERVICE_PROVIDED_EIPS": "Public"},
+              "absent": "Not reported"
+            },
+            "messaging_encryption": {
+              "path": "EncryptionInfo.EncryptionInTransit.ClientBroker",
+              "map": {
+                "TLS": "In transit: TLS",
+                "TLS_PLAINTEXT": "In transit: TLS and plaintext",
+                "PLAINTEXT": "In transit: plaintext"
+              }
+            },
+            "messaging_authentication": {
+              "flags": {
+                "IAM": "ClientAuthentication.Sasl.Iam.Enabled",
+                "SASL/SCRAM": "ClientAuthentication.Sasl.Scram.Enabled",
+                "Mutual TLS": "ClientAuthentication.Tls.Enabled",
+                "Unauthenticated": "ClientAuthentication.Unauthenticated.Enabled"
+              }
+            }
+          }
+        },
+        {
+          "type": "AWS-MSK-ServerlessCluster",
+          "name": "ClusterName",
+          "kind": "Kafka cluster",
+          "service": "Amazon MSK",
+          "role": "broker",
+          "keys": [{"path": "Arn"}],
+          "fields": {
+            "messaging_tier": {"value": "Serverless"},
+            "messaging_kafka_surface": {"value": "Yes"},
+            "messaging_authentication": {"flags": {"IAM": "ClientAuthentication.Sasl.Iam.Enabled"}}
+          }
+        },
+        {
+          "type": "AWS-MSK-Topic",
+          "name": "TopicName",
+          "kind": "Kafka topic",
+          "service": "Amazon MSK",
+          "role": "channel",
+          "listBy": {
+            "parents": ["AWS-MSK-Cluster"],
+            "model": {"ClusterArn": "Arn"}
+          },
+          "keys": [{"path": "TopicArn"}],
+          "fields": {"messaging_partitions": {"path": "PartitionCount"}},
+          "links": [{"role": "held_by", "path": "ClusterArn"}]
+        },
+        {
+          "type": "AWS-Lambda-EventSourceMapping",
+          "kind": "Event source mapping",
+          "service": "AWS Lambda",
+          "role": "consumer",
+          "keys": [{"path": "EventSourceMappingArn"}],
+          "fields": {
+            "messaging_dead_letter": {
+              "path": "DestinationConfig.OnFailure.Destination",
+              "present": "Configured"
+            }
+          },
+          "links": [
+            {"role": "consumes", "path": "EventSourceArn"},
+            {"role": "delivers", "path": "FunctionName", "keyOnlyPrefix": "arn:"},
+            {
+              "role": "dead_letter",
+              "path": "DestinationConfig.OnFailure.Destination",
+              "anyRegion": true
+            }
+          ]
+        },
+        {
+          "type": "AWS-SNS-Topic",
+          "name": "TopicName",
+          "kind": "Topic",
+          "service": "Amazon SNS",
+          "role": "channel",
+          "consumers": "scope",
+          "keys": [{"path": "TopicArn"}],
+          "fields": {
+            "messaging_tier": {"path": "FifoTopic", "map": {"Yes": "FIFO", "No": "Standard"}},
+            "messaging_encryption": {
+              "path": "KmsMasterKeyId",
+              "map": {"alias/aws/sns": "Provider-managed key"},
+              "other": "Customer-managed key",
+              "absent": "None"
+            }
+          }
+        },
+        {
+          "type": "AWS-SNS-Subscription",
+          "kind": "Subscription",
+          "service": "Amazon SNS",
+          "role": "consumer",
+          "identifierPrefix": "arn:",
+          "keptOnlyPrefixed": {"Endpoint": "arn:"},
+          "keys": [{"path": "Arn"}],
+          "fields": {
+            "messaging_delivery_kind": {"path": "Protocol"},
+            "messaging_dead_letter": {
+              "path": "RedrivePolicy.deadLetterTargetArn",
+              "present": "Configured",
+              "absent": "None"
+            }
+          },
+          "links": [
+            {"role": "consumes", "path": "TopicArn"},
+            {"role": "delivers", "path": "Endpoint", "onlyPrefix": "arn:"},
+            {"role": "dead_letter", "path": "RedrivePolicy.deadLetterTargetArn"}
+          ]
+        },
+        {
+          "type": "AWS-SQS-Queue",
+          "kind": "Queue",
+          "service": "Amazon SQS",
+          "role": "channel",
+          "keys": [{"path": "Arn"}],
+          "fields": {
+            "messaging_tier": {"path": "FifoQueue", "map": {"Yes": "FIFO", "No": "Standard"}},
+            "messaging_retention_hours": {"path": "MessageRetentionPeriod", "unit": "seconds"},
+            "messaging_encryption": {
+              "path": "KmsMasterKeyId",
+              "map": {"alias/aws/sqs": "Provider-managed key"},
+              "other": "Customer-managed key",
+              "or": {
+                "path": "SqsManagedSseEnabled",
+                "map": {"Yes": "Provider-managed key", "No": "None"}
+              }
+            },
+            "messaging_dead_letter": {
+              "path": "RedrivePolicy.deadLetterTargetArn",
+              "present": "Configured",
+              "absent": "None"
+            }
+          },
+          "links": [{"role": "dead_letter", "path": "RedrivePolicy.deadLetterTargetArn"}]
+        }
+      ]
+    },
+    "GCP": {
+      "readStatus": "Read",
+      "kinds": [
+        {
+          "type": "pubsub.googleapis.com/Topic",
+          "kind": "Topic",
+          "service": "Google Cloud Pub/Sub",
+          "role": "channel",
+          "consumers": "scope",
+          "keys": [{"path": "name"}],
+          "fields": {
+            "messaging_retention_hours": {"path": "messageRetentionDuration", "unit": "seconds"},
+            "messaging_encryption": {
+              "path": "kmsKeyName",
+              "present": "Customer-managed key",
+              "absent": "Provider-managed key"
+            },
+            "messaging_schema": {"path": "schemaSettings.schema", "last": true}
+          },
+          "links": [{"role": "schema", "path": "schemaSettings.schema"}]
+        },
+        {
+          "type": "pubsub.googleapis.com/Subscription",
+          "kind": "Subscription",
+          "service": "Google Cloud Pub/Sub",
+          "role": "consumer",
+          "keys": [{"path": "name"}],
+          "fields": {
+            "messaging_retention_hours": {"path": "messageRetentionDuration", "unit": "seconds"},
+            "messaging_delivery_kind": {
+              "path": "bigqueryConfig.table",
+              "present": "BigQuery",
+              "or": {
+                "path": "cloudStorageConfig.bucket",
+                "present": "Cloud Storage",
+                "or": {"path": "pushConfig.pushEndpoint", "present": "Push", "absent": "Pull"}
+              }
+            },
+            "messaging_dead_letter": {
+              "path": "deadLetterPolicy.deadLetterTopic",
+              "present": "Configured",
+              "absent": "None"
+            }
+          },
+          "links": [
+            {"role": "consumes", "path": "topic"},
+            {"role": "delivers", "path": "bigqueryConfig.table", "format": "bigquery"},
+            {"role": "delivers", "path": "cloudStorageConfig.bucket", "prefix": "//storage.googleapis.com/"},
+            {"role": "delivers", "path": "pushConfig.pushEndpoint", "format": "host"},
+            {"role": "dead_letter", "path": "deadLetterPolicy.deadLetterTopic"}
+          ]
+        },
+        {
+          "type": "pubsub.googleapis.com/Schema",
+          "kind": "Schema",
+          "service": "Google Cloud Pub/Sub",
+          "role": "schema",
+          "keys": [{"path": "name"}],
+          "fields": {"messaging_schema": {"path": "type"}}
+        },
+        {
+          "type": "managedkafka.googleapis.com/Cluster",
+          "kind": "Kafka cluster",
+          "service": "Google Cloud Managed Service for Apache Kafka",
+          "role": "broker",
+          "keys": [{"path": "name"}],
+          "fields": {
+            "messaging_capacity": {"path": "capacityConfig.vcpuCount"},
+            "messaging_kafka_surface": {"value": "Yes"},
+            "messaging_encryption": {
+              "path": "gcpConfig.kmsKey",
+              "present": "Customer-managed key",
+              "absent": "Provider-managed key"
+            }
+          }
+        }
+      ]
+    },
+    "OCI": {
+      "readStatus": "Not reported",
+      "kinds": [
+        {
+          "type": "Stream",
+          "kind": "Stream",
+          "service": "OCI Streaming",
+          "role": "channel",
+          "readStatus": "Read",
+          "keys": [{"path": "id"}],
+          "fields": {
+            "messaging_partitions": {"path": "partitions"},
+            "messaging_retention_hours": {"path": "retention_in_hours"}
+          },
+          "links": [{"role": "held_by", "path": "stream_pool_id"}]
+        },
+        {
+          "type": "StreamPool",
+          "kind": "Stream pool",
+          "service": "OCI Streaming",
+          "role": "broker",
+          "readStatus": "Read",
+          "keys": [{"path": "id"}],
+          "fields": {
+            "messaging_kafka_surface": {"path": "kafka_compatible"},
+            "messaging_network_access": {
+              "path": "is_private",
+              "map": {"Yes": "Private", "No": "Public"},
+              "absent": "Not reported"
+            },
+            "messaging_encryption": {
+              "path": "customer_key",
+              "map": {"Yes": "Customer-managed key", "No": "Provider-managed key"}
+            }
+          }
+        },
+        {"type": "ConnectHarness", "kind": "Connect harness", "service": "OCI Streaming", "role": "broker"},
+        {"type": "Queue", "kind": "Queue", "service": "OCI Queue", "role": "channel"},
+        {"type": "OnsTopic", "kind": "Topic", "service": "OCI Notifications", "role": "channel"},
+        {"type": "OnsSubscription", "kind": "Subscription", "service": "OCI Notifications", "role": "consumer"}
+      ]
+    }
+  }
+}

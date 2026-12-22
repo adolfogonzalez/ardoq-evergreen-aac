@@ -1505,6 +1505,53 @@
         "network_read_status",
         "network_unread"
       ]
+    },
+    {
+      "element": "Messaging service internals",
+      "about": "What a cloud's control plane says of a messaging or streaming resource: what it is and of which service, its tier, capacity, partitions and retention, its zone redundancy, network access, Kafka surface, version, encryption and sign-in modes, the names and rights of its access rules, its geo-recovery pairing, its schema type, how a consumer is delivered to and whether a dead-letter target is set, and whether it was read. Metadata only: never a message, a key, a connection string or a schema's definition (ADR 0062).",
+      "home": "connector",
+      "fields": [
+        "messaging_kind",
+        "messaging_service",
+        "messaging_tier",
+        "messaging_capacity",
+        "messaging_partitions",
+        "messaging_retention_hours",
+        "messaging_zone_redundant",
+        "messaging_network_access",
+        "messaging_kafka_surface",
+        "messaging_engine_version",
+        "messaging_encryption",
+        "messaging_authentication",
+        "messaging_access_rules",
+        "messaging_geo_pairing",
+        "messaging_geo_replication",
+        "messaging_network_rules",
+        "messaging_application_groups",
+        "messaging_schema",
+        "messaging_delivery_kind",
+        "messaging_dead_letter",
+        "messaging_read_status"
+      ],
+      "enrichedBy": [
+        "AWS",
+        "Azure",
+        "GCP",
+        "OCI"
+      ]
+    },
+    {
+      "element": "Messaging flows",
+      "about": "What the sync works out from one cloud's tree of messaging resources: what holds each, what it takes from, where it sends and where failed messages go, by name; how many consumers the control plane names for a channel; and what needs attention first (ADR 0062).",
+      "home": "derived",
+      "fields": [
+        "messaging_parent",
+        "messaging_source",
+        "messaging_delivery_target",
+        "messaging_dead_letter_target",
+        "messaging_consumer_count",
+        "messaging_attention"
+      ]
     }
   ]
 }

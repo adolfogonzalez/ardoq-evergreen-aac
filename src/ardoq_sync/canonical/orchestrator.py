@@ -68,6 +68,7 @@ from ardoq_sync.canonical.layout import (
     CanonicalSchemas,
 )
 from ardoq_sync.canonical.masking_agreement import SyncMasking
+from ardoq_sync.canonical.messaging_views import MessagingViews
 from ardoq_sync.canonical.name_normalisation import NameNormalisationViews
 from ardoq_sync.canonical.security_findings_views import SecurityFindingsViews
 from ardoq_sync.canonical.settings import CanonicalSettings
@@ -616,6 +617,7 @@ def canonical_orchestrator(
                 SecurityFindingsViews(catalog, schemas),
                 NameNormalisationViews(catalog, schemas),
                 CloudNetworkViews(catalog, schemas),
+                MessagingViews(catalog, schemas),
                 quality,
             ),
             ledger=ledger,

@@ -14,7 +14,9 @@ from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import (
     Callable,
+    Collection,
     Dict,
+    FrozenSet,
     List,
     Mapping,
     Optional,
@@ -36,6 +38,7 @@ from ardoq_sync.sync.link_sets import CrossWorkspaceLink, LinkSet, LinkTarget
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.sync.runtime_resources import PROVIDER_SOURCES, RuntimeLink, RuntimeResourceIndex
 from ardoq_sync.sync.threat_engine import ThreatMatch
+from ardoq_sync.sync.unread_kinds import folds_case
 from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_ARCHITECTURE_REPOSITORY_LINKS,
     FF_FEATURE_ARCHITECTURE_RUNTIME_LINKS,
@@ -59,6 +62,12 @@ class WorkspaceLinkPlan:
     # The sources whose resources these links reach; only links to their resources
     # are reconciled.
     owners: Set[str] = field(default_factory=set[str])
+    # By owner, the resource types it could not list this run: the links to its
+    # components of those types stay.
+    kept_types: Dict[str, FrozenSet[str]] = field(default_factory=dict[str, FrozenSet[str]])
+    # The owners that name their types in no set case, whose kept types are
+    # matched whatever their case (unread_kinds.folds_case).
+    folded_owners: Set[str] = field(default_factory=set[str])
 
 
 def plan_targets(
@@ -77,6 +86,8 @@ def plan_targets(
                     None,
                     plan.unresolved,
                     sorted(plan.owners),
+                    dict(sorted(plan.kept_types.items())),
+                    sorted(plan.folded_owners),
                 )
             ],
         )
@@ -198,7 +209,9 @@ class CrossWorkspaceLinkReconciler:
         )
 
     def reconcile_threat_engine_links(
-        self, threat_matches: Mapping[str, Sequence[ThreatMatch]]
+        self,
+        threat_matches: Mapping[str, Sequence[ThreatMatch]],
+        unread: Optional[Mapping[str, Collection[str]]] = None,
     ) -> int:
         """References from IriusRisk knowledge-base threats to the cloud resources that
         matched them, reconciled per target workspace; a failure never fails the run.
@@ -211,7 +224,9 @@ class CrossWorkspaceLinkReconciler:
         Only the cloud sources in ``threat_matches`` are reconciled, and only the
         links to their own resources. A source with no matches left has its links
         removed; one that was left out, failed or was not pushed keeps its links,
-        also in a workspace it shares with a source that was reconciled.
+        also in a workspace it shares with a source that was reconciled. ``unread``
+        names, by source, the resource types it could not list this run: the
+        links to its components of those types stay, as the aligner keeps them.
         """
         if not threat_matches:
             return 0
@@ -241,7 +256,7 @@ class CrossWorkspaceLinkReconciler:
                     "Could not read the IriusRisk threat libraries: %s", sanitize_for_log(e)
                 )
                 return 0
-        plans = self.threat_link_plans(threat_matches, threats)
+        plans = self.threat_link_plans(threat_matches, threats, unread)
         return self.push_link_targets(
             "Threat-engine link reconciliation failed",
             iriusrisk.get_ardoq_workspace_id(),
@@ -318,8 +333,10 @@ class CrossWorkspaceLinkReconciler:
         self,
         threat_matches: Mapping[str, Sequence[ThreatMatch]],
         threats: Mapping[str, ResourceNode],
+        unread: Optional[Mapping[str, Collection[str]]] = None,
     ) -> Dict[str, WorkspaceLinkPlan]:
-        """The links each target workspace should hold, by workspace ID."""
+        """The links each target workspace should hold, by workspace ID, and the
+        types ``unread`` names of each source whose links stay."""
         plans: Dict[str, WorkspaceLinkPlan] = {}
         for source, source_matches in sorted(threat_matches.items()):
             connector = self.connector_named(source)
@@ -327,6 +344,11 @@ class CrossWorkspaceLinkReconciler:
                 continue
             plan = plans.setdefault(connector.get_ardoq_workspace_id(), WorkspaceLinkPlan())
             plan.owners.add(source)
+            kinds = frozenset((unread or {}).get(source, ()))
+            if kinds:
+                plan.kept_types[source] = kinds
+                if folds_case(connector):
+                    plan.folded_owners.add(source)
             for match in source_matches:
                 threat = threats.get(match.threat_id)
                 if threat is None:

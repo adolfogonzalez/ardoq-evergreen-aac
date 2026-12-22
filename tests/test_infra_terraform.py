@@ -32,6 +32,7 @@ from ardoq_sync.canonical.identity_resolution import (
     HISTORY_TABLE,
 )
 from ardoq_sync.canonical.layout import EXECUTION_JOB, CanonicalSchemas
+from ardoq_sync.canonical.messaging_views import MESSAGING_VIEWS
 from ardoq_sync.canonical.name_normalisation import NAME_NORMALISATION_VIEWS
 from ardoq_sync.canonical.orchestrator import CANONICAL_TASKS
 from ardoq_sync.canonical.security_findings_views import SECURITY_FINDINGS_VIEWS
@@ -507,7 +508,8 @@ class CanonicalTerraformTest(unittest.TestCase):
             | set(ROTATION_VIEWS)
             | set(SECURITY_FINDINGS_VIEWS)
             | set(NAME_NORMALISATION_VIEWS)
-            | set(CLOUD_NETWORK_VIEWS),
+            | set(CLOUD_NETWORK_VIEWS)
+            | set(MESSAGING_VIEWS),
         )
         # The sync reads the portfolio view, and only that one, of the name views.
         self.assertIn(f"{{local.canonical_schemas.gold}}.{NAME_NORMALISATION_VIEWS[1]}", databricks)

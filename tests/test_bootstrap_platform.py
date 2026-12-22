@@ -1259,6 +1259,8 @@ CATALOGUE_MODULES = (
     "ardoq_sync.security_findings.catalog",
     # What the data store stamps need in Ardoq, as plain data (ADR 0051).
     "ardoq_sync.data_architecture.model",
+    # What the messaging internals need in Ardoq, as plain data (ADR 0062).
+    "ardoq_sync.messaging.model",
     # The names of VMware's platform fields (ADR 0053).
     "ardoq_sync.vmware_property_fields",
     # The names of the name normalisation's fields (ADR 0059).

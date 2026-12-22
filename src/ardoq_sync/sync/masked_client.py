@@ -764,19 +764,26 @@ class MaskedEnvironmentClient:
         each, which it has where another name shares its pseudonym, and, in
         ``workspace_id``, the name this run pushed it as and the name of each
         component that carries its mark."""
+        return sorted(set[str]().union(*self.stored_forms(names, workspace_id).values()))
+
+    def stored_forms(
+        self, names: Sequence[str], workspace_id: Optional[str] = None
+    ) -> Dict[str, Set[str]]:
+        """By each of ``names``, the names ``stored_names`` gives for it alone."""
         pseudonyms = self._masking.pseudonymizer
-        forms: Set[str] = set()
+        forms: Dict[str, Set[str]] = {}
         for name in names:
-            forms.update((name, pseudonyms.text(name, identity=True), pseudonyms.name(name)))
-            forms.update(self._masked_name(kind, name) for kind in KEPT)
-            forms.update(self._qualified_name(kind, name) for kind in (KIND_NAME, *KEPT))
+            held = forms.setdefault(name, set())
+            held.update((name, pseudonyms.text(name, identity=True), pseudonyms.name(name)))
+            held.update(self._masked_name(kind, name) for kind in KEPT)
+            held.update(self._qualified_name(kind, name) for kind in (KIND_NAME, *KEPT))
         if workspace_id is not None and names:
             pushed = self._pushed.get(workspace_id, {})
-            forms.update(pushed[name] for name in names if name in pushed)
             marked = by_mark(self._client.fetch_components(workspace_id))
             for name in names:
-                forms.update(c["name"] for c in marked.get(self._mark(name), ()))
-        return sorted(forms)
+                forms[name].update([pushed[name]] if name in pushed else [])
+                forms[name].update(c["name"] for c in marked.get(self._mark(name), ()))
+        return forms
 
     # --- Switching -----------------------------------------------------------
 

@@ -1044,11 +1044,17 @@ class ArdoqMultiClient:
                     concurrent.futures.wait(futures)
         return renamed
 
-    def stored_names(self, names: Collection[str], workspace_id: Optional[str] = None) -> List[str]:
-        """``names`` as the environment a run compares its model with holds
-        them (``held_as_modelled``), where a component the model no longer
-        holds keeps the name it was given there."""
-        return sorted(self._stored_names(self._reader(), names, workspace_id))
+    def stored_forms(
+        self, names: Collection[str], workspace_id: Optional[str] = None
+    ) -> Dict[str, Set[str]]:
+        """By each of ``names``, every name the environment a run compares its
+        model with (``held_as_modelled``) may hold it under, where a component
+        the model no longer holds keeps the name it was given there; in
+        ``workspace_id``, read once for all of them."""
+        masked = self._boundary(self._reader())
+        if masked is None:
+            return {name: {name} for name in names}
+        return masked.stored_forms(sorted(names), workspace_id)
 
     def held_as_modelled(
         self, workspace_id: str, nodes: Sequence[ResourceNode]

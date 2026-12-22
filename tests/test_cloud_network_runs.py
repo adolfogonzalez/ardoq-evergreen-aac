@@ -13,7 +13,7 @@ import copy
 import json
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple, Union
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple, TypeVar, Union
 from unittest.mock import MagicMock, patch
 
 import test_connector_cloud_network as fixtures
@@ -27,6 +27,7 @@ from ardoq_sync.architecture import cloud_network_catalogue as names
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import cloud_network_aws
 from ardoq_sync.connectors.aws import AWSConnector
+from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.store.databricks import redact_state
 from ardoq_sync.sync.aligner import ORPHAN_STATE_KEY, ModelAligner
@@ -64,6 +65,8 @@ from ardoq_sync.utils.security import REDACTED
 DAY = datetime(2026, 12, 1, 8, tzinfo=timezone.utc)
 EAST, WEST = "us-east-2", "us-west-1"
 NOT_READ = "Not read since"
+# The connector a run pushes, handed back as it was given.
+_Connector = TypeVar("_Connector", bound=SourceConnector)
 Clients = Dict[str, Dict[str, Any]]
 
 
@@ -131,11 +134,29 @@ class RunsTest(ConfigSandbox):
             additional_clients=extra,
         )
         connector.network_clients = clients
+        return self.push(
+            connector,
+            day,
+            FakeFlags(**{FF_FEATURE_CLOUD_NETWORK_MODEL: on, **switches}),
+            tripped=tripped,
+            stopped=stopped,
+            fails=fails,
+        )
+
+    def push(
+        self,
+        connector: _Connector,
+        day: int,
+        flags: FakeFlags,
+        tripped: bool = False,
+        stopped: bool = False,
+        fails: bool = False,
+    ) -> _Connector:
+        """One run of ``connector`` on ``day`` with ``flags``, as ``run_once``
+        describes it."""
         workspace = self.workspace
         connector.get_ardoq_workspace_id = lambda: workspace  # type: ignore[method-assign]
-        manager = bare_manager(
-            [connector], FakeFlags(**{FF_FEATURE_CLOUD_NETWORK_MODEL: on, **switches})
-        )
+        manager = bare_manager([connector], flags)
         manager.ardoq = self.client  # type: ignore[assignment]
         manager.state.ardoq = self.client  # type: ignore[assignment]
         manager.state.unread_kinds = self.unread

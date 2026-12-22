@@ -13,6 +13,7 @@ from ardoq_sync.sync.aligner import (
     component_owner,
     deleted_by_kind,
 )
+from ardoq_sync.sync.unread_kinds import not_read_line
 from ardoq_sync.utils.exceptions import APIError
 
 
@@ -155,6 +156,68 @@ class TestOrphanDeletion(unittest.TestCase):
             "ws1", ["Gone"], ["AWS", "ThreatEngine"]
         )
 
+    def test_with_every_type_unread_whatever_the_tree_lacks_is_spared_and_nothing_goes(self):
+        def held(name: str, resource_type: str, source: str = "AWS") -> Dict[str, Any]:
+            return {
+                "_id": f"id-{name}",
+                "name": name,
+                "description": f"Source: {source} | Type: {resource_type}",
+            }
+
+        week_ago = (NOW - timedelta(days=7)).isoformat()
+        # A mark of a name gone from every environment stays, as one of a name
+        # still missing does; the tree holds "Keep 1" again.
+        given = {"Gone": week_ago, "Keep 1": week_ago, "Elsewhere": week_ago}
+        kept = {"Gone": week_ago, "Elsewhere": week_ago}
+        self.ardoq.fetch_components.return_value = [
+            *self.existing,
+            held("Policy 0", "Policy"),
+            held("Gone", "Bucket"),
+            held("No type", ""),
+            held("Theirs", "Bucket", "Azure"),
+        ]
+        marks = self.aligner.align_workspace(
+            "ws1",
+            self.tree,
+            "AWS",
+            dict(given),
+            NOW,
+            replaced=("AWS findings",),
+            unread_types=("policy",),
+            unread_lines={"policy": "Not read."},
+            every_type_unread=True,
+            case_insensitive_types=True,
+        )
+        # No mark is added or comes due, and none of a name still missing is
+        # dropped: only the mark of a name the tree holds again goes.
+        self.assertEqual(marks, kept)
+        self.ardoq.delete_owned_components.assert_not_called()
+        self.ardoq.reconcile_carried_orphans.assert_not_called()
+        self.assertEqual(self.aligner.last_spared, ["Gone", "No type", "Policy 0"])
+        self.assertEqual(self.aligner.last_spared_kinds, {"policy": 1, "Bucket": 1, "": 1})
+        self.ardoq.mark_unread_components.assert_called_once_with(
+            "ws1",
+            ["Gone", "No type", "Policy 0"],
+            "AWS",
+            {
+                "policy": "Not read.",
+                "Policy": "Not read.",
+                "Bucket": not_read_line(""),
+                "": not_read_line(""),
+            },
+        )
+        # So it is for a source that names no type unread at all.
+        marks = self.aligner.align_workspace(
+            "ws1", self.tree, "AWS", dict(given), NOW, every_type_unread=True
+        )
+        self.assertEqual(marks, kept)
+        self.assertEqual(self.aligner.last_spared, ["Gone", "No type", "Policy 0"])
+        # Without it, the bucket the tree lacks goes, as its mark is due.
+        self.aligner.align_workspace("ws1", self.tree, "AWS", dict(given), NOW)
+        self.ardoq.delete_owned_components.assert_called_once_with(
+            "ws1", ["Elsewhere", "Gone"], ["AWS", "ThreatEngine"]
+        )
+
     def scoped(self) -> List[Dict[str, Any]]:
         """What Ardoq holds of a source with two trees, with three policies the
         tree lacks; where each stands in Ardoq is of no account."""
@@ -185,7 +248,7 @@ class TestOrphanDeletion(unittest.TestCase):
             *(make_node(f"k{n}", f"Kept {n}", source="AWS", parent_id="west") for n in range(9)),
         ]
 
-    def align_scoped(self, listed_whole: Optional[Dict[str, Any]]) -> Any:
+    def align_scoped(self, listed_whole: Optional[Dict[str, Any]], fold: bool = False) -> Any:
         return self.aligner.align_workspace(
             "ws1",
             self.scoped_tree(),
@@ -195,6 +258,7 @@ class TestOrphanDeletion(unittest.TestCase):
             unread_types=("Policy",),
             unread_lines={"Policy": "Not read."},
             listed_whole=listed_whole,
+            case_insensitive_types=fold,
         )
 
     def test_only_a_component_known_to_stand_in_a_tree_listed_whole_is_not_spared(self):
@@ -212,6 +276,54 @@ class TestOrphanDeletion(unittest.TestCase):
             self.align_scoped(nothing_known)
             self.assertEqual(self.aligner.last_spared, ["Adrift", "In the east", "In the west"])
             self.assertEqual(self.aligner.last_listed_gone, {})
+
+    def test_a_name_listed_whole_is_found_whatever_the_case_of_its_type(self):
+        held = self.scoped()
+        for component in held:
+            if component["name"] == "In the west":
+                component["description"] = "Source: AWS | Type: policy"
+        self.ardoq.fetch_components.return_value = held
+        marks = self.align_scoped({"Policy": {"In the west"}}, fold=True)
+        self.assertEqual(self.aligner.last_listed_gone, {"Policy": ["In the west"]})
+        self.assertEqual(marks, {"In the west": NOW.isoformat()})
+
+    def test_two_types_that_differ_in_case_alone_are_two_types(self):
+        def held(name: str, resource_type: str) -> Dict[str, Any]:
+            return {
+                "_id": f"id-{name}",
+                "name": name,
+                "description": f"Source: AWS | Type: {resource_type}",
+            }
+
+        self.ardoq.fetch_components.return_value = [
+            *self.existing,
+            held("Upper", "Policy"),
+            held("Lower", "policy"),
+        ]
+
+        def align(fold: bool) -> Any:
+            return self.aligner.align_workspace(
+                "ws1",
+                self.tree,
+                "AWS",
+                {},
+                NOW,
+                unread_types=("Policy",),
+                unread_lines={"Policy": "Not read."},
+                case_insensitive_types=fold,
+            )
+
+        # Only "Policy" was not read: "policy" was, and the tree lacks it.
+        self.assertEqual(align(False), {"Lower": NOW.isoformat()})
+        self.assertEqual(self.aligner.last_spared, ["Upper"])
+        self.assertEqual(self.aligner.last_spared_kinds, {"Policy": 1})
+        self.ardoq.mark_unread_components.assert_called_once_with(
+            "ws1", ["Upper"], "AWS", {"Policy": "Not read."}
+        )
+        # A source that names its types in no set case: they are one type.
+        self.assertEqual(align(True), {})
+        self.assertEqual(self.aligner.last_spared, ["Lower", "Upper"])
+        self.assertEqual(self.aligner.last_spared_kinds, {"Policy": 2})
 
     def test_where_a_component_stands_in_ardoq_decides_nothing(self):
         # Each of these put a component of the unread tree under another top

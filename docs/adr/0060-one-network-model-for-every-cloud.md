@@ -365,3 +365,23 @@ it on the tree they already build.
 - Five more optional settings are read when the engine loads its settings.
 - The item shapes not seen live on 2026-12-20 are built from each provider's
   documentation and are listed in `docs/testing.md`.
+
+## Note, 2026-12-21
+
+A virtual network whose subnets are not listed whole for any other reason than
+the bound names the subnet type the same way: a document that is not an
+object, a `subnets` value that is not a list, or an entry the tree cannot keep
+(not an object, or without an ID). Its subnets are there and were not read, so
+none of them is taken for deleted while the gap lasts. An AWS listing that
+holds an item the tree cannot name (not an object, or without its identifier)
+names its type for its region the same way, and says so on the root, and the
+references it states between two resources are not taken as stated whole.
+Such a network's root says "subnets of a network whose document could not be
+read whole", not that a list was cut short, which it says only of a network
+whose subnet list is past the bound: a network's leaves carry that apart from
+the cut of its other lists, so a network whose peerings were cut and whose
+subnet entry has no ID says both, each of its own list. A resource Resource Graph lists without an ID names its type
+unread for the Azure source, with a warning, whatever the flags. One without a
+type either holds every type the source holds for that run, and none of the
+network's references the source owns is removed in it, as what the read lacks
+may have stated any of them (ADR 0062).

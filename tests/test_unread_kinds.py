@@ -28,7 +28,7 @@ from ardoq_sync.store import databricks
 from ardoq_sync.store.databricks import DatabricksStore, redact_state
 from ardoq_sync.sync.aligner import ModelAligner
 from ardoq_sync.sync.client import ArdoqClient, owner_of, resource_type_of
-from ardoq_sync.sync.manager_tree_gaps import TREE_COPY_STATE_KEY
+from ardoq_sync.sync.manager_tree_gaps import TREE_COPY_STATE_KEY, TreeGaps
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.sync.unread_kinds import (
     FOUND_GONE_FIELD,
@@ -43,6 +43,7 @@ from ardoq_sync.sync.unread_kinds import (
     forget,
     forget_gone,
     found_gone_names,
+    held_only,
     in_scope,
     is_carried,
     is_found_gone,
@@ -53,10 +54,12 @@ from ardoq_sync.sync.unread_kinds import (
     marked_description,
     named_roots,
     not_read_line,
+    record_outcome,
     remember,
     remember_gone,
     root_of,
     settle,
+    state_of,
     stated_roots,
     stated_unread,
     unread_rows,
@@ -391,6 +394,61 @@ class TestForgetting(unittest.TestCase):
         # settle alone, as when the read could not be kept again.
         settle(self.entry, KEY, {POLICY}, set(), self.memory)
         self.assertEqual(sorted(self.entry["kinds"][POLICY]), ["digest", "kept", "last_read"])
+
+    def test_a_kind_named_in_another_case_is_the_kind_kept(self) -> None:
+        self.run_once({POLICY}, set(), whole())
+        # A source that names its types in no set case names it unread in
+        # another case: what was kept of it is carried, and its state stays
+        # under the case it was kept in.
+        unread = {"policy", "POLICY"}
+        carry = carry_forward(self.entry, KEY, [root()], unread, DAY2, self.memory, fold=True)
+        self.assertEqual(([n.id for n in carry.nodes], carry.lost), (["p1", "p2"], {}))
+        settle(self.entry, KEY, {POLICY}, {"policy"}, self.memory, fold=True)
+        self.assertEqual(list(self.entry["kinds"]), [POLICY])
+        self.assertEqual(self.entry["kinds"][POLICY]["state"], "carried")
+        record_outcome(self.entry, "policy", "spared", 3, fold=True)
+        self.assertEqual(self.entry["kinds"][POLICY]["count"], 3)
+        self.assertEqual(state_of(self.entry, "POLICY", fold=True), self.entry["kinds"][POLICY])
+        self.assertIsNone(state_of(self.entry, "POLICY"))
+        self.assertIsNone(state_of(self.entry, APP, fold=True))
+        self.assertIsNone(state_of({"kinds": "x"}, POLICY, fold=True))
+        # Since when it is unread is kept while the case it is named in changes.
+        since = self.entry["kinds"][POLICY]["unread_since"]
+        carry_forward(self.entry, KEY, [root()], {POLICY}, DAY9, self.memory, fold=True)
+        settle(self.entry, KEY, {POLICY}, {POLICY}, self.memory, fold=True)
+        self.assertEqual(self.entry["kinds"][POLICY]["unread_since"], since)
+        # A kind lost in two cases is lost once, under the one that stands for both.
+        both = {"Disk", "disk"}
+        lost = carry_forward({}, KEY, [root()], both, DAY2, self.memory, fold=True).lost
+        self.assertEqual(lost, {"disk": ""})
+
+    def test_two_kinds_that_differ_in_case_alone_are_two_kinds(self) -> None:
+        # Any source but one that says it names its types in no set case.
+        upper, lower = "Policy", "policy"
+        read = [root(), node("u1", upper), node("l1", lower), node("l2", lower)]
+        self.assertEqual(remember(self.entry, KEY, read, {upper, lower}, DAY1, self.memory), [])
+        self.assertEqual(sorted(self.entry["kinds"]), [upper, lower])
+        carry = carry_forward(self.entry, KEY, [root()], {upper, lower}, DAY2, self.memory)
+        self.assertEqual(
+            sorted((n.id, n.resource_type) for n in carry.nodes),
+            [("l1", lower), ("l2", lower), ("u1", upper)],
+        )
+        self.assertEqual(carry.lost, {})
+        self.assertEqual(
+            (self.entry["kinds"][upper]["count"], self.entry["kinds"][lower]["count"]), (1, 2)
+        )
+        record_outcome(self.entry, lower, "spared", 5)
+        self.assertEqual(self.entry["kinds"][upper]["count"], 1)
+        # One of the two listed again: the other stays unread, apart.
+        settle(self.entry, KEY, {upper, lower}, {lower}, self.memory)
+        self.assertNotIn("unread_since", self.entry["kinds"][upper])
+        self.assertIn("unread_since", self.entry["kinds"][lower])
+        # Neither optional nor unread: dropped, and the other kept.
+        settle(self.entry, KEY, {lower}, {lower}, self.memory)
+        self.assertEqual(list(self.entry["kinds"]), [lower])
+        # Lost in two cases: lost twice, each under its own.
+        lost = carry_forward({}, KEY, [root()], {upper, lower}, DAY2, self.memory).lost
+        self.assertEqual(lost, {upper: "", lower: ""})
 
     def test_a_source_that_is_gone_is_forgotten_with_its_files(self) -> None:
         self.run_once({POLICY}, {POLICY}, [root()])
@@ -976,6 +1034,52 @@ class TestLostRecords(unittest.TestCase):
         kept, altered = lost_records(previous, {POLICY: "", APP: ""})
         self.assertEqual(([r["id"] for r in kept], altered), (["a1"], {POLICY}))
 
+    def test_a_record_this_run_read_again_is_of_no_account(self) -> None:
+        previous: List[Any] = [
+            {"id": "p1", "resource_type": POLICY, "extra_fields": {}},
+            {
+                "id": "p2",
+                "resource_type": POLICY,
+                "extra_fields": {"identity_credentials": REDACTED},
+            },
+            {"id": ["not", "an", "id"], "resource_type": POLICY, "extra_fields": {}},
+        ]
+        # p2 was read again, so the value Bronze replaced in its last record holds
+        # nothing back, and that record is not kept beside this run's.
+        kept, altered = lost_records(previous, {POLICY: ""}, read={"p2"})
+        self.assertEqual(([r["id"] for r in kept], altered), (["p1", ["not", "an", "id"]], set()))
+        kept, altered = lost_records(previous, {POLICY: ""}, read={"p1", "p2"})
+        self.assertEqual(len(kept), 1)
+
+    def test_a_record_of_a_lost_kind_in_another_case_is_kept(self) -> None:
+        previous: List[Any] = [
+            {"id": "d1", "resource_type": "microsoft.compute/disks", "extra_fields": {}},
+            {"id": "d2", "resource_type": "MICROSOFT.COMPUTE/DISKS", "extra_fields": {}},
+            {"id": "v1", "resource_type": "microsoft.compute/virtualmachines"},
+        ]
+        lost = {"Microsoft.Compute/Disks": "2026-11-30"}
+        kept, altered = lost_records(previous, lost, fold=True)
+        self.assertEqual(([r["id"] for r in kept], altered), (["d1", "d2"], set()))
+        self.assertEqual(kept[0]["extra_fields"][NOT_READ_SINCE_FIELD], "2026-11-30")
+        # For any other source, a type in another case is another type.
+        self.assertEqual(lost_records(previous, lost), ([], set()))
+        # A replaced value holds back the kind as the source names it.
+        previous[1]["extra_fields"] = {"identity_credentials": REDACTED}
+        kept, altered = lost_records(previous, {"Microsoft.Compute/Disks": ""}, fold=True)
+        self.assertEqual((kept, altered), ([], {"Microsoft.Compute/Disks"}))
+
+    def test_records_of_two_kinds_that_differ_in_case_alone_are_apart(self) -> None:
+        previous: List[Any] = [
+            {"id": "u1", "name": "u1", "resource_type": "Policy"},
+            {"id": "l1", "name": "l1", "resource_type": "policy"},
+            {"id": "l2", "name": "l2", "resource_type": "policy", "extra_fields": {"k": REDACTED}},
+        ]
+        kept, altered = lost_records(previous, {"Policy": ""})
+        self.assertEqual(([r["id"] for r in kept], altered), (["u1"], set()))
+        # A value Bronze replaced in one holds back that kind alone.
+        kept, altered = lost_records(previous, {"Policy": "", "policy": ""})
+        self.assertEqual(([r["id"] for r in kept], altered), (["u1"], {"policy"}))
+
     def test_the_line_goes_before_the_provenance_and_is_written_once(self) -> None:
         key_line = f"{identity_names.KEY_LABEL}: {identity_names.identity_key('id-1')}"
         held = f"Cloud user\n{key_line}\n\nSource: {SOURCE} | Type: {USER}"
@@ -999,10 +1103,114 @@ class TestLostRecords(unittest.TestCase):
 class OptionalStub(TreeStub):
     """A source with a kind it lists only where it is allowed to."""
 
-    def __init__(self, tree: List[ResourceNode], unread: Sequence[str] = ()) -> None:
+    def __init__(
+        self,
+        tree: List[ResourceNode],
+        unread: Sequence[str] = (),
+        fold: bool = False,
+        optional: Sequence[str] = (POLICY,),
+    ) -> None:
         super().__init__(tree, SOURCE, workspace=WS)
-        self.optional_resource_types = frozenset({POLICY})
+        self.optional_resource_types = frozenset(optional)
         self.unread_resource_types = frozenset(unread)
+        self.case_insensitive_types = fold
+
+
+class TestEveryTypeUnread(unittest.TestCase):
+    """A read that holds something of no type: the run takes every type the
+    source holds for unread."""
+
+    def setUp(self) -> None:
+        self.state = MagicMock(orphan_marks={}, flags=FakeFlags(), unread_kinds={})
+        self.state.store.read_source_raw.return_value = [
+            {"resource_type": "Disk"},
+            {"resource_type": ""},
+            {"resource_type": 7},
+            "not a record",
+        ]
+        self.gaps = TreeGaps(self.state)
+        self.connector = MagicMock(
+            source_name=SOURCE,
+            unread_resource_types=frozenset({APP}),
+            unread_resource_types_by_root={"root": frozenset({POLICY})},
+            owned_reference_types=("Peers",),
+            untyped_resources=2,
+            get_ardoq_workspace_id=MagicMock(return_value=WS),
+        )
+
+    def test_every_type_of_the_tree_and_of_its_last_copy_is_unread_everywhere(self) -> None:
+        self.gaps.hold_every_type(
+            self.connector, [root(), node("p1", POLICY), node("x", ""), node("d", "DISK")], DAY1
+        )
+        self.assertTrue(self.gaps.holds_every_type(SOURCE))
+        self.assertEqual(
+            self.gaps.stated(self.connector), ({APP, POLICY, "Tenant", "Disk", "DISK"}, {})
+        )
+        self.state.store.read_source_raw.assert_called_once_with(f"{SOURCE}_tree")
+        # The state says so once, naming the kinds unread for that alone.
+        held = self.state.unread_kinds[KEY]["held"]
+        self.assertEqual(
+            held,
+            {
+                "since": DAY1.isoformat(),
+                "untyped": 2,
+                "kinds": ["DISK", "Disk", "Tenant"],
+                "folded": False,
+                "count": 0,
+            },
+        )
+        entry = self.state.unread_kinds[KEY]
+        self.assertEqual([held_only(entry, k) for k in ("Disk", "disk", APP)], [True, False, False])
+        # A source that names its types in no set case: a kind it names itself
+        # in another case is not held for the hold alone, and the rest are in any case.
+        self.connector.case_insensitive_types = True
+        self.gaps.hold_every_type(
+            self.connector, [root(), node("a", "app"), node("d", "DISK")], DAY1
+        )
+        self.assertEqual(
+            (entry["held"]["kinds"], entry["held"]["folded"]), (["DISK", "Disk", "Tenant"], True)
+        )
+        self.assertEqual(
+            [held_only(entry, k) for k in ("disk", "TENANT", "APP")], [True, True, False]
+        )
+        self.connector.case_insensitive_types = False
+        # Since when is kept while reads go on holding something of no type.
+        self.connector.untyped_resources = 1
+        self.gaps.hold_every_type(self.connector, [root()], DAY2)
+        self.assertEqual(self.state.unread_kinds[KEY]["held"]["since"], DAY1.isoformat())
+        self.assertEqual(self.state.unread_kinds[KEY]["held"]["untyped"], 1)
+        # The next read that names every type clears it, and the state with it.
+        for nothing in (0, -1, True, "1", None):
+            self.connector.untyped_resources = nothing
+            self.gaps.hold_every_type(self.connector, [root()], DAY2)
+            self.assertFalse(self.gaps.holds_every_type(SOURCE))
+        self.assertEqual(self.gaps.stated(self.connector), ({APP, POLICY}, {POLICY: {"root"}}))
+        self.assertEqual(self.state.unread_kinds, {})
+        # A state that holds more of the source keeps it.
+        self.state.unread_kinds[KEY] = {"held": {}, "kinds": {APP: {}}}
+        self.gaps.hold_every_type(self.connector, [root()], DAY2)
+        self.assertEqual(self.state.unread_kinds, {KEY: {"kinds": {APP: {}}}})
+        # Nor does a new run start with it held.
+        self.connector.untyped_resources = 1
+        self.gaps.hold_every_type(self.connector, [root()], DAY2)
+        self.gaps.start_run()
+        self.assertFalse(self.gaps.holds_every_type(SOURCE))
+
+    def test_a_last_copy_that_cannot_be_read_leaves_the_types_of_the_tree(self) -> None:
+        self.state.store.read_source_raw.side_effect = IntegrationError("down\nforged")
+        self.gaps.hold_every_type(self.connector, [root()], DAY1)
+        self.assertEqual(self.gaps.stated(self.connector)[0], {APP, POLICY, "Tenant"})
+        (call,) = self.state.log.error.call_args_list
+        self.assertEqual(call.args[1:], (SOURCE, "downforged"))
+
+    def test_no_reference_is_removed(self) -> None:
+        self.gaps.hold_every_type(self.connector, [root()], DAY1)
+        self.gaps.remove_unstated_references(self.connector, WS, [root()], "2026-12-01")
+        self.state.ardoq.reconcile_tree_references.assert_not_called()
+        self.connector.untyped_resources = 0
+        self.gaps.hold_every_type(self.connector, [root()], DAY1)
+        self.gaps.remove_unstated_references(self.connector, WS, [root()], "2026-12-01")
+        self.state.ardoq.reconcile_tree_references.assert_called_once()
 
 
 def in_ardoq(*names: str, kind: str = POLICY) -> List[Dict[str, Any]]:
@@ -1062,6 +1270,27 @@ class RunnerCase(unittest.TestCase):
 
 class TestSteadyRefusal(RunnerCase):
     """Through the tree runner: a kind refused on every run hides nothing else."""
+
+    def test_a_kind_refused_in_another_case_is_carried_run_after_run(self) -> None:
+        self.run_with(OptionalStub(whole()))
+        last_read = self.state[KEY]["kinds"][POLICY]["last_read"]
+        for named in ("policy", "POLICY"):
+            mgr, _ = self.run_with(OptionalStub([root(), node("app", APP)], [named], fold=True))
+            self.assertEqual(sorted(self.pushed(mgr)), ["app", "p1", "p2", "root"])
+            # What was kept of it is not overwritten by a read that lacked it.
+            self.assertEqual(list(self.state[KEY]["kinds"]), [POLICY])
+            self.assertEqual(self.state[KEY]["kinds"][POLICY]["last_read"], last_read)
+            (row,) = unread_rows(self.state)
+            self.assertEqual((row["kind"], row["state"], row["count"]), (POLICY, "carried", 2))
+
+    def test_two_kinds_refused_that_differ_in_case_alone_are_carried_apart(self) -> None:
+        kinds = (POLICY, "policy")
+        read = [root(), node("app", APP), node("u1", POLICY), node("l1", "policy")]
+        self.run_with(OptionalStub([*read, node("l2", "policy")], optional=kinds))
+        mgr, _ = self.run_with(OptionalStub([root(), node("app", APP)], kinds, optional=kinds))
+        self.assertEqual(sorted(self.pushed(mgr)), ["app", "l1", "l2", "root", "u1"])
+        rows = sorted((row["kind"], row["state"], row["count"]) for row in unread_rows(self.state))
+        self.assertEqual(rows, [(POLICY, "carried", 1), ("policy", "carried", 2)])
 
     def test_a_kind_refused_run_after_run_is_carried_and_the_rest_is_published(self) -> None:
         mgr, logged = self.run_with(OptionalStub(whole()))
@@ -1352,6 +1581,65 @@ class TestStateLost(RunnerCase):
         (row,) = unread_rows(self.state)
         self.assertEqual((row["state"], row["count"]), ("spared", 2))
         as_mock(mgr.ardoq.mark_unread_components).assert_not_called()
+
+    def test_a_kind_named_in_another_case_is_the_kind_last_read(self) -> None:
+        self.run_with(OptionalStub(whole()))
+        last_read = self.state[KEY]["kinds"][POLICY]["last_read"][:10]
+        self.lose("the file")
+        line = not_read_line(last_read)
+        stub = OptionalStub([root(), node("app", APP)], ["policy"], fold=True)
+        mgr, _ = self.run_with(stub, in_ardoq("P1"))
+        # Ardoq, Bronze and the state all say the day it was last read.
+        as_mock(mgr.ardoq.mark_unread_components).assert_called_once_with(
+            WS, ["P1"], SOURCE, {"policy": line, POLICY: line}
+        )
+        for kept in ("p1", "p2"):
+            self.assertEqual(self.bronze()[kept]["extra_fields"][NOT_READ_SINCE_FIELD], last_read)
+        (row,) = unread_rows(self.state)
+        self.assertEqual(
+            (row["kind"], row["state"], row["count"], row["last_read"]),
+            (POLICY, "spared", 1, last_read),
+        )
+        # Ardoq no longer holds it: Bronze alone keeps the kind, and says so.
+        mgr, _ = self.run_with(OptionalStub([root(), node("app", APP)], ["POLICY"], fold=True))
+        (row,) = unread_rows(self.state)
+        self.assertEqual((row["kind"], row["state"], row["count"]), (POLICY, "spared", 2))
+
+    def test_a_kind_named_in_another_case_is_said_held_back_or_kept(self) -> None:
+        # Held back: Bronze replaced a value in the kind's last record.
+        secretive = [root(), node("app", APP), node("p1", POLICY, identity_credentials="2 keys")]
+        self.run_with(OptionalStub(secretive, fold=True))
+        self.lose("the file")
+        read = [root(), node("app", APP)]
+        self.run_with(OptionalStub(read, ["policy"], fold=True), in_ardoq("P1"))
+        (row,) = unread_rows(self.state)
+        self.assertEqual((row["kind"], row["state"], row["count"]), (POLICY, "withheld", 1))
+        # Kept by Bronze with the aligner off.
+        self.setUp()
+        self.run_with(OptionalStub(whole(), fold=True))
+        self.lose("the file")
+        off = FakeFlags(**{"feature.model_aligner.enabled": False})
+        self.run_with(OptionalStub(read, ["policy"], fold=True), flags=off)
+        (row,) = unread_rows(self.state)
+        self.assertEqual((row["kind"], row["state"], row["count"]), (POLICY, "spared", 2))
+
+    def test_two_kinds_that_differ_in_case_alone_are_kept_apart(self) -> None:
+        kinds = (POLICY, "policy")
+        read = [root(), node("app", APP), node("u1", POLICY), node("l1", "policy")]
+        self.run_with(OptionalStub(read, optional=kinds))
+        self.lose("the file")
+        # Only "Policy" is refused: Ardoq and Bronze keep it, and "policy",
+        # listed whole and absent from the read, is gone.
+        held = [*in_ardoq("U1"), *in_ardoq("L1", kind="policy")]
+        mgr, _ = self.run_with(
+            OptionalStub([root(), node("app", APP)], [POLICY], optional=kinds), held
+        )
+        as_mock(mgr.ardoq.mark_unread_components).assert_called_once()
+        self.assertEqual(as_mock(mgr.ardoq.mark_unread_components).call_args.args[1], ["U1"])
+        self.assertEqual(sorted(self.bronze()), ["app", "root", "u1"])
+        self.assertEqual(sorted(self.canonical(mgr)), ["app", "root", "u1"])
+        (row,) = unread_rows(self.state)
+        self.assertEqual((row["kind"], row["state"], row["count"]), (POLICY, "spared", 1))
 
     def test_records_bronze_altered_hold_the_source_back_downstream(self) -> None:
         secretive = [root(), node("app", APP), node("p1", POLICY, identity_credentials="2 keys")]

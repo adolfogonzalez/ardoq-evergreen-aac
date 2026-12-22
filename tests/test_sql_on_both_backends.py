@@ -96,6 +96,7 @@ from ardoq_sync.canonical.finops import VIEW_FINOPS_CURRENT
 from ardoq_sync.canonical.genie_metric_views import canonical_metric_views
 from ardoq_sync.canonical.gold_reconciliation import GOLD_VIEWS, VIEW_EXPOSURES_CURRENT
 from ardoq_sync.canonical.identity_tables import CANONICAL_ENTITY_TABLE, HISTORY_TABLE
+from ardoq_sync.canonical.messaging_views import MESSAGING_VIEWS
 from ardoq_sync.canonical.site_rotation_views import (
     ROTATION_VIEWS,
     VIEW_COMPLIANCE,
@@ -141,6 +142,7 @@ JOB_VIEWS: Tuple[str, ...] = (
     *findings_views.SECURITY_FINDINGS_VIEWS,
     *name_views.NAME_NORMALISATION_VIEWS,
     *network_views.CLOUD_NETWORK_VIEWS,
+    *MESSAGING_VIEWS,
     *DATA_QUALITY_VIEWS,
 )
 READ_MODEL_VIEWS: Tuple[str, ...] = (

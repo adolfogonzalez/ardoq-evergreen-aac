@@ -22,6 +22,7 @@ from ardoq_sync.connectors.managed_clusters import (
 )
 from ardoq_sync.connectors.network_exposure_sources import GCP_FIELDS, gcp_key, gcp_leaves
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.messaging.rules import default_rules as messaging_rules
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.security_findings import readers as findings_readers
 from ardoq_sync.security_findings.attach import FindingsReader, findings_on, with_findings
@@ -79,6 +80,9 @@ TAGS_RECORD = "resourceManagerTags"
 # The key a fetched record keeps the service account it runs as under, and the
 # field of a search result that names the project's number (ADR 0055).
 RUNS_AS_RECORD = "runsAs"
+# The key a fetched record keeps what a messaging resource's document says under
+# (ADR 0062).
+MESSAGING_RECORD = "messaging"
 PROJECT_FIELD = "project"
 ASSET_ID_HASH_LENGTH = 12
 
@@ -197,6 +201,7 @@ class GCPConnector(SourceConnector, FindingsReader):
             exposure = self.exposure_on()
             network = self.network_on()
             runs_as = self.identity_on()
+            messaging = messaging_rules() if self.messaging_on() else None
             if field_mask_pb2 is not None:
                 # The result's own state costs no request: it is one more field of
                 # the page already asked for (ADR 0033).
@@ -254,6 +259,19 @@ class GCPConnector(SourceConnector, FindingsReader):
                 if runs_as:
                     # From the document the page already holds: no request (ADR 0055).
                     result[RUNS_AS_RECORD] = self._runs_as(resource)
+                kind = (
+                    messaging.kind(self.source_name, resource.asset_type)
+                    if messaging is not None
+                    else None
+                )
+                if messaging is not None and kind is not None:
+                    # From the document the page already holds: no request (ADR 0062).
+                    documents = self._document_fields(
+                        resource, (), lambda document, _: {MESSAGING_RECORD: dict(document)}
+                    )
+                    result[MESSAGING_RECORD] = messaging.facts(
+                        kind, documents.get(MESSAGING_RECORD)
+                    )
                 if exposure:
                     # From the document the page already holds: no request (ADR 0049).
                     result[network_exposure.LEAVES] = gcp_leaves(
@@ -339,6 +357,9 @@ class GCPConnector(SourceConnector, FindingsReader):
         held = asset.get(CONTROL_PLANE_FIELD)
         if is_json_object(held) and held:
             extra[CONTROL_PLANE_FIELD] = held
+        said = asset.get(MESSAGING_RECORD)
+        if is_json_object(said):
+            extra.update(said)
         return extra
 
     @staticmethod

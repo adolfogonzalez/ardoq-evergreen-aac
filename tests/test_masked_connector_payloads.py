@@ -13,8 +13,9 @@ amount the tree holds anywhere, whichever field it stands in."""
 import json
 import re
 import unittest
+from types import SimpleNamespace
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Set, Tuple, cast
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import _seeded_connector_trees as seeded
 import test_connector_active_placement as placement
@@ -26,15 +27,21 @@ import test_connector_network_exposure as exposure
 import test_connector_oci_identity as oci_identity
 import test_connector_servicenow_placement as servicenow
 import test_connector_vmware as vmware
+import test_messaging as messaging
+from _testsupport import make_node
 from test_masked_client import DEV, MASKING_ON, PROD, ThreeEnvironments
 
 from ardoq_sync import source_descriptors
 from ardoq_sync.config import Config
+from ardoq_sync.connectors.aws import AWSConnector
+from ardoq_sync.connectors.azure import AzureConnector
+from ardoq_sync.connectors.gcp import GCPConnector
 from ardoq_sync.connectors.vmware import VMwareConnector
 from ardoq_sync.default_registries import DEFAULT_ATTRIBUTE_REGISTRY
 from ardoq_sync.masking.classification import load_classification
 from ardoq_sync.masking.names import is_public_word
 from ardoq_sync.masking.pseudonyms import KIND_COST, KIND_PLAIN, KIND_TEXT, split_values
+from ardoq_sync.messaging.stamps import stamp_messaging
 from ardoq_sync.models import REGION_KEYS, ResourceNode
 from ardoq_sync.sync.catalog_ops import upsert_operations
 
@@ -144,6 +151,133 @@ def gcp_exposed() -> List[ResourceNode]:
     return nodes
 
 
+# The internals of each cloud's messaging services, read as a run with them on
+# reads them and stamped as it stamps them (ADR 0062). A namespace, a cluster
+# or a pool is a broker's host name and is masked, with every name it stands
+# in; a queue, a topic, a stream or a consumer group is no approved kind and
+# reads as it is named.
+def azure_messaging() -> List[ResourceNode]:
+    resources, read, _ = messaging.read_azure(messaging.arm_listings())
+    connector = AzureConnector(MagicMock(), messaging.SUBSCRIPTION, flags=messaging.ON)
+    nodes = connector.resource_tree_from([*resources, *read.records])
+    stamp_messaging(nodes, "Azure", messaging.RULES, read.unread_types)
+    return nodes
+
+
+def aws_messaging() -> List[ResourceNode]:
+    connector = AWSConnector(messaging.aws_client(), "us-east-2", flags=messaging.ON)
+    nodes = connector.resource_tree_from(connector.fetch_data())
+    stamp_messaging(nodes, "AWS", messaging.RULES, *messaging.unread_of(connector))
+    return nodes
+
+
+# Subscriptions that write to BigQuery tables the tree does not hold, in the
+# form Pub/Sub documents and in the older one: the target is shown by the
+# table's resource path, whose project a masked environment receives as a
+# pseudonym (a domain-scoped project is a limit, ADR 0062).
+def gcp_tables_elsewhere() -> List[Any]:
+    subscription = "pubsub.googleapis.com/Subscription"
+    return [
+        messaging.gcp_asset(
+            f"{messaging.SUBSCRIPTIONS}/{name}",
+            subscription,
+            {"topic": "projects/proj/topics/orders", "bigqueryConfig": {"table": table}},
+        )
+        for name, table in (
+            ("to-elsewhere", "acme-prod-123.analytics.orders"),
+            ("to-legacy", "acme-west-456:analytics.orders"),
+        )
+    ]
+
+
+def gcp_messaging() -> List[ResourceNode]:
+    client = MagicMock()
+    client.search_all_resources.return_value = iter(
+        [*messaging.gcp_assets(), *gcp_tables_elsewhere()]
+    )
+    connector = GCPConnector(client, "proj", flags=messaging.ON)
+    nodes = connector.resource_tree_from(connector.fetch_data())
+    stamp_messaging(nodes, "GCP", messaging.RULES, connector.unread_resource_types)
+    return nodes
+
+
+# A notification topic and a subscription to it. Search may name a
+# subscription by its endpoint, which is not verified: the subscription's name
+# is masked whole, so no path or query of a URL reaches a masked environment.
+ENDPOINT_TOKEN = "T0001/B0002/s3cr3tT0ken"
+
+
+def oci_notifications() -> List[SimpleNamespace]:
+    found = (
+        ("OnsTopic", "ocid1.onstopic.oc1.x.t1", "alerts"),
+        (
+            "OnsSubscription",
+            "ocid1.onssubscription.oc1.x.s1",
+            f"https://hooks.example.net/services/{ENDPOINT_TOKEN}",
+        ),
+    )
+    return [
+        SimpleNamespace(
+            identifier=identifier,
+            resource_type=kind,
+            display_name=name,
+            availability_domain=None,
+            compartment_id=messaging.COMPARTMENT,
+            freeform_tags={},
+            defined_tags={},
+        )
+        for kind, identifier, name in found
+    ]
+
+
+def oci_messaging() -> List[ResourceNode]:
+    connector, search = messaging.oci_search(messaging.ON, messaging.FakeStreaming())
+    search.search_resources.return_value.data.items.extend(oci_notifications())
+    with patch("ardoq_sync.connectors.oci.StructuredSearchDetails", MagicMock()):
+        nodes = connector.resource_tree_from(connector.fetch_data())
+    stamp_messaging(nodes, "OCI", messaging.RULES, connector.unread_resource_types)
+    return nodes
+
+
+# By tree, names of channels, consumers and schemas a masked environment is
+# sent as they are, and the names of brokers, a geo-recovery pairing's partner
+# namespace, an account and the projects of tables elsewhere it is not sent.
+MESSAGING_NAMES: Mapping[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
+    "Azure messaging": (
+        (
+            "/eventhubs/orders",
+            "/eventhubs/orders/consumergroups/billing",
+            "/queues/work",
+            "/schemagroups/contracts",
+            "/topics/events/subscription/audit",
+        ),
+        ("ns-hubs", "ns-bus", "ns-west"),
+    ),
+    "AWS messaging": (
+        (
+            "work",
+            "work-dlq",
+            "clicks",
+            "to-lake",
+            "scorer",
+            "settled",
+            "events",
+            ":events:1",
+            "esm-1",
+        ),
+        ("payments", "111122223333"),
+    ),
+    "Google Cloud messaging": (
+        ("orders", "pull", "orders@1a2b", "to-elsewhere", "to-legacy"),
+        ("acme-prod-123", "acme-west-456"),
+    ),
+    "Oracle Cloud messaging": (
+        ("orders", "alerts"),
+        ("orders-pool", "DefaultPool", ENDPOINT_TOKEN, "hooks.example.net"),
+    ),
+}
+
+
 TREES: Mapping[str, Callable[[], List[ResourceNode]]] = {
     "VMware placement": vmware_placed,
     "VMware estate": vmware_estate,
@@ -157,16 +291,20 @@ TREES: Mapping[str, Callable[[], List[ResourceNode]]] = {
     "ServiceNow placement": servicenow_placed,
     "Azure exposure": azure_exposed,
     "Google Cloud exposure": gcp_exposed,
+    "Azure messaging": azure_messaging,
+    "AWS messaging": aws_messaging,
+    "Google Cloud messaging": gcp_messaging,
+    "Oracle Cloud messaging": oci_messaging,
     **seeded.SEEDED,
 }
 # The trees of each source of the registry (``source_descriptors.SOURCES``). A
 # source added there without a tree here fails the test below: nothing a new
 # connector builds reaches a masked environment unsearched.
 CASES: Mapping[str, Tuple[str, ...]] = {
-    "Azure": ("Azure resources", "Azure exposure"),
-    "AWS": ("AWS resources",),
-    "GCP": ("Google Cloud resources", "Google Cloud exposure"),
-    "OCI": ("Oracle Cloud resources",),
+    "Azure": ("Azure resources", "Azure exposure", "Azure messaging"),
+    "AWS": ("AWS resources", "AWS messaging"),
+    "GCP": ("Google Cloud resources", "Google Cloud exposure", "Google Cloud messaging"),
+    "OCI": ("Oracle Cloud resources", "Oracle Cloud messaging"),
     "VMware": ("VMware placement", "VMware estate"),
     "GitHub": ("GitHub",),
     "Collibra": ("Collibra",),
@@ -381,6 +519,77 @@ class TestWhatEachConnectorBuilds(ThreeEnvironments):
             # The search finds them where they are sent: production holds them.
             with self.subTest(source=source, sent="PROD"):
                 self.assertTrue(any(value in sent[PROD] for value in real))
+
+    def test_a_channel_reads_as_named_where_its_broker_does_not(self) -> None:
+        for number, (tree, (readable, hidden)) in enumerate(MESSAGING_NAMES.items()):
+            sent = self.pushed(200 + number, TREES[tree]())
+            names = [
+                str(entry["body"]["name"])
+                for request in json.loads(sent[DEV])
+                for entry in request.get("components", {}).get("upsert", [])
+            ]
+            for name in readable:
+                with self.subTest(tree=tree, readable=name):
+                    self.assertTrue(any(held.endswith(name) for held in names), names)
+            for name in hidden:
+                with self.subTest(tree=tree, hidden=name):
+                    self.assertNotIn(name, sent[DEV])
+                    self.assertIn(name, sent[PROD])
+
+    def test_a_topic_s_subscription_reads_as_named_with_its_masked_namespace(self) -> None:
+        # Its listing is written ``subscription``: what follows
+        # ``subscriptions/`` reads as an Azure subscription and is masked.
+        sent = self.pushed(210, azure_messaging())
+        pseudonym = self.pseudonyms[DEV].name("ns-bus")
+        self.assertIn(f'"{pseudonym}/topics/events/subscription/audit"', sent[DEV])
+        self.assertIn('"ns-bus/topics/events/subscription/audit"', sent[PROD])
+
+    def test_a_channel_s_name_loses_the_ids_it_holds_and_keeps_their_shape(self) -> None:
+        # An SNS subscription is named by its ARN and an event source mapping
+        # by its UUID: each ID a name holds is replaced by a keyed one of the
+        # same shape, and the words around it are kept.
+        account, uuid = "444455556666", "0f1e2d3c-aaaa-4bbb-8ccc-111111111111"
+        mapping = "a1b2c3d4-1111-4222-8333-444455556666"
+        subscription = f"arn:aws:sns:us-east-2:{account}:events:{uuid}"
+        nodes = [
+            make_node("root", "Payments Account", source="AWS", resource_type="AWSAccount"),
+            make_node(
+                "e1",
+                mapping,
+                depth=1,
+                source="AWS",
+                parent_id="root",
+                resource_type="AWS-Lambda-EventSourceMapping",
+            ),
+            make_node(
+                "s1",
+                subscription,
+                depth=1,
+                source="AWS",
+                parent_id="root",
+                resource_type="AWS-SNS-Subscription",
+            ),
+        ]
+        names = {
+            str(entry["body"]["name"])
+            for request in json.loads(self.pushed(220, nodes)[DEV])
+            for entry in request.get("components", {}).get("upsert", [])
+        }
+        hexadecimal = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+        held = sorted(name for name in names if not name.startswith("masked-"))
+        self.assertEqual(len(held), 2, names)
+        arn, other = sorted(held, key=lambda name: not name.startswith("arn:"))
+        self.assertRegex(arn, f"^arn:aws:sns:us-east-2:[0-9]{{12}}:events:{hexadecimal}$")
+        self.assertRegex(other, f"^{hexadecimal}$")
+        for real in (account, uuid, mapping):
+            self.assertNotIn(real, json.dumps(sorted(names)))
+        # The same on every run: the pseudonyms are keyed.
+        again = {
+            str(entry["body"]["name"])
+            for request in json.loads(self.pushed(221, nodes)[DEV])
+            for entry in request.get("components", {}).get("upsert", [])
+        }
+        self.assertEqual(again, names)
 
     def test_no_plain_column_of_a_masked_view_holds_what_a_tree_holds(self) -> None:
         # A masked reader is served a view's plain columns as they are, from

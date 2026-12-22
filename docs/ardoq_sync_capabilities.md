@@ -218,6 +218,7 @@ LaunchDarkly cannot be reached at start-up, or any single flag evaluation fails.
 | `feature.site_rotation_attestation.enabled` | off | Connectors read each resource's active state, site and unit from the responses they already fetch, the canonical job keeps the placement and rotation ledgers, the sync stamps the rotation fields and the readiness check adds UC-17 (ADR 0033) |
 | `feature.gcp_resource_manager_tags.enabled` | off | The GCP source reads each resource's Resource Manager tags, inherited ones included, from the search it already makes; nodes carry them, and a resource that states no dog-tag itself takes the one it inherits (ADR 0038) |
 | `feature.data_architecture.enabled` | off | The sync stamps each data store with its kind, classification, owner status, residency and what needs attention, the Databricks source reads Unity Catalog's table lineage and connects schema to schema, and the readiness check adds the nineteen fields and six reports of the stamps (ADR 0051) |
+| `feature.messaging_internals.enabled` | off | The Azure, AWS, GCP and OCI sources also say what is inside their messaging and streaming services: Event Hubs and Service Bus namespaces with their event hubs, consumer groups, schema groups, queues, topics and subscriptions, read from Resource Manager with GET requests; Kinesis streams and registered consumers, Firehose delivery streams, MSK clusters and topics, SNS topics and subscriptions, SQS queues and Lambda event source mappings, through Cloud Control; Pub/Sub topics, subscriptions and schemas and Managed Kafka clusters, from the Cloud Asset Inventory page already read; and Oracle Cloud's streams, queues and notification topics by kind alone. Each is linked to what feeds it and what it sends to with `connects` references, and says what needs attention. Metadata only; a type or listing the reader may not read says `Not reported` and fails nothing. With it on the readiness check also asks for the four component types, the twenty-four fields and the four reports (ADR 0062) |
 | `feature.cmdb_first.enabled` | off | The ServiceNow CMDB is the system of record and the discovery sources enrich it (ADR 0045): each configuration item and each AWS, Azure, Google Cloud, OCI, VMware and Ansible resource says whether the other side holds it, what the other side holds that it does not and on which values the two differ. The readiness check adds its fields and reports. The map of data elements is `docs/cmdb_data_elements.md` |
 | `feature.network_exposure.enabled` | off | The Azure, AWS, GCP and OCI sources say on every resource whether the internet reaches it, through what and on which ports, from the inventories they already read; AWS lists three more resource types and OCI makes five more searches. `Not exposed` is said only on evidence, and the Ardoq fields, reports and use case `UC-21` are wanted only with the flag on (ADR 0049) |
 | `feature.cloud_network_model.enabled` | off | The Azure, AWS, GCP and OCI sources build one network model in one vocabulary: networks, subnets, route tables and routes, peerings, transit hubs, gateways, rule sets, load balancers, private endpoints and DNS zones, with workloads placed in their subnet and network. Azure and GCP make no request more; OCI makes one more search for each network type; AWS makes eighteen listings a region. A refused read says `Not reported` and does not fail the source. The Ardoq types, fields, reports, viewpoints and use case `UC-25` are wanted only with the flag on (ADR 0060) |
@@ -330,10 +331,10 @@ what `--sources` accepts and what Unity Catalog records.
 
 | Source name | Needs | Reads | Tree it builds |
 |---|---|---|---|
-| `Azure` | `AZURE_ARDOQ_WORKSPACE_ID`; `azure-mgmt-resourcegraph` (without it the connector is off) | One Resource Graph query: `Resources \| project id, name, type, kind, location, resourceGroup, tags, properties, zones`, 1000 per page, scoped to the `AZURE_SUBSCRIPTION_ID` named value, which the bootstrap writes from `azure.subscriptionId` (without it the query covers every subscription the identity can read, under one root); more than 1000 pages fails the source | Subscription, then region, then resource. A resource's node ID is a 12-hex digest of its ARM ID. Extra fields: `azure_id`, `resource_group`, `tags`, `kind` when the resource has one (`functionapp,linux` tells a Function App from a web app), and resiliency fields (section 10). |
+| `Azure` | `AZURE_ARDOQ_WORKSPACE_ID`; `azure-mgmt-resourcegraph` (without it the connector is off) | One Resource Graph query: `Resources \| project id, name, type, kind, location, resourceGroup, tags, properties, zones`, 1000 per page, scoped to the `AZURE_SUBSCRIPTION_ID` named value, which the bootstrap writes from `azure.subscriptionId` (without it the query covers every subscription the identity can read, under one root); more than 1000 pages fails the source | Subscription, then region, then resource. A resource's node ID is a 12-hex digest of its ARM ID; a resource listed without an ID is passed over with a warning that names the first 20 such types, and its type is named unread, in every case the read gives it, so nothing of that type is deleted while one of them cannot be named; one without a type either holds, for that run, every type the source holds in its tree, its last Bronze copy or Ardoq: what the tree lacks is kept, marked as not read, nothing of the source is newly marked, deleted or removed and none of its threat links is reconciled until a read names a type for everything, and the run says so once with since when (`sync.read.held`, Runbook 17). The connector says it names its types in no set case (`case_insensitive_types`), so the aligner, Bronze, the run's state and the threat links match an unread type whatever its case; every other source keeps two types that differ in case alone apart. Extra fields: `azure_id`, `resource_group`, `tags`, `kind` when the resource has one (`functionapp,linux` tells a Function App from a web app), and resiliency fields (section 10). |
 | `AWS` | `AWS_ARDOQ_WORKSPACE_ID`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, optional `AWS_REGION`; `boto3` | Cloud Control `list_resources` for `AWS::EC2::Instance`, `AWS::S3::Bucket`, `AWS::RDS::DBInstance`, `AWS::Lambda::Function`, `AWS::ECS::Cluster`, `AWS::ECS::Service`, `AWS::ElasticLoadBalancingV2::LoadBalancer`, `AWS::DynamoDB::Table`, `AWS::SQS::Queue` and `AWS::ECR::Repository` only, in `AWS_REGION` and each region of `AWS_ADDITIONAL_REGIONS` (at most ten, each under a root `aws-<region>`; a bucket two regions list is read once); a type or a region the credentials cannot list, or more than 1,000 pages of one type, fails the source. Cloud Control lists a bucket, a table and an image repository by name alone, a queue by its URL, a load balancer by its ARN and a function or a Bedrock guardrail without its tags, so each of those is then read by identifier (`get_resource`, four at a time): a read that fails fails the source, and a resource deleted since the list is kept as listed. The credentials come from `sources.aws` of the bootstrap parameter file | Account and region, then resource type and CloudFormation stack, then resource. A resource connects to its stack (from the `aws:cloudformation:stack-name` tag). Extra fields: `identifier`, `region`, `vpc_id`, and `properties`: the scalar properties a runtime binding could expect (text of at most 256 characters, numbers, booleans) and `Arn` (an RDS instance's `DBInstanceArn` and a Bedrock resource's ARN are kept under `Arn` too); nested documents and longer text are not kept. An AWS tag value may hold no comma, so a dog-tag of two keys is written with a space: `APM10001 TRMP20001`. |
 | `GCP` | `GCP_ARDOQ_WORKSPACE_ID`, `GCP_SERVICE_ACCOUNT_JSON`; `google-cloud-asset` | Cloud Asset `search_all_resources` in the service account's project, with a read mask that adds `versioned_resources` (each path is the protocol buffer's field name: Cloud Asset refuses the JSON API's camel-case names over gRPC); the key comes from `sources.gcp` of the bootstrap parameter file; more than 100,000 resources fails the source | Project, then location, then asset. Extra fields: `labels`, `full_name`, resiliency fields. |
-| `OCI` | `OCI_ARDOQ_WORKSPACE_ID`, `OCI_CONFIG_TENANCY`, `OCI_CONFIG_KEY_CONTENT`, `_USER`, `_FINGERPRINT`, `_REGION` (`sources.oci` of the bootstrap parameter file); `oci` | Resource Search, `query all resources`, following `next_page`, in the region of `OCI_CONFIG_REGION`; more than 1000 pages fails the source. The private key reaches the SDK as content, never as a file. A search result without an availability domain sits under `global`. The group needs `read instances` beside `inspect all-resources`, or no compute instance is returned | Tenancy, then availability domain, then resource. A resource's node ID ends in 12 hex digits of a digest of its OCID. Extra fields: `oci_id`, `compartment_id`, the compartment's name, `tags`. The owner is read from a free-form tag named `Owner`, and from a defined tag of that name when no free-form tag names one, namespaces in name order. |
+| `OCI` | `OCI_ARDOQ_WORKSPACE_ID`, `OCI_CONFIG_TENANCY`, `OCI_CONFIG_KEY_CONTENT`, `_USER`, `_FINGERPRINT`, `_REGION` (`sources.oci` of the bootstrap parameter file); `oci` | Resource Search, `query all resources`, following `next_page`, in the region of `OCI_CONFIG_REGION`; more than 1000 pages fails the source. The private key reaches the SDK as content, never as a file. A search result without an availability domain sits under `global`. The group needs `read instances` beside `inspect all-resources`, or no compute instance is returned, and `read streams` and `read stream-pools` for the messaging internals (ADR 0062) | Tenancy, then availability domain, then resource. A resource's node ID ends in 12 hex digits of a digest of its OCID. Extra fields: `oci_id`, `compartment_id`, the compartment's name, `tags`. The owner is read from a free-form tag named `Owner`, and from a defined tag of that name when no free-form tag names one, namespaces in name order. |
 | `VMware` | `VMWARE_VCENTER_URL`, `VMWARE_ARDOQ_WORKSPACE_ID`, and `VMWARE_API_TOKEN` or both `VMWARE_API_USER` and `VMWARE_API_PASSWORD`; vCenter 7.0 Update 2 or later | The vCenter REST API under `/api/vcenter`: the datacenters, then for each its clusters (and each cluster's hosts), datastores, networks and hosts, then each host's virtual machines and each machine's detail. Lists are scoped this way because vCenter answers an unscoped list with an error above 4,000 virtual machines, 2,500 hosts or 1,000 networks. A token is sent as the `vmware-api-session-id` header; without one, the connector opens a session with the user and password (`POST /api/session`, retried on 429 and 5xx) and ends it after the run, dropping the header either way. A list, detail or identifier that cannot be read, a list of 4,000 items or more, or more than 50,000 items of one kind fails the source | Datacenter, then cluster, or the datacenter's standalone group for hosts outside a cluster and for its datastores and networks, then hosts, virtual machines, datastores and networks. A virtual machine connects to its host and to the datastores and networks its disks and network adapters use; a disk on a datastore name two datastores of the datacenter share links to neither. A record without its ID, name, datacenter or, for a virtual machine, host is skipped. Extra fields: `vmware_id`, `datacenter` and `cluster` names, and each kind's own: power and connection state, CPU count, memory, guest OS, instance UUID, datastore type and capacity, network type, HA and DRS, a virtual machine's hardware version, and the dog-tag of the item's vSphere tags. A cluster is a technology product (`product-vmware-cluster`), as a virtual machine, a host, a datastore and a network are. With a product reference library that describes them, a cluster, a virtual machine and a datastore carry `product_capabilities` (ADR 0039): the cluster from its list item (`ha_enabled`, `drs_enabled`), the virtual machine from the detail already read (`boot.type`, CPU and memory hot-add) and the datastore from its detail (`thin_provisioning_supported`, `multiple_host_access`), which is requested once for each datastore and only when the library describes the datastore. The vCenter REST API returns no vSAN, secure boot, virtual TPM, encryption, host maintenance mode or host version. With `feature.vmware_platform_properties.enabled` on they are read from vCenter's Virtual Infrastructure JSON API instead (ADR 0053), which vCenter 8.0 Update 1 and later serve under `/sdk/vim25` and which takes the same session: one `RetrievePropertiesEx` request to the property collector for every 100 virtual machines and every 100 hosts the inventory listed, naming four properties of each and nothing else. A virtual machine carries `vmware_secure_boot`, `vmware_virtual_tpm`, `vmware_encryption` and `vmware_firmware`; a host `vmware_maintenance_mode`, `vmware_esxi_version`, `vmware_esxi_build`, `vmware_esxi_version_status` (against the newest version among the hosts read) and `vmware_vsan`; a cluster `vmware_vsan` when a host of it uses vSAN, and a datastore from its type. Of an encrypted machine only the fact is kept, never its key's identifier. A request that fails, on an older vCenter or for want of a privilege, ends this reading with a warning; what it did not read says `Not reported` and the source does not fail. A virtual machine answered for without its firmware (orphaned, inaccessible, or encrypted with its key unavailable) and a host without its vSAN setting (disconnected) say `Not reported`, never off; `Newest in estate` is said only when every host's version and build were read, hosts of one version being told apart by their build; and an answer of any shape is read as far as it can be without raising. The fields ride on the nodes as every other VMware field does, so the Bronze copy and the Unity Catalog read model carry them without a change. VMware Tools state is not read. None of this has been run against a live vCenter. |
 | `Ansible` | `ANSIBLE_AWX_URL`, `ANSIBLE_ARDOQ_WORKSPACE_ID`, `ANSIBLE_AWX_TOKEN` | `/api/v2/hosts/` and `/api/v2/job_templates/`, following `next` links. A failed or malformed page, a `next` link to another host or more than 1000 pages fails the source; templates alone are skipped when AWX refuses the token for them (401 or 403) | Inventory, then inventory group, then hosts and job templates (with `playbook`). |
 | `GitHub` | `GITHUB_ARDOQ_WORKSPACE_ID`, `GITHUB_ORG_NAME`, `GITHUB_API_TOKEN` | `/orgs/<org>/repos` (pages of 100; a failed or malformed page, or more than 100 pages, fails the source), each repository's contributors (only from an https URL on the API host, since the request carries the token; another URL, a failed or refused read, or a body that is not a list fails the source, and 204 or 404 means none) and, for a repository whose primary language is JavaScript, TypeScript, Vue, Svelte, HTML, CSS or unknown, its `package.json` (a failed or refused read fails the source; 404 means none, and a file that cannot be parsed gives no libraries), and open Dependabot alerts when that flag is on (pages of 100, following `next` links; an entry that is not an object is skipped and a missing or non-string link ends the read, while a failed or malformed page, a link to another host or more than 100 pages leaves the run with no alerts, since some of them would understate every count) | Organisation, then repository, with contributors, the primary language and npm dependencies as nodes the repository connects to. Repository fields: `html_url`, `default_branch`, `last_commit_date`, `open_issues_count`, `topics`, and with alerts `dependabot_open_alerts`, `dependabot_highest_severity` (empty with no open alert, and left out when an open alert has a severity the connector does not know) and up to 200 CVEs as known vulnerabilities. |
@@ -1124,6 +1125,156 @@ Collibra, ServiceNow) is stamped after it is read and before it is pushed, by `s
   broadcasts and the charts on the "CDO Data and AI" dashboard. The blueprint
   and the readiness check ask for them only while the flag is on, as for a
   ServiceNow product (the product `data`); with it off they are as before.
+
+### Messaging and streaming internals
+
+With `feature.messaging_internals.enabled` on (ADR 0062), the four cloud sources
+say what is inside their messaging and streaming services, and
+`stamp_messaging()` (`src/ardoq_sync/messaging/stamps.py`) links each tree
+after it is read and before it is pushed. What is read, and from which
+property, is in one rules file, `src/ardoq_sync/messaging/rules.json`. Only
+metadata is read: never a message, a key, a connection string, the value of a
+shared access policy or the definition of a schema.
+
+- **Azure.** Resource Graph lists a namespace and nothing in it, so
+  `AzureMessagingReader` (`src/ardoq_sync/messaging/azure_reader.py`) lists,
+  with GET requests to Resource Manager as the identity the inventory is read
+  with, an Event Hubs namespace's event hubs, their consumer groups and its
+  schema groups, and a Service Bus namespace's queues, topics and their
+  subscriptions. A namespace says its tier, capacity, zone redundancy, network
+  access, Kafka surface, encryption and sign-in modes, the names and rights of
+  its authorization rules, its geo-recovery pairing and its network rule set:
+  the default action, how many IP and virtual-network rules it holds, public
+  network access and whether trusted services pass, and never an address. An
+  Event Hubs namespace also says each region it is replicated in with the
+  replica's role, and, on the `Premium` and `Dedicated` tiers, each
+  application group by name with the names of its throttling policies, never
+  the client identifier of a group. What is inside a namespace carries the
+  namespace's tags, so it is its application's, and is named as its resource
+  ID ends, with each listing it is in
+  (`namespace/eventhubs/hub/consumergroups/group`, `namespace/queues/queue`),
+  so that the `$Default` group of every event hub, a schema group called as
+  an event hub is and a queue of one name in two namespaces each keep a name
+  of their own. A topic's subscriptions are written `subscription` in the
+  name (`namespace/topics/topic/subscription/name`), since what follows
+  `subscriptions/` is how an Azure subscription is written and a masked
+  environment masks it; the resource ID keeps `subscriptions`. A Pub/Sub
+  subscription's BigQuery table that the tree does not hold is shown by its
+  resource path, `projects/<project>/datasets/<dataset>/tables/<table>`.
+  A name past 250 characters, the bound the tree puts on any
+  name, is cut and ends in a digest of the resource's ID. A namespace's ID
+  is taken apart by the naming rules Azure states for each segment, so a
+  resource group named in any script is read, and each segment is
+  percent-encoded into the request path; an ID of another shape is not
+  read, and every kind it would hold is named unread. A
+  tier that lacks a listing
+  (schema groups and topics on `Basic`, application groups on `Basic` and
+  `Standard`) is not asked for it.
+- **AWS.** Cloud Control lists `AWS::Kinesis::Stream`,
+  `AWS::KinesisFirehose::DeliveryStream`, `AWS::MSK::Cluster`,
+  `AWS::MSK::ServerlessCluster`, `AWS::Lambda::EventSourceMapping`,
+  `AWS::SNS::Topic` and `AWS::SNS::Subscription` beside the `AWS::SQS::Queue`
+  it already lists, and, once for each stream or cluster read,
+  `AWS::Kinesis::StreamConsumer` and `AWS::MSK::Topic`. Topics are asked for
+  of provisioned clusters alone, as a serverless cluster has no topic listing,
+  and a cluster that does not answer (one older than Apache Kafka 3.6.0, or
+  not active) leaves the type named as not read while the other clusters are
+  asked. A subscription nobody has confirmed has no identifier of its own and
+  is passed over. An SNS endpoint is kept among a subscription's properties
+  only when it is an ARN: an email address, a telephone number or a URL is
+  dropped where it is read, and reaches no node, table or file. In each
+  region at most 5,000 messaging resources are read by their identifier in
+  one run; a type past the bound is named as not read, and a nested type is
+  not listed once the reads are spent. A resource whose own read answers with
+  nothing says `Not reported`, and what is listed under it (a stream's
+  registered consumers, a cluster's topics) is named as not read in its
+  region, since it cannot be asked for without the resource's own read. Kinesis, Firehose and MSK were not read live:
+  an organisation policy of the test account denies them, and their shapes
+  are those of the CloudFormation registry (`docs/testing.md`). The
+  reader needs `kinesis:ListStreams`, `kinesis:DescribeStreamSummary`,
+  `kinesis:ListTagsForStream`, `kinesis:ListTagsForResource`,
+  `kinesis:ListStreamConsumers`, `kinesis:DescribeStreamConsumer`,
+  `firehose:ListDeliveryStreams`, `firehose:DescribeDeliveryStream`,
+  `firehose:ListTagsForDeliveryStream`, `kafka:ListClusters`,
+  `kafka:ListClustersV2`, `kafka:DescribeCluster`, `kafka:DescribeClusterV2`,
+  `lambda:ListEventSourceMappings`, `lambda:GetEventSourceMapping`,
+  `lambda:ListTags`, `sns:ListTopics`, `sns:GetTopicAttributes`,
+  `sns:ListTagsForResource`, `sns:GetDataProtectionPolicy`,
+  `sns:ListSubscriptions`, `sns:ListSubscriptionsByTopic` and
+  `sns:GetSubscriptionAttributes`; and, for the topics of an MSK cluster,
+  `kafka-cluster:Connect`, `kafka-cluster:DescribeTopic` and
+  `kafka-cluster:DescribeTopicDynamicConfiguration`. `Connect` is needed
+  because Cloud Control lists a cluster's topics through the cluster's own
+  API, which answers no identity that may not connect; with no read or write
+  action on a topic the reader reads and writes no message. The shipped
+  least-privilege policy (`examples/sample-estate/aws/reader-policy.json`)
+  holds all of them in two statements, `MessagingMetadataRead` and
+  `KafkaTopicMetadataRead`; a reader made from an earlier copy needs them
+  added before the flag is switched on. A type the reader is refused, by its
+  own policy or by a service control policy of its organisation, is named as
+  not read and the source reads on.
+- **Google Cloud.** Pub/Sub topics, subscriptions and schemas and Managed
+  Service for Apache Kafka clusters, from the document Cloud Asset Inventory
+  already returns with each asset: no request is added. A push endpoint is kept
+  as its host alone. Pub/Sub Lite is not read: Google closed it to new
+  customers on 2024-09-24 and turns it down on 2027-01-31, and names Pub/Sub
+  and Managed Service for Apache Kafka, both read here, as where to move
+  (`https://docs.cloud.google.com/pubsub/lite/docs`, read 2026-12-20).
+- **Oracle Cloud.** The resource search lists a stream with no document and
+  does not list a stream pool, so `OciMessagingReader`
+  (`src/ardoq_sync/messaging/oci_reader.py`) asks the Streaming administration
+  API for each stream the search found (partitions, retention and its pool),
+  for the stream pools of the tenancy and of each compartment, and for each
+  pool: whether it is private, whether a key of the customer's encrypts it and
+  that it answers Kafka clients. The key's identifier and the bootstrap
+  servers are not kept, and no cursor is opened. The reader's group needs
+  `read streams` and `read stream-pools` in the tenancy; with `inspect` alone
+  a pool is listed and says `Partly read`, and a stream says `Not reported`.
+  A connect harness, a queue and a notification topic or subscription says
+  what it is and no more.
+
+A resource that names another, a consumer its stream, a delivery stream its
+bucket, a subscription its dead-letter topic, is linked to it by the IDs the
+inventory already keys resources with, as a `connects` reference drawn the way
+messages pass. A name the tree does not hold stays a name in a field. A channel
+says `No consumer` only where every consumer of its kind is a resource listed
+under it (a Service Bus topic), and `No consumer recorded` where the control
+plane names only some (an event hub, a Kinesis stream) or a subscription may be
+held in another project or account that the read does not list (a Pub/Sub or
+SNS topic). Neither is said, and the channel says `Not reported`, while a kind
+that could take from it was not read (a consumer, or a delivery stream) or a
+consumer was listed without its document. A channel without a dead-letter
+target says `Not reported` too while a kind that names dead-letter targets was
+not read or one of it was listed without its document, and so does a resource
+none of whose internals were read. AWS judges this region by region for an SQS
+redrive queue and an SNS subscription's dead-letter queue, which AWS requires
+in the region that names them; a Lambda event source mapping's on-failure
+destination may be in another region (AWS Lambda Developer Guide, "Retain
+discarded batch records for a Kinesis Data Streams event source in Lambda"),
+so while a mapping of any region was not read no channel of the source says
+`No dead-letter target`. Only `No
+consumer` and `No dead-letter target` are broadcast. `Messaging_Consumer_Count`
+is written only when it is the count: the channel was read whole, and so was
+every kind that could take from it; consumers found while something was not
+read are linked and not counted.
+
+A type or listing the reader may not read is logged (by AWS once for each type
+in each region, by Azure for each listing refused), named in the source's
+unread resource types so that nothing of it is taken for deleted, and says
+`Not reported`; the source's inventory is as it would be with the flag off. So
+is the type of a resource a listing holds and the tree cannot make one of: an
+Azure row without a name, or with one no request path holds, and an Oracle
+Cloud stream pool without its identifier. A
+type AWS refuses in one region is named unread under that region's root alone
+(`unread_resource_types_by_root`, ADR 0060): the channels of the other regions
+are judged, what is gone from a region that listed the type whole is deleted
+after the grace period, and what the refusing region holds of it is kept
+until that region lists it whole again. With the flag off no request is added,
+no node carries a field, and a namespace, queue or topic keeps the component
+type it had. With it on, a resource takes its new type once the workspace
+model holds it, and keeps the type it had until then. The Gold view
+`vw_messaging_current` (`src/ardoq_sync/canonical/messaging_views.py`) holds
+the same fields for each cloud's newest batch.
 
 ## 7. Catalog lifecycle and the deletion breaker
 

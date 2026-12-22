@@ -25,6 +25,8 @@ from ardoq_sync.connectors.network_exposure_sources import (
     oci_owners,
 )
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.messaging.oci_reader import MESSAGING_RECORD, POOL_TYPE, OciMessagingReader
+from ardoq_sync.messaging.rules import default_rules as messaging_rules
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.security_findings import readers as findings_readers
 from ardoq_sync.security_findings.attach import FindingsReader, findings_on, with_findings
@@ -77,10 +79,13 @@ class OCIConnector(SourceConnector, FindingsReader):
         # The Networking and DNS clients that complete what the search leaves
         # out of the network, built only with the model's flag on (ADR 0060).
         self.network_clients: Dict[str, Any] = {}
+        # The Streaming administration API, made while the messaging internals
+        # are on (ADR 0062).
+        self.messaging_client: Any = None
 
     def close(self) -> None:
         try:
-            for client in (self.client, *self.network_clients.values()):
+            for client in (self.client, *self.network_clients.values(), self.messaging_client):
                 base_client = getattr(client, "base_client", None)
                 oci_session = getattr(base_client, "session", None)
                 close_session = getattr(oci_session, "close", None)
@@ -151,6 +156,12 @@ class OCIConnector(SourceConnector, FindingsReader):
                 maker = getattr(getattr(oci, module, None), name, None)
                 if callable(maker):
                     connector.network_clients[service] = maker(config=oci_config, signer=signer)
+        streaming = getattr(oci, "streaming", None)
+        if connector.messaging_on() and streaming is not None:
+            # Streams and stream pools, signed as the resource search is (ADR 0062).
+            connector.messaging_client = streaming.StreamAdminClient(
+                config=oci_config, signer=signer
+            )
         return connector
 
     def get_ardoq_workspace_id(self) -> str:
@@ -225,8 +236,28 @@ class OCIConnector(SourceConnector, FindingsReader):
             self._add_exposure(results)
         if self.network_on():
             self._add_network(results)
+        if self.messaging_on():
+            self._add_messaging(results)
         self._log.info("Fetched %d OCI resources.", len(results))
         return results
+
+    def _add_messaging(self, results: List[Dict[str, Any]]) -> None:
+        """Says on each stream what the Streaming service says of it, and adds
+        the stream pools, which the search does not list (ADR 0062). Nothing
+        here fails the source: what is not read says so."""
+        if self.messaging_client is None:
+            self._log.warning(
+                "Messaging: no client of OCI Streaming; streams and stream pools are not read."
+            )
+            # A pool an earlier run read is not gone.
+            self.unread_resource_types = frozenset({POOL_TYPE})
+            return
+        reader = OciMessagingReader(self.messaging_client, messaging_rules(), self._log)
+        read = reader.read(results, self.tenancy_id or "")
+        listed = {record.get("identifier") for record in results}
+        results.extend(r for r in read.records if r.get("identifier") not in listed)
+        self.unread_resource_types = frozenset(read.unread_types)
+        self._log.info("Messaging: %d OCI stream pools.", len(read.records))
 
     def _add_network(self, results: List[Dict[str, Any]]) -> None:
         """Adds to each record what its type's additional fields say of its place
@@ -381,6 +412,7 @@ class OCIConnector(SourceConnector, FindingsReader):
 
         tenancy = self.tenancy_id or "oci-tenancy"
         placement = self.placement_on()
+        messaging = messaging_rules() if self.messaging_on() else None
         # Search returns compartments as resources, so names resolve without the
         # Identity API. A compartment outside the results keeps only its OCID.
         compartment_names = {
@@ -451,6 +483,13 @@ class OCIConnector(SourceConnector, FindingsReader):
             stamp_dog_tag_fields(extra, *oci_tags.dog_tag_sources(extra["tags"], defined))
             if placement:
                 extra.update(active_placement.oci(resource, self.region))
+            if messaging is not None:
+                # What the resource is, and what the Streaming service said of
+                # it; the search says nothing of its internals (ADR 0062).
+                rule = messaging.kind(self.source_name, resource.get("resource_type"))
+                read: object = resource.get(MESSAGING_RECORD)
+                if rule is not None:
+                    extra.update(read if is_json_object(read) else messaging.facts(rule, None))
             exposure.note(
                 f"{tenancy}#{domain}#{res_digest[:RESOURCE_ID_SUFFIX_CHARS]}",
                 resource.get(network_exposure.LEAVES),

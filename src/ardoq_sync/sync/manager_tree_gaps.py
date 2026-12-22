@@ -35,9 +35,19 @@ that could delete something, kept apart from the stage that pushes the trees:
   (``tree_references``), within one bound for the run. Not when the aligner or
   the deletion of orphans is switched off, or when the orphan marks could not
   be read: a run that may delete no component deletes no reference either.
+
+A third makes the whole read a gap: that it read something it named no type
+for (``untyped_resources``). What the tree lacks may then be of any type, so
+every type the source holds, in its tree, its last Bronze copy or Ardoq, is
+unread for the run: Ardoq and Bronze keep what the tree lacks, marked as not
+read, nothing of the source is marked, deleted or removed, and a name the tree
+holds again loses its orphan mark. The source's unread state says so once,
+with since when (``unread_kinds.note_held``). The next read that names a type
+for everything clears it.
 """
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import (
     Any,
     Collection,
@@ -57,12 +67,19 @@ from ardoq_sync.setting_parsers import ReferenceType
 from ardoq_sync.sync.manager_handoff import SyncRunState
 from ardoq_sync.sync.tree_references import MAX_TREE_REFERENCE_DELETIONS
 from ardoq_sync.sync.unread_kinds import (
+    HELD,
     FoundGone,
     copy_digest,
+    folded_kinds,
+    folds_case,
     forget_gone,
     found_gone_names,
+    kind_among,
+    kinds_by_root,
+    kinds_of,
     listed_whole,
     named_roots,
+    note_held,
     remember_gone,
     stated_roots,
     stated_unread,
@@ -156,9 +173,12 @@ class TreeGaps:
         self._written: Dict[str, Tuple[CopyState, bool]] = {}
         # By source and kind, the components the aligner deleted in this run's push.
         self._deleted: Dict[str, Dict[str, Sequence[str]]] = {}
+        # By source that read something of no type, every type it holds this run.
+        self._every: Dict[str, FrozenSet[str]] = {}
 
     def start_run(self) -> None:
         self._listed, self._by_hand, self._written, self._deleted = {}, {}, {}, {}
+        self._every = {}
         self._state.tree_references_removed = {}
 
     @staticmethod
@@ -177,14 +197,74 @@ class TreeGaps:
         and no write of the state but the run's own."""
         return self._key(connector) in self._state.tree_copies or self._names_roots(connector)
 
-    @staticmethod
-    def stated(connector: SourceConnector) -> Tuple[FrozenSet[str], Dict[str, Set[str]]]:
+    def stated(self, connector: SourceConnector) -> Tuple[FrozenSet[str], Dict[str, Set[str]]]:
         """Every kind ``connector`` could not list this run, and for a kind it
-        could not list under some of its trees alone, the ids of their roots."""
+        could not list under some of its trees alone, the ids of their roots.
+        Every kind a source holds (``hold_every_type``) is unread everywhere."""
         return stated_unread(
-            getattr(connector, "unread_resource_types", ()),
+            kinds_of(getattr(connector, "unread_resource_types", ()))
+            | self._every.get(connector.source_name, frozenset()),
             getattr(connector, "unread_resource_types_by_root", ()),
         )
+
+    def hold_every_type(
+        self, connector: SourceConnector, nodes: Sequence[ResourceNode], now: datetime
+    ) -> None:
+        """Notes every type ``connector`` holds this run, those of ``nodes``, its
+        tree as read, and of its last Bronze copy, when it read something it
+        named no type for: all are unread for the run (``stated``), the aligner
+        spares those Ardoq alone holds (``holds_every_type``), and the source's
+        unread state says so, from ``now`` or the run that began it. For any
+        other read, nothing: the next read that names every type clears it."""
+        source = connector.source_name
+        untyped: object = getattr(connector, "untyped_resources", 0)
+        if type(untyped) is not int or untyped <= 0:
+            self._every.pop(source, None)
+            self._forget_hold(connector)
+            return
+        kinds = {node.resource_type for node in nodes if node.resource_type}
+        try:
+            previous: object = self._state.store.read_source_raw(f"{source}_tree")
+        except Exception as e:
+            # Keeping the copy reads it again, and holds it back when it cannot.
+            self._state.log.error(
+                "[%s] The last Bronze copy could not be read for the types it holds: %s",
+                sanitize_for_log(source, 64),
+                sanitize_for_log(e),
+            )
+            previous = None
+        for record in previous if is_json_array(previous) else ():
+            kind: object = record.get("resource_type") if is_json_object(record) else None
+            if isinstance(kind, str) and kind:
+                kinds.add(kind)
+        self._every[source] = frozenset(kinds)
+        fold = folds_case(connector)
+        own = folded_kinds(self._named(connector), fold)
+        entry: object = self._state.unread_kinds.setdefault(self._key(connector), {})
+        if is_json_object(entry):
+            alone = {kind for kind in kinds if kind_among(own, kind, fold) is None}
+            note_held(entry, untyped, alone, now, fold)
+
+    @staticmethod
+    def _named(connector: SourceConnector) -> FrozenSet[str]:
+        """The kinds ``connector`` itself says it could not list, anywhere."""
+        by_root = kinds_by_root(getattr(connector, "unread_resource_types_by_root", None))
+        named = kinds_of(getattr(connector, "unread_resource_types", ()))
+        return named.union(*by_root.values())
+
+    def _forget_hold(self, connector: SourceConnector) -> None:
+        """Drops what the source's unread state says of a hold: this read
+        named a type for everything."""
+        key = self._key(connector)
+        entry: object = self._state.unread_kinds.get(key)
+        if is_json_object(entry) and HELD in entry:
+            del entry[HELD]
+            if not entry:
+                del self._state.unread_kinds[key]
+
+    def holds_every_type(self, source: str) -> bool:
+        """Whether ``source`` read something it named no type for this run."""
+        return source in self._every
 
     def place(
         self, connector: SourceConnector, nodes: Sequence[ResourceNode], entry: Dict[str, Any]
@@ -431,6 +511,9 @@ class TreeGaps:
         the workspace cannot be read. A failure is said and fails nothing."""
         owned: object = getattr(connector, "owned_reference_types", ())
         if not isinstance(owned, tuple) or not owned or not self._may_delete():
+            return
+        if self.holds_every_type(connector.source_name):
+            # What the read lacks may have stated any of them.
             return
         source = connector.source_name
         removed = self._state.tree_references_removed

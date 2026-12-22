@@ -476,6 +476,26 @@ class SwitchTest(ConfigSandbox):
         _, _, shown = self.align([*estate(), team("Team of jane.roe")], {})
         self.assertIn("jane.roe", shown)
 
+    def test_a_held_read_drops_the_mark_of_a_name_a_key_two_components_carry(self) -> None:
+        self.align(estate(), {})
+        self.client.push_model_tree(
+            [estate()[0], person("id-0001", "ada.copy@example.com")], self.ws
+        )
+        month_ago = (NOW - timedelta(days=30)).isoformat()
+        aligner = ModelAligner(self.client)
+        # A read of something of no type: as in any other run, neither holder of
+        # the key is missing, so a mark of one goes; one of a name nobody holds stays.
+        after = aligner.align_workspace(
+            self.ws,
+            estate(HIDDEN),
+            SOURCE,
+            {"ada.copy": month_ago, "gone": month_ago},
+            NOW,
+            every_type_unread=True,
+        )
+        self.assertEqual(after, {"gone": month_ago})
+        self.assertEqual(self.deletes(), [])
+
     def test_a_key_two_components_carry_renames_marks_and_logs_neither(self) -> None:
         _, marks, _ = self.align(estate(), {})
         # A second component with ada's key, as a restore or a hand copy leaves one.

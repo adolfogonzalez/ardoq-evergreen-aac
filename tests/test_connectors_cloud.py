@@ -1,12 +1,15 @@
+import copy
 import hashlib
 import json
 import unittest
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Set, Tuple, Union
 from unittest.mock import MagicMock, patch
 
 from _testsupport import ConfigSandbox, FakeFlags
+from test_cloud_network_runs import DAY, NOT_READ, RunsTest
 
 from ardoq_sync.architecture.technology_products import NAMED_PRODUCTS
 from ardoq_sync.config import Config
@@ -25,7 +28,7 @@ from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.sync.mapper import ArdoqModelMapper
 from ardoq_sync.sync.runtime_resources import resource_keys
-from ardoq_sync.utils.exceptions import APIError
+from ardoq_sync.utils.exceptions import APIError, IntegrationError
 from ardoq_sync.utils.feature_flags import FF_FEATURE_AWS_AI_DISCOVERY
 
 STACK_TAG = "aws:cloudformation:stack-name"
@@ -756,7 +759,11 @@ class TestAWSReaderPolicy(unittest.TestCase):
         )
         # IAM prepares the credential report on request: a read by IAM's own
         # access levels, which changes nothing the account holds (ADR 0054).
-        prepared = {"iam:GenerateCredentialReport"}
+        # And Cloud Control lists a Kafka cluster's topics through the cluster's
+        # own API, which answers no identity that may not connect to it: the
+        # action lets the reader ask for topic metadata and, without a read or a
+        # write action on a topic, reads and writes no message (ADR 0062).
+        prepared = {"iam:GenerateCredentialReport", "kafka-cluster:Connect"}
         reads = ("Get", "List", "Describe")
         self.assertEqual(
             [
@@ -777,6 +784,19 @@ class TestAWSReaderPolicy(unittest.TestCase):
             ],
         )
         self.assertLessEqual({"eks:ListClusters", "eks:DescribeCluster"}, set(actions))
+        # Of a Kafka cluster's own API, the connection and two describes: nothing
+        # that reads, writes or alters a topic, a group or the cluster.
+        self.assertEqual(
+            sorted(a for a in actions if a.startswith("kafka-cluster:")),
+            [
+                "kafka-cluster:Connect",
+                "kafka-cluster:DescribeTopic",
+                "kafka-cluster:DescribeTopicDynamicConfiguration",
+            ],
+        )
+        # And nothing that takes a message from a stream, a queue or a topic.
+        taking = ("kinesis:GetRecords", "kinesis:GetShardIterator", "sqs:ReceiveMessage")
+        self.assertEqual([a for a in actions if a in taking], [])
 
 
 class TestAzureConnector(ConfigSandbox):
@@ -834,6 +854,97 @@ class TestAzureConnector(ConfigSandbox):
         self.assertEqual(resource.extra_fields["resource_group"], "rg-app")
         self.assertEqual(resource.parent_id, "sub-1234567890#global")
 
+    def test_a_resource_listed_without_an_id_leaves_its_type_unread(self):
+        listed = [
+            {"id": "/r/1", "name": "vm1", "type": "microsoft.compute/virtualmachines"},
+            {"id": "/r/2", "name": "disk1", "type": "microsoft.compute/disks"},
+            {"name": "disk", "type": "Microsoft.Compute/Disks"},
+            {"name": "disk-b", "type": "Microsoft.Compute/Disks"},
+            {"id": "", "name": "ip", "type": "microsoft.network/publicipaddresses"},
+        ]
+        with self.assertLogs("ardoq_sync.connectors.azure.AzureConnector", "WARNING") as logged:
+            nodes = self._tree(listed)
+        self.assertEqual([node.name for node in by_depth(nodes, 2)], ["vm1", "disk1"])
+        # What Resource Graph listed and the tree cannot hold is not gone, in
+        # the case it was listed in and in the case the read's nodes give it.
+        self.assertEqual(
+            self.connector.unread_resource_types,
+            {
+                "Microsoft.Compute/Disks",
+                "microsoft.compute/disks",
+                "microsoft.network/publicipaddresses",
+            },
+        )
+        self.assertEqual(
+            logged.output,
+            [
+                "WARNING:ardoq_sync.connectors.azure.AzureConnector:Skipped 3 Azure "
+                "resources without an ID; 2 resource types are not reported as read "
+                "whole: Microsoft.Compute/Disks, microsoft.network/publicipaddresses."
+            ],
+        )
+        # A type is named for each: no read needs to hold every type.
+        self.assertEqual(self.connector.untyped_resources, 0)
+        # The next read with every ID names nothing.
+        self._tree(listed[:2])
+        self.assertEqual(self.connector.unread_resource_types, frozenset())
+
+    def test_a_resource_listed_with_neither_an_id_nor_a_type_is_counted_apart(self):
+        listed = [
+            {"id": "/r/1", "name": "vm1", "type": "microsoft.compute/virtualmachines"},
+            {"id": "/r/2", "name": "disk1", "type": "microsoft.compute/disks"},
+        ]
+        for typeless in ({"name": "x"}, {"name": "x", "type": " "}, {"name": "x", "type": 7}):
+            with self.subTest(row=typeless):
+                with self.assertLogs(
+                    "ardoq_sync.connectors.azure.AzureConnector", "WARNING"
+                ) as logged:
+                    self._tree([*listed, typeless, dict(typeless)])
+                # Which type it is cannot be told, nor whether the source holds
+                # it as a type this read lacks: the tree stage holds every type.
+                self.assertEqual(self.connector.unread_resource_types, frozenset())
+                self.assertEqual(self.connector.untyped_resources, 2)
+                self.assertEqual(
+                    logged.output,
+                    [
+                        "WARNING:ardoq_sync.connectors.azure.AzureConnector:Skipped 2 Azure "
+                        "resources with neither an ID nor a type: what they are cannot be "
+                        "told, so every type the source holds is taken for unread, and none "
+                        "of its deletions is made, until a read names a type for every "
+                        "resource."
+                    ],
+                )
+                self._tree(listed)
+                self.assertEqual(self.connector.untyped_resources, 0)
+        # Beside one listed with its type, each is said apart.
+        with self.assertLogs("ardoq_sync.connectors.azure.AzureConnector", "WARNING") as logged:
+            self._tree([*listed, {"name": "x"}, {"name": "d", "type": "microsoft.compute/disks"}])
+        self.assertEqual(self.connector.unread_resource_types, {"microsoft.compute/disks"})
+        self.assertEqual(self.connector.untyped_resources, 1)
+        self.assertIn("Skipped 1 Azure resources without an ID; 1 resource types", logged.output[0])
+        self.assertIn("Skipped 1 Azure resources with neither", logged.output[1])
+        # A read of nothing holds nothing.
+        self._tree([{"name": "x"}])
+        self._tree([])
+        self.assertEqual(self.connector.untyped_resources, 0)
+
+    def test_the_warning_names_the_first_twenty_types_and_counts_the_rest(self):
+        kinds = [f"microsoft.test/kind{n:02d}" for n in range(23)]
+        listed = [{"id": "/r/1", "name": "vm1", "type": "microsoft.compute/virtualmachines"}]
+        listed += [{"name": kind, "type": kind} for kind in reversed(kinds)]
+        # A type is text from outside: it is logged without its line breaks.
+        listed.append({"name": "odd", "type": "microsoft.aaa/x\nforged line"})
+        with self.assertLogs("ardoq_sync.connectors.azure.AzureConnector", "WARNING") as logged:
+            self._tree(listed)
+        (line,) = logged.output
+        self.assertIn(
+            "Skipped 24 Azure resources without an ID; 24 resource types are not reported "
+            "as read whole: microsoft.aaa/xforged line, " + ", ".join(kinds[:19]) + " and 4 more.",
+            line,
+        )
+        self.assertNotIn("\n", line)
+        self.assertNotIn("kind19", line)
+
     def test_root_label_uses_the_subscription_suffix(self):
         self.assertIn("1234567890"[-8:], self._tree([{"id": "1", "name": "n"}])[0].name)
 
@@ -854,6 +965,234 @@ class TestAzureConnector(ConfigSandbox):
 class _Request:
     def __init__(self, **kwargs: Any):
         self.__dict__.update(kwargs)
+
+
+GRAPH_GROUP = "/subscriptions/s1/resourceGroups/rg/providers"
+VM_TYPE, DISK_TYPE = "microsoft.compute/virtualmachines", "microsoft.compute/disks"
+
+
+def graph_row(name: str, kind: str, listed_id: bool = True) -> Dict[str, Any]:
+    """A Resource Graph row of ``kind``, without its ID unless ``listed_id``."""
+    row: Dict[str, Any] = {"name": name, "type": kind, "location": "eastus2", "tags": {}}
+    if listed_id:
+        row["id"] = f"{GRAPH_GROUP}/{kind}/{name}"
+    return row
+
+
+class TestAzureRowsWithoutAnIdAcrossRuns(RunsTest):
+    """Resource Graph rows without an ID, with every flag off, through the real
+    tree stage, the aligner and the fake Ardoq."""
+
+    def run_azure(self, day: int, rows: List[Dict[str, Any]]) -> AzureConnector:
+        client = MagicMock()
+
+        def page(*_: object) -> MagicMock:
+            return MagicMock(data=copy.deepcopy(rows), skip_token=None)
+
+        client.resources.side_effect = page
+        connector = AzureConnector(client, "s1", flags=FakeFlags())
+        with (
+            patch("ardoq_sync.connectors.azure.QueryRequest", MagicMock()),
+            patch("ardoq_sync.connectors.azure.QueryRequestOptions", MagicMock()),
+        ):
+            return self.push(connector, day, FakeFlags())
+
+    def estate(self, *gone: str) -> List[Dict[str, Any]]:
+        rows = [graph_row(f"vm{n}", VM_TYPE) for n in range(30)]
+        rows += [graph_row(f"disk{n}", DISK_TYPE) for n in range(1, 4)]
+        return [row for row in rows if row["name"] not in gone]
+
+    def test_a_row_with_neither_an_id_nor_a_type_holds_every_deletion_for_one_run(self) -> None:
+        self.run_azure(0, self.estate())
+        # vm1 is deleted in Azure, and disk1 is listed with neither an ID nor a type.
+        rows = self.estate("vm1", "disk1") + [{"name": "disk1", "location": "eastus2"}]
+        connector = self.run_azure(1, rows)
+        self.assertEqual(connector.untyped_resources, 1)
+        self.assertFalse(self.marked())
+        self.assertLessEqual({"vm1", "disk1"}, set(self.held()))
+        # The next read with every ID clears it: vm1 is gone, and goes.
+        connector = self.run_azure(2, self.estate("vm1"))
+        self.assertEqual(connector.unread_resource_types, frozenset())
+        self.assertEqual(self.marked(), {"vm1"})
+        self.run_azure(10, self.estate("vm1"))
+        self.assertNotIn("vm1", self.held())
+        self.assertIn("disk1", self.held())
+
+    def test_a_component_back_in_a_held_read_loses_its_mark(self) -> None:
+        typeless = {"name": "mystery", "location": "eastus2"}
+        self.run_azure(0, self.estate())
+        self.run_azure(1, self.estate("vm1"))
+        first = dict(next(iter(self.marks.values())))
+        self.assertEqual(set(first), {"vm1"})
+        # vm1 is back, in reads that each hold a row of neither an ID nor a type.
+        for day in range(2, 10):
+            self.run_azure(day, [*self.estate(), typeless])
+            self.assertEqual(self.marked(), set(), day)
+        # Gone again at the first clean read, it starts a grace period of its own.
+        self.run_azure(10, self.estate("vm1"))
+        self.assertIn("vm1", self.held())
+        again = dict(next(iter(self.marks.values())))
+        self.assertEqual(set(again), {"vm1"})
+        self.assertGreater(again["vm1"], first["vm1"])
+
+    def test_a_component_still_missing_in_a_held_read_keeps_its_mark(self) -> None:
+        typeless = {"name": "mystery", "location": "eastus2"}
+        self.run_azure(0, self.estate())
+        self.run_azure(1, self.estate("vm1"))
+        first = dict(next(iter(self.marks.values())))
+        for day in (2, 5):
+            self.run_azure(day, [*self.estate("vm1"), typeless])
+            self.assertEqual(dict(next(iter(self.marks.values()))), first, day)
+            self.assertIn("vm1", self.held())
+        # The first clean read past its grace period deletes it.
+        self.run_azure(8, self.estate("vm1"))
+        self.assertNotIn("vm1", self.held())
+
+    def test_a_hold_is_said_once_for_the_source_and_since_when(self) -> None:
+        typeless = {"name": "mystery", "location": "eastus2"}
+        self.run_azure(0, self.estate())
+        for day in (1, 2):
+            self.run_azure(day, [*self.estate("vm1"), typeless])
+            # One warning and one event for the source; no kind the read holds
+            # is said to be unread, absent or anything else.
+            self.assertEqual(
+                self.events("sync.read.held"),
+                [
+                    {
+                        "workspace_id": self.workspace,
+                        "source": "Azure",
+                        "untyped": 1,
+                        "since": (DAY + timedelta(days=1)).isoformat(),
+                        "count": 1,
+                    }
+                ],
+            )
+            self.assertEqual(self.events("sync.kind.unread"), [], day)
+            self.assertEqual(self.logged.count("were read with neither an ID nor a type"), 1)
+            self.assertIn("since 2026-12-02T08:00:00+00:00", self.logged)
+            self.assertIn("1 component(s) the read lacks are kept", self.logged)
+            self.assertNotIn("nothing is held of this kind", self.logged)
+        # A type listed without an ID beside it keeps its own line, and what it
+        # keeps is not counted again for the hold.
+        disk = graph_row("disk1", DISK_TYPE, listed_id=False)
+        self.run_azure(3, [*self.estate("vm1", "disk1"), typeless, disk])
+        (held,) = self.events("sync.read.held")
+        self.assertEqual(held["count"], 1)
+        (row,) = self.events("sync.kind.unread")
+        self.assertEqual((row["kind"], row["state"], row["count"]), (DISK_TYPE, "spared", 1))
+        # The first clean read says nothing of it again.
+        self.run_azure(4, self.estate("vm1"))
+        self.assertEqual(self.events("sync.read.held"), [])
+        self.assertEqual(self.events("sync.kind.unread"), [])
+        self.assertEqual(self.unread, {})
+
+    def test_a_held_read_whose_bronze_copy_cannot_be_read_names_no_listing(self) -> None:
+        self.run_azure(0, self.estate())
+        before = copy.deepcopy(self.memory.bronze["Azure_tree"])
+        down = IntegrationError("down")
+        with patch.object(type(self.memory), "read_source_raw", side_effect=down):
+            self.run_azure(1, [*self.estate("vm1"), {"name": "mystery", "location": "eastus2"}])
+        self.assertIn(
+            "[Azure] The read held something of no type, and the last Bronze copy cannot "
+            "be used for what it lacks",
+            self.logged,
+        )
+        self.assertNotIn("could not be listed and nothing kept", self.logged)
+        self.assertEqual(self.memory.bronze["Azure_tree"], before)
+        self.assertIn("vm1", self.held())
+        self.assertFalse(self.marked())
+
+    def bronze_names(self) -> Set[str]:
+        records: List[Dict[str, Any]] = self.memory.bronze.get("Azure_tree") or []
+        return {str(record["name"]) for record in records}
+
+    def only_disk(self) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        """An estate whose only disk is disk1, and the same read with that
+        disk listed with neither its ID nor its type."""
+        rows = [graph_row(f"vm{n}", VM_TYPE) for n in range(30)] + [graph_row("disk1", DISK_TYPE)]
+        return rows, [*rows[:-1], {"name": "disk1", "location": "eastus2"}]
+
+    def test_the_only_resource_of_a_type_listed_with_neither_an_id_nor_a_type_is_kept(
+        self,
+    ) -> None:
+        rows, typeless = self.only_disk()
+        self.run_azure(0, rows)
+        # Nothing in the read names the type Ardoq and Bronze hold the disk as.
+        for day in (1, 9):
+            connector = self.run_azure(day, typeless)
+            self.assertTrue(connector.untyped_resources)
+            self.assertNotIn(DISK_TYPE, connector.unread_resource_types)
+            self.assertFalse(self.marked(), day)
+            self.assertIn(NOT_READ, str(self.held()["disk1"].get("description")), day)
+            self.assertIn("disk1", self.bronze_names(), day)
+            self.assertIn("disk1", self.canonical(), day)
+        # A clean read lets marking resume: the disk is gone now, from day 10.
+        connector = self.run_azure(10, rows[:-1])
+        self.assertFalse(connector.untyped_resources)
+        self.assertEqual(self.marked(), {"disk1"})
+        self.assertFalse(self.unread)
+        self.assertNotIn("disk1", self.bronze_names())
+        self.run_azure(16, rows[:-1])
+        self.assertIn("disk1", self.held())
+        self.run_azure(17, rows[:-1])
+        self.assertNotIn("disk1", self.held())
+
+    def test_a_typeless_row_spares_a_type_only_ardoq_holds(self) -> None:
+        rows, typeless = self.only_disk()
+        self.run_azure(0, rows)
+        self.memory.bronze.clear()
+        self.run_azure(1, [row for row in typeless if row["name"] != "vm1"])
+        self.assertFalse(self.marked())
+        self.assertIn(NOT_READ, str(self.held()["disk1"].get("description")))
+        self.assertIn(NOT_READ, str(self.held()["vm1"].get("description")))
+        self.assertNotIn("disk1", self.bronze_names())
+
+    def test_a_type_listed_in_another_case_spares_its_components(self) -> None:
+        rows = [graph_row(f"vm{n}", VM_TYPE) for n in range(30)] + [graph_row("disk1", DISK_TYPE)]
+        self.run_azure(0, rows)
+        # The only disk, listed without its ID and with its type in another
+        # case: no node of the read gives the case Ardoq holds it in.
+        rows[-1] = graph_row("disk1", "Microsoft.Compute/Disks", listed_id=False)
+        for day in (1, 9, 17):
+            connector = self.run_azure(day, rows)
+            self.assertEqual(connector.unread_resource_types, {"Microsoft.Compute/Disks"})
+            self.assertNotIn("disk1", self.marked(), day)
+            self.assertIn("disk1", self.held(), day)
+            # Bronze and the canonical model keep what Ardoq keeps, saying so.
+            self.assertIn("disk1", self.bronze_names(), day)
+            self.assertIn("disk1", self.canonical(), day)
+        self.assertIn(NOT_READ, str(self.held()["disk1"].get("description")))
+        (record,) = [r for r in self.memory.bronze["Azure_tree"] if r["name"] == "disk1"]
+        self.assertEqual(record["resource_type"], DISK_TYPE)
+        self.assertEqual(record["extra_fields"]["not_read_since"], "unknown")
+        (row,) = self.events("sync.kind.unread")
+        self.assertEqual(
+            (row["kind"], row["state"], row["count"]), ("Microsoft.Compute/Disks", "spared", 1)
+        )
+        # Deleted from Ardoq by hand: Bronze alone keeps it, and says so.
+        del self.server.components[str(self.held()["disk1"]["_id"])]
+        self.run_azure(18, rows)
+        self.assertIn("disk1", self.bronze_names())
+        (row,) = self.events("sync.kind.unread")
+        self.assertEqual((row["state"], row["count"]), ("spared", 1))
+
+    def test_a_held_read_is_kept_whatever_bronze_replaced_in_a_component_read_again(
+        self,
+    ) -> None:
+        rows = self.estate()
+        rows[7]["tags"] = {"api-token": "a value Bronze replaces"}
+        self.run_azure(0, rows)
+        writes = self.memory.bronze_writes
+        # vm1 is gone and the read holds a row of neither an ID nor a type: the
+        # replaced value is in vm7's last record, and vm7 was read again.
+        held = [row for row in rows if row["name"] != "vm1"]
+        self.run_azure(1, [*held, {"name": "mystery", "location": "eastus2"}])
+        self.assertEqual(self.memory.bronze_writes, writes + 1)
+        self.assertLessEqual({"vm1", "vm7"}, self.bronze_names())
+        self.assertLessEqual({"vm1", "vm7"}, self.canonical())
+        self.assertNotIn("nothing kept of them can be used", self.logged)
+        (vm7,) = [r for r in self.memory.bronze["Azure_tree"] if r["name"] == "vm7"]
+        self.assertNotIn("not_read_since", vm7["extra_fields"])
 
 
 class TestAzureResourceGraphPaging(ConfigSandbox):
