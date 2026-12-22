@@ -25,6 +25,11 @@ from ardoq_sync.connectors.iriusrisk import (
 )
 from ardoq_sync.connectors.iriusrisk import SOURCE_NAME as IRIUSRISK_SOURCE_NAME
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.lucid_design_attributes import (
+    CONSISTENCY_OWNER,
+    CONSISTENCY_RESOURCE_TYPES,
+)
+from ardoq_sync.lucid_design_attributes import SOURCE as DESIGN_SOURCE
 from ardoq_sync.models import ResourceNode, qualify_duplicate_names
 from ardoq_sync.security_findings.catalog import FINDING_TYPE, findings_owner
 from ardoq_sync.setting_parsers import ReferenceType
@@ -35,19 +40,23 @@ from ardoq_sync.sync.batch_ops import (
     WorkspaceReads,
     chunk_operations,
     component_depths,
+    description_operations,
     link_operations,
     to_batch_request,
 )
 from ardoq_sync.sync.batch_ops import DEFAULT_BATCH_SIZE as DEFAULT_BATCH_SIZE
 from ardoq_sync.sync.calm_identity import Rename, rename_in_place
+from ardoq_sync.sync.cut_name_rename import rename_cut_names_in_place
 from ardoq_sync.sync.field_model import WorkspaceFields, workspace_fields
 from ardoq_sync.sync.identity_rename import rename_identities_in_place
 from ardoq_sync.sync.link_sets import (
     CrossWorkspaceLink,
+    LinkEnd,
     LinkReconciliation,
     LinkSet,
     LinkTarget,
     component_index,
+    keep_unread,
     resolve_links,
 )
 from ardoq_sync.sync.mapper import ArdoqModelMapper
@@ -142,6 +151,9 @@ def node_owner(source: str, resource_type: Optional[str]) -> str:
         return LIBRARY_SOURCE_NAME
     if resource_type == FINDING_TYPE:
         return findings_owner(source)
+    if source == DESIGN_SOURCE and resource_type in CONSISTENCY_RESOURCE_TYPES:
+        # The comparison's records are not the drawings' (ADR 0065).
+        return CONSISTENCY_OWNER
     return str(source)
 
 
@@ -644,15 +656,17 @@ class ArdoqClient:
         nodes: Sequence[ResourceNode],
         components: Optional[Sequence[Dict[str, Any]]] = None,
     ) -> List[Rename]:
-        """Renames in place this environment's renamed CALM elements (calm_identity.py)
-        and the people whose name changed (identity_rename.py); ``components`` are
-        this environment's, when the caller has just read them. A tree carries the
-        keys of one kind or the other, so the two plans never meet."""
+        """Renames in place this environment's renamed CALM elements (calm_identity.py),
+        the people whose name changed (identity_rename.py) and the components an
+        earlier release named with a cut inside a word (cut_name_rename.py);
+        ``components`` are this environment's, when the caller has just read them.
+        A tree carries what one plan renames for, or none, so the plans never meet."""
         return [
             *rename_in_place(self, workspace_id, nodes, owner_of, components),
             *rename_identities_in_place(
                 self, workspace_id, nodes, owner_of, components, resource_type_of
             ),
+            *rename_cut_names_in_place(self, workspace_id, nodes, owner_of, components),
         ]
 
     def _cached_read(self, collection: str, workspace_id: str) -> List[Dict[str, Any]]:
@@ -771,6 +785,21 @@ class ArdoqClient:
                     if result.unresolved
                     else {pair for pair in set(existing) - desired if pair[1] not in kept}
                 )
+                described: List[Tuple[str, str]] = []
+                if link_set.unread is not None:
+                    stale, spared, described = keep_unread(
+                        existing,
+                        desired,
+                        stale,
+                        {
+                            str(reference["_id"]): reference.get("description")
+                            for reference in references.get(link_set.reference_type, ())
+                            if reference.get("_id")
+                        },
+                        self._link_ends(target_components),
+                        link_set.unread,
+                    )
+                    result.spared = len(spared)
                 operations.extend(
                     link_operations(
                         sorted(desired - set(existing)),
@@ -779,6 +808,7 @@ class ArdoqClient:
                         link_set.description,
                     )
                 )
+                operations.extend(description_operations(described))
                 result.created = len(desired - set(existing))
                 result.kept = len(desired & set(existing))
                 result.deleted = len(stale)
@@ -800,6 +830,20 @@ class ArdoqClient:
                 self._log.warning(
                     "Unresolved cross-workspace links (stale links were not deleted): %s",
                     [sanitize_for_log(u, 120) for u in result.unresolved[:10]],
+                )
+            if result.spared:
+                self._log.warning(
+                    "Cross-workspace links of type %s in '%s': %d kept to components of a "
+                    "kind their source could not list this run, and say so.",
+                    link_set.reference_type,
+                    sanitize_for_log(source_workspace, 64),
+                    result.spared,
+                )
+                self._audit.log(
+                    "cross_workspace_links.spared",
+                    workspace_id=source_workspace,
+                    reference_type=link_set.reference_type,
+                    count=result.spared,
                 )
             self._audit.log(
                 "cross_workspace_links.reconciled",
@@ -850,15 +894,7 @@ class ArdoqClient:
             limit,
         )
         result = plan.result
-        operations: List[Dict[str, Any]] = [
-            {
-                "op": "update",
-                "type": "reference",
-                "match": {"type": "reference", "where": {"_id": reference_id}},
-                "data": {"description": description},
-            }
-            for reference_id, description in plan.mark
-        ]
+        operations = description_operations(plan.mark)
         operations.extend(link_operations([], plan.delete, 0, ""))
         if operations:
             self.push_batch(operations, workspace_id=workspace, deletion_reason="stale_link")
@@ -886,6 +922,21 @@ class ArdoqClient:
                 by_hand=result.by_hand,
             )
         return result
+
+    @staticmethod
+    def _link_ends(components: Sequence[Dict[str, Any]]) -> Dict[str, LinkEnd]:
+        """Each component's owner, resource type and name, by its ID."""
+        ends: Dict[str, LinkEnd] = {}
+        for component in components:
+            if not component.get("_id"):
+                continue
+            description, name = component.get("description"), component.get("name")
+            ends[str(component["_id"])] = (
+                owner_of(description),
+                resource_type_of(description),
+                name if isinstance(name, str) else None,
+            )
+        return ends
 
     @staticmethod
     def _managed_references(

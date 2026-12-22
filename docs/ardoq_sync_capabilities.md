@@ -230,6 +230,7 @@ LaunchDarkly cannot be reached at start-up, or any single flag evaluation fails.
 | `feature.environment_masking_unmask_dev.enabled`, `feature.environment_masking_unmask_qa.enabled` | off | While one is on, DEV or QA is sent real values; each switch renames the environment's components in place and is audited |
 | `feature.vmware_azure_migrate.enabled` | off | The VMware source reads the estate an Azure Migrate appliance discovered, with `GET` requests to Azure Resource Manager as the engine's own Azure identity: the inventory itself without a vCenter URL, and beside vCenter the guest's operating system, addresses, software, SQL Server and web applications. With the flag off the VMware tree, its node IDs and its raw records are unchanged (ADR 0064) |
 | `feature.vmware_azure_migrate_dependencies.enabled` | off | With the flag above, the VMware source also asks each Azure Migrate site to export the dependencies between its servers and reads the file: references between the virtual machines, and on each machine whom it calls and who calls it. The one action on a source, beyond reading, the engine's Azure identity is asked to hold. The reference of a dependency that has ended leaves Ardoq after two whole reads in a row that do not list it (ADR 0064) |
+| `feature.lucidchart_design_workspace.enabled` | off | The Lucidchart tree is the architects' C4 designs: it goes to a workspace no other source shares, after the running sources, each shape at a C4 level is compared with what runs and the differences are listed (ADR 0065) |
 
 A connector is enabled only when its flag is on **and** its workspace and
 credentials are configured **and** its SDK is installed.
@@ -1662,6 +1663,132 @@ shadow, configuration and high resiliency findings count as drift; open ports
 are not checked. The engine's `--drift` audits `drift.report` and writes
 `architecture_drift` evidence.
 
+### Designs against what runs
+
+With `feature.lucidchart_design_workspace.enabled` on (ADR 0065), the Lucidchart
+tree is the architects' C4 designs and Ardoq's other workspaces stay the record
+of what runs.
+
+- **A workspace of its own.** `LUCIDCHART_ARDOQ_WORKSPACE_ID` must be set and
+  must name, in every Ardoq environment and after its per-environment overrides (`_1` to `_4`),
+  another workspace than `ARDOQ_WORKSPACE_ID` and than every other source's.
+  Otherwise the connector is not built and the run stops with a configuration
+  error that names the settings. At the start of a run the workspace of every
+  connector of the run, those declared in mapping files included, is compared
+  with it; when one shares it the designs are not pushed, compared or linked,
+  the source counts as failed to push and `design.workspace.shared` is audited.
+- **Neither side writes to the other.** The designs are pushed only to their
+  workspace. ServiceNow's dog-tag links are given the design tree as pushed
+  and empty: they plan no reference into the design workspace and delete
+  those an earlier run left there. Every reference the feature writes starts
+  at a design element, so it belongs to the design workspace.
+- **One decision for a run.** The flag is read when the Lucidchart connector
+  is built. The tree stage asks the connector what it was built to read, so a
+  flag switched while the run extracts changes nothing until the next run.
+- **Conventions.** A shape or group is a design element when its custom data
+  names a `c4_level`. It may also name a dog-tag, a `design_kind`, a
+  `technology` and a `provider` with a `resource_id`
+  ([the conventions](architect_operating_guide.md#drawing-a-design-in-lucidchart)).
+  A line runs from its first endpoint to its second, and its text is kept. A
+  value outside the conventions is left out and named in
+  `Design_Convention_Issues`. A design element takes the Ardoq type of its
+  level: `Context`, `Container`, `Component`, `Code`, `DeploymentNode` or
+  `InfrastructureNode`.
+- **The comparison.** As the trees of AWS, Azure, Google Cloud, OCI, VMware,
+  Kubernetes and ServiceNow are pushed, the run keeps the dog-tag keys their
+  records carry and the pairs of keys their connections join. The Lucidchart
+  tree is pushed after them. Before it is, each design element is given
+  `Design_Running_Status` (`Running`, `Not running`, `Not observable`,
+  `No dog-tag or binding`) and `Design_Running_Components`, and the differences
+  are added to the tree under one `Design Consistency` record as `Design
+  Finding` records: `Designed, not running`, `Running, not designed`,
+  `Relationship designed, not running` and `Relationship running, not
+  designed`. Relationships are compared without direction, between keys that
+  are both designed and carried by a running record. An element bound to a resource is judged by
+  the drift engine: phantom is `Not running`. At most 500 differences of a kind
+  are listed; the totals are on the consistency record. One difference found
+  twice, as from an element drawn on two pages, is one record, and a key whose
+  every element is bound to a resource that is there is not called not
+  running.
+- **The records are not the designs'.** The consistency record and the
+  differences are owned by "Lucidchart design consistency". The run writes
+  all there is of them into the design tree, so once that tree is pushed
+  every one it lacks is deleted in that run, whatever the orphan-deletion
+  setting, the orphan marks and the aligner's breaker say; a read that
+  returns no design leaves none; the deletion breaker never counts them; and
+  with the flag off they go with the tree's orphans after the grace period.
+  A tree that is refused or was not read touches nothing.
+- **Not read is not "not running".** When a running source the run is set to
+  read was not read, or none took part, the comparison says `Compared in
+  part` and names it, such an element says `Not observable` and nothing is
+  listed as designed and not running: one whose read failed, whose connector
+  could not be built, or which a source filter or an unfinished restore left
+  out of the run. So too when the run holds a running source's read back as
+  one that may be partial (a deletion breaker, an empty read it could not
+  confirm, or a kind not listed of which nothing kept can be used), which the
+  summary names as held back this run; when the aligner withheld its orphans
+  at an earlier push and no push has answered that since, as with orphan
+  deletion off, which the summary names apart as not answered; and when a running source could not list a kind of resource,
+  under every root or some (ADR 0060): the summary names the kinds not read,
+  what the source carried forward of them from an earlier read is not taken
+  as running, and a binding into that source that finds no resource says
+  `Not observable`.
+- **Not read is not "not designed" either.** When a breaker holds the read of
+  the designs back, the comparison says `Compared in part`, its summary says
+  so, and nothing is listed as running and not designed; what the designs
+  that were read prove is still listed.
+- **A kit of ready-made shapes.** `python -m ardoq_sync.architecture.diagrams
+  --design-kit --out <dir>` writes `c4-design-kit.lucid`, a Lucid Standard
+  Import package generated from `architecture/design_kit.json`: one shape for
+  each C4 level and each kind, on three pages, each carrying `c4_level` and
+  `design_kind` set and `dog_tag`, `technology`, `provider` and `resource_id`
+  empty. `--check` fails when the checked-in package
+  (`examples/lucid-design-kit`) is out of date. Lucid imports it as a
+  document; it is no shape library. Each page of it carries the marker
+  `ardoq_sync_design_kit` with the value `1` in the page's own custom data,
+  and with the design
+  workspace on the connector leaves a document with such a page out of its
+  read, logs it once and names it in the comparison's summary, so the kit
+  shared with the integration user designs nothing.
+- **A comparison never fails the run.** One that raises is logged, audited as
+  `design.comparison.failure`, and the designs are pushed as read with a
+  consistency record that says `Comparison failed` and no difference.
+- **Links.** With `LUCIDCHART_DESIGN_REFERENCE_TYPE` set, a design element is
+  linked to the ServiceNow Business Application or Technology Product that
+  alone owns a key it names, and to the discovered resource it is bound to. A
+  binding to a resource that is not there links nothing and is listed as a
+  difference; it is never an unresolved link. A source that could not list a
+  kind of resource, under every root or some, says nothing of what is gone: a
+  reference to a component of that kind is kept as it was, its description
+  says since when the kind was not read, and the run warns and audits
+  `cross_workspace_links.spared`. Nothing is linked to what the source
+  carried forward of the kind. The reference goes once a read that lists the
+  kind whole no longer finds the component, and loses the line when it is
+  linked again (ADR 0060).
+- **Read model.** The differences are records of the Lucidchart batch, and the
+  Gold view `vw_design_consistency_current` lists those of the newest batch.
+  `vw_design_comparison_current` holds the record of the comparison of that
+  batch as one row: its status, its summary, the elements compared and the
+  total of each kind. No row there means no comparison was made.
+- **Who is trusted.** Whoever can edit a document shared with the integration
+  user can claim any key or binding; the sync checks its form, not its owner.
+  A false claim changes nothing in a running workspace
+  ([ADR 0065](adr/0065-lucidchart-designs-in-a-workspace-of-their-own.md)).
+- **In Ardoq.** The product `design`: the reports "Design and Running
+  Differences" and "Design Elements and What Runs", the use case UC-26 "Design
+  and Running Consistency" and the viewpoint "Design to Running", which
+  follows a design through its levels, code among them, to the CMDB's
+  application and product and to a resource in every type a cloud or VMware
+  tree takes, the network model's while its product is on. The fields the
+  sync owns follow the decision the Lucidchart connector was built with.
+
+Ardoq's own Lucidchart integration, Lucid's import of Ardoq data and the AI
+Visual Importer are configured by an operator
+([Runbook 35](ardoq_sync_runbooks.md#runbook-35-lucidchart-designs-the-design-workspace-and-ardoqs-native-lucidchart-integration));
+the sync calls none of them. Where they draw what Ardoq holds, the generated
+Lucid packages are not needed: `python -m ardoq_sync.architecture.diagrams ...
+--no-lucid` builds none.
+
 ### Diagrams
 
 `src/ardoq_sync/architecture/diagrams.py` generates diagrams from the model.
@@ -2273,7 +2400,7 @@ All routes are under `/api/v1` except the probes.
 | `GET /web/operations-overview` | `sync.read` | Environments, the last 10 runs, risk-policy summary and exposures by state |
 | `GET /data-quality-exceptions` | `sync.read` | Cursor pagination over `vw_data_quality_exceptions` in `ARDOQ_API_CANONICAL_GOLD_SCHEMA`, filterable by severity, anomaly code, dimension, source, run, entity and dog-tag; empty without the schema (ADR 0023). `OVERDUE_CRITICAL_VULNERABILITY` and `EXPIRED_VULNERABILITY_DEFERRAL` only with `intel.read` as well: left out otherwise, and a filter naming either is a 403 (ADR 0032) |
 | `GET /site-rotations`, `GET /site-rotation-compliance` | `sync.read` | Cursor pagination over `vw_fact_app_site_rotations_current` and `vw_app_site_rotation_compliance` in `ARDOQ_API_CANONICAL_GOLD_SCHEMA` (ADR 0033): each recorded rotation with its evidence ID and digest, filterable by dog-tag, rotation type, destination site and entity; and one status for each application, filterable by dog-tag, status, criticality and entity. An unknown type or status is a 400; empty without the schema |
-| `GET /ardoq-readiness` | `sync.read` | The newest `ardoq_readiness` result's checks, read through `v_evidence_ardoq_readiness`, with the result's ID, time, whether its HMAC verified when it was published, and counts by status; filterable by environment (its parameter-file name or its `/environments` label, `PROD` to `DEV`), workspace role, kind, name and status, and by `use_case` (`UC-01` to `UC-14`); cursor pagination. A result whose envelope fails its digest is named with no checks; an empty page and a null result before the first check (ADR 0031) |
+| `GET /ardoq-readiness` | `sync.read` | The newest `ardoq_readiness` result's checks, read through `v_evidence_ardoq_readiness`, with the result's ID, time, whether its HMAC verified when it was published, and counts by status; filterable by environment (its parameter-file name or its `/environments` label, `PROD` to `DEV`), workspace role, kind, name and status, and by `use_case` (`UC-01` to `UC-26`); cursor pagination. A result whose envelope fails its digest is named with no checks; an empty page and a null result before the first check (ADR 0031) |
 
 Workspace routes answer 404 for a workspace that is not configured, so callers
 cannot tell unknown from forbidden.

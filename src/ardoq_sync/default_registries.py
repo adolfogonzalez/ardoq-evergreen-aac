@@ -94,6 +94,13 @@ from ardoq_sync.gcp_identity_attributes import (
 )
 from ardoq_sync.identity_attributes import PRODUCT_IDENTITY, SHARED_IDENTITY_FIELDS
 from ardoq_sync.kubernetes_attributes import KUBERNETES_ATTRIBUTE_FIELDS, PRODUCT_KUBERNETES
+from ardoq_sync.lucid_design_attributes import (
+    DESIGN_ATTRIBUTE_FIELDS,
+    DESIGN_LEVEL_TYPE_KEYS,
+    DESIGN_TYPE_NAMES,
+    DESIGN_TYPES,
+    PRODUCT_DESIGN,
+)
 from ardoq_sync.messaging.model import (
     MESSAGING_COMPONENT_TYPES,
     MESSAGING_PRODUCT,
@@ -346,6 +353,8 @@ DEFAULT_TYPE_REGISTRY: Dict[str, str] = {
     **_THREAT_MODELS,
     **_SERVICENOW,
     **_LUCIDCHART,
+    # A shape of an architect's C4 design, and the differences from what runs (ADR 0065).
+    **DESIGN_TYPES,
     **_JIRA,
     **_DATABRICKS,
     **_KUBERNETES,
@@ -660,6 +669,8 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     PRODUCT_AZURE_MIGRATE,
     # And the dependencies between its servers, which have a flag of their own.
     PRODUCT_AZURE_MIGRATE_DEPENDENCIES,
+    # And so are the architects' designs in Lucidchart (ADR 0065).
+    PRODUCT_DESIGN,
 )
 
 _HAM_ATTRIBUTES: Dict[str, str] = {
@@ -784,6 +795,7 @@ PRODUCT_ATTRIBUTES: Mapping[str, Tuple[str, ...]] = {
     **{name: (PRODUCT_AZURE_MIGRATE_DEPENDENCIES,) for name in AZURE_MIGRATE_DEPENDENCY_FIELDS},
     # The three fields either VMware reading may write (ADR 0064).
     **{name: (PRODUCT_VMWARE_PLATFORM, PRODUCT_AZURE_MIGRATE) for name in SHARED_PLATFORM_FIELDS},
+    **{name: (PRODUCT_DESIGN,) for name in DESIGN_ATTRIBUTE_FIELDS},
 }
 # The component types only a product's records take.
 PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
@@ -811,6 +823,12 @@ PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
     PRODUCT_CLUSTER_MANAGER: (),
     PRODUCT_AZURE_MIGRATE: AZURE_MIGRATE_TYPE_NAMES,
     PRODUCT_AZURE_MIGRATE_DEPENDENCIES: (),
+    PRODUCT_DESIGN: DESIGN_TYPE_NAMES,
+}
+# Registry keys a product alone brings, whose component type names other
+# sources also use: gated by key, so those sources keep the names.
+PRODUCT_TYPE_KEYS: Mapping[str, FrozenSet[str]] = {
+    PRODUCT_DESIGN: DESIGN_LEVEL_TYPE_KEYS,
 }
 # The attributes only one source carries, where that source is switched on as a
 # product: with it off, no workspace needs their fields.
@@ -933,6 +951,7 @@ DEFAULT_ATTRIBUTE_REGISTRY: Dict[str, str] = {
     **AWS_RUNS_AS_FIELDS,
     **GCP_IDENTITY_ATTRIBUTE_FIELDS,
     **OCI_IDENTITY_ATTRIBUTE_FIELDS,
+    **DESIGN_ATTRIBUTE_FIELDS,
     **_security_findings.ATTRIBUTE_REGISTRY,
     **NETWORK_EXPOSURE_FIELDS,
     **NETWORK_FIELDS,

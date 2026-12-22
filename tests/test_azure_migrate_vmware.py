@@ -15,7 +15,7 @@ import unittest
 from typing import Any, Dict, List, Mapping, Optional
 from unittest.mock import MagicMock, patch
 
-from _testsupport import ConfigSandbox, FakeFlags, FakeResponse
+from _testsupport import ConfigSandbox, FakeFlags, FakeResponse, every_gated_flag_on
 from test_connector_vmware import BASE_URL, VM_101, VM_DETAIL, http_session, vcenter_routes
 
 from ardoq_sync import azure_migrate_fields as names
@@ -47,7 +47,7 @@ from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.sync.ardoq_readiness import PRODUCT_FLAGS, products_switched_on
-from ardoq_sync.sync.gated_defaults import GATED_DEFAULTS, ardoq_settings
+from ardoq_sync.sync.gated_defaults import ardoq_settings
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_VMWARE,
@@ -1042,7 +1042,7 @@ class TestArdoq(unittest.TestCase):
     def test_off_the_sync_neither_writes_nor_empties_the_fields(self) -> None:
         full = self.settings()
         self.assertLessEqual(self.FIELDS, self.owned(full))
-        on = {flag: True for flag, _ in GATED_DEFAULTS}
+        on = every_gated_flag_on()
         off = ardoq_settings(FakeFlags(**{**on, FF_FEATURE_VMWARE_AZURE_MIGRATE: False}), full)
         self.assertEqual(self.owned(off) & self.FIELDS, set())
         for attribute in names.AZURE_MIGRATE_OWN_ATTRIBUTES:

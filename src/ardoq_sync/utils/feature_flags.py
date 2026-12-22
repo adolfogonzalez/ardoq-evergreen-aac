@@ -96,6 +96,9 @@ FF_FEATURE_NETWORK_EXPOSURE = "feature.network_exposure.enabled"
 # private endpoints and DNS zones into one model, and says where each resource
 # sits in it (ADR 0060).
 FF_FEATURE_CLOUD_NETWORK_MODEL = "feature.cloud_network_model.enabled"
+# Reads the Lucidchart documents as the architects' C4 designs, into an Ardoq
+# workspace of their own, and compares them with what runs (ADR 0065).
+FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE = "feature.lucidchart_design_workspace.enabled"
 # Reads the machines each Kubernetes cluster runs on from its node listing, and
 # links the cluster to them and to the managed cluster a cloud source lists (ADR 0052).
 FF_FEATURE_KUBERNETES_CLOUD_LINKS = "feature.kubernetes_cloud_links.enabled"
@@ -138,6 +141,8 @@ FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES = "feature.vmware_azure_migrate_dep
 FLAG_NEEDS: Mapping[str, str] = {
     FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER: FF_FEATURE_KUBERNETES_OPENSHIFT,
     FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES: FF_FEATURE_VMWARE_AZURE_MIGRATE,
+    # The designs are the Lucidchart connector's reading: no connector, no designs.
+    FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE: FF_CONNECTOR_LUCIDCHART,
 }
 # AI Control Tower tables and Bedrock types are read only when asked for: a table or
 # type the tenant lacks fails its whole source (ADR 0030).
@@ -191,6 +196,17 @@ def in_effect(flags: FeatureFlags, flag_key: str) -> bool:
     return flags.is_enabled(flag_key, default=False) and (
         needed is None or flags.is_enabled(needed, default=False)
     )
+
+
+def decided_or_read(
+    flags: FeatureFlags, flag: str, decided: Optional[Mapping[str, bool]] = None
+) -> bool:
+    """Whether ``flag`` is on: the decision ``decided`` holds for it, as for a flag
+    a run read once when it built the connector that reads it, or else the flag
+    read now, off by default and with the flag it needs (``in_effect``)."""
+    if decided is not None and flag in decided:
+        return decided[flag]
+    return in_effect(flags, flag)
 
 
 class FeatureFlagClient:

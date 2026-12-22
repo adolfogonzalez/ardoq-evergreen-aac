@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from unittest.mock import MagicMock
 
-from _testsupport import ConfigSandbox, FakeFlags, as_mock
+from _testsupport import ConfigSandbox, FakeFlags, as_mock, every_gated_flag_on
 from test_connector_databricks import (
     BASE,
     CATALOGS,
@@ -1627,7 +1627,7 @@ class TestFlagOff(unittest.TestCase):
     def test_with_the_flag_off_the_sync_neither_writes_nor_empties_the_fields(self) -> None:
         full = self.full()
         self.assertLessEqual(self.NAMES, self.owned(full))
-        every = {flag: True for flag, _ in GATED_DEFAULTS}
+        every = every_gated_flag_on()
         off = ardoq_settings(FakeFlags(**{**every, FF_FEATURE_DATA_ARCHITECTURE: False}), full)
         self.assertEqual(self.owned(off) & self.NAMES, set())
         self.assertEqual(set(off.attribute_registry.values()) & self.NAMES, set())
@@ -1640,7 +1640,7 @@ class TestFlagOff(unittest.TestCase):
 
     def test_with_the_flag_on_the_settings_are_unchanged(self) -> None:
         full = self.full()
-        every = FakeFlags(**{flag: True for flag, _ in GATED_DEFAULTS})
+        every = FakeFlags(**every_gated_flag_on())
         self.assertIs(ardoq_settings(every, full), full)
         self.assertLessEqual(self.NAMES, self.owned(ardoq_settings(every, full)))
 

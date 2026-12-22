@@ -27,7 +27,8 @@
         "id": {"$ref": "#/$defs/id"},
         "title": {"type": "string"},
         "shapes": {"type": "array", "items": {"$ref": "#/$defs/shape"}},
-        "lines": {"type": "array", "items": {"$ref": "#/$defs/line"}}
+        "lines": {"type": "array", "items": {"$ref": "#/$defs/line"}},
+        "customData": {"$ref": "#/$defs/customData"}
       }
     },
     "shape": {

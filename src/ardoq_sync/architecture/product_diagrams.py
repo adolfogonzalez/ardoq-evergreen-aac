@@ -829,11 +829,14 @@ def lucid_products(
 
 
 def render_product_diagrams(
-    catalog: ProductCatalog, name: str = "Enterprise Technology Products"
+    catalog: ProductCatalog,
+    name: str = "Enterprise Technology Products",
+    lucid_package: bool = True,
 ) -> Dict[str, ViewContent]:
     """File name -> source: the landscape, a container view per vendor, a focal view
     per product, one Structurizr workspace and its Lucid package. A package over
-    Lucid's size bound raises ``lucid_import.LucidPackageTooLarge``."""
+    Lucid's size bound raises ``lucid_import.LucidPackageTooLarge``; without
+    ``lucid_package`` none is built (ADR 0065)."""
     if not catalog.products:
         return {}
     index = _relationships_by_product(catalog)
@@ -845,7 +848,8 @@ def render_product_diagrams(
     for product_id in sorted(catalog.products):
         views[f"c4-product-{_file_slug(product_id)}.mmd"] = _focal(catalog, product_id, index)
     views["products-workspace.dsl"] = _structurizr(catalog, name)
-    views[LUCID_PRODUCTS_FILE] = lucid_products(catalog, name, index)
+    if lucid_package:
+        views[LUCID_PRODUCTS_FILE] = lucid_products(catalog, name, index)
     return views
 
 

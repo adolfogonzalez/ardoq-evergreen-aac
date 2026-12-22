@@ -436,17 +436,16 @@ class TestTheMarksGiveNoPseudonymAway(Deployment):
     def test_no_form_of_a_name_shares_a_prefix_with_another(self) -> None:
         self.deploy(DEV)
         client = self.masked_client(self.multi(MASKING_ON), DEV)
+        forms = client._forms  # pyright: ignore[reportPrivateUsage]
         for name in self.CORPUS:
-            forms = {
+            shown = {
                 "name": self.pseudonyms[DEV].name(name),
-                "mark": client._mark(name),  # pyright: ignore[reportPrivateUsage]
-                "flat": client._flat_mark(name),  # pyright: ignore[reportPrivateUsage]
-                "longer": client._longer(name),  # pyright: ignore[reportPrivateUsage]
-                "qualifier": client._qualified_name(  # pyright: ignore[reportPrivateUsage]
-                    KIND_TEXT, name
-                ),
+                "mark": forms.mark(name),
+                "flat": forms.flat_mark(name),
+                "longer": forms.longer(name),
+                "qualifier": forms.qualified_name(KIND_TEXT, name),
             }
-            digits = {kind: self.hex_of(shown) for kind, shown in forms.items()}
+            digits = {kind: self.hex_of(form) for kind, form in shown.items()}
             for kind, value in digits.items():
                 for other, other_value in digits.items():
                     if kind < other:

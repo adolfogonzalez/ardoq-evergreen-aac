@@ -390,7 +390,8 @@ class JudgementTest(unittest.TestCase):
             resource("vm", {"closed": True, "ruled_by": ["sg"]}),
             resource("sg", {"role": ROLE_RULE_SET, "rules": OPEN_443}),
         )
-        self.assertEqual(len(tree["x" * 400].extra_fields["exposure_path"]), nx.MAX_TEXT)
+        # Cut between words: the name that crosses the bound is left out whole.
+        self.assertEqual(tree["x" * 400].extra_fields["exposure_path"], "Internet ->")
         self.assertEqual(len(tree["vm"].extra_fields["exposure_entry_points"]), 10)
         for node in tree.values():
             if "internet_exposure" in node.extra_fields:

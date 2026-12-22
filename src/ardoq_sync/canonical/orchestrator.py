@@ -51,6 +51,7 @@ from ardoq_sync.canonical.bronze_silver import (
 )
 from ardoq_sync.canonical.cloud_network_views import CloudNetworkViews
 from ardoq_sync.canonical.data_quality import GoldDataQuality
+from ardoq_sync.canonical.design_consistency_views import DesignConsistencyViews
 from ardoq_sync.canonical.finops import (
     CREATE_FINOPS_CLEAN,
     FINOPS_SUFFIX,
@@ -620,6 +621,7 @@ def canonical_orchestrator(
                 CloudNetworkViews(catalog, schemas),
                 MessagingViews(catalog, schemas),
                 VMwareGuestViews(catalog, schemas),
+                DesignConsistencyViews(catalog, schemas),
                 quality,
             ),
             ledger=ledger,

@@ -203,7 +203,8 @@ fails for the run, a document deleted after the search (404) aside.
 | :--- | :--- | :--- |
 | `LUCIDCHART_API_KEY` | A static Lucid API key (secret) with the `DocumentReadonly` grant, or `DocumentAdmin`, which includes it. Sent as `Authorization: Bearer` with `Lucid-Api-Version: 1`, only to `LUCIDCHART_BASE_URL`. Without it the connector stays off. | When enabled |
 | `LUCIDCHART_BASE_URL` | Lucid REST API base URL; default `https://api.lucid.co`, checked by `validate_url` without a query or fragment. | No |
-| `LUCIDCHART_ARDOQ_WORKSPACE_ID` | Target workspace; without it, `ARDOQ_WORKSPACE_ID`. | No |
+| `LUCIDCHART_ARDOQ_WORKSPACE_ID` | Target workspace; without it, `ARDOQ_WORKSPACE_ID`. With `feature.lucidchart_design_workspace.enabled` on it is the design workspace (ADR 0065): it must be set and must name, in every Ardoq environment and after its per-environment overrides (`_1` to `_4`), another workspace than `ARDOQ_WORKSPACE_ID` and than every other source's, or the run stops with a configuration error. | With the design workspace on |
+| `LUCIDCHART_DESIGN_REFERENCE_TYPE` | The design workspace's numeric reference type of the link from a design element to the application, product or resource it designs (ADR 0065); `_1` to `_4` give an environment its own. Without it no such reference is written and a warning names the setting. | No |
 
 ### Optional Jira Settings
 
@@ -801,15 +802,18 @@ the same way, with its report, viewpoint and twelve fields on
 `Kubernetes Cluster` (the `kubernetes` product, ADR 0052),
 `feature.entrio_name_normalisation.enabled` adds UC-24, its twelve reports, its
 viewpoint, the `CMDB Vendor` and `Discovered Software` component types and forty-five fields on the
-`servicenow` workspace (the `names` product, ADR 0059), and
+`servicenow` workspace (the `names` product, ADR 0059),
 `feature.cloud_network_model.enabled` adds UC-25 the same way, with twelve
 reports, five viewpoints, eight component types, five reference types and
 twenty-seven fields on the four cloud workspaces (the `network` product, ADR
 0060). `feature.kubernetes_openshift.enabled` widens UC-06 with four reports,
 three viewpoints, two broadcasts, the `Installed Operator` component type and 56
-fields (the `openshift` product, ADR 0063), and
+fields (the `openshift` product, ADR 0063),
 `feature.openshift_cluster_manager.enabled` with one report and 18 fields
-(the `openshift_cluster_manager` product). The bootstrap's own audit
+(the `openshift_cluster_manager` product), and
+`feature.lucidchart_design_workspace.enabled` adds UC-26 with its two reports,
+its viewpoint, two component types and the six C4 level types, and thirteen fields on the `lucidchart`
+workspace (the `design` product, ADR 0065). The bootstrap's own audit
 takes the products from `ardoq.readiness.servicenowProducts` instead, which is
 written to no named value, and refuses `openshift_cluster_manager` there
 without `openshift`, which it is read only with. The threat intelligence enrichment's
@@ -1291,6 +1295,7 @@ A flag is removed once it is on by default and turning it off no longer protects
 | `connector.architecture_as_code.enabled` | Off | Architecture manifest and repository connector |
 | `connector.servicenow.enabled` | Off | ServiceNow CMDB connector: Business Applications, Technology Products, Discovery CIs, their relationships and, when `SERVICENOW_TBM_COST_TABLE` is set, the TBM cost records (ADR 0022, ADR 0023) |
 | `connector.lucidchart.enabled` | Off | Lucidchart connector: every document the API key can read, its pages, groups, shapes and lines (ADR 0026) |
+| `feature.lucidchart_design_workspace.enabled` | Off | The Lucidchart tree is the architects' C4 designs, in a workspace no other source shares, compared with what runs (ADR 0065) |
 | `connector.jira.enabled` | Off | Jira connector: every project of one site and its epics, with the dog-tag their labels name (ADR 0034) |
 | `connector.terraform_cloud.enabled` | Off | HCP Terraform, declared in a mapping file: organisations, projects, workspaces, registry modules and the resources each workspace manages, with the dog-tag a workspace's tags name (ADR 0041) |
 | `connector.entra_id.enabled` | Off | Microsoft Entra ID connector: a tenant's app registrations, service principals and managed identities with their owners, credential end dates, permissions, roles and Conditional Access coverage, as metadata only (ADR 0047). While it is off the blueprint and the readiness audit ask for none of its types, fields, reports or use case (`UC-19`), and the sync neither writes nor empties an `Entra_*` field, nor an `Identity_*` field unless another identity source is on; the bootstrap is told with `identity` in `ardoq.readiness.servicenowProducts` |

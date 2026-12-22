@@ -581,6 +581,18 @@ def causes_of(value: object) -> Dict[str, str]:
     }
 
 
+def not_read_link_line(last_read: str) -> str:
+    """The line the description of a reference ends with while the component it
+    reaches is of a kind its source could not list: nothing read this run says
+    the component is gone, so the reference is kept as it was. ``last_read`` is
+    as for ``not_read_line``."""
+    since = last_read if last_read and last_read != UNKNOWN_DAY else "an unknown date"
+    return (
+        f"{_LINE_START}{since}: the source of the component this reaches could not "
+        "list components of its kind, and this reference is kept as it was."
+    )
+
+
 def marked_description(description: object, line: str) -> str:
     """``description``, as Ardoq holds a component's, saying ``line``: before the
     provenance the sync wrote, and in place of an earlier such line."""
@@ -591,6 +603,20 @@ def marked_description(description: object, line: str) -> str:
     kept = [row for row in body.split("\n") if not row.startswith(_LINE_START)]
     marked = "\n".join([*kept, line]).strip()
     return f"{marked}{mark}{provenance}"
+
+
+def unmarked_description(description: str) -> str:
+    """``description`` without the line ``marked_description`` gave it: what it
+    said before its kind was not read. One that says no such line is returned
+    as it is."""
+    body, mark, provenance = description.rpartition(_PROVENANCE_START)
+    if not mark:
+        body, provenance = description, ""
+    rows = body.split("\n")
+    kept = [row for row in rows if not row.startswith(_LINE_START)]
+    if len(kept) == len(rows):
+        return description
+    return "\n".join(kept).strip() + f"{mark}{provenance}"
 
 
 def remember(

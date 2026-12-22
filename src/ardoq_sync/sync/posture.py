@@ -82,6 +82,7 @@ from ardoq_sync.default_registries import (
 )
 from ardoq_sync.models import ELEMENT_NODE_ID_PREFIX, ResourceNode
 from ardoq_sync.sync.runtime_resources import PROVIDER_SOURCES, resource_keys
+from ardoq_sync.utils.bounded_lists import words_within
 from ardoq_sync.utils.dog_tag import (
     DOG_TAG_APM_FIELD,
     DOG_TAG_INVALID_FIELD,
@@ -360,8 +361,12 @@ def _summaries(report: DriftReport) -> Dict[str, Tuple[str, List[str]]]:
 
 
 def _bounded(parts: Sequence[str]) -> str:
+    """``parts`` as one summary, cut between two words: it is masked as text,
+    which finds an address or a host only whole (ADR 0061)."""
     text = "; ".join(parts)
-    return text if len(text) <= MAX_DRIFT_SUMMARY else text[: MAX_DRIFT_SUMMARY - 4] + " ..."
+    if len(text) <= MAX_DRIFT_SUMMARY:
+        return text
+    return f"{words_within(text, MAX_DRIFT_SUMMARY - 4)} ...".lstrip()
 
 
 def drift_postures(

@@ -3,6 +3,7 @@ and the command line of the three Ardoq use-case commands (ADR 0031)."""
 
 import importlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -30,7 +31,7 @@ from ardoq_sync.architecture.ardoq_blueprint import (
     render_blueprint,
     render_guide,
 )
-from ardoq_sync.architecture.ardoq_use_cases import EXPECTED_REPORT_NAMES
+from ardoq_sync.architecture.ardoq_use_cases import EXPECTED_REPORT_NAMES, use_cases_for
 from ardoq_sync.default_registries import SERVICENOW_PRODUCTS
 from ardoq_sync.setting_parsers import parse_report_names
 
@@ -244,6 +245,7 @@ class TestReadinessParameters(BootstrapCase):
                     "openshift_cluster_manager",
                     "migrate",
                     "migrate_dependencies",
+                    "design",
                     "ham",
                 ]
             },
@@ -255,13 +257,13 @@ class TestReadinessParameters(BootstrapCase):
 
     def test_every_product_may_be_named_at_once_and_no_more(self) -> None:
         everything = list(SERVICENOW_PRODUCTS)
-        self.assertEqual(len(everything), 23)
+        self.assertEqual(len(everything), 24)
         self.assertEqual(fields_script.MAX_SERVICENOW_PRODUCTS, len(everything))
         parameters = self.validated(with_readiness(servicenowProducts=everything))
         self.assertEqual(blueprint_script.servicenow_products(parameters), SERVICENOW_PRODUCTS)
         with self.assertRaises(bootstrap.ParameterError) as refused:
             self.validated(with_readiness(servicenowProducts=[*everything, everything[0]]))
-        self.assertIn("at most 23 items", str(refused.exception))
+        self.assertIn("at most 24 items", str(refused.exception))
 
     def test_the_cluster_manager_is_named_only_with_openshift(self) -> None:
         # The engine reads Red Hat's cluster manager only with OpenShift read:
@@ -294,6 +296,21 @@ class TestReadinessParameters(BootstrapCase):
                 self.assertEqual(
                     set(blueprint_script.servicenow_products(parameters)), set(products)
                 )
+
+    def test_the_example_says_every_product_and_the_use_case_each_adds(self) -> None:
+        comment = str(json.loads(EXAMPLE.read_text("utf-8"))["ardoq"]["readiness"]["$comment"])
+        listed = comment.split("servicenowProducts lists", 1)[1]
+        clauses = dict(re.findall(r"(UC-\d+) with (.*?)(?=, UC-|\))", listed))
+        base = {use_case.id for use_case in use_cases_for(())}
+        for product in SERVICENOW_PRODUCTS:
+            with self.subTest(product=product):
+                self.assertRegex(listed, rf"\b{product}\b")
+                for added in sorted({u.id for u in use_cases_for((product,))} - base):
+                    self.assertRegex(clauses.get(added, ""), rf"\b{product}\b")
+        for needing, needed in fields_script._PRODUCT_NEEDS.items():
+            with self.subTest(needing=needing):
+                said = listed.split(f" {needing}, ", 1)[1].split("; ", 1)[0]
+                self.assertIn(f"named only with {needed}", said)
 
     def test_the_parameter_file_names_override_the_blueprint(self) -> None:
         parameters = self.validated(with_readiness(workspaceNames={"aws": "Amazon"}))

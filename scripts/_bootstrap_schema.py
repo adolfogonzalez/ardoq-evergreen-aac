@@ -310,6 +310,7 @@ _DEDICATED_LINK_TYPES = (
     "awsIamResourceLink",
     "gcpIdentityResourceLink",
     "ociIdentityResourceLink",
+    "designRunningLink",
 )
 
 

@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 from unittest.mock import DEFAULT, MagicMock, patch
 
 import requests
-from _testsupport import ConfigSandbox, FakeFlags, FakeResponse, make_node
+from _testsupport import ConfigSandbox, FakeFlags, FakeResponse, every_gated_flag_on, make_node
 from requests.adapters import BaseAdapter
 from test_connector_vmware import (
     BASE_URL,
@@ -67,7 +67,7 @@ from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.sync.ardoq_readiness import PRODUCT_FLAGS, products_switched_on
-from ardoq_sync.sync.gated_defaults import GATED_DEFAULTS, ardoq_settings
+from ardoq_sync.sync.gated_defaults import ardoq_settings
 from ardoq_sync.sync.kubernetes_links import NOT_IN_INVENTORY, cloud_link_plans, stamp_cloud_footing
 from ardoq_sync.sync.mapper import ArdoqModelMapper
 from ardoq_sync.sync.runtime_resources import RuntimeResourceIndex, resource_keys
@@ -872,7 +872,7 @@ class TestOffLeavesArdoqAlone(unittest.TestCase):
         )
 
     def others_on(self, **flags: bool) -> FakeFlags:
-        on = {flag: True for flag, _ in GATED_DEFAULTS}
+        on = every_gated_flag_on()
         return FakeFlags(**{**on, **flags})
 
     def test_off_the_sync_neither_writes_nor_empties_the_fields(self) -> None:

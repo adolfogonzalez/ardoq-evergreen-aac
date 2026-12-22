@@ -75,6 +75,8 @@ from ardoq_sync.gcp_identity_attributes import RESOURCE_LINK_KEY as GCP_IDENTITY
 from ardoq_sync.identity_attributes import PRODUCT_IDENTITY
 from ardoq_sync.intel.enricher import threat_intel_configured
 from ardoq_sync.kubernetes_attributes import PRODUCT_KUBERNETES
+from ardoq_sync.lucid_design_attributes import PRODUCT_DESIGN
+from ardoq_sync.lucid_design_attributes import RESOURCE_LINK_KEY as DESIGN_LINK_KEY
 from ardoq_sync.messaging.model import MESSAGING_PRODUCT
 from ardoq_sync.oci_identity_attributes import PRODUCT_OCI_IDENTITY, RESOURCE_LINK_KEY
 from ardoq_sync.openshift_attributes import PRODUCT_CLUSTER_MANAGER, PRODUCT_OPENSHIFT
@@ -94,6 +96,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_ENTRIO_NAME_NORMALISATION,
     FF_FEATURE_KUBERNETES_CLOUD_LINKS,
     FF_FEATURE_KUBERNETES_OPENSHIFT,
+    FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE,
     FF_FEATURE_MESSAGING_INTERNALS,
     FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER,
@@ -106,7 +109,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES,
     FF_FEATURE_VMWARE_PLATFORM_PROPERTIES,
     FeatureFlags,
-    in_effect,
+    decided_or_read,
 )
 from ardoq_sync.utils.logging import AuditLogger
 from ardoq_sync.utils.security import quote_path_segment, sanitize_for_log
@@ -155,6 +158,8 @@ PRODUCT_FLAGS: Tuple[Tuple[str, str], ...] = (
     (PRODUCT_AZURE_MIGRATE, FF_FEATURE_VMWARE_AZURE_MIGRATE),
     # And the dependencies between its servers, by their own flag.
     (PRODUCT_AZURE_MIGRATE_DEPENDENCIES, FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES),
+    # The architects' designs in Lucidchart (ADR 0065).
+    (PRODUCT_DESIGN, FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE),
 )
 STOPPED_AFTER_FAILURE = "an earlier request to this environment failed"
 STOPPED_AT_DEADLINE = "the readiness check ran out of time"
@@ -182,6 +187,7 @@ REFERENCE_TYPE_SETTINGS: Mapping[str, str] = {
     AWS_IAM_LINK_KEY: "aws_iam_resource_reference_type",
     GCP_IDENTITY_LINK_KEY: "gcp_identity_resource_reference_type",
     RESOURCE_LINK_KEY: "oci_identity_resource_reference_type",
+    DESIGN_LINK_KEY: "lucidchart_design_reference_type",
     **NETWORK_REFERENCE_KEY_SETTINGS,
     DEPENDENCY_REFERENCE_KEY: DEPENDENCY_REFERENCE_SETTING,
 }
@@ -481,19 +487,30 @@ class ArdoqReadinessAuditor:
         return ReadinessResult(result.checks, result.summary, evidence, result.environments)
 
 
-def products_switched_on(flags: FeatureFlags) -> Tuple[str, ...]:
-    """The ServiceNow products whose flag is on, in their order."""
-    return tuple(product for product, flag in PRODUCT_FLAGS if in_effect(flags, flag))
+def products_switched_on(
+    flags: FeatureFlags, decided: Optional[Mapping[str, bool]] = None
+) -> Tuple[str, ...]:
+    """The products whose flag is on, with the flag it needs, in their order. A
+    flag the run decided on once, when it built the connector that reads it, is
+    taken from ``decided`` and not read again."""
+    return tuple(
+        product for product, flag in PRODUCT_FLAGS if decided_or_read(flags, flag, decided)
+    )
 
 
-def auditor_for(flags: FeatureFlags, settings: EngineSettings) -> ArdoqReadinessAuditor:
+def auditor_for(
+    flags: FeatureFlags,
+    settings: EngineSettings,
+    decided: Optional[Mapping[str, bool]] = None,
+) -> ArdoqReadinessAuditor:
     """The auditor of a sync or of the operation: it requires what the threat
     intelligence enrichment sends only when a provider is enabled and configured,
-    and what a ServiceNow product adds only when its flag is on."""
+    and what a product adds only when its flag is on, or, for a flag in
+    ``decided``, when the run decided so."""
     return ArdoqReadinessAuditor(
         settings,
         threat_intel=threat_intel_configured(flags, settings),
-        products=products_switched_on(flags),
+        products=products_switched_on(flags, decided),
     )
 
 
@@ -508,15 +525,17 @@ def audit_after_sync(
     source: EnvironmentSource,
     store: EvidenceStore,
     run_id: Optional[str],
+    decided: Optional[Mapping[str, bool]] = None,
 ) -> Optional[ReadinessResult]:
     """The readiness check a sync runs after its pushes when the flag is on. It is
     advisory: whatever goes wrong, the flag's evaluation included, is logged and
-    audited here and the sync goes on."""
+    audited here and the sync goes on. ``decided`` holds the flags the run
+    decided on once, so the check asks for what the run wrote."""
     log = logging.getLogger(__name__)
     try:
         if not flags.is_enabled(FF_FEATURE_ARDOQ_READINESS_AUDIT, default=False):
             return None
-        return auditor_for(flags, settings).run(environment_clients(source), store, run_id)
+        return auditor_for(flags, settings, decided).run(environment_clients(source), store, run_id)
     except Exception as error:
         # An advisory check must not fail a sync, whatever it meets. Only the type
         # is logged: the text may quote what was sent.

@@ -716,8 +716,12 @@ class TestArchitectureFields(MapperTestCase):
     def test_long_findings_are_cut_short(self) -> None:
         node = make_node(policy_violations=["error rule: " + "x" * 3000])
         text = self.payload(node)["POLICY_VIOLATIONS"]
-        self.assertEqual(len(text), MAX_POLICY_VIOLATIONS_TEXT)
-        self.assertTrue(text.endswith(" ..."))
+        # Cut between words: the word that crosses the bound is left out whole.
+        self.assertEqual(text, "error rule: ...")
+        node = make_node(policy_violations=["error rule: " + "x " * 1500])
+        text = self.payload(node)["POLICY_VIOLATIONS"]
+        self.assertLessEqual(len(text), MAX_POLICY_VIOLATIONS_TEXT)
+        self.assertTrue(text.endswith(" x ..."))
 
     def test_an_extra_field_of_the_same_name_wins(self) -> None:
         node = make_node(nfr_requirements={"tier": 1}, extra_fields={"nfr_tier": 2})

@@ -29,7 +29,7 @@ Guarantees: item IDs match `^[A-Za-z0-9._~-]{1,36}$` and are unique in the docum
 | Object | Keys | Lucid's reference |
 |---|---|---|
 | Document | `version` (required), `pages` (required, at least one), `documentSettings.units` | Overview: Basic Document Format, Document Settings |
-| Page | `id`, `title` (required by Lucid); `shapes`, `lines` (always written) | Pages |
+| Page | `id`, `title` (required by Lucid); `shapes`, `lines` (always written); `customData` (`key`, `value`; written only by the design kit (ADR 0065), never with `global`, so no shape carries it) | Pages; Reference: Custom Page Data |
 | `rectangle` | `id`, `type`, `boundingBox`, `style`, `text`, `customData`, `zIndex` | Shapes: Common Properties |
 | `rectangleContainer` | `id`, `type`, `boundingBox`, `style`, `magnetize`, `containerTitle.text`, `customData`, `zIndex` | Container Library: Rectangle Container, Container Title |
 | Style | `fill` (`type` `color`, `color`), `stroke` (`color`, `width`, `style`), `rounding`, `textColor` | Reference: Style, Fill, Stroke |

@@ -47,6 +47,8 @@ from ardoq_sync.sync.cmdb_first import (
     stamp_cmdb_items,
     stamp_discovered,
 )
+from ardoq_sync.sync.cut_name_rename import former_names_of
+from ardoq_sync.sync.design_workspace import DesignWorkspace
 from ardoq_sync.sync.entrio_enrichment import cleansed_roots, stamp_names, vendor_nodes
 from ardoq_sync.sync.exposure_criticality import stamp_exposure_criticality
 from ardoq_sync.sync.gcp_identity_links import (
@@ -98,6 +100,12 @@ from ardoq_sync.sync.terraform_links import (
     stamp_managed_by_code,
 )
 from ardoq_sync.sync.threat_engine import CLOUD_SOURCES, ThreatMatch
+from ardoq_sync.sync.tree_alignment import (
+    align_tree,
+    held_back_sources,
+    read_is_held_back,
+    unanswered_sources,
+)
 from ardoq_sync.sync.unity_catalog import run_started_at
 from ardoq_sync.sync.unread_kinds import (
     ABSENT,
@@ -125,7 +133,6 @@ from ardoq_sync.sync.unread_kinds import (
 )
 from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_SERVICENOW,
-    FF_FEATURE_ALIGNER_ORPHAN_DELETION,
     FF_FEATURE_CLEANSING,
     FF_FEATURE_CMDB_FIRST,
     FF_FEATURE_DATA_ARCHITECTURE,
@@ -177,6 +184,8 @@ class TreeSyncRunner:
         # Where each source's read was whole in some places only.
         self._gaps = TreeGaps(state)
         self._handoff = handoff
+        # The architects' designs, pushed to a workspace of their own (ADR 0065).
+        self._design = DesignWorkspace(state)
 
     def push_model_trees(self) -> None:
         """Builds and pushes the hierarchical model tree for every capable connector."""
@@ -212,7 +221,15 @@ class TreeSyncRunner:
         # resources run as it (ADR 0055), and Oracle Cloud identity: a dynamic
         # group says which of the OCI tree's resources it admits (ADR 0056). The
         # scorecards go last of all: they are read from every tree as it was
-        # pushed (ADR 0050).
+        # pushed (ADR 0050). With the design workspace on, the Lucidchart tree
+        # goes after every source that says what runs (ADR 0065).
+        self._design.start_run(
+            self._state.connectors,
+            [
+                *(c.source_name for c in self._state.excluded),
+                *sorted(self._state.discovery_failures),
+            ],
+        )
         ordered = sorted(
             self._state.connectors,
             key=lambda c: (
@@ -220,6 +237,7 @@ class TreeSyncRunner:
                 isinstance(c, ProductReferenceConnector),
                 isinstance(c, ArchitectureAsCodeConnector),
                 c.source_name == TERRAFORM_SOURCE,
+                self._design.goes_after_running(c),
                 c.source_name
                 in (KUBERNETES_SOURCE, AWS_IAM_SOURCE, GCP_IDENTITY_SOURCE, OCI_IDENTITY_SOURCE),
                 c.source_name != SERVICENOW_SOURCE,
@@ -246,6 +264,10 @@ class TreeSyncRunner:
                 continue
             if connector.source_name in self._unread:
                 # Its read ahead of the push failed and was recorded then.
+                continue
+            if self._design.refuses(connector):
+                # Its workspace is another source's too: nothing of it is pushed.
+                self._state.record_push_failure([connector.source_name], tree=True)
                 continue
             if connector.source_name in self._state.failed_sources:
                 self._state.log.warning(
@@ -299,6 +321,15 @@ class TreeSyncRunner:
             self._stamp_runner_links(connector.source_name, nodes)
             self._stamp_admitted_resources(connector.source_name, nodes)
             self._stamp_exposure_criticality(connector.source_name, nodes)
+            after_running = self._design.goes_after_running(connector)
+            self._design.stamp(
+                connector.source_name,
+                nodes,
+                self._state.pushed_trees,
+                read_is_held_back(self._state, connector),
+                held_back_sources(self._state) if after_running else (),
+                unanswered_sources(self._state) if after_running else (),
+            )
             try:
                 self._push_tree(aligner, connector, nodes)
             except Exception as e:
@@ -715,9 +746,25 @@ class TreeSyncRunner:
             unloaded[ROTATION_INPUT] = rotation.unloaded_inputs()
         return unloaded
 
-    def _observe(self, source: str, nodes: Sequence[ResourceNode]) -> None:
+    def _observe(self, connector: SourceConnector, nodes: Sequence[ResourceNode]) -> None:
+        source = connector.source_name
         if self._reference is not None:
             self._reference.observe(source, nodes)
+        if not self._design.enabled:
+            return
+        # With the kinds it could not list, under every root or some, since when,
+        # and what stood under a root that listed such a kind.
+        unread, _ = self._gaps.stated(connector)
+        fold = folds_case(connector)
+        self._design.observe(
+            source,
+            nodes,
+            unread,
+            self._last_read(connector.get_ardoq_workspace_id(), source, unread, fold),
+            self._gaps.listed_whole(connector),
+            fold,
+            self._gaps.held_since(connector),
+        )
 
     def _push_tree(
         self,
@@ -746,7 +793,16 @@ class TreeSyncRunner:
                 else:
                     self._whole_without_tree.add(source)
                     if self._state.flags.is_enabled(FF_FEATURE_MODEL_ALIGNER, default=True):
-                        self._align(aligner, ws_id, source, nodes)
+                        align_tree(
+                            self._state,
+                            aligner,
+                            utc_now(),
+                            ws_id,
+                            source,
+                            nodes,
+                            self._design.retired_owners(source),
+                            rewritten=self._design.rewritten_owners(source),
+                        )
                 return
             absent = False
             kept_in_ardoq: object = {}
@@ -759,18 +815,21 @@ class TreeSyncRunner:
                 # Nothing to push: what the source left in Ardoq is now orphaned,
                 # save what is of a kind it could not list.
                 unread, _ = self._gaps.stated(connector)
-                self._align(
+                align_tree(
+                    self._state,
                     aligner,
+                    utc_now(),
                     ws_id,
                     source,
                     nodes,
-                    (),
+                    self._design.retired_owners(source),
                     (),
                     unread,
                     self._unread_lines(ws_id, source, unread, folds_case(connector)),
                     self._gaps.listed_whole(connector),
                     self._gaps.holds_every_type(source),
                     folds_case(connector),
+                    rewritten=self._design.rewritten_owners(source),
                 )
                 absent = aligner.last_source_absent
                 kept_in_ardoq = aligner.last_spared_kinds
@@ -795,7 +854,7 @@ class TreeSyncRunner:
                 self._lost.pop(source, None)
                 self._keep_as_read(connector, [])
                 self._gaps.settle(ws_id, source, True)
-                self._observe(source, [])
+                self._observe(connector, [])
                 self._whole_without_tree.add(source)
                 if source == SERVICENOW_SOURCE:
                     self._state.runtime_index.add_inventory([])
@@ -855,7 +914,7 @@ class TreeSyncRunner:
         enrich_resource_nodes(nodes)
         if source not in self._state.withheld_this_run:
             # A read a breaker held back may be partial, and is not the estate.
-            self._observe(source, nodes)
+            self._observe(connector, nodes)
         architecture: Optional[ArchitectureRun] = None
         links: Sequence[RuntimeLink] = ()
         if isinstance(connector, ArchitectureAsCodeConnector):
@@ -915,18 +974,25 @@ class TreeSyncRunner:
                 # for a kind it could not list in some of its trees alone, which.
                 unread, _ = self._gaps.stated(connector)
                 fold = folds_case(connector)
-                pushed = self._align(
+                pushed = align_tree(
+                    self._state,
                     aligner,
+                    utc_now(),
                     ws_id,
                     source,
                     nodes,
-                    (THREAT_INTEL_SOURCE,) if owns_intel else (),
+                    (
+                        *((THREAT_INTEL_SOURCE,) if owns_intel else ()),
+                        *self._design.retired_owners(source),
+                    ),
                     (findings_owner(source),) if whole else (),
                     unread,
                     self._unread_lines(ws_id, source, unread, fold),
                     self._gaps.listed_whole(connector),
                     self._gaps.holds_every_type(source),
                     fold,
+                    rewritten=self._design.rewritten_owners(source),
+                    former_names=former_names_of(connector),
                 )
                 if pushed:
                     self._gaps.remember_gone(
@@ -1186,17 +1252,24 @@ class TreeSyncRunner:
         are to say: since which day, where the state knows it, and why, where
         the source names what was not read. ``fold``: the source names its
         types in no set case (``unread_kinds.folds_case``)."""
-        key = f"{workspace_id}|{source}"
-        entry: object = self._state.unread_kinds.get(key)
-        causes = self._causes.get(key, {})
-        lines: Dict[str, str] = {}
+        causes = self._causes.get(f"{workspace_id}|{source}", {})
+        return {
+            kind: not_read_line(day, causes.get(kind, ""))
+            for kind, day in self._last_read(workspace_id, source, unread, fold).items()
+        }
+
+    def _last_read(
+        self, workspace_id: str, source: str, unread: Collection[str], fold: bool = False
+    ) -> Dict[str, str]:
+        """By unread kind, the day it was last read, or nothing where the state
+        does not know it. ``fold`` as for ``_unread_lines``."""
+        entry: object = self._state.unread_kinds.get(f"{workspace_id}|{source}")
+        days: Dict[str, str] = {}
         for kind in sorted(unread):
             state = state_of(entry, kind, fold)
             last_read: object = state.get(LAST_READ) if state is not None else None
-            lines[kind] = not_read_line(
-                last_read[:10] if isinstance(last_read, str) else "", causes.get(kind, "")
-            )
-        return lines
+            days[kind] = last_read[:10] if isinstance(last_read, str) else ""
+        return days
 
     def _record_unread(
         self, workspace_id: str, source: str, spared: Mapping[str, Any], fold: bool
@@ -1226,99 +1299,6 @@ class TreeSyncRunner:
             else:
                 record_outcome(entry, kind, SPARED if count else ABSENT, count, fold)
         record_held(entry, in_hold)
-
-    def _align(
-        self,
-        aligner: ModelAligner,
-        workspace_id: str,
-        source: str,
-        nodes: List[ResourceNode],
-        also_owned: Sequence[str] = (),
-        replaced: Sequence[str] = (),
-        unread_types: Collection[str] = (),
-        unread_lines: Optional[Mapping[str, str]] = None,
-        listed_whole: Optional[Mapping[str, Collection[str]]] = None,
-        every_type: bool = False,
-        fold: bool = False,
-    ) -> bool:
-        """Pushes through the aligner, with this source's orphan marks when they can be
-        kept and orphan deletion is on; otherwise orphans are only logged. Returns
-        whether the tree was pushed. ``every_type``: the source read something it
-        named no type for, so every one of its types is unread. ``fold``: the
-        source names its types in no set case, so an unread type is matched
-        whatever its case."""
-        key = f"{workspace_id}|{source}"
-        marks: Optional[Dict[str, str]] = None
-        if self._state.orphan_marks is not None and self._state.flags.is_enabled(
-            FF_FEATURE_ALIGNER_ORPHAN_DELETION, default=True
-        ):
-            stored = self._state.orphan_marks.get(key)
-            marks = dict(stored) if is_json_object(stored) else {}
-        if every_type:
-            updated = aligner.align_workspace(
-                workspace_id,
-                nodes,
-                source,
-                marks,
-                utc_now(),
-                also_owned,
-                replaced,
-                unread_types,
-                unread_lines,
-                listed_whole,
-                every_type_unread=True,
-                case_insensitive_types=fold,
-            )
-        elif unread_types and listed_whole is not None:
-            updated = aligner.align_workspace(
-                workspace_id,
-                nodes,
-                source,
-                marks,
-                utc_now(),
-                also_owned,
-                replaced,
-                unread_types,
-                unread_lines,
-                listed_whole,
-                case_insensitive_types=fold,
-            )
-        elif unread_types:
-            updated = aligner.align_workspace(
-                workspace_id,
-                nodes,
-                source,
-                marks,
-                utc_now(),
-                also_owned,
-                replaced,
-                unread_types,
-                unread_lines,
-                case_insensitive_types=fold,
-            )
-        else:
-            updated = aligner.align_workspace(
-                workspace_id, nodes, source, marks, utc_now(), also_owned, replaced, unread_types
-            )
-        if aligner.last_names_hidden is not None:
-            self._state.names_hidden[key] = aligner.last_names_hidden
-        if marks is not None and self._state.orphan_marks is not None and updated is not None:
-            if updated:
-                self._state.orphan_marks[key] = updated
-            else:
-                self._state.orphan_marks.pop(key, None)
-            if aligner.last_withheld:
-                self._state.withheld[key] = {
-                    "names": aligner.last_withheld,
-                    "at": utc_now().isoformat(),
-                }
-            elif not every_type:
-                # A run that took nothing for gone says nothing of what the
-                # breaker last held back.
-                self._state.withheld.pop(key, None)
-        if aligner.last_withheld:
-            self._state.withheld_this_run.add(source)
-        return aligner.last_push_succeeded
 
     def _resource_tree(
         self, connector: SourceConnector, fetch_tree: Callable[[], List[ResourceNode]]
@@ -1380,8 +1360,9 @@ class TreeSyncRunner:
 
     def reconcile_servicenow_links(self) -> None:
         """Links ServiceNow's CIs, applications and products to what they name."""
+        # Not to the designs: a running workspace holds no reference into theirs.
         self._state.unresolved_links += ServiceNowLinks(self._link_reconciler()).reconcile(
-            self._state.pushed_trees, self._state.runtime_index
+            self._design.without_designs(self._state.pushed_trees), self._state.runtime_index
         )
 
     def reconcile_terraform_links(self) -> None:
@@ -1412,6 +1393,12 @@ class TreeSyncRunner:
         """Links Oracle Cloud dynamic groups to the resources they admit."""
         self._state.unresolved_links += OciIdentityLinks(self._link_reconciler()).reconcile(
             self._state.pushed_trees
+        )
+
+    def reconcile_design_links(self) -> None:
+        """Links the architects' design elements to what they design."""
+        self._state.unresolved_links += self._design.reconcile(
+            self._link_reconciler(), self._state.pushed_trees, self._state.runtime_index
         )
 
     def _software_inputs_missing(self, source: str, links: Sequence[RuntimeLink]) -> bool:

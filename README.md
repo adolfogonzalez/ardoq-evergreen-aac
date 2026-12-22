@@ -82,7 +82,7 @@ answers how much AI the estate runs, at what risk and cost
 The AI Control Tower table and field names are not confirmed against a live
 instance: confirm each before turning the flag on.
 
-Ardoq's twenty-five Enterprise Architecture use cases (fourteen baseline plus opt-in HAM/SAM, Vulnerability Response, Workload Rotation, Business Architecture, Application Identity, Cloud Security Findings, Internet Exposure, Architecture Scorecards, Kubernetes Cloud Footing, Vendor and Name Normalisation and Cloud Network Topology) come with what each needs.
+Ardoq's twenty-six Enterprise Architecture use cases (fourteen baseline plus opt-in HAM/SAM, Vulnerability Response, Workload Rotation, Business Architecture, Application Identity, Cloud Security Findings, Internet Exposure, Architecture Scorecards, Kubernetes Cloud Footing, Vendor and Name Normalisation, Cloud Network Topology, and Design and Running Consistency) come with what each needs.
 Built-in type and attribute registries cover all twenty-two workspaces, so the
 published registries hold only a tenant's overrides. Each run also works out
 drift for runtime-bound architecture elements, dog-tag status for the types that
@@ -109,7 +109,16 @@ and product views are also written as Lucid Standard Import packages
 (`workspace.lucid`, `products-workspace.lucid`), offline and byte-for-byte
 reproducible, to open in Lucidchart as editable diagrams
 ([ADR 0026](docs/adr/0026-lucidchart-connector-and-standard-import-diagrams.md),
-Runbook 25).
+Runbook 25). Behind `feature.lucidchart_design_workspace.enabled` the
+Lucidchart tree is the architects' C4 designs instead: it goes to an Ardoq
+workspace no other source shares, each design element is compared with what
+runs, joined on the dog-tag, and the differences are listed in Ardoq and in the
+Gold views `vw_design_consistency_current` and `vw_design_comparison_current`. Ardoq's own Lucidchart integration
+is configured beside it and called by nothing of the sync, and
+`examples/lucid-design-kit` holds ready-made C4 shapes that already carry the
+fields the comparison reads
+([ADR 0065](docs/adr/0065-lucidchart-designs-in-a-workspace-of-their-own.md),
+Runbook 35).
 
 > **Architect Operating and Modeling Guide.** For Enterprise, Solution,
 > Infrastructure and Data Architects: what the 6-hour sync overwrites, preserves,
@@ -394,7 +403,7 @@ behind the gateway and the `sync.read` scope
 | `src/ardoq_sync/declared_sources/` | Sources declared in a mapping file: the parser, the one reader, the files, HCP Terraform's among them, and the named steps a declared source runs beyond its listings |
 | `src/ardoq_sync/cmdb_first/` | The map of data elements: for each one the ServiceNow CMDB table and column that is its system of record, or that only a connector holds it, and the sources that enrich it; with the loader that checks it |
 | `src/ardoq_sync/security_findings/` | Cloud security findings: the mapping file that says where each cloud keeps a finding's parts, the four reads, the stamping of each resource and the fields and Ardoq visuals built from them |
-| `src/ardoq_sync/masking/` | Masking of the Ardoq environments that are neither UAT nor production (ADR 0061): the file that says what is sensitive, the keyed pseudonyms, which environments are masked and what is refused, and the SQL of the masked Unity Catalog views; `sync/masked_client.py` is the one place where what is sent is masked, `masking/text_patterns.py` holds the patterns free text is searched with, the same for the engine and the views, `masking/public_domains.py` the vendors' domains whose hosts are kept and the suffixes under which only the estate's labels are masked, `masking/departed.py` keeps the keyed record by which a name that left a tree stays masked, and `sync/masked_departed.py` reads and writes that record for the trees one environment is pushed |
+| `src/ardoq_sync/masking/` | Masking of the Ardoq environments that are neither UAT nor production (ADR 0061): the file that says what is sensitive, the keyed pseudonyms, which environments are masked and what is refused, and the SQL of the masked Unity Catalog views; `sync/masked_client.py` is the one place where what is sent is masked, `sync/masked_forms.py` works out the form each name takes there, its pseudonym, the longer form of one two names share and the marks a masked component carries, `masking/text_patterns.py` holds the patterns free text is searched with, the same for the engine and the views, `masking/public_domains.py` the vendors' domains whose hosts are kept and the suffixes under which only the estate's labels are masked, `masking/departed.py` keeps the keyed record by which a name that left a tree stays masked, and `sync/masked_departed.py` reads and writes that record for the trees one environment is pushed |
 | `src/ardoq_sync/source_descriptors.py` | Every source and every Ardoq workspace, described once; the lists of sources are built from it |
 | `src/ardoq_sync/setting_parsers.py` | The names, defaults and parsers of the engine's settings |
 | `src/ardoq_sync/config.py` | The `Config` facade over the settings in force, for code that is not handed any |
@@ -405,6 +414,7 @@ behind the gateway and the `sync.read` scope
 | `src/ardoq_sync/openshift_attributes.py` | What an OpenShift cluster says of itself, and Azure of an Azure Red Hat OpenShift cluster, as data: the `openshift` and `openshift_cluster_manager` products, the one structured field and the 74 Ardoq fields addressed by its paths, the `Installed Operator` component type, and the reports, viewpoints and broadcasts that show them (ADR 0063) |
 | `src/ardoq_sync/vmware_property_fields.py` | The names, values and Ardoq fields of what vCenter's Virtual Infrastructure JSON API says of virtual machines and hosts (ADR 0053) |
 | `src/ardoq_sync/azure_migrate_fields.py` | The names, values, component types and Ardoq fields of what Azure Migrate's discovery says of a VMware estate: its virtual machines' guests, software, SQL Server and web applications, and the dependencies between its servers (ADR 0064) |
+| `src/ardoq_sync/lucid_design_attributes.py` | The conventions of a C4 design drawn in Lucidchart, as data: the custom data keys, the kinds, the `Design_*` fields, the statuses and kinds of difference, and the owner of the comparison's records (ADR 0065) |
 | `src/ardoq_sync/main.py`, `src/ardoq_sync/cli_arguments.py` | The `ardoq-sync` entry point, and its command line and the checks an operation's arguments must pass |
 | `src/ardoq_sync/models.py` | `ResourceNode`, the node every connector produces, with its C4 level and naming helpers |
 | `src/ardoq_sync/csdm.py` | The ServiceNow CSDM 5.0 classes and domains the platform aligns to (ADR 0022) |

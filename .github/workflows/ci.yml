@@ -160,6 +160,8 @@ jobs:
             --out examples/architecture-repository/11-diagrams --name "Customer Platform" --check
           python -m ardoq_sync.architecture.diagrams examples/calm-architecture \
             --out examples/calm-architecture/11-diagrams --name "Payments Platform" --check
+          python -m ardoq_sync.architecture.diagrams --design-kit \
+            --out examples/lucid-design-kit --check
 
       # Exercises the offline exposure gate on every Python version with a fictional snapshot.
       - name: Threat-intel exposure check (example snapshot)

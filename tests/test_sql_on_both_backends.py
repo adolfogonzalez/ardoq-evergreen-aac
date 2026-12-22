@@ -89,6 +89,7 @@ from ardoq_sync.canonical import security_findings_views as findings_views
 from ardoq_sync.canonical.ai_governance import VIEW_AI_GOVERNANCE_CURRENT
 from ardoq_sync.canonical.csdm import CSDM_DOMAIN_SQL, csdm_class_sql
 from ardoq_sync.canonical.data_quality import DATA_QUALITY_VIEWS, VIEW_DQ_QUARANTINE
+from ardoq_sync.canonical.design_consistency_views import DESIGN_CONSISTENCY_VIEWS
 from ardoq_sync.canonical.dq_exceptions import VIEW_DQ_EXCEPTIONS
 from ardoq_sync.canonical.exposure_and_assets import (
     VIEW_IT_ASSET_LIFECYCLE_CURRENT,
@@ -146,6 +147,7 @@ JOB_VIEWS: Tuple[str, ...] = (
     *network_views.CLOUD_NETWORK_VIEWS,
     *MESSAGING_VIEWS,
     *vmware_guest_views.VMWARE_GUEST_VIEWS,
+    *DESIGN_CONSISTENCY_VIEWS,
     *DATA_QUALITY_VIEWS,
 )
 READ_MODEL_VIEWS: Tuple[str, ...] = (
@@ -996,7 +998,9 @@ class GoldViewCases(PublishedCases):
             "mv_vr_exposure_posture.unpatchable_exposures": 1,
             "mv_app_site_rotation_posture.applications": 2,
             "mv_app_site_rotation_posture.never_rotated_applications": 1,
-            "mv_data_quality_six_dimensions.sources": 8,
+            # AWS, ArchitectureAsCode, Azure, Collibra, GCP, Lucidchart, OCI,
+            # ServiceNow and VMware.
+            "mv_data_quality_six_dimensions.sources": 9,
             "mv_data_quality_six_dimensions.accuracy_score": 100,
             "mv_data_quality_six_dimensions.quarantined_records": 1,
         }
@@ -1610,6 +1614,7 @@ NEWER_VIEWS: Tuple[str, ...] = (
     *name_views.NAME_NORMALISATION_VIEWS,
     *network_views.CLOUD_NETWORK_VIEWS,
     *vmware_guest_views.VMWARE_GUEST_VIEWS,
+    *DESIGN_CONSISTENCY_VIEWS,
 )
 
 

@@ -203,7 +203,7 @@ ENVIRONMENT_COLUMNS: Dict[str, Tuple[str, FieldType]] = {
 }
 # The checks of a readiness envelope, from v_evidence_ardoq_readiness (ADR 0031).
 # The ID is the digest ardoq_sync.api.service.data.readiness_check_id computes, and
-# the use cases arrive joined: their IDs (UC-01 to UC-14) hold no comma.
+# the use cases arrive joined: their IDs (UC-01 to UC-26) hold no comma.
 READINESS_COLUMNS: Dict[str, Tuple[str, FieldType]] = {
     "id": (READINESS_ID, FieldType.STRING),
     "environment": ("environment", FieldType.STRING),

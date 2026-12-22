@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from typing import Set
 
-from _testsupport import FakeFlags
+from _testsupport import FakeFlags, every_gated_flag_on
 
 from ardoq_sync import entrio_attributes as attributes
 from ardoq_sync.architecture.ardoq_use_cases import (
@@ -29,7 +29,7 @@ from ardoq_sync.entrio import vendor_profile as vendors
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.sync import name_corrections
 from ardoq_sync.sync.ardoq_readiness import PRODUCT_FLAGS, products_switched_on
-from ardoq_sync.sync.gated_defaults import GATED_DEFAULTS, ardoq_settings
+from ardoq_sync.sync.gated_defaults import ardoq_settings
 from ardoq_sync.sync.mapper import ArdoqModelMapper
 from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_ENTRIO_NAME_NORMALISATION,
@@ -126,7 +126,7 @@ class TestOwnership(unittest.TestCase):
 
     @staticmethod
     def others_on(**flags: bool) -> FakeFlags:
-        return FakeFlags(**{**{flag: True for flag, _ in GATED_DEFAULTS}, **flags})
+        return FakeFlags(**{**every_gated_flag_on(), **flags})
 
     def test_as_shipped_the_sync_neither_writes_nor_empties_a_field(self) -> None:
         full = self.settings()

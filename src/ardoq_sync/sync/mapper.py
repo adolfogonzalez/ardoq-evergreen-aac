@@ -46,6 +46,7 @@ from ardoq_sync.sync.tree_references import (
     owned_description,
     owned_types,
 )
+from ardoq_sync.utils.bounded_lists import words_within
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.security import redact_sensitive_fields, sanitize_for_log
 
@@ -495,7 +496,8 @@ class ArdoqModelMapper:
         if node.policy_violations is not None:
             text = "; ".join(node.policy_violations)
             if len(text) > MAX_POLICY_VIOLATIONS_TEXT:
-                text = text[: MAX_POLICY_VIOLATIONS_TEXT - 4] + " ..."
+                # Cut between words: the text is masked as text (ADR 0061).
+                text = f"{words_within(text, MAX_POLICY_VIOLATIONS_TEXT - 4)} ...".lstrip()
             fields["policy_violation_count"] = len(node.policy_violations)
             fields["policy_violations"] = text
         return fields

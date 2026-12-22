@@ -68,6 +68,7 @@ from ardoq_sync.sync.manager_handoff import SyncRunState
 from ardoq_sync.sync.tree_references import MAX_TREE_REFERENCE_DELETIONS
 from ardoq_sync.sync.unread_kinds import (
     HELD,
+    SINCE,
     FoundGone,
     copy_digest,
     folded_kinds,
@@ -265,6 +266,17 @@ class TreeGaps:
     def holds_every_type(self, source: str) -> bool:
         """Whether ``source`` read something it named no type for this run."""
         return source in self._every
+
+    def held_since(self, connector: SourceConnector) -> Optional[str]:
+        """For a source that read something it named no type for this run, the
+        day since which its reads have (``note_held``), or "" when the state
+        does not say; None for any other read."""
+        if not self.holds_every_type(connector.source_name):
+            return None
+        entry: object = self._state.unread_kinds.get(self._key(connector))
+        held: object = entry.get(HELD) if is_json_object(entry) else None
+        since: object = held.get(SINCE) if is_json_object(held) else None
+        return since[:10] if isinstance(since, str) else ""
 
     def place(
         self, connector: SourceConnector, nodes: Sequence[ResourceNode], entry: Dict[str, Any]

@@ -158,7 +158,7 @@ def key_vault_secret(value: Any, where: str) -> Dict[str, str]:
     return {"keyVaultSecretId": secret_id}
 ```
 
-Three more commands serve Ardoq's twenty-five use cases (ADR 0031; ADR 0032 adds
+Three more commands serve Ardoq's twenty-six use cases (ADR 0031; ADR 0032 adds
 UC-15 and UC-16, which count only where their ServiceNow products are on,
 ADR 0033 adds UC-17, which counts only with rotation attestation, ADR 0046
 adds UC-18, which counts only with the business architecture, ADR 0047
@@ -168,8 +168,9 @@ UC-20, which counts only with the cloud security findings, ADR 0049
 adds UC-21, which counts only with network exposure, ADR 0050 adds
 UC-22, which counts only with the architecture scorecards, ADR 0052
 adds UC-23, which counts only with the Kubernetes cloud links, ADR 0059
-adds UC-24, which counts only with the name normalisation, and ADR 0060
-adds UC-25, which counts only with the cloud network model). Ardoq's REST
+adds UC-24, which counts only with the name normalisation, ADR 0060
+adds UC-25, which counts only with the cloud network model, and ADR 0065
+adds UC-26, which counts only with the Lucidchart design workspace). Ardoq's REST
 API v2 documents no endpoint that creates a workspace, field, survey, broadcast,
 viewpoint or dashboard, so the bootstrap writes what people must build and checks
 it with GET requests only. `scripts/_bootstrap_blueprint.py` and
@@ -2840,7 +2841,8 @@ SURVEY_ANSWER_FIELDS = frozenset(
         if node.policy_violations is not None:
             text = "; ".join(node.policy_violations)
             if len(text) > MAX_POLICY_VIOLATIONS_TEXT:
-                text = text[: MAX_POLICY_VIOLATIONS_TEXT - 4] + " ..."
+                # Cut between words: the text is masked as text (ADR 0061).
+                text = f"{words_within(text, MAX_POLICY_VIOLATIONS_TEXT - 4)} ...".lstrip()
             fields["policy_violation_count"] = len(node.policy_violations)
             fields["policy_violations"] = text
         return fields
@@ -2879,15 +2881,17 @@ def audit_after_sync(
     source: EnvironmentSource,
     store: EvidenceStore,
     run_id: Optional[str],
+    decided: Optional[Mapping[str, bool]] = None,
 ) -> Optional[ReadinessResult]:
     """The readiness check a sync runs after its pushes when the flag is on. It is
     advisory: whatever goes wrong, the flag's evaluation included, is logged and
-    audited here and the sync goes on."""
+    audited here and the sync goes on. ``decided`` holds the flags the run
+    decided on once, so the check asks for what the run wrote."""
     log = logging.getLogger(__name__)
     try:
         if not flags.is_enabled(FF_FEATURE_ARDOQ_READINESS_AUDIT, default=False):
             return None
-        return auditor_for(flags, settings).run(environment_clients(source), store, run_id)
+        return auditor_for(flags, settings, decided).run(environment_clients(source), store, run_id)
     except Exception as error:
         # An advisory check must not fail a sync, whatever it meets. Only the type
         # is logged: the text may quote what was sent.
@@ -2926,7 +2930,7 @@ manifest pass the same validator; the policy engine then runs its rules.
 | `src/ardoq_sync/architecture/calm_loader.py` | FINOS CALM detection, offline URI resolution and the bundle read ([ADR 0029](adr/0029-finos-calm-decorators-and-ccc-alignment.md)) |
 | `src/ardoq_sync/architecture/calm_model.py`, `calm_decorators.py`, `calm_projection.py` | CALM documents with closed keys and one `unique-id` namespace, the four `ardoq-sync/*` decorators, and the projection onto the schema version 2 manifest |
 | `src/ardoq_sync/architecture/calm_controls.py` | The pinned FINOS CCC core catalogue and what each control means to NFRs, rules and drift |
-| `src/ardoq_sync/architecture/ardoq_use_cases.py`, `ardoq_blueprint.py`, `ardoq_judgement.py` | Ardoq's twenty-five use cases (UC-15 and UC-16 gated by their ServiceNow products, ADR 0032, UC-17 by rotation attestation, ADR 0033, UC-18 by the business architecture, ADR 0046, UC-19 by the Entra ID source, ADR 0047, the AWS IAM source, ADR 0054, or the Google Cloud identity source, ADR 0055, UC-20 by the cloud security findings, ADR 0048, UC-21 by network exposure, ADR 0049, UC-22 by the architecture scorecards, ADR 0050, UC-23 by the Kubernetes cloud links, ADR 0052, UC-24 by the name normalisation, ADR 0059, and UC-25 by the cloud network model, ADR 0060) with what each needs, the workspaces, fields and reference types they imply, and the judgement of what a tenant holds against them; they import only the standard library and pure modules (the default registries, the CSDM tables and the mapper's field model), so the bootstrap reads them too ([ADR 0031](adr/0031-automated-ardoq-use-case-enablement-and-readiness-governance.md)) |
+| `src/ardoq_sync/architecture/ardoq_use_cases.py`, `ardoq_blueprint.py`, `ardoq_judgement.py` | Ardoq's twenty-six use cases (UC-15 and UC-16 gated by their ServiceNow products, ADR 0032, UC-17 by rotation attestation, ADR 0033, UC-18 by the business architecture, ADR 0046, UC-19 by the Entra ID source, ADR 0047, the AWS IAM source, ADR 0054, or the Google Cloud identity source, ADR 0055, UC-20 by the cloud security findings, ADR 0048, UC-21 by network exposure, ADR 0049, UC-22 by the architecture scorecards, ADR 0050, UC-23 by the Kubernetes cloud links, ADR 0052, UC-24 by the name normalisation, ADR 0059, UC-25 by the cloud network model, ADR 0060, and UC-26 by the Lucidchart design workspace, ADR 0065) with what each needs, the workspaces, fields and reference types they imply, and the judgement of what a tenant holds against them; they import only the standard library and pure modules (the default registries, the CSDM tables and the mapper's field model), so the bootstrap reads them too ([ADR 0031](adr/0031-automated-ardoq-use-case-enablement-and-readiness-governance.md)) |
 
 ```python
 # --- IN FILE: src/ardoq_sync/architecture/yaml_loader.py :: StrictArchitectureYamlLoader ---

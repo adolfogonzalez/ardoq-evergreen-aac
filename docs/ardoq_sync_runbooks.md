@@ -2047,6 +2047,28 @@ means the model changed; regenerate and commit. A package from another platform'
 zlib holding the same `document.json` is reported current. `Standard Import
 packages are limited here to 1572864` means the views do not fit one package.
 
+`Workspace '<id>': <n> component(s) keep a name an earlier release cut inside a
+word` means that many Lucidchart components still carry the name a release
+before ADR 0026's note of 2026-12-22 gave them, a text cut at 250 characters
+inside a word, and the sync could not rename them in place: two components of
+the source hold that old name, two shapes were cut to it, or another component
+already holds the new one. The run renames, marks and removes none of them, the
+deletion breaker does not count them, and the warning and
+`ardoq.cut_names.kept` come back each run until it is answered; neither names a
+component. In DEV and QA a component carrying the masking mark of the old
+name counts as holding it, whatever name it is held under. Where the line is
+logged for an environment other than the one the run reads, and that one
+renamed its own component, nothing is kept: the old name is marked as an
+orphan and that environment's components under it are deleted after the days
+of grace. In the workspace that line names, list the components of the
+Lucidchart source and find each pair of one name, or the component whose name
+is the start of a longer one's. Move what the pair's references and hand-set
+fields need onto one of them and delete the other, or rename the one that holds
+the new name by hand; where two shapes were cut to one name, move what the old
+component holds onto the shapes' new components and delete it. The next run
+renames what is left, logs `renamed <n> component(s) in place` and stops
+warning.
+
 **Rollback:** turn off `connector.lucidchart.enabled`. The components already
 pushed stay until the model aligner finds them orphaned (Runbook 17).
 
@@ -3969,3 +3991,275 @@ users they were run a fourth time that day over 131,803 texts, 6,000 of them
 of the new shapes, and no text differed.
 
 **Rollback:** turn the feature off, as above.
+
+---
+
+## Runbook 35: Lucidchart Designs, the Design Workspace and Ardoq's Native Lucidchart Integration
+
+**When to use:** to have architects draw their C4 designs in Lucidchart, keep
+them in an Ardoq workspace apart from what runs and see where the two differ
+(ADR 0065); and to switch from the generated Lucid packages of Runbook 25 to
+Ardoq's own Lucidchart integration.
+
+Two things work side by side. Ardoq's integration is a feature of Ardoq and
+Lucid that people use in their browsers; an operator switches it on and the
+sync calls none of it. The sync reads the designs through the Lucidchart
+connector of Runbook 25, with its API key from Key Vault as before, and runs on
+Databricks like every other source.
+
+| What | Direction | Who does it | Kept current by |
+|---|---|---|---|
+| Export a viewpoint to a Lucidchart document; link a Lucidchart document to a component | Ardoq to Lucid | Any user, in Ardoq | By hand: export again |
+| Import Ardoq components into a Lucid document as data | Ardoq to Lucid | A user, in Lucid | By hand: "Update data source from Ardoq", then "Sync document" |
+| Import a picture or a Lucidchart diagram into a Scenario (AI Visual Importer) | Lucid to an Ardoq scenario | An Ardoq administrator | Not kept current: a one-off import, reviewed and merged by hand |
+| Read the designs, push them to the design workspace and compare them with what runs | Lucid to Ardoq and Unity Catalog | The sync, each run | The sync |
+
+No path writes a change made in Lucid back to Ardoq's running workspaces, and
+Lucid states that its import goes one way. That is intended here: Ardoq's
+running workspaces are fed by the sync alone.
+
+**A. Connect Ardoq's native Lucidchart integration (operator, in Ardoq and Lucid)**
+
+1. Confirm the Lucidchart plan is Team or Enterprise; a free plan limits the
+   objects of a document. Browsers must allow third-party cookies for the
+   embedded Lucid dialogs.
+2. Each user connects a Lucid account of their own: in Ardoq, export a
+   viewpoint to Lucidchart or link a document to a component, and sign in to
+   Lucid in the dialog that opens. The connection then shows in Lucid under
+   Apps and Integrations. There is no organisation-wide connection to make, and
+   no credential of it to store.
+3. Tell users what to expect: only block diagrams from viewpoints can be
+   exported; a document the integration creates is private to the user until
+   shared in Lucid; every user who can see a component sees the documents
+   linked to it.
+4. Link documents to components of the running workspaces only by hand, where a
+   reader should reach a diagram from a component. The sync writes no such
+   link and removes none.
+
+**B. Give Lucid its Ardoq credential (Lucid Enterprise only; optional)**
+
+1. In Ardoq, as an administrator, create a service account under Admin, Access
+   control, Service accounts, with read access to the workspaces architects may
+   draw from, and generate its API token. It is a credential of Lucid's
+   integration, not of the sync: do not put it in the sync's Key Vault settings
+   or its parameter file.
+2. In Lucid, as an account owner or administrator, open the Data Hub, choose
+   Ardoq, and create the credential from the token and the organisation's
+   address. Lucid allows one set of credentials.
+3. Architects then import components by type and tag, and refresh them with
+   "Update data source from Ardoq" followed by "Sync document". Changes made
+   in Lucid do not reach Ardoq.
+
+**C. Turn the design workspace on (operator, sync)**
+
+1. Create an Ardoq workspace for the designs in each environment and set
+   `ardoq.workspaces.lucidchart` in the bootstrap parameter file. It must be a
+   workspace no other source uses, in every environment. If Lucidchart shared
+   the default workspace until now, the components it pushed there stay there
+   until they are removed (Runbook 17). An existing Lucidchart workspace may
+   be reused: the dog-tag references ServiceNow's side held to its shapes are
+   deleted by the first run that pushes both trees with the flag on.
+2. In that workspace create a numeric reference type named `Designs` and set
+   `ardoq.referenceTypes.designRunningLink` to its ID. Without it the designs
+   are pushed and compared and no reference is written.
+3. Add `design` to `ardoq.readiness.servicenowProducts`, export the blueprint
+   and create what it lists for the `lucidchart` workspace (Runbook 29): the
+   component types `Context`, `Container`, `Component`, `Code`,
+   `DeploymentNode`, `InfrastructureNode`, `Design Consistency` and `Design
+   Finding`, the thirteen `Design_*` fields, the reports "Design and Running
+   Differences" and "Design Elements and What Runs" and the viewpoint "Design
+   to Running". Regenerate and deploy the named values (Runbook 00).
+4. Import the C4 design kit once and share it with the architects
+   ([start here](architect_operating_guide.md#start-here-the-c4-design-kit)),
+   and have them mark their shapes
+   ([the conventions](architect_operating_guide.md#drawing-a-design-in-lucidchart))
+   and share each design with the integration user of Runbook 25.
+5. Turn on `feature.lucidchart_design_workspace.enabled`, with
+   `connector.lucidchart.enabled` already on, and run the sync with its
+   running sources:
+   ```bash
+   python -m ardoq_sync.main
+   ```
+   `[Lucidchart] <n> design elements compared with what runs: ...` gives the
+   totals of each kind of difference. Run the readiness audit (Runbook 29).
+6. Apply Terraform (Runbook 15): it shares `vw_design_consistency_current`
+   and `vw_design_comparison_current` with the readers of the other Gold
+   views. Read the second first: its one row says whether the newest batch was
+   compared whole, in part or not at all, and how many differences of each
+   kind there are in all. No row of differences means agreement only beside a
+   row there that says `Compared with every running source`.
+
+The flag is read when the run builds the Lucidchart connector. Switching it
+while a run is extracting changes nothing in that run; the next run follows
+it.
+
+**D. Retire the generated Lucid packages**
+
+Ardoq's export and Lucid's import now draw what Ardoq holds, which is what
+`workspace.lucid` and `products-workspace.lucid` were generated for.
+
+1. Add `--no-lucid` to every call of the diagram command, in CI and in
+   Runbooks 7 and 21:
+   ```bash
+   python -m ardoq_sync.architecture.diagrams <repository> --out <dir> --name "<name>" --no-lucid --check
+   ```
+2. Delete the checked-in `workspace.lucid` and `products-workspace.lucid`
+   files in the same pull request; with `--no-lucid`, `--check` reports one
+   that remains as left over. The pull request carries a `No risk impact:`
+   line.
+3. Stop importing packages (Runbook 25, "Steps to import a generated
+   package"). Documents imported earlier stay in Lucid until deleted there.
+
+**E. Bring an older diagram into Ardoq once (optional, Ardoq administrator)**
+
+For a diagram drawn before the conventions, which the sync catalogues and does
+not compare. It needs administrator permission and scenarios, and it is an AI
+feature: review everything it proposes.
+
+1. In Ardoq, switch the feature on under Preferences, Organizational settings,
+   Settings, Features, "Visual Importer".
+2. Open the Visual Importer, pick the Lucidchart diagram or upload a PNG, JPEG
+   or SVG, and select the workspaces in scope. Select the design workspace, not
+   a running workspace, unless the import is meant to propose a change to the
+   running model. "Match across workspaces" lets it match components that
+   exist elsewhere.
+3. Review what it recognised and choose "Import to Scenario". It imports into a
+   new scenario only.
+4. Review the scenario and merge it by hand, or discard it. A component merged
+   into the design workspace that no Lucidchart document holds is an orphan to
+   the next sync (Runbook 17), so redraw the design by the conventions if it is
+   to stay.
+
+Large diagrams or long prompts may fail, and no re-import is offered. The sync
+never starts an import and never reads a scenario.
+
+**If it fails:**
+- `LUCIDCHART_ARDOQ_WORKSPACE_ID is not set, so the designs have no workspace
+  of their own`, or `... names the workspace <setting> names in <where>`: the
+  run stopped before any source was read. Give the designs a workspace of
+  their own in the environment named, or turn the flag off.
+- `[Lucidchart] The design workspace is also the workspace of <source>`, with
+  the audit event `design.workspace.shared`: a source of the run, one declared
+  in a mapping file included, shares the workspace. The other sources were
+  synced; the designs were not pushed. Move one of the two.
+- `Compared in part` on the consistency record: its `Design_Finding_Detail`,
+  also logged as `[Lucidchart] <n> design elements compared with what runs:
+  ...`, names each cause, and until the cause is gone no element says `Not
+  running`:
+  - `not read this run: <sources>`: a running source the run is set to read
+    was not read. Its read failed, its connector could not be built
+    (`connector.discovery.failure`), `--sources` left it out, or a restore of
+    its workspace has not finished (`run.restore_pending`, Runbook 3). Fix the
+    source, or run it with the others.
+  - `held back this run as a read that may be partial: <sources>`: the
+    source was read, but the run holds its read back as one that may be
+    partial, and Bronze and the canonical model keep what they had. The
+    source's warning in the same run says why:
+    - a deletion breaker in this run: the catalogue's, or the aligner's,
+      which withheld the source's orphans (`orphan deletion withheld`).
+      Accept or fix the read (Runbook 17);
+    - `Returned no tree, and it could not be confirmed that it holds nothing
+      in Ardoq`: the read came back empty while the source still owns
+      components in Ardoq, or the run could not tell. Fix the read;
+    - `<n> kind(s) could not be listed and nothing kept of them can be
+      used`: a kind the source could not list has no earlier read or Bronze
+      copy the run can keep. Grant what the kind needs to be listed.
+
+    Nothing the read lacks is called not running, and a binding into the
+    source that finds no resource says `Not observable`. The next read that
+    is not held back is compared whole.
+  - `withheld at an earlier push and not answered: <sources>`: the aligner
+    withheld the source's orphans at an earlier push, and no push has
+    answered that word since. This run's read may be whole; the comparison
+    stays in part, as above, because the components the aligner held back
+    may still be gone. With orphan deletion on, the next push that withholds
+    nothing answers it. With orphan deletion off
+    (`feature.aligner_orphan_deletion.enabled`) no push answers it: the
+    earlier word stands, run after run, until you accept it
+    (`accept_orphans`, Runbook 17) or turn orphan deletion back on. Fixing
+    the read alone does not clear it.
+  - `<source> kinds not read this run: <kinds>`: the source could not list
+    those kinds of resource (`sync.kind.unread`, Runbook 17, "A kind a source
+    cannot list"). One kind left unread keeps every comparison `Compared in
+    part` for as long as it stays unread, whatever else the run read, since a
+    design may name a resource of that kind. The detail names the source and
+    the kind; the connector's own warning names the permission that is
+    missing. Grant it; the first run that lists the kind compares whole again.
+  - Or the read of the designs itself was held back, which the detail says
+    (below).
+- A `Designs` reference whose description adds `Not read since <day>: the
+  source of the component this reaches could not list components of its
+  kind, and this reference is kept as it was.`, with the warning
+  `Cross-workspace links of type <type> in '<workspace>': <n> kept to
+  components of a kind their source could not list this run, and say so.`
+  and the audit event `cross_workspace_links.spared` (`workspace_id`,
+  `reference_type`, `count`): the running source of the component the
+  reference reaches could not list that kind this run, so the run cannot tell
+  whether the component is gone. The reference is kept as it was, never
+  removed on the word of a partial read, and no new one is made to what the
+  source carried forward of the kind. `<day>` is the day the kind was last
+  listed, or `an unknown date`. A read that held something its source named
+  no type for ("A read held for something of no type", Runbook 17) keeps
+  every reference into the source so, whatever the kind of its component,
+  and `<day>` is then the day such reads began unless the kind's own is
+  known. It clears without an operator once the kind
+  is listed whole again, as above: the line goes from a reference the design
+  still makes, and a reference whose component that read no longer finds is
+  deleted.
+- `[Lucidchart] The designs could not be compared with what runs`, with
+  `design.comparison.failure`: the designs were pushed without statuses, and
+  the consistency record and `vw_design_comparison_current` say `Comparison
+  failed`; the differences of the last run were removed, so none passes for
+  this run's. The message names the cause.
+- A design element bound to a resource that is not there: it is linked to
+  nothing and listed as `Designed, not running`; it does not hold back the
+  clean-up of other links. Correct its `resource_id`.
+- `LUCIDCHART_DESIGN_REFERENCE_TYPE is not a numeric reference type - no
+  reference is written`: step C.2.
+- `Skipped <n> Lucidchart document(s) that are the C4 design kit itself`: the
+  kit is shared with the integration user. Nothing of it was read; stop
+  sharing it. A design drawn in a duplicate of the kit is skipped too: move
+  its shapes to a document of its own. That Lucid returns the kit's page
+  marker after an import is not confirmed against a live account. If it does
+  not, this line never appears and a kit shared with the integration user is
+  read as some forty design elements that say `No dog-tag or binding`; do not
+  share the kit with that user, and stop sharing it if such elements appear.
+- A shape that is not compared: read its `Design_Convention_Issues`, or it has
+  no `c4_level`.
+- Hundreds of `Running, not designed` on the first run are the applications
+  nobody has drawn yet; at most 500 of a kind are listed and the totals are on
+  the consistency record and in `vw_design_comparison_current`. The
+  consistency record and the differences are owned by "Lucidchart design
+  consistency", not by Lucidchart: every run that pushes the design tree
+  deletes the ones it no longer finds at once, with orphan deletion on or
+  off and whether or not the breaker of Runbook 17 withheld the designs' own
+  orphans. None counts toward that breaker, which goes on guarding the
+  designs themselves. With `feature.model_aligner.enabled` off nothing is
+  deleted.
+- `[Lucidchart] The deletion breaker tripped; its tree is pushed, but Bronze,
+  the canonical model and its links keep what they had`: the read of
+  Lucidchart may be partial. The consistency record in Ardoq says `Compared
+  in part` and "the read of the designs was held back and may be partial",
+  and lists no `Running, not designed` and no `Relationship running, not
+  designed`, since a design may only not have been read; what the designs
+  that were read prove is still listed. The same holds from the run after
+  the aligner withheld the designs' orphans (`orphan deletion withheld`)
+  until that is accepted or the designs return. The two Gold views keep the
+  last whole batch, which their `batch_id` shows. Accept or fix the read
+  (Runbook 17); the next whole read lists every difference again.
+- No "Design Consistency" record in the design workspace while the flag is
+  on: the last read returned no design, so the records of the earlier
+  comparison were deleted and nothing says the designs were compared. The
+  designs themselves follow Runbook 17. Share the designs with the
+  integration user again; the next read that returns them writes the record.
+
+**Rollback:** turn `feature.lucidchart_design_workspace.enabled` off. The next
+sync reads and pushes Lucidchart as before the feature: shapes take the types
+they had, the consistency and finding records are no longer in the tree and
+are deleted with the tree's orphans after the grace period of Runbook 17
+without counting toward its breaker, the `Designs` references are left as
+they are,
+and the thirteen fields are none of the sync's defaults, so
+Ardoq keeps their last values. Both Gold views are empty from the next
+Lucidchart batch. To generate the Lucid packages again, drop `--no-lucid` and commit what
+the command writes.

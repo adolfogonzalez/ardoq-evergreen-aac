@@ -55,11 +55,8 @@ from ardoq_sync.sync.client import ArdoqClient, provenance_of
 from ardoq_sync.sync.lifecycle import GC_STALE_DAYS_LIMIT
 from ardoq_sync.sync.link_sets import CrossWorkspaceLink
 from ardoq_sync.sync.manager import SyncManager
-from ardoq_sync.sync.masked_client import (
-    BATCH_ID_PREFIX,
-    TREE_MARK_LABEL,
-    MaskedEnvironmentClient,
-)
+from ardoq_sync.sync.masked_client import BATCH_ID_PREFIX, MaskedEnvironmentClient
+from ardoq_sync.sync.masked_forms import TREE_MARK_LABEL
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.sync.tree_references import TreeReferences
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError

@@ -86,6 +86,13 @@ from ardoq_sync.kubernetes_attributes import (
     KUBERNETES_VIEWPOINTS,
     PRODUCT_KUBERNETES,
 )
+from ardoq_sync.lucid_design_attributes import (
+    DESIGN_REPORTS,
+    DESIGN_USE_CASE_NAME,
+    DESIGN_USE_CASE_NUMBER,
+    DESIGN_VIEWPOINTS,
+    PRODUCT_DESIGN,
+)
 from ardoq_sync.messaging.model import (
     MESSAGING_BROADCAST_ROWS,
     MESSAGING_PRODUCT,
@@ -166,6 +173,8 @@ OCI_IDENTITY = PRODUCT_OCI_IDENTITY
 NAMES = entrio.PRODUCT_NAMES
 # And the internals of cloud messaging (ADR 0062).
 MESSAGING = MESSAGING_PRODUCT
+# And the architects' designs in Lucidchart (ADR 0065).
+DESIGN = PRODUCT_DESIGN
 # Every identity source: what all of them say alike is wanted by any of them.
 IDENTITY_SOURCES: Tuple[str, ...] = (IDENTITY, AWS_IDENTITY, GCP_IDENTITY, OCI_IDENTITY)
 SERVICENOW_PRODUCTS: Tuple[str, ...] = (
@@ -192,6 +201,7 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     PRODUCT_CLUSTER_MANAGER,
     AZURE_MIGRATE,
     AZURE_MIGRATE_DEPENDENCIES,
+    DESIGN,
 )
 
 # Answered by people in Ardoq surveys; the sync never writes them.
@@ -266,6 +276,14 @@ class Viewpoint:
     component_types: Tuple[str, ...]
     reference_types: Tuple[str, ...]
     products: Tuple[str, ...] = ()
+    # (product, component types): what the viewpoint also follows while that
+    # product gives a component it reaches a type of its own.
+    more_types: Tuple[Tuple[str, Tuple[str, ...]], ...] = ()
+
+    def types_with(self, products: Sequence[str]) -> Tuple[str, ...]:
+        """The component types the viewpoint follows with ``products`` on."""
+        more = (name for product, names in self.more_types if product in products for name in names)
+        return (*self.component_types, *more)
 
 
 @dataclass(frozen=True)
@@ -454,6 +472,8 @@ REPORTS: Tuple[Report, ...] = (
     ),
     # What Oracle Cloud alone says of its identities (ADR 0056).
     *(Report(*row, (OCI_IDENTITY,)) for row in OCI_IDENTITY_REPORTS),
+    # The architects' designs against what runs (ADR 0065).
+    *(Report(*row, (DESIGN,)) for row in DESIGN_REPORTS),
     *(Report(*row, (SCORECARD,)) for row in scorecards.REPORTS),
     # Each cluster's flavour, versions and cloud footing (ADR 0052).
     *(Report(*row, (KUBERNETES,)) for row in KUBERNETES_REPORTS),
@@ -776,6 +796,18 @@ USE_CASES: Tuple[UseCase, ...] = (
         products=(NETWORK,),
         more_reports=tuple(report[0] for report in network.NETWORK_REPORTS[1:]),
     ),
+    # What the architects designed in Lucidchart against what runs (ADR 0065).
+    _use_case(
+        DESIGN_USE_CASE_NUMBER,
+        DESIGN_USE_CASE_NAME,
+        "Architecture Governance",
+        (CTO, CIO),
+        (DESIGN_REPORTS[0][1],),
+        DESIGN_REPORTS[0][0],
+        (),
+        (DESIGN,),
+        (DESIGN_REPORTS[1][0],),
+    ),
 )
 
 SURVEYS: Tuple[Survey, ...] = (
@@ -1038,6 +1070,12 @@ VIEWPOINTS: Tuple[Viewpoint, ...] = (
     # A project's service accounts, their keys and whom each may act as (ADR 0055).
     *(Viewpoint(*row, (GCP_IDENTITY,)) for row in GCP_IDENTITY_VIEWPOINTS),
     *(Viewpoint(*row, (OCI_IDENTITY,)) for row in OCI_IDENTITY_VIEWPOINTS),
+    # A design's link reaches a network, a subnet or a gateway in the type the
+    # cloud network model gives it, while that product is on (ADR 0065).
+    *(
+        Viewpoint(*row, (DESIGN,), ((NETWORK, network.NETWORK_COMPONENT_TYPES),))
+        for row in DESIGN_VIEWPOINTS
+    ),
     *(
         Viewpoint(v.name, scorecards.USE_CASE_ID, *v[1:], (SCORECARD,))
         for v in scorecards.VIEWPOINTS

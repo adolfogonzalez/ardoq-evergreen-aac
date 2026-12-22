@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence, Set
 from unittest.mock import patch
 
-from _testsupport import ConfigSandbox, FakeFlags, as_mock, make_node
+from _testsupport import ConfigSandbox, FakeFlags, as_mock, every_gated_flag_on, make_node
 from test_manager import TreeStub, bare_manager
 
 from ardoq_sync.architecture.ardoq_blueprint import build_blueprint, requirement_for
@@ -846,7 +846,7 @@ class TestTheFieldsWithTheFlagOff(unittest.TestCase):
         )
 
     def others_on(self, **more: bool) -> FakeFlags:
-        rows = {flag: True for flag, _ in GATED_DEFAULTS}
+        rows = every_gated_flag_on()
         return FakeFlags(**{**rows, FF_FEATURE_CLOUD_SECURITY_FINDINGS: False, **more})
 
     def test_the_sync_neither_writes_nor_empties_a_findings_field(self) -> None:

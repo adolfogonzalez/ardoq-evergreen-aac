@@ -109,6 +109,8 @@ class Node:
     description: str = ""
     style: str = STYLE_SYSTEM
     data: DataPairs = ()
+    # A field left for its reader to fill in is written with an empty value.
+    keep_empty_data: bool = False
 
 
 @dataclass(frozen=True)
@@ -136,6 +138,8 @@ class View:
     title: str
     items: Tuple[Union[Node, Boundary], ...] = ()
     edges: Tuple[Edge, ...] = ()
+    # The page's own custom data, which no shape of it carries.
+    data: DataPairs = ()
 
 
 Item = Union[Node, Boundary]
@@ -148,8 +152,8 @@ def escape(text: str) -> str:
     return html.escape(text, quote=False)
 
 
-def _custom_data(pairs: DataPairs) -> List[Dict[str, str]]:
-    return [{"key": key, "value": value} for key, value in pairs if value]
+def _custom_data(pairs: DataPairs, keep_empty: bool = False) -> List[Dict[str, str]]:
+    return [{"key": key, "value": value} for key, value in pairs if value or keep_empty]
 
 
 Area = Tuple[List[Placement], int, int]
@@ -229,7 +233,15 @@ class _Builder:
             for edge in view.edges
             if edge.source in shape_ids and edge.target in shape_ids
         ]
-        return {"id": page_id, "title": view.title, "shapes": shapes, "lines": lines}
+        page: Dict[str, Any] = {
+            "id": page_id,
+            "title": view.title,
+            "shapes": shapes,
+            "lines": lines,
+        }
+        if view.data:
+            page["customData"] = _custom_data(view.data)
+        return page
 
     def _emit(
         self,
@@ -248,7 +260,7 @@ class _Builder:
             "id": shape_id,
             "boundingBox": {"x": x, "y": y, "w": width, "h": height},
             "style": STYLES[item.style],
-            "customData": _custom_data(item.data),
+            "customData": _custom_data(item.data, isinstance(item, Node) and item.keep_empty_data),
         }
         if isinstance(item, Node):
             parts = [f"<b>{escape(item.title)}</b>"]

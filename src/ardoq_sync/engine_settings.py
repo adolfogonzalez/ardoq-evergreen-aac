@@ -168,6 +168,7 @@ _LINK_REFERENCE_TYPES: Tuple[str, ...] = (
     "AWS_IAM_RESOURCE_REFERENCE_TYPE",
     "GCP_IDENTITY_RESOURCE_REFERENCE_TYPE",
     "OCI_IDENTITY_RESOURCE_REFERENCE_TYPE",
+    "LUCIDCHART_DESIGN_REFERENCE_TYPE",
 )
 _THREAT_INTEL_REFERENCE_TYPES: Tuple[str, ...] = (
     "THREAT_INTEL_REFERENCE_TYPE_AFFECTS",
@@ -436,6 +437,8 @@ class EngineSettings:
     gcp_identity_resource_reference_type: Optional[int] = None
     # From Oracle Cloud identity: a dynamic group to the resources it admits (ADR 0056).
     oci_identity_resource_reference_type: Optional[int] = None
+    # From a design element to the application, product or resource it designs (ADR 0065).
+    lucidchart_design_reference_type: Optional[int] = None
     # The report names the Ardoq readiness check expects; empty means the blueprint's.
     ardoq_expected_reports: Tuple[str, ...] = ()
 

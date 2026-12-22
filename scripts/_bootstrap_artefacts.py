@@ -674,6 +674,8 @@ _AWS_IAM_TYPES = ("awsIamResourceLink",)
 _GCP_IDENTITY_TYPES = ("gcpIdentityResourceLink",)
 # The link from a dynamic group starts in the identity workspace.
 _OCI_IDENTITY_TYPES = ("ociIdentityResourceLink",)
+# The link from a design element starts in the design workspace.
+_DESIGN_TYPES = ("designRunningLink",)
 # The references of the cloud network model, each between two components of one
 # cloud's workspace; the engine sends them only with the model switched on.
 _NETWORK_ROLES = ("azure", "aws", "gcp", "oci")
@@ -733,6 +735,7 @@ def _effective_reference_types(parameters: PlatformParameters) -> Dict[str, obje
         + _AWS_IAM_TYPES
         + _GCP_IDENTITY_TYPES
         + _OCI_IDENTITY_TYPES
+        + _DESIGN_TYPES
         + _NETWORK_TYPES
         + _VMWARE_DEPENDENCY_TYPES
     )
@@ -834,6 +837,13 @@ def _workspace_checks(
             (
                 _workspace_of(parameters, "identity"),
                 _EVERY_WORKSPACE_TYPES + _OCI_IDENTITY_TYPES,
+            )
+        )
+    if configured("designRunningLink"):
+        roles.append(
+            (
+                _workspace_of(parameters, "lucidchart"),
+                _EVERY_WORKSPACE_TYPES + _DESIGN_TYPES,
             )
         )
     if any(configured(key) for key in _NETWORK_TYPES):

@@ -23,7 +23,9 @@ from ardoq_sync.architecture.patterns import (
 from ardoq_sync.config import Config
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.sync.gated_defaults import GATED_DEFAULTS
 from ardoq_sync.sync.link_sets import LinkReconciliation, LinkSet
+from ardoq_sync.utils.feature_flags import FLAG_NEEDS
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 
@@ -96,6 +98,15 @@ class FakeFlags:
 
     def close(self) -> None:
         pass
+
+
+def every_gated_flag_on() -> Dict[str, bool]:
+    """Every gated flag on, with each flag one of them needs (``FLAG_NEEDS``): a
+    gated flag whose needed flag is off is not in effect."""
+    gated = {flag for flag, _ in GATED_DEFAULTS}
+    return {
+        flag: True for flag in gated | {FLAG_NEEDS[flag] for flag in gated if flag in FLAG_NEEDS}
+    }
 
 
 class FakeResponse(requests.Response):

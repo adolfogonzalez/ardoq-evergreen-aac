@@ -255,6 +255,11 @@ class CiWorkflowTest(unittest.TestCase):
             "--check\n",
             self.text,
         )
+        self.assertIn(
+            "python -m ardoq_sync.architecture.diagrams --design-kit \\\n"
+            "            --out examples/lucid-design-kit --check\n",
+            self.text,
+        )
         # The two exposure checks: the example snapshot's and the latest signed one's.
         loops = re.findall(r"for manifest in [^\n]*; do\n[^\n]*exposure_check", self.text)
         self.assertEqual(len(loops), 2)

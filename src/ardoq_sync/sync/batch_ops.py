@@ -318,3 +318,16 @@ def link_operations(
         for reference_id in stale_ids
     )
     return operations
+
+
+def description_operations(described: Sequence[Tuple[str, str]]) -> List[Dict[str, Any]]:
+    """An update of the description alone for each ``(reference id, description)``."""
+    return [
+        {
+            "op": "update",
+            "type": "reference",
+            "match": {"type": "reference", "where": {"_id": reference_id}},
+            "data": {"description": description},
+        }
+        for reference_id, description in described
+    ]

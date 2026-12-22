@@ -232,7 +232,8 @@ class DriftPostureTest(ConfigSandbox):
         properties = {f"Key{n}": "v" * 60 for n in range(20)}
         bound = {"provider": "aws", "resourceId": RDS, "properties": properties}
         _, summary = self.posture(bound, {"AWS": [rds()]})
-        self.assertEqual(len(summary), MAX_DRIFT_SUMMARY)
+        self.assertLessEqual(len(summary), MAX_DRIFT_SUMMARY)
+        self.assertGreater(len(summary), MAX_DRIFT_SUMMARY - 70)
         self.assertTrue(summary.endswith(" ..."))
 
     def test_the_same_trees_give_the_same_values(self) -> None:

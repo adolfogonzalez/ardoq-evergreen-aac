@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple, Union, cast
 from unittest.mock import MagicMock, patch
 
-from _testsupport import ConfigSandbox, FakeFlags, as_mock, make_node
+from _testsupport import ConfigSandbox, FakeFlags, as_mock, every_gated_flag_on, make_node
 from test_manager import TreeStub, bare_manager
 
 from ardoq_sync.architecture import (
@@ -87,7 +87,7 @@ from ardoq_sync.store.uc_semantics import Relation
 from ardoq_sync.sync import posture, terraform_links
 from ardoq_sync.sync.aligner import ModelAligner
 from ardoq_sync.sync.ardoq_readiness import products_switched_on
-from ardoq_sync.sync.gated_defaults import GATED_DEFAULTS, ardoq_settings
+from ardoq_sync.sync.gated_defaults import ardoq_settings
 from ardoq_sync.sync.mapper import ArdoqModelMapper
 from ardoq_sync.sync.read_model import TABLE_SCORECARD_FINDINGS, TABLE_SCORECARDS, TABLES
 from ardoq_sync.sync.rotation_posture import IN_ROTATION_SCOPE, RotationPosture, summary_of
@@ -2003,7 +2003,7 @@ class TestGating(unittest.TestCase):
                 *(ArdoqModelMapper.default_owned_fields(source, settings) for source in sources)
             )
 
-        others = {flag: True for flag, _ in GATED_DEFAULTS}
+        others = every_gated_flag_on()
         on = ardoq_settings(FakeFlags(**others), full)
         self.assertIs(on, full)
         self.assertTrue(fields <= owned(on))

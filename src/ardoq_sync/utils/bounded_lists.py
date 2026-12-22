@@ -5,9 +5,13 @@ A connector that keeps only some of a list ends it with a count of the rest,
 of a text. The count is no entry, so masking masks the entries before it and
 keeps it as it stands, and a reader of the text can tell how many the list
 stood for.
+
+A list or a text cut to a bound is cut between two of its entries or words,
+never inside one: the masking replaces an address, an identifier or a name
+only whole, so a part of one would be written as it stands.
 """
 
-from typing import Optional, Tuple
+from typing import Optional, Sequence, Tuple
 
 MORE_START = "... and "
 MORE_END = " more"
@@ -59,3 +63,37 @@ def without_more(text: str) -> Tuple[str, str]:
         return text, ""
     head = held[:start].rstrip()
     return head, held[len(head) :]
+
+
+def joined_within(
+    entries: Sequence[str], limit: int, separator: str = ", ", most: Optional[int] = None
+) -> str:
+    """``entries``, in their order, joined by ``separator`` in at most ``limit``
+    characters: all of them when they fit, or as many whole as fit, and no more
+    than ``most``, before the count of the rest. The count stands alone when
+    not even the first entry fits beside it."""
+    room = len(entries) if most is None else max(0, min(most, len(entries)))
+    if room == len(entries):
+        whole = separator.join(entries)
+        if len(whole) <= limit:
+            return whole
+    kept, length = 0, 0
+    for entry in entries[:room]:
+        grown = length + (len(separator) if kept else 0) + len(entry)
+        # The count of what is left once this entry is kept, and its space.
+        if grown + 1 + len(more(len(entries) - kept - 1)) > limit:
+            break
+        kept, length = kept + 1, grown
+    return ended(separator.join(entries[:kept]), len(entries) - kept)
+
+
+def words_within(text: str, limit: int) -> str:
+    """``text`` whole when it has at most ``limit`` characters, or cut at the
+    last space before them, never inside a word; nothing when its first word
+    is longer."""
+    if len(text) <= limit:
+        return text
+    for cut in range(limit, 0, -1):
+        if text[cut].isspace():
+            return text[:cut].rstrip()
+    return ""

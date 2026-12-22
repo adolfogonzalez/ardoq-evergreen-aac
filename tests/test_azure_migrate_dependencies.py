@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 from unittest.mock import MagicMock, patch
 
 import requests
-from _testsupport import FakeFlags, FakeResponse
+from _testsupport import FakeFlags, FakeResponse, every_gated_flag_on
 from test_azure_migrate_vmware import (
     GROUP,
     MACHINE_101,
@@ -71,7 +71,7 @@ from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.sync.ardoq_readiness import PRODUCT_FLAGS, products_switched_on
-from ardoq_sync.sync.gated_defaults import GATED_DEFAULTS, ardoq_settings
+from ardoq_sync.sync.gated_defaults import ardoq_settings
 from ardoq_sync.sync.tree_references import owned_types
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.feature_flags import (
@@ -1139,7 +1139,9 @@ class TestArdoq(unittest.TestCase):
         self.assertNotIn(names.DEPENDENCIES_FIELD, DEFAULT_ATTRIBUTE_REGISTRY)
         self.assertNotIn("depends_on", DEFAULT_ATTRIBUTE_REGISTRY)
         self.assertEqual(PRODUCT_TYPE_NAMES[self.PRODUCT], ())
-        self.assertEqual(SERVICENOW_PRODUCTS[-1], self.PRODUCT)
+        # Right after Azure Migrate's own product, which it is read only with.
+        after = SERVICENOW_PRODUCTS.index(names.PRODUCT_AZURE_MIGRATE) + 1
+        self.assertEqual(SERVICENOW_PRODUCTS[after], self.PRODUCT)
 
     def test_the_fields_that_hold_addresses_say_so_in_their_names(self) -> None:
         for attribute in (
@@ -1152,7 +1154,7 @@ class TestArdoq(unittest.TestCase):
     def test_off_the_sync_neither_writes_nor_empties_the_fields(self) -> None:
         full = self.settings()
         self.assertLessEqual(self.FIELDS, self.owned(full))
-        on = {flag: True for flag, _ in GATED_DEFAULTS}
+        on = every_gated_flag_on()
         off = ardoq_settings(FakeFlags(**{**on, self.FLAG: False}), full)
         self.assertEqual(self.owned(off) & self.FIELDS, set())
         for attribute in names.AZURE_MIGRATE_DEPENDENCY_ATTRIBUTES:

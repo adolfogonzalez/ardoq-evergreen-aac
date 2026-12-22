@@ -49,6 +49,7 @@ import test_canonical_messaging_views as messaging_fixtures
 import test_security_findings as finding_fixtures
 from _sqlbackends import SqlBackend
 from _testsupport import make_node
+from test_canonical_design_consistency_views import design_tree
 from test_canonical_finops import cost
 from test_canonical_name_normalisation import named_records
 from test_canonical_resolution_scenarios import START, run_id
@@ -147,6 +148,9 @@ BOUND_TO_ITS_WORKLOAD: Mapping[str, Any] = {
     "runtime_resource_id": "i-w2",
 }
 PATTERN = "PAT-WEB"
+# Keys no other record of the estate carries: one designed, one running.
+DESIGNED_NOT_RUNNING = "APM09901"
+RUNNING_UNDESIGNED = "APM09902"
 CONFORMANCE = ("Compliant", "Non-Compliant", "Exempt")
 
 
@@ -395,6 +399,9 @@ def estate(step: int) -> Dict[str, List[object]]:
         # Three machines Azure Migrate discovered, with what is installed on
         # them and whom they call, as the VMware source hands them to the run.
         "VMware": list(vmware_with_a_kept_call()),
+        # The architects' designs with the record of their comparison and two
+        # differences, one of each side, so both design views hold rows.
+        "Lucidchart": [*design_tree({RUNNING_UNDESIGNED: 2}, planned=DESIGNED_NOT_RUNNING)],
     }
 
 

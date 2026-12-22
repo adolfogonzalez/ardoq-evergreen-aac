@@ -39,6 +39,7 @@ from ardoq_sync.architecture.network_exposure_catalogue import (
     UNKNOWN,
 )
 from ardoq_sync.models import DOG_TAG_APM_KEYS, ResourceNode
+from ardoq_sync.utils.bounded_lists import words_within
 from ardoq_sync.utils.json_types import is_json_array, is_mapping
 
 # The key a connector keeps a resource's leaves under on the record it built.
@@ -450,7 +451,8 @@ def _judge(tree: _Tree, node_id: str) -> str:
             direct = f"{direct} ({known.label})"
         # Its own endpoint first; else the named ways in; else its own address.
         paths = [direct] if known.public is True or not found.paths else sorted(found.paths)
-        fields[EXPOSURE_PATH] = paths[0][:MAX_TEXT]
+        # Cut between words: the path is masked as text (ADR 0061).
+        fields[EXPOSURE_PATH] = words_within(paths[0], MAX_TEXT)
         entries = sorted(dict.fromkeys(found.entries))[:MAX_ENTRY_POINTS]
         if entries:
             fields[EXPOSURE_ENTRY_POINTS] = entries

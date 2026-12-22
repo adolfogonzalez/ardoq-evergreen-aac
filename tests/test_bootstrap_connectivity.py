@@ -28,8 +28,8 @@ class TestConnectivity(BootstrapCase):
         opener = FakeOpener()
         lines = bootstrap.verify_connectivity(self.validated(), self.ENVIRON, opener)
         # Four environments; default, architecture, IriusRisk, ServiceNow, GitHub,
-        # HCP Terraform, Kubernetes and identity workspaces each.
-        self.assertEqual(len(lines), 32)
+        # HCP Terraform, Kubernetes, identity and design workspaces each.
+        self.assertEqual(len(lines), 36)
         request, timeout = opener.requests[0]
         self.assertEqual(
             request.full_url,
@@ -51,6 +51,7 @@ class TestConnectivity(BootstrapCase):
         del document["ardoq"]["referenceTypes"]["awsIamResourceLink"]
         del document["ardoq"]["referenceTypes"]["gcpIdentityResourceLink"]
         del document["ardoq"]["referenceTypes"]["ociIdentityResourceLink"]
+        del document["ardoq"]["referenceTypes"]["designRunningLink"]
         for name in ("uat", "qa", "development"):
             del document["ardoq"]["environments"][name]
         opener = FakeOpener(context_response(EVERY_TYPE[:2]))
@@ -92,9 +93,9 @@ class TestConnectivity(BootstrapCase):
             f"production: workspace {default} lacks reference types threatEngineLink=9",
             str(caught.exception),
         )
-        # Default, architecture, ServiceNow, GitHub, HCP Terraform, Kubernetes and
-        # identity in each of the four environments.
-        self.assertEqual(len(opener.requests), 28)
+        # Default, architecture, ServiceNow, GitHub, HCP Terraform, Kubernetes,
+        # identity and design in each of the four environments.
+        self.assertEqual(len(opener.requests), 32)
 
     def test_without_a_threat_engine_type_the_iriusrisk_workspace_is_not_read(self):
         document = example()
@@ -102,7 +103,7 @@ class TestConnectivity(BootstrapCase):
         iriusrisk = document["ardoq"]["workspaces"]["iriusrisk"]
         opener = FakeOpener()
         lines = bootstrap.verify_connectivity(self.validated(document), self.ENVIRON, opener)
-        self.assertEqual(len(lines), 28)
+        self.assertEqual(len(lines), 32)
         self.assertFalse(any(iriusrisk in request.full_url for request, _ in opener.requests))
 
     def test_threat_intel_links_are_checked_in_each_workspace_threat_intel_reaches(self):
@@ -128,7 +129,7 @@ class TestConnectivity(BootstrapCase):
         github = document["ardoq"]["workspaces"]["github"]
         opener = FakeOpener()
         lines = bootstrap.verify_connectivity(self.validated(document), self.ENVIRON, opener)
-        self.assertEqual(len(lines), 28)
+        self.assertEqual(len(lines), 32)
         self.assertFalse(any(github in request.full_url for request, _ in opener.requests))
 
     def test_servicenow_link_types_are_checked_in_the_servicenow_workspace(self):

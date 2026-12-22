@@ -69,6 +69,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_ENTRA_ID,
     FF_FEATURE_ARDOQ_READINESS_AUDIT,
     FF_FEATURE_DATA_ARCHITECTURE,
+    FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE,
     FF_FEATURE_MODEL_ALIGNER,
     FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
@@ -332,6 +333,19 @@ class CheckTest(ReadinessCase):
         for flags, expected in cases:
             with self.subTest(flags=flags):
                 self.assertEqual(auditor_for(FakeFlags(**flags), settings())._products, expected)
+
+    def test_a_flag_the_run_decided_on_is_not_read_again(self) -> None:
+        # The design flag is read once, as the Lucidchart connector is built
+        # (ADR 0065); the other products' flags are read as before.
+        flags = FakeFlags(
+            **{FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE: False, FF_FEATURE_SERVICENOW_HAM: True}
+        )
+        for on, expected in ((True, ("ham", "design")), (False, ("ham",))):
+            with self.subTest(on=on):
+                decided = {FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE: on}
+                self.assertEqual(auditor_for(flags, settings(), decided)._products, expected)
+        self.assertNotIn(FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE, flags.calls)
+        self.assertIn(FF_FEATURE_SERVICENOW_HAM, flags.calls)
 
     def test_network_exposure_off_asks_a_tenant_for_nothing_more(self) -> None:
         # ADR 0049: the four reports, the fields and the use case are checked
@@ -715,7 +729,12 @@ class AfterSyncTest(ReadinessCase):
         with patch.object(manager_handoff, "audit_after_sync") as audit:
             SyncHandoffPublisher(state).record_ardoq_readiness()
         audit.assert_called_once_with(
-            state.flags, state.settings, state.ardoq, state.store, state.run_id
+            state.flags,
+            state.settings,
+            state.ardoq,
+            state.store,
+            state.run_id,
+            state.decided_flags,
         )
 
     def test_a_sync_whose_check_fails_still_finishes(self) -> None:

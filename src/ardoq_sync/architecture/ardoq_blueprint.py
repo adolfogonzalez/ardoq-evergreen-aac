@@ -97,6 +97,7 @@ from ardoq_sync.default_registries import (
     PRODUCT_DATA,
     PRODUCT_REFERENCE_ATTRIBUTES,
     PRODUCT_SOURCE_ATTRIBUTES,
+    PRODUCT_TYPE_KEYS,
     PRODUCT_TYPE_NAMES,
     ROTATION_POSTURE,
     TERRAFORM_ATTRIBUTES,
@@ -119,6 +120,15 @@ from ardoq_sync.kubernetes_attributes import (
     KUBERNETES_FIELD_COMPONENT_TYPES,
     KUBERNETES_FIELD_TYPES,
 )
+from ardoq_sync.lucid_design_attributes import (
+    DESIGN_ATTRIBUTES,
+    DESIGN_FIELD_TYPES,
+    PRODUCT_DESIGN,
+)
+from ardoq_sync.lucid_design_attributes import RESOURCE_LINK_KEY as DESIGN_LINK_KEY
+from ardoq_sync.lucid_design_attributes import RESOURCE_LINK_NAME as DESIGN_LINK_NAME
+from ardoq_sync.lucid_design_attributes import SOURCE as DESIGN_SOURCE
+from ardoq_sync.lucid_design_attributes import WORKSPACE_ROLE as DESIGN_WORKSPACE_ROLE
 from ardoq_sync.messaging.model import (
     MESSAGING_ATTRIBUTE_SOURCES,
     MESSAGING_ATTRIBUTES,
@@ -265,6 +275,7 @@ REFERENCE_TYPES: Tuple[ReferenceType, ...] = (
     ReferenceType(AWS_IAM_LINK_KEY, True, ("identity",), AWS_IAM_LINK_NAME),
     ReferenceType(GCP_RESOURCE_LINK_KEY, True, ("identity",), GCP_RESOURCE_LINK_NAME),
     ReferenceType(RESOURCE_LINK_KEY, True, ("identity",), RESOURCE_LINK_NAME),
+    ReferenceType(DESIGN_LINK_KEY, True, (DESIGN_WORKSPACE_ROLE,), DESIGN_LINK_NAME),
     # The network model's own, sent by name and found by it (ADR 0060).
     *(ReferenceType(key, False, NETWORK_ROLES, name) for key, name, _ in NETWORK_REFERENCE_TYPES),
     # A VMware server's calls to another, as Azure Migrate exports them (ADR 0064).
@@ -518,6 +529,8 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
     (("GCP",), tuple(GCP_RESOURCE_IDENTITY_FIELDS)),
     # What Oracle Cloud says of a tenancy's identities, in part in the same fields (ADR 0056).
     ((OCI_IDENTITY_SOURCE,), OCI_IDENTITY_ATTRIBUTES),
+    # What a shape of an architect's design says, and how it compares with what runs (ADR 0065).
+    ((DESIGN_SOURCE,), DESIGN_ATTRIBUTES),
     # What each cloud's findings service says of a resource, and its findings (ADR 0048).
     (_security_findings.SOURCES, _security_findings.ATTRIBUTES),
     # Whether the internet reaches a cloud resource, and through what (ADR 0049).
@@ -642,6 +655,7 @@ _FIELD_TYPE: Mapping[str, str] = {
     **OCI_IDENTITY_FIELD_TYPES,
     **ENTRIO_FIELD_TYPES,
     **MESSAGING_FIELD_TYPES,
+    **DESIGN_FIELD_TYPES,
     "AI_Guardrails_Required": "Checkbox",
     "AI_Human_In_The_Loop": "Checkbox",
     "Drift_Status": "List",
@@ -750,18 +764,31 @@ def field_sources() -> Dict[str, Tuple[str, ...]]:
 def source_component_types(source: str, products: Sequence[str] = ()) -> Tuple[str, ...]:
     """The default component type names of one source's nodes, without those only
     a ServiceNow product that is not in ``products`` adds."""
-    return _source_types(source, _gated_names(products)[0])
+    return _source_types(source, _gated_names(products)[0], _gated_keys(products))
 
 
-def _source_types(source: str, gated: FrozenSet[str]) -> Tuple[str, ...]:
-    """The default component type names of one source's nodes but ``gated``."""
+def _gated_keys(products: Sequence[str]) -> FrozenSet[str]:
+    """The registry keys only a product of those not in ``products`` brings."""
+    return frozenset(
+        key
+        for product, keys in PRODUCT_TYPE_KEYS.items()
+        if product not in products
+        for key in keys
+    )
+
+
+def _source_types(
+    source: str, gated: FrozenSet[str], gated_keys: FrozenSet[str]
+) -> Tuple[str, ...]:
+    """The default component type names of one source's nodes but ``gated`` and
+    those of the registry keys ``gated_keys``."""
     prefix = f"{source}_"
     return tuple(
         sorted(
             {
                 name
                 for key, name in DEFAULT_TYPE_REGISTRY.items()
-                if key.startswith(prefix) and name not in gated
+                if key.startswith(prefix) and name not in gated and key not in gated_keys
             }
         )
     )
@@ -806,6 +833,7 @@ PRODUCT_REFERENCE_TYPES: Mapping[str, str] = {
     AWS_IAM_LINK_KEY: PRODUCT_AWS_IDENTITY,
     GCP_RESOURCE_LINK_KEY: PRODUCT_GCP_IDENTITY,
     RESOURCE_LINK_KEY: PRODUCT_OCI_IDENTITY,
+    DESIGN_LINK_KEY: PRODUCT_DESIGN,
     **dict.fromkeys(NETWORK_REFERENCE_NAMES, NETWORK_PRODUCT),
     DEPENDENCY_REFERENCE_KEY: PRODUCT_AZURE_MIGRATE_DEPENDENCIES,
 }
@@ -833,7 +861,8 @@ def _role_requirement(
         if (threat_intel or source != _INTEL_SOURCE) and _brought(PRODUCT_SOURCES, source, products)
     )
     # Each source's types once, not once for every field it carries.
-    source_types = {source: _source_types(source, gated[0]) for source in sources}
+    gated_keys = _gated_keys(products)
+    source_types = {source: _source_types(source, gated[0], gated_keys) for source in sources}
     types: Set[str] = set()
     for held in source_types.values():
         types.update(held)
@@ -998,7 +1027,7 @@ def build_blueprint(
             {
                 "name": viewpoint.name,
                 "useCase": viewpoint.use_case,
-                "componentTypes": list(viewpoint.component_types),
+                "componentTypes": list(viewpoint.types_with(products)),
                 "referenceTypes": list(viewpoint.reference_types),
             }
             for viewpoint in VIEWPOINTS

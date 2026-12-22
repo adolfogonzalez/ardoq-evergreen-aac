@@ -138,3 +138,81 @@ a Lucid account by the platform owner's manual tests. This closes the statement
 above that the contract test had not yet been run against one.
 `tests/test_contract_lucid.py` is still skipped without a sandbox account, so CI
 does not repeat that confirmation.
+
+## Note, 2026-12-20: Ardoq's own Lucidchart integration, and the designs
+
+Ardoq now publishes a Lucidchart integration that exports a viewpoint to
+Lucidchart and links documents to components, and Lucid an import of Ardoq
+data. Both put what Ardoq holds on a Lucid canvas, which is what the generated
+Standard Import packages of this record do. ADR 0065 therefore lets the diagram
+command build none (`--no-lucid`) and has the operator retire the packages when
+the native integration is switched on; without the option the command is
+unchanged. The connector of this record has no native equivalent and is kept:
+behind a flag, ADR 0065 makes its tree the architects' C4 designs, in a
+workspace no other source shares.
+
+## Note, 2026-12-22: names and custom data are cut between words
+
+The connector cut a shape's text, a page's title and a document's title to a
+name of 250 characters, and custom data to 1,024, wherever the bound fell.
+Masking (ADR 0061) finds a host, a mail address, an IP address or an account or
+subscription ID only whole, so the part of one a cut left reached a masked DEV
+or QA as it stood: in the component's name, which a masked environment keeps
+as text, and in every field the design workspace copies a name into (ADR 0065).
+
+- Names, titles and tags are cut between two words, custom data values too,
+  and a list value between two entries with a count of the rest
+  (`utils/bounded_lists.py`). A text whose first word is longer than the bound
+  gives no name: the document is then named by its ID, a page `Page <n>`, a
+  shape by its class and ID (`Shape` and its ID when the class is longer than
+  a name, which is left out) and a group `Group` and its ID. Where a class and
+  an ID are longer than a name together, the name is `Shape` or `Group` and a
+  digest of the ID, the same on every read.
+- A custom data key longer than its bound is left out rather than cut, and a
+  document's link or time longer than 1,024 characters too. A design takes no
+  value the connector cut: its technology or resource ID is then "too long".
+- The tree is upserted by name, so a node pushed under a new name would make a
+  new component and leave the old one, with its references and the fields set
+  by hand, to age out. The connector therefore says, by node, the name a
+  release before this note gave it where that differs
+  (`names_before_word_cuts`), and each Ardoq environment renames in place, by
+  its own component ID, the one component of the source that holds that name
+  as the environment holds it, when exactly one does and the new name is free.
+  DEV and QA hold it as a push masks it now, or, under whatever name an earlier
+  tree masked it to, as the component that carries the masking mark of that
+  name; every component of the source that carries the mark counts as holding
+  it, except one already under the name its node is pushed under now, which a
+  run renamed before its push failed, and which is left for the push to
+  rewrite. This is ADR 0029's rename, through the same plan and batches
+  (`sync/cut_name_rename.py`). In every other case nothing is renamed in that
+  environment and its component is left as it is for the run, neither marked
+  as an orphan nor counted by the deletion breaker; a warning and
+  `ardoq.cut_names.kept` give the count and never a name. A rename that fails
+  in the environment the run reads leaves the tree unpushed for the run, and
+  the next run plans what is left.
+- The aligner acts on the renames of the environment the run reads. Where that
+  environment renamed a component and another did not, because the other's
+  rename failed, was not asked of a drifted environment or found no single
+  component, the old name is marked, as ADR 0029's rename marks one: whatever
+  the other environment still holds under it ages out there after the days of
+  grace, unless its own rename reaches it first. A rename batch that failed
+  in an environment is made by the next run whose rename succeeds there,
+  since every run carries the former names. No environment keeps an old
+  component for good because another renamed its own.
+- The rename runs whatever the flags, whenever the model aligner is on, as it
+  is by default. With the aligner off the tree is pushed without removing
+  anything, so the component under the old name stays beside the new one.
+
+Limits. A name the earlier push qualified against a component of another
+source (`<name> (Lucidchart)`) is not looked for: the component is not found
+and ages out under its old name, as before. A shape whose text changed since
+the earlier release is not taken for one that was only cut: its old component
+ages out too. When an old name marked for another environment comes due, it is
+asked to go from every environment, and the run counts it among the orphans
+deleted though no environment held it any more, as for ADR 0029's renames.
+
+`name_cut_inside_a_word` reproduces the earlier cut, and is used for nothing
+else. It, `names_before_word_cuts` and the rename can be removed once every
+deployment has run a release with this note with the model aligner on, and
+its runs log neither `ardoq.cut_names.renamed` nor `ardoq.cut_names.kept` in
+any environment.

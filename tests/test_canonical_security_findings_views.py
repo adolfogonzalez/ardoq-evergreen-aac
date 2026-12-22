@@ -18,6 +18,7 @@ from ardoq_sync.canonical import security_findings_views as views
 from ardoq_sync.canonical.bronze_silver import BronzeSilverIngestor
 from ardoq_sync.canonical.cloud_network_views import CloudNetworkViews
 from ardoq_sync.canonical.data_quality import DATA_QUALITY_VIEWS, GoldDataQuality
+from ardoq_sync.canonical.design_consistency_views import DesignConsistencyViews
 from ardoq_sync.canonical.genie_metric_views import canonical_metric_views
 from ardoq_sync.canonical.gold_reconciliation import (
     GOLD_VIEWS,
@@ -151,6 +152,7 @@ def gold_tasks(
                 CloudNetworkViews(catalog, schemas),
                 MessagingViews(catalog, schemas),
                 VMwareGuestViews(catalog, schemas),
+                DesignConsistencyViews(catalog, schemas),
                 GoldDataQuality(client, catalog, schemas, evidence, signing_key, rotation=True),
             ),
             ledger=ledger,

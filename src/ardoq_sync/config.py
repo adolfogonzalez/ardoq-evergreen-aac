@@ -266,6 +266,7 @@ class Config(metaclass=_SettingsFacade):
     AWS_IAM_RESOURCE_REFERENCE_TYPE: Optional[int]
     GCP_IDENTITY_RESOURCE_REFERENCE_TYPE: Optional[int]
     OCI_IDENTITY_RESOURCE_REFERENCE_TYPE: Optional[int]
+    LUCIDCHART_DESIGN_REFERENCE_TYPE: Optional[int]
 
     DATABRICKS_HOST: Optional[str]
     DATABRICKS_CLIENT_ID: Optional[str]

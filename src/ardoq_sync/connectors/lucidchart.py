@@ -34,6 +34,7 @@ from urllib.parse import urlparse
 import requests
 
 from ardoq_sync.config import Config
+from ardoq_sync.connectors import lucidchart_design as design
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import (
@@ -45,9 +46,13 @@ from ardoq_sync.models import (
     ResourceNode,
 )
 from ardoq_sync.setting_parsers import DEFAULT_LUCIDCHART_BASE_URL
+from ardoq_sync.utils.bounded_lists import joined_within, words_within
 from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields
-from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_LUCIDCHART
+from ardoq_sync.utils.exceptions import APIError, ConfigurationError
+from ardoq_sync.utils.feature_flags import (
+    FF_CONNECTOR_LUCIDCHART,
+    FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE,
+)
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.security import (
     PerThreadSession,
@@ -68,6 +73,10 @@ HTTP_TIMEOUT = 30
 # Lucid allows 100 contents requests per 5 seconds per account, shared with every
 # other client of the account; four workers stay well below it.
 MAX_WORKERS = 4
+# The skipped kit documents one log line names, each whole, in at most this many
+# characters with the count of the rest.
+MAX_KITS_NAMED = 10
+MAX_KITS_TEXT = 400
 # Every request waits its turn at this rate, so a burst of small documents stays
 # under the limit too: 75 requests in any 5 seconds.
 MAX_REQUESTS_PER_SECOND = 15
@@ -132,13 +141,53 @@ def node_id(kind: str, *parts: str) -> str:
     return f"lucidchart-{kind}-{hashlib.sha256(encoded).hexdigest()[:_NODE_ID_DIGEST_HEX]}"
 
 
+def _one_line(value: str) -> str:
+    """``value`` with markup stripped, entities decoded, and control characters
+    and runs of whitespace collapsed. Text longer than ``MAX_RAW_TEXT_LENGTH``
+    is read up to a space before it."""
+    text = html.unescape(_MARKUP.sub(" ", words_within(value, MAX_RAW_TEXT_LENGTH)))
+    return " ".join(_CONTROL.sub(" ", text).split())
+
+
 def plain_text(value: object, limit: int = MAX_TEXT_LENGTH) -> str:
-    """``value`` as one line of text: markup stripped, entities decoded, control
-    characters and runs of whitespace collapsed, bounded."""
+    """``value`` as one line of text, cut between two words to ``limit``
+    characters, or nothing when its first word is longer: masking finds a host,
+    an address or an identifier only whole, so a part of one would reach a
+    masked environment as it stands."""
+    if not isinstance(value, str):
+        return ""
+    return words_within(_one_line(value), limit)
+
+
+def name_cut_inside_a_word(value: object, limit: int) -> str:
+    """``value`` as releases before ADR 0026's note of 2026-12-22 cut it: at
+    ``limit`` characters, whatever stood there. Only to find the component such
+    a release pushed a name as, and rename it in place
+    (``sync/cut_name_rename.py``); nothing is written with it."""
     if not isinstance(value, str):
         return ""
     text = html.unescape(_MARKUP.sub(" ", value[:MAX_RAW_TEXT_LENGTH]))
     return " ".join(_CONTROL.sub(" ", text).split())[:limit]
+
+
+def item_name(kind: str, text: str, shape_class: str, item_id: str) -> str:
+    """The name a shape or group is pushed under: a shape's text, cut between two
+    words to ``MAX_NAME_LENGTH``; without it, its class, or "Shape", and its ID;
+    a group's "Group" and its ID. A name of a class and an ID longer than the
+    bound is "Shape" or "Group" and a digest of the ID: never cut, and the same
+    on every read."""
+    if kind == SHAPE:
+        named = words_within(text, MAX_NAME_LENGTH)
+        if named:
+            return named
+        label = shape_class or "Shape"
+    else:
+        label = "Group"
+    name = f"{label} {item_id}"
+    if len(name) <= MAX_NAME_LENGTH:
+        return name
+    digest = hashlib.sha256(item_id.encode("utf-8")).hexdigest()[:_NODE_ID_DIGEST_HEX]
+    return f"{'Shape' if kind == SHAPE else 'Group'} {digest}"
 
 
 def _text_value(value: object) -> Optional[str]:
@@ -147,45 +196,64 @@ def _text_value(value: object) -> Optional[str]:
     if isinstance(value, (int, float)):
         return str(value)
     if isinstance(value, str):
-        return value[:MAX_TEXT_LENGTH]
+        return value
     return None
 
 
-def _named_values(pairs: object, join_lists: bool) -> Dict[str, str]:
-    """Lucid's ``[{"name", "value"}]`` pairs as one mapping of name to text, bounded.
-    Pairs without a name are left out and a later pair of a name wins. Once the
-    mapping holds MAX_CUSTOM_DATA_PAIRS names, no new name is taken. The value of a
-    name that reads as a credential is redacted."""
+def _named_values(pairs: object, join_lists: bool) -> Tuple[Dict[str, str], List[str]]:
+    """Lucid's ``[{"name", "value"}]`` pairs as one mapping of name to text, bounded,
+    and the names whose value was cut to the bound. Pairs without a name, or with a
+    name longer than ``MAX_CUSTOM_DATA_KEY_LENGTH``, are left out and a later pair of
+    a name wins. Once the mapping holds MAX_CUSTOM_DATA_PAIRS names, no new name is
+    taken. A value is cut between two words, a list between two entries with a count
+    of the rest (``bounded_lists``). The value of a name that reads as a credential
+    is redacted."""
     flattened: Dict[str, str] = {}
+    cut: Set[str] = set()
     if not is_json_array(pairs):
-        return flattened
+        return flattened, []
     for pair in pairs[:MAX_CUSTOM_DATA_SCANNED]:
         if not is_json_object(pair):
             continue
         name, value = pair.get("name"), pair.get("value")
         if not isinstance(name, str) or not name.strip():
             continue
-        key = name.strip()[:MAX_CUSTOM_DATA_KEY_LENGTH]
+        key = name.strip()
+        if len(key) > MAX_CUSTOM_DATA_KEY_LENGTH:
+            continue
         if key not in flattened and len(flattened) >= MAX_CUSTOM_DATA_PAIRS:
             continue
         if join_lists and is_json_array(value):
-            text = ",".join(item for item in value if isinstance(item, str))[:MAX_TEXT_LENGTH]
+            entries = [item for item in value if isinstance(item, str)]
+            whole = ",".join(entries)
+            text = joined_within(entries, MAX_TEXT_LENGTH, separator=",")
         else:
-            text = _text_value(value) or ""
+            whole = _text_value(value) or ""
+            text = words_within(whole, MAX_TEXT_LENGTH)
+        if text == whole:
+            cut.discard(key)
+        else:
+            cut.add(key)
         flattened[key] = text
     redacted: Dict[str, str] = redact_sensitive_fields(flattened)
-    return redacted
+    return redacted, sorted(cut)
 
 
 def custom_data(pairs: object) -> Dict[str, str]:
     """A shape's, group's or page's ``customData`` as one mapping of name to text."""
+    return _named_values(pairs, join_lists=False)[0]
+
+
+def custom_data_read(pairs: object) -> Tuple[Dict[str, str], List[str]]:
+    """``custom_data`` and the names whose value was cut to the bound: a design
+    takes none of those for a value of its own (``lucidchart_design``)."""
     return _named_values(pairs, join_lists=False)
 
 
 def custom_attributes(attributes: object) -> Dict[str, str]:
     """A search result's ``customAttributes`` as one mapping of name to text; a list
     value is joined with commas."""
-    return _named_values(attributes, join_lists=True)
+    return _named_values(attributes, join_lists=True)[0]
 
 
 def _first(lookup: Mapping[str, str], keys: Sequence[str]) -> Optional[str]:
@@ -248,6 +316,16 @@ def _endpoint(line: Mapping[str, Any], key: str) -> Optional[str]:
     return target if isinstance(target, str) and target else None
 
 
+def _with_cuts(item: Dict[str, Any], container: Mapping[str, Any]) -> Dict[str, Any]:
+    """``item`` with its container's custom data, and the names whose value was
+    cut, where there are any."""
+    data, cut = custom_data_read(container.get("customData"))
+    item["custom_data"] = data
+    if cut:
+        item["custom_data_cut"] = cut
+    return item
+
+
 def _shape(shape: Mapping[str, Any]) -> Dict[str, Any]:
     texts = [
         area.get("text")
@@ -258,18 +336,44 @@ def _shape(shape: Mapping[str, Any]) -> Dict[str, Any]:
     held: Dict[str, List[str]] = {"shapes": [], "groups": []}
     if is_json_object(contains):
         held = {"shapes": _ids(contains.get("shapes")), "groups": _ids(contains.get("groups"))}
-    shape_class = shape.get("class")
-    return {
-        "id": _item_id(shape, "shape"),
-        "class": shape_class[:MAX_NAME_LENGTH] if isinstance(shape_class, str) else "",
-        "text": plain_text(" ".join(str(text) for text in texts)),
-        "custom_data": custom_data(shape.get("customData")),
+    raw_class = shape.get("class")
+    raw_class = raw_class if isinstance(raw_class, str) else ""
+    # A class is an identifier: one longer than a name is left out, never cut.
+    shape_class = raw_class if len(raw_class) <= MAX_NAME_LENGTH else ""
+    item_id = _item_id(shape, "shape")
+    joined = " ".join(str(text) for text in texts)
+    read: Dict[str, Any] = {
+        "id": item_id,
+        "class": shape_class,
+        "text": plain_text(joined),
         "contains": held,
     }
+    _with_cuts(read, shape)
+    # The name a release that cut inside a word pushed the shape as, where it
+    # differs from the name it is pushed as now.
+    former = (
+        name_cut_inside_a_word(joined, MAX_NAME_LENGTH)
+        or (f"{raw_class[:MAX_NAME_LENGTH] or 'Shape'} {item_id}"[:MAX_NAME_LENGTH])
+    )
+    if former != item_name(SHAPE, read["text"], shape_class, item_id):
+        read["former_name"] = former
+    return read
 
 
-def page_contents(page: Mapping[str, Any]) -> Dict[str, Any]:
-    """One page as the tree needs it, checked: every item an object with an ID."""
+def _line(line: Mapping[str, Any], with_label: bool) -> Dict[str, Any]:
+    read: Dict[str, Any] = {
+        "id": _item_id(line, "line"),
+        "from": _endpoint(line, "endpoint1"),
+        "to": _endpoint(line, "endpoint2"),
+    }
+    if with_label:
+        read["text"] = design.line_label(line)
+    return read
+
+
+def page_contents(page: Mapping[str, Any], with_labels: bool = False) -> Dict[str, Any]:
+    """One page as the tree needs it, checked: every item an object with an ID.
+    ``with_labels`` also keeps the text on each line, which a design reads."""
     items: object = page.get("items")
     if items is None:
         items = dict[str, Any]()
@@ -277,29 +381,24 @@ def page_contents(page: Mapping[str, Any]) -> Dict[str, Any]:
         raise APIError("Lucidchart returned a malformed page.")
     index = page.get("index")
     title = page.get("title")
-    return {
+    read: Dict[str, Any] = {
         "id": _item_id(page, "page"),
-        "title": plain_text(title, MAX_NAME_LENGTH) if isinstance(title, str) else "",
+        "title": plain_text(title, MAX_NAME_LENGTH),
         "index": index if isinstance(index, int) and not isinstance(index, bool) else 0,
         "custom_data": custom_data(page.get("customData")),
         "shapes": [_shape(shape) for shape in _list_of_objects(items, "shapes", "shapes")],
         "groups": [
-            {
-                "id": _item_id(group, "group"),
-                "members": _ids(group.get("members")),
-                "custom_data": custom_data(group.get("customData")),
-            }
+            _with_cuts(
+                {"id": _item_id(group, "group"), "members": _ids(group.get("members"))}, group
+            )
             for group in _list_of_objects(items, "groups", "groups")
         ],
-        "lines": [
-            {
-                "id": _item_id(line, "line"),
-                "from": _endpoint(line, "endpoint1"),
-                "to": _endpoint(line, "endpoint2"),
-            }
-            for line in _list_of_objects(items, "lines", "lines")
-        ],
+        "lines": [_line(line, with_labels) for line in _list_of_objects(items, "lines", "lines")],
     }
+    former = name_cut_inside_a_word(title, MAX_NAME_LENGTH)
+    if former != read["title"]:
+        read["former_title"] = former
+    return read
 
 
 def document_fields(document: Mapping[str, Any]) -> Dict[str, Any]:
@@ -311,8 +410,9 @@ def document_fields(document: Mapping[str, Any]) -> Dict[str, Any]:
         ("last_modified", "lastModified"),
     ):
         value = document.get(key)
-        if isinstance(value, str) and value:
-            fields[field_name] = value[:MAX_TEXT_LENGTH]
+        # A link or a time cut short is no longer one: one too long is left out.
+        if isinstance(value, str) and value and len(value) <= MAX_TEXT_LENGTH:
+            fields[field_name] = value
     for field_name, key in (("version", "version"), ("page_count", "pageCount")):
         value = document.get(key)
         if isinstance(value, int) and not isinstance(value, bool):
@@ -430,8 +530,13 @@ class LucidchartConnector(SourceConnector):
         flags: Any = None,
         session: Optional[requests.Session] = None,
         settings: Optional[EngineSettings] = None,
+        design_workspace: bool = False,
     ) -> None:
         super().__init__(source_name=SOURCE_NAME, flags=flags, session=session, settings=settings)
+        # With the design workspace on, shapes are read as a C4 design (ADR 0065).
+        self._design = design_workspace
+        # How many documents of the last read were the kit of ready-made shapes.
+        self.design_kits_skipped = 0
         self.base_url = base_url.rstrip("/")
         # Every request carries these explicitly: a worker's session is created bare.
         self._headers = {
@@ -449,6 +554,19 @@ class LucidchartConnector(SourceConnector):
         self._pacer = _Pacer(MAX_REQUESTS_PER_SECOND)
         # Each document's pages from the run's one read, by document ID.
         self._last_pages: Optional[Dict[str, List[Dict[str, Any]]]] = None
+        # By document ID, the title a release that cut inside a word gave it,
+        # where that differs from the one it is given now.
+        self._former_titles: Dict[str, str] = {}
+        # By node ID, the name a release that cut inside a word pushed the node
+        # as, where it differs from the one the last tree built gives it: the
+        # run renames such a component in place (``sync/cut_name_rename.py``).
+        self.names_before_word_cuts: Dict[str, str] = {}
+
+    @property
+    def design_workspace(self) -> bool:
+        """Whether this connector was built to read designs. The run asks this,
+        and not the flag again, so one run follows one decision."""
+        return self._design
 
     @classmethod
     def create(
@@ -464,13 +582,29 @@ class LucidchartConnector(SourceConnector):
             return None
         if not (active.lucidchart_ardoq_workspace_id or active.ardoq_workspace_id):
             return None
+        design_workspace = bool(
+            flags.is_enabled(FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE, default=False)
+        )
+        if design_workspace:
+            problem = design.isolation_problem(active)
+            if problem is not None:
+                # A design workspace shared with the running estate is refused, and
+                # the run with it: nothing is written to either side by mistake.
+                raise ConfigurationError(
+                    f"{FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE} is on and {problem}."
+                )
         base_url = validate_url(
             active.lucidchart_base_url or DEFAULT_LUCIDCHART_BASE_URL,
             "LUCIDCHART_BASE_URL",
             allow_query=False,
         )
         return cls(
-            active.lucidchart_api_key, base_url, flags=flags, session=session, settings=settings
+            active.lucidchart_api_key,
+            base_url,
+            flags=flags,
+            session=session,
+            settings=settings,
+            design_workspace=design_workspace,
         )
 
     def get_ardoq_workspace_id(self) -> str:
@@ -573,7 +707,9 @@ class LucidchartConnector(SourceConnector):
         contents = self._payload(response, what)
         if not is_json_object(contents):
             raise APIError(f"Lucidchart returned malformed {what}.")
-        pages = [page_contents(page) for page in _list_of_objects(contents, "pages", what)]
+        pages = [
+            page_contents(page, self._design) for page in _list_of_objects(contents, "pages", what)
+        ]
         where = f"document {sanitize_for_log(document_id, 80)}"
         if len({page["id"] for page in pages}) != len(pages):
             raise APIError(f"Lucidchart {where} holds two pages with one ID.")
@@ -610,17 +746,27 @@ class LucidchartConnector(SourceConnector):
             self._sessions.close()
         records: List[Dict[str, Any]] = []
         pages_by_document: Dict[str, List[Dict[str, Any]]] = {}
+        former_titles: Dict[str, str] = {}
+        kits: List[str] = []
         for document, pages in zip(documents, contents, strict=True):
             if pages is None:
                 continue
             document_id = str(document["documentId"])
+            if self._design and design.is_design_kit(pages):
+                # The kit's shapes design nothing until they are copied.
+                kits.append(document_id)
+                continue
             pages_by_document[document_id] = pages
             encoded = json.dumps(pages, sort_keys=True, separators=(",", ":")).encode("utf-8")
             title = document.get("title")
+            name = plain_text(title, MAX_NAME_LENGTH)
+            former = name_cut_inside_a_word(title, MAX_NAME_LENGTH)
+            if former != name:
+                former_titles[document_id] = former
             records.append(
                 {
                     "id": document_id,
-                    "name": plain_text(title, MAX_NAME_LENGTH) if isinstance(title, str) else "",
+                    "name": name,
                     "type": DOCUMENT_TYPE,
                     "fields": document_fields(document),
                     "attributes": custom_attributes(document.get("customAttributes")),
@@ -628,6 +774,18 @@ class LucidchartConnector(SourceConnector):
                 }
             )
         self._last_pages = pages_by_document
+        self._former_titles = former_titles
+        self.design_kits_skipped = len(kits)
+        if kits:
+            self._log.warning(
+                "Skipped %d Lucidchart document(s) that are the C4 design kit itself, which "
+                "designs nothing: %s. Stop sharing the kit with the integration user.",
+                len(kits),
+                sanitize_for_log(
+                    joined_within(sorted(kits), MAX_KITS_TEXT, most=MAX_KITS_NAMED),
+                    MAX_KITS_TEXT,
+                ),
+            )
         self._log.info("Read %d Lucidchart documents.", len(records))
         return records
 
@@ -643,6 +801,7 @@ class LucidchartConnector(SourceConnector):
         if self._last_pages is None:
             data = self.fetch_data()
         pages_by_document, self._last_pages = self._last_pages or {}, None
+        self.names_before_word_cuts = {}
         nodes: List[ResourceNode] = []
         for record in sorted(
             (r for r in data if isinstance(r.get("id"), str) and r["id"] in pages_by_document),
@@ -659,10 +818,13 @@ class LucidchartConnector(SourceConnector):
         fields: Dict[str, Any] = dict(record.get("fields") or {})
         stamp_dog_tag_fields(fields, record.get("attributes") or {})
         doc_node = node_id("doc", document_id)
+        name = str(record.get("name") or document_id)
+        if document_id in self._former_titles:
+            self._former(doc_node, self._former_titles[document_id] or document_id, name)
         nodes = [
             ResourceNode(
                 id=doc_node,
-                name=str(record.get("name") or document_id),
+                name=name,
                 depth=DEPTH_DOCUMENT,
                 source=self.source_name,
                 description="Lucidchart document",
@@ -679,7 +841,10 @@ class LucidchartConnector(SourceConnector):
     ) -> List[ResourceNode]:
         page_id = str(page["id"])
         page_node = node_id("page", document_id, page_id)
-        page_title = str(page.get("title") or f"Page {int(page.get('index') or 0) + 1}")
+        numbered = f"Page {int(page.get('index') or 0) + 1}"
+        page_title = str(page.get("title") or numbered)
+        if "former_title" in page:
+            self._former(page_node, str(page["former_title"] or numbered), page_title)
         page_fields: Dict[str, Any] = {"page_index": page.get("index", 0)}
         if page.get("custom_data"):
             page_fields["custom_data"] = dict(page["custom_data"])
@@ -716,6 +881,14 @@ class LucidchartConnector(SourceConnector):
                     connections.get(item["id"], []),
                 )
             )
+        if self._design:
+            shapes = {str(item["id"]): ids[(SHAPE, str(item["id"]))] for item in page["shapes"]}
+            by_node = {node.id: node for node in nodes}
+            design.stamp_relationships(
+                page["lines"],
+                {shape: by_node[node].name for shape, node in shapes.items()},
+                {shape: by_node[node].extra_fields for shape, node in shapes.items()},
+            )
         return nodes
 
     @staticmethod
@@ -743,29 +916,43 @@ class LucidchartConnector(SourceConnector):
         resource_type = SHAPE_TYPE if kind == SHAPE else GROUP_TYPE
         data: Dict[str, str] = dict(item.get("custom_data") or {})
         fields: Dict[str, Any] = {"page_title": page_title}
+        name = item_name(kind, str(item.get("text") or ""), str(item.get("class") or ""), item_id)
         if resource_type == SHAPE_TYPE:
             fields["shape_class"] = item.get("class", "")
             if item.get("text"):
                 fields["text"] = item["text"]
-            name = item.get("text") or f"{item.get('class') or 'Shape'} {item_id}"
+            if "former_name" in item:
+                self._former(ids[(kind, item_id)], str(item["former_name"]), name)
         else:
             fields["member_count"] = len(item.get("members") or [])
-            name = f"Group {item_id}"
+            self._former(ids[(kind, item_id)], f"Group {item_id}"[:MAX_NAME_LENGTH], name)
         if data:
             fields["custom_data"] = data
         attributes, c4_level = attribute_fields(data)
         fields.update(attributes)
         stamp_dog_tag_fields(fields, data)
+        if self._design:
+            designed, design_type = design.design_fields(
+                data, c4_level, item.get("custom_data_cut") or ()
+            )
+            fields.update(designed)
+            resource_type = design_type or resource_type
         parent = tree.parent.get((kind, item_id))
         return ResourceNode(
             id=ids[(kind, item_id)],
-            name=str(name)[:MAX_NAME_LENGTH],
+            name=name,
             depth=tree.depth[(kind, item_id)],
             source=self.source_name,
             parent_id=ids[parent] if parent is not None else page_node,
-            description=f"Lucidchart {'shape' if resource_type == SHAPE_TYPE else 'group'}",
+            description=f"Lucidchart {'shape' if kind == SHAPE else 'group'}",
             resource_type=resource_type,
             c4_level=c4_level,
             extra_fields=fields,
             connections=connections,
         )
+
+    def _former(self, node: str, former: str, name: str) -> None:
+        """Notes the name a release that cut inside a word pushed ``node`` as,
+        where it differs from ``name``, the one it is pushed as now."""
+        if former != name:
+            self.names_before_word_cuts[node] = former

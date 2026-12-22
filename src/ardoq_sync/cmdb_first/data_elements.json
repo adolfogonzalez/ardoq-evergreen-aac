@@ -1457,6 +1457,29 @@
       ]
     },
     {
+      "element": "Design and running consistency",
+      "about": "What an architect's C4 design in Lucidchart says of a shape (its kind, its technology, the lines that leave it, the resource it is bound to and what does not follow the conventions), and how the sync compares it with what runs: each design element's running status, and each difference between the designs and the running sources (ADR 0065). Written to the design workspace only.",
+      "home": "connector",
+      "fields": [
+        "design_kind",
+        "design_technology",
+        "design_relationships",
+        "design_convention_issues",
+        "design_bound_provider",
+        "design_bound_resource",
+        "design_running_status",
+        "design_running_components",
+        "design_finding_kind",
+        "design_finding_subject",
+        "design_finding_counterpart",
+        "design_finding_detail",
+        "design_comparison_status"
+      ],
+      "enrichedBy": [
+        "Lucidchart"
+      ]
+    },
+    {
       "element": "Network exposure",
       "about": "Whether the internet reaches a cloud resource, through what and on which ports, as the sync works it out from the cloud inventories, with the worst answer for the resource's application and the business criticality that application's CMDB record states in the same run (ADR 0049).",
       "home": "derived",

@@ -59,6 +59,7 @@ from ardoq_sync.entrio.answers import (
     STALE,
 )
 from ardoq_sync.entrio.names import clean, fold
+from ardoq_sync.utils.bounded_lists import words_within
 from ardoq_sync.utils.exceptions import IntegrationError
 from ardoq_sync.utils.security import sanitize_for_log, validate_id
 
@@ -276,7 +277,9 @@ def remembered_rows(sent: Mapping[Tuple[str, str], Verdict]) -> List[Dict[str, A
 
 
 def _reason(error: Exception) -> str:
-    return sanitize_for_log(error)[:MAX_REASON_LENGTH]
+    """Why a correction was refused, cut between two words: it is masked as text
+    (ADR 0061). One character past the bound shows whether a word goes on."""
+    return words_within(sanitize_for_log(error, MAX_REASON_LENGTH + 1), MAX_REASON_LENGTH)
 
 
 class _Sending:

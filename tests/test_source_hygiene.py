@@ -7,6 +7,7 @@ import fnmatch
 import re
 import shutil
 import subprocess  # noqa: S404
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Iterator, List, Set
@@ -53,6 +54,20 @@ def _files() -> Iterator[Path]:
             yield REPO_ROOT / name
 
 
+def _non_ascii_lines(path: Path, root: Path = REPO_ROOT) -> List[str]:
+    """``<path>:<number>`` of each line of ``path`` that holds a byte past
+    ASCII. The file is read as bytes and split at each newline: text split by
+    ``str.splitlines`` loses U+0085, U+2028 and U+2029, which it takes for
+    line ends, so a line holding one of them would pass."""
+    data = path.read_bytes()
+    if data.isascii():
+        return []
+    name = path.relative_to(root)
+    return [
+        f"{name}:{number}" for number, line in enumerate(data.split(b"\n"), 1) if not line.isascii()
+    ]
+
+
 class SourceIsAsciiTest(unittest.TestCase):
     def test_every_tracked_file_of_the_named_types_is_checked(self) -> None:
         self.assertEqual(len(SUFFIXES), 8)
@@ -73,12 +88,23 @@ class SourceIsAsciiTest(unittest.TestCase):
         self.assertFalse(any(_checked(name) for name in binary))
 
     def test_no_non_ascii_characters(self) -> None:
-        offenders: List[str] = []
-        for path in _files():
-            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-                if not line.isascii():
-                    offenders.append(f"{path.relative_to(REPO_ROOT)}:{number}")
+        offenders = [found for path in _files() for found in _non_ascii_lines(path)]
         self.assertEqual(offenders, [], "Use ASCII; escape non-ASCII test data as \\uXXXX.")
+
+    def test_a_character_text_takes_for_a_line_end_is_found(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for character in ("\u2028", "\u2029", "\u0085", "\u00e9"):
+                with self.subTest(character=f"U+{ord(character):04X}"):
+                    text = f"a = 1\nb = 'x{character}y'\nc = 3\n"
+                    path = root / "held.py"
+                    path.write_bytes(text.encode("utf-8"))
+                    self.assertEqual(_non_ascii_lines(path, root), ["held.py:2"])
+            # Read as text and split at line ends, the three would pass.
+            self.assertTrue(all(line.isascii() for line in "x\u2028\u2029\u0085y".splitlines()))
+            plain = root / "plain.py"
+            plain.write_bytes(b"a = 1\n")
+            self.assertEqual(_non_ascii_lines(plain, root), [])
 
 
 # A module past this is doing more than one job; it is split by responsibility.

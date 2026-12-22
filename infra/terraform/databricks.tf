@@ -316,6 +316,8 @@ locals {
     "vw_name_normalisation", "vw_entrio_portfolio", "vw_name_corrections",
     "vw_vendor_concentration",
     "vw_messaging_current",
+    "vw_design_consistency_current",
+    "vw_design_comparison_current",
   ], local.canonical_rotation_views)
   canonical_exposure_views = [
     "vw_fact_entity_exposures_current", "vw_vr_exposure_current",

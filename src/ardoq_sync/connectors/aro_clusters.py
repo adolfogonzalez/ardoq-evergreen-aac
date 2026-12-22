@@ -32,6 +32,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, cast
 from ardoq_sync.connectors.kubernetes_nodes import MAX_FIELD_TEXT, safe_text
 from ardoq_sync.connectors.managed_clusters import control_plane
 from ardoq_sync.openshift_attributes import NOT_REPORTED, PLATFORM_FIELD
+from ardoq_sync.utils.bounded_lists import joined_within
 from ardoq_sync.utils.json_types import is_json_array, is_mapping
 
 ARO_CLUSTER_TYPE = "microsoft.redhatopenshift/openshiftclusters"
@@ -144,7 +145,8 @@ def aro_fields(properties: Mapping[str, Any]) -> Row:
             [safe_text(row.get("visibility")) for row in _rows(properties, "ingressProfiles")]
         ),
         "aro_master_vm_size": safe_text(master.get("vmSize")),
-        "aro_worker_profiles": ", ".join(profiles)[:MAX_FIELD_TEXT],
+        # Whole profiles: the field is masked as text (ADR 0061).
+        "aro_worker_profiles": joined_within(profiles, MAX_FIELD_TEXT),
         "aro_pod_cidr": safe_text(network.get("podCidr")),
         "aro_service_cidr": safe_text(network.get("serviceCidr")),
         "aro_outbound_type": safe_text(network.get("outboundType")),
@@ -283,9 +285,10 @@ def with_node_pools(resources: Sequence[object]) -> None:
         fields: Row = dict(held)
         resource[PLATFORM_FIELD] = fields
         names = sorted(own)
-        fields["aro_worker_profiles"] = ", ".join(_pool_text(name, own[name]) for name in names)[
-            :MAX_FIELD_TEXT
-        ]
+        # Whole pools: the field is masked as text (ADR 0061).
+        fields["aro_worker_profiles"] = joined_within(
+            [_pool_text(name, own[name]) for name in names], MAX_FIELD_TEXT
+        )
         fields["aro_encryption_at_host"] = _one_of([own[name]["encryption"] for name in names])
         fixed = [own[name]["replicas"] for name in names]
         total = listed.get(str(resource.get("id") or "").lower().rstrip("/"), len(own))

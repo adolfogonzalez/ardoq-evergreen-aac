@@ -776,6 +776,11 @@ class SecondaryEnvironmentTest(ConfigSandbox):
         self.assertEqual(run1.drifted_environments(full_run=True), [3])
         self.assertIn(label("id-0001"), self.ids(self.prod))
         self.assertEqual(self.ids(self.uat), before)
+        # A person's rename stays one where an environment missed it: no
+        # person's name reaches the marks the sync state keeps.
+        kept = json.dumps(marks)
+        for name in NAMES:
+            self.assertNotIn(name, kept)
 
         # Reached again, long after the grace period of anything it holds.
         self.line.down = False

@@ -501,6 +501,8 @@ class DefaultTypeRegistryTest(unittest.TestCase):
                 "ardoq_sync.gcp_identity_attributes",
                 # The Oracle Cloud identity fields and types, kept together (ADR 0056).
                 "ardoq_sync.oci_identity_attributes",
+                # The architects' designs in Lucidchart, kept together (ADR 0065).
+                "ardoq_sync.lucid_design_attributes",
                 # What the cloud security findings give the model, as data (ADR 0048).
                 "ardoq_sync.security_findings.catalog",
                 "ardoq_sync.architecture.network_exposure_catalogue",
@@ -809,6 +811,7 @@ class ServiceNowProductsTest(unittest.TestCase):
                 "openshift_cluster_manager",
                 "migrate",
                 "migrate_dependencies",
+                "design",
             },
         )
         shared: Set[str] = set()
@@ -870,6 +873,8 @@ class ServiceNowProductsTest(unittest.TestCase):
                     *MESSAGING_COMPONENT_TYPES,
                     *OPENSHIFT_TYPE_NAMES,
                     *AZURE_MIGRATE_TYPE_NAMES,
+                    "Design Consistency",
+                    "Design Finding",
                 ]
             ),
         )
@@ -1136,8 +1141,12 @@ class RotationFieldsFollowTheFlagTest(unittest.TestCase):
         return EngineSettings(attribute_registry=registry, attribute_registry_defaults=defaults)
 
     def flags(self, without: str = "") -> FakeFlags:
-        """Every gated feature on, but for ``without``."""
-        return FakeFlags(**{flag: True for flag, _ in GATED_DEFAULTS if flag != without})
+        """Every gated feature on, but for ``without``, and the flags that are no
+        gated feature of their own but that one needs (``FLAG_NEEDS``)."""
+        gated = {flag for flag, _ in GATED_DEFAULTS}
+        on = gated - {without}
+        needed = {FLAG_NEEDS[flag] for flag in on if flag in FLAG_NEEDS} - gated
+        return FakeFlags(**{flag: True for flag in on | needed})
 
     def owned(self, settings: EngineSettings) -> Set[str]:
         sources = ("VMware", "AWS", "ServiceNow", "TerraformCloud", ARCHITECTURE)

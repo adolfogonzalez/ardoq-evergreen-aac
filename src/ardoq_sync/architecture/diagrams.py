@@ -680,13 +680,17 @@ def _structurizr_node(
     emit(depth, "}")
 
 
-def render_all(parsed: "ParsedManifest", name: str = "Architecture") -> Dict[str, ViewContent]:
+def render_all(
+    parsed: "ParsedManifest", name: str = "Architecture", lucid_package: bool = True
+) -> Dict[str, ViewContent]:
     """Every Mermaid view, the Structurizr workspace and the Lucid package. A
-    package over Lucid's size bound raises ``lucid_import.LucidPackageTooLarge``."""
+    package over Lucid's size bound raises ``lucid_import.LucidPackageTooLarge``.
+    Without ``lucid_package`` no package is built: where Ardoq's own Lucidchart
+    integration draws what Ardoq holds, the package is not needed (ADR 0065)."""
     model = _Model(parsed)
     views: Dict[str, ViewContent] = dict(mermaid_views(parsed, _model=model))
     views["workspace.dsl"] = structurizr_workspace(parsed, name, _model=model)
-    package = lucid_workspace(parsed, _model=model)
+    package = lucid_workspace(parsed, _model=model) if lucid_package else None
     if package is not None:
         views[LUCID_WORKSPACE_FILE] = package
     return views
@@ -742,6 +746,7 @@ MODEL_VIEW_FILE = re.compile(
     r"|workspace\.(?:dsl|lucid))$"
 )
 PRODUCT_VIEW_FILE = re.compile(r"^(?:c4-products?-.+\.mmd|products-workspace\.(?:dsl|lucid))$")
+DESIGN_KIT_FILE = re.compile(r"^c4-design-kit\.lucid$")
 
 
 def orphan_views(
@@ -814,6 +819,7 @@ def _report(
 
 
 def main(argv: Optional[Iterable[str]] = None) -> int:
+    from ardoq_sync.architecture.design_kit import DesignKitError, render_design_kit
     from ardoq_sync.architecture.manifest_parser import (
         ArchitectureManifestError,
         load_manifest_path,
@@ -848,7 +854,27 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         action="store_true",
         help="Write nothing; exit 1 if the checked-in diagrams are out of date",
     )
+    parser.add_argument(
+        "--no-lucid",
+        action="store_true",
+        help="Build no Lucid Standard Import package; with --check, one that is checked in "
+        "is reported as left over",
+    )
+    parser.add_argument(
+        "--design-kit",
+        action="store_true",
+        help="Write the Lucid package of ready-made C4 design shapes instead; the path, "
+        "if given, is a kit file to use in place of the packaged one",
+    )
     args = parser.parse_args(list(argv) if argv is not None else None)
+    if args.design_kit:
+        if args.products or args.inventory or args.no_lucid or args.name:
+            parser.error("--design-kit takes only a kit file, --out and --check")
+        try:
+            kit = render_design_kit(args.path)
+        except (DesignKitError, lucid.LucidImportError) as error:
+            parser.error(str(error))
+        return _report(kit, args.out, args.check, "design kit", DESIGN_KIT_FILE)
     if args.products and not args.inventory:
         parser.error("--products needs --inventory")
     if args.inventory and not args.products:
@@ -864,13 +890,15 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         if parsed is None:
             parser.error("the manifest path is required without --products")
         try:
-            model_views = render_all(parsed, args.name or "Architecture")
+            model_views = render_all(parsed, args.name or "Architecture", not args.no_lucid)
         except lucid.LucidImportError as error:
             parser.error(str(error))
         return _report(model_views, args.out, args.check, "model", MODEL_VIEW_FILE)
     try:
         catalog = synthesize_product_catalog(load_all_connector_sources(args.inventory), parsed)
-        views = render_product_diagrams(catalog, args.name or "Enterprise Technology Products")
+        views = render_product_diagrams(
+            catalog, args.name or "Enterprise Technology Products", not args.no_lucid
+        )
     except (ProductDiagramError, lucid.LucidImportError) as error:
         parser.error(str(error))
     if not views:

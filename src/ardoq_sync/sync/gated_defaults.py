@@ -11,7 +11,7 @@ several features write is listed in each of their rows.
 """
 
 import dataclasses
-from typing import FrozenSet, Tuple
+from typing import FrozenSet, Mapping, Optional, Tuple
 
 from ardoq_sync.architecture.cloud_network_catalogue import NETWORK_ATTRIBUTES
 from ardoq_sync.architecture.network_exposure_catalogue import NETWORK_EXPOSURE_ATTRIBUTES
@@ -40,6 +40,7 @@ from ardoq_sync.entra_attributes import ENTRA_ATTRIBUTES
 from ardoq_sync.entrio_attributes import NAME_ATTRIBUTES, VENDOR_ATTRIBUTES
 from ardoq_sync.gcp_identity_attributes import GCP_IDENTITY_ATTRIBUTES
 from ardoq_sync.kubernetes_attributes import KUBERNETES_CLUSTER_ATTRIBUTES
+from ardoq_sync.lucid_design_attributes import DESIGN_ATTRIBUTES
 from ardoq_sync.messaging.model import MESSAGING_ATTRIBUTES, MESSAGING_TYPES
 from ardoq_sync.oci_identity_attributes import OCI_IDENTITY_ATTRIBUTES
 from ardoq_sync.openshift_attributes import (
@@ -62,6 +63,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_ENTRIO_VENDOR_PROFILE,
     FF_FEATURE_KUBERNETES_CLOUD_LINKS,
     FF_FEATURE_KUBERNETES_OPENSHIFT,
+    FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE,
     FF_FEATURE_MESSAGING_INTERNALS,
     FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER,
@@ -73,6 +75,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES,
     FF_FEATURE_VMWARE_PLATFORM_PROPERTIES,
     FeatureFlags,
+    decided_or_read,
     in_effect,
 )
 from ardoq_sync.vmware_property_fields import VMWARE_PROPERTY_ATTRIBUTES
@@ -109,6 +112,7 @@ GATED_DEFAULTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     (FF_FEATURE_KUBERNETES_OPENSHIFT, OPENSHIFT_PLATFORM_ATTRIBUTES),
     # Red Hat's record of a cluster, by the flag of its own reading (ADR 0063).
     (FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER, OPENSHIFT_CLUSTER_MANAGER_ATTRIBUTES),
+    (FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE, DESIGN_ATTRIBUTES),
 )
 # Each row: a flag that is off by default, and the type registry keys whose
 # default gives a resource the inventory already lists a component type of the
@@ -118,28 +122,38 @@ GATED_TYPE_DEFAULTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
 )
 
 
-def withheld_attributes(flags: FeatureFlags) -> FrozenSet[str]:
+def withheld_attributes(
+    flags: FeatureFlags, decided: Optional[Mapping[str, bool]] = None
+) -> FrozenSet[str]:
     """The attributes whose every feature in ``GATED_DEFAULTS`` is off. An
-    attribute two features share stays a default while either of them is on."""
+    attribute two features share stays a default while either of them is on.
+    ``decided`` answers a flag the run decided on once, when it built the
+    connector that reads it, so the fields follow that decision and the flag is
+    not read again."""
     off: set[str] = set()
     on: set[str] = set()
     for flag, attributes in GATED_DEFAULTS:
-        (on if in_effect(flags, flag) else off).update(attributes)
+        (on if decided_or_read(flags, flag, decided) else off).update(attributes)
     return frozenset(off - on)
 
 
-def ardoq_settings(flags: FeatureFlags, settings: EngineSettings) -> EngineSettings:
+def ardoq_settings(
+    flags: FeatureFlags,
+    settings: EngineSettings,
+    decided: Optional[Mapping[str, bool]] = None,
+) -> EngineSettings:
     """``settings`` as the Ardoq clients take them. While a feature is off its
     attributes are none of the sync's defaults, so it neither writes nor empties a
     field of that name a workspace holds, as before the feature. A field a
     published ATTRIBUTE_REGISTRY maps one to stays the operator's to own. While
     the VMware dependencies are off their reference type is none of the sync's
-    either; with them on it is refused when another setting shares it."""
+    either; with them on it is refused when another setting shares it.
+    ``decided`` is as ``withheld_attributes`` takes it."""
     if _dependencies_on(flags):
         refuse_shared_dependency_type(settings)
     elif settings.vmware_dependency_reference_type is not None:
         settings = dataclasses.replace(settings, vmware_dependency_reference_type=None)
-    gated = settings.attribute_registry_defaults & withheld_attributes(flags)
+    gated = settings.attribute_registry_defaults & withheld_attributes(flags, decided)
     types = withheld_types(flags, settings)
     if not gated and not types:
         return settings

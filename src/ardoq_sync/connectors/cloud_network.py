@@ -368,12 +368,19 @@ def part_of(leaves: object, own_keys: Iterable[object] = ()) -> Optional[Part]:
 
 
 def shown(values: Iterable[str]) -> str:
-    """``values`` as one field: the first of them in order, and how many more."""
+    """``values`` as one field: the first of them in order, each whole, and how
+    many more. One the field has no room for is left out whole and counted: a
+    part of an address would reach a masked environment as it stands, since
+    masking finds an address only whole (ADR 0061)."""
     unique = list(dict.fromkeys(value for value in values if value))
-    text = ", ".join(unique[:MAX_SHOWN])
-    if len(unique) > MAX_SHOWN:
-        text = f"{text} (+{len(unique) - MAX_SHOWN} more)"
-    return text[:MAX_FIELD_CHARS]
+    kept = min(len(unique), MAX_SHOWN)
+    while True:
+        text = ", ".join(unique[:kept])
+        if len(unique) > kept:
+            text = f"{text} (+{len(unique) - kept} more)".lstrip()
+        if kept == 0 or len(text) <= MAX_FIELD_CHARS:
+            return text
+        kept -= 1
 
 
 def environment_of(node: ResourceNode) -> str:

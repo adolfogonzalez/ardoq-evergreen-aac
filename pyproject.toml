@@ -134,6 +134,7 @@ ardoq_sync = [
     "connectors/gcp_role_classes.json",
     "security_findings/*.json",
     "architecture/scorecard_rules.json",
+    "architecture/design_kit.json",
     "data_architecture/*.json",
     "masking/*.json",
     "messaging/*.json",

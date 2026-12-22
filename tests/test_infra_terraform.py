@@ -21,6 +21,7 @@ from ardoq_sync.canonical import data_quality, finops, gold_reconciliation
 from ardoq_sync.canonical.bronze_silver import QUARANTINE_TABLE as BRONZE_SILVER_QUARANTINE
 from ardoq_sync.canonical.cloud_network_views import CLOUD_NETWORK_VIEWS
 from ardoq_sync.canonical.data_quality import DATA_QUALITY_VIEWS
+from ardoq_sync.canonical.design_consistency_views import DESIGN_CONSISTENCY_VIEWS
 from ardoq_sync.canonical.dlt_pipeline import CATALOG_KEY, SCHEMA_KEYS, SURVIVORSHIP_KEY
 from ardoq_sync.canonical.exposure_and_assets import VIEW_VR_EXPOSURE_CURRENT
 from ardoq_sync.canonical.genie_metric_views import METRIC_VIEW_SITE_ROTATION
@@ -522,7 +523,8 @@ class CanonicalTerraformTest(unittest.TestCase):
             | set(NAME_NORMALISATION_VIEWS)
             | set(CLOUD_NETWORK_VIEWS)
             | set(MESSAGING_VIEWS)
-            | set(VMWARE_GUEST_VIEWS),
+            | set(VMWARE_GUEST_VIEWS)
+            | set(DESIGN_CONSISTENCY_VIEWS),
         )
         # The sync reads the portfolio view, and only that one, of the name views.
         self.assertIn(f"{{local.canonical_schemas.gold}}.{NAME_NORMALISATION_VIEWS[1]}", databricks)

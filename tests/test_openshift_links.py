@@ -99,8 +99,10 @@ from ardoq_sync.sync.openshift_links import (
     stamp_managed_service,
 )
 from ardoq_sync.utils.feature_flags import (
+    FF_CONNECTOR_LUCIDCHART,
     FF_FEATURE_KUBERNETES_CLOUD_LINKS,
     FF_FEATURE_KUBERNETES_OPENSHIFT,
+    FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE,
     FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER,
     FF_FEATURE_VMWARE_AZURE_MIGRATE,
     FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES,
@@ -1177,6 +1179,7 @@ class TestOwnFields(ConfigSandbox):
             {
                 FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER: FF_FEATURE_KUBERNETES_OPENSHIFT,
                 FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES: FF_FEATURE_VMWARE_AZURE_MIGRATE,
+                FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE: FF_CONNECTOR_LUCIDCHART,
             },
         )
         # The reading is made only with both on, so readiness wants its fields

@@ -1,0 +1,173 @@
+"""One source's tree through the aligner, with the orphan marks the sync state
+keeps for it, and what the state keeps of the push: the marks that are left,
+the orphans the breaker withheld, whether the tree hid its names, and which
+sources' reads the run holds back as ones that may be partial."""
+
+from datetime import datetime
+from typing import Collection, Dict, List, Mapping, Optional, Sequence
+
+from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.models import ResourceNode
+from ardoq_sync.sync.aligner import ModelAligner
+from ardoq_sync.sync.manager_handoff import SyncRunState
+from ardoq_sync.utils.feature_flags import FF_FEATURE_ALIGNER_ORPHAN_DELETION
+from ardoq_sync.utils.json_types import is_json_object
+
+
+def state_key(connector: SourceConnector) -> str:
+    """The key of a source's entries in sync state: its workspace and its name."""
+    return f"{connector.get_ardoq_workspace_id()}|{connector.source_name}"
+
+
+def read_is_held_back(state: SyncRunState, connector: SourceConnector) -> bool:
+    """Whether a breaker holds this source's read back, so that it may be
+    partial: the catalogue's breaker in this run, or the aligner's, which
+    withheld the source's orphans at its last push and has not been answered
+    since."""
+    tripped = connector.source_name in state.lifecycle.tripped_sources
+    return tripped or state_key(connector) in state.withheld
+
+
+def held_back_sources(state: SyncRunState) -> List[str]:
+    """The sources whose read this run holds back so far as one that may be
+    partial: by a deletion breaker, or because their read came back empty and
+    could not be confirmed, or a kind they could not list left nothing that can
+    be kept. The design workspace takes the running ones."""
+    return [c.source_name for c in state.connectors if c.source_name in state.withheld_this_run]
+
+
+def unanswered_sources(state: SyncRunState) -> List[str]:
+    """The sources whose orphans the aligner withheld at an earlier push, a word
+    no run has answered since: with orphan deletion off none answers it until it
+    is accepted (Runbook 17)."""
+    return [c.source_name for c in state.connectors if state_key(c) in state.withheld]
+
+
+def align_tree(
+    state: SyncRunState,
+    aligner: ModelAligner,
+    now: datetime,
+    workspace_id: str,
+    source: str,
+    nodes: List[ResourceNode],
+    also_owned: Sequence[str] = (),
+    replaced: Sequence[str] = (),
+    unread_types: Collection[str] = (),
+    unread_lines: Optional[Mapping[str, str]] = None,
+    listed_whole: Optional[Mapping[str, Collection[str]]] = None,
+    every_type: bool = False,
+    fold: bool = False,
+    rewritten: Sequence[str] = (),
+    former_names: Optional[Mapping[str, str]] = None,
+) -> bool:
+    """Pushes through the aligner, with this source's orphan marks when they can be
+    kept and orphan deletion is on; otherwise orphans are only logged. Returns
+    whether the tree was pushed. ``now`` is when the run marks what it finds
+    missing. ``every_type``: the source read something it named no type for, so
+    every one of its types is unread. ``fold``: the source names its types in no
+    set case, so an unread type is matched whatever its case. ``rewritten``
+    names the owners whose components the run itself wrote into the tree, which
+    holds all there is of them. ``former_names`` gives, by node ID, the name an
+    earlier release cut inside a word (``cut_name_rename``)."""
+    key = f"{workspace_id}|{source}"
+    marks: Optional[Dict[str, str]] = None
+    if state.orphan_marks is not None and state.flags.is_enabled(
+        FF_FEATURE_ALIGNER_ORPHAN_DELETION, default=True
+    ):
+        stored = state.orphan_marks.get(key)
+        marks = dict(stored) if is_json_object(stored) else {}
+    if former_names:
+        updated = aligner.align_workspace(
+            workspace_id,
+            nodes,
+            source,
+            marks,
+            now,
+            also_owned,
+            replaced,
+            unread_types,
+            unread_lines,
+            listed_whole,
+            every_type_unread=every_type,
+            case_insensitive_types=fold,
+            rewritten=rewritten,
+            former_names=former_names,
+        )
+    elif rewritten:
+        updated = aligner.align_workspace(
+            workspace_id,
+            nodes,
+            source,
+            marks,
+            now,
+            also_owned,
+            replaced,
+            unread_types,
+            unread_lines,
+            listed_whole,
+            every_type_unread=every_type,
+            case_insensitive_types=fold,
+            rewritten=rewritten,
+        )
+    elif every_type:
+        updated = aligner.align_workspace(
+            workspace_id,
+            nodes,
+            source,
+            marks,
+            now,
+            also_owned,
+            replaced,
+            unread_types,
+            unread_lines,
+            listed_whole,
+            every_type_unread=True,
+            case_insensitive_types=fold,
+        )
+    elif unread_types and listed_whole is not None:
+        updated = aligner.align_workspace(
+            workspace_id,
+            nodes,
+            source,
+            marks,
+            now,
+            also_owned,
+            replaced,
+            unread_types,
+            unread_lines,
+            listed_whole,
+            case_insensitive_types=fold,
+        )
+    elif unread_types:
+        updated = aligner.align_workspace(
+            workspace_id,
+            nodes,
+            source,
+            marks,
+            now,
+            also_owned,
+            replaced,
+            unread_types,
+            unread_lines,
+            case_insensitive_types=fold,
+        )
+    else:
+        updated = aligner.align_workspace(
+            workspace_id, nodes, source, marks, now, also_owned, replaced, unread_types
+        )
+    if aligner.last_names_hidden is not None:
+        state.names_hidden[key] = aligner.last_names_hidden
+    if marks is not None and state.orphan_marks is not None and updated is not None:
+        if updated:
+            state.orphan_marks[key] = updated
+        else:
+            state.orphan_marks.pop(key, None)
+        if aligner.last_withheld:
+            state.withheld[key] = {"names": aligner.last_withheld, "at": now.isoformat()}
+        elif not every_type:
+            # A run that took nothing for gone says nothing of what the
+            # breaker last held back.
+            state.withheld.pop(key, None)
+    if aligner.last_withheld:
+        state.withheld_this_run.add(source)
+    return aligner.last_push_succeeded

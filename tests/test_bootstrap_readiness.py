@@ -89,6 +89,7 @@ REFERENCE_TYPES: List[Dict[str, Any]] = [
     {"type": 23, "name": "Routes Through"},
     {"type": 24, "name": "Governed By"},
     {"type": 25, "name": "Depends On"},
+    {"type": 26, "name": "Designs"},
 ]
 DISCOVERED_REFERENCE_TYPES = {
     "contains": "Contains",
@@ -117,6 +118,7 @@ DISCOVERED_REFERENCE_TYPES = {
     "networkRouteLink": "Routes Through",
     "networkRuleLink": "Governed By",
     "vmwareDependencyLink": "Depends On",
+    "designRunningLink": 26,
 }
 
 
@@ -774,6 +776,7 @@ class TestConnectivityParity(BootstrapCase):
             ),
             keys_of(("identity",)),
         )
+        self.assertEqual(set(artefacts._DESIGN_TYPES), keys_of(("lucidchart",)))
         every = (
             artefacts._EVERY_WORKSPACE_TYPES
             + artefacts._ARCHITECTURE_TYPES
@@ -785,6 +788,7 @@ class TestConnectivityParity(BootstrapCase):
             + artefacts._AWS_IAM_TYPES
             + artefacts._GCP_IDENTITY_TYPES
             + artefacts._OCI_IDENTITY_TYPES
+            + artefacts._DESIGN_TYPES
             + artefacts._NETWORK_TYPES
             + artefacts._VMWARE_DEPENDENCY_TYPES
         )
@@ -812,9 +816,9 @@ class TestConnectivityParity(BootstrapCase):
             context_response([t for t in EVERY_TYPE if t["type"] not in servicenow_types])
         )
         lines = bootstrap.verify_connectivity(self.validated(document), ENVIRON, opener)
-        # Default, architecture, IriusRisk, HCP Terraform, Kubernetes, identity and
-        # GitHub in each of the four environments.
-        self.assertEqual(len(lines), 28)
+        # Default, architecture, IriusRisk, HCP Terraform, Kubernetes, identity,
+        # design and GitHub in each of the four environments.
+        self.assertEqual(len(lines), 32)
 
     def test_a_setting_is_an_id_or_a_name_as_the_engine_reads_it(self) -> None:
         reference_types = [{"type": 7, "name": "Uses"}, {"type": 10, "name": "Flows To"}]
@@ -844,7 +848,7 @@ class TestConnectivityParity(BootstrapCase):
             example(), "--dry-run", "--verify-connectivity", environ=ENVIRON, opener=FakeOpener()
         )
         self.assertEqual(code, 0, self.err.getvalue())
-        self.assertEqual(self.out.getvalue().count("reachable; reference types present"), 32)
+        self.assertEqual(self.out.getvalue().count("reachable; reference types present"), 36)
         self.assertNotIn(FAKE_TOKEN, self.out.getvalue() + self.err.getvalue())
         self.out.truncate(0)
         self.err.truncate(0)

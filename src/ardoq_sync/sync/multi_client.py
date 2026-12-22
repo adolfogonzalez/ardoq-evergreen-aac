@@ -47,6 +47,7 @@ from ardoq_sync.setting_parsers import ReferenceType
 from ardoq_sync.sync.calm_identity import Rename
 from ardoq_sync.sync.catalog_ops import delete_operations
 from ardoq_sync.sync.client import ArdoqClient, owner_of
+from ardoq_sync.sync.cut_name_rename import marked_where_not_renamed
 from ardoq_sync.sync.link_sets import CrossWorkspaceLink, LinkReconciliation, LinkTarget
 from ardoq_sync.sync.masked_client import MaskedEnvironmentClient
 from ardoq_sync.sync.tree_references import TreeReferences
@@ -1071,16 +1072,19 @@ class ArdoqMultiClient:
         recorded as drifted. A failed rename may still have been made on the
         primary, so the secondaries are then left alone and recorded as drifted
         too: the catch-up of the next full run removes what they hold under old
-        names."""
+        names. A rename from a name cut inside a word that the environment the
+        run reads made and another did not is returned as no person's, so that
+        the old name is marked and ages out there (``marked_where_not_renamed``)."""
         primary_id = self._clients[0][0]
         reader = self._reader()
         secondaries = self._clients[1:]
+        made: Dict[int, Optional[List[Rename]]] = {}
         try:
-            renamed = self._rename_in(
+            made[primary_id] = self._rename_in(
                 primary_id, workspace_id, nodes, components if reader == primary_id else None
             )
             if reader != primary_id:
-                renamed = self._rename_in(reader, workspace_id, nodes, components)
+                made[reader] = self._rename_in(reader, workspace_id, nodes, components)
         except Exception:
             for env_id, _ in secondaries:
                 self._record_push(env_id, succeeded=False)
@@ -1094,8 +1098,8 @@ class ArdoqMultiClient:
                 ]
             if active_ids:
                 with concurrent.futures.ThreadPoolExecutor(max_workers=len(active_ids)) as executor:
-                    futures = [
-                        executor.submit(
+                    futures = {
+                        env_id: executor.submit(
                             self._sync_secondary,
                             env_id,
                             "rename_calm_components",
@@ -1104,9 +1108,11 @@ class ArdoqMultiClient:
                             record_success=False,
                         )
                         for env_id in active_ids
-                    ]
-                    concurrent.futures.wait(futures)
-        return renamed
+                    }
+                    concurrent.futures.wait(futures.values())
+                made.update({env_id: future.result() for env_id, future in futures.items()})
+        others = [made.get(env_id) for env_id, _ in self._clients if env_id != reader]
+        return marked_where_not_renamed(made[reader] or [], nodes, others)
 
     def stored_forms(
         self, names: Collection[str], workspace_id: Optional[str] = None

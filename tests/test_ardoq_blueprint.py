@@ -105,6 +105,7 @@ from ardoq_sync.default_registries import (
     PRODUCT_SAM,
     PRODUCT_SCORECARD,
     PRODUCT_SOURCE_ATTRIBUTES,
+    PRODUCT_TYPE_KEYS,
     PRODUCT_TYPE_NAMES,
     PRODUCT_VR,
     SERVICENOW_PRODUCTS,
@@ -130,6 +131,12 @@ from ardoq_sync.identity_attributes import (
     SHARED_IDENTITY_FIELDS,
 )
 from ardoq_sync.kubernetes_attributes import KUBERNETES_USE_CASE, PRODUCT_KUBERNETES
+from ardoq_sync.lucid_design_attributes import (
+    C4_LEVELS,
+    DESIGN_REPORTS,
+    DESIGN_USE_CASE,
+    PRODUCT_DESIGN,
+)
 from ardoq_sync.messaging.model import MESSAGING_PRODUCT
 from ardoq_sync.oci_identity_attributes import OCI_IDENTITY_REPORT_NAMES, PRODUCT_OCI_IDENTITY
 from ardoq_sync.openshift_attributes import (
@@ -141,6 +148,7 @@ from ardoq_sync.openshift_attributes import (
 from ardoq_sync.setting_parsers import WORKSPACE_ID_SETTINGS, WORKSPACE_SETTING_SOURCES
 from ardoq_sync.sync.field_model import workspace_fields
 from ardoq_sync.sync.mapper import MAPPER_FIELDS, OWNER_EMAIL_FIELD, SURVEY_ANSWER_FIELDS
+from ardoq_sync.sync.runtime_resources import PROVIDER_SOURCES
 from ardoq_sync.vmware_property_fields import PRODUCT_VMWARE_PLATFORM, VMWARE_PLATFORM_NAME
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -222,10 +230,10 @@ def by_kind(checks: List[ReadinessCheck], kind: str) -> Dict[str, ReadinessCheck
 
 
 class CatalogueTest(unittest.TestCase):
-    def test_there_are_twenty_five_use_cases_with_distinct_ids(self) -> None:
-        self.assertEqual(len(USE_CASES), 25)
-        self.assertEqual(list(USE_CASE_IDS), [f"UC-{n:02d}" for n in range(1, 26)])
-        self.assertEqual(len({use_case.name for use_case in USE_CASES}), 25)
+    def test_there_are_twenty_six_use_cases_with_distinct_ids(self) -> None:
+        self.assertEqual(len(USE_CASES), 26)
+        self.assertEqual(list(USE_CASE_IDS), [f"UC-{n:02d}" for n in range(1, 27)])
+        self.assertEqual(len({use_case.name for use_case in USE_CASES}), 26)
 
     def test_each_use_case_is_rendered_in_the_setup_guide(self) -> None:
         guide = render_guide(build_blueprint(products=SERVICENOW_PRODUCTS))
@@ -313,6 +321,8 @@ class CatalogueTest(unittest.TestCase):
             "ardoq_sync.gcp_identity_attributes",
             "ardoq_sync.oci_identity_attributes",
             "ardoq_sync.kubernetes_attributes",
+            # The architects' designs in Lucidchart (ADR 0065).
+            "ardoq_sync.lucid_design_attributes",
             # The OpenShift fields and visuals, from the standard library alone (ADR 0063).
             "ardoq_sync.openshift_attributes",
             "ardoq_sync.source_descriptors",
@@ -363,9 +373,9 @@ class RequirementTest(unittest.TestCase):
         for key in DEFAULT_TYPE_REGISTRY:
             self.assertTrue(any(key.startswith(f"{source}_") for source in sources), key)
 
-    def test_there_are_twenty_six_reference_types_and_twelve_are_numeric(self) -> None:
-        self.assertEqual(len(REFERENCE_TYPES), 26)
-        self.assertEqual(sum(entry.numeric for entry in REFERENCE_TYPES), 12)
+    def test_there_are_twenty_seven_reference_types_and_thirteen_are_numeric(self) -> None:
+        self.assertEqual(len(REFERENCE_TYPES), 27)
+        self.assertEqual(sum(entry.numeric for entry in REFERENCE_TYPES), 13)
         every = {entry.key for entry in requirement_for("vmware").reference_types}
         self.assertEqual(every, {"contains", "connects"})
         intel = {"affects", "targets", "uses"}
@@ -397,6 +407,53 @@ class RequirementTest(unittest.TestCase):
         self.assertEqual({entry.key for entry in requirement_for("oci").reference_types}, every)
         modelled = requirement_for("oci", ("network",)).reference_types
         self.assertEqual(len({entry.key for entry in modelled} - every), 5)
+        # The link from a design element is the design product's (ADR 0065):
+        # without it the Lucidchart workspace needs no such type.
+        drawings = {entry.key for entry in requirement_for("lucidchart").reference_types}
+        self.assertNotIn("designRunningLink", drawings)
+        designs = requirement_for("lucidchart", ("design",)).reference_types
+        self.assertEqual({entry.key for entry in designs}, drawings | {"designRunningLink"})
+
+    def test_the_design_viewpoint_follows_a_design_to_all_its_links_reach(self) -> None:
+        # Every type a cloud or VMware resource takes, with the designs alone and
+        # with the network model too, but a finding and the internet boundary,
+        # which no binding names; the CMDB's application and product; and the
+        # code a component is built of (ADR 0065).
+        discovered = {
+            name
+            for key, name in DEFAULT_TYPE_REGISTRY.items()
+            if key.split("_", 1)[0] in PROVIDER_SOURCES.values()
+        } - {"Security Finding", "Internet"}
+        for products in ((PRODUCT_DESIGN,), (PRODUCT_DESIGN, PRODUCT_NETWORK)):
+            with self.subTest(products=products):
+                blueprint = build_blueprint(products=products)
+                (viewpoint,) = [
+                    v for v in blueprint["viewpoints"] if v["name"] == "Design to Running"
+                ]
+                types = set(viewpoint["componentTypes"])
+                held = {n for w in blueprint["workspaces"].values() for n in w["componentTypes"]}
+                self.assertEqual(types & discovered, discovered & held)
+                self.assertIn("Infrastructure CI", types)
+                self.assertEqual(PRODUCT_NETWORK in products, "Subnet" in types)
+                self.assertLessEqual(
+                    {*C4_LEVELS, "Business Application", "Technology Product Model"}, types
+                )
+                self.assertIn("Code", types)
+                self.assertEqual(len(types), len(viewpoint["componentTypes"]))
+
+    def test_the_c4_level_types_are_asked_of_the_drawings_only_with_the_designs(self) -> None:
+        # Other sources name the same component types, so the level types are
+        # gated by their registry keys: with the designs off the Lucidchart
+        # workspace is asked for what it was before them (ADR 0065).
+        levels = {"Code", "Component", "Container", "Context", "DeploymentNode"}
+        levels.add("InfrastructureNode")
+        drawings = set(requirement_for("lucidchart").component_types)
+        self.assertEqual(drawings, {"Diagram", "Diagram Element", "Diagram Page"})
+        designs = set(requirement_for("lucidchart", ("design",)).component_types)
+        self.assertEqual(designs, drawings | levels | {"Design Consistency", "Design Finding"})
+        for field in requirement_for("lucidchart").fields:
+            self.assertFalse(set(field.component_types) & levels, field.name)
+        self.assertLessEqual(levels, set(requirement_for("architecture").component_types))
 
     def test_every_type_and_field_is_a_value_of_the_default_registries(self) -> None:
         seen_types: Set[str] = set()
@@ -894,6 +951,8 @@ class ProductTest(unittest.TestCase):
                 AZURE_MIGRATE_DEPENDENCY_REPORT_NAME,
                 AZURE_MIGRATE_CROSS_DATACENTER_REPORT_NAME,
             ],
+            # The designs against what runs (ADR 0065).
+            PRODUCT_DESIGN: [name for name, _, _ in DESIGN_REPORTS],
         }
         added_use_case = {
             entrio_attributes.PRODUCT_NAMES: entrio_attributes.USE_CASE_ID,
@@ -909,6 +968,7 @@ class ProductTest(unittest.TestCase):
             PRODUCT_SCORECARD: "UC-22",
             PRODUCT_KUBERNETES: KUBERNETES_USE_CASE,
             PRODUCT_NETWORK: NETWORK_USE_CASE,
+            PRODUCT_DESIGN: DESIGN_USE_CASE,
         }
         # The data store stamps add to a use case that is always wanted, not a
         # use case of their own; tests/test_data_architecture.py holds them. So do
@@ -932,7 +992,10 @@ class ProductTest(unittest.TestCase):
                     self.assertLessEqual(set(bare.component_types), set(full.component_types))
                     added_types |= set(full.component_types) - set(bare.component_types)
                     added_fields |= {f.name for f in full.fields} - {f.name for f in bare.fields}
-                self.assertEqual(added_types, set(PRODUCT_TYPE_NAMES[product]))
+                # And the types of the registry keys it alone brings, whose
+                # names other sources share.
+                by_key = {DEFAULT_TYPE_REGISTRY[key] for key in PRODUCT_TYPE_KEYS.get(product, ())}
+                self.assertEqual(added_types, set(PRODUCT_TYPE_NAMES[product]) | by_key)
                 self.assertTrue(added_fields)
                 # A workspace that gains its first types also gains the fields every
                 # source's nodes carry, which another workspace already requires.

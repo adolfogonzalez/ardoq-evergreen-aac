@@ -13,7 +13,7 @@ fails when this page is not what the map gives. To change where an element
 lives, edit the map, then run
 `python -m ardoq_sync.cmdb_first.page docs/cmdb_data_elements.md`.
 
-The map describes 82 data elements: 40 at home in the CMDB, 26 that only a connector reads, and 16 the sync works out from what it read.
+The map describes 83 data elements: 40 at home in the CMDB, 27 that only a connector reads, and 16 the sync works out from what it read.
 
 ## How to read the table
 
@@ -97,6 +97,7 @@ The map describes 82 data elements: 40 at home in the CMDB, 26 that only a conne
 | AWS identity and access | Connector only | - | - | AwsIam, AWS |
 | Google Cloud service account | Connector only | - | - | GCPIdentity, GCP |
 | Oracle Cloud identity and access | Connector only | - | - | OCIIdentity |
+| Design and running consistency | Connector only | - | - | Lucidchart |
 | Network exposure | Worked out by the sync | - | - | - |
 | Architecture scorecard | Worked out by the sync | - | - | - |
 | Architecture scorecard finding | Worked out by the sync | - | - | - |
@@ -182,6 +183,7 @@ The map describes 82 data elements: 40 at home in the CMDB, 26 that only a conne
 - **AWS identity and access:** What only AWS IAM says of a role, a user and the root user: who may assume a role and which workloads run as it, whether this run's AWS inventory holds resources that run as it and whose applications they are, whether a user signs in to the console with MFA and how many of its credentials lie unused; and, on an AWS function, cluster or instance, the role or instance profile it runs as, or Not reported where that was not read (ADR 0054).
 - **Google Cloud service account:** What only Google Cloud says of a service account: the account each resource runs as, a cluster's workload identity pool, whether a default account still holds Editor or Owner, whether everyone may act as it (it says nothing of another role everyone may hold on its policy), the age, algorithm and origin of its user-managed keys, who may act as it, whom it may act as, what runs as it and whether it is linked to those resources (ADR 0055).
 - **Oracle Cloud identity and access:** What Oracle Cloud says of a tenancy's users, groups, dynamic groups and policies beyond the fields every identity source writes: a console user's second factor, how old a user's credentials are, a group's members, the resources a dynamic group's matching rule admits, whether the group is linked to them in the OCI workspace and which applications they belong to, and where a policy is attached (ADR 0056).
+- **Design and running consistency:** What an architect's C4 design in Lucidchart says of a shape (its kind, its technology, the lines that leave it, the resource it is bound to and what does not follow the conventions), and how the sync compares it with what runs: each design element's running status, and each difference between the designs and the running sources (ADR 0065). Written to the design workspace only.
 - **Network exposure:** Whether the internet reaches a cloud resource, through what and on which ports, as the sync works it out from the cloud inventories, with the worst answer for the resource's application and the business criticality that application's CMDB record states in the same run (ADR 0049).
 - **Architecture scorecard:** An application's scores against the Well-Architected pillars and the cyber resiliency objectives, worked out from the fields its resources carry (ADR 0050).
 - **Architecture scorecard finding:** A scoring rule an application fails: the rule, how many resources fail it and what to change (ADR 0050).

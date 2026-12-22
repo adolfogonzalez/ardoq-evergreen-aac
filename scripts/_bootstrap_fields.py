@@ -255,20 +255,20 @@ MAX_EXPECTED_REPORTS = 100
 # ADR 0054, the Oracle Cloud identity source of ADR 0056, the name
 # normalisation of ADR 0059, the cloud network model of ADR 0060, the
 # messaging internals of ADR 0062, what OpenShift adds to a cluster (ADR
-# 0065) and Azure Migrate's discovery of a VMware estate, and the
-# dependencies between its servers, of ADR 0064, as
-# ardoq_sync.default_registries names them.
+# 0065), Azure Migrate's discovery of a VMware estate, and the dependencies
+# between its servers, of ADR 0064 and the architects' designs of ADR 0065,
+# as ardoq_sync.default_registries names them.
 _SERVICENOW_PRODUCT = re.compile(
     r"^(ham|sam|vr|rotation|cmdb|business|identity|findings|exposure|scorecard|data|kubernetes"
     r"|vmware|aws_identity|gcp_identity|oci_identity|names|network|messaging|openshift"
-    r"|openshift_cluster_manager|migrate|migrate_dependencies)$"
+    r"|openshift_cluster_manager|migrate|migrate_dependencies|design)$"
 )
-MAX_SERVICENOW_PRODUCTS = 23
+MAX_SERVICENOW_PRODUCTS = 24
 _PRODUCTS_TEXT = (
     "ham, sam, vr, rotation, cmdb, business, identity, findings, exposure, scorecard, "
     "data, kubernetes, vmware, aws_identity, gcp_identity, oci_identity, names, "
-    "network, messaging, openshift, openshift_cluster_manager, migrate or "
-    "migrate_dependencies"
+    "network, messaging, openshift, openshift_cluster_manager, migrate, "
+    "migrate_dependencies or design"
 )
 # Red Hat's cluster manager is read only where OpenShift is (ADR 0063): the
 # engine reads it, and wants its fields, only with both flags on.
@@ -595,6 +595,11 @@ PLATFORM_FIELDS: Tuple[Field, ...] = (
                 "Oracle Cloud dynamic-group-to-resource",
                 "OCI_IDENTITY_RESOURCE_REFERENCE_TYPE",
             ),
+            (
+                "designRunningLink",
+                "Design-element-to-running",
+                "LUCIDCHART_DESIGN_REFERENCE_TYPE",
+            ),
         )
     ),
     # What discovery and the readiness audit look for, where a tenant's names
@@ -627,7 +632,7 @@ PLATFORM_FIELDS: Tuple[Field, ...] = (
         "Products whose flags are on: ham, sam, vr, rotation, cmdb, business, identity, findings, "
         "exposure, scorecard, data, kubernetes, vmware, aws_identity, gcp_identity, "
         "oci_identity, names, network, messaging, openshift, openshift_cluster_manager, migrate, "
-        "migrate_dependencies (comma-separated; blank: none)",
+        "migrate_dependencies, design (comma-separated; blank: none)",
         readiness_products,
         False,
         kind="list",

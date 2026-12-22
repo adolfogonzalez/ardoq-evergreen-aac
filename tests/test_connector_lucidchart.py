@@ -815,7 +815,12 @@ class TestHelpers(unittest.TestCase):
 
     def test_plain_text_is_bounded_and_single_line(self) -> None:
         self.assertEqual(plain_text("a\u2028b\x00c"), "a b c")
-        self.assertEqual(len(plain_text("y" * 5000)), lucidchart.MAX_TEXT_LENGTH)
+        words = " ".join(["web01.corp.example.com"] * 100)
+        cut = plain_text(words)
+        self.assertLessEqual(len(cut), lucidchart.MAX_TEXT_LENGTH)
+        self.assertTrue(words.startswith(cut + " "), cut[-30:])
+        # A first word longer than the bound gives no text, never a part of it.
+        self.assertEqual(plain_text("y" * 5000), "")
         self.assertEqual(plain_text(None), "")
 
     def test_requests_are_spaced_by_the_pacer(self) -> None:

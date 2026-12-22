@@ -93,7 +93,8 @@ environment to decide it. A component whose mark was removed by hand is not
 found, and is pushed again as a new one under what the run works out. The
 mark, the qualifier of two names that read alike, the longer pseudonym and
 the mark of a flat catalogue item are each a keyed digest of a kind of its
-own, so none of them shares digits with a pseudonym.
+own, so none of them shares digits with a pseudonym. What each name is shown
+as is worked out in ``sync.masked_forms``.
 
 Nothing here logs a name or a value, masked or not: only counts.
 """
@@ -101,38 +102,37 @@ Nothing here logs a name or a value, masked or not: only counts.
 import dataclasses
 import logging
 import re
-from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from ardoq_sync.masking.classification import Classification, load_classification
 from ardoq_sync.masking.departed import DepartedNames, Entry
-from ardoq_sync.masking.names import (
-    NamesInText,
-    Shaped,
-    base_names,
-    estate_domains,
-    is_placeholder,
-    is_public_word,
-)
+from ardoq_sync.masking.names import NamesInText, base_names, estate_domains, is_placeholder
 from ardoq_sync.masking.policy import EnvironmentMasking
-from ardoq_sync.masking.pseudonyms import (
-    KIND_NAME,
-    KIND_PLAIN,
-    KIND_TEXT,
-    KIND_UNCLASSIFIED,
-    NAME_DIGITS,
-    NAME_PREFIX,
-)
-from ardoq_sync.models import (
-    MAX_QUALIFIED_NAME_LENGTH,
-    NAME_DIGEST_HEX,
-    ResourceNode,
-    source_qualified_names,
-)
+from ardoq_sync.masking.pseudonyms import KIND_NAME, KIND_TEXT, KIND_UNCLASSIFIED
+from ardoq_sync.models import ResourceNode, source_qualified_names
 from ardoq_sync.setting_parsers import ReferenceType
 from ardoq_sync.sync.calm_identity import Rename, RenamePlan, holders_by_name, settle
 from ardoq_sync.sync.client import HELD_NAME, ArdoqClient, node_owner, owner_of, provenance_of
+from ardoq_sync.sync.cut_name_rename import (
+    former_name,
+    renamed_back,
+    shown_former_names,
+    under_former_names,
+)
 from ardoq_sync.sync.link_sets import CrossWorkspaceLink, LinkReconciliation, LinkTarget
 from ardoq_sync.sync.masked_departed import LeftNames, strings_of
+from ardoq_sync.sync.masked_forms import (
+    FLAT_MARK,
+    KEPT,
+    NO_NAMES,
+    PSEUDONYM,
+    TREE_MARK_LABEL,
+    NameForms,
+    by_mark,
+    looked_for,
+    own_names,
+    tree_mark,
+)
 from ardoq_sync.sync.tree_references import TreeReferences
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.logging import AuditLogger
@@ -143,42 +143,8 @@ FLAT_PREFIX = "Synced from "
 _FLAT_TYPE = ". Type:"
 BATCH_ID_PREFIX = "m-"
 _BATCH_ID_KIND = "batch"
-# The longer form of a pseudonym another name of the tree shares.
-QUALIFIED_DIGITS = NAME_DIGITS * 2
-_PSEUDONYM = re.compile(
-    rf"^{re.escape(NAME_PREFIX)}(?:[0-9a-f]{{{QUALIFIED_DIGITS}}}|[0-9a-f]{{{NAME_DIGITS}}})$"
-)
-# The mark a masked component whose name is kept as text ends its description
-# with, above its provenance line.
-TREE_MARK_LABEL = "Masking mark: "
-TREE_MARK = re.compile(
-    rf"(?:^|\n){TREE_MARK_LABEL}({re.escape(NAME_PREFIX)}[0-9a-f]{{{QUALIFIED_DIGITS}}})(?=\n|$)"
-)
 # The provenance line the mapper ends a model-tree component's description with.
 PROVENANCE_LINE = re.compile(r"(?:^|\n)Source: [^|\n]+? \| Type:[^\n]*")
-# What a kept name two names of a tree share is told apart by.
-TEXT_QUALIFIER_DIGITS = 8
-# The kinds of name that are kept, as they are or as text, and so may hold
-# another name of their tree.
-KEPT = (KIND_PLAIN, KIND_TEXT)
-# What a masked environment shows beside a name, each a keyed digest of a
-# kind of its own: none shares a prefix with the name's pseudonym or with
-# another, so the mark or the qualifier a kept name carries gives no
-# pseudonym away. The longer form of a pseudonym is a digest of its own too.
-_TREE_MARK_KIND = "mark"
-_FLAT_MARK_KIND = "flatmark"
-_LONGER_KIND = "longer"
-_QUALIFIER_KIND = "qualifier"
-# The mark a masked flat catalogue component ends its description with.
-_FLAT_MARK = re.compile(rf" \(({re.escape(NAME_PREFIX)}[0-9a-f]{{{QUALIFIED_DIGITS}}})\)$")
-_NO_NAMES = NamesInText({})
-# What ``models.with_digest`` ends a name it tells apart from a namesake
-# with: a digest of the node's ID under no key, which a guessed ID could be
-# tested against.
-_ID_DIGEST = re.compile(rf" \[([0-9a-f]{{{NAME_DIGEST_HEX}}})\]$")
-_ID_DIGEST_KIND = "node"
-# The most texts whose shapes are kept while one tree is pushed.
-_MAX_SHAPES = 50_000
 
 Component = Dict[str, Any]
 # Whether a component is the sync's own to rename or delete for one name.
@@ -210,22 +176,7 @@ class _Tree:
     departed: Mapping[str, Entry] = dataclasses.field(default_factory=lambda: dict[str, Entry]())
 
 
-def tree_mark(description: object) -> Optional[str]:
-    """The mark a masked model-tree component carries, or None."""
-    found = TREE_MARK.findall(description) if isinstance(description, str) else []
-    return str(found[-1]) if found else None
-
-
-def by_mark(components: Sequence[Component]) -> Dict[str, List[Component]]:
-    marked: Dict[str, List[Component]] = {}
-    for component in components:
-        mark = tree_mark(component.get("description"))
-        if mark is not None and isinstance(component.get("name"), str):
-            marked.setdefault(mark, []).append(component)
-    return marked
-
-
-_NO_TREE = _Tree(_NO_NAMES, _NO_NAMES)
+_NO_TREE = _Tree(NO_NAMES, NO_NAMES)
 
 
 def _flat_source(description: object) -> Optional[str]:
@@ -234,36 +185,6 @@ def _flat_source(description: object) -> Optional[str]:
         return None
     source, found, _ = description[len(FLAT_PREFIX) :].partition(_FLAT_TYPE)
     return source if found and source else None
-
-
-# A name the tree does not mask, or one a connector wrote with a bracketed
-# part, is looked for in text without that part only where what is left is
-# this long and is no vendor's word: it is not the name of a component.
-_MIN_NAME_LENGTH = 3
-
-
-def _looked_for(base: str) -> bool:
-    """Whether a part of a name that is not itself a component's name is
-    looked for in text: not a vendor's word, nor a source's for no value."""
-    return len(base) >= _MIN_NAME_LENGTH and not (is_public_word(base) or is_placeholder(base))
-
-
-def _own_names(node: ResourceNode, by_id: Mapping[str, ResourceNode]) -> List[str]:
-    """The names ``node`` had before the sync told it apart from a namesake:
-    without the digest of its ID, then without its parent's name in brackets
-    (``models.qualify_duplicate_names``). Each is the name its source gave
-    a component, however short, and whatever word it is."""
-    found: List[str] = []
-    name = node.name
-    digest = _ID_DIGEST.search(name)
-    if digest is not None and digest.start() > 0:
-        name = name[: digest.start()]
-        found.append(name)
-    parent = by_id.get(node.parent_id) if node.parent_id else None
-    suffix = f" ({parent.name})" if parent is not None else None
-    if suffix is not None and name.endswith(suffix) and len(name) > len(suffix):
-        found.append(name[: -len(suffix)])
-    return found
 
 
 def _matched_name(operation: Mapping[str, Any]) -> Optional[str]:
@@ -314,8 +235,8 @@ class MaskedEnvironmentClient:
         # Workspace -> what ``read_ahead`` read of it, for the one push that
         # follows.
         self._read_ahead: Dict[str, List[Component]] = {}
-        # Text -> what it holds that has a shape, while one tree is pushed.
-        self._shapes: Dict[Tuple[str, FrozenSet[str], bool], Shaped] = {}
+        # What each name is shown as here, under the deployment's key.
+        self._forms = NameForms(masking.pseudonymizer)
 
     @property
     def masked(self) -> bool:
@@ -349,9 +270,9 @@ class MaskedEnvironmentClient:
             kind = self._kind(node)
             for name in (node.name, *source_qualified_names(node)):
                 masked = (
-                    self._qualified_name(kind, name, tree.within_names)
+                    self._forms.qualified_name(kind, name, tree.within_names)
                     if node.name in colliding
-                    else self._masked_name(kind, name, tree.within_names)
+                    else self._forms.masked_name(kind, name, tree.within_names)
                 )
                 if masked != name:
                     names.setdefault(masked, name)
@@ -359,13 +280,15 @@ class MaskedEnvironmentClient:
 
     def _model_marks(self, nodes: Sequence[ResourceNode]) -> Dict[str, str]:
         """Mark -> name, for every name the run can push a node whose name is
-        kept under: such a component is found by its mark whatever it is held
-        as."""
+        kept under, and the name an earlier release cut inside a word that a
+        node carries to be renamed from: such a component is found by its mark
+        whatever it is held as."""
         marks: Dict[str, str] = {}
         for node in nodes:
             if self._kind(node) in KEPT:
-                for name in (node.name, *source_qualified_names(node)):
-                    marks.setdefault(self._mark(name), name)
+                former = [old] if (old := former_name(node)) else []
+                for name in (node.name, *source_qualified_names(node), *former):
+                    marks.setdefault(self._forms.mark(name), name)
         return marks
 
     def _collisions(
@@ -375,7 +298,7 @@ class MaskedEnvironmentClient:
         of them, kept for the workspace; logged and audited by their count."""
         by_masked: Dict[str, Set[str]] = {}
         for node in nodes:
-            masked = self._masked_name(self._kind(node), node.name, within)
+            masked = self._forms.masked_name(self._kind(node), node.name, within)
             if masked != node.name:
                 by_masked.setdefault(masked, set()).add(node.name)
         found = {name for names in by_masked.values() if len(names) > 1 for name in names}
@@ -447,94 +370,13 @@ class MaskedEnvironmentClient:
 
     # --- Names ---------------------------------------------------------------
 
-    def _masked_name(
-        self, kind: str, name: str, within: NamesInText = _NO_NAMES, identity: bool = True
-    ) -> str:
-        """``name`` as its kind shows it. A name that is kept, as it is or as
-        text, first has the names of its tree that are pseudonyms replaced
-        inside it (``within``), and the digest of a node's ID it may end with
-        taken under the key: it would otherwise carry the real name of a
-        masked component (a namespace its cluster's, a duplicate its
-        parent's), or what a guessed identifier could be tested against. An
-        identifier in it keeps its keyed pseudonym, which tells the component
-        apart, unless the name is shown in text (not ``identity``)."""
-        if kind in KEPT:
-            shown = self._keyed(self._text(name, within, identity))
-            if kind == KIND_PLAIN or len(shown) <= MAX_QUALIFIED_NAME_LENGTH:
-                return shown
-            # A pseudonym is longer than most names it stands for.
-        return self._masking.pseudonymizer.name(name)
-
-    def _text(self, text: str, names: NamesInText, identity: bool = False) -> str:
-        """Free text as a masked environment holds it: each mail address,
-        address and identifier replaced by its pseudonym, and each name of
-        its tree. What has a shape is found first, in the text as it is, and
-        is replaced whole: a name of the tree inside it is no name there
-        (``NamesInText.replaced``). A UUID or an AWS account shows its last
-        four characters, but where the text is a component's name
-        (``identity``), which tells the component apart, it is its keyed
-        pseudonym: two accounts may end alike."""
-        return names.replaced(text, self._shaped(text, names.domains, identity))
-
-    def _shaped(self, text: str, domains: FrozenSet[str], identity: bool) -> Shaped:
-        found = self._shapes.get((text, domains, identity))
-        if found is None:
-            if len(self._shapes) >= _MAX_SHAPES:
-                self._shapes.clear()
-            shaped = self._masking.pseudonymizer.shaped(text, domains, identity)
-            found = self._shapes[(text, domains, identity)] = shaped
-        return found
-
-    def _keyed(self, name: str) -> str:
-        """``name`` with the digest of a node's ID that ``models.with_digest``
-        ends it with replaced by a digest of it under the deployment's key:
-        the same for the same node, and nothing a reader can test a guess
-        against."""
-        found = _ID_DIGEST.search(name)
-        if found is None:
-            return name
-        digest = self._masking.pseudonymizer.digest(_ID_DIGEST_KIND, found.group(1))
-        return f"{name[: found.start(1)]}{digest[:NAME_DIGEST_HEX]}]"
-
-    def _longer(self, name: str) -> str:
-        """The longer pseudonym of a name masked whole whose pseudonym another
-        name of its tree has."""
-        digest = self._masking.pseudonymizer.digest(_LONGER_KIND, name)
-        return f"{NAME_PREFIX}{digest[:QUALIFIED_DIGITS]}"
-
-    def _qualified_name(
-        self, kind: str, name: str, within: NamesInText = _NO_NAMES, identity: bool = True
-    ) -> str:
-        """The form ``name`` is pushed under where another name of its tree has
-        its pseudonym: worked out from the name alone, as the pseudonym is. A
-        name kept as it is keeps it where it holds no other name."""
-        if kind not in KEPT:
-            return self._longer(name)
-        shown = self._masked_name(kind, name, within, identity)
-        if kind == KIND_PLAIN and shown == name:
-            return name
-        digest = self._masking.pseudonymizer.digest(_QUALIFIER_KIND, name)
-        return f"{shown} ~{digest[:TEXT_QUALIFIER_DIGITS]}"
-
     def _node_name(
         self, node: ResourceNode, workspace_id: str, within: NamesInText, identity: bool = True
     ) -> str:
         kind = self._kind(node)
         if node.name in self._colliding.get(workspace_id, ()):
-            return self._qualified_name(kind, node.name, within, identity)
-        return self._masked_name(kind, node.name, within, identity)
-
-    def _mark(self, name: str, kind: str = _TREE_MARK_KIND) -> str:
-        """What a masked component says of the name it stands for, in its
-        description: enough of a digest under the deployment's key to tell two
-        names apart, and nothing a reader can turn back into the name or
-        match with a pseudonym. A model-tree component and a flat catalogue
-        one each carry a mark of their own kind."""
-        digest = self._masking.pseudonymizer.digest(kind, name)
-        return f"{NAME_PREFIX}{digest[:QUALIFIED_DIGITS]}"
-
-    def _flat_mark(self, name: str) -> str:
-        return self._mark(name, _FLAT_MARK_KIND)
+            return self._forms.qualified_name(kind, node.name, within, identity)
+        return self._forms.masked_name(kind, node.name, within, identity)
 
     def _tree(
         self,
@@ -566,16 +408,16 @@ class MaskedEnvironmentClient:
                 shown_as = names.setdefault(held, str(pseudonyms.value(single, held)))
                 by_source.setdefault(node.source, {})[held] = shown_as
         whole = [node for node in nodes if self._kind(node) not in KEPT]
-        self._collisions(workspace_id, whole, _NO_NAMES)
+        self._collisions(workspace_id, whole, NO_NAMES)
         by_id = {node.id: node for node in nodes}
         for node in whole:
             mine = by_source.setdefault(node.source, {})
-            mine[node.name] = names[node.name] = self._node_name(node, workspace_id, _NO_NAMES)
-            own = _own_names(node, by_id)
+            mine[node.name] = names[node.name] = self._node_name(node, workspace_id, NO_NAMES)
+            own = own_names(node, by_id)
             for base in own:
                 mine[base] = names.setdefault(base, pseudonyms.name(base))
             for base in base_names(node.name):
-                if base not in own and _looked_for(base):
+                if base not in own and looked_for(base):
                     mine[base] = names.setdefault(base, pseudonyms.name(base))
         departed: Dict[str, Entry] = {}
         sources = {node.source for node in nodes}
@@ -600,7 +442,7 @@ class MaskedEnvironmentClient:
         # Text shows a kept name as it shows any text: an identifier in it by
         # its last four characters, not by the pseudonym that tells the
         # component apart.
-        in_text = NamesInText(self._in_text(names), domains)
+        in_text = NamesInText(self._forms.in_text(names), domains)
         shown = dict(names)
         for node in nodes:
             kind = self._kind(node)
@@ -611,12 +453,12 @@ class MaskedEnvironmentClient:
                 continue
             shown[node.name] = masked
             for base in base_names(node.name):
-                shown.setdefault(base, self._masked_name(kind, base, in_text, identity=False))
+                shown.setdefault(base, self._forms.masked_name(kind, base, in_text, identity=False))
         # A source's word for no value is no name in text, though it be a
         # component's whole name: masked as that component's name, and inside
         # the names that hold it, it reads as written in text, as in a field.
         told = {name: masked for name, masked in shown.items() if not is_placeholder(name)}
-        return _Tree(within, NamesInText(self._in_text(told), domains), departed)
+        return _Tree(within, NamesInText(self._forms.in_text(told), domains), departed)
 
     def _note_unmasked(
         self, nodes: Sequence[ResourceNode], components: Sequence[Component], workspace_id: str
@@ -658,14 +500,6 @@ class MaskedEnvironmentClient:
             for text in strings_of(getattr(node, attribute.name))
         ]
 
-    def _in_text(self, names: Mapping[str, str]) -> Dict[str, str]:
-        """The names of ``names`` that text shows by their pseudonym: a UUID
-        or an AWS account that is a component's name is shown in text as any
-        other is, by its last four characters, and keeps its pseudonym in the
-        names it tells apart."""
-        pseudonyms = self._masking.pseudonymizer
-        return {name: shown for name, shown in names.items() if not pseudonyms.shown_in_part(name)}
-
     def _with_left(
         self,
         operations: Sequence[Mapping[str, Any]],
@@ -687,14 +521,14 @@ class MaskedEnvironmentClient:
                 if kinds.get(name, KIND_UNCLASSIFIED) == KIND_TEXT:
                     texts.extend(strings_of(value))
         found = self._left_names.in_fields({node.source for node in nodes}, texts, tree.departed)
-        return tree.within_text.and_names(self._in_text(found)) if found else tree.within_text
+        return tree.within_text.and_names(self._forms.in_text(found)) if found else tree.within_text
 
     def _marked(self, description: str, node: ResourceNode) -> str:
         """``description`` ending with the mark of ``node``'s name, where the
         name is kept, as it is or as text."""
         if self._kind(node) not in KEPT:
             return description
-        mark = f"{TREE_MARK_LABEL}{self._mark(node.name)}"
+        mark = f"{TREE_MARK_LABEL}{self._forms.mark(node.name)}"
         return f"{description}\n\n{mark}" if description else mark
 
     def _shown(self, node: ResourceNode, workspace_id: str, tree: _Tree) -> ResourceNode:
@@ -702,7 +536,7 @@ class MaskedEnvironmentClient:
         was read from; a copy when it differs."""
         if not self.masked:
             return node
-        text = self._text(node.description, tree.within_text)
+        text = self._forms.text(node.description, tree.within_text)
         return dataclasses.replace(
             node,
             name=self._node_name(node, workspace_id, tree.within_names),
@@ -728,7 +562,7 @@ class MaskedEnvironmentClient:
             owner = node_owner(node.source, node.resource_type)
             held = [
                 component["name"]
-                for component in marked().get(self._mark(node.name), ())
+                for component in marked().get(self._forms.mark(node.name), ())
                 if owner_of(component.get("description")) == owner
             ]
             name = held[0] if len(held) == 1 else None
@@ -751,14 +585,14 @@ class MaskedEnvironmentClient:
         for name in names:
             held = forms.setdefault(name, set())
             held.update((name, pseudonyms.text(name, identity=True), pseudonyms.name(name)))
-            held.update(self._masked_name(kind, name) for kind in KEPT)
-            held.update(self._qualified_name(kind, name) for kind in (KIND_NAME, *KEPT))
+            held.update(self._forms.masked_name(kind, name) for kind in KEPT)
+            held.update(self._forms.qualified_name(kind, name) for kind in (KIND_NAME, *KEPT))
         if workspace_id is not None and names:
             pushed = self._pushed.get(workspace_id, {})
             marked = by_mark(self._client.fetch_components(workspace_id))
             for name in names:
                 forms[name].update([pushed[name]] if name in pushed else [])
-                forms[name].update(c["name"] for c in marked.get(self._mark(name), ()))
+                forms[name].update(c["name"] for c in marked.get(self._forms.mark(name), ()))
         return forms
 
     # --- Switching -----------------------------------------------------------
@@ -770,7 +604,7 @@ class MaskedEnvironmentClient:
         for node in nodes:
             kind = self._kind(node)
             masked = self._node_name(node, workspace_id, tree.within_names)
-            mark = self._mark(node.name) if kind in KEPT else None
+            mark = self._forms.mark(node.name) if kind in KEPT else None
             if masked == node.name and mark is None:
                 continue
             owner = node_owner(node.source, node.resource_type)
@@ -784,9 +618,9 @@ class MaskedEnvironmentClient:
             # Renamed back from whichever form it was pushed under.
             held = {
                 masked,
-                self._masked_name(kind, node.name, tree.within_names),
-                self._masked_name(kind, node.name),
-                self._qualified_name(kind, node.name),
+                self._forms.masked_name(kind, node.name, tree.within_names),
+                self._forms.masked_name(kind, node.name),
+                self._forms.qualified_name(kind, node.name),
             }
             forms.extend(_Form(node.name, other, owns, mark) for other in sorted(held))
         return forms
@@ -818,9 +652,9 @@ class MaskedEnvironmentClient:
             texts = [body, *(text for value in held.values() for text in strings_of(value))]
             for run, shown_as in self._left_names.runs_in(texts, tree.departed).items():
                 first.setdefault(run, shown_as)
-        within = tree.within_text.with_names(self._in_text(first))
-        shown = self._text(body, within)
-        mark = f"{TREE_MARK_LABEL}{self._mark(name)}"
+        within = tree.within_text.with_names(self._forms.in_text(first))
+        shown = self._forms.text(body, within)
+        mark = f"{TREE_MARK_LABEL}{self._forms.mark(name)}"
         data: Dict[str, Any] = {
             "description": "\n\n".join(part for part in (shown, mark, tail) if part)
         }
@@ -876,7 +710,7 @@ class MaskedEnvironmentClient:
         holders = holders_by_name(components)
         owners = {node_owner(node.source, node.resource_type) for node in nodes}
         named = {node.name for node in nodes} | set(shown)
-        marks = {self._mark(node.name) for node in nodes}
+        marks = {self._forms.mark(node.name) for node in nodes}
         found: List[Tuple[Component, str, str]] = []
         for component in components:
             name, component_id = component.get("name"), component.get("_id")
@@ -888,13 +722,13 @@ class MaskedEnvironmentClient:
                 continue
             kind = self._classification.name_kind(*provenance)
             held = tree_mark(description)
-            if held is not None or (kind not in KEPT and _PSEUDONYM.fullmatch(name)):
+            if held is not None or (kind not in KEPT and PSEUDONYM.fullmatch(name)):
                 continue
-            if self._mark(name) in marks:
+            if self._forms.mark(name) in marks:
                 continue
             masked = self._masking.pseudonymizer.name(name)
             if holders.get(masked) and kind in KEPT:
-                masked = self._longer(name)
+                masked = self._forms.longer(name)
             if holders.get(masked):
                 continue
             found.append((component, kind, masked))
@@ -1024,7 +858,7 @@ class MaskedEnvironmentClient:
         return self._field_kinds[1]
 
     def _masked_fields(
-        self, fields: Mapping[str, Any], names: NamesInText = _NO_NAMES
+        self, fields: Mapping[str, Any], names: NamesInText = NO_NAMES
     ) -> Dict[str, Any]:
         """Each field by its kind; free text first loses the names of its tree."""
         kinds = self._kinds()
@@ -1042,7 +876,7 @@ class MaskedEnvironmentClient:
         """Free text, or a list or a mapping of it, as a masked environment
         holds it; a mapping keeps its keys."""
         if isinstance(value, str):
-            return self._text(value, names)
+            return self._forms.text(value, names)
         if is_json_array(value):
             return [self._text_value(item, names) for item in value]
         if is_json_object(value):
@@ -1056,7 +890,7 @@ class MaskedEnvironmentClient:
         return f"{BATCH_ID_PREFIX}{digest[:32]}"
 
     def _masked_tree_operation(
-        self, operation: Dict[str, Any], names: NamesInText = _NO_NAMES
+        self, operation: Dict[str, Any], names: NamesInText = NO_NAMES
     ) -> Dict[str, Any]:
         """One operation of a tree with its fields masked and every identifier of
         the batch, which is a node's ID, replaced by a digest. The names and
@@ -1109,7 +943,7 @@ class MaskedEnvironmentClient:
         if self.masked:
             within = self._with_left(operations, nodes, tree)
             operations = [self._masked_tree_operation(op, within) for op in operations]
-        self._shapes.clear()
+        self._forms.forget_shapes()
         self._left_names.forget(workspace_id)
         if operations:
             self._client.push_batch(operations, workspace_id=workspace_id)
@@ -1144,7 +978,7 @@ class MaskedEnvironmentClient:
                 and isinstance(description, str)
                 and description.startswith(FLAT_PREFIX)
             ):
-                found = _FLAT_MARK.search(description)
+                found = FLAT_MARK.search(description)
                 held[name] = found.group(1) if found else None
         return held
 
@@ -1163,7 +997,7 @@ class MaskedEnvironmentClient:
         form, in this run and in every later one. ``held`` is told what this
         item takes, so two names of one push are told apart the same way."""
         kind = self._flat_kind(source)
-        short = self._masked_name(kind, name)
+        short = self._forms.masked_name(kind, name)
         prefix = f"{FLAT_PREFIX}{source}{_FLAT_TYPE}" if source is not None else FLAT_PREFIX
 
         def owns(component: Component) -> bool:
@@ -1172,7 +1006,7 @@ class MaskedEnvironmentClient:
 
         if short == name:
             return [_Form(name, name, owns)], False
-        mark, long = self._flat_mark(name), self._qualified_name(kind, name)
+        mark, long = self._forms.flat_mark(name), self._forms.qualified_name(kind, name)
         anothers = held.get(short) not in (None, mark)
         if not self.masked:
             # Renamed back from whichever form it was pushed under, the shorter
@@ -1197,7 +1031,7 @@ class MaskedEnvironmentClient:
             wanted: Dict[str, Set[str]] = {}
             for name in names:
                 for form in self.stored_names([name]):
-                    wanted.setdefault(form, set()).add(self._flat_mark(name))
+                    wanted.setdefault(form, set()).add(self._forms.flat_mark(name))
             for component in self._client.fetch_components(workspace):
                 description = component.get("description")
                 if not (
@@ -1207,7 +1041,7 @@ class MaskedEnvironmentClient:
                     and description.startswith(FLAT_PREFIX)
                 ):
                     continue
-                mark = _FLAT_MARK.search(description)
+                mark = FLAT_MARK.search(description)
                 if mark is not None and mark.group(1) not in wanted[component["name"]]:
                     continue
                 operations.append(
@@ -1259,7 +1093,7 @@ class MaskedEnvironmentClient:
             source = _flat_source(fields.get("description"))
             place = workspace or ""
             # Read once, and only for a name this environment holds otherwise.
-            if place not in held and self._masked_name(self._flat_kind(source), name) != name:
+            if place not in held and self._forms.masked_name(self._flat_kind(source), name) != name:
                 held[place] = self._flat_held(place) if workspace else {}
             found, longer = self._flat_forms(name, source, held.get(place, {}))
             desired = found[0].desired
@@ -1270,7 +1104,7 @@ class MaskedEnvironmentClient:
             if self.masked and isinstance(fields.get("description"), str):
                 fields["description"] = self._masking.pseudonymizer.text(fields["description"])
                 if desired != name:
-                    fields["description"] += f" ({self._flat_mark(name)})"
+                    fields["description"] += f" ({self._forms.flat_mark(name)})"
             custom: object = fields.get("customFields")
             if self.masked and is_json_object(custom):
                 fields["customFields"] = self._masked_fields(custom)
@@ -1363,14 +1197,23 @@ class MaskedEnvironmentClient:
         components: Optional[Sequence[Dict[str, Any]]] = None,
     ) -> List[Rename]:
         """The renames by key, for the nodes as this environment holds them,
-        each returned under the names the model gives where it gives one.
-        ``components`` are not used: they carry the model's names, and this
-        environment reads its own."""
+        each returned under the names the model gives where it gives one; a name
+        cut inside a word as a push masks it, or as each component that carries
+        its mark holds it. ``components`` are not used: they carry the model's
+        names, and this environment reads its own."""
         del components
         held = self._client.fetch_components(workspace_id) if self.masked else None
         tree = self._tree(nodes, workspace_id, held)
-        renames = self._client.rename_calm_components(
-            workspace_id, [self._shown(node, workspace_id, tree) for node in nodes], None
+        shown, former = shown_former_names(
+            nodes,
+            [self._shown(node, workspace_id, tree) for node in nodes],
+            lambda node: self._shown(node, workspace_id, tree).name,
+        )
+        if held is not None:
+            wanted = {self._forms.mark(old): masked for masked, old in former.items()}
+            held = under_former_names(held, wanted, {node.name for node in shown}, tree_mark)
+        renames = renamed_back(
+            self._client.rename_calm_components(workspace_id, shown, held), former
         )
         names = self._modelled.get(workspace_id)
         if names is None:

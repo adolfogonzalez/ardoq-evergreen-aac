@@ -45,6 +45,7 @@ from ardoq_sync.sync.catalog_ops import (
     upsert_operations,
 )
 from ardoq_sync.sync.connector_discovery import discover_connectors
+from ardoq_sync.sync.design_workspace import designs_read
 from ardoq_sync.sync.entrio_enrichment import build_entrio_enrichment
 from ardoq_sync.sync.gated_defaults import ardoq_settings
 from ardoq_sync.sync.lifecycle import (
@@ -89,6 +90,7 @@ from ardoq_sync.sync.unity_catalog import (
 from ardoq_sync.sync.unread_kinds import UNREAD_STATE_KEY
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError, IntegrationError
 from ardoq_sync.utils.feature_flags import (
+    FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE,
     FeatureFlags,
 )
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
@@ -203,7 +205,17 @@ class SyncManager:
         self.state.entrio_enrichment = build_entrio_enrichment(
             flags, self.store, self._shared_warehouse, self.state.settings
         )
-        self.ardoq = ArdoqMultiClient(flags, settings=ardoq_settings(flags, active))
+        # The design fields, and the readiness check after the pushes, follow the
+        # decision the Lucidchart connector was built with, not a second read of
+        # its flag (ADR 0065).
+        self.state.decided_flags = {
+            FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE: designs_read(
+                [*self.connectors, *self.state.excluded]
+            )
+        }
+        self.ardoq = ArdoqMultiClient(
+            flags, settings=ardoq_settings(flags, active, self.state.decided_flags)
+        )
 
     def _init_threat_intel(self) -> Optional[ThreatIntelEnricher]:
         try:
@@ -541,6 +553,7 @@ class SyncManager:
         self.trees.reconcile_aws_iam_links()
         self.trees.reconcile_gcp_identity_links()
         self.trees.reconcile_oci_identity_links()
+        self.trees.reconcile_design_links()
 
         # Before the state: it records these sources' alerts as processed, and a
         # catalog written after it could be lost with nothing to read them again.

@@ -294,7 +294,7 @@ class SyncRulesTest(unittest.TestCase):
         managed = sorted(
             name for name in SETTING_NAMES if name.endswith("_REFERENCE_TYPE") and name != tree_type
         )
-        self.assertEqual(len(managed), 12)
+        self.assertEqual(len(managed), 13)
         self.assertIn(tree_type, SETTING_NAMES)
         self.assertIn(f"`{tree_type}`", guide())
         case = section(guide(), "#### Case 4: deleting a synced component or a managed")

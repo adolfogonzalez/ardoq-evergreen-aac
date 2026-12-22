@@ -119,6 +119,12 @@ UNMATCHED_CLASSES: Tuple[str, ...] = (
 # The type the cloud connectors give a finding's record
 # (ardoq_sync.security_findings.catalog.FINDING_TYPE), cleansed.
 SECURITY_FINDING_TYPE = "securityfinding"
+# The types the sync gives the comparison of the architects' designs with what
+# runs, and each difference it lists
+# (ardoq_sync.lucid_design_attributes.CONSISTENCY_TYPE and FINDING_TYPE), cleansed.
+DESIGN_CONSISTENCY_TYPE = "luciddesignconsistency"
+DESIGN_FINDING_TYPE = "luciddesignfinding"
+DESIGN_CONSISTENCY_TYPES: Tuple[str, ...] = (DESIGN_CONSISTENCY_TYPE, DESIGN_FINDING_TYPE)
 
 # Record ID prefixes and types as the connectors write them: architecture_as_code
 # (NODE_ID_PREFIX, RISK_REGISTER_TYPE, RISK_TYPE, PATTERN_TYPE,
@@ -262,6 +268,8 @@ CLASS_RULES: Mapping[str, Tuple[ClassRule, ...]] = {
     ),
     # The document, its pages, then the shapes and groups on them.
     "lucidchart": (
+        # What the sync says of the designs against what runs is no drawing's page.
+        ClassRule(DIAGRAM_ELEMENT, types=DESIGN_CONSISTENCY_TYPES),
         ClassRule(DIAGRAM, 0, 0),
         ClassRule(DIAGRAM_PAGE, 1, 1),
         *(

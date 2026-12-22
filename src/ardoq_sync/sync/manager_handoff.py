@@ -140,6 +140,9 @@ class SyncRunState:
         self.orphan_marks: Optional[Dict[str, Dict[str, str]]] = None
         # Components a tripped aligner breaker held back, kept for the operator.
         self.withheld: Dict[str, Any] = {}
+        # The flags read once, as a connector was built, by flag: what reads them
+        # later in the run takes this decision and does not read them again.
+        self.decided_flags: Dict[str, bool] = {}
         # Whether each source's last tree hid its names, by "<workspace>|<source>".
         self.names_hidden: Dict[str, bool] = {}
         # The kinds of component each source could not list, since when, and the
@@ -417,6 +420,7 @@ class SyncHandoffPublisher:
             self._state.ardoq,
             self._state.store,
             self._state.run_id,
+            self._state.decided_flags,
         )
 
     def _sign(self, category: str, source: str, content: Dict[str, Any], what: str) -> None:

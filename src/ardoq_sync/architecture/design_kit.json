@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "name": "C4 design kit",
+  "pages": [
+    {
+      "title": "C4 model",
+      "shapes": [
+        {"title": "Person", "c4_level": "Context", "design_kind": "person"},
+        {"title": "Software system", "c4_level": "Context", "design_kind": "system"},
+        {"title": "External system", "c4_level": "Context", "design_kind": "external_system"},
+        {"title": "Application", "c4_level": "Container", "design_kind": "application"},
+        {"title": "Service", "c4_level": "Container", "design_kind": "service"},
+        {"title": "Database", "c4_level": "Container", "design_kind": "database"},
+        {"title": "Storage", "c4_level": "Container", "design_kind": "storage"},
+        {"title": "Component", "c4_level": "Component"},
+        {"title": "Code element", "c4_level": "Code"},
+        {"title": "Deployment node", "c4_level": "DeploymentNode"},
+        {"title": "Infrastructure node", "c4_level": "InfrastructureNode"}
+      ]
+    },
+    {
+      "title": "Networking",
+      "shapes": [
+        {"title": "Network", "c4_level": "DeploymentNode", "design_kind": "network"},
+        {"title": "Subnet", "c4_level": "DeploymentNode", "design_kind": "subnet"},
+        {"title": "Gateway", "c4_level": "InfrastructureNode", "design_kind": "gateway"},
+        {"title": "Firewall", "c4_level": "InfrastructureNode", "design_kind": "firewall"},
+        {"title": "Load balancer", "c4_level": "InfrastructureNode", "design_kind": "load_balancer"},
+        {"title": "DNS", "c4_level": "InfrastructureNode", "design_kind": "dns"},
+        {"title": "Private link", "c4_level": "InfrastructureNode", "design_kind": "private_link"}
+      ]
+    },
+    {
+      "title": "Cloud integrations",
+      "shapes": [
+        {"title": "Integration", "c4_level": "InfrastructureNode", "design_kind": "integration"},
+        {"title": "API", "c4_level": "Container", "design_kind": "api"},
+        {"title": "Queue", "c4_level": "InfrastructureNode", "design_kind": "queue"},
+        {"title": "Topic", "c4_level": "InfrastructureNode", "design_kind": "topic"},
+        {"title": "Event stream", "c4_level": "InfrastructureNode", "design_kind": "event_stream"},
+        {"title": "Container platform", "c4_level": "DeploymentNode", "design_kind": "container_platform"},
+        {"title": "Compute", "c4_level": "DeploymentNode", "design_kind": "compute"}
+      ]
+    }
+  ]
+}

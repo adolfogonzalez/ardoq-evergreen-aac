@@ -18,6 +18,12 @@ from ardoq_sync.sync.client import (
     owner_of,
     resource_type_of,
 )
+from ardoq_sync.sync.cut_name_rename import (
+    carries_former_names,
+    former_pushed_names,
+    kept_former_names,
+    with_former_names,
+)
 from ardoq_sync.sync.identity_rename import (
     carries_identities,
     carry_keys,
@@ -136,6 +142,8 @@ class ModelAligner:
         listed_whole: Optional[Mapping[str, Collection[str]]] = None,
         every_type_unread: bool = False,
         case_insensitive_types: bool = False,
+        rewritten: Collection[str] = (),
+        former_names: Optional[Mapping[str, str]] = None,
     ) -> Optional[OrphanMarks]:
         """Pushes the tree and returns the updated marks; ``marks`` itself is not
         changed. Without marks, or when nothing can safely change, the marks given
@@ -148,6 +156,14 @@ class ModelAligner:
         reported, and unless the breaker withheld the source's own orphans. One
         under a resource that is missing keeps that resource's grace period and
         goes with it. They are never counted by the breaker.
+
+        ``rewritten`` names owners whose components the run itself works out and
+        writes into this tree, whatever the source's read held (the comparison of
+        the designs with what runs, ADR 0065). The tree is all there is of them:
+        one of theirs it does not hold is deleted in this run, once the tree was
+        pushed, whether or not orphans are deleted, marks are kept or the breaker
+        withheld the source's own; with no tree, all of theirs are deleted. They
+        are never counted by the breaker.
 
         ``also_owned`` names further sources whose components this tree carries in
         full (the threat intelligence added to it); their orphans are removed with
@@ -182,6 +198,11 @@ class ModelAligner:
         (``unread_kinds.folds_case``): an unread type is then matched whatever
         its case. For any other source, two types that differ in case alone
         are two types.
+
+        ``former_names`` gives, by node ID, the name an earlier release gave a
+        node by cutting inside a word (``cut_name_rename``): its component is
+        renamed in place to the node's name where that can be done, and is
+        otherwise left as it is for the run, neither marked nor counted.
         """
         self.last_withheld = []
         self.last_spared = []
@@ -205,7 +226,10 @@ class ModelAligner:
                 unread_lines or {},
                 every_type_unread,
                 case_insensitive_types,
+                rewritten,
             )
+        # Under the names an earlier release cut inside a word, qualified as then.
+        before = former_pushed_names(target_nodes, former_names or {})
         qualify_duplicate_names(target_nodes)
 
         self._log.info(
@@ -213,7 +237,8 @@ class ModelAligner:
         )
 
         try:
-            existing = self._held(workspace_id, target_nodes)
+            # A masked environment serves a component under a former name too.
+            existing = self._held(workspace_id, with_former_names(target_nodes, before))
         except APIError as e:
             self._log.error(
                 "ModelAligner: cannot fetch existing components: %s",
@@ -243,9 +268,14 @@ class ModelAligner:
         hidden = bool(hides_names(target_nodes))
         self.last_names_hidden = hidden
         self._avoid_foreign_names(workspace_id, target_nodes, existing, own, hidden)
-        renames = self._rename_calm_components(workspace_id, target_nodes, existing)
+        renaming = with_former_names(target_nodes, before)
+        renames = self._rename_calm_components(workspace_id, renaming, existing)
         if renames is None:
             return marks
+        # A component under a name cut inside a word that was not renamed is left
+        # as it is for the run.
+        held_now = {str(c["name"]) for c in existing if isinstance(c.get("name"), str)}
+        kept_cut = kept_former_names(renaming, renames, held_now)
         # The components read before the renames, under the names they now have.
         existing = renamed_components(existing, renames)
         # A person's old name is kept nowhere: its mark moves to the new name.
@@ -255,7 +285,9 @@ class ModelAligner:
         # A key two components carry names no one of them: both stay as they are.
         shared_key = set(conflicting_holders(target_nodes, existing, owner_of)) - target_names
         self._log_orphans(
-            workspace_id, _loggable_orphans(existing, target_names | shared_key, own), hidden
+            workspace_id,
+            _loggable_orphans(existing, target_names | shared_key | kept_cut, own),
+            hidden,
         )
 
         already_aligned = len(target_names & existing_names)
@@ -287,6 +319,8 @@ class ModelAligner:
             workspace_id,
             len(target_nodes),
         )
+        if rewritten:
+            self._remove_rewritten(workspace_id, existing, target_names, rewritten)
         # The names this run holds, before any spared name joins them, and the
         # name an environment that holds pseudonyms holds each under.
         present = target_names | shared_key | held_names(existing)
@@ -302,6 +336,7 @@ class ModelAligner:
                 every_type_unread,
                 case_insensitive_types,
             )
+        spared |= kept_cut
         target_names = target_names | spared | shared_key
         if source is None or marks is None:
             return marks
@@ -556,6 +591,51 @@ class ModelAligner:
             "aligner.replaced.removed", workspace_id=workspace_id, count=len(gone) - len(left)
         )
 
+    def _remove_rewritten(
+        self,
+        workspace_id: str,
+        existing: List[Dict[str, Any]],
+        target_names: Set[str],
+        rewritten: Collection[str],
+    ) -> None:
+        """Deletes every component of the ``rewritten`` owners the tree does not
+        hold. The run wrote all there is of them into the tree, so nothing of the
+        source's read, its marks or its breaker has a say."""
+        gone = sorted(
+            {
+                str(component["name"])
+                for component in existing
+                if component.get("name")
+                and str(component["name"]) not in target_names
+                and owner_of(component.get("description")) in rewritten
+            }
+        )
+        self._reconcile_carried_orphans(workspace_id, target_names, set(rewritten))
+        if not gone:
+            return
+        try:
+            answer: object = self.ardoq.delete_owned_components(
+                workspace_id, gone, sorted(rewritten)
+            )
+        except Exception as e:
+            self._log.error(
+                "Workspace '%s': deleting %d component(s) the run rewrote failed; "
+                "retried next run: %s",
+                sanitize_for_log(workspace_id, 64),
+                len(gone),
+                sanitize_for_log(e),
+            )
+            return
+        left = _left(answer, gone)
+        self._log.info(
+            "Workspace '%s': deleted %d component(s) the run no longer writes.",
+            sanitize_for_log(workspace_id, 64),
+            len(gone) - len(left),
+        )
+        self._audit.log(
+            "aligner.replaced.removed", workspace_id=workspace_id, count=len(gone) - len(left)
+        )
+
     def source_is_absent(self, workspace_id: str, source: str) -> bool:
         """Whether ``source`` owns no component in the workspace, read without
         aligning anything. False when the workspace could not be read: nothing
@@ -581,6 +661,7 @@ class ModelAligner:
         unread_lines: Mapping[str, str],
         every_type: bool = False,
         fold: bool = False,
+        rewritten: Collection[str] = (),
     ) -> Optional[OrphanMarks]:
         """A source that returned no tree: nothing is pushed, but the components it
         left in the workspace are its orphans like any others. All of them going at
@@ -605,6 +686,9 @@ class ModelAligner:
                 sanitize_for_log(e),
             )
             return marks
+        if rewritten:
+            # The run wrote nothing of theirs, so nothing of theirs is current.
+            self._remove_rewritten(workspace_id, existing, set(), rewritten)
         owns_any = any(owner_of(c.get("description")) == source for c in existing)
         self.last_source_absent = not owns_any
         spared: Set[str] = set()
@@ -741,7 +825,11 @@ class ModelAligner:
         environment's renames. None when the rename failed: it may still have been
         made, so pushing by name could make a second component for an element, and
         the tree waits for the next run, which plans the rename again."""
-        if not any(node_unique_id(node) for node in nodes) and not carries_identities(nodes):
+        if (
+            not any(node_unique_id(node) for node in nodes)
+            and not carries_identities(nodes)
+            and not carries_former_names(nodes)
+        ):
             return []
         try:
             return list(self.ardoq.rename_calm_components(workspace_id, nodes, existing))

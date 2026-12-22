@@ -446,6 +446,25 @@ def lucidchart_tree(depth: int) -> List[ResourceNode]:
     return reader.resource_tree_from([{"id": "doc", "name": "Doc", "fields": {}}])
 
 
+def lucidchart_design_tree() -> List[ResourceNode]:
+    """A design with a shape at each C4 level, and the comparison's records (ADR 0065)."""
+    from ardoq_sync.architecture import design_consistency
+    from ardoq_sync.connectors.lucidchart import LucidchartConnector
+    from ardoq_sync.lucid_design_attributes import C4_LEVELS
+
+    shapes = [
+        {"id": f"s{n}", "class": "Block", "customData": [{"name": "c4_level", "value": level}]}
+        for n, level in enumerate(C4_LEVELS)
+    ]
+    reader = LucidchartConnector("key", session=MagicMock(), design_workspace=True)
+    reader._last_pages = {
+        "doc": [lucidchart_page_contents({"id": "p1", "items": {"shapes": shapes}}, True)]
+    }
+    nodes = reader.resource_tree_from([{"id": "doc", "name": "Doc", "fields": {}}])
+    running = design_consistency.RunningEstate(counts={"APM00001": 1})
+    return nodes + design_consistency.finding_nodes(design_consistency.compare(nodes, running))
+
+
 class TestDefaultTypeRegistry(ConfigSandbox):
     """A default key maps something only if a connector emits a node the mapper
     tries that key for."""
@@ -552,6 +571,7 @@ class TestDefaultTypeRegistry(ConfigSandbox):
             + library
             + servicenow
             + lucidchart_tree(4)
+            + lucidchart_design_tree()
             + [repository_node("acme/api", "api")]
         )
 

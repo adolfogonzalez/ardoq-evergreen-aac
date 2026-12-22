@@ -3,16 +3,20 @@ writes one and for the masking that keeps it (ADR 0061)."""
 
 import unittest
 
+from ardoq_sync.architecture import design_consistency as consistency
 from ardoq_sync.connectors import azure_migrate_dependencies as dependencies
 from ardoq_sync.connectors import azure_migrate_vmware as shaping
+from ardoq_sync.connectors import lucidchart_design
 from ardoq_sync.connectors.identity_values import MAX_LIST_LENGTH, bounded, is_cut
 from ardoq_sync.utils.bounded_lists import (
     MAX_COUNT_DIGITS,
     ended,
     is_more,
+    joined_within,
     left_out,
     more,
     without_more,
+    words_within,
 )
 
 
@@ -47,6 +51,36 @@ class TestTheCount(unittest.TestCase):
                 self.assertEqual(without_more(text), (text, ""))
 
 
+class TestACutIsNeverInsideAValue(unittest.TestCase):
+    def test_a_list_keeps_whole_entries_before_the_count_of_the_rest(self) -> None:
+        hosts = ["a.example.com", "b.example.com", "c.example.com"]
+        self.assertEqual(joined_within(hosts, 100), ", ".join(hosts))
+        self.assertEqual(joined_within(hosts, 40), f"a.example.com {more(2)}")
+        self.assertEqual(
+            joined_within(hosts, 100, most=2), f"a.example.com, b.example.com {more(1)}"
+        )
+        self.assertEqual(joined_within(hosts, 20), more(3))
+        self.assertEqual(joined_within(hosts, 100, "; ", most=0), more(3))
+        self.assertEqual(joined_within([], 10), "")
+        for limit in range(15, 60):
+            with self.subTest(limit=limit):
+                text = joined_within(hosts, limit)
+                self.assertLessEqual(len(text), limit)
+                listed, count = without_more(text)
+                kept = listed.split(", ") if listed else []
+                self.assertEqual(kept, hosts[: len(kept)])
+                self.assertEqual(count.strip(), more(3 - len(kept)) if len(kept) < 3 else "")
+
+    def test_a_text_is_cut_between_two_words_or_written_not_at_all(self) -> None:
+        text = "calls db01.corp.example.com over TLS"
+        self.assertEqual(words_within(text, len(text)), text)
+        self.assertEqual(words_within(text, 30), "calls db01.corp.example.com")
+        self.assertEqual(words_within(text, 27), "calls db01.corp.example.com")
+        self.assertEqual(words_within(text, 26), "calls")
+        self.assertEqual(words_within(text, 4), "")
+        self.assertEqual(words_within("x" * 10, 5), "")
+
+
 class TestEveryWriterWritesTheOneCount(unittest.TestCase):
     """The masking finds the count by its one form, so each source that cuts a
     list writes that form."""
@@ -68,6 +102,13 @@ class TestEveryWriterWritesTheOneCount(unittest.TestCase):
         self.assertEqual(
             dependencies._values("a, b ... and x more"), (["a", "b ... and x more"], 2)
         )
+
+    def test_the_lists_of_the_design_workspace(self) -> None:
+        many = [(f"target {n}", "x" * 300) for n in range(9)]
+        listed, count = without_more(lucidchart_design.relationships_text(many))
+        self.assertEqual(count.strip(), more(9 - len(listed.split("; "))))
+        names = [f"Element {n}" for n in range(consistency.MAX_NAMES_LISTED + 2)]
+        self.assertTrue(consistency._names(names).endswith(f" {more(2)}"))
 
 
 if __name__ == "__main__":
