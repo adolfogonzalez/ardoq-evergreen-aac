@@ -44,6 +44,18 @@ and its credential report). It was read whole with that policy alone.
 
 ### Azure
 
+Two role definitions are for a tenant that reads its VMware estate from Azure
+Migrate and have nothing to do with the estate below.
+`azure-migrate-reader-role.json` holds the thirteen reads the VMware source
+makes of Azure Migrate's discovery, each by name, and no other.
+`azure-migrate-dependency-export-role.json` holds one action,
+`Microsoft.OffAzure/vmwareSites/exportDependencies/action`: the only thing the
+sync's Azure identity is ever asked to do to a source that is not a read, and
+only for a tenant that turns on the dependencies between servers. Put the subscription in
+`AssignableScopes`, create each with `az role definition create
+--role-definition @<file>` and assign it on the resource group of the Azure
+Migrate project. Neither was assigned or run against a discovered estate.
+
 ```bash
 terraform apply -var subscription_id=<subscription> -var suffix=<six letters or digits> \
   -var owner=owner@example.com

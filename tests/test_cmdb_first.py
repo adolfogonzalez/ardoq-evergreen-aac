@@ -994,7 +994,9 @@ class TestWhatArdoqIsTold(MapperFieldsCase):
     def test_with_the_flag_off_the_sync_owns_none_of_the_fields(self) -> None:
         active = Config.current()
         on = ardoq_settings(FakeFlags(**{FF_FEATURE_CMDB_FIRST: True}), active)
-        self.assertIs(on, active)
+        # Another feature's gate may change other settings; these stay.
+        self.assertEqual(on.attribute_registry, active.attribute_registry)
+        self.assertEqual(on.attribute_registry_defaults, active.attribute_registry_defaults)
         off = ardoq_settings(FakeFlags(), active)
         self.assertEqual(off.attribute_registry, {})
         self.assertEqual(off.attribute_registry_defaults, frozenset())
@@ -1011,7 +1013,9 @@ class TestWhatArdoqIsTold(MapperFieldsCase):
         self.assertEqual(off.attribute_registry, {"support_group": "Support_Group"})
         Config.ATTRIBUTE_REGISTRY_DEFAULTS = frozenset()
         untouched = Config.current()
-        self.assertIs(ardoq_settings(FakeFlags(), untouched), untouched)
+        kept = ardoq_settings(FakeFlags(), untouched)
+        self.assertEqual(kept.attribute_registry, untouched.attribute_registry)
+        self.assertEqual(kept.attribute_registry_defaults, frozenset())
 
 
 class TestTheBlueprint(unittest.TestCase):

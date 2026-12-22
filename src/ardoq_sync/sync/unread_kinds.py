@@ -88,6 +88,9 @@ from ardoq_sync.utils.security import REDACTED, sanitize_for_log
 # State key: {"<workspace>|<source>": {"kinds": {<resource type>: {...}}}}.
 UNREAD_STATE_KEY = "unread_kinds"
 KINDS = "kinds"
+# Beside the kinds, by name: the parts of listed components that are kept and
+# shown as last read when they cannot be read (carried_facets.py).
+FACETS = "facets"
 LAST_READ = "last_read"
 UNREAD_SINCE = "unread_since"
 DIGEST = "digest"
@@ -474,6 +477,12 @@ def file_name(key: str, kind: str) -> str:
     return f"{key}|{kind}"
 
 
+def facet_file(key: str, facet: str) -> str:
+    """The name what was last read of ``facet`` is kept under. No resource type
+    holds a colon, so it is no kind's file."""
+    return f"{key}|facet:{facet}"
+
+
 def is_carried(node: ResourceNode) -> bool:
     """Whether ``node`` is the last read of a kind that was not listed this run."""
     return NOT_READ_SINCE_FIELD in node.extra_fields
@@ -789,7 +798,15 @@ def forget(unread_state: Dict[str, Any], live: Collection[str], store: KindStore
         kinds: object = entry.get(KINDS) if is_json_object(entry) else None
         for kind in sorted(kinds) if is_json_object(kinds) else ():
             _delete(store, file_name(key, str(kind)))
+        facets: object = entry.get(FACETS) if is_json_object(entry) else None
+        for facet in sorted(facets) if is_json_object(facets) else ():
+            _delete(store, facet_file(key, str(facet)))
     return gone
+
+
+def delete_kept(store: KindStore, name: str) -> None:
+    """Removes what is kept under ``name``; a failure leaves a file nobody uses."""
+    _delete(store, name)
 
 
 def _delete(store: KindStore, name: str) -> None:

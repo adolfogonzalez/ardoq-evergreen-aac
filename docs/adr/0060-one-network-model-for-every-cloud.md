@@ -385,3 +385,81 @@ unread for the Azure source, with a warning, whatever the flags. One without a
 type either holds every type the source holds for that run, and none of the
 network's references the source owns is removed in it, as what the read lacks
 may have stated any of them (ADR 0062).
+
+A component the aligner marked as an orphan and then spares, because its
+type is not read under its root this run, now keeps the day of its mark while
+it is spared. It goes on the first later run that lists its type whole under
+its root and still does not hold it, once the grace period since that day has
+passed, and its mark is cleared if that run holds it. It used to be spared
+with its mark dropped, so a region refused a type now and then started the
+grace period again after each refusal and its gone components were never
+removed. A run that does not list the type under the root still deletes
+nothing of it, in any environment: a marked component the primary
+environment no longer holds has no type to read there, so while any type
+is not listed whole where it may have stood it keeps its mark and its day
+the same way, and another environment that still holds it keeps it until a
+run that lists every such type. A source that returns no tree at all, as an
+account whose every region refuses the network listings and whose inventory
+is empty, is judged the same way: its components of a type it could not list
+are spared and keep their marks' days, and only those of a type it listed
+whole may be marked and deleted. One that returns no tree and names no type
+as unread, as a source decommissioned, still has every component taken for an
+orphan, which the breaker holds back for the operator. ADR 0064 found this
+with the sites of Azure Migrate.
+
+Ardoq deletes no component that holds one it keeps. A component of the
+source that the tree lacks and that holds a spared one, as a region's root
+or a cluster, is therefore kept with it: it is neither marked nor asked to
+go while anything under it is spared, and a mark it had keeps its day. That
+is judged component by component: of two of the source's components that
+share a name, one that holds a spared component and one that holds none,
+the name is marked, and once it is due Ardoq deletes the second and keeps
+the first. An orphan that is due is asked to go in every environment, and
+the client of each environment judges that environment's own components,
+deepest first, and names those it left because they hold a component that
+stays there: one marked later, one a person put under it in that
+environment alone, or one of the source's own that only that environment
+holds. Such a name keeps its mark and its day, is neither counted among the
+orphans deleted nor named among the types deleted, and goes on the first run
+after what it holds has gone; another source's component of a deleted name
+is not named among the types deleted either. The run's log line and the
+`aligner.orphans.left` event name each such orphan with the environments
+that left it, at most ten in the line, and count without naming those of a
+source whose names are hidden. A run whose source returned no tree has no
+tree to say so, and the run's state keeps, beside the marks, whether each
+source's last tree hid its names (`aligner_names_hidden`). Of a source whose
+last tree hid them, or of which the state records no tree, as a state saved
+before the record was kept, what is left is counted. Of one whose last tree
+showed them, it is counted when one of the source's components in the
+primary environment carries a person's key (ADR 0056), whichever of two
+namesakes carries it, and also once the primary environment no longer holds
+one of them, whose component it can then not judge: a name that cannot be
+judged is never given. A secondary
+environment that cannot be
+reached names nothing, and the catch-up of drift deletes there what it
+missed; what the catch-up must leave there, as it holds a component that
+stays, keeps that environment drifted after a full run, is said once a run
+for each workspace, only counted when one of them carries a person's key
+(ADR 0056), and is asked for again on each run until it goes. Before, a full run
+levelled the environment and nothing asked again, so such an orphan stayed
+there, unmarked and unreported. Before, the run asked for
+such an orphan, Ardoq kept it, and the run said it had deleted it, named its
+type among those deleted and began its grace period again; judged by name in
+the primary environment alone, a name carried twice kept the free component
+with the held one, and what only a secondary environment held was not seen.
+
+Marks are kept by name, and two limits follow from it. A component of a type
+a run could not read spares every component of its source by that name,
+whatever its type, until a run reads that type. And a component's ids
+differ from one environment to the next, so the primary environment cannot
+name to the others the components it judged; each judges its own by name
+and owner, and says by name what it left. A marked name the primary
+environment still bears as another source's component, or one made by hand,
+is taken as found there once the source's own is gone from it: its mark goes,
+and another environment that still holds the source's component of that name
+keeps it until the catch-up of drift, if it drifted, or a person removes it.
+
+A source that returns no tree records and reports
+each type it could not list as a source with a tree does, from the first
+such run, with nothing carried into the empty tree and no empty read kept as
+a type's last read.

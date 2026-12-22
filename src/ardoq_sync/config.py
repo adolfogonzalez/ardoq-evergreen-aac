@@ -153,6 +153,7 @@ class Config(metaclass=_SettingsFacade):
     CLOUD_NETWORK_REFERENCE_TYPE_ATTACHED_TO: ReferenceType
     CLOUD_NETWORK_REFERENCE_TYPE_ROUTES_THROUGH: ReferenceType
     CLOUD_NETWORK_REFERENCE_TYPE_GOVERNED_BY: ReferenceType
+    VMWARE_DEPENDENCY_REFERENCE_TYPE: Optional[ReferenceType]
 
     DBFS_BASE_PATH: str
     STATE_FILE: str
@@ -194,6 +195,8 @@ class Config(metaclass=_SettingsFacade):
     VMWARE_API_PASSWORD: Optional[str]
     VMWARE_API_TOKEN: Optional[str]
     VMWARE_ARDOQ_WORKSPACE_ID: Optional[str]
+    AZURE_MIGRATE_SUBSCRIPTION_ID: Optional[str]
+    AZURE_MIGRATE_RESOURCE_GROUP: Optional[str]
 
     SERVICENOW_INSTANCE_URL: Optional[str]
     SERVICENOW_CLIENT_ID: Optional[str]

@@ -120,11 +120,6 @@ FF_FEATURE_KUBERNETES_OPENSHIFT = "feature.kubernetes_openshift.enabled"
 # Red Hat's cluster manager, as a Red Hat service account, onto the clusters of
 # the Kubernetes source. Read only with the flag above also on (ADR 0063).
 FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER = "feature.openshift_cluster_manager.enabled"
-# A flag that does nothing unless another is on too: what it switches on is
-# read, written and wanted only with both.
-FLAG_NEEDS: Mapping[str, str] = {
-    FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER: FF_FEATURE_KUBERNETES_OPENSHIFT,
-}
 # Reads secure boot, virtual TPM, encryption, maintenance mode, host version and
 # vSAN from vCenter's Virtual Infrastructure JSON API (ADR 0053).
 FF_FEATURE_VMWARE_PLATFORM_PROPERTIES = "feature.vmware_platform_properties.enabled"
@@ -132,6 +127,18 @@ FF_FEATURE_VMWARE_PLATFORM_PROPERTIES = "feature.vmware_platform_properties.enab
 # streams, topics, queues, consumers and schemas, and what feeds and takes from
 # them. Metadata of the control plane only (ADR 0062).
 FF_FEATURE_MESSAGING_INTERNALS = "feature.messaging_internals.enabled"
+# Reads the VMware estate from Azure Migrate's discovery, alone or beside
+# vCenter: guests, software, SQL Server and web applications (ADR 0064).
+FF_FEATURE_VMWARE_AZURE_MIGRATE = "feature.vmware_azure_migrate.enabled"
+# With it, also asks Azure Migrate to export the dependencies between servers:
+# the one action on a source, beyond reading, the engine's Azure identity holds.
+FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES = "feature.vmware_azure_migrate_dependencies.enabled"
+# A flag that does nothing unless another is on too: what it switches on is
+# read, written and wanted only with both.
+FLAG_NEEDS: Mapping[str, str] = {
+    FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER: FF_FEATURE_KUBERNETES_OPENSHIFT,
+    FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES: FF_FEATURE_VMWARE_AZURE_MIGRATE,
+}
 # AI Control Tower tables and Bedrock types are read only when asked for: a table or
 # type the tenant lacks fails its whole source (ADR 0030).
 FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER = "feature.servicenow_ai_control_tower.enabled"

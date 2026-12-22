@@ -297,7 +297,10 @@ locals {
   # and rotation views (ADR 0033) and the data quality views over them, which hold
   # no payload; the exposure views, the facts and the vulnerability response rollup
   # (ADR 0032), and the cloud security findings views (ADR 0048), which say what
-  # is open on which resource, have groups of their own.
+  # is open on which resource, and the three VMware views (ADR 0064), which hold
+  # each machine's IP addresses, host name and vCenter, the software installed
+  # on it and the machines and addresses it calls, and so say what may be
+  # vulnerable where and how it is reached, have groups of their own.
   canonical_rotation_views = [
     "vw_fact_app_active_placement_current", "vw_fact_app_site_rotations_current",
     "vw_app_site_rotation_compliance",
@@ -318,6 +321,8 @@ locals {
     "vw_fact_entity_exposures_current", "vw_vr_exposure_current",
     "vw_security_findings_current", "vw_security_finding_counts_current",
     "vw_cloud_network_current",
+    "vw_vmware_machines_current",
+    "vw_vmware_installed_software_current", "vw_vmware_dependencies_current",
   ]
   # Product owners' Genie space reads exposures, so its groups are exposure readers.
   canonical_exposure_groups = distinct(concat(var.canonical_exposure_reader_groups, var.genie_product_owner_groups))

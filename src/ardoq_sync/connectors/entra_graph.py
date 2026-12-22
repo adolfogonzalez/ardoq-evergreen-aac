@@ -3,7 +3,8 @@ Entra ID source (ADR 0047).
 
 A Microsoft listing names its next page by a whole URL (``@odata.nextLink``, or
 ``nextLink`` on Resource Manager). The reader follows it only on the host it was
-given, never follows a redirect, and bounds the pages and the records it reads.
+given, and only under the path its caller keeps it within when it names one,
+never follows a redirect, and bounds the pages and the records it reads.
 A listing either comes back whole or fails; an optional listing may instead come
 back as None when the tenant's licence or the identity's consent does not cover
 it, which the caller reports as "Not reported".
@@ -11,12 +12,13 @@ it, which the caller reports as "Not reported".
 
 import logging
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set
+from urllib.parse import urlsplit
 
 import requests
 
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
-from ardoq_sync.utils.security import sanitize_for_log
+from ardoq_sync.utils.security import sanitize_for_log, send_repeated
 
 HTTP_TIMEOUT = 60
 MAX_PAGES = 2000
@@ -44,27 +46,49 @@ class PagedReader:
         log: logging.Logger,
         source: str = "EntraID",
         required: bool = True,
+        private_addresses: bool = False,
     ) -> None:
         """``required`` is whether the source cannot do without this host. A host
         that is not required reports "not offered" also when it refuses the
         identity itself (401), and its failed sign-in is a warning the caller may
-        take as "not reported"."""
+        take as "not reported".
+
+        ``private_addresses`` says the addresses read hold an identifier that
+        must reach no log line, as Resource Manager's hold a subscription ID. A
+        failure is then logged and raised by its kind alone, with no cause
+        chained to it, since a request exception's text holds the address; and a
+        ``GET`` is repeated here, on a session that must be built with
+        ``retries=0``, since urllib3 names the address before each retry of its
+        own."""
         self._session = session
         self._base_url = base_url.rstrip("/")
         self._token = token
         self._log = log
         self._source = source
         self._required = required
+        self._private = private_addresses
         self._not_offered = NOT_OFFERED if required else NOT_OFFERED | {401}
+        # The path every next page must stay under, or nothing for any path.
+        self._within = ""
+
+    def keep_next_pages_within(self, path: str) -> None:
+        """Has every next page a listing names refused unless its path is under
+        ``path``, whatever the case of its letters. The host alone does not
+        bound what the identity's token is sent to read: Resource Manager serves
+        every subscription from one."""
+        self._within = path.lower()
 
     def _bearer(self, what: str) -> str:
         try:
             token = self._token()
         except Exception as e:
-            self._failed(
-                "%s could not sign in to list %s: %s", self._source, what, sanitize_for_log(e)
-            )
-            raise SignInError(f"{self._source} could not sign in to list {what}.") from e
+            said = type(e).__name__ if self._private else sanitize_for_log(e)
+            self._failed("%s could not sign in to list %s: %s", self._source, what, said)
+            failure = SignInError(f"{self._source} could not sign in to list {what}.")
+            if self._private:
+                # The identity's own failure may name the tenant it signed in to.
+                raise failure from None
+            raise failure from e
         if not token:
             # A credential that answers with no token has not signed in either.
             self._failed("%s was given no token to list %s.", self._source, what)
@@ -91,7 +115,8 @@ class PagedReader:
         params: Optional[Mapping[str, str]],
         body: Optional[Dict[str, Any]],
     ) -> requests.Response:
-        try:
+
+        def send() -> requests.Response:
             return self._session.request(
                 method,
                 url,
@@ -101,9 +126,16 @@ class PagedReader:
                 timeout=HTTP_TIMEOUT,
                 allow_redirects=False,
             )
+
+        try:
+            return send_repeated(send) if self._private and method == "GET" else send()
         except requests.RequestException as e:
-            self._refused("%s %s listing failed: %s", self._source, what, sanitize_for_log(e))
-            raise APIError(f"{self._source} {what} listing failed: {sanitize_for_log(e)}") from e
+            said = type(e).__name__ if self._private else sanitize_for_log(e)
+            self._refused("%s %s listing failed: %s", self._source, what, said)
+            failure = APIError(f"{self._source} {what} listing failed: {said}")
+            if self._private:
+                raise failure from None
+            raise failure from e
 
     def _payload(self, response: requests.Response, what: str) -> Dict[str, Any]:
         if response.status_code != 200:
@@ -132,10 +164,21 @@ class PagedReader:
             return None
         if not isinstance(link, str) or not link.startswith(f"{self._base_url}/"):
             raise APIError(f"{self._source} {what} listing names a next page on another host.")
+        if self._within and not self._is_within(link):
+            raise APIError(f"{self._source} {what} listing names a next page outside its scope.")
         if link in seen:
             raise APIError(f"{self._source} {what} listing names the same page twice.")
         seen.add(link)
         return link
+
+    def _is_within(self, link: str) -> bool:
+        """Whether ``link`` is read under the path next pages are kept within. A
+        path with an escape, a backslash or a segment that begins with a dot is
+        not: what is sent may not be the path that was checked."""
+        path = urlsplit(link).path.lower()
+        if "%" in path or "\\" in path or "/." in path or "//" in path:
+            return False
+        return path.startswith(self._within)
 
     def _listing(
         self, path: str, params: Optional[Mapping[str, str]], what: str, optional: bool

@@ -348,15 +348,20 @@ def _servicenow_problems(parameters: PlatformParameters) -> List[str]:
 
 
 def _vmware_problems(parameters: PlatformParameters) -> List[str]:
-    """The VMware connector needs a session token, or a user and a password."""
+    """The VMware connector reads a vCenter, with a session token or a user and a
+    password, or Azure Migrate's discovery of the estate, or both (ADR 0064)."""
     if "vmware" not in parameters.sections:
         return []
+    vcenter = parameters.get((*_SOURCES, "vmware", "vcenterUrl"))
+    migrate = parameters.get((*_SOURCES, "vmware", "azureMigrateSubscriptionId"))
     token = parameters.get((*_SOURCES, "vmware", "apiToken"))
     user = parameters.get((*_SOURCES, "vmware", "apiUser"))
     password = parameters.get((*_SOURCES, "vmware", "apiPassword"))
+    if not vcenter and not migrate:
+        return ["sources.vmware needs vcenterUrl, azureMigrateSubscriptionId or both."]
     if bool(user) != bool(password):
         return ["sources.vmware.apiUser and sources.vmware.apiPassword must be given together."]
-    if not token and not user:
+    if vcenter and not token and not user:
         return ["sources.vmware needs apiToken, or apiUser and apiPassword."]
     return []
 

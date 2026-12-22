@@ -1664,7 +1664,8 @@ class ReferenceTest(RunsTest):
         once = unstated_description(written, "AWS", "2026-12-01")
         self.assertTrue(once.startswith("Peers With\nNot stated since 2026-12-01"))
         self.assertTrue(is_owned(once, "AWS"))
-        self.assertEqual(len(OWNED_REFERENCE_SETTINGS), 5)
+        # The network model's five, and VMware's dependencies (ADR 0064).
+        self.assertEqual(len(OWNED_REFERENCE_SETTINGS), 6)
 
     def test_no_more_than_the_run_s_bound_is_removed(self) -> None:
         self.run_once({EAST: with_peering(None)}, 0)

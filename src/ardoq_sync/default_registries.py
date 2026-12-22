@@ -40,6 +40,15 @@ from ardoq_sync.aws_iam_attributes import (
     AWS_RUNS_AS_FIELDS,
     PRODUCT_AWS_IDENTITY,
 )
+from ardoq_sync.azure_migrate_fields import (
+    AZURE_MIGRATE_DEPENDENCY_FIELDS,
+    AZURE_MIGRATE_OWN_FIELDS,
+    AZURE_MIGRATE_TYPE_NAMES,
+    AZURE_MIGRATE_TYPE_REGISTRY,
+    PRODUCT_AZURE_MIGRATE,
+    PRODUCT_AZURE_MIGRATE_DEPENDENCIES,
+    SHARED_PLATFORM_FIELDS,
+)
 from ardoq_sync.cmdb_first.attributes import (
     CMDB_FIRST_FIELDS,
     CMDB_STAMPED_ATTRIBUTES,
@@ -187,6 +196,8 @@ _CLOUDS: Dict[str, str] = {
     "VMware_VMwareVirtualMachine_2": INFRASTRUCTURE_CI,
     "VMware_VMwareDatastore": "Datastore",
     "VMware_VMwareNetwork": "Network",
+    # What Azure Migrate finds on a virtual machine (ADR 0064).
+    **AZURE_MIGRATE_TYPE_REGISTRY,
 }
 
 _ENGINEERING_AND_DATA: Dict[str, str] = {
@@ -645,6 +656,10 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     # What OpenShift adds to a cluster, and Red Hat's record of one (ADR 0063).
     PRODUCT_OPENSHIFT,
     PRODUCT_CLUSTER_MANAGER,
+    # And Azure Migrate's discovery of a VMware estate (ADR 0064).
+    PRODUCT_AZURE_MIGRATE,
+    # And the dependencies between its servers, which have a flag of their own.
+    PRODUCT_AZURE_MIGRATE_DEPENDENCIES,
 )
 
 _HAM_ATTRIBUTES: Dict[str, str] = {
@@ -765,6 +780,10 @@ PRODUCT_ATTRIBUTES: Mapping[str, Tuple[str, ...]] = {
         name: (OPENSHIFT_PRODUCT_FIELDS[field],)
         for name, field in OPENSHIFT_ATTRIBUTE_FIELDS.items()
     },
+    **{name: (PRODUCT_AZURE_MIGRATE,) for name in AZURE_MIGRATE_OWN_FIELDS},
+    **{name: (PRODUCT_AZURE_MIGRATE_DEPENDENCIES,) for name in AZURE_MIGRATE_DEPENDENCY_FIELDS},
+    # The three fields either VMware reading may write (ADR 0064).
+    **{name: (PRODUCT_VMWARE_PLATFORM, PRODUCT_AZURE_MIGRATE) for name in SHARED_PLATFORM_FIELDS},
 }
 # The component types only a product's records take.
 PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
@@ -790,6 +809,8 @@ PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
     PRODUCT_MESSAGING: MESSAGING_COMPONENT_TYPES,
     PRODUCT_OPENSHIFT: OPENSHIFT_TYPE_NAMES,
     PRODUCT_CLUSTER_MANAGER: (),
+    PRODUCT_AZURE_MIGRATE: AZURE_MIGRATE_TYPE_NAMES,
+    PRODUCT_AZURE_MIGRATE_DEPENDENCIES: (),
 }
 # The attributes only one source carries, where that source is switched on as a
 # product: with it off, no workspace needs their fields.
@@ -921,6 +942,8 @@ DEFAULT_ATTRIBUTE_REGISTRY: Dict[str, str] = {
     **VMWARE_PROPERTY_FIELDS,
     **ENTRIO_ATTRIBUTE_FIELDS,
     **MESSAGING_REGISTRY,
+    **AZURE_MIGRATE_OWN_FIELDS,
+    **AZURE_MIGRATE_DEPENDENCY_FIELDS,
 }
 
 # Source attributes that mean one thing under two names, so may share a field.

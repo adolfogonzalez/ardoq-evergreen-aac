@@ -39,6 +39,7 @@ from ardoq_sync.aws_iam_attributes import (
     AWS_IAM_TYPE_NAMES,
     AWS_RUNS_AS_FIELDS,
 )
+from ardoq_sync.azure_migrate_fields import AZURE_MIGRATE_TYPE_NAMES, SHARED_PLATFORM_FIELDS
 from ardoq_sync.canonical.survivorship import COST_CENTER_KEYS, TBM_CARRIERS, TBM_FIELDS
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import (
@@ -513,6 +514,7 @@ class DefaultTypeRegistryTest(unittest.TestCase):
                 # Names only; it imports nothing.
                 "ardoq_sync.vmware_property_fields",
                 "ardoq_sync.entrio_attributes",
+                "ardoq_sync.azure_migrate_fields",
             },
         )
 
@@ -805,6 +807,8 @@ class ServiceNowProductsTest(unittest.TestCase):
                 "messaging",
                 "openshift",
                 "openshift_cluster_manager",
+                "migrate",
+                "migrate_dependencies",
             },
         )
         shared: Set[str] = set()
@@ -818,7 +822,9 @@ class ServiceNowProductsTest(unittest.TestCase):
         # that switches an identity off.
         # Entra ID, Google Cloud (ADR 0055) and Oracle Cloud (ADR 0056) write it.
         both = set(SHARED_IDENTITY_FIELDS)
-        self.assertEqual(shared, {"end_of_extended_support_date", "lifecycle_posture", *both})
+        # And what vCenter and Azure Migrate both report of a machine is each one's (ADR 0064).
+        expected = {"end_of_extended_support_date", "lifecycle_posture", *both}
+        self.assertEqual(shared, expected | set(SHARED_PLATFORM_FIELDS))
         self.assertEqual(
             default_registries.PRODUCT_ATTRIBUTES["identity_enabled"],
             ("identity", "gcp_identity", "oci_identity"),
@@ -863,6 +869,7 @@ class ServiceNowProductsTest(unittest.TestCase):
                     # The four parts of a messaging service (ADR 0062).
                     *MESSAGING_COMPONENT_TYPES,
                     *OPENSHIFT_TYPE_NAMES,
+                    *AZURE_MIGRATE_TYPE_NAMES,
                 ]
             ),
         )

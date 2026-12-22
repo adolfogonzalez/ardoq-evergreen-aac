@@ -13,7 +13,7 @@ fails when this page is not what the map gives. To change where an element
 lives, edit the map, then run
 `python -m ardoq_sync.cmdb_first.page docs/cmdb_data_elements.md`.
 
-The map describes 79 data elements: 40 at home in the CMDB, 23 that only a connector reads, and 16 the sync works out from what it read.
+The map describes 82 data elements: 40 at home in the CMDB, 26 that only a connector reads, and 16 the sync works out from what it read.
 
 ## How to read the table
 
@@ -70,6 +70,9 @@ The map describes 79 data elements: 40 at home in the CMDB, 23 that only a conne
 | Interface protocol | Connector only | - | - | IBM_ACE, IBM_B2BI |
 | AI declarations | Connector only | - | - | ArchitectureAsCode |
 | VMware platform security | Connector only | - | - | VMware |
+| VMware guest inventory | Connector only | - | - | VMware |
+| VMware guest software and workloads | Connector only | - | - | VMware |
+| VMware server dependencies | Connector only | - | - | VMware |
 | Infrastructure as code | Connector only | - | - | TerraformCloud |
 | Kubernetes cluster footing | Connector only | - | - | Kubernetes |
 | OpenShift cluster | Connector only | - | - | Kubernetes |
@@ -152,6 +155,9 @@ The map describes 79 data elements: 40 at home in the CMDB, 23 that only a conne
 - **Interface protocol:** The protocol an integration flow or partner exchange uses.
 - **AI declarations:** What an architecture declares of an AI system's guardrails and oversight.
 - **VMware platform security:** What vCenter says of a virtual machine's secure boot, virtual TPM and encryption and of a host's maintenance mode, version and vSAN, and whether code manages a virtual machine.
+- **VMware guest inventory:** What Azure Migrate's discovery says of a virtual machine's guest: which reading found it, its vCenter, operating system and support, addresses, disks and adapters.
+- **VMware guest software and workloads:** What Azure Migrate's discovery finds on a virtual machine: how much software, the server products among it, and the SQL Server instances, databases and web applications.
+- **VMware server dependencies:** What Azure Migrate's dependency analysis says of a virtual machine: whether it was reported, how many machines it calls and how many call it, the ports and processes, the addresses outside the estate on either side, and the day they were read when a run could not read them and shows the last read.
 - **Infrastructure as code:** What HCP Terraform manages, and whether code manages a cloud resource.
 - **Kubernetes cluster footing:** What a Kubernetes cluster says of what it runs on, from its node listing: its version and flavour, node pools, kubelet versions, operating system images, architectures, instance types and cloud provider (ADR 0052).
 - **OpenShift cluster:** What an OpenShift cluster says of itself beyond the Kubernetes API: its version, channel and available updates, its platform and topologies, which cluster operators are degraded or unavailable, its machine sets and machine config pools, the registries its images may come from, and the managed service this run's cloud inventory shows it to be (ADR 0063). A field says Not reported where the cluster does not serve the API or the reader may not read it.

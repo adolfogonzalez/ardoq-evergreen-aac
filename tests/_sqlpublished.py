@@ -14,9 +14,11 @@ workload that moves to another site, stays a run and moves back, one that never
 moves, a CMDB item that becomes one entity with its cloud record, a record that
 goes stale, a catalogue source that empties, the security findings of four
 clouds, ServiceNow records stamped with the names of the name exchange
-(ADR 0059), and two AWS networks peered across environments, a subnet with
-its route table, rule set and private endpoint, a DNS zone and a workload as the
-network model stamps them (ADR 0060).
+(ADR 0059), two AWS networks peered across environments, a subnet with its
+route table, rule set and private endpoint, a DNS zone and a workload as the
+network model stamps them (ADR 0060), and a VMware estate as Azure Migrate
+discovered it, with its guests, their software and the dependencies between
+its servers (ADR 0064).
 
 Nothing here is a credential: the signing key is a constant of the tests.
 """
@@ -59,8 +61,10 @@ from test_canonical_security_findings_views import (
     read_tree,
 )
 from test_canonical_servicenow import cloud, snow
+from test_canonical_vmware_guest_views import with_export
 from test_sql_databricks_dialect import sample_envelopes
 
+from ardoq_sync import azure_migrate_fields as migrate_names
 from ardoq_sync.architecture import cloud_network_catalogue as network_names
 from ardoq_sync.architecture import scorecard_fields
 from ardoq_sync.canonical.identity_clustering import SINGLETON_RULE, Resolution
@@ -110,6 +114,9 @@ SITE_OF_RUN = (SITES[0], SITES[1], SITES[1], SITES[0])
 RUN_DAYS = (0, 1, 2, 9)
 
 
+# A server web-01 called when last read, which no export names any more.
+KEPT_CALL_RECORD = "vmware-vm-50063baa-aaaa-bbbb-cccc-c0ae87309b4f"
+KEPT_CALL_DAY = "2026-11-30"
 # A run the day before the first, of one record alone: the driver assigns nothing
 # in it, and every record keeps or mints its own ID.
 PRELUDE_DAY = -1
@@ -251,6 +258,33 @@ def networked() -> List[ResourceNode]:
     ]
 
 
+def vmware_with_a_kept_call() -> List[ResourceNode]:
+    """The VMware tree, in which web-01 also calls a server no export names any
+    more, kept as it was last read and counted with its calls: the one row of the
+    dependencies view whose ``last_read`` is not NULL."""
+    nodes = list(with_export())
+    for node in nodes:
+        if node.name == "web-01":
+            fields = node.extra_fields
+            fields[migrate_names.DEPENDENCIES_FIELD] = [
+                *fields[migrate_names.DEPENDENCIES_FIELD],
+                {
+                    "destination_record_id": KEPT_CALL_RECORD,
+                    "destination_name": "old-01",
+                    "destination_address": "10.0.0.12",
+                    "destination_ports": "8080",
+                    "source_processes": "w3wp.exe",
+                    "destination_processes": None,
+                    "observations": 2,
+                    migrate_names.DEPENDENCY_ROW_LAST_READ: KEPT_CALL_DAY,
+                },
+            ]
+            fields[migrate_names.DEPENDENCY_OUTBOUND_FIELD] = 2
+            fields[migrate_names.DEPENDENCY_TARGETS_FIELD] = "db-01: 1433, 1434; old-01: 8080"
+            fields[migrate_names.DEPENDENCY_PORTS_FIELD] = "443, 1433, 1434, 8080"
+    return nodes
+
+
 def noted(records: List[ResourceNode]) -> List[ResourceNode]:
     """``records``, the first with Entrio's note on its dates."""
     first = records[0]
@@ -358,6 +392,9 @@ def estate(step: int) -> Dict[str, List[object]]:
         ],
         "ArchitectureAsCode": [*ai["ArchitectureAsCode"], *patterned()],
         "Collibra": ai["Collibra"],
+        # Three machines Azure Migrate discovered, with what is installed on
+        # them and whom they call, as the VMware source hands them to the run.
+        "VMware": list(vmware_with_a_kept_call()),
     }
 
 

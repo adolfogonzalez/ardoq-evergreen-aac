@@ -18,6 +18,7 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Set, Tuple, cas
 from unittest.mock import MagicMock, patch
 
 import _seeded_connector_trees as seeded
+import test_canonical_vmware_guest_views as vmware_guests
 import test_connector_active_placement as placement
 import test_connector_aws_iam as aws_iam
 import test_connector_entra as entra
@@ -32,12 +33,17 @@ import test_messaging as messaging
 import test_openshift_cluster_manager as cluster_manager
 import test_openshift_links as openshift_links
 from _testsupport import FakeFlags, FakeResponse, make_node
+from test_azure_migrate_vmware import bindings_written, https
 from test_masked_client import DEV, MASKING_ON, PROD, ThreeEnvironments
 
+from ardoq_sync import azure_migrate_fields as migrate_fields
 from ardoq_sync import source_descriptors
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.aws import AWSConnector
 from ardoq_sync.connectors.azure import AzureConnector
+from ardoq_sync.connectors.azure_migrate_dependencies import (
+    _targets_text,  # pyright: ignore[reportPrivateUsage]
+)
 from ardoq_sync.connectors.gcp import GCPConnector
 from ardoq_sync.connectors.kubernetes import KubernetesConnector
 from ardoq_sync.connectors.kubernetes_clusters import parse_clusters
@@ -110,6 +116,13 @@ def vmware_placed() -> List[ResourceNode]:
 
 def vmware_estate() -> List[ResourceNode]:
     return vmware.connector(vmware.http_session()).fetch_resource_tree()
+
+
+def vmware_azure_migrate() -> List[ResourceNode]:
+    """The VMware estate as Azure Migrate discovered it, with its guests, a SQL
+    Server instance and database, a web application and the dependencies
+    between its servers, as a run with both of their flags on reads it (ADR 0064)."""
+    return vmware_guests.with_export()
 
 
 def ace() -> List[ResourceNode]:
@@ -473,9 +486,82 @@ def described(nodes: List[ResourceNode]) -> List[ResourceNode]:
     return nodes
 
 
+# What a masked environment is sent of the VMware estate Azure Migrate
+# discovered: an operating system, its support, SQL Server's edition and
+# version, a database, a web application and its framework, the ports and the
+# processes of a dependency read as they are; a host name, an address, a
+# vCenter, a web server, the host a web site is bound to and the servers a
+# machine calls do not.
+VMWARE_MIGRATE_VALUES: Tuple[Tuple[str, ...], Tuple[str, ...]] = (
+    (
+        "Windows Server 2019 Standard 10.0.17763",
+        "2029-01-09",
+        "Standard Edition",
+        "15.0.2000.5",
+        "Orders",
+        "Default Web Site",
+        ".NET 4.8",
+        ": 1433, 1434",
+        "443, 1433, 1434",
+        "backup.exe, w3wp.exe",
+    ),
+    (
+        "web-01.corp.example.com",
+        "10.0.0.5",
+        "203.0.113.7",
+        "198.51.100.4",
+        "vcenter.example.com",
+        "web-01",
+        "db-01",
+        "MSSQLSERVER",
+        "https://shop:443",
+    ),
+)
+# Fields of the same estate sent to a masked environment exactly as written:
+# their words are a fixed vocabulary, not names.
+VMWARE_MIGRATE_AS_WRITTEN: Tuple[Tuple[str, str], ...] = (
+    (migrate_fields.TOOLS_STATUS_FIELD, "OK"),
+    (migrate_fields.SQL_HIGH_AVAILABILITY_FIELD, "Disabled"),
+)
+
+
+# What Azure Migrate left unsaid of the estate: a guest whose dependencies
+# were not exported, by the source's word for no value, a guest's support
+# that Azure Migrate itself calls unknown, and a SQL Server instance whose
+# support and high availability it did not report. Each field is sent to a
+# masked environment as written.
+VMWARE_MIGRATE_UNSAID: Tuple[Tuple[str, str], ...] = (
+    (migrate_fields.DEPENDENCY_STATUS_FIELD, migrate_fields.NOT_REPORTED),
+    (migrate_fields.OS_SUPPORT_STATUS_FIELD, migrate_fields.SUPPORT_UNKNOWN),
+    (migrate_fields.SQL_SUPPORT_STATUS_FIELD, migrate_fields.NOT_REPORTED),
+    (migrate_fields.SQL_HIGH_AVAILABILITY_FIELD, migrate_fields.NOT_REPORTED),
+)
+# Each source attribute of the estate by the Ardoq field it is sent as.
+VMWARE_MIGRATE_FIELDS: Mapping[str, str] = {
+    **migrate_fields.AZURE_MIGRATE_OWN_FIELDS,
+    **migrate_fields.AZURE_MIGRATE_DEPENDENCY_FIELDS,
+}
+
+
+def vmware_unsaid() -> List[ResourceNode]:
+    nodes = vmware_azure_migrate()
+    for node in nodes:
+        if node.resource_type == "VMwareVirtualMachine":
+            node.extra_fields[migrate_fields.OS_SUPPORT_STATUS_FIELD] = (
+                migrate_fields.SUPPORT_UNKNOWN
+            )
+        elif node.resource_type == "VMwareSqlServerInstance":
+            node.extra_fields[migrate_fields.SQL_SUPPORT_STATUS_FIELD] = migrate_fields.NOT_REPORTED
+            node.extra_fields[migrate_fields.SQL_HIGH_AVAILABILITY_FIELD] = (
+                migrate_fields.NOT_REPORTED
+            )
+    return nodes
+
+
 TREES: Mapping[str, Callable[[], List[ResourceNode]]] = {
     "VMware placement": vmware_placed,
     "VMware estate": vmware_estate,
+    "VMware Azure Migrate": vmware_azure_migrate,
     "IBM ACE": ace,
     "Ansible": ansible,
     "Entra ID": entra_directory,
@@ -509,7 +595,7 @@ CASES: Mapping[str, Tuple[str, ...]] = {
     "AWS": ("AWS resources", "AWS messaging"),
     "GCP": ("Google Cloud resources", "Google Cloud exposure", "Google Cloud messaging"),
     "OCI": ("Oracle Cloud resources", "Oracle Cloud messaging"),
-    "VMware": ("VMware placement", "VMware estate"),
+    "VMware": ("VMware placement", "VMware estate", "VMware Azure Migrate"),
     "GitHub": ("GitHub",),
     "Collibra": ("Collibra",),
     "IriusRisk": ("IriusRisk",),
@@ -871,6 +957,132 @@ class TestWhatEachConnectorBuilds(ThreeEnvironments):
         self.assertRegex(sent[DEV], f'"name": "{masked}/[^"]+/web [(]Route[)]"')
         self.assertNotIn("unknown/", sent[DEV])
         self.assertIn('"name": "unknown/shop/web (Route)"', sent[PROD])
+
+    def test_a_discovered_server_is_sent_its_guest_and_not_its_hosts(self) -> None:
+        readable, hidden = VMWARE_MIGRATE_VALUES
+        sent = self.pushed(230, vmware_azure_migrate())
+        for value in readable:
+            with self.subTest(readable=value):
+                self.assertIn(value, sent[DEV])
+        for value in hidden:
+            with self.subTest(hidden=value):
+                self.assertNotIn(value, sent[DEV])
+                self.assertIn(value, sent[PROD])
+        known = load_classification()
+        for attribute, value in VMWARE_MIGRATE_AS_WRITTEN:
+            with self.subTest(as_written=attribute):
+                self.assertEqual(known.attribute_kind(attribute), KIND_PLAIN)
+                self.assertIn(f'"{VMWARE_MIGRATE_FIELDS[attribute]}": "{value}"', sent[DEV])
+
+    def test_a_web_site_keeps_how_it_is_reached_and_loses_the_host_it_answers_for(self) -> None:
+        # A host name is a value masking hides, the host of one label free text
+        # keeps among them; the scheme, the port and a site that answers on
+        # every host name stay readable.
+        nodes = vmware_azure_migrate()
+        site = next(node for node in nodes if node.resource_type == "VMwareWebApplication")
+        site.extra_fields[migrate_fields.WEB_BINDINGS_FIELD] = (
+            "https://shop:443, http://203.0.113.9:80, http://*:8080, https://[2001:db8::7]:443"
+        )
+        sent = self.pushed(233, nodes)
+        masker = self.pseudonyms[DEV]
+        self.assertEqual(
+            load_classification().attribute_kind(migrate_fields.WEB_BINDINGS_FIELD), "url_list"
+        )
+        shown = ", ".join(
+            (
+                f"https://{masker.name('shop')}:443",
+                f"http://{masker.address('203.0.113.9')}:80",
+                "http://*:8080",
+                f"https://[{masker.address('2001:db8::7')}]:443",
+            )
+        )
+        self.assertIn(f'"VMware_Web_Bindings": "{shown}"', sent[DEV])
+        self.assertIn(
+            f'"VMware_Web_Bindings": "{site.extra_fields[migrate_fields.WEB_BINDINGS_FIELD]}"',
+            sent[PROD],
+        )
+        for host in ("shop:", "203.0.113.9", "2001:db8::7"):
+            with self.subTest(host=host):
+                self.assertNotIn(host, sent[DEV])
+
+    def sent_bindings(self, run: int, written: str) -> Dict[int, str]:
+        """What each environment is sent of a web site whose bindings the
+        VMware source wrote as ``written``."""
+        nodes = vmware_azure_migrate()
+        site = next(node for node in nodes if node.resource_type == "VMwareWebApplication")
+        site.extra_fields[migrate_fields.WEB_BINDINGS_FIELD] = written
+        return self.pushed(run, nodes)
+
+    def test_a_site_with_more_bindings_than_it_lists_sends_none_of_their_hosts(self) -> None:
+        # The count of the bindings left out follows the last one listed: read
+        # as a part of it, that binding was no URL, and free text keeps a host
+        # of one label.
+        hosts = [f"shop{number:02d}" for number in range(1, 12)]
+        written = bindings_written(*(https(host) for host in hosts))
+        self.assertTrue(written.endswith("https://shop10:443 ... and 1 more"), written)
+        sent = self.sent_bindings(235, written)
+        masker = self.pseudonyms[DEV]
+        shown = ", ".join(f"https://{masker.name(host)}:443" for host in hosts[:10])
+        self.assertIn(f'"VMware_Web_Bindings": "{shown} ... and 1 more"', sent[DEV])
+        self.assertIn(f'"VMware_Web_Bindings": "{written}"', sent[PROD])
+        for host in hosts:
+            with self.subTest(host=host):
+                self.assertNotIn(host, sent[DEV])
+
+    def test_a_site_whose_bindings_fill_their_text_sends_no_part_of_a_host(self) -> None:
+        hosts = [f"storefront-{number:02d}-" + "segment-" * 14 + "x" for number in range(1, 7)]
+        written = bindings_written(*(https(host) for host in hosts))
+        self.assertTrue(written.endswith(f"https://{hosts[2]}:443 ... and 3 more"), written)
+        sent = self.sent_bindings(236, written)
+        masker = self.pseudonyms[DEV]
+        shown = ", ".join(f"https://{masker.name(host)}:443" for host in hosts[:3])
+        self.assertIn(f'"VMware_Web_Bindings": "{shown} ... and 3 more"', sent[DEV])
+        for fragment in ("storefront", "segment-"):
+            with self.subTest(fragment=fragment):
+                self.assertNotIn(fragment, sent[DEV])
+
+    def test_a_machine_that_calls_more_than_its_text_can_hold_sends_no_part_of_a_name(self) -> None:
+        # The text of the machines one calls is bounded. Cut inside a name, it
+        # would send its first letters: masking replaces a name only whole.
+        nodes = vmware_azure_migrate()
+        caller = next(node for node in nodes if node.name == "web-01")
+        called = [f"payments-api-server-prod-{number:04d}" for number in range(1, 26)]
+        for name in called:
+            nodes.append(
+                make_node(
+                    f"vm-{name}",
+                    name,
+                    depth=caller.depth,
+                    source=caller.source,
+                    parent_id=caller.parent_id,
+                    resource_type=caller.resource_type,
+                )
+            )
+        targets = _targets_text([f"{name}: 443, 8443, 9443" for name in called])
+        caller.extra_fields[migrate_fields.DEPENDENCY_TARGETS_FIELD] = targets
+        sent = self.pushed(234, nodes)
+        self.assertIn("payments-api-server-prod-0001", sent[PROD])
+        for fragment in ("payments-api", "server-prod", "prod-00"):
+            with self.subTest(fragment=fragment):
+                self.assertNotIn(fragment, sent[DEV])
+        # Each machine left out is counted, the ten over the bound among them.
+        self.assertRegex(
+            targets,
+            r"; payments-api-server-prod-[0-9]{4}: 443, 8443, 9443"
+            r" [.][.][.] and (1[5-9]|2[0-4]) more$",
+        )
+
+    def test_what_azure_migrate_left_unsaid_is_sent_as_it_is_written(self) -> None:
+        # Each field is plain: a reclassified one would be sent another way.
+        known = load_classification()
+        sent = self.pushed(232, vmware_unsaid())
+        for attribute, word in VMWARE_MIGRATE_UNSAID:
+            field = VMWARE_MIGRATE_FIELDS[attribute]
+            with self.subTest(field=field):
+                self.assertEqual(known.attribute_kind(attribute), KIND_PLAIN)
+                self.assertTrue(is_placeholder(word), word)
+                self.assertIn(f'"{field}": "{word}"', sent[DEV])
+                self.assertIn(f'"{field}": "{word}"', sent[PROD])
 
     def test_no_plain_column_of_a_masked_view_holds_what_a_tree_holds(self) -> None:
         # A masked reader is served a view's plain columns as they are, from

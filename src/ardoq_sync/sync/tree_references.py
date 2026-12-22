@@ -38,6 +38,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Protocol, Sequence, Set, Tuple
 
 from ardoq_sync.architecture.cloud_network_catalogue import NETWORK_REFERENCE_SETTINGS
+from ardoq_sync.azure_migrate_fields import DEPENDENCY_REFERENCE_SETTING
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.setting_parsers import ReferenceType
 from ardoq_sync.sync.unread_kinds import is_carried
@@ -48,10 +49,13 @@ MAX_TREE_REFERENCE_DELETIONS = 1000
 
 # The settings that hold a reference type some source owns inside its own
 # tree, each with the names of the sources that may own it. The network
-# model's five, of the four clouds (ADR 0060); another source adds its own.
+# model's five, of the four clouds (ADR 0060), and the dependencies between
+# VMware servers that Azure Migrate exports (ADR 0064); another source adds
+# its own.
 NETWORK_SOURCES: Tuple[str, ...] = ("AWS", "Azure", "GCP", "OCI")
 OWNED_REFERENCE_SETTINGS: Mapping[str, Tuple[str, ...]] = {
-    setting: NETWORK_SOURCES for setting in NETWORK_REFERENCE_SETTINGS.values()
+    **{setting: NETWORK_SOURCES for setting in NETWORK_REFERENCE_SETTINGS.values()},
+    DEPENDENCY_REFERENCE_SETTING: ("VMware",),
 }
 
 _UNSTATED_START = "Not stated since "

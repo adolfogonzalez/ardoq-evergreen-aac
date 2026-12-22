@@ -37,6 +37,7 @@ from ardoq_sync.security_findings.catalog import findings_owner
 from ardoq_sync.sync.aligner import ModelAligner
 from ardoq_sync.sync.aws_iam_links import AWS_IAM_SOURCE, AwsIamLinks, stamp_role_resources
 from ardoq_sync.sync.canonical_handoff import release, spill_finops
+from ardoq_sync.sync.carried_facets import carry_facets, drop_markers, facets_of
 from ardoq_sync.sync.cmdb_first import (
     DISCOVERY_SOURCES,
     CmdbRecords,
@@ -179,7 +180,7 @@ class TreeSyncRunner:
 
     def push_model_trees(self) -> None:
         """Builds and pushes the hierarchical model tree for every capable connector."""
-        aligner = ModelAligner(self._state.ardoq)
+        aligner = ModelAligner(self._state.ardoq, self._state.names_hidden)
         self._state.threat_matches = {}
         self._state.threat_unread = {}
         self._state.node_quality = {}
@@ -276,6 +277,10 @@ class TreeSyncRunner:
                 # (unread_kinds.py). Not for a read a breaker holds back.
                 if nodes and connector.source_name not in self._state.lifecycle.tripped_sources:
                     nodes.extend(self._carry_unread(connector, nodes))
+                else:
+                    # Nothing is carried, and the source's marks of what it
+                    # could not read are still the run's alone.
+                    drop_markers(nodes, facets_of(getattr(connector, "carried_facets", ())))
             except Exception as e:
                 self._state.record_push_failure([connector.source_name], tree=True)
                 self._state.log.error(
@@ -1098,9 +1103,10 @@ class TreeSyncRunner:
         source = connector.source_name
         optional = kinds_of(getattr(connector, "optional_resource_types", ()))
         unread, _ = self._gaps.stated(connector)
+        facets = facets_of(getattr(connector, "carried_facets", ()))
         key = f"{connector.get_ardoq_workspace_id()}|{source}"
         store = self._state.store
-        if not optional and not unread:
+        if not optional and not unread and not facets:
             if key in self._state.unread_kinds:
                 # This source's alone: the other sources' kinds and files stay.
                 others = set(self._state.unread_kinds) - {key}
@@ -1110,6 +1116,26 @@ class TreeSyncRunner:
         entry: Dict[str, Any] = held if is_json_object(held) else {}
         self._state.unread_kinds[key] = entry
         now = utc_now()
+        # A part of a listed component that was not read is shown as last read,
+        # in Ardoq's fields and in the read model, which holds only what a run
+        # hands it.
+        shown, unkept_facets = carry_facets(
+            entry, key, nodes, facets, now.date().isoformat(), store, unread
+        )
+        for facet in sorted(name for name, count in shown.items() if count):
+            self._state.log.warning(
+                "[%s] The %s of %d component(s) were not read this run and are shown as last read.",
+                source,
+                facet,
+                shown[facet],
+            )
+        if unkept_facets:
+            self._state.log.error(
+                "[%s] What was read of %d part(s) of its components could not be kept; a run "
+                "that cannot read one of them will show it empty.",
+                source,
+                len(unkept_facets),
+            )
         hidden = bool(hides_names(nodes))
         gone = self._gaps.place(connector, nodes, entry)
         fold = folds_case(connector)
@@ -1137,8 +1163,9 @@ class TreeSyncRunner:
         source = connector.source_name
         optional = kinds_of(getattr(connector, "optional_resource_types", ()))
         unread, _ = self._gaps.stated(connector)
+        facets = facets_of(getattr(connector, "carried_facets", ()))
         key = f"{connector.get_ardoq_workspace_id()}|{source}"
-        if not optional and not unread:
+        if not optional and not unread and not facets:
             if key in self._state.unread_kinds:
                 # This source's alone: the other sources' kinds and files stay.
                 others = set(self._state.unread_kinds) - {key}
@@ -1273,6 +1300,8 @@ class TreeSyncRunner:
             updated = aligner.align_workspace(
                 workspace_id, nodes, source, marks, utc_now(), also_owned, replaced, unread_types
             )
+        if aligner.last_names_hidden is not None:
+            self._state.names_hidden[key] = aligner.last_names_hidden
         if marks is not None and self._state.orphan_marks is not None and updated is not None:
             if updated:
                 self._state.orphan_marks[key] = updated

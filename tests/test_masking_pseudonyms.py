@@ -8,6 +8,7 @@ import time
 import unittest
 from typing import Any, List, Tuple
 
+from ardoq_sync.masking.classification import name_values
 from ardoq_sync.masking.names import PLACEHOLDERS
 from ardoq_sync.masking.pseudonyms import (
     EMAIL_DOMAIN,
@@ -17,6 +18,7 @@ from ardoq_sync.masking.pseudonyms import (
     checked_key,
     split_values,
 )
+from ardoq_sync.utils.bounded_lists import more
 from ardoq_sync.utils.exceptions import ConfigurationError
 
 KEY_HEX = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
@@ -406,6 +408,126 @@ class PseudonymTest(unittest.TestCase):
 
     def test_any_other_value_is_masked_as_a_name(self) -> None:
         self.assertTrue(self.masker.value("name", (1, 2).__class__).startswith(NAME_PREFIX))
+
+
+class UrlTest(unittest.TestCase):
+    """A URL, such as a web site's binding, loses its host and keeps how the
+    site is reached."""
+
+    def setUp(self) -> None:
+        self.masker = Pseudonymizer(KEY)
+
+    def test_a_host_of_one_label_is_masked_as_a_name(self) -> None:
+        # Free text keeps a host of one label: it has no shape to find it by.
+        self.assertEqual(self.masker.text("https://shop:8080"), "https://shop:8080")
+        self.assertEqual(
+            self.masker.value("url", "https://shop:8080"),
+            f"https://{self.masker.name('shop')}:8080",
+        )
+        self.assertEqual(
+            self.masker.value("url", "http://intranet.corp.example.com"),
+            f"http://{self.masker.name('intranet.corp.example.com')}",
+        )
+
+    def test_a_host_that_is_an_address_is_masked_as_an_address(self) -> None:
+        self.assertEqual(
+            self.masker.value("url", "http://203.0.113.7:80"),
+            f"http://{self.masker.address('203.0.113.7')}:80",
+        )
+        self.assertEqual(
+            self.masker.value("url", "https://[2001:db8::5]:443"),
+            f"https://[{self.masker.address('2001:db8::5')}]:443",
+        )
+
+    def test_what_names_no_machine_stays(self) -> None:
+        for value in ("http://*:80", "https://:443", "http://Unknown:80", "http://0.0.0.0:80"):
+            with self.subTest(value=value):
+                self.assertEqual(self.masker.value("url", value), value)
+
+    def test_a_user_a_port_that_is_no_number_and_a_path_lose_what_they_name(self) -> None:
+        masked = self.masker.value("url", "https://alice:secret@shop:x1/to?mail=bob@corp.example")
+        self.assertEqual(
+            masked,
+            f"https://{self.masker.name('alice:secret')}@{self.masker.name('shop')}:"
+            f"{self.masker.name('x1')}/to?mail={self.masker.email('bob@corp.example')}",
+        )
+        for value in ("alice", "secret", "shop", "x1", "bob@"):
+            with self.subTest(value=value):
+                self.assertNotIn(value, masked)
+
+    def test_text_that_is_no_url_is_masked_as_free_text(self) -> None:
+        self.assertEqual(
+            self.masker.value("url", "shop at 10.1.2.3"), self.masker.text("shop at 10.1.2.3")
+        )
+
+    def test_a_list_of_bindings_is_masked_binding_by_binding(self) -> None:
+        self.assertEqual(
+            self.masker.value("url_list", "https://shop:443, http://*:80; http://10.0.0.5:80"),
+            ", ".join(
+                (
+                    f"https://{self.masker.name('shop')}:443",
+                    "http://*:80",
+                    f"http://{self.masker.address('10.0.0.5')}:80",
+                )
+            ),
+        )
+
+
+class CountedListTest(unittest.TestCase):
+    """A list cut short ends with a count of what it left out
+    (``bounded_lists``): after its last entry in a text, or as the last
+    element of an array. The count is no entry: every list kind masks the
+    entries before it, the last one whole, and keeps the count."""
+
+    ENTRIES = {
+        "name_list": ("alice", "shop10"),
+        "email_list": ("alice@corp.example", "bob@corp.example"),
+        "id_list": ("123456789012", "0a1b2c3d-1111-2222-3333-444455556666"),
+        "ip_list": ("10.1.2.3", "203.0.113.9"),
+        "url_list": ("https://shop09:443", "https://shop10:443"),
+    }
+
+    def setUp(self) -> None:
+        self.masker = Pseudonymizer(KEY)
+
+    def masked(self, kind: str, entries: Tuple[str, ...]) -> List[str]:
+        single = kind.removesuffix("_list")
+        return [self.masker.value(single, entry) for entry in entries]
+
+    def test_every_list_kind_masks_its_last_entry_whole_and_keeps_the_count(self) -> None:
+        self.assertEqual(set(self.ENTRIES), {kind for kind in KINDS if kind.endswith("_list")})
+        for kind, entries in self.ENTRIES.items():
+            with self.subTest(kind=kind):
+                masked = self.masker.value(kind, f"{', '.join(entries)} {more(3)}")
+                self.assertEqual(masked, f"{', '.join(self.masked(kind, entries))} {more(3)}")
+                for entry in entries:
+                    self.assertNotIn(entry, masked)
+
+    def test_a_count_that_ends_an_array_is_kept_for_every_kind(self) -> None:
+        for kind, entries in self.ENTRIES.items():
+            with self.subTest(kind=kind):
+                self.assertEqual(
+                    self.masker.value(kind, [*entries, more(5)]),
+                    [*self.masked(kind, entries), more(5)],
+                )
+        for kind in KINDS:
+            with self.subTest(kind=kind):
+                self.assertEqual(self.masker.value(kind, more(5)), more(5))
+
+    def test_what_is_no_count_is_masked_as_an_entry(self) -> None:
+        for value in (
+            "shop10...and 2 more",
+            "shop10 ... and 1234567890 more",
+            "shop10 ... and x more",
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(self.masker.value("name_list", value), self.masker.name(value))
+
+    def test_a_count_is_no_name_a_tree_holds(self) -> None:
+        self.assertEqual(split_values(f"alice, bob {more(3)}"), ("alice", "bob"))
+        self.assertEqual(split_values(more(3)), ())
+        self.assertEqual(split_values(""), ("",))
+        self.assertEqual(name_values(["alice", "bob", more(3)], self.masker), ["alice", "bob"])
 
 
 if __name__ == "__main__":

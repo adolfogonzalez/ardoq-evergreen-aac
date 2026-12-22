@@ -14,30 +14,66 @@ carry the capabilities their documents show in use (ADR 0039).
 
 Behind a flag, what vCenter's other API says of secure boot, virtual TPM,
 encryption, maintenance mode, host version and vSAN is added (ADR 0053).
+
+Behind another, the estate is read from Azure Migrate's discovery, alone or
+beside vCenter. With that flag on a virtual machine is keyed by its instance
+UUID, which both report, so a machine of one vCenter is one component whichever
+read it; with it off the source is what it was (ADR 0064).
 """
 
 import concurrent.futures
+import dataclasses
 import logging
 import re
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple
 from urllib.parse import quote
 
 import requests
 from requests.auth import HTTPBasicAuth
 
+from ardoq_sync import azure_migrate_fields as names
 from ardoq_sync.architecture.product_capabilities import CAPABILITIES_FIELD
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import active_placement
+from ardoq_sync.connectors.azure_migrate_dependencies import (
+    MAX_EXPORT_BYTES,
+    DependencyExporter,
+    DependencyReport,
+    dependency_facet,
+    mark_unread,
+)
+from ardoq_sync.connectors.azure_migrate_reader import (
+    ARM_BASE_URL,
+    AzureMigrateReader,
+    Discovery,
+)
+from ardoq_sync.connectors.azure_migrate_reader import SOURCE as AZURE_MIGRATE
+from ardoq_sync.connectors.azure_migrate_vmware import (
+    SQL_DATABASE,
+    WORKLOAD_TYPES,
+    Merged,
+    instance_key,
+    merge,
+    workload_node,
+)
 from ardoq_sync.connectors.base import SourceConnector
-from ardoq_sync.connectors.vmware_properties import VSpherePropertyReader, stamp_properties
+from ardoq_sync.connectors.entra_graph import PagedReader
+from ardoq_sync.connectors.vmware_properties import (
+    VSpherePropertyReader,
+    read_instance_uuid,
+    stamp_properties,
+)
 from ardoq_sync.connectors.vmware_tags import TaggingDenied, VSphereTagReader
 from ardoq_sync.engine_settings import EngineSettings
-from ardoq_sync.models import ResourceNode
+from ardoq_sync.models import ResourceNode, qualify_duplicate_names
+from ardoq_sync.setting_parsers import ReferenceType
 from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields
 from ardoq_sync.utils.exceptions import APIError, IntegrationError
 from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_VMWARE,
     FF_FEATURE_TERRAFORM_STATE_LINKS,
+    FF_FEATURE_VMWARE_AZURE_MIGRATE,
+    FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES,
     FF_FEATURE_VMWARE_PLATFORM_PROPERTIES,
 )
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
@@ -80,6 +116,30 @@ RESOURCE_TYPES: Mapping[str, str] = {
     NETWORK: "VMwareNetwork",
 }
 STANDALONE_TYPE = "VMwareStandaloneGroup"
+# The kinds vCenter reads and Azure Migrate draws for another vCenter too.
+_SHARED_KINDS: FrozenSet[str] = frozenset(
+    {
+        RESOURCE_TYPES[DATACENTER],
+        RESOURCE_TYPES[HOST],
+        RESOURCE_TYPES[VM],
+        RESOURCE_TYPES[DATASTORE],
+        RESOURCE_TYPES[NETWORK],
+        STANDALONE_TYPE,
+    }
+)
+# No node's id: it names a kind as not read under every root a run does not
+# draw, when no root it draws is to hold the kind (sync/unread_kinds.py,
+# ``in_scope``). A datacenter Azure Migrate alone drew for another vCenter is
+# then spared while it cannot be read.
+UNREAD_ELSEWHERE = "vmware-azure-migrate-not-read"
+# The kinds only Azure Migrate reads.
+_WORKLOAD_KINDS = frozenset(
+    {
+        names.SQL_INSTANCE_TYPE,
+        names.SQL_DATABASE_TYPE,
+        names.WEB_APPLICATION_TYPE,
+    }
+)
 NODE_PREFIXES: Mapping[str, str] = {
     DATACENTER: "vmware-dc-",
     CLUSTER: "vmware-cluster-",
@@ -100,6 +160,15 @@ def standalone_id(datacenter_id: str) -> str:
     return f"{node_id(DATACENTER, datacenter_id)}-standalone"
 
 
+def _roots(records: Sequence[Mapping[str, Any]]) -> FrozenSet[str]:
+    """The ids of the datacenters' nodes, the roots of the tree ``records`` draw."""
+    return frozenset(
+        node_id(DATACENTER, str(record.get("key") or record["id"]))
+        for record in records
+        if record.get("kind") == DATACENTER and record.get("id")
+    )
+
+
 class VMwareConnector(SourceConnector):
     """Connector for VMware vSphere through the vCenter REST API."""
 
@@ -115,9 +184,46 @@ class VMwareConnector(SourceConnector):
         credentials: Optional[Tuple[str, str]] = None,
         flags: Any = None,
         settings: Optional[EngineSettings] = None,
+        migrate: Optional[AzureMigrateReader] = None,
+        by_instance_uuid: Optional[bool] = None,
     ) -> None:
+        """``by_instance_uuid`` is whether a virtual machine is keyed by its
+        instance UUID, which Azure Migrate reports too, and not by vCenter's own
+        ID: only with Azure Migrate's flag on, whether or not its reader could
+        be built, so that a source that reads vCenter alone is what it was."""
         super().__init__(source_name=SOURCE_NAME, flags=flags, session=session, settings=settings)
+        # Empty when no vCenter is read and Azure Migrate alone is the inventory.
         self.base_url = base_url.rstrip("/")
+        self._migrate = migrate
+        self._by_instance = migrate is not None if by_instance_uuid is None else by_instance_uuid
+        # What this read's exports of dependencies said whole: which machines'
+        # were not read, and whether every dependency that was read is drawn.
+        self.last_dependencies = DependencyReport()
+        # vCenter's own instance UUID, read with its inventory when Azure
+        # Migrate's discovery is read beside it; None when it reported none.
+        self._vcenter_uuid: Optional[str] = None
+        if migrate is not None:
+            # A listing of Azure Migrate that is refused, fails or is cut says
+            # nothing of what Ardoq holds of its kinds: the run keeps the last
+            # read of each (sync/unread_kinds.py). Only of the kinds Azure
+            # Migrate alone reads: a kind is held unread whole, and one vCenter
+            # reads too would keep what vCenter itself found gone. Alone, the
+            # datastores are Azure Migrate's as well.
+            self.optional_resource_types = (
+                _WORKLOAD_KINDS if self.base_url else _WORKLOAD_KINDS | {RESOURCE_TYPES[DATASTORE]}
+            )
+        if migrate is not None and migrate.exports_dependencies:
+            # An export that was not read shows what the last one that was read
+            # said, with its day, in Ardoq's fields and in the read model
+            # (sync/carried_facets.py).
+            self.carried_facets = (
+                dependency_facet(
+                    RESOURCE_TYPES[VM],
+                    NODE_PREFIXES[VM],
+                    self._dependency_type(),
+                    RESOURCE_TYPES[DATACENTER],
+                ),
+            )
         self._token = token
         self._credentials = credentials
         # A session this connector opened, and must close.
@@ -132,6 +238,11 @@ class VMwareConnector(SourceConnector):
     def _http_session(self) -> Any:
         return self._sessions.get()
 
+    def _dependency_type(self) -> ReferenceType:
+        """The type of the reference from a machine to each machine it calls."""
+        held = self.settings.vmware_dependency_reference_type
+        return names.DEPENDENCY_REFERENCE_NAME if held is None else held
+
     def _close_worker_sessions(self) -> None:
         self._sessions.close()
 
@@ -143,14 +254,35 @@ class VMwareConnector(SourceConnector):
         log = logging.getLogger(f"{__name__}.VMwareConnector")
         if not flags.is_enabled(FF_CONNECTOR_VMWARE, default=False):
             return None
-        if not active.vmware_vcenter_url or not active.vmware_ardoq_workspace_id:
+        if not active.vmware_ardoq_workspace_id:
+            return None
+        from_migrate = bool(flags.is_enabled(FF_FEATURE_VMWARE_AZURE_MIGRATE, default=False))
+        vcenter_url = active.vmware_vcenter_url or ""
+        if not vcenter_url and not from_migrate:
             return None
         user, password = active.vmware_api_user, active.vmware_api_password
-        if not active.vmware_api_token and not (user and password):
+        if vcenter_url and not active.vmware_api_token and not (user and password):
             log.warning(
                 "VMWARE_API_TOKEN, or VMWARE_API_USER and VMWARE_API_PASSWORD, "
-                "is not configured - skipping."
+                "is not configured - %s.",
+                "reading Azure Migrate alone" if from_migrate else "skipping",
             )
+            vcenter_url = ""
+            if not from_migrate:
+                return None
+        migrate = (
+            cls._azure_migrate(
+                active,
+                log,
+                alone=not vcenter_url,
+                dependencies=bool(
+                    flags.is_enabled(FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES, default=False)
+                ),
+            )
+            if from_migrate
+            else None
+        )
+        if not vcenter_url and migrate is None:
             return None
         # A session request repeated after a 429 or 5xx opens at most one more
         # session, which vCenter expires; it changes no inventory.
@@ -158,12 +290,76 @@ class VMwareConnector(SourceConnector):
         http_session.headers.update({"Accept": "application/json"})
         return cls(
             http_session,
-            active.vmware_vcenter_url,
+            vcenter_url,
             token=active.vmware_api_token,
             credentials=(user, password) if user and password else None,
             flags=flags,
             settings=settings,
+            migrate=migrate,
+            by_instance_uuid=from_migrate,
         )
+
+    @staticmethod
+    def _azure_migrate(
+        active: EngineSettings, log: logging.Logger, alone: bool, dependencies: bool = False
+    ) -> Optional[AzureMigrateReader]:
+        """The reader of Azure Migrate's discovery as the process's own Azure
+        identity, or None, with the reason logged, when it cannot be built."""
+        subscription = active.azure_migrate_subscription_id
+        if not subscription:
+            log.warning("AZURE_MIGRATE_SUBSCRIPTION_ID is not configured - not reading it.")
+            return None
+        try:
+            from azure.identity import DefaultAzureCredential
+        except ImportError:
+            log.error("azure-identity is not installed - Azure Migrate is not read.")
+            return None
+        credential = DefaultAzureCredential()
+        # A session of its own: the connector's carries vCenter's session token
+        # in a header, which must never go to another host. Without urllib3's
+        # retries, which log the address of the request, subscription ID and
+        # all, before each: the reader repeats a read itself.
+        arm_session = create_session_with_retries(retries=0)
+
+        def token() -> str:
+            return str(credential.get_token(f"{ARM_BASE_URL}/.default").token)
+
+        def release() -> None:
+            try:
+                arm_session.close()
+            finally:
+                credential.close()
+
+        # Alone it is the inventory, and a failure to read it is an error.
+        arm = PagedReader(
+            arm_session,
+            ARM_BASE_URL,
+            token,
+            log,
+            AZURE_MIGRATE,
+            required=alone,
+            private_addresses=True,
+        )
+        try:
+            reader = AzureMigrateReader(
+                arm, subscription, active.azure_migrate_resource_group, release
+            )
+        except ValueError as e:
+            release()
+            log.error("Azure Migrate is not read: %s", sanitize_for_log(e))
+            return None
+        if dependencies:
+            # Exporting is an action, not a read, so it has a flag of its own.
+            # The file is fetched on a session that never carries the token.
+            # No retries of urllib3's here either: the file's address carries
+            # its signature, and the exporter repeats the fetch itself.
+            storage = create_session_with_retries(retries=0, max_response_bytes=MAX_EXPORT_BYTES)
+            reader.export_dependencies_with(
+                DependencyExporter(
+                    arm_session, storage, token, subscription, arm_base_url=ARM_BASE_URL
+                )
+            )
+        return reader
 
     def get_ardoq_workspace_id(self) -> str:
         # Never empty: create() builds no connector without it.
@@ -280,8 +476,19 @@ class VMwareConnector(SourceConnector):
     def fetch_data(self) -> List[Dict[str, Any]]:
         """One record per datacenter, cluster, host, virtual machine, datastore and
         network, each naming the datacenter and cluster it belongs to."""
+        records = self._vcenter_records() if self.base_url else []
+        records = self._with_azure_migrate(records)
+        self._log.info("Fetched %d VMware inventory items.", len(records))
+        return records
+
+    def _vcenter_records(self) -> List[Dict[str, Any]]:
         self._authenticate()
         self._counts = {}
+        self._vcenter_uuid = (
+            read_instance_uuid(self._sessions, self.base_url, HTTP_TIMEOUT_LONG, self._log)
+            if self._migrate is not None
+            else None
+        )
         # Read here, once, before the detail workers ask for it.
         self.capability_library()
         records: List[Dict[str, Any]] = []
@@ -292,8 +499,106 @@ class VMwareConnector(SourceConnector):
             self._end_detail_workers()
         self._attach_tags(records)
         self._attach_platform_properties(records)
-        self._log.info("Fetched %d VMware inventory items.", len(records))
+        self._keep_keys_unique(records)
         return records
+
+    def _keep_keys_unique(self, records: List[Dict[str, Any]]) -> None:
+        """A virtual machine is keyed by its instance UUID, which vCenter keeps
+        unique. Should two share one, each is keyed by vCenter's own ID, as a
+        machine without one is: neither then depends on the order they were
+        listed in."""
+        counted: Dict[str, int] = {}
+        for record in records:
+            key = record.get("key")
+            if isinstance(key, str):
+                counted[key] = counted.get(key, 0) + 1
+        for record in records:
+            if counted.get(str(record.get("key")), 0) > 1:
+                self._log.warning(
+                    "Virtual machine %s shares its instance UUID with another; it is "
+                    "keyed by its vCenter ID.",
+                    sanitize_for_log(record.get("id"), 128),
+                )
+                record["key"] = None
+
+    def _with_azure_migrate(self, records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Adds Azure Migrate's discovery to what vCenter returned. Beside vCenter
+        it enriches: when it cannot be read the inventory syncs without it. Alone
+        it is the inventory, and a read that fails fails the source (ADR 0064)."""
+        self.unread_resource_types = frozenset()
+        self.unread_resource_types_by_root = {}
+        self.owned_reference_types = ()
+        self.last_dependencies = DependencyReport()
+        if self._migrate is None:
+            return records
+        own_roots = _roots(records)
+        try:
+            discovery = self._migrate.read()
+        except APIError as e:
+            if not self.base_url:
+                raise APIError(f"VMware Fetch Failed: {sanitize_for_log(e)}") from e
+            self._log.warning("Continuing without Azure Migrate: %s", sanitize_for_log(e))
+            # Nothing is known of the kinds only Azure Migrate reads. The kinds
+            # vCenter reads too are judged by what vCenter read under its own
+            # datacenters: a machine it no longer lists is gone, whatever Azure
+            # Migrate could not say. Under any other, which Azure Migrate alone
+            # drew, they are spared.
+            self.unread_resource_types = self.optional_resource_types
+            self.unread_resource_types_by_root = {
+                **dict.fromkeys(own_roots, frozenset[str]()),
+                UNREAD_ELSEWHERE: _SHARED_KINDS,
+            }
+            if self._migrate.exports_dependencies:
+                self.last_dependencies = mark_unread(records)
+            return records
+        found = Merged()
+        merged = merge(
+            records, discovery, self.base_url, self._ties_to_code(), found, self._vcenter_uuid
+        )
+        self.unread_resource_types = self._unread_kinds(discovery, found)
+        if self.base_url:
+            self.unread_resource_types_by_root = self._unread_by_root(
+                discovery, own_roots, _roots(merged)
+            )
+        self.last_dependencies = found.dependencies
+        if self._migrate.exports_dependencies and found.dependencies.whole:
+            # Every export was read whole: a call none lists has ended.
+            self.owned_reference_types = (self._dependency_type(),)
+        return merged
+
+    @staticmethod
+    def _unread_by_root(
+        discovery: Discovery, own: FrozenSet[str], drawn: FrozenSet[str]
+    ) -> Dict[str, FrozenSet[str]]:
+        """Beside vCenter, by the root of each datacenter, what this read could
+        not list under it. Every root is named, so that the run keeps the record
+        of the Bronze copy a later read that fails is judged by. Without the
+        hosts' listing the datastores of another vCenter's datacenters, which
+        Azure Migrate alone draws, are not read."""
+        held: FrozenSet[str] = frozenset()
+        if not discovery.hosts_read:
+            held = frozenset({RESOURCE_TYPES[DATASTORE]})
+        found: Dict[str, FrozenSet[str]] = {root: frozenset() for root in own}
+        found.update({root: held for root in drawn - own})
+        if held:
+            # A datacenter this read did not draw at all is held as well.
+            found[UNREAD_ELSEWHERE] = held
+        return found
+
+    def _unread_kinds(self, discovery: Discovery, found: Merged) -> FrozenSet[str]:
+        """The kinds of component a listing that was refused, failed or was cut
+        leaves this read without, or with a part of: of the kinds Azure Migrate
+        alone reads."""
+        unread: Set[str] = set()
+        if discovery.sql_servers is None:
+            unread.update((names.SQL_INSTANCE_TYPE, names.SQL_DATABASE_TYPE))
+        if discovery.sql_databases is None or SQL_DATABASE in found.cut_kinds:
+            unread.add(names.SQL_DATABASE_TYPE)
+        if discovery.web_apps is None:
+            unread.add(names.WEB_APPLICATION_TYPE)
+        if not discovery.hosts_read:
+            unread.add(RESOURCE_TYPES[DATASTORE])
+        return frozenset(unread) & self.optional_resource_types
 
     def _attach_tags(self, records: List[Dict[str, Any]]) -> None:
         """Adds each item's vSphere tags as ``tags``, category name to its tag names;
@@ -517,6 +822,7 @@ class VMwareConnector(SourceConnector):
                 "instance_uuid": identity.get("instance_uuid")
                 if is_json_object(identity)
                 else None,
+                **self._instance_key(identity),
                 "hardware_version": hardware.get("version") if is_json_object(hardware) else None,
                 # The ID infrastructure as code knows a virtual machine by (ADR 0053).
                 "bios_uuid": identity.get("bios_uuid")
@@ -545,6 +851,11 @@ class VMwareConnector(SourceConnector):
             else None
         )
         for record in sorted(data, key=lambda r: (str(r.get("kind")), str(r.get("id")))):
+            if record.get("kind") in WORKLOAD_TYPES:
+                workload = workload_node(record, self.source_name)
+                if workload is not None:
+                    nodes.append(workload)
+                continue
             missing = self._missing_field(record)
             if missing is not None:
                 self._log.warning(
@@ -576,8 +887,65 @@ class VMwareConnector(SourceConnector):
                 if hosts is not None and kind in (HOST, VM):
                     node.extra_fields.update(self._placement(record, hosts))
                 nodes.append(node)
+        self._mark_unread_dependencies(nodes)
+        self._keep_names(nodes, data)
         self._log.info("Built resource tree: %d nodes.", len(nodes))
         return nodes
+
+    def _instance_key(self, identity: object) -> Dict[str, Any]:
+        """What names the machine's component when Azure Migrate is read too: its
+        instance UUID, the same whichever of the two read it (ADR 0064). Nothing
+        with that flag off: the machine is then keyed by vCenter's ID, as ever."""
+        if not self._by_instance:
+            return {}
+        found = identity.get("instance_uuid") if is_json_object(identity) else None
+        return {"key": instance_key(found)}
+
+    def _mark_unread_dependencies(self, nodes: Sequence[ResourceNode]) -> None:
+        """Says, on the node and not on the record, which machines' dependencies
+        this read could not read, and which machines no export could name, for
+        the run to show what it last read of them and of the calls to them, and
+        to take the markers off again."""
+        report = self.last_dependencies
+        unread = {node_id(VM, key) for key in report.unread | report.partial}
+        unnamed = {node_id(VM, key) for key in report.unnamed}
+        for node in nodes:
+            if node.resource_type != RESOURCE_TYPES[VM]:
+                continue
+            if node.id in unread:
+                node.extra_fields[names.DEPENDENCIES_UNREAD_FIELD] = True
+            if node.id in unnamed:
+                node.extra_fields[names.DEPENDENCIES_UNNAMED_FIELD] = True
+
+    @staticmethod
+    def _keep_names(nodes: List[ResourceNode], data: Sequence[Mapping[str, Any]]) -> None:
+        """Gives each node the name it has with vCenter's own IDs as the keys of
+        the machines. Ardoq knows a component by its name, and of nodes that
+        share one a digest of the ID tells them apart: keyed by instance UUID,
+        a machine vCenter lists would otherwise take another name, and so be
+        another component, the day Azure Migrate's flag is switched on."""
+        was = {
+            node_id(VM, str(record["key"])): node_id(VM, str(record["id"]))
+            for record in data
+            if record.get("kind") == VM and record.get("key") and record.get("id")
+        }
+        was = {now: before for now, before in was.items() if now != before}
+        if not was:
+            return
+        named = [
+            dataclasses.replace(
+                node,
+                id=was.get(node.id, node.id),
+                parent_id=was.get(node.parent_id, node.parent_id) if node.parent_id else None,
+                extra_fields={},
+                connections=[],
+                relationships=[],
+            )
+            for node in nodes
+        ]
+        if qualify_duplicate_names(named):
+            for node, shadow in zip(nodes, named, strict=True):
+                node.name = shadow.name
 
     @staticmethod
     def _missing_field(record: Mapping[str, Any]) -> Optional[str]:
@@ -605,7 +973,7 @@ class VMwareConnector(SourceConnector):
         extra = self._extra_fields(record)
         stamp_dog_tag_fields(extra, record.get("tags"))
         return ResourceNode(
-            id=node_id(kind, str(record["id"])),
+            id=node_id(kind, str(record.get("key") or record["id"])),
             name=str(record["name"]),
             depth=depth,
             source=self.source_name,
@@ -615,6 +983,10 @@ class VMwareConnector(SourceConnector):
             c4_level=c4_level,
             extra_fields=extra,
             connections=self._connections(record),
+            relationships=[
+                (node_id(VM, key), self._dependency_type())
+                for key in (record.get("depends_on") or () if kind == VM else ())
+            ],
         )
 
     def _standalone(
@@ -624,7 +996,10 @@ class VMwareConnector(SourceConnector):
         datacenter = str(record["datacenter"])
         if datacenter not in groups:
             groups[datacenter] = standalone_id(datacenter)
-            name = f"{record.get('datacenter_name') or datacenter} standalone and shared"
+            name = str(
+                record.get("group_name")
+                or f"{record.get('datacenter_name') or datacenter} standalone and shared"
+            )
             nodes.append(
                 ResourceNode(
                     id=groups[datacenter],
@@ -654,6 +1029,9 @@ class VMwareConnector(SourceConnector):
             "host",
             "datastores",
             "networks",
+            "key",
+            "group_name",
+            "depends_on",
         }
         extra: Dict[str, Any] = {
             "vmware_id": str(record["id"]),
@@ -723,4 +1101,8 @@ class VMwareConnector(SourceConnector):
             self._opened = None
             if self.session is not None:
                 self.session.headers.pop(SESSION_HEADER, None)
-            super().close()
+            try:
+                if self._migrate is not None:
+                    self._migrate.close()
+            finally:
+                super().close()

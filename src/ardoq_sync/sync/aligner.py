@@ -59,6 +59,9 @@ def component_owner(description: Any) -> Optional[str]:
 # State key for the components a tripped breaker held back, per "<workspace>|<source>".
 WITHHELD_STATE_KEY = "aligner_withheld"
 ORPHAN_STATE_KEY = "aligner_orphans"
+# State key for whether each source's last tree hid its names, per
+# "<workspace>|<source>". State saved before it was kept lacks it.
+NAMES_HIDDEN_STATE_KEY = "aligner_names_hidden"
 
 
 class ModelAligner:
@@ -89,12 +92,20 @@ class ModelAligner:
     One already marked keeps its mark's day, so a kind that is refused now and
     then does not hold off for good the deletion of what a read found gone.
     ``last_spared`` names them.
+
+    ``names_hidden`` says, by ``<workspace>|<source>``, whether each source's
+    last tree hid its names; ``last_names_hidden`` says it of the latest tree,
+    and is None after a call that pushed none, for the caller to keep.
     """
 
-    def __init__(self, ardoq: ArdoqTarget) -> None:
+    def __init__(
+        self, ardoq: ArdoqTarget, names_hidden: Optional[Mapping[str, bool]] = None
+    ) -> None:
         self._log = logging.getLogger(f"{__name__}.ModelAligner")
         self._audit = AuditLogger("ModelAligner")
         self.ardoq = ardoq
+        self._names_hidden: Mapping[str, bool] = names_hidden if names_hidden is not None else {}
+        self.last_names_hidden: Optional[bool] = None
         self.last_withheld: List[str] = []
         self.last_spared: List[str] = []
         self.last_spared_kinds: Dict[str, int] = {}
@@ -182,6 +193,7 @@ class ModelAligner:
         self.last_spared_marked = True
         self.last_push_succeeded = False
         self.last_source_absent = False
+        self.last_names_hidden = None
         if not target_nodes:
             return self._align_empty_tree(
                 workspace_id,
@@ -229,6 +241,7 @@ class ModelAligner:
         carry_keys(target_nodes, existing, owner_of, resource_type_of)
         own = {*([source] if source else []), *also_owned}
         hidden = bool(hides_names(target_nodes))
+        self.last_names_hidden = hidden
         self._avoid_foreign_names(workspace_id, target_nodes, existing, own, hidden)
         renames = self._rename_calm_components(workspace_id, target_nodes, existing)
         if renames is None:
@@ -628,6 +641,7 @@ class ModelAligner:
                     now,
                     also_owned,
                     unread_types=unread_types,
+                    names_hidden=self._hid_names(workspace_id, source),
                 )
             owners = {source, *RETIRED_SOURCES, *also_owned}
             self._reconcile_carried_orphans(workspace_id, set(marks), owners)
@@ -649,7 +663,14 @@ class ModelAligner:
             also_owned,
             spared=spared,
             unread_types=unread_types,
+            names_hidden=self._hid_names(workspace_id, source),
         )
+
+    def _hid_names(self, workspace_id: str, source: str) -> Optional[bool]:
+        """For a source that returned no tree: True when its last tree hid its
+        names or no tree of it is known to have shown them, so that what it
+        left is counted; otherwise None, for what is left to decide."""
+        return None if self._names_hidden.get(f"{workspace_id}|{source}") is False else True
 
     def _avoid_foreign_names(
         self,
@@ -898,9 +919,7 @@ class ModelAligner:
         left = _left(answer, due)
         deleted = [name for name in due if name not in left]
         if left:
-            # With no tree to say whether its names are hidden, a source whose
-            # components carry a person's key is taken to hide them.
-            hidden = _keyed(existing, owners) if names_hidden is None else names_hidden
+            hidden = _may_hide(existing, owners, left) if names_hidden is None else names_hidden
             self._log_left(workspace_id, source, left, hidden)
         # Another source's namesake was neither asked to go nor deleted: its
         # kind is not one of these.
@@ -1043,13 +1062,18 @@ def _shown(items: Sequence[str]) -> str:
     return f"{shown} and {more} more" if more > 0 else shown
 
 
-def _keyed(existing: Sequence[Mapping[str, Any]], owners: Collection[str]) -> bool:
-    """Whether a component of ``owners`` carries a person's key: its source's
-    names are not logged, whatever its tree said of them."""
-    return any(
-        description_key(component.get("description")) is not None
-        for component in existing
-        if owner_of(component.get("description")) in owners
+def _may_hide(
+    existing: Sequence[Mapping[str, Any]], owners: Collection[str], left: Collection[str]
+) -> bool:
+    """With no tree to say whether its source hides its names: whether the
+    names ``left`` must be counted rather than named. They are when a component
+    of ``owners`` carries a person's key, and when the primary environment no
+    longer holds one of them: its component can then not be judged a person's
+    or not, and a name that cannot be judged is never given."""
+    own = [component for component in existing if owner_of(component.get("description")) in owners]
+    held = {str(component.get("name")) for component in own}
+    return any(name not in held for name in left) or any(
+        description_key(component.get("description")) is not None for component in own
     )
 
 

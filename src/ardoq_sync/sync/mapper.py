@@ -16,11 +16,7 @@ from typing import (
 )
 
 from ardoq_sync.architecture.ardoq_blueprint import field_sources
-from ardoq_sync.architecture.cloud_network_catalogue import (
-    NETWORK_KIND,
-    NETWORK_REFERENCE_SETTINGS,
-    network_type_key,
-)
+from ardoq_sync.architecture.cloud_network_catalogue import NETWORK_KIND, network_type_key
 from ardoq_sync.config import Config
 from ardoq_sync.default_registries import (
     DEFAULT_TYPE_REGISTRY,
@@ -45,7 +41,11 @@ from ardoq_sync.openshift_attributes import (
 from ardoq_sync.setting_parsers import ReferenceType
 from ardoq_sync.sync.field_model import WorkspaceFields
 from ardoq_sync.sync.node_quality import NodeQuality, node_quality
-from ardoq_sync.sync.tree_references import owned_description, owned_types
+from ardoq_sync.sync.tree_references import (
+    OWNED_REFERENCE_SETTINGS,
+    owned_description,
+    owned_types,
+)
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.security import redact_sensitive_fields, sanitize_for_log
 
@@ -893,13 +893,15 @@ class ArdoqModelMapper:
         return references
 
     def _relationship_type(self, reference_type: ReferenceType) -> Optional[ReferenceType]:
-        """The type a declared relationship is pushed with. A reference of the
-        network model whose setting holds a label is pushed with the ID the
-        workspace's model gives that label, and where the model lists its
-        reference types and holds none of that name the reference is left out
-        and counted, so one missing type does not fail a batch. With no model
-        to ask, the label is sent as it is, as any labelled setting is (ADR
-        0060). Any other relationship is pushed as it was declared."""
+        """The type a declared relationship is pushed with. A reference of a type
+        some source owns inside its own tree, the network model's (ADR 0060) or
+        a VMware server's dependencies (ADR 0064), whose setting holds a label
+        is pushed with the ID the workspace's model gives that label, and where
+        the model lists its reference types and holds none of that name the
+        reference is left out and counted, so one missing type does not fail a
+        batch. With no model to ask, the label is sent as it is, as any
+        labelled setting is. Any other relationship is pushed as it was
+        declared."""
         found = self.reference_type_for(reference_type)
         if found is None and isinstance(reference_type, str):
             skipped = self._network_references_skipped
@@ -912,17 +914,15 @@ class ArdoqModelMapper:
         counted, so a caller that only compares may ask."""
         if not isinstance(reference_type, str) or not self._reference_type_ids:
             return reference_type
-        if reference_type not in self._network_reference_labels():
+        if reference_type not in self._owned_reference_labels():
             return reference_type
         return self._reference_type_ids.get(reference_type)
 
-    def _network_reference_labels(self) -> FrozenSet[str]:
+    def _owned_reference_labels(self) -> FrozenSet[str]:
         settings = self.settings
         return frozenset(
             value
-            for value in (
-                getattr(settings, setting) for setting in NETWORK_REFERENCE_SETTINGS.values()
-            )
+            for value in (getattr(settings, setting) for setting in OWNED_REFERENCE_SETTINGS)
             if isinstance(value, str)
         )
 
@@ -939,7 +939,8 @@ class ArdoqModelMapper:
         if self._network_references_skipped:
             self._log.warning(
                 "The model of workspace '%s' holds no reference type named %s; "
-                "%d network reference(s) were not published.",
+                "%d reference(s) of the cloud network model or of VMware server "
+                "dependencies were not published.",
                 sanitize_for_log(workspace_id, 64),
                 sanitize_for_log(", ".join(sorted(self._network_references_skipped))),
                 sum(self._network_references_skipped.values()),

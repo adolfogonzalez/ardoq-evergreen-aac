@@ -112,6 +112,9 @@ class FakeArdoq:
             {"_id": "ct-general", "name": "General"},
             {"_id": "ct-fallback", "name": "Fallback"},
         ]
+        # The model's reference types, as a list of {"id", "name"}; None leaves
+        # them out of the model, as before a test gives any.
+        self.reference_types: Optional[List[Dict[str, Any]]] = None
         # A12: the context each workspace answers with, when a test gives it one.
         self.contexts: Dict[str, Dict[str, Any]] = {}
         self.max_batch_operations: Optional[int] = None
@@ -619,7 +622,10 @@ class FakeArdoq:
             return _response(request, 204, None)
 
         if request.method == "GET" and path.startswith("/api/v2/models/"):
-            return _response(request, 200, {"componentTypes": self.component_types})
+            model: Dict[str, Any] = {"componentTypes": self.component_types}
+            if self.reference_types is not None:
+                model["referenceTypes"] = self.reference_types
+            return _response(request, 200, model)
 
         if request.method == "GET" and path == "/api/v2/components":
             return self._collection(request, params, self.components)

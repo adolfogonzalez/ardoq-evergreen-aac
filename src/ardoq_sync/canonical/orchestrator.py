@@ -76,6 +76,7 @@ from ardoq_sync.canonical.site_rotation import SiteRotationLedger
 from ardoq_sync.canonical.statements import CreatedTables, bind, validated_location
 from ardoq_sync.canonical.survivorship import CanonicalSurvivorship
 from ardoq_sync.canonical.tombstone import CanonicalTombstoneSynchronizer
+from ardoq_sync.canonical.vmware_guest_views import VMwareGuestViews
 from ardoq_sync.config import Config
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.store.databricks import DatabricksStore, StagedBatch
@@ -618,6 +619,7 @@ def canonical_orchestrator(
                 NameNormalisationViews(catalog, schemas),
                 CloudNetworkViews(catalog, schemas),
                 MessagingViews(catalog, schemas),
+                VMwareGuestViews(catalog, schemas),
                 quality,
             ),
             ledger=ledger,

@@ -48,6 +48,7 @@ from _sqlpublished import (
     EMPTIED_SOURCE,
     EXPOSED_RECORD,
     FINDINGS_APPLICATION,
+    KEPT_CALL_DAY,
     MASKING,
     MASKING_KEY,
     REQUESTS,
@@ -80,6 +81,7 @@ from ardoq_sync.canonical import (
     site_rotation,
     site_rotation_upkeep,
     tombstone,
+    vmware_guest_views,
 )
 from ardoq_sync.canonical import cloud_network_views as network_views
 from ardoq_sync.canonical import name_normalisation as name_views
@@ -143,6 +145,7 @@ JOB_VIEWS: Tuple[str, ...] = (
     *name_views.NAME_NORMALISATION_VIEWS,
     *network_views.CLOUD_NETWORK_VIEWS,
     *MESSAGING_VIEWS,
+    *vmware_guest_views.VMWARE_GUEST_VIEWS,
     *DATA_QUALITY_VIEWS,
 )
 READ_MODEL_VIEWS: Tuple[str, ...] = (
@@ -872,6 +875,54 @@ class GoldViewCases(PublishedCases):
             },
         )
 
+    def test_a_vmware_machine_is_a_row_with_its_software_and_whom_it_calls(self) -> None:
+        """The three views of the VMware guest inventory over one estate (ADR 0064)."""
+        machines = {
+            str(row["machine_name"]): row
+            for row in self.gold(
+                vmware_guest_views.VIEW_MACHINES_CURRENT,
+                (
+                    "machine_name",
+                    "machine_source_record_id",
+                    "vmware_dependency_status",
+                    "vmware_dependency_outbound_count",
+                    "batch_id",
+                ),
+            )
+        }
+        self.assertEqual(sorted(machines), ["app-01", "db-01", "web-01"])
+        self.assertEqual({row["batch_id"] for row in machines.values()}, {NEWEST})
+        self.assertEqual(machines["web-01"]["vmware_dependency_status"], "Reported")
+        self.assertEqual(machines["app-01"]["vmware_dependency_status"], "Not reported")
+        software = self.gold(
+            vmware_guest_views.VIEW_INSTALLED_SOFTWARE_CURRENT, ("machine_name", "batch_id")
+        )
+        self.assertIn("web-01", {row["machine_name"] for row in software})
+        self.assertEqual({row["batch_id"] for row in software}, {NEWEST})
+        called = self.gold(
+            vmware_guest_views.VIEW_DEPENDENCIES_CURRENT,
+            ("machine_name", "destination_name"),
+            "destination_record_id = :record",
+            record=str(machines["db-01"]["machine_source_record_id"]),
+        )
+        self.assertEqual(
+            [(row["machine_name"], row["destination_name"]) for row in called],
+            [("web-01", "db-01")],
+        )
+        # The machines web-01 calls: db-01 as read, and a server no export names
+        # any more, as last read and dated; both counted in its fields.
+        calls = self.gold(
+            vmware_guest_views.VIEW_DEPENDENCIES_CURRENT,
+            ("destination_name", "last_read"),
+            "machine_source_record_id = :record AND destination_record_id IS NOT NULL",
+            record=str(machines["web-01"]["machine_source_record_id"]),
+        )
+        self.assertEqual(
+            sorted((str(row["destination_name"]), row["last_read"]) for row in calls),
+            [("db-01", None), ("old-01", KEPT_CALL_DAY)],
+        )
+        self.assert_number(machines["web-01"]["vmware_dependency_outbound_count"], len(calls))
+
     def test_a_record_set_aside_is_counted_by_run_source_and_reason(self) -> None:
         rows = self.gold(
             VIEW_DQ_QUARANTINE,
@@ -945,7 +996,7 @@ class GoldViewCases(PublishedCases):
             "mv_vr_exposure_posture.unpatchable_exposures": 1,
             "mv_app_site_rotation_posture.applications": 2,
             "mv_app_site_rotation_posture.never_rotated_applications": 1,
-            "mv_data_quality_six_dimensions.sources": 7,
+            "mv_data_quality_six_dimensions.sources": 8,
             "mv_data_quality_six_dimensions.accuracy_score": 100,
             "mv_data_quality_six_dimensions.quarantined_records": 1,
         }
@@ -1552,11 +1603,13 @@ TEXT_FUNCTIONS = {
 _MASKING_CALL = re.compile(rf"`\w+`\.`\w+`\.`{FUNCTION_PREFIX}(\w+)`\(`(\w+)`\)")
 _COST_FACTOR_CALL = re.compile(rf"`\w+`\.`\w+`\.`{FUNCTION_PREFIX}cost_factor`\(\)")
 _NUMERIC_TYPE = re.compile(r"^(tinyint|smallint|int|bigint|float|double|decimal(\(.*\))?)$")
-# The views of the name exchange and of the cloud network model: each of their
-# sensitive columns is read masked over a value the estate gives it.
+# The views of the name exchange, of the cloud network model and of the VMware
+# guests: each of their sensitive columns is read masked over a value the
+# estate gives it.
 NEWER_VIEWS: Tuple[str, ...] = (
     *name_views.NAME_NORMALISATION_VIEWS,
     *network_views.CLOUD_NETWORK_VIEWS,
+    *vmware_guest_views.VMWARE_GUEST_VIEWS,
 )
 
 

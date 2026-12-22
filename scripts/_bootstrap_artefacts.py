@@ -684,9 +684,12 @@ _NETWORK_TYPES = (
     "networkRouteLink",
     "networkRuleLink",
 )
+# The reference from a VMware server to each server it calls, in the VMware
+# workspace; the engine sends it only with Azure Migrate's dependencies on.
+_VMWARE_DEPENDENCY_TYPES = ("vmwareDependencyLink",)
 # What the engine uses for a reference type the parameter file leaves unset: the
-# CALM links, the network model's and the two every workspace holds by their
-# default names, and the
+# CALM links, the network model's, VMware's dependencies and the two every
+# workspace holds by their default names, and the
 # threat links the connection type (ardoq_blueprint.effective_reference_types).
 _DEFAULT_REFERENCE_NAMES: Mapping[str, str] = {
     "contains": "Contains",
@@ -698,6 +701,7 @@ _DEFAULT_REFERENCE_NAMES: Mapping[str, str] = {
     "networkAttachmentLink": "Attached To",
     "networkRouteLink": "Routes Through",
     "networkRuleLink": "Governed By",
+    "vmwareDependencyLink": "Depends On",
 }
 _FALLBACK_REFERENCE_KEYS: Mapping[str, str] = {
     "affects": "connects",
@@ -730,6 +734,7 @@ def _effective_reference_types(parameters: PlatformParameters) -> Dict[str, obje
         + _GCP_IDENTITY_TYPES
         + _OCI_IDENTITY_TYPES
         + _NETWORK_TYPES
+        + _VMWARE_DEPENDENCY_TYPES
     )
     resolved: Dict[str, object] = {}
     for key in keys:
@@ -835,6 +840,13 @@ def _workspace_checks(
         roles.extend(
             (_workspace_of(parameters, role), _EVERY_WORKSPACE_TYPES + _NETWORK_TYPES)
             for role in _NETWORK_ROLES
+        )
+    if configured("vmwareDependencyLink"):
+        roles.append(
+            (
+                _workspace_of(parameters, "vmware"),
+                _EVERY_WORKSPACE_TYPES + _VMWARE_DEPENDENCY_TYPES,
+            )
         )
     if enriched("github"):
         roles.append(

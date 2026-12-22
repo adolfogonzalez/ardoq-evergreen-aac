@@ -2,7 +2,20 @@ import hashlib
 from collections import Counter
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Dict, List, Optional, Set, Tuple, Union
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    FrozenSet,
+    List,
+    Mapping,
+    Optional,
+    Protocol,
+    Sequence,
+    Set,
+    Tuple,
+    Union,
+)
 
 DEFAULT_REF_TYPE_CONTAINS = "Contains"
 DEFAULT_REF_TYPE_CONNECTS = "Connects"
@@ -14,6 +27,64 @@ MAX_HIERARCHY_DEPTH = 100
 MAX_QUALIFIED_NAME_LENGTH = 250
 # How many hex digits of a node ID's digest tell two names apart (``with_digest``).
 NAME_DIGEST_HEX = 8
+
+
+class FacetJoiner(Protocol):
+    """How a facet shows a node of which something was kept: from what was
+    kept of the part, read on ``kept_day``, and what the node says of it this
+    run, the fields to keep and the fields to show. Without ``only`` the node's
+    part was not read whole, and what was kept of it all joins what it says;
+    with ``only`` it was, and only what was kept of its references to those
+    nodes, which no read could name this run, joins it."""
+
+    def __call__(
+        self,
+        node: "ResourceNode",
+        kept: Mapping[str, Any],
+        kept_day: str,
+        read: Mapping[str, Any],
+        only: Optional[FrozenSet[str]] = None,
+        /,
+    ) -> Tuple[Dict[str, Any], Dict[str, Any]]: ...
+
+
+# A facet's joiner, made once a run from the whole tree.
+FacetJoin = Callable[[Sequence["ResourceNode"]], FacetJoiner]
+
+
+@dataclass(frozen=True)
+class CarriedFacet:
+    """A part of a component that its source may fail to read while the
+    component itself is listed, and that is then shown as it was last read
+    (sync/carried_facets.py).
+
+    resource_type: the nodes that have the part.
+    unread_field: an extra field the connector sets on a node whose part it
+    could not read this run; it is taken off before the node goes anywhere.
+    since_field: the extra field that then says the day the part was read.
+    fields: the extra fields that belong to the part.
+    connection_prefix: a connection to a node whose ID starts so belongs to it.
+    reference_type: when set, the part's references are the node's
+    relationships of that type to such nodes, not its connections.
+    unnamed_field: when set, an extra field the connector sets on a node no
+    read of the part could name this run; every node keeps its references to
+    it as last kept, and the field is taken off as the other is.
+    join: when set, how a node of which something was kept is shown when it
+    carries the marker, or was read whole while it kept references to nodes
+    no read could name: the fields it returns to show replace the part's
+    fields on the node, and those to keep are kept, rather than the kept
+    fields filling in what the node lacks.
+    """
+
+    name: str
+    resource_type: str
+    unread_field: str
+    since_field: str
+    fields: Tuple[str, ...]
+    connection_prefix: str
+    reference_type: Optional[Union[int, str]] = None
+    unnamed_field: Optional[str] = None
+    join: Optional[FacetJoin] = None
 
 
 class C4Level(str, Enum):

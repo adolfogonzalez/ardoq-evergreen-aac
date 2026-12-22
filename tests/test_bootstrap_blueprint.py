@@ -242,6 +242,8 @@ class TestReadinessParameters(BootstrapCase):
                     "messaging",
                     "openshift",
                     "openshift_cluster_manager",
+                    "migrate",
+                    "migrate_dependencies",
                     "ham",
                 ]
             },
@@ -253,13 +255,13 @@ class TestReadinessParameters(BootstrapCase):
 
     def test_every_product_may_be_named_at_once_and_no_more(self) -> None:
         everything = list(SERVICENOW_PRODUCTS)
-        self.assertEqual(len(everything), 21)
+        self.assertEqual(len(everything), 23)
         self.assertEqual(fields_script.MAX_SERVICENOW_PRODUCTS, len(everything))
         parameters = self.validated(with_readiness(servicenowProducts=everything))
         self.assertEqual(blueprint_script.servicenow_products(parameters), SERVICENOW_PRODUCTS)
         with self.assertRaises(bootstrap.ParameterError) as refused:
             self.validated(with_readiness(servicenowProducts=[*everything, everything[0]]))
-        self.assertIn("at most 21 items", str(refused.exception))
+        self.assertIn("at most 23 items", str(refused.exception))
 
     def test_the_cluster_manager_is_named_only_with_openshift(self) -> None:
         # The engine reads Red Hat's cluster manager only with OpenShift read:
@@ -272,6 +274,21 @@ class TestReadinessParameters(BootstrapCase):
         self.assertIn("openshift_cluster_manager without openshift", said)
         self.assertIn("name both or neither", said)
         for products in (["openshift"], ["openshift_cluster_manager", "openshift"]):
+            with self.subTest(products=products):
+                parameters = self.validated(with_readiness(servicenowProducts=products))
+                self.assertEqual(
+                    set(blueprint_script.servicenow_products(parameters)), set(products)
+                )
+
+    def test_the_dependencies_are_named_only_with_azure_migrate(self) -> None:
+        # The engine exports the dependencies between servers only while it reads
+        # Azure Migrate: alone, the blueprint would ask Ardoq for fields nothing writes.
+        with self.assertRaises(bootstrap.ParameterError) as refused:
+            self.validated(with_readiness(servicenowProducts=["vmware", "migrate_dependencies"]))
+        said = str(refused.exception)
+        self.assertIn("migrate_dependencies without migrate", said)
+        self.assertIn("name both or neither", said)
+        for products in (["migrate"], ["migrate_dependencies", "migrate"]):
             with self.subTest(products=products):
                 parameters = self.validated(with_readiness(servicenowProducts=products))
                 self.assertEqual(

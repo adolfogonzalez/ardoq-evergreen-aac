@@ -15,7 +15,7 @@ from ardoq_sync.utils.feature_flags import (
 
 if TYPE_CHECKING:
     from ardoq_sync.architecture.product_capabilities import CapabilityLibrary
-    from ardoq_sync.models import ResourceNode
+    from ardoq_sync.models import CarriedFacet, ResourceNode
 
 
 class SourceConnector(ABC):
@@ -78,6 +78,9 @@ class SourceConnector(ABC):
         # deleted. The setting that holds such a type is named in that module.
         self.owned_reference_types: Tuple[ReferenceType, ...] = ()
         self._network_models: List[cloud_network.Model] = []
+        # The parts of listed components that may go unread and are then shown
+        # as last read (sync/carried_facets.py).
+        self.carried_facets: Tuple["CarriedFacet", ...] = ()
         self._log = logging.getLogger(f"{type(self).__module__}.{type(self).__name__}")
 
     @abstractmethod

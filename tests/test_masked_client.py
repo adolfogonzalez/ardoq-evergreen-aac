@@ -49,7 +49,7 @@ from ardoq_sync.masking.pseudonyms import (
     Pseudonymizer,
 )
 from ardoq_sync.models import ResourceNode, source_qualified_names
-from ardoq_sync.sync.aligner import ModelAligner
+from ardoq_sync.sync.aligner import NAMES_HIDDEN_STATE_KEY, ModelAligner
 from ardoq_sync.sync.catalog_ops import delete_operations, upsert_operations
 from ardoq_sync.sync.client import ArdoqClient, provenance_of
 from ardoq_sync.sync.lifecycle import GC_STALE_DAYS_LIMIT
@@ -1171,10 +1171,14 @@ class Deployment(ThreeEnvironments):
             kept[DEPARTED_STATE_KEY] = self.departed = json.loads(json.dumps(record))
 
         multi.read_departed_names(kept.get(DEPARTED_STATE_KEY, self.departed), today, save)
-        self.aligner = ModelAligner(multi)
+        # As the run keeps it: whether the source's last tree hid its names.
+        names_hidden: Dict[str, bool] = kept.setdefault(NAMES_HIDDEN_STATE_KEY, {})
+        self.aligner = ModelAligner(multi, names_hidden)
         updated = self.aligner.align_workspace(
             WS, nodes, source=source, marks=marks, now=self.NOW + timedelta(days=days), **unread
         )
+        if self.aligner.last_names_hidden is not None:
+            names_hidden[f"{WS}|{source}"] = self.aligner.last_names_hidden
         kept[MASKING_STATE_KEY] = multi.settled_masking_states(full_run)
         multi.keep_departed_names(full_run and whole)
         assert updated is not None

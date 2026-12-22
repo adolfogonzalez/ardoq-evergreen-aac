@@ -942,6 +942,28 @@ class TestConfigLoad(ConfigSandbox):
         )
         self.assertEqual(Config.CLOUD_NETWORK_REFERENCE_TYPE_LOCATED_IN, "None")
 
+    def test_the_vmware_dependency_reference_type_is_read_and_refuses_nothing_at_load(self):
+        Config.load(secrets_manager=self._secrets())
+        self.assertEqual(Config.VMWARE_DEPENDENCY_REFERENCE_TYPE, "Depends On")
+        Config.load(secrets_manager=self._secrets({"VMWARE_DEPENDENCY_REFERENCE_TYPE": " 31 "}))
+        self.assertEqual(Config.VMWARE_DEPENDENCY_REFERENCE_TYPE, 31)
+        # The type is the VMware source's own only with the dependencies' flag
+        # on (ADR 0064), which the settings do not know: a configuration that
+        # gives another reference the same type loads as it did before.
+        for other in (
+            "CALM_REFERENCE_TYPE_USES",
+            "THREAT_INTEL_REFERENCE_TYPE_AFFECTS",
+            "ARDOQ_REFERENCE_TYPE_CONFORMS_TO",
+            "ARDOQ_REFERENCE_TYPE_CONNECTS",
+        ):
+            with self.subTest(other=other):
+                Config.load(secrets_manager=self._secrets({other: "Depends On"}))
+                self.assertEqual(Config.VMWARE_DEPENDENCY_REFERENCE_TYPE, "Depends On")
+        # Nor does a network type that is the dependencies' type.
+        Config.load(
+            secrets_manager=self._secrets({"CLOUD_NETWORK_REFERENCE_TYPE_PEERS_WITH": "Depends On"})
+        )
+
     def test_reference_patterns_path_is_read(self):
         Config.load(secrets_manager=self._secrets({"REFERENCE_PATTERNS_PATH": "/mnt/patterns"}))
         self.assertEqual(Config.REFERENCE_PATTERNS_PATH, "/mnt/patterns")

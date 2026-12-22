@@ -13,6 +13,7 @@ from typing import Dict, List, Set
 from test_bootstrap_platform import bootstrap, field_specs
 
 from ardoq_sync.architecture.ardoq_blueprint import ENVIRONMENT_LABELS
+from ardoq_sync.azure_migrate_fields import DEPENDENCY_REFERENCE_SETTING
 from ardoq_sync.canonical.dq_dimensions import DIMENSIONS
 from ardoq_sync.canonical.dq_exceptions import ANOMALY_CODES
 from ardoq_sync.canonical.genie_metric_views import METRIC_VIEWS, canonical_metric_views
@@ -286,9 +287,19 @@ class SyncRulesTest(unittest.TestCase):
                 self.assertIn(phrase, guardrails)
 
     def test_every_managed_reference_type_has_its_row(self) -> None:
-        managed = sorted(name for name in SETTING_NAMES if name.endswith("_REFERENCE_TYPE"))
+        # The VMware dependencies' type is that of references a source's own
+        # tree states, which the case's first lines cover with the others of
+        # the tree; the rows are the links drawn between workspaces.
+        tree_type = DEPENDENCY_REFERENCE_SETTING.upper()
+        managed = sorted(
+            name for name in SETTING_NAMES if name.endswith("_REFERENCE_TYPE") and name != tree_type
+        )
         self.assertEqual(len(managed), 12)
+        self.assertIn(tree_type, SETTING_NAMES)
+        self.assertIn(f"`{tree_type}`", guide())
         case = section(guide(), "#### Case 4: deleting a synced component or a managed")
+        self.assertIn("with the references the tree\n  declares", case)
+        self.assertNotIn(tree_type, case)
         for name in managed:
             with self.subTest(reference_type=name):
                 self.assertRegex(case, rf"(?m)^\| \d+ \| `{name}` \| ")

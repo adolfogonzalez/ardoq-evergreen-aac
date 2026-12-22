@@ -363,6 +363,36 @@ class TestParameterFile(BootstrapCase):
             document["sources"]["vmware"] = {"vcenterUrl": vmware["vcenterUrl"], **given}
             self.validated(document)
 
+    def test_vmware_may_be_read_from_azure_migrate_alone(self) -> None:
+        subscription = "00000000-1111-2222-3333-444444444444"
+        document = example()
+        document["sources"]["vmware"] = {
+            "azureMigrateSubscriptionId": subscription,
+            "azureMigrateResourceGroup": "rg-migrate",
+        }
+        # No vCenter, so no vCenter credential is asked for (ADR 0064).
+        self.validated(document)
+        secret = {"keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/vm"}
+        document["sources"]["vmware"] = {
+            "vcenterUrl": example()["sources"]["vmware"]["vcenterUrl"],
+            "apiToken": secret,
+            "azureMigrateSubscriptionId": subscription,
+        }
+        self.validated(document)
+        for label, given, expected in (
+            ("neither", {}, "needs vcenterUrl, azureMigrateSubscriptionId or both"),
+            ("no subscription", {"azureMigrateSubscriptionId": "mine"}, "azureMigrateSubscription"),
+            (
+                "no group",
+                {"azureMigrateSubscriptionId": subscription, "azureMigrateResourceGroup": "a/b"},
+                "azureMigrateResourceGroup",
+            ),
+        ):
+            with self.subTest(label):
+                document = example()
+                document["sources"]["vmware"] = given
+                self.assertIn(expected, self.problems_of(document))
+
     def test_dedicated_link_types_must_differ(self) -> None:
         document = example()
         document["ardoq"]["referenceTypes"]["threatEngineLink"] = document["ardoq"][
@@ -1265,6 +1295,8 @@ CATALOGUE_MODULES = (
     "ardoq_sync.vmware_property_fields",
     # The names of the name normalisation's fields (ADR 0059).
     "ardoq_sync.entrio_attributes",
+    # And of what Azure Migrate's discovery says of a VMware estate (ADR 0064).
+    "ardoq_sync.azure_migrate_fields",
     # The mapper's reading of a workspace context, which the judgement shares.
     "ardoq_sync.sync.field_model",
     "ardoq_sync.utils.json_types",

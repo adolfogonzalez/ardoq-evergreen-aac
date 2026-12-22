@@ -1,0 +1,14 @@
+{
+  "Name": "Ardoq Sync Azure Migrate Dependency Export",
+  "IsCustom": true,
+  "Description": "Asks an Azure Migrate VMware site to export the dependencies between its servers. It is the one action on a source, beyond reading, the sync's Azure identity is asked to hold, and only when feature.vmware_azure_migrate_dependencies.enabled is on. It changes no discovered data and no setting of the site.",
+  "Actions": [
+    "Microsoft.OffAzure/vmwareSites/exportDependencies/action"
+  ],
+  "NotActions": [],
+  "DataActions": [],
+  "NotDataActions": [],
+  "AssignableScopes": [
+    "/subscriptions/00000000-0000-0000-0000-000000000000"
+  ]
+}

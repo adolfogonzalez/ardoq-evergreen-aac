@@ -81,6 +81,14 @@ from ardoq_sync.aws_iam_attributes import (
     AWS_RUNS_AS_FIELDS,
     PRODUCT_AWS_IDENTITY,
 )
+from ardoq_sync.azure_migrate_fields import (
+    AZURE_MIGRATE_CROSS_DATACENTER_REPORT_NAME,
+    AZURE_MIGRATE_DEPENDENCY_REPORT_NAME,
+    AZURE_MIGRATE_REPORT_NAME,
+    AZURE_MIGRATE_WORKLOADS_NAME,
+    PRODUCT_AZURE_MIGRATE,
+    PRODUCT_AZURE_MIGRATE_DEPENDENCIES,
+)
 from ardoq_sync.cmdb_first.attributes import (
     PRODUCT_CMDB,
 )
@@ -314,6 +322,7 @@ class CatalogueTest(unittest.TestCase):
             # Names only; it imports nothing.
             "ardoq_sync.vmware_property_fields",
             "ardoq_sync.entrio_attributes",
+            "ardoq_sync.azure_migrate_fields",
         }
         for module in (
             ardoq_use_cases,
@@ -354,8 +363,8 @@ class RequirementTest(unittest.TestCase):
         for key in DEFAULT_TYPE_REGISTRY:
             self.assertTrue(any(key.startswith(f"{source}_") for source in sources), key)
 
-    def test_there_are_twenty_five_reference_types_and_twelve_are_numeric(self) -> None:
-        self.assertEqual(len(REFERENCE_TYPES), 25)
+    def test_there_are_twenty_six_reference_types_and_twelve_are_numeric(self) -> None:
+        self.assertEqual(len(REFERENCE_TYPES), 26)
         self.assertEqual(sum(entry.numeric for entry in REFERENCE_TYPES), 12)
         every = {entry.key for entry in requirement_for("vmware").reference_types}
         self.assertEqual(every, {"contains", "connects"})
@@ -878,6 +887,13 @@ class ProductTest(unittest.TestCase):
             # one, each with its own flag (ADR 0063).
             PRODUCT_OPENSHIFT: [name for name in OPENSHIFT_REPORT_NAMES if name != ROSA_REPORT],
             PRODUCT_CLUSTER_MANAGER: [ROSA_REPORT],
+            # Azure Migrate's discovery of a VMware estate (ADR 0064).
+            PRODUCT_AZURE_MIGRATE: [AZURE_MIGRATE_REPORT_NAME, AZURE_MIGRATE_WORKLOADS_NAME],
+            # And the dependencies between its servers, by their own flag.
+            PRODUCT_AZURE_MIGRATE_DEPENDENCIES: [
+                AZURE_MIGRATE_DEPENDENCY_REPORT_NAME,
+                AZURE_MIGRATE_CROSS_DATACENTER_REPORT_NAME,
+            ],
         }
         added_use_case = {
             entrio_attributes.PRODUCT_NAMES: entrio_attributes.USE_CASE_ID,
@@ -931,8 +947,14 @@ class ProductTest(unittest.TestCase):
                     sorted(listed), sorted([*EXPECTED_REPORT_NAMES, *reports[product]])
                 )
                 entries = {entry["id"]: entry for entry in blueprint["useCases"]}
-                if product in (PRODUCT_VMWARE_PLATFORM, PRODUCT_OPENSHIFT, PRODUCT_CLUSTER_MANAGER):
-                    # vCenter's platform properties add fields, a report, a viewpoint,
+                if product in (
+                    PRODUCT_VMWARE_PLATFORM,
+                    PRODUCT_AZURE_MIGRATE,
+                    PRODUCT_AZURE_MIGRATE_DEPENDENCIES,
+                    PRODUCT_OPENSHIFT,
+                    PRODUCT_CLUSTER_MANAGER,
+                ):
+                    # Either VMware reading adds fields, reports, a viewpoint,
                     # broadcasts and charts, and no use case; OpenShift's add theirs
                     # to the hybrid hosting use case every estate has.
                     self.assertEqual(set(entries), set(USE_CASE_IDS[:14]))

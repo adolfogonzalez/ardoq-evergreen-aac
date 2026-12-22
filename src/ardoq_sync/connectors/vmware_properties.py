@@ -13,6 +13,10 @@ The properties only enrich the inventory. An older vCenter, a refused
 privilege or an answer that cannot be read stops the reading with a warning,
 and what was not read is "Not reported"; the inventory still syncs.
 
+The same API says what vCenter is: its own instance UUID, which is read, by one
+``GET``, only when Azure Migrate's discovery is read beside vCenter, to tell
+whether a machine Azure Migrate lists is one of this vCenter (ADR 0064).
+
 A property vCenter did not return is never read as off. A virtual machine or a
 host whose configuration vCenter cannot reach (an orphaned or inaccessible
 machine, an encrypted one whose key is unavailable, a disconnected host) comes
@@ -72,6 +76,9 @@ VI_JSON_PATH = f"/sdk/vim25/{VI_JSON_RELEASE}"
 _COLLECTOR = f"{VI_JSON_PATH}/PropertyCollector/propertyCollector"
 RETRIEVE_PATH = f"{_COLLECTOR}/RetrievePropertiesEx"
 CONTINUE_PATH = f"{_COLLECTOR}/ContinueRetrievePropertiesEx"
+# What vCenter says of itself: the service's content, whose ``about`` holds the
+# instance UUID of the vCenter. Its identifier is the same on every vCenter.
+SERVICE_CONTENT_PATH = f"{VI_JSON_PATH}/ServiceInstance/ServiceInstance/content"
 OBJECTS_PER_REQUEST = 100
 # vCenter may answer one request in parts; more parts than this stops the reading.
 MAX_PARTS_PER_REQUEST = 20
@@ -275,6 +282,31 @@ class VSpherePropertyReader:
             # An answer nested past what the parser follows is one that cannot be
             # read, not a reason to lose the inventory.
             raise _Unavailable(sanitize_for_log(e)) from e
+
+
+def read_instance_uuid(
+    sessions: PerThreadSession, base_url: str, timeout: int, log: logging.Logger
+) -> Optional[str]:
+    """The instance UUID vCenter gives itself, as the text it answered, or None
+    when it serves no such answer: a vCenter before 8.0 Update 1, a refusal or
+    an answer that cannot be read. Never raises; ``log`` is its caller's."""
+    try:
+        response = sessions.get().get(
+            f"{base_url.rstrip('/')}{SERVICE_CONTENT_PATH}", timeout=timeout
+        )
+        if response.status_code != 200:
+            raise _Unavailable(f"vCenter answered with status {response.status_code}")
+        content: object = response.json()
+    except (requests.RequestException, ValueError, RecursionError, _Unavailable) as e:
+        log.info(
+            "vCenter did not report its own instance UUID (%s); it is known to Azure "
+            "Migrate's discovery by its name.",
+            sanitize_for_log(e),
+        )
+        return None
+    about: object = content.get("about") if is_json_object(content) else None
+    found: object = about.get("instanceUuid") if is_json_object(about) else None
+    return found.strip()[:MAX_TEXT_LENGTH] if isinstance(found, str) and found.strip() else None
 
 
 def _answered(properties: Optional[ObjectProperties], path: str) -> bool:

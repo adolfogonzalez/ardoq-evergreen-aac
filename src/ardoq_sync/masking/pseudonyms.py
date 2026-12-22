@@ -42,6 +42,12 @@ join or a dashboard that worked on the value works on the pseudonym:
   word and a host under a suffix that is not listed have no shape to find them
   by and stay, unless a component of the tree being pushed or one of its
   fields holds the name (``ardoq_sync.masking.names``).
+- ``url``: a URL, such as a web site's binding, keeps its scheme, its port and
+  what follows them; its host becomes a ``name`` pseudonym, or an ``ip`` one
+  when it is an address, and a host that is empty or ``*`` stays. What follows
+  the port is masked as ``text``, a user written before the host as a
+  ``name``, and text that is no URL as ``text``. The masked views have no
+  function for it, so no view column is of this kind.
 
 A kind ending in ``_list`` is one text holding several values between commas
 or semicolons; each is replaced on its own. ``unclassified`` is what nothing
@@ -108,6 +114,7 @@ from ardoq_sync.masking.text_patterns import (
     engine_patterns,
     partly_shown,
 )
+from ardoq_sync.utils.bounded_lists import is_more, without_more
 from ardoq_sync.utils.dog_tag import address_spans
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.json_types import is_json_array, is_mapping
@@ -119,9 +126,10 @@ KIND_ID = "id"
 KIND_IP = "ip"
 KIND_COST = "cost"
 KIND_TEXT = "text"
+KIND_URL = "url"
 KIND_UNCLASSIFIED = "unclassified"
 LIST_SUFFIX = "_list"
-_SINGLE_KINDS = (KIND_NAME, KIND_EMAIL, KIND_ID, KIND_IP, KIND_TEXT)
+_SINGLE_KINDS = (KIND_NAME, KIND_EMAIL, KIND_ID, KIND_IP, KIND_TEXT, KIND_URL)
 KINDS = frozenset(
     {
         KIND_PLAIN,
@@ -131,6 +139,9 @@ KINDS = frozenset(
         *(f"{kind}{LIST_SUFFIX}" for kind in _SINGLE_KINDS if kind != KIND_TEXT),
     }
 )
+# The kinds only the engine masks: a published view masks its columns in SQL,
+# which has a function for none of them.
+ENGINE_ONLY_KINDS = frozenset({KIND_URL, f"{KIND_URL}{LIST_SUFFIX}"})
 
 NAME_PREFIX = "masked-"
 NAME_DIGITS = 12
@@ -150,6 +161,22 @@ _MAC = re.compile(MAC_PATTERN)
 _KEPT_IPV4 = re.compile(KEPT_IPV4_PATTERN)
 _SHOWN_LAST = tuple((kind, re.compile(pattern)) for kind, pattern in SHOWN_LAST_VALUES.items())
 _DELIMITER = re.compile(r"\s*[,;]\s*")
+# A URL as a binding or a link writes it: a scheme, a user and an at sign if
+# any, a host bare or in brackets, a port if any, then a path, a query or a
+# fragment. Each part is bounded by the characters that end it.
+_URL = re.compile(
+    r"(?P<lead>\s*)(?P<scheme>[A-Za-z][A-Za-z0-9+.-]{0,31}://)"
+    r"(?:(?P<user>[^\s/?#@\[\]]+)@)?"
+    r"(?P<host>\[[^\]\s/?#@]*\]|[^\s/:?#@\[\]]*)"
+    r"(?::(?P<port>[^\s/?#]*))?"
+    r"(?P<rest>[/?#].*)?",
+    re.DOTALL,
+)
+# A port as a binding writes it, a number or any port at all; anything else
+# in its place is no port and is masked as a name.
+_PORT = re.compile(r"[0-9]*|[*]")
+# What a binding writes for a site that answers on every host name.
+_ANY_HOST = "*"
 _URL_USER = re.compile(URL_USER_EMBEDDED)
 _URL_CREDENTIALS = re.compile(URL_CREDENTIALS_EMBEDDED)
 _MAIL_UNUSUAL = re.compile(MAIL_UNUSUAL_EMBEDDED)
@@ -219,6 +246,7 @@ class Pseudonymizer:
             KIND_ID: self.shown_identifier,
             KIND_IP: self.address,
             KIND_TEXT: self.text,
+            KIND_URL: self.url,
             KIND_UNCLASSIFIED: self.name,
         }
         self._cost_factor = (
@@ -295,6 +323,41 @@ class Pseudonymizer:
         if _IPV6.fullmatch(value):
             return f"fd00:{digest[:4]}:{digest[4:8]}:{digest[8:12]}::{digest[12:16]}{suffix}"
         return self.text(value)
+
+    def url(self, value: str) -> str:
+        """A URL with its host masked as a name, or as an address when it is
+        one. Its scheme and port stay, so a reader still sees how a site is
+        reached; a host that is empty, ``*`` or a word for no value names no
+        machine and stays. A user before the host is masked as a name, what
+        follows the port as free text, and text that is no URL as free text."""
+        found = _URL.fullmatch(value)
+        if found is None:
+            return self.text(value)
+        user, port, rest = found.group("user", "port", "rest")
+        if port is not None and not _PORT.fullmatch(port):
+            port = self.name(port)
+        return "".join(
+            (
+                found.group("lead"),
+                found.group("scheme"),
+                f"{self.name(user)}@" if user else "",
+                self._url_host(found.group("host")),
+                "" if port is None else f":{port}",
+                self.text(rest) if rest else "",
+            )
+        )
+
+    def _url_host(self, host: str) -> str:
+        """The host of a URL, bare or in brackets, masked as a name or an address."""
+        bracketed = host.startswith("[") and host.endswith("]")
+        bare = host[1:-1] if bracketed else host
+        if not bare or bare == _ANY_HOST or is_placeholder(bare):
+            return host
+        if _IPV4.fullmatch(bare) or _IPV6.fullmatch(bare):
+            masked = self.address(bare)
+        else:
+            masked = self.name(bare)
+        return f"[{masked}]" if bracketed else masked
 
     def cost(self, value: float) -> float:
         """A figure scaled by the key's factor: a whole number stays whole, so two
@@ -632,10 +695,12 @@ class Pseudonymizer:
     def value(self, kind: str, value: Any) -> Any:
         """``value`` as a field of ``kind`` shows it: text, a number, or a list
         or mapping of either. A boolean, an empty value and a source's word for
-        having none (``names.PLACEHOLDERS``) stay; a mapping keeps its keys."""
+        having none (``names.PLACEHOLDERS``) stay; a mapping keeps its keys. A
+        list's count of the entries it left out (``bounded_lists``), as its
+        last element or after its last entry, is no entry and stays."""
         if kind == KIND_PLAIN or value is None or isinstance(value, bool):
             return value
-        if isinstance(value, str) and is_placeholder(value):
+        if isinstance(value, str) and (is_placeholder(value) or is_more(value.strip())):
             return value
         if is_json_array(value):
             return [self.value(kind, item) for item in value]
@@ -649,8 +714,10 @@ class Pseudonymizer:
             return self._cost_text(value)
         if kind.endswith(LIST_SUFFIX):
             single = self._single[kind[: -len(LIST_SUFFIX)]]
-            items = _DELIMITER.split(value.strip())
-            return ", ".join(item if is_placeholder(item) else single(item) for item in items)
+            listed, more = without_more(value)
+            items = _DELIMITER.split(listed.strip())
+            shown = ", ".join(item if is_placeholder(item) else single(item) for item in items)
+            return f"{shown}{more}"
         return self._single.get(kind, self.name)(value)
 
     def _number(self, kind: str, value: float) -> float:
@@ -684,5 +751,7 @@ class Pseudonymizer:
 
 
 def split_values(value: str) -> Tuple[str, ...]:
-    """The values one delimited text holds."""
-    return tuple(_DELIMITER.split(value.strip()))
+    """The values one delimited text holds. A count of the values it left out
+    (``bounded_lists``) is none of them."""
+    listed = without_more(value)[0].strip()
+    return tuple(_DELIMITER.split(listed)) if listed or not value.strip() else ()

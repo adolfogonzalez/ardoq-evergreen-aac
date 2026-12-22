@@ -31,7 +31,11 @@ from ardoq_sync.masking.departed import MaskingRecordError
 from ardoq_sync.masking.policy import MASKING_STATE_KEY
 from ardoq_sync.store.databricks import RESTORES_STATE_KEY, DatabricksStore
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
-from ardoq_sync.sync.aligner import ORPHAN_STATE_KEY, WITHHELD_STATE_KEY
+from ardoq_sync.sync.aligner import (
+    NAMES_HIDDEN_STATE_KEY,
+    ORPHAN_STATE_KEY,
+    WITHHELD_STATE_KEY,
+)
 from ardoq_sync.sync.canonical_handoff import release, release_finops, spill_finops, spilled
 from ardoq_sync.sync.catalog_ops import (
     merge_pending,
@@ -107,6 +111,14 @@ ConnectorResult = Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Dict[str, An
 
 
 _Kept = TypeVar("_Kept")
+
+
+def _names_hidden(held: object) -> Dict[str, bool]:
+    """The record of whether each source's last tree hid its names, as state
+    holds it; an entry that is not a yes or a no is unknown, and left out."""
+    if not is_json_object(held):
+        return {}
+    return {key: said for key, said in held.items() if isinstance(said, bool)}
 
 
 class _Shared(Generic[_Kept]):
@@ -380,6 +392,7 @@ class SyncManager:
                 self.state.orphan_marks = dict(marks) if is_json_object(marks) else {}
                 withheld = state.get(WITHHELD_STATE_KEY)
                 self.state.withheld = dict(withheld) if is_json_object(withheld) else {}
+                self.state.names_hidden = _names_hidden(state.get(NAMES_HIDDEN_STATE_KEY))
                 unread = state.get(UNREAD_STATE_KEY)
                 self.state.unread_kinds = dict(unread) if is_json_object(unread) else {}
                 copies = state.get(TREE_COPY_STATE_KEY)
@@ -390,6 +403,7 @@ class SyncManager:
                     {
                         ORPHAN_STATE_KEY: self.state.orphan_marks,
                         WITHHELD_STATE_KEY: self.state.withheld,
+                        NAMES_HIDDEN_STATE_KEY: self.state.names_hidden,
                         UNREAD_STATE_KEY: self.state.unread_kinds,
                         DRIFTED_ENVIRONMENTS_KEY: self.ardoq.drifted_environments(full_run=False),
                     }
@@ -511,6 +525,7 @@ class SyncManager:
         self.state.orphan_marks = marks if is_json_object(marks) else {}
         withheld = state.get(WITHHELD_STATE_KEY)
         self.state.withheld = withheld if is_json_object(withheld) else {}
+        self.state.names_hidden = _names_hidden(state.get(NAMES_HIDDEN_STATE_KEY))
         unread = state.get(UNREAD_STATE_KEY)
         self.state.unread_kinds = unread if is_json_object(unread) else {}
         copies = state.get(TREE_COPY_STATE_KEY)
@@ -581,6 +596,7 @@ class SyncManager:
                 "last_ardoq_push_timestamp": last_ardoq_push_iso,
                 ORPHAN_STATE_KEY: self.state.orphan_marks,
                 WITHHELD_STATE_KEY: self.state.withheld,
+                NAMES_HIDDEN_STATE_KEY: self.state.names_hidden,
                 UNREAD_STATE_KEY: self.state.unread_kinds,
                 LIFECYCLE_WITHHELD_KEY: self._lifecycle_withheld(state, now),
                 DRIFTED_ENVIRONMENTS_KEY: self.ardoq.drifted_environments(full_run=full_run),

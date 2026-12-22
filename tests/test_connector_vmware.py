@@ -99,6 +99,9 @@ def vcenter_routes() -> Dict[str, Any]:
     }
 
 
+# The node of ``vm-101`` when Azure Migrate's discovery is read as well: only
+# then is a machine keyed by its instance UUID (ADR 0064).
+VM_101 = "vmware-vm-5004a1b2-c3d4-e5f6-a7b8-c9d0e1f2a3b4"
 TAGGING = "/api/cis/tagging/"
 
 
@@ -114,6 +117,9 @@ class FakeVCenter:
         self.tag_names: Dict[str, Any] = {}
         self.categories: Dict[str, str] = {}
         self.tagging_status = 200
+        # What vCenter says of itself on its other API; None for a vCenter that
+        # does not serve it, which answers 404.
+        self.about: Optional[Dict[str, Any]] = None
 
     def post(self, url: str, *args: Any, **kwargs: Any) -> Any:
         if TAGGING not in url:
@@ -143,6 +149,11 @@ class FakeVCenter:
                 name, category = self.tag_names[identifier]
                 return FakeResponse(payload={"name": name, "category_id": category})
             return FakeResponse(payload={"name": self.categories[identifier]})
+        if "/sdk/vim25/" in url:
+            self.requested.append(url.split("/sdk/vim25/", 1)[1])
+            if self.about is None:
+                return FakeResponse(status_code=404)
+            return FakeResponse(payload={"about": self.about})
         path = url.split("/api/vcenter/", 1)[1]
         query = "&".join(f"{name}={values[0]}" for name, values in sorted((params or {}).items()))
         key = f"{path}?{query}" if query else path

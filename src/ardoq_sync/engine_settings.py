@@ -24,6 +24,10 @@ from ardoq_sync.architecture.cloud_network_catalogue import (
     REFERENCE_PEERS_WITH,
     REFERENCE_ROUTES_THROUGH,
 )
+from ardoq_sync.azure_migrate_fields import (
+    DEPENDENCY_REFERENCE_NAME,
+    DEPENDENCY_REFERENCE_SETTING,
+)
 from ardoq_sync.canonical.layout import EXECUTION_SYNC, CanonicalSchemas
 from ardoq_sync.entrio.settings import EntrioEnrichmentSettings, entrio_enrichment_settings
 from ardoq_sync.intel.gti import DEFAULT_REQUEST_BUDGET as DEFAULT_GTI_REQUEST_BUDGET
@@ -110,6 +114,8 @@ _OPTIONAL_TEXT: Tuple[str, ...] = (
     "ANSIBLE_AWX_TOKEN",
     "ANSIBLE_ARDOQ_WORKSPACE_ID",
     "VMWARE_API_USER",
+    "AZURE_MIGRATE_SUBSCRIPTION_ID",
+    "AZURE_MIGRATE_RESOURCE_GROUP",
     "VMWARE_API_PASSWORD",
     "VMWARE_API_TOKEN",
     "VMWARE_ARDOQ_WORKSPACE_ID",
@@ -270,6 +276,11 @@ class EngineSettings:
     cloud_network_reference_type_attached_to: ReferenceType = REFERENCE_ATTACHED_TO
     cloud_network_reference_type_routes_through: ReferenceType = REFERENCE_ROUTES_THROUGH
     cloud_network_reference_type_governed_by: ReferenceType = REFERENCE_GOVERNED_BY
+    # The reference from a VMware server to each server it calls, as Azure
+    # Migrate's dependency analysis records them (ADR 0064): a numeric ID or a
+    # label, Depends On unless set. None in the settings the Ardoq clients take
+    # while the dependencies' flag is off: no type is then the source's own.
+    vmware_dependency_reference_type: Optional[ReferenceType] = DEPENDENCY_REFERENCE_NAME
 
     dbfs_base_path: str = ""
     state_file: str = ""
@@ -312,6 +323,11 @@ class EngineSettings:
     vmware_api_password: Optional[str] = field(default=None, repr=False)
     vmware_api_token: Optional[str] = field(default=None, repr=False)
     vmware_ardoq_workspace_id: Optional[str] = None
+    # The subscription, and optionally the one resource group, whose Azure
+    # Migrate projects hold the VMware estate's discovery (ADR 0064). Read as
+    # the process's own Azure identity; no credential is configured for it.
+    azure_migrate_subscription_id: Optional[str] = None
+    azure_migrate_resource_group: Optional[str] = None
 
     # One of OAuth client credentials, a bearer token, or a user and password.
     servicenow_instance_url: Optional[str] = None
@@ -670,7 +686,10 @@ def _core_settings(s: SecretsManager) -> Dict[str, Any]:
         DEFAULT_REF_TYPE_FLOWS_TO,
         "CALM_REFERENCE_TYPE_FLOWS_TO",
     )
-    for name, setting in NETWORK_REFERENCE_SETTINGS.items():
+    for name, setting in (
+        *NETWORK_REFERENCE_SETTINGS.items(),
+        (DEPENDENCY_REFERENCE_NAME, DEPENDENCY_REFERENCE_SETTING),
+    ):
         values[setting] = parse_reference_type(s.get_secret(setting.upper()), name, setting.upper())
     dbfs_base_path = s.require_secret("DBFS_BASE_PATH")
     values["dbfs_base_path"] = dbfs_base_path
@@ -684,10 +703,14 @@ def _refuse_shared_reference_types(values: Mapping[str, Any]) -> None:
     references every tree is built from (parents, connections, conformance),
     not that of any other relationship or link the sync writes, and not that
     of another reference of the model, whose listing may have been refused
-    when its own was not."""
+    when its own was not. The type of a VMware server's dependencies is the
+    sync's own only with their flag on, and is checked then
+    (``sync/gated_defaults.py``)."""
     network = set(NETWORK_REFERENCE_SETTINGS.values())
     others = {
-        name: held for name, held in values.items() if "reference_type" in name and held is not None
+        name: held
+        for name, held in values.items()
+        if "reference_type" in name and held is not None and name != DEPENDENCY_REFERENCE_SETTING
     }
     for setting in sorted(network):
         for other in sorted(others):

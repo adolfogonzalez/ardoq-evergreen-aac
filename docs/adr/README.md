@@ -58,7 +58,7 @@ decision supersedes an earlier one rather than editing it.
 | [0050](0050-architecture-scorecards-from-one-rules-file.md) | Score each application against the Well-Architected pillars and the cyber resiliency objectives from one rules file | Accepted |
 | [0051](0051-data-stores-stamped-from-one-rules-file.md) | Say what a data architect acts on, on every data store, from one rules file | Accepted |
 | [0052](0052-kubernetes-clusters-linked-to-cloud-resources.md) | Link a Kubernetes cluster to the cloud resources it runs on, from the node listing it already reads | Accepted |
-| [0053](0053-vmware-platform-properties-from-the-vi-json-api.md) | Read VMware platform properties from vCenter's Virtual Infrastructure JSON API | Accepted |
+| [0053](0053-vmware-platform-properties-from-the-vi-json-api.md) | Read VMware platform properties from vCenter's Virtual Infrastructure JSON API | Accepted; note 2026-12-20 |
 | [0054](0054-aws-iam-identities-beside-entra-id.md) | Read AWS IAM identities beside Microsoft Entra ID, in fields every identity source shares: roles, users, credentials, privilege and trust | Accepted |
 | [0055](0055-google-cloud-identity-from-cloud-asset-inventory.md) | Read Google Cloud identity from Cloud Asset Inventory: service accounts, their keys, what each may do, who may act as it and what runs as it, in the fields every identity source shares | Accepted |
 | [0056](0056-oracle-cloud-identity-as-metadata.md) | Read Oracle Cloud identity and access as metadata | Accepted |
@@ -69,6 +69,7 @@ decision supersedes an earlier one rather than editing it.
 | [0061](0061-mask-sensitive-data-in-dev-and-qa.md) | Mask sensitive data in the DEV and QA Ardoq environments | Accepted |
 | [0062](0062-messaging-internals-from-each-clouds-control-plane.md) | Read the internals of messaging services from each cloud's control plane | Accepted |
 | [0063](0063-openshift-platforms-through-the-kubernetes-source.md) | Read OpenShift through the Kubernetes source, from documentation, and never a route's key | Accepted |
+| [0064](0064-azure-migrate-as-the-recommended-vmware-reading.md) | Read the VMware estate from Azure Migrate's discovery, beside vCenter | Accepted |
 
 New records copy the structure of 0001 and take the next number. A correction
 that does not change a decision is added as a dated note at the end of the

@@ -18,6 +18,7 @@ from ardoq_sync.identity_attributes import (
     UNUSED_AFTER_DAYS,
 )
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.utils.bounded_lists import is_more, more
 from ardoq_sync.utils.dog_tag import ADDRESS_PLACEHOLDER, address_spans
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 
@@ -28,8 +29,6 @@ MAX_IDENTIFIER_LENGTH = 2048
 
 # What stands where a mail address was: a person's address is never kept.
 ADDRESS_REMOVED = ADDRESS_PLACEHOLDER
-# The last entry of a list that had no room for every value.
-_MORE_PATTERN = re.compile(r"\.\.\. and [0-9]+ more")
 # The kinds of character no node carries: controls, the format characters that
 # reorder or hide text (a right-to-left override, a zero-width space), line and
 # paragraph separators, and lone surrogates.
@@ -173,13 +172,13 @@ def bounded(values: Sequence[str]) -> List[str]:
     held = sorted(value for value in values if value)
     if len(held) <= MAX_LIST_LENGTH:
         return held
-    return [*held[:MAX_LIST_LENGTH], f"... and {len(held) - MAX_LIST_LENGTH} more"]
+    return [*held[:MAX_LIST_LENGTH], more(len(held) - MAX_LIST_LENGTH)]
 
 
 def is_cut(values: Sequence[object]) -> bool:
     """Whether a list ``bounded`` made had no room for every value."""
     last = values[-1] if values else None
-    return isinstance(last, str) and _MORE_PATTERN.fullmatch(last) is not None
+    return isinstance(last, str) and is_more(last)
 
 
 def activity_fields(last_used: Optional[datetime], now: datetime) -> Dict[str, Any]:

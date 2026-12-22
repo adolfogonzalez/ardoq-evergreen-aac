@@ -254,22 +254,28 @@ MAX_EXPECTED_REPORTS = 100
 # ADR 0052, vCenter's platform properties of ADR 0053, the AWS IAM source of
 # ADR 0054, the Oracle Cloud identity source of ADR 0056, the name
 # normalisation of ADR 0059, the cloud network model of ADR 0060, the
-# messaging internals of ADR 0062 and what OpenShift adds to a cluster (ADR
-# 0065), as ardoq_sync.default_registries names them.
+# messaging internals of ADR 0062, what OpenShift adds to a cluster (ADR
+# 0065) and Azure Migrate's discovery of a VMware estate, and the
+# dependencies between its servers, of ADR 0064, as
+# ardoq_sync.default_registries names them.
 _SERVICENOW_PRODUCT = re.compile(
     r"^(ham|sam|vr|rotation|cmdb|business|identity|findings|exposure|scorecard|data|kubernetes"
     r"|vmware|aws_identity|gcp_identity|oci_identity|names|network|messaging|openshift"
-    r"|openshift_cluster_manager)$"
+    r"|openshift_cluster_manager|migrate|migrate_dependencies)$"
 )
-MAX_SERVICENOW_PRODUCTS = 21
+MAX_SERVICENOW_PRODUCTS = 23
 _PRODUCTS_TEXT = (
     "ham, sam, vr, rotation, cmdb, business, identity, findings, exposure, scorecard, "
     "data, kubernetes, vmware, aws_identity, gcp_identity, oci_identity, names, "
-    "network, messaging, openshift or openshift_cluster_manager"
+    "network, messaging, openshift, openshift_cluster_manager, migrate or "
+    "migrate_dependencies"
 )
 # Red Hat's cluster manager is read only where OpenShift is (ADR 0063): the
 # engine reads it, and wants its fields, only with both flags on.
-_PRODUCT_NEEDS = {"openshift_cluster_manager": "openshift"}
+_PRODUCT_NEEDS = {
+    "openshift_cluster_manager": "openshift",
+    "migrate_dependencies": "migrate",
+}
 
 
 def readiness_products(value: Any, where: str) -> List[str]:
@@ -491,6 +497,17 @@ PLATFORM_FIELDS: Tuple[Field, ...] = (
             ("networkRuleLink", "Governed By", "CLOUD_NETWORK_REFERENCE_TYPE_GOVERNED_BY"),
         )
     ),
+    # A VMware server's calls to another, as Azure Migrate exports them
+    # (ADR 0064): its own type, which the sync removes when no export lists it.
+    Field(
+        "referenceTypes",
+        ("ardoq", "referenceTypes", "vmwareDependencyLink"),
+        "VMware server dependency reference type (blank: Depends On)",
+        reference_type,
+        False,
+        kind="reftype",
+        named_value="VMWARE_DEPENDENCY_REFERENCE_TYPE",
+    ),
     Field(
         "referenceTypes",
         ("ardoq", "referenceTypes", "repositoryLink"),
@@ -609,8 +626,8 @@ PLATFORM_FIELDS: Tuple[Field, ...] = (
         ("ardoq", "readiness", "servicenowProducts"),
         "Products whose flags are on: ham, sam, vr, rotation, cmdb, business, identity, findings, "
         "exposure, scorecard, data, kubernetes, vmware, aws_identity, gcp_identity, "
-        "oci_identity, names, network, messaging, openshift, openshift_cluster_manager "
-        "(comma-separated; blank: none)",
+        "oci_identity, names, network, messaging, openshift, openshift_cluster_manager, migrate, "
+        "migrate_dependencies (comma-separated; blank: none)",
         readiness_products,
         False,
         kind="list",

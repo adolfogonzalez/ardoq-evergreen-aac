@@ -29,6 +29,18 @@ from ardoq_sync.aws_iam_attributes import (
     AWS_IAM_WIDGETS,
     PRODUCT_AWS_IDENTITY,
 )
+from ardoq_sync.azure_migrate_fields import (
+    AZURE_MIGRATE_BROADCASTS,
+    AZURE_MIGRATE_DEPENDENCY_REPORTS,
+    AZURE_MIGRATE_DEPENDENCY_VIEWPOINTS,
+    AZURE_MIGRATE_DEPENDENCY_WIDGETS,
+    AZURE_MIGRATE_REPORTS,
+    AZURE_MIGRATE_SECURITY_WIDGETS,
+    AZURE_MIGRATE_UPKEEP_WIDGETS,
+    AZURE_MIGRATE_VIEWPOINTS,
+    PRODUCT_AZURE_MIGRATE,
+    PRODUCT_AZURE_MIGRATE_DEPENDENCIES,
+)
 from ardoq_sync.cmdb_first.attributes import (
     CMDB_BROADCASTS,
     CMDB_REPORTS,
@@ -142,6 +154,8 @@ SCORECARD = scorecards.PRODUCT
 DATA = DATA_PRODUCT
 # And vCenter's platform properties (ADR 0053).
 VMWARE_PLATFORM = PRODUCT_VMWARE_PLATFORM
+AZURE_MIGRATE = PRODUCT_AZURE_MIGRATE
+AZURE_MIGRATE_DEPENDENCIES = PRODUCT_AZURE_MIGRATE_DEPENDENCIES
 # And Google Cloud IAM, by its own source's flag (ADR 0055). It shares the
 # identity use case and the fields that mean the same with Entra ID, so what
 # reads those fields is wanted with either on.
@@ -176,6 +190,8 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     MESSAGING,
     PRODUCT_OPENSHIFT,
     PRODUCT_CLUSTER_MANAGER,
+    AZURE_MIGRATE,
+    AZURE_MIGRATE_DEPENDENCIES,
 )
 
 # Answered by people in Ardoq surveys; the sync never writes them.
@@ -452,6 +468,8 @@ REPORTS: Tuple[Report, ...] = (
         Report(*row, (OPENSHIFT_REPORT_PRODUCTS[row[0]],), OPENSHIFT_REPORT_SCOPES.get(row[0], ()))
         for row in OPENSHIFT_REPORTS
     ),
+    *(Report(*row, (AZURE_MIGRATE,)) for row in AZURE_MIGRATE_REPORTS),
+    *(Report(*row, (AZURE_MIGRATE_DEPENDENCIES,)) for row in AZURE_MIGRATE_DEPENDENCY_REPORTS),
 )
 
 _REPORT_COLUMNS: Dict[str, Tuple[str, ...]] = {report.name: report.columns for report in REPORTS}
@@ -840,6 +858,7 @@ BROADCASTS: Tuple[Broadcast, ...] = (
     ),
     *(Broadcast(*row) for row in VMWARE_PLATFORM_BROADCASTS),
     *(Broadcast(*row, (PRODUCT_OPENSHIFT,)) for row in OPENSHIFT_BROADCASTS),
+    *(Broadcast(*row) for row in AZURE_MIGRATE_BROADCASTS),
     Broadcast(
         "Risk waiver expiring",
         "UC-09",
@@ -1025,6 +1044,11 @@ VIEWPOINTS: Tuple[Viewpoint, ...] = (
     ),
     *(Viewpoint(*row, (VMWARE_PLATFORM,)) for row in VMWARE_PLATFORM_VIEWPOINTS),
     *(Viewpoint(*row) for row in MESSAGING_VIEWPOINT_ROWS),
+    *(Viewpoint(*row, (AZURE_MIGRATE,)) for row in AZURE_MIGRATE_VIEWPOINTS),
+    *(
+        Viewpoint(*row, (AZURE_MIGRATE_DEPENDENCIES,))
+        for row in AZURE_MIGRATE_DEPENDENCY_VIEWPOINTS
+    ),
     Viewpoint(
         "Threat Exposure",
         "UC-10",
@@ -1114,6 +1138,8 @@ _DASHBOARDS: Tuple[Dashboard, ...] = (
             *(Widget(*widget) for widget in network.NETWORK_WIDGETS),
             *(Widget(*row) for row in VMWARE_UPKEEP_WIDGETS),
             *(Widget(*row) for row in MESSAGING_WIDGET_ROWS),
+            *(Widget(*row) for row in AZURE_MIGRATE_UPKEEP_WIDGETS),
+            *(Widget(*row) for row in AZURE_MIGRATE_DEPENDENCY_WIDGETS),
         ),
     ),
     Dashboard(
@@ -1139,6 +1165,7 @@ _DASHBOARDS: Tuple[Dashboard, ...] = (
             *(Widget(*widget) for widget in security_findings.WIDGETS),
             *(Widget(*widget) for widget in exposure.SECURITY_WIDGETS),
             *(Widget(*row) for row in VMWARE_SECURITY_WIDGETS),
+            *(Widget(*row) for row in AZURE_MIGRATE_SECURITY_WIDGETS),
         ),
     ),
     Dashboard(

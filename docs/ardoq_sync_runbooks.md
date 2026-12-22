@@ -1269,8 +1269,13 @@ Components of other sources and components added by hand are never deleted.
   that stays, in <environments>; they keep their mark until it goes: <name>
   (<environment>)`, with at most ten names and `and <n> more`; the
   `aligner.orphans.left` event carries `count`, `environments` and `names`.
-  A source whose names are hidden, or one that returned no tree and whose
-  components carry a person's key, has them counted and never named. The
+  A source whose names are hidden has them counted and never named. So does
+  one that returned no tree, unless its last tree showed its names, which
+  sync state records under `aligner_names_hidden`: then they are counted
+  only when one of its components in the primary environment carries a
+  person's key or the primary environment no longer holds one of them. A
+  state saved before that record was kept records no last tree, and the
+  source's names are counted until its next tree. The
   run's `deleted <n> <source> orphan(s)` counts only what Ardoq deleted in
   every environment, and only those are named among the types deleted. An
   environment that cannot be reached is caught up when it is reached again;
@@ -1632,6 +1637,173 @@ sync.
 
 **Rollback:** turn off `connector.vmware.enabled`. The components already
 pushed stay until the model aligner finds them orphaned (Runbook 17).
+
+### Azure Migrate beside or in place of vCenter (ADR 0064)
+
+**Turning it on.** Set `AZURE_MIGRATE_SUBSCRIPTION_ID`, have the owner assign
+the engine's identity the reader role of
+`examples/sample-estate/azure/azure-migrate-reader-role.json`, and turn on
+`feature.vmware_azure_migrate.enabled`. Beside a vCenter that is already read
+this keeps every component: each is matched by its name, which does not
+change. Each machine's record ID in Bronze and the canonical model changes
+once, from vCenter's ID to the instance UUID.
+
+**A warning that machines are kept apart.** The source compares the vCenter
+it reads with the vCenter of each Azure Migrate machine by the vCenter's own
+instance UUID, so the name Azure Migrate has for a vCenter, an address or an
+alias, does not matter. Three warnings can follow.
+- `were matched to the vCenter read by the vCenter's instance UUID`: nothing
+  to do. Azure Migrate knows the vCenter by another name than
+  `VMWARE_VCENTER_URL` gives; the machines are merged.
+- `belong to another vCenter, by that vCenter's own instance UUID; they are
+  kept apart`: clones or restored machines in another vCenter, rightly
+  components of their own.
+- `belong to a vCenter of another name ... could not be compared by instance
+  UUID`: the two were compared by name, because vCenter did not report its own
+  instance UUID (it is older than 8.0 Update 1 or refused the request; the log
+  says `vCenter did not report its own instance UUID`) or Azure Migrate's
+  listing of vCenters holds none. A few machines are clones in another
+  vCenter. Every machine means one vCenter under two names, and each machine
+  shows twice. In order of preference:
+  1. Upgrade vCenter to 8.0 Update 1 or later, or let the source's account
+     read the service content; the next run merges the machines.
+  2. Give `VMWARE_VCENTER_URL` the name Azure Migrate has (`docs/testing.md`
+     gives the command that lists each vCenter's `fqdn` and `instanceUuid`).
+     This is not always possible: the URL may not be an address, a name of
+     one label or a name under `.local` or `.internal`.
+  3. Read that vCenter from one of the two alone: clear the vCenter URL, or
+     turn `feature.vmware_azure_migrate.enabled` off.
+  The second components are then orphans and age out (Runbook 17).
+
+**A listing that is refused.** `could not be listed` for SQL Server instances,
+databases, web applications or datastores deletes nothing: the components last
+read of those kinds stay, each saying `Not read since` the day, and the run's
+summary names the kinds (Runbook 17, "A kind a source cannot list"). Give the
+identity the read it lacks; the next run that lists the kind removes the note.
+
+A listing of sites, machines or vCenters that is refused fails the reading, as
+does one that `names a next page outside its scope`, which is a link to
+another subscription or resource group and is never followed. Alone, the
+source is skipped for the run and nothing of it changes. Beside vCenter the
+log says `Continuing without Azure Migrate` and the run pushes vCenter's tree:
+- the SQL Server instances, databases and web applications last read stay,
+  each saying `Not read since` the day;
+- what vCenter stopped listing is marked and removed after the days of grace
+  as on any run, except a machine that holds one of those kept workloads,
+  which stays until Azure Migrate is read again;
+- the machines of other vCenters, with their datacenters, hosts, networks and
+  datastores, which Azure Migrate alone draws, are held: they stay in Ardoq
+  and in Bronze, marked as not read, for as long as Azure Migrate cannot be
+  read, and the first read that succeeds judges them again (Runbook 17). The
+  same holds for the datastores of other vCenters while a site's hosts cannot
+  be listed beside vCenter. Restore the identity's reads.
+
+This rests on the record of the source's last Bronze copy, which the run keeps
+from the first run with the flag on beside vCenter. A run that fails without a
+record it can trust logs `The last Bronze copy is not used to tell what is
+gone` and holds every machine, host, datacenter, group, network and datastore,
+vCenter's own as well, until a run has pushed the tree with its copy again.
+
+**Rows of an export that could not be read.** `rows of an Azure Migrate export
+of dependencies could not be read and were left out` means the file held rows
+the source would not take, such as a port or a count that is no number. The
+other rows are drawn, the run goes on, and the export counts as read in part.
+`could not be drawn and are taken as not read` says the same of a whole site
+or one machine, which then says `Not reported` and shows its last read.
+
+**Values left out whole.** `Azure Migrate: <n> <kind> value(s) were left out
+whole: <reason>.` is logged once a run for each kind, with the reason that
+kind is left out for:
+
+- an application's name, version or vendor, a server product or its version,
+  a datacenter, a database's or a web application's name: `each begins with a
+  word longer than such a value is kept, and no word is cut`. A longer value
+  of several words is cut between two of them and is not counted;
+- a web binding: `each has a part longer than such a part can be, a space in
+  a part, or a host that holds a colon and is no IPv6 address`;
+- a vCenter's name: `each is longer than 200 characters, holds a space, or has
+  a label that is empty or longer than 63 characters`. It is counted once for
+  its vCenter, however many machines name it.
+
+A dependency's process says the same as `<n> process name(s) of the dependency
+exports were left out whole: each begins with a word longer than a process
+name is kept, and no word is cut`. A value is kept whole or not at all, as
+masking replaces a name only whole (ADR 0061), and the line never holds the
+value. A binding left out is counted in its site's `... and <n> more`, a
+machine's software count still counts an application whose name was left
+out, and a datacenter whose vCenter's name was left out is named `Datacenter
+not reported`. A machine's `VMware_Installed_Software_Count` may therefore be
+more than its rows in `vw_vmware_installed_software_current`: the count is of
+the applications Azure Migrate reported with a name, while the view lists each
+`name version (vendor)` once, without the names left out, and at most 500 of
+them a machine.
+
+**An export of dependencies that is refused.** With
+`feature.vmware_azure_migrate_dependencies.enabled` on, the log line
+`Azure Migrate dependencies were not read: the export answered status 403`
+(or `401`) means the engine's identity may not call
+`Microsoft.OffAzure/vmwareSites/exportDependencies/action`. The source does
+not fail and no other site is asked in that run. Every machine says
+`Not reported`; one whose dependencies an earlier export read shows them with
+the day in `VMware_Dependency_Last_Read`, and the run warns that they are
+`shown as last read`.
+1. Check that the owner assigned the role of
+   `examples/sample-estate/azure/azure-migrate-dependency-export-role.json` to
+   the engine's identity on the scope of the Azure Migrate project. The sync
+   grants nothing, and the reader role does not hold the action.
+2. If the identity is not to hold it, turn the flag off. The eleven
+   `VMware_Dependency_*` fields are then neither written nor emptied, and the
+   references already in Ardoq stay.
+3. Any other reason is in the same line, by its kind and never with an
+   address: a status of the export or of the file, `ConnectionError`, a file
+   `outside Azure Blob Storage`, or a bound of the file. The file's address and
+   its signature are in no log line; do not add one to a ticket either.
+
+**A dependency that has ended.** The counts, the lists and
+`vw_vmware_dependencies_current` follow the last export that was read. The
+reference between the two machines stays through the first whole read that no
+longer lists the pair, whose description then says `Not stated since <day>`,
+and is removed by the second, at most 1,000 in a run (audit event
+`sync.tree_references.removed`). A read that is not whole removes nothing: an
+export that was not read, a row left out, a machine that calls more than 200
+others, or rows that `name a server by a name or an address two servers
+share`, which a warning counts; a row names the server its own site
+discovered before another site's server of the same name or private address,
+so only an alias neither its site nor the whole estate holds once makes a
+read not whole. A server whose dependency analysis is off keeps the
+references last kept of it together with those its peers report since, and
+its counts, lists and rows of `vw_vmware_dependencies_current` say the same
+calls, under `VMware_Dependency_Last_Read`, the day of the oldest read they
+join; a reference to a server of the tree that no export can name (one
+Azure Migrate no longer discovers or marks deleted) is kept as last kept,
+and its caller's counts and rows count it as a call to that server, its row
+dated in `last_read`, rather than as one to an outside address; a
+reference deleted by hand is written again while what is kept states it:
+switch the server's analysis on, or let vCenter stop listing the server, and
+the next two whole reads decide. A machine of another vCenter keeps what was
+last kept of it for as long as the discovery cannot be read. A
+reference whose description lacks the line `Source: VMware | Synced
+reference` was drawn by hand or by another source and is never removed; the
+audit event `sync.tree_references.by_hand` counts them. Nothing is removed
+while the aligner or the deletion of orphans is switched off.
+
+**The dependencies' reference type is refused.** With
+`feature.vmware_azure_migrate_dependencies.enabled` on, the job fails at start
+with `VMWARE_DEPENDENCY_REFERENCE_TYPE must not be the reference type of ...`
+when the setting names the type another reference type setting names: the
+sync removes the references of this type that a tree no longer states, and
+would take the others for them. With the flag off the setting refuses
+nothing. Give it a type of its own, `Depends On` unless set, before switching
+the flag on, and add that type to the VMware workspace's model; until the
+model holds it, no dependency is drawn and one warning counts them.
+
+**Changing from vCenter to Azure Migrate alone.** Run both together first and
+compare the names of machines, hosts and datacenters in the two readings.
+Azure Migrate reports no clusters, so alone it moves every host and machine
+beneath "<datacenter> (clusters not reported)", and the clusters, the
+datastores no disk uses and what only vCenter fills go. A component whose name
+differs between the readings is removed and created anew, and what people
+added to it in Ardoq goes with it.
 
 ---
 

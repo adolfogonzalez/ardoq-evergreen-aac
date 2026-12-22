@@ -47,6 +47,12 @@ from ardoq_sync.architecture.ardoq_judgement import (
 from ardoq_sync.architecture.cloud_network_catalogue import NETWORK_REFERENCE_KEY_SETTINGS
 from ardoq_sync.aws_iam_attributes import PRODUCT_AWS_IDENTITY
 from ardoq_sync.aws_iam_attributes import RESOURCE_LINK_KEY as AWS_IAM_LINK_KEY
+from ardoq_sync.azure_migrate_fields import (
+    DEPENDENCY_REFERENCE_KEY,
+    DEPENDENCY_REFERENCE_SETTING,
+    PRODUCT_AZURE_MIGRATE,
+    PRODUCT_AZURE_MIGRATE_DEPENDENCIES,
+)
 from ardoq_sync.cmdb_first.attributes import (
     PRODUCT_CMDB,
 )
@@ -96,6 +102,8 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_SERVICENOW_SAM,
     FF_FEATURE_SERVICENOW_VR,
     FF_FEATURE_SITE_ROTATION_ATTESTATION,
+    FF_FEATURE_VMWARE_AZURE_MIGRATE,
+    FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES,
     FF_FEATURE_VMWARE_PLATFORM_PROPERTIES,
     FeatureFlags,
     in_effect,
@@ -143,6 +151,10 @@ PRODUCT_FLAGS: Tuple[Tuple[str, str], ...] = (
     # What OpenShift adds to a cluster (ADR 0063).
     (PRODUCT_OPENSHIFT, FF_FEATURE_KUBERNETES_OPENSHIFT),
     (PRODUCT_CLUSTER_MANAGER, FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER),
+    # Azure Migrate's discovery of a VMware estate (ADR 0064).
+    (PRODUCT_AZURE_MIGRATE, FF_FEATURE_VMWARE_AZURE_MIGRATE),
+    # And the dependencies between its servers, by their own flag.
+    (PRODUCT_AZURE_MIGRATE_DEPENDENCIES, FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES),
 )
 STOPPED_AFTER_FAILURE = "an earlier request to this environment failed"
 STOPPED_AT_DEADLINE = "the readiness check ran out of time"
@@ -171,6 +183,7 @@ REFERENCE_TYPE_SETTINGS: Mapping[str, str] = {
     GCP_IDENTITY_LINK_KEY: "gcp_identity_resource_reference_type",
     RESOURCE_LINK_KEY: "oci_identity_resource_reference_type",
     **NETWORK_REFERENCE_KEY_SETTINGS,
+    DEPENDENCY_REFERENCE_KEY: DEPENDENCY_REFERENCE_SETTING,
 }
 
 

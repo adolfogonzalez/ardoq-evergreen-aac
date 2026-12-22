@@ -35,6 +35,7 @@ from ardoq_sync.canonical.site_rotation import EvidenceStore, SiteRotationLedger
 from ardoq_sync.canonical.statements import quoted
 from ardoq_sync.canonical.survivorship import CanonicalSurvivorship
 from ardoq_sync.canonical.tombstone import CanonicalTombstoneSynchronizer
+from ardoq_sync.canonical.vmware_guest_views import VMwareGuestViews
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.security_findings import catalog
@@ -113,10 +114,11 @@ def gold_tasks(
 ) -> CanonicalPipelineOrchestrator:
     """The five tasks with Task 5's views chained as the canonical job chains them
     (``canonical_orchestrator``): the rotation ledger's, the findings views, the
-    name views, the network view, the messaging view, then data quality over
-    them, and the metric views. On any warehouse and volume: the stateful model
-    here, a real warehouse in the live suite. The rotation ledger records a
-    batch only when it can sign its evidence, so it stays empty unless
+    name views, the network view, the messaging view and the VMware guest views,
+    then data quality over them, and the metric views. On any warehouse and
+    volume: the stateful model here, a real warehouse in the live suite. The
+    rotation ledger records a batch only when it can sign its evidence, so it
+    stays empty unless
     ``evidence`` and ``signing_key`` are given."""
     ledger = SiteRotationLedger(client, catalog, schemas, evidence, signing_key)
     return CanonicalPipelineOrchestrator(
@@ -148,6 +150,7 @@ def gold_tasks(
                 NameNormalisationViews(catalog, schemas),
                 CloudNetworkViews(catalog, schemas),
                 MessagingViews(catalog, schemas),
+                VMwareGuestViews(catalog, schemas),
                 GoldDataQuality(client, catalog, schemas, evidence, signing_key, rotation=True),
             ),
             ledger=ledger,

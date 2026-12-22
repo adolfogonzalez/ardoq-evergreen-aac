@@ -870,7 +870,7 @@ class ReferenceTypeTest(unittest.TestCase):
         mapper.set_metamodel({"referenceTypes": [{"type": 1, "name": "Contains"}]})
         with self.assertLogs("ardoq_sync.sync.mapper.ArdoqModelMapper", "WARNING") as logged:
             self.assertEqual(self.reference_types_sent(mapper, self.nodes(settings)), [])
-        self.assertIn("1 network reference(s) were not published", "\n".join(logged.output))
+        self.assertIn("1 reference(s) of the cloud network model", "\n".join(logged.output))
 
     def test_a_label_two_types_answer_to_is_not_resolved(self) -> None:
         settings = EngineSettings()
@@ -930,7 +930,14 @@ class ReferenceTypeTest(unittest.TestCase):
         # always was: no tree of that source ever removes a reference.
         mapper = ArdoqModelMapper(EngineSettings())
         self.assertEqual(
-            sorted(OWNED_REFERENCE_SETTINGS), sorted(names.NETWORK_REFERENCE_SETTINGS.values())
+            {
+                setting: owners
+                for setting, owners in OWNED_REFERENCE_SETTINGS.items()
+                if setting in names.NETWORK_REFERENCE_SETTINGS.values()
+            },
+            dict.fromkeys(
+                names.NETWORK_REFERENCE_SETTINGS.values(), ("AWS", "Azure", "GCP", "OCI")
+            ),
         )
         for source, owns in (
             ("AWS", True),
@@ -983,7 +990,7 @@ class ReferenceTypeTest(unittest.TestCase):
         with self.assertLogs("ardoq_sync.sync.mapper.ArdoqModelMapper", "WARNING") as logged:
             mapper.stated_references(nodes)
             mapper.build_ops(nodes, "ws")
-        self.assertIn("1 network reference(s) were not published", "\n".join(logged.output))
+        self.assertIn("1 reference(s) of the cloud network model", "\n".join(logged.output))
 
 
 class TypeTest(unittest.TestCase):

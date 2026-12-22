@@ -14,6 +14,7 @@ from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from ardoq_sync.masking.names import is_placeholder
 from ardoq_sync.masking.pseudonyms import (
+    ENGINE_ONLY_KINDS,
     KIND_ID,
     KIND_NAME,
     KIND_PLAIN,
@@ -67,6 +68,19 @@ def _two_lists(section: object, where: str) -> Dict[str, str]:
             )
         kinds[name] = KIND_PLAIN
     return kinds
+
+
+def _view_columns(section: object) -> Dict[str, str]:
+    """The kind of each column of a published view. A view masks its columns
+    in SQL, which has no function for a kind only the engine masks."""
+    kinds = _two_lists(section, "view_columns")
+    for name, kind in kinds.items():
+        if kind in ENGINE_ONLY_KINDS:
+            raise ConfigurationError(
+                f"{CLASSIFICATION_FILE}: view_columns.sensitive.{name} is {kind}, "
+                "which no view can mask."
+            )
+    return {name.lower(): kind for name, kind in kinds.items()}
 
 
 def attribute_values(fields: Mapping[str, Any]) -> Iterator[Tuple[str, Any]]:
@@ -230,10 +244,7 @@ def parse_classification(document: object) -> Classification:
         },
         name_default=default,
         sources=sources,
-        view_columns={
-            name.lower(): kind
-            for name, kind in _two_lists(document.get("view_columns"), "view_columns").items()
-        },
+        view_columns=_view_columns(document.get("view_columns")),
         envelope_keys=_envelope_keys(envelope, frozenset(str(name) for name in whole)),
         envelope_whole=frozenset(str(name) for name in whole),
     )

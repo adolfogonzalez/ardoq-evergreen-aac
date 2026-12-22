@@ -102,6 +102,8 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_KUBERNETES_CLOUD_LINKS,
     FF_FEATURE_KUBERNETES_OPENSHIFT,
     FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER,
+    FF_FEATURE_VMWARE_AZURE_MIGRATE,
+    FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES,
     FLAG_NEEDS,
     in_effect,
 )
@@ -1171,7 +1173,11 @@ class TestOwnFields(ConfigSandbox):
     def test_the_cluster_manager_s_product_needs_both_flags(self) -> None:
         manager = {FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER: True}
         self.assertEqual(
-            FLAG_NEEDS, {FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER: FF_FEATURE_KUBERNETES_OPENSHIFT}
+            FLAG_NEEDS,
+            {
+                FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER: FF_FEATURE_KUBERNETES_OPENSHIFT,
+                FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES: FF_FEATURE_VMWARE_AZURE_MIGRATE,
+            },
         )
         # The reading is made only with both on, so readiness wants its fields
         # and its report only then.

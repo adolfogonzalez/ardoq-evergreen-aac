@@ -120,6 +120,9 @@ class FakeResponse(requests.Response):
             # payload may be an Exception used to simulate a decode failure.
             text = ""
         self._content = text.encode("utf-8")
+        # Read whole, as a session gives an answer that was not asked as a
+        # stream: closing it has no connection to give back.
+        self._content_consumed = True
         self.encoding = "utf-8"
 
     @property

@@ -287,6 +287,10 @@ class ParsingTest(unittest.TestCase):
         def no_names(document: Dict[str, Any]) -> None:
             del document["component_names"]
 
+        def view_column_no_view_masks(document: Dict[str, Any]) -> None:
+            # A view masks its columns in SQL, which has no function for a URL.
+            document["view_columns"]["sensitive"]["software"] = "url_list"
+
         for change in (
             unknown_kind,
             plain_among_the_sensitive,
@@ -300,6 +304,7 @@ class ParsingTest(unittest.TestCase):
             columns_without_plain,
             no_sources,
             no_names,
+            view_column_no_view_masks,
         ):
             with self.subTest(change=change.__name__):
                 self.broken(change)

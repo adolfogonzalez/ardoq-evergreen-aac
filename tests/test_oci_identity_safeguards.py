@@ -733,6 +733,13 @@ class TestBlueprint(unittest.TestCase):
         for name in self.ORACLE:
             with self.subTest(name=name):
                 self.assertIn(name, alone)
+        # Beside any other product it is told them all: the estates without it
+        # are told none of the names that are there to be found.
+        for other in self.OTHERS:
+            told = self.told((PRODUCT_OCI_IDENTITY, other))
+            for name in self.ORACLE:
+                with self.subTest(other=other, name=name):
+                    self.assertIn(name, told)
 
     def test_identity_alone_asks_for_no_link_type_and_names_one_source(self) -> None:
         (identity,) = [

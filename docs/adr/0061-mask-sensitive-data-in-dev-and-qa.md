@@ -1894,3 +1894,29 @@ signing key signed other content.
   the functions is now part of a view's fingerprint, so a change to them
   rebuilds the masked views and their masked rows; this one rebuilds every
   masked view once, at the next publication.
+- **2026-12-22.** A kind of its own, `url` (and `url_list`), masks a URL
+  whose host is known to be one, as a web site's binding: the host becomes a
+  `name` pseudonym, or an `ip` one when it is an address, in brackets as
+  written; the scheme, the port and a host that is empty, `*` or a word for
+  no value stay; a user before the host and a port that is no number become
+  `name` pseudonyms, and what follows is masked as `text`, as is text that is
+  no URL. Free text would have kept a host of one label, which it has no
+  shape to find by. The masked views have no function for it, so the
+  classification refuses it for a view column, and no view column holds such
+  a value (ADR 0064). A host it masks is not gathered as a name of its tree,
+  so free text elsewhere that repeats a host of one label keeps it, as it
+  did before.
+- **2026-12-22.** A list a source cut short ends with a count of what it
+  left out, `... and <n> more`, written in one form for every source
+  (`utils/bounded_lists.py`): after its last entry in a text, or as the last
+  element of an array. Every list kind now masks the entries before the count,
+  the last one whole, and keeps the count as written; a count that is a whole
+  value, or an element of an array, stays in every kind, and is not gathered
+  as a name of its tree. Before, the count was read as a part of the last
+  entry: in a `url_list` that entry was then no URL, and free text kept its
+  host of one label, or a part of a long one; in a `name_list` the entry and
+  its count became one pseudonym; and the identity sources' arrays, whose
+  last element is the count, had it replaced by a `name` pseudonym and
+  gathered as a name, so text that repeated it had it replaced too. A text
+  that only looks like a count (no space before it, more than nine digits, a
+  digit that is not ASCII) is an entry, masked as one.

@@ -145,3 +145,13 @@ without this decision, so nothing of it is bootstrapped into a tenant.
   read.
 - Where two workspaces' states name one BIOS UUID, the machine names the first
   read.
+
+## Note, 2026-12-20
+
+ADR 0064 adds a second reading of the VMware source, Azure Migrate's
+discovery. This record stands as written. Three of its fields, a machine's
+firmware and a host's maintenance mode and version, can also be said by that
+discovery; they remain this record's, and the discovery writes one only where
+this reading left none or said `Not reported`. A virtual machine's node is
+keyed by its instance UUID from ADR 0064 on; the BIOS UUID still ties a
+machine to infrastructure as code as decided here.

@@ -1,4 +1,5 @@
-"""Keeps a feature's default Ardoq fields out of the sync while its flag is off.
+"""Keeps a feature's default Ardoq fields, and a reference type it owns, out of
+the sync while its flag is off.
 
 A default in ``DEFAULT_ATTRIBUTE_REGISTRY`` makes the sync the owner of an Ardoq
 field: it writes the field and, with unsourced fields cleared, empties it on a
@@ -16,6 +17,11 @@ from ardoq_sync.architecture.cloud_network_catalogue import NETWORK_ATTRIBUTES
 from ardoq_sync.architecture.network_exposure_catalogue import NETWORK_EXPOSURE_ATTRIBUTES
 from ardoq_sync.architecture.scorecard_fields import ALL_ATTRIBUTES as SCORECARD_ATTRIBUTES
 from ardoq_sync.aws_iam_attributes import AWS_IAM_ATTRIBUTES
+from ardoq_sync.azure_migrate_fields import (
+    AZURE_MIGRATE_ATTRIBUTES,
+    AZURE_MIGRATE_DEPENDENCY_ATTRIBUTES,
+    DEPENDENCY_REFERENCE_SETTING,
+)
 from ardoq_sync.cmdb_first.attributes import (
     CMDB_FIRST_ATTRIBUTES,
 )
@@ -41,6 +47,7 @@ from ardoq_sync.openshift_attributes import (
     OPENSHIFT_PLATFORM_ATTRIBUTES,
 )
 from ardoq_sync.security_findings.catalog import ATTRIBUTES as SECURITY_FINDINGS_ATTRIBUTES
+from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_ARCHITECTURE_SCORECARD,
     FF_CONNECTOR_AWS_IAM,
@@ -62,6 +69,8 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_SITE_ROTATION_ATTESTATION,
     FF_FEATURE_TERRAFORM_GOVERNANCE,
     FF_FEATURE_TERRAFORM_STATE_LINKS,
+    FF_FEATURE_VMWARE_AZURE_MIGRATE,
+    FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES,
     FF_FEATURE_VMWARE_PLATFORM_PROPERTIES,
     FeatureFlags,
     in_effect,
@@ -93,6 +102,9 @@ GATED_DEFAULTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     # The names with one flag, what is public about a vendor with another (ADR 0059).
     (FF_FEATURE_ENTRIO_NAME_NORMALISATION, NAME_ATTRIBUTES),
     (FF_FEATURE_ENTRIO_VENDOR_PROFILE, VENDOR_ATTRIBUTES),
+    # Three of them are in the row of vCenter's platform properties too.
+    (FF_FEATURE_VMWARE_AZURE_MIGRATE, AZURE_MIGRATE_ATTRIBUTES),
+    (FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES, AZURE_MIGRATE_DEPENDENCY_ATTRIBUTES),
     (FF_FEATURE_MESSAGING_INTERNALS, MESSAGING_ATTRIBUTES),
     (FF_FEATURE_KUBERNETES_OPENSHIFT, OPENSHIFT_PLATFORM_ATTRIBUTES),
     # Red Hat's record of a cluster, by the flag of its own reading (ADR 0063).
@@ -120,7 +132,13 @@ def ardoq_settings(flags: FeatureFlags, settings: EngineSettings) -> EngineSetti
     """``settings`` as the Ardoq clients take them. While a feature is off its
     attributes are none of the sync's defaults, so it neither writes nor empties a
     field of that name a workspace holds, as before the feature. A field a
-    published ATTRIBUTE_REGISTRY maps one to stays the operator's to own."""
+    published ATTRIBUTE_REGISTRY maps one to stays the operator's to own. While
+    the VMware dependencies are off their reference type is none of the sync's
+    either; with them on it is refused when another setting shares it."""
+    if _dependencies_on(flags):
+        refuse_shared_dependency_type(settings)
+    elif settings.vmware_dependency_reference_type is not None:
+        settings = dataclasses.replace(settings, vmware_dependency_reference_type=None)
     gated = settings.attribute_registry_defaults & withheld_attributes(flags)
     types = withheld_types(flags, settings)
     if not gated and not types:
@@ -135,6 +153,34 @@ def ardoq_settings(flags: FeatureFlags, settings: EngineSettings) -> EngineSetti
             key: target for key, target in settings.type_registry.items() if key not in types
         },
     )
+
+
+def _dependencies_on(flags: FeatureFlags) -> bool:
+    """Whether the VMware dependencies are on, as their product is."""
+    return in_effect(flags, FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES)
+
+
+def refuse_shared_dependency_type(settings: EngineSettings) -> None:
+    """With the VMware dependencies on, their reference type is the VMware
+    source's own (ADR 0064): a reference of it that two whole reads no longer
+    state is removed. It must then be the type of no other reference the sync
+    writes, or the source would take those for its own; the run is refused,
+    and says which two settings share it."""
+    held = settings.vmware_dependency_reference_type
+    if held is None:
+        return
+    for spec in dataclasses.fields(settings):
+        if "reference_type" not in spec.name or spec.name == DEPENDENCY_REFERENCE_SETTING:
+            continue
+        other: object = getattr(settings, spec.name)
+        if other is not None and str(other) == str(held):
+            raise ConfigurationError(
+                f"{DEPENDENCY_REFERENCE_SETTING.upper()} must not be the reference type of "
+                f"{spec.name.upper()} while {FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES} is "
+                "on: the VMware source removes its own references of that type when its tree "
+                "no longer states them, and would take the others for them. Give one of the "
+                "two a type of its own."
+            )
 
 
 def withheld_types(flags: FeatureFlags, settings: EngineSettings) -> FrozenSet[str]:

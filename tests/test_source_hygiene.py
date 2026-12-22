@@ -2,6 +2,7 @@
 infrastructure carry no ephemeral ticket or task references, and the ignore
 files keep local state out of git and out of the image's build context."""
 
+import ast
 import fnmatch
 import re
 import shutil
@@ -95,6 +96,63 @@ class ModuleSizeTest(unittest.TestCase):
             and (lines := len(path.read_text(encoding="utf-8").splitlines())) > MAX_MODULE_LINES
         }
         self.assertEqual(oversized, {})
+
+
+_ENDS_A_BLOCK = (ast.Return, ast.Raise, ast.Continue, ast.Break)
+
+
+def _unreachable(source: str) -> List[int]:
+    """The line of each statement that follows a ``return``, ``raise``,
+    ``continue`` or ``break`` in its own block, and so can never run."""
+    found: List[int] = []
+    for node in ast.walk(ast.parse(source)):
+        for name in ("body", "orelse", "finalbody"):
+            block: object = getattr(node, name, None)
+            if not isinstance(block, list):
+                continue
+            statements = [item for item in block if isinstance(item, ast.stmt)]  # pyright: ignore[reportUnknownVariableType]
+            for index, statement in enumerate(statements[:-1]):
+                if isinstance(statement, _ENDS_A_BLOCK):
+                    found.append(statements[index + 1].lineno)
+    return sorted(found)
+
+
+class NoUnreachableCodeTest(unittest.TestCase):
+    """Code after the statement that ends its block reads as a rule that holds
+    and never runs: a check written there checks nothing."""
+
+    def test_no_statement_follows_the_one_that_ends_its_block(self) -> None:
+        dead = {
+            str(path.relative_to(REPO_ROOT)): lines
+            for directory in SIZED
+            for path in sorted((REPO_ROOT / directory).rglob("*.py"))
+            if not SKIPPED_PARTS.intersection(path.parts)
+            and (lines := _unreachable(path.read_text(encoding="utf-8")))
+        }
+        self.assertEqual(dead, {})
+
+    def test_each_way_a_block_ends_is_caught(self) -> None:
+        sample = (
+            "def check(value):\n"
+            "    if value:\n"
+            "        return []\n"
+            "    return []\n"
+            "    value = 1\n"
+            "    return [value]\n"
+            "for item in ():\n"
+            "    continue\n"
+            "    print(item)\n"
+            "while True:\n"
+            "    break\n"
+            "    pass\n"
+            "try:\n"
+            "    pass\n"
+            "finally:\n"
+            "    raise ValueError\n"
+            "    pass\n"
+        )
+        self.assertEqual(_unreachable(sample), [5, 9, 12, 17])
+        self.assertEqual(_unreachable("def f(x):\n    if x:\n        return 1\n    return 2\n"), [])
 
 
 # The ServiceNow asset, software and vulnerability modules (ADR 0032), and placement

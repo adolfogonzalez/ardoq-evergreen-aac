@@ -4,6 +4,7 @@ import logging
 import re
 import socket
 import threading
+import time
 from collections.abc import Mapping
 from dataclasses import fields as dataclass_fields
 from dataclasses import is_dataclass
@@ -732,7 +733,12 @@ class BoundedSession(requests.Session):
                     f"Exceeded {self.max_redirects} redirects.", response=response
                 )
             declared = response.headers.get("Content-Length", "")
-            if declared.isdigit() and int(declared) > self.max_response_bytes:
+            # isdigit() alone accepts digits int() cannot read, such as a superscript two.
+            if (
+                declared.isascii()
+                and declared.isdigit()
+                and int(declared) > self.max_response_bytes
+            ):
                 raise ResponseTooLarge(
                     f"Response body is larger than {self.max_response_bytes} bytes."
                 )
@@ -794,6 +800,53 @@ def create_session_with_retries(
     session.verify = True
     session.max_redirects = 0
     return session
+
+
+# What a request that is safe to send again is repeated after, as urllib3
+# repeats it on a session built with retries.
+REPEATED_STATUSES: Tuple[int, ...] = (500, 502, 503, 504, 429)
+MAX_SEND_ATTEMPTS = 4
+
+
+def send_repeated(
+    send: Callable[[], requests.Response],
+    attempts: int = MAX_SEND_ATTEMPTS,
+    sleep: Optional[Callable[[float], None]] = None,
+    backoff_factor: float = DEFAULT_BACKOFF_FACTOR,
+) -> requests.Response:
+    """What ``send`` answers, sent again, at most ``attempts`` times in all, after
+    a connection that failed or timed out and after a status of
+    REPEATED_STATUSES, with a growing wait between two sends that honours a
+    ``Retry-After`` up to RETRY_AFTER_MAX_SECONDS. The last answer or failure is
+    the caller's.
+
+    For a request that is safe to send again and whose address must reach no log
+    line. Before each retry of its own urllib3 logs a warning that names the
+    path and the query of the request, so such a session is built with
+    ``retries=0`` and the repeats are made here, where nothing is logged. A
+    failure of TLS is not repeated: it is no fault of the moment."""
+    wait_for = sleep if sleep is not None else time.sleep
+    attempts = max(1, attempts)
+    for attempt in range(1, attempts + 1):
+        asked: Optional[float] = None
+        try:
+            response = send()
+        except requests.exceptions.SSLError:
+            raise
+        except (requests.ConnectionError, requests.Timeout):
+            if attempt == attempts:
+                raise
+        else:
+            if response.status_code not in REPEATED_STATUSES or attempt == attempts:
+                return response
+            header = str(response.headers.get("Retry-After") or "")
+            # isdigit() alone accepts digits float() cannot read; a header that
+            # is no plain number of seconds asks for nothing.
+            asked = float(header) if header.isascii() and header.isdigit() else None
+            response.close()
+        backoff = backoff_factor * (2 ** (attempt - 1))
+        wait_for(min(RETRY_AFTER_MAX_SECONDS, asked if asked is not None else backoff))
+    raise AssertionError("unreachable: the last attempt returns or raises")
 
 
 def is_session(candidate: object) -> bool:

@@ -37,6 +37,11 @@ from ardoq_sync.architecture.ardoq_blueprint import (
 )
 from ardoq_sync.architecture.ardoq_use_cases import expected_report_names
 from ardoq_sync.architecture.scorecard import packaged_rule_book
+from ardoq_sync.azure_migrate_fields import (
+    PRODUCT_AZURE_MIGRATE,
+    PRODUCT_AZURE_MIGRATE_DEPENDENCIES,
+    SHARED_PLATFORM_FIELDS,
+)
 from ardoq_sync.connectors import vmware_properties
 from ardoq_sync.connectors.terraform_state import VSPHERE_TYPES, cloud_identities, provider_of
 from ardoq_sync.connectors.vmware_properties import (
@@ -76,6 +81,7 @@ from ardoq_sync.sync.terraform_links import (
 )
 from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_TERRAFORM_STATE_LINKS,
+    FF_FEATURE_VMWARE_AZURE_MIGRATE,
     FF_FEATURE_VMWARE_PLATFORM_PROPERTIES,
 )
 from ardoq_sync.utils.security import PerThreadSession, PostRetry
@@ -873,12 +879,19 @@ class TestOffLeavesArdoqAlone(unittest.TestCase):
         full = self.settings()
         self.assertLessEqual(self.FIELDS, self.owned(full))
         off = ardoq_settings(self.others_on(**{FF_FEATURE_VMWARE_PLATFORM_PROPERTIES: False}), full)
-        self.assertEqual(self.owned(off) & self.FIELDS, set())
-        self.assertEqual(set(off.attribute_registry.values()) & self.FIELDS, set())
-        for attribute in VMWARE_PROPERTY_ATTRIBUTES:
+        # Azure Migrate's discovery writes three of them too (ADR 0064): while it
+        # is on they stay the sync's, and with both off none does.
+        shared = {DEFAULT_ATTRIBUTE_REGISTRY[name] for name in SHARED_PLATFORM_FIELDS}
+        self.assertEqual(self.owned(off) & self.FIELDS, shared)
+        self.assertEqual(set(off.attribute_registry.values()) & self.FIELDS, shared)
+        for attribute in set(VMWARE_PROPERTY_ATTRIBUTES) - set(SHARED_PLATFORM_FIELDS):
             self.assertNotIn(attribute, off.attribute_registry)
         # Nothing else the sync owns changes with this flag.
-        self.assertEqual(self.owned(full) - self.owned(off), set(self.FIELDS))
+        self.assertEqual(self.owned(full) - self.owned(off), set(self.FIELDS) - shared)
+        neither = self.others_on(
+            **{FF_FEATURE_VMWARE_PLATFORM_PROPERTIES: False, FF_FEATURE_VMWARE_AZURE_MIGRATE: False}
+        )
+        self.assertEqual(self.owned(ardoq_settings(neither, full)) & self.FIELDS, set())
         # With every gated feature off, as shipped, they are withheld too.
         self.assertEqual(self.owned(ardoq_settings(FakeFlags(), full)) & self.FIELDS, set())
 
@@ -941,8 +954,17 @@ class TestOffLeavesArdoqAlone(unittest.TestCase):
         return kept
 
     def test_off_the_blueprint_is_the_one_without_the_feature(self) -> None:
+        # Azure Migrate's discovery is the other VMware reading: it brings fields
+        # named VMware_ of its own, and three of these (ADR 0064).
         others = tuple(
-            product for product, _ in PRODUCT_FLAGS if product != PRODUCT_VMWARE_PLATFORM
+            product
+            for product, _ in PRODUCT_FLAGS
+            if product
+            not in (
+                PRODUCT_VMWARE_PLATFORM,
+                PRODUCT_AZURE_MIGRATE,
+                PRODUCT_AZURE_MIGRATE_DEPENDENCIES,
+            )
         )
         for products in ((), others):
             with self.subTest(products=products):

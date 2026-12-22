@@ -88,6 +88,7 @@ REFERENCE_TYPES: List[Dict[str, Any]] = [
     {"type": 22, "name": "Attached To"},
     {"type": 23, "name": "Routes Through"},
     {"type": 24, "name": "Governed By"},
+    {"type": 25, "name": "Depends On"},
 ]
 DISCOVERED_REFERENCE_TYPES = {
     "contains": "Contains",
@@ -115,6 +116,7 @@ DISCOVERED_REFERENCE_TYPES = {
     "networkAttachmentLink": "Attached To",
     "networkRouteLink": "Routes Through",
     "networkRuleLink": "Governed By",
+    "vmwareDependencyLink": "Depends On",
 }
 
 
@@ -784,8 +786,10 @@ class TestConnectivityParity(BootstrapCase):
             + artefacts._GCP_IDENTITY_TYPES
             + artefacts._OCI_IDENTITY_TYPES
             + artefacts._NETWORK_TYPES
+            + artefacts._VMWARE_DEPENDENCY_TYPES
         )
         self.assertEqual(set(artefacts._NETWORK_TYPES), keys_of(artefacts._NETWORK_ROLES))
+        self.assertEqual(set(artefacts._VMWARE_DEPENDENCY_TYPES), keys_of(("vmware",)))
         self.assertEqual(sorted(every), sorted(REFERENCE_TYPE_KEYS))
         self.assertEqual(artefacts._DEFAULT_REFERENCE_NAMES, ardoq_blueprint._DEFAULT_NAMES)
         self.assertEqual(artefacts._FALLBACK_REFERENCE_KEYS, ardoq_blueprint._FALLBACK_KEYS)

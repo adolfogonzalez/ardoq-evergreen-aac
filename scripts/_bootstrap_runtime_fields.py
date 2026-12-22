@@ -29,6 +29,7 @@ from _bootstrap_validators import (
     _PROFILE_ID,
     _REDIS_SKU,
     _REFERENCE_ID,
+    _RESOURCE_GROUP,
     _SECRET_SCOPE,
     _SPARK_VERSION,
     _SUBNET_ID,
@@ -637,12 +638,31 @@ RUNTIME_FIELDS: Tuple[Field, ...] = (
     ),
     # The connector takes an API token or a user and password, so neither is
     # required here on its own.
+    # A vCenter, the subscription whose Azure Migrate projects discovered the
+    # estate, or both (ADR 0064): neither is required here on its own.
     Field(
         "vmware",
         (*_SOURCES, "vmware", "vcenterUrl"),
         "VMware vCenter URL",
         https_url,
+        False,
         named_value="VMWARE_VCENTER_URL",
+    ),
+    Field(
+        "vmware",
+        (*_SOURCES, "vmware", "azureMigrateSubscriptionId"),
+        "Subscription of the Azure Migrate project that discovers the VMware estate",
+        guid,
+        False,
+        named_value="AZURE_MIGRATE_SUBSCRIPTION_ID",
+    ),
+    Field(
+        "vmware",
+        (*_SOURCES, "vmware", "azureMigrateResourceGroup"),
+        "Resource group of the Azure Migrate project",
+        pattern(_RESOURCE_GROUP, "a resource group name"),
+        False,
+        named_value="AZURE_MIGRATE_RESOURCE_GROUP",
     ),
     Field(
         "vmware",

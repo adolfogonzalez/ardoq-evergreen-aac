@@ -365,6 +365,44 @@ class TestOrphanMarkWiring(ConfigSandbox):
             },
         )
 
+    def record_of_names(self, enrich: bool) -> Tuple[List[Dict[str, bool]], Dict[str, Any]]:
+        """What the aligner is given of whether each source's last tree hid its
+        names, and what the state saves of it, by a sync or an enrichment run
+        whose aligner says the tree it pushed hid them."""
+        mgr = bare_manager([self.source], FakeFlags())
+        as_mock(mgr.store.load_state).return_value = {
+            "aligner_names_hidden": {
+                "ws-aws|AWS": False,
+                "ws-other|Azure": True,
+                "ws-x|GCP": "yes",
+            }
+        }
+        seen: List[Dict[str, bool]] = []
+        with patch("ardoq_sync.sync.manager_trees.ModelAligner") as aligner_cls:
+
+            def align(*_: Any, **__: Any) -> Dict[str, str]:
+                seen.append(dict(aligner_cls.call_args.args[1]))
+                return {}
+
+            aligner_cls.return_value.align_workspace.side_effect = align
+            aligner_cls.return_value.last_names_hidden = True
+            if enrich:
+                mgr.intel_enricher = MagicMock(providers=["GTI"])
+                mgr.enrich_model_trees(["GTI"])
+            else:
+                mgr.run()
+        saved: Dict[str, Any] = as_mock(mgr.store.save_state).call_args.args[0]
+        return seen, saved
+
+    def test_whether_each_source_s_last_tree_hid_its_names_is_read_and_saved_back(self):
+        for enrich in (False, True):
+            with self.subTest(enrich=enrich):
+                seen, saved = self.record_of_names(enrich)
+                self.assertEqual(seen, [{"ws-aws|AWS": False, "ws-other|Azure": True}])
+                self.assertEqual(
+                    saved["aligner_names_hidden"], {"ws-aws|AWS": True, "ws-other|Azure": True}
+                )
+
     def test_with_the_flag_off_no_marks_are_passed_or_changed(self):
         flags = FakeFlags(**{"feature.aligner_orphan_deletion.enabled": False})
         call, saved = self.run_with(flags, {"aligner_orphans": {"ws-aws|AWS": {"A": "x"}}})

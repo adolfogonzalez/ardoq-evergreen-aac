@@ -67,6 +67,15 @@ from ardoq_sync.aws_iam_attributes import (
 )
 from ardoq_sync.aws_iam_attributes import RESOURCE_LINK_KEY as AWS_IAM_LINK_KEY
 from ardoq_sync.aws_iam_attributes import RESOURCE_LINK_NAME as AWS_IAM_LINK_NAME
+from ardoq_sync.azure_migrate_fields import (
+    AZURE_MIGRATE_DEPENDENCY_ATTRIBUTES,
+    AZURE_MIGRATE_DEPENDENCY_FIELD_TYPES,
+    AZURE_MIGRATE_FIELD_TYPES,
+    AZURE_MIGRATE_OWN_ATTRIBUTES,
+    DEPENDENCY_REFERENCE_KEY,
+    DEPENDENCY_REFERENCE_NAME,
+    PRODUCT_AZURE_MIGRATE_DEPENDENCIES,
+)
 from ardoq_sync.cmdb_first.attributes import (
     CMDB_COVERAGE_ATTRIBUTES,
     CMDB_FIELD_TYPES,
@@ -258,6 +267,8 @@ REFERENCE_TYPES: Tuple[ReferenceType, ...] = (
     ReferenceType(RESOURCE_LINK_KEY, True, ("identity",), RESOURCE_LINK_NAME),
     # The network model's own, sent by name and found by it (ADR 0060).
     *(ReferenceType(key, False, NETWORK_ROLES, name) for key, name, _ in NETWORK_REFERENCE_TYPES),
+    # A VMware server's calls to another, as Azure Migrate exports them (ADR 0064).
+    ReferenceType(DEPENDENCY_REFERENCE_KEY, False, ("vmware",), DEPENDENCY_REFERENCE_NAME),
 )
 # What the sync uses for a reference type no setting names: the threat links fall
 # back to the connection type, and the CALM links to their own default names.
@@ -272,6 +283,7 @@ _DEFAULT_NAMES: Mapping[str, str] = {
     "calmUses": "Uses",
     "calmFlowsTo": "Flows To",
     **NETWORK_REFERENCE_NAMES,
+    DEPENDENCY_REFERENCE_KEY: DEPENDENCY_REFERENCE_NAME,
 }
 
 
@@ -484,6 +496,11 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
     # What vCenter's other API says of a virtual machine, host, cluster and
     # datastore, and whether code manages a virtual machine (ADR 0053).
     (("VMware",), VMWARE_PROPERTY_ATTRIBUTES),
+    # What Azure Migrate's discovery says of a virtual machine and of the SQL
+    # Server and web applications on it (ADR 0064).
+    (("VMware",), AZURE_MIGRATE_OWN_ATTRIBUTES),
+    # And of whom each virtual machine calls and who calls it.
+    (("VMware",), AZURE_MIGRATE_DEPENDENCY_ATTRIBUTES),
     # With the CMDB first (ADR 0045): a configuration item and the resource
     # discovered for it each say whether the other holds them.
     ((*_SERVICENOW, *_DISCOVERED), CMDB_COVERAGE_ATTRIBUTES),
@@ -554,6 +571,8 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
                 *MESSAGING_ATTRIBUTES,
                 *OPENSHIFT_KUBERNETES_ATTRIBUTES,
                 *OPENSHIFT_AZURE_ATTRIBUTES,
+                *AZURE_MIGRATE_OWN_ATTRIBUTES,
+                *AZURE_MIGRATE_DEPENDENCY_ATTRIBUTES,
             )
             and owners != (PRODUCT_DATA,)
         ),
@@ -612,6 +631,8 @@ _FIELD_TYPE: Mapping[str, str] = {
     **DATA_FIELD_TYPES,
     **CMDB_FIELD_TYPES,
     **VMWARE_PROPERTY_FIELD_TYPES,
+    **AZURE_MIGRATE_FIELD_TYPES,
+    **AZURE_MIGRATE_DEPENDENCY_FIELD_TYPES,
     "Cloud_Link_Status": "List",
     **KUBERNETES_FIELD_TYPES,
     **OPENSHIFT_FIELD_TYPES,
@@ -786,6 +807,7 @@ PRODUCT_REFERENCE_TYPES: Mapping[str, str] = {
     GCP_RESOURCE_LINK_KEY: PRODUCT_GCP_IDENTITY,
     RESOURCE_LINK_KEY: PRODUCT_OCI_IDENTITY,
     **dict.fromkeys(NETWORK_REFERENCE_NAMES, NETWORK_PRODUCT),
+    DEPENDENCY_REFERENCE_KEY: PRODUCT_AZURE_MIGRATE_DEPENDENCIES,
 }
 # A product a use case names only while it is on, for the same reason.
 _QUIET_PRODUCTS = frozenset({PRODUCT_AWS_IDENTITY, PRODUCT_GCP_IDENTITY, PRODUCT_OCI_IDENTITY})

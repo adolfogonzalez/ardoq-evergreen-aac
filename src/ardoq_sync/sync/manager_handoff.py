@@ -140,6 +140,8 @@ class SyncRunState:
         self.orphan_marks: Optional[Dict[str, Dict[str, str]]] = None
         # Components a tripped aligner breaker held back, kept for the operator.
         self.withheld: Dict[str, Any] = {}
+        # Whether each source's last tree hid its names, by "<workspace>|<source>".
+        self.names_hidden: Dict[str, bool] = {}
         # The kinds of component each source could not list, since when, and the
         # last read of each (unread_kinds.py), by "<workspace>|<source>".
         self.unread_kinds: Dict[str, Any] = {}

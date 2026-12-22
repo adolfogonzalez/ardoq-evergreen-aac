@@ -1,0 +1,26 @@
+{
+  "Name": "Ardoq Sync Azure Migrate Reader",
+  "IsCustom": true,
+  "Description": "Reads what an Azure Migrate appliance discovered of a VMware estate: sites, machines, their software inventory, vCenters, hosts, SQL Server instances and databases, web applications, and the status of an operation on a site. It reads no run-as account and changes nothing.",
+  "Actions": [
+    "Microsoft.OffAzure/vmwareSites/read",
+    "Microsoft.OffAzure/vmwareSites/machines/read",
+    "Microsoft.OffAzure/vmwareSites/machines/softwareinventory/read",
+    "Microsoft.OffAzure/vmwareSites/vcenters/read",
+    "Microsoft.OffAzure/vmwareSites/hosts/read",
+    "Microsoft.OffAzure/vmwareSites/operationsstatus/read",
+    "Microsoft.OffAzure/masterSites/read",
+    "Microsoft.OffAzure/masterSites/sqlSites/read",
+    "Microsoft.OffAzure/masterSites/sqlSites/sqlServers/read",
+    "Microsoft.OffAzure/masterSites/sqlSites/sqlDatabases/read",
+    "Microsoft.OffAzure/masterSites/webAppSites/read",
+    "Microsoft.OffAzure/masterSites/webAppSites/IISWebApplications/read",
+    "Microsoft.OffAzure/masterSites/webAppSites/TomcatWebApplications/read"
+  ],
+  "NotActions": [],
+  "DataActions": [],
+  "NotDataActions": [],
+  "AssignableScopes": [
+    "/subscriptions/00000000-0000-0000-0000-000000000000"
+  ]
+}

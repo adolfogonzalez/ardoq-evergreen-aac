@@ -888,6 +888,76 @@
       ]
     },
     {
+      "element": "VMware guest inventory",
+      "about": "What Azure Migrate's discovery says of a virtual machine's guest: which reading found it, its vCenter, operating system and support, addresses, disks and adapters.",
+      "home": "connector",
+      "fields": [
+        "vmware_discovery_source",
+        "vmware_vcenter",
+        "vmware_vcenter_version",
+        "vmware_guest_os_version",
+        "vmware_os_support_status",
+        "vmware_os_support_end_date",
+        "vmware_guest_fqdn",
+        "vmware_ip_addresses",
+        "vmware_tools_status",
+        "vmware_disk_count",
+        "vmware_disk_capacity_gb",
+        "vmware_nic_count",
+        "vmware_guest_discovery_time"
+      ],
+      "enrichedBy": [
+        "VMware"
+      ]
+    },
+    {
+      "element": "VMware guest software and workloads",
+      "about": "What Azure Migrate's discovery finds on a virtual machine: how much software, the server products among it, and the SQL Server instances, databases and web applications.",
+      "home": "connector",
+      "fields": [
+        "vmware_installed_software_count",
+        "vmware_server_software",
+        "vmware_sql_instance_count",
+        "vmware_web_app_count",
+        "vmware_sql_edition",
+        "vmware_sql_version",
+        "vmware_sql_support_status",
+        "vmware_sql_database_count",
+        "vmware_sql_high_availability",
+        "vmware_sql_database_size_mb",
+        "vmware_sql_compatibility_level",
+        "vmware_sql_database_status",
+        "vmware_web_server_type",
+        "vmware_web_server",
+        "vmware_web_bindings",
+        "vmware_web_frameworks"
+      ],
+      "enrichedBy": [
+        "VMware"
+      ]
+    },
+    {
+      "element": "VMware server dependencies",
+      "about": "What Azure Migrate's dependency analysis says of a virtual machine: whether it was reported, how many machines it calls and how many call it, the ports and processes, the addresses outside the estate on either side, and the day they were read when a run could not read them and shows the last read.",
+      "home": "connector",
+      "fields": [
+        "vmware_dependency_status",
+        "vmware_dependency_outbound_count",
+        "vmware_dependency_inbound_count",
+        "vmware_dependency_external_count",
+        "vmware_dependency_cross_datacenter_count",
+        "vmware_dependency_targets",
+        "vmware_dependency_ports",
+        "vmware_dependency_processes",
+        "vmware_dependency_destination_addresses",
+        "vmware_dependency_source_addresses",
+        "vmware_dependency_last_read"
+      ],
+      "enrichedBy": [
+        "VMware"
+      ]
+    },
+    {
       "element": "Infrastructure as code",
       "about": "What HCP Terraform manages, and whether code manages a cloud resource.",
       "home": "connector",

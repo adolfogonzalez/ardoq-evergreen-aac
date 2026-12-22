@@ -45,6 +45,12 @@ from ardoq_sync.canonical.settings import (
 )
 from ardoq_sync.canonical.site_rotation_views import ROTATION_VIEWS
 from ardoq_sync.canonical.survivorship import QUARANTINE_TABLE as SURVIVORSHIP_QUARANTINE
+from ardoq_sync.canonical.vmware_guest_views import (
+    VIEW_DEPENDENCIES_CURRENT,
+    VIEW_INSTALLED_SOFTWARE_CURRENT,
+    VIEW_MACHINES_CURRENT,
+    VMWARE_GUEST_VIEWS,
+)
 from ardoq_sync.setting_parsers import ROTATION_BOUND_SETTINGS, RotationBounds
 from ardoq_sync.store.databricks import STAGE_DIRNAME
 from ardoq_sync.store.masking_record import TABLE_MASKING_RECORD
@@ -497,6 +503,12 @@ class CanonicalTerraformTest(unittest.TestCase):
                 VIEW_VR_EXPOSURE_CURRENT,
                 *SECURITY_FINDINGS_VIEWS,
                 *CLOUD_NETWORK_VIEWS,
+                # What is installed where says what may be vulnerable where (ADR 0064).
+                VIEW_INSTALLED_SOFTWARE_CURRENT,
+                # And whom each machine calls, with addresses, how it is reached.
+                VIEW_DEPENDENCIES_CURRENT,
+                # Each machine's IP addresses, host name and vCenter.
+                VIEW_MACHINES_CURRENT,
             },
         )
         open_to_consumers = set(re.findall(r'"(\w+)"', shared.group(1))) | set(ROTATION_VIEWS)
@@ -509,7 +521,8 @@ class CanonicalTerraformTest(unittest.TestCase):
             | set(SECURITY_FINDINGS_VIEWS)
             | set(NAME_NORMALISATION_VIEWS)
             | set(CLOUD_NETWORK_VIEWS)
-            | set(MESSAGING_VIEWS),
+            | set(MESSAGING_VIEWS)
+            | set(VMWARE_GUEST_VIEWS),
         )
         # The sync reads the portfolio view, and only that one, of the name views.
         self.assertIn(f"{{local.canonical_schemas.gold}}.{NAME_NORMALISATION_VIEWS[1]}", databricks)
