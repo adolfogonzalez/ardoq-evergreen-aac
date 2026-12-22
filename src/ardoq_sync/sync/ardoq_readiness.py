@@ -71,6 +71,7 @@ from ardoq_sync.intel.enricher import threat_intel_configured
 from ardoq_sync.kubernetes_attributes import PRODUCT_KUBERNETES
 from ardoq_sync.messaging.model import MESSAGING_PRODUCT
 from ardoq_sync.oci_identity_attributes import PRODUCT_OCI_IDENTITY, RESOURCE_LINK_KEY
+from ardoq_sync.openshift_attributes import PRODUCT_CLUSTER_MANAGER, PRODUCT_OPENSHIFT
 from ardoq_sync.sync.ardoq_reports import ArdoqReportError, ArdoqReports
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import (
@@ -86,8 +87,10 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_DATA_ARCHITECTURE,
     FF_FEATURE_ENTRIO_NAME_NORMALISATION,
     FF_FEATURE_KUBERNETES_CLOUD_LINKS,
+    FF_FEATURE_KUBERNETES_OPENSHIFT,
     FF_FEATURE_MESSAGING_INTERNALS,
     FF_FEATURE_NETWORK_EXPOSURE,
+    FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
     FF_FEATURE_SERVICENOW_HAM,
     FF_FEATURE_SERVICENOW_SAM,
@@ -95,6 +98,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_SITE_ROTATION_ATTESTATION,
     FF_FEATURE_VMWARE_PLATFORM_PROPERTIES,
     FeatureFlags,
+    in_effect,
 )
 from ardoq_sync.utils.logging import AuditLogger
 from ardoq_sync.utils.security import quote_path_segment, sanitize_for_log
@@ -136,6 +140,9 @@ PRODUCT_FLAGS: Tuple[Tuple[str, str], ...] = (
     (PRODUCT_NETWORK, FF_FEATURE_CLOUD_NETWORK_MODEL),
     # The internals of cloud messaging (ADR 0062).
     (MESSAGING_PRODUCT, FF_FEATURE_MESSAGING_INTERNALS),
+    # What OpenShift adds to a cluster (ADR 0063).
+    (PRODUCT_OPENSHIFT, FF_FEATURE_KUBERNETES_OPENSHIFT),
+    (PRODUCT_CLUSTER_MANAGER, FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER),
 )
 STOPPED_AFTER_FAILURE = "an earlier request to this environment failed"
 STOPPED_AT_DEADLINE = "the readiness check ran out of time"
@@ -463,9 +470,7 @@ class ArdoqReadinessAuditor:
 
 def products_switched_on(flags: FeatureFlags) -> Tuple[str, ...]:
     """The ServiceNow products whose flag is on, in their order."""
-    return tuple(
-        product for product, flag in PRODUCT_FLAGS if flags.is_enabled(flag, default=False)
-    )
+    return tuple(product for product, flag in PRODUCT_FLAGS if in_effect(flags, flag))
 
 
 def auditor_for(flags: FeatureFlags, settings: EngineSettings) -> ArdoqReadinessAuditor:

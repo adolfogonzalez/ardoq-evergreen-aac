@@ -20,10 +20,12 @@ from ardoq_sync.sync.calm_identity import Rename
 from ardoq_sync.sync.client import ArdoqClient, owner_of, resource_type_of
 from ardoq_sync.sync.identity_rename import (
     carries_identities,
+    carry_keys,
     conflicting_holders,
     hides_names,
     person_types,
     plan_identity_renames,
+    unconfirmed,
 )
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.utils import identity_names
@@ -308,6 +310,159 @@ class PlanTest(ConfigSandbox):
         unmoved = {"kept": "2026-12-01"}
         self.assertIs(moved_marks(unmoved, [Rename("c1", "ada", "b", personal=True)]), unmoved)
         self.assertIsNone(moved_marks(None, renames))
+
+
+class UnconfirmedTest(ConfigSandbox):
+    """A new root that may be a component its source already holds as another
+    resource type is held back, with what is beneath it, until a run can say."""
+
+    LISTED = "Listed cluster"
+
+    def tree(self, marked: bool = True) -> List[ResourceNode]:
+        root = make_node("root", "shop", source=SOURCE, resource_type="Cluster")
+        if marked:
+            root.extra_fields[identity_names.MAY_BE_TYPE_FIELD] = self.LISTED
+        child = make_node("child", "team-a", 1, SOURCE, parent_id="root")
+        leaf = make_node("leaf", "web", 2, SOURCE, parent_id="child")
+        other = make_node("other", "plain", source=SOURCE)
+        return [root, child, leaf, other]
+
+    @staticmethod
+    def component(name: str, kind: str, source: str = SOURCE) -> Dict[str, Any]:
+        return {"_id": f"c-{name}", "name": name, "description": f"Source: {source} | Type: {kind}"}
+
+    def held_back(self, nodes: List[ResourceNode], *components: Dict[str, Any]) -> set[str]:
+        return unconfirmed(nodes, list(components), owner_of, resource_type_of)
+
+    def test_a_root_that_may_be_a_held_component_is_held_back_with_its_subtree(self) -> None:
+        listed = self.component("shop (listed)", self.LISTED)
+        self.assertEqual(self.held_back(self.tree(), listed), {"root", "child", "leaf"})
+
+    def test_a_root_the_source_already_holds_by_name_is_pushed(self) -> None:
+        listed = self.component("shop (listed)", self.LISTED)
+        own = self.component("shop", "Cluster")
+        self.assertEqual(self.held_back(self.tree(), listed, own), set())
+
+    def test_nothing_is_held_back_where_the_source_holds_nothing_of_that_type(self) -> None:
+        self.assertEqual(self.held_back(self.tree()), set())
+        self.assertEqual(self.held_back(self.tree(), self.component("x", "Cluster")), set())
+
+    def test_another_source_s_component_holds_nothing_back(self) -> None:
+        listed = self.component("shop (listed)", self.LISTED, OTHER)
+        self.assertEqual(self.held_back(self.tree(), listed), set())
+
+    def test_a_root_without_the_marker_is_pushed(self) -> None:
+        listed = self.component("shop (listed)", self.LISTED)
+        self.assertEqual(self.held_back(self.tree(marked=False), listed), set())
+
+    def test_a_marker_that_is_no_text_or_not_on_a_root_holds_nothing_back(self) -> None:
+        listed = self.component("shop (listed)", self.LISTED)
+        nodes = self.tree(marked=False)
+        nodes[0].extra_fields[identity_names.MAY_BE_TYPE_FIELD] = 7
+        nodes[1].extra_fields[identity_names.MAY_BE_TYPE_FIELD] = self.LISTED
+        self.assertEqual(self.held_back(nodes, listed), set())
+
+    def keyed(self, name: str, kind: str = "Cluster", source: str = SOURCE) -> Dict[str, Any]:
+        held = self.component(name, kind, source)
+        held["description"] = (
+            f"{identity_names.keyed_description('Cluster', 'record-1')}\n\n{held['description']}"
+        )
+        return held
+
+    def test_a_root_beside_a_keyed_component_of_its_type_the_tree_lacks_is_held_back(
+        self,
+    ) -> None:
+        # The keyed component may be the root under a name given while its key
+        # could not be read: pushed, the root would be a second component.
+        self.assertEqual(
+            self.held_back(self.tree(), self.keyed("old-shop")), {"root", "child", "leaf"}
+        )
+
+    def test_a_keyed_component_the_tree_holds_or_of_another_kind_holds_nothing_back(
+        self,
+    ) -> None:
+        nodes = self.tree()
+        nodes[3].resource_type = "Cluster"
+        for held in (
+            self.keyed("plain"),
+            self.keyed("old-shop", kind="Namespace"),
+            self.keyed("old-shop", source=OTHER),
+            self.component("old-shop", "Cluster"),
+        ):
+            with self.subTest(held=held["description"][-40:], name=held["name"]):
+                self.assertEqual(self.held_back(nodes, held), set())
+        # The root itself held by its name is pushed, beside any keyed component.
+        self.assertEqual(
+            self.held_back(nodes, self.keyed("old-shop"), self.component("shop", "Cluster")), set()
+        )
+        self.assertEqual(self.held_back(self.tree(marked=False), self.keyed("old-shop")), set())
+
+
+class CarryKeysTest(ConfigSandbox):
+    """A root whose reading was not made says no key: it is given the one its
+    component carries, so that the component keeps it."""
+
+    KEY = identity_names.identity_key("record-1")
+
+    def root(self, marked: bool = True, description: str = "Cluster") -> ResourceNode:
+        node = make_node("root", "shop", source=SOURCE, resource_type="Cluster")
+        node.description = description
+        if marked:
+            node.extra_fields[identity_names.MAY_BE_TYPE_FIELD] = UnconfirmedTest.LISTED
+        return node
+
+    def component(
+        self, kind: str = "Cluster", source: str = SOURCE, name: str = "shop"
+    ) -> Dict[str, Any]:
+        body = f"Cluster\n{identity_names.KEY_LABEL}: {self.KEY}"
+        return {
+            "_id": "c-1",
+            "name": name,
+            "description": f"{body}\n\nSource: {source} | Type: {kind}",
+        }
+
+    def carried(self, node: ResourceNode, *components: Dict[str, Any]) -> int:
+        return carry_keys([node], list(components), owner_of, resource_type_of)
+
+    def test_the_root_takes_the_key_its_component_carries(self) -> None:
+        node = self.root()
+        self.assertEqual(self.carried(node, self.component()), 1)
+        self.assertEqual(identity_names.description_key(node.description), self.KEY)
+        self.assertTrue(node.description.startswith("Cluster\n"))
+
+    def test_only_a_marked_root_without_a_key_of_its_own_takes_one(self) -> None:
+        child = make_node("child", "shop", 1, SOURCE, parent_id="root", resource_type="Cluster")
+        child.extra_fields[identity_names.MAY_BE_TYPE_FIELD] = UnconfirmedTest.LISTED
+        child.description = "Cluster"
+        for node in (
+            self.root(marked=False),
+            self.root(description=identity_names.keyed_description("Cluster", "record-2")),
+            child,
+        ):
+            before = node.description
+            with self.subTest(node=node.id, description=before[:12]):
+                self.assertEqual(self.carried(node, self.component()), 0)
+                self.assertEqual(node.description, before)
+
+    def test_a_component_of_another_source_type_or_name_gives_no_key(self) -> None:
+        for component in (
+            self.component(source=OTHER),
+            self.component(kind=UnconfirmedTest.LISTED),
+            self.component(name="shop (ROSA)"),
+            {"_id": "c-1", "name": "shop", "description": "Source: CloudIdentity | Type: Cluster"},
+        ):
+            node = self.root()
+            with self.subTest(component=component["description"][-40:]):
+                self.assertEqual(self.carried(node, component), 0)
+                self.assertIsNone(identity_names.description_key(node.description))
+
+    def test_what_is_not_shaped_as_a_key_is_never_written(self) -> None:
+        self.assertEqual(identity_names.with_key("Cluster", "not-a-key"), "Cluster")
+        self.assertEqual(identity_names.with_key("Cluster", self.KEY.upper()), "Cluster")
+        self.assertEqual(
+            identity_names.with_key("Cluster", self.KEY),
+            f"Cluster\n{identity_names.KEY_LABEL}: {self.KEY}",
+        )
 
 
 class SwitchTest(ConfigSandbox):

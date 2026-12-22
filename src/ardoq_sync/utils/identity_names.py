@@ -39,6 +39,10 @@ NAMES_HIDDEN_FIELD = "identity_names_hidden"
 # On the same node: the resource types of the source's nodes that are people.
 # Only a component of one of them is ever given a label in a person's absence.
 PERSON_TYPES_FIELD = "identity_person_types"
+# On a root node that may be a component its source already holds under
+# another name, as the resource type this names, where the reading that would
+# say so was not made this run. A field of no Ardoq name, so it is not pushed.
+MAY_BE_TYPE_FIELD = "identity_may_be_type"
 
 
 class PersonalIdentifierError(ValueError):
@@ -79,6 +83,7 @@ def person_name(flags: Any, kind: str, name: str, identifier: str) -> str:
 KEY_LABEL = "Identity key"
 KEY_HEX = 20
 _KEY_LINE = re.compile(rf"(?:^|\n){KEY_LABEL}: ([0-9a-f]{{{KEY_HEX}}})(?=\n|$)")
+_KEY_ONLY = re.compile(rf"[0-9a-f]{{{KEY_HEX}}}")
 
 
 def identity_key(identifier: str) -> str:
@@ -101,6 +106,15 @@ def keyed_description(description: str, identifier: str) -> str:
     if not identifier:
         return description
     return f"{description}\n{KEY_LABEL}: {identity_key(identifier)}"
+
+
+def with_key(description: str, key: str) -> str:
+    """``description`` with the line of ``key``, a key already made: one a
+    component carries, given back to the node that may be it. Anything that is
+    not shaped as a key is no key, and the description is left as it is."""
+    if not _KEY_ONLY.fullmatch(key):
+        return description
+    return f"{description}\n{KEY_LABEL}: {key}"
 
 
 def description_key(description: object) -> Optional[str]:

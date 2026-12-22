@@ -27,8 +27,11 @@ import test_connector_network_exposure as exposure
 import test_connector_oci_identity as oci_identity
 import test_connector_servicenow_placement as servicenow
 import test_connector_vmware as vmware
+import test_kubernetes_openshift as openshift
 import test_messaging as messaging
-from _testsupport import make_node
+import test_openshift_cluster_manager as cluster_manager
+import test_openshift_links as openshift_links
+from _testsupport import FakeFlags, FakeResponse, make_node
 from test_masked_client import DEV, MASKING_ON, PROD, ThreeEnvironments
 
 from ardoq_sync import source_descriptors
@@ -36,13 +39,21 @@ from ardoq_sync.config import Config
 from ardoq_sync.connectors.aws import AWSConnector
 from ardoq_sync.connectors.azure import AzureConnector
 from ardoq_sync.connectors.gcp import GCPConnector
+from ardoq_sync.connectors.kubernetes import KubernetesConnector
+from ardoq_sync.connectors.kubernetes_clusters import parse_clusters
 from ardoq_sync.connectors.vmware import VMwareConnector
 from ardoq_sync.default_registries import DEFAULT_ATTRIBUTE_REGISTRY
-from ardoq_sync.masking.classification import load_classification
-from ardoq_sync.masking.names import is_public_word
+from ardoq_sync.masking.classification import attribute_values, load_classification
+from ardoq_sync.masking.names import is_placeholder, is_public_word
 from ardoq_sync.masking.pseudonyms import KIND_COST, KIND_PLAIN, KIND_TEXT, split_values
 from ardoq_sync.messaging.stamps import stamp_messaging
 from ardoq_sync.models import REGION_KEYS, ResourceNode
+from ardoq_sync.openshift_attributes import (
+    MANAGED_CLUSTER_TYPE,
+    NONE,
+    NOT_REPORTED,
+    PLATFORM_FIELD,
+)
 from ardoq_sync.sync.catalog_ops import upsert_operations
 
 _MAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
@@ -278,6 +289,190 @@ MESSAGING_NAMES: Mapping[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
 }
 
 
+# An OpenShift cluster with a project, a route and an operator, Red Hat's
+# record of it and a cluster its cluster manager lists alone, and an Azure Red
+# Hat OpenShift cluster, as a run with their flags on reads them (ADR 0063).
+REQUESTER = "jo.smith"
+ROUTE_HOST = "shop.apps.prod.example.com"
+# The ID of the cluster Red Hat's cluster manager lists alone: of a shape that
+# holds no other value of the tree, the account ID least of all.
+LISTED_ID = "7c1d55e0a3f84b2a9e6d"
+# Its name, which shares no word with another name of the tree.
+LISTED_NAME = "ledger-west"
+INTERNAL_REGISTRY = "image-registry.openshift-image-registry.svc:5000"
+REFUSED = FakeResponse(403, {"kind": "Status", "code": 403})
+
+
+def no_external_registry() -> Dict[str, Any]:
+    """The image configuration of a cluster whose registry has no route of
+    its own and that names no registry it allows, blocks or trusts."""
+    held = openshift.image_config()
+    held["spec"] = {}
+    held["status"] = {"internalRegistryHostname": INTERNAL_REGISTRY}
+    return held
+
+
+def openshift_cluster(*served: Tuple[str, Any], name: str = "shop") -> List[ResourceNode]:
+    """The cluster, configured as ``name``, with each listing of ``served``
+    answered as it says."""
+    fake = openshift.OpenShiftCluster()
+    fake.serve(
+        kubernetes.NAMESPACES,
+        kubernetes.items(
+            kubernetes.namespace(
+                "shop",
+                annotations={
+                    "openshift.io/display-name": "Online Store",
+                    "openshift.io/requester": REQUESTER,
+                },
+            )
+        ),
+    )
+    fake.serve(kubernetes.SERVICES, kubernetes.items(kubernetes.service("web")))
+    fake.serve(
+        openshift.SHOP_ROUTES,
+        openshift.table(openshift.ROUTE_COLUMNS, openshift.route("web", host=ROUTE_HOST)),
+    )
+    fake.serve(
+        openshift.openshift.SUBSCRIPTIONS,
+        kubernetes.items(
+            openshift.subscription("gitops", "openshift-gitops-operator", "gitops.v1.14.2")
+        ),
+    )
+    fake.serve(
+        openshift.openshift.CLUSTER_SERVICE_VERSIONS,
+        openshift.table(
+            openshift.CSV_COLUMNS,
+            openshift.csv("gitops.v1.14.2", "Red Hat OpenShift GitOps", "1.14.2"),
+        ),
+    )
+    for path, answer in served:
+        fake.serve(path, answer)
+    red_hat = cluster_manager.RedHat(
+        cluster_manager.own_record(), cluster_manager.classic(LISTED_ID, name=LISTED_NAME)
+    )
+    reader = KubernetesConnector(
+        fake.session,
+        parse_clusters(kubernetes.listed(kubernetes.entry(name=name))),
+        flags=FakeFlags(**cluster_manager.BOTH_ON),
+        manager=red_hat.manager(),
+    )
+    try:
+        return reader.fetch_resource_tree()
+    finally:
+        reader.close()
+
+
+def configuration_refused() -> List[ResourceNode]:
+    """The cluster, refusing the reads of its version, its infrastructure and
+    its image configuration."""
+    return openshift_cluster(
+        *(
+            (path, REFUSED)
+            for path in (
+                openshift.openshift.CLUSTER_VERSIONS,
+                openshift.openshift.INFRASTRUCTURES,
+                openshift.openshift.IMAGE_CONFIGS,
+            )
+        )
+    )
+
+
+def registry_unexposed() -> List[ResourceNode]:
+    return openshift_cluster(
+        (openshift.openshift.IMAGE_CONFIGS, kubernetes.items(no_external_registry()))
+    )
+
+
+def aro_cluster() -> List[ResourceNode]:
+    return openshift_links.azure_tree(
+        FakeFlags(**openshift_links.BOTH_ON),
+        openshift_links.aro_resource(),
+        openshift_links.aro_machine(),
+    )
+
+
+# By tree, what a masked environment is sent of an OpenShift cluster as it is,
+# and what it is not sent: a version, a channel, an operator, a public
+# registry, a machine size, a pool and a region read as they are; a host, an
+# address range, an account, a person, the cluster's IDs and the names it was
+# created under do not.
+OPENSHIFT_VALUES: Mapping[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
+    "OpenShift": (
+        (
+            "4.17.9",
+            "stable-4.17",
+            "openshift-gitops-operator",
+            "Red Hat OpenShift GitOps",
+            "redhat-operators",
+            "gitops.v1.14.2",
+            "quay.io, registry.redhat.io",
+            # The same service address on every cluster.
+            INTERNAL_REGISTRY,
+            "Online Store",
+            "Standard_D4s_v3",
+            "worker: 5 machines",
+            "eu-west-1",
+        ),
+        (
+            ROUTE_HOST,
+            REQUESTER,
+            "registry.shop.example.com",
+            "registry.test.example.com",
+            "default-route-openshift-image-registry.apps.example.com",
+            cluster_manager.CLUSTER_ID,
+            "shop-x7k2p",
+            # What the machine sets' names begin with: the name above.
+            "x7k2p",
+            "pay-hcp",
+            LISTED_NAME,
+            cluster_manager.ACCOUNT,
+            # Red Hat's IDs of the cluster read and of the one it lists alone.
+            "2a3b4c5d6e7f8g9h0i1j",
+            LISTED_ID,
+        ),
+    ),
+    "Azure Red Hat OpenShift": (
+        ("4.17.27", "Standard_D8s_v3", "worker: 3 Standard_D4s_v3", "Loadbalancer"),
+        ("10.128.0.0/14", "172.30.0.0/16", "aro-pay"),
+    ),
+}
+
+
+# What the masked environment holds of refused reads of the cluster's
+# configuration and of a registry with no route of its own: by tree, each
+# field with the word a source writes where it has no value. The cluster's ID
+# and its infrastructure's name are fields masked whole.
+PLACEHOLDER_FIELDS: Mapping[str, Tuple[Tuple[str, str], ...]] = {
+    "OpenShift, configuration refused": tuple(
+        (field, NOT_REPORTED)
+        for field in (
+            "OpenShift_Cluster_ID",
+            "OpenShift_Infrastructure_Name",
+            "OpenShift_Registry_Internal_Hostname",
+            "OpenShift_Registry_External_Hostnames",
+            "OpenShift_Registries_Allowed",
+            "OpenShift_Registries_Blocked",
+        )
+    ),
+    "OpenShift, registry not exposed": (
+        ("OpenShift_Registry_Internal_Hostname", INTERNAL_REGISTRY),
+        ("OpenShift_Registry_External_Hostnames", NONE),
+        ("OpenShift_Registries_Allowed", NONE),
+        ("OpenShift_Registries_Insecure", NONE),
+    ),
+}
+# A cluster's description that holds those words as text does.
+DESCRIPTION = "Owner: none recorded. Not reported by the API; Unknown since then."
+
+
+def described(nodes: List[ResourceNode]) -> List[ResourceNode]:
+    for node in nodes:
+        if node.resource_type == "KubernetesCluster":
+            node.description = DESCRIPTION
+    return nodes
+
+
 TREES: Mapping[str, Callable[[], List[ResourceNode]]] = {
     "VMware placement": vmware_placed,
     "VMware estate": vmware_estate,
@@ -295,13 +490,22 @@ TREES: Mapping[str, Callable[[], List[ResourceNode]]] = {
     "AWS messaging": aws_messaging,
     "Google Cloud messaging": gcp_messaging,
     "Oracle Cloud messaging": oci_messaging,
+    "OpenShift": openshift_cluster,
+    "OpenShift, configuration refused": configuration_refused,
+    "OpenShift, registry not exposed": registry_unexposed,
+    "Azure Red Hat OpenShift": aro_cluster,
     **seeded.SEEDED,
 }
 # The trees of each source of the registry (``source_descriptors.SOURCES``). A
 # source added there without a tree here fails the test below: nothing a new
 # connector builds reaches a masked environment unsearched.
 CASES: Mapping[str, Tuple[str, ...]] = {
-    "Azure": ("Azure resources", "Azure exposure", "Azure messaging"),
+    "Azure": (
+        "Azure resources",
+        "Azure exposure",
+        "Azure messaging",
+        "Azure Red Hat OpenShift",
+    ),
     "AWS": ("AWS resources", "AWS messaging"),
     "GCP": ("Google Cloud resources", "Google Cloud exposure", "Google Cloud messaging"),
     "OCI": ("Oracle Cloud resources", "Oracle Cloud messaging"),
@@ -316,7 +520,12 @@ CASES: Mapping[str, Tuple[str, ...]] = {
     "ServiceNow": ("ServiceNow CMDB", "ServiceNow placement"),
     "Lucidchart": ("Lucidchart",),
     "Databricks": ("Databricks",),
-    "Kubernetes": ("Kubernetes",),
+    "Kubernetes": (
+        "Kubernetes",
+        "OpenShift",
+        "OpenShift, configuration refused",
+        "OpenShift, registry not exposed",
+    ),
     "ProductReference": ("Product reference",),
     "ArchitectureScorecard": ("Architecture scorecard",),
     "TerraformCloud": ("Terraform Cloud",),
@@ -395,7 +604,7 @@ def real_values(nodes: List[ResourceNode]) -> Set[str]:
             kept.add(node.name)
         elif name_kind != KIND_TEXT:
             found.add(node.name)
-        for attribute, value in node.extra_fields.items():
+        for attribute, value in attribute_values(node.extra_fields):
             kind = known.attribute_kind(attribute)
             if attribute not in DEFAULT_ATTRIBUTE_REGISTRY or kind in (KIND_PLAIN, KIND_TEXT):
                 continue
@@ -406,7 +615,9 @@ def real_values(nodes: List[ResourceNode]) -> Set[str]:
                     found.add(json.dumps(value))
                 continue
             for text in texts(value):
-                found.update(split_values(text) if kind.endswith("_list") else (text,))
+                held = split_values(text) if kind.endswith("_list") else (text,)
+                # A source's word for having no value is no value to hide.
+                found.update(part for part in held if not is_placeholder(part))
     return {
         value
         for value in found - kept
@@ -590,6 +801,76 @@ class TestWhatEachConnectorBuilds(ThreeEnvironments):
             for entry in request.get("components", {}).get("upsert", [])
         }
         self.assertEqual(again, names)
+
+    def test_an_openshift_cluster_is_sent_its_versions_and_not_its_hosts(self) -> None:
+        for number, (tree, (readable, hidden)) in enumerate(OPENSHIFT_VALUES.items()):
+            sent = self.pushed(220 + number, TREES[tree]())
+            for value in readable:
+                with self.subTest(tree=tree, readable=value):
+                    self.assertIn(value, sent[DEV])
+            for value in hidden:
+                with self.subTest(tree=tree, hidden=value):
+                    self.assertNotIn(value, sent[DEV])
+                    self.assertIn(value, sent[PROD])
+
+    def test_a_word_for_no_value_is_sent_as_it_is_and_names_nothing(self) -> None:
+        # A refused read, or a registry with no route of its own, leaves a
+        # source's word for having no value in the fields of the registry's
+        # host names. A masked environment is sent the word, and the word is
+        # no name of the tree: text that holds it reads as written, on this
+        # push, on a later one and in another workspace of the source.
+        for number, (tree, held) in enumerate(PLACEHOLDER_FIELDS.items()):
+            first = self.pushed(240 + number, described(TREES[tree]()))[DEV]
+            later = self.pushed(240 + number, described(TREES[tree]()))[DEV]
+            elsewhere = self.pushed(250 + number, described(openshift_cluster()))[DEV]
+            for field, word in held:
+                with self.subTest(tree=tree, field=field):
+                    self.assertIn(f'"{field}": "{word}"', first)
+            for push, sent in (("first", first), ("later", later), ("elsewhere", elsewhere)):
+                with self.subTest(tree=tree, push=push):
+                    self.assertIn(DESCRIPTION, sent)
+
+    def test_a_cluster_red_hat_lists_alone_is_masked_by_its_type(self) -> None:
+        # Its name is the one Red Hat holds, which a leaf of its field holds
+        # too. Without that leaf the type alone masks it.
+        nodes = openshift_cluster()
+        listed = next(node for node in nodes if node.resource_type == MANAGED_CLUSTER_TYPE)
+        held = listed.extra_fields[PLATFORM_FIELD]
+        listed.extra_fields[PLATFORM_FIELD] = {
+            leaf: value
+            for leaf, value in held.items()
+            if leaf not in ("rosa_cluster_name", "rosa_cluster_manager_id")
+        }
+        sent = self.pushed(260, nodes)
+        self.assertEqual(listed.name, f"{LISTED_NAME} (ROSA)")
+        self.assertNotIn(LISTED_NAME, sent[DEV])
+        self.assertIn(f"{LISTED_NAME} (ROSA)", sent[PROD])
+
+    def test_a_cluster_named_as_a_word_for_no_value_does_not_mask_the_word(self) -> None:
+        # Red Hat may name a cluster "unknown", and a component may be named
+        # the word alone. The component's name is masked as a name; the word
+        # reads as written, in text and in the field that holds the name,
+        # which masking cannot tell from no value.
+        for number, name in enumerate(("unknown (ROSA)", "unknown", "None", "Not reported")):
+            nodes = described(openshift_cluster())
+            listed = next(node for node in nodes if node.resource_type == MANAGED_CLUSTER_TYPE)
+            listed.name = name
+            listed.extra_fields[PLATFORM_FIELD]["rosa_cluster_name"] = "unknown"
+            sent = self.pushed(270 + number, nodes)
+            with self.subTest(name=name):
+                self.assertIn(DESCRIPTION, sent[DEV])
+                self.assertIn('"ROSA_Cluster_Name": "unknown"', sent[DEV])
+                self.assertNotIn(f'"name": "{name}"', sent[DEV])
+                self.assertIn(f'"name": "{self.pseudonyms[DEV].name(name)}"', sent[DEV])
+                self.assertIn(f'"name": "{name}"', sent[PROD])
+        # A cluster configured as the word: the names that hold its name hold
+        # its pseudonym, as its component does, and its text keeps the word.
+        sent = self.pushed(280, described(openshift_cluster(name="unknown")))
+        masked = self.pseudonyms[DEV].name("unknown")
+        self.assertIn(DESCRIPTION, sent[DEV])
+        self.assertRegex(sent[DEV], f'"name": "{masked}/[^"]+/web [(]Route[)]"')
+        self.assertNotIn("unknown/", sent[DEV])
+        self.assertIn('"name": "unknown/shop/web (Route)"', sent[PROD])
 
     def test_no_plain_column_of_a_masked_view_holds_what_a_tree_holds(self) -> None:
         # A masked reader is served a view's plain columns as they are, from

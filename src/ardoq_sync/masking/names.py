@@ -20,6 +20,7 @@ masks is named: the part of a name a connector wrote with a bracketed part,
 import bisect
 import functools
 import re
+import string
 import unicodedata
 from typing import (
     AbstractSet,
@@ -113,9 +114,35 @@ _QUALIFIER = " ("
 _ID_DIGEST = re.compile(r" \[[0-9a-f]{8}\]$")
 
 
+# The words a source writes where it has no value: what it could not read, what
+# is not there, what is not set and what does not apply (the ``NOT_REPORTED``,
+# ``NONE``, ``NOT_SET``, ``UNKNOWN``, ``NOT_APPLICABLE`` and ``NOT_KNOWN`` of
+# the connectors and their catalogues). None is a name, an identifier or an
+# address: a field that holds one alone keeps it, masked or not, and it is never
+# looked for in text as a name of its tree.
+PLACEHOLDERS = frozenset(
+    {"Not reported", "None", "Not set", "Unknown", "Not applicable", "Not known"}
+)
+# A placeholder is compared with A to Z alone folded to a to z, here and by the
+# functions of a masked view (SQL's ``translate``): a letter beyond ASCII is
+# folded by no rule, so Python and a warehouse cannot disagree on one.
+ASCII_UPPER = string.ascii_uppercase
+ASCII_LOWER = string.ascii_lowercase
+_ASCII_FOLD = str.maketrans(ASCII_UPPER, ASCII_LOWER)
+# As they are compared.
+PLACEHOLDER_WORDS = frozenset(word.translate(_ASCII_FOLD) for word in PLACEHOLDERS)
+
+
 def is_public_word(name: str) -> bool:
     """Whether ``name`` is the name of a vendor, a cloud or a product."""
     return name.strip().casefold() in PUBLIC_WORDS
+
+
+def is_placeholder(value: str) -> bool:
+    """Whether ``value`` is, whole and with nothing around it, a source's word
+    for having no value (``PLACEHOLDERS``), however its letters A to Z are
+    capitalised."""
+    return value.translate(_ASCII_FOLD) in PLACEHOLDER_WORDS
 
 
 def _without_last_qualifier(name: str) -> Optional[str]:

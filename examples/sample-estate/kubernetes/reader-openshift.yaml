@@ -1,0 +1,75 @@
+# What the reader of reader.yaml also needs on OpenShift Container Platform,
+# Azure Red Hat OpenShift and Red Hat OpenShift Service on AWS, with
+# feature.kubernetes_openshift.enabled on: list of what the cluster says of
+# itself. Every read is a listing, so no other verb is granted. It reads no
+# Secret, ConfigMap or Pod and can change nothing.
+#
+#   oc apply -f reader.yaml -f reader-openshift.yaml
+#
+# Each rule is optional. Without one, the fields it would fill say
+# "Not reported" and the rest of the cluster is read as before. A cluster with
+# hosted control planes serves no machine set and no machine config pool, and
+# the rules for them grant nothing there.
+#
+# Listing routes lets the reader's token read a route's inline TLS key, because
+# the key is a field of the route and not a Secret. The connector asks for the
+# server's table of routes, a namespace at a time and with no object in its
+# rows, which carries no key or certificate, and never for the routes
+# themselves. Keep the token as you would any credential, or leave the rule for
+# routes out: routes are then not read and those Ardoq already holds are kept.
+#
+# Subscriptions are listed whole: their table holds neither the installed
+# version nor the approval nor the state. A subscription's spec.config may
+# hold environment variables an administrator set for the operator. The
+# connector reads the package, channel, source, approval, installed version
+# and state by name and never reads, keeps or logs spec.config, but what it
+# holds is sent to it. Keep a credential out of it: give it to the operator
+# from a Secret, through spec.config.envFrom or an env entry's
+# valueFrom.secretKeyRef, so that only the Secret's name is sent. Without
+# "subscriptions" in its rule, operators are known from their cluster service
+# versions alone: their package, channel, catalogue, approval and state say
+# "Not reported", the run's log names the subscription listing as refused,
+# and the operators Ardoq already holds are kept beside them, each saying
+# "Not read since" in its description.
+#
+# While any one cluster's role leaves routes or subscriptions out, routes or
+# operators are unread for the whole source on every run, so a namespace
+# deleted from any cluster, or a cluster taken off the list, that holds one
+# stays in Ardoq, unmarked and with no "Not read since" line of its own,
+# until every cluster lists them again (docs/ardoq_sync_runbooks.md, "A
+# component that holds one that stays").
+apiVersion: v1
+kind: List
+items:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: ardoq-sync-reader-openshift
+    rules:
+      - apiGroups: ["config.openshift.io"]
+        resources: ["clusterversions", "infrastructures", "clusteroperators", "images"]
+        verbs: ["list"]
+      - apiGroups: ["route.openshift.io"]
+        resources: ["routes"]
+        verbs: ["list"]
+      - apiGroups: ["operators.coreos.com"]
+        resources: ["subscriptions", "clusterserviceversions"]
+        verbs: ["list"]
+      - apiGroups: ["machine.openshift.io"]
+        resources: ["machinesets"]
+        verbs: ["list"]
+      - apiGroups: ["machineconfiguration.openshift.io"]
+        resources: ["machineconfigpools"]
+        verbs: ["list"]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: ardoq-sync-reader-openshift
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: ardoq-sync-reader-openshift
+    subjects:
+      - kind: ServiceAccount
+        name: ardoq-sync-reader
+        namespace: ardoq-sync-reader

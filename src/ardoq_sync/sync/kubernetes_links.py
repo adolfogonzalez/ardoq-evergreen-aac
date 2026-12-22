@@ -54,6 +54,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
 from ardoq_sync.architecture.drift import resource_key
+from ardoq_sync.connectors.aro_clusters import ARO_CLUSTER_TYPE, ARO_HCP_CLUSTER_TYPE
 from ardoq_sync.connectors.kubernetes_nodes import (
     CLOUD_NODE_COUNTS_FIELD,
     CLOUD_NODE_IDS_FIELD,
@@ -181,6 +182,8 @@ class ManagedService:
     name_tags: Tuple[str, ...] = ()
     mark_tags: Tuple[str, ...] = ()
     node_group: bool = False
+    # Other resource types of the provider that keep their nodes the same way.
+    more_cluster_types: Tuple[str, ...] = ()
 
 
 # Each row as seen live in that provider's inventory. A key that starts ``aws:``
@@ -205,6 +208,10 @@ MANAGED_SERVICES: Mapping[str, ManagedService] = {
         _azure_same_place,
         mark_tags=("aks-managed-poolName",),
         node_group=True,
+        # An Azure Red Hat OpenShift cluster, with or without hosted control
+        # planes, keeps its machines in a resource group of its own too (ADR
+        # 0065; from Microsoft's reference, not live).
+        more_cluster_types=(ARO_CLUSTER_TYPE, ARO_HCP_CLUSTER_TYPE),
     ),
 }
 _TAG_FIELDS = ("tags", "labels")
@@ -247,7 +254,8 @@ class CloudInventory:
                 node
                 for node in self.pushed.get(PROVIDER_SOURCES[provider], ())
                 if service is not None
-                and node.resource_type.lower() == service.cluster_type
+                and node.resource_type.lower()
+                in (service.cluster_type, *service.more_cluster_types)
                 and resource_key(provider, node.extra_fields) is not None
                 and service.identifier(node)
             ]

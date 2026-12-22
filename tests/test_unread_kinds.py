@@ -38,6 +38,7 @@ from ardoq_sync.sync.unread_kinds import (
     Carry,
     FoundGone,
     carry_forward,
+    causes_of,
     copy_digest,
     file_name,
     forget,
@@ -1516,6 +1517,184 @@ class TestSteadyRefusal(RunnerCase):
         logged = run("switched off")
         self.assertEqual(copies, {})
         self.assertIn("Forgot the Bronze copy records of 1 source(s)", logged)
+
+
+class TestEmptyTree(RunnerCase):
+    """Through the tree runner: a source whose tree is empty because a kind it
+    could not list was all it held."""
+
+    def test_the_kind_it_could_not_list_is_spared_and_the_rest_is_judged(self) -> None:
+        policies = [f"P{i}" for i in range(9)]
+        held = [*in_ardoq(*policies), *in_ardoq("APP", kind=APP)]
+        mgr = bare_manager([OptionalStub([], [POLICY])], FakeFlags())
+        mgr.state.unread_kinds = self.state
+        mgr.state.orphan_marks = {}
+        mgr.state.canonical = MagicMock()
+        self.memory.attach(mgr)
+        ardoq = as_mock(mgr.ardoq)
+        ardoq.fetch_components.return_value = held
+        with self.assertLogs(level=logging.INFO):
+            mgr.trees.push_model_trees()
+        mark = ardoq.mark_unread_components.call_args.args
+        self.assertEqual((mark[0], mark[1], mark[2]), (WS, policies, SOURCE))
+        self.assertEqual(set(mark[3]), {POLICY})
+        self.assertEqual(set(mgr.state.orphan_marks[KEY]), {"APP"})
+        ardoq.delete_owned_components.assert_not_called()
+        # Nothing was read to stand for the source: what it had stays held back.
+        self.assertIn(SOURCE, mgr.state.withheld_this_run)
+
+    def test_an_empty_tree_the_breaker_holds_back_records_nothing(self) -> None:
+        self.run_with(OptionalStub(whole()))
+        before = json.loads(json.dumps(self.state))
+        mgr = bare_manager([OptionalStub([], [POLICY])], FakeFlags())
+        mgr.state.unread_kinds = self.state
+        mgr.state.canonical = MagicMock()
+        self.memory.attach(mgr)
+        as_mock(mgr.ardoq.fetch_components).return_value = in_ardoq("P1", "P2")
+        tripped = MagicMock(tripped_sources=frozenset({SOURCE}))
+        with (
+            patch("ardoq_sync.sync.manager_trees.utc_now", return_value=DAY2),
+            patch.object(mgr.state, "lifecycle", tripped),
+            self.assertLogs(level=logging.INFO) as logs,
+        ):
+            logging.getLogger("test").info("run")
+            mgr.trees.push_model_trees()
+        self.assertNotIn("could not be listed", "\n".join(logs.output))
+        # A read held back stands for nothing: no kind is said unread from it,
+        # and the source stays held back.
+        self.assertEqual(self.state, before)
+        self.assertEqual(self.events(mgr), [])
+        self.assertIn(SOURCE, mgr.state.withheld_this_run)
+
+    def refused(self, tree: List[ResourceNode], held: Sequence[Dict[str, Any]]) -> Any:
+        """The first run that is refused the policies, on the second day, after a
+        run that read every kind; returns the manager, what it logged, and the
+        line the policies Ardoq holds were given, if any."""
+        self.setUp()
+        self.run_with(OptionalStub(whole()))
+        with patch("ardoq_sync.sync.manager_trees.utc_now", return_value=DAY2):
+            mgr, logged = self.run_with(OptionalStub(tree, [POLICY]), held)
+        marked = as_mock(mgr.ardoq.mark_unread_components).call_args
+        return mgr, logged, (marked.args[3] if marked else None)
+
+    def test_a_first_refusal_is_recorded_and_reported_as_for_a_tree(self) -> None:
+        held = in_ardoq("P1", "P2")
+        _, logged, _ = self.refused([root(), node("app", APP)], held)
+        last_read = self.state[KEY]["kinds"][POLICY]["last_read"][:10]
+        (tree_row,) = unread_rows(self.state)
+        mgr, empty_logged, lines = self.refused([], held)
+        # The same kind, since the same day, last read the same day: one event
+        # and one warning each. Nothing is carried into an empty tree, so Ardoq
+        # keeps the two it spared and Bronze what it had of the whole source.
+        (row,) = unread_rows(self.state)
+        self.assertEqual(self.events(mgr), [row])
+        same = ("workspace_id", "source", "kind", "since", "last_read")
+        self.assertEqual({k: row[k] for k in same}, {k: tree_row[k] for k in same})
+        self.assertEqual((row["since"], row["last_read"]), (DAY2.isoformat(), last_read))
+        self.assertEqual((row["state"], row["count"]), ("withheld", 2))
+        for text in (logged, empty_logged):
+            self.assertEqual(text.count("could not be listed"), 1)
+        self.assertRegex(
+            empty_logged,
+            rf"WARNING:.*\[{SOURCE}\] Components of the kind '{POLICY}' could not be "
+            rf"listed, and have not been since {re.escape(row['since'])} \(last read: "
+            rf"{last_read}\); 2 component\(s\) are kept in Ardoq, marked as not read, and "
+            r"Bronze and the canonical model keep what they had of the whole source",
+        )
+        # The spared policies say the day they were last read.
+        self.assertEqual(lines, {POLICY: not_read_line(last_read)})
+        self.assertIn(f"Not read since {last_read}", lines[POLICY])
+        self.assertIn(SOURCE, mgr.state.withheld_this_run)
+        # A later empty run goes on from the same day; one with nothing in
+        # Ardoq holds nothing of the kind, and its empty read stands.
+        with patch("ardoq_sync.sync.manager_trees.utc_now", return_value=DAY9):
+            mgr, _ = self.run_with(OptionalStub([], [POLICY]), held)
+        self.assertEqual(unread_rows(self.state)[0]["since"], DAY2.isoformat())
+        mgr, logged = self.run_with(OptionalStub([], [POLICY]))
+        (row,) = unread_rows(self.state)
+        self.assertEqual(
+            (row["state"], row["count"], row["since"]), ("absent", 0, DAY2.isoformat())
+        )
+        self.assertEqual(self.events(mgr), [row])
+        self.assertIn("nothing is held of this kind", logged)
+        self.assertNotIn(SOURCE, mgr.state.withheld_this_run)
+        self.assertEqual(self.bronze(), {})
+        # Listed again, though empty, the kind is unread no more, and its last
+        # read is not replaced by the empty one.
+        self.run_with(OptionalStub([]), held)
+        self.assertEqual(unread_rows(self.state), [])
+        self.assertEqual(self.state[KEY]["kinds"][POLICY]["last_read"][:10], last_read)
+
+
+class TestUnreadCause(RunnerCase):
+    """A kind a source names unread because another reading was not made: its
+    components and the run's summary name that reading, and a kind the source
+    could not list itself is said as ever."""
+
+    CAUSE = "Red Hat's cluster manager was not read"
+
+    def stub(self, causes: object) -> TreeStub:
+        stub = TreeStub([root(), node("app", APP)], SOURCE, workspace=WS)
+        stub.unread_resource_types = frozenset({"Cluster", POLICY})
+        # Whatever a connector holds there, as the run reads it.
+        cast(Any, stub).unread_causes = causes
+        return stub
+
+    def test_the_line_and_the_summary_name_what_was_not_read(self) -> None:
+        held = [*in_ardoq("P1"), *in_ardoq("gone-cluster", kind="Cluster")]
+        for _ in range(2):
+            mgr, logged = self.run_with(self.stub({"Cluster": self.CAUSE}), held)
+            line = not_read_line("", self.CAUSE)
+            self.assertEqual(
+                line,
+                "Not read since an unknown date: Red Hat's cluster manager was not read, "
+                "and this is what was last read.",
+            )
+            (call,) = as_mock(mgr.ardoq.mark_unread_components).call_args_list
+            self.assertEqual(sorted(call.args[1]), ["P1", "gone-cluster"])
+            self.assertEqual(call.args[3], {"Cluster": line, POLICY: UNKNOWN_LINE})
+            self.assertIn(
+                f"[{SOURCE}] Components of the kind 'Cluster' could not be confirmed because "
+                "Red Hat's cluster manager was not read, and have not been since ",
+                logged,
+            )
+            self.assertNotIn("kind 'Cluster' could not be listed", logged)
+            self.assertIn(
+                f"[{SOURCE}] Components of the kind '{POLICY}' could not be listed", logged
+            )
+            events = {event["kind"]: event for event in self.events(mgr)}
+            self.assertEqual(events["Cluster"]["cause"], self.CAUSE)
+            self.assertNotIn("cause", events[POLICY])
+
+    def test_an_empty_tree_names_what_was_not_read_too(self) -> None:
+        # A source that reads Red Hat's cluster manager alone, during an outage.
+        stub = TreeStub([], SOURCE, workspace=WS)
+        stub.unread_resource_types = frozenset({"Cluster"})
+        cast(Any, stub).unread_causes = {"Cluster": self.CAUSE}
+        mgr, logged = self.run_with(stub, in_ardoq("gone-cluster", kind="Cluster"))
+        call = as_mock(mgr.ardoq.mark_unread_components).call_args
+        self.assertEqual(call.args[3], {"Cluster": not_read_line("", self.CAUSE)})
+        self.assertIn(
+            "Components of the kind 'Cluster' could not be confirmed because "
+            "Red Hat's cluster manager was not read",
+            logged,
+        )
+        (event,) = self.events(mgr)
+        self.assertEqual(event["cause"], self.CAUSE)
+        as_mock(mgr.ardoq.delete_owned_components).assert_not_called()
+
+    def test_a_cause_that_is_not_a_text_is_not_said(self) -> None:
+        for causes in (None, ["Cluster"], {"Cluster": ""}, {"Cluster": 7}, {"": self.CAUSE}):
+            with self.subTest(causes=causes):
+                self.setUp()
+                mgr, logged = self.run_with(
+                    self.stub(causes), in_ardoq("gone-cluster", kind="Cluster")
+                )
+                call = as_mock(mgr.ardoq.mark_unread_components).call_args
+                self.assertEqual(call.args[3]["Cluster"], UNKNOWN_LINE)
+                self.assertIn("kind 'Cluster' could not be listed", logged)
+        self.assertEqual(causes_of({"Cluster": self.CAUSE, 3: "x"}), {"Cluster": self.CAUSE})
+        self.assertEqual(causes_of({"Cluster": "", "": self.CAUSE, POLICY: None}), {})
 
 
 class TestStateLost(RunnerCase):

@@ -8,6 +8,7 @@ import time
 import unittest
 from typing import Any, List, Tuple
 
+from ardoq_sync.masking.names import PLACEHOLDERS
 from ardoq_sync.masking.pseudonyms import (
     EMAIL_DOMAIN,
     KINDS,
@@ -86,6 +87,24 @@ class PseudonymTest(unittest.TestCase):
             for value in (None, "", True, False):
                 with self.subTest(kind=kind, value=value):
                     self.assertEqual(self.masker.value(kind, value), value)
+
+    def test_a_word_for_no_value_stays_alone_or_in_a_list(self) -> None:
+        for kind in sorted(KINDS):
+            for word in (*sorted(PLACEHOLDERS), "NOT REPORTED", "none"):
+                with self.subTest(kind=kind, word=word):
+                    self.assertEqual(self.masker.value(kind, word), word)
+        self.assertEqual(
+            self.masker.value("name_list", "alice; None, Not reported"),
+            f"{self.masker.name('alice')}, None, Not reported",
+        )
+        self.assertNotEqual(self.masker.value("name", "Unknown Server"), "Unknown Server")
+        # Only the word whole is one, with its letters A to Z in any case: a
+        # space or a line break around it, or a letter beyond ASCII that a
+        # fold of Unicode would make one of them, makes it a value.
+        for kind in ("name", "id", "email"):
+            for value in (" None", "None\n", "Not appl\u0130cable", "Un\u212anown"):
+                with self.subTest(kind=kind, value=value):
+                    self.assertNotEqual(self.masker.value(kind, value), value)
 
     def test_plain_values_stay(self) -> None:
         for value in ("eastus", 3, 2.5, ["a"], {"a": "b"}):

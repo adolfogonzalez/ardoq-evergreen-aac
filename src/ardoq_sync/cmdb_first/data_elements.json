@@ -939,6 +939,140 @@
       ]
     },
     {
+      "element": "OpenShift cluster",
+      "about": "What an OpenShift cluster says of itself beyond the Kubernetes API: its version, channel and available updates, its platform and topologies, which cluster operators are degraded or unavailable, its machine sets and machine config pools, the registries its images may come from, and the managed service this run's cloud inventory shows it to be (ADR 0063). A field says Not reported where the cluster does not serve the API or the reader may not read it.",
+      "home": "connector",
+      "fields": [
+        "openshift_platform.version",
+        "openshift_platform.channel",
+        "openshift_platform.update_available",
+        "openshift_platform.latest_update",
+        "openshift_platform.update_history",
+        "openshift_platform.cluster_id",
+        "openshift_platform.infrastructure_platform",
+        "openshift_platform.infrastructure_name",
+        "openshift_platform.control_plane_topology",
+        "openshift_platform.infrastructure_topology",
+        "openshift_platform.operator_health",
+        "openshift_platform.operators_total",
+        "openshift_platform.operators_degraded",
+        "openshift_platform.operators_unavailable",
+        "openshift_platform.machine_sets",
+        "openshift_platform.machines_desired",
+        "openshift_platform.machines_ready",
+        "openshift_platform.machine_config_pools",
+        "openshift_platform.machine_config_pools_degraded",
+        "openshift_platform.image_registry_state",
+        "openshift_platform.registry_internal_hostname",
+        "openshift_platform.registry_external_hostnames",
+        "openshift_platform.registries_allowed",
+        "openshift_platform.registries_blocked",
+        "openshift_platform.registries_insecure",
+        "openshift_platform.installed_operators",
+        "openshift_platform.managed_service"
+      ],
+      "enrichedBy": [
+        "Kubernetes"
+      ]
+    },
+    {
+      "element": "Red Hat OpenShift Service on AWS cluster",
+      "about": "What Red Hat's cluster manager holds of a Red Hat OpenShift Service on AWS cluster, and whether it lists the cluster at all: its version and the versions it can move to, its state, region and AWS account, whether its control plane is hosted, how its API server and ingresses listen, its pools and how many reasons limit its support (ADR 0063).",
+      "home": "connector",
+      "fields": [
+        "openshift_platform.cluster_manager_record",
+        "openshift_platform.rosa_cluster_manager_id",
+        "openshift_platform.rosa_cluster_name",
+        "openshift_platform.rosa_state",
+        "openshift_platform.rosa_version",
+        "openshift_platform.rosa_channel_group",
+        "openshift_platform.rosa_available_upgrades",
+        "openshift_platform.rosa_region",
+        "openshift_platform.rosa_aws_account_id",
+        "openshift_platform.rosa_control_plane",
+        "openshift_platform.rosa_api_listening",
+        "openshift_platform.rosa_ingress_listening",
+        "openshift_platform.rosa_private_link",
+        "openshift_platform.rosa_multi_az",
+        "openshift_platform.rosa_fips",
+        "openshift_platform.rosa_worker_pools",
+        "openshift_platform.rosa_worker_count",
+        "openshift_platform.rosa_limited_support_reasons"
+      ],
+      "enrichedBy": [
+        "Kubernetes"
+      ]
+    },
+    {
+      "element": "OpenShift project",
+      "about": "What a project adds to the namespace it is: the name it is shown by and its requester, which is the user name of the person who asked for it and so a person's name (ADR 0063).",
+      "home": "connector",
+      "fields": [
+        "openshift_platform.project_display_name",
+        "openshift_platform.project_requester"
+      ],
+      "enrichedBy": [
+        "Kubernetes"
+      ]
+    },
+    {
+      "element": "OpenShift route",
+      "about": "How an OpenShift route exposes a service: its host, path, TLS termination, what it does with insecure traffic, the services it targets and whether its routers admitted it, read from the table the server prints so that no key is ever sent (ADR 0063).",
+      "home": "connector",
+      "fields": [
+        "openshift_platform.route_host",
+        "openshift_platform.route_path",
+        "openshift_platform.route_tls_termination",
+        "openshift_platform.route_insecure_traffic",
+        "openshift_platform.route_services",
+        "openshift_platform.route_admission"
+      ],
+      "enrichedBy": [
+        "Kubernetes"
+      ]
+    },
+    {
+      "element": "OpenShift installed operator",
+      "about": "An operator Operator Lifecycle Manager installed: its package, channel, catalogue source, approval, the cluster service version installed with its version and phase, and the state of its subscription (ADR 0063).",
+      "home": "connector",
+      "fields": [
+        "openshift_platform.operator_package",
+        "openshift_platform.operator_display_name",
+        "openshift_platform.operator_version",
+        "openshift_platform.operator_channel",
+        "openshift_platform.operator_source",
+        "openshift_platform.operator_approval",
+        "openshift_platform.operator_installed_csv",
+        "openshift_platform.operator_phase",
+        "openshift_platform.operator_state"
+      ],
+      "enrichedBy": [
+        "Kubernetes"
+      ]
+    },
+    {
+      "element": "Azure Red Hat OpenShift cluster",
+      "about": "What Azure Resource Graph holds of an Azure Red Hat OpenShift cluster, with or without hosted control planes: its version and provisioning state, who can reach its API server and its ingress, its master and worker machines, a hosted cluster's from its node pools, and its network (ADR 0063).",
+      "home": "connector",
+      "fields": [
+        "openshift_platform.aro_version",
+        "openshift_platform.aro_provisioning_state",
+        "openshift_platform.aro_api_visibility",
+        "openshift_platform.aro_ingress_visibility",
+        "openshift_platform.aro_master_vm_size",
+        "openshift_platform.aro_worker_profiles",
+        "openshift_platform.aro_worker_count",
+        "openshift_platform.aro_pod_cidr",
+        "openshift_platform.aro_service_cidr",
+        "openshift_platform.aro_outbound_type",
+        "openshift_platform.aro_fips",
+        "openshift_platform.aro_encryption_at_host"
+      ],
+      "enrichedBy": [
+        "Azure"
+      ]
+    },
+    {
       "element": "Cloud security findings",
       "about": "What a cloud's own security service found wrong with a resource, and each open critical or high finding. The status says Reported, Partly reported (an AWS region read has no hub, so the counts are those of the regions read), Service not enabled (the cloud answered that the service is not enabled or not permitted) or Not reported (the service did not answer the run).",
       "home": "connector",

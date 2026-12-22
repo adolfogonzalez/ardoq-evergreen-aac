@@ -18,13 +18,43 @@ from ardoq_sync.masking.classification import (
     load_classification,
     parse_classification,
 )
-from ardoq_sync.masking.pseudonyms import KIND_PLAIN, KIND_TEXT, KIND_UNCLASSIFIED, KINDS
+from ardoq_sync.masking.names import PLACEHOLDER_WORDS, is_placeholder
+from ardoq_sync.masking.pseudonyms import (
+    KIND_PLAIN,
+    KIND_TEXT,
+    KIND_UNCLASSIFIED,
+    KINDS,
+    Pseudonymizer,
+)
 from ardoq_sync.store.uc_semantics import Semantics
 from ardoq_sync.sync import evidence_views, read_model
 from ardoq_sync.sync.mapper import MAPPER_FIELDS
 from ardoq_sync.utils.exceptions import ConfigurationError
 
 _DEPTH = re.compile(r"_[0-9]+$")
+# The names the connectors, their catalogues and the canonical model give the
+# word they write where a value is missing.
+_NO_VALUE = re.compile(
+    r"^(NOT_REPORTED|NOT_SET|NOT_APPLICABLE|NOT_KNOWN|UNKNOWN|NOTHING|NO_FINDINGS|[A-Z_]*NONE)$"
+)
+# Constants of such a name that say something: a trust policy that names no
+# principal, a user with no console access. Each is a value of its field.
+_STATEMENTS = frozenset({"No principal", "No console access"})
+
+
+def words_for_no_value() -> Dict[str, Set[str]]:
+    """Each value of a constant named as a word for a missing value, with the
+    constants that hold it, in every module of the package."""
+    found: Dict[str, Set[str]] = {}
+    for module_info in pkgutil.walk_packages(ardoq_sync.__path__, "ardoq_sync."):
+        try:
+            module = importlib.import_module(module_info.name)
+        except ImportError:
+            continue
+        for name, value in vars(module).items():
+            if isinstance(value, str) and _NO_VALUE.fullmatch(name):
+                found.setdefault(value, set()).add(f"{module_info.name}.{name}")
+    return found
 
 
 def shipped() -> Dict[str, Any]:
@@ -170,6 +200,34 @@ class CompletenessTest(unittest.TestCase):
         self.assertEqual(self.known.mapper_fields["Survey_Owner_Email"], "email")
         for column, kind in (("name", "name"), ("owner_email", "email"), ("actual_cost", "cost")):
             self.assertEqual(self.known.column_kind(column), kind, column)
+
+    def test_every_word_a_source_writes_for_no_value_is_a_placeholder(self) -> None:
+        # Masking keeps them, and never takes one for a name of its tree: the
+        # list is the words the code writes, and none it does not.
+        found = words_for_no_value()
+        words = {value for value in found if value not in _STATEMENTS}
+        self.assertEqual(
+            sorted(value for value in words if not is_placeholder(value)),
+            [],
+            "add each to PLACEHOLDERS in src/ardoq_sync/masking/names.py",
+        )
+        self.assertEqual({value.lower() for value in words}, set(PLACEHOLDER_WORDS))
+        self.assertLessEqual(_STATEMENTS, set(found))
+
+    def test_the_names_a_node_holds_leave_out_a_word_for_no_value(self) -> None:
+        fields = {
+            "runtime_resource_name": "Not reported",
+            "sample_instances": "web-01; None, db-01",
+            "openshift_platform": {
+                "infrastructure_name": "shop-x7k2p",
+                "rosa_cluster_name": "unknown",
+                "rosa_cluster_manager_id": "Not set",
+            },
+        }
+        held = self.known.names_held(fields, Pseudonymizer(bytes(32)))
+        self.assertEqual(
+            sorted(held), [("db-01", "name"), ("shop-x7k2p", "name"), ("web-01", "name")]
+        )
 
     def test_a_field_two_attributes_share_is_as_sensitive_as_either(self) -> None:
         kinds = self.known.field_kinds(

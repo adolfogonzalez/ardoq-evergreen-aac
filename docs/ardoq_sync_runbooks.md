@@ -1202,6 +1202,41 @@ Components of other sources and components added by hand are never deleted.
   out of the subscription the reader reads; the next run that lists a type
   for everything clears the hold and the state, and marking resumes. Accepting
   orphans does not end a hold.
+- **OpenShift's kinds (ADR 0063).** With `feature.kubernetes_openshift.enabled`
+  on, the Kubernetes source names a kind it could not list in the same way:
+  - routes, where a cluster refuses the route listing in any namespace kept,
+    usually because the reader's role leaves the rule for routes out;
+  - installed operators, where a cluster refuses the listing of Operator
+    Lifecycle Manager's `subscriptions` or `clusterserviceversions`, or has
+    more than the 500 operators kept: those beyond the first 500 in namespace
+    and name order were read and are not pushed. With subscriptions refused,
+    the operators are made from their cluster service versions alone and say
+    `Not reported` for package, channel, catalogue, approval and state; the
+    log's warning names the subscription listing. Grant `list` of
+    `subscriptions` as `examples/sample-estate/kubernetes/reader-openshift.yaml`
+    does, and keep credentials out of a subscription's `spec.config` as it
+    says. Either kind unread in one cluster is unread for the whole source,
+    so while any cluster's role leaves routes or subscriptions out, a
+    namespace deleted from any cluster, or a cluster taken off the list, that
+    holds a route or an operator stays in Ardoq, unmarked and with no
+    `Not read since` line of its own, as under "A component that holds one
+    that stays" below, until every cluster lists the kind again;
+  - with `feature.openshift_cluster_manager.enabled` also on, the clusters Red
+    Hat's cluster manager lists, whenever that reading is unmade (the service
+    account missing or refused, or Red Hat unreachable), and, with a service
+    account configured, the clusters read in the cluster too: a cluster taken
+    off `KUBERNETES_CLUSTERS` meanwhile is kept until a reading succeeds.
+    Each cluster then says `Not reported` in `OpenShift_Cluster_Manager_Record`
+    and its `ROSA_*` fields keep what they held, so it stays on the report
+    `Red Hat OpenShift Service on AWS Clusters`, which lists a cluster while
+    `ROSA_Cluster_Manager_ID` is not empty. The summary's line for these two
+    kinds says they could not be confirmed because Red Hat's cluster manager
+    was not read, and the event carries that as `cause`: grant or restore the
+    service account, or wait for Red Hat, rather than the reader's role. Where
+    it says instead that no reading could tell whether a cluster Red Hat lists
+    is one read here, a cluster's `ClusterVersion` was refused and a record
+    states an ID and no address; one warning counts such records, and the
+    next run that reads the cluster's ID settles them.
 - **Two components with one identity key.** `ardoq.identity.key_conflict`
   (`keys`, `components`) says that more than one component of an identity
   source carries the same `Identity key:` line in a workspace, usually because
@@ -1211,7 +1246,50 @@ Components of other sources and components added by hand are never deleted.
 - **A source that returns nothing.** A tree source that returns no tree at all
   is still aligned: every component it left in the workspace is an orphan, so
   the aligner's breaker trips and names them. Accept them as above when the
-  source was decommissioned.
+  source was decommissioned. A source whose tree is empty because it could not
+  list its kinds, as an AWS account whose every region refuses the network
+  listings, is aligned as one with a tree: its components of a kind it could
+  not list are spared, say `Not read since`, and keep any orphan mark's day,
+  and only those of a kind it listed may be marked and deleted. Its kinds are
+  said in each of the places above from its first empty run, with `state`
+  `withheld`, as its Bronze copy and canonical batch keep what they had, or
+  `absent` when it holds nothing anywhere.
+- **A component that holds one that stays.** Ardoq deletes no component that
+  holds one it keeps. A component of the source that holds a spared one, as a
+  region's root or a cluster, is kept with it, neither marked nor deleted
+  while anything under it is spared. Of two components of the source that
+  share a name, only the one that holds a spared one is kept so: the name is
+  marked, and once it is due the other is deleted. An orphan that is due is
+  asked to go in every environment, and each environment's Ardoq keeps one
+  that still holds a component that stays there: one marked later, one a
+  person put under it in that environment alone, or one of the source's own
+  that only that environment holds, as a policy a secondary environment kept
+  after the primary lost it. Such a name keeps its mark and its day, and the
+  log says `<n> <source> orphan(s) due are left where each holds a component
+  that stays, in <environments>; they keep their mark until it goes: <name>
+  (<environment>)`, with at most ten names and `and <n> more`; the
+  `aligner.orphans.left` event carries `count`, `environments` and `names`.
+  A source whose names are hidden, or one that returned no tree and whose
+  components carry a person's key, has them counted and never named. The
+  run's `deleted <n> <source> orphan(s)` counts only what Ardoq deleted in
+  every environment, and only those are named among the types deleted. An
+  environment that cannot be reached is caught up when it is reached again;
+  what that catch-up must leave, as it holds a component that stays there,
+  is logged once a run for each workspace as `DRIFT ALERT: <environment>
+  keeps <n> orphan(s) in workspace '<workspace>' that its catch-up could not
+  delete`, with their names, or with none when one of them carries a
+  person's key; the environment stays drifted after a full run, and the
+  catch-up asks again on each run. To remove such an orphan, move or delete what holds it, in the
+  environment the line names; it goes on the next run.
+- **Marks are kept by name.** A component of a type the run could not read
+  spares every component of its source by that name, whatever its type, until
+  a run reads the type: a bucket named like a spared policy is neither marked
+  nor deleted meanwhile. Each environment judges its own components by name
+  and owner, since their ids differ from one environment to the next. A
+  marked name the primary environment still bears as another source's
+  component, or one made by hand, after the source's own was removed there,
+  loses its mark: delete the source's component of that name by hand in any
+  other environment that still holds it.
 - **Components that shared a name.** Nodes of one tree that share a name are
   pushed as `<name> (<parent's name>)`, with a short digest when that is still
   not unique. Earlier releases wrote them all to one component; that component

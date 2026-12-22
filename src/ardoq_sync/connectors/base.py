@@ -45,6 +45,10 @@ class SourceConnector(ABC):
         # was refused). A component of one of them that the tree lacks is not
         # gone: it is neither marked as an orphan nor deleted.
         self.unread_resource_types: FrozenSet[str] = frozenset()
+        # By resource type named above, why it was not read where that is not
+        # the source's own listing of it: a clause naming what was not read, for
+        # the line its components are marked with and the run's summary.
+        self.unread_causes: Mapping[str, str] = {}
         # How many resources the latest tree read that the source named no type
         # for. With any, the type of what the tree lacks cannot be told, so the
         # run takes every type the source holds anywhere for unread, and nothing

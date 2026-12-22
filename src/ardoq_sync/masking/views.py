@@ -56,6 +56,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Tuple
 
 from ardoq_sync.masking.classification import Classification, load_classification
+from ardoq_sync.masking.names import ASCII_LOWER, ASCII_UPPER, PLACEHOLDER_WORDS
 from ardoq_sync.masking.pseudonyms import (
     COST_FACTOR_LOW,
     COST_FACTOR_SPAN,
@@ -116,6 +117,9 @@ FUNCTION_PREFIX = "ardoq_mask_"
 MASKED_TABLE_SUFFIX = "__masked"
 # What a column the publisher masked itself adds to the name of the column.
 PREPARED_PREFIX = "masked_"
+# The place a view's fingerprint writes the masking functions for: what they
+# do, wherever they are made.
+_ANY_PLACE = "place"
 # As ``ardoq_sync.masking.policy.key_fingerprint`` works it out.
 _FINGERPRINT = ("fingerprint", "ardoq-sync", 16)
 PUBLISHED_VIEW_PREFIXES = ("v_", "vw_")
@@ -249,14 +253,17 @@ class ViewMasking:
     def fingerprint(self) -> Tuple[str, ...]:
         """What a view's fingerprint holds of its masking: a view is rebuilt when
         the masking is switched on, off or over to another secret or group, and
-        when the classification of the columns or the public domains change."""
+        when the classification of the columns, the functions that mask them
+        or the public domains change."""
         columns = json.dumps(sorted(load_classification().view_columns.items()))
+        functions = "\n".join(self.function_statements(_ANY_PLACE, _ANY_PLACE))
         held = (
             "masked rows",
             self.secret_scope,
             self.secret_key,
             self.unmasked_group,
             hashlib.sha256(columns.encode("utf-8")).hexdigest(),
+            hashlib.sha256(functions.encode("utf-8")).hexdigest(),
         )
         if not self.public_domains:
             return held
@@ -304,7 +311,11 @@ class ViewMasking:
         scrubbed = "v"
         for pattern, placeholder in sql_embedded(self.public_domains):
             scrubbed = f"regexp_replace({scrubbed}, {sql_pattern(pattern)}, '{placeholder}')"
-        empty = "CASE WHEN v IS NULL OR v = '' THEN v"
+        # An empty value, and a source's word for having none, are kept: the
+        # word folded as the engine folds it, A to Z alone.
+        words = ", ".join(f"'{word}'" for word in sorted(PLACEHOLDER_WORDS))
+        folded = f"translate(v, '{ASCII_UPPER}', '{ASCII_LOWER}')"
+        empty = f"CASE WHEN v IS NULL OR v = '' OR {folded} IN ({words}) THEN v"
         # A UUID and an AWS account by their last four characters. The length
         # is the whole value's: Java's ``$`` also matches before a last line
         # break, which the engine's whole match does not.

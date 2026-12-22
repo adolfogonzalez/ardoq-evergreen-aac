@@ -73,6 +73,7 @@ from ardoq_sync.sync.oci_identity_links import (
     OciIdentityLinks,
     stamp_admitted_resources,
 )
+from ardoq_sync.sync.openshift_links import stamp_managed_service
 from ardoq_sync.sync.posture import SERVICENOW_SOURCE, ArchitectureRun, stamp_posture
 from ardoq_sync.sync.rotation_posture import ROTATION_INPUT, stamp_rotation_posture
 from ardoq_sync.sync.run_records import (
@@ -99,28 +100,27 @@ from ardoq_sync.sync.threat_engine import CLOUD_SOURCES, ThreatMatch
 from ardoq_sync.sync.unity_catalog import run_started_at
 from ardoq_sync.sync.unread_kinds import (
     ABSENT,
-    CARRIED,
     LAST_READ,
     SPARED,
-    STATE,
     WITHHELD,
     carry_forward,
+    causes_of,
     folded_kinds,
     folds_case,
     forget,
     held_only,
-    held_rows,
     is_found_gone,
     kind_among,
     kinds_of,
     lost_records,
     not_read_line,
+    note_unread,
     record_held,
     record_outcome,
     remember,
+    report_unread,
     settle,
     state_of,
-    unread_rows,
 )
 from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_SERVICENOW,
@@ -169,6 +169,9 @@ class TreeSyncRunner:
         self._lost: Dict[str, Dict[str, str]] = {}
         self._kept_of_lost: Dict[str, Dict[str, int]] = {}
         self._kinds_held_back: Dict[str, Set[str]] = {}
+        # By ``<workspace>|<source>``, why each kind it named unread this run
+        # was not read, where that is not its own listing (``causes_of``).
+        self._causes: Dict[str, Dict[str, str]] = {}
         self._state = state
         # Where each source's read was whole in some places only.
         self._gaps = TreeGaps(state)
@@ -191,6 +194,7 @@ class TreeSyncRunner:
         self._state.runtime_index = RuntimeResourceIndex()
         self._state.runtime_bindings = None
         self._lost, self._kept_of_lost, self._kinds_held_back = {}, {}, {}
+        self._causes = {}
         self._gaps.start_run()
         self._forget_unread()
 
@@ -300,7 +304,7 @@ class TreeSyncRunner:
                     sanitize_for_log(e),
                     exc_info=True,
                 )
-        self._report_unread()
+        report_unread(self._state.unread_kinds, self._causes, self._state.log, self._state.audit)
         self._gaps.report_removed_references()
         self._refresh_names(ordered)
 
@@ -541,12 +545,16 @@ class TreeSyncRunner:
         on. Before the Bronze copy, as the code coverage is."""
         if not self._state.flags.is_enabled(FF_FEATURE_KUBERNETES_CLOUD_LINKS, default=False):
             return
+        inventory = CloudInventory(self._state.runtime_index, self._state.pushed_trees)
         linked = stamp_cloud_footing(
             source,
             nodes,
-            CloudInventory(self._state.runtime_index, self._state.pushed_trees),
+            inventory,
             self._state.settings.kubernetes_cloud_reference_type is not None,
         )
+        # Which managed service an OpenShift cluster is, by the same inventory
+        # (ADR 0063); nothing to say of a cluster that is not one.
+        stamp_managed_service(source, nodes, inventory)
         if linked:
             self._state.log.info(
                 "[%s] %d clusters were found in this run's cloud inventories.", source, linked
@@ -715,6 +723,7 @@ class TreeSyncRunner:
         """Adds threat intelligence to one connector's tree and pushes it."""
         source = connector.source_name
         ws_id = connector.get_ardoq_workspace_id()
+        self._causes[f"{ws_id}|{source}"] = causes_of(getattr(connector, "unread_causes", None))
         with self._state.results_lock:
             if nodes and not self._state.extracted.get(source):
                 # A source read only as a tree has no catalogue records to count.
@@ -735,21 +744,50 @@ class TreeSyncRunner:
                         self._align(aligner, ws_id, source, nodes)
                 return
             absent = False
+            kept_in_ardoq: object = {}
+            # What it could not list is recorded and reported as for a tree, save
+            # for a read a breaker holds back, as there.
+            lost = {} if held_back else self._note_unread(connector)
             if held_back:
                 self._state.withheld_this_run.add(source)
             elif self._state.flags.is_enabled(FF_FEATURE_MODEL_ALIGNER, default=True):
-                # Nothing to push, but what the source left in Ardoq is now orphaned.
-                self._align(aligner, ws_id, source, nodes)
+                # Nothing to push: what the source left in Ardoq is now orphaned,
+                # save what is of a kind it could not list.
+                unread, _ = self._gaps.stated(connector)
+                self._align(
+                    aligner,
+                    ws_id,
+                    source,
+                    nodes,
+                    (),
+                    (),
+                    unread,
+                    self._unread_lines(ws_id, source, unread, folds_case(connector)),
+                    self._gaps.listed_whole(connector),
+                    self._gaps.holds_every_type(source),
+                    folds_case(connector),
+                )
                 absent = aligner.last_source_absent
+                kept_in_ardoq = aligner.last_spared_kinds
             else:
                 # The aligner is off and changes nothing, but whether the source
                 # owns anything in the workspace still decides what its empty
                 # read means.
                 absent = aligner.source_is_absent(ws_id, source)
+            if lost:
+                # Nothing is carried; Ardoq keeps what it spared, and Bronze and the
+                # canonical model keep what they had of the whole source, unless it
+                # holds nothing anywhere and its empty read is taken as whole.
+                self._lost[source] = lost
+                if not absent:
+                    self._kinds_held_back[source] = set(lost)
+                in_ardoq = kept_in_ardoq if is_json_object(kept_in_ardoq) else {}
+                self._record_unread(ws_id, source, in_ardoq, folds_case(connector))
             if source in self._state.withheld_this_run:
                 return
             if absent:
                 # It had nothing in Ardoq and has nothing now: an empty read is whole.
+                self._lost.pop(source, None)
                 self._keep_as_read(connector, [])
                 self._gaps.settle(ws_id, source, True)
                 self._observe(source, [])
@@ -1091,18 +1129,46 @@ class TreeSyncRunner:
             self._lost[source] = carry.lost
         return carry.nodes
 
+    def _note_unread(self, connector: SourceConnector) -> Dict[str, str]:
+        """For a source that returned no tree, what ``_carry_unread`` records of
+        each kind it could not list, with no node carried and no read kept as the
+        last: an empty read may be partial. Returns each of those kinds with the
+        day it was last read."""
+        source = connector.source_name
+        optional = kinds_of(getattr(connector, "optional_resource_types", ()))
+        unread, _ = self._gaps.stated(connector)
+        key = f"{connector.get_ardoq_workspace_id()}|{source}"
+        if not optional and not unread:
+            if key in self._state.unread_kinds:
+                # This source's alone: the other sources' kinds and files stay.
+                others = set(self._state.unread_kinds) - {key}
+                forget(self._state.unread_kinds, others, self._state.store)
+            return {}
+        held: object = self._state.unread_kinds.get(key)
+        entry: Dict[str, Any] = held if is_json_object(held) else {}
+        self._state.unread_kinds[key] = entry
+        fold = folds_case(connector)
+        lost = note_unread(entry, unread, utc_now(), fold)
+        settle(entry, key, optional, unread, self._state.store, fold)
+        return lost
+
     def _unread_lines(
         self, workspace_id: str, source: str, unread: Collection[str], fold: bool
     ) -> Dict[str, str]:
         """By unread kind, the line its components in Ardoq that the tree lacks
-        are to say: since which day, where the state knows it. ``fold``: the
-        source names its types in no set case (``unread_kinds.folds_case``)."""
-        entry: object = self._state.unread_kinds.get(f"{workspace_id}|{source}")
+        are to say: since which day, where the state knows it, and why, where
+        the source names what was not read. ``fold``: the source names its
+        types in no set case (``unread_kinds.folds_case``)."""
+        key = f"{workspace_id}|{source}"
+        entry: object = self._state.unread_kinds.get(key)
+        causes = self._causes.get(key, {})
         lines: Dict[str, str] = {}
         for kind in sorted(unread):
             state = state_of(entry, kind, fold)
             last_read: object = state.get(LAST_READ) if state is not None else None
-            lines[kind] = not_read_line(last_read[:10] if isinstance(last_read, str) else "")
+            lines[kind] = not_read_line(
+                last_read[:10] if isinstance(last_read, str) else "", causes.get(kind, "")
+            )
         return lines
 
     def _record_unread(
@@ -1133,44 +1199,6 @@ class TreeSyncRunner:
             else:
                 record_outcome(entry, kind, SPARED if count else ABSENT, count, fold)
         record_held(entry, in_hold)
-
-    def _report_unread(self) -> None:
-        """The run's summary of the kinds no source could list: one warning and
-        one audit event a kind, where the deletion breaker's are, on every run
-        for as long as the kind stays unread; and for a source that read
-        something it could name no type for, one of each for the source."""
-        for held in held_rows(self._state.unread_kinds):
-            self._state.log.warning(
-                "[%s] %d resource(s) were read with neither an ID nor a type, as on "
-                "every run since %s; until a read names a type for every resource, "
-                "every type the source holds is taken for unread and none of its "
-                "deletions is made; %d component(s) the read lacks are kept, marked as "
-                "not read.",
-                sanitize_for_log(held["source"], 64),
-                held["untyped"],
-                sanitize_for_log(held["since"], 40),
-                held["count"],
-            )
-            self._state.audit.log("sync.read.held", **held)
-        outcomes = {
-            CARRIED: "component(s) from the last read are kept in the tree, marked as not read",
-            SPARED: "component(s) are kept as Ardoq and Bronze last held them, marked as not read",
-            WITHHELD: "component(s) are kept in Ardoq, marked as not read, and Bronze and "
-            "the canonical model keep what they had of the whole source",
-            ABSENT: "component(s): nothing is held of this kind",
-        }
-        for row in unread_rows(self._state.unread_kinds):
-            self._state.log.warning(
-                "[%s] Components of the kind '%s' could not be listed, and have not been "
-                "since %s (last read: %s); %d %s.",
-                sanitize_for_log(row["source"], 64),
-                sanitize_for_log(row["kind"], 64),
-                sanitize_for_log(row["since"], 40),
-                sanitize_for_log(row["last_read"], 40),
-                row["count"],
-                outcomes.get(row[STATE], outcomes[ABSENT]),
-            )
-            self._state.audit.log("sync.kind.unread", **row)
 
     def _align(
         self,

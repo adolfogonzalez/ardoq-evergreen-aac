@@ -76,13 +76,22 @@ KUBERNETES_REPORTS: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
 KUBERNETES_USE_CASE_NUMBER = 23
 KUBERNETES_USE_CASE = f"UC-{KUBERNETES_USE_CASE_NUMBER:02d}"
 KUBERNETES_USE_CASE_NAME = "Kubernetes Cluster Flavours, Versions and Cloud Footing"
-# (name, use case, component types, reference types): from a workload through its
-# namespace and cluster to the cloud resources the cluster runs on.
+# (name, use case, component types, reference types): from what reaches a
+# workload (an Ingress, or an OpenShift route, and the Service behind it)
+# through the workload's namespace and cluster to the cloud resources the
+# cluster runs on.
 KUBERNETES_VIEWPOINTS: Tuple[Tuple[str, str, Tuple[str, ...], Tuple[str, ...]], ...] = (
     (
         "Kubernetes Workload to Cloud",
         KUBERNETES_USE_CASE,
-        ("Workload", "Namespace", "Kubernetes Cluster", "Infrastructure CI"),
-        ("contains", "kubernetesCloudLink"),
+        (
+            "Ingress",
+            "Service Endpoint",
+            "Workload",
+            "Namespace",
+            "Kubernetes Cluster",
+            "Infrastructure CI",
+        ),
+        ("contains", "connects", "kubernetesCloudLink"),
     ),
 )

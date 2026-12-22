@@ -19,6 +19,7 @@ import re
 import ssl
 from dataclasses import dataclass, field
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple
+from urllib.parse import urlsplit
 
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
@@ -117,8 +118,20 @@ def _cluster(entry: object, position: int) -> Cluster:
     )
 
 
-def parse_clusters(raw: str) -> Tuple[Cluster, ...]:
-    """The clusters ``raw`` lists, in name order, or ``ConfigurationError``."""
+def _address(server: str) -> str:
+    """``server`` as it is compared: host without regard to case, the port
+    ``https`` implies where none is stated, and the path, because a proxy may
+    serve several clusters under one host."""
+    parsed = urlsplit(server)
+    host = (parsed.hostname or "").lower().rstrip(".")
+    return f"{host}:{parsed.port or 443}{parsed.path.rstrip('/')}"
+
+
+def parse_clusters(raw: str, one_per_address: bool = False) -> Tuple[Cluster, ...]:
+    """The clusters ``raw`` lists, in name order, or ``ConfigurationError``.
+    With ``one_per_address``, two entries of one server address are refused:
+    the caller asks for that only where a cluster is matched to a record by
+    its address, so that a list accepted before is accepted still."""
     try:
         listed: object = json.loads(raw)
     except ValueError:
@@ -132,4 +145,14 @@ def parse_clusters(raw: str) -> Tuple[Cluster, ...]:
     names = [cluster.name for cluster in clusters]
     if len(set(names)) != len(names):
         raise ConfigurationError(f"{SETTING} names a cluster twice.")
+    # One API server under two names is one cluster pushed twice, and two
+    # clusters that each say they are the cluster a record names.
+    by_address: Dict[str, str] = {}
+    for cluster in clusters if one_per_address else ():
+        address = _address(cluster.server)
+        first = by_address.setdefault(address, cluster.name)
+        if first != cluster.name:
+            raise ConfigurationError(
+                f"{SETTING}: clusters {first} and {cluster.name} have the same server address."
+            )
     return tuple(sorted(clusters, key=lambda cluster: cluster.name))

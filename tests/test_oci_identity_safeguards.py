@@ -679,13 +679,19 @@ class TestBlueprint(unittest.TestCase):
             default=str,
         )
 
+    # How many of the other subsets are sampled, whatever the number of
+    # products: a step that grew with them doubled the sample with each one.
+    SAMPLED = 800
+
     def subsets(self) -> List[Tuple[str, ...]]:
         """Each product alone, each beside identity, all of them, none, and a
-        fixed sample of the rest: none holds Oracle Cloud identity."""
+        fixed sample of the rest, spread over all of them by an odd step so
+        that no product is in every one: none holds Oracle Cloud identity."""
         count = len(self.OTHERS)
+        step = 2**count // self.SAMPLED | 1
         sample = [
             tuple(name for bit, name in enumerate(self.OTHERS) if mask >> bit & 1)
-            for mask in range(3, 2**count, 331)
+            for mask in range(3, 2**count, step)
         ]
         return [
             (),
@@ -708,11 +714,11 @@ class TestBlueprint(unittest.TestCase):
         return found
 
     def test_no_estate_without_the_product_is_told_anything_of_oracle_cloud_identity(self) -> None:
-        for products in self.subsets():
+        subsets = self.subsets()
+        self.assertGreaterEqual(len(subsets), min(self.SAMPLED, 2 ** len(self.OTHERS)))
+        for products in subsets:
             told = self.told(products)
-            for name in self.ORACLE:
-                with self.subTest(products=products, name=name):
-                    self.assertNotIn(name, told)
+            self.assertEqual([name for name in self.ORACLE if name in told], [], products)
 
     def test_the_names_looked_for_are_all_the_product_adds(self) -> None:
         everything = (*self.OTHERS, PRODUCT_OCI_IDENTITY)

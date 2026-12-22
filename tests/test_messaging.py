@@ -3303,7 +3303,7 @@ class TestWhatArdoqIsAskedFor(ConfigSandbox):
             self.assertEqual(DEFAULT_ATTRIBUTE_REGISTRY[name], field)
             self.assertEqual(PRODUCT_ATTRIBUTES[name], (model.MESSAGING_PRODUCT,))
             self.assertTrue(name.startswith("messaging_") and field.startswith("Messaging_"))
-        self.assertEqual(SERVICENOW_PRODUCTS[-1], model.MESSAGING_PRODUCT)
+        self.assertIn(model.MESSAGING_PRODUCT, SERVICENOW_PRODUCTS)
         self.assertEqual(
             PRODUCT_TYPE_NAMES[model.MESSAGING_PRODUCT], model.MESSAGING_COMPONENT_TYPES
         )

@@ -1270,6 +1270,8 @@ CATALOGUE_MODULES = (
     "ardoq_sync.utils.json_types",
     # The Kubernetes cluster fields, report and viewpoint (ADR 0052).
     "ardoq_sync.kubernetes_attributes",
+    # The OpenShift fields, reports, viewpoints and broadcasts (ADR 0063).
+    "ardoq_sync.openshift_attributes",
 )
 
 

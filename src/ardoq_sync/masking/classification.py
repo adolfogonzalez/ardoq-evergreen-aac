@@ -10,18 +10,31 @@ import json
 from dataclasses import dataclass, field
 from functools import lru_cache
 from importlib import resources
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 
+from ardoq_sync.masking.names import is_placeholder
 from ardoq_sync.masking.pseudonyms import (
+    KIND_ID,
     KIND_NAME,
     KIND_PLAIN,
     KIND_UNCLASSIFIED,
     KINDS,
+    LIST_SUFFIX,
+    Pseudonymizer,
+    split_values,
 )
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 
 CLASSIFICATION_FILE = "classification.json"
+# The kinds of field whose values are names free text may repeat, each with
+# the kind one value of it has.
+_NAME_KINDS: Mapping[str, str] = {
+    KIND_NAME: KIND_NAME,
+    f"{KIND_NAME}{LIST_SUFFIX}": KIND_NAME,
+    KIND_ID: KIND_ID,
+    f"{KIND_ID}{LIST_SUFFIX}": KIND_ID,
+}
 
 
 def _kind(value: object, where: str) -> str:
@@ -56,6 +69,37 @@ def _two_lists(section: object, where: str) -> Dict[str, str]:
     return kinds
 
 
+def attribute_values(fields: Mapping[str, Any]) -> Iterator[Tuple[str, Any]]:
+    """Each field of a node by the attribute it is, and each leaf of a field
+    that holds others by the path the registry addresses it by
+    (``kubernetes_cluster.cloud_cluster_name``): a name a leaf holds is a name
+    of the tree as much as one a field holds."""
+    for attribute, value in fields.items():
+        yield attribute, value
+        if is_json_object(value):
+            for leaf, held in value.items():
+                yield f"{attribute}.{leaf}", held
+
+
+def name_values(value: Any, pseudonyms: Pseudonymizer) -> List[str]:
+    """The names one field holds: its text, split where it lists several. A
+    value of any length is one: it is masked in its field, so it is masked
+    wherever its tree's text repeats it. A value the scrub of free text finds
+    by its shape is not: replaced there by it too, it would be shown under
+    two pseudonyms, one of them the other's. Nor is a source's word for
+    having no value (``names.PLACEHOLDERS``), which names nothing and which
+    its field keeps."""
+    if isinstance(value, str):
+        return [
+            part
+            for part in split_values(value)
+            if not is_placeholder(part) and not pseudonyms.found_by_shape(part)
+        ]
+    if is_json_array(value):
+        return [name for item in value for name in name_values(item, pseudonyms)]
+    return []
+
+
 def _envelope_keys(section: object, whole: frozenset[str]) -> Dict[str, str]:
     kinds = _two_lists(section, "envelope_keys")
     if whole & set(kinds):
@@ -88,6 +132,18 @@ class Classification:
 
     def attribute_kind(self, attribute: str) -> str:
         return self.attributes.get(attribute, KIND_UNCLASSIFIED)
+
+    def names_held(
+        self, fields: Mapping[str, Any], pseudonyms: Pseudonymizer
+    ) -> Iterator[Tuple[str, str]]:
+        """Each name and identifier a node's ``fields`` hold, in a field or in a
+        leaf of one, with the kind one value of its field has: what free text
+        of its tree may repeat."""
+        for attribute, value in attribute_values(fields):
+            single = _NAME_KINDS.get(self.attribute_kind(attribute))
+            if single is not None:
+                for held in name_values(value, pseudonyms):
+                    yield held, single
 
     def field_kinds(self, attribute_registry: Mapping[str, str]) -> Dict[str, str]:
         """The kind of each Ardoq field ``attribute_registry`` maps an attribute

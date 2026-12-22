@@ -68,6 +68,7 @@ decision supersedes an earlier one rather than editing it.
 | [0060](0060-one-network-model-for-every-cloud.md) | Build one network model for every cloud from what the connectors read | Accepted |
 | [0061](0061-mask-sensitive-data-in-dev-and-qa.md) | Mask sensitive data in the DEV and QA Ardoq environments | Accepted |
 | [0062](0062-messaging-internals-from-each-clouds-control-plane.md) | Read the internals of messaging services from each cloud's control plane | Accepted |
+| [0063](0063-openshift-platforms-through-the-kubernetes-source.md) | Read OpenShift through the Kubernetes source, from documentation, and never a route's key | Accepted |
 
 New records copy the structure of 0001 and take the next number. A correction
 that does not change a decision is added as a dated note at the end of the

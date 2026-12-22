@@ -18,7 +18,13 @@ from ardoq_sync.sync.client import (
     owner_of,
     resource_type_of,
 )
-from ardoq_sync.sync.identity_rename import carries_identities, conflicting_holders, hides_names
+from ardoq_sync.sync.identity_rename import (
+    carries_identities,
+    carry_keys,
+    conflicting_holders,
+    hides_names,
+    unconfirmed,
+)
 from ardoq_sync.sync.lifecycle import GC_SAFETY_THRESHOLD_PERCENT, GC_STALE_DAYS_LIMIT
 from ardoq_sync.sync.unread_kinds import folded_kinds, kind_among, not_read_line
 from ardoq_sync.utils.exceptions import APIError
@@ -80,6 +86,8 @@ class ModelAligner:
     A source that could not list a kind of component this run names its resource
     type as unread. Its components of that type the tree lacks are then spared:
     not marked, not counted by the breaker and not deleted, in any environment.
+    One already marked keeps its mark's day, so a kind that is refused now and
+    then does not hold off for good the deletion of what a read found gone.
     ``last_spared`` names them.
     """
 
@@ -137,7 +145,10 @@ class ModelAligner:
 
         ``unread_types`` names the resource types the source could not list this
         run. The source's own components of those types that the tree lacks are
-        treated as present: a listing that was refused says nothing of them.
+        treated as present: a listing that was refused says nothing of them. A
+        mark one of them already holds is kept as it is, for the next run that
+        lists its type to judge; so is the mark of a name this environment no
+        longer holds, whose type cannot be told, and no environment deletes it.
         ``unread_lines`` gives, by resource type, the line each of them is to say
         in its description, so that none passes for current.
         ``listed_whole`` narrows a type that a source reading several trees
@@ -172,7 +183,17 @@ class ModelAligner:
         self.last_push_succeeded = False
         self.last_source_absent = False
         if not target_nodes:
-            return self._align_empty_tree(workspace_id, source, marks, now, also_owned)
+            return self._align_empty_tree(
+                workspace_id,
+                source,
+                marks,
+                now,
+                also_owned,
+                unread_types,
+                unread_lines or {},
+                every_type_unread,
+                case_insensitive_types,
+            )
         qualify_duplicate_names(target_nodes)
 
         self._log.info(
@@ -188,6 +209,24 @@ class ModelAligner:
             )
             return marks
 
+        held_back = unconfirmed(target_nodes, existing, owner_of, resource_type_of)
+        if held_back:
+            # Nothing Ardoq holds is theirs yet, so nothing is orphaned by it.
+            roots = sum(1 for node in target_nodes if node.id in held_back and not node.parent_id)
+            self._log.warning(
+                "Workspace '%s': %d new root(s) and what is beneath them, %d node(s), are "
+                "not pushed this run: each may be a component the workspace already holds "
+                "under another name, and the reading that says so was not made.",
+                workspace_id,
+                roots,
+                len(held_back),
+            )
+            target_nodes = [node for node in target_nodes if node.id not in held_back]
+            if not target_nodes:
+                return marks
+        # What the reading would have said of such a root is not known: its
+        # component keeps the key it has.
+        carry_keys(target_nodes, existing, owner_of, resource_type_of)
         own = {*([source] if source else []), *also_owned}
         hidden = bool(hides_names(target_nodes))
         self._avoid_foreign_names(workspace_id, target_nodes, existing, own, hidden)
@@ -238,8 +277,9 @@ class ModelAligner:
         # The names this run holds, before any spared name joins them, and the
         # name an environment that holds pseudonyms holds each under.
         present = target_names | shared_key | held_names(existing)
+        spared: Set[str] = set()
         if source is not None and (unread_types or every_type_unread):
-            target_names = target_names | self._spared(
+            spared = self._spared(
                 workspace_id,
                 source,
                 existing,
@@ -249,7 +289,7 @@ class ModelAligner:
                 every_type_unread,
                 case_insensitive_types,
             )
-        target_names = target_names | shared_key
+        target_names = target_names | spared | shared_key
         if source is None or marks is None:
             return marks
         if every_type_unread:
@@ -265,6 +305,9 @@ class ModelAligner:
             now,
             also_owned,
             renamed_away=renamed_away,
+            spared=spared,
+            unread_types=unread_types,
+            names_hidden=hidden,
         )
         if replaced and not self.last_withheld:
             heard = {node.name for node in target_nodes if says_reported(node.extra_fields)}
@@ -353,11 +396,19 @@ class ModelAligner:
         under the type as named.
         With ``every_type``, a component of a type the source did not name is
         spared too, counted under its own type, and says that its kind was not
-        read where ``lines`` gives no line for that type."""
+        read where ``lines`` gives no line for that type.
+
+        The source's components the tree lacks that hold a spared one, at any
+        depth, are kept with it: Ardoq deletes no component that holds one it
+        keeps. They keep any mark's day and are judged once nothing under them
+        is spared. A name is kept so only when every component of the source by
+        that name holds a spared one; otherwise it is judged, and Ardoq deletes
+        the one that holds nothing that stays and keeps the other with its mark."""
         # By the type, case-folded with ``fold``, the type as the source names it.
         unread = folded_kinds(unread_types, fold)
         marked = dict(lines)
         spared: Set[str] = set()
+        spared_ids: Set[str] = set()
         for component in existing:
             description = component.get("description")
             kind = resource_type_of(description)
@@ -383,8 +434,18 @@ class ModelAligner:
                 elif kind not in marked and every_type:
                     marked[kind] = not_read_line("")
                 spared.add(name)
+                if component.get("_id"):
+                    spared_ids.add(str(component["_id"]))
                 self.last_spared_kinds[stated] = self.last_spared_kinds.get(stated, 0) + 1
         self.last_spared = sorted(spared)
+        holding = _holding(existing, spared_ids, spared | target_names, source)
+        if holding:
+            self._log.info(
+                "Workspace '%s': %d %s component(s) that hold a spared one are kept with it.",
+                sanitize_for_log(workspace_id, 64),
+                len(holding),
+                sanitize_for_log(source, 64),
+            )
         if spared:
             self._log.warning(
                 "Workspace '%s': %d %s component(s) of a kind that was not read this run "
@@ -400,7 +461,7 @@ class ModelAligner:
                 source=source,
                 count=len(spared),
             )
-        return spared
+        return spared | holding
 
     def _mark_spared(self, workspace_id: str, source: str, lines: Mapping[str, str]) -> None:
         """Has the spared components say in every environment that their kind was
@@ -460,7 +521,9 @@ class ModelAligner:
         if not gone:
             return
         try:
-            self.ardoq.delete_owned_components(workspace_id, gone, sorted(replaced))
+            answer: object = self.ardoq.delete_owned_components(
+                workspace_id, gone, sorted(replaced)
+            )
         except Exception as e:
             self._log.error(
                 "Workspace '%s': deleting %d component(s) the tree replaced failed; "
@@ -470,12 +533,15 @@ class ModelAligner:
                 sanitize_for_log(e),
             )
             return
+        left = _left(answer, gone)
         self._log.info(
             "Workspace '%s': deleted %d component(s) their owner no longer reports.",
             sanitize_for_log(workspace_id, 64),
-            len(gone),
+            len(gone) - len(left),
         )
-        self._audit.log("aligner.replaced.removed", workspace_id=workspace_id, count=len(gone))
+        self._audit.log(
+            "aligner.replaced.removed", workspace_id=workspace_id, count=len(gone) - len(left)
+        )
 
     def source_is_absent(self, workspace_id: str, source: str) -> bool:
         """Whether ``source`` owns no component in the workspace, read without
@@ -498,12 +564,23 @@ class ModelAligner:
         marks: Optional[OrphanMarks],
         now: Optional[datetime],
         also_owned: Collection[str],
+        unread_types: Collection[str],
+        unread_lines: Mapping[str, str],
+        every_type: bool = False,
+        fold: bool = False,
     ) -> Optional[OrphanMarks]:
         """A source that returned no tree: nothing is pushed, but the components it
         left in the workspace are its orphans like any others. All of them going at
         once trips the breaker, which names them for the operator; accepted, they
         are deleted after the grace period. Skipping the workspace instead left a
-        decommissioned source's components in Ardoq for good."""
+        decommissioned source's components in Ardoq for good.
+
+        A tree may be empty because the source could not list its types: those
+        of ``unread_types`` are spared as with a tree, said to be unread and
+        keeping any mark's day, and only the others may be marked or deleted.
+        With ``every_type``, the source read something whose type it could not
+        tell: every one of its components is spared, and nothing is marked or
+        deleted. ``fold`` matches a type whatever its case, as with a tree."""
         if source is None:
             self._log.info("No target nodes for workspace '%s' - skipping align.", workspace_id)
             return marks
@@ -517,13 +594,18 @@ class ModelAligner:
             return marks
         owns_any = any(owner_of(c.get("description")) == source for c in existing)
         self.last_source_absent = not owns_any
+        spared: Set[str] = set()
+        if owns_any and (unread_types or every_type):
+            spared = self._spared(
+                workspace_id, source, existing, set(), unread_types, unread_lines, every_type, fold
+            )
         if marks is None:
             if owns_any:
                 # Orphan deletion is off, so nothing is marked; the caller is told
                 # the source still has components and must not take the read as whole.
                 self._log.warning(
                     "Workspace '%s': %s returned no tree and still has components there; "
-                    "nothing is changed. Orphan deletion is off, so the source stays held "
+                    "none is marked or deleted. Orphan deletion is off, so the source stays held "
                     "back until it returns records, its components are removed from the "
                     "workspace, or orphan deletion is switched on.",
                     workspace_id,
@@ -532,22 +614,41 @@ class ModelAligner:
             else:
                 self._log.info("No target nodes for workspace '%s' - skipping align.", workspace_id)
             return marks
+        if every_type:
+            # What the read lacks may be anything of the source's: nothing is gone.
+            return dict(marks)
         if not owns_any:
             if any(parse_iso_utc(since) is not None for since in marks.values()):
                 return self._remove_own_orphans(
-                    workspace_id, source, existing, set(), marks, now, also_owned
+                    workspace_id,
+                    source,
+                    existing,
+                    set(),
+                    marks,
+                    now,
+                    also_owned,
+                    unread_types=unread_types,
                 )
             owners = {source, *RETIRED_SOURCES, *also_owned}
             self._reconcile_carried_orphans(workspace_id, set(marks), owners)
             self._log.info("No target nodes for workspace '%s' - skipping align.", workspace_id)
             return marks
         self._log.warning(
-            "Workspace '%s': %s returned no tree; its components are treated as orphans.",
+            "Workspace '%s': %s returned no tree; its components are treated as orphans%s.",
             workspace_id,
             source,
+            ", but for those of a kind it could not list" if unread_types else "",
         )
         return self._remove_own_orphans(
-            workspace_id, source, existing, set(), marks, now, also_owned
+            workspace_id,
+            source,
+            existing,
+            spared,
+            marks,
+            now,
+            also_owned,
+            spared=spared,
+            unread_types=unread_types,
         )
 
     def _avoid_foreign_names(
@@ -664,7 +765,19 @@ class ModelAligner:
         now: Optional[datetime],
         also_owned: Collection[str] = (),
         renamed_away: Collection[str] = (),
+        spared: Collection[str] = (),
+        unread_types: Collection[str] = (),
+        names_hidden: Optional[bool] = None,
     ) -> OrphanMarks:
+        """Marks the source's orphans, deletes those missing for the days of
+        grace, and returns the marks left. A component this run spares, of a
+        kind it could not read where it stands, is neither marked nor deleted;
+        one already marked keeps its mark's day, so the first later run that
+        reads its kind there and still lacks it deletes it when due, and one
+        that finds it again clears the mark. A marked name this environment no
+        longer holds has no kind to tell: while a type of ``unread_types`` may
+        be its kind where it stood, it is kept the same way, and deleted from
+        no environment."""
         owners = {source, *RETIRED_SOURCES, *also_owned}
         by_owner: Dict[str, Set[str]] = {}
         for component in existing:
@@ -708,8 +821,15 @@ class ModelAligner:
             since = marks.get(name)
             dated = since is not None and parse_iso_utc(since) is not None
             updated[name] = since if since is not None and dated else moment.isoformat()
+        unjudged = set(spared)
+        for name in sorted(unjudged & set(marks)):
+            # Spared is not found: an absence that had started goes on being
+            # counted, and is judged by the next run that reads the kind there.
+            if parse_iso_utc(marks[name]) is not None:
+                updated[name] = marks[name]
         # Gone from the primary environment, a marked name may still be held by
-        # another, so it stays marked until it is due there too.
+        # another, so it stays marked until it is due there too; and until a run
+        # reads whatever kind it may be, since what holds it there is unread.
         held = {str(c["name"]) for c in existing if isinstance(c.get("name"), str)}
         # An environment that holds pseudonyms serves a component under the name
         # the model gives it, and says the name it is held under (ADR 0061): a
@@ -719,13 +839,17 @@ class ModelAligner:
         for name, since in marks.items():
             if name not in held and name not in target_names and parse_iso_utc(since):
                 updated.setdefault(name, since)
+                if any(name not in self._listed_names(kind) for kind in unread_types):
+                    unjudged.add(name)
         updated = dict(sorted(updated.items()))
         due = sorted(
             name
             for name, since in updated.items()
-            if (stamp := parse_iso_utc(since)) is not None
+            if name not in unjudged
+            and (stamp := parse_iso_utc(since)) is not None
             and (moment - stamp).days >= GC_STALE_DAYS_LIMIT
         )
+        findings = findings_owner(source)
         self._audit.log(
             "aligner.orphans.marked",
             workspace_id=workspace_id,
@@ -735,7 +859,7 @@ class ModelAligner:
         )
         if not due:
             self._reconcile_carried_orphans(
-                workspace_id, target_names | set(updated), owners, (findings_owner(source),)
+                workspace_id, target_names | set(updated), owners, (findings,)
             )
             return updated
         # A resource that goes takes the findings under it along: left behind,
@@ -745,7 +869,6 @@ class ModelAligner:
             for component in existing
             if component.get("_id") and component.get("name") in due
         }
-        findings = findings_owner(source)
         under_due = sorted(
             str(component["name"])
             for component in existing
@@ -757,7 +880,9 @@ class ModelAligner:
         if under_due:
             going, their_owners = [*due, *under_due], {*owners, findings}
         try:
-            self.ardoq.delete_owned_components(workspace_id, going, sorted(their_owners))
+            answer: object = self.ardoq.delete_owned_components(
+                workspace_id, going, sorted(their_owners)
+            )
         except Exception as e:
             self._log.error(
                 "Workspace '%s': deleting %d %s orphan(s) failed; retried next run: %s",
@@ -767,22 +892,63 @@ class ModelAligner:
                 sanitize_for_log(e),
             )
             return updated
+        # Ardoq deletes no component that holds one it keeps. Each environment
+        # judges its own components, one by one, and names what it left: such a
+        # name keeps its mark and its day, and is not said to be deleted.
+        left = _left(answer, due)
+        deleted = [name for name in due if name not in left]
+        if left:
+            # With no tree to say whether its names are hidden, a source whose
+            # components carry a person's key is taken to hide them.
+            hidden = _keyed(existing, owners) if names_hidden is None else names_hidden
+            self._log_left(workspace_id, source, left, hidden)
+        # Another source's namesake was neither asked to go nor deleted: its
+        # kind is not one of these.
+        theirs = [c for c in existing if owner_of(c.get("description")) in {None, *their_owners}]
         self.last_deleted = {
             kind: sorted(self._listed_names(kind).get(name, name) for name in names)
-            for kind, names in deleted_by_kind(due, existing, self._listed_whole).items()
+            for kind, names in deleted_by_kind(deleted, theirs, self._listed_whole).items()
         }
-        self._log.info(
-            "Workspace '%s': deleted %d %s orphan(s) missing for %d days or more.",
-            workspace_id,
-            len(due),
-            source,
-            GC_STALE_DAYS_LIMIT,
-        )
-        remaining = {name: since for name, since in updated.items() if name not in due}
+        if deleted:
+            self._log.info(
+                "Workspace '%s': deleted %d %s orphan(s) missing for %d days or more.",
+                workspace_id,
+                len(deleted),
+                source,
+                GC_STALE_DAYS_LIMIT,
+            )
+        remaining = {name: since for name, since in updated.items() if name not in deleted}
         self._reconcile_carried_orphans(
             workspace_id, target_names | set(remaining), owners, (findings,)
         )
         return remaining
+
+    def _log_left(
+        self, workspace_id: str, source: str, left: Mapping[str, Sequence[str]], hidden: bool
+    ) -> None:
+        """Says which orphans that were due an environment left, and where: what
+        holds one there may be a person's component or one of the source's own
+        that only that environment holds. A source whose names are hidden has
+        them counted and never named."""
+        environments = sorted({where for places in left.values() for where in places})
+        named = "" if hidden else _shown([_placed(name, left[name]) for name in sorted(left)])
+        self._log.info(
+            "Workspace '%s': %d %s orphan(s) due are left where each holds a component that "
+            "stays, in %s; they keep their mark until it goes%s",
+            sanitize_for_log(workspace_id, 64),
+            len(left),
+            sanitize_for_log(source, 64),
+            ", ".join(sanitize_for_log(where, 64) for where in environments),
+            f": {named}" if named else ".",
+        )
+        self._audit.log(
+            "aligner.orphans.left",
+            workspace_id=workspace_id,
+            source=source,
+            count=len(left),
+            environments=",".join(environments),
+            names=named,
+        )
 
     def _reconcile_carried_orphans(
         self,
@@ -848,6 +1014,77 @@ def held_names(existing: Sequence[Dict[str, Any]]) -> Set[str]:
     """The names an environment that holds pseudonyms (ADR 0061) says it holds
     the components it serves under the model's names under (``HELD_NAME``)."""
     return {str(c[HELD_NAME]) for c in existing if isinstance(c.get(HELD_NAME), str)}
+
+
+def _left(answer: object, asked: Collection[str]) -> Dict[str, List[str]]:
+    """The names of ``asked`` an answer of ``delete_owned_components`` says were
+    left, each with the environments that left it. Any other answer says
+    nothing was left."""
+    if not is_json_object(answer):
+        return {}
+    wanted = set(asked)
+    return {
+        name: sorted(str(where) for where in places) if is_json_array(places) else []
+        for name, places in sorted(answer.items())
+        if name in wanted
+    }
+
+
+def _placed(name: str, places: Sequence[str]) -> str:
+    """``name`` with the environments that hold it, for a log line."""
+    where = ", ".join(sanitize_for_log(place, 64) for place in places)
+    return f"{sanitize_for_log(name, 120)} ({where})"
+
+
+def _shown(items: Sequence[str]) -> str:
+    """At most ``MAX_LOGGED_ORPHANS`` of ``items``, and how many more there are."""
+    shown = ", ".join(items[:MAX_LOGGED_ORPHANS])
+    more = len(items) - MAX_LOGGED_ORPHANS
+    return f"{shown} and {more} more" if more > 0 else shown
+
+
+def _keyed(existing: Sequence[Mapping[str, Any]], owners: Collection[str]) -> bool:
+    """Whether a component of ``owners`` carries a person's key: its source's
+    names are not logged, whatever its tree said of them."""
+    return any(
+        description_key(component.get("description")) is not None
+        for component in existing
+        if owner_of(component.get("description")) in owners
+    )
+
+
+def _holding(
+    existing: Sequence[Mapping[str, Any]],
+    spared_ids: Collection[str],
+    kept_names: Collection[str],
+    source: str,
+) -> Set[str]:
+    """The names of ``source``'s components, outside ``kept_names``, of which
+    every component holds one whose id is in ``spared_ids``, at any depth, found
+    through each component's parent as the primary environment holds it.
+
+    A name of which one component holds nothing spared is left out: it is
+    judged as an orphan, and Ardoq deletes that one and keeps the one that holds
+    a component that stays."""
+    by_id = {str(c["_id"]): c for c in existing if c.get("_id")}
+    ids_by_name: Dict[str, Set[str]] = {}
+    for component in existing:
+        name: object = component.get("name")
+        if (
+            isinstance(name, str)
+            and name
+            and name not in kept_names
+            and owner_of(component.get("description")) == source
+        ):
+            ids_by_name.setdefault(name, set()).add(str(component.get("_id")))
+    holds: Set[str] = set()
+    for spared_id in spared_ids:
+        parent: object = by_id[spared_id].get("parent") if spared_id in by_id else None
+        # A component already passed has had its whole line walked.
+        while isinstance(parent, str) and parent in by_id and parent not in holds:
+            holds.add(parent)
+            parent = by_id[parent].get("parent")
+    return {name for name, ids in ids_by_name.items() if ids <= holds}
 
 
 def _loggable_orphans(

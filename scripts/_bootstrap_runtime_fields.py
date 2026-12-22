@@ -786,6 +786,22 @@ RUNTIME_FIELDS: Tuple[Field, ...] = (
         (*_SOURCES, "kubernetes", "clusters"),
         "JSON array of the Kubernetes clusters to read",
         "KUBERNETES_CLUSTERS",
+        required=False,
+    ),
+    # The Red Hat service account that reads Red Hat's cluster manager (ADR 0063).
+    secret_field(
+        "kubernetes_source",
+        (*_SOURCES, "kubernetes", "clusterManagerClientId"),
+        "Client ID of the Red Hat service account",
+        "RED_HAT_CLUSTER_MANAGER_CLIENT_ID",
+        required=False,
+    ),
+    secret_field(
+        "kubernetes_source",
+        (*_SOURCES, "kubernetes", "clusterManagerClientSecret"),
+        "Client secret of the Red Hat service account",
+        "RED_HAT_CLUSTER_MANAGER_CLIENT_SECRET",
+        required=False,
     ),
     Field(
         "architecture",

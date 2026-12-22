@@ -97,6 +97,17 @@ kubectl apply -f reader.yaml -f app.yaml
 kubectl delete -f app.yaml -f reader.yaml
 ```
 
+On OpenShift Container Platform, Azure Red Hat OpenShift and Red Hat OpenShift
+Service on AWS, `reader-openshift.yaml` adds a second read-only `ClusterRole`
+for the same service account, granting `list` alone: the cluster version, the infrastructure, cluster
+operators, the image configuration, routes, installed operators, machine sets
+and machine config pools. It was written from the documentation of those APIs
+and has not been applied to a live cluster.
+
+```bash
+oc apply -f reader.yaml -f reader-openshift.yaml
+```
+
 The cluster's entry in `KUBERNETES_CLUSTERS` takes the token and the
 certificate authority of the Secret `ardoq-sync-reader-token` in the namespace
 `ardoq-sync-reader`, and the server's address from the cluster.

@@ -1856,3 +1856,41 @@ signing key signed other content.
   it is no reason to send a tree the names that left it.
 - **Making the components again on a switch.** It loses every reference,
   dashboard filter and manual addition, and trips the deletion breaker.
+
+## Notes
+
+- **2026-12-22.** A source's word for having no value is a placeholder to
+  masking: `Not reported`, `None`, `Not set`, `Unknown`, `Not applicable`
+  and `Not known`, the words the connectors and the canonical model write
+  (`PLACEHOLDERS` in `src/ardoq_sync/masking/names.py`, pinned to the
+  constants of the code by a test). A value is one when it is the word whole,
+  with nothing around it, its letters A to Z in any case. Only those letters
+  are folded, by the engine and by the functions of the views (SQL's
+  `translate`), so a letter beyond ASCII that a fold of Unicode would make
+  one of them, as a dotted capital I or the Kelvin sign, leaves the value no
+  placeholder on both sides. That holds where the functions' text has the
+  warehouse's default collation: what `translate` does in a schema whose
+  default collation is `UTF8_LCASE`, which ignores case, is not verified
+  (`docs/testing.md`). A placeholder is no name and no identifier. A
+  field or a leaf of a structured field whose whole value is one, and an item
+  of a list field that is one, is sent to a masked environment as it is, in
+  every kind. It is never a name of its tree in text: it is not gathered from
+  a field, a part of a component's name that is one is not looked for, a
+  component's name that is one, whole, is not replaced, and it is never found
+  from the record of names that left; so text that holds the word keeps it,
+  and a record that holds one already needs nothing. Such a component's own
+  name is still masked as a name, and so is the name inside the names that
+  hold it, as a namespace holds its cluster's. The functions of the masked
+  views keep a value that is a placeholder whole, as they keep an empty one,
+  so a column of single values shows what Ardoq is sent, with two
+  exceptions: a list column is masked by SQL as one value, so a placeholder
+  among other items is masked with them where Ardoq keeps it; and a
+  component's name that is a placeholder whole is kept in a view's name
+  column, where Ardoq is sent the component's pseudonym. A refused read had
+  filled name and ID fields with `Not reported`, and every `not reported` in
+  the text of the tree became a pseudonym, on later pushes too. The cost is a
+  resource named, whole, one of these words: its fields, its text and the
+  views keep the name, as masking cannot tell it from no value. The text of
+  the functions is now part of a view's fingerprint, so a change to them
+  rebuilds the masked views and their masked rows; this one rebuilds every
+  masked view once, at the next publication.

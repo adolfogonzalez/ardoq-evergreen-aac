@@ -828,6 +828,10 @@ class SourceConnector(ABC):
         # was refused). A component of one of them that the tree lacks is not
         # gone: it is neither marked as an orphan nor deleted.
         self.unread_resource_types: FrozenSet[str] = frozenset()
+        # By resource type named above, why it was not read where that is not
+        # the source's own listing of it: a clause naming what was not read, for
+        # the line its components are marked with and the run's summary.
+        self.unread_causes: Mapping[str, str] = {}
         # How many resources the latest tree read that the source named no type
         # for. With any, the type of what the tree lacks cannot be told, so the
         # run takes every type the source holds anywhere for unread, and nothing
@@ -2409,11 +2413,17 @@ def label_for(env_id: int) -> str:
     return environment_label(env_id)
 ```
 ```python
-# --- IN FILE: src/ardoq_sync/sync/multi_client.py :: ArdoqMultiClient._fan_out ---
-# Why: The primary environment runs first and synchronously; its failure aborts the run. Lower environments then run concurrently, and the caller gets the primary's answer. A primary that is masked or being renamed back (ADR 0061) is pushed through the client that masks for it.
+# --- IN FILE: src/ardoq_sync/sync/multi_client.py :: ArdoqMultiClient._fan_out, ArdoqMultiClient._fan_out_each ---
+# Why: The primary environment runs first and synchronously; its failure aborts the run. Lower environments then run concurrently, and the caller gets the primary's answer; a call that needs every environment's answer, as a delete that reports what each environment left, gets them all. A primary that is masked or being renamed back (ADR 0061) is pushed through the client that masks for it.
     def _fan_out(self, method: str, *args: Any, **kwargs: Any) -> Any:
         """Runs the primary environment first, then the secondaries concurrently;
         returns what the primary returned, as the authoritative environment's answer."""
+        return self._fan_out_each(method, *args, **kwargs)[0][1]
+
+    def _fan_out_each(self, method: str, *args: Any, **kwargs: Any) -> List[Tuple[int, Any]]:
+        """Runs the primary environment first, then the secondaries concurrently;
+        returns each environment that was called with what it returned, the
+        primary first, and None for a secondary that never succeeded."""
         primary_env_id, primary_client = self._clients[0]
         primary_label = label_for(primary_env_id)
         # A masked primary takes the model through its masking like any other.
@@ -2433,12 +2443,12 @@ def label_for(env_id: int) -> str:
 
         secondaries = self._clients[1:]
         if not secondaries:
-            return primary_result
+            return [(primary_env_id, primary_result)]
 
         with self._status_lock:
             active_ids = [env_id for env_id, _ in secondaries if not self._statuses[env_id].drifted]
         if not active_ids:
-            return primary_result
+            return [(primary_env_id, primary_result)]
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(active_ids)) as executor:
             futures = [
@@ -2447,7 +2457,8 @@ def label_for(env_id: int) -> str:
             ]
             # Secondary failures are logged as drift alerts, never propagated.
             concurrent.futures.wait(futures)
-        return primary_result
+        answers = [future.result() for future in futures]
+        return [(primary_env_id, primary_result), *zip(active_ids, answers, strict=True)]
 ```
 ```python
 # --- IN FILE: src/ardoq_sync/sync/multi_client.py :: ArdoqMultiClient._sync_secondary ---
@@ -2460,12 +2471,13 @@ def label_for(env_id: int) -> str:
         record_success: bool = True,
         as_held: bool = False,
         **kwargs: Any,
-    ) -> None:
+    ) -> Any:
         """Retries a secondary environment, raising a drift alert if it never succeeds.
         Without ``record_success``, a call that succeeds is not recorded as a push.
         ``as_held`` says the arguments name what the environment itself holds,
         read from it, so they go to its client as they are; anything else is
-        the model's and goes through the environment's masking."""
+        the model's and goes through the environment's masking. Returns what
+        the call returned, or None when it never succeeded."""
         label = label_for(env_id)
         client: Any = dict(self._clients)[env_id]
         if not as_held:
@@ -2474,10 +2486,10 @@ def label_for(env_id: int) -> str:
 
         for attempt in range(SECONDARY_SYNC_ATTEMPTS):
             try:
-                getattr(client, method)(*args, **kwargs)
+                result = getattr(client, method)(*args, **kwargs)
                 if record_success:
                     self._record_push(env_id, succeeded=True)
-                return
+                return result
             except Exception as e:
                 self._log.warning(
                     "DRIFT ALERT: %s sync attempt %d/%d failed: %s",
@@ -2496,6 +2508,7 @@ def label_for(env_id: int) -> str:
             SECONDARY_SYNC_ATTEMPTS,
         )
         self._record_push(env_id, succeeded=False)
+        return None
 ```
 ```python
 # --- IN FILE: src/ardoq_sync/setting_parsers.py :: load_workspace_routes ---

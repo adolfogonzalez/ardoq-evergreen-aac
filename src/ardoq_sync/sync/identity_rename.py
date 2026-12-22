@@ -24,6 +24,11 @@ ages out as an orphan under that label, not under the person's name. A key line
 someone added by hand, to a component of another type or in another place,
 gives no label and renames nothing.
 
+A root that may be a component its source holds under another name, read in
+a run whose reading would say so was not made, says no key of its own. It is
+given the key its component already carries (``carry_keys``), so that the
+component keeps it until a reading says otherwise.
+
 A key two components of one source carry names no one component. Neither is
 renamed, neither is treated as an orphan (``conflicting_holders``), and one
 warning and one audit event say how many, with no name.
@@ -44,10 +49,12 @@ from ardoq_sync.sync.calm_identity import (
     settle,
 )
 from ardoq_sync.utils.identity_names import (
+    MAY_BE_TYPE_FIELD,
     NAMES_HIDDEN_FIELD,
     PERSON_TYPES_FIELD,
     description_key,
     label_of,
+    with_key,
 )
 from ardoq_sync.utils.json_types import is_json_array
 from ardoq_sync.utils.logging import AuditLogger
@@ -87,6 +94,99 @@ def person_types(nodes: Sequence[ResourceNode]) -> Dict[str, Set[str]]:
                 item for item in named if isinstance(item, str) and item
             )
     return found
+
+
+def unconfirmed(
+    nodes: Sequence[ResourceNode],
+    components: Sequence[Component],
+    owner_of: OwnerOf,
+    type_of: OwnerOf,
+) -> Set[str]:
+    """The IDs of the nodes to hold back this run: each root that says it may
+    be a component its source already holds as another resource type
+    (``MAY_BE_TYPE_FIELD``), where the source holds no component under the
+    root's own name and holds either a component of that other type or a
+    component of the root's own type that carries an identity key and that the
+    tree does not hold, and everything beneath such a root.
+
+    Pushed, such a root would be a new component beside the one it may be:
+    the listed component, or the keyed one it is under a name given while the
+    reading that says its key was not made. The run that confirms it would
+    then find the key on two components and could rename neither. Held back,
+    it is made by the run that can say which it is. A root the source already
+    holds under its own name is pushed as ever, and so is every root where the
+    source holds neither."""
+    wanted = {
+        node.id: (node.source, str(node.extra_fields[MAY_BE_TYPE_FIELD]))
+        for node in nodes
+        if node.parent_id is None and isinstance(node.extra_fields.get(MAY_BE_TYPE_FIELD), str)
+    }
+    if not wanted:
+        return set()
+    read = {(node.source, node.resource_type, node.name) for node in nodes}
+    names: Set[Tuple[str, str]] = set()
+    kinds: Set[Tuple[str, str]] = set()
+    # (source, type) of each keyed component the tree no longer holds.
+    keyed_away: Set[Tuple[str, str]] = set()
+    for component in components:
+        description = component.get("description")
+        owner, kind, name = owner_of(description), type_of(description), component.get("name")
+        if owner is not None and isinstance(name, str):
+            names.add((owner, name))
+            kinds.add((owner, kind or ""))
+            if description_key(description) is not None and (owner, kind, name) not in read:
+                keyed_away.add((owner, kind or ""))
+    by_id = {node.id: node for node in nodes}
+    held = {
+        node_id
+        for node_id, (source, kind) in wanted.items()
+        if (source, by_id[node_id].name) not in names
+        and ((source, kind) in kinds or (source, by_id[node_id].resource_type) in keyed_away)
+    }
+    if not held:
+        return set()
+    grown = True
+    while grown:
+        below = {node.id for node in nodes if node.parent_id in held} - held
+        held |= below
+        grown = bool(below)
+    return held
+
+
+def carry_keys(
+    nodes: Sequence[ResourceNode],
+    components: Sequence[Component],
+    owner_of: OwnerOf,
+    type_of: OwnerOf,
+) -> int:
+    """Gives each root that may be a component its source holds under another
+    name (``MAY_BE_TYPE_FIELD``) and carries no key the key its source's
+    component of the root's own name and resource type carries, and returns
+    how many were given one.
+
+    Such a root says no key because the reading that would say it was not made,
+    not because the key no longer holds. Pushed without it, the component would
+    lose its key, and the run that next found it under its other name would
+    make a second component and leave this one to be deleted."""
+    carried: Dict[Tuple[str, str, str], str] = {}
+    for component in components:
+        description = component.get("description")
+        owner, kind, name = owner_of(description), type_of(description), component.get("name")
+        key = description_key(description)
+        if owner is not None and kind is not None and isinstance(name, str) and key is not None:
+            carried[(owner, kind, name)] = key
+    given = 0
+    for node in nodes:
+        held = carried.get((node.source, node.resource_type, node.name))
+        if (
+            held is not None
+            and node.parent_id is None
+            and isinstance(node.extra_fields.get(MAY_BE_TYPE_FIELD), str)
+            and node_identity_key(node) is None
+        ):
+            node.description = with_key(node.description, held)
+            given += 1
+    return given
 
 
 def carries_identities(nodes: Sequence[ResourceNode]) -> bool:

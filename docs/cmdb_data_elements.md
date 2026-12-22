@@ -13,7 +13,7 @@ fails when this page is not what the map gives. To change where an element
 lives, edit the map, then run
 `python -m ardoq_sync.cmdb_first.page docs/cmdb_data_elements.md`.
 
-The map describes 73 data elements: 40 at home in the CMDB, 17 that only a connector reads, and 16 the sync works out from what it read.
+The map describes 79 data elements: 40 at home in the CMDB, 23 that only a connector reads, and 16 the sync works out from what it read.
 
 ## How to read the table
 
@@ -72,6 +72,12 @@ The map describes 73 data elements: 40 at home in the CMDB, 17 that only a conne
 | VMware platform security | Connector only | - | - | VMware |
 | Infrastructure as code | Connector only | - | - | TerraformCloud |
 | Kubernetes cluster footing | Connector only | - | - | Kubernetes |
+| OpenShift cluster | Connector only | - | - | Kubernetes |
+| Red Hat OpenShift Service on AWS cluster | Connector only | - | - | Kubernetes |
+| OpenShift project | Connector only | - | - | Kubernetes |
+| OpenShift route | Connector only | - | - | Kubernetes |
+| OpenShift installed operator | Connector only | - | - | Kubernetes |
+| Azure Red Hat OpenShift cluster | Connector only | - | - | Azure |
 | Cloud security findings | Connector only | - | - | AWS, Azure, GCP, OCI |
 | Threat intelligence | Worked out by the sync | - | - | - |
 | Data quality | Worked out by the sync | - | - | - |
@@ -148,6 +154,12 @@ The map describes 73 data elements: 40 at home in the CMDB, 17 that only a conne
 - **VMware platform security:** What vCenter says of a virtual machine's secure boot, virtual TPM and encryption and of a host's maintenance mode, version and vSAN, and whether code manages a virtual machine.
 - **Infrastructure as code:** What HCP Terraform manages, and whether code manages a cloud resource.
 - **Kubernetes cluster footing:** What a Kubernetes cluster says of what it runs on, from its node listing: its version and flavour, node pools, kubelet versions, operating system images, architectures, instance types and cloud provider (ADR 0052).
+- **OpenShift cluster:** What an OpenShift cluster says of itself beyond the Kubernetes API: its version, channel and available updates, its platform and topologies, which cluster operators are degraded or unavailable, its machine sets and machine config pools, the registries its images may come from, and the managed service this run's cloud inventory shows it to be (ADR 0063). A field says Not reported where the cluster does not serve the API or the reader may not read it.
+- **Red Hat OpenShift Service on AWS cluster:** What Red Hat's cluster manager holds of a Red Hat OpenShift Service on AWS cluster, and whether it lists the cluster at all: its version and the versions it can move to, its state, region and AWS account, whether its control plane is hosted, how its API server and ingresses listen, its pools and how many reasons limit its support (ADR 0063).
+- **OpenShift project:** What a project adds to the namespace it is: the name it is shown by and its requester, which is the user name of the person who asked for it and so a person's name (ADR 0063).
+- **OpenShift route:** How an OpenShift route exposes a service: its host, path, TLS termination, what it does with insecure traffic, the services it targets and whether its routers admitted it, read from the table the server prints so that no key is ever sent (ADR 0063).
+- **OpenShift installed operator:** An operator Operator Lifecycle Manager installed: its package, channel, catalogue source, approval, the cluster service version installed with its version and phase, and the state of its subscription (ADR 0063).
+- **Azure Red Hat OpenShift cluster:** What Azure Resource Graph holds of an Azure Red Hat OpenShift cluster, with or without hosted control planes: its version and provisioning state, who can reach its API server and its ingress, its master and worker machines, a hosted cluster's from its node pools, and its network (ADR 0063).
 - **Cloud security findings:** What a cloud's own security service found wrong with a resource, and each open critical or high finding. The status says Reported, Partly reported (an AWS region read has no hub, so the counts are those of the regions read), Service not enabled (the cloud answered that the service is not enabled or not permitted) or Not reported (the service did not answer the run).
 - **Threat intelligence:** What threat intelligence providers say of a vulnerability or an actor.
 - **Data quality:** The sync's score of how complete a record is.

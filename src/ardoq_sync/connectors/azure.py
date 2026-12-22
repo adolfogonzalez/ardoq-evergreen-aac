@@ -15,6 +15,15 @@ from ardoq_sync.connectors import (
     network_exposure,
     network_exposure_azure,
 )
+from ardoq_sync.connectors.aro_clusters import (
+    ARO_CLUSTER_TYPES,
+    ARO_NODE_POOL_TYPE,
+    NODE_POOL_FIELD,
+    cluster_control_plane,
+    cluster_fields,
+    node_pool_facts,
+    with_node_pools,
+)
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.cloud_network_azure import azure_network_leaves
 from ardoq_sync.connectors.entra_graph import PagedReader
@@ -32,11 +41,16 @@ from ardoq_sync.messaging.azure_reader import (
 )
 from ardoq_sync.messaging.rules import default_rules as messaging_rules
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.openshift_attributes import PLATFORM_FIELD
 from ardoq_sync.security_findings import readers as findings_readers
 from ardoq_sync.security_findings.attach import FindingsReader, with_findings
 from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_AZURE, FF_FEATURE_DATA_ARCHITECTURE
+from ardoq_sync.utils.feature_flags import (
+    FF_CONNECTOR_AZURE,
+    FF_FEATURE_DATA_ARCHITECTURE,
+    FF_FEATURE_KUBERNETES_OPENSHIFT,
+)
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.optional_imports import optional
 from ardoq_sync.utils.security import create_session_with_retries, sanitize_for_log
@@ -180,6 +194,9 @@ class AzureConnector(SourceConnector, FindingsReader):
         )
         library = self.capability_library()
         clusters = links_on(self._flags)
+        openshift = self._flags is not None and bool(
+            self._flags.is_enabled(FF_FEATURE_KUBERNETES_OPENSHIFT, default=False)
+        )
         for _ in range(MAX_RESOURCE_GRAPH_PAGES):
             request = QueryRequest(
                 query=RESOURCE_GRAPH_QUERY,
@@ -202,7 +219,16 @@ class AzureConnector(SourceConnector, FindingsReader):
                 raise APIError("Resource Graph returned an unexpected result format.")
             results.extend(
                 self._without_subnets(
-                    _pruned(resource, placement, library, exposure, secondary, clusters, network)
+                    _pruned(
+                        resource,
+                        placement,
+                        library,
+                        exposure,
+                        secondary,
+                        clusters,
+                        network,
+                        openshift,
+                    )
                 )
                 if is_json_object(resource)
                 else resource
@@ -219,6 +245,10 @@ class AzureConnector(SourceConnector, FindingsReader):
                 f"{MAX_RESOURCE_GRAPH_PAGES} pages."
             )
 
+        if openshift:
+            # A hosted OpenShift cluster's node pools are records of their own
+            # in the same answer (ADR 0063).
+            with_node_pools(results)
         if self.messaging_on():
             results.extend(self._messaging_children(results))
         self._log.info("Fetched %d Azure resources.", len(results))
@@ -290,6 +320,9 @@ class AzureConnector(SourceConnector, FindingsReader):
         held = resource.get(CONTROL_PLANE_FIELD)
         if is_json_object(held) and held:
             extra[CONTROL_PLANE_FIELD] = held
+        platform = resource.get(PLATFORM_FIELD)
+        if is_json_object(platform) and platform:
+            extra[PLATFORM_FIELD] = platform
         said = resource.get(MESSAGING_RECORD)
         if is_json_object(said):
             extra.update(said)
@@ -508,13 +541,16 @@ def _pruned(
     secondary: bool = False,
     clusters: bool = False,
     network: bool = False,
+    openshift: bool = False,
 ) -> Dict[str, Any]:
     """``resource`` with only the properties anything reads (_KEPT_PROPERTIES), with
     ``placement`` the few leaves that say whether it is serving (ADR 0033), for
     a product ``library`` describes the capabilities in use (ADR 0037), with
     ``exposure`` the leaves that say whether the internet reaches it (ADR 0049),
     with ``secondary`` where a geo-redundant account keeps its copy (ADR 0051)
-    and, with ``network``, its place in the network (ADR 0060)."""
+    and, with ``network``, its place in the network (ADR 0060). With
+    ``openshift`` an Azure Red Hat OpenShift cluster keeps what Azure says of
+    it, and with ``clusters`` too its API server (ADR 0063)."""
     properties = resource.get("properties")
     if not is_json_object(properties):
         # A virtual network without its document still says that the
@@ -542,6 +578,13 @@ def _pruned(
     if clusters and str(resource.get("type") or "").lower() == AZURE_CLUSTER_TYPE:
         # Read here, before the properties are dropped (ADR 0052).
         pruned[CONTROL_PLANE_FIELD] = azure_control_plane(properties)
+    kind = str(resource.get("type") or "").lower()
+    if openshift and kind in ARO_CLUSTER_TYPES:
+        pruned[PLATFORM_FIELD] = cluster_fields(kind, properties)
+        if clusters:
+            pruned[CONTROL_PLANE_FIELD] = cluster_control_plane(kind, properties)
+    if openshift and kind == ARO_NODE_POOL_TYPE:
+        pruned[NODE_POOL_FIELD] = node_pool_facts(properties)
     if exposure:
         pruned[network_exposure.LEAVES] = network_exposure_azure.azure_leaves(
             resource.get("type"), properties

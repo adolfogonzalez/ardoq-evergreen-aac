@@ -53,7 +53,13 @@ import re
 import threading
 from typing import Any, Callable, Collection, Dict, Iterable, List, Mapping, Optional, Set, Tuple
 
-from ardoq_sync.masking.names import MAX_NAME_WORDS, folded, is_public_word, word_spans
+from ardoq_sync.masking.names import (
+    MAX_NAME_WORDS,
+    folded,
+    is_placeholder,
+    is_public_word,
+    word_spans,
+)
 from ardoq_sync.masking.pseudonyms import Pseudonymizer
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.json_types import is_json_object
@@ -135,7 +141,8 @@ def names_in(
     for each such number, and a run is a name only when its digest is one of
     ``departed``, for a name of that many words. The name of a vendor or a
     product is not looked for: its component left, and the word is the
-    product's again."""
+    product's again. Nor is a source's word for having no value, which a
+    record written before such words were told apart may hold."""
     sizes = sorted({words for _, words in departed.values()})
     found: Dict[str, str] = {}
     named: Set[str] = set()
@@ -148,7 +155,12 @@ def names_in(
                     continue
                 digest = digest_of(pseudonymizer, run)
                 entry = departed.get(digest)
-                if entry is not None and entry[1] == size and not is_public_word(run):
+                if (
+                    entry is not None
+                    and entry[1] == size
+                    and not is_public_word(run)
+                    and not is_placeholder(run)
+                ):
                     found[run] = entry[0]
                     named.add(digest)
     return found, named

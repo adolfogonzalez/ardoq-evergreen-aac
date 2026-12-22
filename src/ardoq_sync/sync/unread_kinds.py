@@ -60,6 +60,7 @@ and not one by one.
 import dataclasses
 import hashlib
 import json
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import (
@@ -81,7 +82,8 @@ from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.exceptions import IntegrationError
 from ardoq_sync.utils.identity_names import label_of
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
-from ardoq_sync.utils.security import REDACTED
+from ardoq_sync.utils.logging import AuditLogger
+from ardoq_sync.utils.security import REDACTED, sanitize_for_log
 
 # State key: {"<workspace>|<source>": {"kinds": {<resource type>: {...}}}}.
 UNREAD_STATE_KEY = "unread_kinds"
@@ -543,15 +545,31 @@ def _day(moment: object) -> str:
     return moment[:10] if isinstance(moment, str) else ""
 
 
-def not_read_line(last_read: str) -> str:
+def not_read_line(last_read: str, cause: str = "") -> str:
     """The line the description of a component of an unread kind ends with.
     ``last_read`` is the day its kind was last read, or nothing when no state
-    says which day that was."""
+    says which day that was. ``cause`` names what was not read where it is not
+    the source's own listing of the kind (``causes_of``)."""
     since = last_read if last_read and last_read != UNKNOWN_DAY else "an unknown date"
+    if cause:
+        return f"{_LINE_START}{since}: {cause}, and this is what was last read."
     return (
         f"{_LINE_START}{since}: the source could not list components of this "
         "kind, and this is what it last read."
     )
+
+
+def causes_of(value: object) -> Dict[str, str]:
+    """A connector's ``unread_causes``: by kind, the clause that says why it was
+    not read, each kind and clause a text that is not empty."""
+    if not isinstance(value, Mapping):
+        return {}
+    named = cast(Mapping[object, object], value)
+    return {
+        kind: cause
+        for kind, cause in named.items()
+        if isinstance(kind, str) and kind and isinstance(cause, str) and cause
+    }
 
 
 def marked_description(description: object, line: str) -> str:
@@ -671,14 +689,9 @@ def carry_forward(
     waiting: List[Tuple[ResourceNode, str]] = []
     for kind in sorted(folded_kinds(unread, fold).values()):
         kept_as = _held_as(kinds, kind, fold)
-        known: object = kinds.get(kept_as)
-        state: Dict[str, Any] = known if is_json_object(known) else {}
-        kinds[kept_as] = state
-        if not isinstance(state.get(UNREAD_SINCE), str):
-            state[UNREAD_SINCE] = now.isoformat()
+        state = _noted(kinds, kept_as, now)
         last_read = _day(state.get(LAST_READ))
         restored = _load(state, file_name(key, kept_as), kept_as, store, hidden)
-        state[COUNT] = 0
         if restored is None:
             state[STATE] = ABSENT
             result.lost[kind] = last_read
@@ -708,6 +721,36 @@ def carry_forward(
         node.connections = [other for other in node.connections if other in held]
         node.relationships = [pair for pair in node.relationships if pair[0] in held]
     return result
+
+
+def note_unread(
+    entry: Dict[str, Any], unread: Collection[str], now: datetime, fold: bool = False
+) -> Dict[str, str]:
+    """For a source that returned no tree: records on ``entry`` since when each
+    kind in ``unread`` is unread, as ``carry_forward`` does, with nothing carried,
+    as there is no tree to carry the last read into. Returns each kind's last
+    read day, as ``carry_forward`` names a lost kind; the caller records what
+    became of it (``record_outcome``). With ``fold`` (``folds_case``), kinds
+    that differ in case alone are one kind, kept as ``carry_forward`` keeps it."""
+    kinds = _kinds(entry)
+    lost: Dict[str, str] = {}
+    for kind in sorted(folded_kinds(unread, fold).values()):
+        state = _noted(kinds, _held_as(kinds, kind, fold), now)
+        state[STATE] = ABSENT
+        lost[kind] = _day(state.get(LAST_READ))
+    return lost
+
+
+def _noted(kinds: Dict[str, Any], kind: str, now: datetime) -> Dict[str, Any]:
+    """``kind``'s state on ``kinds``, saying since when it is unread, with no
+    node counted yet."""
+    known: object = kinds.get(kind)
+    state: Dict[str, Any] = known if is_json_object(known) else {}
+    kinds[kind] = state
+    if not isinstance(state.get(UNREAD_SINCE), str):
+        state[UNREAD_SINCE] = now.isoformat()
+    state[COUNT] = 0
+    return state
 
 
 def settle(
@@ -966,3 +1009,70 @@ def unread_rows(unread_state: Mapping[str, Any]) -> List[Dict[str, Any]]:
                 }
             )
     return rows
+
+
+_OUTCOMES = {
+    CARRIED: "component(s) from the last read are kept in the tree, marked as not read",
+    SPARED: "component(s) are kept as Ardoq and Bronze last held them, marked as not read",
+    WITHHELD: "component(s) are kept in Ardoq, marked as not read, and Bronze and "
+    "the canonical model keep what they had of the whole source",
+    ABSENT: "component(s): nothing is held of this kind",
+}
+
+
+def report_unread(
+    unread_state: Mapping[str, Any],
+    causes: Mapping[str, Mapping[str, str]],
+    log: logging.Logger,
+    audit: AuditLogger,
+) -> None:
+    """The run's summary of the kinds no source could list, through the
+    manager's ``log`` and ``audit``: one warning and one audit event a kind,
+    where the deletion breaker's are, on every run for as long as the kind
+    stays unread; and for a source that read something it could name no type
+    for, one of each for the source. ``causes`` gives, by
+    ``<workspace>|<source>``, why a kind was not read where that is not the
+    source's own listing of it (``causes_of``)."""
+    for held in held_rows(unread_state):
+        log.warning(
+            "[%s] %d resource(s) were read with neither an ID nor a type, as on "
+            "every run since %s; until a read names a type for every resource, "
+            "every type the source holds is taken for unread and none of its "
+            "deletions is made; %d component(s) the read lacks are kept, marked as "
+            "not read.",
+            sanitize_for_log(held["source"], 64),
+            held["untyped"],
+            sanitize_for_log(held["since"], 40),
+            held["count"],
+        )
+        audit.log("sync.read.held", **held)
+    for row in unread_rows(unread_state):
+        cause = causes.get(f"{row['workspace_id']}|{row['source']}", {}).get(row["kind"], "")
+        outcome = _OUTCOMES.get(row[STATE], _OUTCOMES[ABSENT])
+        if cause:
+            # The source listed what it could: what it did not read decides
+            # whether the kind's components are still there.
+            log.warning(
+                "[%s] Components of the kind '%s' could not be confirmed because %s, "
+                "and have not been since %s (last read: %s); %d %s.",
+                sanitize_for_log(row["source"], 64),
+                sanitize_for_log(row["kind"], 64),
+                sanitize_for_log(cause, 200),
+                sanitize_for_log(row["since"], 40),
+                sanitize_for_log(row["last_read"], 40),
+                row["count"],
+                outcome,
+            )
+            audit.log("sync.kind.unread", **row, cause=cause)
+            continue
+        log.warning(
+            "[%s] Components of the kind '%s' could not be listed, and have not been "
+            "since %s (last read: %s); %d %s.",
+            sanitize_for_log(row["source"], 64),
+            sanitize_for_log(row["kind"], 64),
+            sanitize_for_log(row["since"], 40),
+            sanitize_for_log(row["last_read"], 40),
+            row["count"],
+            outcome,
+        )
+        audit.log("sync.kind.unread", **row)

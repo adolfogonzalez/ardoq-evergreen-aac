@@ -551,6 +551,27 @@ NAMED_PRODUCTS: Mapping[Tuple[str, str], _Named] = {
             )
         ),
     ),
+    # What OpenShift adds to a cluster (ADR 0063).
+    **_named(
+        "Kubernetes",
+        (
+            (
+                "openshiftroute",
+                _Named("product-openshift-route", "OpenShift Route", "Networking", SHAPE_COMPONENT),
+            ),
+            (
+                "openshiftoperator",
+                _Named(
+                    "product-openshift-operator",
+                    "OpenShift Operator",
+                    "Container platform",
+                    SHAPE_COMPONENT,
+                    # An installed operator hangs from the cluster itself.
+                    shallow=True,
+                ),
+            ),
+        ),
+    ),
     **_named(
         "Ansible",
         (

@@ -22,6 +22,7 @@ from ardoq_sync.sync.client import DEFAULT_BATCH_SIZE, PAGE_SIZE, ArdoqClient, o
 from ardoq_sync.sync.link_sets import LinkReconciliation
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError
+from ardoq_sync.utils.identity_names import keyed_description
 
 DELETE_OP = {"op": "delete", "type": "component", "match": {"where": {"_id": "c1"}}}
 
@@ -703,9 +704,11 @@ class TestOwnedComponentDeletion(ClientTestCase):
         self.session.get.return_value = FakeResponse(payload={"values": components})
         self.session.post.return_value = FakeResponse(payload={})
         with self.assertLogs("ardoq_sync.audit", "INFO") as logs:
-            self.client().delete_owned_components("ws1", ["Gone"], ["AWS", "ThreatEngine"])
+            left = self.client().delete_owned_components("ws1", ["Gone"], ["AWS", "ThreatEngine"])
         body = self.session.post.call_args.kwargs["json"]
         self.assertEqual(body, {"components": {"delete": [{"id": "own"}]}})
+        # Another source's and a person's namesakes were never asked about.
+        self.assertEqual(left, {})
         event = json.loads(logs.records[-1].getMessage())
         self.assertEqual(
             (event["item"], event["reason"], event["trigger"]), ("own", "orphan", "automatic")
@@ -724,10 +727,30 @@ class TestOwnedComponentDeletion(ClientTestCase):
         self.session.get.return_value = FakeResponse(payload={"values": components})
         self.session.post.return_value = FakeResponse(payload={})
         names = ["Gone root", "Gone mid", "Gone side", "Gone lone", "Gone child"]
-        self.client().delete_owned_components("ws1", names, ["AWS"])
+        left = self.client().delete_owned_components("ws1", names, ["AWS"])
         deleted = self.session.post.call_args.kwargs["json"]["components"]["delete"]
         # "mid" holds a component that stays, and "root" holds "mid"; children first.
         self.assertEqual(deleted, [{"id": "child"}, {"id": "side"}, {"id": "lone"}])
+        # Each name left is given with the environment that left it.
+        self.assertEqual(
+            left, {"Gone mid": ["prod.example.com"], "Gone root": ["prod.example.com"]}
+        )
+
+    def test_of_two_components_that_share_a_name_the_one_that_holds_nothing_goes(self):
+        owned = "Source: AWS | Type: t"
+        components = [
+            {"_id": "up", "name": "Up", "description": owned},
+            {"_id": "free", "name": "Twin", "description": owned, "parent": "up"},
+            {"_id": "held", "name": "Twin", "description": owned},
+            {"_id": "note", "name": "Note", "description": "A person's note", "parent": "held"},
+        ]
+        self.session.get.return_value = FakeResponse(payload={"values": components})
+        self.session.post.return_value = FakeResponse(payload={})
+        left = self.client().delete_owned_components("ws1", ["Twin", "Up"], ["AWS"])
+        deleted = self.session.post.call_args.kwargs["json"]["components"]["delete"]
+        # The twin that holds the note stays, and its name is said to be left.
+        self.assertEqual(deleted, [{"id": "free"}, {"id": "up"}])
+        self.assertEqual(left, {"Twin": ["prod.example.com"]})
 
     def test_a_deep_chain_of_orphans_is_settled_in_one_pass(self):
         owned = "Source: AWS | Type: t"
@@ -742,16 +765,17 @@ class TestOwnedComponentDeletion(ClientTestCase):
         )
         self.session.get.return_value = FakeResponse(payload={"values": components})
         with patch("ardoq_sync.sync.client.component_depths", wraps=component_depths) as walked:
-            self.client().delete_owned_components(
+            left = self.client().delete_owned_components(
                 "ws1", [f"Gone {i}" for i in range(depth)], ["AWS"]
             )
         # The component kept at the bottom keeps every orphan above it.
         self.session.post.assert_not_called()
+        self.assertEqual(sorted(left), sorted(f"Gone {i}" for i in range(depth)))
         self.assertEqual(walked.call_count, 1)
 
     def test_nothing_owned_means_no_request(self):
         self.session.get.return_value = FakeResponse(payload={"values": []})
-        self.client().delete_owned_components("ws1", ["Gone"], ["AWS"])
+        self.assertEqual(self.client().delete_owned_components("ws1", ["Gone"], ["AWS"]), {})
         self.session.post.assert_not_called()
 
 
@@ -815,6 +839,124 @@ class TestMultiClientFanOut(ConfigSandbox):
 
     def owned(self, name: str, source: str = "AWS") -> Dict[str, Any]:
         return {"_id": name, "name": name, "description": f"Source: {source} | Type: Server"}
+
+    def test_the_names_any_environment_left_are_said_left_with_where(self):
+        prod, uat = MagicMock(spec=ArdoqClient), MagicMock(spec=ArdoqClient)
+        multi = self._multi(prod, uat)
+        prod.delete_owned_components.return_value = {"Kept in prod": ["prod.example.com"]}
+        uat.delete_owned_components.return_value = {
+            "Kept in uat": ["uat.example.com"],
+            "Kept in prod": ["uat.example.com"],
+        }
+        left = multi.delete_owned_components("ws-1", ["Kept in prod", "Kept in uat"], ["AWS"])
+        # Each environment is named by its label, not by its client's host.
+        self.assertEqual(left, {"Kept in prod": ["PROD", "UAT"], "Kept in uat": ["UAT"]})
+        for environment in (prod, uat):
+            environment.delete_owned_components.assert_called_once_with(
+                "ws-1", ["Kept in prod", "Kept in uat"], ["AWS"]
+            )
+        # An answer that is no mapping of names says nothing.
+        prod.delete_owned_components.return_value = None
+        uat.delete_owned_components.return_value = ["Kept in uat"]
+        self.assertEqual(multi.delete_owned_components("ws-1", ["Kept in uat"], ["AWS"]), {})
+        # Nor does a secondary that cannot be reached; the catch-up of drift
+        # deletes what it missed.
+        prod.delete_owned_components.return_value = {"Kept in prod": ["prod.example.com"]}
+        uat.delete_owned_components.side_effect = APIError("down")
+        with self.assertLogs("ardoq_sync.sync.multi_client.ArdoqMultiClient", "WARNING"):
+            left = multi.delete_owned_components("ws-1", ["Kept in prod"], ["AWS"])
+        self.assertEqual(left, {"Kept in prod": ["PROD"]})
+        self.assertEqual(multi.drifted_environments(full_run=True), [3])
+
+    def test_what_a_catch_up_must_leave_keeps_the_environment_drifted(self):
+        held = {"_id": "held", "name": "Held\nthere", "description": "Source: AWS | Type: Server"}
+        finding = {
+            "_id": "f",
+            "name": "Finding",
+            "parent": "held",
+            "description": "Source: AWS security findings | Type: Finding",
+        }
+        for dependants in ((), ("AWS security findings",)):
+            with self.subTest(dependants=dependants):
+                prod, uat = MagicMock(spec=ArdoqClient), MagicMock(spec=ArdoqClient)
+                multi = self._multi(prod, uat)
+                multi.carry_drift([3])
+                uat.fetch_components.return_value = [self.owned("Kept"), held, finding]
+                uat.delete_owned_components.return_value = {"Held\nthere": ["uat.example.com"]}
+                logger = "ardoq_sync.sync.multi_client.ArdoqMultiClient"
+                with self.assertLogs(logger, "WARNING") as logs:
+                    for _ in range(2):
+                        multi.reconcile_carried_orphans("ws-1", {"Kept"}, ["AWS"], dependants)
+                # Said once a run, with the name made safe for a log line.
+                (line,) = logs.output
+                self.assertIn("UAT keeps 1 orphan(s) in workspace 'ws-1'", line)
+                self.assertNotIn("Held\nthere", line)
+                # A full run that reached it does not level it: the next run asks again.
+                self.assertEqual(multi.drifted_environments(full_run=True), [3])
+                multi = self._multi(prod, uat)
+                multi.carry_drift([3])
+                uat.delete_owned_components.return_value = {}
+                multi.reconcile_carried_orphans("ws-1", {"Kept"}, ["AWS"], dependants)
+                self.assertEqual(multi.drifted_environments(full_run=True), [])
+
+    def test_a_catch_up_says_what_each_workspace_leaves_of_one_name(self):
+        prod, uat = MagicMock(spec=ArdoqClient), MagicMock(spec=ArdoqClient)
+        multi = self._multi(prod, uat)
+        multi.carry_drift([3])
+        uat.fetch_components.return_value = [self.owned("Region"), self.owned("Zone")]
+        uat.delete_owned_components.return_value = {"Region": ["uat.example.com"]}
+        logger = "ardoq_sync.sync.multi_client.ArdoqMultiClient"
+        with self.assertLogs(logger, "WARNING") as logs:
+            for workspace in ("ws-a", "ws-b", "ws-a", "ws-b"):
+                multi.reconcile_carried_orphans(workspace, set(), ["AWS"])
+        # Each workspace's region is said once in the run, the second as well.
+        first, second = logs.output
+        self.assertIn("UAT keeps 1 orphan(s) in workspace 'ws-a'", first)
+        self.assertIn("UAT keeps 1 orphan(s) in workspace 'ws-b'", second)
+        for line in (first, second):
+            self.assertTrue(line.endswith("is caught up again next run: Region"), line)
+
+    def test_a_catch_up_counts_a_person_it_leaves_and_never_names_them(self):
+        prod, uat = MagicMock(spec=ArdoqClient), MagicMock(spec=ArdoqClient)
+        multi = self._multi(prod, uat)
+        multi.carry_drift([3])
+        person = self.owned("jane.doe", "AWS")
+        person["description"] = keyed_description(str(person["description"]), "id-jane")
+        odd = {"_id": "odd", "name": ["not", "a", "name"], "description": person["description"]}
+        uat.fetch_components.return_value = [person, odd, self.owned("Region")]
+        uat.delete_owned_components.return_value = {
+            "jane.doe": ["uat.example.com"],
+            "Region": ["uat.example.com"],
+        }
+        logger = "ardoq_sync.sync.multi_client.ArdoqMultiClient"
+        with self.assertLogs(logger, "WARNING") as logs:
+            multi.reconcile_carried_orphans("ws-1", set(), ["AWS"])
+        (line,) = logs.output
+        self.assertIn("UAT keeps 2 orphan(s) in workspace 'ws-1'", line)
+        self.assertTrue(line.endswith("is caught up again next run."), line)
+        self.assertNotIn("jane", line)
+        self.assertNotIn("Region", line)
+        self.assertEqual(multi.drifted_environments(full_run=True), [3])
+        # Where the person is not among what is left, what is left is named.
+        uat.delete_owned_components.return_value = {"Region": ["uat.example.com"]}
+        with self.assertLogs(logger, "WARNING") as logs:
+            multi.reconcile_carried_orphans("ws-2", set(), ["AWS"])
+        (line,) = logs.output
+        self.assertTrue(line.endswith("is caught up again next run: Region"), line)
+
+    def test_a_catch_up_that_leaves_many_names_gives_ten(self):
+        prod, uat = MagicMock(spec=ArdoqClient), MagicMock(spec=ArdoqClient)
+        multi = self._multi(prod, uat)
+        multi.carry_drift([3])
+        names = [f"Held {i:02d}" for i in range(12)]
+        uat.fetch_components.return_value = [self.owned(name) for name in names]
+        uat.delete_owned_components.return_value = {name: ["uat.example.com"] for name in names}
+        with self.assertLogs("ardoq_sync.sync.multi_client.ArdoqMultiClient", "WARNING") as logs:
+            multi.reconcile_carried_orphans("ws-1", set(), ["AWS"])
+        (line,) = logs.output
+        self.assertIn("UAT keeps 12 orphan(s)", line)
+        self.assertIn("Held 09 and 2 more", line)
+        self.assertNotIn("Held 10", line)
 
     def test_a_drifted_environment_loses_the_orphans_it_missed(self):
         prod, uat = MagicMock(spec=ArdoqClient), MagicMock(spec=ArdoqClient)

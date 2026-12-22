@@ -23,11 +23,14 @@ from ardoq_sync.config import Config
 from ardoq_sync.connectors import kubernetes
 from ardoq_sync.connectors.kubernetes import KubernetesConnector, cluster_facts
 from ardoq_sync.connectors.kubernetes_clusters import Cluster, parse_clusters
+from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError
 from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_KUBERNETES,
     FF_FEATURE_KUBERNETES_CLOUD_LINKS,
+    FF_FEATURE_KUBERNETES_OPENSHIFT,
+    FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER,
     FF_FEATURE_SITE_ROTATION_ATTESTATION,
 )
 
@@ -227,6 +230,72 @@ class TestClusters(unittest.TestCase):
         self.assertEqual([cluster.name for cluster in clusters], ["alpha", "zeta"])
         self.assertEqual(clusters[0].server, f"{OTHER_SERVER}/k8s/clusters/c1")
 
+    def test_two_clusters_with_one_server_address_are_refused_by_name(self) -> None:
+        # One API server under two names is one cluster pushed twice, and two
+        # clusters that both say they are the cluster one record names.
+        for first, second in (
+            (SERVER, SERVER),
+            (SERVER, f"{SERVER}/"),
+            (SERVER, f"{SERVER}:443"),
+            (f"{OTHER_SERVER}/k8s/clusters/c1", f"{OTHER_SERVER}/k8s/clusters/c1/"),
+        ):
+            with self.assertRaises(ConfigurationError) as raised:
+                parse_clusters(
+                    listed(
+                        entry(name="zeta", server=first),
+                        entry(name="other", server="https://third.example.com"),
+                        entry(name="alpha", server=second),
+                    ),
+                    one_per_address=True,
+                )
+            said = str(raised.exception)
+            self.assertIn("alpha", said)
+            self.assertIn("zeta", said)
+            self.assertNotIn("other", said)
+            self.assertNotIn(TOKEN, said)
+        # Another port, or another path of a proxy, is another cluster.
+        for first, second in (
+            (SERVER, f"{SERVER}:6443"),
+            (f"{OTHER_SERVER}/k8s/clusters/c1", f"{OTHER_SERVER}/k8s/clusters/c2"),
+        ):
+            found = parse_clusters(
+                listed(entry(name="zeta", server=first), entry(name="alpha", server=second)),
+                one_per_address=True,
+            )
+            self.assertEqual(len(found), 2)
+
+    def test_unless_asked_two_entries_of_one_address_parse_as_they_always_did(self) -> None:
+        # A list that ran before OpenShift was read is not refused for it: both
+        # entries are kept, as written, in name order, and nothing is logged.
+        raw = listed(entry(name="zeta", server=SERVER), entry(name="alpha", server=f"{SERVER}/"))
+        with self.assertNoLogs(level="DEBUG"):
+            found = parse_clusters(raw)
+        alone = [
+            parse_clusters(listed(entry(name=name, server=server)))[0]
+            for name, server in (("alpha", f"{SERVER}/"), ("zeta", SERVER))
+        ]
+        self.assertEqual(list(found), alone)
+        self.assertEqual([cluster.name for cluster in found], ["alpha", "zeta"])
+
+    def test_the_source_refuses_one_address_twice_only_with_openshift_read(self) -> None:
+        raw = listed(entry(name="zeta", server=SERVER), entry(name="alpha", server=SERVER))
+        settings = EngineSettings(kubernetes_clusters=raw, kubernetes_ardoq_workspace_id="ws-k8s")
+        on = {FF_CONNECTOR_KUBERNETES: True}
+        for flags in (
+            FakeFlags(**on),
+            FakeFlags(**on, **{FF_FEATURE_KUBERNETES_CLOUD_LINKS: True}),
+            FakeFlags(**on, **{FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER: True}),
+        ):
+            with self.assertNoLogs(level="WARNING"):
+                built = KubernetesConnector.create(flags, session=MagicMock(), settings=settings)
+            self.assertIsNotNone(built)
+        with self.assertRaises(ConfigurationError):
+            KubernetesConnector.create(
+                FakeFlags(**on, **{FF_FEATURE_KUBERNETES_OPENSHIFT: True}),
+                session=MagicMock(),
+                settings=settings,
+            )
+
     def test_neither_the_token_nor_the_authority_is_in_a_clusters_text(self) -> None:
         (cluster,) = parse_clusters(listed())
         self.assertNotIn(TOKEN, repr(cluster))
@@ -373,7 +442,7 @@ class TestReads(unittest.TestCase):
             return written[0]
 
         with patch.object(kubernetes, "_write_ca", side_effect=write), self.assertRaises(OSError):
-            connector(self.fake, entry(name="one"), entry(name="two"))
+            connector(self.fake, entry(name="one"), entry(name="two", server=OTHER_SERVER))
         self.assertFalse(os.path.exists(written[0]))
 
     def test_a_listing_is_followed_to_its_last_page(self) -> None:

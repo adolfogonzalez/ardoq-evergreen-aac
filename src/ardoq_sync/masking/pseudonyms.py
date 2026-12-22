@@ -73,6 +73,7 @@ from typing import (
     Tuple,
 )
 
+from ardoq_sync.masking.names import is_placeholder
 from ardoq_sync.masking.text_patterns import (
     ACCOUNT_DIGITS,
     ACCOUNT_PATTERN,
@@ -630,9 +631,11 @@ class Pseudonymizer:
 
     def value(self, kind: str, value: Any) -> Any:
         """``value`` as a field of ``kind`` shows it: text, a number, or a list
-        or mapping of either. A boolean and an empty value stay; a mapping
-        keeps its keys."""
+        or mapping of either. A boolean, an empty value and a source's word for
+        having none (``names.PLACEHOLDERS``) stay; a mapping keeps its keys."""
         if kind == KIND_PLAIN or value is None or isinstance(value, bool):
+            return value
+        if isinstance(value, str) and is_placeholder(value):
             return value
         if is_json_array(value):
             return [self.value(kind, item) for item in value]
@@ -646,7 +649,8 @@ class Pseudonymizer:
             return self._cost_text(value)
         if kind.endswith(LIST_SUFFIX):
             single = self._single[kind[: -len(LIST_SUFFIX)]]
-            return ", ".join(single(item) for item in _DELIMITER.split(value.strip()))
+            items = _DELIMITER.split(value.strip())
+            return ", ".join(item if is_placeholder(item) else single(item) for item in items)
         return self._single.get(kind, self.name)(value)
 
     def _number(self, kind: str, value: float) -> float:

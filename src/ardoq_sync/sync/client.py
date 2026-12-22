@@ -172,7 +172,7 @@ class ArdoqTarget(Protocol):
 
     def delete_owned_components(
         self, workspace_id: str, names: Sequence[str], sources: Sequence[str]
-    ) -> None: ...
+    ) -> Dict[str, List[str]]: ...
 
     def rename_calm_components(
         self,
@@ -928,9 +928,13 @@ class ArdoqClient:
 
     def delete_owned_components(
         self, workspace_id: str, names: Sequence[str], sources: Sequence[str]
-    ) -> None:
+    ) -> Dict[str, List[str]]:
         """Deletes, by ID, this environment's components named in ``names`` whose
-        provenance line names one of ``sources``; nothing else is touched."""
+        provenance line names one of ``sources``; nothing else is touched. Returns
+        the names of which such a component is left, as one that holds a component
+        this call leaves, each with this environment's host: each component is
+        judged by itself, so of two that share a name the one that holds nothing
+        that stays is deleted."""
         wanted, owners = set(names), set(sources)
         components = self.fetch_components(workspace_id)
         matched_ids = {
@@ -940,6 +944,7 @@ class ArdoqClient:
             and component.get("name") in wanted
             and owner_of(component.get("description")) in owners
         }
+        asked = set(matched_ids)
         # A matched component that holds one this call leaves is left too, or the
         # delete would take that one with it. Deepest first, each component's own
         # answer is final before its parent's is settled: one pass, where settling
@@ -961,6 +966,12 @@ class ArdoqClient:
         ]
         if operations:
             self.push_batch(operations, workspace_id, deletion_reason="orphan")
+        left = {
+            str(component["name"])
+            for component in components
+            if component.get("_id") and str(component["_id"]) in asked - matched_ids
+        }
+        return {name: [self.host] for name in sorted(left)}
 
     def mark_unread_components(
         self, workspace_id: str, names: Sequence[str], source: str, lines: Mapping[str, str]

@@ -110,20 +110,17 @@ from ardoq_sync.masking.names import (
     Shaped,
     base_names,
     estate_domains,
+    is_placeholder,
     is_public_word,
 )
 from ardoq_sync.masking.policy import EnvironmentMasking
 from ardoq_sync.masking.pseudonyms import (
-    KIND_ID,
     KIND_NAME,
     KIND_PLAIN,
     KIND_TEXT,
     KIND_UNCLASSIFIED,
-    LIST_SUFFIX,
     NAME_DIGITS,
     NAME_PREFIX,
-    Pseudonymizer,
-    split_values,
 )
 from ardoq_sync.models import (
     MAX_QUALIFIED_NAME_LENGTH,
@@ -239,37 +236,16 @@ def _flat_source(description: object) -> Optional[str]:
     return source if found and source else None
 
 
-# The kinds of field whose values are names free text may repeat, each with
-# the kind one value of it has.
-_NAME_KINDS: Mapping[str, str] = {
-    KIND_NAME: KIND_NAME,
-    f"{KIND_NAME}{LIST_SUFFIX}": KIND_NAME,
-    KIND_ID: KIND_ID,
-    f"{KIND_ID}{LIST_SUFFIX}": KIND_ID,
-}
 # A name the tree does not mask, or one a connector wrote with a bracketed
 # part, is looked for in text without that part only where what is left is
 # this long and is no vendor's word: it is not the name of a component.
 _MIN_NAME_LENGTH = 3
 
 
-def _name_values(value: Any, pseudonyms: Pseudonymizer) -> List[str]:
-    """The names one field holds: its text, split where it lists several. A
-    value of any length is one: it is masked in its field, so it is masked
-    wherever its tree's text repeats it. A value the scrub of free text finds
-    by its shape is not: replaced there by it too, it would be shown under
-    two pseudonyms, one of them the other's."""
-    if isinstance(value, str):
-        return [part for part in split_values(value) if not pseudonyms.found_by_shape(part)]
-    if is_json_array(value):
-        return [name for item in value for name in _name_values(item, pseudonyms)]
-    return []
-
-
 def _looked_for(base: str) -> bool:
     """Whether a part of a name that is not itself a component's name is
-    looked for in text."""
-    return len(base) >= _MIN_NAME_LENGTH and not is_public_word(base)
+    looked for in text: not a vendor's word, nor a source's for no value."""
+    return len(base) >= _MIN_NAME_LENGTH and not (is_public_word(base) or is_placeholder(base))
 
 
 def _own_names(node: ResourceNode, by_id: Mapping[str, ResourceNode]) -> List[str]:
@@ -586,13 +562,9 @@ class MaskedEnvironmentClient:
         names: Dict[str, str] = {}
         by_source: Dict[str, Dict[str, str]] = {}
         for node in nodes:
-            for attribute, value in node.extra_fields.items():
-                single = _NAME_KINDS.get(self._classification.attribute_kind(attribute))
-                if single is None:
-                    continue
-                for held in _name_values(value, pseudonyms):
-                    shown_as = names.setdefault(held, str(pseudonyms.value(single, held)))
-                    by_source.setdefault(node.source, {})[held] = shown_as
+            for held, single in self._classification.names_held(node.extra_fields, pseudonyms):
+                shown_as = names.setdefault(held, str(pseudonyms.value(single, held)))
+                by_source.setdefault(node.source, {})[held] = shown_as
         whole = [node for node in nodes if self._kind(node) not in KEPT]
         self._collisions(workspace_id, whole, _NO_NAMES)
         by_id = {node.id: node for node in nodes}
@@ -640,7 +612,11 @@ class MaskedEnvironmentClient:
             shown[node.name] = masked
             for base in base_names(node.name):
                 shown.setdefault(base, self._masked_name(kind, base, in_text, identity=False))
-        return _Tree(within, NamesInText(self._in_text(shown), domains), departed)
+        # A source's word for no value is no name in text, though it be a
+        # component's whole name: masked as that component's name, and inside
+        # the names that hold it, it reads as written in text, as in a field.
+        told = {name: masked for name, masked in shown.items() if not is_placeholder(name)}
+        return _Tree(within, NamesInText(self._in_text(told), domains), departed)
 
     def _note_unmasked(
         self, nodes: Sequence[ResourceNode], components: Sequence[Component], workspace_id: str
@@ -835,8 +811,9 @@ class MaskedEnvironmentClient:
             else {}
         )
         # Its own name first, then the names of the tree, then the names that
-        # left which only its own text still holds.
-        first = {name: masked}
+        # left which only its own text still holds. A name that is, whole, a
+        # source's word for no value is masked as the component's name alone.
+        first = {} if is_placeholder(name) else {name: masked}
         if tree.departed:
             texts = [body, *(text for value in held.values() for text in strings_of(value))]
             for run, shown_as in self._left_names.runs_in(texts, tree.departed).items():
@@ -1357,10 +1334,20 @@ class MaskedEnvironmentClient:
 
     def delete_owned_components(
         self, workspace_id: str, names: Sequence[str], sources: Sequence[str]
-    ) -> None:
-        self._client.delete_owned_components(
-            workspace_id, self.stored_names(names, workspace_id), sources
+    ) -> Dict[str, List[str]]:
+        """Returns, by each of ``names``, where a component held under one of its
+        forms was left here (``ArdoqClient.delete_owned_components``): a name two
+        share a form of is said of both, so neither loses its mark."""
+        forms = self.stored_forms(names, workspace_id)
+        answer: object = self._client.delete_owned_components(
+            workspace_id, sorted(set[str]().union(*forms.values())), sources
         )
+        left: Mapping[str, object] = answer if is_json_object(answer) else {}
+        return {
+            name: sorted({str(p) for f in held if is_json_array(w := left.get(f)) for p in w})
+            for name, held in forms.items()
+            if not held.isdisjoint(left)
+        }
 
     def mark_unread_components(
         self, workspace_id: str, names: Sequence[str], source: str, lines: Mapping[str, str]

@@ -93,6 +93,17 @@ from ardoq_sync.oci_identity_attributes import (
     OCI_IDENTITY_WIDGETS,
     PRODUCT_OCI_IDENTITY,
 )
+from ardoq_sync.openshift_attributes import (
+    OPENSHIFT_BROADCASTS,
+    OPENSHIFT_CLUSTER_MANAGER_GAIN,
+    OPENSHIFT_GAIN,
+    OPENSHIFT_REPORT_PRODUCTS,
+    OPENSHIFT_REPORT_SCOPES,
+    OPENSHIFT_REPORTS,
+    OPENSHIFT_VIEWPOINTS,
+    PRODUCT_CLUSTER_MANAGER,
+    PRODUCT_OPENSHIFT,
+)
 from ardoq_sync.vmware_property_fields import (
     PRODUCT_VMWARE_PLATFORM,
     VMWARE_PLATFORM_BROADCASTS,
@@ -163,6 +174,8 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     NAMES,
     NETWORK,
     MESSAGING,
+    PRODUCT_OPENSHIFT,
+    PRODUCT_CLUSTER_MANAGER,
 )
 
 # Answered by people in Ardoq surveys; the sync never writes them.
@@ -434,6 +447,11 @@ REPORTS: Tuple[Report, ...] = (
     *(Report(*row[:3], (NAMES,), row[3]) for row in entrio.REPORTS),
     # What each cloud's messaging resources feed, take from and lack (ADR 0062).
     *(Report(*row) for row in MESSAGING_REPORT_ROWS),
+    # What OpenShift adds to a cluster, and Azure's own of one it runs (ADR 0063).
+    *(
+        Report(*row, (OPENSHIFT_REPORT_PRODUCTS[row[0]],), OPENSHIFT_REPORT_SCOPES.get(row[0], ()))
+        for row in OPENSHIFT_REPORTS
+    ),
 )
 
 _REPORT_COLUMNS: Dict[str, Tuple[str, ...]] = {report.name: report.columns for report in REPORTS}
@@ -821,6 +839,7 @@ BROADCASTS: Tuple[Broadcast, ...] = (
         "weekly",
     ),
     *(Broadcast(*row) for row in VMWARE_PLATFORM_BROADCASTS),
+    *(Broadcast(*row, (PRODUCT_OPENSHIFT,)) for row in OPENSHIFT_BROADCASTS),
     Broadcast(
         "Risk waiver expiring",
         "UC-09",
@@ -984,6 +1003,7 @@ VIEWPOINTS: Tuple[Viewpoint, ...] = (
     ),
     *(Viewpoint(*row) for row in KUBERNETES_VIEWPOINTS),
     *(Viewpoint(*row, (NAMES,)) for row in entrio.VIEWPOINTS),
+    *(Viewpoint(*row, (PRODUCT_OPENSHIFT,)) for row in OPENSHIFT_VIEWPOINTS),
     # Which workspace's run or state another depends on, and which registry modules
     # each uses (ADR 0043).
     Viewpoint(
@@ -1199,6 +1219,9 @@ _GAINS: Tuple[Tuple[str, str, Tuple[str, ...], Tuple[str, ...], Tuple[str, ...]]
         MESSAGING_USE_CASE_REPORTS,
         MESSAGING_USE_CASE_FIELDS,
     ),
+    # The hosting use case gains what OpenShift adds (ADR 0063).
+    OPENSHIFT_GAIN,
+    OPENSHIFT_CLUSTER_MANAGER_GAIN,
 )
 
 

@@ -180,6 +180,18 @@ class TestARunOfTextThatIsANameThatLeft(unittest.TestCase):
         self.assertEqual(self.found(f"at {apart}", composed), {apart: MASKER.name(composed)})
         self.assertEqual(self.found(f"at {composed}", apart), {composed: MASKER.name(apart)})
 
+    def test_a_word_for_no_value_on_record_is_no_name(self) -> None:
+        # A record written while a source's word for having no value was
+        # gathered as a name holds its digest; the word is still the source's,
+        # in text, however it is capitalised.
+        for word in ("None", "Not reported", "Unknown"):
+            with self.subTest(word=word):
+                text = f"Owner: {word.lower()} recorded; {word}; {word.upper()}"
+                self.assertEqual(self.found(text, word, SERVER), {})
+        self.assertEqual(
+            self.found(f"None but {SERVER}", "None", SERVER), {SERVER: MASKER.name(SERVER)}
+        )
+
     def test_a_name_of_several_words_is_a_run_of_as_many(self) -> None:
         name = "Fake Srv 2"
         self.assertEqual(

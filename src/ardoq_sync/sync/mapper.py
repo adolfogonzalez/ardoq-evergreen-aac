@@ -36,6 +36,12 @@ from ardoq_sync.models import (
     ResourceNode,
     pattern_node_id,
 )
+from ardoq_sync.openshift_attributes import (
+    PLATFORM_FIELD,
+    PLATFORM_PATH_PREFIX,
+    RECORD_KEPT_ATTRIBUTES,
+    RECORD_UNREAD_FIELD,
+)
 from ardoq_sync.setting_parsers import ReferenceType
 from ardoq_sync.sync.field_model import WorkspaceFields
 from ardoq_sync.sync.node_quality import NodeQuality, node_quality
@@ -83,6 +89,8 @@ _EMAIL_PATTERN = re.compile(r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$")
 
 
 CONFORMS_TO_DESCRIPTION = "ConformsTo"
+# The paths of the structured fields: a tag or a label named as one is not it.
+_STRUCTURED_PATHS = (STRUCTURED_PATH_PREFIX, PLATFORM_PATH_PREFIX)
 
 _RISK_HIGH = 3
 _RISK_MEDIUM = 2
@@ -381,14 +389,16 @@ class ArdoqModelMapper:
         Flattens one level of nesting so a registry can address either the nested
         path ('tags.Owner') or the bare leaf key ('Owner'). A leaf named as the
         path of a structured field is not taken as that path: only the field
-        itself supplies it, never a tag or a label of that name.
+        itself supplies it, never a tag or a label of that name. What OpenShift
+        says is addressed by its path alone, so that none of its leaves is taken
+        for another attribute of the same name.
         """
         flat: Dict[str, Any] = {}
         for key, value in extra_fields.items():
             if is_json_object(value):
                 for sub_key, sub_value in value.items():
                     flat[f"{key}.{sub_key}"] = sub_value
-                    if not sub_key.startswith(STRUCTURED_PATH_PREFIX):
+                    if key != PLATFORM_FIELD and not sub_key.startswith(_STRUCTURED_PATHS):
                         flat.setdefault(sub_key, sub_value)
             flat[key] = value
         return flat
@@ -497,6 +507,7 @@ class ArdoqModelMapper:
         flat_extras = cls._flatten_extra_fields(node.extra_fields) if node.extra_fields else {}
         # The posture step's note to the mapper, never a field of the component.
         flat_extras.pop(UNSETTLED_POSTURE_FIELDS, None)
+        flat_extras.pop(RECORD_UNREAD_FIELD, None)
         for name, value in {**cls._c4_fields(node), **cls._architecture_fields(node)}.items():
             flat_extras.setdefault(name, value)
         return flat_extras
@@ -642,16 +653,19 @@ class ArdoqModelMapper:
     def _unsettled_fields(self, node: ResourceNode) -> FrozenSet[str]:
         """The Ardoq fields of the posture attributes the node's posture step could
         not work out this run: the sync has no value for them, not an empty one. A
-        name that is no posture attribute is ignored, so no mark keeps another field."""
+        name that is no posture attribute is ignored, so no mark keeps another field.
+        So are, on a cluster whose record Red Hat's cluster manager did not say
+        this run, the fields that record fills."""
         held: object = node.extra_fields.get(UNSETTLED_POSTURE_FIELDS)
-        if not is_json_array(held):
-            return frozenset()
+        named = [
+            name
+            for name in (held if is_json_array(held) else ())
+            if isinstance(name, str) and name in POSTURE_STEP_ATTRIBUTES
+        ]
+        if node.extra_fields.get(RECORD_UNREAD_FIELD) is True:
+            named.extend(RECORD_KEPT_ATTRIBUTES)
         registry = self.settings.attribute_registry
-        return frozenset(
-            registry[name]
-            for name in held
-            if isinstance(name, str) and name in POSTURE_STEP_ATTRIBUTES and registry.get(name)
-        )
+        return frozenset(registry[name] for name in named if registry.get(name))
 
     def _custom_fields(
         self,

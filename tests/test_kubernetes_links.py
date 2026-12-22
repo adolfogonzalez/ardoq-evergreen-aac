@@ -1764,6 +1764,33 @@ class TestOwnFields(ConfigSandbox):
         self.assertEqual([name for name in hosting["fields"] if "Kubernetes" in name], [])
         self.assertEqual(len(off["viewpoints"]) + 1, len(on["viewpoints"]))
 
+    def test_the_viewpoint_starts_at_what_leads_to_a_workload_on_every_flavour(self) -> None:
+        # Meant for every estate with the product, OpenShift or not: an Ingress
+        # and the Service behind it are what the Kubernetes source pushes of
+        # any cluster (ADR 0036), so the viewpoint asks for no type or
+        # reference a tenant with the Kubernetes workspace lacks.
+        on = build_blueprint(products=(PRODUCT_KUBERNETES,))
+        (viewpoint,) = [
+            entry for entry in on["viewpoints"] if entry["name"] == "Kubernetes Workload to Cloud"
+        ]
+        self.assertEqual(
+            viewpoint["componentTypes"],
+            [
+                "Ingress",
+                "Service Endpoint",
+                "Workload",
+                "Namespace",
+                "Kubernetes Cluster",
+                "Infrastructure CI",
+            ],
+        )
+        self.assertEqual(
+            viewpoint["referenceTypes"], ["contains", "connects", "kubernetesCloudLink"]
+        )
+        plain = requirement_for("kubernetes")
+        self.assertLessEqual({"Ingress", "Service Endpoint"}, set(plain.component_types))
+        self.assertIn("connects", [kind.key for kind in plain.reference_types])
+
 
 class TestRunOrder(ConfigSandbox):
     """The Kubernetes tree is pushed after the providers', so it can say what they

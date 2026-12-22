@@ -134,6 +134,8 @@ _OPTIONAL_TEXT: Tuple[str, ...] = (
     "DATABRICKS_ARDOQ_WORKSPACE_ID",
     "KUBERNETES_CLUSTERS",
     "KUBERNETES_ARDOQ_WORKSPACE_ID",
+    "RED_HAT_CLUSTER_MANAGER_CLIENT_ID",
+    "RED_HAT_CLUSTER_MANAGER_CLIENT_SECRET",
     "IDENTITY_ARDOQ_WORKSPACE_ID",
     "PRODUCT_REFERENCE_PATH",
     "PRODUCT_REFERENCE_ARDOQ_WORKSPACE_ID",
@@ -354,6 +356,10 @@ class EngineSettings:
     # authority of the server's certificate (ADR 0036).
     kubernetes_clusters: Optional[str] = field(default=None, repr=False)
     kubernetes_ardoq_workspace_id: Optional[str] = None
+    # The Red Hat service account that reads Red Hat's cluster manager for the
+    # organisation's clusters of its service on AWS (ADR 0063).
+    red_hat_cluster_manager_client_id: Optional[str] = field(default=None, repr=False)
+    red_hat_cluster_manager_client_secret: Optional[str] = field(default=None, repr=False)
 
     # Microsoft Entra ID read as a source through Microsoft Graph, as the
     # process's own Azure identity (ADR 0047). The base URL is set only for a

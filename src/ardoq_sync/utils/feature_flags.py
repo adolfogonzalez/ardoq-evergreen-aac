@@ -1,7 +1,7 @@
 import itertools
 import logging
 import threading
-from typing import Any, Optional, Protocol
+from typing import Any, Mapping, Optional, Protocol
 
 from ld_openfeature import LaunchDarklyProvider
 from ldclient.config import Config as LDConfig
@@ -111,6 +111,20 @@ FF_FEATURE_GKE_CLUSTER_CONTENTS_EXCLUDED = "feature.gke_cluster_contents_exclude
 FF_FEATURE_ENVIRONMENT_MASKING = "feature.environment_masking.enabled"
 FF_FEATURE_ENVIRONMENT_MASKING_UNMASK_DEV = "feature.environment_masking_unmask_dev.enabled"
 FF_FEATURE_ENVIRONMENT_MASKING_UNMASK_QA = "feature.environment_masking_unmask_qa.enabled"
+# Reads what an OpenShift cluster adds to Kubernetes (its version and updates,
+# operators, machine sets, routes and installed operators) from a cluster the
+# Kubernetes source reads, and what Azure holds of an Azure Red Hat OpenShift
+# cluster (ADR 0063).
+FF_FEATURE_KUBERNETES_OPENSHIFT = "feature.kubernetes_openshift.enabled"
+# Reads the Red Hat OpenShift Service on AWS clusters of an organisation from
+# Red Hat's cluster manager, as a Red Hat service account, onto the clusters of
+# the Kubernetes source. Read only with the flag above also on (ADR 0063).
+FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER = "feature.openshift_cluster_manager.enabled"
+# A flag that does nothing unless another is on too: what it switches on is
+# read, written and wanted only with both.
+FLAG_NEEDS: Mapping[str, str] = {
+    FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER: FF_FEATURE_KUBERNETES_OPENSHIFT,
+}
 # Reads secure boot, virtual TPM, encryption, maintenance mode, host version and
 # vSAN from vCenter's Virtual Infrastructure JSON API (ADR 0053).
 FF_FEATURE_VMWARE_PLATFORM_PROPERTIES = "feature.vmware_platform_properties.enabled"
@@ -162,6 +176,14 @@ class FeatureFlags(Protocol):
     def is_enabled(self, flag_key: str, default: bool = False) -> bool: ...
 
     def close(self) -> None: ...
+
+
+def in_effect(flags: FeatureFlags, flag_key: str) -> bool:
+    """Whether ``flag_key`` is on together with the flag it needs, if any."""
+    needed = FLAG_NEEDS.get(flag_key)
+    return flags.is_enabled(flag_key, default=False) and (
+        needed is None or flags.is_enabled(needed, default=False)
+    )
 
 
 class FeatureFlagClient:

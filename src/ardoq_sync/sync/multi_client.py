@@ -55,6 +55,8 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_CLEAR_UNSOURCED_FIELDS,
     FeatureFlags,
 )
+from ardoq_sync.utils.identity_names import description_key
+from ardoq_sync.utils.json_types import is_json_object
 from ardoq_sync.utils.logging import AuditLogger
 from ardoq_sync.utils.security import is_session, sanitize_for_log, session_like
 from ardoq_sync.utils.timeutils import utc_now
@@ -62,6 +64,8 @@ from ardoq_sync.utils.timeutils import utc_now
 # The most of a source's flat components a drift catch-up deletes at once.
 DRIFT_DELETE_SHARE = 0.20
 SECONDARY_SYNC_ATTEMPTS = 3
+# How many names a line about what an environment had to leave gives.
+MAX_LOGGED_LEFT = 10
 
 
 def label_for(env_id: int) -> str:
@@ -166,6 +170,10 @@ class ArdoqMultiClient:
         self._flat_sent: Dict[int, Set[str]] = {}
         self._statuses: Dict[int, EnvironmentStatus] = {}
         self._status_lock = threading.Lock()
+        # The workspaces and names a catch-up of drift had to leave, by
+        # environment: each holds a component that stays there, so the
+        # environment stays drifted and is caught up again next run.
+        self._left_on_catch_up: Dict[int, Set[Tuple[str, str]]] = {}
         clear_unsourced = flags.is_enabled(FF_FEATURE_CLEAR_UNSOURCED_FIELDS, default=True)
         for env_id in sorted(self.settings.ardoq_environments, reverse=True):
             env_config = self.settings.ardoq_environments[env_id]
@@ -254,12 +262,19 @@ class ArdoqMultiClient:
 
     def drifted_environments(self, full_run: bool) -> List[int]:
         """The environments to record as drifted: those that drifted this run, and the
-        carried ones unless this was a full run that pushed to them without a failure."""
+        carried ones unless this was a full run that pushed to them without a failure
+        and whose catch-up left nothing there."""
         with self._status_lock:
             return sorted(
                 env_id
                 for env_id, status in self._statuses.items()
-                if status.drifted or (status.carried_drift and not (full_run and status.attempted))
+                if status.drifted
+                or (
+                    status.carried_drift
+                    and not (
+                        full_run and status.attempted and not self._left_on_catch_up.get(env_id)
+                    )
+                )
             )
 
     def _record_push(self, env_id: int, succeeded: bool) -> None:
@@ -609,12 +624,13 @@ class ArdoqMultiClient:
         record_success: bool = True,
         as_held: bool = False,
         **kwargs: Any,
-    ) -> None:
+    ) -> Any:
         """Retries a secondary environment, raising a drift alert if it never succeeds.
         Without ``record_success``, a call that succeeds is not recorded as a push.
         ``as_held`` says the arguments name what the environment itself holds,
         read from it, so they go to its client as they are; anything else is
-        the model's and goes through the environment's masking."""
+        the model's and goes through the environment's masking. Returns what
+        the call returned, or None when it never succeeded."""
         label = label_for(env_id)
         client: Any = dict(self._clients)[env_id]
         if not as_held:
@@ -623,10 +639,10 @@ class ArdoqMultiClient:
 
         for attempt in range(SECONDARY_SYNC_ATTEMPTS):
             try:
-                getattr(client, method)(*args, **kwargs)
+                result = getattr(client, method)(*args, **kwargs)
                 if record_success:
                     self._record_push(env_id, succeeded=True)
-                return
+                return result
             except Exception as e:
                 self._log.warning(
                     "DRIFT ALERT: %s sync attempt %d/%d failed: %s",
@@ -645,10 +661,17 @@ class ArdoqMultiClient:
             SECONDARY_SYNC_ATTEMPTS,
         )
         self._record_push(env_id, succeeded=False)
+        return None
 
     def _fan_out(self, method: str, *args: Any, **kwargs: Any) -> Any:
         """Runs the primary environment first, then the secondaries concurrently;
         returns what the primary returned, as the authoritative environment's answer."""
+        return self._fan_out_each(method, *args, **kwargs)[0][1]
+
+    def _fan_out_each(self, method: str, *args: Any, **kwargs: Any) -> List[Tuple[int, Any]]:
+        """Runs the primary environment first, then the secondaries concurrently;
+        returns each environment that was called with what it returned, the
+        primary first, and None for a secondary that never succeeded."""
         primary_env_id, primary_client = self._clients[0]
         primary_label = label_for(primary_env_id)
         # A masked primary takes the model through its masking like any other.
@@ -668,12 +691,12 @@ class ArdoqMultiClient:
 
         secondaries = self._clients[1:]
         if not secondaries:
-            return primary_result
+            return [(primary_env_id, primary_result)]
 
         with self._status_lock:
             active_ids = [env_id for env_id, _ in secondaries if not self._statuses[env_id].drifted]
         if not active_ids:
-            return primary_result
+            return [(primary_env_id, primary_result)]
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(active_ids)) as executor:
             futures = [
@@ -682,7 +705,8 @@ class ArdoqMultiClient:
             ]
             # Secondary failures are logged as drift alerts, never propagated.
             concurrent.futures.wait(futures)
-        return primary_result
+        answers = [future.result() for future in futures]
+        return [(primary_env_id, primary_result), *zip(active_ids, answers, strict=True)]
 
     def push_batch(
         self,
@@ -703,9 +727,18 @@ class ArdoqMultiClient:
 
     def delete_owned_components(
         self, workspace_id: str, names: Sequence[str], sources: Sequence[str]
-    ) -> None:
-        """Deletes the named owned components in every environment, by each one's IDs."""
-        self._fan_out("delete_owned_components", workspace_id, names, sources)
+    ) -> Dict[str, List[str]]:
+        """Deletes the named owned components in every environment, by each one's IDs,
+        and returns the names of which any environment left a component, as each
+        environment's own components decide, with the environments that left it.
+        A secondary that could not be reached says nothing: the catch-up of drift
+        deletes what it missed."""
+        where: Dict[str, Set[str]] = {}
+        calls = self._fan_out_each("delete_owned_components", workspace_id, names, sources)
+        for env_id, answer in calls:
+            for name in _left_names(answer):
+                where.setdefault(name, set()).add(label_for(env_id))
+        return {name: sorted(where[name]) for name in sorted(where)}
 
     def mark_unread_components(
         self, workspace_id: str, names: Sequence[str], source: str, lines: Mapping[str, str]
@@ -761,7 +794,7 @@ class ArdoqMultiClient:
             )
             under_missed = self._under(existing, missed, owners, set(dependants))
             if under_missed:
-                self._sync_secondary(
+                answer = self._sync_secondary(
                     env_id,
                     "delete_owned_components",
                     workspace_id,
@@ -770,7 +803,7 @@ class ArdoqMultiClient:
                     as_held=True,
                 )
             elif missed:
-                self._sync_secondary(
+                answer = self._sync_secondary(
                     env_id, "delete_owned_components", workspace_id, missed, sources, as_held=True
                 )
             else:
@@ -778,6 +811,37 @@ class ArdoqMultiClient:
                     status = self._statuses[env_id]
                     if not status.drifted:
                         self._statuses[env_id] = replace(status, attempted=True)
+                continue
+            left = _left_names(answer)
+            self._note_left_on_catch_up(
+                env_id, workspace_id, left, hidden=_names_a_person(existing, left)
+            )
+
+    def _note_left_on_catch_up(
+        self, env_id: int, workspace_id: str, names: Collection[str], *, hidden: bool
+    ) -> None:
+        """Keeps ``env_id`` drifted for the names its catch-up had to leave in
+        ``workspace_id``, each holding a component that stays there, so that the
+        next run asks again; says so once a run for each name of a workspace, and
+        counts them without naming them when ``hidden`` (ADR 0056)."""
+        with self._status_lock:
+            known = self._left_on_catch_up.setdefault(env_id, set())
+            new = sorted(name for name in set(names) if (workspace_id, name) not in known)
+            known.update((workspace_id, name) for name in new)
+        if not new:
+            return
+        shown = [] if hidden else [sanitize_for_log(name, 120) for name in new[:MAX_LOGGED_LEFT]]
+        more = len(new) - len(shown) if shown else 0
+        self._log.warning(
+            "DRIFT ALERT: %s keeps %d orphan(s) in workspace '%s' that its catch-up could "
+            "not delete, as each holds a component that stays there; it stays drifted and "
+            "is caught up again next run%s%s",
+            label_for(env_id),
+            len(new),
+            sanitize_for_log(workspace_id, 64),
+            f": {', '.join(shown)}" if shown else ".",
+            f" and {more} more" if more else "",
+        )
 
     @staticmethod
     def _under(
@@ -1082,3 +1146,24 @@ class ArdoqMultiClient:
 
     def fetch_metamodel(self, workspace_id: str) -> Dict[str, Any]:
         return self.primary.fetch_metamodel(workspace_id)
+
+
+def _names_a_person(existing: Sequence[Mapping[str, Any]], names: Collection[str]) -> bool:
+    """Whether a component of one of ``names`` carries a person's key: those names
+    are counted, never logged (ADR 0056)."""
+    wanted = set(names)
+    return any(
+        isinstance(comp.get("name"), str)
+        and comp["name"] in wanted
+        and description_key(comp.get("description")) is not None
+        for comp in existing
+    )
+
+
+def _left_names(answer: object) -> List[str]:
+    """The names an answer of ``ArdoqClient.delete_owned_components`` says were
+    left: the keys of a mapping. Any other answer, as None from a secondary
+    that never succeeded, says nothing was left."""
+    if not is_json_object(answer):
+        return []
+    return sorted(answer)

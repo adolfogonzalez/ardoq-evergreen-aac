@@ -533,6 +533,26 @@ class TestTextSentToAMaskedEnvironment(Deployment):
         for real in ("web01", "20.30.40", "vm-gone-fake"):
             self.assertNotIn(real, sent)
 
+    def test_what_the_model_no_longer_names_keeps_a_word_for_no_value_it_is_named(self) -> None:
+        # Named, whole, a source's word for having no value, it is masked as a
+        # name; the word in its description and its text fields is no name.
+        text = "Owner unknown; Unknown since then."
+        present = [
+            account(),
+            instance(
+                "gone", "Unknown", description=text, extra_fields={"business_description": text}
+            ),
+            *(instance(f"v{number}", f"vm-filler-{number:02d}") for number in range(12)),
+        ]
+        marks = self.run_once(None, present, {})
+        marks = self.run_once(None, [node for node in present if node.id != "gone"], marks)
+        self.assertEqual(sorted(marks), ["Unknown"])
+        self.run_once(MASKING_ON, [node for node in present if node.id != "gone"], marks, days=1)
+        self.assertNotIn("Unknown", self.held(DEV))
+        held = self.held(DEV)[MASKER.name("Unknown")]
+        self.assertEqual(first_line(held), text)
+        self.assertEqual(held["customFields"]["Business_Description"], text)
+
 
 class TestNamesToldApart(Deployment):
     def setUp(self) -> None:

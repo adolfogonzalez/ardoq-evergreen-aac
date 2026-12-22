@@ -88,6 +88,11 @@ from ardoq_sync.oci_identity_attributes import (
     OCI_IDENTITY_ATTRIBUTES,
     OCI_IDENTITY_TYPE_NAMES,
 )
+from ardoq_sync.openshift_attributes import (
+    OPENSHIFT_ATTRIBUTE_FIELDS,
+    OPENSHIFT_TYPE_NAMES,
+    PLATFORM_FIELD,
+)
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.sync.field_model import workspace_fields
 from ardoq_sync.sync.gated_defaults import GATED_DEFAULTS, ardoq_settings, withheld_attributes
@@ -101,6 +106,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
     FF_FEATURE_SITE_ROTATION_ATTESTATION,
+    FLAG_NEEDS,
 )
 
 PACKAGE = Path(ardoq_sync.__file__).parent
@@ -502,6 +508,8 @@ class DefaultTypeRegistryTest(unittest.TestCase):
                 # Names only: the module imports nothing of the package.
                 "ardoq_sync.architecture.scorecard_fields",
                 "ardoq_sync.kubernetes_attributes",
+                # What OpenShift adds to a cluster, as data (ADR 0063).
+                "ardoq_sync.openshift_attributes",
                 # Names only; it imports nothing.
                 "ardoq_sync.vmware_property_fields",
                 "ardoq_sync.entrio_attributes",
@@ -537,6 +545,13 @@ class DefaultAttributeRegistryTest(unittest.TestCase):
             self.assertEqual(field, CLUSTER_FIELD)
             self.assertIn(leaf, written, key)
         named |= set(KUBERNETES_ATTRIBUTE_FIELDS)
+        # And so are what OpenShift adds, each a path of its one field (ADR 0063).
+        self.assertIn(PLATFORM_FIELD, written)
+        for key in OPENSHIFT_ATTRIBUTE_FIELDS:
+            field, _, leaf = key.partition(".")
+            self.assertEqual(field, PLATFORM_FIELD)
+            self.assertIn(leaf, written, key)
+        named |= set(OPENSHIFT_ATTRIBUTE_FIELDS)
         self.assertIn("ROTATION_POSTURE", (PACKAGE / "sync/rotation_posture.py").read_text())
         # A synonym is a name an operator's own tags may use for the same thing.
         synonyms = {name for group in ATTRIBUTE_SYNONYMS for name in group}
@@ -788,6 +803,8 @@ class ServiceNowProductsTest(unittest.TestCase):
                 "names",
                 "network",
                 "messaging",
+                "openshift",
+                "openshift_cluster_manager",
             },
         )
         shared: Set[str] = set()
@@ -845,6 +862,7 @@ class ServiceNowProductsTest(unittest.TestCase):
                     "Discovered Software",
                     # The four parts of a messaging service (ADR 0062).
                     *MESSAGING_COMPONENT_TYPES,
+                    *OPENSHIFT_TYPE_NAMES,
                 ]
             ),
         )
@@ -1284,8 +1302,10 @@ class RotationFieldsFollowTheFlagTest(unittest.TestCase):
             with self.subTest(flag=flag):
                 self.assertTrue(attributes)
                 seen.update(attributes)
-                others = {a for other, row in GATED_DEFAULTS if other != flag for a in row}
-                own = set(attributes) - others
+                # A flag another needs switches that one's fields off with its own.
+                group = {flag, *(key for key, needed in FLAG_NEEDS.items() if needed == flag)}
+                others = {a for other, row in GATED_DEFAULTS if other not in group for a in row}
+                own = {a for other, row in GATED_DEFAULTS if other in group for a in row} - others
                 fields = {DEFAULT_ATTRIBUTE_REGISTRY[attribute] for attribute in own}
                 off = ardoq_settings(self.flags(without=flag), full)
                 self.assertEqual(self.owned(full) - self.owned(off), fields & self.owned(full))

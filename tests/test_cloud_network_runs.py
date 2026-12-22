@@ -75,6 +75,20 @@ def refused(operation: str) -> Dict[str, Any]:
     return dict(fixtures.services({operation: fixtures._ClientError("UnauthorizedOperation")}))
 
 
+def every_listing_refused() -> Dict[str, Any]:
+    """Every network service of a region, each refusing every listing."""
+    unauthorized = fixtures._ClientError("UnauthorizedOperation")
+    denied = fixtures._ClientError("AccessDeniedException")
+    return {
+        "ec2": fixtures._Service({}, {name: unauthorized for name in fixtures.EC2_ANSWERS}),
+        "route53": fixtures._Service({}, {name: denied for name in fixtures.ROUTE53_ANSWERS}),
+        "directconnect": fixtures._Service(
+            {}, {"describe_connections": denied, "describe_direct_connect_gateways": denied}
+        ),
+        "network-firewall": fixtures._Service({}, {"list_firewalls": denied}),
+    }
+
+
 def with_peering(state: Optional[str]) -> Dict[str, Any]:
     """Every service as it answers, with the peering of the two VPCs in
     ``state``, or as it was first listed when there is none."""
@@ -310,6 +324,29 @@ class SparingTest(RunsTest):
         self.assertEqual(now["subnet-1"]["_id"], ids["subnet-1"])
         self.assertNotIn(NOT_READ, now["subnet-1"]["description"])
 
+    def test_a_subnet_gone_goes_although_its_region_is_refused_now_and_then(self) -> None:
+        self.run_once({EAST: dict(fixtures.services())}, 0)
+        subnets: Dict[str, Any] = fixtures.EC2_ANSWERS["describe_subnets"]
+        gone = {**fixtures.EC2_ANSWERS, "describe_subnets": {"Subnets": subnets["Subnets"][:1]}}
+        # Listed whole without the second subnet on day 1, then refused every
+        # other day: a refusal spares it and keeps the day its absence began.
+        self.run_once({EAST: dict(fixtures.services(ec2=gone))}, 1)
+        self.assertIn("subnet-2", self.marked())
+        for day in range(2, 9):
+            read = day % 2 == 1
+            self.run_once(
+                {EAST: dict(fixtures.services(ec2=gone)) if read else refused("describe_subnets")},
+                day,
+            )
+            self.assertIn("subnet-2", self.held(), day)
+            self.assertIn("subnet-2", self.marked(), day)
+        # Day 8, its grace period over, was refused; day 9 reads it and takes it.
+        self.run_once({EAST: dict(fixtures.services(ec2=gone))}, 9)
+        self.assertNotIn("subnet-2", self.held())
+        self.assertNotIn("subnet-2", self.marked())
+        self.assertNotIn("subnet-2", self.bronze())
+        self.assertIn("subnet-1", self.held())
+
     def west(self, subnets: Sequence[str]) -> Dict[str, Any]:
         answers: Dict[str, Any] = {name: {} for name in fixtures.EC2_ANSWERS}
         answers["describe_vpcs"] = {"Vpcs": [{"VpcId": "vpc-w", "CidrBlock": "10.70.0.0/16"}]}
@@ -391,6 +428,87 @@ class SparingTest(RunsTest):
             "description": "Made by an architect.",
         }
         self.refused_in_the_east((1, 2, 9, 10))
+
+    def test_an_empty_tree_of_refused_regions_spares_what_they_could_not_list(self) -> None:
+        self.run_once({EAST: dict(fixtures.services()), WEST: dict(fixtures.services())}, 0)
+        first = self.held()
+        instance = {"i-1", "AWS-EC2-Instance"}
+        roots = {f"AWS ({EAST})", f"AWS ({WEST})"}
+        network = set(first) - instance - roots
+        self.assertGreater(len(network), 40)
+        # Cloud Control now lists no resource, and both regions refuse every
+        # network listing: the tree is empty. What could not be listed is
+        # spared and says so; the instance, listed whole and gone, is marked
+        # and goes once its grace period is over.
+        nothing: Dict[str, List[Any]] = {}
+        with patch.object(fixtures.AwsTest, "INVENTORY", nothing):
+            for day in (1, 2, 8, 9, 30):
+                self.run_once({EAST: every_listing_refused(), WEST: every_listing_refused()}, day)
+                now = self.held()
+                self.assertLessEqual(network | roots, set(now), day)
+                self.assertFalse(network & self.marked(), day)
+                for name in network:
+                    self.assertIn(NOT_READ, now[name]["description"], (day, name))
+                self.assertEqual(instance & set(now), set() if day >= 8 else instance, day)
+                self.assertEqual(self.events("aligner.deletion_breaker.tripped"), [], day)
+                # The regions' roots hold what is spared, so none is deleted.
+                self.assertEqual(
+                    {name: now[name]["_id"] for name in roots},
+                    {name: first[name]["_id"] for name in roots},
+                )
+
+    def deleted(self) -> List[int]:
+        """How many orphans the aligner said the last run deleted, and how many
+        components Ardoq said it deleted, in that order."""
+        said = [
+            int(line.split("deleted ", 1)[1].split(" ", 1)[0])
+            for line in self.logged.splitlines()
+            if "ModelAligner" in line and "AWS orphan(s) missing for" in line
+        ]
+        done = self.logged.count('"event": "ardoq.component.deleted"')
+        return [sum(said), done]
+
+    def test_a_root_that_holds_what_is_spared_is_not_said_to_go(self) -> None:
+        self.run_once({EAST: dict(fixtures.services()), WEST: self.west(())}, 0)
+        first = self.held()
+        roots = {f"AWS ({EAST})", f"AWS ({WEST})"}
+        west = {f"AWS ({WEST})", f"AWS-EC2-VPC (AWS ({WEST}))", "vpc-w"}
+        self.assertLessEqual(roots | west, set(first))
+        # The tree is empty and every listing refused: the regions' roots hold
+        # what is spared, so neither is marked nor asked to go, and the run says
+        # it deleted only what Ardoq deleted, the instance listed whole.
+        nothing: Dict[str, List[Any]] = {}
+        with patch.object(fixtures.AwsTest, "INVENTORY", nothing):
+            for day in range(1, 17):
+                before = set(self.held())
+                self.run_once({EAST: every_listing_refused(), WEST: every_listing_refused()}, day)
+                now = self.held()
+                self.assertFalse(roots & self.marked(), day)
+                gone = len(before - set(now))
+                self.assertEqual(self.deleted(), [gone, gone], day)
+                self.assertEqual(gone, 2 if day == 8 else 0, day)
+                self.assertEqual(
+                    {name: now[name]["_id"] for name in roots},
+                    {name: first[name]["_id"] for name in roots},
+                )
+            # The east is read whole again and the west has no network left:
+            # the west's root is marked with what it held, and goes with it
+            # once the grace period is over.
+            answers: Dict[str, Any] = {name: {} for name in fixtures.EC2_ANSWERS}
+            emptied = dict(fixtures.services(ec2=answers))
+            earlier: Set[str] = set()
+            names: Set[str] = set()
+            for day in range(17, 25):
+                earlier = set(self.held())
+                self.run_once({EAST: dict(fixtures.services()), WEST: emptied}, day)
+                names = set(self.held())
+                if day < 24:
+                    self.assertLessEqual(west, self.marked() & names, day)
+                    self.assertEqual(self.deleted(), [0, 0], day)
+            self.assertFalse(west & names)
+            self.assertIn(f"AWS ({EAST})", names)
+            self.assertEqual(self.deleted(), [len(earlier - names)] * 2)
+            self.assertFalse(west & self.marked())
 
     def test_a_last_copy_that_cannot_be_read_spares_every_region(self) -> None:
         both = ("subnet-w1", "subnet-w2")
@@ -523,14 +641,25 @@ class RecordsBehindTest(RunsTest):
 
         self.run_once({EAST: region("vpc-e", ["subnet-e1"]), WEST: region("vpc-w", both)}, 0)
         run(1)
+        marks = copy.deepcopy(self.marks)
         self.assertIn("subnet-w2", self.marked())
         with patch.object(self.memory, "read_source_raw", side_effect=APIError("no warehouse")):
             for day in (2, 9, 10):
                 run(day)
                 self.assertIn("subnet-w2", self.held(), day)
-                self.assertNotIn("subnet-w2", self.marked(), day)
+                # Spared, it keeps the day its absence was found.
+                self.assertEqual(self.marks, marks, day)
                 if day == 2:
                     self.assertIn("it could not be read", self.logged)
+        # The copies those runs wrote hold it as not read, so it is spared
+        # while the east is refused; once every region lists subnets whole it
+        # is judged, long after the grace period since that day, and goes.
+        run(11)
+        self.assertIn("subnet-w2", self.held())
+        self.assertEqual(self.marks, marks)
+        self.run_once({EAST: region("vpc-e", ["subnet-e1"]), WEST: region("vpc-w", both[:1])}, 12)
+        self.assertNotIn("subnet-w2", self.held())
+        self.assertLessEqual({"subnet-w1", "subnet-e1"}, set(self.held()))
 
     def test_a_copy_that_is_not_the_one_the_last_push_left_spares_everything(self) -> None:
         self.run_once(self.both((), ["edge-fw"]), 0)
@@ -789,13 +918,15 @@ class FoundGoneTest(RunsTest):
     def test_one_found_gone_before_a_copy_that_could_not_be_read_still_goes(self) -> None:
         self.first()
         self.run_once(self.gap(["w1"]), 1)
+        marks = copy.deepcopy(self.marks)
         self.assertIn("w2", self.marked())
         with patch.object(self.memory, "read_source_raw", side_effect=APIError("warehouse down")):
             self.run_once(self.gap(["w1"]), 2)
-        self.assertNotIn("w2", self.marked())
+        self.assertEqual(self.marks, marks)
         self.run_once(self.gap(["w1"]), 3)
-        self.assertNotIn("w2", self.marked())
-        self.goes_by(11, 4, 10)
+        self.assertEqual(self.marks, marks)
+        # Its grace period runs from the day it was found gone.
+        self.goes_by(8, 4, 7)
 
     def test_a_record_found_gone_is_not_counted_as_one_kept_as_not_read(self) -> None:
         self.run_once({EAST: region("vpc-e", PAD, []), WEST: region("vpc-w", PAD, ["w1", "w2"])}, 0)
@@ -990,13 +1121,19 @@ class FoundGoneTest(RunsTest):
         self.first()
         self.run_once(self.gap(["w1"]), 1)
         self.assertIn("w2", self.found())
+        marks = copy.deepcopy(self.marks)
         self.disk.pop(TREE_COPY_STATE_KEY)
         self.copies.clear()
         for day in (2, 3, 10, 11):
             self.run_once(self.gap(["w1"]), day)
             self.assertIn("w2", self.held(), day)
-            self.assertNotIn("w2", self.marked(), day)
+            self.assertEqual(self.marks, marks, day)
             self.assertEqual(self.bronze()["w2"], "unknown", day)
+        # Once every region lists firewalls whole it is judged, and its mark
+        # is long past its grace period.
+        self.run_once(self.gap(["w1"], ["e1"]), 12)
+        self.assertNotIn("w2", self.held())
+        self.assertLessEqual({"w1", "e1"}, set(self.held()))
 
 
 class MaskedFoundGoneTest(RunsTest):

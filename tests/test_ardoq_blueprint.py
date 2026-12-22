@@ -124,6 +124,12 @@ from ardoq_sync.identity_attributes import (
 from ardoq_sync.kubernetes_attributes import KUBERNETES_USE_CASE, PRODUCT_KUBERNETES
 from ardoq_sync.messaging.model import MESSAGING_PRODUCT
 from ardoq_sync.oci_identity_attributes import OCI_IDENTITY_REPORT_NAMES, PRODUCT_OCI_IDENTITY
+from ardoq_sync.openshift_attributes import (
+    OPENSHIFT_REPORT_NAMES,
+    PRODUCT_CLUSTER_MANAGER,
+    PRODUCT_OPENSHIFT,
+    ROSA_REPORT,
+)
 from ardoq_sync.setting_parsers import WORKSPACE_ID_SETTINGS, WORKSPACE_SETTING_SOURCES
 from ardoq_sync.sync.field_model import workspace_fields
 from ardoq_sync.sync.mapper import MAPPER_FIELDS, OWNER_EMAIL_FIELD, SURVEY_ANSWER_FIELDS
@@ -299,6 +305,8 @@ class CatalogueTest(unittest.TestCase):
             "ardoq_sync.gcp_identity_attributes",
             "ardoq_sync.oci_identity_attributes",
             "ardoq_sync.kubernetes_attributes",
+            # The OpenShift fields and visuals, from the standard library alone (ADR 0063).
+            "ardoq_sync.openshift_attributes",
             "ardoq_sync.source_descriptors",
             "ardoq_sync.security_findings.catalog",
             "ardoq_sync.sync.field_model",
@@ -866,6 +874,10 @@ class ProductTest(unittest.TestCase):
             entrio_attributes.PRODUCT_NAMES: list(entrio_attributes.REPORT_NAMES),
             # Three reports for each cloud workspace (ADR 0060).
             PRODUCT_NETWORK: [report[0] for report in NETWORK_REPORTS],
+            # What an OpenShift cluster says of itself, and Red Hat's record of
+            # one, each with its own flag (ADR 0063).
+            PRODUCT_OPENSHIFT: [name for name in OPENSHIFT_REPORT_NAMES if name != ROSA_REPORT],
+            PRODUCT_CLUSTER_MANAGER: [ROSA_REPORT],
         }
         added_use_case = {
             entrio_attributes.PRODUCT_NAMES: entrio_attributes.USE_CASE_ID,
@@ -919,9 +931,10 @@ class ProductTest(unittest.TestCase):
                     sorted(listed), sorted([*EXPECTED_REPORT_NAMES, *reports[product]])
                 )
                 entries = {entry["id"]: entry for entry in blueprint["useCases"]}
-                if product == PRODUCT_VMWARE_PLATFORM:
+                if product in (PRODUCT_VMWARE_PLATFORM, PRODUCT_OPENSHIFT, PRODUCT_CLUSTER_MANAGER):
                     # vCenter's platform properties add fields, a report, a viewpoint,
-                    # broadcasts and charts, and no use case.
+                    # broadcasts and charts, and no use case; OpenShift's add theirs
+                    # to the hybrid hosting use case every estate has.
                     self.assertEqual(set(entries), set(USE_CASE_IDS[:14]))
                     continue
                 added = added_use_case.get(product, "UC-15")

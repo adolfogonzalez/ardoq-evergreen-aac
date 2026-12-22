@@ -21,6 +21,7 @@ from _bootstrap_validators import (
     _WORKSPACE_ID,
     ENVIRONMENT_PRIORITIES,
     Check,
+    ParameterError,
     guid,
     https_url,
     id_list,
@@ -252,13 +253,41 @@ MAX_EXPECTED_REPORTS = 100
 # 0052, the data store stamps of ADR 0051, the Kubernetes cloud footing of
 # ADR 0052, vCenter's platform properties of ADR 0053, the AWS IAM source of
 # ADR 0054, the Oracle Cloud identity source of ADR 0056, the name
-# normalisation of ADR 0059, the cloud network model of ADR 0060 and the
-# messaging internals of ADR 0062, as ardoq_sync.default_registries names them.
+# normalisation of ADR 0059, the cloud network model of ADR 0060, the
+# messaging internals of ADR 0062 and what OpenShift adds to a cluster (ADR
+# 0065), as ardoq_sync.default_registries names them.
 _SERVICENOW_PRODUCT = re.compile(
     r"^(ham|sam|vr|rotation|cmdb|business|identity|findings|exposure|scorecard|data|kubernetes"
-    r"|vmware|aws_identity|gcp_identity|oci_identity|names|network|messaging)$"
+    r"|vmware|aws_identity|gcp_identity|oci_identity|names|network|messaging|openshift"
+    r"|openshift_cluster_manager)$"
 )
-MAX_SERVICENOW_PRODUCTS = 19
+MAX_SERVICENOW_PRODUCTS = 21
+_PRODUCTS_TEXT = (
+    "ham, sam, vr, rotation, cmdb, business, identity, findings, exposure, scorecard, "
+    "data, kubernetes, vmware, aws_identity, gcp_identity, oci_identity, names, "
+    "network, messaging, openshift or openshift_cluster_manager"
+)
+# Red Hat's cluster manager is read only where OpenShift is (ADR 0063): the
+# engine reads it, and wants its fields, only with both flags on.
+_PRODUCT_NEEDS = {"openshift_cluster_manager": "openshift"}
+
+
+def readiness_products(value: Any, where: str) -> List[str]:
+    """The products whose flags are on. One that does nothing without another
+    is refused alone: the blueprint would ask Ardoq for fields the engine never
+    writes."""
+    products: List[str] = id_list(_SERVICENOW_PRODUCT, _PRODUCTS_TEXT, MAX_SERVICENOW_PRODUCTS)(
+        value, where
+    )
+    for product, needed in _PRODUCT_NEEDS.items():
+        if product in products and needed not in products:
+            raise ParameterError(
+                f"{where} names {product} without {needed}; {product} is read only "
+                f"with {needed} on, so name both or neither."
+            )
+    return products
+
+
 _WORKSPACE_ID_TEXT = "1-128 letters, digits, '-' or '_'"
 
 # The environment, Azure and Ardoq fields and the registries, in wizard order.
@@ -580,14 +609,9 @@ PLATFORM_FIELDS: Tuple[Field, ...] = (
         ("ardoq", "readiness", "servicenowProducts"),
         "Products whose flags are on: ham, sam, vr, rotation, cmdb, business, identity, findings, "
         "exposure, scorecard, data, kubernetes, vmware, aws_identity, gcp_identity, "
-        "oci_identity, names, network, messaging (comma-separated; blank: none)",
-        id_list(
-            _SERVICENOW_PRODUCT,
-            "ham, sam, vr, rotation, cmdb, business, identity, findings, exposure, scorecard, "
-            "data, kubernetes, vmware, aws_identity, gcp_identity, oci_identity, names, network "
-            "or messaging",
-            MAX_SERVICENOW_PRODUCTS,
-        ),
+        "oci_identity, names, network, messaging, openshift, openshift_cluster_manager "
+        "(comma-separated; blank: none)",
+        readiness_products,
         False,
         kind="list",
     ),

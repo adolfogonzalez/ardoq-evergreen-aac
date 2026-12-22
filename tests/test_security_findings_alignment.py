@@ -118,6 +118,8 @@ class Workspace:
     """An Ardoq workspace that keeps what is pushed, by name, with the provenance
     line the mapper writes, and deletes only what the named owners own."""
 
+    host = "ardoq.test"
+
     def __init__(self) -> None:
         self.components: Dict[str, Dict[str, Any]] = {}
         self.deletes: List[Sequence[str]] = []
@@ -159,14 +161,14 @@ class Workspace:
 
     def delete_owned_components(
         self, workspace_id: str, names: Sequence[str], sources: Sequence[str]
-    ) -> None:
+    ) -> Dict[str, List[str]]:
         self._reach()
         if self.fail_deletes:
             raise RuntimeError("Ardoq said no")
         self.deletes.append(list(names))
         # The client's own rule: a component that holds one the call leaves is left.
         environment: Any = self
-        ArdoqClient.delete_owned_components(environment, workspace_id, names, sources)
+        return ArdoqClient.delete_owned_components(environment, workspace_id, names, sources)
 
     def rename_calm_components(self, *_: Any) -> List[Any]:
         return []
@@ -246,6 +248,27 @@ class TestFindingsThroughTheAligner(unittest.TestCase):
             },
             {"Open"},
         )
+
+    def test_a_closed_finding_that_holds_a_component_that_stays_is_left_and_not_counted(
+        self,
+    ) -> None:
+        self.run_with(stamped(findings()))
+        under = self.ardoq.components["control-0 on bucket-0"]["_id"]
+        self.ardoq.components["note"] = {
+            "_id": "id:note",
+            "name": "note",
+            "parent": under,
+            "description": "A person's note",
+        }
+        with self.assertLogs("ardoq_sync.sync.aligner.ModelAligner", level="INFO") as logs:
+            self.run_with(stamped(findings()[2:]))
+        # Ardoq keeps the finding a person's note hangs under: only the other
+        # one is said to be deleted.
+        self.assertIn(
+            "deleted 1 component(s) their owner no longer reports", "\n".join(logs.output)
+        )
+        self.assertEqual(len(self.ardoq.of_findings()), 19)
+        self.assertIn("control-0 on bucket-0", self.ardoq.of_findings())
 
     def test_every_finding_closing_at_once_trips_no_breaker(self) -> None:
         self.run_with(stamped(findings()))

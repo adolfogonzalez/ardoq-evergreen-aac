@@ -97,6 +97,14 @@ from ardoq_sync.oci_identity_attributes import (
     OCI_IDENTITY_TYPES,
     PRODUCT_OCI_IDENTITY,
 )
+from ardoq_sync.openshift_attributes import (
+    OPENSHIFT_ATTRIBUTE_FIELDS,
+    OPENSHIFT_PRODUCT_FIELDS,
+    OPENSHIFT_TYPE_NAMES,
+    OPENSHIFT_TYPE_REGISTRY,
+    PRODUCT_CLUSTER_MANAGER,
+    PRODUCT_OPENSHIFT,
+)
 from ardoq_sync.vmware_property_fields import PRODUCT_VMWARE_PLATFORM, VMWARE_PROPERTY_FIELDS
 
 INFRASTRUCTURE_CI = "Infrastructure CI"
@@ -274,6 +282,8 @@ _KUBERNETES: Dict[str, str] = {
     },
     "Kubernetes_KubernetesService_2": "Service Endpoint",
     "Kubernetes_KubernetesIngress_2": "Ingress",
+    # What OpenShift adds: a route, and an installed operator (ADR 0063).
+    **OPENSHIFT_TYPE_REGISTRY,
 }
 
 # Microsoft Entra ID: the tenant, each app registration with its service principal,
@@ -632,6 +642,9 @@ SERVICENOW_PRODUCTS: Tuple[str, ...] = (
     PRODUCT_NAMES,
     PRODUCT_NETWORK,
     PRODUCT_MESSAGING,
+    # What OpenShift adds to a cluster, and Red Hat's record of one (ADR 0063).
+    PRODUCT_OPENSHIFT,
+    PRODUCT_CLUSTER_MANAGER,
 )
 
 _HAM_ATTRIBUTES: Dict[str, str] = {
@@ -748,6 +761,10 @@ PRODUCT_ATTRIBUTES: Mapping[str, Tuple[str, ...]] = {
     **{name: (PRODUCT_OCI_IDENTITY,) for name in OCI_IDENTITY_ATTRIBUTE_FIELDS},
     **{name: (PRODUCT_NETWORK,) for name in NETWORK_ATTRIBUTES},
     **{name: (PRODUCT_MESSAGING,) for name in MESSAGING_REGISTRY},
+    **{
+        name: (OPENSHIFT_PRODUCT_FIELDS[field],)
+        for name, field in OPENSHIFT_ATTRIBUTE_FIELDS.items()
+    },
 }
 # The component types only a product's records take.
 PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
@@ -771,6 +788,8 @@ PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
     PRODUCT_NAMES: NAME_TYPE_NAMES,
     PRODUCT_NETWORK: NETWORK_COMPONENT_TYPES,
     PRODUCT_MESSAGING: MESSAGING_COMPONENT_TYPES,
+    PRODUCT_OPENSHIFT: OPENSHIFT_TYPE_NAMES,
+    PRODUCT_CLUSTER_MANAGER: (),
 }
 # The attributes only one source carries, where that source is switched on as a
 # product: with it off, no workspace needs their fields.
@@ -898,6 +917,7 @@ DEFAULT_ATTRIBUTE_REGISTRY: Dict[str, str] = {
     **NETWORK_FIELDS,
     **SCORECARD_ATTRIBUTES,
     **KUBERNETES_ATTRIBUTE_FIELDS,
+    **OPENSHIFT_ATTRIBUTE_FIELDS,
     **VMWARE_PROPERTY_FIELDS,
     **ENTRIO_ATTRIBUTE_FIELDS,
     **MESSAGING_REGISTRY,

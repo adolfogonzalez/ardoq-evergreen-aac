@@ -20,6 +20,7 @@ from _fakewarehouse import StatefulWarehouse, flat_relation_name, for_duckdb
 from sqlglot import exp
 
 from ardoq_sync.canonical import survivorship as task4
+from ardoq_sync.masking.names import is_placeholder
 from ardoq_sync.masking.pseudonyms import KIND_ID, NAME_DIGITS, NAME_PREFIX, Pseudonymizer
 from ardoq_sync.masking.text_patterns import (
     HIDDEN_PART,
@@ -71,16 +72,22 @@ def masked_ip(pseudonyms: Pseudonymizer, value: str) -> str:
     return scrubbed(value)
 
 
+def _kept(function: Callable[[str], str]) -> Callable[[str], str]:
+    """``function`` for any value but a source's word for having none, which
+    every SQL masking function returns as it is."""
+    return lambda value: value if is_placeholder(value) else function(value)
+
+
 def masking_functions(pseudonyms: Pseudonymizer) -> Dict[str, Callable[[str], str]]:
     """What each SQL masking function returns for a value that is neither null
     nor empty, by the function's name after ``FUNCTION_PREFIX``, for the key
     ``pseudonyms`` holds."""
     return {
-        "name": pseudonyms.name,
-        "email": pseudonyms.email,
-        "id": lambda value: masked_id(pseudonyms, value),
-        "text": scrubbed,
-        "ip": lambda value: masked_ip(pseudonyms, value),
+        "name": _kept(pseudonyms.name),
+        "email": _kept(pseudonyms.email),
+        "id": _kept(lambda value: masked_id(pseudonyms, value)),
+        "text": _kept(scrubbed),
+        "ip": _kept(lambda value: masked_ip(pseudonyms, value)),
     }
 
 

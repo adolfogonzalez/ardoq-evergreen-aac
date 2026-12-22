@@ -240,6 +240,8 @@ class TestReadinessParameters(BootstrapCase):
                     "names",
                     "network",
                     "messaging",
+                    "openshift",
+                    "openshift_cluster_manager",
                     "ham",
                 ]
             },
@@ -251,13 +253,30 @@ class TestReadinessParameters(BootstrapCase):
 
     def test_every_product_may_be_named_at_once_and_no_more(self) -> None:
         everything = list(SERVICENOW_PRODUCTS)
-        self.assertEqual(len(everything), 19)
+        self.assertEqual(len(everything), 21)
         self.assertEqual(fields_script.MAX_SERVICENOW_PRODUCTS, len(everything))
         parameters = self.validated(with_readiness(servicenowProducts=everything))
         self.assertEqual(blueprint_script.servicenow_products(parameters), SERVICENOW_PRODUCTS)
         with self.assertRaises(bootstrap.ParameterError) as refused:
             self.validated(with_readiness(servicenowProducts=[*everything, everything[0]]))
-        self.assertIn("at most 19 items", str(refused.exception))
+        self.assertIn("at most 21 items", str(refused.exception))
+
+    def test_the_cluster_manager_is_named_only_with_openshift(self) -> None:
+        # The engine reads Red Hat's cluster manager only with OpenShift read:
+        # alone, the blueprint would ask Ardoq for fields nothing writes.
+        with self.assertRaises(bootstrap.ParameterError) as refused:
+            self.validated(
+                with_readiness(servicenowProducts=["kubernetes", "openshift_cluster_manager"])
+            )
+        said = str(refused.exception)
+        self.assertIn("openshift_cluster_manager without openshift", said)
+        self.assertIn("name both or neither", said)
+        for products in (["openshift"], ["openshift_cluster_manager", "openshift"]):
+            with self.subTest(products=products):
+                parameters = self.validated(with_readiness(servicenowProducts=products))
+                self.assertEqual(
+                    set(blueprint_script.servicenow_products(parameters)), set(products)
+                )
 
     def test_the_parameter_file_names_override_the_blueprint(self) -> None:
         parameters = self.validated(with_readiness(workspaceNames={"aws": "Amazon"}))

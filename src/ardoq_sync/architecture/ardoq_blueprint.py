@@ -124,6 +124,12 @@ from ardoq_sync.oci_identity_attributes import (
     RESOURCE_LINK_NAME,
 )
 from ardoq_sync.oci_identity_attributes import SOURCE as OCI_IDENTITY_SOURCE
+from ardoq_sync.openshift_attributes import (
+    OPENSHIFT_AZURE_ATTRIBUTES,
+    OPENSHIFT_FIELD_COMPONENT_TYPES,
+    OPENSHIFT_FIELD_TYPES,
+    OPENSHIFT_KUBERNETES_ATTRIBUTES,
+)
 from ardoq_sync.source_descriptors import (
     DEFAULT_WORKSPACE_ROLES as DESCRIBED_DEFAULT_WORKSPACE_ROLES,
 )
@@ -505,6 +511,9 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
     (("Kubernetes",), KUBERNETES_CLUSTER_ATTRIBUTES),
     # What a cloud's messaging resources are, feed and take from (ADR 0062).
     *MESSAGING_ATTRIBUTE_SOURCES,
+    # What OpenShift adds to a cluster, and what Azure holds of one it runs (ADR 0063).
+    (("Kubernetes",), OPENSHIFT_KUBERNETES_ATTRIBUTES),
+    (("Azure",), OPENSHIFT_AZURE_ATTRIBUTES),
     (
         (*_ARCHITECTURE, *_SERVICENOW),
         (
@@ -543,6 +552,8 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
                 *KUBERNETES_CLUSTER_ATTRIBUTES,
                 *VMWARE_PROPERTY_ATTRIBUTES,
                 *MESSAGING_ATTRIBUTES,
+                *OPENSHIFT_KUBERNETES_ATTRIBUTES,
+                *OPENSHIFT_AZURE_ATTRIBUTES,
             )
             and owners != (PRODUCT_DATA,)
         ),
@@ -567,6 +578,11 @@ _DERIVED_FIELD_SOURCES: Mapping[str, Tuple[str, ...]] = {
 
 FIELD_TYPES: Tuple[str, ...] = ("Text", "Number", "Date", "List", "Checkbox", "Email")
 # The Ardoq field type to create a field with; a field not listed is Text.
+# The fields only some of a source's component types carry (ADR 0052, ADR 0063).
+_FIELD_COMPONENT_TYPES: Mapping[str, Tuple[str, ...]] = {
+    **KUBERNETES_FIELD_COMPONENT_TYPES,
+    **OPENSHIFT_FIELD_COMPONENT_TYPES,
+}
 _FIELD_TYPE: Mapping[str, str] = {
     AUDIENCE_FIELD: "Email",
     "Inherent_Risk_Score": "Number",
@@ -598,6 +614,7 @@ _FIELD_TYPE: Mapping[str, str] = {
     **VMWARE_PROPERTY_FIELD_TYPES,
     "Cloud_Link_Status": "List",
     **KUBERNETES_FIELD_TYPES,
+    **OPENSHIFT_FIELD_TYPES,
     **ENTRA_FIELD_TYPES,
     **AWS_IAM_FIELD_TYPES,
     **GCP_IDENTITY_FIELD_TYPES,
@@ -712,8 +729,12 @@ def field_sources() -> Dict[str, Tuple[str, ...]]:
 def source_component_types(source: str, products: Sequence[str] = ()) -> Tuple[str, ...]:
     """The default component type names of one source's nodes, without those only
     a ServiceNow product that is not in ``products`` adds."""
+    return _source_types(source, _gated_names(products)[0])
+
+
+def _source_types(source: str, gated: FrozenSet[str]) -> Tuple[str, ...]:
+    """The default component type names of one source's nodes but ``gated``."""
     prefix = f"{source}_"
-    gated = _gated_names(products)[0]
     return tuple(
         sorted(
             {
@@ -779,17 +800,22 @@ def _role_requirement(
     role: WorkspaceRole,
     by_field: Mapping[str, Tuple[str, ...]],
     threat_intel: bool,
-    products: Sequence[str] = (),
+    products: Sequence[str],
+    gated: Tuple[FrozenSet[str], FrozenSet[str]],
 ) -> WorkspaceRequirement:
+    """What ``role`` needs, with ``gated`` the types and fields of the products
+    that are off (``_gated_names``), worked out once for every role."""
     sources = tuple(
         source
         for source in role.sources
         if (threat_intel or source != _INTEL_SOURCE) and _brought(PRODUCT_SOURCES, source, products)
     )
+    # Each source's types once, not once for every field it carries.
+    source_types = {source: _source_types(source, gated[0]) for source in sources}
     types: Set[str] = set()
-    for source in sources:
-        types.update(source_component_types(source, products))
-    gated_fields = _gated_names(products)[1]
+    for held in source_types.values():
+        types.update(held)
+    gated_fields = gated[1]
     fields: List[FieldRequirement] = []
     for name in sorted(by_field):
         carried_by = [source for source in by_field[name] if source in sources]
@@ -799,10 +825,10 @@ def _role_requirement(
             continue
         on_types: Set[str] = set()
         for source in carried_by:
-            on_types.update(source_component_types(source, products))
+            on_types.update(source_types[source])
         # A field only some of a source's types carry is needed on those alone.
-        if name in KUBERNETES_FIELD_COMPONENT_TYPES:
-            on_types.intersection_update(KUBERNETES_FIELD_COMPONENT_TYPES[name])
+        if name in _FIELD_COMPONENT_TYPES:
+            on_types.intersection_update(_FIELD_COMPONENT_TYPES[name])
         if not on_types:
             # Every type that would carry it belongs to a product that is off.
             continue
@@ -839,7 +865,8 @@ def workspace_requirements(
     the ServiceNow products that are switched on (ADR 0032): the types and fields
     only another product's records carry are not needed."""
     by_field = field_sources()
-    return tuple(_role_requirement(role, by_field, threat_intel, products) for role in ROLES)
+    gated = _gated_names(products)
+    return tuple(_role_requirement(role, by_field, threat_intel, products, gated) for role in ROLES)
 
 
 def requirement_for(role: str, products: Sequence[str] = ()) -> WorkspaceRequirement:
@@ -1105,6 +1132,8 @@ def _scope_text(report: Mapping[str, Any]) -> str:
     if not scope:
         return ""
     field, operator, value = scope
+    if not value:
+        return f"; only where `{field}` {operator}"
     return f"; only where `{field}` {operator} `{value}`"
 
 

@@ -16,9 +16,13 @@ import unicodedata
 import unittest
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple, Union
+from unittest.mock import patch
 
-from ardoq_sync.masking import public_domains, text_patterns
+import duckdb
+
+from ardoq_sync.masking import public_domains, text_patterns, views
 from ardoq_sync.masking.classification import load_classification, parse_classification
+from ardoq_sync.masking.names import PLACEHOLDER_WORDS, PLACEHOLDERS
 from ardoq_sync.masking.pseudonyms import Pseudonymizer
 from ardoq_sync.masking.views import (
     FUNCTION_PREFIX,
@@ -680,9 +684,63 @@ class TestFunctions(unittest.TestCase):
                 expected = shown if engine.shown_in_part(value) else "keyed"
                 self.assertEqual(in_sql(value), expected)
 
-    def test_an_empty_value_stays_empty(self) -> None:
+    def test_an_empty_value_and_a_word_for_no_value_stay_as_they_are(self) -> None:
+        # As the engine keeps a source's word for having no value
+        # (``names.PLACEHOLDERS``), whatever the capitals of its letters A
+        # to Z: both fold those alone, so they agree on every other letter.
+        words = ", ".join(f"'{word}'" for word in sorted(PLACEHOLDER_WORDS))
+        folded = "translate(v, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')"
         for statement in MASKING.function_statements("arch", "gold")[1:6]:
-            self.assertIn("CASE WHEN v IS NULL OR v = '' THEN v", statement)
+            self.assertIn(
+                f"CASE WHEN v IS NULL OR v = '' OR {folded} IN ({words}) THEN v", statement
+            )
+        self.assertEqual(PLACEHOLDER_WORDS, {word.lower() for word in PLACEHOLDERS})
+        self.assertTrue(all(word.isascii() for word in PLACEHOLDERS))
+        engine = Pseudonymizer(bytes.fromhex("11" * 32))
+        for kind in ("name", "email", "id", "ip", "text", "cost", "name_list"):
+            for word in (*PLACEHOLDERS, "NOT REPORTED", "none"):
+                with self.subTest(kind=kind, word=word):
+                    self.assertEqual(engine.value(kind, word), word)
+
+    def test_the_sql_keeps_the_words_the_engine_keeps_and_no_other(self) -> None:
+        # The condition of the functions, run on DuckDB, beside the engine: a
+        # word with anything around it, or with a letter beyond ASCII that a
+        # fold of Unicode would make one of A to Z, is a value like another.
+        statement = MASKING.function_statements("arch", "gold")[1]
+        condition = re.search(r"CASE WHEN (.+?) THEN v", statement)
+        assert condition is not None
+        engine = Pseudonymizer(bytes.fromhex("11" * 32))
+        database = duckdb.connect()
+        kept = (*PLACEHOLDERS, "NOT REPORTED", "none", "nOT kNOWN", "", None)
+        masked = (
+            " None",
+            "None\n",
+            "None ",
+            "Not  set",
+            "Not appl\u0130cable",
+            "Un\u212anown",
+            "\u0130",
+            "Nones",
+        )
+        for value in (*kept, *masked):
+            with self.subTest(value=value):
+                # The condition is the package's own SQL, and the value a parameter.
+                row = database.execute(
+                    f"SELECT {condition.group(1)} FROM (SELECT CAST(? AS VARCHAR) AS v)",  # noqa: S608
+                    [value],
+                ).fetchone()
+                assert row is not None
+                self.assertEqual(row[0], value in kept)
+                if value:
+                    self.assertEqual(engine.value("name", value) == value, value in kept)
+
+    def test_the_fingerprint_follows_the_functions_that_mask(self) -> None:
+        # A view whose functions now mask otherwise is rebuilt, and its rows
+        # with it, though neither its columns nor its secret changed.
+        with patch(f"{views.__name__}.PLACEHOLDER_WORDS", frozenset({"n/a"})):
+            changed = MASKING.fingerprint()
+        self.assertNotEqual(changed, MASKING.fingerprint())
+        self.assertEqual(len(changed), len(MASKING.fingerprint()))
 
     def test_a_catalog_or_schema_that_is_no_plain_name_is_refused(self) -> None:
         for catalog, schema in (("arch`", "gold"), ("arch", "gold; DROP"), ("", "gold")):
