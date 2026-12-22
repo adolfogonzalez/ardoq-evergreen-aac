@@ -295,6 +295,18 @@ class TestTokenRenewal(ServiceNowCase):
             snow.read_table("cmdb_ci_business_app", ("sys_id",))
         self.assertEqual(http.post.call_count, 2)
 
+    def test_a_lifetime_that_is_no_number_is_no_lifetime(self) -> None:
+        # ``str.isdigit`` is true of the first two; ``int`` raised on the first,
+        # and on a text of several thousand digits.
+        for lifetime in ("\u00b2", "18\u0663", "soon", "", "9" * 5_000, None, True):
+            with self.subTest(lifetime=repr(lifetime)[:12]):
+                snow, http = self.connector(
+                    FakeResponse(payload={"access_token": "first", "expires_in": lifetime})
+                )
+                snow._authenticate()
+                self.assertIsNone(snow._token_renew_at)
+                self.assertEqual(http.headers["Authorization"], "Bearer first")
+
     def test_basic_auth_is_never_renewed(self) -> None:
         http = session()
         http.get.side_effect = None

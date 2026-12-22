@@ -25,7 +25,6 @@ from ardoq_sync.utils.json_types import is_json_array, is_mapping
 Leaves = Dict[str, Any]
 
 _SUBNET_TYPE = "microsoft.network/virtualnetworks/subnets"
-_SUBNET_MARK = "/subnets/"
 # A user-defined route may name a virtual network gateway only of type VPN.
 _HOPS: Mapping[str, str] = {
     "internet": names.GATEWAY_INTERNET,

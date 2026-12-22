@@ -158,6 +158,7 @@ from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
 from ardoq_sync.utils.exceptions import IntegrationError, ValidationError
 from ardoq_sync.utils.logging import AuditLogger
+from ardoq_sync.utils.numbers import required_number
 from ardoq_sync.utils.registry_validator import MATCH_REGISTRY, RegistryValidator
 from ardoq_sync.utils.security import sanitize_for_log
 from ardoq_sync.utils.timeutils import utc_now
@@ -645,7 +646,7 @@ class IdentityResolver:
         names = self._names(tables)
         params = {**names, "run_id": run_id}
         candidates = [
-            Candidate(str(a), str(b), str(rule), float(score))
+            Candidate(str(a), str(b), str(rule), required_number(score, "a candidate's score"))
             for a, b, rule, score in self._paged(
                 CANDIDATE_PAGE, params, 3, MAX_PENDING_CANDIDATES, "pending candidates"
             )

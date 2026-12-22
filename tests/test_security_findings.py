@@ -1088,6 +1088,12 @@ class _Hub:
         self.closed = True
 
 
+def hub_records(clients: Any, mapping: Any) -> List[object]:
+    """The open findings of each region ``clients`` holds a hub for, read as the
+    AWS connector reads them."""
+    return readers.AwsHubs(clients).records(mapping)
+
+
 class TestAwsRead(unittest.TestCase):
     def setUp(self):
         self.mapping = mappings().providers["aws"]
@@ -1095,7 +1101,7 @@ class TestAwsRead(unittest.TestCase):
     def test_each_region_s_open_findings_are_read_page_by_page(self):
         ohio = _Hub([{"Findings": [aws_finding()], "NextToken": "t1"}, {"Findings": []}])
         oregon = _Hub([{"Findings": [aws_finding(Id="f-2")]}])
-        records = readers.aws_records({"us-east-2": ohio, "us-west-2": oregon}, self.mapping)
+        records = hub_records({"us-east-2": ohio, "us-west-2": oregon}, self.mapping)
         self.assertEqual(len(records), 2)
         self.assertEqual(ohio.calls[0], {"Filters": readers.AWS_FILTERS, "MaxResults": 100})
         self.assertEqual(ohio.calls[1]["NextToken"], "t1")
@@ -1112,7 +1118,7 @@ class TestAwsRead(unittest.TestCase):
                 {"Id": "arn:aws:s3:::other", "Tags": {"owner": "someone"}},
             ],
         )
-        (kept,) = readers.aws_records({"r": _Hub([{"Findings": [raw]}])}, self.mapping)
+        (kept,) = hub_records({"r": _Hub([{"Findings": [raw]}])}, self.mapping)
         self.assertEqual(
             kept,
             {
@@ -1166,7 +1172,7 @@ class TestAwsRead(unittest.TestCase):
                 return answer
 
         hub = Paged(20_001)
-        records = readers.aws_records({"us-east-1": hub}, self.mapping)
+        records = hub_records({"us-east-1": hub}, self.mapping)
         self.assertEqual((len(records), hub.calls), (20_001, 201))
         self.assertEqual(records[0], {"Id": "0"})
         self.assertEqual(readers.AWS_MAX_PAGES * readers.AWS_PAGE_SIZE, 200_000)
@@ -1185,7 +1191,7 @@ class TestAwsRead(unittest.TestCase):
             {"r": _Hub(endless)},
         ):
             with self.subTest(clients=str(clients)[:40]), self.assertRaises(FindingsUnavailable):
-                readers.aws_records(clients, self.mapping)
+                hub_records(clients, self.mapping)
 
 
 class _Credentials:
@@ -1521,7 +1527,7 @@ class TestNotEnabledOrNotAnswered(WithoutCloudSdks):
         )
         for code in sorted(readers.AWS_NOT_ENABLED):
             with self.subTest(code=code):
-                self.steady(partial(readers.aws_records, {"r": _Hub([_AwsError(code)])}, mapping))
+                self.steady(partial(hub_records, {"r": _Hub([_AwsError(code)])}, mapping))
 
     def test_aws_that_does_not_answer_is_a_failed_read(self):
         mapping = self.mappings["aws"]
@@ -1549,11 +1555,11 @@ class TestNotEnabledOrNotAnswered(WithoutCloudSdks):
             {"Findings": "none"},
         ):
             with self.subTest(answer=str(answer)[:50]):
-                self.failed(partial(readers.aws_records, {"r": _Hub([answer])}, mapping))
-        self.failed(lambda: readers.aws_records({}, mapping))
+                self.failed(partial(hub_records, {"r": _Hub([answer])}, mapping))
+        self.failed(lambda: hub_records({}, mapping))
         bare = _AwsError("AccessDeniedException")
         del bare.response["ResponseMetadata"]
-        self.failed(partial(readers.aws_records, {"r": _Hub([bare])}, mapping))
+        self.failed(partial(hub_records, {"r": _Hub([bare])}, mapping))
 
     def test_an_aws_region_without_the_hub_leaves_the_other_regions_read(self):
         mapping = self.mappings["aws"]
@@ -1584,7 +1590,7 @@ class TestNotEnabledOrNotAnswered(WithoutCloudSdks):
             }
             with self.subTest(order=order):
                 clients = {name: hubs[name] for name in order}
-                self.failed(partial(readers.aws_records, clients, mapping))
+                self.failed(partial(hub_records, clients, mapping))
 
     def _google(self, answers: List[Any]) -> List[object]:
         return readers.gcp_records(_Credentials(), "p-1", self.mappings["gcp"], _Http(answers))

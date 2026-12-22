@@ -48,6 +48,7 @@ from ardoq_sync.utils.feature_flags import (
 )
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.logging import AuditLogger
+from ardoq_sync.utils.numbers import ascii_int
 
 PRIORITY_DEV = 1
 PRIORITY_QA = 2
@@ -196,9 +197,11 @@ def recorded_states(previous: object) -> Dict[int, str]:
     if not is_json_object(previous):
         return {}
     return {
-        int(key): value
+        priority: value
         for key, value in previous.items()
-        if key.isascii() and key.isdigit() and isinstance(value, str) and value in HELD_STATES
+        if (priority := ascii_int(key)) is not None
+        and isinstance(value, str)
+        and value in HELD_STATES
     }
 
 
@@ -231,14 +234,15 @@ def recorded_flat_sent(previous: object, states: Mapping[int, str]) -> Dict[int,
         return {}
     sent: Dict[int, Set[str]] = {}
     for key, entry in held.items():
-        if not (key.isascii() and key.isdigit() and is_json_object(entry)):
+        priority = ascii_int(key)
+        if priority is None or not is_json_object(entry):
             continue
         sources: object = entry.get(_FLAT_SENT_SOURCES)
-        if entry.get(_FLAT_SENT_STATE) != states.get(int(key)) or not is_json_array(sources):
+        if entry.get(_FLAT_SENT_STATE) != states.get(priority) or not is_json_array(sources):
             continue
         found = {item for item in sources if isinstance(item, str) and item}
         if found:
-            sent[int(key)] = found
+            sent[priority] = found
     return sent
 
 

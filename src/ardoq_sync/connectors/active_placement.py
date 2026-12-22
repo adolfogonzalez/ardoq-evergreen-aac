@@ -235,7 +235,7 @@ GCP_PATHS: Tuple[Path, ...] = (
 _GCP_STOPPED = frozenset({"terminated", "stopped", "suspended", "disabled"})
 _GCP_ACTIVE = frozenset({"running", "runnable", "ready", "active"})
 _GCP_REPLICA_TYPES = frozenset({"read_replica_instance", "read_pool_instance"})
-_GCP_ZONE = re.compile(r"[a-z]+(-[a-z]+)*\d+-[a-z]")
+_GCP_ZONE = re.compile(r"[a-z]+(-[a-z]+)*[0-9]+-[a-z]")
 
 
 def _last_segment(value: object) -> str:

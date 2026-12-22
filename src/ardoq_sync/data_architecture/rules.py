@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.utils.numbers import is_ascii_digits
 
 SCHEMA_VERSION = 1
 RULES_FILE = Path(__file__).resolve().parent / "rules.json"
@@ -63,7 +64,7 @@ def _matches(pattern: str, value: str, zones: bool) -> bool:
     # A zone is its region and a letter, or its region, a hyphen and a letter.
     # A region named without a number (``us``, ``eastus``) has no zone names, so
     # ``users`` and ``eastusstage`` are not in it.
-    if not zones or not pattern[-1].isdigit() or not value.startswith(pattern):
+    if not zones or not is_ascii_digits(pattern[-1]) or not value.startswith(pattern):
         return False
     return _ZONE_SUFFIX.fullmatch(value[len(pattern) :]) is not None
 

@@ -60,7 +60,7 @@ MAX_TABLE_ROWS = 10000
 
 _FRONTMATTER_KEY_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
 _TABLE_SEPARATOR_PATTERN = re.compile(r"^:?-+:?$")
-_DECISION_FILE_PATTERN = re.compile(r"^(\d{4})-[A-Za-z0-9._-]+\.md$")
+_DECISION_FILE_PATTERN = re.compile(r"^([0-9]{4})-[A-Za-z0-9._-]+\.md$")
 # A team, a person or an e-mail address.
 _CATALOG_OWNER_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._@+/-]{0,99}$")
 

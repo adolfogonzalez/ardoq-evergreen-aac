@@ -1,8 +1,9 @@
 # Adding a Source
 
 A source is a system the sync reads: a cloud, a CMDB, a repository host. This
-page is the whole list of what a new one needs, in the order to do it. It was
-written for a developer who has not added one before.
+page lists the steps every new one takes, in the order to do them, and then
+what a source needs besides when it brings a feature flag and fields of its
+own. It was written for a developer who has not added one before.
 
 Every source and every Ardoq workspace is described once, in
 `src/ardoq_sync/source_descriptors.py` (ADR 0040). The lists the rest of the
@@ -58,6 +59,18 @@ pytest tests/test_source_descriptors.py
    connector has been run against a live system.
 8. **Document it.** Add its row to `docs/ardoq_sync_capabilities.md` and an
    entry to `CHANGELOG.md`.
+
+## A feature behind a flag of its own
+
+A source, or a part of one, that writes fields only while a feature flag is on
+names that flag in these places as well. They are kept by hand today:
+
+| What | Where |
+| --- | --- |
+| The flag, off by default | `src/ardoq_sync/utils/feature_flags.py`; when it does nothing unless another flag is on too, also a row of `FLAG_NEEDS` there |
+| The attributes only that flag writes, so the sync leaves them alone while it is off | One row of `GATED_DEFAULTS` in `src/ardoq_sync/sync/gated_defaults.py` |
+| The product: the fields and types Ardoq is asked for while the flag is on | `PRODUCT_ATTRIBUTES` and `PRODUCT_TYPE_KEYS` in `src/ardoq_sync/default_registries.py`, and its flag in `PRODUCT_FLAGS` in `src/ardoq_sync/sync/ardoq_readiness.py` |
+| The product's name, for a bootstrap that runs without the package | The pattern and the count beside it in `scripts/_bootstrap_fields.py` |
 
 ## A source without a connector: the mapping file
 

@@ -23,6 +23,7 @@ import requests
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.utils.numbers import ascii_int
 from ardoq_sync.utils.security import quote_path_segment, sanitize_for_log
 
 HTTP_TIMEOUT = 60
@@ -73,9 +74,15 @@ def version_of(text: object) -> Optional[Version]:
     if not isinstance(text, str) or not text or "-" in text or "+" in text:
         return None
     parts = text.strip().lstrip("v").split(".")
-    if not 1 <= len(parts) <= 4 or not all(part.isdigit() for part in parts):
+    if not 1 <= len(parts) <= 4:
         return None
-    return tuple(int(part) for part in parts)
+    numbers: List[int] = []
+    for part in parts:
+        number = ascii_int(part)
+        if number is None:
+            return None
+        numbers.append(number)
+    return tuple(numbers)
 
 
 def used(listed: object) -> List[Tuple[str, str]]:

@@ -68,6 +68,7 @@ from ardoq_sync.setting_parsers import ReferenceType
 from ardoq_sync.utils.bounded_lists import ended, left_out, without_more
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.utils.numbers import ascii_int, is_ascii_digits
 from ardoq_sync.utils.security import sanitize_for_log, send_repeated, validate_url
 
 logger = logging.getLogger(__name__)
@@ -185,9 +186,9 @@ class _NotRead(Exception):
 
 def _order(value: str) -> Tuple[int, int, str]:
     """Ports by number, then names by their letters. A name is one of a
-    process, which may be anything: ``isdigit()`` alone accepts digits ``int()``
-    cannot read, such as a superscript two."""
-    return (0, int(value), "") if value.isascii() and value.isdigit() else (1, 0, value)
+    process, which may be anything, so only what reads as a number is one."""
+    number = ascii_int(value)
+    return (1, 0, value) if number is None else (0, number, "")
 
 
 def _kept(kept: Set[str], more: Set[str]) -> Set[str]:
@@ -522,10 +523,8 @@ class DependencyExporter:
 
     @staticmethod
     def _retry_after(response: requests.Response) -> int:
-        asked = response.headers.get("Retry-After", "")
-        # isdigit() alone accepts digits int() cannot read, such as a superscript two.
-        plain = asked.isascii() and asked.isdigit()
-        seconds = int(asked) if plain else DEFAULT_POLL_SECONDS
+        asked = ascii_int(response.headers.get("Retry-After", ""))
+        seconds = DEFAULT_POLL_SECONDS if asked is None else asked
         return max(MIN_POLL_SECONDS, min(MAX_POLL_SECONDS, seconds))
 
     @staticmethod
@@ -686,7 +685,7 @@ def _split(value: object) -> List[str]:
 
 
 def _numbers(value: object) -> Set[str]:
-    return {part for part in _split(value) if part.isascii() and part.isdigit() and len(part) <= 5}
+    return {part for part in _split(value) if is_ascii_digits(part) and len(part) <= 5}
 
 
 def _values(text: object) -> Tuple[List[str], int]:

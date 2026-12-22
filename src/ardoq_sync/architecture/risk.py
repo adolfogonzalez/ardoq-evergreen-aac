@@ -20,8 +20,8 @@ LEVELS = ("low", "medium", "high", "critical")
 ELEVATED_LEVELS = frozenset({"high", "critical"})
 REVIEW_CADENCES = ("monthly", "quarterly", "semi-annual", "annual")
 
-_RISK_ID_PATTERN = re.compile(r"^[A-Z][A-Z0-9]{0,15}-\d{1,6}$")
-_ISO_DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_RISK_ID_PATTERN = re.compile(r"^[A-Z][A-Z0-9]{0,15}-[0-9]{1,6}$")
+_ISO_DATE_PATTERN = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 
 _REQUIRED_KEYS = (
     "id",

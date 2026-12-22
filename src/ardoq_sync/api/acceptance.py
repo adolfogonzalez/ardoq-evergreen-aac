@@ -26,6 +26,7 @@ import requests
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.json_types import EMPTY_OBJECT, is_json_object
 from ardoq_sync.utils.logging import setup_root_logger
+from ardoq_sync.utils.numbers import ascii_number
 from ardoq_sync.utils.security import (
     JOB_ID_PATTERN,
     create_session_with_retries,
@@ -209,10 +210,9 @@ class AcceptanceCheck:
 
     @staticmethod
     def _poll_seconds(response: requests.Response) -> float:
-        try:
-            requested = float(response.headers.get("Retry-After", MIN_POLL_SECONDS))
-        except ValueError:
-            requested = MIN_POLL_SECONDS
+        requested = ascii_number(response.headers.get("Retry-After", ""))
+        if requested is None:
+            return MIN_POLL_SECONDS
         return min(max(requested, MIN_POLL_SECONDS), MAX_POLL_SECONDS)
 
 

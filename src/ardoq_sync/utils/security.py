@@ -38,6 +38,7 @@ from ardoq_sync.utils.exceptions import (
     ValidationError,
 )
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.utils.numbers import ascii_digits_exceed, ascii_int
 
 logger = logging.getLogger(__name__)
 
@@ -184,7 +185,7 @@ _INTERNAL_HOST_SUFFIXES = (".localhost", ".local", ".internal", ".svc", ".cluste
 # Public addresses that answer only from inside a cloud network and hand out
 # platform configuration: Azure's WireServer.
 PLATFORM_SERVICE_ADDRESSES = frozenset({ipaddress.IPv4Address("168.63.129.16")})
-_DATE_DDMMYYYY = re.compile(r"\d{2}-\d{2}-\d{4}")
+_DATE_DDMMYYYY = re.compile(r"[0-9]{2}-[0-9]{2}-[0-9]{4}")
 
 
 def mask_sensitive_value(value: str, show_last: int = MAX_MASK_REVEAL) -> str:
@@ -733,12 +734,7 @@ class BoundedSession(requests.Session):
                     f"Exceeded {self.max_redirects} redirects.", response=response
                 )
             declared = response.headers.get("Content-Length", "")
-            # isdigit() alone accepts digits int() cannot read, such as a superscript two.
-            if (
-                declared.isascii()
-                and declared.isdigit()
-                and int(declared) > self.max_response_bytes
-            ):
+            if ascii_digits_exceed(declared, self.max_response_bytes):
                 raise ResponseTooLarge(
                     f"Response body is larger than {self.max_response_bytes} bytes."
                 )
@@ -840,9 +836,9 @@ def send_repeated(
             if response.status_code not in REPEATED_STATUSES or attempt == attempts:
                 return response
             header = str(response.headers.get("Retry-After") or "")
-            # isdigit() alone accepts digits float() cannot read; a header that
-            # is no plain number of seconds asks for nothing.
-            asked = float(header) if header.isascii() and header.isdigit() else None
+            # A header that is no plain number of seconds asks for nothing.
+            seconds = ascii_int(header)
+            asked = None if seconds is None else float(seconds)
             response.close()
         backoff = backoff_factor * (2 ** (attempt - 1))
         wait_for(min(RETRY_AFTER_MAX_SECONDS, asked if asked is not None else backoff))

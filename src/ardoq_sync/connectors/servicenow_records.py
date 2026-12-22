@@ -12,7 +12,7 @@ each read asks for the fields of every CSDM release it supports.
 
 import re
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import (
     Any,
     Callable,
@@ -52,6 +52,7 @@ from ardoq_sync.utils.dog_tag import (
 )
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.json_types import is_mapping
+from ardoq_sync.utils.numbers import ascii_int, is_ascii_number
 
 MAX_FIELD_LENGTH = 512
 # The kinds of record the connector reads beside the AI Control Tower layers.
@@ -628,12 +629,12 @@ _AMOUNT_LIMIT = Decimal(10) ** 15
 
 def _amount(value: Optional[str]) -> Optional[Decimal]:
     """The amount ``value`` gives, or None when it gives none that can be used."""
-    if not value or not value.strip():
+    text = value.strip() if value else ""
+    # Decimal reads the digits of every script, an underscore between digits,
+    # ``NaN`` and ``Infinity``: none of them is an amount.
+    if not is_ascii_number(text):
         return None
-    try:
-        amount = Decimal(value.strip())
-    except InvalidOperation:
-        return None
+    amount = Decimal(text)
     # An amount DECIMAL(19,4) cannot hold is as unusable as one that is not a number.
     # copy_abs, not abs(): abs() rounds in the context and overflows on 1e999999999.
     return amount if amount.is_finite() and amount.copy_abs() < _AMOUNT_LIMIT else None
@@ -690,9 +691,9 @@ def date_of(record: Mapping[str, Any], names: Iterable[str]) -> Optional[str]:
 def whole_number_of(record: Mapping[str, Any], names: Iterable[str]) -> Optional[int]:
     """The first of ``names`` that holds a whole number from 0 up, or None."""
     for name in names:
-        text = value_of(record, name) or ""
-        if text.isascii() and text.isdigit() and len(text) <= 15:
-            return int(text)
+        number = ascii_int(value_of(record, name) or "", 15)
+        if number is not None:
+            return number
     return None
 
 

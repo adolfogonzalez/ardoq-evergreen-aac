@@ -324,8 +324,7 @@ class TestDisplayedDates(SamCase):
             self.tree[record_node_id("sm2")].extra_fields["end_of_life_date"], "2020-01-31"
         )
         self.assertEqual(
-            sam.eol_software_names(self.tree[record_node_id("c1")].extra_fields),
-            ["Widget Server"],
+            self.tree[record_node_id("c1")].extra_fields["eol_software"], "Widget Server"
         )
 
     def test_a_product_read_before_takes_the_stored_date_of_its_model(self) -> None:
@@ -410,7 +409,7 @@ class TestInstalls(SamCase):
         )
         self.assertEqual(fields["end_of_support_date"], "2025-06-30")
         self.assertEqual(fields["end_of_life_date"], "2020-01-01")
-        self.assertEqual(sam.eol_software_names(fields), ["Legacy Tool", "Widget Server"])
+        self.assertEqual(fields["eol_software"], "Legacy Tool; Widget Server")
 
     def test_an_install_naming_what_was_not_read_is_skipped_and_counted(self) -> None:
         snow = connector(session(self.api))

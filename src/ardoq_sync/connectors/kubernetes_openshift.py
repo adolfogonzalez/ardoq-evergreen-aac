@@ -65,6 +65,7 @@ from ardoq_sync.openshift_attributes import (
 )
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.utils.numbers import ascii_int
 from ardoq_sync.utils.security import sanitize_for_log
 
 Row = Dict[str, Any]
@@ -150,8 +151,8 @@ _HOST = re.compile(
     r"(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
 )
 _LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
-_WEIGHT = re.compile(r"\(\d{1,3}%\)$")
-_NUMBER = re.compile(r"\d+")
+_WEIGHT = re.compile(r"\([0-9]{1,3}%\)$")
+_NUMBER = re.compile(r"[0-9]+")
 
 _VERSION_LEAVES = (
     "version",
@@ -295,10 +296,13 @@ def project_fields(metadata: Mapping[str, Any]) -> Row:
 
 
 def _version_rank(version: str) -> Tuple[Tuple[int, ...], int, str]:
-    """Orders versions by their numbers, a release above its candidates."""
+    """Orders versions by their numbers, a release above its candidates. A
+    version one of whose numbers is longer than a number is read from has none,
+    and is ordered below every version that has."""
     core, _, _ = version.partition("-")
-    numbers = tuple(int(part) for part in _NUMBER.findall(core)[:3])
-    return numbers, 0 if "-" in version else 1, version
+    numbers = [ascii_int(part) for part in _NUMBER.findall(core)[:3]]
+    known = tuple(number for number in numbers if number is not None)
+    return known if len(known) == len(numbers) else (), 0 if "-" in version else 1, version
 
 
 def version_fields(listed: Optional[Sequence[Mapping[str, Any]]]) -> Row:

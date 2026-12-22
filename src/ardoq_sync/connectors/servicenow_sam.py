@@ -287,12 +287,6 @@ def _installs(
     return skipped
 
 
-def eol_software_names(fields: Mapping[str, Any]) -> List[str]:
-    """The unsupported installed products an item's ``eol_software`` field names."""
-    held = fields.get("eol_software")
-    return [name for name in held.split(_NAME_SEPARATOR) if name] if isinstance(held, str) else []
-
-
 def ai_identities(records: Sequence[Mapping[str, Any]], links: Sequence[Link]) -> AbstractSet[str]:
     """What the AI Control Tower records of a run are known by: their lower-cased
     names, their IDs and the models their links name."""

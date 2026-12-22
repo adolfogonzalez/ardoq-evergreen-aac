@@ -534,6 +534,11 @@ class TestReader(unittest.TestCase):
         self.assertEqual(reader().caller(), {"account": ACCOUNT, "arn": CALLER})
         for sts in (
             FakeSts(account="not-an-account"),
+            FakeSts(account=ACCOUNT[:-1]),
+            FakeSts(account=f"{ACCOUNT}0"),
+            FakeSts(account=""),
+            # Twelve digits to ``str.isdigit``, none of them ASCII.
+            FakeSts(account="\u0663" * 12),
             FakeSts(account=None),
             FakeSts(error=DENIED),
         ):

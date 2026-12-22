@@ -970,9 +970,10 @@ class SourceConnector(ABC):
     @property
     def supports_native_delta(self) -> bool:
         """
-        True for Entrio, whose alerts name the companies that changed
-        (``ardoq_sync.sync.native_delta.EntrioDeltaSource``). False for every
-        source the sync fetches whole and diffs locally.
+        Whether the source itself says what changed since the last run, so the
+        sync asks it for the changes (``ardoq_sync.sync.native_delta``). False,
+        unless a connector overrides it, for a source the sync fetches whole and
+        diffs locally.
         """
         return False
 
@@ -2170,7 +2171,14 @@ def soaks(
         if sure:
             held.append(str(rotation))
         final = (now, now_hours, int(count) + 1) if sure else (last, hours, int(count))
-        figures = (str(rotation), str(dog_tag), str(at), str(final[0]), float(final[1]), final[2])
+        figures = (
+            str(rotation),
+            str(dog_tag),
+            str(at),
+            str(final[0]),
+            required_number(final[1], "soak hours"),
+            final[2],
+        )
         frozen.append(dict(zip(SOAK_NAMES, figures, strict=True)))
     return frozen, confirmed, held
 ```

@@ -30,6 +30,7 @@ from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.feature_flags import FF_FEATURE_SITE_ROTATION_ATTESTATION, FeatureFlags
 from ardoq_sync.utils.json_types import is_json_array
 from ardoq_sync.utils.logging import AuditLogger
+from ardoq_sync.utils.numbers import number_of
 from ardoq_sync.utils.security import sanitize_for_log
 
 VIEW_COMPLIANCE = "vw_app_site_rotation_compliance"
@@ -75,10 +76,8 @@ def _text(value: object) -> Optional[str]:
 
 
 def _whole(value: object) -> Optional[int]:
-    try:
-        return int(float(str(value)))
-    except (TypeError, ValueError):
-        return None
+    number = number_of(value)
+    return None if number is None else int(number)
 
 
 def _flag(value: object) -> Optional[bool]:

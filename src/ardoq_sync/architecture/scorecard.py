@@ -43,6 +43,7 @@ from ardoq_sync.architecture.scorecard_fields import (
 from ardoq_sync.architecture.technology_products import NAMED_PRODUCTS
 from ardoq_sync.default_registries import DEFAULT_ATTRIBUTE_REGISTRY, DEFAULT_TYPE_REGISTRY
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.utils.numbers import ascii_number, finite_float, is_ascii_digits
 
 SCHEMA_VERSION = 1
 RULES_FILE = "scorecard_rules.json"
@@ -126,7 +127,7 @@ def _registered_types(registry: Mapping[str, str]) -> Iterable[Tuple[str, str]]:
     for key in registry:
         source, _, rest = key.partition("_")
         name, _, depth = rest.rpartition("_")
-        if source and name and depth.isdigit():
+        if source and name and is_ascii_digits(depth):
             yield source, name.lower()
 
 
@@ -358,12 +359,10 @@ def _number(value: object) -> Optional[float]:
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        return float(value)
+        return finite_float(value)
     if isinstance(value, str):
-        try:
-            return float(value.strip())
-        except ValueError:
-            return None
+        # The space about it is taken off here, as it always was.
+        return ascii_number(value.strip())
     return None
 
 

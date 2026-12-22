@@ -82,6 +82,7 @@ real contract is confirmed; the tests will then show exactly what breaks.
 
 import copy
 import json
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import parse_qs, urlparse
 
@@ -101,13 +102,89 @@ class OrphaningDeleteError(ValueError):
     """A delete would leave a surviving child without its parent (assumption A14)."""
 
 
+Store = Dict[str, Dict[str, Any]]
+
+
+class _Undo:
+    """What one batch request changed in one store, so that a refused request
+    leaves the store as it found it (assumption A15). It keeps each record as it
+    was when the request first touched it, where a deep copy of the whole store
+    for every request, applied or not, made a push of N components cost N
+    squared. Only a refused request pays for a copy of the store now."""
+
+    def __init__(self, store: Store) -> None:
+        self._store = store
+        # Record id -> the record before the request, None for one it made.
+        self._before: Dict[str, Optional[Dict[str, Any]]] = {}
+        self._order: Optional[List[str]] = None
+
+    def keep(self, key: str) -> None:
+        """Call before the request writes, changes or removes ``key``. A copy one
+        level deep is enough: a write replaces a record's values and never
+        changes one of them in place."""
+        if key not in self._before:
+            held = self._store.get(key)
+            self._before[key] = None if held is None else dict(held)
+
+    def keep_removed(self, key: str) -> None:
+        """Call before the request removes ``key``: a record put back would
+        otherwise come last, so the order is kept as well."""
+        if self._order is None:
+            self._order = list(self._store)
+        self.keep(key)
+
+    def restored(self) -> Store:
+        """The store as it was before the request, in the order it had."""
+        held = dict(self._store)
+        made: Set[str] = set()
+        for key, before in self._before.items():
+            if before is None:
+                made.add(key)
+            else:
+                held[key] = before
+        order = list(self._store) if self._order is None else self._order
+        return {key: held[key] for key in order if key not in made}
+
+
+@dataclass
+class _Batch:
+    """What lives as long as one batch request: its batchIds (A2), what it
+    changed (A15) and the look-ups its upserts read. The look-ups are read from
+    the stores once a request, never kept between two, because tests write to
+    ``components`` and ``references`` directly."""
+
+    components: _Undo
+    references: _Undo
+    seq: int
+    ids: Dict[str, str] = field(default_factory=lambda: {})
+    # (rootWorkspace, name) -> the keys of the components that hold it.
+    by_name: Optional[Dict[Tuple[str, str], List[str]]] = None
+    # (source, target, type) -> the key of the first reference that holds it.
+    by_ends: Optional[Dict[Tuple[Any, Any, Any], str]] = None
+
+
+def _ends(reference: Dict[str, Any]) -> Tuple[Any, Any, Any]:
+    """What a reference upsert is unique by (A4)."""
+    return reference.get("source"), reference.get("target"), reference.get("type")
+
+
+def _hashable(key: Tuple[Any, ...]) -> bool:
+    """Whether ``key`` can be looked up: a reference type sent as a list or an
+    object cannot, and is compared record by record as before."""
+    try:
+        hash(key)
+    except TypeError:
+        return False
+    return True
+
+
 class FakeArdoq:
     """In-memory Ardoq workspace store with batch-API semantics."""
 
     def __init__(self) -> None:
         self.workspaces: Dict[str, Dict[str, Any]] = {}
-        self.components: Dict[str, Dict[str, Any]] = {}
-        self.references: Dict[str, Dict[str, Any]] = {}
+        self.components: Store = {}
+        self.references: Store = {}
         self.component_types: List[Dict[str, str]] = [
             {"_id": "ct-general", "name": "General"},
             {"_id": "ct-fallback", "name": "Fallback"},
@@ -245,18 +322,19 @@ class FakeArdoq:
 
     def _apply_batch(self, request: Dict[str, Any]) -> None:
         self.batch_requests.append(request)
-        snap_components = copy.deepcopy(self.components)
-        snap_references = copy.deepcopy(self.references)
-        snap_seq = self._seq
+        batch = _Batch(_Undo(self.components), _Undo(self.references), self._seq)
         try:
-            self._apply_batch_inner(request)
+            self._apply_batch_inner(request, batch)
         except Exception:
-            self.components = snap_components
-            self.references = snap_references
-            self._seq = snap_seq
+            # Copies, as the snapshot the fake once took of every request was:
+            # a record a test still holds from before a refused request is no
+            # longer the one in the store, so writing to it changes nothing.
+            self.components = copy.deepcopy(batch.components.restored())
+            self.references = copy.deepcopy(batch.references.restored())
+            self._seq = batch.seq
             raise
 
-    def _apply_batch_inner(self, request: Dict[str, Any]) -> None:
+    def _apply_batch_inner(self, request: Dict[str, Any], batch: _Batch) -> None:
         unknown = set(request) - {"components", "references"}
         if unknown:
             raise ValueError(f"Unsupported batch request keys: {sorted(unknown)}")
@@ -294,24 +372,23 @@ class FakeArdoq:
                 )
 
         # A2: batchIds live only for the duration of this request.
-        batch_ids: Dict[str, str] = {}
         protected: Set[str] = set()
         renamed_targets: Set[Tuple[str, str]] = set()
         for entry in components.get("create", []):
-            protected.add(self._create_component(entry, batch_ids))
+            protected.add(self._create_component(entry, batch))
         for entry in components.get("upsert", []):
-            protected.add(self._upsert_component(entry, batch_ids))
+            protected.add(self._upsert_component(entry, batch))
         for entry in components.get("update", []):
-            comp_id, renamed_to = self._update_component(entry, batch_ids)
+            comp_id, renamed_to = self._update_component(entry, batch)
             protected.add(comp_id)
             if renamed_to is not None:
                 renamed_targets.add(renamed_to)
         for entry in references.get("create", []):
-            protected.update(self._create_reference(entry, batch_ids))
+            protected.update(self._create_reference(entry, batch))
         for entry in references.get("upsert", []):
-            protected.update(self._upsert_reference(entry, batch_ids))
+            protected.update(self._upsert_reference(entry, batch))
         for entry in references.get("update", []):
-            protected.update(self._update_reference(entry, batch_ids))
+            protected.update(self._update_reference(entry, batch))
         # A5: deletes never remove a dependency of this request's upserts.
         for comp_id in list(protected):
             parent = self.components.get(comp_id, {}).get("parent")
@@ -325,6 +402,8 @@ class FakeArdoq:
             for comp_id in self._matching(self.components, entry)
             if comp_id not in protected
         }
+        # Read through even when nothing is deleted: a ``parent`` a test planted
+        # that cannot be looked up (a list, an object) refuses the request here.
         orphans = sorted(
             comp_id
             for comp_id, component in self.components.items()
@@ -336,15 +415,19 @@ class FakeArdoq:
             )
         for entry in references.get("delete", []):
             for ref_id in self._matching(self.references, entry):
+                batch.references.keep_removed(ref_id)
                 self.references.pop(ref_id, None)
         for comp_id in deleted:
+            batch.components.keep_removed(comp_id)
             self.components.pop(comp_id, None)
-        # A13: a reference goes with either of its ends.
+        # A13: a reference goes with either of its ends. Read through even when
+        # nothing is deleted, for a planted ``source`` or ``target`` as above.
         for ref_id in [
             ref_id
             for ref_id, reference in self.references.items()
             if reference.get("source") in deleted or reference.get("target") in deleted
         ]:
+            batch.references.keep_removed(ref_id)
             del self.references[ref_id]
         # A15: a rename update may not leave two components sharing (rootWorkspace, name).
         for ws_id, target_name in sorted(renamed_targets):
@@ -380,7 +463,7 @@ class FakeArdoq:
             f"'{value}' is neither a batchId defined in this request nor a known component id"
         )
 
-    def _create_component(self, entry: Dict[str, Any], batch_ids: Dict[str, str]) -> str:
+    def _create_component(self, entry: Dict[str, Any], batch: _Batch) -> str:
         # A9: a create never matches an existing component.
         body = dict(entry.get("body") or {})
         missing = [name for name in ("rootWorkspace", "name", "typeId") if not body.get(name)]
@@ -388,12 +471,13 @@ class FakeArdoq:
             raise ValueError(f"Component create body needs {', '.join(missing)}.")
         self._check_writable_fields(str(body["rootWorkspace"]), body)
         if body.get("parent") is not None:
-            body["parent"] = self._resolve(body["parent"], batch_ids)
+            body["parent"] = self._resolve(body["parent"], batch.ids)
         comp_id = self._next_id("c")
         body["_id"] = comp_id
+        batch.components.keep(comp_id)
         self.components[comp_id] = body
         if entry.get("batchId"):
-            self._define(batch_ids, entry["batchId"], comp_id)
+            self._define(batch.ids, entry["batchId"], comp_id)
         return comp_id
 
     @staticmethod
@@ -408,9 +492,10 @@ class FakeArdoq:
         return store[entry["id"]]
 
     def _update_component(
-        self, entry: Dict[str, Any], batch_ids: Dict[str, str]
+        self, entry: Dict[str, Any], batch: _Batch
     ) -> Tuple[str, Optional[Tuple[str, str]]]:
         record = self._updated(self.components, entry)
+        batch.components.keep(entry["id"])
         body = dict(entry.get("body") or {})
         unknown = set(body) - {
             "name",
@@ -428,7 +513,7 @@ class FakeArdoq:
         old_name = record.get("name")
         self._check_writable_fields(workspace_id, body)
         if body.get("parent") is not None:
-            body["parent"] = self._resolve(body["parent"], batch_ids)
+            body["parent"] = self._resolve(body["parent"], batch.ids)
         self._apply_body(record, body)
         new_name = record.get("name")
         renamed_to = (
@@ -447,14 +532,12 @@ class FakeArdoq:
         if is_json_object(fields):
             record["customFields"] = {**(record.get("customFields") or {}), **fields}
 
-    def _create_reference(
-        self, entry: Dict[str, Any], batch_ids: Dict[str, str]
-    ) -> Tuple[str, str]:
+    def _create_reference(self, entry: Dict[str, Any], batch: _Batch) -> Tuple[str, str]:
         body = dict(entry.get("body") or {})
         if "rootWorkspace" in body or body.get("type") is None:
             raise ValueError("A reference create body needs a type and no rootWorkspace.")
-        source = self._resolve(body.get("source"), batch_ids)
-        target = self._resolve(body.get("target"), batch_ids)
+        source = self._resolve(body.get("source"), batch.ids)
+        target = self._resolve(body.get("target"), batch.ids)
         ref_id = self._next_id("r")
         body.update(
             {
@@ -464,25 +547,54 @@ class FakeArdoq:
                 "rootWorkspace": self.components[source].get("rootWorkspace"),
             }
         )
+        batch.references.keep(ref_id)
         self.references[ref_id] = body
         return source, target
 
-    def _update_reference(
-        self, entry: Dict[str, Any], batch_ids: Dict[str, str]
-    ) -> Tuple[str, str]:
+    def _update_reference(self, entry: Dict[str, Any], batch: _Batch) -> Tuple[str, str]:
         record = self._updated(self.references, entry)
+        batch.references.keep(entry["id"])
         body = dict(entry.get("body") or {})
         unknown = set(body) - {"source", "target", "description", "displayText", "customFields"}
         if unknown:
             raise ValueError(f"Reference update cannot set: {sorted(unknown)}")
         for end in ("source", "target"):
             if end in body:
-                body[end] = self._resolve(body[end], batch_ids)
+                body[end] = self._resolve(body[end], batch.ids)
         record.update(body)
         record["rootWorkspace"] = self.components[record["source"]].get("rootWorkspace")
         return record["source"], record["target"]
 
-    def _upsert_component(self, entry: Dict[str, Any], batch_ids: Dict[str, str]) -> str:
+    def _named(self, batch: _Batch) -> Dict[Tuple[str, str], List[str]]:
+        """The request's look-up of components by workspace and name, read from
+        the store when its first upsert asks: its creates are in it by then."""
+        if batch.by_name is None:
+            batch.by_name = {}
+            for key, record in self.components.items():
+                self._file(batch.by_name, key, record)
+        return batch.by_name
+
+    @staticmethod
+    def _file(
+        by_name: Dict[Tuple[str, str], List[str]],
+        key: str,
+        record: Dict[str, Any],
+        remove: bool = False,
+    ) -> None:
+        """Files ``key`` under the workspace and name ``record`` holds, or takes
+        it from there. An upsert asks for both as text, so a record that holds
+        either as anything else is never the one it means, and is not filed: a
+        list or an object could not be."""
+        workspace, name = record.get("rootWorkspace"), record.get("name")
+        if not (isinstance(workspace, str) and isinstance(name, str)):
+            return
+        keys = by_name.setdefault((workspace, name), [])
+        if remove and key in keys:
+            keys.remove(key)
+        elif not remove and key not in keys:
+            keys.append(key)
+
+    def _upsert_component(self, entry: Dict[str, Any], batch: _Batch) -> str:
         # A3: only name + rootWorkspace identity is modelled here.
         if sorted(entry.get("uniqueBy") or []) != ["name", "rootWorkspace"]:
             raise ValueError(f"Unsupported component uniqueBy: {entry.get('uniqueBy')}")
@@ -492,9 +604,10 @@ class FakeArdoq:
             raise ValueError("Component upsert body needs rootWorkspace and name.")
 
         self._check_writable_fields(str(workspace_id), body)
-        matches = [
-            c for c in self.components_in(str(workspace_id)) if c.get("name") == str(body["name"])
-        ]
+        asked = (str(workspace_id), str(body["name"]))
+        by_name = self._named(batch)
+        held = by_name.get(asked, [])
+        matches = [self.components[key] for key in held]
         if len(matches) > 1:
             raise ValueError(
                 f"Ambiguous component upsert for name {body['name']!r} in workspace "
@@ -507,15 +620,20 @@ class FakeArdoq:
         comp_id = existing["_id"] if existing else self._next_id("c")
 
         if body.get("parent") is not None:
-            body["parent"] = self._resolve(body["parent"], batch_ids)
+            body["parent"] = self._resolve(body["parent"], batch.ids)
 
         record = dict(existing or {})
         self._apply_body(record, body)
         record["_id"] = comp_id
+        batch.components.keep(comp_id)
+        replaced = self.components.get(comp_id)
+        if replaced is not None:
+            self._file(by_name, comp_id, replaced, remove=True)
         self.components[comp_id] = record
+        self._file(by_name, comp_id, record)
 
         if entry.get("batchId"):
-            self._define(batch_ids, entry["batchId"], comp_id)
+            self._define(batch.ids, entry["batchId"], comp_id)
         return comp_id
 
     @staticmethod
@@ -528,18 +646,29 @@ class FakeArdoq:
             raise ValueError(f"batchId '{batch_id}' is defined twice in one request.")
         batch_ids[batch_id] = comp_id
 
-    def _upsert_reference(
-        self, entry: Dict[str, Any], batch_ids: Dict[str, str]
-    ) -> Tuple[str, str]:
+    def _first_with(self, batch: _Batch, ends: Tuple[Any, Any, Any]) -> Optional[str]:
+        """The key of the first reference in the store with the source, target and
+        type of ``ends``, from the request's look-up, which is read from the store
+        when its first upsert asks: its creates are in it by then."""
+        if not _hashable(ends):
+            return next((k for k, held in self.references.items() if _ends(held) == ends), None)
+        if batch.by_ends is None:
+            batch.by_ends = {}
+            for key, held in self.references.items():
+                if _hashable(_ends(held)):
+                    batch.by_ends.setdefault(_ends(held), key)
+        return batch.by_ends.get(ends)
+
+    def _upsert_reference(self, entry: Dict[str, Any], batch: _Batch) -> Tuple[str, str]:
         # A4: identity is source + target + type; the workspace is the source's.
         if sorted(entry.get("uniqueBy") or []) != ["source", "target", "type"]:
             raise ValueError(f"Unsupported reference uniqueBy: {entry.get('uniqueBy')}")
         body = dict(entry.get("body") or {})
         if "rootWorkspace" in body:
             raise ValueError("A reference body must not carry rootWorkspace.")
-        source = self._resolve(body.get("source"), batch_ids)
-        target = self._resolve(body.get("target"), batch_ids)
-        ref_type = body.get("type")
+        source = self._resolve(body.get("source"), batch.ids)
+        target = self._resolve(body.get("target"), batch.ids)
+        ends = (source, target, body.get("type"))
         body.update(
             {
                 "source": source,
@@ -548,18 +677,18 @@ class FakeArdoq:
             }
         )
 
-        for existing in self.references.values():
-            if (existing.get("source"), existing.get("target"), existing.get("type")) == (
-                source,
-                target,
-                ref_type,
-            ):
-                existing.update(body)
-                return source, target
+        key = self._first_with(batch, ends)
+        if key is not None:
+            batch.references.keep(key)
+            self.references[key].update(body)
+            return source, target
 
         ref_id = self._next_id("r")
         body["_id"] = ref_id
+        batch.references.keep(ref_id)
         self.references[ref_id] = body
+        if batch.by_ends is not None and _hashable(ends):
+            batch.by_ends.setdefault(ends, ref_id)
         return source, target
 
     # ---------------- HTTP surface ----------------

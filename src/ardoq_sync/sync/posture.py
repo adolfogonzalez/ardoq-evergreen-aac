@@ -90,6 +90,7 @@ from ardoq_sync.utils.dog_tag import (
 )
 from ardoq_sync.utils.json_types import is_json_array
 from ardoq_sync.utils.logging import AuditLogger
+from ardoq_sync.utils.numbers import ascii_int
 from ardoq_sync.utils.security import redact_sensitive_fields, sanitize_for_log
 from ardoq_sync.utils.timeutils import utc_now
 
@@ -271,7 +272,7 @@ def _whole(value: object) -> int:
         return 0
     if isinstance(value, int):
         return value
-    return int(value) if isinstance(value, str) and value.strip().isdigit() else 0
+    return (ascii_int(value.strip()) or 0) if isinstance(value, str) else 0
 
 
 def vr_exposure_posture(node: ResourceNode, today: date) -> Optional[str]:

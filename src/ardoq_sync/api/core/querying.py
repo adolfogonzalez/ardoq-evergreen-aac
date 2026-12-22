@@ -37,6 +37,7 @@ from starlette.datastructures import QueryParams
 from ardoq_sync.api.envelope import CursorPagination, OffsetPagination
 from ardoq_sync.api.problems import ApiProblem
 from ardoq_sync.utils.json_types import is_json_object
+from ardoq_sync.utils.numbers import ascii_int
 
 COMMON_PARAMS = frozenset({"limit", "sort", "fields"})
 MAX_SORT_KEYS = 5
@@ -302,10 +303,12 @@ def parse_query(
 def _parse_bounded(name: str, raw: Optional[str], low: int, high: int, default: int) -> int:
     if raw is None:
         return default
-    # isdigit() alone accepts digits int() cannot read, such as a superscript two.
-    if not (raw.isascii() and raw.isdigit()) or not low <= int(raw) <= high:
+    # A text that is no number, or is longer than one is read from, is refused
+    # as a number out of range is.
+    number = ascii_int(raw)
+    if number is None or not low <= number <= high:
         raise _invalid(f"'{name}' must be between {low} and {high}.")
-    return int(raw)
+    return number
 
 
 def _parse_sort(raw: Optional[str], spec: ResourceQuerySpec) -> Tuple[SortKey, ...]:

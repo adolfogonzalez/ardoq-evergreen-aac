@@ -118,6 +118,7 @@ from ardoq_sync.utils.bounded_lists import is_more, without_more
 from ardoq_sync.utils.dog_tag import address_spans
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.json_types import is_json_array, is_mapping
+from ardoq_sync.utils.numbers import ascii_number
 
 KIND_PLAIN = "plain"
 KIND_NAME = "name"
@@ -741,11 +742,8 @@ class Pseudonymizer:
         return sign * (opaque + int(digest[15:17], 16) % 100 / 100)
 
     def _cost_text(self, value: str) -> str:
-        try:
-            figure = float(value)
-        except ValueError:
-            return self.name(value)
-        if figure != figure or figure in (float("inf"), float("-inf")):
+        figure = ascii_number(value)
+        if figure is None:
             return self.name(value)
         return f"{round(figure * self._cost_factor, 2):.2f}"
 

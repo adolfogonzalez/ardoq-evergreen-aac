@@ -48,6 +48,7 @@ from ardoq_sync.sync.tree_references import (
 )
 from ardoq_sync.utils.bounded_lists import words_within
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.utils.numbers import ascii_int
 from ardoq_sync.utils.security import redact_sensitive_fields, sanitize_for_log
 
 MAX_BATCH_ID_LENGTH = 128
@@ -182,8 +183,9 @@ def _reference_type_ids(reference_types: object) -> Dict[str, int]:
         type_id: object = next(
             (entry[k] for k in _REFERENCE_TYPE_ID_KEYS if _is_type_id(entry.get(k))), key
         )
-        if isinstance(type_id, str) and type_id.isdecimal():
-            type_id = int(type_id)
+        if isinstance(type_id, str):
+            # Ardoq keys a model's reference types by their number, in ASCII digits.
+            type_id = ascii_int(type_id)
         if not isinstance(name, str) or not name or not _is_type_id(type_id):
             continue
         found[name] = None if name in found and found[name] != type_id else int(str(type_id))

@@ -10,7 +10,7 @@ import subprocess  # noqa: S404
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Iterator, List, Set
+from typing import Dict, Iterator, List, Set, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SUFFIXES = {".py", ".toml", ".yml", ".yaml", ".txt", ".json", ".md", ".tf"}
@@ -179,6 +179,344 @@ class NoUnreachableCodeTest(unittest.TestCase):
         )
         self.assertEqual(_unreachable(sample), [5, 9, 12, 17])
         self.assertEqual(_unreachable("def f(x):\n    if x:\n        return 1\n    return 2\n"), [])
+
+
+# ``str.isdigit``, ``str.isnumeric`` and ``str.isdecimal`` are each true of
+# characters that are not the ASCII digits, and ``int`` behind any of them raises
+# or reads another script's digits. ``ardoq_sync.utils.numbers`` is the one module
+# that may name them; everything else reads a number through it.
+DIGIT_CHECKS = ("isdigit", "isnumeric", "isdecimal")
+UNICODE_DIGIT_READERS = ("digit", "decimal", "numeric")
+NUMBERS_MODULE = "src/ardoq_sync/utils/numbers.py"
+# By file, the receivers that are bytes, of which ``isdigit`` is true for the
+# ASCII digits alone. An entry that excuses nothing fails the suite.
+BYTES_DIGIT_CHECKS: Dict[str, Tuple[str, ...]] = {
+    "src/ardoq_sync/architecture/pr_policy.py": ("escape",),
+}
+
+
+def _digit_checks(source: str) -> List[Tuple[int, str]]:
+    """The line and the receiver of each use of a digit check: the attribute
+    ``<receiver>.isdigit`` however it is used (called, passed as a function,
+    kept in a name, asked of ``str`` itself); the name written out as an
+    argument of a call (``getattr(<receiver>, "isdigit")``,
+    ``operator.methodcaller("isdigit")``) or as a key (``vars(str)["isdigit"]``,
+    ``str.__dict__["isdigit"]``); and ``unicodedata``'s ``digit``, ``decimal``
+    and ``numeric``, which read a digit of any script. A name built at run time
+    is not seen."""
+    tree = ast.parse(source)
+    found: List[Tuple[int, str]] = []
+    unicode_names = {"unicodedata"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            unicode_names.update(
+                alias.asname for alias in node.names if alias.name == "unicodedata" and alias.asname
+            )
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            receiver = ast.unparse(node.value)
+            if node.attr in DIGIT_CHECKS or (
+                node.attr in UNICODE_DIGIT_READERS and receiver in unicode_names
+            ):
+                found.append((node.lineno, receiver))
+        elif isinstance(node, ast.ImportFrom) and node.module == "unicodedata":
+            found.extend(
+                (node.lineno, "unicodedata")
+                for alias in node.names
+                if alias.name in UNICODE_DIGIT_READERS
+            )
+        elif isinstance(node, ast.Call) and any(_names_a_check(arg) for arg in node.args):
+            getattr_of = isinstance(node.func, ast.Name) and node.func.id == "getattr"
+            named = node.args[0] if getattr_of else node.func
+            found.append((node.lineno, ast.unparse(named)))
+        elif isinstance(node, ast.Subscript) and _names_a_check(node.slice):
+            found.append((node.lineno, ast.unparse(node.value)))
+    return sorted(found)
+
+
+def _names_a_check(node: ast.AST) -> bool:
+    return isinstance(node, ast.Constant) and node.value in DIGIT_CHECKS
+
+
+# In a pattern over text, ``\d`` matches the digits of every script unless the
+# pattern is compiled or used with ``re.ASCII``; ``int`` then reads what it
+# matched, or the match passes for an identifier written in ASCII digits.
+ASCII_FLAGS = ("re.ASCII", "re.A")
+# By file, the text constants that hold a backslash and a ``d`` and are no
+# pattern matched against text from outside, each with the reason. An entry
+# that excuses nothing fails the suite.
+_ENDS_A_TIER = (
+    "a lookahead that ends a tier's number at a digit of any script, as it always "
+    "has: what it matches is converted to nothing, and [0-9] would match more"
+)
+UNICODE_DIGIT_PATTERNS_EXCUSED: Dict[str, Dict[str, str]] = {
+    "src/ardoq_sync/sync/mapper.py": {
+        r"high|\btier[ _-]?1(?!\d)|(?<![\w-])restricted\b": _ENDS_A_TIER,
+        r"medium|\btier[ _-]?2(?!\d)|(?<![\w-])confidential\b": _ENDS_A_TIER,
+    },
+}
+
+
+def _own_constants(call: ast.Call) -> Iterator[ast.Constant]:
+    """The constants among the arguments of ``call``, without those of a call
+    nested in them: a flag excuses the patterns of the call it is passed to."""
+    pending: List[ast.AST] = [*call.args, *(keyword.value for keyword in call.keywords)]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, ast.Constant):
+            yield node
+        elif not isinstance(node, ast.Call):
+            pending.extend(ast.iter_child_nodes(node))
+
+
+def _passes_ascii(call: ast.Call) -> bool:
+    return any(
+        isinstance(node, ast.Attribute) and ast.unparse(node) in ASCII_FLAGS
+        for argument in (*call.args, *(keyword.value for keyword in call.keywords))
+        for node in ast.walk(argument)
+    )
+
+
+def _unicode_digit_patterns(source: str) -> List[Tuple[int, str]]:
+    """The line and the text of each text constant that holds ``\\d`` and is
+    not an argument of a call that is also passed ``re.ASCII`` or ``re.A``:
+    written raw or escaped, whole or as a part of an f-string or of a
+    concatenation, compiled or handed to a function of ``re``, or kept in a
+    name. A bytes pattern, in which ``\\d`` is the ASCII digits, and a
+    docstring are left out. A pattern built at run time, a flag imported under
+    a name of its own and the inline ``(?a)`` are not seen: the first passes,
+    the other two are found and are written with ``[0-9]``."""
+    tree = ast.parse(source)
+    passed: Set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+            passed.add(id(node.value))
+        elif isinstance(node, ast.Call) and _passes_ascii(node):
+            passed.update(id(constant) for constant in _own_constants(node))
+    return sorted(
+        (node.lineno, node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and "\\d" in node.value
+        and id(node) not in passed
+    )
+
+
+class NumbersAreAsciiDigitsTest(unittest.TestCase):
+    def checks(self) -> Dict[str, List[Tuple[int, str]]]:
+        return {
+            name: calls
+            for directory in SIZED
+            for path in sorted((REPO_ROOT / directory).rglob("*.py"))
+            if not SKIPPED_PARTS.intersection(path.parts)
+            and (name := path.relative_to(REPO_ROOT).as_posix()) != NUMBERS_MODULE
+            and (calls := _digit_checks(path.read_text(encoding="utf-8")))
+        }
+
+    def test_only_the_numbers_module_asks_whether_text_is_digits(self) -> None:
+        left = {
+            name: kept
+            for name, calls in self.checks().items()
+            if (
+                kept := [
+                    (line, receiver)
+                    for line, receiver in calls
+                    if receiver not in BYTES_DIGIT_CHECKS.get(name, ())
+                ]
+            )
+        }
+        self.assertEqual(left, {}, "read the text with ardoq_sync.utils.numbers")
+
+    def test_the_numbers_module_is_where_the_check_is(self) -> None:
+        source = (REPO_ROOT / NUMBERS_MODULE).read_text(encoding="utf-8")
+        self.assertEqual([receiver for _, receiver in _digit_checks(source)], ["text"])
+
+    def test_every_excused_receiver_still_excuses_a_check(self) -> None:
+        checks = self.checks()
+        for name, receivers in BYTES_DIGIT_CHECKS.items():
+            asked = {receiver for _, receiver in checks.get(name, ())}
+            with self.subTest(file=name):
+                self.assertEqual(sorted(set(receivers) - asked), [])
+
+    def test_each_form_of_check_is_found(self) -> None:
+        forms = {
+            "a call": ("x = int(t) if t.isdigit() else 0\n", [(1, "t")]),
+            "a call behind an ASCII check": (
+                "x = int(t) if t.isascii() and t.isdigit() else 0\n",
+                [(1, "t")],
+            ),
+            "isnumeric": ("x = t.isnumeric()\n", [(1, "t")]),
+            "isdecimal": ("x = int(t) if t.isdecimal() else 0\n", [(1, "t")]),
+            "of an expression": ("x = a.b.strip().isdigit()\n", [(1, "a.b.strip()")]),
+            "passed as a function": ("ok = all(map(str.isdigit, parts))\n", [(1, "str")]),
+            "asked of str itself": ("x = int(t) if str.isdigit(t) else 0\n", [(1, "str")]),
+            "kept in a name": ("check = t.isdigit\nx = check()\n", [(1, "t")]),
+            "getattr with the name": ("x = getattr(t, 'isdigit')()\n", [(1, "t")]),
+            "getattr with a default": ("x = getattr(t, 'isdecimal', None)\n", [(1, "t")]),
+            "on a later line": (
+                "def f(t):\n    return (\n        t.isnumeric()\n    )\n",
+                [(3, "t")],
+            ),
+            "methodcaller": (
+                "import operator\ncheck = operator.methodcaller('isdigit')\n",
+                [(2, "operator.methodcaller")],
+            ),
+            "methodcaller by its own name": (
+                "check = methodcaller('isdecimal')\n",
+                [(1, "methodcaller")],
+            ),
+            "a key of vars": ("check = vars(str)['isdigit']\n", [(1, "vars(str)")]),
+            "a key of the type's dict": (
+                "check = str.__dict__['isnumeric']\n",
+                [(1, "str.__dict__")],
+            ),
+            "unicodedata.digit": (
+                "import unicodedata\nx = unicodedata.digit(c, -1)\n",
+                [(2, "unicodedata")],
+            ),
+            "unicodedata.decimal": (
+                "import unicodedata\nx = unicodedata.decimal(c)\n",
+                [(2, "unicodedata")],
+            ),
+            "unicodedata.numeric": (
+                "import unicodedata\nread = unicodedata.numeric\n",
+                [(2, "unicodedata")],
+            ),
+            "unicodedata under another name": (
+                "import unicodedata as u\nx = u.digit(c)\n",
+                [(2, "u")],
+            ),
+            "imported from unicodedata": (
+                "from unicodedata import category, decimal\nx = decimal(c)\n",
+                [(1, "unicodedata")],
+            ),
+        }
+        for form, (source, expected) in forms.items():
+            with self.subTest(form=form):
+                self.assertEqual(_digit_checks(source), expected)
+
+    def test_what_is_no_digit_check_is_not_found(self) -> None:
+        for source in (
+            "x = t.isascii() and t.isalpha()\n",
+            "x = is_ascii_digits(t)\n",
+            "# t.isdigit() in a comment\nx = 'isdigit'\n",
+            "x = getattr(t, name)\n",
+            "x = getattr(t, 'isascii')()\n",
+            "check = operator.methodcaller('isascii')\n",
+            "check = vars(str)['isalpha']\n",
+            "import unicodedata\nx = unicodedata.category(c)\n",
+            "from unicodedata import normalize\n",
+            # Another module's attribute of the same name reads no digit.
+            "import decimal\nx = decimal.Decimal(1)\ny = row.numeric\n",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(_digit_checks(source), [])
+
+
+class PatternsMatchAsciiDigitsTest(unittest.TestCase):
+    def patterns(self) -> Dict[str, List[Tuple[int, str]]]:
+        return {
+            name: found
+            for directory in SIZED
+            for path in sorted((REPO_ROOT / directory).rglob("*.py"))
+            if not SKIPPED_PARTS.intersection(path.parts)
+            and (name := path.relative_to(REPO_ROOT).as_posix())
+            and (found := _unicode_digit_patterns(path.read_text(encoding="utf-8")))
+        }
+
+    def test_no_pattern_matches_the_digits_of_every_script(self) -> None:
+        left = {
+            name: kept
+            for name, found in self.patterns().items()
+            if (
+                kept := [
+                    (line, text)
+                    for line, text in found
+                    if text not in UNICODE_DIGIT_PATTERNS_EXCUSED.get(name, {})
+                ]
+            )
+        }
+        self.assertEqual(left, {}, "write [0-9], or pass re.ASCII to the call the pattern is in")
+
+    def test_every_excused_pattern_still_excuses_one_and_says_why(self) -> None:
+        patterns = self.patterns()
+        for name, excused in UNICODE_DIGIT_PATTERNS_EXCUSED.items():
+            held = {text for _, text in patterns.get(name, ())}
+            with self.subTest(file=name):
+                self.assertEqual(sorted(set(excused) - held), [])
+                self.assertTrue(all(reason.strip() for reason in excused.values()))
+
+    def test_each_form_of_pattern_is_found(self) -> None:
+        forms = {
+            "compiled": ('import re\nP = re.compile(r"\\d+")\n', [(2, "\\d+")]),
+            "compiled with another flag": (
+                'P = re.compile(r"v\\d", re.IGNORECASE)\n',
+                [(1, "v\\d")],
+            ),
+            "used without compiling": (
+                'n = re.match(r"(\\d+)\\.", text)\n',
+                [(1, "(\\d+)\\.")],
+            ),
+            "findall": ('n = re.findall(r"\\d{4}", text)\n', [(1, "\\d{4}")]),
+            "written with the backslash escaped": ('P = re.compile("\\\\d+")\n', [(1, "\\d+")]),
+            "kept in a name": (
+                'NUMBER = r"\\d{4}"\nP = re.compile(NUMBER, re.ASCII)\n',
+                [(1, "\\d{4}")],
+            ),
+            "a part of an f-string": (
+                'P = re.compile(rf"{HEAD}-\\d+")\n',
+                [(1, "-\\d+")],
+            ),
+            "a part of a concatenation": (
+                'P = re.compile(r"[a-z]+" + r"\\d")\n',
+                [(1, "\\d")],
+            ),
+            "in a negative lookahead": ('P = re.compile(r"tier1(?!\\d)")\n', [(1, "tier1(?!\\d)")]),
+            "in a class": ('P = re.compile(r"[\\d.]+")\n', [(1, "[\\d.]+")]),
+            "with the flag on another call": (
+                'P = wrap(re.compile(r"\\d"), re.ASCII)\n',
+                [(1, "\\d")],
+            ),
+            "with the flag imported by its own name": (
+                'from re import ASCII\nP = re.compile(r"\\d", ASCII)\n',
+                [(2, "\\d")],
+            ),
+            "with the flag written in the pattern": (
+                'P = re.compile(r"(?a)\\d")\n',
+                [(1, "(?a)\\d")],
+            ),
+            "on a later line": (
+                'P = re.compile(\n    r"a"\n    r"\\d",\n)\n',
+                [(2, "a\\d")],
+            ),
+        }
+        for form, (source, expected) in forms.items():
+            with self.subTest(form=form):
+                self.assertEqual(_unicode_digit_patterns(source), expected)
+
+    def test_a_pattern_of_ascii_digits_is_not_found(self) -> None:
+        for source in (
+            'P = re.compile(r"[0-9]+")\n',
+            'P = re.compile(r"\\d+", re.ASCII)\n',
+            'P = re.compile(r"\\d+", re.A)\n',
+            'P = re.compile(r"\\d+", re.IGNORECASE | re.ASCII)\n',
+            'P = re.compile(r"\\d+", flags=re.ASCII)\n',
+            'P = re.compile(rf"{HEAD}\\d+" + r"\\d", re.ASCII)\n',
+            'n = re.fullmatch(r"\\d{4}", text, re.ASCII)\n',
+            'P = re.compile(rb"\\d+")\n',
+            'def f():\n    """Matches ``\\\\d`` in ASCII."""\n',
+            '# re.compile(r"\\d")\nP = re.compile(r"\\w+\\s\\D")\n',
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(_unicode_digit_patterns(source), [])
+
+    def test_what_the_check_guards_against(self) -> None:
+        # U+0663 is an Arabic-Indic three.
+        self.assertIsNotNone(re.fullmatch(r"\d", "\u0663"))
+        self.assertEqual(int("\u0663"), 3)
+        self.assertIsNone(re.fullmatch(r"\d", "\u0663", re.ASCII))
+        self.assertIsNone(re.fullmatch(r"[0-9]", "\u0663"))
 
 
 # The ServiceNow asset, software and vulnerability modules (ADR 0032), and placement

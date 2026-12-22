@@ -186,9 +186,10 @@ class SourceConnector(ABC):
     @property
     def supports_native_delta(self) -> bool:
         """
-        True for Entrio, whose alerts name the companies that changed
-        (``ardoq_sync.sync.native_delta.EntrioDeltaSource``). False for every
-        source the sync fetches whole and diffs locally.
+        Whether the source itself says what changed since the last run, so the
+        sync asks it for the changes (``ardoq_sync.sync.native_delta``). False,
+        unless a connector overrides it, for a source the sync fetches whole and
+        diffs locally.
         """
         return False
 

@@ -34,6 +34,7 @@ from ardoq_sync.connectors.aws import error_code
 from ardoq_sync.connectors.identity_values import moment_of, records_of, text_of
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.json_types import is_json_object
+from ardoq_sync.utils.numbers import is_ascii_digits
 from ardoq_sync.utils.security import sanitize_for_log
 
 # IAM's largest page (MaxItems) is 1,000; a page holds whole policy documents,
@@ -149,7 +150,7 @@ class IamReader:
             raise self._failed("the account's ID", e) from None
         account = text_of(answer.get("Account")) if is_json_object(answer) else ""
         arn = text_of(answer.get("Arn")) if is_json_object(answer) else ""
-        if not (account.isascii() and account.isdigit() and len(account) == 12):
+        if not (is_ascii_digits(account) and len(account) == 12):
             self._log.error("AWS IAM: STS named no account.")
             raise APIError("AWS IAM: STS named no account.")
         return {"account": account, "arn": arn}

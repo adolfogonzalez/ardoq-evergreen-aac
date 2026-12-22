@@ -114,6 +114,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_SERVICENOW_VR,
 )
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.utils.numbers import ascii_int
 from ardoq_sync.utils.security import (
     PostRetry,
     create_session_with_retries,
@@ -265,9 +266,9 @@ class ServiceNowConnector(SourceConnector):
         if not isinstance(token, str) or not token:
             raise APIError("ServiceNow Fetch Failed: the token response held no access token.")
         self.session.headers["Authorization"] = f"Bearer {token}"
-        if isinstance(lifetime, str) and lifetime.isdigit():
+        if isinstance(lifetime, str):
             # Some instances answer the lifetime as text.
-            lifetime = int(lifetime)
+            lifetime = ascii_int(lifetime)
         self._token_renew_at = (
             time.monotonic() + max(0, lifetime - TOKEN_RENEWAL_MARGIN_SECONDS)
             if isinstance(lifetime, int) and not isinstance(lifetime, bool)

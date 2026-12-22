@@ -2308,6 +2308,37 @@ class TestSoakRules(unittest.TestCase):
     def test_a_destination_seen_to_be_no_longer_active_freezes_it(self) -> None:
         self.assertEqual(self.told({APP: regions({A: 1})}), (self.frozen("t4", 4.0, 2), [], []))
 
+    def test_the_hours_of_a_frozen_soak_are_a_finite_number_or_the_batch_fails(self) -> None:
+        def frozen_at(hours: object) -> Any:
+            row = (
+                "r1",
+                "REGION_FAILOVER",
+                APP,
+                "eu-west-2",
+                None,
+                "t0",
+                "t4",
+                hours,
+                2,
+                8,
+                "t8",
+                1,
+            )
+            return upkeep.soaks([row], {APP: regions({A: 1})}, {})[0][0]["soak_duration_hours"]
+
+        # A statement's JSON result gives the hours as text.
+        for hours in ("4.0", " 4 ", "4e0", 4, 4.0):
+            with self.subTest(hours=repr(hours)):
+                kept: object = frozen_at(hours)
+                self.assertEqual(kept, 4.0)
+                self.assertIsInstance(kept, float)
+        # ``float`` read the first five, and the soak was recorded with them.
+        for held in ("nan", "inf", "4_0", "\u0664", float("nan"), "about four", "", None):
+            with self.subTest(held=repr(held)):
+                with self.assertRaises(ValueError) as refused:
+                    frozen_at(held)
+                self.assertEqual(str(refused.exception), "soak hours is not a finite number")
+
     def test_a_superseded_soak_is_confirmed_first_when_still_active(self) -> None:
         here, elsewhere = {APP: regions({B: 1, C: 1})}, {APP: regions({C: 1})}
         moved = {APP: (0, frozenset({C}), False)}

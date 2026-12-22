@@ -43,6 +43,7 @@ from ardoq_sync.csdm import (
     csdm_domain,
 )
 from ardoq_sync.setting_parsers import ServiceNowBusinessTables
+from ardoq_sync.utils.numbers import ascii_int
 from ardoq_sync.utils.security import sanitize_for_log
 
 logger = logging.getLogger(__name__)
@@ -323,10 +324,8 @@ def _read_value_streams(
 def stage_sequence(row: Mapping[str, Any], column: str) -> Optional[int]:
     """A stage's place in its value stream when it is a whole number from 0 to
     ``MAX_SEQUENCE``."""
-    text = value_of(row, column) or ""
-    if text.isascii() and text.isdigit() and len(text) <= 4 and int(text) <= MAX_SEQUENCE:
-        return int(text)
-    return None
+    number = ascii_int(value_of(row, column) or "", 4)
+    return number if number is not None and number <= MAX_SEQUENCE else None
 
 
 def _read_stages(

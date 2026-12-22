@@ -79,7 +79,7 @@ NO_RISK_PATTERN = re.compile(r"^\s*No risk impact:\s*\S.{9,}", re.IGNORECASE | r
 # changes them says why, in a line a reviewer approves with the change.
 POLICY_CHANGE_PATTERN = re.compile(r"^\s*Policy change:\s*\S.{9,}", re.IGNORECASE | re.MULTILINE)
 POLICIES_SECTION = "policies"
-_RISK_REFERENCE_PATTERN = re.compile(r"\b[A-Z][A-Z0-9]{0,15}-\d{1,6}\b")
+_RISK_REFERENCE_PATTERN = re.compile(r"\b[A-Z][A-Z0-9]{0,15}-[0-9]{1,6}\b")
 MAX_BODY_LENGTH = 65536
 MAX_REPORTED_PATHS = 5
 WHOLE_TREE = "."

@@ -31,6 +31,7 @@ from ardoq_sync.api.problems import ApiProblem
 from ardoq_sync.api.service.authorization import ReadPrincipal
 from ardoq_sync.api.service.container import container_of
 from ardoq_sync.mcp.protocol import MAX_BATCH_MESSAGES, Caller, McpServer
+from ardoq_sync.utils.numbers import ascii_digits_exceed
 
 # The route below in full, as the contract and its tests name it.
 MCP_PATH = "/api/v1/mcp"
@@ -108,8 +109,8 @@ async def _charge_batch(request: Request, principal: Principal, message: object)
 
 async def _body(request: Request, limit: int) -> bytes:
     """The request body, refused as soon as it passes ``limit``."""
-    declared = request.headers.get("content-length", "")
-    if declared.isdigit() and int(declared) > limit:
+    # A header that is no number declares nothing: the body is counted as read.
+    if ascii_digits_exceed(request.headers.get("content-length", ""), limit):
         raise ApiProblem(413, "payload-too-large", "Request body too large")
     received = bytearray()
     async for chunk in request.stream():

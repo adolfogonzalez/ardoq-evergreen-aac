@@ -78,6 +78,10 @@ DEFAULT_LUCIDCHART_BASE_URL = "https://api.lucid.co"
 CRIBL_LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 
 MAX_PRINTED_LENGTH = 300
+# As ardoq_sync.utils.numbers.MAX_DIGITS: a number of that many digits fits in
+# a signed 64-bit integer.
+MAX_NUMBER_DIGITS = 18
+_ASCII_DIGITS = frozenset("0123456789")
 
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _GUID = re.compile(r"^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$")
@@ -279,6 +283,15 @@ def _is_list(value: object) -> TypeGuard[List[Any]]:
 
 def _is_array(value: object) -> TypeGuard[Union[List[Any], Tuple[Any, ...]]]:
     return isinstance(value, (list, tuple))
+
+
+def ascii_int(text: str) -> Optional[int]:
+    """``text`` as a whole number when it is one to eighteen ASCII digits, else
+    None. The answers of ``ardoq_sync.utils.numbers.ascii_int``, which the
+    bootstrap cannot import (ADR 0013): a test holds the two together."""
+    if not 0 < len(text) <= MAX_NUMBER_DIGITS or not _ASCII_DIGITS.issuperset(text):
+        return None
+    return int(text)
 
 
 def printable(value: Any, limit: int = MAX_PRINTED_LENGTH) -> str:

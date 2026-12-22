@@ -329,6 +329,8 @@ class CatalogueTest(unittest.TestCase):
             "ardoq_sync.security_findings.catalog",
             "ardoq_sync.sync.field_model",
             "ardoq_sync.utils.json_types",
+            # What a number in text is, from the standard library alone (ADR 0066).
+            "ardoq_sync.utils.numbers",
             # Names only; it imports nothing.
             "ardoq_sync.vmware_property_fields",
             "ardoq_sync.entrio_attributes",

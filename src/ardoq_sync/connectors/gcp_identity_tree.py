@@ -35,6 +35,7 @@ from ardoq_sync.utils.dog_tag import (
     topic_dog_tags,
 )
 from ardoq_sync.utils.json_types import is_json_object
+from ardoq_sync.utils.numbers import is_ascii_digits
 
 # The full resource name of a service account or key starts so, in Cloud Asset
 # and in Policy Analyzer's activity report alike.
@@ -220,7 +221,7 @@ class Estate:
                 continue
             self._accounts[email] = record
             unique_id = facts.text(document.get("uniqueId"))
-            if unique_id.isdigit():
+            if is_ascii_digits(unique_id):
                 self._by_unique_id[unique_id] = email
 
     def _account_named(self, name: str) -> str:
@@ -644,7 +645,7 @@ class Estate:
         extra["gcp_public_access"] = self._public_access(bool(self._public_grants.get(email)))
         document = _document(record)
         unique_id = facts.text(document.get("uniqueId"))
-        if unique_id.isdigit():
+        if is_ascii_digits(unique_id):
             extra["gcp_service_account_id"] = unique_id
         state = facts.text(record.get("state"))
         if document.get("disabled") is True or state == "DISABLED":

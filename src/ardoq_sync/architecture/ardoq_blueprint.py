@@ -153,6 +153,7 @@ from ardoq_sync.source_descriptors import (
     DEFAULT_WORKSPACE_ROLES as DESCRIBED_DEFAULT_WORKSPACE_ROLES,
 )
 from ardoq_sync.source_descriptors import THREAT_INTEL_SOURCE, WORKSPACES, Workspace, sources_of
+from ardoq_sync.utils.numbers import ascii_int
 from ardoq_sync.vmware_property_fields import (
     VMWARE_PROPERTY_ATTRIBUTES,
     VMWARE_PROPERTY_FIELD_TYPES,
@@ -186,9 +187,8 @@ def environment_named(value: str) -> str:
         if value == label:
             return environment_name(priority)
     number = value.removeprefix(_EXTRA_LABEL_PREFIX)
-    if number != value and number.isascii() and number.isdigit():
-        return environment_name(int(number))
-    return value
+    extra = ascii_int(number) if number != value else None
+    return value if extra is None else environment_name(extra)
 
 
 @dataclass(frozen=True)

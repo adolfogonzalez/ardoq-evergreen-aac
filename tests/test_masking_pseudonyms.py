@@ -195,8 +195,44 @@ class PseudonymTest(unittest.TestCase):
     def test_a_cost_held_as_text_stays_a_figure(self) -> None:
         self.assertRegex(self.masker.value("cost", "1234.50"), r"^\d+\.\d{2}$")
         self.assertNotEqual(self.masker.value("cost", "1234.50"), "1234.50")
-        for value in ("about a thousand", "nan", "inf"):
-            self.assertTrue(self.masker.value("cost", value).startswith(NAME_PREFIX))
+        figure = self.masker.value("cost", "1234.50")
+        # Every ordinary way to write the figure stays one, as it always was.
+        for value in (" 1234.50 ", "+1234.50", "1234.5", "1.2345e3", "1234.50\n"):
+            with self.subTest(value=repr(value)):
+                self.assertEqual(self.masker.value("cost", value), figure)
+        for value in (".5", "5.", "1e3", "-0.5"):
+            with self.subTest(value=value):
+                self.assertRegex(self.masker.value("cost", value), r"^-?[0-9]+\.[0-9]{2}$")
+        self.assertTrue(self.masker.value("cost", "-1234.50").startswith("-"))
+        # A figure of any length up to the bound of a number in text stays one.
+        self.assertEqual(self.masker.value("cost", "1234.5000000000000000"), figure)
+        self.assertEqual(self.masker.value("cost", "0" * 57 + "1234.50"), figure)
+        for value in ("12345678.123456789012", "0." + "5" * 62, "7" * 64, " " + "7" * 64 + " "):
+            with self.subTest(length=len(value)):
+                self.assertRegex(self.masker.value("cost", value), r"^[0-9]+\.[0-9]{2}$")
+        for value in ("0" * 58 + "1234.50", "7" * 65, "0." + "5" * 63):
+            with self.subTest(length=len(value)):
+                self.assertTrue(self.masker.value("cost", value).startswith(NAME_PREFIX))
+        # What ``float`` also reads and is no figure is masked as a name is.
+        for value in (
+            "about a thousand",
+            "nan",
+            "inf",
+            "-inf",
+            "1e400",
+            "1_234",
+            "+-5",
+            "\u0661\u0662\u0663",
+            "\uff11\uff12",
+            "9" * 65,
+            # ``float`` raises on a separator about a number: a name.
+            "\x1c5",
+            "12.50\x1f",
+            "\x1e7\x1d",
+            "\x1d5\x1d",
+        ):
+            with self.subTest(value=value.encode("unicode_escape")):
+                self.assertTrue(self.masker.value("cost", value).startswith(NAME_PREFIX))
 
     def test_free_text_keeps_its_words_and_loses_what_identifies(self) -> None:
         text = (

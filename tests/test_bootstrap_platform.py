@@ -32,6 +32,7 @@ from ardoq_sync.setting_parsers import (
 )
 from ardoq_sync.settings_sources import EnvironmentSettings
 from ardoq_sync.utils.exceptions import ConfigurationError
+from ardoq_sync.utils.numbers import MAX_DIGITS, ascii_int
 from ardoq_sync.utils.security import validate_url
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -915,6 +916,31 @@ class TestWizard(BootstrapCase):
         # str.isdigit() is true for these, and int() used to raise on them.
         for text in ("\u00b2", "1\u00b2"):
             self.assertEqual(bootstrap._parse_answer(field, text, self.root), text)
+        # More digits than a number is read from is a name, as any other text.
+        for text in ("9" * 19, "9" * 5_000):
+            self.assertEqual(bootstrap._parse_answer(field, text, self.root), text)
+
+    def test_the_bootstrap_reads_a_number_as_the_package_does(self):
+        # The bootstrap runs without the package (ADR 0013) and keeps a copy.
+        self.assertEqual(validators.MAX_NUMBER_DIGITS, MAX_DIGITS)
+        texts = [
+            "",
+            "0",
+            "7",
+            "007",
+            "42",
+            "9" * 17,
+            "9" * 18,
+            "0" * 18,
+            "9" * 19,
+            "0" * 19,
+            "9" * 5_000,
+        ]
+        texts += ["-1", "+1", " 1", "1 ", "1\n", "1_000", "1.0", "1e3", "0x1f", "abc", "1a"]
+        texts += ["\u00b2", "1\u00b2", "\u0663", "\uff13", "\u0967", "\u2460", "\u00bd"]
+        for text in texts:
+            with self.subTest(text=text[:20].encode("unicode_escape")):
+                self.assertEqual(validators.ascii_int(text), ascii_int(text))
 
     def test_the_wizard_collects_a_valid_configuration_and_saves_it(self):
         self.assertEqual(self.run_script(inputs=self.scripted()), 0, self.err.getvalue())
@@ -1286,6 +1312,8 @@ CATALOGUE_MODULES = (
     "ardoq_sync.lucid_design_attributes",
     # Every source and workspace, described once (ADR 0040).
     "ardoq_sync.source_descriptors",
+    # What a number in text is, for an environment's label (ADR 0066).
+    "ardoq_sync.utils.numbers",
     # The mapping files of declared sources, for their types (ADR 0041).
     "ardoq_sync.declared_sources.definition",
     # What the cloud security findings give the model, as data (ADR 0048).

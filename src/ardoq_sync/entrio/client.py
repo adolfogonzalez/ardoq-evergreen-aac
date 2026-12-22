@@ -17,6 +17,7 @@ import requests
 
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.utils.numbers import is_ascii_digits
 from ardoq_sync.utils.security import (
     ResponseTooLarge,
     sanitize_for_log,
@@ -78,7 +79,7 @@ class EntrioApiClient:
         )
         notes: Mapping[str, Any] = api["versionNotes"]
         self.version_notes: Mapping[str, str] = {
-            str(code): str(text) for code, text in notes.items() if str(code).isdigit()
+            str(code): str(text) for code, text in notes.items() if is_ascii_digits(str(code))
         }
         self._no_data = frozenset(str(text).casefold() for text in api["noDataMessages"])
 

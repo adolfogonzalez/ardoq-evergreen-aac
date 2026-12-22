@@ -106,8 +106,8 @@ HTTP_TIMEOUT_SECONDS = 30
 HTTP_OK = 200
 
 _PROJECT_ID = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
-_FOLDER = re.compile(r"^folders/\d{1,20}$")
-_ORGANISATION = re.compile(r"^organizations/\d{1,20}$")
+_FOLDER = re.compile(r"^folders/[0-9]{1,20}$")
+_ORGANISATION = re.compile(r"^organizations/[0-9]{1,20}$")
 
 Activity = Dict[str, Optional[datetime]]
 

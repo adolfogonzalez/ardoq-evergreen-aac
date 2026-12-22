@@ -71,6 +71,7 @@ decision supersedes an earlier one rather than editing it.
 | [0063](0063-openshift-platforms-through-the-kubernetes-source.md) | Read OpenShift through the Kubernetes source, from documentation, and never a route's key | Accepted |
 | [0064](0064-azure-migrate-as-the-recommended-vmware-reading.md) | Read the VMware estate from Azure Migrate's discovery, beside vCenter | Accepted |
 | [0065](0065-lucidchart-designs-in-a-workspace-of-their-own.md) | Keep the architects' Lucidchart designs in an Ardoq workspace of their own, compare them with what runs, and leave Ardoq's native Lucidchart integration to the operator | Accepted |
+| [0066](0066-simplify-without-changing-behaviour.md) | Simplify the pipeline's wiring without changing what it does, read a number in outside text as ASCII digits only, and name the design patterns in use | Accepted |
 
 New records copy the structure of 0001 and take the next number. A correction
 that does not change a decision is added as a dated note at the end of the

@@ -89,7 +89,7 @@ _RUNTIME_KEYS = frozenset({"provider", "resourceId", "resourceType", "properties
 _RESOURCE_TYPE_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$")
 _PROPERTY_KEY_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
-_ISO_DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_ISO_DATE_PATTERN = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 _EXCEPTION_KEYS = frozenset({"rule", "elementId", "reason", "expires", "approvedBy"})
 MAX_EXCEPTION_TEXT = 500
 # Pattern roles are snake_case, for example "api_gateway".

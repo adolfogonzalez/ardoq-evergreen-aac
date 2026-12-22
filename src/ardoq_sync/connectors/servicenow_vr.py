@@ -53,6 +53,7 @@ from ardoq_sync.csdm import (
 )
 from ardoq_sync.csdm import REMEDIATION_STATUSES as REMEDIATION_STATUSES
 from ardoq_sync.setting_parsers import ServiceNowTables
+from ardoq_sync.utils.numbers import ascii_int
 
 logger = logging.getLogger(__name__)
 
@@ -170,10 +171,8 @@ def _standing(row: Mapping[str, Any]) -> Optional[str]:
 
 def risk_score(row: Mapping[str, Any]) -> Optional[int]:
     """An item's risk score when it is a whole number from 0 to 100."""
-    text = value_of(row, "risk_score") or ""
-    if text.isascii() and text.isdigit() and len(text) <= 3 and int(text) <= MAX_RISK_SCORE:
-        return int(text)
-    return None
+    number = ascii_int(value_of(row, "risk_score") or "", 3)
+    return number if number is not None and number <= MAX_RISK_SCORE else None
 
 
 def cve_ids(row: Mapping[str, Any]) -> List[str]:

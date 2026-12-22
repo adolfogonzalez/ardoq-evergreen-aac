@@ -13,6 +13,8 @@ only whole, so a part of one would be written as it stands.
 
 from typing import Optional, Sequence, Tuple
 
+from ardoq_sync.utils.numbers import ascii_int
+
 MORE_START = "... and "
 MORE_END = " more"
 # A count of more digits than this was never written by a list: such a text
@@ -39,9 +41,7 @@ def left_out(value: str) -> Optional[int]:
     if not (value.startswith(MORE_START) and value.endswith(MORE_END)):
         return None
     digits = value[len(MORE_START) : len(value) - len(MORE_END)]
-    if not (0 < len(digits) <= MAX_COUNT_DIGITS and digits.isascii() and digits.isdigit()):
-        return None
-    return int(digits)
+    return ascii_int(digits, MAX_COUNT_DIGITS)
 
 
 def is_more(value: str) -> bool:

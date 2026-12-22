@@ -347,6 +347,40 @@ class TestBodyBound(McpHttpCase):
     async def test_a_body_within_the_bound_is_answered(self) -> None:
         self.assertEqual((await self.send(INITIALIZE)).status_code, 200)
 
+    async def declaring(self, length: str) -> Any:
+        """The answer to a message sent with ``length`` as its Content-Length, in
+        the bytes a server hands the application: a header is read as Latin-1."""
+        headers = [
+            (name.encode("ascii"), value.encode("ascii")) for name, value in auth(READ).items()
+        ]
+        return await self.client.post(
+            MCP_PATH,
+            headers=[*headers, (b"content-length", length.encode("latin-1"))],
+            content=json.dumps(INITIALIZE),
+        )
+
+    async def test_a_length_that_is_no_number_declares_nothing(self) -> None:
+        # A superscript two is a digit to ``str.isdigit`` and no number to ``int``.
+        for declared in ("abc", "\u00b2", "1\u00b2", "-1"):
+            with self.subTest(declared=declared):
+                response = await self.declaring(declared)
+                self.assertEqual(response.status_code, 200, response.text)
+
+    async def test_a_length_past_the_bound_is_refused_before_the_body_is_read(self) -> None:
+        # The last is longer than ``int`` reads, and so more than any bound.
+        for declared in ("2049", "0" * 19 + "2049", "9" * 19, "9" * 5_000):
+            with self.subTest(digits=len(declared)):
+                response = await self.declaring(declared)
+                self.assertEqual(response.status_code, 413)
+                self.assertEqual(response.json()["code"], "payload-too-large")
+
+    async def test_a_length_within_the_bound_is_read(self) -> None:
+        # Leading zeros count for nothing, however many.
+        for declared in ("2048", "0002048", "0" * 19 + "2048"):
+            with self.subTest(declared=declared):
+                response = await self.declaring(declared)
+                self.assertEqual(response.status_code, 200, response.text)
+
 
 class TestRateLimit(McpHttpCase):
     rate_limit = 2

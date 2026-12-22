@@ -17,7 +17,7 @@ MAX_VERSION_LENGTH = 50
 # Safe to embed in a provider search filter without escaping.
 _TECHNOLOGY_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._+/-]{0,99}$")
 _CPE_PATTERN = re.compile(r"^cpe:2\.3:[aho*-]:[^:\s]+:[^:\s]+(:[^\s]*)?$")
-_CVE_PATTERN = re.compile(r"^CVE-\d{4}-\d{4,7}$")
+_CVE_PATTERN = re.compile(r"^CVE-[0-9]{4}-[0-9]{4,7}$")
 _ALLOWED_KEYS = frozenset({"name", "cpe", "version"})
 
 MATCH_CPE = "cpe"

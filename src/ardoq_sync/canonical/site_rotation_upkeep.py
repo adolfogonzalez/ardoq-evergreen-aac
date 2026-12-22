@@ -26,6 +26,7 @@ from ardoq_sync.canonical.site_rotation_moves import (
     Moved,
     Placed,
 )
+from ardoq_sync.utils.numbers import required_number
 
 # The level of the moves a batch recorded for an application and the members they
 # reached.
@@ -368,6 +369,13 @@ def soaks(
         if sure:
             held.append(str(rotation))
         final = (now, now_hours, int(count) + 1) if sure else (last, hours, int(count))
-        figures = (str(rotation), str(dog_tag), str(at), str(final[0]), float(final[1]), final[2])
+        figures = (
+            str(rotation),
+            str(dog_tag),
+            str(at),
+            str(final[0]),
+            required_number(final[1], "soak hours"),
+            final[2],
+        )
         frozen.append(dict(zip(SOAK_NAMES, figures, strict=True)))
     return frozen, confirmed, held

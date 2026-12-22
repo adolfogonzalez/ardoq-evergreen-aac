@@ -92,6 +92,7 @@ from ardoq_sync.utils.dog_tag import APM_PATTERN, TRMP_PATTERN
 from ardoq_sync.utils.exceptions import IntegrationError
 from ardoq_sync.utils.json_types import is_json_object
 from ardoq_sync.utils.logging import AuditLogger
+from ardoq_sync.utils.numbers import is_ascii_number
 from ardoq_sync.utils.security import sanitize_for_log
 from ardoq_sync.utils.timeutils import utc_now
 
@@ -238,6 +239,8 @@ def _amount(row: Mapping[str, Any], name: str, required: bool = False) -> Option
             raise _Rejected(INVALID_AMOUNT, f"{name} is missing")
         return None
     try:
+        if not is_ascii_number(text):
+            raise InvalidOperation
         number = Decimal(text)
         rounded = number.quantize(AMOUNT_QUANTUM) if number.is_finite() else number
     except InvalidOperation:
@@ -251,10 +254,9 @@ def _coverage(row: Mapping[str, Any]) -> Optional[float]:
     text = _text(row, COVERAGE_FIELD)
     if text is None:
         return None
-    try:
-        number = float(text)
-    except ValueError:
-        raise _Rejected(INVALID_COVERAGE, "not a number") from None
+    if not is_ascii_number(text):
+        raise _Rejected(INVALID_COVERAGE, "not a number")
+    number = float(text)
     if not math.isfinite(number) or not 0 <= number <= 100:
         raise _Rejected(INVALID_COVERAGE, "not a percentage from 0 to 100")
     return number

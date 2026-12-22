@@ -55,6 +55,7 @@ from ardoq_sync.connectors.azure_migrate_reader import (
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.bounded_lists import ended
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.utils.numbers import finite_float
 from ardoq_sync.utils.security import sanitize_for_log
 from ardoq_sync.vmware_property_fields import IN_MAINTENANCE, IN_SERVICE
 
@@ -102,7 +103,7 @@ _UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 # A disk's path names its datastore first: "[datastore1] web/web.vmdk".
 _DATASTORE_OF_PATH = re.compile(r"^\[([^\]]+)\]")
-_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}")
+_DAY = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}")
 # Azure Migrate's power status, folded to letters, as vCenter's API spells it.
 _POWER_STATES: Mapping[str, str] = {
     "on": "POWERED_ON",
@@ -180,7 +181,8 @@ def _count(machine: Record, name: str) -> None:
 def _number(value: object) -> Optional[float]:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value) if value >= 0 else None
+    number = finite_float(value)
+    return number if number is not None and number >= 0 else None
 
 
 def power_state(value: object) -> Optional[str]:

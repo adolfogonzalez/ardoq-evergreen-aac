@@ -76,7 +76,6 @@ LISTINGS: Tuple[Listing, ...] = (
         ({"scope": "GLOBAL"}, {"scope": "PRIVATE"}),
     ),
 )
-API_KINDS: Tuple[str, ...] = tuple(listing.kind for listing in LISTINGS)
 
 
 @dataclass

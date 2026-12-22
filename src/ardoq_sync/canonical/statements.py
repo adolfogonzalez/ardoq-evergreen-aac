@@ -28,6 +28,7 @@ from ardoq_sync.store.uc_semantics import (
 from ardoq_sync.sync.unity_catalog import VOLUMES_PREFIX
 from ardoq_sync.utils.exceptions import ConfigurationError, ValidationError
 from ardoq_sync.utils.logging import AuditLogger
+from ardoq_sync.utils.numbers import ascii_int
 
 _log = logging.getLogger(__name__)
 _audit = AuditLogger("canonical_statements")
@@ -215,9 +216,7 @@ def affected_rows(result: Sequence[Sequence[Any]]) -> Optional[int]:
     cell = result[0][0]
     if isinstance(cell, int) and not isinstance(cell, bool):
         return cell
-    if isinstance(cell, str) and cell.isascii() and cell.isdigit():
-        return int(cell)
-    return None
+    return ascii_int(cell) if isinstance(cell, str) else None
 
 
 class CreatedTables:

@@ -30,7 +30,7 @@ _ROLE_ID = re.compile(r"^roles/[A-Za-z0-9_.]{1,128}$")
 _PERMISSION = re.compile(r"^[A-Za-z0-9]+(\.[A-Za-z0-9]+)+$")
 _WORD = re.compile(r"^[A-Za-z0-9.]{1,128}$")
 _ENDING = re.compile(r"^[A-Za-z]{1,64}$")
-_VERSION_WORD = re.compile(r"^v\d+[a-z0-9]*$")
+_VERSION_WORD = re.compile(r"^v[0-9]+[a-z0-9]*$")
 _DOMAIN = re.compile(r"^[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63})*\.gserviceaccount\.com$")
 
 # Every key the file may hold, so a misspelt one is refused and not ignored.

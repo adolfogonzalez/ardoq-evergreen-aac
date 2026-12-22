@@ -246,13 +246,15 @@ _SOURCES = ("sources",)
 _DISPLAY_NAME = re.compile(r"^[^,\x00-\x1f\x7f]{1,255}$")
 _DISPLAY_NAME_TEXT = "a name of at most 255 characters"
 MAX_EXPECTED_REPORTS = 100
-# The ServiceNow products of ADR 0032, the rotation attestation of ADR 0033, the
-# CMDB as the system of record of ADR 0045, the business architecture of ADR
-# 0048, the Entra ID source of ADR 0047, the cloud security findings of ADR
-# 0050, the network exposure of ADR 0049, the architecture scorecards of ADR
-# 0052, the data store stamps of ADR 0051, the Kubernetes cloud footing of
-# ADR 0052, vCenter's platform properties of ADR 0053, the AWS IAM source of
-# ADR 0054, the Oracle Cloud identity source of ADR 0056, the name
+# The products a deployment may switch on. The parameter that lists them is
+# named ``servicenowProducts`` for the first of them; most are not ServiceNow's.
+# They are the ServiceNow products of ADR 0032, the rotation attestation of ADR
+# 0034, the CMDB as the system of record of ADR 0045, the business architecture
+# of ADR 0046, the Entra ID source of ADR 0047, the cloud security findings of
+# ADR 0048, the network exposure of ADR 0049, the architecture scorecards of
+# ADR 0050, the data store stamps of ADR 0051, the Kubernetes cloud footing of
+# ADR 0052, vCenter's platform properties of ADR 0053, the AWS IAM, Google
+# Cloud and Oracle Cloud identity sources of ADRs 0054 to 0056, the name
 # normalisation of ADR 0059, the cloud network model of ADR 0060, the
 # messaging internals of ADR 0062, what OpenShift adds to a cluster (ADR
 # 0065), Azure Migrate's discovery of a VMware estate, and the dependencies

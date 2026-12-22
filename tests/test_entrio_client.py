@@ -179,6 +179,14 @@ class TestVersions(ClientTestCase):
     def test_only_the_notes_both_lists_of_the_page_agree_on_are_named(self) -> None:
         self.assertEqual(sorted(self.client.version_notes), ["1", "2", "3"])
 
+    def test_a_note_is_kept_under_a_code_of_ascii_digits_only(self) -> None:
+        # A superscript two and an Arabic-Indic three are digits to ``str.isdigit``.
+        api = dict(load_api())
+        api["versionNotes"] = {"12": "kept", "\u00b2": "no", "\u0663": "no", "1a": "no", "": "no"}
+        with patch.object(client_module, "load_api", return_value=api):
+            client = EntrioApiClient(FakeEntrio(), BASE_URL, API_KEY)
+        self.assertEqual(client.version_notes, {"12": "kept"})
+
 
 class TestBounds(ClientTestCase):
     def test_an_answer_of_more_rows_than_the_bound_is_too_large(self) -> None:

@@ -65,6 +65,7 @@ from ardoq_sync.messaging.model import (
 )
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.utils.numbers import ascii_number, finite_float
 
 RULES_FILE = "rules.json"
 RULES_VERSION = 1
@@ -460,17 +461,16 @@ def evaluate(spec: FieldSpec, document: Mapping[str, Any], depth: int = 0) -> ob
 
 
 def _hours(value: object, unit: str) -> Optional[float]:
-    """A duration as hours: a number, or the seconds text ``"86400s"``."""
+    """A duration as hours: a number, or the seconds text ``"86400s"``. None
+    for what is no finite number of zero or more."""
+    number: Optional[float]
     if isinstance(value, str):
-        try:
-            number = float(value.removesuffix("s"))
-        except ValueError:
-            return None
+        number = ascii_number(value.removesuffix("s"))
     elif isinstance(value, (int, float)) and not isinstance(value, bool):
-        number = float(value)
+        number = finite_float(value)
     else:
         return None
-    if number < 0:
+    if number is None or number < 0:
         return None
     hours = number / SECONDS_PER_HOUR if unit == "seconds" else number * HOURS_PER_DAY
     return round(hours, HOUR_DECIMALS)
@@ -485,15 +485,13 @@ def _typed(name: str, value: object) -> object:
         return str(value)[:MAX_TEXT_CHARS]
     if isinstance(value, str):
         # A 64-bit number comes as text from an API that speaks protobuf's JSON.
-        try:
-            value = float(value)
-        except ValueError:
-            return None
+        value = ascii_number(value)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    if value != value or value in (float("inf"), float("-inf")):
+    number = finite_float(value)
+    if number is None:
         return None
-    return int(value) if float(value).is_integer() else value
+    return int(value) if number.is_integer() else value
 
 
 def _cased(rule: KindRule, key: str) -> str:

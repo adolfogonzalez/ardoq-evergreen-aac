@@ -1,6 +1,6 @@
 import unittest
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import Dict, List, Optional, Set
 
 from _api_support import READ, ApiTestCase, auth
 from starlette.datastructures import QueryParams
@@ -75,6 +75,10 @@ class TestParsing(unittest.TestCase):
             "limit=\u00b2",
             "limit=\u0663",
             "limit=1\u00b2",
+            # More digits than a number is read from, and more than int() reads.
+            "limit=" + "0" * 19 + "5",
+            "limit=" + "9" * 19,
+            "limit=" + "9" * 5_000,
             # Not text to a store: a NUL, which Postgres cannot hold, and half of
             # a surrogate pair, which cannot be sent to one.
             "name[eq]=a%00b",
@@ -202,6 +206,22 @@ class TestCatalogEndpoint(ApiTestCase):
     async def test_a_limit_int_cannot_read_is_400_not_500(self):
         response = await self.client.get("/api/v1/jobs?limit=%C2%B2", headers=auth(READ))
         self.assertEqual((response.status_code, response.json()["code"]), (400, "invalid-query"))
+
+    async def test_a_limit_or_offset_too_long_to_be_a_number_is_400_as_one_that_is_none(self):
+        # int() raises on more than 4,300 digits: these two answered 500.
+        answers: Dict[str, Set[str]] = {}
+        for name in ("limit", "offset"):
+            for value in ("abc", "9" * 19, "9" * 5_000):
+                with self.subTest(name=name, digits=len(value)):
+                    response = await self.client.get(
+                        "/api/v1/sources", params={name: value}, headers=auth(READ)
+                    )
+                    body = response.json()
+                    self.assertEqual((response.status_code, body["code"]), (400, "invalid-query"))
+                    answers.setdefault(name, set()).add(body["detail"])
+        self.assertEqual(
+            {name: len(details) for name, details in answers.items()}, {"limit": 1, "offset": 1}
+        )
 
     async def test_a_value_that_is_not_text_is_the_callers_mistake(self):
         response = await self.client.get(f"{self.URL}?name[eq]=vm%00", headers=auth(READ))

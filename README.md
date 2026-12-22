@@ -427,7 +427,7 @@ behind the gateway and the `sync.read` scope
 | `src/ardoq_sync/store/` | Atomic file I/O on Databricks storage, JSONL catalog streaming, signed evidence, SQL warehouse client |
 | `src/ardoq_sync/api/` | Control-plane API: gateway middleware, idempotency, querying, jobs, domain routers |
 | `src/ardoq_sync/mcp/` | The read-only Model Context Protocol server: the protocol, its tools, resources and prompts, the Gold view queries, and the stdin and HTTP transports (ADR 0028) |
-| `src/ardoq_sync/utils/` | Security helpers, logging, Cribl log forwarding, feature flags, GitHub workflow commands, typed narrowing of decoded JSON, hardware serial numbers as keys, exceptions |
+| `src/ardoq_sync/utils/` | Security helpers, logging, Cribl log forwarding, feature flags, GitHub workflow commands, typed narrowing of decoded JSON, hardware serial numbers as keys, whole numbers read from outside text as ASCII digits only (ADR 0066), exceptions |
 | `tests/` | Test suite |
 | `scripts/` | `bootstrap_platform.py`, its parameter schema (`_bootstrap_validators.py`, `_bootstrap_fields.py`, `_bootstrap_runtime_fields.py`, `_bootstrap_servicenow_fields.py` and `_bootstrap_schema.py`) and artefact (`_bootstrap_artefacts.py`) modules, the read-only Ardoq use-case commands (`_bootstrap_blueprint.py` and `_bootstrap_readiness.py`, ADR 0031), the masking key commands (`_bootstrap_masking.py`, ADR 0061), and its parameter template |
 | `infra/terraform/` | The Databricks sync job, the API on AKS, Azure Managed Redis and the API's identity (ADR 0010), and the opt-in canonical job and pipeline with their own identity and warehouse (ADR 0015) |

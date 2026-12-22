@@ -394,6 +394,15 @@ class TestTheTree(IdentityCase):
         # Google's service agent holds a role of its own service: not an identity to show.
         self.assertNotIn(AGENT, json.dumps([node.name for node in nodes]))
 
+    def test_a_unique_id_is_ascii_digits_or_is_not_kept(self) -> None:
+        # ``str.isdigit`` is true of both, and neither is an ID Google issues.
+        for unique in ("10000000000000000000\u00b2", "\u0661\u0660\u0660"):
+            with self.subTest(unique=unique.encode("unicode_escape")):
+                assets = estate()
+                held = next(a for a in assets.resources if a.display_name == APP.split("@")[0])
+                held.versioned_resources[0].resource["uniqueId"] = unique
+                self.assertNotIn("gcp_service_account_id", self.fields(assets, APP))
+
     def test_the_account_an_application_owns(self) -> None:
         fields = self.fields(estate(), APP)
         self.assertEqual(fields["identity_kind"], facts.USER_MANAGED)
@@ -1107,6 +1116,28 @@ class TestWhatWasNotReadWhole(IdentityCase):
         self.assertEqual(unread["gcp_key_age_status"], identity.NOT_REPORTED)
         # A key whose document was not returned is not said to be in force.
         self.assertNotIn("identity_enabled", unread)
+
+    def test_a_key_is_placed_by_a_unique_id_of_ascii_digits_only(self) -> None:
+        # ``str.isdigit`` is true of each, and neither is an ID Google issues: a
+        # key whose path ends in one is not taken for the account's.
+        for unique in ("10000000000000000000\u00b2", "\u0661\u0660\u0660"):
+            with self.subTest(unique=unique.encode("unicode_escape")):
+                held = account(APP)
+                held.versioned_resources[0].resource["uniqueId"] = unique
+                stray = resource(
+                    facts.KEY_ASSET,
+                    f"//iam.googleapis.com/projects/{PROJECT}/serviceAccounts/{unique}/keys/"
+                    + "ef" * 20,
+                    {"keyType": "USER_MANAGED"},
+                    parent_full_resource_name="",
+                )
+                connector = self.connector(FakeAssets([held, stray], {SCOPE: []}))
+                with self.assertLogs(LOGGER, "WARNING") as logs:
+                    tree = {node.name: node for node in connector.fetch_resource_tree()}
+                self.assertIn("1 keys name no service account", "".join(logs.output))
+                self.assertEqual(connector.unread_resource_types, {KEY_TYPE})
+                self.assertNotIn("identity_credential_count", tree[APP].extra_fields)
+                self.assertEqual([n for n in tree if " key " in n], [])
 
     def test_a_key_no_account_could_be_given_leaves_no_account_without_keys(self) -> None:
         stray = resource(

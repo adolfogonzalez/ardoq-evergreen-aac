@@ -111,7 +111,7 @@ INSTANCE_TYPES: Mapping[str, FrozenSet[str]] = {
 
 _GCP_INSTANCE = re.compile(r"/projects/([^/]+)/zones/([^/]+)/instances/[^/]+$")
 _GCP_CLUSTER = re.compile(r"/projects/([^/]+)/(?:zones|locations)/([^/]+)/clusters/([^/]+)$")
-_GCP_ZONE = re.compile(r"^(.+\d)-[a-z]$")
+_GCP_ZONE = re.compile(r"^(.+[0-9])-[a-z]$")
 _AZURE_SUBSCRIPTION = re.compile(r"^/subscriptions/([^/]+)/")
 
 

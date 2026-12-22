@@ -168,13 +168,6 @@ def azure_score(
     return _azure_rows(client, subscription_id, mapping.score_query, mapping.service)
 
 
-def aws_records(clients: Optional[Mapping[str, Any]], mapping: ProviderMapping) -> List[object]:
-    """The open Security Hub findings of each region ``clients`` holds a client for,
-    each cut down as it is read to the parts the mapping file names: a finding is
-    several kilobytes of text the model never reads."""
-    return AwsHubs(clients).records(mapping)
-
-
 class AwsHubs:
     """The Security Hub of each region the connector reads, asked once. A region
     whose hub is not there leaves the others' findings read, and the read a
@@ -233,7 +226,9 @@ def _aws_not_enabled(error: BaseException) -> str:
 
 
 def _aws_region(client: Any, mapping: ProviderMapping) -> List[object]:
-    """The open findings of one region's hub."""
+    """The open findings of one region's hub, each cut down as it is read to the
+    parts the mapping file names: a finding is several kilobytes of text the
+    model never reads."""
     records: List[object] = []
     token: Optional[str] = None
     for _ in range(AWS_MAX_PAGES):

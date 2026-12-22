@@ -31,6 +31,7 @@ from ardoq_sync.connectors.network_exposure_leaves import (
     read_sources,
 )
 from ardoq_sync.utils.json_types import is_json_array, is_mapping
+from ardoq_sync.utils.numbers import ascii_int
 
 _AZURE_INTERNET = ("*", "internet", "any")
 _AZURE_PRIVATE = ("virtualnetwork", "azureloadbalancer")
@@ -75,9 +76,9 @@ def _span(ports: str) -> Optional[Tuple[int, int]]:
     if ports == "*":
         return ALL_PORTS_SPAN
     low, _, high = ports.partition("-")
-    if not low.isdigit() or (high and not high.isdigit()):
-        return None
-    return int(low), int(high or low)
+    first = ascii_int(low)
+    last = ascii_int(high) if high else first
+    return None if first is None or last is None else (first, last)
 
 
 def _azure_destination(properties: Mapping[str, Any]) -> str:

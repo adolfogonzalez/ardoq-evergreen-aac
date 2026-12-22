@@ -35,6 +35,8 @@ from typing import (
     Tuple,
 )
 
+from ardoq_sync.utils.numbers import is_ascii_digits
+
 # A word is a run of letters and digits of any alphabet: a name written in
 # Japanese, Cyrillic or with accents is found as one in Latin letters is. A
 # text that is not ASCII is read letter by letter (``word_spans``).
@@ -214,7 +216,7 @@ def word_spans(text: str) -> List[Tuple[int, int]]:
     digits = False
     for index, character in enumerate(text):
         if character.isascii():
-            kind = _LATIN if character.isalpha() else _DIGIT if character.isdigit() else ""
+            kind = _LATIN if character.isalpha() else _DIGIT if is_ascii_digits(character) else ""
         else:
             kind = _KIND_OF(character)
         if not kind or (kind == _MARK and start < 0):

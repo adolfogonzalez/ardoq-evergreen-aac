@@ -120,13 +120,13 @@ def agent_role(role: str) -> bool:
 
 
 _PUBLIC_MEMBERS: FrozenSet[str] = frozenset({"allUsers", "allAuthenticatedUsers"})
-_DEFAULT_COMPUTE = re.compile(r"^(\d+)-compute@developer\.gserviceaccount\.com$")
+_DEFAULT_COMPUTE = re.compile(r"^([0-9]+)-compute@developer\.gserviceaccount\.com$")
 _DEFAULT_APP_ENGINE = re.compile(r"^[a-z0-9.:-]+@appspot\.gserviceaccount\.com$")
 _ACCOUNT_EMAIL = re.compile(r"^[A-Za-z0-9._-]{1,128}@[A-Za-z0-9.-]{1,128}\.gserviceaccount\.com$")
 # A Kubernetes service account acting through a workload identity pool.
 _WORKLOAD_MEMBER = re.compile(r"^[a-z0-9.:-]{1,80}\.svc\.id\.goog\[[A-Za-z0-9._/-]{1,200}\]$")
 _KEY_ID = re.compile(r"^[0-9a-f]{16,64}$")
-_PROJECT_NUMBER = re.compile(r"^projects/(\d{1,20})$")
+_PROJECT_NUMBER = re.compile(r"^projects/([0-9]{1,20})$")
 # Cloud Asset writes a key that never expires as the last second of this year.
 _NEVER_YEAR = 9999
 
@@ -252,7 +252,7 @@ def account_of(member: str) -> str:
     return value if _ACCOUNT_EMAIL.fullmatch(value) else ""
 
 
-_AGENT_NAME = re.compile(r"^(?:service-)?(\d{1,20})$")
+_AGENT_NAME = re.compile(r"^(?:service-)?([0-9]{1,20})$")
 
 
 def agent_of_project(email: str, number: str) -> bool:

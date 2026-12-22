@@ -124,6 +124,7 @@ from _bootstrap_validators import (
     SYNC_SCHEDULE_UTC_HOURS,
     ConnectivityError,
     ParameterError,
+    ascii_int,
     printable,
 )
 
@@ -150,8 +151,9 @@ def _parse_answer(item: Field, text: str, root: Path) -> Any:
         except ValueError as error:
             raise ParameterError(f"{'.'.join(item.path)} must be an integer.") from error
     if item.kind == "reftype":
-        # isdigit() alone accepts digits int() cannot read, such as a superscript two.
-        return int(text) if text.isascii() and text.isdigit() else text
+        # A reference type is given by its number or by its name.
+        number = ascii_int(text)
+        return text if number is None else number
     if item.kind == "bool":
         if text.lower() not in ("y", "yes", "n", "no"):
             raise ParameterError("Answer y or n.")

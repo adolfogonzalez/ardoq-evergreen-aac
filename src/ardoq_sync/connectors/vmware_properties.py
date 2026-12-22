@@ -45,6 +45,7 @@ from typing import (
 import requests
 
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.utils.numbers import ascii_int
 from ardoq_sync.utils.security import PerThreadSession, sanitize_for_log
 from ardoq_sync.vmware_property_fields import (
     ABSENT,
@@ -323,16 +324,15 @@ def _text(properties: Optional[ObjectProperties], path: str) -> Optional[str]:
 def _version_key(version: object) -> Optional[Tuple[int, ...]]:
     """``8.0.3`` as numbers, or None for a version not written so."""
     parts = version.split(".") if isinstance(version, str) else []
-    if not parts or not all(part.isascii() and part.isdigit() and len(part) <= 6 for part in parts):
+    numbers = [ascii_int(part, 6) for part in parts]
+    if not numbers or any(number is None for number in numbers):
         return None
-    return tuple(int(part) for part in parts)
+    return tuple(number for number in numbers if number is not None)
 
 
 def _build_key(build: object) -> Optional[int]:
     """A build written as a number, or None."""
-    if not isinstance(build, str) or not build.isascii() or not build.isdigit():
-        return None
-    return int(build) if len(build) <= MAX_BUILD_DIGITS else None
+    return ascii_int(build, MAX_BUILD_DIGITS) if isinstance(build, str) else None
 
 
 def _vm_fields(properties: Optional[ObjectProperties]) -> Dict[str, Any]:

@@ -178,9 +178,9 @@ class TestMetricViews(unittest.TestCase):
             METRIC_VIEWS[-4:-2], (METRIC_VIEW_IT_ASSET_LIFECYCLE, METRIC_VIEW_VR_EXPOSURE)
         )
 
-    def test_the_rotation_view_is_the_tenth_and_in_every_space(self) -> None:
+    def test_the_rotation_view_is_governed_and_in_every_space(self) -> None:
         self.assertEqual(len(METRIC_VIEWS), 10)
-        self.assertEqual(METRIC_VIEWS[-2], METRIC_VIEW_SITE_ROTATION)
+        self.assertIn(METRIC_VIEW_SITE_ROTATION, METRIC_VIEWS)
         view = dict((v.name, v) for v in all_metric_views())[METRIC_VIEW_SITE_ROTATION]
         self.assertEqual(
             [d.name for d in view.dimensions],

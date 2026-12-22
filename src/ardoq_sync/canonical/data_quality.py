@@ -97,6 +97,7 @@ from ardoq_sync.sync.node_quality import (
 )
 from ardoq_sync.utils.exceptions import IntegrationError
 from ardoq_sync.utils.logging import AuditLogger
+from ardoq_sync.utils.numbers import number_of
 from ardoq_sync.utils.security import sanitize_for_log
 
 BAND_COMPLETE = "COMPLETE"
@@ -602,12 +603,8 @@ RUN_QUARANTINE_READ = (
 
 def _number(value: Any) -> Optional[float]:
     """A warehouse value (the Statement Execution API returns text) as a number."""
-    if value is None or value == "":
-        return None
-    try:
-        return round(float(value), 1)
-    except (TypeError, ValueError):
-        return None
+    number = number_of(value)
+    return None if number is None else round(number, 1)
 
 
 def _count(value: Any) -> int:

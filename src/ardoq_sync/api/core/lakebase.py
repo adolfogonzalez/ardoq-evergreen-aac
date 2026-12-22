@@ -447,7 +447,7 @@ def require_driver() -> None:
         raise ConfigurationError(
             "Serving from Lakebase needs the Postgres driver: install the api extra."
         ) from error
-    numbers = re.match(r"(\d+)\.(\d+)", found)
+    numbers = re.match(r"([0-9]+)\.([0-9]+)", found)
     if not numbers or (int(numbers.group(1)), int(numbers.group(2))) < MINIMUM_POOL_VERSION:
         raise ConfigurationError("Serving from Lakebase needs psycopg-pool 3.3 or later.")
 

@@ -30,6 +30,7 @@ from ardoq_sync.api.envelope import meta_for
 from ardoq_sync.api.problems import ApiProblem
 from ardoq_sync.api.service.authorization import ReadPrincipal
 from ardoq_sync.api.service.container import container_of
+from ardoq_sync.utils.numbers import number_of
 
 router = APIRouter(prefix="/api/v1", tags=["governance"])
 
@@ -147,10 +148,11 @@ class WithHours:
             for name in HOURS_FIELDS:
                 if name not in record:
                     continue
-                try:
-                    record[name] = float(record[name])
-                except (TypeError, ValueError):
+                number = number_of(record[name])
+                if number is None:
                     del record[name]
+                else:
+                    record[name] = number
         return records
 
 
