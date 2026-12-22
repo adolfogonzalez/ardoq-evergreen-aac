@@ -541,7 +541,7 @@ class ManagerRuns(Runs):
             as_mock(mgr.store.save_state).side_effect = OSError("volume not writable")
         start = len(self.servers[DEV].batch_requests)
         stopped = patch.object(
-            type(mgr.trees), "reconcile_repository_links", side_effect=RuntimeError("stopped")
+            type(mgr.trees), "reconcile_links", side_effect=RuntimeError("stopped")
         )
         with patch.object(departed, "today", return_value=self.day):
             if stops:

@@ -68,6 +68,7 @@ from ardoq_sync.setting_parsers import ServiceNowTables
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.sync.backup import BackupManager
 from ardoq_sync.sync.client import ArdoqClient
+from ardoq_sync.sync.link_steps import link_reconciler
 from ardoq_sync.sync.manager import SyncManager
 from ardoq_sync.sync.native_delta import EntrioAlertReader
 from ardoq_sync.sync.restore_phases import unrestored
@@ -737,7 +738,7 @@ class TestPolicyDriftAndSyncCorrectness(unittest.TestCase):
         failed = StubConnector("GitHub")
         mgr: SyncManager = bare_manager([healthy, failed])
         mgr.state.failed_sources = {"GitHub"}
-        reconciler = mgr.trees._link_reconciler()
+        reconciler = link_reconciler(mgr.state)
         self.assertEqual([c.source_name for c in reconciler.connectors], ["ArchitectureAsCode"])
 
 

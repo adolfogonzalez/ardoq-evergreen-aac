@@ -139,10 +139,87 @@ system wrote could stop a run or, in the MCP transport, fail a request.
      `src/ardoq_sync/connectors/estate_reads.py`, which the connectors that
      make those reads extend. The base imports the settings and the contract
      and nothing of a feature.
-6. **Step registries.** The tree stage runs two ordered lists, `TREE_STEPS` and
-   `LINK_STEPS`. A step is a record: its name, its function, the sources it
-   runs for and the flag it needs. The order trees are pushed in is data, and
-   the alignment of a tree takes one value instead of fifteen parameters.
+6. **Step registries.** The tree stage runs two ordered lists. The modules
+   that run them import no connector and name no connector class, source
+   constant or feature flag, in the forms a test checks; what they still say
+   of single sources is listed with that test, at the end of this item.
+   - **`TREE_STEPS`** (`src/ardoq_sync/sync/tree_steps.py`) is what is done
+     to one tree for one feature or one source. A step is an object of
+     `TreeStep` (`src/ardoq_sync/sync/tree_step.py`) with a `name`, a `phase`
+     (`READ`, `BEFORE_COPY`, `AFTER_COPY` or `AFTER_PUSH`: where it stands
+     relative to the Bronze copy and the push), `applies(source, run)` and
+     `stamp(run, connector, nodes)`. Two more hooks are optional:
+     `read_ahead(run, ordered)`, for a step that must read one tree before any
+     is pushed, and `finish(run, ordered)`, once every tree has had its turn.
+     The runner runs the steps of a phase in the order listed and only those
+     that say they apply; a step decides that from the source's name or
+     traits and its own flag. A step keeps nothing on itself: what it
+     remembers within a run is a note of its own type on the `TreeRun`.
+   - **`LINK_STEPS`** (`src/ardoq_sync/sync/link_steps.py`) is every kind of
+     link between trees. A `LinkStep` has a `name` and `reconcile(run)`, which
+     returns the references it could not resolve; the run adds them up.
+   - **The order of both lists is the order the code ran in before**, and a
+     test pins each by name. A step moved in a list is a change of behaviour.
+   - **The order trees are pushed in is data.** A source's description names
+     its `stage` (one of `PUSH_STAGES` in
+     `src/ardoq_sync/source_descriptors.py`, where the reason for each stage's
+     place is written); `src/ardoq_sync/sync/push_order.py` sorts by it and
+     keeps the given order within a stage. A stage is used and not a list of
+     the sources a source runs after: the former order was a sort by seven
+     terms, which is a stage, and a test compares the two for every pair of
+     sources.
+   - **A source built from the others' trees says itself why it cannot be
+     built**: `SourceConnector.withhold_reason(run)` returns the reason, safe
+     to log, or `None`. The product reference and the scorecards implement
+     it; the run asks every connector with a tree and logs the reason, which
+     it makes safe to log once more where it is logged: a reason is a value
+     a connector wrote.
+   - **A step that reads a flag reads it as the runner did.** The two stamps
+     the runner called for every tree, which read their flag before they
+     asked the source (the cluster's cloud footing and the exposure
+     criticality), read it first in `applies` too, so the flag is read for
+     every tree. A flag service that cannot answer therefore stops the stage
+     at the first tree, before anything is copied or pushed, whichever
+     sources the run holds.
+   - **The alignment of a tree takes one value**, the frozen `TreePush`, with
+     the run's state and the aligner.
+   - **What a runner asked a source's name for is asked of data**: the owner
+     a source pushes a type under (`owned_apart` on its description), a
+     reference type a feature's sources own (`owned_reference` on its row of
+     the feature manifest), what the mapper is told of single fields
+     (`STRUCTURED_PATH_PREFIXES`, `PATH_ONLY_FIELDS`, `KEPT_WHILE_UNREAD` and
+     `KIND_TYPE_KEYS` in `src/ardoq_sync/default_registries.py`) and the
+     run's own switches (`src/ardoq_sync/sync/run_switches.py`).
+   - **What is checked, and what is not.** `tests/test_runner_hygiene.py`
+     reads eleven modules of `src/ardoq_sync/sync/`
+     (`manager.py`, `manager_trees.py`, `tree_alignment.py`, `aligner.py`,
+     `multi_client.py`, `masked_client.py`, `tree_step.py`, `push_order.py`,
+     `trees_so_far.py`, `tree_copy.py` and `link_steps.py`)
+     and fails when one of them imports a connector module or the connectors
+     package, by an absolute or a relative import or through `importlib`;
+     names a connector class other than the abstract one, in an `isinstance`,
+     an `issubclass`, a `type(c) is`, a `match` or as text; imports a name
+     whose value is a source's name, some sources' names or a connector
+     class; binds or imports a `SOURCE`, `SOURCE_NAME`, `*_SOURCE`,
+     `*_SOURCE_NAME` or `*_SOURCES` constant; names a feature flag or holds a
+     flag's key as text; holds a source's name as text, in any case;
+     decides by the name or the module of an object's class; names a push
+     stage or compares with one's value, outside `push_order.py`, which sorts
+     by the stages and is excepted; or probes with `getattr` or `hasattr` for
+     a member of the connector contract by name. It does not
+     find a source reached through a collaborator that is not a connector,
+     and three stand outside it: `sync/manager.py` keeps the one connector
+     that is read as changes (Entrio's) and builds its alert reader and its
+     enrichment; `sync/aligner.py` holds `RETIRED_SOURCES`, an owner no
+     source writes under any more, which the test excepts by name; and
+     `sync/manager_trees.py` asks its design collaborator about the one
+     source whose tree is the designs. `link_steps.py` holds the list of
+     link steps and the function that runs it, so its two steps named as
+     their sources are excepted and the link classes it lists are each
+     about one source. The lists of steps (`tree_steps.py`, `tree_stamps.py`,
+     `cmdb_steps.py`) are where a source is named and are not read. Nor can
+     the test see a name put together at run time or a source's name inside
+     a longer text; its docstring lists what it does not claim.
 7. **Imports point one way.** The API and the MCP server import nothing of the
    sync, the connectors or the store; the canonical model imports nothing of
    the sync. A name several of them need lives in a module that imports none
@@ -155,9 +232,9 @@ system wrote could stop a run or, in the MCP transport, fail a request.
    retirement of further flags each change behaviour. Each is a decision of
    its own.
 
-Items 1 to 5 are built as this record states them, with the removal of the
-dead constants and a faster Ardoq test double. Items 6 to 8 are not built yet;
-each is built in a pull request of its own.
+Items 1 to 6 are built as this record states them, with the removal of the
+dead constants and a faster Ardoq test double. Items 7 and 8 are not built
+yet; each is built in a pull request of its own.
 
 ## Design patterns the pipeline uses
 
@@ -167,11 +244,11 @@ instead of adding a second way.
 | Pattern | Where | What it gives |
 |---|---|---|
 | Descriptor, and lists built from it | `src/ardoq_sync/source_descriptors.py` (ADR 0040); `src/ardoq_sync/feature_manifest.py`; `src/ardoq_sync/cmdb_first/data_elements.json` (ADR 0045) | A source, or a data element, is described once; nothing else lists it by hand |
-| Registry | `src/ardoq_sync/default_registries.py`, `src/ardoq_sync/sync/gated_defaults.py`; with this record, the step registries | Behaviour is added by adding a row, not a branch |
+| Registry | `src/ardoq_sync/default_registries.py`, `src/ardoq_sync/sync/gated_defaults.py`; `TREE_STEPS` in `src/ardoq_sync/sync/tree_steps.py` and `LINK_STEPS` in `src/ardoq_sync/sync/link_steps.py` | Behaviour is added by adding a row, not a branch |
 | Plugin discovery | `src/ardoq_sync/sync/connector_discovery.py` | A connector module is found by being there; no list of connectors exists |
 | Declarative source | `src/ardoq_sync/declared_sources/` (ADR 0041) | A source that is a set of listings is a JSON file, with no code |
 | Template method | `SourceConnector` in `src/ardoq_sync/connectors/base.py` | The run takes every connector through the same calls (`create`, `fetch_data`, the tree, `release_run_data`, `close`); a connector fills in what it needs and inherits the rest |
-| Strategy | The listing rows of `src/ardoq_sync/connectors/cloud_network_aws.py`; `EntrioDeltaSource` in `src/ardoq_sync/sync/native_delta.py` is a protocol with one implementation today, so it is a seam for a second way and not yet a choice between two | One of several ways to do a step is chosen by data |
+| Strategy | `TreeStep` in `src/ardoq_sync/sync/tree_step.py`; the listing rows of `src/ardoq_sync/connectors/cloud_network_aws.py`; `EntrioDeltaSource` in `src/ardoq_sync/sync/native_delta.py` is a protocol with one implementation today, so it is a seam for a second way and not yet a choice between two | One of several ways to do a step is chosen by data, and each way decides for itself whether it applies |
 | Adapter | Each module of `src/ardoq_sync/connectors/` | A source's own shapes become `ResourceNode`, the one shape the sync knows |
 | Facade | `ArdoqMultiClient` in `src/ardoq_sync/sync/multi_client.py` | One call delivers to every Ardoq environment in priority order |
 | Decorator | `MaskedEnvironmentClient` in `src/ardoq_sync/sync/masked_client.py` (ADR 0061) | A DEV or QA environment's client is wrapped so what it sends is masked |
@@ -349,8 +426,28 @@ instead of adding a second way.
 - A source offers costs, designs, policy results, bindings or unloaded inputs
   only when it has every member of the protocol. A double with half of one is
   passed over, where the probes read whichever attribute it had.
-- Until items 6 to 8 are built the tree stage still runs its steps inline, and
-  the tables of the guides are still written by hand.
+- A step is asked whether it applies before it is run. The functions the
+  runner called for every tree, each of which returned at once for a source
+  that was not its own, are no longer called for such a source; a test stamps
+  every seeded tree with each of those eight steps where it does not apply
+  and finds it unchanged. The flags are read as they were: the two that
+  were read for every tree before the source was asked still are, and a test
+  holds that a flag service that cannot answer either of them stops the stage
+  before any tree is copied or pushed.
+- The order of the push, the Bronze and canonical copies of a source without
+  canonical tables, and the trees the product reference waits for are decided
+  by the source's name through its description, where the class of the
+  connector decided them. Every connector bears the name its class always
+  had, so a run is ordered as before; a test double of one class under
+  another's name is treated as its name says.
+- The connector that is read as changes is found by its description
+  (`sync_mode`), where the module of its class was compared with a string.
+- Until items 7 and 8 are built two things are still kept by hand. The API,
+  the MCP server and the canonical model still import the sync where they
+  did, and no test holds the direction of imports. The flag table of
+  `docs/ardoq_sync_config_management.md` and the source table of
+  `docs/adding_a_source.md` are still written by hand; a test already holds
+  the second to the description.
 - Each later item removes a hand-kept list only after a test has compared the
   built list with it, so an item can be reverted alone.
 

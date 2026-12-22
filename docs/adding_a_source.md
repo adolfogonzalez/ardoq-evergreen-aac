@@ -32,10 +32,11 @@ pytest tests/test_source_descriptors.py
    `src/ardoq_sync/source_descriptors.py`: the name the connector publishes
    under, the workspace it pushes to, its API identifier, display name, kind and
    flag, and what it is: its traits, and its provider token when a trait needs
-   one (see "What a source is: its traits"). If it has an Ardoq workspace of
-   its own, add one `Workspace` line to `WORKSPACES` too. The module refuses to
-   load when the two tables contradict each other, and says which line is
-   wrong.
+   one (see "What a source is: its traits"), and its `stage` when its tree reads
+   another source's and so must be pushed after it (see "Adding a step"). If it
+   has an Ardoq workspace of its own, add one `Workspace` line to `WORKSPACES`
+   too. The module refuses to load when the two tables contradict each other,
+   and says which line is wrong.
 2. **Name its flag.** Add `FF_CONNECTOR_<NAME>` to
    `src/ardoq_sync/utils/feature_flags.py`, with the flag key the description
    gives. A new connector is off until its flag is switched on.
@@ -78,6 +79,7 @@ base gives it.
 | `get_ardoq_workspace_id()` | yes | The Ardoq workspace the source pushes to, from the settings. |
 | `fetch_resource_tree()` | for a source with a tree | Every node of the tree in one list of `ResourceNode`; a child names its parent in `parent_id`. A node holds no children, so a node left out of the list is not pushed, and the run takes the component Ardoq holds for it as gone. A child that names a parent the list lacks is pushed without a parent, with a warning. Leave the method out for a flat source. An empty estate is an empty list; returning `None` fails the read. |
 | `read_report()` | no | The `ReadReport` the connector stated during its read. Do not override it; state the report with `_state` (below). |
+| `withhold_reason(run)` | only for a source built from the other sources' trees | Why the tree cannot be built from the run so far, as text safe to log, or `None`. With a reason the run reads and pushes nothing for the source and Ardoq keeps what it had. |
 | `resource_tree_from(data)`, `release_run_data()`, `supports_native_delta` | no | For a connector that builds its tree from the records it already returned, keeps run data to drop, or is told by its source what changed. |
 | `close()` | only to close a client of your own | Call `super().close()` in a `finally`. |
 
@@ -131,6 +133,78 @@ the connector reads placement (`PlacementReads`), the capability library
 runtime bindings and unloaded inputs are the protocols of
 `src/ardoq_sync/connectors/contract.py`. Give the connector every member of the
 protocol and the collaborator that reads it finds it; add no method to the base.
+
+## Adding a step
+
+Something done to a tree for one source or one feature is a step, not a branch
+in the runner. `tests/test_runner_hygiene.py` reads the runner
+(`src/ardoq_sync/sync/manager_trees.py`) and ten more modules of
+`src/ardoq_sync/sync/`, named in the test, and fails when one imports a
+connector, names a connector class, a source constant or a feature flag, or
+holds a source's name or a flag's key as text. Its docstring lists each form
+it checks and what it cannot see; ADR 0066 names the three places that still
+say something of one source and are outside it.
+
+**A step on a tree** takes one module, one line and one test.
+
+1. **The module.** Write a subclass of `TreeStep`
+   (`src/ardoq_sync/sync/tree_step.py`) beside the feature it belongs to, or in
+   `src/ardoq_sync/sync/tree_stamps.py`. This is one of the steps there:
+
+   ```python
+   class RoleResources(TreeStep):
+       """Says on each AWS IAM role which of this run's AWS resources run as it
+       (ADR 0054)."""
+
+       name = "role_resources"
+
+       def applies(self, source: str, run: TreeRun) -> bool:
+           return source == AWS_IAM_SOURCE
+
+       def stamp(self, run: TreeRun, connector: "SourceConnector", nodes: List[ResourceNode]) -> None:
+           state = run.state
+           source = connector.source_name
+           linked = stamp_role_resources(
+               source,
+               nodes,
+               state.pushed_trees,
+               state.settings.aws_iam_resource_reference_type is not None,
+           )
+           if linked:
+               state.log.info("[%s] Resources of this run's AWS tree run as %d roles.", source, linked)
+   ```
+
+   `applies` is the only place that says which sources the step is for: ask
+   the source's traits or name and the step's own flag. Read the flag first
+   and the source second, as `CloudFooting` does, when a run must stop
+   before any tree is pushed if the flag cannot be read; a flag read after
+   the source is not read at all in a run without that source. `phase` says when it
+   runs: `READ` (once the tree is read, before anything else; a step that
+   names no phase runs then), `BEFORE_COPY`
+   and `AFTER_COPY` (either side of the Bronze copy, so before it for data
+   Databricks should hold too) or `AFTER_PUSH` (once the tree is in Ardoq).
+   A step keeps nothing on `self`; what it must remember within a run goes in
+   a note, `run.note(MyNotes)`.
+2. **The line.** Add the step, `RoleResources()`, to `TREE_STEPS` in
+   `src/ardoq_sync/sync/tree_steps.py`, after every step whose result it
+   reads, with a comment that says why it stands there.
+3. **The test.** Add the name and the phase to `ORDER`, at the step's place
+   in the list, and the sources to `APPLIES_TO` in `tests/test_tree_steps.py`;
+   add its flag to `FLAGS` there when it has one. Test what the step stamps
+   in the feature's own test module. Nothing else in that module names the
+   steps one by one: the test that a stamp leaves another source's tree alone
+   is held to the eight stamps the runner once called for every tree.
+
+**A kind of link between trees** is a function that takes the run and returns
+how many references it could not resolve, and one `LinkStep("name", function)`
+line in `LINK_STEPS` (`src/ardoq_sync/sync/link_steps.py`); add the name to
+`ORDER` in `tests/test_link_steps.py`.
+
+**When a tree is pushed** is the `stage` of its `Source` line (one of
+`PUSH_STAGES` in `src/ardoq_sync/source_descriptors.py`, which says why each
+stage stands where it does). A source that names none is pushed with the
+estate. Add the source to `STAGED` in `tests/test_push_order.py` when it
+names one.
 
 ## A feature behind a flag of its own
 

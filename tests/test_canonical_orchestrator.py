@@ -728,7 +728,7 @@ class TestSyncHook(unittest.TestCase):
             mgr.intel_enricher = MagicMock()
             mgr.intel_enricher.enrich.return_value = ([], report)
             with self.subTest(errors=errors):
-                mgr.trees._apply_threat_intel("AWS", [make_node("n1")])
+                mgr.trees.threats.apply("AWS", [make_node("n1")])
                 self.assertEqual("AWS" in mgr.state.canonical_exposures, staged)
 
     def test_a_tree_sources_raw_records_are_never_staged_in_place_of_its_nodes(self):

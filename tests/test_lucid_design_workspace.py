@@ -66,12 +66,13 @@ from ardoq_sync.sync.client import ArdoqClient, node_owner, owner_of
 from ardoq_sync.sync.design_workspace import ANY_KIND, DesignWorkspace, design_link_plans
 from ardoq_sync.sync.gated_defaults import ardoq_settings
 from ardoq_sync.sync.link_sets import UnreadKinds, keep_unread
+from ardoq_sync.sync.link_steps import LINK_STEPS_BY_NAME, reconcile_links
 from ardoq_sync.sync.manager import SyncManager
-from ardoq_sync.sync.manager_trees import TreeSyncRunner
 from ardoq_sync.sync.mapper import ArdoqModelMapper
 from ardoq_sync.sync.run_records import link_view
 from ardoq_sync.sync.runtime_resources import RuntimeResourceIndex
 from ardoq_sync.sync.servicenow_links import dog_tag_link_plans
+from ardoq_sync.sync.tree_copy import TreeCopy
 from ardoq_sync.sync.unread_kinds import FOUND_GONE_FIELD, NOT_READ_SINCE_FIELD, not_read_link_line
 from ardoq_sync.utils.bounded_lists import more, without_more
 from ardoq_sync.utils.exceptions import ConfigurationError, IntegrationError
@@ -905,12 +906,12 @@ class TestTheRunStage(unittest.TestCase):
                 azure.report = report
                 lucid = DesignStub(design_tree(), "Lucidchart", workspace="ws-design")
                 trees: Any = bare_manager([lucid, azure], FakeFlags(**ON)).trees
-                trees._design.start_run([lucid, azure])
+                trees.run.design.start_run([lucid, azure])
                 read = azure_tree()
                 read[2].extra_fields[NOT_READ_SINCE_FIELD] = "2026-12-01"
-                trees._observe(azure, read)
+                trees.observe(azure, read)
                 nodes = [element("p", "Planned", dog_tag_apm="APM00777")]
-                trees._design.stamp("Lucidchart", nodes, {})
+                trees.run.design.stamp("Lucidchart", nodes, {})
                 self.assertEqual(
                     nodes[0].extra_fields[design.RUNNING_STATUS_FIELD], design.NOT_OBSERVABLE
                 )
@@ -1610,15 +1611,13 @@ class TestTheRunSaysWhichRecordsItReplaces(ConfigSandbox):
             self.assertNotIn("not read this run", self.root_detail())
             self.assertEqual(self.status_of("b"), design.NOT_OBSERVABLE)
 
-        def keep_all_but_azure(_runner: Any, connector: SourceConnector, _nodes: Any) -> bool:
+        def keep_all_but_azure(_copy: Any, connector: SourceConnector, _nodes: Any) -> bool:
             return connector.source_name != "Azure"
 
         # A kind Azure could not list left nothing that can be kept of it.
         with (
             self.subTest(case="a kind with nothing kept"),
-            patch.object(
-                TreeSyncRunner, "_keep_as_read", autospec=True, side_effect=keep_all_but_azure
-            ),
+            patch.object(TreeCopy, "keep_as_read", autospec=True, side_effect=keep_all_but_azure),
         ):
             self.owners(built=True)
             self.assertEqual(self.root_status(), design.COMPARED_IN_PART)
@@ -1885,7 +1884,7 @@ class TestALinkToAKindNotRead(ConfigSandbox):
             as_mock(manager.state.store.read_source_raw).side_effect = IntegrationError("down")
         with patch("ardoq_sync.sync.manager_trees.utc_now", return_value=DAY + timedelta(days=day)):
             manager.trees.push_model_trees()
-            manager.trees.reconcile_design_links()
+            reconcile_links([LINK_STEPS_BY_NAME["design"]], manager.trees.run)
         self.assertFalse(manager.state.push_failures)
         return manager
 
@@ -1951,7 +1950,7 @@ class TestALinkToAKindNotRead(ConfigSandbox):
                 self.run_on(0, estate_tree())
                 before = self.linked_to_the_machine()
                 manager = self.run_on(1, without_machine(), untyped=1, bronze=bronze)
-                self.assertTrue(manager.trees._gaps.holds_every_type("Azure"))
+                self.assertTrue(manager.trees.run.gaps.holds_every_type("Azure"))
                 after = self.linked_to_the_machine()
                 described = after.pop("description")
                 self.assertEqual(after, {k: v for k, v in before.items() if k != "description"})
@@ -2094,19 +2093,19 @@ class TestWhichLinksAKindNotReadKeeps(unittest.TestCase):
         )
         lucid = DesignStub(design_tree(), "Lucidchart", workspace="ws-design")
         trees: Any = bare_manager([lucid, azure], FakeFlags(**ON)).trees
-        trees._design.start_run([lucid, azure])
-        trees._state.unread_kinds["ws-azure|Azure"] = {
+        trees.run.design.start_run([lucid, azure])
+        trees.run.state.unread_kinds["ws-azure|Azure"] = {
             "kinds": {VIRTUAL_MACHINE: {"last_read": "2026-11-30T08:00:00+00:00"}}
         }
         with patch.object(
-            trees._gaps, "listed_whole", return_value={VIRTUAL_MACHINE: {"listed-vm": "sub"}}
+            trees.run.gaps, "listed_whole", return_value={VIRTUAL_MACHINE: {"listed-vm": "sub"}}
         ):
-            trees._observe(azure, without_machine())
-        unread = trees._design._unread_of(["Azure"])
+            trees.observe(azure, without_machine())
+        unread = trees.run.design._unread_of(["Azure"])
         line = unread.line_for(("Azure", VIRTUAL_MACHINE, "api-vm"))
         self.assertTrue(line.startswith("Not read since 2026-11-30: "), line)
         self.assertIsNone(unread.line_for(("Azure", VIRTUAL_MACHINE, "listed-vm")))
-        self.assertEqual(trees._design._unread_of(["ServiceNow"]), UnreadKinds())
+        self.assertEqual(trees.run.design._unread_of(["ServiceNow"]), UnreadKinds())
 
     def test_nothing_is_linked_to_what_a_source_did_not_read_this_run(self) -> None:
         azure = azure_tree()

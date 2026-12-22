@@ -29,6 +29,7 @@ from ardoq_sync.sync.manager_handoff import SyncHandoffPublisher, SyncRunState
 from ardoq_sync.sync.manager_trees import TreeSyncRunner
 from ardoq_sync.sync.native_delta import MAX_PROCESSED_ALERT_IDS, EntrioAlertReader, alert_id
 from ardoq_sync.sync.rotation_posture import PinnedRotationFlag
+from ardoq_sync.sync.tree_copy import read_tree
 from ardoq_sync.utils.exceptions import (
     APIError,
     AuthenticationError,
@@ -1057,7 +1058,7 @@ class TestMemoryBounds(ConfigSandbox):
         mgr = bare_manager([tree])
         mgr.state.extracted_records["AWS"] = [{"id": "n1"}]
         tree.resource_tree_from = lambda records: [make_node("n1", "Node", source="AWS")]  # type: ignore[assignment]
-        mgr.trees._resource_tree(tree)
+        read_tree(mgr.state, tree)
         self.assertNotIn("AWS", mgr.state.extracted_records)
 
 

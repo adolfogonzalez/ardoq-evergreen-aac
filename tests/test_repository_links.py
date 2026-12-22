@@ -22,6 +22,7 @@ from ardoq_sync.models import ResourceNode
 from ardoq_sync.setting_parsers import parse_link_reference_type
 from ardoq_sync.sync.client import ArdoqClient
 from ardoq_sync.sync.link_sets import CrossWorkspaceLink, LinkReconciliation, LinkSet, LinkTarget
+from ardoq_sync.sync.link_steps import LINK_STEPS_BY_NAME, reconcile_links
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import (
@@ -395,7 +396,7 @@ class TestManagerWiring(ConfigSandbox):
         self.manager.state.connectors = [self.architecture, self.github]
 
     def test_links_in_the_synced_organisation_are_reconciled(self):
-        self.manager.trees.reconcile_repository_links()
+        reconcile_links([LINK_STEPS_BY_NAME["repository"]], self.manager.trees.run)
         links, source_ws, target_ws, ref_type, _ = as_mock(
             self.manager.ardoq.reconcile_cross_workspace_links
         ).call_args.args
@@ -404,12 +405,12 @@ class TestManagerWiring(ConfigSandbox):
 
     def test_off_by_default(self):
         self.manager._flags = FakeFlags()
-        self.manager.trees.reconcile_repository_links()
+        reconcile_links([LINK_STEPS_BY_NAME["repository"]], self.manager.trees.run)
         as_mock(self.manager.ardoq.reconcile_cross_workspace_links).assert_not_called()
 
     def test_needs_a_dedicated_reference_type(self):
         Config.ARCHITECTURE_REPOSITORY_REFERENCE_TYPE = None
-        self.manager.trees.reconcile_repository_links()
+        reconcile_links([LINK_STEPS_BY_NAME["repository"]], self.manager.trees.run)
         as_mock(self.manager.ardoq.reconcile_cross_workspace_links).assert_not_called()
         self.assertIn(
             "ARCHITECTURE_REPOSITORY_REFERENCE_TYPE",
@@ -417,14 +418,14 @@ class TestManagerWiring(ConfigSandbox):
         )
 
     def test_repositories_outside_the_organisation_are_warned_about(self):
-        self.manager.trees.reconcile_repository_links()
+        reconcile_links([LINK_STEPS_BY_NAME["repository"]], self.manager.trees.run)
         self.assertIn("other-org/tool", as_mock(self.manager._log.warning).call_args.args)
 
     def test_failures_never_fail_the_run(self):
         reconcile = as_mock(self.manager.ardoq.reconcile_cross_workspace_links)
         reconcile.side_effect = RuntimeError("down")
 
-        self.manager.trees.reconcile_repository_links()
+        reconcile_links([LINK_STEPS_BY_NAME["repository"]], self.manager.trees.run)
         as_mock(self.manager._log.error).assert_called_once()
 
 
@@ -717,7 +718,7 @@ class TestThreatModelManagerWiring(ConfigSandbox):
         self.manager.state.connectors = [architecture, iriusrisk]
 
     def test_found_components_are_linked_and_missing_ones_block_deletion(self):
-        self.manager.trees.reconcile_threat_model_links()
+        reconcile_links([LINK_STEPS_BY_NAME["threat_model"]], self.manager.trees.run)
         call = as_mock(self.manager.ardoq.reconcile_cross_workspace_links).call_args
         links, source_ws, target_ws, ref_type, _ = call.args
         self.assertEqual([link.target for link in links], [self.component])
@@ -730,7 +731,7 @@ class TestThreatModelManagerWiring(ConfigSandbox):
 
     def test_off_without_its_own_reference_type(self):
         Config.ARCHITECTURE_THREAT_MODEL_REFERENCE_TYPE = None
-        self.manager.trees.reconcile_threat_model_links()
+        reconcile_links([LINK_STEPS_BY_NAME["threat_model"]], self.manager.trees.run)
         as_mock(self.manager.ardoq.reconcile_cross_workspace_links).assert_not_called()
         self.assertEqual(self.manager.state.unresolved_links, 0)
 

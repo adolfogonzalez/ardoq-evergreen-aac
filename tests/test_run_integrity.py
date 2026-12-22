@@ -17,7 +17,7 @@ from ardoq_sync.models import ResourceNode
 from ardoq_sync.store import databricks
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
-from ardoq_sync.sync import manager_trees
+from ardoq_sync.sync import link_steps
 from ardoq_sync.sync.aligner import ModelAligner, accept_withheld_orphans
 from ardoq_sync.sync.client import ArdoqClient
 from ardoq_sync.sync.lifecycle import (
@@ -147,8 +147,8 @@ class HeldBackSourceTest(ConfigSandbox):
         as_mock(mgr.lifecycle).withheld_items = {"AWS": ["a", "b"]}
         mgr.canonical = MagicMock()
         with (
-            patch.object(manager_trees, "CrossWorkspaceLinkReconciler") as reconciler,
-            patch.object(manager_trees, "ServiceNowLinks") as servicenow,
+            patch.object(link_steps, "CrossWorkspaceLinkReconciler") as reconciler,
+            patch.object(link_steps, "ServiceNowLinks") as servicenow,
             self.assertLogs("test.SyncManager", "WARNING"),
         ):
             reconciler.return_value.reconcile_repository_links.return_value = 0
@@ -203,8 +203,8 @@ class HeldBackSourceTest(ConfigSandbox):
         ]
         as_mock(mgr.store.load_state).side_effect = reads()
         with (
-            patch.object(manager_trees, "CrossWorkspaceLinkReconciler") as reconciler,
-            patch.object(manager_trees, "ServiceNowLinks") as servicenow,
+            patch.object(link_steps, "CrossWorkspaceLinkReconciler") as reconciler,
+            patch.object(link_steps, "ServiceNowLinks") as servicenow,
             self.assertLogs("ardoq_sync.sync.aligner.ModelAligner", "ERROR"),
         ):
             for name in ("repository", "threat_model", "runtime", "threat_engine"):

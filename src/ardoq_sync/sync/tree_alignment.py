@@ -3,6 +3,7 @@ keeps for it, and what the state keeps of the push: the marks that are left,
 the orphans the breaker withheld, whether the tree hid its names, and which
 sources' reads the run holds back as ones that may be partial."""
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Collection, Dict, List, Mapping, Optional, Sequence
 
@@ -10,7 +11,7 @@ from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.sync.aligner import ModelAligner
 from ardoq_sync.sync.manager_handoff import SyncRunState
-from ardoq_sync.utils.feature_flags import FF_FEATURE_ALIGNER_ORPHAN_DELETION
+from ardoq_sync.sync.run_switches import orphan_deletion_on
 from ardoq_sync.utils.json_types import is_json_object
 
 
@@ -43,37 +44,51 @@ def unanswered_sources(state: SyncRunState) -> List[str]:
     return [c.source_name for c in state.connectors if state_key(c) in state.withheld]
 
 
-def align_tree(
-    state: SyncRunState,
-    aligner: ModelAligner,
-    now: datetime,
-    workspace_id: str,
-    source: str,
-    nodes: List[ResourceNode],
-    also_owned: Sequence[str] = (),
-    replaced: Sequence[str] = (),
-    unread_types: Collection[str] = (),
-    unread_lines: Optional[Mapping[str, str]] = None,
-    listed_whole: Optional[Mapping[str, Collection[str]]] = None,
-    every_type: bool = False,
-    fold: bool = False,
-    rewritten: Sequence[str] = (),
-    former_names: Optional[Mapping[str, str]] = None,
-) -> bool:
+@dataclass(frozen=True)
+class TreePush:
+    """One source's tree on its way through the aligner, and what the run
+    knows of the read it came from.
+
+    ``now`` is when the run marks what it finds missing. ``also_owned`` names
+    the other owners whose components this tree holds all there is of, and
+    ``replaced`` those whose components this read replaces whole.
+    ``unread_types`` are the kinds the source could not list, ``unread_lines``
+    what each is marked with, and ``listed_whole`` the roots that listed a kind
+    another root could not. ``every_type``: the source read something it named
+    no type for, so every one of its types is unread. ``fold``: the source
+    names its types in no set case, so an unread type is matched whatever its
+    case. ``rewritten`` names the owners whose components the run itself wrote
+    into the tree, which holds all there is of them. ``former_names`` gives, by
+    node ID, the name an earlier release cut inside a word
+    (``cut_name_rename``)."""
+
+    now: datetime
+    workspace_id: str
+    source: str
+    nodes: List[ResourceNode]
+    also_owned: Sequence[str] = ()
+    replaced: Sequence[str] = ()
+    unread_types: Collection[str] = ()
+    unread_lines: Optional[Mapping[str, str]] = None
+    listed_whole: Optional[Mapping[str, Collection[str]]] = None
+    every_type: bool = False
+    fold: bool = False
+    rewritten: Sequence[str] = ()
+    former_names: Optional[Mapping[str, str]] = None
+
+
+def align_tree(state: SyncRunState, aligner: ModelAligner, push: TreePush) -> bool:
     """Pushes through the aligner, with this source's orphan marks when they can be
     kept and orphan deletion is on; otherwise orphans are only logged. Returns
-    whether the tree was pushed. ``now`` is when the run marks what it finds
-    missing. ``every_type``: the source read something it named no type for, so
-    every one of its types is unread. ``fold``: the source names its types in no
-    set case, so an unread type is matched whatever its case. ``rewritten``
-    names the owners whose components the run itself wrote into the tree, which
-    holds all there is of them. ``former_names`` gives, by node ID, the name an
-    earlier release cut inside a word (``cut_name_rename``)."""
+    whether the tree was pushed."""
+    workspace_id, source, nodes, now = push.workspace_id, push.source, push.nodes, push.now
+    also_owned, replaced, unread_types = push.also_owned, push.replaced, push.unread_types
+    unread_lines, listed_whole = push.unread_lines, push.listed_whole
+    every_type, fold = push.every_type, push.fold
+    rewritten, former_names = push.rewritten, push.former_names
     key = f"{workspace_id}|{source}"
     marks: Optional[Dict[str, str]] = None
-    if state.orphan_marks is not None and state.flags.is_enabled(
-        FF_FEATURE_ALIGNER_ORPHAN_DELETION, default=True
-    ):
+    if state.orphan_marks is not None and orphan_deletion_on(state.flags):
         stored = state.orphan_marks.get(key)
         marks = dict(stored) if is_json_object(stored) else {}
     if former_names:

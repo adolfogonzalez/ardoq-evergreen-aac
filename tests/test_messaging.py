@@ -79,8 +79,9 @@ from ardoq_sync.sync.gated_defaults import (
     withheld_types,
 )
 from ardoq_sync.sync.manager_tree_gaps import TreeGaps
-from ardoq_sync.sync.manager_trees import TreeSyncRunner
 from ardoq_sync.sync.mapper import ArdoqModelMapper
+from ardoq_sync.sync.tree_step import Phase, TreeRun, run_steps
+from ardoq_sync.sync.tree_steps import TREE_STEPS_BY_NAME
 from ardoq_sync.sync.unread_kinds import stated_unread
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError
 from ardoq_sync.utils.feature_flags import (
@@ -3262,12 +3263,16 @@ class _State(SimpleNamespace):
     unread_kinds: Dict[str, Any]
 
 
-def runner(flags: Any) -> TreeSyncRunner:
-    made = TreeSyncRunner.__new__(TreeSyncRunner)
-    state = _State(flags=flags, log=LOG, store=MagicMock(), unread_kinds={})
-    made._state = cast(Any, state)  # noqa: SLF001
-    made._gaps = TreeGaps(made._state)  # noqa: SLF001
-    return made
+def runner(flags: Any) -> TreeRun:
+    """What the messaging step is given of a run: its flags, its log and where
+    each source's read was whole in part only."""
+    state = cast(Any, _State(flags=flags, log=LOG, store=MagicMock(), unread_kinds={}))
+    return TreeRun(state, TreeGaps(state), cast(Any, None), cast(Any, None))
+
+
+def stamp(run: TreeRun, connector: Any, nodes: List[ResourceNode]) -> None:
+    """The step as the tree stage runs it: only when it applies."""
+    run_steps([TREE_STEPS_BY_NAME["messaging"]], Phase.READ, run, connector, nodes)
 
 
 class TestTheRun(unittest.TestCase):
@@ -3282,32 +3287,26 @@ class TestTheRun(unittest.TestCase):
     def test_with_the_flag_off_the_tree_is_left_as_it_was_read(self) -> None:
         nodes = self.nodes()
         before = copy.deepcopy(nodes[0].extra_fields)
-        runner(FakeFlags())._stamp_messaging(self.connector("AWS"), nodes)  # noqa: SLF001
+        stamp(runner(FakeFlags()), self.connector("AWS"), nodes)
         self.assertEqual(nodes[0].extra_fields, before)
 
     def test_with_the_flag_on_a_cloud_s_tree_is_stamped_and_counted(self) -> None:
         nodes = self.nodes()
         with self.assertLogs(LOG, "INFO") as logged:
-            runner(ON)._stamp_messaging(self.connector("AWS"), nodes)  # noqa: SLF001
+            stamp(runner(ON), self.connector("AWS"), nodes)
         self.assertIn("[AWS] 1 messaging resources", logged.output[0])
         self.assertEqual(nodes[0].extra_fields["messaging_attention"], "No consumer")
         unread = self.nodes()
-        runner(ON)._stamp_messaging(  # noqa: SLF001
-            self.connector("AWS", ["AWS-SNS-Subscription"]), unread
-        )
+        stamp(runner(ON), self.connector("AWS", ["AWS-SNS-Subscription"]), unread)
         self.assertEqual(unread[0].extra_fields["messaging_attention"], "Not reported")
         # A kind of consumer of another service takes nothing from a topic whose
         # every consumer is a subscription of its own.
         other = self.nodes()
-        runner(ON)._stamp_messaging(  # noqa: SLF001
-            self.connector("AWS", ["AWS-Kinesis-StreamConsumer"]), other
-        )
+        stamp(runner(ON), self.connector("AWS", ["AWS-Kinesis-StreamConsumer"]), other)
         self.assertEqual(other[0].extra_fields["messaging_attention"], "No consumer")
         # One that names only some of its consumers could be read by any kind.
         some = [channel("s", "stream", messaging_consumers_recorded="some")]
-        runner(ON)._stamp_messaging(  # noqa: SLF001
-            self.connector("AWS", ["AWS-Kinesis-StreamConsumer"]), some
-        )
+        stamp(runner(ON), self.connector("AWS", ["AWS-Kinesis-StreamConsumer"]), some)
         self.assertEqual(some[0].extra_fields["messaging_attention"], "Not reported")
         # A kind refused under one root alone leaves a topic under another judged.
         for root, said in ((EAST_ROOT, "No consumer"), (WEST_ROOT, "Not reported")):
@@ -3322,24 +3321,22 @@ class TestTheRun(unittest.TestCase):
                     WEST_ROOT: frozenset({"AWS-SNS-Subscription"}),
                 },
             )
-            runner(ON)._stamp_messaging(connector, elsewhere)  # noqa: SLF001
+            stamp(runner(ON), connector, elsewhere)
             self.assertEqual(topic.extra_fields["messaging_attention"], said, root)
         # A read that named no type for something may have read any consumer.
         held = self.nodes()
         typeless = runner(ON)
         connector = self.connector("AWS")
         connector._report = replace(connector._report, untyped_resources=1)
-        typeless._gaps.hold_every_type(  # noqa: SLF001
-            connector, held, datetime(2026, 12, 1, tzinfo=timezone.utc)
-        )
-        typeless._stamp_messaging(connector, held)  # noqa: SLF001
+        typeless.gaps.hold_every_type(connector, held, datetime(2026, 12, 1, tzinfo=timezone.utc))
+        stamp(typeless, connector, held)
         self.assertEqual(held[0].extra_fields["messaging_attention"], "Not reported")
 
     def test_a_source_that_holds_no_messaging_only_has_its_tags_covered(self) -> None:
         node = make_node(
             "c", "ci", 1, "ServiceNow", extra_fields={"tags": {"messaging_kind": "Queue"}}
         )
-        runner(ON)._stamp_messaging(self.connector("ServiceNow"), [node])  # noqa: SLF001
+        stamp(runner(ON), self.connector("ServiceNow"), [node])
         self.assertIsNone(node.extra_fields["messaging_kind"])
 
 

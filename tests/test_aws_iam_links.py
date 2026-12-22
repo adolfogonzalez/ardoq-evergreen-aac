@@ -36,6 +36,7 @@ from ardoq_sync.sync.aws_iam_links import (
 )
 from ardoq_sync.sync.link_reconciler import CrossWorkspaceLinkReconciler
 from ardoq_sync.sync.link_sets import LinkSet
+from ardoq_sync.sync.link_steps import LINK_STEPS_BY_NAME, reconcile_links
 from ardoq_sync.utils.feature_flags import FF_CONNECTOR_AWS_IAM
 
 LOGGER = "test.AwsIamLinks"
@@ -328,7 +329,7 @@ class TestRunOrder(ConfigSandbox):
         self.assertEqual(node.extra_fields[APPLICATIONS_FIELD], ["APM10001", "APM10002"])
         self.assertEqual(mgr.state.failed_sources, set())
         as_mock(mgr.ardoq.reconcile_link_targets).side_effect = echo_targets
-        mgr.trees.reconcile_aws_iam_links()
+        reconcile_links([LINK_STEPS_BY_NAME["aws_iam"]], mgr.trees.run)
         ((source, target, link_set),) = target_calls(mgr.ardoq)
         self.assertEqual((source, target, len(link_set.links)), ("ws-identity", "ws-aws", 2))
 
@@ -341,7 +342,7 @@ class TestRunOrder(ConfigSandbox):
         Config.AWS_IAM_RESOURCE_REFERENCE_TYPE = 17
         mgr, node = self._run([])
         self.assertEqual(node.extra_fields[LINK_STATUS_FIELD], SOURCE_NOT_READ)
-        mgr.trees.reconcile_aws_iam_links()
+        reconcile_links([LINK_STEPS_BY_NAME["aws_iam"]], mgr.trees.run)
         as_mock(mgr.ardoq.reconcile_link_targets).assert_not_called()
 
 

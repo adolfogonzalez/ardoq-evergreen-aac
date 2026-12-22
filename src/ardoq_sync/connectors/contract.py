@@ -20,9 +20,11 @@ from typing import (
     Collection,
     Dict,
     FrozenSet,
+    List,
     Mapping,
     Optional,
     Protocol,
+    Sequence,
     Tuple,
     TypedDict,
     runtime_checkable,
@@ -31,7 +33,10 @@ from typing import (
 from ardoq_sync.setting_parsers import ReferenceType
 
 if TYPE_CHECKING:
-    from ardoq_sync.models import CarriedFacet
+    from ardoq_sync.architecture.c4 import RuntimeBinding
+    from ardoq_sync.architecture.manifest_parser import ParsedManifest
+    from ardoq_sync.architecture.patterns import ReferencePattern
+    from ardoq_sync.models import CarriedFacet, ResourceNode
 
 
 def _no_texts() -> Mapping[str, str]:
@@ -166,8 +171,54 @@ class BindsRuntime(Protocol):
 
 
 @runtime_checkable
+class DeclaresArchitecture(Protocol):
+    """A source that declares an architecture: the nodes its latest read bound
+    to running resources, each with its binding, and the manifests and
+    reference patterns it parsed, or None when it parsed none."""
+
+    last_runtime_links: List[Tuple["ResourceNode", "RuntimeBinding"]]
+    last_parsed: Optional["ParsedManifest"]
+    last_patterns: Optional[Dict[str, "ReferencePattern"]]
+
+
+@runtime_checkable
 class NamesUnloadedInputs(Protocol):
     """A source that says what it was asked for and did not load, for the
     scorecards (ADR 0050)."""
 
     def unloaded_inputs(self) -> Tuple[str, ...]: ...
+
+
+class TreesSoFar(Protocol):
+    """What the tree stage tells a connector of the run so far, when it asks
+    the connector whether its tree can be built (``withhold_reason``). Each
+    answer is worked out when it is asked for."""
+
+    def tree_sources(self) -> Sequence[str]:
+        """Every source that reads a tree, in this run or left out of it."""
+        ...
+
+    def pushed_trees(self) -> Mapping[str, Sequence["ResourceNode"]]:
+        """The trees this run pushed, by source; a source read whole that has
+        no tree is among them, with none."""
+        ...
+
+    def started_at(self) -> str:
+        """When the run started, as a UTC timestamp, or empty when it is not known."""
+        ...
+
+    def unloaded_inputs(self) -> Mapping[str, Sequence[str]]:
+        """What each source of this run says it was asked for and did not load."""
+        ...
+
+
+@runtime_checkable
+class TakesTrees(Protocol):
+    """A source built from the trees of the others (ADR 0037): the tree stage
+    tells it a run starts and hands it each tree as it is pushed."""
+
+    def start_run(self) -> None: ...
+
+    def observe(self, source: str, nodes: Sequence["ResourceNode"]) -> None: ...
+
+    def unobserved(self, sources: Sequence[str]) -> List[str]: ...

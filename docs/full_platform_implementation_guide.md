@@ -800,6 +800,7 @@ from ardoq_sync.connectors.contract import ReadReport, StatedFields
 from ardoq_sync.engine_settings import EngineSettings
 
 if TYPE_CHECKING:
+    from ardoq_sync.connectors.contract import TreesSoFar
     from ardoq_sync.models import ResourceNode
 
 
@@ -893,6 +894,15 @@ class SourceConnector(ABC):
         """The model tree built from records ``fetch_data`` already returned this run, or
         None when the connector builds no tree from them. The sync uses it so a
         provider is read once per run, and the catalog and tree come from one read."""
+        return None
+
+    def withhold_reason(self, run: "TreesSoFar") -> Optional[str]:
+        """Why this connector's tree cannot be built from the run so far, or
+        None when it can. A source read from its own system has no reason; one
+        built from the other sources' trees says which of them it lacks, as
+        text that is safe to log. The sync asks once per run, when the
+        connector's turn comes, and with a reason reads and pushes no tree for
+        it, so Ardoq keeps what it had."""
         return None
 
     def release_run_data(self) -> None:
@@ -2698,11 +2708,12 @@ def qualify_duplicate_names(nodes: List[ResourceNode]) -> int:
         level its own type; the last key types a source whose nodes nest to no fixed
         depth, such as a drawing's shapes."""
         keys = [f"{node.source}_{node.resource_type}_{node.depth}"]
-        kind = node.extra_fields.get(NETWORK_KIND)
-        if isinstance(kind, str) and kind:
-            # What the network model says a resource is comes before what its
-            # source calls it, so one type holds every cloud's networks (ADR 0060).
-            keys.insert(0, network_type_key(node.source, kind))
+        for kind_field, type_key in KIND_TYPE_KEYS:
+            kind = node.extra_fields.get(kind_field)
+            if isinstance(kind, str) and kind:
+                # What a model says a resource is comes before what its source
+                # calls it, so one type holds every source's (ADR 0060).
+                keys.insert(0, type_key(node.source, kind))
         if node.c4_level:
             keys += [
                 f"{node.source}_{node.c4_level}_{node.depth}",

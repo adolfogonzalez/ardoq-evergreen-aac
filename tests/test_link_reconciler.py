@@ -24,6 +24,7 @@ from ardoq_sync.connectors.iriusrisk import IriusRiskConnector
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.sync.link_reconciler import CrossWorkspaceLinkReconciler
 from ardoq_sync.sync.link_sets import CrossWorkspaceLink, LinkReconciliation
+from ardoq_sync.sync.link_steps import LINK_STEPS_BY_NAME, link_reconciler, reconcile_links
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.sync.node_quality import SourceQuality
 from ardoq_sync.sync.threat_engine import ThreatMatch
@@ -76,9 +77,7 @@ class TestPushedEnds(unittest.TestCase):
         mgr = bare_manager([StubConnector(name="ArchitectureAsCode")])
         node = make_node("aac-1", "Orders", source="ArchitectureAsCode")
         mgr.state.pushed_trees = {"ArchitectureAsCode": [node]}
-        self.assertEqual(
-            mgr.trees._link_reconciler().pushed, {("ArchitectureAsCode", "aac-1"): node}
-        )
+        self.assertEqual(link_reconciler(mgr.state).pushed, {("ArchitectureAsCode", "aac-1"): node})
 
 
 class TestRepositoryLinks(ConfigSandbox):
@@ -165,18 +164,18 @@ class TestRepositoryLinks(ConfigSandbox):
         )
         mgr.state.node_quality = {"AWS": SourceQuality("AWS")}
         with self.assertLogs("test.SyncManager", "WARNING"):
-            mgr.trees.reconcile_repository_links()
+            reconcile_links([LINK_STEPS_BY_NAME["repository"]], mgr.trees.run)
         mgr.handoff.record_data_quality_evidence()
         content = as_mock(mgr.store.write_evidence).call_args.args[2]
         self.assertEqual(content["unresolvedLinks"], 1)
 
     def test_the_manager_delegates_with_its_own_logger_and_current_connectors(self):
         mgr = bare_manager([], FakeFlags(**{FF_FEATURE_ARCHITECTURE_REPOSITORY_LINKS: True}))
-        mgr.trees.reconcile_repository_links()
+        reconcile_links([LINK_STEPS_BY_NAME["repository"]], mgr.trees.run)
         as_mock(mgr.ardoq.reconcile_cross_workspace_links).assert_not_called()
         mgr.connectors.extend([self.architecture, self.github])
         with self.assertLogs("test.SyncManager", "WARNING"):
-            mgr.trees.reconcile_repository_links()
+            reconcile_links([LINK_STEPS_BY_NAME["repository"]], mgr.trees.run)
         as_mock(mgr.ardoq.reconcile_cross_workspace_links).assert_called_once()
 
 

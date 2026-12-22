@@ -19,20 +19,11 @@ from urllib.parse import urljoin, urlsplit
 import requests
 
 from ardoq_sync.config import Config
-from ardoq_sync.connectors.iriusrisk import (
-    LIBRARY_RESOURCE_TYPES,
-    LIBRARY_SOURCE_NAME,
-)
-from ardoq_sync.connectors.iriusrisk import SOURCE_NAME as IRIUSRISK_SOURCE_NAME
 from ardoq_sync.engine_settings import EngineSettings
-from ardoq_sync.lucid_design_attributes import (
-    CONSISTENCY_OWNER,
-    CONSISTENCY_RESOURCE_TYPES,
-)
-from ardoq_sync.lucid_design_attributes import SOURCE as DESIGN_SOURCE
 from ardoq_sync.models import ResourceNode, qualify_duplicate_names
 from ardoq_sync.security_findings.catalog import FINDING_TYPE, findings_owner
 from ardoq_sync.setting_parsers import ReferenceType
+from ardoq_sync.source_descriptors import apart_owner
 from ardoq_sync.sync.batch_ops import (
     COLLECTIONS,
     QUICK_BATCH_SIZE,
@@ -147,13 +138,12 @@ def kept_targets(
 
 def node_owner(source: str, resource_type: Optional[str]) -> str:
     """The owner of what ``source`` pushes as ``resource_type`` (ADR 0048)."""
-    if source == IRIUSRISK_SOURCE_NAME and resource_type in LIBRARY_RESOURCE_TYPES:
-        return LIBRARY_SOURCE_NAME
+    # A type the source's description says it pushes for another owner.
+    apart = apart_owner(source, resource_type)
+    if apart is not None:
+        return apart
     if resource_type == FINDING_TYPE:
         return findings_owner(source)
-    if source == DESIGN_SOURCE and resource_type in CONSISTENCY_RESOURCE_TYPES:
-        # The comparison's records are not the drawings' (ADR 0065).
-        return CONSISTENCY_OWNER
     return str(source)
 
 

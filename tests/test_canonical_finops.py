@@ -38,6 +38,7 @@ from ardoq_sync.sync.canonical_handoff import (
     release_finops,
     spill_finops,
 )
+from ardoq_sync.sync.tree_copy import read_tree
 from ardoq_sync.utils.exceptions import IntegrationError
 from ardoq_sync.utils.timeutils import utc_now
 
@@ -276,7 +277,7 @@ class TestStaging(unittest.TestCase):
         connector = CostStub("ServiceNow", [cost()])
         mgr = bare_manager([connector])
         mgr.state.extracted_records["ServiceNow"] = [{"id": "a"}]
-        mgr.trees._resource_tree(connector)
+        read_tree(mgr.state, connector)
         kept = connector.last_finops_records
         self.assertIsInstance(kept, SpilledRecords)
         mgr._release_run_data()

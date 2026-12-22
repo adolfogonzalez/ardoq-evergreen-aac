@@ -42,6 +42,7 @@ from ardoq_sync.aws_iam_attributes import (
 from ardoq_sync.azure_migrate_fields import (
     AZURE_MIGRATE_ATTRIBUTES,
     AZURE_MIGRATE_DEPENDENCY_ATTRIBUTES,
+    DEPENDENCY_REFERENCE_SETTING,
     PRODUCT_AZURE_MIGRATE,
     PRODUCT_AZURE_MIGRATE_DEPENDENCIES,
 )
@@ -126,6 +127,17 @@ class FeatureManifestError(ValueError):
 
 
 @dataclass(frozen=True)
+class OwnedReference:
+    """A reference type a feature's sources write between the components of
+    their own tree and own there: one that two whole reads no longer state is
+    removed. ``setting`` is the engine setting that holds the type, and
+    ``sources`` the sources that may own it."""
+
+    setting: str
+    sources: Tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Feature:
     """A feature behind a flag.
 
@@ -136,7 +148,9 @@ class Feature:
     default attributes only this feature writes, and ``types`` the type
     registry keys only it gives a component type to: the sync leaves both
     alone while the flag is off. An attribute several features write is in
-    each of their rows.
+    each of their rows. ``owned_reference`` is a reference type the feature's
+    sources own inside their tree: it is none of the sync's while the feature
+    is off, and with it on no other setting may hold the same type.
     """
 
     flag: str
@@ -144,6 +158,7 @@ class Feature:
     product: str = ""
     attributes: Tuple[str, ...] = ()
     types: Tuple[str, ...] = ()
+    owned_reference: Optional[OwnedReference] = None
 
 
 # In the order the products are listed in. A feature without a product stands
@@ -272,6 +287,9 @@ FEATURES: Tuple[Feature, ...] = (
         needs=FF_FEATURE_VMWARE_AZURE_MIGRATE,
         product=PRODUCT_AZURE_MIGRATE_DEPENDENCIES,
         attributes=AZURE_MIGRATE_DEPENDENCY_ATTRIBUTES,
+        # The dependencies between VMware servers that Azure Migrate exports
+        # are the VMware source's own (ADR 0064).
+        owned_reference=OwnedReference(DEPENDENCY_REFERENCE_SETTING, ("VMware",)),
     ),
     # The architects' designs (ADR 0065). They are the Lucidchart connector's
     # reading: no connector, no designs.
@@ -413,6 +431,10 @@ PRODUCT_FLAGS: Tuple[Tuple[str, str], ...] = tuple(
 )
 # The products in the order a deployment names them and the blueprint reports them.
 PRODUCTS: Tuple[str, ...] = tuple(f.product for f in FEATURES if f.product)
+# Each reference type a feature's sources own, with the feature's flag.
+OWNED_REFERENCES: Tuple[Tuple[str, OwnedReference], ...] = tuple(
+    (f.flag, f.owned_reference) for f in FEATURES if f.owned_reference is not None
+)
 
 
 def product_needs(features: Sequence[Feature] = FEATURES) -> Dict[str, str]:

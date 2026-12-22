@@ -408,6 +408,11 @@ behind the gateway and the `sync.read` scope
 | `src/ardoq_sync/feature_manifest.py` | Every feature behind a flag, described once: its flag, the flag it needs, its product, and the attributes and types it gates; the lists the engine reads are built from the rows |
 | `src/ardoq_sync/connectors/contract.py` | What the sync reads from a connector beside its records and tree: the `ReadReport` of what a read could not see, and the protocols of what single sources offer (ADR 0066) |
 | `src/ardoq_sync/connectors/estate_reads.py` | The reads behind a flag that some connectors make, as abstract classes they extend: placement, the capability library, exposure, the network model and messaging |
+| `src/ardoq_sync/sync/tree_steps.py` | The steps of the tree stage in the order they run, as one list (ADR 0066): `src/ardoq_sync/sync/tree_step.py` says what a step is, `src/ardoq_sync/sync/tree_stamps.py` and `src/ardoq_sync/sync/cmdb_steps.py` hold the steps, and each decides for itself which sources it applies to |
+| `src/ardoq_sync/sync/tree_copy.py` | The tree as a source was read: the kinds a read could not see, kept from the last copy, and the Bronze and canonical copies; `src/ardoq_sync/sync/tree_threats.py` matches a tree against the threat library |
+| `src/ardoq_sync/sync/link_steps.py` | The kinds of link between trees in the order the run reconciles them, as one list (ADR 0066) |
+| `src/ardoq_sync/sync/push_order.py` | The order the trees are pushed in, read from the stage each source names in `src/ardoq_sync/source_descriptors.py` (ADR 0066); `src/ardoq_sync/sync/trees_so_far.py` is what the run tells a source built from the others' trees, which says itself why it cannot be built (`withhold_reason`) |
+| `src/ardoq_sync/sync/run_switches.py` | The switches of a run that are no feature of a source (the aligner, its orphan deletion, clearing unsourced fields), asked for by what they do, so the runners name no flag (ADR 0066) |
 | `src/ardoq_sync/setting_parsers.py` | The names, defaults and parsers of the engine's settings |
 | `src/ardoq_sync/config.py` | The `Config` facade over the settings in force, for code that is not handed any |
 | `src/ardoq_sync/registries.py` | The JSON registries the sync and the canonical model map with, and their defaults |

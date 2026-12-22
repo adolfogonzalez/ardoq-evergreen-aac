@@ -129,6 +129,7 @@ from ardoq_sync.sync.name_corrections import (
 )
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.feature_flags import (
+    FF_FEATURE_CLEANSING,
     FF_FEATURE_ENTRIO_NAME_NORMALISATION,
     FF_FEATURE_ENTRIO_VENDOR_PROFILE,
     FF_FEATURE_SERVICENOW_NAME_WRITE_BACK,
@@ -859,6 +860,15 @@ def cleansed_roots(
     """``nodes`` with their roots cleansed when the feature is on; as they are
     while it is off."""
     return enrichment.cleansed_roots(nodes) if enrichment is not None else nodes
+
+
+def cleansed_trees(
+    flags: FeatureFlags, nodes: List[ResourceNode], enrichment: Optional[EntrioEnrichment]
+) -> List[ResourceNode]:
+    """``nodes`` with their roots cleansed, unless cleansing is switched off."""
+    if not flags.is_enabled(FF_FEATURE_CLEANSING, default=True):
+        return nodes
+    return cleansed_roots(nodes, enrichment)
 
 
 def vendor_nodes(

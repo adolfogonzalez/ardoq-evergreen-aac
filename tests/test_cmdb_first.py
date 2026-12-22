@@ -826,7 +826,7 @@ class TestRunOrder(ConfigSandbox):
             for node in nodes:
                 copied[connector.source_name] = copy.deepcopy(node.extra_fields)
 
-        with mock.patch.object(mgr.trees, "_keep_as_read", side_effect=keep):
+        with mock.patch.object(mgr.trees.copy, "keep_as_read", side_effect=keep):
             mgr.trees.push_model_trees()
         for source in ("ServiceNow", "AWS"):
             with self.subTest(source=source):
@@ -844,7 +844,7 @@ class TestRunOrder(ConfigSandbox):
 
     def test_with_the_flag_off_nothing_is_said_and_the_map_is_not_read(self) -> None:
         with mock.patch(
-            "ardoq_sync.sync.manager_trees.load_data_elements", side_effect=DataElementError("x")
+            "ardoq_sync.sync.cmdb_steps.load_data_elements", side_effect=DataElementError("x")
         ) as load:
             mgr, ci, cloud = self._run(OFF)
         load.assert_not_called()
@@ -856,7 +856,7 @@ class TestRunOrder(ConfigSandbox):
     def test_a_map_that_contradicts_itself_stops_the_run_only_with_the_flag_on(self) -> None:
         mgr = self._manager(ON, [instance()], [bound()])
         with mock.patch(
-            "ardoq_sync.sync.manager_trees.load_data_elements",
+            "ardoq_sync.sync.cmdb_steps.load_data_elements",
             side_effect=DataElementError("element 'Owner': is described twice"),
         ):
             with self.assertRaisesRegex(DataElementError, "described twice"):
@@ -917,7 +917,7 @@ class TestRunOrder(ConfigSandbox):
             nodes[0].extra_fields["cmdb_status"] = IN_CMDB
             raise TypeError("unexpected value")
 
-        with mock.patch("ardoq_sync.sync.manager_trees.stamp_cmdb_items", side_effect=half):
+        with mock.patch("ardoq_sync.sync.cmdb_steps.stamp_cmdb_items", side_effect=half):
             with self.assertLogs("test.SyncManager", level="ERROR") as logs:
                 mgr.trees.push_model_trees()
         self.assertIn("[ServiceNow] The comparison with the CMDB failed", "\n".join(logs.output))
@@ -925,9 +925,7 @@ class TestRunOrder(ConfigSandbox):
         self.assertTrue(self._unsettled(ci))
         self.assertTrue(self._unsettled(cloud))
         mgr = self._manager(ON, [cloud], [bound()])
-        with mock.patch(
-            "ardoq_sync.sync.manager_trees.stamp_discovered", side_effect=TypeError("x")
-        ):
+        with mock.patch("ardoq_sync.sync.cmdb_steps.stamp_discovered", side_effect=TypeError("x")):
             with self.assertLogs("test.SyncManager", level="ERROR"):
                 mgr.trees.push_model_trees()
         self.assertTrue(self._unsettled(cloud))

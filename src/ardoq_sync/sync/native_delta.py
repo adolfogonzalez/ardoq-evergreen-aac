@@ -52,6 +52,12 @@ class EntrioDeltaSource(Protocol):
         ...
 
 
+def native_delta_source(connector: object) -> Optional[EntrioDeltaSource]:
+    """``connector`` as what the alert-driven delta reads from, or None when it
+    does not implement the whole of that interface."""
+    return connector if isinstance(connector, EntrioDeltaSource) else None
+
+
 def alert_id(alert: Dict[str, Any]) -> str:
     """Stable identity for an Entrio alert; falls back to a content hash."""
     for key in ALERT_ID_KEYS:

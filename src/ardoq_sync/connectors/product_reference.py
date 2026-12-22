@@ -19,12 +19,18 @@ from ardoq_sync.architecture.product_reference import (
 )
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.contract import TreesSoFar
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.source_descriptors import STAGE_SCORECARDS, sources_in_stage
 from ardoq_sync.utils.dog_tag import stamp_tag
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import FF_CONNECTOR_PRODUCT_REFERENCE
 from ardoq_sync.utils.security import sanitize_for_log
+
+# The sources read from this tree, so pushed after it: the reference does not
+# wait for theirs.
+BUILT_AFTER = sources_in_stage(STAGE_SCORECARDS)
 
 
 class ProductReferenceConnector(SourceConnector):
@@ -88,6 +94,17 @@ class ProductReferenceConnector(SourceConnector):
     def unobserved(self, sources: Sequence[str]) -> List[str]:
         """Those of ``sources`` whose tree this run did not hand over."""
         return sorted(set(sources) - self._observed - {SOURCE_NAME})
+
+    def withhold_reason(self, run: TreesSoFar) -> Optional[str]:
+        """Names the sources with a tree, in this run or left out of it, that did
+        not hand their tree over. Products built from part of the inventory
+        would read as products that are gone, so the reference keeps what it had."""
+        missing = self.unobserved(
+            [source for source in run.tree_sources() if source not in BUILT_AFTER]
+        )
+        if not missing:
+            return None
+        return f"the tree of {sanitize_for_log(', '.join(missing))} was not read whole"
 
     def fetch_resource_tree(self) -> List[ResourceNode]:
         if self._overflow is not None:

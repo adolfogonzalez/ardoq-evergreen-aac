@@ -29,6 +29,7 @@ from ardoq_sync.intel.enricher import ThreatIntelEnricher, build_enricher
 from ardoq_sync.masking.agreement import check_masking_agreement
 from ardoq_sync.masking.departed import MaskingRecordError
 from ardoq_sync.masking.policy import MASKING_STATE_KEY
+from ardoq_sync.source_descriptors import reads_native_delta
 from ardoq_sync.store.databricks import RESTORES_STATE_KEY, DatabricksStore
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
 from ardoq_sync.sync.aligner import (
@@ -45,7 +46,7 @@ from ardoq_sync.sync.catalog_ops import (
     upsert_operations,
 )
 from ardoq_sync.sync.connector_discovery import discover_connectors
-from ardoq_sync.sync.design_workspace import designs_read
+from ardoq_sync.sync.design_workspace import decided_flags
 from ardoq_sync.sync.entrio_enrichment import build_entrio_enrichment
 from ardoq_sync.sync.gated_defaults import ardoq_settings
 from ardoq_sync.sync.lifecycle import (
@@ -64,8 +65,8 @@ from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.sync.native_delta import (
     ENTRIO_CATALOG,
     EntrioAlertReader,
-    EntrioDeltaSource,
     alert_window,
+    native_delta_source,
 )
 from ardoq_sync.sync.read_model import ReadModelPublisher, build_read_model_publisher
 from ardoq_sync.sync.rotation_posture import (
@@ -90,7 +91,6 @@ from ardoq_sync.sync.unity_catalog import (
 from ardoq_sync.sync.unread_kinds import UNREAD_STATE_KEY
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError, IntegrationError
 from ardoq_sync.utils.feature_flags import (
-    FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE,
     FeatureFlags,
 )
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
@@ -105,9 +105,6 @@ if TYPE_CHECKING:
 DRIFTED_ENVIRONMENTS_KEY = "drifted_environments"
 # Sources read and pushed at once; each holds its whole estate in memory meanwhile.
 MAX_PARALLEL_SOURCES = 6
-
-# The module whose connector also cleanses other sources' resource nodes.
-ENTRIO_MODULE = "ardoq_sync.connectors.entrio"
 
 ConnectorResult = Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Dict[str, Any]]
 
@@ -205,14 +202,9 @@ class SyncManager:
         self.state.entrio_enrichment = build_entrio_enrichment(
             flags, self.store, self._shared_warehouse, self.state.settings
         )
-        # The design fields, and the readiness check after the pushes, follow the
-        # decision the Lucidchart connector was built with, not a second read of
-        # its flag (ADR 0065).
-        self.state.decided_flags = {
-            FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE: designs_read(
-                [*self.connectors, *self.state.excluded]
-            )
-        }
+        # What the connectors were built with decides these, not a second read
+        # of a flag.
+        self.state.decided_flags = decided_flags([*self.connectors, *self.state.excluded])
         self.ardoq = ArdoqMultiClient(
             flags, settings=ardoq_settings(flags, active, self.state.decided_flags)
         )
@@ -288,7 +280,7 @@ class SyncManager:
             self._flags, self._log, self.state.discovery_failures, self.state.configured
         )
         self.entrio_connector = next(
-            (c for c in self.connectors if type(c).__module__ == ENTRIO_MODULE), None
+            (c for c in self.connectors if reads_native_delta(c.source_name)), None
         )
         if self._source_filter is not None:
             self._apply_source_filter(self._source_filter)
@@ -543,17 +535,7 @@ class SyncManager:
         copies = state.get(TREE_COPY_STATE_KEY)
         self.state.tree_copies = copies if is_json_object(copies) else {}
         self.trees.push_model_trees()
-        self.trees.reconcile_repository_links()
-        self.trees.reconcile_threat_model_links()
-        self.trees.reconcile_runtime_links()
-        self.trees.reconcile_threat_engine_links()
-        self.trees.reconcile_servicenow_links()
-        self.trees.reconcile_terraform_links()
-        self.trees.reconcile_kubernetes_links()
-        self.trees.reconcile_aws_iam_links()
-        self.trees.reconcile_gcp_identity_links()
-        self.trees.reconcile_oci_identity_links()
-        self.trees.reconcile_design_links()
+        self.trees.reconcile_links()
 
         # Before the state: it records these sources' alerts as processed, and a
         # catalog written after it could be lost with nothing to read them again.
@@ -1086,13 +1068,14 @@ class SyncManager:
         self._log.info("Processing connector %s", source_name)
 
         if connector.supports_native_delta:
-            if isinstance(connector, EntrioDeltaSource):
+            delta = native_delta_source(connector)
+            if delta is not None:
                 reader = EntrioAlertReader(
                     self.store, self._alert_lock, self._log, lifecycle=self.lifecycle
                 )
                 updates, unread = reader.read(
                     source_name,
-                    connector,
+                    delta,
                     now,
                     last_run_iso,
                     processed_alert_ids,

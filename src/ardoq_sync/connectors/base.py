@@ -16,6 +16,7 @@ from ardoq_sync.connectors.contract import ReadReport, StatedFields
 from ardoq_sync.engine_settings import EngineSettings
 
 if TYPE_CHECKING:
+    from ardoq_sync.connectors.contract import TreesSoFar
     from ardoq_sync.models import ResourceNode
 
 
@@ -109,6 +110,15 @@ class SourceConnector(ABC):
         """The model tree built from records ``fetch_data`` already returned this run, or
         None when the connector builds no tree from them. The sync uses it so a
         provider is read once per run, and the catalog and tree come from one read."""
+        return None
+
+    def withhold_reason(self, run: "TreesSoFar") -> Optional[str]:
+        """Why this connector's tree cannot be built from the run so far, or
+        None when it can. A source read from its own system has no reason; one
+        built from the other sources' trees says which of them it lacks, as
+        text that is safe to log. The sync asks once per run, when the
+        connector's turn comes, and with a reason reads and pushes no tree for
+        it, so Ardoq keeps what it had."""
         return None
 
     def release_run_data(self) -> None:

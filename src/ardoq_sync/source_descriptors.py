@@ -23,7 +23,7 @@ API can all read this module.
 
 import re
 from dataclasses import dataclass
-from typing import Dict, FrozenSet, Mapping, Tuple
+from typing import Dict, FrozenSet, Mapping, Optional, Tuple
 
 SYNC_MODE_MODEL_TREE = "model_tree"
 SYNC_MODE_NATIVE_DELTA = "native_delta"
@@ -78,6 +78,49 @@ _KIND_TRAITS: Mapping[str, str] = {
     "work_management": TRAIT_WORK,
 }
 
+# When a source's tree is pushed, relative to the others. The tree stage pushes
+# the stages in this order, and the sources of one stage in the order the run
+# was given them. Each stage is where it is for what its trees read of the
+# trees before them:
+STAGE_CMDB = "cmdb"
+STAGE_ESTATE = "estate"
+STAGE_AFTER_ESTATE = "after_estate"
+STAGE_DESIGNS = "designs"
+STAGE_CODE = "code"
+STAGE_ARCHITECTURE = "architecture"
+STAGE_PRODUCTS = "products"
+STAGE_SCORECARDS = "scorecards"
+PUSH_STAGES: Tuple[str, ...] = (
+    # ServiceNow goes first: a discovered AI resource is called a shadow
+    # candidate only against the AI records the CMDB holds this run (ADR 0031).
+    STAGE_CMDB,
+    # Every source that names no other stage: the providers' inventories and
+    # whatever reads nothing of another tree.
+    STAGE_ESTATE,
+    # After the providers: a Kubernetes cluster says which of their resources
+    # it runs on (ADR 0052), an AWS IAM role which of the AWS tree's resources
+    # run as it (ADR 0054), a Google Cloud service account which of the Google
+    # Cloud tree's resources run as it (ADR 0055), and an Oracle Cloud dynamic
+    # group which of the OCI tree's resources it admits (ADR 0056).
+    STAGE_AFTER_ESTATE,
+    # With the design workspace on, the designs go after every source that
+    # says what runs (ADR 0065). With it off, a source of this stage is pushed
+    # with the estate.
+    STAGE_DESIGNS,
+    # HCP Terraform goes after the providers: each resource it manages says
+    # whether their inventories hold it (ADR 0042).
+    STAGE_CODE,
+    # The architecture tree goes after them: its runtime-bound nodes are
+    # hydrated from the cloud and VMware trees pushed before it.
+    STAGE_ARCHITECTURE,
+    # The product reference goes after them all: it is built from every tree
+    # pushed before it (ADR 0037).
+    STAGE_PRODUCTS,
+    # The scorecards go last of all: they are read from every tree as it was
+    # pushed (ADR 0050).
+    STAGE_SCORECARDS,
+)
+
 _SOURCE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
 _ROLE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _SETTING = re.compile(r"^(?:[A-Z][A-Z0-9_]*_)?ARDOQ_WORKSPACE_ID$")
@@ -109,6 +152,16 @@ class Workspace:
 
 
 @dataclass(frozen=True)
+class OwnedApart:
+    """The component types a source pushes that are not its own: ``owner`` is
+    the name they are kept under in Ardoq, so the source's tree never takes one
+    of them for an orphan of its own, nor the other way."""
+
+    owner: str
+    resource_types: Tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Source:
     """A source of records.
 
@@ -119,6 +172,8 @@ class Source:
     for a source the canonical model keeps no tables for. ``provider`` is the
     token a manifest or a configuration item names the source's resources by,
     and ``traits`` says what the source is (the ``TRAIT_`` names above).
+    ``stage`` is when its tree is pushed (one of ``PUSH_STAGES``), and
+    ``owned_apart`` the component types it pushes under another owner's name.
     """
 
     name: str
@@ -132,6 +187,8 @@ class Source:
     canonical: bool = True
     provider: str = ""
     traits: Tuple[str, ...] = ()
+    stage: str = STAGE_ESTATE
+    owned_apart: Tuple[OwnedApart, ...] = ()
 
     @property
     def table_token(self) -> str:
@@ -285,6 +342,9 @@ SOURCES: Tuple[Source, ...] = (
         "IriusRisk",
         "security",
         "connector.iriusrisk.enabled",
+        # The knowledge base is published by the library migration, not by the
+        # sync, and shares the threat models' workspace.
+        owned_apart=(OwnedApart("IriusRiskLibrary", ("Threat", "Weakness", "Countermeasure")),),
     ),
     # The threat library the IriusRisk connector publishes beside its models.
     Source("IriusRiskLibrary", "iriusrisk", listed=False),
@@ -321,6 +381,7 @@ SOURCES: Tuple[Source, ...] = (
         "ServiceNow CMDB",
         "cmdb",
         "connector.servicenow.enabled",
+        stage=STAGE_CMDB,
     ),
     Source(
         "Lucidchart",
@@ -330,6 +391,13 @@ SOURCES: Tuple[Source, ...] = (
         "diagramming",
         "connector.lucidchart.enabled",
         traits=(TRAIT_DRAWING,),
+        stage=STAGE_DESIGNS,
+        # The comparison's records are not the drawings' (ADR 0065).
+        owned_apart=(
+            OwnedApart(
+                "Lucidchart design consistency", ("LucidDesignConsistency", "LucidDesignFinding")
+            ),
+        ),
     ),
     Source(
         "Databricks",
@@ -346,6 +414,7 @@ SOURCES: Tuple[Source, ...] = (
         "Kubernetes",
         "container_platform",
         "connector.kubernetes.enabled",
+        stage=STAGE_AFTER_ESTATE,
     ),
     Source(
         "ProductReference",
@@ -355,6 +424,7 @@ SOURCES: Tuple[Source, ...] = (
         "reference_architecture",
         "connector.product_reference.enabled",
         canonical=False,
+        stage=STAGE_PRODUCTS,
     ),
     Source(
         "ArchitectureScorecard",
@@ -364,6 +434,7 @@ SOURCES: Tuple[Source, ...] = (
         "architecture_scoring",
         "connector.architecture_scorecard.enabled",
         canonical=False,
+        stage=STAGE_SCORECARDS,
     ),
     Source(
         "TerraformCloud",
@@ -372,6 +443,7 @@ SOURCES: Tuple[Source, ...] = (
         "HCP Terraform",
         "infrastructure_as_code",
         "connector.terraform_cloud.enabled",
+        stage=STAGE_CODE,
     ),
     Source(
         "EntraID",
@@ -381,7 +453,15 @@ SOURCES: Tuple[Source, ...] = (
         "identity",
         "connector.entra_id.enabled",
     ),
-    Source("AwsIam", "identity", "aws_iam", "AWS IAM", "identity", "connector.aws_iam.enabled"),
+    Source(
+        "AwsIam",
+        "identity",
+        "aws_iam",
+        "AWS IAM",
+        "identity",
+        "connector.aws_iam.enabled",
+        stage=STAGE_AFTER_ESTATE,
+    ),
     Source(
         "GCPIdentity",
         "identity",
@@ -389,6 +469,7 @@ SOURCES: Tuple[Source, ...] = (
         "Google Cloud identity",
         "identity",
         "connector.gcp_identity.enabled",
+        stage=STAGE_AFTER_ESTATE,
     ),
     Source(
         "OCIIdentity",
@@ -397,6 +478,7 @@ SOURCES: Tuple[Source, ...] = (
         "Oracle Cloud identity",
         "identity",
         "connector.oci_identity.enabled",
+        stage=STAGE_AFTER_ESTATE,
     ),
     Source(
         "Jira",
@@ -414,6 +496,7 @@ SOURCES: Tuple[Source, ...] = (
         "Architecture manifest",
         "manifest",
         "connector.architecture_as_code.enabled",
+        stage=STAGE_ARCHITECTURE,
     ),
 )
 
@@ -446,6 +529,8 @@ def _check_source(source: Source, roles: FrozenSet[str]) -> None:
             f"Source {source.name} names the workspace {source.workspace!r}, "
             "which is not described."
         )
+    if source.stage not in PUSH_STAGES:
+        raise SourceDescriptorError(f"Source {source.name}: unknown stage {source.stage!r}.")
     if source.sync_mode not in SYNC_MODES:
         raise SourceDescriptorError(
             f"Source {source.name}: unknown sync mode {source.sync_mode!r}."
@@ -594,3 +679,34 @@ def table_tokens_with(trait: str) -> Tuple[str, ...]:
 def workspaces_with(trait: str) -> Tuple[str, ...]:
     """The workspace role of each source that has ``trait``, in the order described."""
     return tuple(SOURCES_BY_NAME[name].workspace for name in sources_with(trait))
+
+
+def stage_of(source: str) -> str:
+    """The stage ``source`` is pushed in; a source that is not described is
+    pushed with the estate."""
+    described = SOURCES_BY_NAME.get(source)
+    return described.stage if described is not None else STAGE_ESTATE
+
+
+def sources_in_stage(stage: str) -> FrozenSet[str]:
+    """The sources whose tree is pushed in ``stage``."""
+    return frozenset(source.name for source in SOURCES if source.stage == stage)
+
+
+def reads_native_delta(source: str) -> bool:
+    """Whether ``source`` is read as changes since the last run, from its own
+    record of them, and not whole."""
+    described = SOURCES_BY_NAME.get(source)
+    return described is not None and described.sync_mode == SYNC_MODE_NATIVE_DELTA
+
+
+def apart_owner(source: str, resource_type: Optional[str]) -> Optional[str]:
+    """The owner ``source`` pushes ``resource_type`` under when it is not the
+    source itself, or None when the source owns it."""
+    described = SOURCES_BY_NAME.get(source)
+    if described is None:
+        return None
+    for apart in described.owned_apart:
+        if resource_type in apart.resource_types:
+            return apart.owner
+    return None

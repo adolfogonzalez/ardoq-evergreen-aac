@@ -28,6 +28,7 @@ from ardoq_sync.sync.ardoq_readiness import REFERENCE_TYPE_SETTINGS
 from ardoq_sync.sync.client import ArdoqClient
 from ardoq_sync.sync.link_reconciler import CrossWorkspaceLinkReconciler
 from ardoq_sync.sync.link_sets import LinkSet
+from ardoq_sync.sync.link_steps import LINK_STEPS_BY_NAME, reconcile_links
 from ardoq_sync.sync.oci_identity_links import (
     APPLICATIONS_FIELD,
     FOUND_NOT_LINKED,
@@ -470,7 +471,7 @@ class TestRunOrder(ConfigSandbox):
         Config.OCI_IDENTITY_RESOURCE_REFERENCE_TYPE = 17
         mgr, node = self._run([])
         self.assertEqual(node.extra_fields[LINK_STATUS_FIELD], SOURCE_NOT_READ)
-        mgr.trees.reconcile_oci_identity_links()
+        reconcile_links([LINK_STEPS_BY_NAME["oci_identity"]], mgr.trees.run)
         as_mock(mgr.ardoq.reconcile_link_targets).assert_not_called()
 
 

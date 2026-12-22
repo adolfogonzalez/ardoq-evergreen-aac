@@ -60,9 +60,10 @@ from ardoq_sync.architecture.scorecard_fields import (
 )
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.contract import TreesSoFar
 from ardoq_sync.connectors.estate_reads import CapabilityReads
 from ardoq_sync.csdm import BUSINESS_APPLICATION_TYPE
-from ardoq_sync.default_registries import UNSETTLED_POSTURE_FIELDS
+from ardoq_sync.default_registries import ROTATION_POSTURE, UNSETTLED_POSTURE_FIELDS
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.security_findings.catalog import FINDING_TYPE as CLOUD_FINDING_TYPE
@@ -70,6 +71,7 @@ from ardoq_sync.source_descriptors import SERVICENOW_SOURCE
 from ardoq_sync.utils.dog_tag import DOG_TAG_APM_FIELD, DogTag, stamp_tag
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import FF_CONNECTOR_ARCHITECTURE_SCORECARD
+from ardoq_sync.utils.security import sanitize_for_log
 
 # Sources whose trees are built from the others', and so are not scored again.
 DERIVED_SOURCES = frozenset({SOURCE_NAME, "ProductReference"})
@@ -307,6 +309,25 @@ class ArchitectureScorecardConnector(CapabilityReads):
     def unscored(self, sources: Sequence[str]) -> List[str]:
         """Those of ``sources`` whose tree this run did not hand over."""
         return sorted(set(sources) - set(self._trees) - DERIVED_SOURCES)
+
+    def withhold_reason(self, run: TreesSoFar) -> Optional[str]:
+        """Takes the trees this run pushed, and names the sources with a tree,
+        in this run or left out of it, that are not among them, or the fields a
+        rule reads that could not be read. A scorecard read from part of the
+        inventory would show failures as fixed, so Ardoq keeps the scorecards
+        it had."""
+        self.take_trees(run.pushed_trees(), run.started_at())
+        missing = self.unscored(run.tree_sources())
+        # A field a rule reads that could not be given this run is absent, which
+        # reads as not assessed: the finding it held would go and the score rise.
+        unsettled = [] if missing else self.unsettled(run.unloaded_inputs(), ROTATION_POSTURE)
+        if not missing and not unsettled:
+            return None
+        # Nothing is built from them this run, so they are not held on to.
+        self.release_run_data()
+        if missing:
+            return f"the tree of {sanitize_for_log(', '.join(missing))} was not pushed whole"
+        return f"{sanitize_for_log(', '.join(unsettled))} could not be read, and a rule reads it"
 
     def fetch_resource_tree(self) -> List[ResourceNode]:
         # The trees are read once: they are let go here, not kept until the

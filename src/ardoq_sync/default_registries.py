@@ -14,15 +14,17 @@ type (ADR 0024). This module imports the CSDM names only, so the use-case
 blueprint can be built from it on either side of the trust boundary.
 """
 
-from typing import Dict, FrozenSet, Mapping, Tuple
+from typing import Callable, Dict, FrozenSet, Mapping, Tuple
 
 import ardoq_sync.security_findings.catalog as _security_findings
 from ardoq_sync.architecture.cloud_network_catalogue import (
     NETWORK_ATTRIBUTES,
     NETWORK_COMPONENT_TYPES,
     NETWORK_FIELDS,
+    NETWORK_KIND,
     NETWORK_PRODUCT,
     NETWORK_TYPES,
+    network_type_key,
 )
 from ardoq_sync.architecture.network_exposure_catalogue import (
     EXPOSURE_PRODUCT,
@@ -93,7 +95,11 @@ from ardoq_sync.gcp_identity_attributes import (
     SOURCE as GCP_IDENTITY_SOURCE,
 )
 from ardoq_sync.identity_attributes import PRODUCT_IDENTITY, SHARED_IDENTITY_FIELDS
-from ardoq_sync.kubernetes_attributes import KUBERNETES_ATTRIBUTE_FIELDS, PRODUCT_KUBERNETES
+from ardoq_sync.kubernetes_attributes import (
+    KUBERNETES_ATTRIBUTE_FIELDS,
+    PRODUCT_KUBERNETES,
+    STRUCTURED_PATH_PREFIX,
+)
 from ardoq_sync.lucid_design_attributes import (
     DESIGN_ATTRIBUTE_FIELDS,
     DESIGN_LEVEL_TYPE_KEYS,
@@ -118,8 +124,12 @@ from ardoq_sync.openshift_attributes import (
     OPENSHIFT_PRODUCT_FIELDS,
     OPENSHIFT_TYPE_NAMES,
     OPENSHIFT_TYPE_REGISTRY,
+    PLATFORM_FIELD,
+    PLATFORM_PATH_PREFIX,
     PRODUCT_CLUSTER_MANAGER,
     PRODUCT_OPENSHIFT,
+    RECORD_KEPT_ATTRIBUTES,
+    RECORD_UNREAD_FIELD,
 )
 from ardoq_sync.source_descriptors import TRAIT_CLOUD, sources_with
 from ardoq_sync.vmware_property_fields import PRODUCT_VMWARE_PLATFORM, VMWARE_PROPERTY_FIELDS
@@ -938,3 +948,24 @@ DEFAULT_ATTRIBUTE_REGISTRY: Dict[str, str] = {
 
 # Source attributes that mean one thing under two names, so may share a field.
 ATTRIBUTE_SYNONYMS: Tuple[Tuple[str, ...], ...] = (("sys_id", "service_now_id"),)
+
+# What the mapper is told of single fields, so that it names none of them.
+#
+# The paths of the structured fields: each is one field of a node that holds
+# every attribute of its feature, addressed by its path in it. A tag or a label
+# named as such a path is not taken for it.
+STRUCTURED_PATH_PREFIXES: Tuple[str, ...] = (STRUCTURED_PATH_PREFIX, PLATFORM_PATH_PREFIX)
+# The structured fields addressed by their path alone: none of their leaves is
+# taken for another attribute of the same name.
+PATH_ONLY_FIELDS: FrozenSet[str] = frozenset({PLATFORM_FIELD})
+# A mark a source leaves on a node for a record it could not read, with the
+# attributes that record fills: they keep in Ardoq what the last reading said.
+# The mark is no field of the component and is never pushed.
+KEPT_WHILE_UNREAD: Mapping[str, Tuple[str, ...]] = {RECORD_UNREAD_FIELD: RECORD_KEPT_ATTRIBUTES}
+# A field in which a model says what kind of thing a node is, with the type
+# registry key of a source's node of that kind. That key comes before what the
+# source calls the node, so one type holds every source's nodes of the kind
+# (ADR 0060).
+KIND_TYPE_KEYS: Tuple[Tuple[str, Callable[[str, str], str]], ...] = (
+    (NETWORK_KIND, network_type_key),
+)

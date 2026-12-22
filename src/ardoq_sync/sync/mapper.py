@@ -16,27 +16,23 @@ from typing import (
 )
 
 from ardoq_sync.architecture.ardoq_blueprint import field_sources
-from ardoq_sync.architecture.cloud_network_catalogue import NETWORK_KIND, network_type_key
 from ardoq_sync.config import Config
 from ardoq_sync.default_registries import (
     DEFAULT_TYPE_REGISTRY,
+    KEPT_WHILE_UNREAD,
+    KIND_TYPE_KEYS,
+    PATH_ONLY_FIELDS,
     POSTURE_STEP_ATTRIBUTES,
+    STRUCTURED_PATH_PREFIXES,
     UNSETTLED_POSTURE_FIELDS,
 )
 from ardoq_sync.engine_settings import EngineSettings
-from ardoq_sync.kubernetes_attributes import STRUCTURED_PATH_PREFIX
 from ardoq_sync.models import (
     CRITICALITY_KEYS,
     OWNER_EMAIL_KEYS,
     SENSITIVITY_KEYS,
     ResourceNode,
     pattern_node_id,
-)
-from ardoq_sync.openshift_attributes import (
-    PLATFORM_FIELD,
-    PLATFORM_PATH_PREFIX,
-    RECORD_KEPT_ATTRIBUTES,
-    RECORD_UNREAD_FIELD,
 )
 from ardoq_sync.setting_parsers import ReferenceType
 from ardoq_sync.sync.field_model import WorkspaceFields
@@ -91,8 +87,6 @@ _EMAIL_PATTERN = re.compile(r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$")
 
 
 CONFORMS_TO_DESCRIPTION = "ConformsTo"
-# The paths of the structured fields: a tag or a label named as one is not it.
-_STRUCTURED_PATHS = (STRUCTURED_PATH_PREFIX, PLATFORM_PATH_PREFIX)
 
 _RISK_HIGH = 3
 _RISK_MEDIUM = 2
@@ -302,11 +296,12 @@ class ArdoqModelMapper:
         level its own type; the last key types a source whose nodes nest to no fixed
         depth, such as a drawing's shapes."""
         keys = [f"{node.source}_{node.resource_type}_{node.depth}"]
-        kind = node.extra_fields.get(NETWORK_KIND)
-        if isinstance(kind, str) and kind:
-            # What the network model says a resource is comes before what its
-            # source calls it, so one type holds every cloud's networks (ADR 0060).
-            keys.insert(0, network_type_key(node.source, kind))
+        for kind_field, type_key in KIND_TYPE_KEYS:
+            kind = node.extra_fields.get(kind_field)
+            if isinstance(kind, str) and kind:
+                # What a model says a resource is comes before what its source
+                # calls it, so one type holds every source's (ADR 0060).
+                keys.insert(0, type_key(node.source, kind))
         if node.c4_level:
             keys += [
                 f"{node.source}_{node.c4_level}_{node.depth}",
@@ -401,7 +396,9 @@ class ArdoqModelMapper:
             if is_json_object(value):
                 for sub_key, sub_value in value.items():
                     flat[f"{key}.{sub_key}"] = sub_value
-                    if key != PLATFORM_FIELD and not sub_key.startswith(_STRUCTURED_PATHS):
+                    if key not in PATH_ONLY_FIELDS and not sub_key.startswith(
+                        STRUCTURED_PATH_PREFIXES
+                    ):
                         flat.setdefault(sub_key, sub_value)
             flat[key] = value
         return flat
@@ -511,7 +508,8 @@ class ArdoqModelMapper:
         flat_extras = cls._flatten_extra_fields(node.extra_fields) if node.extra_fields else {}
         # The posture step's note to the mapper, never a field of the component.
         flat_extras.pop(UNSETTLED_POSTURE_FIELDS, None)
-        flat_extras.pop(RECORD_UNREAD_FIELD, None)
+        for mark in KEPT_WHILE_UNREAD:
+            flat_extras.pop(mark, None)
         for name, value in {**cls._c4_fields(node), **cls._architecture_fields(node)}.items():
             flat_extras.setdefault(name, value)
         return flat_extras
@@ -666,8 +664,9 @@ class ArdoqModelMapper:
             for name in (held if is_json_array(held) else ())
             if isinstance(name, str) and name in POSTURE_STEP_ATTRIBUTES
         ]
-        if node.extra_fields.get(RECORD_UNREAD_FIELD) is True:
-            named.extend(RECORD_KEPT_ATTRIBUTES)
+        for mark, kept in KEPT_WHILE_UNREAD.items():
+            if node.extra_fields.get(mark) is True:
+                named.extend(kept)
         registry = self.settings.attribute_registry
         return frozenset(registry[name] for name in named if registry.get(name))
 

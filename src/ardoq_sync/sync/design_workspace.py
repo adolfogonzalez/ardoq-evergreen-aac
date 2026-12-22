@@ -124,6 +124,14 @@ def designs_read(connectors: Collection[SourceConnector]) -> bool:
     return isinstance(design, ReadsDesigns) and design.design_workspace is True
 
 
+def decided_flags(connectors: Collection[SourceConnector]) -> Dict[str, bool]:
+    """The flags a run decides on once, when its connectors are built, each
+    with its decision: the design fields, and the readiness check after the
+    pushes, follow the decision the designs' connector was built with, not a
+    second read of its flag (ADR 0065)."""
+    return {FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE: designs_read(connectors)}
+
+
 def running_source_named(name: str) -> Optional[str]:
     """The running source ``name`` stands for, as the run records a source it
     left out: by the source's name, or its connector's module or class."""
@@ -292,9 +300,13 @@ class DesignWorkspace:
                 )
                 return
 
+    def is_designs(self, source: str) -> bool:
+        """Whether ``source``'s tree is the designs, pushed after what runs."""
+        return source == SOURCE and self.enabled
+
     def goes_after_running(self, connector: SourceConnector) -> bool:
         """Whether ``connector``'s tree is the designs, pushed after what runs."""
-        return connector.source_name == SOURCE and self.enabled
+        return self.is_designs(connector.source_name)
 
     def refuses(self, connector: SourceConnector) -> bool:
         """Whether ``connector``'s tree is the designs and their workspace is shared."""

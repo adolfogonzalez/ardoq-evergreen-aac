@@ -30,6 +30,7 @@ from ardoq_sync.connectors.architecture_as_code import (
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.sync.link_reconciler import CrossWorkspaceLinkReconciler
 from ardoq_sync.sync.link_sets import LinkSet
+from ardoq_sync.sync.link_steps import LINK_STEPS_BY_NAME, reconcile_links
 from ardoq_sync.sync.runtime_resources import (
     PROVIDER_SOURCES,
     RuntimeLink,
@@ -475,7 +476,7 @@ class TestManagerRuntimeFlow(ConfigSandbox):
 
     def test_runtime_links_follow_the_pushes(self) -> None:
         self.mgr.trees.push_model_trees()
-        self.mgr.trees.reconcile_runtime_links()
+        reconcile_links([LINK_STEPS_BY_NAME["runtime"]], self.mgr.trees.run)
         ((source_ws, target_ws, link_set),) = target_calls(self.mgr.ardoq)
         (link,) = link_set.links
         self.assertEqual(
@@ -488,7 +489,7 @@ class TestManagerRuntimeFlow(ConfigSandbox):
         with self.assertLogs("test.SyncManager", "ERROR"):
             self.mgr.trees.push_model_trees()
         self.assertIsNone(self.mgr.state.runtime_bindings)
-        self.mgr.trees.reconcile_runtime_links()
+        reconcile_links([LINK_STEPS_BY_NAME["runtime"]], self.mgr.trees.run)
         as_mock(self.mgr.ardoq.reconcile_link_targets).assert_not_called()
 
     def test_each_run_starts_with_an_empty_index(self) -> None:

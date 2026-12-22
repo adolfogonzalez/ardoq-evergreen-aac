@@ -41,6 +41,7 @@ from ardoq_sync.sync.mapper import ArdoqModelMapper
 from ardoq_sync.sync.posture import SERVICENOW_SOURCE
 from ardoq_sync.sync.run_records import canonical_records, policy_evidence
 from ardoq_sync.sync.terraform_links import TERRAFORM_SOURCE
+from ardoq_sync.sync.tree_steps import TREE_STEPS_BY_NAME
 from ardoq_sync.sync.unread_kinds import folds_case
 from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_CLOUD_NETWORK_MODEL,
@@ -374,6 +375,11 @@ class Scorecards(ArchitectureScorecardConnector):
         return []
 
 
+# The two steps that read a tree ahead of every push.
+CODE = TREE_STEPS_BY_NAME["code_coverage"]
+CMDB = TREE_STEPS_BY_NAME["cmdb_coverage"]
+
+
 class TestWhoIsAskedForATree(unittest.TestCase):
     """Each place the run chooses among connectors passes over one without a
     tree: it is not read, not failed and not waited for."""
@@ -386,28 +392,28 @@ class TestWhoIsAskedForATree(unittest.TestCase):
     def test_a_flat_terraform_source_is_not_read_first_and_not_failed(self) -> None:
         flat = StubConnector(TERRAFORM_SOURCE, workspace=WS)
         mgr = self.manager(flat, **{FF_FEATURE_TERRAFORM_STATE_LINKS: True})
-        self.assertEqual(mgr.trees._read_terraform_first([flat]), {})
+        self.assertEqual(CODE.read_ahead(mgr.trees.run, [flat]), {})
         self.assertEqual((mgr.state.failed_trees, mgr.state.failed_sources), (set(), set()))
 
         read = TreeStub(tree(), TERRAFORM_SOURCE, workspace=WS)
         mgr = self.manager(read, **{FF_FEATURE_TERRAFORM_STATE_LINKS: True})
-        self.assertEqual(list(mgr.trees._read_terraform_first([read])), [TERRAFORM_SOURCE])
+        self.assertEqual(list(CODE.read_ahead(mgr.trees.run, [read])), [TERRAFORM_SOURCE])
 
     def test_the_cmdb_is_first_only_over_a_servicenow_tree(self) -> None:
         cloud = TreeStub(tree(), DISCOVERY_SOURCES[0], workspace=WS)
         flat = StubConnector(SERVICENOW_SOURCE, workspace="ws-cmdb")
         mgr = self.manager(flat, cloud, **{FF_FEATURE_CMDB_FIRST: True})
         with self.assertLogs(level=logging.INFO) as logs:
-            self.assertEqual(mgr.trees._read_discovered_first([flat, cloud]), {})
+            self.assertEqual(CMDB.read_ahead(mgr.trees.run, [flat, cloud]), {})
         self.assertIn("no whole ServiceNow tree is read this run", "\n".join(logs.output))
 
     def test_a_flat_discovery_source_is_not_read_first_and_not_failed(self) -> None:
         cmdb = TreeStub([], SERVICENOW_SOURCE, workspace="ws-cmdb")
         flat = StubConnector(DISCOVERY_SOURCES[0], workspace=WS)
         mgr = self.manager(cmdb, flat, **{FF_FEATURE_CMDB_FIRST: True})
-        mgr.trees._read_discovered_first([cmdb, flat])
+        CMDB.read_ahead(mgr.trees.run, [cmdb, flat])
         self.assertEqual((mgr.state.failed_trees, mgr.state.failed_sources), (set(), set()))
-        self.assertNotIn(DISCOVERY_SOURCES[0], mgr.trees._unread)
+        self.assertNotIn(DISCOVERY_SOURCES[0], mgr.trees.run.unread_ahead)
 
     def test_the_reference_and_the_scorecards_wait_for_tree_sources_alone(self) -> None:
         flat = StubConnector("Flat", workspace=WS)
@@ -417,19 +423,19 @@ class TestWhoIsAskedForATree(unittest.TestCase):
         mgr = self.manager(flat, read, scorecards)
         mgr.state.excluded = [left_out, StubConnector("FlatLeftOut", workspace=WS)]
         mgr.state.run_id = ""
-        self.assertFalse(mgr.trees._reference_is_partial(reference))
+        self.assertIsNone(reference.withhold_reason(mgr.trees.so_far))
         self.assertEqual(reference.asked, [SOURCE, "LeftOut"])
-        self.assertFalse(mgr.trees._scorecards_are_partial(scorecards))
+        self.assertIsNone(scorecards.withhold_reason(mgr.trees.so_far))
         self.assertEqual(scorecards.asked, ["ArchitectureScorecard", SOURCE, "LeftOut"])
 
     def test_a_flat_source_in_the_workspace_leaves_a_tree_the_only_one(self) -> None:
         read = TreeStub([], SOURCE, workspace=WS)
         mgr = self.manager(read, StubConnector("Flat", workspace=WS))
-        self.assertTrue(mgr.trees._is_only_tree_source(read, WS))
+        self.assertTrue(mgr.trees.is_only_tree_source(read, WS))
         mgr.state.excluded = [TreeStub([], "Other", workspace=WS)]
-        self.assertFalse(mgr.trees._is_only_tree_source(read, WS))
+        self.assertFalse(mgr.trees.is_only_tree_source(read, WS))
         mgr.state.excluded = [TreeStub([], "Elsewhere", workspace="ws-other")]
-        self.assertTrue(mgr.trees._is_only_tree_source(read, WS))
+        self.assertTrue(mgr.trees.is_only_tree_source(read, WS))
 
 
 class TestTheReadReport(unittest.TestCase):

@@ -43,6 +43,7 @@ from ardoq_sync.sync.gcp_identity_links import (
 )
 from ardoq_sync.sync.link_reconciler import CrossWorkspaceLinkReconciler
 from ardoq_sync.sync.link_sets import LinkSet
+from ardoq_sync.sync.link_steps import LINK_STEPS_BY_NAME, reconcile_links
 from ardoq_sync.utils.feature_flags import FF_CONNECTOR_GCP_IDENTITY
 
 LOGGER = "test.GcpIdentityLinks"
@@ -330,7 +331,7 @@ class TestRunOrder(ConfigSandbox):
         self.assertEqual(pushed, ["ws-gcp", "ws-identity"])
         self.assertEqual(node.extra_fields[LINK_STATUS_FIELD], LINKED)
         self.assertEqual(mgr.state.failed_sources, set())
-        mgr.trees.reconcile_gcp_identity_links()
+        reconcile_links([LINK_STEPS_BY_NAME["gcp_identity"]], mgr.trees.run)
         as_mock(mgr.ardoq.reconcile_link_targets).assert_called_once()
 
     def test_with_no_reference_type_set_the_account_is_not_said_to_be_linked(self) -> None:
@@ -342,5 +343,5 @@ class TestRunOrder(ConfigSandbox):
         Config.GCP_IDENTITY_RESOURCE_REFERENCE_TYPE = 17
         mgr, node = self._run([])
         self.assertEqual(node.extra_fields[LINK_STATUS_FIELD], SOURCE_NOT_READ)
-        mgr.trees.reconcile_gcp_identity_links()
+        reconcile_links([LINK_STEPS_BY_NAME["gcp_identity"]], mgr.trees.run)
         as_mock(mgr.ardoq.reconcile_link_targets).assert_not_called()

@@ -11,23 +11,22 @@ several features write is listed in each of their rows.
 """
 
 import dataclasses
-from typing import FrozenSet, Mapping, Optional
+from typing import Any, Dict, FrozenSet, Mapping, Optional
 
-from ardoq_sync.azure_migrate_fields import (
-    DEPENDENCY_REFERENCE_SETTING,
-)
 from ardoq_sync.default_registries import (
     DEFAULT_TYPE_REGISTRY,
 )
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.feature_manifest import GATED_DEFAULTS as GATED_DEFAULTS
 from ardoq_sync.feature_manifest import GATED_TYPE_DEFAULTS as GATED_TYPE_DEFAULTS
-from ardoq_sync.feature_manifest import decided_or_read, in_effect
-from ardoq_sync.utils.exceptions import ConfigurationError
-from ardoq_sync.utils.feature_flags import (
-    FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES,
-    FeatureFlags,
+from ardoq_sync.feature_manifest import (
+    OWNED_REFERENCES,
+    OwnedReference,
+    decided_or_read,
+    in_effect,
 )
+from ardoq_sync.utils.exceptions import ConfigurationError
+from ardoq_sync.utils.feature_flags import FeatureFlags
 
 
 def withheld_attributes(
@@ -54,13 +53,17 @@ def ardoq_settings(
     attributes are none of the sync's defaults, so it neither writes nor empties a
     field of that name a workspace holds, as before the feature. A field a
     published ATTRIBUTE_REGISTRY maps one to stays the operator's to own. While
-    the VMware dependencies are off their reference type is none of the sync's
-    either; with them on it is refused when another setting shares it.
+    a feature that owns a reference type is off (the VMware dependencies), that
+    type is none of the sync's either; with it on it is refused when another
+    setting shares it.
     ``decided`` is as ``withheld_attributes`` takes it."""
-    if _dependencies_on(flags):
-        refuse_shared_dependency_type(settings)
-    elif settings.vmware_dependency_reference_type is not None:
-        settings = dataclasses.replace(settings, vmware_dependency_reference_type=None)
+    for flag, owned in OWNED_REFERENCES:
+        # On as its product is.
+        if in_effect(flags, flag):
+            refuse_shared_reference_type(settings, flag, owned)
+        elif getattr(settings, owned.setting) is not None:
+            without: Dict[str, Any] = {owned.setting: None}
+            settings = dataclasses.replace(settings, **without)
     gated = settings.attribute_registry_defaults & withheld_attributes(flags, decided)
     types = withheld_types(flags, settings)
     if not gated and not types:
@@ -77,29 +80,27 @@ def ardoq_settings(
     )
 
 
-def _dependencies_on(flags: FeatureFlags) -> bool:
-    """Whether the VMware dependencies are on, as their product is."""
-    return in_effect(flags, FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES)
-
-
-def refuse_shared_dependency_type(settings: EngineSettings) -> None:
-    """With the VMware dependencies on, their reference type is the VMware
-    source's own (ADR 0064): a reference of it that two whole reads no longer
+def refuse_shared_reference_type(
+    settings: EngineSettings, flag: str, owned: OwnedReference
+) -> None:
+    """With a feature that owns a reference type on, that type is its
+    sources' own (ADR 0064): a reference of it that two whole reads no longer
     state is removed. It must then be the type of no other reference the sync
     writes, or the source would take those for its own; the run is refused,
     and says which two settings share it."""
-    held = settings.vmware_dependency_reference_type
+    held: object = getattr(settings, owned.setting)
     if held is None:
         return
     for spec in dataclasses.fields(settings):
-        if "reference_type" not in spec.name or spec.name == DEPENDENCY_REFERENCE_SETTING:
+        if "reference_type" not in spec.name or spec.name == owned.setting:
             continue
         other: object = getattr(settings, spec.name)
         if other is not None and str(other) == str(held):
             raise ConfigurationError(
-                f"{DEPENDENCY_REFERENCE_SETTING.upper()} must not be the reference type of "
-                f"{spec.name.upper()} while {FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES} is "
-                "on: the VMware source removes its own references of that type when its tree "
+                f"{owned.setting.upper()} must not be the reference type of "
+                f"{spec.name.upper()} while {flag} is "
+                f"on: the {' and '.join(owned.sources)} source removes its own references of "
+                "that type when its tree "
                 "no longer states them, and would take the others for them. Give one of the "
                 "two a type of its own."
             )

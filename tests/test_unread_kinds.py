@@ -31,6 +31,8 @@ from ardoq_sync.sync.aligner import ModelAligner
 from ardoq_sync.sync.client import ArdoqClient, owner_of, resource_type_of
 from ardoq_sync.sync.manager_tree_gaps import TREE_COPY_STATE_KEY, TreeGaps
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
+from ardoq_sync.sync.tree_step import Phase, TreeRun, TreeStep
+from ardoq_sync.sync.tree_steps import TREE_STEPS
 from ardoq_sync.sync.unread_kinds import (
     FOUND_GONE_FIELD,
     LISTED_GONE,
@@ -1383,15 +1385,22 @@ class TestSteadyRefusal(RunnerCase):
         mgr.state.unread_kinds = self.state
         self.memory.attach(mgr)
         as_mock(mgr.ardoq.fetch_components).return_value = []
-        stamps = [name for name in dir(mgr.trees) if name.startswith("_stamp_")]
+        stamps = [step for step in TREE_STEPS if step.phase is Phase.READ]
         self.assertGreaterEqual(len(stamps), 6)
-        for name in stamps:
 
-            def record(source: str, nodes: Sequence[ResourceNode], *more: Any) -> None:
+        class Seeing(TreeStep):
+            """Stands where a stamp stands, and says what it was given."""
+
+            def applies(self, source: str, run: TreeRun) -> bool:
+                return True
+
+            def stamp(self, run: TreeRun, connector: Any, nodes: List[ResourceNode]) -> None:
                 seen.append(sorted(n.id for n in nodes))
 
-            setattr(mgr.trees, name, record)
-        with self.assertLogs(level=logging.INFO):
+        with (
+            patch("ardoq_sync.sync.manager_trees.TREE_STEPS", [Seeing() for _ in stamps]),
+            self.assertLogs(level=logging.INFO),
+        ):
             mgr.trees.push_model_trees()
         self.assertEqual(len(seen), len(stamps))
         for ids in seen:
