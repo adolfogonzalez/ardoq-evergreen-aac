@@ -429,9 +429,13 @@ class AzureTest(FlagOffAndOn):
     def test_a_network_with_more_subnets_than_are_kept_names_their_type_unread(self) -> None:
         subnet_type = "microsoft.network/virtualnetworks/subnets"
         whole = self.connector_of(AZURE_PAGE)
-        self.assertEqual(whole.unread_resource_types, frozenset())
-        self.assertEqual(whole.owned_reference_types, tuple(names.NETWORK_REFERENCE_SETTINGS))
-        self.assertEqual(self.connector_of(AZURE_PAGE, on=False).owned_reference_types, ())
+        self.assertEqual(whole.read_report().unread_resource_types, frozenset())
+        self.assertEqual(
+            whole.read_report().owned_reference_types, tuple(names.NETWORK_REFERENCE_SETTINGS)
+        )
+        self.assertEqual(
+            self.connector_of(AZURE_PAGE, on=False).read_report().owned_reference_types, ()
+        )
         subnets: List[Dict[str, Any]] = [
             {"id": f"{VNET_A}/subnets/s{n}", "name": f"s{n}", "properties": {}}
             for n in range(cloud_network.MAX_SUBNETS_PER_NETWORK + 1)
@@ -443,14 +447,16 @@ class AzureTest(FlagOffAndOn):
         full = self.connector_of(
             [azure_resource(VNET_A, "microsoft.network/virtualnetworks", {"subnets": subnets[:-1]})]
         )
-        self.assertEqual(full.unread_resource_types, frozenset())
-        self.assertEqual(full.owned_reference_types, tuple(names.NETWORK_REFERENCE_SETTINGS))
+        self.assertEqual(full.read_report().unread_resource_types, frozenset())
+        self.assertEqual(
+            full.read_report().owned_reference_types, tuple(names.NETWORK_REFERENCE_SETTINGS)
+        )
         page = [azure_resource(VNET_A, "microsoft.network/virtualnetworks", {"subnets": subnets})]
         cut = self.connector_of(page)
         # A subnet beyond the bound is no node, and is not gone: the aligner
         # spares what Ardoq holds of the type, and no reference is taken as gone.
-        self.assertEqual(cut.unread_resource_types, {subnet_type})
-        self.assertEqual(cut.owned_reference_types, ())
+        self.assertEqual(cut.read_report().unread_resource_types, {subnet_type})
+        self.assertEqual(cut.read_report().owned_reference_types, ())
         # The network states the subnets that were kept, and the root says the
         # list was cut short; at the bound it says nothing of the kind.
         for held, status in ((subnets[:-1], names.READ_REPORTED), (subnets, names.READ_PARTLY)):
@@ -481,8 +487,8 @@ class AzureTest(FlagOffAndOn):
                 connector = self.connector_of([record])
                 # The subnet the document holds and the tree lacks is not gone,
                 # and no reference is taken as gone with it.
-                self.assertEqual(connector.unread_resource_types, {subnet_type})
-                self.assertEqual(connector.owned_reference_types, ())
+                self.assertEqual(connector.read_report().unread_resource_types, {subnet_type})
+                self.assertEqual(connector.read_report().owned_reference_types, ())
                 # Not read whole, and not cut at a bound: the root says which.
                 _, _, nodes = self.fetch(True, [record])
                 (root,) = [node for node in nodes if node.parent_id is None]
@@ -498,7 +504,9 @@ class AzureTest(FlagOffAndOn):
             "microsoft.network/virtualnetworks",
             {"subnets": [kept, {"name": "b", "properties": {}}], "virtualNetworkPeerings": peers},
         )
-        self.assertEqual(self.connector_of([record]).unread_resource_types, {subnet_type})
+        self.assertEqual(
+            self.connector_of([record]).read_report().unread_resource_types, {subnet_type}
+        )
         _, _, nodes = self.fetch(True, [record])
         (root,) = [node for node in nodes if node.parent_id is None]
         said = str(network(root).get(names.UNREAD))
@@ -508,11 +516,11 @@ class AzureTest(FlagOffAndOn):
         whole = self.connector_of(
             [azure_resource(VNET_A, "microsoft.network/virtualnetworks", {"subnets": [kept]})]
         )
-        self.assertEqual(whole.unread_resource_types, frozenset())
+        self.assertEqual(whole.read_report().unread_resource_types, frozenset())
         empty = self.connector_of(
             [azure_resource(VNET_A, "microsoft.network/virtualnetworks", {"subnets": []})]
         )
-        self.assertEqual(empty.unread_resource_types, frozenset())
+        self.assertEqual(empty.read_report().unread_resource_types, frozenset())
 
     def test_the_subnets_of_a_network_are_not_kept_in_its_own_record(self) -> None:
         # Each subnet is a record of its own in the tree. Kept inside the
@@ -547,7 +555,7 @@ class AzureTest(FlagOffAndOn):
         made = [n for n in nodes if n.resource_type.endswith("/subnets")]
         self.assertEqual(len(made), cloud_network.MAX_SUBNETS_PER_NETWORK)
         self.assertLess(max(len(json.dumps(n.extra_fields, default=str)) for n in nodes), 4096)
-        self.assertEqual(connector.unread_resource_types, frozenset())
+        self.assertEqual(connector.read_report().unread_resource_types, frozenset())
         # The read lets the subnets go with that tree: a second tree from it
         # would lack every one, so it is refused rather than built.
         self.assertEqual(connector._subnets, {})
@@ -779,7 +787,7 @@ class GcpTest(FlagOffAndOn):
             connector = GCPConnector(client, "proj", flags=flags(on))
             with patch("ardoq_sync.connectors.gcp.field_mask_pb2", MagicMock()):
                 connector.fetch_resource_tree()
-            self.assertEqual(connector.owned_reference_types, owned)
+            self.assertEqual(connector.read_report().owned_reference_types, owned)
 
     def test_on_the_document_already_held_gives_the_network(self) -> None:
         _, _, _, nodes = self.fetch(True)
@@ -984,7 +992,7 @@ class OciTest(FlagOffAndOn):
         ):
             data = connector.fetch_data()
         nodes = connector.resource_tree_from(data)
-        self.owned = connector.owned_reference_types
+        self.owned = connector.read_report().owned_reference_types
         return queries, data, nodes
 
     def test_a_tree_read_whole_owns_the_network_s_references_and_a_gap_none(self) -> None:
@@ -1674,8 +1682,8 @@ class AwsTest(FlagOffAndOn):
         connector.network_clients = {"us-east-2": dict(clients)}
         nodes = connector.fetch_resource_tree()
         # Said of the region's own tree, and of no other.
-        self.assertEqual(connector.unread_resource_types, frozenset())
-        by_root = connector.unread_resource_types_by_root
+        self.assertEqual(connector.read_report().unread_resource_types, frozenset())
+        by_root = connector.read_report().unread_resource_types_by_root
         self.assertLessEqual(set(by_root), {"aws-us-east-2"})
         return by_root.get("aws-us-east-2", frozenset()), nodes
 
@@ -1715,16 +1723,18 @@ class AwsTest(FlagOffAndOn):
         connector = AWSConnector(cloud_control(self.INVENTORY), "us-east-2", flags=flags(True))
         connector.network_clients = {"us-east-2": dict(whole)}
         connector.fetch_resource_tree()
-        self.assertEqual(connector.unread_resource_types_by_root, {"aws-us-east-2": frozenset()})
+        self.assertEqual(
+            connector.read_report().unread_resource_types_by_root, {"aws-us-east-2": frozenset()}
+        )
         connector = AWSConnector(cloud_control(self.INVENTORY), "us-east-2", flags=flags(False))
         connector.network_clients = {"us-east-2": dict(whole)}
         connector.fetch_resource_tree()
-        self.assertEqual(connector.unread_resource_types_by_root, {})
+        self.assertEqual(connector.read_report().unread_resource_types_by_root, {})
         # With no client of a region nothing was listed.
         connector = AWSConnector(cloud_control(self.INVENTORY), "us-east-2", flags=flags(True))
         connector.fetch_resource_tree()
         self.assertEqual(
-            connector.unread_resource_types_by_root,
+            connector.read_report().unread_resource_types_by_root,
             {
                 "aws-us-east-2": {
                     listing.type_name.replace("::", "-") for listing in cloud_network_aws.LISTINGS
@@ -1736,7 +1746,7 @@ class AwsTest(FlagOffAndOn):
         connector = AWSConnector(cloud_control(self.INVENTORY), "us-east-2", flags=flags(on))
         connector.network_clients = {"us-east-2": dict(clients)}
         connector.fetch_resource_tree()
-        return connector.owned_reference_types
+        return connector.read_report().owned_reference_types
 
     def test_the_references_a_read_stated_whole_are_owned_and_no_other(self) -> None:
         every = tuple(names.NETWORK_REFERENCE_SETTINGS)

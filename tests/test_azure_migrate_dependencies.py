@@ -800,14 +800,16 @@ class TestMachinesAndTheirDependencies(MigrateTestCase):
         report = self.source.last_dependencies
         self.assertTrue(report.ambiguous)
         self.assertFalse(report.whole)
-        self.assertEqual(self.source.owned_reference_types, ())
+        self.assertEqual(self.source.read_report().owned_reference_types, ())
 
     def test_an_address_only_one_machine_holds_leaves_the_read_whole(self) -> None:
         self.nodes("t,,10.0.0.5,,,,10.0.0.9,,,1433", "t,,10.0.0.5,,,,203.0.113.7,,,443")
         report = self.source.last_dependencies
         self.assertFalse(report.ambiguous)
         self.assertTrue(report.whole)
-        self.assertEqual(self.source.owned_reference_types, (names.DEPENDENCY_REFERENCE_NAME,))
+        self.assertEqual(
+            self.source.read_report().owned_reference_types, (names.DEPENDENCY_REFERENCE_NAME,)
+        )
 
     def test_a_machine_calling_itself_is_no_dependency(self) -> None:
         nodes = self.nodes("t,web-01,10.0.0.5,,,web-01,10.0.0.5,,,80")

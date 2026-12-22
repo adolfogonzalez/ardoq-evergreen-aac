@@ -23,6 +23,7 @@ from _testsupport import ConfigSandbox, FakeFlags, as_mock
 from test_manager import TreeStub, bare_manager
 
 from ardoq_sync.config import Config
+from ardoq_sync.connectors.contract import ReadReport
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.store import databricks
 from ardoq_sync.store.databricks import DatabricksStore, redact_state
@@ -1112,9 +1113,12 @@ class OptionalStub(TreeStub):
         optional: Sequence[str] = (POLICY,),
     ) -> None:
         super().__init__(tree, SOURCE, workspace=WS)
-        self.optional_resource_types = frozenset(optional)
-        self.unread_resource_types = frozenset(unread)
-        self.case_insensitive_types = fold
+        self._report = dataclasses.replace(
+            self._report, optional_resource_types=frozenset(optional)
+        )
+        self._report = dataclasses.replace(
+            self._report, unread_resource_types=frozenset(unread), case_insensitive_types=fold
+        )
 
 
 class TestEveryTypeUnread(unittest.TestCase):
@@ -1130,14 +1134,18 @@ class TestEveryTypeUnread(unittest.TestCase):
             "not a record",
         ]
         self.gaps = TreeGaps(self.state)
-        self.connector = MagicMock(
-            source_name=SOURCE,
+        self.connector = TreeStub([], SOURCE, workspace=WS)
+        owned: Any = ("Peers",)
+        self.connector.report = ReadReport(
             unread_resource_types=frozenset({APP}),
             unread_resource_types_by_root={"root": frozenset({POLICY})},
-            owned_reference_types=("Peers",),
+            owned_reference_types=owned,
             untyped_resources=2,
-            get_ardoq_workspace_id=MagicMock(return_value=WS),
         )
+
+    def report(self, **changes: Any) -> None:
+        """Changes what the connector reports of its read."""
+        self.connector.report = dataclasses.replace(self.connector.report, **changes)
 
     def test_every_type_of_the_tree_and_of_its_last_copy_is_unread_everywhere(self) -> None:
         self.gaps.hold_every_type(
@@ -1164,7 +1172,7 @@ class TestEveryTypeUnread(unittest.TestCase):
         self.assertEqual([held_only(entry, k) for k in ("Disk", "disk", APP)], [True, False, False])
         # A source that names its types in no set case: a kind it names itself
         # in another case is not held for the hold alone, and the rest are in any case.
-        self.connector.case_insensitive_types = True
+        self.report(case_insensitive_types=True)
         self.gaps.hold_every_type(
             self.connector, [root(), node("a", "app"), node("d", "DISK")], DAY1
         )
@@ -1174,15 +1182,15 @@ class TestEveryTypeUnread(unittest.TestCase):
         self.assertEqual(
             [held_only(entry, k) for k in ("disk", "TENANT", "APP")], [True, True, False]
         )
-        self.connector.case_insensitive_types = False
+        self.report(case_insensitive_types=False)
         # Since when is kept while reads go on holding something of no type.
-        self.connector.untyped_resources = 1
+        self.report(untyped_resources=1)
         self.gaps.hold_every_type(self.connector, [root()], DAY2)
         self.assertEqual(self.state.unread_kinds[KEY]["held"]["since"], DAY1.isoformat())
         self.assertEqual(self.state.unread_kinds[KEY]["held"]["untyped"], 1)
         # The next read that names every type clears it, and the state with it.
         for nothing in (0, -1, True, "1", None):
-            self.connector.untyped_resources = nothing
+            self.report(untyped_resources=nothing)
             self.gaps.hold_every_type(self.connector, [root()], DAY2)
             self.assertFalse(self.gaps.holds_every_type(SOURCE))
         self.assertEqual(self.gaps.stated(self.connector), ({APP, POLICY}, {POLICY: {"root"}}))
@@ -1192,7 +1200,7 @@ class TestEveryTypeUnread(unittest.TestCase):
         self.gaps.hold_every_type(self.connector, [root()], DAY2)
         self.assertEqual(self.state.unread_kinds, {KEY: {"kinds": {APP: {}}}})
         # Nor does a new run start with it held.
-        self.connector.untyped_resources = 1
+        self.report(untyped_resources=1)
         self.gaps.hold_every_type(self.connector, [root()], DAY2)
         self.gaps.start_run()
         self.assertFalse(self.gaps.holds_every_type(SOURCE))
@@ -1208,7 +1216,7 @@ class TestEveryTypeUnread(unittest.TestCase):
         self.gaps.hold_every_type(self.connector, [root()], DAY1)
         self.gaps.remove_unstated_references(self.connector, WS, [root()], "2026-12-01")
         self.state.ardoq.reconcile_tree_references.assert_not_called()
-        self.connector.untyped_resources = 0
+        self.report(untyped_resources=0)
         self.gaps.hold_every_type(self.connector, [root()], DAY1)
         self.gaps.remove_unstated_references(self.connector, WS, [root()], "2026-12-01")
         self.state.ardoq.reconcile_tree_references.assert_called_once()
@@ -1429,8 +1437,12 @@ class TestSteadyRefusal(RunnerCase):
                 id="o/p", name="P", depth=1, source="Other", parent_id="o", resource_type=POLICY
             )
             stub = TreeStub([node] if unread else [node, kept], "Other", workspace="ws-other")
-            stub.optional_resource_types = frozenset({POLICY})  # type: ignore[attr-defined]
-            stub.unread_resource_types = frozenset(unread)  # type: ignore[attr-defined]
+            stub._report = dataclasses.replace(
+                stub._report, optional_resource_types=frozenset({POLICY})
+            )
+            stub._report = dataclasses.replace(
+                stub._report, unread_resource_types=frozenset(unread)
+            )
             return stub
 
         def run(connectors: List[Any]) -> Any:
@@ -1633,11 +1645,13 @@ class TestUnreadCause(RunnerCase):
 
     CAUSE = "Red Hat's cluster manager was not read"
 
-    def stub(self, causes: object) -> TreeStub:
+    def stub(self, causes: Any) -> TreeStub:
         stub = TreeStub([root(), node("app", APP)], SOURCE, workspace=WS)
-        stub.unread_resource_types = frozenset({"Cluster", POLICY})
+        stub._report = dataclasses.replace(
+            stub._report, unread_resource_types=frozenset({"Cluster", POLICY})
+        )
         # Whatever a connector holds there, as the run reads it.
-        cast(Any, stub).unread_causes = causes
+        stub._report = dataclasses.replace(stub._report, unread_causes=causes)
         return stub
 
     def test_the_line_and_the_summary_name_what_was_not_read(self) -> None:
@@ -1669,8 +1683,10 @@ class TestUnreadCause(RunnerCase):
     def test_an_empty_tree_names_what_was_not_read_too(self) -> None:
         # A source that reads Red Hat's cluster manager alone, during an outage.
         stub = TreeStub([], SOURCE, workspace=WS)
-        stub.unread_resource_types = frozenset({"Cluster"})
-        cast(Any, stub).unread_causes = {"Cluster": self.CAUSE}
+        stub._report = dataclasses.replace(
+            stub._report, unread_resource_types=frozenset({"Cluster"})
+        )
+        stub._report = dataclasses.replace(stub._report, unread_causes={"Cluster": self.CAUSE})
         mgr, logged = self.run_with(stub, in_ardoq("gone-cluster", kind="Cluster"))
         call = as_mock(mgr.ardoq.mark_unread_components).call_args
         self.assertEqual(call.args[3], {"Cluster": not_read_line("", self.CAUSE)})

@@ -327,7 +327,7 @@ class TestRetryAfterThatIsNoNumber(MigrateTestCase):
                         nodes = tree(made)
                     self.assertEqual(slept, [security.DEFAULT_BACKOFF_FACTOR])
                     self.assertIn(VM_101, nodes)
-                    self.assertEqual(made.unread_resource_types, frozenset())
+                    self.assertEqual(made.read_report().unread_resource_types, frozenset())
 
     def test_the_wait_for_an_export_takes_such_a_header_as_none(self) -> None:
         for header, waited in (

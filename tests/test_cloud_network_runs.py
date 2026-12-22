@@ -12,12 +12,27 @@ no other reference is.
 import copy
 import json
 import logging
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple, TypeVar, Union
+from typing import (
+    Any,
+    Dict,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+    Type,
+    TypeVar,
+    Union,
+    cast,
+)
 from unittest.mock import MagicMock, patch
 
+import requests
 import test_connector_cloud_network as fixtures
-from _fake_ardoq import BASE_URL, FakeArdoq, fake_session
+from _fake_ardoq import BASE_URL, FakeArdoq, FakeArdoqAdapter, fake_session
 from _testsupport import ConfigSandbox, FakeFlags, as_mock
 from test_manager import TreeStub, bare_manager
 from test_masked_client import colliding_names
@@ -116,6 +131,9 @@ OWNED_SETTING_NAMES = frozenset(
 class RunsTest(ConfigSandbox):
     """One AWS source pushed run after run into one workspace."""
 
+    # The connector a run reads; a test of a read that goes wrong names its own.
+    connector_class: Type[AWSConnector] = AWSConnector
+
     def setUp(self) -> None:
         super().setUp()
         Config.TYPE_REGISTRY = {}
@@ -136,6 +154,8 @@ class RunsTest(ConfigSandbox):
         self.copies: Dict[str, Any] = {}
         self.disk: Dict[str, Any] = {}
         self.failed: Set[str] = set()
+        self.failed_sources: Set[str] = set()
+        self.failed_trees: Set[str] = set()
         self.audit = MagicMock()
 
     def run_once(
@@ -154,7 +174,7 @@ class RunsTest(ConfigSandbox):
         Bronze copy is not written; ``stopped``, the job ends before the run
         saves its state."""
         extra = {region: fixtures.cloud_control({}) for region in clients if region != EAST}
-        connector = AWSConnector(
+        connector = self.connector_class(
             fixtures.cloud_control(fixtures.AwsTest.INVENTORY),
             EAST,
             flags=fixtures.flags(on),
@@ -235,7 +255,9 @@ class RunsTest(ConfigSandbox):
                     saved: Dict[str, Any] = self.disk.get(key) or {}
                     held.update(copy.deepcopy(saved))
         self.logged = "\n".join(logged.output)
-        self.failed = set(manager.state.failed_sources) | set(manager.state.push_failures)
+        self.failed_sources = set(manager.state.failed_sources)
+        self.failed_trees = set(manager.state.failed_trees)
+        self.failed = self.failed_sources | set(manager.state.push_failures)
         if not fails:
             self.assertEqual(self.failed, set())
         return connector
@@ -375,8 +397,8 @@ class SparingTest(RunsTest):
         # The east is refused its subnets; the west lists its own whole, and
         # one of them is gone.
         connector = self.run_once({EAST: refused("describe_subnets"), WEST: self.west(both[:1])}, 1)
-        self.assertEqual(connector.unread_resource_types, frozenset())
-        by_root = connector.unread_resource_types_by_root
+        self.assertEqual(connector.read_report().unread_resource_types, frozenset())
+        by_root = connector.read_report().unread_resource_types_by_root
         self.assertIn("AWS-EC2-Subnet", by_root[f"aws-{EAST}"])
         self.assertNotIn("AWS-EC2-Subnet", by_root.get(f"aws-{WEST}", frozenset()))
         now = self.held()
@@ -1149,11 +1171,10 @@ class FoundGoneTest(RunsTest):
         self.assertLessEqual({"w1", "e1"}, set(self.held()))
 
 
-class MaskedFoundGoneTest(RunsTest):
-    """The same through a deployment whose one environment, its primary, is a
+class MaskedRuns(RunsTest):
+    """Runs through a deployment whose one environment, its primary, is a
     masked DEV tenant (ADR 0061): Ardoq holds each component under a
-    pseudonym where the tree and Bronze hold its name, and one found gone
-    goes as it goes from an unmasked one."""
+    pseudonym where the tree and Bronze hold its name."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -1168,9 +1189,17 @@ class MaskedFoundGoneTest(RunsTest):
     def gap(self, west: Sequence[str], east: Optional[Sequence[str]] = None) -> Clients:
         return {EAST: region("vpc-e", PAD, east), WEST: region("vpc-w", PAD, west)}
 
+    def session(self) -> requests.Session:
+        """The session that reaches every environment of the deployment."""
+        return fake_session(self.server)
+
+    def masked(self) -> FakeArdoq:
+        """A masked environment of the deployment."""
+        return self.server
+
     def run_once(self, clients: Clients, day: int, *args: Any, **how: Any) -> AWSConnector:
         flags = FakeFlags(**{FF_FEATURE_ENVIRONMENT_MASKING: True})
-        self.multi = ArdoqMultiClient(flags, session=fake_session(self.server))
+        self.multi = ArdoqMultiClient(flags, session=self.session())
         self.masking = self.multi.masking_states(self.masking)
         today = (DAY + timedelta(days=day)).date()
         self.multi.read_departed_names(self.departed, today, self.keep_departed)
@@ -1178,8 +1207,15 @@ class MaskedFoundGoneTest(RunsTest):
         connector = super().run_once(clients, day, *args, **how)
         self.masking = self.multi.settled_masking_states(True)
         self.multi.keep_departed_names(True)
-        self.assertNotIn("w2", self.held())
+        self.assertNotIn(
+            "w2", {str(c["name"]) for c in self.masked().components_in(self.workspace)}
+        )
         return connector
+
+
+class MaskedFoundGoneTest(MaskedRuns):
+    """One found gone goes from a masked primary as it goes from an unmasked
+    one."""
 
     def test_one_found_gone_goes_from_a_masked_primary_as_from_any(self) -> None:
         self.run_once(self.gap(["w1", "w2"], ["e1"]), 0)
@@ -1210,6 +1246,107 @@ class MaskedFoundGoneTest(RunsTest):
         self.assertEqual(self.marked() & held, set())
 
 
+class NoTree(AWSConnector):
+    """AWS, with a tree read that returns none where it should return a list."""
+
+    def fetch_resource_tree(self) -> Any:
+        return None
+
+
+class MaskedSecondary(MaskedRuns):
+    """A deployment that pushes to production and, masked, to a DEV tenant."""
+
+    DEV_URL = "https://dev.ardoq.test"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.dev = FakeArdoq()
+        self.dev.workspaces[self.workspace] = dict(self.server.workspaces[self.workspace])
+        Config.ARDOQ_ENVIRONMENTS = {
+            4: {"url": BASE_URL, "token": "t", "org_label": None},
+            1: {"url": self.DEV_URL, "token": "t", "org_label": None},
+        }
+
+    def session(self) -> requests.Session:
+        session = fake_session(self.server)
+        session.mount(self.DEV_URL, FakeArdoqAdapter(self.dev))
+        return session
+
+    def masked(self) -> FakeArdoq:
+        return self.dev
+
+
+class TreeReadOfNone:
+    """A tree read that returns ``None`` is a failed read (ADR 0066): the
+    source is recorded as failed, nothing is sent to change any environment,
+    and what each holds is as the last whole read left it, however long the
+    read goes on returning none. Read as an empty tree, as it was before, the
+    read failed nothing and left it to the deletion breaker to hold back the
+    deletion of everything the source had pushed."""
+
+    def environments(self) -> List[FakeArdoq]:
+        raise NotImplementedError
+
+    def test_it_fails_the_source_and_changes_nothing_in_any_environment(self) -> None:
+        test = cast(RunsTest, self)
+        clients: Clients = {
+            EAST: region("vpc-e", PAD, ["e1"]),
+            WEST: region("vpc-w", PAD, ["w1"]),
+        }
+        test.run_once(clients, 0)
+        servers = self.environments()
+        held = [copy.deepcopy(server.components_in(test.workspace)) for server in servers]
+        test.assertTrue(all(held))
+        sent: List[Tuple[Optional[str], Optional[str]]] = []
+        for server in servers:
+            self.record(server, sent)
+        test.connector_class = NoTree
+        for day in (1, 40, 80):
+            with test.subTest(day=day):
+                test.run_once(clients, day, fails=True)
+                test.assertIn("AWS", test.failed_sources)
+                test.assertIn("AWS", test.failed_trees)
+                test.assertIn("Model-tree read failed", test.logged)
+                test.assertIn("NoTree reads a tree and returned none", test.logged)
+                test.assertNotIn("treated as orphans", test.logged)
+                test.assertEqual([request for request in sent if request[0] != "GET"], [])
+                now = [server.components_in(test.workspace) for server in servers]
+                test.assertEqual(now, held)
+                test.assertEqual(test.marked(), set())
+
+    @staticmethod
+    def record(server: FakeArdoq, sent: List[Tuple[Optional[str], Optional[str]]]) -> None:
+        handle = server.handle
+
+        def recorded(request: requests.PreparedRequest) -> requests.Response:
+            sent.append((request.method, request.url))
+            return handle(request)
+
+        server.handle = recorded  # type: ignore[method-assign]
+
+
+class TestATreeReadOfNoneInOneEnvironment(TreeReadOfNone, RunsTest):
+    def environments(self) -> List[FakeArdoq]:
+        return [self.server]
+
+
+class TestATreeReadOfNoneWithAMaskedPrimary(TreeReadOfNone, MaskedRuns):
+    def environments(self) -> List[FakeArdoq]:
+        return [self.server]
+
+
+class TestATreeReadOfNoneWithAMaskedSecondary(TreeReadOfNone, MaskedSecondary):
+    def environments(self) -> List[FakeArdoq]:
+        return [self.server, self.dev]
+
+    def test_the_secondary_holds_the_tree_masked(self) -> None:
+        self.run_once({EAST: region("vpc-e", PAD, ["e1"])}, 0)
+        self.assertIn("e1", self.held())
+        masked = {str(c["name"]) for c in self.dev.components_in(self.workspace)}
+        self.assertEqual(len(masked), len(self.held()))
+        self.assertNotIn("e1", masked)
+
+
 class SavedDigestTest(ConfigSandbox):
     """The record of a source's Bronze copy through whole runs of the sync:
     read from the saved state, written ahead of a tree pushed with or
@@ -1231,7 +1368,7 @@ class SavedDigestTest(ConfigSandbox):
         ``roots``, the stub says per root what it read."""
         stub = TreeStub(tree)
         if roots:
-            stub.unread_resource_types_by_root = {"r": frozenset()}
+            stub._report = replace(stub._report, unread_resource_types_by_root={"r": frozenset()})
         manager = bare_manager([stub], FakeFlags(**{FF_FEATURE_MODEL_ALIGNER: False}))
         store = as_mock(manager.store)
         store.load_state.side_effect = lambda: copy.deepcopy(self.disk)
@@ -1257,7 +1394,7 @@ class SavedDigestTest(ConfigSandbox):
     def enrich(self, tree: Union[List[ResourceNode], Exception], tripped: bool = False) -> None:
         """One enrichment of the trees, with the stub saying per root what it read."""
         stub = TreeStub(tree)
-        stub.unread_resource_types_by_root = {"r": frozenset()}
+        stub._report = replace(stub._report, unread_resource_types_by_root={"r": frozenset()})
         manager = bare_manager([stub], FakeFlags(**{FF_FEATURE_MODEL_ALIGNER: False}))
         manager.intel_enricher = MagicMock(providers=["GTI"])
         as_mock(manager.intel_enricher.enrich).return_value = ([], MagicMock(errors=[]))
@@ -1382,7 +1519,7 @@ class ReferenceTest(RunsTest):
 
     def test_a_peering_that_is_deleted_takes_its_reference_after_two_whole_reads(self) -> None:
         connector = self.run_once({EAST: with_peering(None)}, 0)
-        self.assertEqual(len(connector.owned_reference_types), 5)
+        self.assertEqual(len(connector.read_report().owned_reference_types), 5)
         self.assertEqual(self.references(names.REFERENCE_PEERS_WITH), self.PEERED)
         self.assertEqual(self.removals(), [])
         written = self.described(names.REFERENCE_PEERS_WITH)
@@ -1435,16 +1572,38 @@ class ReferenceTest(RunsTest):
         self.run_once({EAST: with_peering("deleted")}, 1)
         for day in (2, 3):
             connector = self.run_once({EAST: refused("describe_vpc_peering_connections")}, day)
-            self.assertNotIn(names.REFERENCE_PEERS_WITH, connector.owned_reference_types)
-            self.assertIn(names.REFERENCE_LOCATED_IN, connector.owned_reference_types)
+            self.assertNotIn(
+                names.REFERENCE_PEERS_WITH, connector.read_report().owned_reference_types
+            )
+            self.assertIn(names.REFERENCE_LOCATED_IN, connector.read_report().owned_reference_types)
             self.assertEqual(self.references(names.REFERENCE_PEERS_WITH), self.PEERED)
             self.assertEqual(self.removals(), [])
+
+    def test_a_region_not_read_whole_keeps_its_references_beside_one_that_was(self) -> None:
+        """Two regions are two network models of one read. The peering of a
+        region whose peering listing is refused is not stated and is not
+        gone: no read owns its type, whichever region is read first."""
+        for unread, whole in ((EAST, WEST), (WEST, EAST)):
+            with self.subTest(unread=unread):
+                self.setUp()
+                other = region("vpc-w", ["w1"], [])
+                self.run_once({unread: with_peering(None), whole: other}, 0)
+                self.assertEqual(self.references(names.REFERENCE_PEERS_WITH), self.PEERED)
+                refused_now = refused("describe_vpc_peering_connections")
+                for day in (1, 2, 3):
+                    connector = self.run_once({unread: refused_now, whole: other}, day)
+                    owned = connector.read_report().owned_reference_types
+                    self.assertNotIn(names.REFERENCE_PEERS_WITH, owned)
+                    self.assertIn(names.REFERENCE_LOCATED_IN, owned)
+                    self.assertEqual(self.references(names.REFERENCE_PEERS_WITH), self.PEERED)
+                    self.assertNotIn("Not stated", self.described(names.REFERENCE_PEERS_WITH)[0])
+                    self.assertEqual(self.removals(), [])
 
     def test_with_the_model_off_no_reference_is_owned_or_removed(self) -> None:
         self.run_once({EAST: with_peering(None)}, 0)
         for day in (1, 2):
             connector = self.run_once({EAST: with_peering("deleted")}, day, on=False)
-            self.assertEqual(connector.owned_reference_types, ())
+            self.assertEqual(connector.read_report().owned_reference_types, ())
         self.assertEqual(self.references(names.REFERENCE_PEERS_WITH), self.PEERED)
 
     def test_a_run_that_may_delete_no_component_deletes_no_reference(self) -> None:

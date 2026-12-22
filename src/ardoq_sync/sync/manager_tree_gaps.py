@@ -156,6 +156,12 @@ def _frozen(names: Mapping[str, Collection[str]]) -> Dict[str, FrozenSet[str]]:
     return {str(kind): frozenset(held) for kind, held in names.items() if held}
 
 
+def _owned(value: object) -> Tuple[ReferenceType, ...]:
+    """The reference types a report names as owned, or none when it names them
+    in no tuple."""
+    return cast(Tuple[ReferenceType, ...], value) if isinstance(value, tuple) else ()
+
+
 class TreeGaps:
     """One run's record of where each source's read was whole, and the
     clean-up of the references its trees no longer state. It logs through the
@@ -188,7 +194,7 @@ class TreeGaps:
 
     @staticmethod
     def _names_roots(connector: SourceConnector) -> bool:
-        return bool(named_roots(getattr(connector, "unread_resource_types_by_root", None)))
+        return bool(named_roots(connector.read_report().unread_resource_types_by_root))
 
     def takes_part(self, connector: SourceConnector) -> bool:
         """Whether the run keeps a record of ``connector``'s Bronze copy: when
@@ -202,10 +208,11 @@ class TreeGaps:
         """Every kind ``connector`` could not list this run, and for a kind it
         could not list under some of its trees alone, the ids of their roots.
         Every kind a source holds (``hold_every_type``) is unread everywhere."""
+        report = connector.read_report()
         return stated_unread(
-            kinds_of(getattr(connector, "unread_resource_types", ()))
+            kinds_of(report.unread_resource_types)
             | self._every.get(connector.source_name, frozenset()),
-            getattr(connector, "unread_resource_types_by_root", ()),
+            report.unread_resource_types_by_root,
         )
 
     def hold_every_type(
@@ -218,7 +225,7 @@ class TreeGaps:
         unread state says so, from ``now`` or the run that began it. For any
         other read, nothing: the next read that names every type clears it."""
         source = connector.source_name
-        untyped: object = getattr(connector, "untyped_resources", 0)
+        untyped: object = connector.read_report().untyped_resources
         if type(untyped) is not int or untyped <= 0:
             self._every.pop(source, None)
             self._forget_hold(connector)
@@ -249,8 +256,9 @@ class TreeGaps:
     @staticmethod
     def _named(connector: SourceConnector) -> FrozenSet[str]:
         """The kinds ``connector`` itself says it could not list, anywhere."""
-        by_root = kinds_by_root(getattr(connector, "unread_resource_types_by_root", None))
-        named = kinds_of(getattr(connector, "unread_resource_types", ()))
+        report = connector.read_report()
+        by_root = kinds_by_root(report.unread_resource_types_by_root)
+        named = kinds_of(report.unread_resource_types)
         return named.union(*by_root.values())
 
     def _forget_hold(self, connector: SourceConnector) -> None:
@@ -521,8 +529,8 @@ class TreeGaps:
         one found unstated for the first time. Bounded across the run's
         sources; what is left goes in a later run, as does everything when
         the workspace cannot be read. A failure is said and fails nothing."""
-        owned: object = getattr(connector, "owned_reference_types", ())
-        if not isinstance(owned, tuple) or not owned or not self._may_delete():
+        owned = _owned(connector.read_report().owned_reference_types)
+        if not owned or not self._may_delete():
             return
         if self.holds_every_type(connector.source_name):
             # What the read lacks may have stated any of them.
@@ -532,7 +540,7 @@ class TreeGaps:
         left = max(MAX_TREE_REFERENCE_DELETIONS - sum(removed.values()), 0)
         try:
             result = self._state.ardoq.reconcile_tree_references(
-                workspace_id, nodes, source, cast(Tuple[ReferenceType, ...], owned), left, day
+                workspace_id, nodes, source, owned, left, day
             )
         except Exception as e:
             self._state.log.error(

@@ -4,6 +4,7 @@ are reconciled or left as they are."""
 
 import logging
 import unittest
+from dataclasses import replace
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 from unittest.mock import MagicMock
 
@@ -351,7 +352,7 @@ class TestUnreadKinds(ConfigSandbox):
     def _run(self, held: List[Dict[str, Any]]) -> Any:
         node = ResourceNode(id="t", name="account", depth=0, source=SOURCE)
         stub = TreeStub([node], SOURCE, workspace="ws-identity")
-        stub.unread_resource_types = frozenset({"AwsIamUser"})
+        stub._report = replace(stub._report, unread_resource_types=frozenset({"AwsIamUser"}))
         mgr = bare_manager([stub], FakeFlags())
         as_mock(mgr.ardoq.fetch_components).return_value = held
         mgr.trees.push_model_trees()

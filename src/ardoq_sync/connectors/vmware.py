@@ -58,6 +58,7 @@ from ardoq_sync.connectors.azure_migrate_vmware import (
 )
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.entra_graph import PagedReader
+from ardoq_sync.connectors.estate_reads import CapabilityReads, PlacementReads
 from ardoq_sync.connectors.vmware_properties import (
     VSpherePropertyReader,
     read_instance_uuid,
@@ -169,7 +170,7 @@ def _roots(records: Sequence[Mapping[str, Any]]) -> FrozenSet[str]:
     )
 
 
-class VMwareConnector(SourceConnector):
+class VMwareConnector(PlacementReads, CapabilityReads):
     """Connector for VMware vSphere through the vCenter REST API."""
 
     # vCenter refuses a list above 4,000 virtual machines; a list that long may have
@@ -209,19 +210,23 @@ class VMwareConnector(SourceConnector):
             # Migrate alone reads: a kind is held unread whole, and one vCenter
             # reads too would keep what vCenter itself found gone. Alone, the
             # datastores are Azure Migrate's as well.
-            self.optional_resource_types = (
-                _WORKLOAD_KINDS if self.base_url else _WORKLOAD_KINDS | {RESOURCE_TYPES[DATASTORE]}
+            self._state(
+                optional_resource_types=_WORKLOAD_KINDS
+                if self.base_url
+                else _WORKLOAD_KINDS | {RESOURCE_TYPES[DATASTORE]},
             )
         if migrate is not None and migrate.exports_dependencies:
             # An export that was not read shows what the last one that was read
             # said, with its day, in Ardoq's fields and in the read model
             # (sync/carried_facets.py).
-            self.carried_facets = (
-                dependency_facet(
-                    RESOURCE_TYPES[VM],
-                    NODE_PREFIXES[VM],
-                    self._dependency_type(),
-                    RESOURCE_TYPES[DATACENTER],
+            self._state(
+                carried_facets=(
+                    dependency_facet(
+                        RESOURCE_TYPES[VM],
+                        NODE_PREFIXES[VM],
+                        self._dependency_type(),
+                        RESOURCE_TYPES[DATACENTER],
+                    ),
                 ),
             )
         self._token = token
@@ -525,9 +530,11 @@ class VMwareConnector(SourceConnector):
         """Adds Azure Migrate's discovery to what vCenter returned. Beside vCenter
         it enriches: when it cannot be read the inventory syncs without it. Alone
         it is the inventory, and a read that fails fails the source (ADR 0064)."""
-        self.unread_resource_types = frozenset()
-        self.unread_resource_types_by_root = {}
-        self.owned_reference_types = ()
+        self._state(
+            unread_resource_types=frozenset(),
+            unread_resource_types_by_root={},
+            owned_reference_types=(),
+        )
         self.last_dependencies = DependencyReport()
         if self._migrate is None:
             return records
@@ -543,11 +550,13 @@ class VMwareConnector(SourceConnector):
             # datacenters: a machine it no longer lists is gone, whatever Azure
             # Migrate could not say. Under any other, which Azure Migrate alone
             # drew, they are spared.
-            self.unread_resource_types = self.optional_resource_types
-            self.unread_resource_types_by_root = {
-                **dict.fromkeys(own_roots, frozenset[str]()),
-                UNREAD_ELSEWHERE: _SHARED_KINDS,
-            }
+            self._state(
+                unread_resource_types=self.read_report().optional_resource_types,
+                unread_resource_types_by_root={
+                    **dict.fromkeys(own_roots, frozenset[str]()),
+                    UNREAD_ELSEWHERE: _SHARED_KINDS,
+                },
+            )
             if self._migrate.exports_dependencies:
                 self.last_dependencies = mark_unread(records)
             return records
@@ -555,15 +564,17 @@ class VMwareConnector(SourceConnector):
         merged = merge(
             records, discovery, self.base_url, self._ties_to_code(), found, self._vcenter_uuid
         )
-        self.unread_resource_types = self._unread_kinds(discovery, found)
+        self._state(unread_resource_types=self._unread_kinds(discovery, found))
         if self.base_url:
-            self.unread_resource_types_by_root = self._unread_by_root(
-                discovery, own_roots, _roots(merged)
+            self._state(
+                unread_resource_types_by_root=self._unread_by_root(
+                    discovery, own_roots, _roots(merged)
+                ),
             )
         self.last_dependencies = found.dependencies
         if self._migrate.exports_dependencies and found.dependencies.whole:
             # Every export was read whole: a call none lists has ended.
-            self.owned_reference_types = (self._dependency_type(),)
+            self._state(owned_reference_types=(self._dependency_type(),))
         return merged
 
     @staticmethod
@@ -598,7 +609,7 @@ class VMwareConnector(SourceConnector):
             unread.add(names.WEB_APPLICATION_TYPE)
         if not discovery.hosts_read:
             unread.add(RESOURCE_TYPES[DATASTORE])
-        return frozenset(unread) & self.optional_resource_types
+        return frozenset(unread) & self.read_report().optional_resource_types
 
     def _attach_tags(self, records: List[Dict[str, Any]]) -> None:
         """Adds each item's vSphere tags as ``tags``, category name to its tag names;

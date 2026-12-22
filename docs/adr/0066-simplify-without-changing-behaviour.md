@@ -98,11 +98,47 @@ system wrote could stop a run or, in the MCP transport, fail a request.
    test: the bootstrap, which runs without the package (ADR 0013), and the
    use-case catalogue, which is exported from a checkout without the flag
    client's libraries.
-5. **A connector contract.** The base connector declares how a tree is read and
-   returns one `ReadReport` of what the read left out. The sync reads a
-   connector through these and never through `getattr`. The report of a
-   connector that sets nothing says what the probes took for it, so the unsafe
-   default becomes visible in one place where a later decision can change it.
+5. **A connector contract.** `SourceConnector`
+   (`src/ardoq_sync/connectors/base.py`) declares what the sync reads from a
+   connector, and the sync reads it no other way: no `getattr`, `hasattr` or
+   `setattr` of a connector remains in `src/ardoq_sync/sync/`.
+   - **The tree read.** `fetch_resource_tree()` is on the base and returns
+     `None`. A connector has a tree when its class overrides the method, which
+     `reads_tree()` answers; the run asks that, where it asked whether the
+     method existed. The two are kept apart on purpose: a connector that
+     overrides the read and returns `None` has failed its read (the run records
+     the source as failed and its components are left alone), it is not a
+     source without a tree. The read returns every node of the tree in one
+     list, each child naming its parent in `parent_id`; a node holds no
+     children.
+   - **The read report.** `read_report()` returns one frozen `ReadReport`
+     (`src/ardoq_sync/connectors/contract.py`): the kinds the read could not
+     see, for the whole source and by root, the cause of each, the count of
+     resources without a type, whether its type names fold case, the kinds
+     that are optional, the reference types the connector owns, the facets it
+     carries and the names its nodes had before a cut. A connector states it
+     with `self._state(field=...)`, the one method that assigns the report: it
+     replaces the named fields under a lock and keeps the others, so two
+     threads that state different fields lose neither. A misspelled field is a
+     type error and raises when the line runs; an attribute named like a field
+     in a module that defines a connector, and an assignment to the report
+     anywhere but in the base, each fail a test. A statement replaces a field
+     whole, so readers that work in several threads gather what they could
+     not read and state it once. The report of a connector that
+     states nothing is the empty one: everything was read. That is what the
+     probes took for a missing attribute, and it stays the default so that
+     nothing changes; it is the unsafe one, now written in one place.
+   - **What one source offers.** Costs, design documents, policy results,
+     runtime bindings and unloaded inputs are each a small protocol in the
+     same module (`ReadsCosts`, `ReadsDesigns`, `StatesPolicy`, `BindsRuntime`,
+     `NamesUnloadedInputs`). The collaborator that wants one asks with
+     `isinstance`, and a connector that lacks a member of the protocol is not
+     one. The base does not grow a method per source.
+   - **Reads behind a flag.** Placement, the capability library, exposure, the
+     network model and messaging moved from the base to the abstract classes of
+     `src/ardoq_sync/connectors/estate_reads.py`, which the connectors that
+     make those reads extend. The base imports the settings and the contract
+     and nothing of a feature.
 6. **Step registries.** The tree stage runs two ordered lists, `TREE_STEPS` and
    `LINK_STEPS`. A step is a record: its name, its function, the sources it
    runs for and the flag it needs. The order trees are pushed in is data, and
@@ -119,8 +155,8 @@ system wrote could stop a run or, in the MCP transport, fail a request.
    retirement of further flags each change behaviour. Each is a decision of
    its own.
 
-Items 1 to 4 are built as this record states them, with the removal of the
-dead constants and a faster Ardoq test double. Items 5 to 8 are not built yet;
+Items 1 to 5 are built as this record states them, with the removal of the
+dead constants and a faster Ardoq test double. Items 6 to 8 are not built yet;
 each is built in a pull request of its own.
 
 ## Design patterns the pipeline uses
@@ -299,9 +335,22 @@ instead of adding a second way.
 - A list of sources or of flagged features that is a judgement is still kept
   by hand. `docs/adding_a_source.md` names each, and a test fails when a source
   with the `cloud` trait is absent from one without a reason.
-- Until items 5 to 8 are built the tree stage still reads a connector's state
-  by probing it and runs its steps inline, and the tables of the guides are
-  still written by hand.
+- A connector whose tree read returns `None` fails its read: the source is
+  recorded in the run's failed sources and failed trees, nothing of it is
+  aligned and nothing is sent to change any environment. Before, `None` was
+  read as an empty tree: nothing was recorded as failed, the aligner warned
+  that the source "returned no tree; its components are treated as orphans",
+  and only the deletion breaker, which holds a deletion back when too much of
+  a source goes missing in one run, kept its components. No connector returns
+  `None`.
+- A connector is asked for its tree by its class. A read patched onto one
+  object of a class without a tree is not seen, so a test double is a class
+  that overrides the read.
+- A source offers costs, designs, policy results, bindings or unloaded inputs
+  only when it has every member of the protocol. A double with half of one is
+  passed over, where the probes read whichever attribute it had.
+- Until items 6 to 8 are built the tree stage still runs its steps inline, and
+  the tables of the guides are still written by hand.
 - Each later item removes a hand-kept list only after a test has compared the
   built list with it, so an item can be reverted alone.
 

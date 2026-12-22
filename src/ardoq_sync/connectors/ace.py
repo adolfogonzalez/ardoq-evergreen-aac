@@ -8,6 +8,7 @@ from requests.auth import HTTPBasicAuth
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import active_placement
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.estate_reads import PlacementReads
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields
@@ -60,7 +61,7 @@ def _dog_tag_fields(extra: Dict[str, Any], item: Dict[str, Any]) -> Dict[str, An
     return extra
 
 
-class ACEConnector(SourceConnector):
+class ACEConnector(PlacementReads):
     """
     Extracts integration servers, applications, message flows and message nodes
     from the IBM App Connect Enterprise (ACE) administration REST API.

@@ -2447,7 +2447,7 @@ class TestConnectorHooks(WithoutCloudSdks, ConfigSandbox):
                 patch.object(EngineSettings, "get", side_effect=setting),
             ):
                 created = AWSConnector.create(flags)
-                assert created is not None
+                assert isinstance(created, AWSConnector)
                 clients = created.security_findings_client
                 self.assertEqual(None if clients is None else list(clients), expected)
                 services = [call.args[0] for call in sdk.Session.return_value.client.call_args_list]
@@ -2468,7 +2468,7 @@ class TestConnectorHooks(WithoutCloudSdks, ConfigSandbox):
                 patch.object(EngineSettings, "get", return_value='{"project_id": "p-1"}'),
             ):
                 created = GCPConnector.create(flags)
-                assert created is not None
+                assert isinstance(created, GCPConnector)
                 credentials = account.Credentials.from_service_account_info.return_value
                 self.assertIs(created.security_findings_client, credentials if flag else None)
 
@@ -2505,7 +2505,7 @@ class TestConnectorHooks(WithoutCloudSdks, ConfigSandbox):
                 patch.object(EngineSettings, "get", side_effect=setting),
             ):
                 created = OCIConnector.create(flags)
-                assert created is not None
+                assert isinstance(created, OCIConnector)
                 self.assertEqual(created.security_findings_client is not None, built)
                 self.assertEqual(guard.call_count, 1 if built else 0)
                 if built:

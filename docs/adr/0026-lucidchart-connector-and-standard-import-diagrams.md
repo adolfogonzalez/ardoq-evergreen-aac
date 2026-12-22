@@ -216,3 +216,14 @@ else. It, `names_before_word_cuts` and the rename can be removed once every
 deployment has run a release with this note with the model aligner on, and
 its runs log neither `ardoq.cut_names.renamed` nor `ardoq.cut_names.kept` in
 any environment.
+
+## Note, 2026-12-22: the former names are a field of the read report
+
+The note above names `names_before_word_cuts`, an attribute the Lucidchart
+connector set on itself. Since ADR 0066 a connector says what its read found
+through one report: the names are the `former_names` field of the `ReadReport`
+of `src/ardoq_sync/connectors/contract.py`, which the connector states with
+`self._state(former_names=...)` and `src/ardoq_sync/sync/cut_name_rename.py`
+reads from `read_report()`. Nothing else of the note changed; what may be
+removed once no deployment renames is that field, `name_cut_inside_a_word`
+and the rename.

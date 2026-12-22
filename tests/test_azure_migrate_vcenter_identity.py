@@ -465,7 +465,7 @@ class TestVCentersOwnRemovalsAreApplied(MigrateTestCase):
             "VMware",
             self.marks,
             now,
-            unread_types=source.unread_resource_types,
+            unread_types=source.read_report().unread_resource_types,
         )
         self.marks = dict(marks or {})
         return sorted(held["name"] for held in self.server.components_in(self.ws))
@@ -497,7 +497,7 @@ class TestVCentersOwnRemovalsAreApplied(MigrateTestCase):
         with self.assertLogs(LOGGER, "WARNING"):
             held = self.run_day(source, day)
         self.assertEqual(
-            source.unread_resource_types,
+            source.read_report().unread_resource_types,
             {names.SQL_INSTANCE_TYPE, names.SQL_DATABASE_TYPE, names.WEB_APPLICATION_TYPE},
         )
         return held

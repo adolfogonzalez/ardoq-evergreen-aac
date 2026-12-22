@@ -4,7 +4,6 @@ links between trees."""
 
 from typing import (
     Any,
-    Callable,
     Collection,
     Dict,
     List,
@@ -21,6 +20,7 @@ from ardoq_sync.cmdb_first.elements import load as load_data_elements
 from ardoq_sync.connectors.architecture_as_code import ArchitectureAsCodeConnector
 from ardoq_sync.connectors.architecture_scorecard import ArchitectureScorecardConnector
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.contract import NamesUnloadedInputs
 from ardoq_sync.connectors.product_reference import ProductReferenceConnector
 from ardoq_sync.connectors.servicenow import ServiceNowConnector
 from ardoq_sync.data_architecture.model import DATA_STORE_SOURCES
@@ -251,8 +251,7 @@ class TreeSyncRunner:
         if self._reference is not None:
             self._reference.start_run()
         for connector in ordered:
-            fetch_tree = getattr(connector, "fetch_resource_tree", None)
-            if fetch_tree is None:
+            if not connector.reads_tree():
                 continue
             if isinstance(connector, ProductReferenceConnector) and self._reference_is_partial(
                 connector
@@ -279,7 +278,7 @@ class TreeSyncRunner:
                 if connector.source_name in read_first:
                     nodes = read_first.pop(connector.source_name)
                 else:
-                    nodes = self._resource_tree(connector, fetch_tree)
+                    nodes = self._resource_tree(connector)
             except Exception as e:
                 # The source could not be read, as when its extraction fails: Ardoq
                 # refused nothing, so the run loses this source, not its push.
@@ -302,7 +301,7 @@ class TreeSyncRunner:
                 else:
                     # Nothing is carried, and the source's marks of what it
                     # could not read are still the run's alone.
-                    drop_markers(nodes, facets_of(getattr(connector, "carried_facets", ())))
+                    drop_markers(nodes, facets_of(connector.read_report().carried_facets))
             except Exception as e:
                 self._state.record_push_failure([connector.source_name], tree=True)
                 self._state.log.error(
@@ -376,15 +375,14 @@ class TreeSyncRunner:
         if not self._state.flags.is_enabled(FF_FEATURE_TERRAFORM_STATE_LINKS, default=False):
             return {}
         for connector in ordered:
-            fetch_tree = getattr(connector, "fetch_resource_tree", None)
             if (
                 connector.source_name != TERRAFORM_SOURCE
-                or fetch_tree is None
+                or not connector.reads_tree()
                 or connector.source_name in self._state.failed_sources
             ):
                 continue
             try:
-                nodes = self._resource_tree(connector, fetch_tree)
+                nodes = self._resource_tree(connector)
             except Exception as e:
                 self._state.record_read_failure(connector.source_name, tree=True)
                 self._state.log.error(
@@ -422,7 +420,7 @@ class TreeSyncRunner:
         tripped = self._state.lifecycle.tripped_sources
         if not any(
             c.source_name == SERVICENOW_SOURCE
-            and hasattr(c, "fetch_resource_tree")
+            and c.reads_tree()
             and c.source_name not in self._state.failed_sources
             and c.source_name not in tripped
             for c in ordered
@@ -436,16 +434,15 @@ class TreeSyncRunner:
         trees: Dict[str, List[ResourceNode]] = {}
         for connector in ordered:
             source = connector.source_name
-            fetch_tree = getattr(connector, "fetch_resource_tree", None)
             if (
                 source not in DISCOVERY_SOURCES
-                or fetch_tree is None
+                or not connector.reads_tree()
                 or source in self._state.failed_sources
                 or source in tripped
             ):
                 continue
             try:
-                nodes = self._resource_tree(connector, fetch_tree)
+                nodes = self._resource_tree(connector)
             except Exception as e:
                 self._unread.add(source)
                 self._state.record_read_failure(source, tree=True)
@@ -670,8 +667,7 @@ class TreeSyncRunner:
             [
                 c.source_name
                 for c in self._state.connectors + self._state.excluded
-                if hasattr(c, "fetch_resource_tree")
-                and not isinstance(c, ArchitectureScorecardConnector)
+                if c.reads_tree() and not isinstance(c, ArchitectureScorecardConnector)
             ]
         )
         if not missing:
@@ -699,11 +695,7 @@ class TreeSyncRunner:
             f"{started:%Y-%m-%dT%H:%M:%SZ}" if started else "",
         )
         missing = scorecards.unscored(
-            [
-                c.source_name
-                for c in self._state.connectors + self._state.excluded
-                if hasattr(c, "fetch_resource_tree")
-            ]
+            [c.source_name for c in self._state.connectors + self._state.excluded if c.reads_tree()]
         )
         # A field a rule reads that could not be given this run is absent, which
         # reads as not assessed: the finding it held would go and the score rise.
@@ -735,10 +727,11 @@ class TreeSyncRunner:
         """What each source of this run says it was asked for and did not load."""
         unloaded: Dict[str, Sequence[str]] = {}
         for connector in self._state.connectors:
-            report: Optional[Callable[[], Sequence[str]]] = getattr(
-                connector, "unloaded_inputs", None
+            names = (
+                tuple(connector.unloaded_inputs())
+                if isinstance(connector, NamesUnloadedInputs)
+                else ()
             )
-            names = tuple(report()) if report is not None else ()
             if names:
                 unloaded[connector.source_name] = names
         rotation = self._state.rotation_posture
@@ -775,7 +768,7 @@ class TreeSyncRunner:
         """Adds threat intelligence to one connector's tree and pushes it."""
         source = connector.source_name
         ws_id = connector.get_ardoq_workspace_id()
-        self._causes[f"{ws_id}|{source}"] = causes_of(getattr(connector, "unread_causes", None))
+        self._causes[f"{ws_id}|{source}"] = causes_of(connector.read_report().unread_causes)
         with self._state.results_lock:
             if nodes and not self._state.extracted.get(source):
                 # A source read only as a tree has no catalogue records to count.
@@ -1122,7 +1115,7 @@ class TreeSyncRunner:
         came with, so only then is one missing from this tree missing altogether."""
         return not any(
             other is not connector
-            and hasattr(other, "fetch_resource_tree")
+            and other.reads_tree()
             and other.get_ardoq_workspace_id() == workspace_id
             for other in self._state.connectors + self._state.excluded
         )
@@ -1167,9 +1160,10 @@ class TreeSyncRunner:
         list. A kind whose last read cannot be used is kept for ``_keep_as_read``
         and the aligner to deal with."""
         source = connector.source_name
-        optional = kinds_of(getattr(connector, "optional_resource_types", ()))
+        report = connector.read_report()
+        optional = kinds_of(report.optional_resource_types)
         unread, _ = self._gaps.stated(connector)
-        facets = facets_of(getattr(connector, "carried_facets", ()))
+        facets = facets_of(report.carried_facets)
         key = f"{connector.get_ardoq_workspace_id()}|{source}"
         store = self._state.store
         if not optional and not unread and not facets:
@@ -1227,9 +1221,10 @@ class TreeSyncRunner:
         last: an empty read may be partial. Returns each of those kinds with the
         day it was last read."""
         source = connector.source_name
-        optional = kinds_of(getattr(connector, "optional_resource_types", ()))
+        report = connector.read_report()
+        optional = kinds_of(report.optional_resource_types)
         unread, _ = self._gaps.stated(connector)
-        facets = facets_of(getattr(connector, "carried_facets", ()))
+        facets = facets_of(report.carried_facets)
         key = f"{connector.get_ardoq_workspace_id()}|{source}"
         if not optional and not unread and not facets:
             if key in self._state.unread_kinds:
@@ -1300,9 +1295,7 @@ class TreeSyncRunner:
                 record_outcome(entry, kind, SPARED if count else ABSENT, count, fold)
         record_held(entry, in_hold)
 
-    def _resource_tree(
-        self, connector: SourceConnector, fetch_tree: Callable[[], List[ResourceNode]]
-    ) -> List[ResourceNode]:
+    def _resource_tree(self, connector: SourceConnector) -> List[ResourceNode]:
         """The connector's tree from the records it returned this run, or a fresh read
         for connectors that build no tree from them (or when nothing was extracted)."""
         with self._state.results_lock:
@@ -1317,7 +1310,10 @@ class TreeSyncRunner:
                 release(popped)
             if tree is not None:
                 return tree
-        return fetch_tree()
+        read = connector.fetch_resource_tree()
+        if read is None:
+            raise TypeError(f"{type(connector).__name__} reads a tree and returned none")
+        return read
 
     def _link_reconciler(self) -> CrossWorkspaceLinkReconciler:
         """Built per call from this manager's client, flags and healthy connectors, so its

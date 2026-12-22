@@ -596,7 +596,7 @@ class TestNotReported(PlatformCase):
             self.assertNotIn(path, self.fake.paths())
         self.assertEqual([p for p in self.fake.paths() if p.startswith(ROUTES_OF_ANY)], [])
         # Nothing of a group that is not there can be in Ardoq and unread.
-        self.assertEqual(self.reader.unread_resource_types, frozenset())
+        self.assertEqual(self.reader.read_report().unread_resource_types, frozenset())
 
     def test_a_hosted_control_plane_has_no_machine_sets_and_says_why(self) -> None:
         self.fake.serve(openshift.API_GROUPS, groups(openshift.CONFIG_GROUP, openshift.ROUTE_GROUP))
@@ -636,13 +636,15 @@ class TestNotReported(PlatformCase):
         self.fake.serve(openshift.SUBSCRIPTIONS, FakeResponse(403, {"kind": "Status"}))
         with self.assertLogs(LOGGER, level="WARNING"):
             self.reader.fetch_resource_tree()
-        self.assertEqual(self.reader.unread_resource_types, frozenset({ROUTE_TYPE, OPERATOR_TYPE}))
+        self.assertEqual(
+            self.reader.read_report().unread_resource_types, frozenset({ROUTE_TYPE, OPERATOR_TYPE})
+        )
         # The cluster's own listings were refused: no other reading is named.
-        self.assertEqual(self.reader.unread_causes, {})
+        self.assertEqual(self.reader.read_report().unread_causes, {})
         self.fake.serve(SHOP_ROUTES, table(ROUTE_COLUMNS, route("web")))
         self.fake.serve(openshift.SUBSCRIPTIONS, items(subscription("gitops", "p", "")))
         self.reader.fetch_resource_tree()
-        self.assertEqual(self.reader.unread_resource_types, frozenset())
+        self.assertEqual(self.reader.read_report().unread_resource_types, frozenset())
 
     def test_a_listing_that_is_not_there_says_not_reported(self) -> None:
         self.fake.serve(openshift.CLUSTER_OPERATORS, FakeResponse(404, {"kind": "Status"}))
@@ -843,7 +845,7 @@ class TestRoutes(PlatformCase):
             nodes = self.read()
         self.assertEqual([node for node in nodes.values() if node.resource_type == ROUTE_TYPE], [])
         self.assertIn("route listing of shop is not a table", "\n".join(logged.output))
-        self.assertEqual(self.reader.unread_resource_types, frozenset({ROUTE_TYPE}))
+        self.assertEqual(self.reader.read_report().unread_resource_types, frozenset({ROUTE_TYPE}))
         self.assertNotIn(PRIVATE_KEY, repr([node.extra_fields for node in nodes.values()]))
         self.assertNotIn(PRIVATE_KEY, "\n".join(logged.output))
 
@@ -870,7 +872,7 @@ class TestRoutes(PlatformCase):
         self.fake.serve(SHOP_ROUTES, table(("Name", "Created At"), {"cells": ["web", "x"]}))
         nodes = self.read()
         self.assertEqual([node for node in nodes.values() if node.resource_type == ROUTE_TYPE], [])
-        self.assertEqual(self.reader.unread_resource_types, frozenset({ROUTE_TYPE}))
+        self.assertEqual(self.reader.read_report().unread_resource_types, frozenset({ROUTE_TYPE}))
 
     def test_routes_that_could_not_be_listed_are_kept_in_ardoq(self) -> None:
         for status in (403, 404, 406):
@@ -880,10 +882,12 @@ class TestRoutes(PlatformCase):
                     self.read()
                 # Said once, by the read that was refused.
                 self.assertEqual(len(logged.output), 1)
-                self.assertEqual(self.reader.unread_resource_types, frozenset({ROUTE_TYPE}))
+                self.assertEqual(
+                    self.reader.read_report().unread_resource_types, frozenset({ROUTE_TYPE})
+                )
         # Once they are listed again nothing is unread.
         self.routes(route("web"))
-        self.assertEqual(self.reader.unread_resource_types, frozenset())
+        self.assertEqual(self.reader.read_report().unread_resource_types, frozenset())
 
     def test_more_namespaces_than_the_bound_are_said_once(self) -> None:
         names = [f"ns{number}" for number in range(3)]
@@ -956,7 +960,9 @@ class TestOperators(PlatformCase):
             self.assertEqual(found["operator_installed_csv"], NONE)
             # An operator installed without a subscription is known from the
             # versions alone: those Ardoq holds are kept.
-            self.assertEqual(self.reader.unread_resource_types, frozenset({OPERATOR_TYPE}))
+            self.assertEqual(
+                self.reader.read_report().unread_resource_types, frozenset({OPERATOR_TYPE})
+            )
 
     def test_a_version_no_subscription_names_is_an_operator_too(self) -> None:
         self.fake.serve(
@@ -1003,7 +1009,9 @@ class TestOperators(PlatformCase):
         # read the subscriptions pushed is kept beside them.
         with self.assertLogs(LOGGER, level="WARNING"):
             self.assertEqual(list(self.operators()), [f"{ROOT}-operator-tools/manual"])
-        self.assertEqual(self.reader.unread_resource_types, frozenset({OPERATOR_TYPE}))
+        self.assertEqual(
+            self.reader.read_report().unread_resource_types, frozenset({OPERATOR_TYPE})
+        )
 
     def test_a_subscription_without_a_name_is_no_operator_and_the_list_is_bounded(self) -> None:
         nameless = subscription("", "x", "")
@@ -1194,7 +1202,9 @@ class TestOperatorsWithoutSubscriptions(PlatformCase):
                 self.assertEqual(said[leaf], NOT_REPORTED, leaf)
             # Those Ardoq holds from a run that read the subscriptions are kept,
             # and the count of a list that may be short is not given.
-            self.assertEqual(self.reader.unread_resource_types, frozenset({OPERATOR_TYPE}))
+            self.assertEqual(
+                self.reader.read_report().unread_resource_types, frozenset({OPERATOR_TYPE})
+            )
             self.assertEqual(fields(nodes[ROOT])["installed_operators"], NOT_REPORTED)
 
     def test_with_subscriptions_read_a_version_alone_says_nothing_of_a_channel(self) -> None:
@@ -1204,7 +1214,7 @@ class TestOperatorsWithoutSubscriptions(PlatformCase):
         )
         (node,) = [n for n in self.read().values() if n.resource_type == OPERATOR_TYPE]
         self.assertNotIn("operator_channel", fields(node))
-        self.assertEqual(self.reader.unread_resource_types, frozenset())
+        self.assertEqual(self.reader.read_report().unread_resource_types, frozenset())
 
     def test_the_example_role_lists_subscriptions_and_keeps_credentials_out_of_them(
         self,
@@ -1325,7 +1335,7 @@ class TestRoutesUnreadInOneOfTwoClusters(AlignedCase):
         )
         self.addCleanup(reader.close)
         nodes = reader.fetch_resource_tree()
-        unread = kinds_of(reader.unread_resource_types)
+        unread = kinds_of(reader.read_report().unread_resource_types)
         self.day += timedelta(days=days)
         self.marks = ModelAligner(self.client).align_workspace(
             self.workspace,
@@ -1380,7 +1390,7 @@ class TestOperatorsBeyondTheBound(AlignedCase):
         reader = connector(fake, flags=FakeFlags(**ON))
         self.addCleanup(reader.close)
         nodes = reader.fetch_resource_tree()
-        self.unread = kinds_of(reader.unread_resource_types)
+        self.unread = kinds_of(reader.read_report().unread_resource_types)
         self.day += timedelta(days=days)
         self.marks = ModelAligner(self.client).align_workspace(
             self.workspace,
@@ -1472,7 +1482,7 @@ class TestAncestorsOfSparedComponents(AlignedCase):
         )
         self.addCleanup(reader.close)
         nodes = reader.fetch_resource_tree()
-        unread = kinds_of(reader.unread_resource_types)
+        unread = kinds_of(reader.read_report().unread_resource_types)
         self.assertEqual(unread, frozenset({ROUTE_TYPE}) if bank_refused else frozenset())
         return self.align(nodes, unread, days)
 
@@ -1499,7 +1509,7 @@ class TestAncestorsOfSparedComponents(AlignedCase):
         reader = connector(fake, *clusters, flags=FakeFlags(**ON))
         self.addCleanup(reader.close)
         nodes = reader.fetch_resource_tree()
-        unread = kinds_of(reader.unread_resource_types)
+        unread = kinds_of(reader.read_report().unread_resource_types)
         self.assertEqual(unread, frozenset({OPERATOR_TYPE}) if bank_refused else frozenset())
         return self.align(nodes, unread, days)
 

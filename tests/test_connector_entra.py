@@ -1519,14 +1519,16 @@ class TestTree(unittest.TestCase):
     def test_refused_conditional_access_names_its_policies_as_unread(self) -> None:
         source = connector(FakeSession(estate()))
         source.fetch_resource_tree()
-        self.assertEqual(source.unread_resource_types, frozenset())
+        self.assertEqual(source.read_report().unread_resource_types, frozenset())
         held = estate()
         held["/v1.0/identity/conditionalAccess/policies"] = 403
         source = connector(FakeSession(held))
         with self.assertLogs(LOGGER, "WARNING"):
             nodes = source.fetch_resource_tree()
         # The policies Ardoq holds are kept: the listing said nothing of them.
-        self.assertEqual(source.unread_resource_types, frozenset({"EntraConditionalAccessPolicy"}))
+        self.assertEqual(
+            source.read_report().unread_resource_types, frozenset({"EntraConditionalAccessPolicy"})
+        )
         self.assertFalse([n for n in nodes if n.resource_type == "EntraConditionalAccessPolicy"])
 
     def test_with_names_hidden_an_owner_is_counted_and_not_named(self) -> None:

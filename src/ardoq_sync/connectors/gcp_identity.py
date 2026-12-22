@@ -658,7 +658,7 @@ class GcpIdentityConnector(SourceConnector):
         scope = f"projects/{self.project_id}"
         # Nothing is unread until this read says so; a read that fails builds no
         # tree, and a source without a tree changes nothing in Ardoq.
-        self.unread_resource_types = frozenset()
+        self._state(unread_resource_types=frozenset())
         resources = self._resources()
         policies = self._required(
             self._policy_search(scope, (), ""), "IAM policies", _policy_record
@@ -727,7 +727,7 @@ class GcpIdentityConnector(SourceConnector):
             ),
             self._clock(),
         )
-        self.unread_resource_types = self._unread_types(estate, ancestors_read)
+        self._state(unread_resource_types=self._unread_types(estate, ancestors_read))
         nodes = estate.nodes()
         if estate.unplaced_keys:
             self._log.warning(

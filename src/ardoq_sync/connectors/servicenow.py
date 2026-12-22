@@ -30,6 +30,7 @@ from requests.auth import HTTPBasicAuth
 
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.estate_reads import PlacementReads
 from ardoq_sync.connectors.servicenow_ai import (
     AI_CI_FIELDS,
     AiInventory,
@@ -141,7 +142,7 @@ GROUP_TYPE = "ServiceNowGroup"
 _SAFE_SYS_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
-class ServiceNowConnector(SourceConnector):
+class ServiceNowConnector(PlacementReads):
     """Connector for the ServiceNow CMDB and its TBM cost rows."""
 
     PAGE_SIZE = 1000

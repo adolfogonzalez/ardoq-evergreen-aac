@@ -8,6 +8,7 @@ from ardoq_sync.architecture.yaml_loader import StrictYamlError, load_yaml_docum
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import active_placement
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.estate_reads import PlacementReads
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.dog_tag import normalize_tags, stamp_dog_tag_fields
@@ -107,7 +108,7 @@ def _inventory_name(record: Dict[str, Any]) -> str:
     return " ".join(name.split())[:MAX_INVENTORY_NAME]
 
 
-class AnsibleConnector(SourceConnector):
+class AnsibleConnector(PlacementReads):
     """Connector for Ansible AWX inventory via its REST API."""
 
     def __init__(

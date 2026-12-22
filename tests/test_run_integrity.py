@@ -11,7 +11,7 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List
 from unittest.mock import MagicMock, patch
 
 from _testsupport import ConfigSandbox, FakeFlags, as_mock
-from test_manager import StubConnector, TreeStub, bare_manager
+from test_manager import DeltaStub, StubConnector, TreeStub, bare_manager
 
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.store import databricks
@@ -331,16 +331,16 @@ class DriftReplayTest(ConfigSandbox):
         as_mock(mgr.store.stream_catalog).return_value = iter(
             [{"entrioID": "1", "name": "A"}, {"entrioID": "2", "name": "B"}]
         )
-        entrio = MagicMock(source_name="Entrio", supports_native_delta=True)
+        entrio = DeltaStub("Entrio")
         self.assertEqual(
             mgr._whole_flat_catalog(entrio, {"2": NOW.isoformat()}),
             [{"entrioID": "1", "name": "A"}],
         )
         mgr.state.extracted_records["Flat"] = [{"id": "f"}]
-        flat = MagicMock(source_name="Flat", supports_native_delta=False)
+        flat = StubConnector("Flat")
         self.assertEqual(mgr._whole_flat_catalog(flat, {}), [{"id": "f"}])
         self.assertEqual(
-            mgr._whole_flat_catalog(MagicMock(source_name="X", supports_native_delta=False), {}),
+            mgr._whole_flat_catalog(StubConnector("X"), {}),
             [],
         )
 

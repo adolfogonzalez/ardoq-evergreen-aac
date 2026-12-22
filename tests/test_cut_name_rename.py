@@ -31,6 +31,7 @@ from test_unread_kinds import Memory
 from ardoq_sync import lucid_design_attributes as design
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import lucidchart
+from ardoq_sync.connectors.contract import ReadReport
 from ardoq_sync.connectors.lucidchart import (
     GROUP,
     MAX_CUSTOM_DATA_KEY_LENGTH,
@@ -49,7 +50,6 @@ from ardoq_sync.sync.calm_identity import Rename
 from ardoq_sync.sync.client import ArdoqClient, owner_of
 from ardoq_sync.sync.cut_name_rename import (
     FORMER_NAME_FIELD,
-    FORMER_NAMES_ATTRIBUTE,
     former_names_of,
     former_pushed_names,
     kept_former_names,
@@ -290,13 +290,11 @@ class TestEachReadSaysItsOwnFormerNames(ConfigSandbox):
 
 class TestTheFormerNamesOfAConnector(ConfigSandbox):
     def test_only_names_by_node_are_taken(self) -> None:
-        class Reader:
-            names_before_word_cuts: object = {"n1": "old", "n2": "", 3: "x", "n4": 5}
-
-        self.assertEqual(former_names_of(Reader()), {"n1": "old"})
-        self.assertEqual(former_names_of(object()), {})
-        self.assertEqual(former_names_of(MagicMock()), {})
-        self.assertEqual(FORMER_NAMES_ATTRIBUTE, "names_before_word_cuts")
+        reader = TreeStub([])
+        self.assertEqual(former_names_of(reader), {})
+        names: Any = {"n1": "old", "n2": "", 3: "x", "n4": 5}
+        reader.report = ReadReport(former_names=names)
+        self.assertEqual(former_names_of(reader), {"n1": "old"})
 
 
 def held(owner: Optional[str], component_id: str, name: str) -> Dict[str, Any]:
@@ -645,7 +643,7 @@ class CutStub(TreeStub):
 
     def __init__(self, tree: List[ResourceNode], workspace: str, former: Dict[str, str]) -> None:
         super().__init__(tree, SOURCE, workspace=workspace)
-        self.names_before_word_cuts = former
+        self._report = dataclasses.replace(self._report, former_names=former)
 
 
 class TestTheTreeStageHandsOnTheFormerNames(Runs):

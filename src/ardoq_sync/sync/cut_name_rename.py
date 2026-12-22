@@ -10,7 +10,7 @@ new component and leave the old one, its references and the fields set by
 hand on it, to age out as an orphan.
 
 The connector says, by node ID, the name such a release gave a node where it
-differs from the one it gives it now (``names_before_word_cuts``). The aligner
+differs from the one it gives it now (``ReadReport.former_names``). The aligner
 qualifies a copy of the tree under those names as a push qualifies it
 (``former_pushed_names``), so the name each node was pushed under is known
 whole, the names that changed only because a namesake's did among them, and
@@ -46,6 +46,7 @@ which is kept for this alone (ADR 0026 says when it goes).
 import dataclasses
 import logging
 from typing import (
+    TYPE_CHECKING,
     Any,
     Callable,
     Collection,
@@ -71,6 +72,10 @@ from ardoq_sync.sync.calm_identity import (
 from ardoq_sync.utils.logging import AuditLogger
 from ardoq_sync.utils.security import sanitize_for_log
 
+if TYPE_CHECKING:
+    # Not at run time: the read model's readers load this module without the engine.
+    from ardoq_sync.connectors.base import SourceConnector
+
 # On a copy of a node handed to the rename alone: the name it was pushed under
 # before names were cut between words. No Ardoq field has this name, and the
 # tree that is pushed, kept in Bronze and handed on never carries it.
@@ -79,15 +84,15 @@ FORMER_NAME_FIELD = "name_before_word_cuts"
 # The source a component's description names, or None for one made by hand.
 OwnerOf = Callable[[Any], Optional[str]]
 
-# The attribute of a connector that gives, by node ID, the name a release that
-# cut inside a word gave a node (``connectors.lucidchart``).
-FORMER_NAMES_ATTRIBUTE = "names_before_word_cuts"
+
+def former_names_of(connector: "SourceConnector") -> Dict[str, str]:
+    """By node ID, the former names ``connector`` reports, or none: a connector
+    that never cut inside a word reports none."""
+    return _names_by_node(connector.read_report().former_names)
 
 
-def former_names_of(connector: object) -> Dict[str, str]:
-    """By node ID, the former names ``connector`` gives, or none: a connector
-    that never cut inside a word has no such attribute."""
-    found: object = getattr(connector, FORMER_NAMES_ATTRIBUTE, None)
+def _names_by_node(found: object) -> Dict[str, str]:
+    """``found`` where it is a mapping, without what is no name by a node's ID."""
     if not isinstance(found, Mapping):
         return {}
     return {

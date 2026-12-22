@@ -55,6 +55,7 @@ from ardoq_sync.architecture import design_consistency as consistency
 from ardoq_sync.architecture.c4 import RuntimeBinding
 from ardoq_sync.architecture.manifest_parser import ParsedManifest
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.contract import ReadsDesigns
 from ardoq_sync.connectors.lucidchart_design import shared_in
 from ardoq_sync.csdm import BUSINESS_APPLICATION_TYPE, TECHNOLOGY_PRODUCT_TYPE
 from ardoq_sync.engine_settings import EngineSettings
@@ -111,11 +112,16 @@ WorkspaceOf = Callable[[str], Optional[str]]
 _audit = AuditLogger("DesignWorkspace")
 
 
+def _count(value: object) -> int:
+    """``value`` where it is a whole number, else none."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
 def designs_read(connectors: Collection[SourceConnector]) -> bool:
     """Whether the Lucidchart connector among ``connectors`` was built to read
     the designs: the run's one decision, which nothing reads the flag again for."""
     design = next((c for c in connectors if c.source_name == SOURCE), None)
-    return getattr(design, "design_workspace", False) is True
+    return isinstance(design, ReadsDesigns) and design.design_workspace is True
 
 
 def running_source_named(name: str) -> Optional[str]:
@@ -360,8 +366,9 @@ class DesignWorkspace:
     def _notes(self) -> Tuple[str, ...]:
         """What the source of the designs left out of its read: the kit of
         ready-made shapes, when it is shared with the integration user."""
-        skipped: object = getattr(self._designs, "design_kits_skipped", 0)
-        if isinstance(skipped, int) and not isinstance(skipped, bool) and skipped > 0:
+        designs = self._designs
+        skipped = _count(designs.design_kits_skipped if isinstance(designs, ReadsDesigns) else 0)
+        if skipped > 0:
             return (f"{skipped} design kit document(s) skipped",)
         return ()
 

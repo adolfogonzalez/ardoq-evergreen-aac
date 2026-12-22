@@ -176,7 +176,9 @@ class OciIdentityConnector(SourceConnector):
     ) -> None:
         super().__init__(source_name=SOURCE, flags=flags, settings=settings)
         # The kinds the reader may be refused without failing the source.
-        self.optional_resource_types = frozenset({DYNAMIC_GROUP_TYPE, DOMAIN_TYPE, POLICY_TYPE})
+        self._state(
+            optional_resource_types=frozenset({DYNAMIC_GROUP_TYPE, DOMAIN_TYPE, POLICY_TYPE}),
+        )
         self.client = client
         self._search_for = search_for
         self._search_clients: Dict[str, Any] = {}
@@ -633,7 +635,9 @@ class OciIdentityConnector(SourceConnector):
             DOMAIN_TYPE: domains is None,
             POLICY_TYPE: policies is None or not policies_whole,
         }
-        self.unread_resource_types = frozenset(kind for kind, missed in unread.items() if missed)
+        self._state(
+            unread_resource_types=frozenset(kind for kind, missed in unread.items() if missed),
+        )
         self._log.info(
             "OCIIdentity: read %d users, %d groups, %d dynamic groups and %d policies; "
             "built %d nodes.",

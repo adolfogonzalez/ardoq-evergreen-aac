@@ -12,6 +12,7 @@ from _testsupport import ConfigSandbox, FakeFlags, as_mock, make_node
 
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.contract import ReadReport
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.sync import manager_handoff
 from ardoq_sync.sync.catalog_ops import (
@@ -54,6 +55,15 @@ class StubConnector(SourceConnector):
 
     def get_ardoq_workspace_id(self):
         return self._workspace
+
+    @property
+    def report(self) -> ReadReport:
+        """What the stub reports of its read; a test sets it."""
+        return self.read_report()
+
+    @report.setter
+    def report(self, report: ReadReport) -> None:
+        self._report = report
 
     @classmethod
     def create(cls, flags: Any, session: Any = None, settings: Any = None):
@@ -608,13 +618,18 @@ class TestModelTreePush(ConfigSandbox):
         aligner_cls.return_value.align_workspace.assert_not_called()
 
 
+class EntrioStub(StubConnector):
+    """A stub the manager takes for the Entrio connector, by its module."""
+
+    __module__ = "ardoq_sync.connectors.entrio"
+
+
 class TestConstruction(ConfigSandbox):
     """Every other test builds the manager with __new__, so the
     constructor itself ran in no test."""
 
     def build(self, sources: Optional[List[str]] = None, enricher: Any = None):
-        aws, entrio = MagicMock(source_name="AWS"), MagicMock(source_name="Entrio")
-        type(entrio).__module__ = "ardoq_sync.connectors.entrio"
+        aws, entrio = StubConnector("AWS"), EntrioStub("Entrio")
         warehouse = MagicMock()
 
         def asks_for_the_warehouse(
@@ -1042,7 +1057,7 @@ class TestMemoryBounds(ConfigSandbox):
         mgr = bare_manager([tree])
         mgr.state.extracted_records["AWS"] = [{"id": "n1"}]
         tree.resource_tree_from = lambda records: [make_node("n1", "Node", source="AWS")]  # type: ignore[assignment]
-        mgr.trees._resource_tree(tree, tree.fetch_resource_tree)
+        mgr.trees._resource_tree(tree)
         self.assertNotIn("AWS", mgr.state.extracted_records)
 
 
@@ -1069,7 +1084,8 @@ class TestConnectorDiscovery(ConfigSandbox):
         import pkgutil
 
         # The connectors created before the failure stayed open.
-        opened = MagicMock(source_name="Earlier")
+        opened = StubConnector("Earlier")
+        opened.close = MagicMock()  # type: ignore[method-assign]
 
         def good_create(cls: Any, flags: Any, settings: Any = None) -> Any:
             return opened
@@ -1132,8 +1148,8 @@ class TestConnectorDiscovery(ConfigSandbox):
                 self.assertIn(type(failure).__name__, event)
 
     def test_a_connector_that_cannot_be_closed_is_logged_not_raised(self):
-        connector = MagicMock(source_name="Entrio")
-        connector.close.side_effect = OSError("socket already gone")
+        connector = StubConnector("Entrio")
+        connector.close = MagicMock(side_effect=OSError("socket already gone"))  # type: ignore[method-assign]
         with self.assertLogs("test.discovery", "WARNING") as logged:
             close_quietly(connector, logging.getLogger("test.discovery"))
         self.assertIn("Could not close Entrio", logged.output[0])

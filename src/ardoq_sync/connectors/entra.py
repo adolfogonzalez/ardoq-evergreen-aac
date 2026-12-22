@@ -129,7 +129,7 @@ class EntraIdConnector(SourceConnector):
     ) -> None:
         super().__init__(source_name=SOURCE, flags=flags, session=session, settings=settings)
         # Conditional Access is listed where the permission allows it.
-        self.optional_resource_types = frozenset({POLICY_TYPE})
+        self._state(optional_resource_types=frozenset({POLICY_TYPE}))
         self._graph = graph
         self._arm = arm
         self._credential = credential
@@ -460,7 +460,7 @@ class EntraIdConnector(SourceConnector):
             "/v1.0/identity/conditionalAccess/policies", "Conditional Access policies"
         )
         # A listing that was refused says nothing of the policies Ardoq holds.
-        self.unread_resource_types = frozenset({POLICY_TYPE} if policies is None else ())
+        self._state(unread_resource_types=frozenset({POLICY_TYPE} if policies is None else ()))
         directory_roles, directory_whole = self._directory_roles()
         azure_roles, azure_whole = self._azure_roles(tenant_id)
         builder = _TreeBuilder(

@@ -64,6 +64,7 @@ import logging
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import (
+    TYPE_CHECKING,
     Any,
     Collection,
     Dict,
@@ -84,6 +85,10 @@ from ardoq_sync.utils.identity_names import label_of
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.logging import AuditLogger
 from ardoq_sync.utils.security import REDACTED, sanitize_for_log
+
+if TYPE_CHECKING:
+    # Not at run time: the read model's readers load this module without the engine.
+    from ardoq_sync.connectors.base import SourceConnector
 
 # State key: {"<workspace>|<source>": {"kinds": {<resource type>: {...}}}}.
 UNREAD_STATE_KEY = "unread_kinds"
@@ -206,11 +211,11 @@ def kinds_of(value: object) -> FrozenSet[str]:
     return frozenset(item for item in items if isinstance(item, str) and item)
 
 
-def folds_case(connector: object) -> bool:
+def folds_case(connector: "SourceConnector") -> bool:
     """Whether ``connector`` says its source names a resource type in no set
     case (``case_insensitive_types``), as Resource Graph does: two types that
     differ in case alone are then one type. For any other source they are two."""
-    return getattr(connector, "case_insensitive_types", False) is True
+    return connector.read_report().case_insensitive_types is True
 
 
 def _key(kind: str, fold: bool) -> str:

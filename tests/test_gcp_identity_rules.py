@@ -198,7 +198,7 @@ class TestWhoIsGoogles(IdentityCase):
         connector = self.connector(assets)
         with self.assertLogs(LOGGER, "WARNING"):
             connector.fetch_resource_tree()
-        self.assertEqual(connector.unread_resource_types, {EXTERNAL_ACCOUNT_TYPE})
+        self.assertEqual(connector.read_report().unread_resource_types, {EXTERNAL_ACCOUNT_TYPE})
 
 
 class TestWhichRoleIsHigh(IdentityCase):
@@ -518,7 +518,7 @@ class TestAReadThatWasNotWhole(IdentityCase):
         reader = tree[READER].extra_fields
         self.assertEqual(reader["identity_privilege"], identity.NOT_REPORTED)
         self.assertNotIn("identity_permission_count", reader)
-        self.assertEqual(connector.unread_resource_types, {EXTERNAL_ACCOUNT_TYPE})
+        self.assertEqual(connector.read_report().unread_resource_types, {EXTERNAL_ACCOUNT_TYPE})
 
     def test_a_default_alias_without_the_projects_number_leaves_the_default_uncounted(
         self,
@@ -546,7 +546,8 @@ class TestAReadThatWasNotWhole(IdentityCase):
         with self.assertLogs(LOGGER, "WARNING"):
             connector.fetch_resource_tree()
         self.assertEqual(
-            connector.unread_resource_types, {ACCOUNT_TYPE, KEY_TYPE, EXTERNAL_ACCOUNT_TYPE}
+            connector.read_report().unread_resource_types,
+            {ACCOUNT_TYPE, KEY_TYPE, EXTERNAL_ACCOUNT_TYPE},
         )
 
 

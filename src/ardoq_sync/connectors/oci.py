@@ -16,6 +16,7 @@ from ardoq_sync.connectors.cloud_network_oci import (
     oci_interface_owners,
     oci_network_leaves,
 )
+from ardoq_sync.connectors.estate_reads import CloudEstateReads
 from ardoq_sync.connectors.network_exposure_sources import (
     OCI_DETAIL_TYPES,
     OCI_NETWORK_SECURITY_GROUP,
@@ -53,7 +54,7 @@ DEPTH_RESOURCE = 2
 MAX_PAGES = 1000
 
 
-class OCIConnector(SourceConnector, FindingsReader):
+class OCIConnector(CloudEstateReads, FindingsReader):
     """Connector for Oracle Cloud Infrastructure via the Resource Search API."""
 
     def __init__(
@@ -250,13 +251,13 @@ class OCIConnector(SourceConnector, FindingsReader):
                 "Messaging: no client of OCI Streaming; streams and stream pools are not read."
             )
             # A pool an earlier run read is not gone.
-            self.unread_resource_types = frozenset({POOL_TYPE})
+            self._state(unread_resource_types=frozenset({POOL_TYPE}))
             return
         reader = OciMessagingReader(self.messaging_client, messaging_rules(), self._log)
         read = reader.read(results, self.tenancy_id or "")
         listed = {record.get("identifier") for record in results}
         results.extend(r for r in read.records if r.get("identifier") not in listed)
-        self.unread_resource_types = frozenset(read.unread_types)
+        self._state(unread_resource_types=frozenset(read.unread_types))
         self._log.info("Messaging: %d OCI stream pools.", len(read.records))
 
     def _add_network(self, results: List[Dict[str, Any]]) -> None:

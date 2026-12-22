@@ -32,7 +32,8 @@ def staged(flags: Any = ON, without: str = "") -> List[ResourceNode]:
     nodes = connector.resource_tree_from(connector.fetch_data())
     if flags is ON:
         unread, scopes = stated_unread(
-            connector.unread_resource_types, connector.unread_resource_types_by_root
+            connector.read_report().unread_resource_types,
+            connector.read_report().unread_resource_types_by_root,
         )
         stamp_messaging(nodes, "AWS", RULES, unread, scopes)
     return nodes

@@ -15,6 +15,7 @@ from ardoq_sync.connectors import (
     network_exposure,
 )
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.estate_reads import CapabilityReads, CloudEstateReads
 from ardoq_sync.connectors.managed_clusters import CONTROL_PLANE_FIELD, aws_control_plane
 from ardoq_sync.connectors.network_exposure_sources import (
     AWS_EXPOSURE_DETAIL_TYPES,
@@ -280,7 +281,7 @@ def instance_runs_as(resource: Mapping[str, Any]) -> str:
     return aws_iam_identity.runs_as(INSTANCE_RESOURCE_TYPE, held) or NOT_REPORTED
 
 
-class AWSConnector(SourceConnector, FindingsReader):
+class AWSConnector(CloudEstateReads, CapabilityReads, FindingsReader):
     """Connector for AWS resources via the Cloud Control API."""
 
     # Bounds each type's listing against a paginator that never ends.
@@ -470,7 +471,7 @@ class AWSConnector(SourceConnector, FindingsReader):
         listed every type with none."""
         primary = self.region or "global"
         by_root: Dict[str, FrozenSet[str]] = (
-            dict(self.unread_resource_types_by_root) if self.network_on() else {}
+            dict(self.read_report().unread_resource_types_by_root) if self.network_on() else {}
         )
         for region in dict.fromkeys((primary, *self._additional_clients)):
             root = f"aws-{region}"
@@ -478,7 +479,7 @@ class AWSConnector(SourceConnector, FindingsReader):
                 kind for kind, regions in self._messaging_unread.items() if region in regions
             )
             by_root[root] = by_root.get(root, frozenset[str]()) | unread
-        self.unread_resource_types_by_root = by_root
+        self._state(unread_resource_types_by_root=by_root)
 
     def _add_network(self, results: List[Dict[str, Any]]) -> None:
         """Adds each region's network to ``results`` (ADR 0060). What is not of
@@ -511,10 +512,12 @@ class AWSConnector(SourceConnector, FindingsReader):
         # region says nothing of what another region listed whole. Every
         # region read is named, one listed whole with no type, so the run
         # keeps the record of the Bronze copy that a later gap is judged by.
-        self.unread_resource_types_by_root = {
-            f"aws-{region}": frozenset(type_name.replace("::", "-") for type_name in gaps.types)
-            for region, gaps in self._network_gaps.items()
-        }
+        self._state(
+            unread_resource_types_by_root={
+                f"aws-{region}": frozenset(type_name.replace("::", "-") for type_name in gaps.types)
+                for region, gaps in self._network_gaps.items()
+            },
+        )
 
     @staticmethod
     def _listed(item: Mapping[str, Any]) -> Optional[Tuple[str, str]]:

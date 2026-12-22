@@ -1,0 +1,173 @@
+"""What a connector tells the sync beside its records and its tree (ADR 0066).
+
+``ReadReport`` is what a read found and could not read. Every connector has
+one, ``SourceConnector.read_report()``; the sync reads nothing else of a
+connector to decide what Ardoq keeps. A report says nothing by default: a
+connector that names no kind as unread has read its source whole, and what its
+tree lacks is gone. So a connector that could not list a kind MUST name it, and
+a field that is misspelled is refused when the report is built, by the type
+checkers and by Python, and never read as empty.
+
+The protocols below are what single sources offer and one collaborator of the
+sync asks for. That collaborator checks for the protocol with ``isinstance``;
+no other code reads the members.
+"""
+
+from dataclasses import dataclass, field
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Collection,
+    Dict,
+    FrozenSet,
+    Mapping,
+    Optional,
+    Protocol,
+    Tuple,
+    TypedDict,
+    runtime_checkable,
+)
+
+from ardoq_sync.setting_parsers import ReferenceType
+
+if TYPE_CHECKING:
+    from ardoq_sync.models import CarriedFacet
+
+
+def _no_texts() -> Mapping[str, str]:
+    return {}
+
+
+def _no_kinds_by_root() -> Mapping[str, FrozenSet[str]]:
+    return {}
+
+
+@dataclass(frozen=True)
+class ReadReport:
+    """What a connector's latest read found and could not read.
+
+    unread_resource_types: the resource types the latest tree could not read
+    (a listing the reader was refused). A component of one of them that the
+    tree lacks is not gone: it is neither marked as an orphan nor deleted.
+
+    unread_causes: by resource type named above, why it was not read where
+    that is not the source's own listing of it: a clause naming what was not
+    read, for the line its components are marked with and the run's summary.
+
+    untyped_resources: how many resources the latest tree read that the source
+    named no type for. With any, the type of what the tree lacks cannot be
+    told, so the run takes every type the source holds anywhere for unread,
+    and nothing of the source is marked, deleted or removed
+    (sync/manager_tree_gaps.py).
+
+    case_insensitive_types: whether the source names a resource type in no set
+    case, so that two types that differ in case alone are one type wherever a
+    type it could not list is matched (sync/unread_kinds.py). For any other,
+    two.
+
+    optional_resource_types: the resource types whose listing is optional: the
+    run keeps the last whole read of each, and carries it into the tree,
+    marked as not read, while the listing stays refused (sync/unread_kinds.py).
+
+    unread_resource_types_by_root: the same as ``unread_resource_types`` for a
+    source that reads several trees: by the id of a tree's root node, the
+    resource types it could not read under that root. A type named here is
+    unread under those roots alone; one named in ``unread_resource_types`` is
+    unread everywhere. A source that names any root, one read whole with no
+    type included, has the run keep a record of its Bronze copy
+    (sync/manager_tree_gaps.py).
+
+    owned_reference_types: the reference types this source owns between
+    components of its own tree, and which the latest tree stated whole: after
+    a push, a reference of one of them that the sync wrote between two
+    components the tree states, which two whole reads in a row do not state,
+    is deleted (sync/tree_references.py). Named only for a read with no gap
+    that could hide such a reference; none by default, so nothing is deleted.
+    The setting that holds such a type is named in that module.
+
+    carried_facets: the parts of listed components that may go unread and are
+    then shown as last read (sync/carried_facets.py).
+
+    former_names: by node ID, the name an earlier release gave a node of the
+    latest tree where it differs from the one it gives it now, so the
+    component is renamed in place (sync/cut_name_rename.py).
+    """
+
+    unread_resource_types: FrozenSet[str] = frozenset()
+    unread_causes: Mapping[str, str] = field(default_factory=_no_texts)
+    untyped_resources: int = 0
+    case_insensitive_types: bool = False
+    optional_resource_types: FrozenSet[str] = frozenset()
+    unread_resource_types_by_root: Mapping[str, FrozenSet[str]] = field(
+        default_factory=_no_kinds_by_root
+    )
+    owned_reference_types: Tuple[ReferenceType, ...] = ()
+    carried_facets: Tuple["CarriedFacet", ...] = ()
+    former_names: Mapping[str, str] = field(default_factory=_no_texts)
+
+
+class StatedFields(TypedDict, total=False):
+    """The fields of a ``ReadReport`` a connector states in one statement
+    (``SourceConnector._state``): any of them, each of the type the report
+    holds it with. A name that is no field fails the type check."""
+
+    unread_resource_types: FrozenSet[str]
+    unread_causes: Mapping[str, str]
+    untyped_resources: int
+    case_insensitive_types: bool
+    optional_resource_types: FrozenSet[str]
+    unread_resource_types_by_root: Mapping[str, FrozenSet[str]]
+    owned_reference_types: Tuple[ReferenceType, ...]
+    carried_facets: Tuple["CarriedFacet", ...]
+    former_names: Mapping[str, str]
+
+
+@runtime_checkable
+class ReadsCosts(Protocol):
+    """A source that reads TBM cost rows beside its records (ADR 0023), for
+    ``ardoq_sync.sync.canonical_handoff``."""
+
+    # The cost rows of the latest read: a list, or the file the sync moved them to.
+    last_finops_records: Collection[Dict[str, Optional[str]]]
+    # Whether the latest read asked for cost rows, so that none is an answer.
+    finops_read: bool
+
+
+@runtime_checkable
+class ReadsDesigns(Protocol):
+    """The source of the architects' designs (ADR 0065), for
+    ``ardoq_sync.sync.design_workspace``."""
+
+    # How many kit documents the latest read left out.
+    design_kits_skipped: int
+
+    @property
+    def design_workspace(self) -> bool:
+        """Whether the connector was built to read the designs."""
+        ...
+
+
+@runtime_checkable
+class StatesPolicy(Protocol):
+    """A source that evaluates architecture policies as it reads, for
+    ``ardoq_sync.sync.run_records``."""
+
+    last_policy_report: Any
+    last_risk_summary: Any
+    last_risk_violations: Any
+
+
+@runtime_checkable
+class BindsRuntime(Protocol):
+    """A source whose elements carry a runtime binding beside the tree, by
+    node ID, for ``ardoq_sync.sync.run_records``."""
+
+    last_canonical_bindings: Any
+
+
+@runtime_checkable
+class NamesUnloadedInputs(Protocol):
+    """A source that says what it was asked for and did not load, for the
+    scorecards (ADR 0050)."""
+
+    def unloaded_inputs(self) -> Tuple[str, ...]: ...

@@ -560,7 +560,8 @@ class LucidchartConnector(SourceConnector):
         # By node ID, the name a release that cut inside a word pushed the node
         # as, where it differs from the one the last tree built gives it: the
         # run renames such a component in place (``sync/cut_name_rename.py``).
-        self.names_before_word_cuts: Dict[str, str] = {}
+        # The report holds this mapping itself, filled while a tree is built.
+        self._former_names: Dict[str, str] = {}
 
     @property
     def design_workspace(self) -> bool:
@@ -801,7 +802,8 @@ class LucidchartConnector(SourceConnector):
         if self._last_pages is None:
             data = self.fetch_data()
         pages_by_document, self._last_pages = self._last_pages or {}, None
-        self.names_before_word_cuts = {}
+        self._former_names = {}
+        self._state(former_names=self._former_names)
         nodes: List[ResourceNode] = []
         for record in sorted(
             (r for r in data if isinstance(r.get("id"), str) and r["id"] in pages_by_document),
@@ -955,4 +957,4 @@ class LucidchartConnector(SourceConnector):
         """Notes the name a release that cut inside a word pushed ``node`` as,
         where it differs from ``name``, the one it is pushed as now."""
         if former != name:
-            self.names_before_word_cuts[node] = former
+            self._former_names[node] = former

@@ -221,7 +221,7 @@ def gcp_messaging() -> List[ResourceNode]:
     )
     connector = GCPConnector(client, "proj", flags=messaging.ON)
     nodes = connector.resource_tree_from(connector.fetch_data())
-    stamp_messaging(nodes, "GCP", messaging.RULES, connector.unread_resource_types)
+    stamp_messaging(nodes, "GCP", messaging.RULES, connector.read_report().unread_resource_types)
     return nodes
 
 
@@ -259,7 +259,7 @@ def oci_messaging() -> List[ResourceNode]:
     search.search_resources.return_value.data.items.extend(oci_notifications())
     with patch("ardoq_sync.connectors.oci.StructuredSearchDetails", MagicMock()):
         nodes = connector.resource_tree_from(connector.fetch_data())
-    stamp_messaging(nodes, "OCI", messaging.RULES, connector.unread_resource_types)
+    stamp_messaging(nodes, "OCI", messaging.RULES, connector.read_report().unread_resource_types)
     return nodes
 
 

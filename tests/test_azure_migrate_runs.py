@@ -14,6 +14,7 @@ real tree stage, client and aligner against the fake Ardoq (ADR 0064).
 import copy
 import json
 import logging
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple, Union
 from unittest.mock import MagicMock, patch
@@ -260,7 +261,7 @@ class DependencyRuns(ExportRuns):
 
     def test_a_dependency_no_export_lists_goes_after_two_whole_reads(self) -> None:
         source = self.day(0, WEB_TO_DB, APP_TO_DB, WEB_OUT)
-        self.assertEqual(source.owned_reference_types, (DEPENDS_ON,))
+        self.assertEqual(source.read_report().owned_reference_types, (DEPENDS_ON,))
         self.assertEqual(self.references(), [("app-01", "db-01"), ("web-01", "db-01")])
         self.assertEqual(self.described(), [owned_description(DEPENDS_ON, SOURCE)] * 2)
         # The first whole read without web-01's call: it stays and says so.
@@ -300,7 +301,7 @@ class DependencyRuns(ExportRuns):
         self.day(0, WEB_TO_DB, APP_TO_DB)
         for day in (1, 2, 3):
             source = self.day(day, refused=True)
-            self.assertEqual(source.owned_reference_types, ())
+            self.assertEqual(source.read_report().owned_reference_types, ())
             self.assertEqual(self.references(), [("app-01", "db-01"), ("web-01", "db-01")])
             self.assertFalse([text for text in self.described() if "Not stated" in text])
 
@@ -312,7 +313,7 @@ class DependencyRuns(ExportRuns):
             with patch.object(dependencies, "parse_export", return_value=told):
                 source = self.run_once(self.exported(APP_TO_DB), day)
             self.assertIn("1 rows of an Azure Migrate export", self.logged)
-            self.assertEqual(source.owned_reference_types, ())
+            self.assertEqual(source.read_report().owned_reference_types, ())
             self.assertIn(("web-01", "db-01"), self.references())
             self.assertFalse([text for text in self.described() if "Not stated" in text])
 
@@ -352,7 +353,7 @@ class DependencyRuns(ExportRuns):
         # which says nothing of whether they have ended.
         for day in (1, 2, 3):
             source = self.day(day, WEB_TO_DB, routes=servers(app_analysis="Disabled"))
-            self.assertEqual(source.owned_reference_types, (DEPENDS_ON,))
+            self.assertEqual(source.read_report().owned_reference_types, (DEPENDS_ON,))
             self.assertEqual(self.references(), [("app-01", "db-01"), ("web-01", "db-01")])
             self.assertFalse([text for text in self.described() if "Not stated" in text])
 
@@ -364,7 +365,7 @@ class DependencyRuns(ExportRuns):
         for day in (1, 2, 3):
             source = self.day(day, WEB_TO_DB_ADDRESS, routes=servers(app_address="10.0.0.9"))
             self.assertFalse(source.last_dependencies.whole)
-            self.assertEqual(source.owned_reference_types, ())
+            self.assertEqual(source.read_report().owned_reference_types, ())
             self.assertIn(("web-01", "db-01"), self.references())
             self.assertFalse([text for text in self.described() if "Not stated" in text])
 
@@ -372,15 +373,18 @@ class DependencyRuns(ExportRuns):
         # What an earlier read of the same source allowed does not stand for
         # a read whose export was refused.
         source = self.exported(refused=True)
-        source.owned_reference_types = (DEPENDS_ON,)
-        source.unread_resource_types_by_root = {UNREAD_ELSEWHERE: frozenset({"VMwareHost"})}
+        source._report = replace(source._report, owned_reference_types=(DEPENDS_ON,))
+        source._report = replace(
+            source._report,
+            unread_resource_types_by_root={UNREAD_ELSEWHERE: frozenset({"VMwareHost"})},
+        )
         self.run_once(source, 0)
-        self.assertEqual(source.owned_reference_types, ())
-        self.assertEqual(source.unread_resource_types_by_root, {})
+        self.assertEqual(source.read_report().owned_reference_types, ())
+        self.assertEqual(source.read_report().unread_resource_types_by_root, {})
 
     def test_without_the_dependencies_flag_nothing_is_owned(self) -> None:
         source = self.run_once(migrate_only(FakeArm(servers())), 0)
-        self.assertEqual(source.owned_reference_types, ())
+        self.assertEqual(source.read_report().owned_reference_types, ())
         self.assertEqual(self.references(), [])
 
 
@@ -453,7 +457,7 @@ class OtherVCentersRuns(Runs):
         source = self.day(1, "web", refused=refused)
         self.assertEqual(self.marked(), {"app"})
         self.assertEqual(self.marked() & self.other_vcenter(), set())
-        self.assertNotIn("VMwareVirtualMachine", source.unread_resource_types)
+        self.assertNotIn("VMwareVirtualMachine", source.read_report().unread_resource_types)
         bronze = {
             str(r["name"]): r.get("extra_fields", {}).get("not_read_since")
             for r in self.memory.bronze[f"{SOURCE}_tree"]
@@ -604,7 +608,7 @@ class CallsNoExportJudges(ExportRuns):
                 for day in (1, 2, 3):
                     source = self.run_once(self.beside_vcenter(later, WEB_TO_DB), day)
                     self.assertTrue(source.last_dependencies.whole, day)
-                    self.assertEqual(source.owned_reference_types, (DEPENDS_ON,))
+                    self.assertEqual(source.read_report().owned_reference_types, (DEPENDS_ON,))
                     self.assertEqual(self.references(), [("web", "db")], day)
                     self.assertEqual(self.unstated(), [], day)
                     self.assertEqual(source.last_dependencies.unnamed, {UUID_202})
@@ -732,7 +736,7 @@ class CallsNoExportJudges(ExportRuns):
         ]
         for day, (routes, rows) in enumerate(plan):
             source = self.day(day, *rows, routes=routes)
-            self.assertEqual(source.owned_reference_types, (DEPENDS_ON,))
+            self.assertEqual(source.read_report().owned_reference_types, (DEPENDS_ON,))
         self.assertEqual(self.references(), [("web-01", "app-01"), ("web-01", "db-01")])
         self.assertEqual(self.unstated(), [])
 

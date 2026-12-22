@@ -22,6 +22,7 @@ these runs does, and say so with the change.
 import hashlib
 import json
 import os
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -158,8 +159,11 @@ def identity_runs() -> List[Facets]:
         optional: Sequence[str] = (POLICY,),
     ) -> None:
         stub = TreeStub(tree, IDENTITY, workspace=stage.workspace)
-        stub.optional_resource_types = frozenset(optional)
-        stub.unread_resource_types = frozenset(unread)
+        stub._report = replace(
+            stub._report,
+            optional_resource_types=frozenset(optional),
+            unread_resource_types=frozenset(unread),
+        )
         found.append(stage.run(stub, day, lambda: None))
 
     def few(node: ResourceNode) -> bool:

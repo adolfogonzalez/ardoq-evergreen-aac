@@ -3,7 +3,7 @@ of them a tree that was read whole no longer states.
 
 A model tree's references are upserted, so one that stops holding (a peering
 that ended) would stay in Ardoq for ever. A source may name reference types as
-its own (``SourceConnector.owned_reference_types``); after its tree is pushed,
+its own (``ReadReport.owned_reference_types``); after its tree is pushed,
 a reference of one of those types between two of its components that the tree
 does not state is removed. Everything here errs towards leaving a reference:
 

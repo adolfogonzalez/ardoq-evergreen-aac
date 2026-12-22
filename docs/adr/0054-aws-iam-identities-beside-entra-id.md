@@ -477,3 +477,12 @@ not show a person's name in an architecture tool at all.
   source: an estate cannot hide the people of one cloud and show those of
   another. Changing it renames the components of IAM users in place, by the
   key in their descriptions; nothing is deleted.
+
+## Note, 2026-12-22: what was not read is a field of the read report
+
+This record names `SourceConnector.unread_resource_types`, an attribute a
+connector set on itself. Since ADR 0066 it is the `unread_resource_types`
+field of the `ReadReport` a connector states through `_state` and the run
+reads from `read_report()` (`src/ardoq_sync/connectors/contract.py`). What
+the field means, and what the run does with a kind it names, is as this
+record says.

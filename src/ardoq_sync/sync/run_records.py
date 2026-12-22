@@ -7,6 +7,7 @@ from dataclasses import asdict
 from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.contract import BindsRuntime, StatesPolicy
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.sync.mapper import ArdoqModelMapper
 from ardoq_sync.sync.node_quality import SourceQuality
@@ -17,7 +18,7 @@ def canonical_records(connector: SourceConnector, nodes: Sequence[ResourceNode])
     """The tree's nodes as records for the canonical model. An architecture
     element also carries its runtime binding and declared links, which its
     connector keeps beside the tree, so the match rules can join it."""
-    found: Any = getattr(connector, "last_canonical_bindings", None)
+    found: Any = connector.last_canonical_bindings if isinstance(connector, BindsRuntime) else None
     bindings: Mapping[str, Any] = found if is_json_object(found) else {}
     records: List[Any] = []
     for node in nodes:
@@ -59,14 +60,16 @@ def score_nodes(source: str, nodes: Sequence[ResourceNode]) -> SourceQuality:
 
 def policy_evidence(connector: SourceConnector, run_id: Optional[str]) -> Optional[Dict[str, Any]]:
     """An architecture source's policy results, or None when it evaluated none."""
-    report = getattr(connector, "last_policy_report", None)
+    if not isinstance(connector, StatesPolicy):
+        return None
+    report = connector.last_policy_report
     if report is None:
         return None
     content: Dict[str, Any] = {"runId": run_id, **report.to_dict()}
-    risk_summary = getattr(connector, "last_risk_summary", None)
+    risk_summary = connector.last_risk_summary
     if is_json_object(risk_summary):
         content["riskPolicy"] = risk_summary
-    risk_violations = getattr(connector, "last_risk_violations", None)
+    risk_violations = connector.last_risk_violations
     if is_json_array(risk_violations):
         # Recorded, not enforced, at sync time; the pull-request gate fails on them.
         content["riskPolicyViolations"] = risk_violations

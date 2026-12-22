@@ -34,7 +34,7 @@ from ardoq_sync.architecture.policy_engine import evaluate as evaluate_policies
 from ardoq_sync.architecture.policy_engine import pattern_library
 from ardoq_sync.architecture.risk import Risk
 from ardoq_sync.config import Config
-from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.estate_reads import PlacementReads
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import (
     PATTERN_BUILDING_BLOCK_TYPE,
@@ -84,7 +84,7 @@ class PatternAssignment(NamedTuple):
     rto_minutes: Optional[int] = None
 
 
-class ArchitectureAsCodeConnector(SourceConnector):
+class ArchitectureAsCodeConnector(PlacementReads):
     """Loads a checked-in JSON or YAML manifest, a modular C4 architecture
     repository or a FINOS CALM source as a ResourceNode graph."""
 

@@ -108,11 +108,7 @@ class Read(TreeStub):
 
     def __init__(self, source: VMwareConnector) -> None:
         super().__init__(list(tree(source).values()), SOURCE, workspace="ws-vmware")
-        self.carried_facets = source.carried_facets
-        self.optional_resource_types = source.optional_resource_types
-        self.unread_resource_types = source.unread_resource_types
-        self.unread_resource_types_by_root = source.unread_resource_types_by_root
-        self.owned_reference_types = source.owned_reference_types
+        self._report = source.read_report()
 
 
 class TestWithTheFlagOff(MigrateTestCase):
@@ -128,9 +124,9 @@ class TestWithTheFlagOff(MigrateTestCase):
         self.assertEqual(of_type(nodes, MACHINE), ["vmware-vm-vm-101"])
         self.assertEqual(nodes["vmware-vm-vm-101"].extra_fields["vmware_id"], "vm-101")
         # Nor does it ask the run to keep or to carry anything.
-        self.assertEqual(source.carried_facets, ())
-        self.assertEqual(source.optional_resource_types, frozenset())
-        self.assertEqual(source.unread_resource_types, frozenset())
+        self.assertEqual(source.read_report().carried_facets, ())
+        self.assertEqual(source.read_report().optional_resource_types, frozenset())
+        self.assertEqual(source.read_report().unread_resource_types, frozenset())
         for node in nodes.values():
             self.assertFalse([name for name in node.extra_fields if name.startswith("vmware_dep")])
             self.assertNotIn(names.DISCOVERY_SOURCE_FIELD, node.extra_fields)
@@ -279,14 +275,14 @@ class TestAListingThatWasNotRead(RunnerCase):
     def test_a_whole_read_names_nothing_unread_and_says_what_may_be(self) -> None:
         alone = migrate_only(FakeArm())
         tree(alone)
-        self.assertEqual(alone.unread_resource_types, frozenset())
-        self.assertEqual(alone.optional_resource_types, WORKLOADS | {DATASTORE})
+        self.assertEqual(alone.read_report().unread_resource_types, frozenset())
+        self.assertEqual(alone.read_report().optional_resource_types, WORKLOADS | {DATASTORE})
         # Beside vCenter only the kinds Azure Migrate alone reads: a kind
         # vCenter reads too is judged by what vCenter read.
         beside = both(FakeArm())
-        self.assertEqual(beside.optional_resource_types, WORKLOADS)
+        self.assertEqual(beside.read_report().optional_resource_types, WORKLOADS)
         tree(beside)
-        self.assertEqual(beside.unread_resource_types, frozenset())
+        self.assertEqual(beside.read_report().unread_resource_types, frozenset())
 
     def test_refused_workloads_are_kept_as_last_read(self) -> None:
         whole, _, _ = self.run_read(migrate_only(FakeArm()))
@@ -296,14 +292,46 @@ class TestAListingThatWasNotRead(RunnerCase):
         nodes, source, logged = self.run_read(
             migrate_only(self.refused(f"{PROVIDER}/masterSites")), day=2
         )
-        self.assertEqual(source.unread_resource_types, WORKLOADS)
+        self.assertEqual(source.read_report().unread_resource_types, WORKLOADS)
         self.assert_carried(nodes, workloads)
         self.assertEqual(sorted(nodes), sorted(whole))
         self.assertIn("could not be listed", logged)
         # Read again, each is its own read once more.
         again, source, _ = self.run_read(migrate_only(FakeArm()), day=3)
-        self.assertEqual(source.unread_resource_types, frozenset())
+        self.assertEqual(source.read_report().unread_resource_types, frozenset())
         self.assert_carried(again, [])
+
+    def test_a_read_that_fails_leaves_nothing_of_the_read_before_it_in_the_report(self) -> None:
+        """The report is of the latest read. One that failed read no kind, and
+        says nothing the read before it said: not what that one could not
+        list, and not the reference type it stated whole."""
+        arm = self.refused(f"{PROVIDER}/masterSites")
+        source = migrate_only(arm)
+        tree(source)
+        self.assertEqual(source.read_report().unread_resource_types, WORKLOADS)
+        arm.routes[f"{SITE}/vcenters"] = 403
+        with self.assertLogs(level="ERROR"), self.assertRaises(APIError):
+            tree(source)
+        report = source.read_report()
+        self.assertEqual(report.unread_resource_types, frozenset())
+        self.assertEqual(report.unread_resource_types_by_root, {})
+        self.assertEqual(report.owned_reference_types, ())
+        self.assertEqual(report.optional_resource_types, WORKLOADS | {DATASTORE})
+
+    def test_beside_vcenter_a_read_that_fails_names_no_root_the_read_before_it_named(
+        self,
+    ) -> None:
+        source = both(self.refused(f"{SITE}/vcenters"))
+        with self.assertLogs("ardoq_sync.connectors.vmware.VMwareConnector", "WARNING"):
+            tree(source)
+        self.assertIn(UNREAD_ELSEWHERE, source.read_report().unread_resource_types_by_root)
+        reader = source._migrate
+        assert reader is not None
+        with patch.object(reader, "read", side_effect=RuntimeError("stopped")):
+            with self.assertRaises(RuntimeError):
+                tree(source)
+        self.assertEqual(source.read_report().unread_resource_types_by_root, {})
+        self.assertEqual(source.read_report().unread_resource_types, frozenset())
 
     def test_each_listing_names_the_kinds_it_would_have_filled(self) -> None:
         cases: Sequence[Tuple[str, frozenset[str]]] = (
@@ -322,7 +350,7 @@ class TestAListingThatWasNotRead(RunnerCase):
                 runner.RunnerCase.setUp(self)
                 whole, _, _ = self.run_read(migrate_only(FakeArm()))
                 nodes, source, _ = self.run_read(migrate_only(self.refused(path)), day=2)
-                self.assertEqual(source.unread_resource_types, unread)
+                self.assertEqual(source.read_report().unread_resource_types, unread)
                 self.assertEqual(sorted(nodes), sorted(whole))
                 kept = [key for kind in sorted(unread) for key in of_type(whole, kind)]
                 self.assert_carried(nodes, kept)
@@ -343,7 +371,9 @@ class TestAListingThatWasNotRead(RunnerCase):
         self.assertEqual(len(databases), 3)
         with patch.object(shaping, "MAX_DATABASES_PER_INSTANCE", 2):
             nodes, source, _ = self.run_read(migrate_only(FakeArm(routes)), day=2)
-        self.assertEqual(source.unread_resource_types, frozenset({names.SQL_DATABASE_TYPE}))
+        self.assertEqual(
+            source.read_report().unread_resource_types, frozenset({names.SQL_DATABASE_TYPE})
+        )
         self.assertEqual(of_type(nodes, names.SQL_DATABASE_TYPE), databases)
         carried = [key for key in databases if NOT_READ_SINCE_FIELD in nodes[key].extra_fields]
         self.assertEqual(len(carried), 1)
@@ -361,17 +391,17 @@ class TestAListingThatWasNotRead(RunnerCase):
         self.assertEqual(
             sorted(nodes), sorted(tree(connector(http_session(), by_instance_uuid=True)))
         )
-        self.assertEqual(beside.unread_resource_types, WORKLOADS)
+        self.assertEqual(beside.read_report().unread_resource_types, WORKLOADS)
 
     def test_beside_vcenter_refused_hosts_hold_datastores_of_other_vcenters_alone(self) -> None:
         beside = self.beside(self.refused(f"{SITE}/hosts", routes=self.other_vcenter()))
         nodes = tree(beside)
         # No kind is unread everywhere: vCenter read its own datastores.
-        self.assertEqual(beside.unread_resource_types, frozenset())
+        self.assertEqual(beside.read_report().unread_resource_types, frozenset())
         own, other = root_of(nodes, VM_101), root_of(nodes, VM_202)
         self.assertNotEqual(own, other)
         self.assertEqual(
-            beside.unread_resource_types_by_root,
+            beside.read_report().unread_resource_types_by_root,
             {
                 own: frozenset(),
                 other: frozenset({DATASTORE}),
@@ -382,7 +412,8 @@ class TestAListingThatWasNotRead(RunnerCase):
         whole = self.beside(FakeArm(self.other_vcenter()))
         tree(whole)
         self.assertEqual(
-            whole.unread_resource_types_by_root, {own: frozenset(), other: frozenset()}
+            whole.read_report().unread_resource_types_by_root,
+            {own: frozenset(), other: frozenset()},
         )
 
     def other_vcenter(self) -> Dict[str, Any]:
@@ -413,8 +444,8 @@ class TestAListingThatWasNotRead(RunnerCase):
         with self.assertLogs("ardoq_sync.connectors.vmware.VMwareConnector", "WARNING"):
             nodes, source, _ = self.run_read(failed, day=2)
         # Unread are the kinds only Azure Migrate reads, and no kind of vCenter's.
-        self.assertEqual(source.unread_resource_types, WORKLOADS)
-        self.assertEqual(source.optional_resource_types, WORKLOADS)
+        self.assertEqual(source.read_report().unread_resource_types, WORKLOADS)
+        self.assertEqual(source.read_report().optional_resource_types, WORKLOADS)
         # The workload on vCenter's own machine is shown as last read.
         self.assert_carried(nodes, [web_app])
         # vCenter's own tree is this run's read of it.
@@ -433,7 +464,7 @@ class TestAListingThatWasNotRead(RunnerCase):
         failed = self.beside(self.refused(f"{PROVIDER}/vmwareSites", routes=self.other_vcenter()))
         with self.assertLogs("ardoq_sync.connectors.vmware.VMwareConnector", "WARNING"):
             _, source, _ = self.run_read(failed, day=2)
-        self.assertNotIn(MACHINE, source.unread_resource_types)
+        self.assertNotIn(MACHINE, source.read_report().unread_resource_types)
         shared = frozenset(
             {
                 MACHINE,
@@ -445,7 +476,7 @@ class TestAListingThatWasNotRead(RunnerCase):
             }
         )
         self.assertEqual(
-            source.unread_resource_types_by_root,
+            source.read_report().unread_resource_types_by_root,
             {own: frozenset(), UNREAD_ELSEWHERE: shared},
         )
         # Not drawn this run, the other vCenter's machine stays in Bronze,
@@ -598,6 +629,19 @@ class TestTheRunsOwnMarker(RunnerCase):
         (node,) = [n for n in source.resource_tree_from(records) if n.resource_type == MACHINE]
         self.assertIs(node.extra_fields[names.DEPENDENCIES_UNREAD_FIELD], True)
         self.assertEqual(node.extra_fields[names.DEPENDENCY_STATUS_FIELD], names.NOT_REPORTED)
+
+    def test_a_read_that_fails_owns_no_reference_type_the_read_before_it_owned(self) -> None:
+        """A reference of a type the report owns is deleted once two reads do
+        not state it: a read that failed stated none, and owns none."""
+        source = self.exporting([accepted()], csv_file(*ROWS))
+        tree(source)
+        self.assertEqual(len(source.read_report().owned_reference_types), 1)
+        reader = source._migrate
+        assert reader is not None
+        with patch.object(reader, "read", side_effect=APIError("refused")):
+            with self.assertRaises(APIError):
+                tree(source)
+        self.assertEqual(source.read_report().owned_reference_types, ())
 
     def test_a_read_says_whether_its_exports_were_whole(self) -> None:
         read = self.exporting([accepted()], csv_file(*ROWS))

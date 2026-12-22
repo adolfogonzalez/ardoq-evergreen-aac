@@ -1029,7 +1029,7 @@ class TestKubernetesSource(ConfigSandbox):
             [node.id for node in nodes.values() if node.resource_type == MANAGED_CLUSTER_TYPE],
             [f"{MANAGED_ID_PREFIX}1classic000000000000"],
         )
-        self.assertNotIn(MANAGED_CLUSTER_TYPE, reader.unread_resource_types)
+        self.assertNotIn(MANAGED_CLUSTER_TYPE, reader.read_report().unread_resource_types)
 
     def test_a_cluster_not_read_here_stands_alone(self) -> None:
         nodes, _ = self.tree(RedHat(classic()))
@@ -1131,7 +1131,7 @@ class TestKubernetesSource(ConfigSandbox):
             self.assertEqual(held["version"], "4.17.9")
             self.assertNotIn("rosa_state", held)
             # The listed-only clusters Ardoq holds are kept, not removed.
-            self.assertIn(MANAGED_CLUSTER_TYPE, reader.unread_resource_types)
+            self.assertIn(MANAGED_CLUSTER_TYPE, reader.read_report().unread_resource_types)
             # A configured cluster Ardoq holds is kept as well, where a reading
             # was asked for: none could leave a record behind without one.
             unread = frozenset(
@@ -1139,8 +1139,10 @@ class TestKubernetesSource(ConfigSandbox):
                 if manager is not None
                 else {MANAGED_CLUSTER_TYPE}
             )
-            self.assertEqual(reader.unread_resource_types, unread)
-            self.assertEqual(reader.unread_causes, dict.fromkeys(unread, MANAGER_NOT_READ))
+            self.assertEqual(reader.read_report().unread_resource_types, unread)
+            self.assertEqual(
+                reader.read_report().unread_causes, dict.fromkeys(unread, MANAGER_NOT_READ)
+            )
 
     def test_a_reading_names_only_what_it_could_not_read_itself(self) -> None:
         red_hat = RedHat(own_record())
@@ -1148,11 +1150,16 @@ class TestKubernetesSource(ConfigSandbox):
         red_hat.token = FakeResponse(401, {})
         with self.assertLogs("ardoq_sync", level="WARNING"):
             _, reader = self.tree(red_hat)
-        self.assertEqual(set(reader.unread_causes), {CLUSTER_TYPE, MANAGED_CLUSTER_TYPE})
+        self.assertEqual(
+            set(reader.read_report().unread_causes), {CLUSTER_TYPE, MANAGED_CLUSTER_TYPE}
+        )
         # The same source reads again, and Red Hat answers.
         red_hat.token = answered
         reader.fetch_resource_tree()
-        self.assertEqual((reader.unread_resource_types, reader.unread_causes), (frozenset(), {}))
+        self.assertEqual(
+            (reader.read_report().unread_resource_types, reader.read_report().unread_causes),
+            (frozenset(), {}),
+        )
 
     def test_a_reading_that_cannot_tell_a_record_says_so_once_with_a_count(self) -> None:
         self.entries = (entry(), entry(name="twin", server=OTHER_SERVER))
@@ -1180,12 +1187,15 @@ class TestKubernetesSource(ConfigSandbox):
             [node for node in nodes.values() if node.resource_type == MANAGED_CLUSTER_TYPE]
         )
         both = {CLUSTER_TYPE, MANAGED_CLUSTER_TYPE}
-        self.assertEqual(reader.unread_resource_types & both, both)
-        self.assertEqual(reader.unread_causes, dict.fromkeys(both, RECORD_UNTOLD))
+        self.assertEqual(reader.read_report().unread_resource_types & both, both)
+        self.assertEqual(reader.read_report().unread_causes, dict.fromkeys(both, RECORD_UNTOLD))
         # A reading that tells each cluster's record names nothing unread.
         self.entries = ()
         _, told = self.tree(RedHat(own_record()))
-        self.assertEqual((told.unread_resource_types, told.unread_causes), (frozenset(), {}))
+        self.assertEqual(
+            (told.read_report().unread_resource_types, told.read_report().unread_causes),
+            (frozenset(), {}),
+        )
 
     def test_a_cluster_that_claims_another_s_id_takes_neither_record_nor_component(self) -> None:
         # The cluster read states the ID of a cluster Red Hat lists elsewhere.
@@ -1209,7 +1219,7 @@ class TestKubernetesSource(ConfigSandbox):
             red_hat = RedHat(classic())
             nodes, reader = self.tree(red_hat, flags)
             self.assertEqual((red_hat.posts, red_hat.gets), ([], []))
-            self.assertNotIn(MANAGED_CLUSTER_TYPE, reader.unread_resource_types)
+            self.assertNotIn(MANAGED_CLUSTER_TYPE, reader.read_report().unread_resource_types)
             held: Any = nodes[ROOT].extra_fields.get(PLATFORM_FIELD, {})
             self.assertNotIn(CLUSTER_MANAGER_RECORD_LEAF, held)
 
@@ -1394,7 +1404,7 @@ class TestThroughTheAligner(ConfigSandbox):
         )
         self.addCleanup(reader.close)
         nodes = reader.fetch_resource_tree()
-        unread = kinds_of(reader.unread_resource_types)
+        unread = kinds_of(reader.read_report().unread_resource_types)
         self.days += days
         self.marks = ModelAligner(self.client).align_workspace(
             self.workspace,
@@ -1541,7 +1551,7 @@ class TestThroughTheAligner(ConfigSandbox):
         for days in (1, 40):
             with self.assertLogs("ardoq_sync", level="WARNING"):
                 reader = self.run_once(self.down(), *others, days=days)
-            self.assertIn(CLUSTER_TYPE, reader.unread_resource_types)
+            self.assertIn(CLUSTER_TYPE, reader.read_report().unread_resource_types)
             self.assertEqual(self.held()["shop"], shop)
         # Red Hat lists it again: the same component, under Red Hat's name.
         with self.assertLogs("ardoq_sync", level="WARNING"):
@@ -1583,7 +1593,7 @@ class TestThroughTheAligner(ConfigSandbox):
         with self.assertLogs("ardoq_sync", level="WARNING"):
             reader = self.run_once(RedHat(record), entry(), fake=refused)
         self.assertEqual(
-            reader.unread_resource_types & {CLUSTER_TYPE, MANAGED_CLUSTER_TYPE},
+            reader.read_report().unread_resource_types & {CLUSTER_TYPE, MANAGED_CLUSTER_TYPE},
             {CLUSTER_TYPE, MANAGED_CLUSTER_TYPE},
         )
         self.assertEqual(self.roots(), {"shop": shop})

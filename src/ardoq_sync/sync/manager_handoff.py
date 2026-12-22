@@ -326,7 +326,7 @@ class SyncHandoffPublisher:
 
     def _builds_tree(self, source: str) -> bool:
         connector = self.connector_for(source)
-        return connector is not None and callable(getattr(connector, "fetch_resource_tree", None))
+        return connector is not None and connector.reads_tree()
 
     def flat_catalog(self, source: str) -> bool:
         """Whether ``source``'s changes reach Ardoq as flat catalogue components: only a

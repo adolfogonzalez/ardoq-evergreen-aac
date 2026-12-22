@@ -70,6 +70,7 @@ from ardoq_sync.connectors import active_placement
 from ardoq_sync.connectors import kubernetes_openshift as openshift
 from ardoq_sync.connectors import openshift_cluster_manager as cluster_manager
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.estate_reads import PlacementReads
 from ardoq_sync.connectors.kubernetes_clusters import SETTING, Cluster, parse_clusters
 from ardoq_sync.connectors.kubernetes_nodes import cluster_fields
 from ardoq_sync.csdm import ACTIVE, STOPPED, UNKNOWN
@@ -375,7 +376,7 @@ class _Inherited:
     owner: str
 
 
-class KubernetesConnector(SourceConnector):
+class KubernetesConnector(PlacementReads):
     """Connector for the applications of one or more Kubernetes clusters."""
 
     def __init__(
@@ -921,8 +922,7 @@ class KubernetesConnector(SourceConnector):
             nodes.extend(self._managed_clusters(nodes))
         # What one cluster could not list is kept in Ardoq for every cluster:
         # the listing may hold what the workspace already shows.
-        self.unread_resource_types = self._unread
-        self.unread_causes = dict(self._causes)
+        self._state(unread_resource_types=self._unread, unread_causes=dict(self._causes))
         return nodes
 
 

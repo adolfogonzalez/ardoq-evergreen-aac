@@ -371,7 +371,7 @@ class Faceted(TreeStub):
 
     def __init__(self, nodes: List[ResourceNode]) -> None:
         super().__init__(nodes, "Estate", workspace="ws")
-        self.carried_facets = (FACET,)
+        self._report = dataclasses.replace(self._report, carried_facets=(FACET,))
 
 
 def rooted(nodes: List[ResourceNode]) -> List[ResourceNode]:
@@ -402,7 +402,9 @@ class Estate(TreeStub):
 
     def __init__(self, source: VMwareConnector) -> None:
         super().__init__(list(tree(source).values()), "VMware", workspace="ws-vmware")
-        self.carried_facets = source.carried_facets
+        self._report = dataclasses.replace(
+            self._report, carried_facets=source.read_report().carried_facets
+        )
 
 
 class TestAnExportThatWasNotRead(RunnerCase, MigrateTestCase):
@@ -500,12 +502,14 @@ class TestAnExportThatWasNotRead(RunnerCase, MigrateTestCase):
         self.assertNotIn("shown as last read", logged)
 
     def test_the_connector_names_the_facet_only_when_it_exports(self) -> None:
-        self.assertEqual(VMwareConnector(MagicMock(), "https://vc.example.com").carried_facets, ())
+        self.assertEqual(
+            VMwareConnector(MagicMock(), "https://vc.example.com").read_report().carried_facets, ()
+        )
         arm = ExportArm([], [], three_machines())
         source = VMwareConnector(
             MagicMock(), "", flags=FakeFlags(), migrate=with_dependencies(arm, FakeStorage())
         )
-        (facet,) = source.carried_facets
+        (facet,) = source.read_report().carried_facets
         self.assertEqual(facet.resource_type, "VMwareVirtualMachine")
         self.assertEqual(facet.connection_prefix, "vmware-vm-")
         self.assertEqual(facet.since_field, names.DEPENDENCY_LAST_READ_FIELD)

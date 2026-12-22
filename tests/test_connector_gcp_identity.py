@@ -793,7 +793,7 @@ class TestAboveTheProject(IdentityCase):
         whole.policies[SCOPE].append(project_policy({"roles/viewer": [member(OUTSIDE)]}))
         read = self.connector(whole)
         names = sorted(node.name for node in read.fetch_resource_tree())
-        self.assertEqual(read.unread_resource_types, frozenset())
+        self.assertEqual(read.read_report().unread_resource_types, frozenset())
         refused = self.above()
         refused.policies[SCOPE].append(project_policy({"roles/viewer": [member(OUTSIDE)]}))
         refused.policies[FOLDER] = Refused(403)
@@ -805,7 +805,7 @@ class TestAboveTheProject(IdentityCase):
         # Only the account known by its role above the project is missing, and
         # its kind is named as unread, so the aligner keeps its component.
         self.assertEqual(sorted([*tree, BATCH]), names)
-        self.assertEqual(connector.unread_resource_types, {EXTERNAL_ACCOUNT_TYPE})
+        self.assertEqual(connector.read_report().unread_resource_types, {EXTERNAL_ACCOUNT_TYPE})
         for name, node in tree.items():
             if node.resource_type != EXTERNAL_ACCOUNT_TYPE:
                 self.assertIn(name, names)
@@ -1062,23 +1062,24 @@ class TestOwnership(IdentityCase):
         self.assertEqual([node.name for node in nodes][1:], [BATCH])
         # One that holds a role would have been shown as another project's.
         self.assertEqual(
-            connector.unread_resource_types, {ACCOUNT_TYPE, KEY_TYPE, EXTERNAL_ACCOUNT_TYPE}
+            connector.read_report().unread_resource_types,
+            {ACCOUNT_TYPE, KEY_TYPE, EXTERNAL_ACCOUNT_TYPE},
         )
         # The next read that is whole says so again.
         assets.resources[0] = account(APP)
         connector.fetch_resource_tree()
-        self.assertEqual(connector.unread_resource_types, frozenset())
+        self.assertEqual(connector.read_report().unread_resource_types, frozenset())
 
     def test_a_read_that_fails_names_nothing_as_unread(self) -> None:
         connector = self.connector(FakeAssets([account(APP, versioned_resources=[])], {SCOPE: []}))
         connector.fetch_resource_tree()
-        self.assertTrue(connector.unread_resource_types)
+        self.assertTrue(connector.read_report().unread_resource_types)
         connector.client = MagicMock(
             search_all_resources=MagicMock(side_effect=RuntimeError("down"))
         )
         with self.assertLogs(LOGGER, "ERROR"), self.assertRaises(APIError):
             connector.fetch_resource_tree()
-        self.assertEqual(connector.unread_resource_types, frozenset())
+        self.assertEqual(connector.read_report().unread_resource_types, frozenset())
 
 
 class TestWhatWasNotReadWhole(IdentityCase):
@@ -1135,7 +1136,7 @@ class TestWhatWasNotReadWhole(IdentityCase):
                 with self.assertLogs(LOGGER, "WARNING") as logs:
                     tree = {node.name: node for node in connector.fetch_resource_tree()}
                 self.assertIn("1 keys name no service account", "".join(logs.output))
-                self.assertEqual(connector.unread_resource_types, {KEY_TYPE})
+                self.assertEqual(connector.read_report().unread_resource_types, {KEY_TYPE})
                 self.assertNotIn("identity_credential_count", tree[APP].extra_fields)
                 self.assertEqual([n for n in tree if " key " in n], [])
 
@@ -1152,7 +1153,7 @@ class TestWhatWasNotReadWhole(IdentityCase):
         with self.assertLogs(LOGGER, "WARNING") as logs:
             tree = {node.name: node for node in connector.fetch_resource_tree()}
         self.assertIn("1 keys name no service account", "".join(logs.output))
-        self.assertEqual(connector.unread_resource_types, {KEY_TYPE})
+        self.assertEqual(connector.read_report().unread_resource_types, {KEY_TYPE})
         batch = tree[BATCH].extra_fields
         self.assertEqual(batch["identity_credential_status"], identity.NOT_REPORTED)
         self.assertEqual(batch["gcp_key_age_status"], identity.NOT_REPORTED)
@@ -1178,7 +1179,7 @@ class TestWhatWasNotReadWhole(IdentityCase):
             nodes = connector.fetch_resource_tree()
         self.assertIn("1 resources returned no document", "".join(logs.output))
         # An account of another project is a component here for what runs as it.
-        self.assertEqual(connector.unread_resource_types, {EXTERNAL_ACCOUNT_TYPE})
+        self.assertEqual(connector.read_report().unread_resource_types, {EXTERNAL_ACCOUNT_TYPE})
         tree = {node.name: node for node in nodes}
         self.assertIs(nodes[0].extra_fields[facts.RUNNERS_READ_FIELD], False)
         reader = tree[READER].extra_fields

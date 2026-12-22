@@ -14,6 +14,7 @@ from ardoq_sync.connectors import (
     network_exposure,
 )
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.estate_reads import CloudEstateReads
 from ardoq_sync.connectors.managed_clusters import (
     CONTROL_PLANE_FIELD,
     GCP_CLUSTER_TYPE,
@@ -91,7 +92,7 @@ DEPTH_LOCATION = 1
 DEPTH_ASSET = 2
 
 
-class GCPConnector(SourceConnector, FindingsReader):
+class GCPConnector(CloudEstateReads, FindingsReader):
     """Connector for GCP resources via Cloud Asset Inventory."""
 
     # Bounds the search, which pages itself, against a project or a server that

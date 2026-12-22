@@ -60,6 +60,7 @@ from ardoq_sync.architecture.scorecard_fields import (
 )
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.estate_reads import CapabilityReads
 from ardoq_sync.csdm import BUSINESS_APPLICATION_TYPE
 from ardoq_sync.default_registries import UNSETTLED_POSTURE_FIELDS
 from ardoq_sync.engine_settings import EngineSettings
@@ -253,7 +254,7 @@ def unsettled_inputs(
     return sorted(found)
 
 
-class ArchitectureScorecardConnector(SourceConnector):
+class ArchitectureScorecardConnector(CapabilityReads):
     """Builds the scorecard tree from the trees one run pushed."""
 
     def __init__(

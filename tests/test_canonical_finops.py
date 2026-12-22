@@ -276,7 +276,7 @@ class TestStaging(unittest.TestCase):
         connector = CostStub("ServiceNow", [cost()])
         mgr = bare_manager([connector])
         mgr.state.extracted_records["ServiceNow"] = [{"id": "a"}]
-        mgr.trees._resource_tree(connector, lambda: [])
+        mgr.trees._resource_tree(connector)
         kept = connector.last_finops_records
         self.assertIsInstance(kept, SpilledRecords)
         mgr._release_run_data()
@@ -304,6 +304,7 @@ class CostStub(StubConnector):
     def __init__(self, name: str, rows: List[Dict[str, Optional[str]]]) -> None:
         super().__init__(name)
         self.last_finops_records: Collection[Dict[str, Optional[str]]] = rows
+        self.finops_read = False
 
     def resource_tree_from(self, data: List[Dict[str, Any]]) -> Optional[List[ResourceNode]]:
         return []

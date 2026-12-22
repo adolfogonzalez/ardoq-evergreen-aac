@@ -885,7 +885,7 @@ class TestAzureConnector(ConfigSandbox):
         # What Resource Graph listed and the tree cannot hold is not gone, in
         # the case it was listed in and in the case the read's nodes give it.
         self.assertEqual(
-            self.connector.unread_resource_types,
+            self.connector.read_report().unread_resource_types,
             {
                 "Microsoft.Compute/Disks",
                 "microsoft.compute/disks",
@@ -901,10 +901,10 @@ class TestAzureConnector(ConfigSandbox):
             ],
         )
         # A type is named for each: no read needs to hold every type.
-        self.assertEqual(self.connector.untyped_resources, 0)
+        self.assertEqual(self.connector.read_report().untyped_resources, 0)
         # The next read with every ID names nothing.
         self._tree(listed[:2])
-        self.assertEqual(self.connector.unread_resource_types, frozenset())
+        self.assertEqual(self.connector.read_report().unread_resource_types, frozenset())
 
     def test_a_resource_listed_with_neither_an_id_nor_a_type_is_counted_apart(self):
         listed = [
@@ -919,8 +919,8 @@ class TestAzureConnector(ConfigSandbox):
                     self._tree([*listed, typeless, dict(typeless)])
                 # Which type it is cannot be told, nor whether the source holds
                 # it as a type this read lacks: the tree stage holds every type.
-                self.assertEqual(self.connector.unread_resource_types, frozenset())
-                self.assertEqual(self.connector.untyped_resources, 2)
+                self.assertEqual(self.connector.read_report().unread_resource_types, frozenset())
+                self.assertEqual(self.connector.read_report().untyped_resources, 2)
                 self.assertEqual(
                     logged.output,
                     [
@@ -932,18 +932,20 @@ class TestAzureConnector(ConfigSandbox):
                     ],
                 )
                 self._tree(listed)
-                self.assertEqual(self.connector.untyped_resources, 0)
+                self.assertEqual(self.connector.read_report().untyped_resources, 0)
         # Beside one listed with its type, each is said apart.
         with self.assertLogs("ardoq_sync.connectors.azure.AzureConnector", "WARNING") as logged:
             self._tree([*listed, {"name": "x"}, {"name": "d", "type": "microsoft.compute/disks"}])
-        self.assertEqual(self.connector.unread_resource_types, {"microsoft.compute/disks"})
-        self.assertEqual(self.connector.untyped_resources, 1)
+        self.assertEqual(
+            self.connector.read_report().unread_resource_types, {"microsoft.compute/disks"}
+        )
+        self.assertEqual(self.connector.read_report().untyped_resources, 1)
         self.assertIn("Skipped 1 Azure resources without an ID; 1 resource types", logged.output[0])
         self.assertIn("Skipped 1 Azure resources with neither", logged.output[1])
         # A read of nothing holds nothing.
         self._tree([{"name": "x"}])
         self._tree([])
-        self.assertEqual(self.connector.untyped_resources, 0)
+        self.assertEqual(self.connector.read_report().untyped_resources, 0)
 
     def test_the_warning_names_the_first_twenty_types_and_counts_the_rest(self):
         kinds = [f"microsoft.test/kind{n:02d}" for n in range(23)]
@@ -1024,12 +1026,12 @@ class TestAzureRowsWithoutAnIdAcrossRuns(RunsTest):
         # vm1 is deleted in Azure, and disk1 is listed with neither an ID nor a type.
         rows = self.estate("vm1", "disk1") + [{"name": "disk1", "location": "eastus2"}]
         connector = self.run_azure(1, rows)
-        self.assertEqual(connector.untyped_resources, 1)
+        self.assertEqual(connector.read_report().untyped_resources, 1)
         self.assertFalse(self.marked())
         self.assertLessEqual({"vm1", "disk1"}, set(self.held()))
         # The next read with every ID clears it: vm1 is gone, and goes.
         connector = self.run_azure(2, self.estate("vm1"))
-        self.assertEqual(connector.unread_resource_types, frozenset())
+        self.assertEqual(connector.read_report().unread_resource_types, frozenset())
         self.assertEqual(self.marked(), {"vm1"})
         self.run_azure(10, self.estate("vm1"))
         self.assertNotIn("vm1", self.held())
@@ -1137,15 +1139,15 @@ class TestAzureRowsWithoutAnIdAcrossRuns(RunsTest):
         # Nothing in the read names the type Ardoq and Bronze hold the disk as.
         for day in (1, 9):
             connector = self.run_azure(day, typeless)
-            self.assertTrue(connector.untyped_resources)
-            self.assertNotIn(DISK_TYPE, connector.unread_resource_types)
+            self.assertTrue(connector.read_report().untyped_resources)
+            self.assertNotIn(DISK_TYPE, connector.read_report().unread_resource_types)
             self.assertFalse(self.marked(), day)
             self.assertIn(NOT_READ, str(self.held()["disk1"].get("description")), day)
             self.assertIn("disk1", self.bronze_names(), day)
             self.assertIn("disk1", self.canonical(), day)
         # A clean read lets marking resume: the disk is gone now, from day 10.
         connector = self.run_azure(10, rows[:-1])
-        self.assertFalse(connector.untyped_resources)
+        self.assertFalse(connector.read_report().untyped_resources)
         self.assertEqual(self.marked(), {"disk1"})
         self.assertFalse(self.unread)
         self.assertNotIn("disk1", self.bronze_names())
@@ -1172,7 +1174,9 @@ class TestAzureRowsWithoutAnIdAcrossRuns(RunsTest):
         rows[-1] = graph_row("disk1", "Microsoft.Compute/Disks", listed_id=False)
         for day in (1, 9, 17):
             connector = self.run_azure(day, rows)
-            self.assertEqual(connector.unread_resource_types, {"Microsoft.Compute/Disks"})
+            self.assertEqual(
+                connector.read_report().unread_resource_types, {"Microsoft.Compute/Disks"}
+            )
             self.assertNotIn("disk1", self.marked(), day)
             self.assertIn("disk1", self.held(), day)
             # Bronze and the canonical model keep what Ardoq keeps, saying so.

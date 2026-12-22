@@ -265,7 +265,7 @@ class TestUnreadKinds(unittest.TestCase):
         source = connector(identity)
         with patch.object(oci_identity, "StructuredSearchDetails", dict):
             source.fetch_resource_tree()
-        return sorted(source.unread_resource_types)
+        return sorted(source.read_report().unread_resource_types)
 
     def test_a_whole_read_names_no_kind(self) -> None:
         self.assertEqual(self.unread(FakeIdentity()), [])
@@ -418,7 +418,7 @@ class TestUnreadKinds(unittest.TestCase):
 
     def test_the_kinds_a_refusal_can_leave_unread_are_the_optional_ones(self) -> None:
         self.assertEqual(
-            connector(FakeIdentity()).optional_resource_types,
+            connector(FakeIdentity()).read_report().optional_resource_types,
             frozenset({"OciDynamicGroup", "OciIdentityDomain", "OciPolicy"}),
         )
 

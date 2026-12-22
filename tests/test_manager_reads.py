@@ -4,6 +4,7 @@ provider shared by catalogue and tree, and the aligner's orphan marks kept in
 sync state."""
 
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple, Union
 from unittest.mock import MagicMock, patch
@@ -434,7 +435,7 @@ class TestOrphanMarkWiring(ConfigSandbox):
 
     def test_a_run_that_holds_every_type_keeps_what_the_breaker_held_back(self):
         held = {"ws-aws|AWS": {"names": ["A"], "at": "2026-11-01"}}
-        self.source.untyped_resources = 1
+        self.source._report = replace(self.source._report, untyped_resources=1)
         mgr = bare_manager([self.source], FakeFlags())
         as_mock(mgr.store.load_state).return_value = {"aligner_withheld": dict(held)}
         with patch("ardoq_sync.sync.manager_trees.ModelAligner") as aligner_cls:

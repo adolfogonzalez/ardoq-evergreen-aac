@@ -11,7 +11,7 @@ import copy
 import json
 import logging
 import unittest
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,6 +33,7 @@ from unittest.mock import MagicMock, patch
 import test_connector_cloud_network as network_fixtures
 from _testsupport import ConfigSandbox, FakeFlags, make_node
 from test_cloud_network_runs import RunsTest
+from test_manager import TreeStub
 
 from ardoq_sync.architecture.ardoq_blueprint import (
     build_blueprint,
@@ -47,6 +48,7 @@ from ardoq_sync.architecture.ardoq_use_cases import (
 )
 from ardoq_sync.connectors.aws import TARGET_RESOURCE_TYPES, AWSConnector
 from ardoq_sync.connectors.azure import ARM_BASE_URL, AzureConnector
+from ardoq_sync.connectors.contract import ReadReport
 from ardoq_sync.connectors.entra_graph import PagedReader, SignInError
 from ardoq_sync.connectors.gcp import GCPConnector
 from ardoq_sync.connectors.oci import OCIConnector
@@ -1342,7 +1344,7 @@ class TestTheAzureConnector(ConfigSandbox):
         self.assertEqual(len(results), 3)
         nodes = connector.resource_tree_from(results)
         self.assertFalse([n for n in nodes for k in n.extra_fields if k.startswith("messaging")])
-        self.assertEqual(connector.unread_resource_types, frozenset())
+        self.assertEqual(connector.read_report().unread_resource_types, frozenset())
 
     def test_with_the_flag_on_the_listings_are_read_as_the_inventory_s_identity(self) -> None:
         credential = MagicMock()
@@ -1359,7 +1361,30 @@ class TestTheAzureConnector(ConfigSandbox):
         self.assertEqual(token(), "t")
         credential.get_token.assert_called_once_with("https://management.azure.com/.default")
         self.assertEqual(len(results), 3 + 11)
-        self.assertEqual(connector.unread_resource_types, frozenset())
+        self.assertEqual(connector.read_report().unread_resource_types, frozenset())
+
+    def test_a_listing_refused_inside_a_namespace_is_unread_once_the_records_are_read(
+        self,
+    ) -> None:
+        """The report names the kind as soon as the records are read, before
+        the tree is built from them."""
+        credential = MagicMock()
+        credential.get_token.return_value = SimpleNamespace(token="t")  # noqa: S106
+        connector = AzureConnector(self.client, SUBSCRIPTION, flags=ON, credential=credential)
+        self.addCleanup(connector.close)
+        listings = arm_listings()
+        listings[f"{HUBS}/eventhubs"] = None
+        with patch("ardoq_sync.connectors.azure.PagedReader", return_value=FakeArm(listings)):
+            connector.fetch_data()
+        self.assertEqual(
+            connector.read_report().unread_resource_types,
+            frozenset(
+                {
+                    "microsoft.eventhub/namespaces/eventhubs",
+                    "microsoft.eventhub/namespaces/eventhubs/consumergroups",
+                }
+            ),
+        )
 
     def test_without_a_credential_the_inventory_is_as_it_was(self) -> None:
         connector = AzureConnector(self.client, SUBSCRIPTION, flags=ON)
@@ -1368,7 +1393,7 @@ class TestTheAzureConnector(ConfigSandbox):
         self.assertIn("no credential", "\n".join(logged.output))
         self.assertEqual(len(results), 3)
         # What no listing was asked for is unread, not gone.
-        self.assertEqual(connector.unread_resource_types, AZURE_LISTED)
+        self.assertEqual(connector.read_report().unread_resource_types, AZURE_LISTED)
 
     def test_with_the_network_model_on_too_what_was_not_listed_stays_unread(self) -> None:
         both = FakeFlags(
@@ -1379,7 +1404,7 @@ class TestTheAzureConnector(ConfigSandbox):
             results = connector.fetch_data()
         connector.resource_tree_from(results)
         # The network model names what it cut beside what was not listed.
-        self.assertEqual(connector.unread_resource_types, AZURE_LISTED)
+        self.assertEqual(connector.read_report().unread_resource_types, AZURE_LISTED)
         # And a later read that lists everything names nothing.
         credential = MagicMock()
         credential.get_token.return_value = SimpleNamespace(token="t")  # noqa: S106
@@ -1387,7 +1412,7 @@ class TestTheAzureConnector(ConfigSandbox):
         with patch("ardoq_sync.connectors.azure.PagedReader", return_value=FakeArm(arm_listings())):
             results = connector.fetch_data()
         connector.resource_tree_from(results)
-        self.assertEqual(connector.unread_resource_types, frozenset())
+        self.assertEqual(connector.read_report().unread_resource_types, frozenset())
 
     def test_a_second_read_names_only_what_it_could_not_list(self) -> None:
         flags = FakeFlags(
@@ -1396,11 +1421,11 @@ class TestTheAzureConnector(ConfigSandbox):
         connector = AzureConnector(self.client, SUBSCRIPTION, flags=flags)
         with self.assertLogs("ardoq_sync.connectors.azure.AzureConnector", "WARNING"):
             connector.resource_tree_from(connector.fetch_data())
-        self.assertEqual(connector.unread_resource_types, AZURE_LISTED)
+        self.assertEqual(connector.read_report().unread_resource_types, AZURE_LISTED)
         # Read again with the internals off: nothing of them is unread.
         flags._overrides[FF_FEATURE_MESSAGING_INTERNALS] = False
         connector.resource_tree_from(connector.fetch_data())
-        self.assertEqual(connector.unread_resource_types, frozenset())
+        self.assertEqual(connector.read_report().unread_resource_types, frozenset())
 
 
 AZURE_LISTED = frozenset(
@@ -1595,15 +1620,18 @@ def aws_tree(
 
 def unread_of(connector: Any) -> Tuple[FrozenSet[str], Dict[str, Set[str]]]:
     """What ``connector`` says it could not read, as the run hands it to the stamp."""
-    return stated_unread(connector.unread_resource_types, connector.unread_resource_types_by_root)
+    report = connector.read_report()
+    return stated_unread(report.unread_resource_types, report.unread_resource_types_by_root)
 
 
 def aws_unread(connector: AWSConnector, region: str = "us-east-2") -> FrozenSet[str]:
     """What ``connector`` could not read in ``region``. A type unread in a region
     is unread there alone: the source names no type unread everywhere."""
-    if connector.unread_resource_types:
-        raise AssertionError(f"unread everywhere: {sorted(connector.unread_resource_types)}")
-    return connector.unread_resource_types_by_root[f"aws-{region}"]
+    if connector.read_report().unread_resource_types:
+        raise AssertionError(
+            f"unread everywhere: {sorted(connector.read_report().unread_resource_types)}"
+        )
+    return connector.read_report().unread_resource_types_by_root[f"aws-{region}"]
 
 
 def listed_types(client: MagicMock) -> List[str]:
@@ -1696,8 +1724,8 @@ class TestTheAwsConnector(ConfigSandbox):
             [n for n in nodes.values() for k in n.extra_fields if k.startswith("messaging")]
         )
         self.assertEqual(stamp, MessagingStamp())
-        self.assertEqual(connector.unread_resource_types, frozenset())
-        self.assertEqual(connector.unread_resource_types_by_root, {})
+        self.assertEqual(connector.read_report().unread_resource_types, frozenset())
+        self.assertEqual(connector.read_report().unread_resource_types_by_root, {})
         # Nothing is listed by a resource model.
         for call in client.get_paginator.return_value.paginate.call_args_list:
             self.assertNotIn("ResourceModel", call.kwargs)
@@ -2414,7 +2442,7 @@ def gcp_tree(flags: Any = ON) -> Tuple[MagicMock, Dict[str, ResourceNode], Messa
     client.search_all_resources.return_value = iter(gcp_assets())
     connector = GCPConnector(client, "proj", flags=flags)
     nodes = connector.resource_tree_from(connector.fetch_data())
-    stamp = stamp_messaging(nodes, "GCP", RULES, connector.unread_resource_types)
+    stamp = stamp_messaging(nodes, "GCP", RULES, connector.read_report().unread_resource_types)
     return client, {node.name: node for node in nodes if node.depth == 2}, stamp
 
 
@@ -2523,7 +2551,7 @@ class TestTheGcpConnector(ConfigSandbox):
         )
         connector = GCPConnector(client, "proj", flags=ON)
         tree = connector.resource_tree_from(connector.fetch_data())
-        stamp = stamp_messaging(tree, "GCP", RULES, connector.unread_resource_types)
+        stamp = stamp_messaging(tree, "GCP", RULES, connector.read_report().unread_resource_types)
         nodes = {node.name: node.extra_fields for node in tree if node.depth == 2}
         self.assertEqual(
             {name: nodes[name].get("messaging_delivery_target") for name in tables},
@@ -2553,7 +2581,7 @@ class TestTheGcpConnector(ConfigSandbox):
         client.search_all_resources.return_value = iter(assets)
         connector = GCPConnector(client, "proj", flags=ON)
         nodes = connector.resource_tree_from(connector.fetch_data())
-        stamp = stamp_messaging(nodes, "GCP", RULES, connector.unread_resource_types)
+        stamp = stamp_messaging(nodes, "GCP", RULES, connector.read_report().unread_resource_types)
         by = {node.name: node.extra_fields for node in nodes if node.depth == 2}
         self.assertEqual(by["pull"]["messaging_read_status"], "Not reported")
         self.assertEqual(by["pull"]["messaging_attention"], "Not reported")
@@ -2733,7 +2761,7 @@ def oci_tree(
     connector, _ = oci_search(flags, streaming)
     with patch("ardoq_sync.connectors.oci.StructuredSearchDetails", MagicMock()):
         nodes = connector.resource_tree_from(connector.fetch_data())
-    stamp = stamp_messaging(nodes, "OCI", RULES, connector.unread_resource_types)
+    stamp = stamp_messaging(nodes, "OCI", RULES, connector.read_report().unread_resource_types)
     return connector, {node.name: node for node in nodes if node.depth == 2}, stamp
 
 
@@ -2776,7 +2804,7 @@ class TestTheOciStreamingReader(ConfigSandbox):
         self.assertEqual(empty["messaging_network_access"], "Public")
         self.assertEqual(empty["messaging_encryption"], "Provider-managed key")
         self.assertEqual((stamp.resources, stamp.references, stamp.unmatched), (3, 1, 0))
-        self.assertEqual(connector.unread_resource_types, frozenset())
+        self.assertEqual(connector.read_report().unread_resource_types, frozenset())
         # A pool on its way out, and one without an identifier, are no resource.
         self.assertEqual(len(nodes), 5)
 
@@ -2820,7 +2848,7 @@ class TestTheOciStreamingReader(ConfigSandbox):
             },
         )
         # Nothing was unlisted, so nothing is kept from deletion.
-        self.assertEqual(connector.unread_resource_types, frozenset())
+        self.assertEqual(connector.read_report().unread_resource_types, frozenset())
         # One warning for each kind, with the code and never the message.
         self.assertEqual(len(logged.output), 2)
         self.assertIn("404 NotAuthorizedOrNotFound", logged.output[0])
@@ -2830,7 +2858,7 @@ class TestTheOciStreamingReader(ConfigSandbox):
         streaming = FakeStreaming(refused=("list_stream_pools",))
         with self.assertLogs("ardoq_sync.connectors.oci", "WARNING"):
             connector, nodes, _ = oci_tree(streaming=streaming)
-        self.assertEqual(connector.unread_resource_types, frozenset({"StreamPool"}))
+        self.assertEqual(connector.read_report().unread_resource_types, frozenset({"StreamPool"}))
         self.assertNotIn("orders-pool", nodes)
         self.assertEqual(said(nodes["orders"])["messaging_partitions"], 3)
         # The pool is named by its identifier while no node answers to it.
@@ -2855,18 +2883,18 @@ class TestTheOciStreamingReader(ConfigSandbox):
             ],
         )
         # The pool the tree cannot name is not gone, nor is any other.
-        self.assertEqual(connector.unread_resource_types, frozenset({"StreamPool"}))
+        self.assertEqual(connector.read_report().unread_resource_types, frozenset({"StreamPool"}))
         self.assertIn("orders-pool", nodes)
         deleted = SimpleNamespace(id=None, lifecycle_state="DELETED")
         streaming = FakeStreaming()
         streaming.listed[TENANCY] = [*streaming.listed[TENANCY], deleted]
         connector, _, _ = oci_tree(streaming=streaming)
-        self.assertEqual(connector.unread_resource_types, frozenset())
+        self.assertEqual(connector.read_report().unread_resource_types, frozenset())
 
     def test_without_a_client_the_pools_are_unread_and_the_stream_says_what_it_is(self) -> None:
         with self.assertLogs("ardoq_sync.connectors.oci", "WARNING"):
             connector, nodes, _ = oci_tree(streaming=None)
-        self.assertEqual(connector.unread_resource_types, frozenset({"StreamPool"}))
+        self.assertEqual(connector.read_report().unread_resource_types, frozenset({"StreamPool"}))
         self.assertEqual(said(nodes["orders"])["messaging_read_status"], "Not reported")
 
     def test_the_client_is_made_only_with_the_flag_on_and_signed_as_the_search_is(self) -> None:
@@ -2920,7 +2948,7 @@ class TestTheOciStreamingReader(ConfigSandbox):
         ):
             connector, nodes, _ = oci_tree(streaming=streaming)
         self.assertEqual(len(streaming.asked), 2)
-        self.assertEqual(connector.unread_resource_types, frozenset({"StreamPool"}))
+        self.assertEqual(connector.read_report().unread_resource_types, frozenset({"StreamPool"}))
         self.assertIn("orders", nodes)
 
 
@@ -3247,11 +3275,9 @@ class TestTheRun(unittest.TestCase):
         return [channel("t", "topic", tags={"messaging_tier": "gold"})]
 
     def connector(self, source: str, unread: Sequence[str] = ()) -> Any:
-        return SimpleNamespace(
-            source_name=source,
-            unread_resource_types=frozenset(unread),
-            get_ardoq_workspace_id=lambda: "ws",
-        )
+        stub = TreeStub([], source, workspace="ws")
+        stub.report = ReadReport(unread_resource_types=frozenset(unread))
+        return stub
 
     def test_with_the_flag_off_the_tree_is_left_as_it_was_read(self) -> None:
         nodes = self.nodes()
@@ -3289,17 +3315,20 @@ class TestTheRun(unittest.TestCase):
             topic.parent_id = root
             elsewhere = [make_node(root, root, 0, "AWS"), topic]
             connector = self.connector("AWS")
-            connector.unread_resource_types_by_root = {
-                EAST_ROOT: frozenset(),
-                WEST_ROOT: frozenset({"AWS-SNS-Subscription"}),
-            }
+            connector._report = replace(
+                connector._report,
+                unread_resource_types_by_root={
+                    EAST_ROOT: frozenset(),
+                    WEST_ROOT: frozenset({"AWS-SNS-Subscription"}),
+                },
+            )
             runner(ON)._stamp_messaging(connector, elsewhere)  # noqa: SLF001
             self.assertEqual(topic.extra_fields["messaging_attention"], said, root)
         # A read that named no type for something may have read any consumer.
         held = self.nodes()
         typeless = runner(ON)
         connector = self.connector("AWS")
-        connector.untyped_resources = 1
+        connector._report = replace(connector._report, untyped_resources=1)
         typeless._gaps.hold_every_type(  # noqa: SLF001
             connector, held, datetime(2026, 12, 1, tzinfo=timezone.utc)
         )
@@ -3549,8 +3578,8 @@ class TestARegionsRefusalAcrossRuns(RunsTest):
         del east["AWS::SNS::Subscription"][gone]
         connector = self.run_regions(1, east, ("AWS::SNS::Subscription",))
         # The refusal is said of the region it happened in, and of no other.
-        self.assertEqual(connector.unread_resource_types, frozenset())
-        by_root = connector.unread_resource_types_by_root
+        self.assertEqual(connector.read_report().unread_resource_types, frozenset())
+        by_root = connector.read_report().unread_resource_types_by_root
         self.assertEqual(by_root["aws-us-east-2"], frozenset())
         self.assertEqual(by_root[f"aws-{WEST}"], frozenset({"AWS-SNS-Subscription"}))
         # Gone from the region that listed it whole: marked, and deleted after
@@ -3610,7 +3639,7 @@ class TestARegionsRefusalAcrossRuns(RunsTest):
         run(0, True)
         self.assertLessEqual({gone, spared, "subnet-1", "subnet-2", "subnet-w2"}, set(self.held()))
         connector = run(1, False)
-        by_root = connector.unread_resource_types_by_root
+        by_root = connector.read_report().unread_resource_types_by_root
         # East could not list its subnets; west, its subscriptions. Neither is
         # said of the other region.
         self.assertIn("AWS-EC2-Subnet", by_root["aws-us-east-2"])
@@ -3691,7 +3720,7 @@ class TestANamespaceInAResourceGroupNamedBeyondAscii(RunsTest):
             {"ns-two", "ns-two/queues/inbox", "ns-bus/queues/gone"}, set(self.held())
         )
         connector = self.run_azure(1, ("work", "forwarded"))
-        self.assertEqual(connector.unread_resource_types, frozenset())
+        self.assertEqual(connector.read_report().unread_resource_types, frozenset())
         self.assertIn("ns-bus/queues/gone", self.marked())
         self.run_azure(9, ("work", "forwarded"))
         now = set(self.held())

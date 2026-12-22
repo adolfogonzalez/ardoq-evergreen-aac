@@ -32,7 +32,7 @@ from test_connector_lucidchart import (
     unpaced,
 )
 from test_diagrams import EXAMPLE_REPOSITORY
-from test_manager import TreeStub, as_mock, bare_manager
+from test_manager import StubConnector, TreeStub, as_mock, bare_manager
 from test_product_diagrams import inventory
 from test_security_findings_alignment import Workspace
 from test_unread_kinds import Memory
@@ -49,6 +49,7 @@ from ardoq_sync.architecture.product_diagrams import (
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import lucidchart_design
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.contract import ReadReport
 from ardoq_sync.connectors.lucidchart import SHAPE_TYPE, LucidchartConnector, node_id
 from ardoq_sync.default_registries import (
     DEFAULT_ATTRIBUTE_REGISTRY,
@@ -665,16 +666,12 @@ class TestComparison(unittest.TestCase):
         self.assertEqual(len({n.id for n in first}), 3)
 
 
-class FakeConnector:
+class FakeConnector(StubConnector):
     def __init__(self, source_name: str, workspace: str, design_workspace: bool = False) -> None:
-        self.source_name = source_name
-        self._workspace = workspace
+        super().__init__(source_name, workspace=workspace)
         # What the Lucidchart connector was built to read, and what it left out.
         self.design_workspace = design_workspace
         self.design_kits_skipped = 0
-
-    def get_ardoq_workspace_id(self) -> str:
-        return self._workspace
 
 
 class FakeRun:
@@ -709,6 +706,7 @@ class DesignStub(TreeStub):
     """A Lucidchart connector that was built to read designs."""
 
     design_workspace = True
+    design_kits_skipped = 0
 
 
 VIRTUAL_MACHINE = "Microsoft.Compute/virtualMachines"
@@ -898,13 +896,13 @@ class TestTheRunStage(unittest.TestCase):
         )
 
     def test_the_tree_stage_names_the_kinds_unread_under_every_root_or_some(self) -> None:
-        for attribute, unread in (
-            ("unread_resource_types", frozenset({VIRTUAL_MACHINE})),
-            ("unread_resource_types_by_root", {"sub": frozenset({VIRTUAL_MACHINE})}),
+        for report in (
+            ReadReport(unread_resource_types=frozenset({VIRTUAL_MACHINE})),
+            ReadReport(unread_resource_types_by_root={"sub": frozenset({VIRTUAL_MACHINE})}),
         ):
-            with self.subTest(attribute=attribute):
+            with self.subTest(report=report):
                 azure = TreeStub(azure_tree(), "Azure", workspace="ws-azure")
-                setattr(azure, attribute, unread)
+                azure.report = report
                 lucid = DesignStub(design_tree(), "Lucidchart", workspace="ws-design")
                 trees: Any = bare_manager([lucid, azure], FakeFlags(**ON)).trees
                 trees._design.start_run([lucid, azure])
@@ -1862,9 +1860,12 @@ class TestALinkToAKindNotRead(ConfigSandbox):
         bronze: str = "kept",
     ) -> Any:
         azure = TreeStub(tree, "Azure", workspace=self.azure)
-        azure.optional_resource_types = frozenset(optional)
-        azure.unread_resource_types = frozenset(unread)
-        azure.untyped_resources = untyped
+        azure._report = dataclasses.replace(
+            azure._report, optional_resource_types=frozenset(optional)
+        )
+        azure._report = dataclasses.replace(
+            azure._report, unread_resource_types=frozenset(unread), untyped_resources=untyped
+        )
         read = bound_design() if designs is None else designs
         lucid = DesignStub(read, "Lucidchart", workspace=self.designs)
         flags = FakeFlags(**{**ON, FF_FEATURE_ALIGNER_ORPHAN_DELETION: deletion})
@@ -2088,7 +2089,9 @@ class TestWhichLinksAKindNotReadKeeps(unittest.TestCase):
 
     def test_the_tree_stage_hands_the_links_what_stood_where_a_kind_was_listed(self) -> None:
         azure = TreeStub(azure_tree(), "Azure", workspace="ws-azure")
-        azure.unread_resource_types_by_root = {"sub": frozenset({VIRTUAL_MACHINE})}
+        azure._report = dataclasses.replace(
+            azure._report, unread_resource_types_by_root={"sub": frozenset({VIRTUAL_MACHINE})}
+        )
         lucid = DesignStub(design_tree(), "Lucidchart", workspace="ws-design")
         trees: Any = bare_manager([lucid, azure], FakeFlags(**ON)).trees
         trees._design.start_run([lucid, azure])

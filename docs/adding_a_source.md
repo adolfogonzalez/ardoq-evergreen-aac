@@ -46,7 +46,8 @@ pytest tests/test_source_descriptors.py
 4. **Write the connector.** Add `src/ardoq_sync/connectors/<name>.py` with a
    subclass of `SourceConnector` (`src/ardoq_sync/connectors/base.py`). It is
    found by itself (`src/ardoq_sync/sync/connector_discovery.py`); there is no
-   list of connectors to add it to. Requests go through
+   list of connectors to add it to. "What a connector must implement" below
+   lists its members. Requests go through
    `create_session_with_retries()` or `PerThreadSession`, to a URL that passed
    `validate_url()`.
 5. **Map its types.** Add its record types to the type registry in
@@ -62,6 +63,74 @@ pytest tests/test_source_descriptors.py
    connector has been run against a live system.
 8. **Document it.** Add its row to `docs/ardoq_sync_capabilities.md` and an
    entry to `CHANGELOG.md`.
+
+## What a connector must implement
+
+A connector is a subclass of `SourceConnector`
+(`src/ardoq_sync/connectors/base.py`). The run reads it through the members
+below and through nothing else, so a member you leave out keeps the default the
+base gives it.
+
+| Member | Must you write it | What it is |
+|--------|-------------------|------------|
+| `create(flags, session, settings)` | yes | The factory the discovery calls. Returns the connector, or `None` when its flag is off or a setting it needs is missing. |
+| `fetch_data()` | yes | The source's records as a list of dictionaries, for the catalogue. |
+| `get_ardoq_workspace_id()` | yes | The Ardoq workspace the source pushes to, from the settings. |
+| `fetch_resource_tree()` | for a source with a tree | Every node of the tree in one list of `ResourceNode`; a child names its parent in `parent_id`. A node holds no children, so a node left out of the list is not pushed, and the run takes the component Ardoq holds for it as gone. A child that names a parent the list lacks is pushed without a parent, with a warning. Leave the method out for a flat source. An empty estate is an empty list; returning `None` fails the read. |
+| `read_report()` | no | The `ReadReport` the connector stated during its read. Do not override it; state the report with `_state` (below). |
+| `resource_tree_from(data)`, `release_run_data()`, `supports_native_delta` | no | For a connector that builds its tree from the records it already returned, keeps run data to drop, or is told by its source what changed. |
+| `close()` | only to close a client of your own | Call `super().close()` in a `finally`. |
+
+Pass the source's name to `super().__init__(source_name, flags, session,
+settings)`; it is the name of its `Source` line.
+
+**State what you could not read.** A kind of record the connector asked for and
+was refused must be named, or the run takes every record of that kind as gone
+and removes it from Ardoq. State it where the read finds out, through `_state`:
+
+```python
+self._state(unread_resource_types=frozenset({"Policy"}))
+```
+
+`_state` replaces the fields it names and keeps the others. It is the one way
+to change the report: it holds a lock while it does, so two threads that state
+different fields each keep what the other stated, and
+`tests/test_connector_contract.py` fails on an assignment to `self._report`
+anywhere but in the base. A statement replaces a field whole. A connector that
+reads in several threads gathers what they could not read and states it once,
+after they have finished; two statements of one field from two threads would
+leave the later one alone.
+
+State the report again at the start of every read, so one run's gaps do not
+outlive it. A field you misspell fails `mypy` and raises when the line runs,
+and the same test fails when a module that defines a connector, in any folder,
+sets one of these names as an attribute of its own.
+
+The fields, as `ReadReport` (`src/ardoq_sync/connectors/contract.py`) documents
+them:
+
+| Field | What it states |
+|-------|----------------|
+| `unread_resource_types` | The resource types the latest tree could not read, a listing the reader was refused. A component of one of them that the tree lacks is not gone: it is neither marked as an orphan nor deleted. |
+| `unread_causes` | By resource type named in `unread_resource_types`, why it was not read where that is not the source's own listing of it: a clause for the line its components are marked with and for the run's summary. |
+| `untyped_resources` | How many resources the latest tree read that the source named no type for. With any, the run takes every type the source holds anywhere for unread, and nothing of the source is marked, deleted or removed. |
+| `case_insensitive_types` | Whether the source names a resource type in no set case, so that two types that differ in case alone are one type wherever an unread type is matched. |
+| `optional_resource_types` | The resource types whose listing is optional: while the listing stays refused, the run keeps the last whole read of each and carries it into the tree, marked as not read. It is not a list of kinds the source may lack. |
+| `unread_resource_types_by_root` | The same as `unread_resource_types` for a source that reads several trees: by the ID of a tree's root node, the types it could not read under that root alone. A source that names any root, one read whole with no type included, has the run keep a record of its Bronze copy. |
+| `owned_reference_types` | The reference types the source owns between components of its own tree and which the latest tree stated whole. A reference of one of them that the sync wrote, and that two whole reads in a row do not state, is deleted. State one only for a read with no gap that could hide such a reference; none by default, so nothing is deleted. |
+| `carried_facets` | The parts of listed components that may go unread and are then shown as last read. |
+| `former_names` | By node ID, the name an earlier release gave a node of the latest tree where it differs from the one it gives it now, so the component is renamed in place. |
+
+**Reads behind a flag.** Extend a class of
+`src/ardoq_sync/connectors/estate_reads.py` in place of `SourceConnector` when
+the connector reads placement (`PlacementReads`), the capability library
+(`CapabilityReads`) or exposure, the network model and messaging
+(`CloudEstateReads`).
+
+**Something only your source has.** Costs, design documents, policy results,
+runtime bindings and unloaded inputs are the protocols of
+`src/ardoq_sync/connectors/contract.py`. Give the connector every member of the
+protocol and the collaborator that reads it finds it; add no method to the base.
 
 ## A feature behind a flag of its own
 

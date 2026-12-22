@@ -27,6 +27,7 @@ from typing import (
 )
 
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.contract import ReadsCosts
 from ardoq_sync.utils.exceptions import IntegrationError
 from ardoq_sync.utils.json_types import is_json_array
 from ardoq_sync.utils.security import redact_sensitive_fields, sanitize_for_log
@@ -156,19 +157,16 @@ def staged_records(
     return batches
 
 
-# Where a connector keeps the TBM cost rows it read this run, as ServiceNow does.
-FINOPS_ATTRIBUTE = "last_finops_records"
-
-
 def spill_finops(connector: SourceConnector) -> None:
     """Moves the cost rows ``connector`` keeps for staging to a temporary file, as
     soon as it has read them: as a list they stayed in memory while every other
     source was read, a second copy of a large estate's costs. The connector's tree
     reads its cost rollup from the file. Rows already moved are left where they are."""
-    found: object = getattr(connector, FINOPS_ATTRIBUTE, None)
+    if not isinstance(connector, ReadsCosts):
+        return
+    found: object = connector.last_finops_records
     if is_json_array(found) and found:
-        kept = spilled(found, f"{connector.source_name} cost rows")
-        setattr(connector, FINOPS_ATTRIBUTE, kept)
+        connector.last_finops_records = spilled(found, f"{connector.source_name} cost rows")
 
 
 def finops_rows(connectors: Iterable[SourceConnector]) -> Dict[str, Collection[Any]]:
@@ -176,9 +174,11 @@ def finops_rows(connectors: Iterable[SourceConnector]) -> Dict[str, Collection[A
     its own list or the file ``spill_finops`` moved them to, not a copy."""
     rows: Dict[str, Collection[Any]] = {}
     for connector in connectors:
-        found: object = getattr(connector, FINOPS_ATTRIBUTE, None)
+        if not isinstance(connector, ReadsCosts):
+            continue
+        found: object = connector.last_finops_records
         if isinstance(found, SpilledRecords) or is_json_array(found):
-            if found or getattr(connector, "finops_read", False):
+            if found or connector.finops_read:
                 rows[connector.source_name] = found
     return rows
 
@@ -186,4 +186,4 @@ def finops_rows(connectors: Iterable[SourceConnector]) -> Dict[str, Collection[A
 def release_finops(connectors: Iterable[SourceConnector]) -> None:
     """Frees what ``spill_finops`` wrote; each connector then drops its own rows."""
     for connector in connectors:
-        release(getattr(connector, FINOPS_ATTRIBUTE, None))
+        release(connector.last_finops_records if isinstance(connector, ReadsCosts) else None)

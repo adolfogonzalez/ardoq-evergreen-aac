@@ -27,6 +27,7 @@ from ardoq_sync.connectors.aro_clusters import (
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.cloud_network_azure import azure_network_leaves
 from ardoq_sync.connectors.entra_graph import PagedReader
+from ardoq_sync.connectors.estate_reads import CapabilityReads, CloudEstateReads
 from ardoq_sync.connectors.managed_clusters import (
     AZURE_CLUSTER_TYPE,
     CONTROL_PLANE_FIELD,
@@ -107,7 +108,7 @@ def nameless_types(listed: Collection[str], nodes: Sequence[ResourceNode]) -> Fr
     return frozenset({*listed, *(kind for kind in read if kind.casefold() in folded)})
 
 
-class AzureConnector(SourceConnector, FindingsReader):
+class AzureConnector(CloudEstateReads, CapabilityReads, FindingsReader):
     """Connector for Azure resources via Azure Resource Graph."""
 
     def __init__(
@@ -121,7 +122,7 @@ class AzureConnector(SourceConnector, FindingsReader):
         super().__init__(source_name="Azure", flags=flags, settings=settings)
         # Resource Graph does not promise the case of a type: two that differ
         # in case alone are one type.
-        self.case_insensitive_types = True
+        self._state(case_insensitive_types=True)
         self.client = client
         self.subscription_id = subscription_id
         self._credential = credential
@@ -269,7 +270,7 @@ class AzureConnector(SourceConnector, FindingsReader):
             )
             # What was not listed is not gone: its components are kept.
             self._messaging_unread = frozenset(listed_types(rules))
-            self.unread_resource_types = self._messaging_unread
+            self._state(unread_resource_types=self._messaging_unread)
             return []
         credential = self._credential
         session = self.session or create_session_with_retries()
@@ -289,7 +290,7 @@ class AzureConnector(SourceConnector, FindingsReader):
         read = reader.read(results)
         # A kind that was not listed is not gone: its components are kept.
         self._messaging_unread = frozenset(read.unread_types)
-        self.unread_resource_types = self._messaging_unread
+        self._state(unread_resource_types=self._messaging_unread)
         self._log.info("Messaging: %d resources inside Azure namespaces.", len(read.records))
         return read.records
 
@@ -399,7 +400,7 @@ class AzureConnector(SourceConnector, FindingsReader):
                 "Azure: the subnets held out of this read's records went with the tree "
                 "built from it; read again to build another."
             )
-        self.untyped_resources = 0
+        self._state(untyped_resources=0)
         if not data:
             # Nothing is asked of the findings service for an empty tree.
             self.findings_read_failed = False
@@ -497,12 +498,14 @@ class AzureConnector(SourceConnector, FindingsReader):
             # as it does a messaging kind the read could not list.
             cut_types = network.cut_types
             self._log.info("The Azure network model holds %d components.", parts)
-        self.unread_resource_types = (
-            cut_types | self._messaging_unread | nameless_types(nameless, nodes)
+        self._state(
+            unread_resource_types=cut_types
+            | self._messaging_unread
+            | nameless_types(nameless, nodes),
         )
         # What a resource of no type was cannot be told: the tree stage holds
         # every type the source holds, in this tree, Ardoq or Bronze.
-        self.untyped_resources = typeless
+        self._state(untyped_resources=typeless)
         if self._subnets:
             # Each network's subnets are nodes of the tree now: the read lets them go.
             self._subnets, self._subnets_spent = {}, True

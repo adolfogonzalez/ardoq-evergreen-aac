@@ -4,6 +4,7 @@ published, policy and risk results are signed as evidence, and threat-intel
 components a tree no longer carries are removed with its orphans."""
 
 import unittest
+from dataclasses import replace
 from typing import Any, Dict, List, Optional, Tuple
 from unittest.mock import MagicMock, patch
 
@@ -166,7 +167,7 @@ class TestThreatEngineLinks(ConfigSandbox):
         from ardoq_sync.sync.threat_engine import ThreatMatch
 
         source = TreeStub([self.bucket], "AWS", workspace="ws-aws")
-        source.untyped_resources = 1
+        source._report = replace(source._report, untyped_resources=1)
         mgr = bare_manager(
             [source, self.iriusrisk],
             FakeFlags(**{self.flag: True, "feature.model_aligner.enabled": False}),
@@ -177,7 +178,7 @@ class TestThreatEngineLinks(ConfigSandbox):
         mgr.trees.reconcile_threat_engine_links()
         as_mock(mgr.ardoq.reconcile_link_targets).assert_not_called()
         # A read that names a type for everything reconciles them again.
-        source.untyped_resources = 0
+        source._report = replace(source._report, untyped_resources=0)
         mgr.trees.push_model_trees()
         self.assertEqual(list(mgr.state.threat_matches), ["AWS"])
 
@@ -185,8 +186,10 @@ class TestThreatEngineLinks(ConfigSandbox):
         from ardoq_sync.sync.threat_engine import ThreatMatch
 
         source = TreeStub([self.bucket], "AWS", workspace="ws-aws")
-        source.unread_resource_types = frozenset({"aws-s3-bucket"})
-        source.unread_resource_types_by_root = {"r": frozenset({"AWS-SQS-Queue"})}
+        source._report = replace(source._report, unread_resource_types=frozenset({"aws-s3-bucket"}))
+        source._report = replace(
+            source._report, unread_resource_types_by_root={"r": frozenset({"AWS-SQS-Queue"})}
+        )
         mgr = bare_manager(
             [source, self.iriusrisk],
             FakeFlags(**{self.flag: True, "feature.model_aligner.enabled": False}),
@@ -206,13 +209,14 @@ class TestThreatEngineLinks(ConfigSandbox):
         )
         self.assertEqual(link_set.case_folded_owners, [])
         # A source that names its types in no set case has them matched so.
-        source.case_insensitive_types = True
+        source._report = replace(source._report, case_insensitive_types=True)
         mgr.trees.push_model_trees()
         mgr.trees.reconcile_threat_engine_links()
         self.assertEqual(target_calls(mgr.ardoq)[-1][2].case_folded_owners, ["AWS"])
         # A source that lists every type keeps no type's links on its own word.
-        source.unread_resource_types = frozenset()
-        source.unread_resource_types_by_root = {}
+        source._report = replace(
+            source._report, unread_resource_types=frozenset(), unread_resource_types_by_root={}
+        )
         mgr.trees.push_model_trees()
         self.assertEqual(mgr.state.threat_unread, {})
 
@@ -303,6 +307,16 @@ class TestIntelEnrichmentRun(unittest.TestCase):
         )
 
 
+class PolicyStub(StubConnector):
+    """A source that evaluated architecture policies as it read."""
+
+    def __init__(self, report: Any, summary: Any = None, violations: Any = None) -> None:
+        super().__init__("ArchitectureAsCode")
+        self.last_policy_report = report
+        self.last_risk_summary = summary
+        self.last_risk_violations = violations
+
+
 class TestThreatIntelWiring(unittest.TestCase):
     def setUp(self):
         self.mgr = bare_manager()
@@ -367,11 +381,7 @@ class TestThreatIntelWiring(unittest.TestCase):
     def test_policy_evidence_carries_the_risk_summary(self):
         report = MagicMock()
         report.to_dict.return_value = {"passed": True, "violations": []}
-        connector = MagicMock(
-            source_name="ArchitectureAsCode",
-            last_policy_report=report,
-            last_risk_summary={"elevated": 1, "exceptionsExpiring30d": 0},
-        )
+        connector = PolicyStub(report, summary={"elevated": 1, "exceptionsExpiring30d": 0})
         self.mgr.state.run_id = "20261101T000000Z-abcdef12"
         self.mgr.handoff.record_policy_evidence(connector)
         content = as_mock(self.mgr.store.write_evidence).call_args.args[2]
@@ -381,12 +391,7 @@ class TestThreatIntelWiring(unittest.TestCase):
         report = MagicMock()
         report.to_dict.return_value = {"passed": True, "violations": []}
         breach = {"riskId": "RISK-0047", "message": "RISK-0047 cites no controlRefs"}
-        connector = MagicMock(
-            source_name="ArchitectureAsCode",
-            last_policy_report=report,
-            last_risk_summary=None,
-            last_risk_violations=[breach],
-        )
+        connector = PolicyStub(report, violations=[breach])
         self.mgr.state.run_id = "20261101T000000Z-abcdef12"
         self.mgr.handoff.record_policy_evidence(connector)
         content = as_mock(self.mgr.store.write_evidence).call_args.args[2]
@@ -395,7 +400,7 @@ class TestThreatIntelWiring(unittest.TestCase):
     def test_architecture_policy_results_are_written_as_evidence(self):
         report = MagicMock()
         report.to_dict.return_value = {"passed": False, "violations": []}
-        connector = MagicMock(source_name="ArchitectureAsCode", last_policy_report=report)
+        connector = PolicyStub(report)
         self.mgr.state.run_id = "20261101T000000Z-abcdef12"
         Config.HMAC_SALT_KEY = "salt"
         self.addCleanup(setattr, Config, "HMAC_SALT_KEY", None)
@@ -408,7 +413,7 @@ class TestThreatIntelWiring(unittest.TestCase):
         )
 
     def test_sources_without_a_policy_report_write_no_policy_evidence(self):
-        self.mgr.handoff.record_policy_evidence(MagicMock(spec=["source_name"]))
+        self.mgr.handoff.record_policy_evidence(StubConnector("AWS"))
         as_mock(self.mgr.store.write_evidence).assert_not_called()
 
     def test_empty_report_writes_no_evidence(self):

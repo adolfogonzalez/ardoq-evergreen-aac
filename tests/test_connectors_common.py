@@ -88,6 +88,7 @@ class TestConnectorRegistry(unittest.TestCase):
                     issubclass(obj, SourceConnector)
                     and obj is not SourceConnector
                     and obj.__module__ == module.__name__
+                    and not inspect.isabstract(obj)
                 ):
                     discovered.append(obj)
         self.assertEqual(set(discovered), set(CONNECTOR_CLASSES))
