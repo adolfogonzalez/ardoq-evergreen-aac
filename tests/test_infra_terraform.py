@@ -34,7 +34,7 @@ from ardoq_sync.canonical.identity_resolution import (
 )
 from ardoq_sync.canonical.layout import EXECUTION_JOB, CanonicalSchemas
 from ardoq_sync.canonical.messaging_views import MESSAGING_VIEWS
-from ardoq_sync.canonical.name_normalisation import NAME_NORMALISATION_VIEWS
+from ardoq_sync.canonical.name_normalisation import NAME_NORMALISATION_VIEWS, VIEW_PORTFOLIO
 from ardoq_sync.canonical.orchestrator import CANONICAL_TASKS
 from ardoq_sync.canonical.security_findings_views import SECURITY_FINDINGS_VIEWS
 from ardoq_sync.canonical.settings import (
@@ -101,6 +101,16 @@ def canonical_job_environment() -> Dict[str, str]:
             r"(?:^\s+|\{ )([A-Z][A-Z0-9_]+)\s+= (.+?)(?: \}.*)?$", block.group(1), re.MULTILINE
         )
     )
+
+
+ROTATION_BOUND_NAMES = frozenset(
+    {
+        "CANONICAL_ROTATION_MIN_SOAK_HOURS",
+        "CANONICAL_ROTATION_RETENTION_DAYS",
+        "CANONICAL_ROTATION_SLA_DAYS",
+        "CANONICAL_ROTATION_TIER1_SLA_DAYS",
+    }
+)
 
 
 class RecordingEnvironment(Mapping[str, str]):
@@ -527,7 +537,7 @@ class CanonicalTerraformTest(unittest.TestCase):
             | set(DESIGN_CONSISTENCY_VIEWS),
         )
         # The sync reads the portfolio view, and only that one, of the name views.
-        self.assertIn(f"{{local.canonical_schemas.gold}}.{NAME_NORMALISATION_VIEWS[1]}", databricks)
+        self.assertIn(f"{{local.canonical_schemas.gold}}.{VIEW_PORTFOLIO}", databricks)
         self.assertIn(
             "setproduct(local.canonical_exposure_views, local.canonical_exposure_groups)",
             databricks,
@@ -729,7 +739,9 @@ class CanonicalIdentityTerraformTest(unittest.TestCase):
         variables = read("variables.tf")
         environment = canonical_job_environment()
         defaults = RotationBounds()
-        self.assertEqual(len(ROTATION_BOUND_SETTINGS), 4)
+        self.assertEqual(
+            sorted(s for s, _, _, _ in ROTATION_BOUND_SETTINGS), sorted(ROTATION_BOUND_NAMES)
+        )
         for setting, name, low, high in ROTATION_BOUND_SETTINGS:
             variable = f"canonical_rotation_{name}"
             with self.subTest(setting):

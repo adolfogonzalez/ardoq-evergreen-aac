@@ -5,10 +5,11 @@ from typing import List, Optional, Set, Tuple
 from ardoq_sync.config import Config
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.source_descriptors import TRAIT_RUNTIME, sources_with
 
 # Only cloud and virtualisation inventory is evaluated; other sources carry no
 # infrastructure resource types the threat registry can match against.
-CLOUD_SOURCES = frozenset({"AWS", "Azure", "GCP", "OCI", "VMware"})
+CLOUD_SOURCES = frozenset(sources_with(TRAIT_RUNTIME))
 # Every cloud and VMware tree holds its resources at this depth, below the account
 # or datacenter and the region, type folder or cluster that group them.
 RESOURCE_DEPTH = 2

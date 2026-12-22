@@ -141,6 +141,26 @@ def business_rows() -> Dict[str, List[Dict[str, Any]]]:
     return rows
 
 
+BUSINESS_COLUMN_NAMES = frozenset(
+    {
+        "capability_id",
+        "capability_parent",
+        "client_segment",
+        "delivery_model",
+        "executing_entities",
+        "execution_type",
+        "participating_entities",
+        "stage_id",
+        "stage_sequence",
+        "stage_value_stream",
+        "stream_type",
+        "trigger_event",
+        "value_delivered",
+        "value_stream_id",
+    }
+)
+
+
 class BusinessApi(FakeTableApi):
     """A Table API that answers a table the instance lacks as ServiceNow does, a
     table in ``failing`` with the status and body given, and a ``type.name=``
@@ -620,7 +640,7 @@ class TestSettings(ConfigSandbox):
     def test_the_defaults_are_named_in_one_place(self) -> None:
         self.assertEqual(self.tables(), ServiceNowBusinessTables())
         self.assertEqual(ServiceNowTables().business, ServiceNowBusinessTables())
-        self.assertEqual(len(SERVICENOW_BUSINESS_COLUMNS), 14)
+        self.assertEqual(sorted(SERVICENOW_BUSINESS_COLUMNS), sorted(BUSINESS_COLUMN_NAMES))
 
     def test_tables_columns_and_the_relationship_are_settings(self) -> None:
         found = self.tables(

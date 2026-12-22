@@ -38,13 +38,16 @@ from typing import (
 from ardoq_sync.architecture.drift import arn_tail, gcp_alias_keys
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.security_findings import catalog
+from ardoq_sync.source_descriptors import SOURCES_BY_NAME
 from ardoq_sync.sync.runtime_resources import resource_keys
 from ardoq_sync.utils.dog_tag import DOG_TAG_APM_FIELD, DOG_TAG_TRMP_FIELD
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.security import sanitize_for_log
 
 MAPPINGS_FILE = Path(__file__).with_name("mappings.json")
-PROVIDERS: Tuple[str, ...] = ("azure", "aws", "gcp", "oci")
+# The provider token of each cloud a findings service speaks of. The mapping
+# file names exactly these, so a new cloud is refused until it has an entry.
+PROVIDERS: Tuple[str, ...] = tuple(SOURCES_BY_NAME[name].provider for name in catalog.SOURCES)
 MAX_TITLE_LENGTH = 200
 MAX_TEXT_LENGTH = 256
 MAX_PATHS = 8

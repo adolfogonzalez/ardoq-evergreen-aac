@@ -43,6 +43,24 @@ VENDOR_FIELDS = set(attributes.VENDOR_ATTRIBUTE_FIELDS.values())
 PACKAGE = Path(__file__).resolve().parents[1] / "src" / "ardoq_sync"
 
 
+REPORT_NAMES = frozenset(
+    {
+        "In-House Applications",
+        "Lifecycle Date Differences",
+        "Lifecycle Dates From Entrio",
+        "Name Corrections Not Held",
+        "Name Corrections Pending",
+        "Name Corrections Refused",
+        "Name Normalisation Status",
+        "Product Hosting and Category",
+        "Unmatched Names",
+        "Unnormalised Discovered Software",
+        "Vendor Concentration",
+        "Vendor Name Differences",
+    }
+)
+
+
 class TestKeys(unittest.TestCase):
     def test_the_fields_are_the_keys_the_name_exchange_stamps(self) -> None:
         self.assertEqual(
@@ -211,7 +229,10 @@ class TestBlueprint(unittest.TestCase):
     def test_no_report_lists_by_what_a_record_does_not_say(self) -> None:
         # How Ardoq reads a component without the field is not for a report to
         # rest on: a record is listed for what it says.
-        self.assertEqual(len(attributes.REPORT_NAMES), 12)
+        self.assertEqual(sorted(attributes.REPORT_NAMES), sorted(REPORT_NAMES))
+        self.assertEqual(
+            attributes.REPORT_NAMES, tuple(name for name, _, _, _ in attributes.REPORTS)
+        )
         for name, _, _, scope in attributes.REPORTS:
             with self.subTest(report=name):
                 self.assertIn(scope[1:2], ((), ("is",)))

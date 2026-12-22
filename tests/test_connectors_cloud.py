@@ -38,6 +38,22 @@ def by_depth(nodes: List[ResourceNode], depth: int):
     return [n for n in nodes if n.depth == depth]
 
 
+TARGET_TYPE_NAMES = frozenset(
+    {
+        "AWS::DynamoDB::Table",
+        "AWS::EC2::Instance",
+        "AWS::ECR::Repository",
+        "AWS::ECS::Cluster",
+        "AWS::ECS::Service",
+        "AWS::ElasticLoadBalancingV2::LoadBalancer",
+        "AWS::Lambda::Function",
+        "AWS::RDS::DBInstance",
+        "AWS::S3::Bucket",
+        "AWS::SQS::Queue",
+    }
+)
+
+
 class TestAWSConnector(ConfigSandbox):
     def setUp(self):
         super().setUp()
@@ -157,7 +173,8 @@ class TestAWSConnector(ConfigSandbox):
         for flags in (None, FakeFlags(), FakeFlags(**{FF_FEATURE_AWS_AI_DISCOVERY: False})):
             with self.subTest(flags=flags):
                 self.assertEqual(self.listed(flags), list(TARGET_RESOURCE_TYPES))
-        self.assertEqual(len(TARGET_RESOURCE_TYPES), 10)
+        self.assertEqual(sorted(TARGET_RESOURCE_TYPES), sorted(TARGET_TYPE_NAMES))
+        self.assertFalse(set(TARGET_RESOURCE_TYPES) & set(AI_RESOURCE_TYPES))
         on = self.listed(FakeFlags(**{FF_FEATURE_AWS_AI_DISCOVERY: True}))
         self.assertEqual(on, [*TARGET_RESOURCE_TYPES, *AI_RESOURCE_TYPES])
         self.assertEqual(

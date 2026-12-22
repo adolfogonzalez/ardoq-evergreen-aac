@@ -65,11 +65,11 @@ from ardoq_sync.default_registries import UNSETTLED_POSTURE_FIELDS
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.security_findings.catalog import FINDING_TYPE as CLOUD_FINDING_TYPE
+from ardoq_sync.source_descriptors import SERVICENOW_SOURCE
 from ardoq_sync.utils.dog_tag import DOG_TAG_APM_FIELD, DogTag, stamp_tag
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import FF_CONNECTOR_ARCHITECTURE_SCORECARD
 
-SERVICENOW_SOURCE = "ServiceNow"
 # Sources whose trees are built from the others', and so are not scored again.
 DERIVED_SOURCES = frozenset({SOURCE_NAME, "ProductReference"})
 # Nodes of a scored tree that are not resources of an application: a cloud's

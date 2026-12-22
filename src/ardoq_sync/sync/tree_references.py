@@ -41,6 +41,7 @@ from ardoq_sync.architecture.cloud_network_catalogue import NETWORK_REFERENCE_SE
 from ardoq_sync.azure_migrate_fields import DEPENDENCY_REFERENCE_SETTING
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.setting_parsers import ReferenceType
+from ardoq_sync.source_descriptors import TRAIT_CLOUD, sources_with
 from ardoq_sync.sync.unread_kinds import is_carried
 
 # The most references one run deletes because the trees that own them no
@@ -52,7 +53,7 @@ MAX_TREE_REFERENCE_DELETIONS = 1000
 # model's five, of the four clouds (ADR 0060), and the dependencies between
 # VMware servers that Azure Migrate exports (ADR 0064); another source adds
 # its own.
-NETWORK_SOURCES: Tuple[str, ...] = ("AWS", "Azure", "GCP", "OCI")
+NETWORK_SOURCES: Tuple[str, ...] = tuple(sorted(sources_with(TRAIT_CLOUD)))
 OWNED_REFERENCE_SETTINGS: Mapping[str, Tuple[str, ...]] = {
     **{setting: NETWORK_SOURCES for setting in NETWORK_REFERENCE_SETTINGS.values()},
     DEPENDENCY_REFERENCE_SETTING: ("VMware",),

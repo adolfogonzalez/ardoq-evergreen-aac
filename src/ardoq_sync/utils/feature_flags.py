@@ -1,7 +1,7 @@
 import itertools
 import logging
 import threading
-from typing import Any, Mapping, Optional, Protocol
+from typing import Any, Optional, Protocol
 
 from ld_openfeature import LaunchDarklyProvider
 from ldclient.config import Config as LDConfig
@@ -136,14 +136,6 @@ FF_FEATURE_VMWARE_AZURE_MIGRATE = "feature.vmware_azure_migrate.enabled"
 # With it, also asks Azure Migrate to export the dependencies between servers:
 # the one action on a source, beyond reading, the engine's Azure identity holds.
 FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES = "feature.vmware_azure_migrate_dependencies.enabled"
-# A flag that does nothing unless another is on too: what it switches on is
-# read, written and wanted only with both.
-FLAG_NEEDS: Mapping[str, str] = {
-    FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER: FF_FEATURE_KUBERNETES_OPENSHIFT,
-    FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES: FF_FEATURE_VMWARE_AZURE_MIGRATE,
-    # The designs are the Lucidchart connector's reading: no connector, no designs.
-    FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE: FF_CONNECTOR_LUCIDCHART,
-}
 # AI Control Tower tables and Bedrock types are read only when asked for: a table or
 # type the tenant lacks fails its whole source (ADR 0030).
 FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER = "feature.servicenow_ai_control_tower.enabled"
@@ -188,25 +180,6 @@ class FeatureFlags(Protocol):
     def is_enabled(self, flag_key: str, default: bool = False) -> bool: ...
 
     def close(self) -> None: ...
-
-
-def in_effect(flags: FeatureFlags, flag_key: str) -> bool:
-    """Whether ``flag_key`` is on together with the flag it needs, if any."""
-    needed = FLAG_NEEDS.get(flag_key)
-    return flags.is_enabled(flag_key, default=False) and (
-        needed is None or flags.is_enabled(needed, default=False)
-    )
-
-
-def decided_or_read(
-    flags: FeatureFlags, flag: str, decided: Optional[Mapping[str, bool]] = None
-) -> bool:
-    """Whether ``flag`` is on: the decision ``decided`` holds for it, as for a flag
-    a run read once when it built the connector that reads it, or else the flag
-    read now, off by default and with the flag it needs (``in_effect``)."""
-    if decided is not None and flag in decided:
-        return decided[flag]
-    return in_effect(flags, flag)
 
 
 class FeatureFlagClient:

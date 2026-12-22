@@ -21,10 +21,10 @@ from ardoq_sync.architecture.network_exposure_catalogue import (
 )
 from ardoq_sync.csdm import BUSINESS_APPLICATION_TYPE
 from ardoq_sync.models import CRITICALITY_KEYS, ResourceNode
+from ardoq_sync.source_descriptors import SERVICENOW_SOURCE
 from ardoq_sync.utils.dog_tag import APM_PATTERN, DOG_TAG_APM_ALL_FIELD, DOG_TAG_APM_FIELD
 from ardoq_sync.utils.json_types import is_json_array
 
-SERVICENOW_SOURCE = "ServiceNow"
 # A criticality is a short label; a longer value is not one and is left out.
 MAX_CRITICALITY_LENGTH = 64
 

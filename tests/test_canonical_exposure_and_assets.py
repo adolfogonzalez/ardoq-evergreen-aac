@@ -93,9 +93,27 @@ def extracted(name: str, value: Any, source: str = "servicenow") -> Any:
     )[0]
 
 
+ATTRIBUTE_NAMES = frozenset(
+    {
+        "asset_lifecycle_state",
+        "asset_tag",
+        "end_of_life_date",
+        "end_of_support_date",
+        "license_compliance_status",
+        "serial_number",
+        "vr_critical_vit_count",
+        "vr_max_risk_score",
+        "vr_open_vit_count",
+        "vr_overdue_sla_count",
+        "vr_remediation_status",
+        "warranty_expiration_date",
+    }
+)
+
+
 class TestTheAttributes(unittest.TestCase):
-    def test_the_twelve_follow_the_ai_attributes_in_canonical_order(self) -> None:
-        self.assertEqual(len(ea.EXPOSURE_AND_ASSET_ATTRIBUTES), 12)
+    def test_they_follow_the_ai_attributes_in_canonical_order(self) -> None:
+        self.assertEqual(sorted(ea.EXPOSURE_AND_ASSET_ATTRIBUTES), sorted(ATTRIBUTE_NAMES))
         self.assertEqual(
             ea.EXPOSURE_AND_ASSET_ATTRIBUTES, (*ea.ASSET_ATTRIBUTES, *ea.VR_ATTRIBUTES)
         )

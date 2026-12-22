@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 from _testsupport import ConfigSandbox, FakeFlags, make_node
 
 import ardoq_sync
-from ardoq_sync import default_registries, oci_identity_attributes
+from ardoq_sync import default_registries, feature_manifest, oci_identity_attributes
 from ardoq_sync import gcp_identity_attributes as gcp_identity_names
 from ardoq_sync.architecture.ai_products import AI_PRODUCTS
 from ardoq_sync.architecture.ardoq_blueprint import (
@@ -66,6 +66,7 @@ from ardoq_sync.default_registries import (
 )
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.entra_attributes import ENTRA_ATTRIBUTE_FIELDS, ENTRA_ATTRIBUTES, ENTRA_TYPE_NAMES
+from ardoq_sync.feature_manifest import FLAG_NEEDS
 from ardoq_sync.gcp_identity_attributes import (
     GCP_IDENTITY_ATTRIBUTE_FIELDS,
     GCP_IDENTITY_ATTRIBUTES,
@@ -107,7 +108,6 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
     FF_FEATURE_SITE_ROTATION_ATTESTATION,
-    FLAG_NEEDS,
 )
 
 PACKAGE = Path(ardoq_sync.__file__).parent
@@ -231,6 +231,123 @@ def default_type(source: str, resource_type: str, depth: int, level: Optional[st
     node.c4_level = level
     keys = ArdoqModelMapper.type_registry_keys(node)
     return next((DEFAULT_TYPE_REGISTRY[key] for key in keys if key in DEFAULT_TYPE_REGISTRY), None)
+
+
+ENTRA_FIELD_NAMES = frozenset(
+    {
+        "Entra_App_ID",
+        "Entra_Azure_Resource_ID",
+        "Entra_Azure_Roles",
+        "Entra_Conditional_Access",
+        "Entra_Conditional_Access_Policies",
+        "Entra_Directory_Roles",
+        "Entra_Home_Tenant",
+        "Entra_Owner_Count",
+        "Entra_Owners",
+        "Entra_Policy_Controls",
+        "Entra_Policy_Scope",
+        "Entra_Policy_State",
+        "Entra_Service_Principal_Type",
+        "Entra_Sign_In_Audience",
+        "Identity_Activity",
+        "Identity_Created",
+        "Identity_Credential_Count",
+        "Identity_Credential_Expires",
+        "Identity_Credential_Status",
+        "Identity_Credentials",
+        "Identity_Enabled",
+        "Identity_Expired_Credentials",
+        "Identity_High_Privilege",
+        "Identity_Kind",
+        "Identity_Last_Used",
+        "Identity_Ownership",
+        "Identity_Permission_Count",
+        "Identity_Permissions",
+        "Identity_Privilege",
+    }
+)
+
+
+AWS_IAM_FIELD_NAMES = frozenset(
+    {
+        "AWS_IAM_ARN",
+        "AWS_IAM_Console",
+        "AWS_IAM_Credential_Report_Time",
+        "AWS_IAM_Groups",
+        "AWS_IAM_Instance_Profiles",
+        "AWS_IAM_Permissions_Boundary",
+        "AWS_IAM_Resource_Applications",
+        "AWS_IAM_Resource_Link_Status",
+        "AWS_IAM_Trust",
+        "AWS_IAM_Trusted",
+        "AWS_IAM_Unique_ID",
+        "AWS_IAM_Unused_Credentials",
+        "AWS_IAM_Workloads",
+        "Identity_Activity",
+        "Identity_Created",
+        "Identity_Credential_Count",
+        "Identity_Credential_Expires",
+        "Identity_Credential_Status",
+        "Identity_Credentials",
+        "Identity_Expired_Credentials",
+        "Identity_High_Privilege",
+        "Identity_Kind",
+        "Identity_Last_Used",
+        "Identity_Ownership",
+        "Identity_Permission_Count",
+        "Identity_Permissions",
+        "Identity_Privilege",
+        "Runs_As_Identity",
+    }
+)
+
+
+GCP_IDENTITY_FIELD_NAMES = frozenset(
+    {
+        "GCP_Can_Impersonate",
+        "GCP_Default_Service_Account",
+        "GCP_Impersonated_By",
+        "GCP_Impersonator_Count",
+        "GCP_Key_Age_Days",
+        "GCP_Key_Age_Status",
+        "GCP_Key_Algorithm",
+        "GCP_Key_Origin",
+        "GCP_Public_Access",
+        "GCP_Resource_Link_Status",
+        "GCP_Service_Account",
+        "GCP_Service_Account_ID",
+        "GCP_Used_By",
+        "GCP_Used_By_Count",
+        "GCP_Workload_Identity_Pool",
+    }
+)
+
+
+BUSINESS_FIELD_NAMES = frozenset(
+    {
+        "Business_Capability_ID",
+        "Business_Description",
+        "Capability_Application_Count",
+        "Capability_Delivery_Model",
+        "Capability_Executing_Entities",
+        "Capability_Level",
+        "Capability_Parent",
+        "Capability_Stage_Count",
+        "Capability_Value_Streams",
+        "Stage_Capability_Count",
+        "Stage_Execution_Type",
+        "Stage_Participating_Entities",
+        "Stage_Sequence",
+        "Value_Stream",
+        "Value_Stream_Client_Segment",
+        "Value_Stream_ID",
+        "Value_Stream_Stage_Count",
+        "Value_Stream_Stage_ID",
+        "Value_Stream_Trigger",
+        "Value_Stream_Type",
+        "Value_Stream_Value_Delivered",
+    }
+)
 
 
 class EmittedTypes:
@@ -488,6 +605,8 @@ class DefaultTypeRegistryTest(unittest.TestCase):
             {
                 "typing",
                 "ardoq_sync.csdm",
+                # What a source is: the standard library only (ADR 0066).
+                "ardoq_sync.source_descriptors",
                 "ardoq_sync.data_architecture.model",
                 # The messaging fields and types, as plain data (ADR 0062).
                 "ardoq_sync.messaging.model",
@@ -784,7 +903,7 @@ class ServiceNowProductsTest(unittest.TestCase):
         self.assertNotIn("hardware_end_of_support_date", default_registries.PRODUCT_ATTRIBUTES)
 
     def test_an_owner_is_a_product_and_only_what_two_sources_give_has_two(self) -> None:
-        products = set(default_registries.SERVICENOW_PRODUCTS)
+        products = set(feature_manifest.PRODUCTS)
         self.assertEqual(
             products,
             {
@@ -1177,7 +1296,7 @@ class RotationFieldsFollowTheFlagTest(unittest.TestCase):
         # source is switched on.
         self.assertIn((FF_CONNECTOR_ENTRA_ID, ENTRA_ATTRIBUTES), GATED_DEFAULTS)
         fields = set(ENTRA_ATTRIBUTE_FIELDS.values())
-        self.assertEqual(len(fields), 29)
+        self.assertEqual(fields, ENTRA_FIELD_NAMES)
         full = self.settings({})
 
         def owned(settings: EngineSettings) -> Set[str]:
@@ -1227,7 +1346,7 @@ class RotationFieldsFollowTheFlagTest(unittest.TestCase):
         self.assertIn((FF_CONNECTOR_AWS_IAM, AWS_IAM_ATTRIBUTES), GATED_DEFAULTS)
         self.assertEqual(set(AWS_IAM_ATTRIBUTES), {*AWS_IAM_ATTRIBUTE_FIELDS, *AWS_RUNS_AS_FIELDS})
         fields = {*AWS_IAM_ATTRIBUTE_FIELDS.values(), *AWS_RUNS_AS_FIELDS.values()}
-        self.assertEqual(len(fields), 28)
+        self.assertEqual(fields, AWS_IAM_FIELD_NAMES)
         # Every shared field but the one IAM never writes.
         self.assertNotIn("Identity_Enabled", fields)
         shared = set(SHARED_IDENTITY_FIELDS.values()) - {"Identity_Enabled"}
@@ -1276,7 +1395,7 @@ class RotationFieldsFollowTheFlagTest(unittest.TestCase):
         # is on, and a field shared with Entra ID until either is.
         self.assertIn((FF_CONNECTOR_GCP_IDENTITY, GCP_IDENTITY_ATTRIBUTES), GATED_DEFAULTS)
         own = set(GCP_IDENTITY_ATTRIBUTE_FIELDS.values())
-        self.assertEqual(len(own), 15)
+        self.assertEqual(own, GCP_IDENTITY_FIELD_NAMES)
         shared = {DEFAULT_ATTRIBUTE_REGISTRY[name] for name in SHARED_IDENTITY_ATTRIBUTES}
         full = self.settings({})
 
@@ -1338,7 +1457,7 @@ class RotationFieldsFollowTheFlagTest(unittest.TestCase):
             DEFAULT_ATTRIBUTE_REGISTRY[name]
             for name in default_registries.BUSINESS_ARCHITECTURE_ATTRIBUTES
         }
-        self.assertEqual(len(fields), 21)
+        self.assertEqual(fields, BUSINESS_FIELD_NAMES)
         self.assertTrue(fields <= self.owned(full))
         off = ardoq_settings(self.flags(without=FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE), full)
         self.assertEqual(self.owned(off) & fields, set())

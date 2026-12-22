@@ -332,7 +332,9 @@ class TestWhichRoleIsHigh(IdentityCase):
         self.assertIn(("GCP_Default_Service_Account", facts.DEFAULT_WITH_OWNER), values)
         self.assertIn(("GCP_Default_Service_Account", facts.DEFAULT_WITH_EDITOR), values)
         # The report shows, among an account's reasons, that anyone may act as it.
-        _, _, columns = GCP_IDENTITY_REPORTS[0]
+        columns = {name: held for name, _, held in GCP_IDENTITY_REPORTS}[
+            "Service Account Keys and Impersonation"
+        ]
         self.assertIn("Identity_High_Privilege", columns)
 
 

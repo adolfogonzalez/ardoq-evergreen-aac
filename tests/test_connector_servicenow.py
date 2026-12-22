@@ -135,6 +135,31 @@ def apps(count: int) -> List[Dict[str, Any]]:
     return [{**APP, "sys_id": field(f"a{n}")} for n in range(count)]
 
 
+PRODUCT_TABLE_NAMES = frozenset(
+    {
+        "alm_hardware",
+        "alm_license",
+        "ast_contract",
+        "clm_m2m_contract_asset",
+        "cmdb_ci_chassis_server",
+        "cmdb_ci_esx_server",
+        "cmdb_ci_rack",
+        "cmdb_hardware_model_lifecycle",
+        "cmdb_hardware_product_model",
+        "cmdb_sam_sw_install",
+        "cmdb_software_product_model",
+        "sam_sw_product_lifecycle",
+        "samp_product_result",
+        "samp_sw_reclamation_candidate",
+        "samp_sw_subscription",
+        "sn_vul_app_vulnerable_item",
+        "sn_vul_change_approval",
+        "sn_vul_vulnerability",
+        "sn_vul_vulnerable_item",
+    }
+)
+
+
 class FakeTableApi:
     """Answers each table a page at a time, as ServiceNow does: the rows the encoded
     query selects (``sys_id>`` and ``sys_class_nameNOT IN`` as well) in sys_id order,
@@ -857,7 +882,7 @@ class TestProductTablesAreReadWholeOrTheSourceFails(ServiceNowCase):
     def test_every_product_table_fails_the_source_on_a_page_that_is_not_whole(self) -> None:
         tables = product_tables()
         self.assertEqual(len(tables), len(set(tables)))
-        self.assertEqual(len(tables), 19)
+        self.assertEqual(sorted(tables), sorted(PRODUCT_TABLE_NAMES))
         with (
             patch.object(ServiceNowConnector, "MAX_PAGES", 5),
             patch.object(ServiceNowConnector, "LARGE_TABLE_MAX_PAGES", 7),

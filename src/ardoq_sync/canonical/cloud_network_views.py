@@ -28,6 +28,7 @@ from ardoq_sync.canonical.cleanse_tables import (
 )
 from ardoq_sync.canonical.layout import CanonicalSchemas
 from ardoq_sync.canonical.statements import validated_names
+from ardoq_sync.source_descriptors import TRAIT_CLOUD, table_tokens_with
 from ardoq_sync.store.uc_semantics import Relation, Semantics, semantics_for
 from ardoq_sync.utils.dog_tag import DOG_TAG_APM_FIELD, DOG_TAG_TRMP_FIELD
 
@@ -35,7 +36,7 @@ VIEW_CLOUD_NETWORK_CURRENT = "vw_cloud_network_current"
 CLOUD_NETWORK_VIEWS: Tuple[str, ...] = (VIEW_CLOUD_NETWORK_CURRENT,)
 
 # The clouds whose trees carry the model, by the token of their cleansed table.
-NETWORK_SOURCE_TOKENS: Tuple[str, ...] = ("aws", "azure", "gcp", "oci")
+NETWORK_SOURCE_TOKENS: Tuple[str, ...] = table_tokens_with(TRAIT_CLOUD)
 
 _TEXT = "STRING"
 _COUNT = "BIGINT"

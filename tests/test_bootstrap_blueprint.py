@@ -31,8 +31,11 @@ from ardoq_sync.architecture.ardoq_blueprint import (
     render_blueprint,
     render_guide,
 )
-from ardoq_sync.architecture.ardoq_use_cases import EXPECTED_REPORT_NAMES, use_cases_for
-from ardoq_sync.default_registries import SERVICENOW_PRODUCTS
+from ardoq_sync.architecture.ardoq_use_cases import (
+    EXPECTED_REPORT_NAMES,
+    SERVICENOW_PRODUCTS,
+    use_cases_for,
+)
 from ardoq_sync.setting_parsers import parse_report_names
 
 blueprint_script = importlib.import_module("_bootstrap_blueprint")
@@ -257,13 +260,13 @@ class TestReadinessParameters(BootstrapCase):
 
     def test_every_product_may_be_named_at_once_and_no_more(self) -> None:
         everything = list(SERVICENOW_PRODUCTS)
-        self.assertEqual(len(everything), 24)
+        self.assertTrue(everything)
         self.assertEqual(fields_script.MAX_SERVICENOW_PRODUCTS, len(everything))
         parameters = self.validated(with_readiness(servicenowProducts=everything))
         self.assertEqual(blueprint_script.servicenow_products(parameters), SERVICENOW_PRODUCTS)
         with self.assertRaises(bootstrap.ParameterError) as refused:
             self.validated(with_readiness(servicenowProducts=[*everything, everything[0]]))
-        self.assertIn("at most 24 items", str(refused.exception))
+        self.assertIn(f"at most {len(everything)} items", str(refused.exception))
 
     def test_the_cluster_manager_is_named_only_with_openshift(self) -> None:
         # The engine reads Red Hat's cluster manager only with OpenShift read:

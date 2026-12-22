@@ -33,6 +33,7 @@ from ardoq_sync.architecture.ardoq_use_cases import (
     DASHBOARDS,
     EXPECTED_REPORT_NAMES,
     REPORTS,
+    SERVICENOW_PRODUCTS,
     USE_CASES,
     VIEWPOINTS,
     use_cases_for,
@@ -66,7 +67,6 @@ from ardoq_sync.data_architecture.stamps import DataStamp, stamp_data_architectu
 from ardoq_sync.default_registries import (
     DEFAULT_ATTRIBUTE_REGISTRY,
     PRODUCT_ATTRIBUTES,
-    SERVICENOW_PRODUCTS,
 )
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
@@ -114,6 +114,21 @@ def bucket(node_id: str, parent: Optional[str] = None, **extra: Any) -> Resource
 def rules_payload() -> Dict[str, Any]:
     payload: Dict[str, Any] = json.loads(RULES_FILE.read_text(encoding="utf-8"))
     return payload
+
+
+DATA_BROADCAST_NAMES = frozenset(
+    {
+        "Application data in several jurisdictions (AWS)",
+        "Application data in several jurisdictions (Azure)",
+        "Application data in several jurisdictions (Google Cloud)",
+        "Application data in several jurisdictions (OCI)",
+        "Sensitive data without an owner (AWS)",
+        "Sensitive data without an owner (Azure)",
+        "Sensitive data without an owner (Databricks)",
+        "Sensitive data without an owner (Google Cloud)",
+        "Sensitive data without an owner (OCI)",
+    }
+)
 
 
 class TestRules(unittest.TestCase):
@@ -1726,7 +1741,9 @@ class TestArdoq(unittest.TestCase):
         for viewpoint_row in model.DATA_VIEWPOINT_ROWS:
             self.assertEqual(viewpoints[viewpoint_row[0]].products, gated)
         broadcasts = {broadcast.name: broadcast for broadcast in BROADCASTS}
-        self.assertEqual(len(model.DATA_BROADCAST_ROWS), 9)
+        self.assertEqual(
+            sorted(r[0] for r in model.DATA_BROADCAST_ROWS), sorted(DATA_BROADCAST_NAMES)
+        )
         for row in model.DATA_BROADCAST_ROWS:
             with self.subTest(broadcast=row[0]):
                 self.assertEqual(broadcasts[row[0]].value, row[5])

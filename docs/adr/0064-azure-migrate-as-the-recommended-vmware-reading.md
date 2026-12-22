@@ -728,3 +728,10 @@ machine's display name and FQDN; and how long the file is kept.
   masking takes for an identifier as it takes any UUID, a destination's name,
   record ID and address, the processes and the installed software are
   masked for a reader outside the unmasked group.
+
+## Note, 2026-12-22
+
+`FLAG_NEEDS`, and `in_effect`, which reads it, moved from
+`src/ardoq_sync/utils/feature_flags.py` to `src/ardoq_sync/feature_manifest.py`,
+where the flag a feature needs is one field of the feature's row (ADR 0066).
+What the pair of flags does is unchanged.

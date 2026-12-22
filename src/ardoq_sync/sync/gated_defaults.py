@@ -11,114 +11,22 @@ several features write is listed in each of their rows.
 """
 
 import dataclasses
-from typing import FrozenSet, Mapping, Optional, Tuple
+from typing import FrozenSet, Mapping, Optional
 
-from ardoq_sync.architecture.cloud_network_catalogue import NETWORK_ATTRIBUTES
-from ardoq_sync.architecture.network_exposure_catalogue import NETWORK_EXPOSURE_ATTRIBUTES
-from ardoq_sync.architecture.scorecard_fields import ALL_ATTRIBUTES as SCORECARD_ATTRIBUTES
-from ardoq_sync.aws_iam_attributes import AWS_IAM_ATTRIBUTES
 from ardoq_sync.azure_migrate_fields import (
-    AZURE_MIGRATE_ATTRIBUTES,
-    AZURE_MIGRATE_DEPENDENCY_ATTRIBUTES,
     DEPENDENCY_REFERENCE_SETTING,
 )
-from ardoq_sync.cmdb_first.attributes import (
-    CMDB_FIRST_ATTRIBUTES,
-)
-from ardoq_sync.data_architecture.model import DATA_ARCHITECTURE_REGISTRY
 from ardoq_sync.default_registries import (
-    BUSINESS_ARCHITECTURE_ATTRIBUTES,
     DEFAULT_TYPE_REGISTRY,
-    MANAGED_BY_CODE_ATTRIBUTES,
-    PLACEMENT_ATTRIBUTES,
-    ROTATION_POSTURE,
-    TERRAFORM_GOVERNANCE_ATTRIBUTES,
-    TERRAFORM_LINK_ATTRIBUTES,
 )
 from ardoq_sync.engine_settings import EngineSettings
-from ardoq_sync.entra_attributes import ENTRA_ATTRIBUTES
-from ardoq_sync.entrio_attributes import NAME_ATTRIBUTES, VENDOR_ATTRIBUTES
-from ardoq_sync.gcp_identity_attributes import GCP_IDENTITY_ATTRIBUTES
-from ardoq_sync.kubernetes_attributes import KUBERNETES_CLUSTER_ATTRIBUTES
-from ardoq_sync.lucid_design_attributes import DESIGN_ATTRIBUTES
-from ardoq_sync.messaging.model import MESSAGING_ATTRIBUTES, MESSAGING_TYPES
-from ardoq_sync.oci_identity_attributes import OCI_IDENTITY_ATTRIBUTES
-from ardoq_sync.openshift_attributes import (
-    OPENSHIFT_CLUSTER_MANAGER_ATTRIBUTES,
-    OPENSHIFT_PLATFORM_ATTRIBUTES,
-)
-from ardoq_sync.security_findings.catalog import ATTRIBUTES as SECURITY_FINDINGS_ATTRIBUTES
+from ardoq_sync.feature_manifest import GATED_DEFAULTS as GATED_DEFAULTS
+from ardoq_sync.feature_manifest import GATED_TYPE_DEFAULTS as GATED_TYPE_DEFAULTS
+from ardoq_sync.feature_manifest import decided_or_read, in_effect
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.feature_flags import (
-    FF_CONNECTOR_ARCHITECTURE_SCORECARD,
-    FF_CONNECTOR_AWS_IAM,
-    FF_CONNECTOR_ENTRA_ID,
-    FF_CONNECTOR_GCP_IDENTITY,
-    FF_CONNECTOR_OCI_IDENTITY,
-    FF_FEATURE_CLOUD_NETWORK_MODEL,
-    FF_FEATURE_CLOUD_SECURITY_FINDINGS,
-    FF_FEATURE_CMDB_FIRST,
-    FF_FEATURE_DATA_ARCHITECTURE,
-    FF_FEATURE_ENTRIO_NAME_NORMALISATION,
-    FF_FEATURE_ENTRIO_VENDOR_PROFILE,
-    FF_FEATURE_KUBERNETES_CLOUD_LINKS,
-    FF_FEATURE_KUBERNETES_OPENSHIFT,
-    FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE,
-    FF_FEATURE_MESSAGING_INTERNALS,
-    FF_FEATURE_NETWORK_EXPOSURE,
-    FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER,
-    FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
-    FF_FEATURE_SITE_ROTATION_ATTESTATION,
-    FF_FEATURE_TERRAFORM_GOVERNANCE,
-    FF_FEATURE_TERRAFORM_STATE_LINKS,
-    FF_FEATURE_VMWARE_AZURE_MIGRATE,
     FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES,
-    FF_FEATURE_VMWARE_PLATFORM_PROPERTIES,
     FeatureFlags,
-    decided_or_read,
-    in_effect,
-)
-from ardoq_sync.vmware_property_fields import VMWARE_PROPERTY_ATTRIBUTES
-
-# Each row: a flag that is off by default, and the attributes it writes.
-GATED_DEFAULTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
-    (FF_FEATURE_SITE_ROTATION_ATTESTATION, (*PLACEMENT_ATTRIBUTES, *ROTATION_POSTURE)),
-    (
-        FF_FEATURE_TERRAFORM_STATE_LINKS,
-        (*MANAGED_BY_CODE_ATTRIBUTES, *TERRAFORM_LINK_ATTRIBUTES),
-    ),
-    (FF_FEATURE_TERRAFORM_GOVERNANCE, TERRAFORM_GOVERNANCE_ATTRIBUTES),
-    (FF_FEATURE_DATA_ARCHITECTURE, tuple(DATA_ARCHITECTURE_REGISTRY)),
-    (FF_FEATURE_CMDB_FIRST, CMDB_FIRST_ATTRIBUTES),
-    (FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE, BUSINESS_ARCHITECTURE_ATTRIBUTES),
-    (FF_CONNECTOR_ENTRA_ID, ENTRA_ATTRIBUTES),
-    (FF_CONNECTOR_AWS_IAM, AWS_IAM_ATTRIBUTES),
-    # The fields Google Cloud shares with Entra ID are in both rows.
-    (FF_CONNECTOR_GCP_IDENTITY, GCP_IDENTITY_ATTRIBUTES),
-    (FF_FEATURE_CLOUD_SECURITY_FINDINGS, SECURITY_FINDINGS_ATTRIBUTES),
-    (FF_FEATURE_NETWORK_EXPOSURE, NETWORK_EXPOSURE_ATTRIBUTES),
-    (FF_FEATURE_CLOUD_NETWORK_MODEL, NETWORK_ATTRIBUTES),
-    (FF_CONNECTOR_ARCHITECTURE_SCORECARD, SCORECARD_ATTRIBUTES),
-    (FF_FEATURE_KUBERNETES_CLOUD_LINKS, KUBERNETES_CLUSTER_ATTRIBUTES),
-    (FF_FEATURE_VMWARE_PLATFORM_PROPERTIES, VMWARE_PROPERTY_ATTRIBUTES),
-    (FF_CONNECTOR_OCI_IDENTITY, OCI_IDENTITY_ATTRIBUTES),
-    # The names with one flag, what is public about a vendor with another (ADR 0059).
-    (FF_FEATURE_ENTRIO_NAME_NORMALISATION, NAME_ATTRIBUTES),
-    (FF_FEATURE_ENTRIO_VENDOR_PROFILE, VENDOR_ATTRIBUTES),
-    # Three of them are in the row of vCenter's platform properties too.
-    (FF_FEATURE_VMWARE_AZURE_MIGRATE, AZURE_MIGRATE_ATTRIBUTES),
-    (FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES, AZURE_MIGRATE_DEPENDENCY_ATTRIBUTES),
-    (FF_FEATURE_MESSAGING_INTERNALS, MESSAGING_ATTRIBUTES),
-    (FF_FEATURE_KUBERNETES_OPENSHIFT, OPENSHIFT_PLATFORM_ATTRIBUTES),
-    # Red Hat's record of a cluster, by the flag of its own reading (ADR 0063).
-    (FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER, OPENSHIFT_CLUSTER_MANAGER_ATTRIBUTES),
-    (FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE, DESIGN_ATTRIBUTES),
-)
-# Each row: a flag that is off by default, and the type registry keys whose
-# default gives a resource the inventory already lists a component type of the
-# feature's own. While the flag is off such a resource keeps the type it had.
-GATED_TYPE_DEFAULTS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
-    (FF_FEATURE_MESSAGING_INTERNALS, tuple(MESSAGING_TYPES)),
 )
 
 

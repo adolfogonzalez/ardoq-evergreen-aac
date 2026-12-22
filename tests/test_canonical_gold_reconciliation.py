@@ -77,6 +77,26 @@ def update_clause(statement: str) -> List[str]:
     return [part.split(" = ", 1)[0] for part in update.split(", ")]
 
 
+# The tables the stage creates beside each source's cleansed one.
+OWN_TABLES = frozenset(
+    {
+        "`arch`.`02_silver_cleansed`.`canonical_batches_clean`",
+        "`arch`.`02_silver_cleansed`.`exposures_clean`",
+        "`arch`.`02_silver_cleansed`.`finops_costs_clean`",
+        "`arch`.`02_silver_cleansed`.`quarantine_items`",
+        "`arch`.`03_silver_canonical`.`canonical_entity`",
+        "`arch`.`03_silver_canonical`.`canonical_relationship`",
+        "`arch`.`03_silver_canonical`.`entity_merge_history`",
+        "`arch`.`03_silver_canonical`.`entity_xref`",
+        "`arch`.`04_gold_architecture`.`dim_entity`",
+        "`arch`.`04_gold_architecture`.`fact_entity_exposures`",
+        "`arch`.`04_gold_architecture`.`fact_entity_finops_costs`",
+        "`arch`.`04_gold_architecture`.`fact_entity_relationships`",
+        "`arch`.`04_gold_architecture`.`gold_reconciliation_log`",
+    }
+)
+
+
 class TestGoldTables(unittest.TestCase):
     def test_facts_keep_the_original_and_the_current_enterprise_id(self):
         exposures = names(EXPOSURES_FACT_COLUMNS)
@@ -731,11 +751,14 @@ class TestGoldReconciler(unittest.TestCase):
         reconciler = self.make(warehouse)
         reconciler.reconcile(RUN)
         reconciler.reconcile(RUN)
-        created = [s for s in warehouse.statements() if s.startswith("CREATE TABLE")]
         # The Gold tables and their sources, the FinOps fact, every cleansed table,
         # Task 1's quarantine and the batch watermark log: the data quality views read them all.
-        self.assertEqual(len(created), 11 + len(SOURCE_TABLE_TOKENS) + 2)
         created_names = [p["table"] for s, p in warehouse.calls if s.startswith("CREATE TABLE")]
+        self.assertEqual(len(created_names), len(set(created_names)))
+        self.assertTrue(SOURCE_TABLE_TOKENS)
+        cleansed = {f"`arch`.`02_silver_cleansed`.`{t.lower()}_clean`" for t in SOURCE_TABLE_TOKENS}
+        self.assertEqual(set(created_names) - cleansed, OWN_TABLES)
+        self.assertLess(cleansed, set(created_names))
         self.assertIn("`arch`.`02_silver_cleansed`.`quarantine_items`", created_names)
         self.assertIn("`arch`.`02_silver_cleansed`.`canonical_batches_clean`", created_names)
 

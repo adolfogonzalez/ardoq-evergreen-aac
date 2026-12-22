@@ -28,6 +28,12 @@ from ardoq_sync.canonical.survivorship import CanonicalSurvivorship
 from ardoq_sync.canonical.tombstone import CanonicalTombstoneSynchronizer
 from ardoq_sync.masking.classification import load_classification
 from ardoq_sync.masking.names import is_placeholder
+from ardoq_sync.masking.pseudonyms import (
+    KIND_NAME,
+    KIND_PLAIN,
+    KIND_TEXT,
+    KIND_UNCLASSIFIED,
+)
 from ardoq_sync.masking.views import FUNCTION_PREFIX, ViewMasking
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.registries import RegistryManager
@@ -219,34 +225,20 @@ class TestTheView(unittest.TestCase):
             views.DesignConsistencyViews("arch", CanonicalSchemas(gold="gold; --"))
 
 
-_NAME, _TEXT, _PLAIN = "name", "text", "plain"
-# What a reader of a masked environment is served of each column. The record ID
-# of a difference is worked out from what it is about, so it is masked; the
+# The columns a reader of a masked environment is served masked, and as what:
+# which they are is the contract, so it is written here and not read from the
+# classification file. Every other column is served as it is. The record ID of
+# a difference is worked out from what it is about, so it is masked; the
 # comparison's is one fixed ID.
-VIEW_COLUMN_KINDS: Mapping[str, Mapping[str, str]] = {
+MASKED_COLUMNS: Mapping[str, Mapping[str, str]] = {
     views.VIEW_DESIGN_CONSISTENCY_CURRENT: {
-        "finding_source_record_id": _NAME,
-        "finding_name": _TEXT,
-        "design_finding_kind": _PLAIN,
-        "design_finding_subject": _TEXT,
-        "design_finding_counterpart": _TEXT,
-        "design_finding_detail": _TEXT,
-        "design_comparison_status": _PLAIN,
-        "dog_tag_apm": _PLAIN,
-        "dog_tag_trmp": _PLAIN,
-        "batch_id": _PLAIN,
+        "finding_source_record_id": KIND_NAME,
+        "finding_name": KIND_TEXT,
+        "design_finding_subject": KIND_TEXT,
+        "design_finding_counterpart": KIND_TEXT,
+        "design_finding_detail": KIND_TEXT,
     },
-    views.VIEW_DESIGN_COMPARISON_CURRENT: {
-        "comparison_source_record_id": _PLAIN,
-        "design_comparison_status": _PLAIN,
-        "comparison_summary": _TEXT,
-        "design_elements_compared": _PLAIN,
-        "design_total_designed_not_running": _PLAIN,
-        "design_total_running_not_designed": _PLAIN,
-        "design_total_relationships_not_running": _PLAIN,
-        "design_total_relationships_not_designed": _PLAIN,
-        "batch_id": _PLAIN,
-    },
+    views.VIEW_DESIGN_COMPARISON_CURRENT: {"comparison_summary": KIND_TEXT},
 }
 
 
@@ -258,8 +250,11 @@ class TestWhatAMaskedReaderIsServed(unittest.TestCase):
             (views.VIEW_DESIGN_CONSISTENCY_CURRENT, views.VIEW_COLUMNS),
             (views.VIEW_DESIGN_COMPARISON_CURRENT, views.COMPARISON_COLUMNS),
         ):
-            kinds = VIEW_COLUMN_KINDS[view]
-            self.assertEqual(tuple(kinds), columns, view)
+            kinds = {column: known.column_kind(column) for column in columns}
+            self.assertNotIn(KIND_UNCLASSIFIED, kinds.values(), view)
+            masked = {column: kind for column, kind in kinds.items() if kind != KIND_PLAIN}
+            self.assertEqual(masked, MASKED_COLUMNS[view], view)
+            self.assertLess(set(masked), set(columns), view)
             select = str(
                 masking.masked_select(
                     "arch", "read", "SELECT 1", [(column, "string") for column in columns], known
@@ -267,8 +262,7 @@ class TestWhatAMaskedReaderIsServed(unittest.TestCase):
             )
             for column, kind in kinds.items():
                 with self.subTest(view=view, column=column):
-                    self.assertEqual(known.column_kind(column), kind)
-                    if kind == _PLAIN:
+                    if kind == KIND_PLAIN:
                         self.assertIn(f" `{column}`", select)
                         self.assertNotIn(f"(`{column}`)", select)
                     else:
@@ -284,7 +278,7 @@ class TestWhatAMaskedReaderIsServed(unittest.TestCase):
             design.FINDING_KIND_FIELD,
         ):
             with self.subTest(field=field):
-                self.assertEqual(known.attribute_kind(field), _PLAIN)
+                self.assertEqual(known.attribute_kind(field), KIND_PLAIN)
         # None is a source's word for no value: a status, a kind of difference
         # and the summary's word for a run with no running source each say what
         # was found, so masking reads them as any other value of their field.

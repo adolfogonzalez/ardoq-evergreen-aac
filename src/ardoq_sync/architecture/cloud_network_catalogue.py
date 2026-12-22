@@ -8,15 +8,19 @@ wrote it, so one report, one viewpoint and one Gold view serve all four.
 
 Plain data. The registries, the blueprint and the use-case catalogue each take
 their part with one line, and the bootstrap reads those modules without the
-engine, so this module imports nothing outside the standard library.
+engine, so this module imports the standard library and, of the package, only
+the source descriptions (``ardoq_sync.source_descriptors``), which import the
+standard library alone.
 """
 
 from typing import Dict, Mapping, Tuple
 
+from ardoq_sync.source_descriptors import TRAIT_CLOUD, sources_with, workspaces_with
+
 # The clouds whose inventories are read for their network, and each one's
 # workspace role, in the same order.
-NETWORK_SOURCES: Tuple[str, ...] = ("Azure", "AWS", "GCP", "OCI")
-NETWORK_ROLES: Tuple[str, ...] = ("azure", "aws", "gcp", "oci")
+NETWORK_SOURCES: Tuple[str, ...] = sources_with(TRAIT_CLOUD)
+NETWORK_ROLES: Tuple[str, ...] = workspaces_with(TRAIT_CLOUD)
 _LABELS: Tuple[str, ...] = ("Azure", "AWS", "Google Cloud", "OCI")
 
 # The network model is switched on like a ServiceNow product (ADR 0032): with

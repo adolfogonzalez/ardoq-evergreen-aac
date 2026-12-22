@@ -2727,6 +2727,9 @@ IDLE_APP, MINOR_APP, DECLARED_APP, HOST_APP, BOUNCED_APP = (tag(n) for n in rang
 # Days before today, and hours after that, of each batch.
 STEPS: Tuple[Tuple[float, float], ...] = ((200, 0), (160, 0), (160, 5), (10, 0), (10, 5), (1, 0))
 LATER = (1, 5)
+# The batches a check names: the first, the one of the moves, the last the idle
+# application is in, and the newest.
+FIRST_STEP, MOVE_STEP, IDLE_STEP, NEWEST_STEP = STEPS[0], STEPS[3], STEPS[4], STEPS[-1]
 
 
 def estate(step: int) -> Records:
@@ -2944,9 +2947,9 @@ class TestComplianceAndFindings(unittest.TestCase):
             (moved["active_sites"], moved["active_site_kind"], moved["active_workload_count"]),
             ("eu-north-1", "REGION", 1),
         )
-        self.assertEqual(moved["last_rotation_at"], when(ago(*STEPS[3])))
+        self.assertEqual(moved["last_rotation_at"], when(ago(*MOVE_STEP)))
         self.assertEqual(moved["last_rotation_type"], rotation.REGION_FAILOVER)
-        self.assertEqual(moved["first_observed_at"], when(ago(*STEPS[0])))
+        self.assertEqual(moved["first_observed_at"], when(ago(*FIRST_STEP)))
         self.assertIn(moved["days_since_last_rotation"], (9, 10, 11))
         self.assertFalse(moved["has_esxi_workload"])
         self.assertIsNone(moved["active_hosts"])
@@ -2959,7 +2962,7 @@ class TestComplianceAndFindings(unittest.TestCase):
         self.assertIn(still["days_since_last_rotation"], (199, 200, 201))
         # A move of host is no rotation of site, yet it is the last move of any kind.
         self.assertIsNone(host["last_rotation_at"])
-        self.assertEqual(host["last_host_rotation_at"], when(ago(*STEPS[3])))
+        self.assertEqual(host["last_host_rotation_at"], when(ago(*MOVE_STEP)))
         self.assertIn(host["days_since_last_host_rotation"], (9, 10, 11))
         self.assertEqual(host["active_hosts"], "esx-02.corp")
         idle = self.rows[IDLE_APP]
@@ -2974,9 +2977,9 @@ class TestComplianceAndFindings(unittest.TestCase):
         self.assertEqual(tuple(rows[0]), names)
         latest = {r["dog_tag_apm"]: r["batch_id"] for r in rows}
         self.assertEqual(len(rows), 10)
-        self.assertEqual(latest[IDLE_APP], batch(ago(*STEPS[4])))
+        self.assertEqual(latest[IDLE_APP], batch(ago(*IDLE_STEP)))
         self.assertEqual(
-            {b for app, b in latest.items() if app != IDLE_APP}, {batch(ago(*STEPS[5]))}
+            {b for app, b in latest.items() if app != IDLE_APP}, {batch(ago(*NEWEST_STEP))}
         )
 
     def test_the_rotation_view_says_whether_each_soak_is_open_and_met(self) -> None:

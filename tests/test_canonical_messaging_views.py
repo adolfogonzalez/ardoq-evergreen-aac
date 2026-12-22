@@ -8,7 +8,7 @@ through the view's own SQL.
 
 import json
 import unittest
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Set
 
 from _testsupport import FakeFlags
 from test_canonical_resolution_scenarios import SCHEMAS, run_id
@@ -38,6 +38,16 @@ def staged(flags: Any = ON, without: str = "") -> List[ResourceNode]:
     return nodes
 
 
+def messaging_names(nodes: List[ResourceNode]) -> Set[str]:
+    """The resources of a staged tree whose type the model names as messaging."""
+    types = {kind for source, kind, _ in model.MESSAGING_TYPE_ROWS if source == "AWS"}
+    return {
+        node.name
+        for node in nodes
+        if node.resource_type in types and node.depth == model.RESOURCE_DEPTH
+    }
+
+
 def rows(scenario: FindingsScenario) -> Dict[str, Dict[str, Any]]:
     return {row["resource_name"]: row for row in scenario.gold(views.VIEW_MESSAGING_CURRENT)}
 
@@ -52,7 +62,9 @@ class TestTheViewOverOneRead(unittest.TestCase):
 
     def test_each_messaging_resource_is_a_row_and_no_other_resource_is(self) -> None:
         found = rows(self.scenario)
-        self.assertEqual(len(found), 14)
+        expected = messaging_names(staged())
+        self.assertTrue(expected)
+        self.assertEqual(set(found), expected)
         self.assertNotIn("landing", found)
         self.assertNotIn("handler", found)
         self.assertNotIn("AWS-SQS-Queue", found)
@@ -124,7 +136,7 @@ class TestTheViewAcrossReads(unittest.TestCase):
         scenario.sync(0, {"AWS": staged(FakeFlags())})
         self.assertEqual(rows(scenario), {})
         scenario.sync(1, {"AWS": staged()})
-        self.assertEqual(len(rows(scenario)), 14)
+        self.assertEqual(set(rows(scenario)), messaging_names(staged()))
         self.assertEqual({row["batch_id"] for row in rows(scenario).values()}, {run_id(1)})
         scenario.sync(2, {"AWS": staged(without="AWS::SNS::Topic")})
         later = rows(scenario)

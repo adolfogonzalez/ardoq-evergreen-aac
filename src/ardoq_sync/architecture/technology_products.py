@@ -18,6 +18,7 @@ from typing import Any, Dict, Iterable, Mapping, Optional, Tuple
 
 from ardoq_sync.architecture.ai_products import ai_product
 from ardoq_sync.architecture.diagrams import label_text
+from ardoq_sync.source_descriptors import SERVICENOW_SOURCE
 from ardoq_sync.utils.json_types import is_mapping
 
 MAX_SLUG_LENGTH = 80
@@ -105,7 +106,6 @@ CONTEXT_TYPES = frozenset(
 )
 # A ServiceNow Technology Product names its product itself: its TRMPnnnnn key,
 # name, vendor and TBM tower.
-SERVICENOW_SOURCE = "ServiceNow"
 SERVICENOW_PRODUCT_TYPE = "technologyproduct"
 
 _AZURE_FUNCTIONS_KIND = "functionapp"

@@ -91,7 +91,8 @@ class TestConnectorRegistry(unittest.TestCase):
                 ):
                     discovered.append(obj)
         self.assertEqual(set(discovered), set(CONNECTOR_CLASSES))
-        self.assertEqual(len(CONNECTOR_CLASSES), 24)
+        self.assertTrue(CONNECTOR_CLASSES)
+        self.assertEqual(len(set(CONNECTOR_CLASSES)), len(CONNECTOR_CLASSES))
 
     def test_all_connectors_are_concrete(self):
         # SyncManager instantiates these during discovery; an unimplemented

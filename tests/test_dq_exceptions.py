@@ -82,6 +82,43 @@ def run_of(codes: Tuple[str, ...]) -> Tuple[str, ...]:
     return ANOMALY_CODES[first : first + len(codes)]
 
 
+ANOMALY_CODE_NAMES = frozenset(
+    {
+        "AMBIGUOUS_NAME",
+        "CRITICAL_COMPLETENESS_GAP",
+        "CROSS_SOURCE_ATTRIBUTE_CONFLICT",
+        "DOG_TAG_CMDB_REL_CONFLICT",
+        "DUPLICATE_BUSINESS_KEY",
+        "EOL_ASSET_IN_PROD",
+        "EXPIRED_VULNERABILITY_DEFERRAL",
+        "HARDWARE_ASSET_WITHOUT_CI",
+        "INVALID_CSDM_LIFECYCLE",
+        "MALFORMED_DOG_TAG",
+        "MISSING_DOG_TAG",
+        "ORPHAN_APM_DOG_TAG",
+        "ORPHAN_TRMP_DOG_TAG",
+        "OVERDUE_APP_SITE_ROTATION",
+        "OVERDUE_CRITICAL_VULNERABILITY",
+        "OVERDUE_ESXI_HOST_ROTATION",
+        "OVERDUE_NAME_CORRECTION",
+        "PHANTOM_CMDB_CI",
+        "QUARANTINED_ENTITY",
+        "QUARANTINED_RECORD",
+        "RESTRICTED_DATA_TO_EXTERNAL_AI",
+        "SHADOW_AI_RESOURCE",
+        "STALE_DISCOVERY_CI",
+        "UNALLOCATED_FINOPS_COST",
+        "UNAPPROVED_AI_IN_PROD",
+        "UNCONFIRMED_SHORT_SOAK_ROTATION",
+        "UNLICENSED_SOFTWARE_EXPOSURE",
+        "UNRESOLVED_NAME",
+        "UNTRACKED_CLOUD_RESOURCE",
+        "VENDOR_NAME_MISMATCH",
+        "ZOMBIE_DISPOSED_HARDWARE",
+    }
+)
+
+
 class TestDimensions(unittest.TestCase):
     def setUp(self) -> None:
         self.body = dimensions_sql()
@@ -159,8 +196,7 @@ class TestExceptionsView(unittest.TestCase):
         self.assertIn("payload", semantics.comment)
 
     def test_every_anomaly_code_is_reported(self) -> None:
-        self.assertEqual(len(ANOMALY_CODES), 31)
-        self.assertEqual(len(set(ANOMALY_CODES)), 31)
+        self.assertEqual(sorted(ANOMALY_CODES), sorted(ANOMALY_CODE_NAMES))
         for code in ANOMALY_CODES:
             with self.subTest(code=code):
                 self.assertIn(f"'{code}' AS anomaly_code", self.body)

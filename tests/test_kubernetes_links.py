@@ -27,7 +27,7 @@ from ardoq_sync.architecture.ardoq_blueprint import (
     field_sources,
     requirement_for,
 )
-from ardoq_sync.architecture.ardoq_use_cases import expected_report_names
+from ardoq_sync.architecture.ardoq_use_cases import SERVICENOW_PRODUCTS, expected_report_names
 from ardoq_sync.architecture.network_exposure_catalogue import INTERNET_RESOURCE_TYPE
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import aws, azure, gcp
@@ -55,7 +55,9 @@ from ardoq_sync.connectors.managed_clusters import (
 )
 from ardoq_sync.data_architecture.rules import default_rules
 from ardoq_sync.data_architecture.stamps import stamp_data_architecture
-from ardoq_sync.default_registries import DEFAULT_ATTRIBUTE_REGISTRY, SERVICENOW_PRODUCTS
+from ardoq_sync.default_registries import (
+    DEFAULT_ATTRIBUTE_REGISTRY,
+)
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.kubernetes_attributes import (
     CLUSTER_FIELD,
@@ -387,6 +389,24 @@ def footing(node: ResourceNode, *trees: Tuple[str, List[ResourceNode]]) -> Cloud
     found = cloud_footing(node, inventory(*trees))
     assert found is not None
     return found
+
+
+KUBERNETES_FIELD_NAMES = frozenset(
+    {
+        "Kubernetes_Cloud_Cluster_Name",
+        "Kubernetes_Cloud_Link_Status",
+        "Kubernetes_Cloud_Nodes_Linked",
+        "Kubernetes_Cloud_Nodes_Total",
+        "Kubernetes_Cloud_Provider",
+        "Kubernetes_Distribution",
+        "Kubernetes_Kubelet_Versions",
+        "Kubernetes_Node_Architectures",
+        "Kubernetes_Node_Instance_Types",
+        "Kubernetes_Node_OS_Images",
+        "Kubernetes_Node_Pools",
+        "Kubernetes_Version",
+    }
+)
 
 
 class TestCloudInstance(unittest.TestCase):
@@ -1654,7 +1674,8 @@ class TestOwnFields(ConfigSandbox):
     FIELDS = set(KUBERNETES_ATTRIBUTE_FIELDS.values())
 
     def test_every_attribute_is_a_path_of_the_cluster_s_one_field(self) -> None:
-        self.assertEqual(len(self.FIELDS), 12)
+        self.assertEqual(self.FIELDS, KUBERNETES_FIELD_NAMES)
+        self.assertEqual(len(self.FIELDS), len(KUBERNETES_ATTRIBUTE_FIELDS))
         for key, name in KUBERNETES_ATTRIBUTE_FIELDS.items():
             self.assertTrue(key.startswith(CLUSTER_FIELD + "."), key)
             self.assertTrue(name.startswith("Kubernetes_"), name)

@@ -46,6 +46,7 @@ from ardoq_sync.csdm import (
     VALUE_STREAM_TYPE,
 )
 from ardoq_sync.models import ARCHITECTURE_METADATA_TYPES
+from ardoq_sync.source_descriptors import TRAIT_DRAWING, TRAIT_WORK, sources_with, table_tokens_with
 
 CLOUD_ACCOUNT = "CLOUD_ACCOUNT"
 CLOUD_GROUPING = "CLOUD_GROUPING"
@@ -288,12 +289,12 @@ CLASS_RULES: Mapping[str, Tuple[ClassRule, ...]] = {
 }
 # Sources whose records are drawings of the estate, and their table tokens. A
 # drawing is its own entity: never matched to the estate, and not scored as it.
-DRAWING_SOURCES: Tuple[str, ...] = ("Lucidchart",)
-DRAWING_TOKENS: Tuple[str, ...] = ("lucidchart",)
+DRAWING_SOURCES: Tuple[str, ...] = sources_with(TRAIT_DRAWING)
+DRAWING_TOKENS: Tuple[str, ...] = table_tokens_with(TRAIT_DRAWING)
 # Sources whose records are work on the estate, and their table tokens: related to
 # an application by a dog-tag, never matched to it and never part of it.
-WORK_SOURCES: Tuple[str, ...] = ("Jira",)
-WORK_TOKENS: Tuple[str, ...] = ("jira",)
+WORK_SOURCES: Tuple[str, ...] = sources_with(TRAIT_WORK)
+WORK_TOKENS: Tuple[str, ...] = table_tokens_with(TRAIT_WORK)
 NON_ESTATE_SOURCES: Tuple[str, ...] = (*DRAWING_SOURCES, "IriusRiskLibrary", *WORK_SOURCES)
 METADATA_TYPES: Tuple[str, ...] = tuple(
     sorted(name.lower() for name in ARCHITECTURE_METADATA_TYPES)

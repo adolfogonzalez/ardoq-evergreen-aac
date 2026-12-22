@@ -204,6 +204,16 @@ def no_records(mapping: Any) -> List[object]:
     return []
 
 
+FINDING_SOURCES = frozenset(
+    {
+        "AWS",
+        "Azure",
+        "GCP",
+        "OCI",
+    }
+)
+
+
 class _Request:
     """What the Resource Graph SDK's request and options models hold."""
 
@@ -2523,9 +2533,9 @@ class TestCatalogue(unittest.TestCase):
         )
 
     def test_each_cloud_has_a_report_a_broadcast_and_a_widget(self):
-        self.assertEqual(len(catalog.REPORTS), 4)
-        self.assertEqual(len(catalog.BROADCASTS), 4)
-        self.assertEqual(len(catalog.WIDGETS), 4)
+        self.assertEqual(sorted(catalog.SOURCES), sorted(FINDING_SOURCES))
+        for listed in (catalog.REPORTS, catalog.BROADCASTS, catalog.WIDGETS):
+            self.assertEqual(len(listed), len(catalog.SOURCES))
         self.assertIn(catalog.FINDING_COMPONENT_TYPE, catalog.VIEWPOINT_COMPONENT_TYPES)
 
 

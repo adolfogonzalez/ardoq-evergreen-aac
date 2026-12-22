@@ -8,8 +8,11 @@ a setup guide instead.
 
 Every name is a recommendation an operator may override: a field or type name by
 publishing a registry entry, a report name in the platform parameters. This
-module imports only a feature's own rows, from a module that imports nothing,
-so both sides of the trust boundary and the bootstrap script can read it.
+module imports only a feature's own rows. A module of rows imports, of the
+package, at most the names the identity sources share
+(``ardoq_sync.identity_attributes``) or the source descriptions
+(``ardoq_sync.source_descriptors``), and those two import the standard library
+alone, so both sides of the trust boundary and the bootstrap script can read it.
 """
 
 from dataclasses import dataclass, replace

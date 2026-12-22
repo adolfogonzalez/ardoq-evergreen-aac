@@ -9,7 +9,9 @@ derived from these two tables, so they cannot disagree:
   (``ardoq_sync.setting_parsers``);
 - the workspace roles the Ardoq blueprint checks
   (``ardoq_sync.architecture.ardoq_blueprint``);
-- the canonical model's table names (``ardoq_sync.canonical.layout``).
+- the canonical model's table names (``ardoq_sync.canonical.layout``);
+- every group of sources that share a trait, such as the public clouds or the
+  sources a manifest binds a running resource to (``sources_with``; ADR 0066).
 
 What stays written by hand, because it is a decision and not a list, is named in
 ``docs/adding_a_source.md``; ``tests/test_source_descriptors.py`` fails with the
@@ -31,11 +33,56 @@ DEFAULT_ROLE = "default"
 # Threat intelligence is not a source of its own: it is added to the trees of the
 # workspaces marked ``threat_intel`` and takes their types and links with it.
 THREAT_INTEL_SOURCE = "ThreatIntel"
+# The sources other modules name one at a time.
+SERVICENOW_SOURCE = "ServiceNow"
+ARCHITECTURE_SOURCE = "ArchitectureAsCode"
+KUBERNETES_SOURCE = "Kubernetes"
+ANSIBLE_SOURCE = "Ansible"
+
+# What a source is, said once and read by every module that treats such sources
+# alike. A trait is a fact about the source, never the name of a feature.
+# A public cloud: its resources lie in regions below its accounts, and its
+# inventory holds their network, messaging services and security findings.
+TRAIT_CLOUD = "cloud"
+# It discovers running resources, and a manifest binds a container to one of
+# them by the source's ``provider``.
+TRAIT_RUNTIME = "runtime"
+# A configuration item of the CMDB names one of its resources, so what it reads
+# is added to the CMDB's record of that resource (ADR 0045).
+TRAIT_CMDB_NAMED = "cmdb_named"
+# It discovers a running machine or manages one's configuration, so a hardware
+# asset in use is expected to be seen by it.
+TRAIT_MACHINE_DISCOVERY = "machine_discovery"
+# Its records are drawings of the estate, not part of it.
+TRAIT_DRAWING = "drawing"
+# Its records are work on the estate, not part of it.
+TRAIT_WORK = "work"
+TRAITS: Tuple[str, ...] = (
+    TRAIT_CLOUD,
+    TRAIT_RUNTIME,
+    TRAIT_CMDB_NAMED,
+    TRAIT_MACHINE_DISCOVERY,
+    TRAIT_DRAWING,
+    TRAIT_WORK,
+)
+# The traits that are read with a provider token.
+_PROVIDER_TRAITS: FrozenSet[str] = frozenset(
+    {TRAIT_RUNTIME, TRAIT_CMDB_NAMED, TRAIT_MACHINE_DISCOVERY}
+)
+# A source that is not part of the estate has no other trait.
+_APART_TRAITS: FrozenSet[str] = frozenset({TRAIT_DRAWING, TRAIT_WORK})
+# The trait every source of a kind has, and only a source of that kind.
+_KIND_TRAITS: Mapping[str, str] = {
+    "cloud": TRAIT_RUNTIME,
+    "diagramming": TRAIT_DRAWING,
+    "work_management": TRAIT_WORK,
+}
 
 _SOURCE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
 _ROLE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _SETTING = re.compile(r"^(?:[A-Z][A-Z0-9_]*_)?ARDOQ_WORKSPACE_ID$")
 _FLAG = re.compile(r"^connector\.[a-z][a-z0-9_]*\.enabled$")
+_PROVIDER = re.compile(r"^[a-z][a-z0-9]{0,31}$")
 
 
 class SourceDescriptorError(ValueError):
@@ -69,7 +116,9 @@ class Source:
     of the workspace it pushes to. A source the API lists has an ``api_id``, a
     ``display_name``, a ``kind`` and a ``flag``; one that rides with another
     source's connector (``listed=False``) has none of them. ``canonical`` is off
-    for a source the canonical model keeps no tables for.
+    for a source the canonical model keeps no tables for. ``provider`` is the
+    token a manifest or a configuration item names the source's resources by,
+    and ``traits`` says what the source is (the ``TRAIT_`` names above).
     """
 
     name: str
@@ -81,6 +130,8 @@ class Source:
     sync_mode: str = SYNC_MODE_MODEL_TREE
     listed: bool = True
     canonical: bool = True
+    provider: str = ""
+    traits: Tuple[str, ...] = ()
 
     @property
     def table_token(self) -> str:
@@ -153,13 +204,62 @@ WORKSPACES: Tuple[Workspace, ...] = (
     ),
 )
 
+# What the four public clouds are, and what any source that discovers machines is.
+_MACHINES: Tuple[str, ...] = (TRAIT_RUNTIME, TRAIT_CMDB_NAMED, TRAIT_MACHINE_DISCOVERY)
+_CLOUD: Tuple[str, ...] = (TRAIT_CLOUD, *_MACHINES)
+
 # In the order the API lists them.
 SOURCES: Tuple[Source, ...] = (
-    Source("Azure", "azure", "azure", "Azure Resource Graph", "cloud", "connector.azure.enabled"),
-    Source("AWS", "aws", "aws", "AWS Cloud Control", "cloud", "connector.aws.enabled"),
-    Source("GCP", "gcp", "gcp", "GCP Cloud Asset", "cloud", "connector.gcp.enabled"),
-    Source("OCI", "oci", "oci", "OCI Resource Search", "cloud", "connector.oci.enabled"),
-    Source("VMware", "vmware", "vmware", "VMware vSphere", "cloud", "connector.vmware.enabled"),
+    Source(
+        "Azure",
+        "azure",
+        "azure",
+        "Azure Resource Graph",
+        "cloud",
+        "connector.azure.enabled",
+        provider="azure",
+        traits=_CLOUD,
+    ),
+    Source(
+        "AWS",
+        "aws",
+        "aws",
+        "AWS Cloud Control",
+        "cloud",
+        "connector.aws.enabled",
+        provider="aws",
+        traits=_CLOUD,
+    ),
+    Source(
+        "GCP",
+        "gcp",
+        "gcp",
+        "GCP Cloud Asset",
+        "cloud",
+        "connector.gcp.enabled",
+        provider="gcp",
+        traits=_CLOUD,
+    ),
+    Source(
+        "OCI",
+        "oci",
+        "oci",
+        "OCI Resource Search",
+        "cloud",
+        "connector.oci.enabled",
+        provider="oci",
+        traits=_CLOUD,
+    ),
+    Source(
+        "VMware",
+        "vmware",
+        "vmware",
+        "VMware vSphere",
+        "cloud",
+        "connector.vmware.enabled",
+        provider="vmware",
+        traits=_MACHINES,
+    ),
     Source("GitHub", "github", "github", "GitHub", "sdlc", "connector.github.enabled"),
     Source(
         "Entrio",
@@ -189,12 +289,14 @@ SOURCES: Tuple[Source, ...] = (
     # The threat library the IriusRisk connector publishes beside its models.
     Source("IriusRiskLibrary", "iriusrisk", listed=False),
     Source(
-        "Ansible",
+        ANSIBLE_SOURCE,
         "ansible",
         "ansible",
         "Ansible AWX",
         "automation",
         "connector.ansible.enabled",
+        provider="ansible",
+        traits=(TRAIT_CMDB_NAMED, TRAIT_MACHINE_DISCOVERY),
     ),
     Source(
         "IBM_ACE",
@@ -213,7 +315,7 @@ SOURCES: Tuple[Source, ...] = (
         "connector.b2bi.enabled",
     ),
     Source(
-        "ServiceNow",
+        SERVICENOW_SOURCE,
         "servicenow",
         "servicenow",
         "ServiceNow CMDB",
@@ -227,6 +329,7 @@ SOURCES: Tuple[Source, ...] = (
         "Lucidchart",
         "diagramming",
         "connector.lucidchart.enabled",
+        traits=(TRAIT_DRAWING,),
     ),
     Source(
         "Databricks",
@@ -237,7 +340,7 @@ SOURCES: Tuple[Source, ...] = (
         "connector.databricks.enabled",
     ),
     Source(
-        "Kubernetes",
+        KUBERNETES_SOURCE,
         "kubernetes",
         "kubernetes",
         "Kubernetes",
@@ -295,9 +398,17 @@ SOURCES: Tuple[Source, ...] = (
         "identity",
         "connector.oci_identity.enabled",
     ),
-    Source("Jira", "jira", "jira", "Jira", "work_management", "connector.jira.enabled"),
     Source(
-        "ArchitectureAsCode",
+        "Jira",
+        "jira",
+        "jira",
+        "Jira",
+        "work_management",
+        "connector.jira.enabled",
+        traits=(TRAIT_WORK,),
+    ),
+    Source(
+        ARCHITECTURE_SOURCE,
         "architecture",
         "architecture_as_code",
         "Architecture manifest",
@@ -357,6 +468,38 @@ def _check_source(source: Source, roles: FrozenSet[str]) -> None:
         )
 
 
+def _check_traits(source: Source) -> None:
+    unknown = sorted(set(source.traits) - set(TRAITS))
+    if unknown or len(set(source.traits)) != len(source.traits):
+        raise SourceDescriptorError(
+            f"Source {source.name}: each trait is one of {', '.join(TRAITS)}, named once."
+        )
+    traits = frozenset(source.traits)
+    if bool(source.provider) != bool(traits & _PROVIDER_TRAITS):
+        raise SourceDescriptorError(
+            f"Source {source.name}: a provider is named by a source that is "
+            f"{', '.join(sorted(_PROVIDER_TRAITS))}, and by no other."
+        )
+    if source.provider and not _PROVIDER.fullmatch(source.provider):
+        raise SourceDescriptorError(
+            f"Source {source.name}: the provider {source.provider!r} is not a lower-case token."
+        )
+    if TRAIT_CLOUD in traits and TRAIT_RUNTIME not in traits:
+        raise SourceDescriptorError(
+            f"Source {source.name}: a {TRAIT_CLOUD} source is a {TRAIT_RUNTIME} source too."
+        )
+    if traits & _APART_TRAITS and len(traits) > 1:
+        raise SourceDescriptorError(
+            f"Source {source.name}: a {TRAIT_DRAWING} or {TRAIT_WORK} source has no other trait."
+        )
+    for kind, trait in _KIND_TRAITS.items():
+        if (source.kind == kind) != (trait in traits):
+            raise SourceDescriptorError(
+                f"Source {source.name}: a source of kind {kind} has the trait {trait}, "
+                "and no other source has it."
+            )
+
+
 def validate(workspaces: Tuple[Workspace, ...], sources: Tuple[Source, ...]) -> None:
     """Refuse two tables that contradict themselves or each other."""
     if not workspaces or workspaces[0].role != DEFAULT_ROLE:
@@ -368,10 +511,12 @@ def validate(workspaces: Tuple[Workspace, ...], sources: Tuple[Source, ...]) -> 
     roles = frozenset(w.role for w in workspaces)
     for source in sources:
         _check_source(source, roles)
+        _check_traits(source)
     _unique(tuple(s.name for s in sources), "Source")
     _unique(tuple(s.table_token for s in sources), "Source table name")
     _unique(tuple(s.api_id for s in sources if s.listed), "API id")
     _unique(tuple(s.flag for s in sources if s.listed), "Connector flag")
+    _unique(tuple(s.provider for s in sources if s.provider), "Provider")
     unused = sorted(roles - {s.workspace for s in sources})
     if unused:
         raise SourceDescriptorError(f"No source pushes to the workspace: {', '.join(unused)}")
@@ -412,3 +557,40 @@ def table_tokens() -> Dict[str, str]:
     tables for, in the order the model has always built its statements."""
     kept = sorted((s for s in SOURCES if s.canonical), key=lambda s: s.name.casefold())
     return {source.name: source.table_token for source in kept}
+
+
+def sources_with(trait: str) -> Tuple[str, ...]:
+    """The names of the sources that have ``trait``, in the order described."""
+    if trait not in TRAITS:
+        raise SourceDescriptorError(f"{trait!r} is not a trait.")
+    return tuple(source.name for source in SOURCES if trait in source.traits)
+
+
+def provider_sources() -> Dict[str, str]:
+    """Provider token to source name for the sources a manifest binds a running
+    resource to, in the order of the tokens."""
+    bound = sorted((s for s in SOURCES if TRAIT_RUNTIME in s.traits), key=lambda s: s.provider)
+    return {source.provider: source.name for source in bound}
+
+
+def bound_first(trait: str) -> Tuple[str, ...]:
+    """The sources that have ``trait``: those a manifest binds to first, in the
+    order of their provider tokens, then the others in the order described. The
+    lists of discovering sources have always been written in this order, and
+    one of them is read into a statement."""
+    bound = tuple(provider_sources().values())
+    named = sources_with(trait)
+    return (
+        *(name for name in bound if name in named),
+        *(name for name in named if name not in bound),
+    )
+
+
+def table_tokens_with(trait: str) -> Tuple[str, ...]:
+    """The table tokens of the sources that have ``trait``, in the order of the tokens."""
+    return tuple(sorted(SOURCES_BY_NAME[name].table_token for name in sources_with(trait)))
+
+
+def workspaces_with(trait: str) -> Tuple[str, ...]:
+    """The workspace role of each source that has ``trait``, in the order described."""
+    return tuple(SOURCES_BY_NAME[name].workspace for name in sources_with(trait))

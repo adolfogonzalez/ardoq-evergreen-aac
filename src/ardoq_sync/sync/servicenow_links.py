@@ -26,6 +26,7 @@ from ardoq_sync.csdm import (
     TECHNOLOGY_PRODUCT_TYPE,
 )
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.source_descriptors import SERVICENOW_SOURCE
 from ardoq_sync.sync.link_reconciler import CrossWorkspaceLinkReconciler, WorkspaceLinkPlan
 from ardoq_sync.sync.link_sets import CrossWorkspaceLink, LinkSet
 from ardoq_sync.sync.runtime_resources import (
@@ -46,7 +47,6 @@ from ardoq_sync.utils.feature_flags import (
 )
 from ardoq_sync.utils.json_types import is_json_array
 
-SERVICENOW_SOURCE = "ServiceNow"
 DISCOVERY_DESCRIPTION = "Discovered as"
 APP_DESCRIPTION = "Supported by"
 PRODUCT_DESCRIPTION = "Standardized on"

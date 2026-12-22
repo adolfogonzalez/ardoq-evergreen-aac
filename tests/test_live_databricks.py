@@ -59,7 +59,7 @@ from ardoq_sync.canonical.genie_metric_views import (
     METRIC_VIEW_ESTATE_HEALTH,
     canonical_metric_views,
 )
-from ardoq_sync.canonical.gold_reconciliation import GOLD_VIEWS
+from ardoq_sync.canonical.gold_reconciliation import GOLD_VIEWS, VIEW_ENTITY_CURRENT
 from ardoq_sync.canonical.identity_clustering import MERGE, SPLIT
 from ardoq_sync.canonical.identity_resolution import XREF_TABLE
 from ardoq_sync.canonical.identity_tables import (
@@ -345,8 +345,8 @@ class LiveCanonicalModel(unittest.TestCase):
             with self.subTest(view=view):
                 self.assertGreaterEqual(self.live.count(self.live.schemas.gold, view), 0)
         self.assertEqual(
-            self.live.count(self.live.schemas.gold, GOLD_VIEWS[0]),
-            len(self.model.view(GOLD_VIEWS[0])),
+            self.live.count(self.live.schemas.gold, VIEW_ENTITY_CURRENT),
+            len(self.model.view(VIEW_ENTITY_CURRENT)),
         )
 
     def test_the_pipeline_builds_the_snapshot_the_warehouse_builds(self) -> None:

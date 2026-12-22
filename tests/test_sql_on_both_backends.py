@@ -17,7 +17,17 @@ import logging
 import re
 import unittest
 from dataclasses import replace
-from typing import Any, Callable, ClassVar, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import (
+    Any,
+    Callable,
+    ClassVar,
+    Dict,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+)
 from unittest.mock import patch
 
 import _sqlbackends
@@ -45,9 +55,11 @@ from _sqlbackends import (
 from _sqlpublished import (
     BACKUP_ID,
     CONFORMANCE,
+    DATACENTER,
     EMPTIED_SOURCE,
     EXPOSED_RECORD,
     FINDINGS_APPLICATION,
+    HOSTED_APPLICATION,
     KEPT_CALL_DAY,
     MASKING,
     MASKING_KEY,
@@ -672,12 +684,16 @@ class GoldViewCases(PublishedCases):
             [
                 {
                     "dog_tag_apm": application,
-                    "site_id": SITES[0],
-                    "site_kind": "REGION",
+                    "site_id": site,
+                    "site_kind": kind,
                     "active_state": "ACTIVE",
                     "batch_id": NEWEST,
                 }
-                for application in (ROTATING_APPLICATION, SETTLED_APPLICATION)
+                for application, site, kind in (
+                    (ROTATING_APPLICATION, SITES[0], "REGION"),
+                    (SETTLED_APPLICATION, SITES[0], "REGION"),
+                    (HOSTED_APPLICATION, DATACENTER, "DATACENTER"),
+                )
             ],
         )
         moves = self.gold(
@@ -699,7 +715,17 @@ class GoldViewCases(PublishedCases):
                 "soak_evidence_id",
             ),
         )
-        there, back = sorted(moves, key=lambda row: str(row["batch_id"]))
+        # The machine of the third application went to another host of its
+        # datacenter in the second run: a move of host, and none of site.
+        (rehosted,) = [move for move in moves if move["dog_tag_apm"] == HOSTED_APPLICATION]
+        self.assertEqual(
+            {name: rehosted[name] for name in ("rotation_type", "from_site", "to_site")},
+            {"rotation_type": "ESXI_HOST_ROTATION", "from_site": DATACENTER, "to_site": DATACENTER},
+        )
+        self.assertEqual((rehosted["batch_id"], rehosted["prior_batch_id"]), (run_of(1), run_of(0)))
+        between_sites = [move for move in moves if move["dog_tag_apm"] == ROTATING_APPLICATION]
+        self.assertEqual(len(between_sites) + 1, len(moves))
+        there, back = sorted(between_sites, key=lambda row: str(row["batch_id"]))
         proofs = self.estate.shelf.ids("site_rotation")
         self.assertEqual(len(proofs), 2)
         self.assert_number(there.pop("soak_duration_hours"), 24)
@@ -753,7 +779,19 @@ class GoldViewCases(PublishedCases):
                 "rotation_compliance_status",
             ),
         )
-        moved, settled = sorted(judged, key=lambda row: str(row["dog_tag_apm"]))
+        moved, settled, hosted = sorted(judged, key=lambda row: str(row["dog_tag_apm"]))
+        # A move of host is no rotation of site: the application never rotated.
+        self.assertEqual(
+            hosted,
+            {
+                "dog_tag_apm": HOSTED_APPLICATION,
+                "application_criticality": "TIER_1",
+                "active_sites": DATACENTER,
+                "last_rotation_type": None,
+                "in_rotation_scope": "true",
+                "rotation_compliance_status": "NEVER_ROTATED",
+            },
+        )
         # The status is read from the day the view is asked on: a rotation is
         # compliant until it is older than the application's limit.
         self.assertIn(moved.pop("rotation_compliance_status"), ROTATED_STATUSES)
@@ -892,7 +930,7 @@ class GoldViewCases(PublishedCases):
                 ),
             )
         }
-        self.assertEqual(sorted(machines), ["app-01", "db-01", "web-01"])
+        self.assertEqual(sorted(machines), ["app-01", "db-01", "vm-hosted", "web-01"])
         self.assertEqual({row["batch_id"] for row in machines.values()}, {NEWEST})
         self.assertEqual(machines["web-01"]["vmware_dependency_status"], "Reported")
         self.assertEqual(machines["app-01"]["vmware_dependency_status"], "Not reported")
@@ -996,8 +1034,8 @@ class GoldViewCases(PublishedCases):
             "mv_vr_exposure_posture.open_vulnerable_items": 7,
             "mv_vr_exposure_posture.critical_vulnerable_items": 2,
             "mv_vr_exposure_posture.unpatchable_exposures": 1,
-            "mv_app_site_rotation_posture.applications": 2,
-            "mv_app_site_rotation_posture.never_rotated_applications": 1,
+            "mv_app_site_rotation_posture.applications": 3,
+            "mv_app_site_rotation_posture.never_rotated_applications": 2,
             # AWS, ArchitectureAsCode, Azure, Collibra, GCP, Lucidchart, OCI,
             # ServiceNow and VMware.
             "mv_data_quality_six_dimensions.sources": 9,
@@ -1056,7 +1094,14 @@ class EngineStatementCases(PublishedCases):
     def test_the_engine_reads_each_application_s_rotation_posture(self) -> None:
         posture = self.estate.posture
         assert posture is not None
-        self.assertEqual(sorted(posture), [ROTATING_APPLICATION, SETTLED_APPLICATION])
+        self.assertEqual(
+            sorted(posture), [ROTATING_APPLICATION, SETTLED_APPLICATION, HOSTED_APPLICATION]
+        )
+        hosted = posture[HOSTED_APPLICATION]
+        self.assertEqual(
+            (hosted["active_sites"], hosted["active_hosts"], hosted["rotation_compliance_status"]),
+            (DATACENTER, "esx-02.corp", "NEVER_ROTATED"),
+        )
         self.assertEqual(posture[ROTATING_APPLICATION]["active_sites"], SITES[0])
         self.assertIn(posture[ROTATING_APPLICATION]["rotation_compliance_status"], ROTATED_STATUSES)
         self.assertEqual(
@@ -1320,6 +1365,7 @@ class ReadModelCases(PublishedCases):
         self.assertEqual(
             sorted(tuple(move.values()) for move in moves),
             [
+                (there, "true", "ESXI_HOST_ROTATION", HOSTED_APPLICATION, DATACENTER, DATACENTER),
                 (there, "true", "REGION_FAILOVER", ROTATING_APPLICATION, SITES[0], SITES[1]),
                 (back, "true", "REGION_FAILOVER", ROTATING_APPLICATION, SITES[1], SITES[0]),
             ],
@@ -1607,15 +1653,6 @@ TEXT_FUNCTIONS = {
 _MASKING_CALL = re.compile(rf"`\w+`\.`\w+`\.`{FUNCTION_PREFIX}(\w+)`\(`(\w+)`\)")
 _COST_FACTOR_CALL = re.compile(rf"`\w+`\.`\w+`\.`{FUNCTION_PREFIX}cost_factor`\(\)")
 _NUMERIC_TYPE = re.compile(r"^(tinyint|smallint|int|bigint|float|double|decimal(\(.*\))?)$")
-# The views of the name exchange, of the cloud network model and of the VMware
-# guests: each of their sensitive columns is read masked over a value the
-# estate gives it.
-NEWER_VIEWS: Tuple[str, ...] = (
-    *name_views.NAME_NORMALISATION_VIEWS,
-    *network_views.CLOUD_NETWORK_VIEWS,
-    *vmware_guest_views.VMWARE_GUEST_VIEWS,
-    *DESIGN_CONSISTENCY_VIEWS,
-)
 
 
 class MaskedViewCases(PublishedCases):
@@ -1735,12 +1772,15 @@ class MaskedViewCases(PublishedCases):
                         compared[(view, column)] = compared.get((view, column), 0) + 1
         self.assertGreater(masked_views, 25)
         self.assertGreater(sum(compared.values()), 300)
-        for view in NEWER_VIEWS:
-            for column, _ in self.backend.described(self.backend.schemas.gold, view):
-                if KNOWN.column_kind(column) == KIND_PLAIN:
-                    continue
-                with self.subTest(newer=view, column=column):
-                    self.assertIn((view, column), compared)
+        unread = {
+            (view, column)
+            for schema, view in views
+            for column, _ in self.backend.described(schema, view)
+            if KNOWN.column_kind(column) != KIND_PLAIN and (view, column) not in compared
+        }
+        # Every sensitive column of every published view is read masked beside a
+        # value: the staged estate fills each one, and a new column's with it.
+        self.assertEqual(unread, set())
 
     def assert_cost(self, shown: Optional[str], real: Optional[str]) -> None:
         if real is None:

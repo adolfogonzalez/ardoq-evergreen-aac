@@ -26,7 +26,7 @@ from ardoq_sync.architecture.ardoq_blueprint import (
     field_sources,
     requirement_for,
 )
-from ardoq_sync.architecture.ardoq_use_cases import expected_report_names
+from ardoq_sync.architecture.ardoq_use_cases import SERVICENOW_PRODUCTS, expected_report_names
 from ardoq_sync.architecture.technology_products import classify_technology_product
 from ardoq_sync.connectors import azure
 from ardoq_sync.connectors.aro_clusters import (
@@ -50,9 +50,9 @@ from ardoq_sync.connectors.managed_clusters import CONTROL_PLANE_FIELD
 from ardoq_sync.default_registries import (
     DEFAULT_ATTRIBUTE_REGISTRY,
     DEFAULT_TYPE_REGISTRY,
-    SERVICENOW_PRODUCTS,
 )
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.feature_manifest import FLAG_NEEDS, in_effect
 from ardoq_sync.masking.classification import load_classification
 from ardoq_sync.masking.pseudonyms import KIND_PLAIN, KIND_TEXT, KIND_UNCLASSIFIED
 from ardoq_sync.models import ResourceNode
@@ -106,8 +106,6 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER,
     FF_FEATURE_VMWARE_AZURE_MIGRATE,
     FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES,
-    FLAG_NEEDS,
-    in_effect,
 )
 
 OPENSHIFT_ON = {FF_FEATURE_KUBERNETES_OPENSHIFT: True}
@@ -370,6 +368,121 @@ def on_two_instances() -> ResourceNode:
     )
     node.extra_fields[PLATFORM_FIELD] = {MANAGED_SERVICE_FIELD: MANAGED_NOT_CONFIRMED}
     return node
+
+
+OPENSHIFT_FIELD_NAMES = frozenset(
+    {
+        "ARO_API_Server_Visibility",
+        "ARO_Encryption_At_Host",
+        "ARO_FIPS_Validated_Modules",
+        "ARO_Ingress_Visibility",
+        "ARO_Master_VM_Size",
+        "ARO_Outbound_Type",
+        "ARO_Pod_CIDR",
+        "ARO_Provisioning_State",
+        "ARO_Service_CIDR",
+        "ARO_Version",
+        "ARO_Worker_Count",
+        "ARO_Worker_Profiles",
+        "OpenShift_Cluster_ID",
+        "OpenShift_Cluster_Manager_Record",
+        "OpenShift_Cluster_Operators",
+        "OpenShift_Control_Plane_Topology",
+        "OpenShift_Degraded_Machine_Config_Pools",
+        "OpenShift_Degraded_Operators",
+        "OpenShift_Image_Registry_State",
+        "OpenShift_Infrastructure_Name",
+        "OpenShift_Infrastructure_Platform",
+        "OpenShift_Infrastructure_Topology",
+        "OpenShift_Installed_Operators",
+        "OpenShift_Latest_Available_Update",
+        "OpenShift_Machine_Config_Pools",
+        "OpenShift_Machine_Sets",
+        "OpenShift_Machines_Desired",
+        "OpenShift_Machines_Ready",
+        "OpenShift_Managed_Service",
+        "OpenShift_Operator_Approval",
+        "OpenShift_Operator_Catalog_Source",
+        "OpenShift_Operator_Channel",
+        "OpenShift_Operator_Display_Name",
+        "OpenShift_Operator_Health",
+        "OpenShift_Operator_Installed_CSV",
+        "OpenShift_Operator_Package",
+        "OpenShift_Operator_Phase",
+        "OpenShift_Operator_Subscription_State",
+        "OpenShift_Operator_Version",
+        "OpenShift_Project_Display_Name",
+        "OpenShift_Project_Requester",
+        "OpenShift_Registries_Allowed",
+        "OpenShift_Registries_Blocked",
+        "OpenShift_Registries_Insecure",
+        "OpenShift_Registry_External_Hostnames",
+        "OpenShift_Registry_Internal_Hostname",
+        "OpenShift_Route_Admission",
+        "OpenShift_Route_Host",
+        "OpenShift_Route_Insecure_Traffic",
+        "OpenShift_Route_Path",
+        "OpenShift_Route_TLS_Termination",
+        "OpenShift_Route_Target_Services",
+        "OpenShift_Unavailable_Operators",
+        "OpenShift_Update_Available",
+        "OpenShift_Update_Channel",
+        "OpenShift_Update_History",
+        "OpenShift_Version",
+        "ROSA_API_Listening",
+        "ROSA_AWS_Account_ID",
+        "ROSA_Available_Upgrades",
+        "ROSA_Channel_Group",
+        "ROSA_Cluster_Manager_ID",
+        "ROSA_Cluster_Name",
+        "ROSA_Control_Plane",
+        "ROSA_FIPS",
+        "ROSA_Ingress_Listening",
+        "ROSA_Limited_Support_Reasons",
+        "ROSA_Multi_AZ",
+        "ROSA_Private_Link",
+        "ROSA_Region",
+        "ROSA_State",
+        "ROSA_Version",
+        "ROSA_Worker_Count",
+        "ROSA_Worker_Pools",
+    }
+)
+
+
+CLUSTER_MANAGER_FIELD_NAMES = frozenset(
+    {
+        "OpenShift_Cluster_Manager_Record",
+        "ROSA_API_Listening",
+        "ROSA_AWS_Account_ID",
+        "ROSA_Available_Upgrades",
+        "ROSA_Channel_Group",
+        "ROSA_Cluster_Manager_ID",
+        "ROSA_Cluster_Name",
+        "ROSA_Control_Plane",
+        "ROSA_FIPS",
+        "ROSA_Ingress_Listening",
+        "ROSA_Limited_Support_Reasons",
+        "ROSA_Multi_AZ",
+        "ROSA_Private_Link",
+        "ROSA_Region",
+        "ROSA_State",
+        "ROSA_Version",
+        "ROSA_Worker_Count",
+        "ROSA_Worker_Pools",
+    }
+)
+
+
+OPENSHIFT_REPORTS = frozenset(
+    {
+        "Azure Red Hat OpenShift Clusters",
+        "OpenShift Cluster Updates and Operator Health",
+        "OpenShift Installed Operators",
+        "OpenShift Routes Without TLS",
+        "Red Hat OpenShift Service on AWS Clusters",
+    }
+)
 
 
 class TestAroFields(unittest.TestCase):
@@ -1014,9 +1127,10 @@ class TestOwnFields(ConfigSandbox):
     MANAGER = set(OPENSHIFT_CLUSTER_MANAGER_FIELDS)
 
     def test_every_attribute_is_a_path_of_the_one_field(self) -> None:
-        self.assertEqual(len(self.FIELDS), 74)
-        self.assertEqual(len(OPENSHIFT_ATTRIBUTE_FIELDS), 74)
-        self.assertEqual(len(self.MANAGER), 18)
+        self.assertEqual(self.FIELDS, OPENSHIFT_FIELD_NAMES)
+        self.assertEqual(len(self.FIELDS), len(OPENSHIFT_ATTRIBUTE_FIELDS))
+        self.assertEqual(self.MANAGER, CLUSTER_MANAGER_FIELD_NAMES)
+        self.assertLess(self.MANAGER, self.FIELDS)
         self.assertEqual(set(OPENSHIFT_PRODUCT_FIELDS), self.FIELDS)
         self.assertEqual(set(OPENSHIFT_ATTRIBUTES), set(OPENSHIFT_ATTRIBUTE_FIELDS))
         for key, name in OPENSHIFT_ATTRIBUTE_FIELDS.items():
@@ -1236,7 +1350,8 @@ class TestOwnFields(ConfigSandbox):
         self.assertEqual(DEFAULT_TYPE_REGISTRY["Kubernetes_OpenShiftRoute_2"], "Ingress")
 
     def test_the_reports_viewpoints_and_broadcasts_are_wanted_only_with_the_product(self) -> None:
-        self.assertEqual(len(OPENSHIFT_REPORT_NAMES), 5)
+        self.assertEqual(sorted(OPENSHIFT_REPORT_NAMES), sorted(OPENSHIFT_REPORTS))
+        self.assertIn(ROSA_REPORT, OPENSHIFT_REPORT_NAMES)
         own = [name for name in OPENSHIFT_REPORT_NAMES if name != ROSA_REPORT]
         self.assertEqual(OPENSHIFT_REPORT_PRODUCTS[ROSA_REPORT], PRODUCT_CLUSTER_MANAGER)
         for report in OPENSHIFT_REPORT_NAMES:

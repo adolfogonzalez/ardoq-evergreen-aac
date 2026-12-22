@@ -35,14 +35,17 @@ from ardoq_sync.architecture.ardoq_judgement import (
     STATUS_UNREACHABLE,
     ReadinessCheck,
 )
-from ardoq_sync.architecture.ardoq_use_cases import EXPECTED_REPORT_NAMES, expected_report_names
+from ardoq_sync.architecture.ardoq_use_cases import (
+    EXPECTED_REPORT_NAMES,
+    SERVICENOW_PRODUCTS,
+    expected_report_names,
+)
 from ardoq_sync.config import Config
 from ardoq_sync.default_registries import (
     PRODUCT_HAM,
     PRODUCT_ROTATION,
     PRODUCT_SAM,
     PRODUCT_VR,
-    SERVICENOW_PRODUCTS,
 )
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.sync import ardoq_readiness, manager_handoff

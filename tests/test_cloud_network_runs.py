@@ -24,6 +24,7 @@ from test_masked_client import colliding_names
 from test_unread_kinds import Memory
 
 from ardoq_sync.architecture import cloud_network_catalogue as names
+from ardoq_sync.azure_migrate_fields import DEPENDENCY_REFERENCE_SETTING
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import cloud_network_aws
 from ardoq_sync.connectors.aws import AWSConnector
@@ -98,6 +99,18 @@ def with_peering(state: Optional[str]) -> Dict[str, Any]:
         if peering["VpcPeeringConnectionId"] == "pcx-1":
             peering["Status"] = {"Code": state}
     return dict(fixtures.services(ec2=answers))
+
+
+OWNED_SETTING_NAMES = frozenset(
+    {
+        "cloud_network_reference_type_attached_to",
+        "cloud_network_reference_type_governed_by",
+        "cloud_network_reference_type_located_in",
+        "cloud_network_reference_type_peers_with",
+        "cloud_network_reference_type_routes_through",
+        "vmware_dependency_reference_type",
+    }
+)
 
 
 class RunsTest(ConfigSandbox):
@@ -1664,8 +1677,12 @@ class ReferenceTest(RunsTest):
         once = unstated_description(written, "AWS", "2026-12-01")
         self.assertTrue(once.startswith("Peers With\nNot stated since 2026-12-01"))
         self.assertTrue(is_owned(once, "AWS"))
-        # The network model's five, and VMware's dependencies (ADR 0064).
-        self.assertEqual(len(OWNED_REFERENCE_SETTINGS), 6)
+        # The network model's own, and VMware's dependencies (ADR 0064).
+        self.assertEqual(set(OWNED_REFERENCE_SETTINGS), OWNED_SETTING_NAMES)
+        self.assertEqual(
+            set(OWNED_REFERENCE_SETTINGS),
+            {*names.NETWORK_REFERENCE_SETTINGS.values(), DEPENDENCY_REFERENCE_SETTING},
+        )
 
     def test_no_more_than_the_run_s_bound_is_removed(self) -> None:
         self.run_once({EAST: with_peering(None)}, 0)

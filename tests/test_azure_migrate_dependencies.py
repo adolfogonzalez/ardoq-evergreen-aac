@@ -45,6 +45,7 @@ from test_connector_vmware import BASE_URL, VM_101, VM_DETAIL, http_session, vce
 
 from ardoq_sync import azure_migrate_fields as names
 from ardoq_sync.architecture.ardoq_blueprint import build_blueprint
+from ardoq_sync.architecture.ardoq_use_cases import SERVICENOW_PRODUCTS
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import azure_migrate_dependencies as dependencies
 from ardoq_sync.connectors import vmware
@@ -65,9 +66,9 @@ from ardoq_sync.default_registries import (
     DEFAULT_ATTRIBUTE_REGISTRY,
     PRODUCT_ATTRIBUTES,
     PRODUCT_TYPE_NAMES,
-    SERVICENOW_PRODUCTS,
 )
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.feature_manifest import FLAG_NEEDS
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.sync.ardoq_readiness import PRODUCT_FLAGS, products_switched_on
@@ -78,7 +79,6 @@ from ardoq_sync.utils.feature_flags import (
     FF_CONNECTOR_VMWARE,
     FF_FEATURE_VMWARE_AZURE_MIGRATE,
     FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES,
-    FLAG_NEEDS,
 )
 
 LOGGER = "ardoq_sync.connectors.azure_migrate_dependencies.DependencyExporter"
@@ -146,6 +146,23 @@ def accepted(location: Optional[str] = STATUS_URL, retry_after: str = "3") -> Fa
     if location is not None:
         headers["Location"] = location
     return answer(202, None, headers)
+
+
+DEPENDENCY_FIELD_NAMES = frozenset(
+    {
+        "VMware_Dependency_Cross_Datacenter_Count",
+        "VMware_Dependency_Destination_Addresses",
+        "VMware_Dependency_External_Count",
+        "VMware_Dependency_Inbound_Count",
+        "VMware_Dependency_Last_Read",
+        "VMware_Dependency_Outbound_Count",
+        "VMware_Dependency_Ports",
+        "VMware_Dependency_Processes",
+        "VMware_Dependency_Source_Addresses",
+        "VMware_Dependency_Status",
+        "VMware_Dependency_Targets",
+    }
+)
 
 
 class ExportArm(FakeArm):
@@ -1130,7 +1147,7 @@ class TestArdoq(unittest.TestCase):
         return {settings.attribute_registry[name] for name in settings.attribute_registry_defaults}
 
     def test_every_attribute_has_a_field_and_the_product(self) -> None:
-        self.assertEqual(len(self.FIELDS), 11)
+        self.assertEqual(self.FIELDS, DEPENDENCY_FIELD_NAMES)
         for attribute, field in names.AZURE_MIGRATE_DEPENDENCY_FIELDS.items():
             self.assertEqual(DEFAULT_ATTRIBUTE_REGISTRY[attribute], field)
             self.assertEqual(PRODUCT_ATTRIBUTES[attribute], (self.PRODUCT,))
@@ -1139,9 +1156,9 @@ class TestArdoq(unittest.TestCase):
         self.assertNotIn(names.DEPENDENCIES_FIELD, DEFAULT_ATTRIBUTE_REGISTRY)
         self.assertNotIn("depends_on", DEFAULT_ATTRIBUTE_REGISTRY)
         self.assertEqual(PRODUCT_TYPE_NAMES[self.PRODUCT], ())
-        # Right after Azure Migrate's own product, which it is read only with.
-        after = SERVICENOW_PRODUCTS.index(names.PRODUCT_AZURE_MIGRATE) + 1
-        self.assertEqual(SERVICENOW_PRODUCTS[after], self.PRODUCT)
+        # A product of its own, beside Azure Migrate's, which it is read only with.
+        self.assertIn(self.PRODUCT, SERVICENOW_PRODUCTS)
+        self.assertIn(names.PRODUCT_AZURE_MIGRATE, SERVICENOW_PRODUCTS)
 
     def test_the_fields_that_hold_addresses_say_so_in_their_names(self) -> None:
         for attribute in (

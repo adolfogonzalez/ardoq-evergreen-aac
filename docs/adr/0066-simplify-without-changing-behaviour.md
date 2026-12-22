@@ -64,12 +64,40 @@ system wrote could stop a run or, in the MCP transport, fail a request.
    was read as a number and is not one to eighteen ASCII digits is now treated
    as text that is no number.
 3. **Source traits.** What a source is goes on its description
-   (`ardoq_sync.source_descriptors`, ADR 0040) as typed fields, and every list
-   of sources is built from them.
-4. **One row for a feature.** A feature behind a flag is one row: its flag, the
-   flag it needs, the attributes it gates and its product. The lists the
-   engine reads are built from the rows. The bootstrap runs without the
-   package (ADR 0013) and keeps a copy that a test holds to the rows.
+   (`ardoq_sync.source_descriptors`, ADR 0040): the provider token a manifest
+   or a configuration item names its resources by, and its traits. A trait is
+   a fact about the source (`cloud`, `runtime`, `cmdb_named`,
+   `machine_discovery`, `drawing`, `work`), never the name of a feature. A
+   module asks for the sources that have one with `sources_with`, and the
+   description is refused when a source of a kind lacks that kind's trait. The
+   trait of the kind `cloud` is `runtime`, so a new source of that kind cannot
+   be described without the provider a manifest binds its resources by.
+   Whether it is a public cloud as well is the `cloud` trait, which no check
+   can decide: VMware is of the kind `cloud` and is not one. A test names the
+   sources of that kind without the trait, and another fails when a source
+   with the trait is absent from a list of clouds still written by hand, so
+   neither can happen unnoticed. The two
+   lists called `DISCOVERY_SOURCES` hold the same six sources and mean two
+   things, so each is built from a trait of its own. A list that is a
+   judgement stays written by hand, and a test holds it to described sources:
+   the orders of trust, the sources a design is bound to, the sources of data
+   stores and of products.
+4. **One row for a feature.** A feature behind a flag is one row of
+   `ardoq_sync.feature_manifest`: its flag, the flag it needs, its product,
+   and the attributes and type registry keys it gates. The flag needs, the
+   gated defaults and the products with their flags are built from the rows,
+   and `in_effect` stands beside them; ADR 0064 names the place the flag
+   needs had before. The rows are in the order the products were always
+   listed in. The three lists the rows replace were each in an order of its
+   own, and each order is read: the products' by the blueprint and by a
+   deployment's parameter file, the other two by a run, which asks the flag
+   service for the flags in them and names the first it could not read. The
+   gated defaults and the products' flags therefore keep their orders, each
+   written once as the flags that are read first (`read_order`). Two places cannot
+   load the rows and name the products themselves, each held to the rows by a
+   test: the bootstrap, which runs without the package (ADR 0013), and the
+   use-case catalogue, which is exported from a checkout without the flag
+   client's libraries.
 5. **A connector contract.** The base connector declares how a tree is read and
    returns one `ReadReport` of what the read left out. The sync reads a
    connector through these and never through `getattr`. The report of a
@@ -91,10 +119,9 @@ system wrote could stop a run or, in the MCP transport, fail a request.
    retirement of further flags each change behaviour. Each is a decision of
    its own.
 
-Items 1 and 2 are built with this record, with the removal of the dead
-constants and a faster Ardoq test double. Items 3 to 8 are built one at a time,
-each in a pull request of its own, and this record gains a dated note when one
-is.
+Items 1 to 4 are built as this record states them, with the removal of the
+dead constants and a faster Ardoq test double. Items 5 to 8 are not built yet;
+each is built in a pull request of its own.
 
 ## Design patterns the pipeline uses
 
@@ -103,7 +130,7 @@ instead of adding a second way.
 
 | Pattern | Where | What it gives |
 |---|---|---|
-| Descriptor, and lists built from it | `src/ardoq_sync/source_descriptors.py` (ADR 0040); `src/ardoq_sync/cmdb_first/data_elements.json` (ADR 0045) | A source, or a data element, is described once; nothing else lists it by hand |
+| Descriptor, and lists built from it | `src/ardoq_sync/source_descriptors.py` (ADR 0040); `src/ardoq_sync/feature_manifest.py`; `src/ardoq_sync/cmdb_first/data_elements.json` (ADR 0045) | A source, or a data element, is described once; nothing else lists it by hand |
 | Registry | `src/ardoq_sync/default_registries.py`, `src/ardoq_sync/sync/gated_defaults.py`; with this record, the step registries | Behaviour is added by adding a row, not a branch |
 | Plugin discovery | `src/ardoq_sync/sync/connector_discovery.py` | A connector module is found by being there; no list of connectors exists |
 | Declarative source | `src/ardoq_sync/declared_sources/` (ADR 0041) | A source that is a set of listings is a JSON file, with no code |
@@ -269,8 +296,12 @@ instead of adding a second way.
   directly, and it copies the stores when it refuses a request, so that a
   record a test held from before is not the store's afterwards, as before.
   Nothing a test can observe of it differs.
-- Until items 3 to 8 are built the lists are still kept by hand, and
-  `docs/adding_a_source.md` says so.
+- A list of sources or of flagged features that is a judgement is still kept
+  by hand. `docs/adding_a_source.md` names each, and a test fails when a source
+  with the `cloud` trait is absent from one without a reason.
+- Until items 5 to 8 are built the tree stage still reads a connector's state
+  by probing it and runs its steps inline, and the tables of the guides are
+  still written by hand.
 - Each later item removes a hand-kept list only after a test has compared the
   built list with it, so an item can be reverted alone.
 

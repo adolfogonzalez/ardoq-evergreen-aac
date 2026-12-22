@@ -23,6 +23,7 @@ from ardoq_sync.default_registries import (
 )
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import C4Level, ResourceNode
+from ardoq_sync.source_descriptors import ARCHITECTURE_SOURCE, SERVICENOW_SOURCE
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
 from ardoq_sync.store.uc_semantics import Relation
 from ardoq_sync.utils.dog_tag import APM_PATTERN, DOG_TAG_APM_FIELD
@@ -34,8 +35,6 @@ from ardoq_sync.utils.numbers import number_of
 from ardoq_sync.utils.security import sanitize_for_log
 
 VIEW_COMPLIANCE = "vw_app_site_rotation_compliance"
-SERVICENOW_SOURCE = "ServiceNow"
-ARCHITECTURE_SOURCE = "ArchitectureAsCode"
 SOFTWARE_SYSTEM_TYPE = "Software System"
 # More applications than this is not an estate the view was built for: the read
 # fails and every node keeps what Ardoq holds, rather than take part of a result.

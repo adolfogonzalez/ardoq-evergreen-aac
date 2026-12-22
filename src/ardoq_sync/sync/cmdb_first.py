@@ -36,20 +36,19 @@ from ardoq_sync.default_registries import (
     UNSETTLED_POSTURE_FIELDS,
 )
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.source_descriptors import SOURCES_BY_NAME, TRAIT_CMDB_NAMED, bound_first
 from ardoq_sync.sync.runtime_resources import (
     ANSIBLE_PROVIDER,
-    ANSIBLE_SOURCE,
-    PROVIDER_SOURCES,
     binding_names,
 )
 from ardoq_sync.utils.json_types import is_json_array, is_mapping
 from ardoq_sync.utils.serial_numbers import serial_key
 
-# The sources whose resources a configuration item names.
-DISCOVERY_SOURCES: Tuple[str, ...] = (*PROVIDER_SOURCES.values(), ANSIBLE_SOURCE)
+# The sources whose resources a configuration item names, and the provider
+# token it names each one's by.
+DISCOVERY_SOURCES: Tuple[str, ...] = bound_first(TRAIT_CMDB_NAMED)
 _SOURCE_PROVIDERS: Mapping[str, str] = {
-    **{source: provider for provider, source in PROVIDER_SOURCES.items()},
-    ANSIBLE_SOURCE: ANSIBLE_PROVIDER,
+    source: SOURCES_BY_NAME[source].provider for source in DISCOVERY_SOURCES
 }
 
 STATUS_FIELD = "cmdb_status"

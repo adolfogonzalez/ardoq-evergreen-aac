@@ -2,12 +2,16 @@
 fields, the component types, the sources whose components carry them and the
 report, viewpoint, broadcasts and widgets that show them (ADR 0062).
 
-Plain data that imports nothing, so the registries and the use-case blueprint
-take it with one line each on either side of the trust boundary. A row is the
+Plain data. Of the package it imports only the source descriptions
+(``ardoq_sync.source_descriptors``), which import the standard library alone,
+so the registries and the use-case blueprint take it with one line each on
+either side of the trust boundary. A row is the
 positional arguments of the blueprint's record of the same name.
 """
 
 from typing import Dict, Mapping, Tuple
+
+from ardoq_sync.source_descriptors import TRAIT_CLOUD, sources_with
 
 KIND_FIELD = "messaging_kind"
 SERVICE_FIELD = "messaging_service"
@@ -189,7 +193,7 @@ LINK_ROLES: Tuple[str, ...] = (
 
 # The sources whose inventories hold messaging services, with the workspace role
 # of each and the name a report says it by.
-MESSAGING_SOURCES: Tuple[str, ...] = ("Azure", "AWS", "GCP", "OCI")
+MESSAGING_SOURCES: Tuple[str, ...] = sources_with(TRAIT_CLOUD)
 _ROLES: Tuple[Tuple[str, str], ...] = (
     ("azure", "Azure"),
     ("aws", "AWS"),

@@ -41,6 +41,7 @@ from ardoq_sync.architecture.ardoq_blueprint import (
 )
 from ardoq_sync.architecture.ardoq_use_cases import (
     EXPECTED_REPORT_NAMES,
+    SERVICENOW_PRODUCTS,
     expected_report_names,
     use_cases_for,
 )
@@ -54,7 +55,6 @@ from ardoq_sync.default_registries import (
     DEFAULT_TYPE_REGISTRY,
     PRODUCT_ATTRIBUTES,
     PRODUCT_TYPE_NAMES,
-    SERVICENOW_PRODUCTS,
 )
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.messaging import aws_types, azure_reader, model, rules, stamps
@@ -117,11 +117,45 @@ def minimal(**kind: Any) -> Dict[str, Any]:
     return {"version": 1, "sources": {"OCI": {"readStatus": "Read", "kinds": [described]}}}
 
 
+MESSAGING_ATTRIBUTE_NAMES = frozenset(
+    {
+        "messaging_access_rules",
+        "messaging_application_groups",
+        "messaging_attention",
+        "messaging_authentication",
+        "messaging_capacity",
+        "messaging_consumer_count",
+        "messaging_dead_letter",
+        "messaging_dead_letter_target",
+        "messaging_delivery_kind",
+        "messaging_delivery_target",
+        "messaging_encryption",
+        "messaging_engine_version",
+        "messaging_geo_pairing",
+        "messaging_geo_replication",
+        "messaging_kafka_surface",
+        "messaging_kind",
+        "messaging_network_access",
+        "messaging_network_rules",
+        "messaging_parent",
+        "messaging_partitions",
+        "messaging_read_status",
+        "messaging_retention_hours",
+        "messaging_schema",
+        "messaging_service",
+        "messaging_source",
+        "messaging_tier",
+        "messaging_zone_redundant",
+    }
+)
+
+
 class TestTheRulesFile(unittest.TestCase):
     def test_every_type_the_model_names_is_a_kind_of_the_rules_and_no_other(self) -> None:
         named = {(kind.source, kind.resource_type, kind.role) for kind in RULES.kinds()}
         self.assertEqual(named, set(model.MESSAGING_TYPE_ROWS))
-        self.assertEqual(len(model.MESSAGING_TYPE_ROWS), 28)
+        self.assertTrue(named)
+        self.assertEqual(len(model.MESSAGING_TYPE_ROWS), len(named))
         self.assertEqual({kind.source for kind in RULES.kinds()}, set(model.MESSAGING_SOURCES))
         for kind in RULES.kinds():
             self.assertIn(kind.role, model.ROLES)
@@ -3298,7 +3332,7 @@ class TestWhatArdoqIsAskedFor(ConfigSandbox):
             GATED_TYPE_DEFAULTS, ((FF_FEATURE_MESSAGING_INTERNALS, tuple(model.MESSAGING_TYPES)),)
         )
         self.assertIn((model.MESSAGING_PRODUCT, FF_FEATURE_MESSAGING_INTERNALS), PRODUCT_FLAGS)
-        self.assertEqual(len(model.MESSAGING_REGISTRY), 27)
+        self.assertEqual(set(model.MESSAGING_REGISTRY), MESSAGING_ATTRIBUTE_NAMES)
         for name, field in model.MESSAGING_REGISTRY.items():
             self.assertEqual(DEFAULT_ATTRIBUTE_REGISTRY[name], field)
             self.assertEqual(PRODUCT_ATTRIBUTES[name], (model.MESSAGING_PRODUCT,))

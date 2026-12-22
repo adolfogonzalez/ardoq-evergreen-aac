@@ -16,6 +16,7 @@ from ardoq_sync.csdm import COMPLIANCE_STATUSES as COMPLIANCE_STATUSES
 from ardoq_sync.csdm import MAX_RISK_SCORE
 from ardoq_sync.csdm import REMEDIATION_STATUSES as REMEDIATION_STATUSES
 from ardoq_sync.intel.gti import EXPLOITATION_SEVERITY
+from ardoq_sync.source_descriptors import TRAIT_MACHINE_DISCOVERY, bound_first
 from ardoq_sync.store.uc_semantics import Semantics, semantics_for
 
 ASSET_TAG = "asset_tag"
@@ -163,7 +164,7 @@ VR_ANOMALY_CODES: Tuple[str, ...] = (
 )
 EXPOSURE_AND_ASSET_ANOMALY_CODES: Tuple[str, ...] = (*ASSET_ANOMALY_CODES, *VR_ANOMALY_CODES)
 # The sources that discover a running machine or manage its configuration.
-DISCOVERY_SOURCES: Tuple[str, ...] = ("AWS", "Azure", "GCP", "OCI", "VMware", "Ansible")
+DISCOVERY_SOURCES: Tuple[str, ...] = bound_first(TRAIT_MACHINE_DISCOVERY)
 # Exploitation confirmed or widespread, the two most severe states.
 ACTIVE_EXPLOITATION_STATES: Tuple[str, ...] = tuple(EXPLOITATION_SEVERITY[-2:])
 TIER_ONE_CRITICALITIES: Tuple[str, ...] = ("TIER_1", "CRITICAL")

@@ -574,7 +574,8 @@ class TestParameterFile(BootstrapCase):
         self.assertEqual(values["AWS_ADDITIONAL_REGIONS"], "eu-west-2")
         defaults = RotationBounds()
         bounds = {key: (name, low, high) for key, name, low, high in ROTATION_BOUND_SETTINGS}
-        self.assertEqual(len(validators.ROTATION_BOUNDS), 4)
+        self.assertTrue(bounds)
+        self.assertEqual(len(validators.ROTATION_BOUNDS), len(bounds))
         for key, named, tfvar, low, high, _ in validators.ROTATION_BOUNDS:
             name, engine_low, engine_high = bounds[named]
             with self.subTest(setting=named):

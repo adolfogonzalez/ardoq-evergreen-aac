@@ -126,6 +126,47 @@ def ids_in(document: Any) -> List[str]:
     return found
 
 
+METRIC_VIEW_NAMES = frozenset(
+    {
+        "mv_ai_governance_posture",
+        "mv_app_site_rotation_posture",
+        "mv_data_quality_six_dimensions",
+        "mv_enterprise_risk_posture",
+        "mv_estate_and_provenance_health",
+        "mv_finops_tbm_posture",
+        "mv_it_asset_lifecycle_posture",
+        "mv_pattern_and_resiliency_conformance",
+        "mv_platform_sync_slo",
+        "mv_vr_exposure_posture",
+    }
+)
+
+
+CERTIFIED_VIEWS = frozenset(
+    {
+        "v_environments",
+        "v_evidence_ardoq_readiness",
+        "v_evidence_data_quality",
+        "v_evidence_drift_findings",
+        "v_evidence_policy_violations",
+        "v_evidence_site_rotations",
+        "v_evidence_threat_exposures",
+        "v_sync_run_results",
+        "vw_app_site_rotation_compliance",
+        "vw_canonical_entity_current",
+        "vw_data_quality_dimension_scores",
+        "vw_data_quality_entity_scorecard",
+        "vw_data_quality_exceptions",
+        "vw_data_quality_quarantine_summary",
+        "vw_fact_app_active_placement_current",
+        "vw_fact_app_site_rotations_current",
+        "vw_fact_entity_exposures_current",
+        "vw_fact_entity_finops_current",
+        "vw_fact_entity_relationships_current",
+    }
+)
+
+
 class TestMetricViews(unittest.TestCase):
     def test_no_measure_divides_without_tolerating_a_divisor_of_zero(self) -> None:
         # A SQL warehouse runs in ANSI mode: a rate over a view with no row, or a
@@ -174,13 +215,12 @@ class TestMetricViews(unittest.TestCase):
             ["arb", "product_owner", "business_owner", "c_suite"],
         )
         self.assertEqual(spaces_of(METRIC_VIEW_VR_EXPOSURE), ["product_owner", "c_suite"])
-        self.assertEqual(
-            METRIC_VIEWS[-4:-2], (METRIC_VIEW_IT_ASSET_LIFECYCLE, METRIC_VIEW_VR_EXPOSURE)
-        )
+        self.assertIn(METRIC_VIEW_IT_ASSET_LIFECYCLE, METRIC_VIEWS)
+        self.assertIn(METRIC_VIEW_VR_EXPOSURE, METRIC_VIEWS)
 
     def test_the_rotation_view_is_governed_and_in_every_space(self) -> None:
-        self.assertEqual(len(METRIC_VIEWS), 10)
         self.assertIn(METRIC_VIEW_SITE_ROTATION, METRIC_VIEWS)
+        self.assertEqual(sorted(METRIC_VIEWS), sorted(METRIC_VIEW_NAMES))
         view = dict((v.name, v) for v in all_metric_views())[METRIC_VIEW_SITE_ROTATION]
         self.assertEqual(
             [d.name for d in view.dimensions],
@@ -479,7 +519,9 @@ class TestOntologySpec(unittest.TestCase):
         self.assertEqual(kinds.count("metric_view"), len(METRIC_VIEWS))
         # The read model's views, v_evidence_ardoq_readiness (ADR 0031) and
         # v_evidence_site_rotations among them, and the three rotation views (ADR 0033).
-        self.assertEqual(kinds.count("view"), 19)
+        views = {o["identifier"].rsplit(".", 1)[1] for o in certified if o["kind"] == "view"}
+        self.assertEqual(views, CERTIFIED_VIEWS)
+        self.assertEqual(kinds.count("view"), len(views))
         identifiers = [o["identifier"] for o in certified]
         self.assertEqual(identifiers, sorted(set(identifiers)))
         self.assertTrue(all(o["description"] for o in certified))

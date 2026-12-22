@@ -49,6 +49,14 @@ from ardoq_sync.canonical.statements import quoted
 from ardoq_sync.connectors.azure_migrate_dependencies import dependency_facet
 from ardoq_sync.connectors.vmware import VMwareConnector
 from ardoq_sync.masking.classification import load_classification
+from ardoq_sync.masking.pseudonyms import (
+    KIND_ID,
+    KIND_IP,
+    KIND_NAME,
+    KIND_PLAIN,
+    KIND_TEXT,
+    KIND_UNCLASSIFIED,
+)
 from ardoq_sync.masking.views import FUNCTION_PREFIX, ViewMasking
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.store.databricks import DatabricksStore
@@ -362,62 +370,30 @@ class TestTheViewsOverVCenterAlone(unittest.TestCase):
 # classification, so that a column moved to another kind fails here. Who a
 # machine is, what it is called and what it calls are hidden; how it is built
 # and what it reports of itself are not.
-_NAME, _ID, _IP, _TEXT, _PLAIN = "name", "id", "ip", "text", "plain"
-_KEYS = {
-    "machine_source_record_id": _NAME,
-    "machine_name": _NAME,
-    "instance_uuid": _ID,
-    "dog_tag_apm": _PLAIN,
-    "dog_tag_trmp": _PLAIN,
+# The columns a reader of a masked environment is served masked, and as what:
+# which they are is the contract, so it is written here and not read from the
+# classification file. Every other column is served as it is.
+_MASKED_KEYS = {
+    "machine_source_record_id": KIND_NAME,
+    "machine_name": KIND_NAME,
+    "instance_uuid": KIND_ID,
 }
-VIEW_COLUMN_KINDS: Mapping[str, Mapping[str, str]] = {
+MASKED_COLUMNS: Mapping[str, Mapping[str, str]] = {
     views.VIEW_MACHINES_CURRENT: {
-        **_KEYS,
-        "vmware_discovery_source": _PLAIN,
-        "vmware_vcenter": _NAME,
-        "power_state": _PLAIN,
-        "cpu_count": _PLAIN,
-        "memory_size_mib": _PLAIN,
-        "guest_os": _PLAIN,
-        "vmware_guest_os_version": _PLAIN,
-        "vmware_os_support_status": _PLAIN,
-        "vmware_os_support_end_date": _PLAIN,
-        "vmware_guest_fqdn": _NAME,
-        "vmware_ip_addresses": _IP,
-        "vmware_tools_status": _PLAIN,
-        "vmware_disk_count": _PLAIN,
-        "vmware_disk_capacity_gb": _PLAIN,
-        "vmware_nic_count": _PLAIN,
-        "vmware_installed_software_count": _PLAIN,
-        "vmware_server_software": _TEXT,
-        "vmware_sql_instance_count": _PLAIN,
-        "vmware_web_app_count": _PLAIN,
-        "vmware_guest_discovery_time": _PLAIN,
-        "vmware_dependency_status": _PLAIN,
-        "vmware_dependency_last_read": _PLAIN,
-        "vmware_dependency_outbound_count": _PLAIN,
-        "vmware_dependency_inbound_count": _PLAIN,
-        "vmware_dependency_external_count": _PLAIN,
-        "vmware_dependency_cross_datacenter_count": _PLAIN,
-        "batch_id": _PLAIN,
+        **_MASKED_KEYS,
+        "vmware_vcenter": KIND_NAME,
+        "vmware_guest_fqdn": KIND_NAME,
+        "vmware_ip_addresses": KIND_IP,
+        "vmware_server_software": KIND_TEXT,
     },
-    views.VIEW_INSTALLED_SOFTWARE_CURRENT: {
-        **_KEYS,
-        "vmware_discovery_source": _PLAIN,
-        "software": _TEXT,
-        "batch_id": _PLAIN,
-    },
+    views.VIEW_INSTALLED_SOFTWARE_CURRENT: {**_MASKED_KEYS, "software": KIND_TEXT},
     views.VIEW_DEPENDENCIES_CURRENT: {
-        **_KEYS,
-        "destination_record_id": _NAME,
-        "destination_name": _NAME,
-        "destination_address": _IP,
-        "destination_ports": _PLAIN,
-        "source_processes": _TEXT,
-        "destination_processes": _TEXT,
-        "observations": _PLAIN,
-        "last_read": _PLAIN,
-        "batch_id": _PLAIN,
+        **_MASKED_KEYS,
+        "destination_record_id": KIND_NAME,
+        "destination_name": KIND_NAME,
+        "destination_address": KIND_IP,
+        "source_processes": KIND_TEXT,
+        "destination_processes": KIND_TEXT,
     },
 }
 
@@ -431,21 +407,23 @@ class TestWhatAMaskedReaderIsServed(unittest.TestCase):
             (views.VIEW_INSTALLED_SOFTWARE_CURRENT, views.VIEW_INSTALLED_SOFTWARE_COLUMNS),
             (views.VIEW_DEPENDENCIES_CURRENT, views.VIEW_DEPENDENCIES_COLUMNS),
         ):
-            kinds = VIEW_COLUMN_KINDS[view]
-            self.assertEqual(tuple(kinds), columns, view)
+            kinds = {column: known.column_kind(column) for column in columns}
+            self.assertNotIn(KIND_UNCLASSIFIED, kinds.values(), view)
+            masked = {column: kind for column, kind in kinds.items() if kind != KIND_PLAIN}
+            self.assertEqual(masked, MASKED_COLUMNS[view], view)
+            self.assertLess(set(masked), set(columns), view)
             select = masking.masked_select(
                 "arch", "read", "SELECT 1", [(column, "string") for column in columns], known
             )
             self.assertIsNotNone(select)
             for column, kind in kinds.items():
                 with self.subTest(view=view, column=column):
-                    self.assertEqual(known.column_kind(column), kind)
-                    masked = f"`{FUNCTION_PREFIX}{kind}`(`{column}`) AS `{column}`"
-                    if kind == _PLAIN:
+                    call = f"`{FUNCTION_PREFIX}{kind}`(`{column}`) AS `{column}`"
+                    if kind == KIND_PLAIN:
                         self.assertIn(f" `{column}`", str(select))
                         self.assertNotIn(f"(`{column}`)", str(select))
                     else:
-                        self.assertIn(masked, str(select))
+                        self.assertIn(call, str(select))
 
 
 class TestTheStatements(unittest.TestCase):

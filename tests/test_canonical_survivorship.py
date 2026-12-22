@@ -163,6 +163,21 @@ def sqlite_snapshot(
     return out
 
 
+# The tables the stage creates beside each source's cleansed one.
+OWN_TABLES = frozenset(
+    {
+        "`arch`.`02_silver_cleansed`.`canonical_batches_clean`",
+        "`arch`.`02_silver_cleansed`.`exposures_clean`",
+        "`arch`.`03_silver_canonical`.`canonical_entity_survivorship_candidates`",
+        "`arch`.`03_silver_canonical`.`canonical_entity_survivorship_quarantine`",
+        "`arch`.`03_silver_canonical`.`canonical_entity_survivorship`",
+        "`arch`.`03_silver_canonical`.`canonical_entity`",
+        "`arch`.`03_silver_canonical`.`canonical_relationship`",
+        "`arch`.`03_silver_canonical`.`entity_xref`",
+    }
+)
+
+
 class TestCanonicalTables(unittest.TestCase):
     def test_canonical_entity_has_exactly_the_specified_columns(self):
         self.assertEqual(
@@ -736,8 +751,12 @@ class TestCanonicalSurvivorship(unittest.TestCase):
         publisher = self.make(warehouse)
         publisher.publish(RUN)
         publisher.publish("20261121T120000Z-0123abcd")
-        created = [s for s in warehouse.statements() if s.startswith("CREATE TABLE")]
-        self.assertEqual(len(created), 8 + len(SOURCE_TABLE_TOKENS))
+        created = [p["table"] for s, p in warehouse.calls if s.startswith("CREATE TABLE")]
+        self.assertEqual(len(created), len(set(created)))
+        self.assertTrue(SOURCE_TABLE_TOKENS)
+        cleansed = {f"`arch`.`02_silver_cleansed`.`{t.lower()}_clean`" for t in SOURCE_TABLE_TOKENS}
+        self.assertEqual(set(created) - cleansed, OWN_TABLES)
+        self.assertLess(cleansed, set(created))
 
     def test_a_warehouse_failure_is_reported_with_its_stage(self):
         for prefix, stage in (

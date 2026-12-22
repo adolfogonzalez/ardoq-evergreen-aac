@@ -13,6 +13,86 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CONFIG_DOC = REPO_ROOT / "docs" / "ardoq_sync_config_management.md"
 
 
+FLAG_KEYS = frozenset(
+    {
+        "connector.ansible.enabled",
+        "connector.architecture_as_code.enabled",
+        "connector.architecture_scorecard.enabled",
+        "connector.aws.enabled",
+        "connector.aws_iam.enabled",
+        "connector.azure.enabled",
+        "connector.b2bi.enabled",
+        "connector.collibra.enabled",
+        "connector.databricks.enabled",
+        "connector.entra_id.enabled",
+        "connector.entrio.enabled",
+        "connector.gcp.enabled",
+        "connector.gcp_identity.enabled",
+        "connector.github.enabled",
+        "connector.ibm_ace.enabled",
+        "connector.iriusrisk.enabled",
+        "connector.jira.enabled",
+        "connector.kubernetes.enabled",
+        "connector.lucidchart.enabled",
+        "connector.oci.enabled",
+        "connector.oci_identity.enabled",
+        "connector.product_reference.enabled",
+        "connector.servicenow.enabled",
+        "connector.terraform_cloud.enabled",
+        "connector.vmware.enabled",
+        "feature.aligner_orphan_deletion.enabled",
+        "feature.architecture_repository_links.enabled",
+        "feature.architecture_runtime_links.enabled",
+        "feature.architecture_threat_model_links.enabled",
+        "feature.ardoq_readiness_audit.enabled",
+        "feature.aws_ai_discovery.enabled",
+        "feature.canonical_data_model.enabled",
+        "feature.clear_unsourced_fields.enabled",
+        "feature.cloud_network_model.enabled",
+        "feature.cloud_security_findings.enabled",
+        "feature.cmdb_first.enabled",
+        "feature.data_architecture.enabled",
+        "feature.dog_tag_links.enabled",
+        "feature.entra_sign_in_activity.enabled",
+        "feature.entrio_cleansing.enabled",
+        "feature.entrio_name_normalisation.enabled",
+        "feature.entrio_vendor_profile.enabled",
+        "feature.environment_masking.enabled",
+        "feature.environment_masking_unmask_dev.enabled",
+        "feature.environment_masking_unmask_qa.enabled",
+        "feature.gcp_identity_activity.enabled",
+        "feature.gcp_resource_manager_tags.enabled",
+        "feature.github_dependabot_alerts.enabled",
+        "feature.gke_cluster_contents_excluded.enabled",
+        "feature.identity_hide_names.enabled",
+        "feature.kubernetes_cloud_links.enabled",
+        "feature.kubernetes_openshift.enabled",
+        "feature.lucidchart_design_workspace.enabled",
+        "feature.messaging_internals.enabled",
+        "feature.model_aligner.enabled",
+        "feature.network_exposure.enabled",
+        "feature.openshift_cluster_manager.enabled",
+        "feature.servicenow_ai_control_tower.enabled",
+        "feature.servicenow_business_architecture.enabled",
+        "feature.servicenow_ham.enabled",
+        "feature.servicenow_name_write_back.enabled",
+        "feature.servicenow_runtime_links.enabled",
+        "feature.servicenow_sam.enabled",
+        "feature.servicenow_vr.enabled",
+        "feature.site_rotation_attestation.enabled",
+        "feature.terraform_governance.enabled",
+        "feature.terraform_state_links.enabled",
+        "feature.threat_engine_links.enabled",
+        "feature.threat_intel_gti.enabled",
+        "feature.threat_intel_sentinel.enabled",
+        "feature.unity_catalog_publish.enabled",
+        "feature.vmware_azure_migrate.enabled",
+        "feature.vmware_azure_migrate_dependencies.enabled",
+        "feature.vmware_platform_properties.enabled",
+    }
+)
+
+
 class FeatureFlagTestCase(unittest.TestCase):
     """Builds a client against stubbed SDKs so no network call is ever made."""
 
@@ -200,7 +280,7 @@ class TestFlagKeys(unittest.TestCase):
             for name, value in vars(ff).items()
             if name.startswith(("FF_CONNECTOR_", "FF_FEATURE_"))
         ]
-        self.assertEqual(len(keys), 74)
+        self.assertEqual(sorted(keys), sorted(FLAG_KEYS))
 
     def test_gcp_resource_manager_tags_are_off_unless_set(self):
         # ADR 0038: on, unlabelled resources of a tagged project gain an application.

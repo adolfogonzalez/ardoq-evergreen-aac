@@ -47,6 +47,7 @@ from test_connector_aws_iam import (
 
 from ardoq_sync import identity_attributes as words
 from ardoq_sync.architecture.ardoq_blueprint import build_blueprint, workspace_requirements
+from ardoq_sync.architecture.ardoq_use_cases import SERVICENOW_PRODUCTS
 from ardoq_sync.aws_iam_attributes import AWS_IAM_BROADCASTS, PRODUCT_AWS_IDENTITY
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import aws as inventory
@@ -56,7 +57,6 @@ from ardoq_sync.connectors import aws_iam_reader as reading
 from ardoq_sync.connectors import identity_values as values_of
 from ardoq_sync.connectors.aws import AWSConnector
 from ardoq_sync.connectors.aws_iam import AwsIamConnector
-from ardoq_sync.default_registries import SERVICENOW_PRODUCTS
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.sync.aws_iam_links import (

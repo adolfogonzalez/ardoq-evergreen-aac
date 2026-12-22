@@ -65,6 +65,7 @@ from ardoq_sync.lucid_design_attributes import (
     SOURCE,
 )
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.source_descriptors import KUBERNETES_SOURCE, SERVICENOW_SOURCE
 from ardoq_sync.sync.link_reconciler import (
     CrossWorkspaceLinkReconciler,
     WorkspaceLinkPlan,
@@ -79,8 +80,6 @@ from ardoq_sync.utils.feature_flags import FF_FEATURE_LUCIDCHART_DESIGN_WORKSPAC
 from ardoq_sync.utils.logging import AuditLogger
 from ardoq_sync.utils.security import sanitize_for_log
 
-SERVICENOW_SOURCE = "ServiceNow"
-KUBERNETES_SOURCE = "Kubernetes"
 # The sources that say what runs: the clouds and VMware, the clusters, and the
 # CMDB's record of the applications and products in service.
 RUNNING_SOURCES: Tuple[str, ...] = (

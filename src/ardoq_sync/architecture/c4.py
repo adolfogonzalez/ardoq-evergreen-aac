@@ -25,6 +25,7 @@ from ardoq_sync.architecture.technology import (
 )
 from ardoq_sync.architecture.yaml_loader import StrictYamlError, load_yaml_document
 from ardoq_sync.models import TECHNOLOGY_CATALOG_STATUSES, C4Level
+from ardoq_sync.source_descriptors import provider_sources
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 
 MAX_DECLARATIONS = 10000
@@ -80,7 +81,8 @@ MAX_REPOSITORIES_PER_ELEMENT = 20
 REFERENCE_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$")
 MAX_THREAT_MODEL_COMPONENTS = 50
 
-RUNTIME_PROVIDERS = ("aws", "azure", "gcp", "oci", "vmware")
+# The providers a manifest may bind a container to (ADR 0066).
+RUNTIME_PROVIDERS = tuple(provider_sources())
 MAX_RUNTIME_ID_LENGTH = 1024
 MAX_RUNTIME_PROPERTIES = 50
 # The longest text a runtime binding may expect a property to hold.

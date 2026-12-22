@@ -114,6 +114,31 @@ def stamped(records: Any, buckets: int = 10, flags: Any = ON) -> List[ResourceNo
     return with_findings("aws", tree(buckets), flags, LOG, read, today=date(2026, 12, 18))
 
 
+FINDING_FIELD_NAMES = frozenset(
+    {
+        "Finding_Age_Days",
+        "Finding_Control",
+        "Finding_First_Seen",
+        "Finding_Last_Seen",
+        "Finding_Severity",
+        "Finding_Standard",
+        "Finding_Status",
+        "Security_Findings_Critical",
+        "Security_Findings_High",
+        "Security_Findings_Low",
+        "Security_Findings_Medium",
+        "Security_Findings_Open",
+        "Security_Findings_Service",
+        "Security_Findings_Status",
+        "Security_Findings_Unknown",
+        "Security_Findings_Unmatched",
+        "Security_Highest_Severity",
+        "Security_Oldest_Open_Finding_Days",
+        "Security_Secure_Score_Percent",
+    }
+)
+
+
 class Workspace:
     """An Ardoq workspace that keeps what is pushed, by name, with the provenance
     line the mapper writes, and deletes only what the named owners own."""
@@ -800,7 +825,9 @@ class TestTheBlueprintWithTheFlagOn(unittest.TestCase):
             self.assertEqual(fields["Security_Findings_Unknown"], "Number")
             self.assertEqual(fields["Security_Highest_Severity"], "List")
             self.assertEqual(fields["Finding_First_Seen"], "Date")
-        self.assertEqual(len(catalog.ATTRIBUTE_REGISTRY), 19)
+        self.assertEqual(
+            len(set(catalog.ATTRIBUTE_REGISTRY.values())), len(catalog.ATTRIBUTE_REGISTRY)
+        )
 
     def test_the_use_case_its_reports_and_its_visuals_are_listed(self) -> None:
         use_case = self.blueprint["useCases"][-1]
@@ -851,7 +878,7 @@ class TestTheFieldsWithTheFlagOff(unittest.TestCase):
 
     def test_the_sync_neither_writes_nor_empties_a_findings_field(self) -> None:
         full = self.settings()
-        self.assertEqual(len(self.FIELDS), 19)
+        self.assertEqual(self.FIELDS, FINDING_FIELD_NAMES)
         self.assertTrue(self.FIELDS <= self.owned(full))
         off = ardoq_settings(self.others_on(), full)
         self.assertEqual(self.owned(off) & self.FIELDS, set())

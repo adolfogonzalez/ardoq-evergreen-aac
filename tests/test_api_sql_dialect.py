@@ -9,11 +9,13 @@ in-memory repository holds.
 
 import asyncio
 import importlib
+import json
 import pkgutil
 import re
 import sqlite3
 import unittest
 from datetime import datetime, timedelta, timezone
+from importlib import resources
 from typing import Any, Dict, List, Mapping, Optional, Tuple, Union
 
 import sqlglot
@@ -173,6 +175,29 @@ def _strpos(text: Optional[str], part: Optional[str]) -> Optional[int]:
 def _byte_order(left: str, right: str) -> int:
     a, b = left.encode("utf-8"), right.encode("utf-8")
     return (a > b) - (a < b)
+
+
+SERVED_VIEWS = frozenset(
+    {
+        "v_backups",
+        "v_catalog_items",
+        "v_enabled_sources",
+        "v_environments",
+        "v_evidence",
+        "v_evidence_ardoq_readiness",
+        "v_sources",
+        "v_sync_run_results",
+        "vw_app_site_rotation_compliance",
+        "vw_canonical_entity_current",
+        "vw_data_quality_dimension_scores",
+        "vw_data_quality_exceptions",
+        "vw_data_quality_quarantine_summary",
+        "vw_fact_app_site_rotations_current",
+        "vw_fact_entity_exposures_current",
+        "vw_fact_entity_finops_current",
+        "vw_fact_entity_relationships_current",
+    }
+)
 
 
 class SqlitePostgres:
@@ -573,7 +598,11 @@ class TestEveryReaderOverPostgres(unittest.IsolatedAsyncioTestCase):
 class TestServedTables(unittest.TestCase):
     def test_the_file_lists_each_view_once_with_a_key(self) -> None:
         tables = served_tables()
-        self.assertEqual(len(tables), 17)
+        written = json.loads(
+            resources.files("ardoq_sync.api").joinpath("serving_tables.json").read_text("utf-8")
+        )
+        self.assertEqual(sorted(t.view for t in tables), sorted(SERVED_VIEWS))
+        self.assertEqual([t.view for t in tables], [entry["view"] for entry in written["tables"]])
         self.assertEqual(len({t.view for t in tables}), len(tables))
         for table in tables:
             with self.subTest(view=table.view):

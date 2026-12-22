@@ -46,6 +46,7 @@ import test_canonical_ai_governance as ai_fixtures
 import test_canonical_cloud_network_views as network_fixtures
 import test_canonical_exposure_and_assets as asset_fixtures
 import test_canonical_messaging_views as messaging_fixtures
+import test_messaging as messaging_sources
 import test_security_findings as finding_fixtures
 from _sqlbackends import SqlBackend
 from _testsupport import make_node
@@ -296,6 +297,78 @@ def noted(records: List[ResourceNode]) -> List[ResourceNode]:
     return [dataclasses.replace(first, extra_fields={**first.extra_fields, **note}), *records[1:]]
 
 
+# What gives the sensitive columns no other record fills a value to be read
+# masked over: who owns a record, a serial number, the zone a workload runs in,
+# the ESXi host of a machine that moves to another, and what Azure says of a
+# namespace's access rules, pairing, application groups and schemas.
+OWNER = "owner@example.com"
+SERIAL_NUMBER = "SN-4471-0092"
+HOSTED_APPLICATION = "APM00009"
+DATACENTER = "DC1"
+HOST_OF_RUN = ("esx-01.corp (host-11)", "esx-02.corp (host-12)", "esx-02.corp (host-12)")
+
+
+def owned(records: Sequence[object]) -> List[object]:
+    """``records``, each node naming its owner."""
+    return [
+        dataclasses.replace(record, extra_fields={**record.extra_fields, "owner_email": OWNER})
+        if isinstance(record, ResourceNode)
+        else record
+        for record in records
+    ]
+
+
+def serialled(records: Sequence[object]) -> List[object]:
+    """``records``, the first node that bears an asset tag bearing a serial number too."""
+    tagged = next(
+        record
+        for record in records
+        if isinstance(record, ResourceNode) and record.extra_fields.get("asset_tag")
+    )
+    serial = {**tagged.extra_fields, "serial_number": SERIAL_NUMBER}
+    return [
+        dataclasses.replace(tagged, extra_fields=serial) if record is tagged else record
+        for record in records
+    ]
+
+
+def hosted_machine(step: int) -> ResourceNode:
+    """A virtual machine vCenter reports, on one ESXi host in the first run and
+    on another of the same datacenter from the second."""
+    host = HOST_OF_RUN[min(step, len(HOST_OF_RUN) - 1)]
+    return ResourceNode(
+        id="vmware-vm-hosted",
+        name="vm-hosted",
+        depth=3,
+        source="VMware",
+        resource_type="VMwareVirtualMachine",
+        extra_fields={
+            "vmware_id": "vm-hosted",
+            "dog_tag_apm": HOSTED_APPLICATION,
+            "active_state": "ACTIVE",
+            "hosting_site": DATACENTER,
+            "hosting_unit": f"cluster-a/{host}",
+        },
+    )
+
+
+def azure_messaging() -> List[ResourceNode]:
+    """The Event Hubs and Service Bus namespaces of one subscription as the
+    Azure source stages them, the first in a tier that has application groups."""
+    listings = messaging_sources.arm_listings()
+    hubs = messaging_sources.HUBS
+    listings[messaging_sources.HUBS_LISTING][0]["sku"] = {
+        "name": "Premium",
+        "tier": "Premium",
+        "capacity": 1,
+    }
+    listings[f"{hubs}/applicationGroups"] = [
+        {"name": "billing", "properties": {"policies": [{"name": "slow"}, {"name": "burst"}]}}
+    ]
+    nodes, _, _ = messaging_sources.azure_tree(listings)
+    return list(nodes.values())
+
+
 def settled_workload() -> ResourceNode:
     return cloud(
         "w2",
@@ -328,6 +401,14 @@ def estate(step: int) -> Dict[str, List[object]]:
         dog_tag_apm=ROTATING_APPLICATION,
         active_state="active",
         hosting_site=SITE_OF_RUN[step],
+        hosting_unit=f"{SITE_OF_RUN[step]}a",
+    )
+    hosted = snow(
+        "app-w3",
+        "BusinessApplication",
+        dog_tag_apm=HOSTED_APPLICATION,
+        csdm_class="Business Application",
+        application_criticality="TIER_1",
     )
     application = snow(
         "app-w1",
@@ -346,14 +427,17 @@ def estate(step: int) -> Dict[str, List[object]]:
     # A record with neither an ID nor a name is set aside, and the quarantine view says so.
     unnamed = {"resource_type": "database"}
     return {
-        "ServiceNow": [
-            *ai["ServiceNow"],
-            *assets["ServiceNow"],
-            application,
-            *settled[1:],
-            # Applications, products and a discovered title as the name exchange stamps them.
-            *noted(named_records()),
-        ],
+        "ServiceNow": owned(
+            [
+                *ai["ServiceNow"],
+                *serialled(assets["ServiceNow"]),
+                application,
+                hosted,
+                *settled[1:],
+                # Applications, products and a discovered title as the name exchange stamps them.
+                *noted(named_records()),
+            ]
+        ),
         # The messaging services of one region, as the source stages them with
         # the stamp's links, so that the messaging view holds rows.
         "AWS": [
@@ -375,6 +459,7 @@ def estate(step: int) -> Dict[str, List[object]]:
                 finding_fixtures.azure_row(),
                 day,
             ),
+            *azure_messaging(),
         ],
         "GCP": [
             *other_cloud(
@@ -398,7 +483,7 @@ def estate(step: int) -> Dict[str, List[object]]:
         "Collibra": ai["Collibra"],
         # Three machines Azure Migrate discovered, with what is installed on
         # them and whom they call, as the VMware source hands them to the run.
-        "VMware": list(vmware_with_a_kept_call()),
+        "VMware": [*vmware_with_a_kept_call(), hosted_machine(step)],
         # The architects' designs with the record of their comparison and two
         # differences, one of each side, so both design views hold rows.
         "Lucidchart": [*design_tree({RUNNING_UNDESIGNED: 2}, planned=DESIGNED_NOT_RUNNING)],

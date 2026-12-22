@@ -17,8 +17,13 @@ from test_canonical_servicenow import cloud, snow
 from ardoq_sync.canonical import security_findings_views as views
 from ardoq_sync.canonical.bronze_silver import BronzeSilverIngestor
 from ardoq_sync.canonical.cloud_network_views import CloudNetworkViews
-from ardoq_sync.canonical.data_quality import DATA_QUALITY_VIEWS, GoldDataQuality
+from ardoq_sync.canonical.data_quality import (
+    DATA_QUALITY_VIEWS,
+    VIEW_DQ_QUARANTINE,
+    GoldDataQuality,
+)
 from ardoq_sync.canonical.design_consistency_views import DesignConsistencyViews
+from ardoq_sync.canonical.dq_exceptions import VIEW_DQ_EXCEPTIONS
 from ardoq_sync.canonical.genie_metric_views import canonical_metric_views
 from ardoq_sync.canonical.gold_reconciliation import (
     GOLD_VIEWS,
@@ -436,14 +441,16 @@ class TestTheEstateIsCountedAsBefore(unittest.TestCase):
                 self.assertEqual(_sorted(self.on.gold(name)), _sorted(self.off.gold(name)))
 
     def test_the_views_are_not_empty_where_the_estate_has_something_to_say(self) -> None:
-        for name in DATA_QUALITY_VIEWS[:1] + DATA_QUALITY_VIEWS[2:]:
+        said = [name for name in DATA_QUALITY_VIEWS if name != VIEW_DQ_QUARANTINE]
+        self.assertLess(len(said), len(DATA_QUALITY_VIEWS))
+        for name in said:
             with self.subTest(view=name):
                 self.assertTrue(self.off.gold(name))
 
     def test_no_exception_is_raised_on_a_finding(self) -> None:
         # Each finding copies the application tag of its bucket, and no Business
         # Application holds that tag: the buckets are reported, the findings never.
-        raised = self.on.gold(DATA_QUALITY_VIEWS[3])
+        raised = self.on.gold(VIEW_DQ_EXCEPTIONS)
         self.assertIn("ORPHAN_APM_DOG_TAG", {r["anomaly_code"] for r in raised})
         self.assertFalse([r for r in raised if " on bucket-" in str(r["canonical_name"])])
 

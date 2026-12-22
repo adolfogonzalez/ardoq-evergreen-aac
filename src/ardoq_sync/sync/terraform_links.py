@@ -42,6 +42,7 @@ from ardoq_sync.sync.link_reconciler import (
 from ardoq_sync.sync.link_sets import CrossWorkspaceLink
 from ardoq_sync.sync.runtime_resources import (
     PROVIDER_SOURCES,
+    SOURCE_PROVIDERS,
     RuntimeResourceIndex,
     resource_keys,
 )
@@ -72,7 +73,7 @@ UNKNOWN = "Unknown"
 # nothing is known and nothing is said.
 _SOURCE_PROVIDERS: Mapping[str, str] = {
     source: provider
-    for provider, source in PROVIDER_SOURCES.items()
+    for source, provider in SOURCE_PROVIDERS.items()
     if provider in PROVIDER_PREFIXES.values()
 }
 _COVERAGE_FIELDS = (MANAGED_BY_CODE_FIELD, TERRAFORM_WORKSPACE_FIELD, TERRAFORM_ADDRESS_FIELD)

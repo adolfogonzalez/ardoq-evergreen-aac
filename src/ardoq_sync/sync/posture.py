@@ -81,7 +81,8 @@ from ardoq_sync.default_registries import (
     VR_EXPOSURE_POSTURE,
 )
 from ardoq_sync.models import ELEMENT_NODE_ID_PREFIX, ResourceNode
-from ardoq_sync.sync.runtime_resources import PROVIDER_SOURCES, resource_keys
+from ardoq_sync.source_descriptors import SERVICENOW_SOURCE as SERVICENOW_SOURCE
+from ardoq_sync.sync.runtime_resources import PROVIDER_SOURCES, SOURCE_PROVIDERS, resource_keys
 from ardoq_sync.utils.bounded_lists import words_within
 from ardoq_sync.utils.dog_tag import (
     DOG_TAG_APM_FIELD,
@@ -160,7 +161,6 @@ _GONE_STATES: FrozenSet[str] = frozenset({DISPOSED, RETIRED})
 _END_OF_LIFE_FIELD = "end_of_life_date"
 _END_OF_SUPPORT_FIELD = "end_of_support_date"
 
-SERVICENOW_SOURCE = "ServiceNow"
 # The cloud sources' resources sit at one depth, below their grouping tiers.
 CLOUD_RESOURCE_DEPTH = 2
 _SERVICENOW_AI_TYPES: FrozenSet[str] = frozenset(
@@ -168,9 +168,6 @@ _SERVICENOW_AI_TYPES: FrozenSet[str] = frozenset(
 )
 _UNAPPROVED_STATUSES: FrozenSet[str] = frozenset({"REJECTED", "UNAPPROVED"})
 _RUNTIME_BINDINGS_FIELD = "runtime_bindings"
-_SOURCE_PROVIDERS: Mapping[str, str] = {
-    source: provider for provider, source in PROVIDER_SOURCES.items()
-}
 
 
 def carries_dog_tag(node: ResourceNode) -> bool:
@@ -244,7 +241,7 @@ def ai_governance_posture(node: ResourceNode, inventory: Optional[AiInventory]) 
         return UNAPPROVED_AI
     if status == APPROVED.upper():
         return HIGH_RISK_REVIEW if tier == HIGH.upper() else GOVERNED
-    provider = _SOURCE_PROVIDERS.get(node.source)
+    provider = SOURCE_PROVIDERS.get(node.source)
     if status or tier or inventory is None or provider is None:
         return None
     if node.depth != CLOUD_RESOURCE_DEPTH:

@@ -105,6 +105,20 @@ def carried(resolution: Resolution) -> Dict[str, Optional[str]]:
     return {node: enterprise for node, enterprise in ids(resolution).items()}
 
 
+# The tables the stage creates beside each source's cleansed one.
+OWN_TABLES = frozenset(
+    {
+        "`arch`.`02_silver_cleansed`.`canonical_batches_clean`",
+        "`arch`.`02b_silver_identity`.`entity_match_candidates`",
+        "`arch`.`02b_silver_identity`.`entity_match_exclusions`",
+        "`arch`.`02b_silver_identity`.`entity_match_keys`",
+        "`arch`.`02b_silver_identity`.`entity_match_scope`",
+        "`arch`.`03_silver_canonical`.`entity_merge_history`",
+        "`arch`.`03_silver_canonical`.`entity_xref`",
+    }
+)
+
+
 class TestMinting(unittest.TestCase):
     def test_an_id_is_ent_and_16_hex_digits_of_the_records_key(self):
         expected = "ENT-" + hashlib.sha256(AZURE.encode("utf-8")).hexdigest()[:16]
@@ -482,7 +496,12 @@ class TestIdentityResolver(unittest.TestCase):
         self.assertIn("`arch`.`02_silver_cleansed`.`azure_clean`", created)
         self.assertNotIn("delta.enableChangeDataFeed", CREATE_SCOPE)
         # The six identity tables, the batch watermark log, and every source's cleansed table.
-        self.assertEqual(len(created), 7 + len(SOURCE_TABLE_TOKENS))
+        self.assertTrue(SOURCE_TABLE_TOKENS)
+        cleansed = {f"`arch`.`02_silver_cleansed`.`{t.lower()}_clean`" for t in SOURCE_TABLE_TOKENS}
+        self.assertEqual(set(created) - cleansed, OWN_TABLES)
+        self.assertLess(cleansed, set(created))
+        names = [p["table"] for s, p in warehouse.calls if s.startswith("CREATE TABLE")]
+        self.assertEqual(len(names), len(created))
 
     def test_the_candidates_of_runs_older_than_the_retention_are_removed(self):
         # Each run wrote its own and none was ever removed, the pending ones of a

@@ -121,6 +121,7 @@ from ardoq_sync.openshift_attributes import (
     PRODUCT_CLUSTER_MANAGER,
     PRODUCT_OPENSHIFT,
 )
+from ardoq_sync.source_descriptors import TRAIT_CLOUD, sources_with
 from ardoq_sync.vmware_property_fields import PRODUCT_VMWARE_PLATFORM, VMWARE_PROPERTY_FIELDS
 
 INFRASTRUCTURE_CI = "Infrastructure CI"
@@ -418,7 +419,7 @@ VR_EXPOSURE_POSTURE = "vr_exposure_posture"
 # names the node types whose Dog_Tag_Status the sync works out: those tagged with
 # the application or technology product they belong to. A source that names none
 # sends the tag a record carries, but no type of it is expected to have one.
-CLOUD_TAGGED_SOURCES: Tuple[str, ...] = ("Azure", "AWS", "GCP", "OCI")
+CLOUD_TAGGED_SOURCES: Tuple[str, ...] = sources_with(TRAIT_CLOUD)
 DOG_TAGGED_TYPES: Mapping[str, FrozenSet[str]] = {
     "VMware": frozenset({"VMwareVirtualMachine"}),
     "GitHub": frozenset({"GitHubRepository"}),
@@ -642,36 +643,6 @@ PRODUCT_DATA = DATA_PRODUCT
 PRODUCT_NETWORK = NETWORK_PRODUCT
 # And the internals of cloud messaging (ADR 0062).
 PRODUCT_MESSAGING = MESSAGING_PRODUCT
-SERVICENOW_PRODUCTS: Tuple[str, ...] = (
-    PRODUCT_HAM,
-    PRODUCT_SAM,
-    PRODUCT_VR,
-    PRODUCT_ROTATION,
-    PRODUCT_CMDB,
-    PRODUCT_BUSINESS,
-    PRODUCT_IDENTITY,
-    PRODUCT_FINDINGS,
-    PRODUCT_EXPOSURE,
-    PRODUCT_SCORECARD,
-    PRODUCT_DATA,
-    PRODUCT_KUBERNETES,
-    PRODUCT_VMWARE_PLATFORM,
-    PRODUCT_AWS_IDENTITY,
-    PRODUCT_GCP_IDENTITY,
-    PRODUCT_OCI_IDENTITY,
-    PRODUCT_NAMES,
-    PRODUCT_NETWORK,
-    PRODUCT_MESSAGING,
-    # What OpenShift adds to a cluster, and Red Hat's record of one (ADR 0063).
-    PRODUCT_OPENSHIFT,
-    PRODUCT_CLUSTER_MANAGER,
-    # And Azure Migrate's discovery of a VMware estate (ADR 0064).
-    PRODUCT_AZURE_MIGRATE,
-    # And the dependencies between its servers, which have a flag of their own.
-    PRODUCT_AZURE_MIGRATE_DEPENDENCIES,
-    # And so are the architects' designs in Lucidchart (ADR 0065).
-    PRODUCT_DESIGN,
-)
 
 _HAM_ATTRIBUTES: Dict[str, str] = {
     "serial_number": "Serial_Number",

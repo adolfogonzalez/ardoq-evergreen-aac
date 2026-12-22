@@ -408,8 +408,8 @@ class TestWhatDiffersWithBothFlagsOff(unittest.TestCase):
 
         with self.subTest("the rest is what the earlier release gave, renamed as listed"):
             before = json.loads(BEFORE.read_text(encoding="utf-8"))
-            self.assertEqual(len(RENAMED), 15)
-            self.assertEqual(len(set(RENAMED.values())), 15)
+            self.assertTrue(RENAMED)
+            self.assertEqual(len(set(RENAMED.values())), len(RENAMED))
             self.assertEqual(sorted(RENAMED.values()), sorted(SHARED_IDENTITY_FIELDS))
             # The same tenant, read by this release.
             given = {

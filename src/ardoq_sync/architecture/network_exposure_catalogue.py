@@ -3,10 +3,14 @@ reports, viewpoint, broadcasts and widgets built on them (ADR 0049).
 
 Plain data. The registries, the blueprint and the use-case catalogue each take
 their part with one line, and the bootstrap reads those modules without the
-engine, so this module imports nothing outside the standard library.
+engine, so this module imports the standard library and, of the package, only
+the source descriptions (``ardoq_sync.source_descriptors``), which import the
+standard library alone.
 """
 
 from typing import Dict, Mapping, Tuple
+
+from ardoq_sync.source_descriptors import TRAIT_CLOUD, sources_with, workspaces_with
 
 # Whether the internet can reach a resource: read, never assumed. A resource
 # whose network settings no connector reads is UNKNOWN, not NOT_EXPOSED.
@@ -76,9 +80,9 @@ NETWORK_EXPOSURE_FIELD_TYPES: Mapping[str, str] = {
 }
 
 # The clouds whose inventories say enough of a resource's network to judge it.
-NETWORK_EXPOSURE_SOURCES: Tuple[str, ...] = ("Azure", "AWS", "GCP", "OCI")
+NETWORK_EXPOSURE_SOURCES: Tuple[str, ...] = sources_with(TRAIT_CLOUD)
 # Each cloud's workspace role, in the order of the sources above.
-NETWORK_EXPOSURE_ROLES: Tuple[str, ...] = ("azure", "aws", "gcp", "oci")
+NETWORK_EXPOSURE_ROLES: Tuple[str, ...] = workspaces_with(TRAIT_CLOUD)
 _LABELS: Tuple[str, ...] = ("Azure", "AWS", "Google Cloud", "OCI")
 
 # One node for each tree stands for the internet, so a viewpoint can start there.

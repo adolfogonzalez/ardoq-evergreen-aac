@@ -24,6 +24,7 @@ from ardoq_sync.architecture.product_capabilities import (
 from ardoq_sync.architecture.technology_products import declared_region, slug
 from ardoq_sync.csdm import HARDWARE_PRODUCT_MODEL_TYPE
 from ardoq_sync.models import C4Level, ResourceNode
+from ardoq_sync.source_descriptors import SERVICENOW_SOURCE
 from ardoq_sync.utils.dog_tag import (
     DOG_TAG_APM_ALL_FIELD,
     DOG_TAG_APM_FIELD,
@@ -34,7 +35,6 @@ from ardoq_sync.utils.dog_tag import (
 from ardoq_sync.utils.json_types import is_json_array
 
 SOURCE_NAME = "ProductReference"
-SERVICENOW_SOURCE = "ServiceNow"
 
 VENDOR_TYPE = "ProductVendor"
 PRODUCT_TYPE = "ReferenceProduct"

@@ -75,6 +75,7 @@ from ardoq_sync.connectors.kubernetes_nodes import cluster_fields
 from ardoq_sync.csdm import ACTIVE, STOPPED, UNKNOWN
 from ardoq_sync.default_registries import ACTIVE_STATE
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.feature_manifest import in_effect
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.openshift_attributes import (
     CLUSTER_MANAGER_RECORD_LEAF,
@@ -93,7 +94,6 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_KUBERNETES_CLOUD_LINKS,
     FF_FEATURE_KUBERNETES_OPENSHIFT,
     FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER,
-    in_effect,
 )
 from ardoq_sync.utils.identity_names import MAY_BE_TYPE_FIELD
 from ardoq_sync.utils.json_types import is_json_array, is_json_object

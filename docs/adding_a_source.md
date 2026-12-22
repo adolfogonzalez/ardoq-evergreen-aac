@@ -16,6 +16,7 @@ hand:
 | The workspace settings, and which sources push to each | `src/ardoq_sync/setting_parsers.py` |
 | The workspace roles the Ardoq blueprint and the readiness check use | `src/ardoq_sync/architecture/ardoq_blueprint.py` |
 | The names of the canonical model's tables | `src/ardoq_sync/canonical/layout.py` |
+| Every group of sources that share a trait | The modules listed under "What a source is: its traits" below |
 
 `tests/test_source_descriptors.py` checks the places that are still written by
 hand. Describe the source first, run that test, and it names each place that is
@@ -30,9 +31,11 @@ pytest tests/test_source_descriptors.py
 1. **Describe it.** Add one `Source` line to `SOURCES` in
    `src/ardoq_sync/source_descriptors.py`: the name the connector publishes
    under, the workspace it pushes to, its API identifier, display name, kind and
-   flag. If it has an Ardoq workspace of its own, add one `Workspace` line to
-   `WORKSPACES` too. The module refuses to load when the two tables contradict
-   each other, and says which line is wrong.
+   flag, and what it is: its traits, and its provider token when a trait needs
+   one (see "What a source is: its traits"). If it has an Ardoq workspace of
+   its own, add one `Workspace` line to `WORKSPACES` too. The module refuses to
+   load when the two tables contradict each other, and says which line is
+   wrong.
 2. **Name its flag.** Add `FF_CONNECTOR_<NAME>` to
    `src/ardoq_sync/utils/feature_flags.py`, with the flag key the description
    gives. A new connector is off until its flag is switched on.
@@ -62,15 +65,35 @@ pytest tests/test_source_descriptors.py
 
 ## A feature behind a flag of its own
 
-A source, or a part of one, that writes fields only while a feature flag is on
-names that flag in these places as well. They are kept by hand today:
+A source, or a part of one, that is read, written or wanted only while a
+feature flag is on is one `Feature` row in
+`src/ardoq_sync/feature_manifest.py` (ADR 0066). The row names:
+
+| In the row | Meaning |
+| --- | --- |
+| `flag` | The flag, off by default, as `src/ardoq_sync/utils/feature_flags.py` names it |
+| `needs` | A flag that must be on too, when the feature does nothing without it |
+| `product` | The name a deployment switches the feature's Ardoq fields and types on by |
+| `attributes` | The default attributes only this feature writes; the sync leaves them alone while the flag is off |
+| `types` | The type registry keys only this feature gives a component type to |
+
+These lists are built from the rows and are never edited by hand:
+
+| Built from the rows | Where it is used |
+| --- | --- |
+| The flag each flag needs | `in_effect` in `src/ardoq_sync/feature_manifest.py` |
+| The attributes and types withheld while a flag is off | `src/ardoq_sync/sync/gated_defaults.py` |
+| The products, and the flag that switches each on | `src/ardoq_sync/sync/ardoq_readiness.py` |
+
+The module refuses to load when a row says nothing, names an attribute or
+type that is not known, or needs a flag that itself needs one. Three places
+are still written by hand, and a test names each when it is missing:
 
 | What | Where |
 | --- | --- |
-| The flag, off by default | `src/ardoq_sync/utils/feature_flags.py`; when it does nothing unless another flag is on too, also a row of `FLAG_NEEDS` there |
-| The attributes only that flag writes, so the sync leaves them alone while it is off | One row of `GATED_DEFAULTS` in `src/ardoq_sync/sync/gated_defaults.py` |
-| The product: the fields and types Ardoq is asked for while the flag is on | `PRODUCT_ATTRIBUTES` and `PRODUCT_TYPE_KEYS` in `src/ardoq_sync/default_registries.py`, and its flag in `PRODUCT_FLAGS` in `src/ardoq_sync/sync/ardoq_readiness.py` |
-| The product's name, for a bootstrap that runs without the package | The pattern and the count beside it in `scripts/_bootstrap_fields.py` |
+| Which product needs each field and type | `PRODUCT_ATTRIBUTES`, `PRODUCT_TYPE_NAMES` and `PRODUCT_TYPE_KEYS` in `src/ardoq_sync/default_registries.py` |
+| The product's name, for the use-case catalogue, which is exported without the flag client's libraries | `SERVICENOW_PRODUCTS` in `src/ardoq_sync/architecture/ardoq_use_cases.py`, and the sources and reference types a product brings in `src/ardoq_sync/architecture/ardoq_blueprint.py`; `tests/test_feature_manifest.py` holds them to the rows |
+| The product's name, for a bootstrap that runs without the package | The pattern, the count and the needs beside it in `scripts/_bootstrap_fields.py`; `tests/test_feature_manifest.py` holds them to the rows |
 
 ## A source without a connector: the mapping file
 
@@ -132,25 +155,142 @@ So new data comes in four steps, each in one place:
    `python -m ardoq_sync.cmdb_first.page docs/cmdb_data_elements.md`; a test
    fails when a field is missing or the page is not what the file gives.
 
+## What a source is: its traits
+
+A trait is a fact about a source that several modules act on. It is said once,
+in the source's `Source` line, and each module in the table below asks for the
+sources that have it, with `sources_with(...)` or one of the functions beside
+it, where it once named them itself (ADR 0066). The lists that are still
+written by hand are judgements; they are named under "The decisions that stay
+written by hand" and "A new public cloud".
+
+The module refuses to load when a source of kind `cloud` is not `runtime`, one
+of kind `diagramming` is not `drawing` or one of kind `work_management` is not
+`work`, when a trait that needs a provider has none, or when two sources name
+one provider. The kind `cloud` does not bring the `cloud` trait: VMware is of
+that kind and is no public cloud, and the test names it as the one source of
+the kind without the trait.
+
+The last column is checked against the code: a module is in a trait's row when
+it names that trait's constant, or, for `runtime`, calls `provider_sources()`.
+A module that takes a list from one of these modules is not in the row.
+
+| Trait | A source has it when | Read by |
+| --- | --- | --- |
+| `cloud` | It is a public cloud: its resources lie in regions, and its inventory holds their network, messaging services and security findings | `src/ardoq_sync/default_registries.py` (resources tagged by depth), `src/ardoq_sync/canonical/site_rotation_views.py` (a state it supplies is of a region), `src/ardoq_sync/architecture/network_exposure_catalogue.py`, `src/ardoq_sync/architecture/cloud_network_catalogue.py`, `src/ardoq_sync/sync/tree_references.py`, `src/ardoq_sync/messaging/model.py`, `src/ardoq_sync/canonical/cloud_network_views.py`, `src/ardoq_sync/canonical/messaging_views.py`, `src/ardoq_sync/canonical/security_findings_views.py`, `src/ardoq_sync/security_findings/catalog.py` |
+| `runtime` | It discovers running resources, and a manifest binds a container to one by the source's provider | `src/ardoq_sync/sync/runtime_resources.py`, `src/ardoq_sync/architecture/c4.py`, `src/ardoq_sync/sync/threat_engine.py` |
+| `cmdb_named` | A configuration item of the CMDB names one of its resources, so what it reads enriches the CMDB's record | `src/ardoq_sync/sync/cmdb_first.py` |
+| `machine_discovery` | It discovers a running machine or manages one's configuration, so a hardware asset in use should be seen by it | `src/ardoq_sync/canonical/exposure_and_assets.py` |
+| `drawing` | Its records are drawings of the estate, never matched to it | `src/ardoq_sync/canonical/classification.py`, `src/ardoq_sync/sync/node_quality.py` |
+| `work` | Its records are work on the estate, never matched to it | `src/ardoq_sync/canonical/classification.py`, `src/ardoq_sync/sync/node_quality.py` |
+
+Give a new cloud the `cloud` trait only when its connector reads everything in
+that row: each module in it then expects the source's tables and fields, and
+"A new public cloud" below lists what else it needs. A
+source that reads less takes `runtime` and the other traits that are true of
+it. `cmdb_named` and `machine_discovery` hold the same sources today; they are
+two facts, read by two modules, and a source may have one without the other.
+
+## A new public cloud
+
+A source with the `cloud` trait is read by every module of that trait's row,
+with no other change. The places below are written by hand and need the new
+cloud too. The scripts among them are copies the bootstrap keeps because it
+runs without the package.
+
+| What | Where |
+| --- | --- |
+| Its place in the orders of trust | `_CLOUDS` in `src/ardoq_sync/registries.py` |
+| Whether it may say where a workload is active | `_DISCOVERY` in `src/ardoq_sync/canonical/site_rotation_views.py` |
+| How its tree's levels are classified | `CLASS_RULES` in `src/ardoq_sync/canonical/classification.py`, by its table name |
+| The name a messaging report says it by | `_ROLES` in `src/ardoq_sync/messaging/model.py` |
+| Its messaging resource types and their roles | `MESSAGING_TYPE_ROWS` in `src/ardoq_sync/messaging/model.py` |
+| How its messaging resources are read | Its entry under `sources` in `src/ardoq_sync/messaging/rules.json` |
+| How its findings service's words are read | Its provider's entry in `src/ardoq_sync/security_findings/mappings.json`; the file is refused without it |
+| Whether its nodes carry a free-form tag map | `TAG_MAPPED_SOURCES` in `src/ardoq_sync/architecture/ardoq_blueprint.py` |
+| Whether the product catalogue classifies its nodes | `_PRODUCT_CLASSIFIED` in `src/ardoq_sync/architecture/ardoq_blueprint.py` |
+| Whether Terraform's state names its resources | The row of the managed-by-code fields in `src/ardoq_sync/architecture/ardoq_blueprint.py` |
+| Its vendor's name | `VENDORS` in `src/ardoq_sync/architecture/technology_products.py` |
+| Whether its every resource is an instance of a product | `OPEN_SOURCES` in `src/ardoq_sync/architecture/technology_products.py` |
+| Whether its resources are data stores | `DATA_STORE_SOURCES` in `src/ardoq_sync/data_architecture/model.py` |
+| The name a data store report says it by | `_STORE_ROLES` in `src/ardoq_sync/data_architecture/model.py` |
+| Whether the dashboard charts its share of the CMDB's status | `CMDB_STATUS_CHARTS` in `src/ardoq_sync/cmdb_first/attributes.py` |
+| The field that holds a resource's ID | `PROVIDER_ID_FIELDS` in `src/ardoq_sync/architecture/drift.py`; `tests/test_data_quality.py` holds it to the runtime sources too |
+| The file its tree is kept in | `PROVIDER_INVENTORY_FILES` in `src/ardoq_sync/architecture/drift.py` |
+| How a Kubernetes node names one of its instances | `_INSTANCES` in `src/ardoq_sync/connectors/kubernetes_nodes.py` |
+| The resource type of an instance a node runs on | `INSTANCE_TYPES` in `src/ardoq_sync/sync/kubernetes_links.py` |
+| How an instance names its managed cluster | `MANAGED_SERVICES` in `src/ardoq_sync/sync/kubernetes_links.py`; OCI is absent, with the reason in the test |
+| Whether the hosting use case reads its workspace | The workspaces of UC-06 in `src/ardoq_sync/architecture/ardoq_use_cases.py` |
+| Whether the AI governance use case reads its workspace | The workspaces of UC-13 in `src/ardoq_sync/architecture/ardoq_use_cases.py`; OCI is absent, with the reason in the test |
+| Whether a shadow AI candidate in it is broadcast | The shadow AI broadcasts in `src/ardoq_sync/architecture/ardoq_use_cases.py`; OCI is absent, with the reason in the test |
+| Whether the dashboard charts what code manages in it | The managed-by-code charts in `src/ardoq_sync/architecture/ardoq_use_cases.py` |
+| Whether a rule of the scorecard applies to it by name | Each rule with `appliesTo.sources` in `src/ardoq_sync/architecture/scorecard_rules.json` |
+| Whether resiliency evidence is read from it | `_RESILIENCY_PROVIDERS` in `src/ardoq_sync/architecture/product_diagrams.py`; OCI is absent, with the reason in the test |
+| Whether its discovered resources may be AI ones | `AI_CLOUD_TOKENS` in `src/ardoq_sync/canonical/ai_governance.py`; OCI is absent, with the reason in the test |
+| The references of the network model the bootstrap asks its workspace for | `_NETWORK_ROLES` in `scripts/_bootstrap_artefacts.py` |
+| Whether a deployment may rank it in an order of trust | `SURVIVORSHIP_SOURCES` in `scripts/_bootstrap_validators.py` |
+| The section of the parameter file that configures it | `SECTIONS` in `scripts/_bootstrap_fields.py`; Azure is absent, with the reason in the test |
+| What its connector needs beside its workspace | `CLOUD_FIELDS` in `scripts/_bootstrap_servicenow_fields.py`; Azure is absent, with the reason in the test |
+| Its workspace in the example parameter file | `ardoq.workspaces` in `scripts/platform_parameters.example.json` |
+| Its section in the example parameter file | the `sources` of `scripts/platform_parameters.example.json`; Azure is absent, with the reason in the test |
+
+`tests/test_source_descriptors.py` holds this table in two ways. It fails,
+naming the place, while a source with the `cloud` trait is absent from one of
+them; where a cloud is left out on purpose the test gives the reason and
+checks the fact of the code the reason rests on, so the reason cannot outlive
+it. And it reads every `.py` and `.json` file of `src/ardoq_sync/` and
+`scripts/` for a literal that names two or more public clouds, by name or by
+the lower-case word that is their role, provider and table name: a tuple, a
+list, a set or the keys of a dict or of a JSON object, with the rows written
+directly inside it, and a function that compares a value with two of them.
+Each literal found is one of the places above or is passed by with a reason
+written in the test, so a new list of clouds fails until someone decides
+which it is.
+
+The literals passed by are not lists a new cloud belongs in:
+
+| Passed by | Why |
+| --- | --- |
+| `SOURCES` and `WORKSPACES` in `src/ardoq_sync/source_descriptors.py`, and `WORKSPACES` in `scripts/_bootstrap_fields.py` | The description itself, and the bootstrap's copy of its workspaces, which the test holds equal to it |
+| `_LABELS` in `src/ardoq_sync/architecture/cloud_network_catalogue.py` and `src/ardoq_sync/architecture/network_exposure_catalogue.py` | The name a report says each cloud by, paired strictly with the roles built from the trait: the module refuses to load with one too few |
+| The other rows of `_ATTRIBUTE_SOURCES` in `src/ardoq_sync/architecture/ardoq_blueprint.py` | Which sources write one field is said field by field |
+| `enrichedBy` in `src/ardoq_sync/cmdb_first/data_elements.json` | Which sources also read one data element is said element by element; the loader refuses a source that is not described |
+| `AI_PRODUCTS` in `src/ardoq_sync/architecture/ai_products.py` | One row for each resource type that is an AI product |
+| `_DEAD_LETTER_ROLES` in `src/ardoq_sync/messaging/model.py` | The clouds with a kind that can lack a dead-letter target; `tests/test_messaging.py` holds them to the rules file |
+| `RESILIENCY_SOURCE_FIELDS` and `observe` in `src/ardoq_sync/architecture/resiliency_evidence.py` | The fields two connectors copy and the reader behind `_RESILIENCY_PROVIDERS`, which is held above |
+| `_alias_keys` in `src/ardoq_sync/architecture/drift.py` and `resource_keys` in `src/ardoq_sync/sync/runtime_resources.py` | Branches for what one provider writes differently |
+| The `sources` of `component_names` in `src/ardoq_sync/masking/classification.json` | How each source's names are masked; an absent source takes the default, which masks |
+| `PUBLIC_WORDS` in `src/ardoq_sync/masking/names.py` | Words any text may hold, not sources |
+| `WORKSPACE_CLOUDS` in `src/ardoq_sync/utils/databricks_auth.py` | The clouds a Databricks workspace runs on, by its host name |
+| `SEEDED_SOURCE_IDS` in `src/ardoq_sync/api/service/data.py` | The sample sources the API serves without a warehouse |
+
 ## The decisions that stay written by hand
 
 These are judgements about a source, not lists of sources, so nothing builds
-them. Each names sources by hand, and the test fails if one names a source
-that is not described. Add the new source to those that apply to it:
+them. Each names sources by hand, and the test fails if one names a source,
+a workspace or a provider that is not described. Add the new source to those
+that apply to it:
 
 | Decision | Where |
 | --- | --- |
 | Whose value wins for each attribute, most trusted first | `src/ardoq_sync/registries.py` |
-| Whether its records are part of the estate, drawings of it or work on it | `src/ardoq_sync/canonical/classification.py` |
+| Whether its records are a reference library and no part of the estate | `src/ardoq_sync/canonical/classification.py` |
 | Whether it may say where a workload is active | `src/ardoq_sync/canonical/site_rotation_views.py` |
 | Whether its resources are expected to carry a dog-tag | `src/ardoq_sync/sync/node_quality.py` |
 | Whether its nodes carry a free-form tag map | `src/ardoq_sync/architecture/ardoq_blueprint.py` |
+| Whether its every resource is an instance of a product, or none of its records is one | `src/ardoq_sync/architecture/technology_products.py` |
+| Whether it says what runs, for a design to be bound to | `src/ardoq_sync/sync/design_workspace.py` |
+| Whether its resources are data stores | `src/ardoq_sync/data_architecture/model.py` |
+| Whether resiliency evidence is read from it | `src/ardoq_sync/architecture/product_diagrams.py` |
+| Whether Terraform's state names its resources, and each other field Ardoq shows for it | `src/ardoq_sync/architecture/ardoq_blueprint.py` |
+| Whether the dashboard charts its share of the CMDB's status | `src/ardoq_sync/cmdb_first/attributes.py` |
+| Whether its discovered resources may be AI ones | `src/ardoq_sync/canonical/ai_governance.py` |
+| Whether a rule of the scorecard applies to it by name | `src/ardoq_sync/architecture/scorecard_rules.json` |
 
-A feature behind a flag that gives nodes new fields adds one more row by
-hand, in `src/ardoq_sync/sync/gated_defaults.py`: its flag and the attributes
-only it writes. While the flag is off the sync then neither writes nor empties
-those fields, so a field of the same name that a workspace keeps by hand is
-left alone (`tests/test_default_registries.py`).
+A feature behind a flag that gives nodes new fields names them in its row of
+`src/ardoq_sync/feature_manifest.py`. While the flag is off the sync then
+neither writes nor empties those fields, so a field of the same name that a
+workspace keeps by hand is left alone (`tests/test_default_registries.py`).
 
 ## The sources today
 
@@ -158,34 +298,34 @@ left alone (`tests/test_default_registries.py`).
 entry and no flag of its own. The last column says whether the canonical model
 keeps tables for it.
 
-| Source | API id | Flag | Workspace | Canonical tables |
-| --- | --- | --- | --- | --- |
-| `Azure` | `azure` | `connector.azure.enabled` | `azure` | yes |
-| `AWS` | `aws` | `connector.aws.enabled` | `aws` | yes |
-| `GCP` | `gcp` | `connector.gcp.enabled` | `gcp` | yes |
-| `OCI` | `oci` | `connector.oci.enabled` | `oci` | yes |
-| `VMware` | `vmware` | `connector.vmware.enabled` | `vmware` | yes |
-| `GitHub` | `github` | `connector.github.enabled` | `github` | yes |
-| `Entrio` | `entrio` | `connector.entrio.enabled` | `default` | yes |
-| `Collibra` | `collibra` | `connector.collibra.enabled` | `collibra` | yes |
-| `IriusRisk` | `iriusrisk` | `connector.iriusrisk.enabled` | `iriusrisk` | yes |
-| `IriusRiskLibrary` | - | - | `iriusrisk` | yes |
-| `Ansible` | `ansible` | `connector.ansible.enabled` | `ansible` | yes |
-| `IBM_ACE` | `ibm_ace` | `connector.ibm_ace.enabled` | `ace` | yes |
-| `IBM_B2BI` | `ibm_b2bi` | `connector.b2bi.enabled` | `b2bi` | yes |
-| `ServiceNow` | `servicenow` | `connector.servicenow.enabled` | `servicenow` | yes |
-| `Lucidchart` | `lucidchart` | `connector.lucidchart.enabled` | `lucidchart` | yes |
-| `Databricks` | `databricks` | `connector.databricks.enabled` | `databricks` | yes |
-| `Kubernetes` | `kubernetes` | `connector.kubernetes.enabled` | `kubernetes` | yes |
-| `ProductReference` | `product_reference` | `connector.product_reference.enabled` | `product_reference` | no |
-| `ArchitectureScorecard` | `architecture_scorecard` | `connector.architecture_scorecard.enabled` | `architecture_scorecard` | no |
-| `TerraformCloud` | `terraform_cloud` | `connector.terraform_cloud.enabled` | `terraform_cloud` | yes |
-| `EntraID` | `entra_id` | `connector.entra_id.enabled` | `identity` | yes |
-| `AwsIam` | `aws_iam` | `connector.aws_iam.enabled` | `identity` | yes |
-| `GCPIdentity` | `gcp_identity` | `connector.gcp_identity.enabled` | `identity` | yes |
-| `OCIIdentity` | `oci_identity` | `connector.oci_identity.enabled` | `identity` | yes |
-| `Jira` | `jira` | `connector.jira.enabled` | `jira` | yes |
-| `ArchitectureAsCode` | `architecture_as_code` | `connector.architecture_as_code.enabled` | `architecture` | yes |
+| Source | API id | Flag | Workspace | Canonical tables | Provider | Traits |
+| --- | --- | --- | --- | --- | --- | --- |
+| `Azure` | `azure` | `connector.azure.enabled` | `azure` | yes | `azure` | cloud, runtime, cmdb_named, machine_discovery |
+| `AWS` | `aws` | `connector.aws.enabled` | `aws` | yes | `aws` | cloud, runtime, cmdb_named, machine_discovery |
+| `GCP` | `gcp` | `connector.gcp.enabled` | `gcp` | yes | `gcp` | cloud, runtime, cmdb_named, machine_discovery |
+| `OCI` | `oci` | `connector.oci.enabled` | `oci` | yes | `oci` | cloud, runtime, cmdb_named, machine_discovery |
+| `VMware` | `vmware` | `connector.vmware.enabled` | `vmware` | yes | `vmware` | runtime, cmdb_named, machine_discovery |
+| `GitHub` | `github` | `connector.github.enabled` | `github` | yes | - | - |
+| `Entrio` | `entrio` | `connector.entrio.enabled` | `default` | yes | - | - |
+| `Collibra` | `collibra` | `connector.collibra.enabled` | `collibra` | yes | - | - |
+| `IriusRisk` | `iriusrisk` | `connector.iriusrisk.enabled` | `iriusrisk` | yes | - | - |
+| `IriusRiskLibrary` | - | - | `iriusrisk` | yes | - | - |
+| `Ansible` | `ansible` | `connector.ansible.enabled` | `ansible` | yes | `ansible` | cmdb_named, machine_discovery |
+| `IBM_ACE` | `ibm_ace` | `connector.ibm_ace.enabled` | `ace` | yes | - | - |
+| `IBM_B2BI` | `ibm_b2bi` | `connector.b2bi.enabled` | `b2bi` | yes | - | - |
+| `ServiceNow` | `servicenow` | `connector.servicenow.enabled` | `servicenow` | yes | - | - |
+| `Lucidchart` | `lucidchart` | `connector.lucidchart.enabled` | `lucidchart` | yes | - | drawing |
+| `Databricks` | `databricks` | `connector.databricks.enabled` | `databricks` | yes | - | - |
+| `Kubernetes` | `kubernetes` | `connector.kubernetes.enabled` | `kubernetes` | yes | - | - |
+| `ProductReference` | `product_reference` | `connector.product_reference.enabled` | `product_reference` | no | - | - |
+| `ArchitectureScorecard` | `architecture_scorecard` | `connector.architecture_scorecard.enabled` | `architecture_scorecard` | no | - | - |
+| `TerraformCloud` | `terraform_cloud` | `connector.terraform_cloud.enabled` | `terraform_cloud` | yes | - | - |
+| `EntraID` | `entra_id` | `connector.entra_id.enabled` | `identity` | yes | - | - |
+| `AwsIam` | `aws_iam` | `connector.aws_iam.enabled` | `identity` | yes | - | - |
+| `GCPIdentity` | `gcp_identity` | `connector.gcp_identity.enabled` | `identity` | yes | - | - |
+| `OCIIdentity` | `oci_identity` | `connector.oci_identity.enabled` | `identity` | yes | - | - |
+| `Jira` | `jira` | `connector.jira.enabled` | `jira` | yes | - | work |
+| `ArchitectureAsCode` | `architecture_as_code` | `connector.architecture_as_code.enabled` | `architecture` | yes | - | - |
 
 ## The workspaces today
 

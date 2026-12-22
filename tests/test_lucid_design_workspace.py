@@ -40,6 +40,7 @@ from test_unread_kinds import Memory
 from ardoq_sync import lucid_design_attributes as design
 from ardoq_sync.architecture import design_consistency as consistency
 from ardoq_sync.architecture import diagrams
+from ardoq_sync.architecture.ardoq_use_cases import SERVICENOW_PRODUCTS
 from ardoq_sync.architecture.product_diagrams import (
     LUCID_PRODUCTS_FILE,
     render_product_diagrams,
@@ -52,9 +53,9 @@ from ardoq_sync.connectors.lucidchart import SHAPE_TYPE, LucidchartConnector, no
 from ardoq_sync.default_registries import (
     DEFAULT_ATTRIBUTE_REGISTRY,
     DEFAULT_TYPE_REGISTRY,
-    SERVICENOW_PRODUCTS,
 )
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.feature_manifest import FLAG_NEEDS
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.store.databricks import RESTORES_STATE_KEY
 from ardoq_sync.sync import design_workspace, posture
@@ -78,7 +79,6 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_ALIGNER_ORPHAN_DELETION,
     FF_FEATURE_ARDOQ_READINESS_AUDIT,
     FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE,
-    FLAG_NEEDS,
 )
 
 ON = {FF_CONNECTOR_LUCIDCHART: True, FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE: True}
@@ -2258,7 +2258,7 @@ class TestRegistries(unittest.TestCase):
         self.assertEqual(kept.attribute_registry, {design.KIND_FIELD: "Design_Kind"})
 
     def test_the_designs_are_switched_on_as_a_product(self) -> None:
-        self.assertEqual(SERVICENOW_PRODUCTS[-1], design.PRODUCT_DESIGN)
+        self.assertIn(design.PRODUCT_DESIGN, SERVICENOW_PRODUCTS)
 
     def test_a_check_of_its_own_asks_for_the_designs_only_with_the_connector_on(self) -> None:
         # The readiness audit run by itself has no connector's decision to

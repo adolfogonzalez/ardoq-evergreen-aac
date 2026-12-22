@@ -112,6 +112,84 @@ def table_row(text: str, first_cell: str) -> str:
     return rows[0]
 
 
+WORKSPACE_KEYS = frozenset(
+    {
+        "ace",
+        "ansible",
+        "architecture",
+        "architecture_scorecard",
+        "aws",
+        "azure",
+        "b2bi",
+        "collibra",
+        "databricks",
+        "default",
+        "gcp",
+        "github",
+        "identity",
+        "iriusrisk",
+        "jira",
+        "kubernetes",
+        "lucidchart",
+        "oci",
+        "product_reference",
+        "servicenow",
+        "terraform_cloud",
+        "vmware",
+    }
+)
+
+
+CONNECTOR_FLAGS = frozenset(
+    {
+        "connector.ansible.enabled",
+        "connector.architecture_as_code.enabled",
+        "connector.architecture_scorecard.enabled",
+        "connector.aws.enabled",
+        "connector.aws_iam.enabled",
+        "connector.azure.enabled",
+        "connector.b2bi.enabled",
+        "connector.collibra.enabled",
+        "connector.databricks.enabled",
+        "connector.entra_id.enabled",
+        "connector.entrio.enabled",
+        "connector.gcp.enabled",
+        "connector.gcp_identity.enabled",
+        "connector.github.enabled",
+        "connector.ibm_ace.enabled",
+        "connector.iriusrisk.enabled",
+        "connector.jira.enabled",
+        "connector.kubernetes.enabled",
+        "connector.lucidchart.enabled",
+        "connector.oci.enabled",
+        "connector.oci_identity.enabled",
+        "connector.product_reference.enabled",
+        "connector.servicenow.enabled",
+        "connector.terraform_cloud.enabled",
+        "connector.vmware.enabled",
+    }
+)
+
+
+MANAGED_REFERENCE_SETTINGS = frozenset(
+    {
+        "ARCHITECTURE_REPOSITORY_REFERENCE_TYPE",
+        "ARCHITECTURE_RUNTIME_REFERENCE_TYPE",
+        "ARCHITECTURE_THREAT_MODEL_REFERENCE_TYPE",
+        "AWS_IAM_RESOURCE_REFERENCE_TYPE",
+        "GCP_IDENTITY_RESOURCE_REFERENCE_TYPE",
+        "KUBERNETES_CLOUD_REFERENCE_TYPE",
+        "LUCIDCHART_DESIGN_REFERENCE_TYPE",
+        "OCI_IDENTITY_RESOURCE_REFERENCE_TYPE",
+        "SERVICENOW_DISCOVERY_RUNTIME_REFERENCE_TYPE",
+        "SERVICENOW_DOG_TAG_APP_REFERENCE_TYPE",
+        "SERVICENOW_DOG_TAG_TECH_PRODUCT_REFERENCE_TYPE",
+        "TERRAFORM_CLOUD_MANAGED_REFERENCE_TYPE",
+        "THREAT_ENGINE_REFERENCE_TYPE",
+    }
+)
+
+
 class GuideFileTest(unittest.TestCase):
     def test_the_guide_exists_and_every_line_is_ascii(self) -> None:
         self.assertTrue(GUIDE.is_file())
@@ -136,7 +214,7 @@ class GuideFileTest(unittest.TestCase):
 class WorkspacesAndEnvironmentsTest(unittest.TestCase):
     def test_every_workspace_and_named_value_has_its_row(self) -> None:
         workspaces = list(field_specs.WORKSPACES)
-        self.assertEqual(len(workspaces), 22)
+        self.assertEqual(sorted(key for key, _, _ in workspaces), sorted(WORKSPACE_KEYS))
         ownership = section(guide(), "### 3.1 Ownership and source of truth")
         metamodels = section(guide(), "### 3.2 CSDM 5.0 classes and workspace metamodels")
         for key, named_value, _ in workspaces:
@@ -161,7 +239,7 @@ class WorkspacesAndEnvironmentsTest(unittest.TestCase):
         connectors = [
             value for name, value in vars(feature_flags).items() if name.startswith("FF_CONNECTOR_")
         ]
-        self.assertEqual(len(connectors), 25)
+        self.assertEqual(sorted(connectors), sorted(CONNECTOR_FLAGS))
         for flag in (*connectors, *LINK_FLAGS, *SYNC_FLAGS):
             with self.subTest(flag=flag):
                 self.assertIn(f"`{flag}`", guide())
@@ -294,7 +372,7 @@ class SyncRulesTest(unittest.TestCase):
         managed = sorted(
             name for name in SETTING_NAMES if name.endswith("_REFERENCE_TYPE") and name != tree_type
         )
-        self.assertEqual(len(managed), 13)
+        self.assertEqual(managed, sorted(MANAGED_REFERENCE_SETTINGS))
         self.assertIn(tree_type, SETTING_NAMES)
         self.assertIn(f"`{tree_type}`", guide())
         case = section(guide(), "#### Case 4: deleting a synced component or a managed")

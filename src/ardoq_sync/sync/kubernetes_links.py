@@ -66,6 +66,7 @@ from ardoq_sync.connectors.kubernetes_nodes import (
 from ardoq_sync.connectors.managed_clusters import address, held_endpoints, held_node_group
 from ardoq_sync.kubernetes_attributes import CLUSTER_FIELD
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.source_descriptors import KUBERNETES_SOURCE as KUBERNETES_SOURCE
 from ardoq_sync.sync.link_reconciler import (
     CrossWorkspaceLinkReconciler,
     WorkspaceLinkPlan,
@@ -80,7 +81,6 @@ from ardoq_sync.sync.runtime_resources import (
 from ardoq_sync.utils.feature_flags import FF_FEATURE_KUBERNETES_CLOUD_LINKS
 from ardoq_sync.utils.json_types import is_json_array, is_json_object, is_mapping
 
-KUBERNETES_SOURCE = "Kubernetes"
 CLUSTER_TYPE = "KubernetesCluster"
 RUNS_ON_DESCRIPTION = "Runs on"
 WorkspaceOf = Callable[[str], Optional[str]]

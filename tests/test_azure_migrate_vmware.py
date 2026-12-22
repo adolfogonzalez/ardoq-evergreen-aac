@@ -20,6 +20,7 @@ from test_connector_vmware import BASE_URL, VM_101, VM_DETAIL, http_session, vce
 
 from ardoq_sync import azure_migrate_fields as names
 from ardoq_sync.architecture.ardoq_blueprint import build_blueprint
+from ardoq_sync.architecture.ardoq_use_cases import SERVICENOW_PRODUCTS
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import azure_migrate_vmware as shaping
 from ardoq_sync.connectors import vmware
@@ -41,7 +42,6 @@ from ardoq_sync.default_registries import (
     DEFAULT_TYPE_REGISTRY,
     PRODUCT_ATTRIBUTES,
     PRODUCT_TYPE_NAMES,
-    SERVICENOW_PRODUCTS,
 )
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
@@ -1087,7 +1087,9 @@ class TestArdoq(unittest.TestCase):
         viewpoint = next(v for v in on["viewpoints"] if v["name"] == "VMware Guest Workloads")
         self.assertIn("Database Server", json.dumps(viewpoint))
         text = json.dumps(on)
-        self.assertIn(names.AZURE_MIGRATE_BROADCASTS[0][0], text)
+        self.assertTrue(names.AZURE_MIGRATE_BROADCASTS)
+        for broadcast in names.AZURE_MIGRATE_BROADCASTS:
+            self.assertIn(broadcast[0], text)
         # The three shared fields come with either product.
         self.assertIn("VMware_ESXi_Version", fields)
 

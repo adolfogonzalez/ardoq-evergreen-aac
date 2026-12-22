@@ -12,6 +12,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 from _api_support import INTEL, OPERATE, READ, ApiTestCase, auth
 from fastapi.routing import APIRoute
 from starlette.requests import Request
+from test_mcp_server import DATA_TOOLS
 
 from ardoq_sync.api.app import OPTIONAL_ROUTERS, ROUTERS, create_app
 from ardoq_sync.api.problems import ApiProblem
@@ -315,8 +316,9 @@ class TestScopes(McpHttpCase):
     async def test_the_listed_tools_are_all_read_only_and_none_runs_an_operation(self) -> None:
         response = await self.send({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
         tools: List[Dict[str, Any]] = response.json()["result"]["tools"]
-        # Twelve data and Gold tools and the use-case readiness tool (ADR 0031).
-        self.assertEqual(len(tools), 15)
+        # The data and Gold tools and the use-case readiness tool (ADR 0031).
+        self.assertTrue(tools)
+        self.assertEqual(sorted(tool["name"] for tool in tools), sorted(DATA_TOOLS))
         self.assertTrue(all(tool["annotations"]["readOnlyHint"] for tool in tools))
         self.assertNotIn("inspect_architecture_model", {tool["name"] for tool in tools})
         before = len(await self.container.jobs.all())
@@ -449,7 +451,8 @@ class TestStdioProcess(unittest.TestCase):
         # Nothing but messages on stdout: every line parsed, one per request.
         self.assertEqual([a.get("id") for a in answers], [1, 2, 3, 4, None])
         self.assertEqual(answers[0]["result"]["serverInfo"]["name"], "ardoq-sync")
-        self.assertEqual(len(answers[1]["result"]["tools"]), 15)
+        listed = sorted(tool["name"] for tool in answers[1]["result"]["tools"])
+        self.assertEqual(listed, sorted(DATA_TOOLS))
         self.assertFalse(answers[2]["result"]["isError"])
         # The local caller was not allowed exposures.
         self.assertTrue(answers[3]["result"]["isError"])

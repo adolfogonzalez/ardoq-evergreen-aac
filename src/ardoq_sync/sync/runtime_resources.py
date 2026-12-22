@@ -27,24 +27,20 @@ from ardoq_sync.architecture.drift import arn_tail, gcp_alias_keys, resource_key
 from ardoq_sync.architecture.technology_products import TECHNOLOGY_FIELDS, declared_region
 from ardoq_sync.default_registries import PLACEMENT_ATTRIBUTES
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.source_descriptors import ANSIBLE_SOURCE as ANSIBLE_SOURCE
+from ardoq_sync.source_descriptors import SOURCES_BY_NAME, provider_sources
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.serial_numbers import serial_key
 
 # Runtime provider -> the source name of the connector that discovers it.
-PROVIDER_SOURCES: Mapping[str, str] = {
-    "aws": "AWS",
-    "azure": "Azure",
-    "gcp": "GCP",
-    "oci": "OCI",
-    "vmware": "VMware",
-}
-_SOURCE_PROVIDERS: Mapping[str, str] = {
+PROVIDER_SOURCES: Mapping[str, str] = provider_sources()
+# The same the other way about: the provider of each such source.
+SOURCE_PROVIDERS: Mapping[str, str] = {
     source: provider for provider, source in PROVIDER_SOURCES.items()
 }
 # The configuration management source ServiceNow Discovery CIs name hosts of; not a
 # runtime provider a manifest binds to.
-ANSIBLE_PROVIDER = "ansible"
-ANSIBLE_SOURCE = "Ansible"
+ANSIBLE_PROVIDER = SOURCES_BY_NAME[ANSIBLE_SOURCE].provider
 _HOST_FIELDS = ("ansible_host", "fqdn")
 # The most technologies and CVE IDs a node holds once it is hydrated.
 MAX_NODE_TECHNOLOGIES = 50
@@ -105,7 +101,7 @@ class RuntimeResourceIndex:
         if source == ANSIBLE_SOURCE:
             self._hosts, self._hosts_by_serial = _host_index(nodes)
             return
-        provider = _SOURCE_PROVIDERS.get(source)
+        provider = SOURCE_PROVIDERS.get(source)
         if provider is None:
             return
         index: Dict[str, ResourceNode] = {}
@@ -209,7 +205,7 @@ def binding_names(source: str, node: ResourceNode) -> Tuple[Tuple[str, ...], Opt
     a runtime provider's resource by its IDs, an Ansible host by its address, FQDN
     and name. Neither for a node that is no resource, such as a region, and for a
     node of any other source."""
-    provider = _SOURCE_PROVIDERS.get(source)
+    provider = SOURCE_PROVIDERS.get(source)
     if provider is not None:
         return tuple(f"{provider}|{key}" for key in resource_keys(provider, node)), None
     if source == ANSIBLE_SOURCE and node.resource_type == "AWXHost":
@@ -281,7 +277,7 @@ def _take(node: ResourceNode, inputs: SoftwareInputs) -> bool:
 def takes_software_inputs(source: str, bindings: Sequence[RuntimeLink] = ()) -> bool:
     """Whether ``hydrate_software_inputs`` may give this tree anything: it is a
     runtime provider's, Ansible's, or has nodes bound to a runtime resource."""
-    return source in _SOURCE_PROVIDERS or source == ANSIBLE_SOURCE or bool(bindings)
+    return source in SOURCE_PROVIDERS or source == ANSIBLE_SOURCE or bool(bindings)
 
 
 def hydrate_software_inputs(
@@ -296,7 +292,7 @@ def hydrate_software_inputs(
     the resource it is bound to. No other field is copied: an item's counts and
     status stay on the item. Returns how many nodes were given something."""
     hydrated = 0
-    provider = _SOURCE_PROVIDERS.get(source)
+    provider = SOURCE_PROVIDERS.get(source)
     if provider is not None or source == ANSIBLE_SOURCE:
         for node in nodes:
             if provider is not None:

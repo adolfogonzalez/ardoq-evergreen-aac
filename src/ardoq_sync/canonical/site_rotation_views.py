@@ -13,6 +13,12 @@ from typing import Callable, Dict, Mapping, Sequence, Tuple
 from ardoq_sync.canonical.ai_governance import sql_list
 from ardoq_sync.csdm import ACTIVE_STATES as ACTIVE_STATES
 from ardoq_sync.csdm import BUSINESS_APPLICATION
+from ardoq_sync.source_descriptors import (
+    ARCHITECTURE_SOURCE,
+    SERVICENOW_SOURCE,
+    TRAIT_CLOUD,
+    sources_with,
+)
 
 ACTIVE_STATE = "active_state"
 HOSTING_SITE = "hosting_site"
@@ -31,8 +37,8 @@ ATTRIBUTE_TYPES: Mapping[str, str] = {name: "BIGINT" for name in DECLARED_ATTRIB
 # The sources that may say where a workload is active, most trusted first. The
 # declared architecture is never one: it states what should be, not what is.
 _DISCOVERY = ("Azure", "AWS", "GCP", "OCI", "VMware", "Kubernetes", "Ansible", "IBM_ACE")
-PLACEMENT_SOURCES: Tuple[str, ...] = (*_DISCOVERY, "ServiceNow")
-DECLARED_SOURCES: Tuple[str, ...] = ("ArchitectureAsCode",)
+PLACEMENT_SOURCES: Tuple[str, ...] = (*_DISCOVERY, SERVICENOW_SOURCE)
+DECLARED_SOURCES: Tuple[str, ...] = (ARCHITECTURE_SOURCE,)
 ARCHITECTURE_SOURCE_TABLE = "architectureascode"
 SERVICENOW_SOURCE_TABLE = "servicenow"
 
@@ -131,9 +137,9 @@ ROTATION_LEVELS: Mapping[str, int] = {
 }
 SITE_ROTATIONS: Tuple[str, ...] = (REGION_FAILOVER, DATACENTER_SWITCHOVER)
 # A state these sources supply is of a region; any other source's, of a datacenter.
-REGION_SOURCES: Tuple[str, ...] = ("Azure", "AWS", "GCP", "OCI")
+REGION_SOURCES: Tuple[str, ...] = sources_with(TRAIT_CLOUD)
 HOST_SOURCE = "VMware"
-CMDB_SOURCE = "ServiceNow"
+CMDB_SOURCE = SERVICENOW_SOURCE
 
 # --- The views ------------------------------------------------------------
 

@@ -4,16 +4,19 @@ The names of the fields a resource and a finding carry, the Ardoq field each is
 sent to, and the reports, viewpoint, broadcasts and widgets an administrator
 builds from them. The registries, the blueprint and the use-case catalogue each
 take their part from here with one line, so the feature is described in one
-place. This module imports nothing of the package, so both sides of the trust
-boundary and the bootstrap script can read it.
+place. Of the package this module imports only the source descriptions
+(``ardoq_sync.source_descriptors``), which import the standard library alone,
+so both sides of the trust boundary can read it.
 """
 
 from typing import Dict, Mapping, Tuple
 
+from ardoq_sync.source_descriptors import TRAIT_CLOUD, sources_with, workspaces_with
+
 # The sources whose resources a findings service speaks of, and the workspace
-# role of each.
-SOURCES: Tuple[str, ...] = ("Azure", "AWS", "GCP", "OCI")
-WORKSPACES: Tuple[str, ...] = ("azure", "aws", "gcp", "oci")
+# role of each: the public clouds, in the order described.
+SOURCES: Tuple[str, ...] = sources_with(TRAIT_CLOUD)
+WORKSPACES: Tuple[str, ...] = workspaces_with(TRAIT_CLOUD)
 USE_CASE = "UC-20"
 USE_CASE_NAME = "Cloud Security Posture Findings"
 

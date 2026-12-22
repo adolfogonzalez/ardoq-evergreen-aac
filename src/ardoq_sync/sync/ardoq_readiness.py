@@ -45,122 +45,32 @@ from ardoq_sync.architecture.ardoq_judgement import (
     unreachable_workspace,
 )
 from ardoq_sync.architecture.cloud_network_catalogue import NETWORK_REFERENCE_KEY_SETTINGS
-from ardoq_sync.aws_iam_attributes import PRODUCT_AWS_IDENTITY
 from ardoq_sync.aws_iam_attributes import RESOURCE_LINK_KEY as AWS_IAM_LINK_KEY
 from ardoq_sync.azure_migrate_fields import (
     DEPENDENCY_REFERENCE_KEY,
     DEPENDENCY_REFERENCE_SETTING,
-    PRODUCT_AZURE_MIGRATE,
-    PRODUCT_AZURE_MIGRATE_DEPENDENCIES,
-)
-from ardoq_sync.cmdb_first.attributes import (
-    PRODUCT_CMDB,
-)
-from ardoq_sync.default_registries import (
-    PRODUCT_BUSINESS,
-    PRODUCT_DATA,
-    PRODUCT_EXPOSURE,
-    PRODUCT_FINDINGS,
-    PRODUCT_HAM,
-    PRODUCT_NETWORK,
-    PRODUCT_ROTATION,
-    PRODUCT_SAM,
-    PRODUCT_SCORECARD,
-    PRODUCT_VR,
 )
 from ardoq_sync.engine_settings import EngineSettings
-from ardoq_sync.entrio_attributes import PRODUCT_NAMES
-from ardoq_sync.gcp_identity_attributes import PRODUCT_GCP_IDENTITY
+from ardoq_sync.feature_manifest import PRODUCT_FLAGS as PRODUCT_FLAGS
+from ardoq_sync.feature_manifest import decided_or_read
 from ardoq_sync.gcp_identity_attributes import RESOURCE_LINK_KEY as GCP_IDENTITY_LINK_KEY
-from ardoq_sync.identity_attributes import PRODUCT_IDENTITY
 from ardoq_sync.intel.enricher import threat_intel_configured
-from ardoq_sync.kubernetes_attributes import PRODUCT_KUBERNETES
-from ardoq_sync.lucid_design_attributes import PRODUCT_DESIGN
 from ardoq_sync.lucid_design_attributes import RESOURCE_LINK_KEY as DESIGN_LINK_KEY
-from ardoq_sync.messaging.model import MESSAGING_PRODUCT
-from ardoq_sync.oci_identity_attributes import PRODUCT_OCI_IDENTITY, RESOURCE_LINK_KEY
-from ardoq_sync.openshift_attributes import PRODUCT_CLUSTER_MANAGER, PRODUCT_OPENSHIFT
+from ardoq_sync.oci_identity_attributes import RESOURCE_LINK_KEY
 from ardoq_sync.sync.ardoq_reports import ArdoqReportError, ArdoqReports
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.feature_flags import (
-    FF_CONNECTOR_ARCHITECTURE_SCORECARD,
-    FF_CONNECTOR_AWS_IAM,
-    FF_CONNECTOR_ENTRA_ID,
-    FF_CONNECTOR_GCP_IDENTITY,
-    FF_CONNECTOR_OCI_IDENTITY,
     FF_FEATURE_ARDOQ_READINESS_AUDIT,
-    FF_FEATURE_CLOUD_NETWORK_MODEL,
-    FF_FEATURE_CLOUD_SECURITY_FINDINGS,
-    FF_FEATURE_CMDB_FIRST,
-    FF_FEATURE_DATA_ARCHITECTURE,
-    FF_FEATURE_ENTRIO_NAME_NORMALISATION,
-    FF_FEATURE_KUBERNETES_CLOUD_LINKS,
-    FF_FEATURE_KUBERNETES_OPENSHIFT,
-    FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE,
-    FF_FEATURE_MESSAGING_INTERNALS,
-    FF_FEATURE_NETWORK_EXPOSURE,
-    FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER,
-    FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
-    FF_FEATURE_SERVICENOW_HAM,
-    FF_FEATURE_SERVICENOW_SAM,
-    FF_FEATURE_SERVICENOW_VR,
-    FF_FEATURE_SITE_ROTATION_ATTESTATION,
-    FF_FEATURE_VMWARE_AZURE_MIGRATE,
-    FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES,
-    FF_FEATURE_VMWARE_PLATFORM_PROPERTIES,
     FeatureFlags,
-    decided_or_read,
 )
 from ardoq_sync.utils.logging import AuditLogger
 from ardoq_sync.utils.security import quote_path_segment, sanitize_for_log
 from ardoq_sync.utils.timeutils import utc_now
-from ardoq_sync.vmware_property_fields import PRODUCT_VMWARE_PLATFORM
 
 CONTEXT_TIMEOUT_SECONDS = 30
 # The whole check's time. Each environment sends at most the request it is in when
 # the deadline passes, so a hanging environment holds the run for about this long.
 CHECK_DEADLINE_SECONDS = 300
-# The flag that switches each ServiceNow product on (ADR 0032), and the ones that
-# switch on placement and rotation attestation (ADR 0033), the CMDB as the
-# system of record (ADR 0045), network exposure (ADR 0049), the data store
-# stamps (ADR 0051) and a cluster's flavour and cloud footing (ADR 0052).
-PRODUCT_FLAGS: Tuple[Tuple[str, str], ...] = (
-    (PRODUCT_HAM, FF_FEATURE_SERVICENOW_HAM),
-    (PRODUCT_SAM, FF_FEATURE_SERVICENOW_SAM),
-    (PRODUCT_VR, FF_FEATURE_SERVICENOW_VR),
-    (PRODUCT_ROTATION, FF_FEATURE_SITE_ROTATION_ATTESTATION),
-    (PRODUCT_CMDB, FF_FEATURE_CMDB_FIRST),
-    (PRODUCT_BUSINESS, FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE),
-    (PRODUCT_IDENTITY, FF_CONNECTOR_ENTRA_ID),
-    # AWS IAM is an identity source of its own (ADR 0054).
-    (PRODUCT_AWS_IDENTITY, FF_CONNECTOR_AWS_IAM),
-    (PRODUCT_FINDINGS, FF_FEATURE_CLOUD_SECURITY_FINDINGS),
-    (PRODUCT_EXPOSURE, FF_FEATURE_NETWORK_EXPOSURE),
-    (PRODUCT_SCORECARD, FF_CONNECTOR_ARCHITECTURE_SCORECARD),
-    (PRODUCT_DATA, FF_FEATURE_DATA_ARCHITECTURE),
-    (PRODUCT_KUBERNETES, FF_FEATURE_KUBERNETES_CLOUD_LINKS),
-    # vCenter's platform properties (ADR 0053).
-    (PRODUCT_VMWARE_PLATFORM, FF_FEATURE_VMWARE_PLATFORM_PROPERTIES),
-    # Google Cloud IAM, by its source's flag (ADR 0055).
-    (PRODUCT_GCP_IDENTITY, FF_CONNECTOR_GCP_IDENTITY),
-    # Oracle Cloud identity, by its source's flag (ADR 0056).
-    (PRODUCT_OCI_IDENTITY, FF_CONNECTOR_OCI_IDENTITY),
-    # The name normalisation and vendor profile (ADR 0059).
-    (PRODUCT_NAMES, FF_FEATURE_ENTRIO_NAME_NORMALISATION),
-    # The network model of the four clouds (ADR 0060).
-    (PRODUCT_NETWORK, FF_FEATURE_CLOUD_NETWORK_MODEL),
-    # The internals of cloud messaging (ADR 0062).
-    (MESSAGING_PRODUCT, FF_FEATURE_MESSAGING_INTERNALS),
-    # What OpenShift adds to a cluster (ADR 0063).
-    (PRODUCT_OPENSHIFT, FF_FEATURE_KUBERNETES_OPENSHIFT),
-    (PRODUCT_CLUSTER_MANAGER, FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER),
-    # Azure Migrate's discovery of a VMware estate (ADR 0064).
-    (PRODUCT_AZURE_MIGRATE, FF_FEATURE_VMWARE_AZURE_MIGRATE),
-    # And the dependencies between its servers, by their own flag.
-    (PRODUCT_AZURE_MIGRATE_DEPENDENCIES, FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES),
-    # The architects' designs in Lucidchart (ADR 0065).
-    (PRODUCT_DESIGN, FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE),
-)
 STOPPED_AFTER_FAILURE = "an earlier request to this environment failed"
 STOPPED_AT_DEADLINE = "the readiness check ran out of time"
 STOPPED_ON_ERROR = "the check of this environment failed"

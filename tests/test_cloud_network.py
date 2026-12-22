@@ -19,7 +19,12 @@ from ardoq_sync.architecture.ardoq_blueprint import (
     build_blueprint,
     workspace_requirements,
 )
-from ardoq_sync.architecture.ardoq_use_cases import REPORTS, USE_CASES, VIEWPOINTS
+from ardoq_sync.architecture.ardoq_use_cases import (
+    REPORTS,
+    SERVICENOW_PRODUCTS,
+    USE_CASES,
+    VIEWPOINTS,
+)
 from ardoq_sync.connectors import cloud_network
 from ardoq_sync.connectors.cloud_network import (
     Model,
@@ -35,7 +40,6 @@ from ardoq_sync.default_registries import (
     PRODUCT_ATTRIBUTES,
     PRODUCT_NETWORK,
     PRODUCT_TYPE_NAMES,
-    SERVICENOW_PRODUCTS,
 )
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
@@ -140,6 +144,57 @@ ESTATE: Dict[str, Leaves] = {
     },
 }
 TAGS = {"vpc-a": {"Environment": "Dev"}, "vpc-b": {"env": "prod"}}
+
+
+NETWORK_FIELD_NAMES = frozenset(
+    {
+        "Network_Address_Ranges",
+        "Network_Connection_State",
+        "Network_Cross_Environment_Peers",
+        "Network_DNS_Record_Count",
+        "Network_DNS_Visibility",
+        "Network_DNS_Zone_Name",
+        "Network_Default_Route",
+        "Network_Environment_Crossing",
+        "Network_Gateway_Type",
+        "Network_Inbound_Rule_Count",
+        "Network_Kind",
+        "Network_Load_Balancer_Scheme",
+        "Network_Name",
+        "Network_Outbound_Rule_Count",
+        "Network_Peer_Networks",
+        "Network_Peering_Scope",
+        "Network_Private_Service",
+        "Network_Read_Status",
+        "Network_Route_Count",
+        "Network_Route_Table",
+        "Network_Routes",
+        "Network_Rule_Sets",
+        "Network_Sharing",
+        "Network_Subnet_Count",
+        "Network_Subnets",
+        "Network_Unread",
+        "Network_Workload_Count",
+    }
+)
+
+
+NETWORK_REPORT_NAMES = frozenset(
+    {
+        "Network Topology - AWS",
+        "Network Topology - Azure",
+        "Network Topology - Google Cloud",
+        "Network Topology - OCI",
+        "Networks and Subnets Without Workloads - AWS",
+        "Networks and Subnets Without Workloads - Azure",
+        "Networks and Subnets Without Workloads - Google Cloud",
+        "Networks and Subnets Without Workloads - OCI",
+        "Peerings Across Environments - AWS",
+        "Peerings Across Environments - Azure",
+        "Peerings Across Environments - Google Cloud",
+        "Peerings Across Environments - OCI",
+    }
+)
 
 
 class PlacementTest(unittest.TestCase):
@@ -1079,7 +1134,7 @@ class CatalogueTest(unittest.TestCase):
 
     def test_with_the_flag_off_the_sync_owns_none_of_the_model_s_fields(self) -> None:
         self.assertIn((FF_FEATURE_CLOUD_NETWORK_MODEL, names.NETWORK_ATTRIBUTES), GATED_DEFAULTS)
-        self.assertEqual(len(self.FIELDS), 27)
+        self.assertEqual(self.FIELDS, NETWORK_FIELD_NAMES)
         full = self.settings()
         self.assertLessEqual(self.FIELDS, self.owned(full))
         off = ardoq_settings(FakeFlags(), full)
@@ -1146,7 +1201,7 @@ class CatalogueTest(unittest.TestCase):
         self.assertEqual(use_case.products, (PRODUCT_NETWORK,))
         self.assertEqual(use_case.workspaces, names.NETWORK_ROLES)
         reports = [report for report in REPORTS if report.products == (PRODUCT_NETWORK,)]
-        self.assertEqual(len(reports), 12)
+        self.assertEqual(sorted(r.name for r in reports), sorted(NETWORK_REPORT_NAMES))
         self.assertEqual(use_case.reports, tuple(report.name for report in reports))
         for report in reports:
             self.assertLessEqual(set(report.columns), self.FIELDS | {"Dog_Tag_APM", "Environment"})
