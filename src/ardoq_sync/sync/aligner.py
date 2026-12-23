@@ -21,9 +21,11 @@ from ardoq_sync.sync.client import (
 )
 from ardoq_sync.sync.cut_name_rename import (
     carries_former_names,
+    former_name,
     former_pushed_names,
     kept_former_names,
     with_former_names,
+    with_stated_former_names,
 )
 from ardoq_sync.sync.identity_rename import (
     carries_identities,
@@ -279,6 +281,22 @@ class ModelAligner:
         kept_cut = kept_former_names(renaming, renames, held_now)
         # The components read before the renames, under the names they now have.
         existing = renamed_components(existing, renames)
+        # A node still under no component may be held under its former name as
+        # stated, where a run before this one pushed it without its namesakes.
+        held_now = {str(c["name"]) for c in existing if isinstance(c.get("name"), str)}
+        again = with_stated_former_names(target_nodes, former_names or {}, before, held_now)
+        given_up = self._given_up(workspace_id, again, marks)
+        if given_up:
+            again = with_stated_former_names(
+                target_nodes, former_names or {}, before, held_now, given_up
+            )
+        if carries_former_names(again):
+            more = self._rename_calm_components(workspace_id, again, existing)
+            if more is None:
+                return marks
+            kept_cut |= kept_former_names(again, more, held_now)
+            existing = renamed_components(existing, more)
+            renames = [*renames, *more]
         # A person's old name is kept nowhere: its mark moves to the new name.
         marks = moved_marks(marks, renames)
         target_names = {n.name for n in target_nodes}
@@ -834,6 +852,18 @@ class ModelAligner:
             )
             self._audit.log("aligner.calm_rename.failed", workspace_id=workspace_id)
             return None
+
+    def _given_up(
+        self, workspace_id: str, nodes: Sequence[ResourceNode], marks: Optional[OrphanMarks]
+    ) -> Set[str]:
+        """The former names of ``nodes`` whose component carries an orphan mark,
+        under any name the workspace may hold it by (a pseudonym, ADR 0061): an
+        earlier run gave that component up, and no node takes it over."""
+        names = sorted({name for node in nodes if (name := former_name(node)) is not None})
+        if not names or not marks:
+            return set()
+        forms = self.ardoq.stored_forms(names, workspace_id)
+        return {name for name in names if marks.keys() & set(forms.get(name, ()))}
 
     def _log_orphans(self, workspace_id: str, orphaned: List[str], hidden: bool = False) -> None:
         """Says which of the tree's own components it no longer holds. A tree read

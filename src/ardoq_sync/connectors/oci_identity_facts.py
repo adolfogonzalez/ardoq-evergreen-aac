@@ -15,6 +15,7 @@ from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence
 from ardoq_sync.connectors import oci_policy as policy
 from ardoq_sync.connectors import oci_tags
 from ardoq_sync.connectors.identity_values import bounded as bounded
+from ardoq_sync.connectors.identity_values import named as named
 from ardoq_sync.identity_attributes import (
     ACTIVE,
     BROAD_READ,
@@ -36,6 +37,7 @@ from ardoq_sync.identity_attributes import (
 from ardoq_sync.identity_attributes import NOT_REPORTED as NOT_REPORTED
 from ardoq_sync.utils.dog_tag import read_dog_tag
 from ardoq_sync.utils.json_types import is_json_object
+from ardoq_sync.utils.text import words_within
 
 MAX_TEXT_LENGTH = 256
 # A credential older than this is due to be replaced.
@@ -101,6 +103,13 @@ def text_of(value: object) -> str:
         return ""
     held = value.strip()[:MAX_TEXT_LENGTH]
     return "".join(character if character.isprintable() else "?" for character in held)
+
+
+def name_of(value: object) -> str:
+    """``text_of`` for the name of a component: a text longer than the bound
+    ends between two words, never inside one (ADR 0068), and is empty when its
+    first word is longer. The caller then names the node by its OCID."""
+    return text_of(words_within(value.strip(), MAX_TEXT_LENGTH)) if isinstance(value, str) else ""
 
 
 def moment_of(value: object) -> Optional[datetime]:

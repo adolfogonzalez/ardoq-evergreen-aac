@@ -443,6 +443,7 @@ class WhereNothingIsKeptTest(unittest.TestCase):
         # never from their texts.
         self.assertEqual(fields["identity_privilege"], entra_identity.HIGH_PRIVILEGE)
         self.assertEqual(fields["identity_high_privilege"], [identity_values.REASON_NOT_SHOWN])
+        self.assertEqual(identity_values.REASON_NOT_SHOWN, "Too long to display")
         # A privileged role whose name cannot be written is no label alone.
         administrator = entra_identity.DirectoryRole(
             "62e90394-69f5-4237-9190-012177145e10", self.LONG

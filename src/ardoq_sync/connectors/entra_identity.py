@@ -25,6 +25,8 @@ from ardoq_sync.connectors.identity_values import MAX_TEXT_LENGTH as MAX_TEXT_LE
 from ardoq_sync.connectors.identity_values import activity_fields, cut_words, reasons_shown
 from ardoq_sync.connectors.identity_values import bounded as bounded
 from ardoq_sync.connectors.identity_values import moment_of as moment_of
+from ardoq_sync.connectors.identity_values import name_of as name_of
+from ardoq_sync.connectors.identity_values import named as named
 from ardoq_sync.connectors.identity_values import records_of as records_of
 from ardoq_sync.connectors.identity_values import text_of as text_of
 from ardoq_sync.connectors.identity_values import texts_of as texts_of
@@ -233,7 +235,7 @@ class Resources:
         return resources
 
     def name(self, record: Optional[Mapping[str, Any]], fallback: str) -> str:
-        return (text_of(record.get("displayName")) if record else "") or fallback
+        return (name_of(record.get("displayName")) if record else "") or fallback
 
     def permission_name(self, record: Optional[Mapping[str, Any]], permission_id: str) -> str:
         """The value of the role or scope ``permission_id`` on ``record``; its ID when
@@ -514,7 +516,12 @@ def conditional_access_fields(
         covers = _policy_covers(policy, principal_id)
         if standing is None or covers is False:
             continue
-        found[standing if covers else NOT_REPORTED].append(text_of(policy.get("displayName")))
+        # Named as its node is: by its ID when its name is one word too long.
+        # A policy without a name is left out of the names, as it always was.
+        shown = text_of(policy.get("displayName"))
+        found[standing if covers else NOT_REPORTED].append(
+            name_of(policy.get("displayName")) or (text_of(policy.get("id")) if shown else "")
+        )
     status = next((key for key in (COVERED, NOT_REPORTED, REPORT_ONLY) if found[key]), NO_POLICY)
     fields: Dict[str, Any] = {"entra_conditional_access": status}
     names = bounded([*found[COVERED], *found[REPORT_ONLY]])

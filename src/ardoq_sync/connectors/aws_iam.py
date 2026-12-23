@@ -33,7 +33,10 @@ from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.identity_values import (
     bounded,
     clean_node,
+    clean_text,
     moment_of,
+    name_of,
+    named,
     records_of,
     short_hash,
     text_of,
@@ -179,6 +182,9 @@ class AwsIamConnector(SourceConnector):
         self._clock = clock
         self._roles = identity.RoleWorths({})
         self._shown: identity.PrincipalLabel = identity.part_of
+        # By node ID, the name a release that cut inside a word gave a role
+        # whose name differs now (ADR 0068).
+        self._former_names: Dict[str, str] = {}
 
     @classmethod
     def create(
@@ -224,10 +230,12 @@ class AwsIamConnector(SourceConnector):
         return []
 
     def fetch_resource_tree(self) -> List[ResourceNode]:
+        self._state(former_names={})
         caller = self._reader.caller()
         details = self._reader.authorization_details()
         report = self._reader.credential_report()
         nodes = self.tree(caller["account"], caller["arn"], details, report)
+        self._state(former_names=self._former_names)
         self._log.info("Built the AWS IAM tree: %d nodes.", len(nodes))
         return nodes
 
@@ -243,6 +251,7 @@ class AwsIamConnector(SourceConnector):
         """The account, then its roles, its root user and its users, each kind in
         the order of its ARNs, so two reads of an unchanged account are equal."""
         self._sensitive_actions_ready()
+        self._former_names = {}
         now = self._clock()
         root_id = account_node_id(account)
         # Read by the rename in place, which then gives the component of a user
@@ -310,10 +319,17 @@ class AwsIamConnector(SourceConnector):
                 for role in roles
             }
         )
+        # By node ID, what a release that cut a name inside a word called a
+        # role or a user, before the node is cleaned (ADR 0068). A user's
+        # component is found by its key (ADR 0056); its former name says how
+        # the names beside it were told apart, and finds a component that
+        # carries no key.
+        before: Dict[str, str] = {}
         for role in roles:
             arn = identity.arn_of(role.get("Arn"))
             node = self._role_node(account, role, details.policies, now, user_label)
             node.id = ids[arn]
+            before[node.id] = text_of(role.get("RoleName")) or identity.resource_of(arn)
             nodes.append(node)
         partition = identity.partition_of(caller_arn)
         nodes.append(self._root_user_node(account, partition, report, now))
@@ -321,6 +337,12 @@ class AwsIamConnector(SourceConnector):
             arn = identity.arn_of(user.get("Arn"))
             node = self._user_node(account, user, groups, details.policies, report, now, hidden)
             node.id = ids[arn]
+            before[node.id] = person_name(
+                self._flags,
+                USER_KIND,
+                text_of(user.get("UserName")),
+                unique_id_of(user, "UserId", arn),
+            )
             if hidden:
                 # The ARN ends in the user's name.
                 node.extra_fields.pop("aws_iam_arn", None)
@@ -328,6 +350,9 @@ class AwsIamConnector(SourceConnector):
         self._connect(roles, ids, nodes)
         for node in nodes:
             clean_node(node)
+        for node in nodes:
+            if node.id in before:
+                named(self._former_names, node.id, node.name, clean_text(before[node.id]))
         return nodes
 
     @staticmethod
@@ -398,7 +423,7 @@ class AwsIamConnector(SourceConnector):
             extra["aws_iam_instance_profiles"] = profiles
         return ResourceNode(
             id=identity_node_id(account, arn),
-            name=text_of(role.get("RoleName")) or identity.resource_of(arn),
+            name=name_of(role.get("RoleName")) or identity.resource_of(arn),
             depth=1,
             source=SOURCE,
             parent_id=account_node_id(account),
@@ -449,7 +474,7 @@ class AwsIamConnector(SourceConnector):
         unique_id = unique_id_of(user, "UserId", arn)
         return ResourceNode(
             id=identity_node_id(account, arn),
-            name=person_name(self._flags, USER_KIND, name, unique_id),
+            name=person_name(self._flags, USER_KIND, name_of(user.get("UserName")), unique_id),
             depth=1,
             source=SOURCE,
             parent_id=account_node_id(account),

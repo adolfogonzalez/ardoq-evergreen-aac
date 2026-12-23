@@ -26,7 +26,7 @@ from ardoq_sync.utils.text import ASCII_CONTROLS, words_within
 MAX_LIST_LENGTH = 50
 MAX_TEXT_LENGTH = 256
 # Why an identity is high privilege when no reason of it can be written.
-REASON_NOT_SHOWN = "A grant whose text is too long to show"
+REASON_NOT_SHOWN = "Too long to display"
 # The longest identifier a cloud gives an identity (an AWS ARN is at most 2,048).
 MAX_IDENTIFIER_LENGTH = 2048
 
@@ -97,6 +97,24 @@ def cut_words(value: str, limit: int = MAX_TEXT_LENGTH) -> str:
 def text_of(value: object) -> str:
     """``value`` as a bounded text; anything that is not a text is empty."""
     return cut(value.strip()) if isinstance(value, str) else ""
+
+
+def name_of(value: object) -> str:
+    """``value`` as the name of a component: a text longer than the bound ends
+    between two words, never inside one (ADR 0068), and is empty when its
+    first word is longer, or when it is not a text. The caller then names the
+    node as it names one the source gave no name: by its identifier."""
+    return cut_words(value.strip()) if isinstance(value, str) else ""
+
+
+def named(former: Dict[str, str], node_id: str, shown: str, before: str) -> str:
+    """``shown``, the name of the node ``node_id``. Where a release that cut a
+    name inside a word named the node ``before`` and that differs, ``former``
+    is given it by the node's ID, so the component pushed under it is found
+    and renamed in place (ADR 0068)."""
+    if before != shown:
+        former[node_id] = before
+    return shown
 
 
 def records_of(value: object) -> List[Dict[str, Any]]:

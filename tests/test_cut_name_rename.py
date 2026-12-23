@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 from unittest.mock import MagicMock, patch
 
+from _ardoq_doubles import one_environment
 from _fake_ardoq import BASE_URL, FakeArdoq, fake_session
 from _testsupport import ConfigSandbox, FakeFlags, make_node
 from test_connector_lucidchart import (
@@ -51,13 +52,16 @@ from ardoq_sync.sync.calm_identity import Rename
 from ardoq_sync.sync.client import ArdoqClient, owner_of
 from ardoq_sync.sync.cut_name_rename import (
     FORMER_NAME_FIELD,
+    carries_former_names,
     former_names_of,
     former_pushed_names,
     kept_former_names,
     marked_where_not_renamed,
     plan_cut_name_renames,
     with_former_names,
+    with_stated_former_names,
 )
+from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.flag_keys import FF_FEATURE_ALIGNER_ORPHAN_DELETION
 from ardoq_sync.utils.logging import AUDIT_LOG_NAME
 
@@ -358,6 +362,99 @@ class TestThePlan(ConfigSandbox):
 
     def test_nodes_without_former_names_read_nothing(self) -> None:
         self.assertEqual(self.plan([make_node("n1", "new", 2, SOURCE)], []), ([], 0))
+
+    def test_a_component_a_plan_by_key_renamed_is_passed_over(self) -> None:
+        # A person is renamed by the key in its description (ADR 0056): its
+        # component is no longer under the former name, and is not renamed twice.
+        nodes = [carrying("n1", "new", "old"), carrying("n2", "other new", "other old")]
+        components = [held(SOURCE, "c1", "old"), held(SOURCE, "c2", "other old")]
+        renames, left = plan_cut_name_renames(nodes, components, owner_of, {"c1"})
+        self.assertEqual(renames, [Rename("c2", "other old", "other new", personal=True)])
+        self.assertEqual(left, 0)
+        # Nor counted as a second holder of the name.
+        twice = [held(SOURCE, "c1", "old"), held(SOURCE, "c3", "old")]
+        renames, left = plan_cut_name_renames(nodes[:1], twice, owner_of, {"c1"})
+        self.assertEqual(renames, [Rename("c3", "old", "new", personal=True)])
+        self.assertEqual(left, 0)
+
+    def test_a_second_look_is_under_the_name_as_stated(self) -> None:
+        nodes = [
+            make_node("p", "Page", 1, SOURCE),
+            make_node("a", "new a", 2, SOURCE, parent_id="p"),
+            make_node("b", "new b", 2, SOURCE, parent_id="p"),
+            make_node("c", "new c", 2, SOURCE, parent_id="p"),
+            make_node("d", "Lone", 2, SOURCE, parent_id="p"),
+        ]
+        former = {"a": "Twin", "b": "Twin", "c": "Twin", "d": "Lone"}
+        before = former_pushed_names(nodes, former)
+        self.assertNotIn("Twin", before.values())
+        # "a" and "b" are under their components; "c" is under none.
+        again = with_stated_former_names(nodes, former, before, {"Page", "new a", "new b", "Lone"})
+        self.assertEqual(
+            {n.id: n.extra_fields.get(FORMER_NAME_FIELD) for n in again},
+            {"p": None, "a": None, "b": None, "c": "Twin", "d": None},
+        )
+        self.assertNotIn(FORMER_NAME_FIELD, nodes[3].extra_fields)
+        self.assertEqual(
+            plan_cut_name_renames(again, [held(SOURCE, "c9", "Twin")], owner_of),
+            ([Rename("c9", "Twin", "new c", personal=True)], 0),
+        )
+        # A stated name that carries an orphan mark is a component an earlier
+        # run gave up: it is not taken over.
+        marked = with_stated_former_names(
+            nodes, former, before, {"Page", "new a", "new b", "Lone"}, {"Twin": "2026-12-01"}
+        )
+        self.assertFalse(carries_former_names(marked))
+        unmarked = with_stated_former_names(
+            nodes, former, before, {"Page", "new a", "new b", "Lone"}, {"Other": "2026-12-01"}
+        )
+        self.assertTrue(carries_former_names(unmarked))
+        # A node under its component is not looked for again.
+        placed = with_stated_former_names(nodes, former, before, {"new a", "new b", "new c"})
+        self.assertFalse(carries_former_names(placed))
+        # Nor one whose stated name is the one the first look was under, or
+        # its own, or that stated none.
+        lone = [make_node("x", "new x", 2, SOURCE), make_node("y", "same", 2, SOURCE)]
+        stated = {"x": "old x", "y": "same"}
+        self.assertFalse(
+            carries_former_names(
+                with_stated_former_names(lone, stated, former_pushed_names(lone, stated), set())
+            )
+        )
+        self.assertFalse(carries_former_names(with_stated_former_names(lone, {}, {}, set())))
+
+    def second_look(self, second: Any) -> Tuple[MagicMock, Optional[Dict[str, str]]]:
+        """An alignment whose second look has a rename to ask for: three
+        namesakes, the third under no component but the name it states."""
+        nodes = [
+            make_node("p", "Page", 1, SOURCE),
+            make_node("a", "new a", 2, SOURCE, parent_id="p"),
+            make_node("b", "new b", 2, SOURCE, parent_id="p"),
+            make_node("c", "new c", 2, SOURCE, parent_id="p"),
+        ]
+        ardoq = MagicMock()
+        ardoq.fetch_components.return_value = [
+            held(SOURCE, "c0", "Page"),
+            held(SOURCE, "c1", "new a"),
+            held(SOURCE, "c2", "new b"),
+            held(SOURCE, "c9", "Twin"),
+        ]
+        ardoq.rename_calm_components.side_effect = [[], second]
+        marks = ModelAligner(one_environment(ardoq)).align_workspace(
+            WS, nodes, SOURCE, {"x": "y"}, NOW, former_names=dict.fromkeys("abc", "Twin")
+        )
+        self.assertEqual(ardoq.rename_calm_components.call_count, 2)
+        return ardoq, marks
+
+    def test_a_second_look_whose_rename_fails_pushes_nothing(self) -> None:
+        with self.assertLogs("ardoq_sync.audit", "INFO") as audit:
+            ardoq, marks = self.second_look(APIError("boom"))
+        self.assertIn("aligner.calm_rename.failed", "".join(audit.output))
+        ardoq.push_model_tree.assert_not_called()
+        self.assertEqual(marks, {"x": "y"})
+        # One that is made lets the tree be pushed.
+        ardoq, _ = self.second_look([Rename("c9", "Twin", "new c", personal=True)])
+        ardoq.push_model_tree.assert_called_once()
 
     def test_former_names_are_qualified_as_a_push_qualified_them(self) -> None:
         nodes = [

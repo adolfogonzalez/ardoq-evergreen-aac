@@ -683,14 +683,24 @@ class ArdoqClient:
         the people whose name changed (identity_rename.py) and the components an
         earlier release named with a cut inside a word (cut_name_rename.py);
         ``components`` are this environment's, when the caller has just read them.
-        A tree carries what one plan renames for, or none, so the plans never meet."""
-        return [
+        A person whose name was also cut inside a word is in two plans: the one
+        by key renames the component, and the one by former name passes over
+        what a plan by key renamed."""
+        by_key = [
             *rename_in_place(self, workspace_id, nodes, owner_of, components),
             *rename_identities_in_place(
                 self, workspace_id, nodes, owner_of, components, resource_type_of
             ),
+        ]
+        return [
+            *by_key,
             *rename_cut_names_in_place(
-                self, workspace_id, under_their_owners(nodes), owner_of, components
+                self,
+                workspace_id,
+                under_their_owners(nodes),
+                owner_of,
+                components,
+                {rename.component_id for rename in by_key},
             ),
         ]
 

@@ -1,8 +1,8 @@
 """Keeps a component whose name an earlier release cut inside a word: a
 Lucidchart shape, page or document (ADR 0026, the note of 2026-12-22), a
 ServiceNow record, a cloud's security finding, an AWS or Azure messaging
-resource and an IriusRisk project, component, threat or countermeasure
-(ADR 0068 and its notes).
+resource, an IriusRisk project, component, threat or countermeasure and an
+identity of AWS IAM, Entra ID or OCI (ADR 0068 and its notes).
 Nothing here names a source: a connector states its former names and this
 module does the rest.
 
@@ -27,6 +27,15 @@ A masked environment (ADR 0061) is handed each name as a push masks it, and
 takes each component of the source that carries the masking mark of the
 former name as holding it too, whatever name it is held under, but a name a
 node is pushed under now (``under_former_names``).
+
+A person's component is renamed by the key in its description (ADR 0056)
+before this plan runs; the person states a former name all the same, so that
+the names its namesakes were pushed under are known, and the plan passes over
+each component a plan by key renamed (``moved``). A node that is still under
+no component after the renames is looked for once more, under its former name
+as its connector stated it (``with_stated_former_names``): a kind carried
+from its last read was pushed under that name, without what told it apart
+from namesakes that were renamed.
 
 In every other case nothing is renamed and the component under the former
 name is left as it is for the run: neither marked as an orphan nor counted by
@@ -136,6 +145,42 @@ def with_former_names(
     ]
 
 
+def with_stated_former_names(
+    nodes: Sequence[ResourceNode],
+    former: Mapping[str, str],
+    before: Mapping[str, str],
+    held: Collection[str],
+    marked: Collection[str] = (),
+) -> List[ResourceNode]:
+    """``nodes`` for a second look, after the renames from the names of
+    ``before`` were made: each node that no component of ``held``, the names
+    the workspace holds now, is under, and whose former name as its connector
+    stated it (``former``) is another than the one ``before`` gave it, as a
+    copy that carries the stated name; every other node as it is.
+
+    ``before`` holds the names a tree pushed whole by an earlier release had.
+    A node whose kind was not read on the first run after it was carried into
+    that run's tree under the name it had, with no former name, and where its
+    namesakes were renamed it was pushed under that name without what told
+    them apart. The run that lists the kind again finds its component under
+    the name as stated.
+
+    ``marked`` holds the names that carry an orphan mark. A component under
+    one of them was given up by an earlier run: a namesake that appeared took
+    another name and left it to age out. It is no node's to take over, with
+    its references and what was set on it by hand, so a stated name that is
+    marked is passed over."""
+    return [
+        dataclasses.replace(node, extra_fields={**node.extra_fields, FORMER_NAME_FIELD: stated})
+        if (stated := former.get(node.id))
+        and stated != before.get(node.id)
+        and stated not in marked
+        and node.name not in held
+        else node
+        for node in nodes
+    ]
+
+
 def former_name(node: ResourceNode) -> Optional[str]:
     """The name ``node`` was pushed under before names were cut between words,
     where it carries one that differs from its own."""
@@ -170,12 +215,17 @@ def _identified(component: Component) -> Optional[Tuple[str, str]]:
 
 
 def plan_cut_name_renames(
-    nodes: Sequence[ResourceNode], components: Sequence[Component], owner_of: OwnerOf
+    nodes: Sequence[ResourceNode],
+    components: Sequence[Component],
+    owner_of: OwnerOf,
+    moved: Collection[str] = (),
 ) -> Tuple[List[Rename], int]:
     """The renames one environment's components need, and how many components
     under a former name are left as they are: each of several of the source
     under that name, each under a former name two nodes carry, and one whose
-    new name is taken."""
+    new name is taken. ``moved`` holds the ``_id`` of each component another
+    plan of the run renamed already, by its key (a person, ADR 0056; a CALM
+    element): it is no longer under its former name, and is passed over."""
     pushed = {node.name for node in nodes}
     wanted: Dict[Tuple[str, str], Optional[ResourceNode]] = {}
     for node in nodes:
@@ -189,6 +239,8 @@ def plan_cut_name_renames(
     held: Dict[Tuple[str, str], List[Component]] = {}
     for component in components:
         name, owner = component.get("name"), owner_of(component.get("description"))
+        if component.get("_id") in moved:
+            continue
         if isinstance(name, str) and owner is not None and (owner, name) in wanted:
             held.setdefault((owner, name), []).append(component)
     moves: List[Rename] = []
@@ -210,15 +262,17 @@ def rename_cut_names_in_place(
     nodes: Sequence[ResourceNode],
     owner_of: OwnerOf,
     components: Optional[Sequence[Component]] = None,
+    moved: Collection[str] = (),
 ) -> List[Rename]:
     """Renames the components of ``target`` the plan names and returns those
     renames. ``components`` are the workspace's when the caller has just read
     them; otherwise they are read here. Reads nothing when no node carries a
-    former name."""
+    former name. ``moved`` holds the ``_id`` of each component a plan by key
+    renamed before this one, in the same run."""
     if not carries_former_names(nodes):
         return []
     read = target.fetch_components(workspace_id) if components is None else components
-    renames, left = plan_cut_name_renames(nodes, read, owner_of)
+    renames, left = plan_cut_name_renames(nodes, read, owner_of, moved)
     log = logging.getLogger(__name__)
     audit = AuditLogger("CutNameRename")
     if left:

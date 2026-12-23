@@ -444,6 +444,7 @@ class EntraIdConnector(SourceConnector):
     def fetch_resource_tree(self) -> List[ResourceNode]:
         """The tenant, its app registrations and service principals, the APIs they
         hold permissions on and the Conditional Access policies."""
+        self._state(former_names={})
         organisations = self._graph.listing(
             "/v1.0/organization", "organisation", {"$select": "id,displayName"}
         )
@@ -475,6 +476,7 @@ class EntraIdConnector(SourceConnector):
             hide_names=names_hidden(self._flags),
         )
         nodes = builder.nodes()
+        self._state(former_names=builder.names_before)
         self._log.info(
             "EntraID: read %d app registrations and %d service principals; built %d nodes.",
             len(applications),
@@ -514,6 +516,9 @@ class _TreeBuilder:
     ) -> None:
         # Whether the estate holds no person's name: an owner is a person.
         self.hide_names = hide_names
+        # By node ID, the name a release that cut inside a word gave a node
+        # whose name differs now (ADR 0068).
+        self.names_before: Dict[str, str] = {}
         self.tenant_id = tenant_id
         self.tenant_name = tenant_name
         self.applications = sorted(applications, key=lambda a: identity.text_of(a.get("id")))
@@ -573,6 +578,18 @@ class _TreeBuilder:
     def _stamp_tag(self, extra: Dict[str, Any], tags: Sequence[str]) -> None:
         stamp_dog_tag_fields(extra, {"dog-tag": topic_dog_tags(tags)})
 
+    def _name(self, kind: str, object_id: str, record: Mapping[str, Any], app_id: str = "") -> str:
+        """The name of the node of ``record``: its display name, cut between
+        two words (ADR 0068), else its application ID, else its own ID. What
+        an earlier release named it is kept for the rename in place."""
+        by_id = app_id or object_id
+        return identity.named(
+            self.names_before,
+            node_id(kind, object_id),
+            identity.name_of(record.get("displayName")) or by_id,
+            identity.text_of(record.get("displayName")) or by_id,
+        )
+
     def _application_node(
         self, application: Mapping[str, Any], requested: Sequence[identity.Permission]
     ) -> ResourceNode:
@@ -594,7 +611,7 @@ class _TreeBuilder:
         self._stamp_tag(extra, identity.tags_of(application))
         return ResourceNode(
             id=node_id("application", object_id),
-            name=identity.text_of(application.get("displayName")) or app_id or object_id,
+            name=self._name("application", object_id, application, app_id),
             depth=1,
             source=SOURCE,
             parent_id=self.tenant_node,
@@ -645,7 +662,7 @@ class _TreeBuilder:
         parent = self._application_nodes.get(app_id)
         return ResourceNode(
             id=node_id("principal", object_id),
-            name=identity.text_of(principal.get("displayName")) or app_id or object_id,
+            name=self._name("principal", object_id, principal, app_id),
             depth=2 if parent else 1,
             source=SOURCE,
             parent_id=parent or self.tenant_node,
@@ -659,7 +676,7 @@ class _TreeBuilder:
         app_id = identity.text_of(principal.get("appId"))
         return ResourceNode(
             id=node_id("principal", object_id),
-            name=identity.text_of(principal.get("displayName")) or app_id or object_id,
+            name=self._name("principal", object_id, principal, app_id),
             depth=1,
             source=SOURCE,
             parent_id=self.tenant_node,
@@ -714,7 +731,7 @@ class _TreeBuilder:
             extra["entra_policy_controls"] = listed
         return ResourceNode(
             id=node_id("policy", policy_id),
-            name=identity.text_of(policy.get("displayName")) or policy_id,
+            name=self._name("policy", policy_id, policy),
             depth=1,
             source=SOURCE,
             parent_id=self.tenant_node,

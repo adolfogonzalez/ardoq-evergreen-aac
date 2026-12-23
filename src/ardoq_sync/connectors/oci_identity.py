@@ -603,6 +603,7 @@ class OciIdentityConnector(SourceConnector):
     def fetch_resource_tree(self) -> List[ResourceNode]:
         """The tenancy with its identity domains, users, groups, dynamic groups
         and policies."""
+        self._state(former_names={})
         client = self.client
         tenancy = self.tenancy_id
         users = self._required("users", client.list_users, tenancy)
@@ -637,6 +638,7 @@ class OciIdentityConnector(SourceConnector):
         }
         self._state(
             unread_resource_types=frozenset(kind for kind, missed in unread.items() if missed),
+            former_names=builder.names_before,
         )
         self._log.info(
             "OCIIdentity: read %d users, %d groups, %d dynamic groups and %d policies; "
@@ -672,6 +674,9 @@ class _TreeBuilder:
         reader_id: str = "",
         flags: Any = None,
     ) -> None:
+        # By node ID, the name a release that cut inside a word gave a node
+        # whose name differs now (ADR 0068).
+        self.names_before: Dict[str, str] = {}
         self._tenancy_id = tenancy_id
         self._tenancy_name = tenancy_name
         self._domains = _sorted(domains or ())
@@ -749,10 +754,14 @@ class _TreeBuilder:
         resource_type: str,
         record: Mapping[str, Any],
         name: str,
+        before: str,
         description: str,
         extra: Dict[str, Any],
         connections: Sequence[str] = (),
     ) -> ResourceNode:
+        """The node of ``record``, called ``name``, or by its OCID without one.
+        ``before`` is what a release that cut a name inside a word called it,
+        or nothing where the component is found by other means."""
         fields: Dict[str, Any] = {
             "oci_id": _ocid(record),
             "identity_kind": _KINDS[kind],
@@ -761,9 +770,10 @@ class _TreeBuilder:
         }
         fields.update(facts.ownership_fields(record))
         stamp_dog_tag_fields(fields, *facts.tag_sources(record))
+        node, ocid = node_id(kind, _ocid(record)), _ocid(record)
         return ResourceNode(
-            id=node_id(kind, _ocid(record)),
-            name=name or _ocid(record),
+            id=node,
+            name=facts.named(self.names_before, node, name or ocid, before or name or ocid),
             depth=DEPTH_IDENTITY,
             source=SOURCE,
             parent_id=self._root,
@@ -789,10 +799,16 @@ class _TreeBuilder:
             license_type = facts.text_of(record.get("license_type"))
             if license_type:
                 extra["oci_identity_domain_license"] = license_type
+            node, ocid = node_id("domain", _ocid(record)), _ocid(record)
             nodes.append(
                 ResourceNode(
-                    id=node_id("domain", _ocid(record)),
-                    name=facts.text_of(record.get("display_name")) or _ocid(record),
+                    id=node,
+                    name=facts.named(
+                        self.names_before,
+                        node,
+                        facts.name_of(record.get("display_name")) or ocid,
+                        facts.text_of(record.get("display_name")) or ocid,
+                    ),
                     depth=DEPTH_IDENTITY,
                     source=SOURCE,
                     parent_id=self._root,
@@ -821,8 +837,15 @@ class _TreeBuilder:
                 **self._privilege(grants, self._members_whole),
             }
             if self._members_whole:
+                # Each named as its node is: by its OCID when its name is one
+                # word too long. A group without a name is left out, as it
+                # always was.
                 extra["oci_identity_groups"] = facts.bounded(
-                    [facts.text_of(group.get("name")) for group in mine]
+                    [
+                        facts.name_of(group.get("name"))
+                        or (_ocid(group) if facts.text_of(group.get("name")) else "")
+                        for group in mine
+                    ]
                 )
             nodes.append(
                 self._node(
@@ -830,6 +853,11 @@ class _TreeBuilder:
                     USER_TYPE,
                     record,
                     # The name the console shows, never the address it may be.
+                    person_name(
+                        self._flags, USER_LABEL, facts.name_of(record.get("name")), user_id
+                    ),
+                    # The component is found by its key (ADR 0056); the former
+                    # name says how the names beside it were told apart.
                     person_name(
                         self._flags, USER_LABEL, facts.text_of(record.get("name")), user_id
                     ),
@@ -853,6 +881,7 @@ class _TreeBuilder:
                     "group",
                     GROUP_TYPE,
                     record,
+                    facts.name_of(record.get("name")),
                     facts.text_of(record.get("name")),
                     "OCI group",
                     extra,
@@ -876,6 +905,7 @@ class _TreeBuilder:
                     "dynamic-group",
                     DYNAMIC_GROUP_TYPE,
                     record,
+                    facts.name_of(record.get("name")),
                     facts.text_of(record.get("name")),
                     "OCI dynamic group",
                     extra,
@@ -924,6 +954,7 @@ class _TreeBuilder:
                     "policy",
                     POLICY_TYPE,
                     record,
+                    facts.name_of(record.get("name")),
                     facts.text_of(record.get("name")),
                     "OCI policy",
                     extra,

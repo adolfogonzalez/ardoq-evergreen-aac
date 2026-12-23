@@ -353,3 +353,108 @@ component is renamed in place.
   countermeasures are named by their names, uncut by the connector.
 
 The row "IriusRisk names" of "Still to do" is done.
+
+## Note, 2026-12-23: identity names
+
+The name a source gives an identity is now cut between words at 256
+characters, and the component renamed in place: an AWS IAM role and user; an
+Entra application, service principal, API and Conditional Access policy; an
+OCI user, group, dynamic group, policy and identity domain.
+
+- **A reader for names stands beside the reader for texts.** `text_of` also
+  reads identifiers and the texts keys are made of, and is not changed.
+- **A name of one word too long** is replaced by what names a node the
+  source gave no name: the end of a role's ARN, an Entra object's
+  application ID or own ID, an OCID, a user's stable label.
+- **No ID changes** in these three sources.
+- **A user states its former name and is renamed once.** Its component
+  carries a key and is renamed by it (ADR 0056). The former name is stated
+  all the same: a role, a group or a domain that the earlier release cut to
+  the same 256 characters was told apart from the user in Ardoq, and the
+  name it was pushed under is only known with the user's. The rename from a
+  former name passes over a component the rename by key made in the same
+  run (`plan_cut_name_renames`, `moved`), so the user's is not sent twice.
+  With names hidden a user's name is its label before and after, and none
+  is stated.
+- **A kind carried from its last read** (a listing refused on the first run
+  after the upgrade, `src/ardoq_sync/sync/unread_kinds.py`) is in that
+  run's tree under its former name,
+  beside namesakes that are renamed, and is pushed without what told them
+  apart. The run that lists the kind again looks a second time, under the
+  former name as the connector stated it, for each node no component is
+  under yet (`with_stated_former_names`). A component under that name that
+  carries an orphan mark is passed over: an earlier run gave it up when a
+  namesake appeared and both took a name of their own, and a third
+  namesake does not take it over with its references and what was set on
+  it by hand; it ages out as it was going to. In a masked environment the
+  mark is found under any name the component may be held by. A mark does
+  not say why it was made, so the same holds for a component marked only
+  because its node was away for one whole read: a kind carried at the
+  upgrade and pushed under its former name, whose node is then absent from
+  one read and listed again, gets a new component, and the marked one ages
+  out after its days of grace with its references and what was set on it
+  by hand. Nothing the run holds tells the two apart: a node carried from
+  its last read states no former name, so a namesake that is carried
+  cannot be seen beside the one that asks. Where the
+  second rename fails nothing is pushed, as for the first. Two limits stay, both of how
+  namesakes are told apart, which is not this record's subject: where
+  exactly two nodes shared the name, both are under a name neither run can
+  tell from the other's, and each gets a second component while the old
+  ones age out as orphans; and where a kind is neither listed nor carried,
+  the namesake that is left is pushed unqualified and gets a second
+  component, as it does on a release before this one. A third is of names
+  the cut makes namesakes: two names over the limit, of different kinds,
+  that differ only after the last space within 256 characters were not
+  namesakes before and are now, so where one kind is carried or left out on
+  the run of the upgrade the node listed is renamed unqualified, and when
+  the other kind is listed again both take a digest: the first gets a
+  second component and its old one ages out.
+- **A policy or a group without a name is left out** of the field that
+  lists policies or groups by name, as before. Only a name of one word too
+  long is listed by its ID.
+- **Copies follow the name**: the Conditional Access policies listed on a
+  service principal, the API a permission names, the groups listed on an
+  OCI user. **Texts a key is made of keep theirs**: an OCI group's name
+  where a statement names it, an AWS user's name for a policy variable and
+  the credential report.
+- **The tenant's and the tenancy's own names**, the roots, keep their cut.
+- **In a masked environment** these names were pseudonyms already: a name
+  of 256 characters is longer than a component's may be. The gain there is
+  in the fields that repeat a name; the name itself gains where names are
+  real.
+- **Google Cloud's identity names are left as they are in this change.**
+  An account is named by its mail address, one word, and its node ID is
+  made of the same text, so a changed cut would change the ID: the
+  component would age out as an orphan and be made again. An address is at
+  most 254 characters by its own rule; the limit of 256 is not reached by
+  a real one. The options that stay open: leave it; read the address once
+  for the ID and once, between words, for the name; or key the node by
+  Google's unique ID, which changes every account's ID once.
+- **Before upgrading**, count the records whose match by type and name
+  could change with the query of "The match by name" above, reading
+  `awsiam_clean`, `entraid_clean` or `ociidentity_clean` of
+  `02_silver_cleansed` in place of `servicenow_clean` and
+  `length(c.natural_name) >= 256` in place of 512. Zero means no entity
+  changes. The query was not run against a warehouse.
+- **An AWS IAM name is cleaned after it is cut.** Cleaning replaces a mail
+  address by a longer word, so a name of 256 characters that holds one can
+  pass the limit again and be cut at it. AWS allows 64 characters for a
+  role's or a user's name, so this is not reached; it is left as it is.
+- **A masked environment may be sent one rename more than a real one.** A
+  policy's name is kept as text there, and the names of the other nodes are
+  replaced inside it (ADR 0061). When one of those names changes, the
+  policy's masked name changes with it and its component is renamed where
+  it stands, by its mark, as on any run in which a name inside a text
+  changes.
+- **A former name that ended in a space** is another name to the upsert,
+  which finds a component by its exact name, so it is renamed as any other
+  where names are real. A masked environment may show it as it shows the
+  name now, and then has nothing to rename; no mark is made of it there or
+  beside a primary that renamed (the note on security findings says how).
+  Held by tests in the three kinds of environment.
+- AWS allows 64 characters for these names and OCI 100, so the cut can only
+  fall in an Entra display name, an OCI domain's display name, or a text a
+  source returns against its own rule.
+
+The row "Identity names" of "Still to do" is done for AWS IAM, Entra ID and
+OCI. Google Cloud is left as it is in this change.

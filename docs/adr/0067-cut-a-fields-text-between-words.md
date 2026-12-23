@@ -197,3 +197,13 @@ ADR 0068 cuts a ServiceNow record's name between words and renames its
 component in place. Item 7 above and "Left as it is" still hold for every
 other name. `value_of` and `display_of` are unchanged; a record is named
 through `record_names` of `src/ardoq_sync/connectors/servicenow_records.py`.
+
+## Note, 2026-12-23: the sentence that stands for the reasons left out
+
+The list of an Entra identity's reasons, when every reason is left out, held
+`A grant whose text is too long to show`. By the owner's decision it now
+holds `Too long to display`: the sentence the decision above quotes is no
+longer the one written. The text above is left as it was decided. A component whose
+field holds the earlier sentence is given the new one by the next run that
+reads the identity, as any field whose value changed: the component, its
+`_id` and its other fields are as they were.
