@@ -22,6 +22,7 @@ from ardoq_sync.utils.security import (
     redact_sensitive_fields,
     sanitize_for_log,
 )
+from ardoq_sync.utils.text import words_within
 
 HTTP_TIMEOUT_LONG = 30
 # Bounds the follow-the-`next`-link loop against a server that cycles pages.
@@ -97,15 +98,28 @@ class AWXAccessDenied(APIError):
     """AWX refused the token for an endpoint."""
 
 
-def _inventory_name(record: Dict[str, Any]) -> str:
-    """The name AWX gives a record's inventory in ``summary_fields``, as one bounded
+def _inventory_line(record: Dict[str, Any]) -> str:
+    """The name AWX gives a record's inventory in ``summary_fields``, as one
     line, or nothing; ``inventory`` itself is the inventory's number."""
     summary = record.get("summary_fields")
     inventory = summary.get("inventory") if is_json_object(summary) else None
     name = inventory.get("name") if is_json_object(inventory) else None
-    if not isinstance(name, str):
-        return ""
-    return " ".join(name.split())[:MAX_INVENTORY_NAME]
+    return " ".join(name.split()) if isinstance(name, str) else ""
+
+
+def inventory_name(record: Dict[str, Any]) -> str:
+    """The name of a record's inventory, bounded: one longer than the bound
+    ends between two words, never inside one (ADR 0068), and is nothing when
+    its first word is longer. The group is then named by the inventory's
+    number, as one AWX gave no name."""
+    return words_within(_inventory_line(record), MAX_INVENTORY_NAME)
+
+
+def inventory_name_cut_inside_a_word(record: Dict[str, Any]) -> str:
+    """What releases before ADR 0068 named the same inventory: cut at the
+    bound, whatever stood there. Only to find the component such a release
+    pushed and rename it in place; nothing is written with it."""
+    return _inventory_line(record)[:MAX_INVENTORY_NAME]
 
 
 class AnsibleConnector(PlacementReads):
@@ -240,6 +254,7 @@ class AnsibleConnector(PlacementReads):
     def resource_tree_from(self, data: List[Dict[str, Any]]) -> List[ResourceNode]:
         """Builds an AWX inventory -> inventory group -> host and job template tree from
         the hosts already read; job templates are a separate endpoint, read here."""
+        self._state(former_names={})
         templates = self.fetch_job_templates()
         if not data and not templates:
             return []
@@ -257,16 +272,24 @@ class AnsibleConnector(PlacementReads):
             )
         ]
         seen_groups: Dict[str, str] = {}
+        # By node ID, the name a release that cut inside a word gave an
+        # inventory whose name differs now (ADR 0068).
+        former: Dict[str, str] = {}
 
         def group_for(record: Dict[str, Any]) -> str:
             inventory = str(record.get("inventory") or "ungrouped")
             if inventory not in seen_groups:
                 group_id = f"{root_id}#{inventory}"
                 seen_groups[inventory] = group_id
+                by_number = f"Inventory Group {inventory}"
+                shown = inventory_name(record) or by_number
+                before = inventory_name_cut_inside_a_word(record) or by_number
+                if before != shown:
+                    former[group_id] = before
                 nodes.append(
                     ResourceNode(
                         id=group_id,
-                        name=_inventory_name(record) or f"Inventory Group {inventory}",
+                        name=shown,
                         depth=DEPTH_GROUP,
                         source=self.source_name,
                         parent_id=root_id,
@@ -323,5 +346,6 @@ class AnsibleConnector(PlacementReads):
 
         if skipped:
             self._log.warning("Skipped %d AWX hosts without an ID.", skipped)
+        self._state(former_names=former)
         self._log.info("Built resource tree: %d nodes (%d groups).", len(nodes), len(seen_groups))
         return nodes

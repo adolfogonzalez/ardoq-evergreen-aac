@@ -184,7 +184,11 @@ class TestAnsibleTree(ConfigSandbox):
     def test_an_inventorys_name_is_bounded(self):
         long = {"inventory": {"name": "n" * 1000}}
         nodes = self._tree([{"id": 1, "name": "web-1", "inventory": 5, "summary_fields": long}])
-        self.assertEqual(len([n for n in nodes if n.depth == 1][0].name), 256)
+        # One word too long is no name: the group is named by its number (ADR 0068).
+        self.assertEqual([n for n in nodes if n.depth == 1][0].name, "Inventory Group 5")
+        long = {"inventory": {"name": "n " * 500}}
+        nodes = self._tree([{"id": 1, "name": "web-1", "inventory": 5, "summary_fields": long}])
+        self.assertEqual(len([n for n in nodes if n.depth == 1][0].name), 255)
 
     def test_missing_name_falls_back_to_the_id(self):
         nodes = self._tree([{"id": 42}])

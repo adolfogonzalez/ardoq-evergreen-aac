@@ -458,3 +458,23 @@ OCI user, group, dynamic group, policy and identity domain.
 
 The row "Identity names" of "Still to do" is done for AWS IAM, Entra ID and
 OCI. Google Cloud is left as it is in this change.
+
+## Note, 2026-12-23: the Ansible inventory's name
+
+The name AWX gives an inventory names the group its hosts and job templates
+stand under. Longer than 256 characters it now ends at the last space within
+them, and the group is renamed in place. A name of one longer word is no
+name: the group is called `Inventory Group <number>`, as one AWX gave no
+name. The node ID is made of the inventory's number and does not change. No
+field repeats the name. An Ansible name is masked whole, so a masked
+environment showed a pseudonym before and shows one now; the name gains
+where names are real. A host's and a job template's names are not cut by
+the connector. No SQL changes.
+
+The canonical match by type and name follows the name as displayed. Before
+upgrading, count the records whose match could change with the query of "The
+match by name" above, reading `02_silver_cleansed`.`ansible_clean` in place
+of `servicenow_clean` and `length(c.natural_name) >= 256` in place of 512.
+Zero means no entity changes. The query was not run against a warehouse.
+
+The row "An Ansible inventory's name" of "Still to do" is done.
