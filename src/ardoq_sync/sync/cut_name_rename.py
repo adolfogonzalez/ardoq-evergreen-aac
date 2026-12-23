@@ -1,6 +1,7 @@
 """Keeps a component whose name an earlier release cut inside a word: a
 Lucidchart shape, page or document (ADR 0026, the note of 2026-12-22), a
-ServiceNow record and a cloud's security finding (ADR 0068 and its notes).
+ServiceNow record, a cloud's security finding and an AWS or Azure messaging
+resource (ADR 0068 and its notes).
 Nothing here names a source: a connector states its former names and this
 module does the rest.
 

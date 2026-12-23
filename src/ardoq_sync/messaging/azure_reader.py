@@ -15,6 +15,7 @@ unread so that nothing of it is taken for deleted, and the run goes on. So does
 a row of a listing the tree cannot make a resource of.
 """
 
+import hashlib
 import logging
 import re
 import unicodedata
@@ -37,10 +38,11 @@ from ardoq_sync.messaging.rules import (
     summary_text,
     walk,
 )
-from ardoq_sync.models import MAX_QUALIFIED_NAME_LENGTH, with_digest
+from ardoq_sync.models import MAX_QUALIFIED_NAME_LENGTH, NAME_DIGEST_HEX
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.microsoft_paging import PagedReader, SignInError
 from ardoq_sync.utils.security import quote_path_segment, sanitize_for_log
+from ardoq_sync.utils.text import words_within
 
 SOURCE = "Azure"
 # The key a record of the inventory keeps what its document says under.
@@ -93,6 +95,9 @@ class AzureMessaging:
 
     records: List[Dict[str, Any]] = field(default_factory=list[Dict[str, Any]])
     unread_types: Set[str] = field(default_factory=set[str])
+    # By a record's ID, the name a release that cut inside a word gave it,
+    # where that differs from its name now (ADR 0068).
+    former_names: Dict[str, str] = field(default_factory=dict[str, str])
 
 
 @dataclass(frozen=True)
@@ -147,6 +152,8 @@ class _Parent:
     facts: Dict[str, Any]
     record: Mapping[str, Any]
     tier: str = ""
+    # What a release that cut inside a word named it, where that differs.
+    name_before: str = ""
 
 
 class AzureMessagingReader:
@@ -355,11 +362,11 @@ class AzureMessagingReader:
         # whose own name holds that step may then share a name with another's
         # subscription, which the tree tells apart as any duplicate.
         listing = _SHOWN_COLLECTIONS.get(collection, collection)
-        shown = f"{parent.record.get('name') or parent.identifier}/{listing}/{name}"
-        if len(shown) > MAX_QUALIFIED_NAME_LENGTH:
-            # Cut as the tree cuts any long name: by a digest of the ID, so the
-            # same resource has the same name on every run.
-            shown = with_digest(shown, identifier)
+        above = str(parent.record.get("name") or parent.identifier)
+        shown = shown_name(above, listing, name, identifier)
+        before = name_cut_inside_a_word(parent.name_before or above, listing, name, identifier)
+        if before != shown:
+            self._result.former_names[identifier] = before
         record: Dict[str, Any] = {
             "id": identifier,
             "name": shown,
@@ -373,11 +380,58 @@ class AzureMessagingReader:
         }
         self._result.records.append(record)
         below = _Parent(
-            rule, identifier, f"{parent.path}/{collection}/{segment}", parent.root, facts, record
+            rule,
+            identifier,
+            f"{parent.path}/{collection}/{segment}",
+            parent.root,
+            facts,
+            record,
+            name_before=before,
         )
         if rule.children or rule.summaries:
             self._read_under(below, api_version)
         return _Row.KEPT
+
+
+# What is left of a name for its own words once a digest of the ID follows it.
+_DIGEST_ROOM = MAX_QUALIFIED_NAME_LENGTH - NAME_DIGEST_HEX - 3
+
+
+def _told_apart(kept: str, identifier: str) -> str:
+    """``kept`` and a digest of ``identifier``, so the same resource has the
+    same name on every run and no other has it."""
+    digest = hashlib.sha256(identifier.encode("utf-8")).hexdigest()[:NAME_DIGEST_HEX]
+    return f"{kept} [{digest}]"
+
+
+def shown_name(above: str, listing: str, name: str, identifier: str) -> str:
+    """What a resource called ``name`` in ``listing`` under the resource shown
+    as ``above`` is named: ``<above>/<listing>/<name>``. One longer than a
+    component's name may be ends with a digest of ``identifier`` and is cut
+    before it between two words, never inside one (ADR 0068): masking
+    replaces a host name, an address or an identifier only whole. Where no
+    word of ``name`` ends within the bound, as when it is one word, which the
+    names of Azure are, the steps above it are kept whole,
+    ``<above>/<listing>``, or the listing alone where they do not fit."""
+    whole = f"{above}/{listing}/{name}"
+    if len(whole) <= MAX_QUALIFIED_NAME_LENGTH:
+        return whole
+    steps = f"{above}/{listing}"
+    kept = words_within(whole, _DIGEST_ROOM)
+    if len(kept) <= len(steps) + 1:
+        kept = steps if len(steps) <= _DIGEST_ROOM else listing
+    return _told_apart(kept, identifier)
+
+
+def name_cut_inside_a_word(above: str, listing: str, name: str, identifier: str) -> str:
+    """What releases before ADR 0068 named the same resource, ``above`` being
+    what they showed the resource it is under as: the text cut where the
+    digest begins, whatever stood there. Only to find the component such a
+    release pushed and rename it in place; nothing is written with it."""
+    whole = f"{above}/{listing}/{name}"
+    if len(whole) <= MAX_QUALIFIED_NAME_LENGTH:
+        return whole
+    return _told_apart(whole[:_DIGEST_ROOM], identifier)
 
 
 def listed_types(rules: MessagingRules) -> Set[str]:

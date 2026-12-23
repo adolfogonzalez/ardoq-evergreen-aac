@@ -1061,7 +1061,10 @@ class TestTheAzureReader(ConfigSandbox):
         _, read, _ = read_azure(listings)
         _, again, _ = read_azure(listings)
         names = [record["name"] for record in read.records]
-        self.assertEqual(max(len(name) for name in names), MAX_QUALIFIED_NAME_LENGTH)
+        self.assertLessEqual(max(len(name) for name in names), MAX_QUALIFIED_NAME_LENGTH)
+        # A name of one word keeps the steps above it that fit (ADR 0068).
+        self.assertEqual(len([name for name in names if name.startswith("ns-hubs/eventhubs [")]), 3)
+        self.assertEqual(len([name for name in names if "]/consumergroups [" in name]), 2)
         # Two that are cut at the same place are still two, and the same on every run.
         self.assertEqual(len(set(names)), len(names))
         self.assertEqual(names, [record["name"] for record in again.records])

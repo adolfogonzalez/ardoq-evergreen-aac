@@ -348,12 +348,21 @@ class MessagingRules:
 
 
 def resource_name(rule: KindRule, document: Mapping[str, Any]) -> str:
-    """The name ``document`` gives a resource of ``rule``, or nothing where the
-    rule names no property for it or the document holds none."""
+    """The name ``document`` gives a resource of ``rule``, cut between two
+    words (ADR 0068), or nothing where the rule names no property for it, the
+    document holds none or its one word is longer than the bound: the caller
+    then names the resource as it names any other."""
     if not rule.name_path:
         return ""
     found = walk(document, rule.name_path)
-    return bounded(found, MAX_TEXT_CHARS)
+    return words_within(found.strip(), MAX_TEXT_CHARS) if isinstance(found, str) else ""
+
+
+def name_cut_inside_a_word(rule: KindRule, document: Mapping[str, Any]) -> str:
+    """The name releases before ADR 0068 read for a resource of ``rule``: cut
+    at the bound, whatever stood there. Only to find the component such a
+    release pushed and rename it in place; nothing is written with it."""
+    return bounded(walk(document, rule.name_path), MAX_TEXT_CHARS) if rule.name_path else ""
 
 
 def kept_properties(rule: KindRule, properties: Mapping[str, Any]) -> Dict[str, Any]:

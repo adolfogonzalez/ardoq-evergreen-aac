@@ -35,6 +35,7 @@ from ardoq_sync.messaging.aws_types import (
 )
 from ardoq_sync.messaging.rules import default_rules as messaging_rules
 from ardoq_sync.messaging.rules import kept_properties as messaging_kept
+from ardoq_sync.messaging.rules import name_cut_inside_a_word as messaging_name_before
 from ardoq_sync.messaging.rules import resource_name as messaging_name
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.security_findings import readers as findings_readers
@@ -845,8 +846,12 @@ class AWSConnector(CloudEstateReads, CapabilityReads, FindingsReader):
             by_region.setdefault(str(resource.get(REGION_KEY) or primary), []).append(resource)
         placement = self.placement_on()
         nodes: List[ResourceNode] = []
+        # By node ID, the name a release that cut inside a word gave a
+        # messaging resource whose name differs now (ADR 0068).
+        former: Dict[str, str] = {}
         for region, resources in by_region.items():
-            nodes.extend(self._region_tree(region, resources, placement))
+            nodes.extend(self._region_tree(region, resources, placement, former))
+        self._state_more_former_names(former)
         self.own_network_references()
         # Every region's hub is asked; one without a hub leaves the read partial
         # (ADR 0048, second note).
@@ -864,9 +869,10 @@ class AWSConnector(CloudEstateReads, CapabilityReads, FindingsReader):
         )
 
     def _region_tree(
-        self, region: str, data: List[Dict[str, Any]], placement: bool
+        self, region: str, data: List[Dict[str, Any]], placement: bool, former: Dict[str, str]
     ) -> List[ResourceNode]:
-        """One region's tree, under its own root ``aws-<region>``."""
+        """One region's tree, under its own root ``aws-<region>``. ``former`` is
+        given the former name of each node whose name is cut otherwise now."""
         root_id = f"aws-{region}"
         library = self.capability_library()
         nodes: List[ResourceNode] = [
@@ -958,7 +964,7 @@ class AWSConnector(CloudEstateReads, CapabilityReads, FindingsReader):
             capabilities = library.observe(self.source_name, rtype, props)
             if capabilities is not None:
                 extra[CAPABILITIES_FIELD] = capabilities
-            named = ""
+            named = named_before = ""
             if messaging is not None:
                 # Read here, before the nested properties are dropped (ADR 0062).
                 kind = messaging.kind(self.source_name, rtype)
@@ -969,6 +975,7 @@ class AWSConnector(CloudEstateReads, CapabilityReads, FindingsReader):
                     extra.update(messaging.facts(kind, None if unread else props))
                     extra["properties"] = messaging_kept(kind, extra["properties"])
                     named = messaging_name(kind, props)
+                    named_before = messaging_name_before(kind, props)
             if resource.get("TypeName") in MANAGED_KUBERNETES_TYPES:
                 held = aws_control_plane(props)
                 if held:
@@ -1003,10 +1010,14 @@ class AWSConnector(CloudEstateReads, CapabilityReads, FindingsReader):
                     identifier,
                     props.get("Arn"),
                 )
+            node_id = f"{root_id}#{rtype}#{identifier}"
+            shown = named or self._display_name(props, identifier)
+            if named_before and named_before != shown:
+                former[node_id] = named_before
             nodes.append(
                 ResourceNode(
-                    id=f"{root_id}#{rtype}#{identifier}",
-                    name=named or self._display_name(props, identifier),
+                    id=node_id,
+                    name=shown,
                     depth=DEPTH_RESOURCE,
                     source=self.source_name,
                     parent_id=seen_types[rtype],

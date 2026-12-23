@@ -133,6 +133,9 @@ class AzureConnector(CloudEstateReads, CapabilityReads, FindingsReader):
         # The messaging kinds the last read could not list (ADR 0062), which
         # the tree names unread beside what the network model cut.
         self._messaging_unread: FrozenSet[str] = frozenset()
+        # By the ID of a resource inside a namespace, the name a release that
+        # cut inside a word gave it (ADR 0068), until a tree says it by node.
+        self._messaging_names_before: Dict[str, str] = {}
 
     def close(self) -> None:
         first_error: Optional[BaseException] = None
@@ -188,6 +191,7 @@ class AzureConnector(CloudEstateReads, CapabilityReads, FindingsReader):
         results: List[Dict[str, Any]] = []
         self._subnets, self._subnets_spent = {}, False
         self._messaging_unread = frozenset()
+        self._messaging_names_before = {}
         skip_token: Optional[str] = None
         placement = self.placement_on()
         exposure = self.exposure_on()
@@ -293,6 +297,7 @@ class AzureConnector(CloudEstateReads, CapabilityReads, FindingsReader):
         # A kind that was not listed is not gone: its components are kept.
         self._messaging_unread = frozenset(read.unread_types)
         self._state(unread_resource_types=self._messaging_unread)
+        self._messaging_names_before = read.former_names
         self._log.info("Messaging: %d resources inside Azure namespaces.", len(read.records))
         return read.records
 
@@ -429,6 +434,7 @@ class AzureConnector(CloudEstateReads, CapabilityReads, FindingsReader):
         nameless: Set[str] = set()
         typeless = 0
 
+        former: Dict[str, str] = {}
         for resource in data:
             resource_id = resource.get("id")
             if not isinstance(resource_id, str) or not resource_id:
@@ -468,6 +474,10 @@ class AzureConnector(CloudEstateReads, CapabilityReads, FindingsReader):
                 self._with_subnets(resource_id, resource.get(cloud_network.LEAVES)),
                 resource_id,
             )
+            if resource_id in self._messaging_names_before:
+                former[f"{sub_id}#{location}#{resource_digest}"] = self._messaging_names_before[
+                    resource_id
+                ]
             nodes.append(
                 ResourceNode(
                     id=f"{sub_id}#{location}#{resource_digest}",
@@ -508,6 +518,7 @@ class AzureConnector(CloudEstateReads, CapabilityReads, FindingsReader):
         # What a resource of no type was cannot be told: the tree stage holds
         # every type the source holds, in this tree, Ardoq or Bronze.
         self._state(untyped_resources=typeless)
+        self._state_more_former_names(former)
         if self._subnets:
             # Each network's subnets are nodes of the tree now: the read lets them go.
             self._subnets, self._subnets_spent = {}, True

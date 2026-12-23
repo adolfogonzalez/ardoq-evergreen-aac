@@ -265,3 +265,53 @@ between words, and the component is renamed in place.
   and deleted nothing.
 
 The first two rows of "Still to do" are done.
+
+## Note, 2026-12-22: messaging resources
+
+Two messaging names are now cut between words, and their components renamed
+in place.
+
+| Name | Limit | Where no word ends within the limit |
+|---|---|---|
+| The name an AWS document gives a resource | 256 | No name: the resource is named as any other AWS resource, by the first name property of its document, else its identifier, whole |
+| What an Azure namespace holds, `<above>/<listing>/<name>`, ended with a digest of the resource's ID when it is long | 250 | `<above>/<listing>` and the digest; the listing and the digest where that does not fit |
+
+- **No ID changes.** An AWS node ID is made of the region, the type and the
+  document's identifier. An Azure node ID is made of a digest of the resource
+  ID, which is built from the name as the source gave it, uncut.
+- **Azure allows no space in these names**, so a long one is one word. The
+  steps above it are kept whole instead of half of it; the digest of its ID,
+  the same as before, still tells two resources apart.
+- **What is under a renamed resource is renamed too**, because it is named
+  after it. Its former name is built on the former name above it, so each is
+  the name the earlier release pushed.
+- **A field of another node that names the resource says its new name.** It
+  is a copy; no key is made of it.
+- **The canonical match by type and name follows the name as displayed**, as
+  decided above for every source. A name that ends with a digest of one
+  resource's ID is shared with no other record. An AWS key changes only for
+  a name longer than 256 characters that was cut inside a word; a record
+  matched to another only through that former name leaves the entity on the
+  next canonical run, as described above. No SQL changes.
+- **Before upgrading**, count the AWS records this could touch with the
+  query of "The match by name" above, reading
+  `02_silver_cleansed`.`aws_clean` in place of `servicenow_clean` and
+  `length(c.natural_name) >= 256` in place of 512. Zero means no entity
+  changes. Azure needs no count: a name that was cut ends with a digest of
+  its own resource's ID before and after, so it matched no other record's.
+  The query was not run against a warehouse.
+- **A finding on a renamed messaging resource is renamed with it.** It was
+  pushed as `<title> on <the resource's former name>`; the connector hands
+  the findings the former names of the read, so it is found under that name.
+- **In a masked environment** a name kept as text and longer than 250
+  characters is shown as a pseudonym. An AWS name cut at 256 was one; cut to
+  250 characters or fewer it is shown as its words, each value in it replaced
+  whole. The part of a value the old cut left was readable in a real-name
+  environment and in the fields that repeat the name.
+- **The former name is written out where it is read**, not asked of the
+  function that ends a name with a digest: that function may come to cut
+  otherwise, and a former name must stay what was pushed.
+- A GCP or an OCI messaging resource is named by the cloud's own reader and
+  was never cut here.
+
+The row "A messaging resource's name" of "Still to do" is done.

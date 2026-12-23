@@ -249,8 +249,10 @@ class EachReaderKeepsItsOwnBoundTest(unittest.TestCase):
         "a cloud network": (cloud_network._text, cloud_network.MAX_TEXT, False),
         "a data stamp": (data_stamps._text, data_stamps.MAX_TEXT_LENGTH, False),
         "an ARN": (aws_iam_identity.arn_of, identity_values.MAX_IDENTIFIER_LENGTH, False),
-        "a messaging resource's name": (
-            lambda value: messaging_rules.resource_name(
+        # Its name is cut between words now (ADR 0068); this is the reader of
+        # what earlier releases named it.
+        "a messaging resource's name as it was": (
+            lambda value: messaging_rules.name_cut_inside_a_word(
                 cast(Any, SimpleNamespace(name_path="name")), {"name": value}
             ),
             messaging_rules.MAX_TEXT_CHARS,
