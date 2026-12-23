@@ -193,12 +193,12 @@ from ardoq_sync.canonical.statements import (
     quoted,
     validated_location,
 )
+from ardoq_sync.catalog_identity import IDENTITY_KEYS, catalog_content_hash
 from ardoq_sync.models import REGION_KEYS, C4Level
+from ardoq_sync.read_surface import MAX_FIELD_LENGTH, MAX_PAYLOAD_BYTES
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
 from ardoq_sync.store.volume_files import OVERSIZE_FIELD
-from ardoq_sync.sync.lifecycle import IDENTITY_KEYS, catalog_content_hash
-from ardoq_sync.sync.unity_catalog import MAX_FIELD_LENGTH, MAX_PAYLOAD_BYTES
 from ardoq_sync.utils.exceptions import IntegrationError, ValidationError
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.logging import AuditLogger
@@ -207,6 +207,7 @@ from ardoq_sync.utils.security import (
     redact_sensitive_fields,
     sanitize_for_log,
 )
+from ardoq_sync.utils.text import LATIN_CONTROLS
 from ardoq_sync.utils.timeutils import utc_now
 
 logger = logging.getLogger(__name__)
@@ -244,7 +245,6 @@ EXTRA_FIELDS_KEY = "extra_fields"
 _C4_LEVELS = frozenset(level.value for level in C4Level)
 # sync/unity_catalog.py new_run_id: the UTC start time first, so IDs sort by time.
 _RUN_ID = re.compile(r"^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}$")
-_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _WHITESPACE = re.compile(r"\s+")
 
 
@@ -480,7 +480,7 @@ def prepare_batch(
                 quarantine(record_id, PAYLOAD_TOO_LARGE, detail, raw, truncated)
             elif record_id is None:
                 quarantine(None, MISSING_IDENTITY, "no ID or name", raw, truncated)
-            elif len(record_id) > MAX_FIELD_LENGTH or _CONTROL_CHARACTERS.search(record_id):
+            elif len(record_id) > MAX_FIELD_LENGTH or LATIN_CONTROLS.search(record_id):
                 quarantine(
                     record_id,
                     INVALID_RECORD_ID,

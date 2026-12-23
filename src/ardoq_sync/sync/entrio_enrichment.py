@@ -128,12 +128,12 @@ from ardoq_sync.sync.name_corrections import (
     verdicts,
 )
 from ardoq_sync.utils.exceptions import ConfigurationError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.feature_flags import FeatureFlags
+from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_CLEANSING,
     FF_FEATURE_ENTRIO_NAME_NORMALISATION,
     FF_FEATURE_ENTRIO_VENDOR_PROFILE,
     FF_FEATURE_SERVICENOW_NAME_WRITE_BACK,
-    FeatureFlags,
 )
 from ardoq_sync.utils.json_types import is_json_object
 from ardoq_sync.utils.logging import AuditLogger

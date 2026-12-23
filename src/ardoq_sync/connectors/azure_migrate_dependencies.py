@@ -70,6 +70,7 @@ from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.numbers import ascii_int, is_ascii_digits
 from ardoq_sync.utils.security import sanitize_for_log, send_repeated, validate_url
+from ardoq_sync.utils.text import bounded, one_line
 
 logger = logging.getLogger(__name__)
 
@@ -127,7 +128,6 @@ _OPERATION_ID = re.compile(
     r"/operationsstatus/[-\w][-\w.]{0,259}$",
     re.ASCII | re.IGNORECASE,
 )
-_CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 # Matched whole, with ``fullmatch``, as every pattern here is.
 _PORT = re.compile(r"\d{1,5}", re.ASCII)
 _FAILED_STATES = frozenset({"failed", "canceled", "cancelled"})
@@ -200,9 +200,7 @@ def _kept(kept: Set[str], more: Set[str]) -> Set[str]:
 
 def _clean(value: object, limit: int) -> str:
     """``value`` as one bounded line of text from the file, or nothing."""
-    if not isinstance(value, str):
-        return ""
-    return _CONTROL.sub(" ", value).strip()[:limit]
+    return bounded(one_line(value), limit)
 
 
 def _address(value: object) -> str:

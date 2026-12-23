@@ -27,6 +27,7 @@ from ardoq_sync.default_registries import (
     UNSETTLED_POSTURE_FIELDS,
 )
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.field_model import WorkspaceFields
 from ardoq_sync.models import (
     CRITICALITY_KEYS,
     OWNER_EMAIL_KEYS,
@@ -35,17 +36,16 @@ from ardoq_sync.models import (
     pattern_node_id,
 )
 from ardoq_sync.setting_parsers import ReferenceType
-from ardoq_sync.sync.field_model import WorkspaceFields
 from ardoq_sync.sync.node_quality import NodeQuality, node_quality
 from ardoq_sync.sync.tree_references import (
     OWNED_REFERENCE_SETTINGS,
     owned_description,
     owned_types,
 )
-from ardoq_sync.utils.bounded_lists import words_within
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.numbers import ascii_int
 from ardoq_sync.utils.security import redact_sensitive_fields, sanitize_for_log
+from ardoq_sync.utils.text import words_within
 
 MAX_BATCH_ID_LENGTH = 128
 _BATCH_ID_DIGEST_HEX = 12

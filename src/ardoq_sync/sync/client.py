@@ -20,6 +20,7 @@ import requests
 
 from ardoq_sync.config import Config
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.field_model import WorkspaceFields, workspace_fields
 from ardoq_sync.models import ResourceNode, qualify_duplicate_names
 from ardoq_sync.security_findings.catalog import FINDING_TYPE, findings_owner
 from ardoq_sync.setting_parsers import ReferenceType
@@ -38,7 +39,6 @@ from ardoq_sync.sync.batch_ops import (
 from ardoq_sync.sync.batch_ops import DEFAULT_BATCH_SIZE as DEFAULT_BATCH_SIZE
 from ardoq_sync.sync.calm_identity import Rename, rename_in_place
 from ardoq_sync.sync.cut_name_rename import rename_cut_names_in_place
-from ardoq_sync.sync.field_model import WorkspaceFields, workspace_fields
 from ardoq_sync.sync.identity_rename import rename_identities_in_place
 from ardoq_sync.sync.link_sets import (
     CrossWorkspaceLink,
@@ -182,6 +182,26 @@ class ArdoqTarget(Protocol):
         nodes: Sequence[ResourceNode],
         components: Optional[Sequence[Dict[str, Any]]] = None,
     ) -> List[Rename]: ...
+
+    def held_as_modelled(
+        self, workspace_id: str, nodes: Sequence[ResourceNode]
+    ) -> List[Dict[str, Any]]: ...
+
+    def stored_forms(
+        self, names: Sequence[str], workspace_id: Optional[str] = None
+    ) -> Mapping[str, Collection[str]]: ...
+
+    def mark_unread_components(
+        self, workspace_id: str, names: Sequence[str], source: str, lines: Mapping[str, str]
+    ) -> int: ...
+
+    def reconcile_carried_orphans(
+        self,
+        workspace_id: str,
+        keep_names: Collection[str],
+        sources: Sequence[str],
+        dependants: Sequence[str] = (),
+    ) -> None: ...
 
 
 def _segment(value: object, what: str) -> str:
@@ -1013,6 +1033,30 @@ class ArdoqClient:
             if component.get("_id") and str(component["_id"]) in asked - matched_ids
         }
         return {name: [self.host] for name in sorted(left)}
+
+    def held_as_modelled(
+        self, workspace_id: str, nodes: Sequence[ResourceNode]
+    ) -> List[Dict[str, Any]]:
+        """What a run compares its model with. One environment that holds the
+        names themselves holds each component under the name ``nodes`` give
+        it, so this is what it holds."""
+        return self.fetch_components(workspace_id)
+
+    def stored_forms(
+        self, names: Sequence[str], workspace_id: Optional[str] = None
+    ) -> Dict[str, Set[str]]:
+        """By each of ``names``, every name this environment may hold it under:
+        itself, as it holds no pseudonym."""
+        return {name: {name} for name in names}
+
+    def reconcile_carried_orphans(
+        self,
+        workspace_id: str,
+        keep_names: Collection[str],
+        sources: Sequence[str],
+        dependants: Sequence[str] = (),
+    ) -> None:
+        """One environment has no other that missed a delete: nothing to do."""
 
     def mark_unread_components(
         self, workspace_id: str, names: Sequence[str], source: str, lines: Mapping[str, str]

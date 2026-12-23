@@ -17,13 +17,9 @@ from test_connector_servicenow import INSTANCE, FakeTableApi, field, row, sessio
 from ardoq_sync import csdm
 from ardoq_sync.connectors import servicenow_business as business
 from ardoq_sync.connectors.servicenow import ServiceNowConnector
-from ardoq_sync.connectors.servicenow_records import (
-    APPS,
-    MissingTableError,
-    names_missing_table,
-    record_node_id,
-)
+from ardoq_sync.connectors.servicenow_records import APPS, MissingTableError, names_missing_table
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.servicenow_vocabulary import record_node_id
 from ardoq_sync.setting_parsers import (
     SERVICENOW_BUSINESS_COLUMNS,
     ServiceNowBusinessTables,
@@ -32,7 +28,7 @@ from ardoq_sync.setting_parsers import (
 )
 from ardoq_sync.settings_sources import EnvironmentSettings
 from ardoq_sync.utils.exceptions import APIError, IntegrationError
-from ardoq_sync.utils.feature_flags import FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE
+from ardoq_sync.utils.flag_keys import FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE
 
 CAPABILITY = "cmdb_ci_business_capability"
 STREAM = "u_cmdb_ci_value_stream"

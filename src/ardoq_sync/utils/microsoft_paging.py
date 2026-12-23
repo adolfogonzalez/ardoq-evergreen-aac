@@ -1,5 +1,9 @@
-"""Read-only, paged listings of Microsoft Graph and Azure Resource Manager for the
-Entra ID source (ADR 0047).
+"""Read-only, paged listings of Microsoft Graph and Azure Resource Manager
+(ADR 0047).
+
+The Entra ID, Azure, Azure Migrate and VMware connectors and the reader of
+Azure messaging all page through Microsoft listings with it; it belongs to none
+of them, and imports nothing of the package but its utilities.
 
 A Microsoft listing names its next page by a whole URL (``@odata.nextLink``, or
 ``nextLink`` on Resource Manager). The reader follows it only on the host it was

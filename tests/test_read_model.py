@@ -15,21 +15,24 @@ from _testsupport import ConfigSandbox, FakeFlags, as_mock
 
 from ardoq_sync.config import Config
 from ardoq_sync.masking.views import ViewMasking
-from ardoq_sync.store.databricks import MAX_PUBLISHED_EVIDENCE_BYTES, DatabricksStore
-from ardoq_sync.store.evidence import build_envelope
-from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
-from ardoq_sync.sync import read_model
-from ardoq_sync.sync.evidence_views import EVIDENCE_VIEWS
-from ardoq_sync.sync.multi_client import EnvironmentStatus
-from ardoq_sync.sync.read_model import (
-    BACKUP_DELETE_BATCH,
+from ardoq_sync.read_surface import (
     TABLE_BACKUPS,
     TABLE_ENABLED_SOURCES,
     TABLE_ENVIRONMENTS,
     TABLE_EVIDENCE,
     TABLE_RUN_RESULTS,
-    TABLE_SCORECARD_FINDINGS,
-    TABLE_SCORECARDS,
+)
+from ardoq_sync.store import read_model_tables
+from ardoq_sync.store.databricks import DatabricksStore
+from ardoq_sync.store.evidence import build_envelope
+from ardoq_sync.store.evidence_views import EVIDENCE_VIEWS
+from ardoq_sync.store.kept_files import MAX_PUBLISHED_EVIDENCE_BYTES
+from ardoq_sync.store.read_model_tables import TABLE_SCORECARD_FINDINGS, TABLE_SCORECARDS
+from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
+from ardoq_sync.sync import read_model
+from ardoq_sync.sync.multi_client import EnvironmentStatus
+from ardoq_sync.sync.read_model import (
+    BACKUP_DELETE_BATCH,
     ReadModelPublisher,
     build_read_model_publisher,
 )
@@ -172,7 +175,9 @@ class TestReadModelPublisher(unittest.TestCase):
             for s, p in self.warehouse.statements
             if s.startswith("ALTER TABLE IDENTIFIER(:table) ADD COLUMNS")
         ]
-        self.assertEqual(len(alters), len(read_model.TABLES) - len(read_model.SCORECARD_TABLES))
+        self.assertEqual(
+            len(alters), len(read_model_tables.TABLES) - len(read_model_tables.SCORECARD_TABLES)
+        )
         merge_sql = next(s for s, p in self.merges() if p["table"].endswith(TABLE_ENABLED_SOURCES))
         self.assertNotIn("INSERT *", merge_sql)
         self.assertIn(
@@ -741,10 +746,10 @@ class TestEvidenceFiles(unittest.TestCase):
         self.assertEqual(MAX_PUBLISHED_EVIDENCE_BYTES, 16 * 1024 * 1024)
         path = self.store.write_evidence("drift", "ArchitectureAsCode", {"a": 1})
         size = os.path.getsize(path)
-        with patch("ardoq_sync.store.databricks.MAX_PUBLISHED_EVIDENCE_BYTES", size):
+        with patch("ardoq_sync.store.kept_files.MAX_PUBLISHED_EVIDENCE_BYTES", size):
             self.assertEqual(len(self.store.read_evidence(path).encode("utf-8")), size)
         with (
-            patch("ardoq_sync.store.databricks.MAX_PUBLISHED_EVIDENCE_BYTES", size - 1),
+            patch("ardoq_sync.store.kept_files.MAX_PUBLISHED_EVIDENCE_BYTES", size - 1),
             self.assertRaises(IntegrationError),
         ):
             self.store.read_evidence(path)
@@ -752,7 +757,7 @@ class TestEvidenceFiles(unittest.TestCase):
     def test_refuses_oversized_or_outside_files(self):
         path = self.store.write_evidence("drift", "ArchitectureAsCode", {"a": 1})
         with (
-            patch("ardoq_sync.store.databricks.MAX_PUBLISHED_EVIDENCE_BYTES", 10),
+            patch("ardoq_sync.store.kept_files.MAX_PUBLISHED_EVIDENCE_BYTES", 10),
             self.assertRaises(IntegrationError),
         ):
             self.store.read_evidence(path)

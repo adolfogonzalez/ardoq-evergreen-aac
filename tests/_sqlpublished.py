@@ -82,10 +82,12 @@ from ardoq_sync.entrio.portfolio import PortfolioRow
 from ardoq_sync.masking.pseudonyms import Pseudonymizer
 from ardoq_sync.masking.views import ViewMasking
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.read_surface import TABLE_EVIDENCE
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.security_findings.attach import with_findings
 from ardoq_sync.store.evidence import build_envelope
 from ardoq_sync.store.masking_record import TABLE_MASKING_RECORD, MaskingRecord, MaskingSetting
+from ardoq_sync.store.read_model_tables import table_columns
 from ardoq_sync.store.uc_semantics import (
     KEYS_PROPERTY_READ,
     Relation,
@@ -94,7 +96,7 @@ from ardoq_sync.store.uc_semantics import (
 )
 from ardoq_sync.sync.entrio_enrichment import EntrioEnrichment
 from ardoq_sync.sync.multi_client import EnvironmentStatus
-from ardoq_sync.sync.read_model import TABLE_EVIDENCE, ReadModelPublisher, table_columns
+from ardoq_sync.sync.read_model import ReadModelPublisher
 from ardoq_sync.sync.rotation_posture import RotationPosture
 from ardoq_sync.sync.unity_catalog import UnityCatalogPublisher
 

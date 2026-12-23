@@ -28,7 +28,7 @@ from ardoq_sync.sync.link_steps import LINK_STEPS_BY_NAME, link_reconciler, reco
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.sync.node_quality import SourceQuality
 from ardoq_sync.sync.threat_engine import ThreatMatch
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_ARCHITECTURE_REPOSITORY_LINKS,
     FF_FEATURE_THREAT_ENGINE_LINKS,
 )
@@ -159,24 +159,24 @@ class TestRepositoryLinks(ConfigSandbox):
             [self.architecture, self.github],
             FakeFlags(**{FF_FEATURE_ARCHITECTURE_REPOSITORY_LINKS: True}),
         )
-        as_mock(mgr.ardoq.reconcile_cross_workspace_links).return_value = LinkReconciliation(
+        as_mock(mgr.state.ardoq.reconcile_cross_workspace_links).return_value = LinkReconciliation(
             unresolved=["Orders -> orders-api (no component in Ardoq)"]
         )
         mgr.state.node_quality = {"AWS": SourceQuality("AWS")}
         with self.assertLogs("test.SyncManager", "WARNING"):
             reconcile_links([LINK_STEPS_BY_NAME["repository"]], mgr.trees.run)
         mgr.handoff.record_data_quality_evidence()
-        content = as_mock(mgr.store.write_evidence).call_args.args[2]
+        content = as_mock(mgr.state.store.write_evidence).call_args.args[2]
         self.assertEqual(content["unresolvedLinks"], 1)
 
     def test_the_manager_delegates_with_its_own_logger_and_current_connectors(self):
         mgr = bare_manager([], FakeFlags(**{FF_FEATURE_ARCHITECTURE_REPOSITORY_LINKS: True}))
         reconcile_links([LINK_STEPS_BY_NAME["repository"]], mgr.trees.run)
-        as_mock(mgr.ardoq.reconcile_cross_workspace_links).assert_not_called()
-        mgr.connectors.extend([self.architecture, self.github])
+        as_mock(mgr.state.ardoq.reconcile_cross_workspace_links).assert_not_called()
+        mgr.state.connectors.extend([self.architecture, self.github])
         with self.assertLogs("test.SyncManager", "WARNING"):
             reconcile_links([LINK_STEPS_BY_NAME["repository"]], mgr.trees.run)
-        as_mock(mgr.ardoq.reconcile_cross_workspace_links).assert_called_once()
+        as_mock(mgr.state.ardoq.reconcile_cross_workspace_links).assert_called_once()
 
 
 class TestThreatLinkPlans(ConfigSandbox):

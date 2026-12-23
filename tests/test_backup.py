@@ -5,8 +5,8 @@ from unittest.mock import MagicMock
 
 from _testsupport import backup_path, component, reference, same_workspace
 
+from ardoq_sync.field_model import WorkspaceFields
 from ardoq_sync.sync.backup import BackupManager
-from ardoq_sync.sync.field_model import WorkspaceFields
 from ardoq_sync.sync.restore_reconcile import index_by_id
 from ardoq_sync.utils.exceptions import APIError, IntegrationError
 from ardoq_sync.utils.json_types import EMPTY_OBJECT
@@ -640,8 +640,8 @@ class TestDescribeBackups(BackupTestCase):
         self.assertEqual(on_disk, {"ws1_backup_full_20261101T000000Z"})
 
     def test_live_secrets_inside_arrays_and_after_id_remapping_survive_restore(self):
+        from ardoq_sync.field_model import WorkspaceFields
         from ardoq_sync.sync.backup import with_live_secrets
-        from ardoq_sync.sync.field_model import WorkspaceFields
         from ardoq_sync.utils.security import REDACTED
 
         wanted = {

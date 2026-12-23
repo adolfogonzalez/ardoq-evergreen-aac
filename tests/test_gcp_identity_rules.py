@@ -82,7 +82,7 @@ from ardoq_sync.sync.gcp_identity_links import (
     stamp_runner_links,
 )
 from ardoq_sync.sync.mapper import ArdoqModelMapper
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_GCP_IDENTITY,
     FF_FEATURE_GCP_IDENTITY_ACTIVITY,
     FF_FEATURE_IDENTITY_HIDE_NAMES,

@@ -42,6 +42,7 @@ from ardoq_sync.connectors.kubernetes_clusters import parse_clusters
 from ardoq_sync.connectors.kubernetes_openshift import API_GROUPS, CLUSTER_VERSIONS
 from ardoq_sync.default_registries import DEFAULT_TYPE_REGISTRY
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.field_model import WorkspaceFields
 from ardoq_sync.models import ResourceNode, qualify_duplicate_names
 from ardoq_sync.openshift_attributes import (
     CLUSTER_MANAGER_RECORD_LEAF,
@@ -62,7 +63,6 @@ from ardoq_sync.openshift_attributes import (
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.sync.aligner import ModelAligner
 from ardoq_sync.sync.client import ArdoqClient, owner_of, resource_type_of
-from ardoq_sync.sync.field_model import WorkspaceFields
 from ardoq_sync.sync.gated_defaults import ardoq_settings
 from ardoq_sync.sync.identity_rename import plan_identity_renames
 from ardoq_sync.sync.kubernetes_links import CloudInventory
@@ -71,7 +71,7 @@ from ardoq_sync.sync.openshift_links import stamp_managed_service
 from ardoq_sync.sync.runtime_resources import RuntimeResourceIndex
 from ardoq_sync.sync.unread_kinds import kinds_of, not_read_line
 from ardoq_sync.utils.exceptions import ConfigurationError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_KUBERNETES,
     FF_FEATURE_KUBERNETES_OPENSHIFT,
     FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER,

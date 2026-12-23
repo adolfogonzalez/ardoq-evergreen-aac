@@ -39,6 +39,7 @@ from ardoq_sync.utils.exceptions import (
 )
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.numbers import ascii_digits_exceed, ascii_int
+from ardoq_sync.utils.text import LINE_CONTROLS
 
 logger = logging.getLogger(__name__)
 
@@ -168,9 +169,6 @@ MAX_REDACTION_DEPTH: int = 32
 # is not idempotent again cannot apply it twice.
 UNPROCESSED_STATUSES: FrozenSet[int] = frozenset({429, 503})
 
-# C0 and C1 controls and the Unicode line and paragraph separators: each can start a
-# forged line in a log viewer.
-_CONTROL_CHARS = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 _SAFE_ID = re.compile(r"^[a-zA-Z0-9_\-:.]+$")
 # Control-plane API job IDs: "job_" and a UUID4's 32 hex digits.
 JOB_ID_PATTERN = r"^job_[0-9a-f]{32}$"
@@ -204,7 +202,7 @@ def mask_sensitive_value(value: str, show_last: int = MAX_MASK_REVEAL) -> str:
 
 def sanitize_for_log(value: Any, max_len: int = 200) -> str:
     """Produces a safe string for log interpolation (strips control chars, caps length)."""
-    s = _CONTROL_CHARS.sub("", str(value))
+    s = LINE_CONTROLS.sub("", str(value))
     if len(s) > max_len:
         return s[:max_len] + " [TRUNCATED]"
     return s
@@ -227,7 +225,7 @@ def sanitize_dict_strings(
     if is_json_array(data):
         return [sanitize_dict_strings(item, max_str_len, _depth + 1, _max_depth) for item in data]
     if isinstance(data, str):
-        return _CONTROL_CHARS.sub("", data)[:max_str_len]
+        return LINE_CONTROLS.sub("", data)[:max_str_len]
     return data
 
 
@@ -397,7 +395,7 @@ def normalize_ascii_hostname(hostname: Optional[str], context: str) -> str:
         any(dot in hostname for dot in _UNICODE_DOTS)
         or "\\" in hostname
         or "%" in hostname
-        or _CONTROL_CHARS.search(hostname)
+        or LINE_CONTROLS.search(hostname)
         or any(ch.isspace() for ch in hostname)
     ):
         raise ConfigurationError(f"Invalid {context}: Malformed host.")
@@ -494,7 +492,7 @@ def is_same_host(base_url: str, url: object) -> bool:
     exact path a link must have pins that too."""
     if not isinstance(url, str) or not url or len(url) > MAX_URL_LENGTH:
         return False
-    if "\\" in url or _CONTROL_CHARS.search(url) or any(ch.isspace() for ch in url):
+    if "\\" in url or LINE_CONTROLS.search(url) or any(ch.isspace() for ch in url):
         return False
     try:
         target, base = urlparse(url), urlparse(base_url)
@@ -546,7 +544,7 @@ def validate_url(url: str, context: str = "URL", allow_query: bool = True) -> st
     if len(url) > MAX_URL_LENGTH:
         raise ConfigurationError(f"Invalid {context}: URL exceeds maximum length.")
 
-    if "\\" in url or _CONTROL_CHARS.search(url) or any(ch.isspace() for ch in url):
+    if "\\" in url or LINE_CONTROLS.search(url) or any(ch.isspace() for ch in url):
         raise ConfigurationError(f"Invalid {context}: Malformed URL.")
 
     try:

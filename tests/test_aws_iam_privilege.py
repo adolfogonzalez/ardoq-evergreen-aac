@@ -50,7 +50,7 @@ from ardoq_sync.connectors.aws import AWSConnector
 from ardoq_sync.identity_attributes import PRODUCT_IDENTITY
 from ardoq_sync.sync.aws_iam_links import stamp_role_resources
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_AWS_IAM
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_AWS_IAM
 
 ADA = identity.Holder(arn("user/ada"), "ada", unique_id("AIDA", "ada"))
 A_ROLE = identity.Holder(arn("role/pay-api"))

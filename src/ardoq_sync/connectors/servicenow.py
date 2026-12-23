@@ -70,7 +70,6 @@ from ardoq_sync.connectors.servicenow_records import (
     PLACEMENT_RELATIONSHIP_TYPES,
     PRODUCTS,
     RELATIONSHIP_FIELDS,
-    RELATIONSHIP_TYPES,
     TECH_PRODUCT_FIELDS,
     MissingTableError,
     business_app_fields,
@@ -84,7 +83,6 @@ from ardoq_sync.connectors.servicenow_records import (
     key_value_tags,
     names_missing_table,
     product_technologies,
-    record_node_id,
     relationship,
     tech_product_fields,
     value_of,
@@ -100,10 +98,11 @@ from ardoq_sync.csdm import (
 )
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.servicenow_vocabulary import RELATIONSHIP_TYPES, record_node_id
 from ardoq_sync.setting_parsers import ServiceNowTables
 from ardoq_sync.utils.dog_tag import DOG_TAG_APM_FIELD, DOG_TAG_SOURCE_KEYS, DOG_TAG_TRMP_FIELD
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_SERVICENOW,
     FF_FEATURE_CMDB_FIRST,
     FF_FEATURE_ENTRIO_NAME_NORMALISATION,

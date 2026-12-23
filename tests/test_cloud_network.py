@@ -48,7 +48,7 @@ from ardoq_sync.sync.ardoq_readiness import PRODUCT_FLAGS, REFERENCE_TYPE_SETTIN
 from ardoq_sync.sync.gated_defaults import GATED_DEFAULTS, ardoq_settings
 from ardoq_sync.sync.mapper import ArdoqModelMapper
 from ardoq_sync.sync.tree_references import OWNED_REFERENCE_SETTINGS, is_owned, owned_types
-from ardoq_sync.utils.feature_flags import FF_FEATURE_CLOUD_NETWORK_MODEL
+from ardoq_sync.utils.flag_keys import FF_FEATURE_CLOUD_NETWORK_MODEL
 
 # An address of one host: bare, or as a range that holds only it.
 HOST_ADDRESS = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b(?!/(?:[12]?\d|3[01])\b)")

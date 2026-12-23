@@ -28,11 +28,8 @@ from ardoq_sync.config import Config
 from ardoq_sync.masking import departed
 from ardoq_sync.masking.departed import KEY_FIELD, digest_of, names_in
 from ardoq_sync.models import ResourceNode
-from ardoq_sync.store.databricks import (
-    MASKING_NAMES_FILE,
-    MASKING_NAMES_GENERATION_KEY,
-    DatabricksStore,
-)
+from ardoq_sync.store.databricks import DatabricksStore
+from ardoq_sync.store.state_file import MASKING_NAMES_FILE, MASKING_NAMES_GENERATION_KEY
 from ardoq_sync.sync import masked_departed
 from ardoq_sync.sync.client import ArdoqClient
 from ardoq_sync.sync.mapper import ArdoqModelMapper
@@ -526,19 +523,21 @@ class ManagerRuns(Runs):
         mgr = self.mgr = bare_manager(connectors, FakeFlags(**flags))
         if some_sources:
             mgr._source_filter = {ACE.lower()}  # pyright: ignore[reportPrivateUsage]
-        mgr.ardoq = self.multi(flags)
-        as_mock(mgr.store.load_state).return_value = copy.deepcopy(self.state)
+        mgr.state.ardoq = self.multi(flags)
+        as_mock(mgr.state.store.load_state).return_value = copy.deepcopy(self.state)
         if names_unread:
-            as_mock(mgr.store.load_masking_names).side_effect = IntegrationError("unreadable")
+            as_mock(mgr.state.store.load_masking_names).side_effect = IntegrationError("unreadable")
         else:
-            as_mock(mgr.store.load_masking_names).side_effect = lambda: copy.deepcopy(self.names)
+            as_mock(mgr.state.store.load_masking_names).side_effect = lambda: copy.deepcopy(
+                self.names
+            )
 
         def save(record: Dict[str, Any]) -> None:
             self.names = json.loads(json.dumps(record))
 
-        as_mock(mgr.store.save_masking_names).side_effect = save
+        as_mock(mgr.state.store.save_masking_names).side_effect = save
         if state_unsaved:
-            as_mock(mgr.store.save_state).side_effect = OSError("volume not writable")
+            as_mock(mgr.state.store.save_state).side_effect = OSError("volume not writable")
         start = len(self.servers[DEV].batch_requests)
         stopped = patch.object(
             type(mgr.trees), "reconcile_links", side_effect=RuntimeError("stopped")
@@ -552,7 +551,7 @@ class ManagerRuns(Runs):
                     mgr.run()
             else:
                 mgr.run()
-        saved = as_mock(mgr.store.save_state).call_args
+        saved = as_mock(mgr.state.store.save_state).call_args
         if saved is not None and not state_unsaved:
             self.assertNotIn(DEPARTED_STATE_KEY, saved.args[0])
             self.state = json.loads(json.dumps(saved.args[0]))
@@ -701,10 +700,10 @@ class StoreRuns(Runs):
         mgr = self.mgr = bare_manager(
             [TreeStub(nodes, name=source, workspace=WS)], FakeFlags(**(flags or {}))
         )
-        mgr.ardoq = self.unread(flags)
+        mgr.state.ardoq = self.unread(flags)
         real = self.store()
         for method in ("load_state", "save_state", "load_masking_names", "save_masking_names"):
-            as_mock(getattr(mgr.store, method)).side_effect = getattr(real, method)
+            as_mock(getattr(mgr.state.store, method)).side_effect = getattr(real, method)
         start = len(self.servers[DEV].batch_requests)
         with patch.object(departed, "today", return_value=self.day):
             if refused:

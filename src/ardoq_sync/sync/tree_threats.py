@@ -22,7 +22,7 @@ from ardoq_sync.sync.runtime_resources import (
     takes_software_inputs,
 )
 from ardoq_sync.sync.threat_engine import CLOUD_SOURCES, ThreatMatch
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_SERVICENOW,
     FF_FEATURE_SERVICENOW_SAM,
     FF_FEATURE_SERVICENOW_VR,

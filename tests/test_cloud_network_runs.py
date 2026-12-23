@@ -32,6 +32,7 @@ from unittest.mock import MagicMock, patch
 
 import requests
 import test_connector_cloud_network as fixtures
+from _catalog_doubles import doubled, scripted
 from _fake_ardoq import BASE_URL, FakeArdoq, FakeArdoqAdapter, fake_session
 from _testsupport import ConfigSandbox, FakeFlags, as_mock
 from test_manager import TreeStub, bare_manager
@@ -44,8 +45,8 @@ from ardoq_sync.config import Config
 from ardoq_sync.connectors import cloud_network_aws
 from ardoq_sync.connectors.aws import AWSConnector
 from ardoq_sync.connectors.base import SourceConnector
-from ardoq_sync.models import ResourceNode
-from ardoq_sync.store.databricks import redact_state
+from ardoq_sync.models import ResourceNode, is_found_gone
+from ardoq_sync.store.state_file import redact_state
 from ardoq_sync.sync.aligner import ORPHAN_STATE_KEY, ModelAligner
 from ardoq_sync.sync.client import ArdoqClient
 from ardoq_sync.sync.manager_tree_gaps import TREE_COPY_STATE_KEY
@@ -66,10 +67,9 @@ from ardoq_sync.sync.unread_kinds import (
     NOT_READ_SINCE_FIELD,
     UNREAD_STATE_KEY,
     copy_digest,
-    is_found_gone,
 )
 from ardoq_sync.utils.exceptions import APIError, IntegrationError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_ALIGNER_ORPHAN_DELETION,
     FF_FEATURE_CLOUD_NETWORK_MODEL,
     FF_FEATURE_ENVIRONMENT_MASKING,
@@ -204,21 +204,19 @@ class RunsTest(ConfigSandbox):
         workspace = self.workspace
         connector.get_ardoq_workspace_id = lambda: workspace  # type: ignore[method-assign]
         manager = bare_manager([connector], flags)
-        manager.ardoq = self.client  # type: ignore[assignment]
+        manager.state.ardoq = self.client  # type: ignore[assignment]
         manager.state.ardoq = self.client  # type: ignore[assignment]
         manager.state.unread_kinds = self.unread
         manager.state.orphan_marks = self.marks
         manager.state.tree_copies = self.copies
         if tripped:
-            manager.state.lifecycle = MagicMock(
-                tripped_sources=frozenset({"AWS"}), withheld_items={}
-            )
+            scripted(manager.state.lifecycle).tripped_sources = frozenset({"AWS"})
         manager.state.canonical = MagicMock()
         manager.state.audit = self.audit
         manager.handoff.keep_canonical = MagicMock()  # type: ignore[method-assign]
         self.handed = as_mock(manager.handoff.keep_canonical)
         self.memory.attach(manager)
-        store = as_mock(manager.state.store)
+        store = doubled(manager.state.store).other
         store.load_state.side_effect = lambda: copy.deepcopy(self.disk)
         store.save_state.side_effect = self.save_state
         self.audit.reset_mock()
@@ -1370,7 +1368,7 @@ class SavedDigestTest(ConfigSandbox):
         if roots:
             stub._report = replace(stub._report, unread_resource_types_by_root={"r": frozenset()})
         manager = bare_manager([stub], FakeFlags(**{FF_FEATURE_MODEL_ALIGNER: False}))
-        store = as_mock(manager.store)
+        store = doubled(manager.state.store).other
         store.load_state.side_effect = lambda: copy.deepcopy(self.disk)
         self.saves = []
 
@@ -1383,8 +1381,7 @@ class SavedDigestTest(ConfigSandbox):
         store.save_state.side_effect = save
         store.read_source_raw.return_value = None
         if tripped:
-            as_mock(manager.lifecycle).tripped_sources = frozenset({"Stub"})
-            manager.state.lifecycle = manager.lifecycle
+            scripted(manager.state.lifecycle).tripped_sources = frozenset({"Stub"})
         as_mock(manager.state.ardoq.push_model_tree).side_effect = push
         self.pushed = as_mock(manager.state.ardoq.push_model_tree)
         with patch.object(ModelAligner, "source_is_absent", return_value=True):
@@ -1396,9 +1393,9 @@ class SavedDigestTest(ConfigSandbox):
         stub = TreeStub(tree)
         stub._report = replace(stub._report, unread_resource_types_by_root={"r": frozenset()})
         manager = bare_manager([stub], FakeFlags(**{FF_FEATURE_MODEL_ALIGNER: False}))
-        manager.intel_enricher = MagicMock(providers=["GTI"])
-        as_mock(manager.intel_enricher.enrich).return_value = ([], MagicMock(errors=[]))
-        store = as_mock(manager.store)
+        manager.state.intel_enricher = MagicMock(providers=["GTI"])
+        as_mock(manager.state.intel_enricher.enrich).return_value = ([], MagicMock(errors=[]))
+        store = doubled(manager.state.store).other
         store.load_state.side_effect = lambda: copy.deepcopy(self.disk)
 
         def save(state: Mapping[str, Any]) -> None:
@@ -1407,8 +1404,7 @@ class SavedDigestTest(ConfigSandbox):
         store.save_state.side_effect = save
         store.read_source_raw.return_value = None
         if tripped:
-            as_mock(manager.lifecycle).tripped_sources = frozenset({"Stub"})
-            manager.state.lifecycle = manager.lifecycle
+            scripted(manager.state.lifecycle).tripped_sources = frozenset({"Stub"})
         with patch.object(ModelAligner, "source_is_absent", return_value=True):
             try:
                 manager.enrich_model_trees()

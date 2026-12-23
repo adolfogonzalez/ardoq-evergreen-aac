@@ -31,7 +31,7 @@ from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.source_descriptors import SOURCES_BY_NAME
 from ardoq_sync.sync.connector_discovery import discover_connectors
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_TERRAFORM_CLOUD
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_TERRAFORM_CLOUD
 from ardoq_sync.utils.json_types import is_json_array
 
 BASE_URL = "https://app.terraform.io"

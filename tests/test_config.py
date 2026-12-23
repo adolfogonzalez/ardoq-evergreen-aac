@@ -24,6 +24,7 @@ from ardoq_sync.csdm import SERVICENOW_RESOURCE_TYPES
 from ardoq_sync.engine_settings import SETTING_NAMES, EngineSettings
 from ardoq_sync.models import DEFAULT_REF_TYPE_CONNECTS, DEFAULT_REF_TYPE_CONTAINS, ResourceNode
 from ardoq_sync.registries import RegistryManager
+from ardoq_sync.registry_validator import RegistryValidationError
 from ardoq_sync.setting_parsers import (
     WORKSPACE_ID_SETTINGS,
     ServiceNowTables,
@@ -39,7 +40,6 @@ from ardoq_sync.utils.exceptions import (
     ConfigurationError,
 )
 from ardoq_sync.utils.logging import AuditLogger
-from ardoq_sync.utils.registry_validator import RegistryValidationError
 from ardoq_sync.utils.security import validate_url
 
 

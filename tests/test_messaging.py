@@ -49,7 +49,6 @@ from ardoq_sync.architecture.ardoq_use_cases import (
 from ardoq_sync.connectors.aws import TARGET_RESOURCE_TYPES, AWSConnector
 from ardoq_sync.connectors.azure import ARM_BASE_URL, AzureConnector
 from ardoq_sync.connectors.contract import ReadReport
-from ardoq_sync.connectors.entra_graph import PagedReader, SignInError
 from ardoq_sync.connectors.gcp import GCPConnector
 from ardoq_sync.connectors.oci import OCIConnector
 from ardoq_sync.default_registries import (
@@ -84,10 +83,11 @@ from ardoq_sync.sync.tree_step import Phase, TreeRun, run_steps
 from ardoq_sync.sync.tree_steps import TREE_STEPS_BY_NAME
 from ardoq_sync.sync.unread_kinds import stated_unread
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_CLOUD_NETWORK_MODEL,
     FF_FEATURE_MESSAGING_INTERNALS,
 )
+from ardoq_sync.utils.microsoft_paging import PagedReader, SignInError
 
 ON = FakeFlags(**{FF_FEATURE_MESSAGING_INTERNALS: True})
 LOG = logging.getLogger("tests.messaging")

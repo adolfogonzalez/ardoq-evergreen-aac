@@ -38,8 +38,8 @@ from ardoq_sync.connectors.servicenow_records import (
     read_layer,
     record_fields,
     take_earlier,
+    upper_snake,
     value_of,
-    words_of,
 )
 from ardoq_sync.csdm import DISPOSED, HARDWARE_ASSET_TYPE, HARDWARE_PRODUCT_MODEL_TYPE
 from ardoq_sync.setting_parsers import ServiceNowTables
@@ -137,9 +137,9 @@ def _text(row: Mapping[str, Any], name: str) -> Optional[str]:
 def asset_state(row: Mapping[str, Any]) -> Optional[str]:
     """An asset's life cycle state: DISPOSED when its substate says it is gone,
     else its state as upper-case words, such as IN_USE or RETIRED."""
-    if words_of(first_display(row, _SUBSTATE_FIELDS)) in _DISPOSED_SUBSTATES:
+    if upper_snake(first_display(row, _SUBSTATE_FIELDS)) in _DISPOSED_SUBSTATES:
         return DISPOSED
-    return words_of(first_display(row, _STATE_FIELDS)) or None
+    return upper_snake(first_display(row, _STATE_FIELDS)) or None
 
 
 def _record(
@@ -211,9 +211,9 @@ def _covered_assets(read_table: TableReader, tables: ServiceNowTables) -> Dict[s
 def _is_lease(contract: Mapping[str, Any]) -> bool:
     """Whether a contract is a lease in force or run out: its model holds the
     whole word, and it is neither a draft nor cancelled."""
-    if _LEASE not in words_of(display_of(contract, "contract_model")).split("_"):
+    if _LEASE not in upper_snake(display_of(contract, "contract_model")).split("_"):
         return False
-    states = {words_of(display_of(contract, name)) for name in _CONTRACT_STATE_FIELDS}
+    states = {upper_snake(display_of(contract, name)) for name in _CONTRACT_STATE_FIELDS}
     return not states & _VOID_CONTRACT_STATES
 
 

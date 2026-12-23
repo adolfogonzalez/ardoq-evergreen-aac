@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Mapping, Tuple, cast
 
 from ardoq_sync.utils.json_types import is_mapping
+from ardoq_sync.utils.text import bounded
 
 # The fields of a search result this module reads; each is a path of the read mask.
 SEARCH_FIELDS: Tuple[str, ...] = ("tags", "effective_tags")
@@ -43,7 +44,7 @@ class ResourceTags:
 
 
 def _text(value: object) -> str:
-    return value.strip()[:MAX_TEXT] if isinstance(value, str) else ""
+    return bounded(value, MAX_TEXT)
 
 
 def _short(tag: object) -> Tuple[str, str]:

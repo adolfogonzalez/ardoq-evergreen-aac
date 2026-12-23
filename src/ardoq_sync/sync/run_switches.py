@@ -4,11 +4,11 @@ Each is on unless its flag turns it off. The runners ask here by what the
 switch does, so they name no flag of their own.
 """
 
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.feature_flags import FeatureFlags
+from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_ALIGNER_ORPHAN_DELETION,
     FF_FEATURE_CLEAR_UNSOURCED_FIELDS,
     FF_FEATURE_MODEL_ALIGNER,
-    FeatureFlags,
 )
 
 

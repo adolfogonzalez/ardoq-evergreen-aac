@@ -61,7 +61,7 @@ from ardoq_sync.lucid_design_attributes import (
     TOTAL_FIELDS,
 )
 from ardoq_sync.models import ResourceNode
-from ardoq_sync.utils.bounded_lists import joined_within, words_within
+from ardoq_sync.utils.bounded_lists import joined_within
 from ardoq_sync.utils.dog_tag import (
     APM_PATTERN,
     DOG_TAG_APM_ALL_FIELD,
@@ -71,6 +71,7 @@ from ardoq_sync.utils.dog_tag import (
     DOG_TAG_TRMP_FIELD,
 )
 from ardoq_sync.utils.json_types import is_json_array
+from ardoq_sync.utils.text import words_within
 
 # The differences of one kind listed as records; the totals count them all.
 MAX_FINDINGS_PER_KIND = 500

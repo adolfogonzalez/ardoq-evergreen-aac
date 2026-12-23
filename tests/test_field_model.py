@@ -10,13 +10,13 @@ from _fake_ardoq import BASE_URL, FakeArdoq, fake_session
 from _testsupport import ConfigSandbox, FakeFlags, make_node
 
 from ardoq_sync.config import Config
+from ardoq_sync.field_model import WorkspaceFields, workspace_fields
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.sync.client import ArdoqClient
-from ardoq_sync.sync.field_model import WorkspaceFields, workspace_fields
 from ardoq_sync.sync.mapper import MAPPER_FIELDS, SURVEY_ANSWER_FIELDS, ArdoqModelMapper
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
-from ardoq_sync.utils.feature_flags import FF_FEATURE_CLEAR_UNSOURCED_FIELDS
+from ardoq_sync.utils.flag_keys import FF_FEATURE_CLEAR_UNSOURCED_FIELDS
 
 TYPE_ID = "ct-general"
 

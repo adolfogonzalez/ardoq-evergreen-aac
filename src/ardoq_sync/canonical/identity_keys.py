@@ -39,7 +39,7 @@ def rule_switch(rule: str) -> str:
 
 
 def arn_tail_sql(expr: str) -> str:
-    """The resource part of a lower-cased AWS ARN, matching drift.arn_tail."""
+    """The resource part of a lower-cased AWS ARN, matching ``utils.resource_ids.arn_tail``."""
     res = f"regexp_extract({expr}, '^[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:(.*)$', 1)"
     return (
         f"CASE WHEN {res} LIKE '%/%' THEN regexp_extract({res}, '([^/]*)$', 1) "

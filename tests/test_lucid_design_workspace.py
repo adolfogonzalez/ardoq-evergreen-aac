@@ -57,8 +57,8 @@ from ardoq_sync.default_registries import (
 )
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.feature_manifest import FLAG_NEEDS
-from ardoq_sync.models import ResourceNode
-from ardoq_sync.store.databricks import RESTORES_STATE_KEY
+from ardoq_sync.models import FOUND_GONE_FIELD, ResourceNode
+from ardoq_sync.store.state_file import RESTORES_STATE_KEY
 from ardoq_sync.sync import design_workspace, posture
 from ardoq_sync.sync.aligner import WITHHELD_STATE_KEY, ModelAligner
 from ardoq_sync.sync.ardoq_readiness import products_switched_on
@@ -73,10 +73,10 @@ from ardoq_sync.sync.run_records import link_view
 from ardoq_sync.sync.runtime_resources import RuntimeResourceIndex
 from ardoq_sync.sync.servicenow_links import dog_tag_link_plans
 from ardoq_sync.sync.tree_copy import TreeCopy
-from ardoq_sync.sync.unread_kinds import FOUND_GONE_FIELD, NOT_READ_SINCE_FIELD, not_read_link_line
+from ardoq_sync.sync.unread_kinds import NOT_READ_SINCE_FIELD, not_read_link_line
 from ardoq_sync.utils.bounded_lists import more, without_more
 from ardoq_sync.utils.exceptions import ConfigurationError, IntegrationError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_LUCIDCHART,
     FF_FEATURE_ALIGNER_ORPHAN_DELETION,
     FF_FEATURE_ARDOQ_READINESS_AUDIT,
@@ -1349,8 +1349,7 @@ class TestTheRecordsThroughTheAligner(unittest.TestCase):
 
     def setUp(self) -> None:
         self.ardoq = Workspace()
-        target: Any = self.ardoq
-        self.aligner = ModelAligner(target)
+        self.aligner = ModelAligner(self.ardoq)
         self.marks: Optional[Dict[str, str]] = {}
         self.day = 0
 
@@ -1517,8 +1516,8 @@ class TestTheRunSaysWhichRecordsItReplaces(ConfigSandbox):
         mgr.state.discovery_failures = set(not_built)
         if sources is not None:
             mgr._apply_source_filter(sources)
-        as_mock(mgr.store.load_state).return_value = dict(state or {})
-        lifecycle: Any = mgr.lifecycle
+        as_mock(mgr.state.store.load_state).return_value = dict(state or {})
+        lifecycle: Any = mgr.state.lifecycle
         lifecycle.tripped_sources = frozenset(tripped)
         with patch("ardoq_sync.sync.manager_trees.ModelAligner") as aligner_cls:
             aligner = aligner_cls.return_value
@@ -1869,7 +1868,7 @@ class TestALinkToAKindNotRead(ConfigSandbox):
         lucid = DesignStub(read, "Lucidchart", workspace=self.designs)
         flags = FakeFlags(**{**ON, FF_FEATURE_ALIGNER_ORPHAN_DELETION: deletion})
         manager = bare_manager([lucid, azure], flags)
-        manager.ardoq = self.client  # type: ignore[assignment]
+        manager.state.ardoq = self.client  # type: ignore[assignment]
         manager.state.ardoq = self.client  # type: ignore[assignment]
         manager.state.unread_kinds = self.unread
         manager.state.orphan_marks = self.marks

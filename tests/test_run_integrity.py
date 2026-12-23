@@ -7,14 +7,16 @@ import shutil
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, Iterable, Iterator, List
+from typing import Any, Callable, Dict, List
 from unittest.mock import MagicMock, patch
 
+from _ardoq_doubles import one_environment
+from _catalog_doubles import MemoryCatalogs, doubled, scripted
 from _testsupport import ConfigSandbox, FakeFlags, as_mock
 from test_manager import DeltaStub, StubConnector, TreeStub, bare_manager
 
 from ardoq_sync.models import ResourceNode
-from ardoq_sync.store import databricks
+from ardoq_sync.store import catalog_files
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
 from ardoq_sync.sync import link_steps
@@ -51,19 +53,11 @@ def reads(*states: Dict[str, Any]) -> Callable[[], Dict[str, Any]]:
     return load_state
 
 
-class CatalogStore:
-    """The catalogues of a store, in memory."""
-
-    def __init__(self, catalogs: Dict[str, List[Dict[str, Any]]]) -> None:
-        self.catalogs = catalogs
-
-    def stream_catalog(self, source_name: str = "master") -> Iterator[Dict[str, Any]]:
-        return iter([dict(item) for item in self.catalogs.get(source_name, [])])
-
-    def save_catalog_stream(
-        self, items: Iterable[Dict[str, Any]], source_name: str, slim: Any = None
-    ) -> None:
-        self.catalogs[source_name] = [dict(item) for item in items]
+def catalogs_of(stored: Dict[str, List[Dict[str, Any]]]) -> MemoryCatalogs:
+    """The catalogues of a store, in memory, holding ``stored``."""
+    store = MemoryCatalogs()
+    store.committed = {name: [dict(item) for item in items] for name, items in stored.items()}
+    return store
 
 
 class UnpushedTreeTest(ConfigSandbox):
@@ -71,17 +65,17 @@ class UnpushedTreeTest(ConfigSandbox):
 
     def run_with_refused_tree(self) -> Any:
         mgr = bare_manager([TreeStub([node("App")], name="AWS"), StubConnector(name="Entrio")])
-        as_mock(mgr.ardoq.push_model_tree).side_effect = APIError("PROD 503")
-        as_mock(mgr.lifecycle.process_catalog_diff).return_value = (
+        as_mock(mgr.state.ardoq.push_model_tree).side_effect = APIError("PROD 503")
+        scripted(mgr.state.lifecycle).diff = (
             [{"id": "new"}],
             [],
             {"gone": NOW.isoformat()},
         )
-        as_mock(mgr.store.load_state).side_effect = reads(
+        as_mock(mgr.state.store.load_state).side_effect = reads(
             {"stale_items": {"AWS": {"old": "2026-11-28T00:00:00+00:00"}}}
         )
-        mgr.uc_publisher = MagicMock()
-        mgr.canonical = MagicMock()
+        mgr.state.uc_publisher = MagicMock()
+        mgr.state.canonical = MagicMock()
         mgr.state.canonical_exposures = {"AWS": [{"cve": "CVE-1"}]}
         with self.assertLogs("ardoq_sync.sync.aligner.ModelAligner", "ERROR"):
             with self.assertRaisesRegex(APIError, "Not pushed to Ardoq: AWS"):
@@ -90,17 +84,17 @@ class UnpushedTreeTest(ConfigSandbox):
 
     def test_its_stale_markers_are_put_back_and_its_catalogue_is_not_committed(self) -> None:
         mgr = self.run_with_refused_tree()
-        state = as_mock(mgr.store.save_state).call_args.args[0]
+        state = as_mock(mgr.state.store.save_state).call_args.args[0]
         self.assertEqual(state["stale_items"]["AWS"], {"old": "2026-11-28T00:00:00+00:00"})
         # Entrio's markers, from the same diff double, stand.
         self.assertEqual(state["stale_items"]["Entrio"], {"gone": NOW.isoformat()})
-        as_mock(mgr.lifecycle.commit_catalogs).assert_called_once_with(exclude={"AWS"})
+        scripted(mgr.state.lifecycle).seen.commit_catalogs.assert_called_once_with(exclude={"AWS"})
 
     def test_it_is_not_published_as_synced(self) -> None:
         mgr = self.run_with_refused_tree()
-        published = as_mock(mgr.uc_publisher.publish).call_args.args[0]
+        published = as_mock(mgr.state.uc_publisher.publish).call_args.args[0]
         self.assertEqual(published, ["Entrio"])
-        _, batches, exposures, finops = as_mock(mgr.canonical.publish).call_args.args
+        _, batches, exposures, finops = as_mock(mgr.state.canonical.publish).call_args.args
         for staged in (batches, exposures, finops):
             self.assertNotIn("AWS", staged)
         results = {
@@ -117,20 +111,21 @@ class UnpushedTreeTest(ConfigSandbox):
         self.assertEqual(results["Entrio"]["upserts"], 1)
 
     def test_an_excluded_source_keeps_its_stored_catalogue(self) -> None:
-        store = CatalogStore({"AWS": [{"id": "a"}], "GCP": [{"id": "a"}]})
-        lifecycle = LifecycleOrchestrator(store)  # type: ignore[arg-type]
+        store = catalogs_of({"AWS": [{"id": "a"}], "GCP": [{"id": "a"}]})
+        lifecycle = LifecycleOrchestrator(store)
         for source in ("AWS", "GCP"):
             lifecycle.process_catalog_diff(source, [{"id": "a"}, {"id": "b"}], {}, NOW)
         self.assertEqual(lifecycle.commit_catalogs(exclude={"AWS"}), [])
-        self.assertEqual(store.catalogs["AWS"], [{"id": "a"}])
-        self.assertEqual({i["id"] for i in store.catalogs["GCP"]}, {"a", "b"})
+        self.assertEqual(store.committed["AWS"], [{"id": "a"}])
+        self.assertEqual({i["id"] for i in store.committed["GCP"]}, {"a", "b"})
         # Dropped, not kept for a later commit.
+        self.assertEqual(store.staged, {})
         lifecycle.commit_catalogs()
-        self.assertEqual(store.catalogs["AWS"], [{"id": "a"}])
+        self.assertEqual(store.committed["AWS"], [{"id": "a"}])
 
 
 def state_stale(mgr: Any) -> Dict[str, Dict[str, Any]]:
-    stale: Dict[str, Dict[str, Any]] = as_mock(mgr.store.save_state).call_args.args[0][
+    stale: Dict[str, Dict[str, Any]] = as_mock(mgr.state.store.save_state).call_args.args[0][
         "stale_items"
     ]
     return stale
@@ -143,9 +138,9 @@ class HeldBackSourceTest(ConfigSandbox):
         mgr = bare_manager(
             [TreeStub([node("Kept")], name="AWS"), TreeStub([node("Repo", "GCP")], name="GCP")]
         )
-        as_mock(mgr.lifecycle).tripped_sources = frozenset({"AWS"})
-        as_mock(mgr.lifecycle).withheld_items = {"AWS": ["a", "b"]}
-        mgr.canonical = MagicMock()
+        scripted(mgr.state.lifecycle).tripped_sources = frozenset({"AWS"})
+        scripted(mgr.state.lifecycle).withheld_items = {"AWS": ["a", "b"]}
+        mgr.state.canonical = MagicMock()
         with (
             patch.object(link_steps, "CrossWorkspaceLinkReconciler") as reconciler,
             patch.object(link_steps, "ServiceNowLinks") as servicenow,
@@ -162,10 +157,10 @@ class HeldBackSourceTest(ConfigSandbox):
 
     def test_bronze_and_the_canonical_model_keep_the_last_whole_read(self) -> None:
         mgr = self.tripped_run()
-        written = [c.args[0] for c in as_mock(mgr.store.write_source_raw).call_args_list]
+        written = [c.args[0] for c in as_mock(mgr.state.store.write_source_raw).call_args_list]
         self.assertIn("GCP_tree", written)
         self.assertNotIn("AWS_tree", written)
-        _, batches, _, _ = as_mock(mgr.canonical.publish).call_args.args
+        _, batches, _, _ = as_mock(mgr.state.canonical.publish).call_args.args
         self.assertNotIn("AWS", batches)
 
     def test_no_link_is_pruned_on_its_word(self) -> None:
@@ -181,27 +176,27 @@ class HeldBackSourceTest(ConfigSandbox):
 
     def test_what_it_withheld_is_kept_for_the_operator_then_dropped(self) -> None:
         mgr = self.tripped_run()
-        state = as_mock(mgr.store.save_state).call_args.args[0]
+        state = as_mock(mgr.state.store.save_state).call_args.args[0]
         entry = state[LIFECYCLE_WITHHELD_KEY]["AWS"]
         self.assertEqual((entry["workspace_id"], entry["ids"]), ("ws-stub", ["a", "b"]))
         again = bare_manager([TreeStub([node("Kept")], name="AWS")])
-        as_mock(again.store.load_state).side_effect = reads(
+        as_mock(again.state.store.load_state).side_effect = reads(
             {LIFECYCLE_WITHHELD_KEY: {"AWS": entry, "Other": {"ids": ["x"]}}}
         )
         again.run()
-        saved = as_mock(again.store.save_state).call_args.args[0][LIFECYCLE_WITHHELD_KEY]
+        saved = as_mock(again.state.store.save_state).call_args.args[0][LIFECYCLE_WITHHELD_KEY]
         # AWS ran without tripping; Other did not run.
         self.assertEqual(saved, {"Other": {"ids": ["x"]}})
 
     def test_an_aligner_that_withheld_deletions_keeps_the_links_too(self) -> None:
         mgr = bare_manager([TreeStub([node("Kept")], name="AWS")])
         mgr.state.orphan_marks = {}
-        as_mock(mgr.ardoq.fetch_components).return_value = [
+        as_mock(mgr.state.ardoq.fetch_components).return_value = [
             owned("Kept"),
             owned("Gone-1"),
             owned("Gone-2"),
         ]
-        as_mock(mgr.store.load_state).side_effect = reads()
+        as_mock(mgr.state.store.load_state).side_effect = reads()
         with (
             patch.object(link_steps, "CrossWorkspaceLinkReconciler") as reconciler,
             patch.object(link_steps, "ServiceNowLinks") as servicenow,
@@ -213,7 +208,7 @@ class HeldBackSourceTest(ConfigSandbox):
             mgr.run()
         self.assertEqual([c.source_name for c in reconciler.call_args.args[2]], [])
         self.assertEqual(servicenow.return_value.reconcile.call_args.args[0], {})
-        state = as_mock(mgr.store.save_state).call_args.args[0]
+        state = as_mock(mgr.state.store.save_state).call_args.args[0]
         self.assertEqual(state["aligner_withheld"]["ws-stub|AWS"]["names"], ["Gone-1", "Gone-2"])
 
 
@@ -221,11 +216,11 @@ class AcceptedRemovalTest(unittest.TestCase):
     """An accepted removal lets the source sync again."""
 
     def test_the_catalogue_breaker_trips_until_its_items_are_accepted(self) -> None:
-        store = CatalogStore({"Lucidchart": [{"id": f"d{n}"} for n in range(4)]})
+        store = catalogs_of({"Lucidchart": [{"id": f"d{n}"} for n in range(4)]})
         current = [{"id": "d0"}, {"id": "d1"}, {"id": "d2"}]
         state: Dict[str, Any] = {"stale_items": {}}
         for _ in range(2):
-            lifecycle = LifecycleOrchestrator(store)  # type: ignore[arg-type]
+            lifecycle = LifecycleOrchestrator(store)
             with self.assertLogs("ardoq_sync.sync.lifecycle.LifecycleOrchestrator", "ERROR"):
                 lifecycle.process_catalog_diff("Lucidchart", current, state["stale_items"], NOW)
             self.assertEqual(lifecycle.tripped_sources, {"Lucidchart"})
@@ -241,13 +236,13 @@ class AcceptedRemovalTest(unittest.TestCase):
         # Nothing accepted twice.
         self.assertEqual(accept_withheld_items(state, "ws-1", "Lucidchart", NOW), 0)
 
-        lifecycle = LifecycleOrchestrator(store)  # type: ignore[arg-type]
+        lifecycle = LifecycleOrchestrator(store)
         _, deletes, stale = lifecycle.process_catalog_diff(
             "Lucidchart", current, state["stale_items"], NOW + timedelta(days=1)
         )
         self.assertEqual(lifecycle.tripped_sources, frozenset())
         self.assertEqual((deletes, sorted(stale)), ([], ["d3"]))
-        lifecycle = LifecycleOrchestrator(store)  # type: ignore[arg-type]
+        lifecycle = LifecycleOrchestrator(store)
         _, deletes, stale = lifecycle.process_catalog_diff(
             "Lucidchart", current, {"Lucidchart": stale}, NOW + timedelta(days=8)
         )
@@ -256,7 +251,7 @@ class AcceptedRemovalTest(unittest.TestCase):
     def test_a_source_that_returns_no_tree_trips_the_aligner_breaker(self) -> None:
         ardoq = MagicMock()
         ardoq.fetch_components.return_value = [owned("A"), owned("B"), owned("Hand", "Manual")]
-        aligner = ModelAligner(ardoq)
+        aligner = ModelAligner(one_environment(ardoq))
         with self.assertLogs("ardoq_sync.sync.aligner.ModelAligner", "WARNING"):
             marks = aligner.align_workspace("ws-1", [], "AWS", {}, NOW)
         self.assertEqual(marks, {})
@@ -277,7 +272,7 @@ class AcceptedRemovalTest(unittest.TestCase):
     def test_a_source_with_nothing_in_the_workspace_is_still_skipped(self) -> None:
         ardoq = MagicMock()
         ardoq.fetch_components.return_value = [owned("Hand", "Manual")]
-        aligner = ModelAligner(ardoq)
+        aligner = ModelAligner(one_environment(ardoq))
         self.assertEqual(aligner.align_workspace("ws-1", [], "AWS", {"x": "t"}, NOW), {"x": "t"})
         self.assertEqual(aligner.last_withheld, [])
         self.assertTrue(aligner.last_source_absent)
@@ -292,13 +287,13 @@ class AcceptedRemovalTest(unittest.TestCase):
     def test_the_sync_aligns_a_source_whose_tree_came_back_empty(self) -> None:
         mgr = bare_manager([TreeStub([], name="AWS")])
         mgr.state.orphan_marks = {}
-        as_mock(mgr.ardoq.fetch_components).return_value = [owned("A"), owned("B")]
-        as_mock(mgr.store.load_state).side_effect = reads()
+        as_mock(mgr.state.ardoq.fetch_components).return_value = [owned("A"), owned("B")]
+        as_mock(mgr.state.store.load_state).side_effect = reads()
         with self.assertLogs("ardoq_sync.sync.aligner.ModelAligner", "WARNING"):
             mgr.run()
-        state = as_mock(mgr.store.save_state).call_args.args[0]
+        state = as_mock(mgr.state.store.save_state).call_args.args[0]
         self.assertEqual(state["aligner_withheld"]["ws-stub|AWS"]["names"], ["A", "B"])
-        as_mock(mgr.ardoq.push_model_tree).assert_not_called()
+        as_mock(mgr.state.ardoq.push_model_tree).assert_not_called()
 
 
 class OversizeCatalogItemTest(unittest.TestCase):
@@ -307,7 +302,7 @@ class OversizeCatalogItemTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, base, ignore_errors=True)
         store = DatabricksStore(base, os.path.join(base, "state.json"))
         items = [{"id": "big", "name": "Big", "blob": "x" * 2000}, {"id": "small"}]
-        with patch.object(databricks, "MAX_CATALOG_LINE_CHARS", 500):
+        with patch.object(catalog_files, "MAX_CATALOG_LINE_CHARS", 500):
             first = LifecycleOrchestrator(store)
             updates, _, _ = first.process_catalog_diff("AWS", items, {}, NOW)
             self.assertEqual(len(updates), 2)
@@ -328,19 +323,20 @@ class OversizeCatalogItemTest(unittest.TestCase):
 class DriftReplayTest(ConfigSandbox):
     def test_a_native_delta_source_sends_its_stored_catalogue_again(self) -> None:
         mgr = bare_manager()
-        as_mock(mgr.store.stream_catalog).return_value = iter(
-            [{"entrioID": "1", "name": "A"}, {"entrioID": "2", "name": "B"}]
-        )
+        doubled(mgr.state.store).baseline = [
+            {"entrioID": "1", "name": "A"},
+            {"entrioID": "2", "name": "B"},
+        ]
         entrio = DeltaStub("Entrio")
         self.assertEqual(
-            mgr._whole_flat_catalog(entrio, {"2": NOW.isoformat()}),
+            mgr.flat.whole(entrio, {"2": NOW.isoformat()}),
             [{"entrioID": "1", "name": "A"}],
         )
         mgr.state.extracted_records["Flat"] = [{"id": "f"}]
         flat = StubConnector("Flat")
-        self.assertEqual(mgr._whole_flat_catalog(flat, {}), [{"id": "f"}])
+        self.assertEqual(mgr.flat.whole(flat, {}), [{"id": "f"}])
         self.assertEqual(
-            mgr._whole_flat_catalog(StubConnector("X"), {}),
+            mgr.flat.whole(StubConnector("X"), {}),
             [],
         )
 
@@ -350,33 +346,29 @@ class DriftDeleteCatchUpTest(ConfigSandbox):
         flags = FakeFlags()
         connector = StubConnector(name="Flat", data=[{"id": "1", "name": "A"}])
         mgr = bare_manager([connector], flags)
-        as_mock(mgr.store.load_state).side_effect = reads({"drifted_environments": [3]})
+        as_mock(mgr.state.store.load_state).side_effect = reads({"drifted_environments": [3]})
         stored = [
             {"id": "1", "name": "A"},
             {"id": "2", "name": "In grace"},
             {"id": "3", "name": "Aged"},
         ]
-
-        def stream(source: str) -> Iterator[Dict[str, Any]]:
-            return iter(stored)
-
-        as_mock(mgr.store.stream_catalog).side_effect = stream
-        as_mock(mgr.lifecycle.process_catalog_diff).return_value = (
+        doubled(mgr.state.store).baseline = stored
+        scripted(mgr.state.lifecycle).diff = (
             [],
             [{"id": "3", "name": "Aged"}],
             {"2": NOW.isoformat()},
         )
         mgr.run()
-        as_mock(mgr.ardoq.reconcile_carried_flat_items).assert_called_once_with(
+        as_mock(mgr.state.ardoq.reconcile_carried_flat_items).assert_called_once_with(
             "ws-stub", {"A", "In grace"}, "Flat"
         )
 
     def test_without_drift_no_environment_is_caught_up(self) -> None:
         flags = FakeFlags()
         mgr = bare_manager([StubConnector(name="Flat", data=[{"id": "1", "name": "A"}])], flags)
-        as_mock(mgr.store.load_state).side_effect = reads()
+        as_mock(mgr.state.store.load_state).side_effect = reads()
         mgr.run()
-        as_mock(mgr.ardoq.reconcile_carried_flat_items).assert_not_called()
+        as_mock(mgr.state.ardoq.reconcile_carried_flat_items).assert_not_called()
 
 
 class StateMergeTest(ConfigSandbox):
@@ -426,22 +418,22 @@ class StateMergeTest(ConfigSandbox):
     def test_the_run_saves_its_state_joined_with_the_file(self) -> None:
         flags = FakeFlags()
         mgr = bare_manager([StubConnector(name="AWS")], flags)
-        as_mock(mgr.store.load_state).side_effect = reads(
+        as_mock(mgr.state.store.load_state).side_effect = reads(
             {"aligner_withheld": {"ws|AWS": {"names": ["A"]}}},
             {"aligner_withheld": {}, "aligner_orphans": {"ws|AWS": {"A": "t1"}}},
         )
         with self.assertLogs("test.SyncManager", "WARNING"):
             mgr.run()
-        state = as_mock(mgr.store.save_state).call_args.args[0]
+        state = as_mock(mgr.state.store.save_state).call_args.args[0]
         self.assertEqual(state["aligner_orphans"], {"ws|AWS": {"A": "t1"}})
         self.assertEqual(state["aligner_withheld"], {})
-        events = [c.args[0] for c in as_mock(mgr._audit.log).call_args_list]
+        events = [c.args[0] for c in as_mock(mgr.state.audit.log).call_args_list]
         self.assertIn("state.merged", events)
 
     def test_the_estates_a_run_read_are_released_when_it_ends(self) -> None:
         mgr = bare_manager([TreeStub([node("App")], name="AWS")])
-        mgr.canonical = MagicMock()
-        as_mock(mgr.store.load_state).side_effect = reads()
+        mgr.state.canonical = MagicMock()
+        as_mock(mgr.state.store.load_state).side_effect = reads()
         mgr.run()
         self.assertEqual(
             (mgr.state.pushed_trees, mgr.state.canonical_records, mgr.state.extracted_records),
@@ -457,13 +449,13 @@ class ClientLifecycleTest(ConfigSandbox):
     def test_closing_the_manager_closes_every_client_it_holds(self) -> None:
         mgr = bare_manager([StubConnector(name="AWS")])
         mgr._warehouse = MagicMock()
-        mgr.intel_enricher = MagicMock()
-        as_mock(mgr.ardoq.close).side_effect = RuntimeError("pool gone")
+        mgr.state.intel_enricher = MagicMock()
+        as_mock(mgr.state.ardoq.close).side_effect = RuntimeError("pool gone")
         with self.assertLogs("test.SyncManager", "WARNING"):
             mgr.close()
-        as_mock(mgr.ardoq.close).assert_called_once_with()
+        as_mock(mgr.state.ardoq.close).assert_called_once_with()
         as_mock(mgr._warehouse).close.assert_called_once_with()
-        as_mock(mgr.intel_enricher).close.assert_called_once_with()
+        as_mock(mgr.state.intel_enricher).close.assert_called_once_with()
 
     def test_a_client_closes_the_session_it_made_and_leaves_one_it_was_given(self) -> None:
         own = ArdoqClient(base_url_override="https://a.example.com", token_override="t")

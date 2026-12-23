@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from unittest.mock import patch
 
+from _catalog_doubles import scripted
 from _testsupport import ConfigSandbox, FakeFlags, as_mock, make_node
 from test_manager import TreeStub, bare_manager
 
@@ -33,7 +34,7 @@ from ardoq_sync.connectors.product_reference import ProductReferenceConnector
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.dog_tag import DogTag
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_PRODUCT_REFERENCE
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_PRODUCT_REFERENCE
 
 EXAMPLES = str(Path(__file__).resolve().parents[1] / "examples" / "product-reference-architectures")
 BUCKET = "product-aws-s3-bucket"
@@ -517,7 +518,8 @@ class TestTheRun(ConfigSandbox):
 
     def pushed(self, mgr: Any) -> Dict[str, List[ResourceNode]]:
         return {
-            call.args[1]: call.args[0] for call in as_mock(mgr.ardoq.push_model_tree).call_args_list
+            call.args[1]: call.args[0]
+            for call in as_mock(mgr.state.ardoq.push_model_tree).call_args_list
         }
 
     def cloud(self, tree: Optional[Any] = None) -> TreeStub:
@@ -539,7 +541,9 @@ class TestTheRun(ConfigSandbox):
         self.assertNotIn(
             "technology_product", by_id[f"{BUCKET}-capability-versioning"].extra_fields
         )
-        written = [call.args[0] for call in as_mock(mgr.store.write_source_raw).call_args_list]
+        written = [
+            call.args[0] for call in as_mock(mgr.state.store.write_source_raw).call_args_list
+        ]
         self.assertEqual(written, ["AWS_tree", "ProductReference_tree"])
 
     def test_a_second_run_starts_from_nothing(self) -> None:
@@ -576,8 +580,7 @@ class TestTheRun(ConfigSandbox):
 
     def test_a_read_a_breaker_held_back_is_not_the_estate(self) -> None:
         mgr = bare_manager([self.reference, self.cloud()], self.flags)
-        as_mock(mgr.lifecycle).tripped_sources = frozenset({"AWS"})
-        mgr.state.lifecycle = mgr.lifecycle
+        scripted(mgr.state.lifecycle).tripped_sources = frozenset({"AWS"})
         with self.assertLogs("test.SyncManager", "WARNING"):
             mgr.trees.push_model_trees()
         self.assertEqual(list(self.pushed(mgr)), ["ws-aws"])

@@ -25,9 +25,7 @@ from ardoq_sync.sync.link_sets import CrossWorkspaceLink, LinkReconciliation, Li
 from ardoq_sync.sync.link_steps import LINK_STEPS_BY_NAME, reconcile_links
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import (
-    FF_FEATURE_ARCHITECTURE_REPOSITORY_LINKS,
-)
+from ardoq_sync.utils.flag_keys import FF_FEATURE_ARCHITECTURE_REPOSITORY_LINKS
 
 LINK_TYPE = 7
 OTHER_TYPE = 2
@@ -384,7 +382,7 @@ class TestManagerWiring(ConfigSandbox):
         Config.ARCHITECTURE_REPOSITORY_REFERENCE_TYPE = LINK_TYPE
         flags = FakeFlags(**{FF_FEATURE_ARCHITECTURE_REPOSITORY_LINKS: True})
         self.manager = bare_manager(flags=flags)
-        self.manager._log = MagicMock()
+        self.manager.state.log = MagicMock()
         self.architecture = ArchitectureAsCodeConnector("x", "ws-arch")
         element = ResourceNode(id="aac-orders", name="Orders", depth=0, source="ArchitectureAsCode")
         self.architecture.last_repository_links = [
@@ -398,35 +396,35 @@ class TestManagerWiring(ConfigSandbox):
     def test_links_in_the_synced_organisation_are_reconciled(self):
         reconcile_links([LINK_STEPS_BY_NAME["repository"]], self.manager.trees.run)
         links, source_ws, target_ws, ref_type, _ = as_mock(
-            self.manager.ardoq.reconcile_cross_workspace_links
+            self.manager.state.ardoq.reconcile_cross_workspace_links
         ).call_args.args
         self.assertEqual([link.target.name for link in links], ["orders-api"])
         self.assertEqual((source_ws, target_ws, ref_type), ("ws-arch", "ws-gh", LINK_TYPE))
 
     def test_off_by_default(self):
-        self.manager._flags = FakeFlags()
+        self.manager.state.flags = FakeFlags()
         reconcile_links([LINK_STEPS_BY_NAME["repository"]], self.manager.trees.run)
-        as_mock(self.manager.ardoq.reconcile_cross_workspace_links).assert_not_called()
+        as_mock(self.manager.state.ardoq.reconcile_cross_workspace_links).assert_not_called()
 
     def test_needs_a_dedicated_reference_type(self):
         Config.ARCHITECTURE_REPOSITORY_REFERENCE_TYPE = None
         reconcile_links([LINK_STEPS_BY_NAME["repository"]], self.manager.trees.run)
-        as_mock(self.manager.ardoq.reconcile_cross_workspace_links).assert_not_called()
+        as_mock(self.manager.state.ardoq.reconcile_cross_workspace_links).assert_not_called()
         self.assertIn(
             "ARCHITECTURE_REPOSITORY_REFERENCE_TYPE",
-            as_mock(self.manager._log.warning).call_args.args,
+            as_mock(self.manager.state.log.warning).call_args.args,
         )
 
     def test_repositories_outside_the_organisation_are_warned_about(self):
         reconcile_links([LINK_STEPS_BY_NAME["repository"]], self.manager.trees.run)
-        self.assertIn("other-org/tool", as_mock(self.manager._log.warning).call_args.args)
+        self.assertIn("other-org/tool", as_mock(self.manager.state.log.warning).call_args.args)
 
     def test_failures_never_fail_the_run(self):
-        reconcile = as_mock(self.manager.ardoq.reconcile_cross_workspace_links)
+        reconcile = as_mock(self.manager.state.ardoq.reconcile_cross_workspace_links)
         reconcile.side_effect = RuntimeError("down")
 
         reconcile_links([LINK_STEPS_BY_NAME["repository"]], self.manager.trees.run)
-        as_mock(self.manager._log.error).assert_called_once()
+        as_mock(self.manager.state.log.error).assert_called_once()
 
 
 class TestThreatModelDeclarations(ConfigSandbox):
@@ -694,15 +692,15 @@ class TestThreatModelManagerWiring(ConfigSandbox):
     def setUp(self):
         super().setUp()
         from ardoq_sync.connectors.iriusrisk import IriusRiskConnector
-        from ardoq_sync.utils.feature_flags import FF_FEATURE_ARCHITECTURE_THREAT_MODEL_LINKS
+        from ardoq_sync.utils.flag_keys import FF_FEATURE_ARCHITECTURE_THREAT_MODEL_LINKS
 
         Config.ARCHITECTURE_THREAT_MODEL_REFERENCE_TYPE = 9
         Config.IRIUSRISK_ARDOQ_WORKSPACE_ID = "ws-irius"
         flags = FakeFlags(**{FF_FEATURE_ARCHITECTURE_THREAT_MODEL_LINKS: True})
         self.manager = bare_manager(flags=flags)
-        self.manager._log = MagicMock()
+        self.manager.state.log = MagicMock()
         as_mock(
-            self.manager.ardoq.reconcile_cross_workspace_links
+            self.manager.state.ardoq.reconcile_cross_workspace_links
         ).side_effect = echo_known_unresolved
         architecture = ArchitectureAsCodeConnector("x", "ws-arch")
         element = ResourceNode(id="aac-orders", name="Orders", depth=0, source="ArchitectureAsCode")
@@ -719,7 +717,7 @@ class TestThreatModelManagerWiring(ConfigSandbox):
 
     def test_found_components_are_linked_and_missing_ones_block_deletion(self):
         reconcile_links([LINK_STEPS_BY_NAME["threat_model"]], self.manager.trees.run)
-        call = as_mock(self.manager.ardoq.reconcile_cross_workspace_links).call_args
+        call = as_mock(self.manager.state.ardoq.reconcile_cross_workspace_links).call_args
         links, source_ws, target_ws, ref_type, _ = call.args
         self.assertEqual([link.target for link in links], [self.component])
         self.assertEqual((source_ws, target_ws, ref_type), ("ws-arch", "ws-irius", 9))
@@ -732,7 +730,7 @@ class TestThreatModelManagerWiring(ConfigSandbox):
     def test_off_without_its_own_reference_type(self):
         Config.ARCHITECTURE_THREAT_MODEL_REFERENCE_TYPE = None
         reconcile_links([LINK_STEPS_BY_NAME["threat_model"]], self.manager.trees.run)
-        as_mock(self.manager.ardoq.reconcile_cross_workspace_links).assert_not_called()
+        as_mock(self.manager.state.ardoq.reconcile_cross_workspace_links).assert_not_called()
         self.assertEqual(self.manager.state.unresolved_links, 0)
 
 

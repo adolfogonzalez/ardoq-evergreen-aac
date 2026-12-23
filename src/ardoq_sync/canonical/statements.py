@@ -14,6 +14,7 @@ from ardoq_sync.canonical.ai_governance import AI_ATTRIBUTE_COMMENTS
 from ardoq_sync.canonical.exposure_and_assets import ATTRIBUTE_COMMENTS
 from ardoq_sync.canonical.layout import CanonicalSchemas, validate_object_name
 from ardoq_sync.canonical.site_rotation_views import ATTRIBUTE_COMMENTS as ROTATION_COMMENTS
+from ardoq_sync.read_surface import VOLUMES_PREFIX
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
 from ardoq_sync.store.uc_semantics import (
@@ -25,7 +26,6 @@ from ardoq_sync.store.uc_semantics import (
 from ardoq_sync.store.uc_semantics import (
     evolve_table as _evolve_uc_table,
 )
-from ardoq_sync.sync.unity_catalog import VOLUMES_PREFIX
 from ardoq_sync.utils.exceptions import ConfigurationError, ValidationError
 from ardoq_sync.utils.logging import AuditLogger
 from ardoq_sync.utils.numbers import ascii_int

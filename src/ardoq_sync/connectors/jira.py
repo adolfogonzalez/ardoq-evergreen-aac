@@ -29,7 +29,7 @@ from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields, topic_dog_tags
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_JIRA
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_JIRA
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.security import (
     create_session_with_retries,

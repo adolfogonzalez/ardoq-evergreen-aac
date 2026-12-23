@@ -40,11 +40,11 @@ from typing import Collection, Dict, List, Mapping, Optional, Sequence, Set, Tup
 from ardoq_sync.masking.pseudonyms import KEY_SETTING, Pseudonymizer, checked_key
 from ardoq_sync.settings_sources import SettingsSource
 from ardoq_sync.utils.exceptions import ConfigurationError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.feature_flags import FeatureFlags
+from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_ENVIRONMENT_MASKING,
     FF_FEATURE_ENVIRONMENT_MASKING_UNMASK_DEV,
     FF_FEATURE_ENVIRONMENT_MASKING_UNMASK_QA,
-    FeatureFlags,
 )
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.logging import AuditLogger

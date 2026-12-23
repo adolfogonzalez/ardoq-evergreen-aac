@@ -34,10 +34,11 @@ from ardoq_sync.api.service.unity_catalog_data import (
     UnityCatalogRepository,
 )
 from ardoq_sync.mcp.findings import evidence_reference
+from ardoq_sync.read_surface import TABLE_RUN_RESULTS, VIEW_RUN_RESULTS
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.evidence import build_envelope
+from ardoq_sync.store.read_model_tables import TABLES
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient, validate_schema_name
-from ardoq_sync.sync.read_model import TABLE_RUN_RESULTS, TABLES, VIEW_RUN_RESULTS
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError
 
 CODEC = CursorCodec(b"k" * 32)

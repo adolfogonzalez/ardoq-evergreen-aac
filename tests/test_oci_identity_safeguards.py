@@ -49,7 +49,7 @@ from ardoq_sync.sync.client import owner_of, resource_type_of
 from ardoq_sync.sync.unread_kinds import unread_summary
 from ardoq_sync.utils import identity_names
 from ardoq_sync.utils.dog_tag import read_dog_tag, stamp_dog_tag_fields
-from ardoq_sync.utils.feature_flags import FF_FEATURE_IDENTITY_HIDE_NAMES
+from ardoq_sync.utils.flag_keys import FF_FEATURE_IDENTITY_HIDE_NAMES
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 
 ROOT = policy.Root(TENANCY, "contoso")
@@ -338,7 +338,7 @@ class TestUnreadKinds(unittest.TestCase):
         mgr = bare_manager([source], FakeFlags())
         mgr.state.unread_kinds = state
         self.memory.attach(mgr)
-        as_mock(mgr.ardoq.fetch_components).return_value = []
+        as_mock(mgr.state.ardoq.fetch_components).return_value = []
         with (
             patch.object(oci_identity, "StructuredSearchDetails", dict),
             patch.object(source, "get_ardoq_workspace_id", return_value="ws-identity"),
@@ -376,7 +376,7 @@ class TestUnreadKinds(unittest.TestCase):
             marked = [n for n, r in records.items() if "not_read_since" in r["extra_fields"]]
             self.assertEqual(marked, ["payments-workload"])
             # Ardoq is pushed the same tree, the note with it.
-            pushed = {n.name: n for n in as_mock(mgr.ardoq.push_model_tree).call_args.args[0]}
+            pushed = {n.name: n for n in as_mock(mgr.state.ardoq.push_model_tree).call_args.args[0]}
             self.assertIn(f"Not read since {last_read}", pushed["payments-workload"].description)
             # The whole group as it was read, the OCIDs its rule admitted with it,
             # and what the run says of a group it did not read.
@@ -393,7 +393,7 @@ class TestUnreadKinds(unittest.TestCase):
             summary = unread_summary(state[key])
             since = since or summary["OciDynamicGroup"]
             self.assertEqual(summary, {"OciDynamicGroup": since})
-            as_mock(mgr.ardoq.delete_owned_components).assert_not_called()
+            as_mock(mgr.state.ardoq.delete_owned_components).assert_not_called()
 
         # The listing returns without the group: it is gone, and nothing is unread.
         back = self.bronze(self.run_with(FakeIdentity(), state))

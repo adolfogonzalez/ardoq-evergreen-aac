@@ -10,8 +10,9 @@ from ardoq_sync.connectors import collibra
 from ardoq_sync.connectors.ace import ACEConnector
 from ardoq_sync.connectors.ansible import AnsibleConnector
 from ardoq_sync.connectors.collibra import CollibraConnector
+from ardoq_sync.data_architecture.sensitivity import sensitivity_rank
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_COLLIBRA, FF_CONNECTOR_IBM_ACE
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_COLLIBRA, FF_CONNECTOR_IBM_ACE
 
 
 class TestAnsiblePagination(ConfigSandbox):
@@ -850,7 +851,7 @@ class TestCollibraSensitivity(ConfigSandbox):
             "Not classified",
         ):
             with self.subTest(value=value):
-                self.assertEqual(collibra.sensitivity_rank(value), -1)
+                self.assertEqual(sensitivity_rank(value), -1)
         cases = {
             "Highly Confidential": 2,
             "Internal Use Only": 1,
@@ -860,7 +861,7 @@ class TestCollibraSensitivity(ConfigSandbox):
         }
         for value, rank in cases.items():
             with self.subTest(value=value):
-                self.assertEqual(collibra.sensitivity_rank(value), rank)
+                self.assertEqual(sensitivity_rank(value), rank)
 
     def test_a_table_said_to_be_not_public_does_not_make_its_system_public(self) -> None:
         nodes = self._build(
@@ -872,13 +873,13 @@ class TestCollibraSensitivity(ConfigSandbox):
         nodes = self._build([self._attribute("t1", "Not Public")], self.contains())
         kept = nodes["collibra-table-t1"].extra_fields["Data_Sensitivity"]
         self.assertEqual(kept, "Not Public")
-        self.assertEqual(collibra.sensitivity_rank(kept), -1)
+        self.assertEqual(sensitivity_rank(kept), -1)
 
     def test_ranks_follow_the_sensitivity_words(self) -> None:
         cases = {"Secret": 3, "High": 3, "Medium": 2, "internal use": 1, "Public": 0, "Blue": -1}
         for value, rank in cases.items():
             with self.subTest(value=value):
-                self.assertEqual(collibra.sensitivity_rank(value), rank)
+                self.assertEqual(sensitivity_rank(value), rank)
 
 
 if __name__ == "__main__":

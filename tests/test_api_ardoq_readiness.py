@@ -39,8 +39,8 @@ from ardoq_sync.architecture.ardoq_judgement import (
 )
 from ardoq_sync.architecture.ardoq_use_cases import EXPECTED_REPORT_NAMES, USE_CASE_IDS
 from ardoq_sync.store.evidence import build_envelope
+from ardoq_sync.store.evidence_views import ARDOQ_READINESS_VIEW
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
-from ardoq_sync.sync.evidence_views import ARDOQ_READINESS_VIEW
 
 PATH = "/api/v1/ardoq-readiness"
 SRC = Path(__file__).resolve().parent.parent / "src" / "ardoq_sync"

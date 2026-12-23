@@ -28,12 +28,9 @@ from ardoq_sync.connectors.servicenow_ai import approval_status
 from ardoq_sync.mcp import findings, server
 from ardoq_sync.mcp.gold_queries import ENTITY_COLUMNS, ENTITY_SUMMARY_COLUMNS, GoldViews
 from ardoq_sync.mcp.tools import AiRiskTier, EntitySearch, PolicySearch
+from ardoq_sync.read_surface import DRIFT_CATEGORY
 from ardoq_sync.store.evidence import build_envelope
-from ardoq_sync.sync.evidence_views import (
-    DRIFT_CATEGORY,
-    DRIFT_FINDINGS_VIEW,
-    POLICY_VIOLATIONS_VIEW,
-)
+from ardoq_sync.store.evidence_views import DRIFT_FINDINGS_VIEW, POLICY_VIOLATIONS_VIEW
 
 AI_DRIFT: Dict[str, Any] = {
     **DRIFT_CONTENT,

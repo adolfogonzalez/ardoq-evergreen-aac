@@ -6,6 +6,7 @@ from typing import Any, List
 from unittest.mock import MagicMock, patch
 
 from ardoq_sync.utils import feature_flags as ff
+from ardoq_sync.utils import flag_keys as fk
 from ardoq_sync.utils.exceptions import ConfigurationError
 
 SDK_KEY = "sdk-test-key"  # noqa: S105 - dummy value, not a credential
@@ -236,7 +237,7 @@ class TestFlagKeys(unittest.TestCase):
     def test_keys_are_unique_and_namespaced(self):
         keys = [
             value
-            for name, value in vars(ff).items()
+            for name, value in vars(fk).items()
             if name.startswith(("FF_CONNECTOR_", "FF_FEATURE_"))
         ]
         self.assertEqual(len(keys), len(set(keys)))
@@ -246,21 +247,24 @@ class TestFlagKeys(unittest.TestCase):
     def test_the_ai_flags_are_off_unless_set(self):
         # ADR 0030: a table or type the tenant lacks fails its whole source.
         self.assertEqual(
-            ff.FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER,
+            fk.FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER,
             "feature.servicenow_ai_control_tower.enabled",
         )
-        self.assertEqual(ff.FF_FEATURE_AWS_AI_DISCOVERY, "feature.aws_ai_discovery.enabled")
+        self.assertEqual(fk.FF_FEATURE_AWS_AI_DISCOVERY, "feature.aws_ai_discovery.enabled")
         documented = CONFIG_DOC.read_text(encoding="utf-8")
-        for key in (ff.FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER, ff.FF_FEATURE_AWS_AI_DISCOVERY):
+        for key in (
+            fk.FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER,
+            fk.FF_FEATURE_AWS_AI_DISCOVERY,
+        ):
             self.assertIn(f"| `{key}` | Off |", documented)
 
     def test_the_three_servicenow_products_are_off_unless_set(self):
         # ADR 0032: each product is licensed apart, and a table the instance lacks
         # fails the whole source.
         keys = {
-            ff.FF_FEATURE_SERVICENOW_HAM: "feature.servicenow_ham.enabled",
-            ff.FF_FEATURE_SERVICENOW_SAM: "feature.servicenow_sam.enabled",
-            ff.FF_FEATURE_SERVICENOW_VR: "feature.servicenow_vr.enabled",
+            fk.FF_FEATURE_SERVICENOW_HAM: "feature.servicenow_ham.enabled",
+            fk.FF_FEATURE_SERVICENOW_SAM: "feature.servicenow_sam.enabled",
+            fk.FF_FEATURE_SERVICENOW_VR: "feature.servicenow_vr.enabled",
         }
         documented = CONFIG_DOC.read_text(encoding="utf-8")
         for key, expected in keys.items():
@@ -271,13 +275,14 @@ class TestFlagKeys(unittest.TestCase):
     def test_rotation_attestation_is_off_unless_set(self):
         # ADR 0033: off, no connector reads a state and no tree changes.
         self.assertEqual(
-            ff.FF_FEATURE_SITE_ROTATION_ATTESTATION, "feature.site_rotation_attestation.enabled"
+            fk.FF_FEATURE_SITE_ROTATION_ATTESTATION,
+            "feature.site_rotation_attestation.enabled",
         )
         documented = CONFIG_DOC.read_text(encoding="utf-8")
-        self.assertIn(f"| `{ff.FF_FEATURE_SITE_ROTATION_ATTESTATION}` | Off |", documented)
+        self.assertIn(f"| `{fk.FF_FEATURE_SITE_ROTATION_ATTESTATION}` | Off |", documented)
         keys = [
             value
-            for name, value in vars(ff).items()
+            for name, value in vars(fk).items()
             if name.startswith(("FF_CONNECTOR_", "FF_FEATURE_"))
         ]
         self.assertEqual(sorted(keys), sorted(FLAG_KEYS))
@@ -285,18 +290,19 @@ class TestFlagKeys(unittest.TestCase):
     def test_gcp_resource_manager_tags_are_off_unless_set(self):
         # ADR 0038: on, unlabelled resources of a tagged project gain an application.
         self.assertEqual(
-            ff.FF_FEATURE_GCP_RESOURCE_MANAGER_TAGS, "feature.gcp_resource_manager_tags.enabled"
+            fk.FF_FEATURE_GCP_RESOURCE_MANAGER_TAGS,
+            "feature.gcp_resource_manager_tags.enabled",
         )
         documented = CONFIG_DOC.read_text(encoding="utf-8")
-        self.assertIn(f"| `{ff.FF_FEATURE_GCP_RESOURCE_MANAGER_TAGS}` | Off |", documented)
+        self.assertIn(f"| `{fk.FF_FEATURE_GCP_RESOURCE_MANAGER_TAGS}` | Off |", documented)
 
     def test_the_readiness_audit_is_off_unless_set(self):
         # ADR 0031: the check adds read requests to every run, so a tenant opts in.
         self.assertEqual(
-            ff.FF_FEATURE_ARDOQ_READINESS_AUDIT, "feature.ardoq_readiness_audit.enabled"
+            fk.FF_FEATURE_ARDOQ_READINESS_AUDIT, "feature.ardoq_readiness_audit.enabled"
         )
         documented = CONFIG_DOC.read_text(encoding="utf-8")
-        self.assertIn(f"| `{ff.FF_FEATURE_ARDOQ_READINESS_AUDIT}` | Off |", documented)
+        self.assertIn(f"| `{fk.FF_FEATURE_ARDOQ_READINESS_AUDIT}` | Off |", documented)
 
     def test_documented_defaults_match_the_code(self):
         documented = dict(
@@ -308,7 +314,7 @@ class TestFlagKeys(unittest.TestCase):
         )
         keys = {
             name: value
-            for name, value in vars(ff).items()
+            for name, value in vars(fk).items()
             if name.startswith(("FF_CONNECTOR_", "FF_FEATURE_"))
         }
         self.assertEqual(sorted(documented), sorted(keys.values()))
@@ -333,12 +339,12 @@ class TestFlagKeys(unittest.TestCase):
         # ADR 0044: a flag that is on by default stays only while turning it off
         # still protects something. A new one is added here with that reason.
         kept_on = {
-            ff.FF_CONNECTOR_AZURE,  # a source is switched by its flag like any other
-            ff.FF_CONNECTOR_ENTRIO,  # the same
-            ff.FF_FEATURE_CLEANSING,  # stops a tree's root being renamed; it sends nothing now
-            ff.FF_FEATURE_MODEL_ALIGNER,  # stops the aligner reading and changing a workspace
-            ff.FF_FEATURE_ALIGNER_ORPHAN_DELETION,  # stops deletes in Ardoq
-            ff.FF_FEATURE_CLEAR_UNSOURCED_FIELDS,  # stops fields being emptied in Ardoq
+            fk.FF_CONNECTOR_AZURE,  # a source is switched by its flag like any other
+            fk.FF_CONNECTOR_ENTRIO,  # the same
+            fk.FF_FEATURE_CLEANSING,  # stops a tree's root being renamed; it sends nothing now
+            fk.FF_FEATURE_MODEL_ALIGNER,  # stops the aligner reading and changing a workspace
+            fk.FF_FEATURE_ALIGNER_ORPHAN_DELETION,  # stops deletes in Ardoq
+            fk.FF_FEATURE_CLEAR_UNSOURCED_FIELDS,  # stops fields being emptied in Ardoq
         }
         documented = re.findall(
             r"^\| `((?:connector|feature)\.[a-z0-9_]+\.enabled)` \| On \|",
@@ -351,7 +357,7 @@ class TestFlagKeys(unittest.TestCase):
         retired = ("feature.model_tree.enabled", "feature.multi_url_sync.enabled")
         defined = {
             value
-            for name, value in vars(ff).items()
+            for name, value in vars(fk).items()
             if name.startswith(("FF_CONNECTOR_", "FF_FEATURE_"))
         }
         self.assertFalse(defined.intersection(retired))

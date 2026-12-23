@@ -35,14 +35,15 @@ from typing import (
     Union,
 )
 
-from ardoq_sync.architecture.drift import arn_tail, gcp_alias_keys
+from ardoq_sync.architecture.drift import resource_keys
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.security_findings import catalog
 from ardoq_sync.source_descriptors import SOURCES_BY_NAME
-from ardoq_sync.sync.runtime_resources import resource_keys
 from ardoq_sync.utils.dog_tag import DOG_TAG_APM_FIELD, DOG_TAG_TRMP_FIELD
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.utils.resource_ids import arn_tail, gcp_alias_keys
 from ardoq_sync.utils.security import sanitize_for_log
+from ardoq_sync.utils.text import one_line
 
 MAPPINGS_FILE = Path(__file__).with_name("mappings.json")
 # The provider token of each cloud a findings service speaks of. The mapping
@@ -304,7 +305,7 @@ def _first_text(record: object, paths: Sequence[Path_]) -> str:
 def clean_text(text: str) -> str:
     """``text`` without control characters or terminal escapes, its whitespace
     collapsed: a finding's words come from outside and become a component's name."""
-    return _SPACES.sub(" ", _CONTROL.sub(" ", text)).strip()
+    return _SPACES.sub(" ", one_line(text, _CONTROL))
 
 
 def _day(record: object, paths: Sequence[Path_]) -> str:

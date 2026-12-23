@@ -47,6 +47,7 @@ import requests
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.numbers import ascii_int
 from ardoq_sync.utils.security import PerThreadSession, sanitize_for_log
+from ardoq_sync.utils.text import bounded
 from ardoq_sync.vmware_property_fields import (
     ABSENT,
     BEHIND,
@@ -307,7 +308,7 @@ def read_instance_uuid(
         return None
     about: object = content.get("about") if is_json_object(content) else None
     found: object = about.get("instanceUuid") if is_json_object(about) else None
-    return found.strip()[:MAX_TEXT_LENGTH] if isinstance(found, str) and found.strip() else None
+    return bounded(found, MAX_TEXT_LENGTH) or None
 
 
 def _answered(properties: Optional[ObjectProperties], path: str) -> bool:
@@ -316,9 +317,7 @@ def _answered(properties: Optional[ObjectProperties], path: str) -> bool:
 
 def _text(properties: Optional[ObjectProperties], path: str) -> Optional[str]:
     value = properties.values.get(path) if properties is not None else None
-    if not isinstance(value, str) or not value.strip():
-        return None
-    return value.strip()[:MAX_TEXT_LENGTH]
+    return bounded(value, MAX_TEXT_LENGTH) or None
 
 
 def _version_key(version: object) -> Optional[Tuple[int, ...]]:

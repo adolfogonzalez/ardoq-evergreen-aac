@@ -24,15 +24,15 @@ from ardoq_sync.canonical.settings import (
 )
 from ardoq_sync.config import Config
 from ardoq_sync.registries import RegistryManager, parse_registry
-from ardoq_sync.setting_parsers import STATE_FILENAME
-from ardoq_sync.settings_sources import EnvironmentSettings
-from ardoq_sync.utils.databricks_auth import DatabricksOAuthCredential
-from ardoq_sync.utils.exceptions import ConfigurationError
-from ardoq_sync.utils.registry_validator import (
+from ardoq_sync.registry_validator import (
     MATCH_REGISTRY,
     SURVIVORSHIP_REGISTRY,
     RegistryValidationError,
 )
+from ardoq_sync.setting_parsers import STATE_FILENAME
+from ardoq_sync.settings_sources import EnvironmentSettings
+from ardoq_sync.utils.databricks_auth import DatabricksOAuthCredential
+from ardoq_sync.utils.exceptions import ConfigurationError
 
 HOST = "https://adb-1234567890123456.7.azuredatabricks.net"
 PIPELINE = "0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9"

@@ -5,7 +5,8 @@ import unittest
 from typing import List
 from unittest.mock import MagicMock, patch
 
-from _testsupport import FakeFlags, as_mock
+from _catalog_doubles import scripted
+from _testsupport import FakeFlags
 from test_manager import StubConnector, bare_manager
 
 from ardoq_sync.sync.link_steps import (
@@ -114,7 +115,7 @@ class TestReconcilingTheLinks(unittest.TestCase):
         mgr.state.failed_trees = {"Tree"}
         mgr.state.push_failures = {"Push"}
         mgr.state.withheld_this_run = {"Withheld"}
-        as_mock(mgr.state.lifecycle).tripped_sources = frozenset({"Tripped"})
+        scripted(mgr.state.lifecycle).tripped_sources = frozenset({"Tripped"})
         reconciler = link_reconciler(mgr.state)
         self.assertEqual([c.source_name for c in reconciler.connectors], ["Whole"])
         self.assertIs(reconciler.log, mgr.state.log)

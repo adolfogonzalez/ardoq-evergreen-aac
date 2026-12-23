@@ -3,9 +3,10 @@ import logging
 import random
 import unittest
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Sequence, Set
+from typing import Any, Collection, Dict, List, Optional, Sequence, Set
 from unittest.mock import MagicMock, patch
 
+from _ardoq_doubles import OneEnvironment, one_environment
 from _fake_ardoq import BASE_URL, FakeArdoq, fake_session
 from _testsupport import ConfigSandbox, FakeFlags, make_node
 
@@ -18,7 +19,7 @@ from ardoq_sync.sync.aligner import (
     component_owner,
     deleted_by_kind,
 )
-from ardoq_sync.sync.client import ArdoqClient, owner_of
+from ardoq_sync.sync.client import ArdoqClient, ArdoqTarget, owner_of
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.sync.unread_kinds import not_read_line
 from ardoq_sync.utils.exceptions import APIError
@@ -30,7 +31,7 @@ class TestModelAligner(unittest.TestCase):
     def setUp(self):
         self.ardoq = MagicMock()
         self.ardoq.fetch_components.return_value = []
-        self.aligner = ModelAligner(self.ardoq)
+        self.aligner = ModelAligner(one_environment(self.ardoq))
 
     def test_empty_target_set_is_a_no_op(self):
         self.aligner.align_workspace("ws1", [])
@@ -111,7 +112,7 @@ class TestOrphanDeletion(unittest.TestCase):
 
     def setUp(self):
         self.ardoq = MagicMock()
-        self.aligner = ModelAligner(self.ardoq)
+        self.aligner = ModelAligner(one_environment(self.ardoq))
         self.tree = [make_node(f"n{i}", f"Keep {i}") for i in range(10)]
         self.existing = [owned(f"Keep {i}") for i in range(10)]
 
@@ -1393,7 +1394,7 @@ class TestDeletedByKind(unittest.TestCase):
 
     def test_the_aligner_reports_what_it_deleted_by_type(self):
         ardoq = MagicMock()
-        aligner = ModelAligner(ardoq)
+        aligner = ModelAligner(one_environment(ardoq))
         week_ago = (NOW - timedelta(days=7)).isoformat()
         ardoq.fetch_components.return_value = [
             owned("Keep"),
@@ -1412,7 +1413,7 @@ class TestDeletedByKind(unittest.TestCase):
     def test_another_source_s_namesake_is_not_said_deleted(self):
         ardoq = MagicMock()
         ardoq.delete_owned_components.return_value = []
-        aligner = ModelAligner(ardoq)
+        aligner = ModelAligner(one_environment(ardoq))
         week_ago = (NOW - timedelta(days=7)).isoformat()
         ardoq.fetch_components.return_value = [
             owned("Keep"),
@@ -1439,7 +1440,7 @@ class TestForeignNames(unittest.TestCase):
 
     def setUp(self):
         self.ardoq = MagicMock()
-        self.aligner = ModelAligner(self.ardoq)
+        self.aligner = ModelAligner(one_environment(self.ardoq))
 
     def push(
         self, existing: List[Dict[str, Any]], nodes: List[ResourceNode], source: str = "GitHub"
@@ -1489,3 +1490,132 @@ class TestForeignNames(unittest.TestCase):
         ]
         names = self.push(existing, [make_node("gh-1", "Payments", source="GitHub")])
         self.assertEqual(names, ["Payments (GitHub)"])
+
+
+class TestTheDestinationIsAskedThroughItsProtocol(ConfigSandbox):
+    """The aligner calls what ``ArdoqTarget`` declares and looks nothing up by
+    name (ADR 0066), so every destination answers all of it."""
+
+    MEMBERS = (
+        "fetch_components",
+        "push_model_tree",
+        "delete_owned_components",
+        "rename_calm_components",
+        "held_as_modelled",
+        "stored_forms",
+        "mark_unread_components",
+        "reconcile_carried_orphans",
+    )
+
+    def setUp(self) -> None:
+        super().setUp()
+        Config.ARDOQ_COMPONENT_TYPE_ID = "ct-default"
+        Config.ARDOQ_FALLBACK_COMPONENT_TYPE_ID = "ct-general"
+        Config.ARDOQ_REFERENCE_TYPE_CONTAINS = "Contains"
+        Config.ARDOQ_REFERENCE_TYPE_CONNECTS = "Connects"
+        self.server = FakeArdoq()
+        self.ws = self.server.create_workspace("Estate")
+        self.client = ArdoqClient(
+            base_url_override=BASE_URL, token_override="t", session=fake_session(self.server)
+        )
+
+    def test_the_protocol_declares_what_the_aligner_calls_and_each_client_has_it(self) -> None:
+        declared = {name for name in vars(ArdoqTarget) if not name.startswith("_")}
+        self.assertEqual(declared, set(self.MEMBERS))
+        for client in (ArdoqClient, ArdoqMultiClient):
+            for name in self.MEMBERS:
+                with self.subTest(client=client.__name__, member=name):
+                    self.assertTrue(callable(vars(client).get(name)))
+        # Held to the protocol by the type check too.
+        target: ArdoqTarget = self.client
+        self.assertIs(ModelAligner(target).ardoq, self.client)
+
+    def test_one_environment_holds_each_component_under_its_own_name(self) -> None:
+        nodes = [make_node("a", "Alpha"), make_node("b", "Beta")]
+        self.client.push_model_tree(nodes, self.ws)
+        held = self.client.held_as_modelled(self.ws, nodes)
+        self.assertEqual(held, self.client.fetch_components(self.ws))
+        self.assertEqual(sorted(component["name"] for component in held), ["Alpha", "Beta"])
+        self.assertEqual(
+            self.client.stored_forms(["Alpha", "Beta"], self.ws),
+            {"Alpha": {"Alpha"}, "Beta": {"Beta"}},
+        )
+        self.assertEqual(self.client.stored_forms([], self.ws), {})
+
+    def test_one_environment_has_no_delete_to_catch_up_and_sends_nothing(self) -> None:
+        self.client.push_model_tree([make_node("a", "Alpha")], self.ws)
+        before = (len(self.server.batch_requests), self.server.components_in(self.ws))
+        self.client.reconcile_carried_orphans(self.ws, set(), ["Source"], ["Other"])
+        self.client.reconcile_carried_orphans(self.ws, {"Gone"}, ["Source"])
+        after = (len(self.server.batch_requests), self.server.components_in(self.ws))
+        self.assertEqual(after, before)
+
+    def test_the_names_a_whole_listing_may_be_held_under_are_themselves(self) -> None:
+        aligner = ModelAligner(self.client)
+        listed = {"Role": ["Reader", "Writer"], "Group": ["Reader"], "Empty": []}
+        self.assertEqual(
+            aligner._held_names(self.ws, listed),
+            {
+                "Role": {"Reader": "Reader", "Writer": "Writer"},
+                "Group": {"Reader": "Reader"},
+                "Empty": {},
+            },
+        )
+        self.assertEqual(aligner._held_names(self.ws, {"Role": []}), {"Role": {}})
+
+    def test_the_double_of_one_environment_answers_as_the_client_does(self) -> None:
+        calls = MagicMock()
+        calls.fetch_components.return_value = [{"name": "Alpha"}]
+        double = one_environment(calls)
+        self.assertEqual(double.held_as_modelled("ws", []), [{"name": "Alpha"}])
+        calls.fetch_components.assert_called_once_with("ws")
+        self.assertEqual(double.stored_forms(["Alpha"], "ws"), {"Alpha": {"Alpha"}})
+        double.reconcile_carried_orphans("ws", {"Alpha"}, ["Source"])
+        calls.reconcile_carried_orphans.assert_called_once_with("ws", {"Alpha"}, ["Source"])
+
+    def test_nothing_listed_asks_the_destination_for_no_name(self) -> None:
+        calls = MagicMock()
+        asked: List[List[str]] = []
+
+        class Listening(OneEnvironment):
+            def stored_forms(
+                self, names: Collection[str], workspace_id: Optional[str] = None
+            ) -> Dict[str, Set[str]]:
+                asked.append(list(names))
+                return super().stored_forms(names, workspace_id)
+
+        aligner = ModelAligner(Listening(calls))
+        self.assertEqual(
+            aligner._held_names("ws", {"Role": [], "Group": []}), {"Role": {}, "Group": {}}
+        )
+        self.assertEqual(asked, [])
+        self.assertEqual(
+            aligner._held_names("ws", {"Role": ["b", "a"]}), {"Role": {"a": "a", "b": "b"}}
+        )
+        self.assertEqual(asked, [["a", "b"]])
+
+    def test_no_line_to_write_marks_nothing_and_says_so(self) -> None:
+        calls = MagicMock()
+        aligner = ModelAligner(one_environment(calls))
+        aligner.last_spared = ["Alpha"]
+        aligner.last_spared_marked = True
+        aligner._mark_spared("ws", "Source", {})
+        calls.mark_unread_components.assert_not_called()
+        self.assertFalse(aligner.last_spared_marked)
+        aligner.last_spared_marked = True
+        aligner._mark_spared("ws", "Source", {"Role": "not read"})
+        calls.mark_unread_components.assert_called_once_with(
+            "ws", ["Alpha"], "Source", {"Role": "not read"}
+        )
+        self.assertTrue(aligner.last_spared_marked)
+
+    def test_a_catch_up_names_the_owners_and_their_dependants_in_order(self) -> None:
+        calls = MagicMock()
+        aligner = ModelAligner(one_environment(calls))
+        aligner._reconcile_carried_orphans("ws", {"Keep"}, {"B", "A"}, ["Z", "Y"])
+        calls.reconcile_carried_orphans.assert_called_once_with(
+            "ws", {"Keep"}, ["A", "B"], ["Y", "Z"]
+        )
+        calls.reset_mock()
+        aligner._reconcile_carried_orphans("ws", {"Keep"}, {"B", "A"})
+        calls.reconcile_carried_orphans.assert_called_once_with("ws", {"Keep"}, ["A", "B"])

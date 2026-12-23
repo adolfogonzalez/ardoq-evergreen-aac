@@ -66,7 +66,7 @@ from ardoq_sync.source_descriptors import (
     workspaces_with,
 )
 from ardoq_sync.sync import design_workspace, kubernetes_links, node_quality, tree_references
-from ardoq_sync.utils import feature_flags
+from ardoq_sync.utils import flag_keys
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = ROOT / "src" / "ardoq_sync"
@@ -442,9 +442,9 @@ class TestHandWrittenPlaces(unittest.TestCase):
             unknown, [], f"{where} names a source ardoq_sync/source_descriptors.py does not."
         )
 
-    def test_utils_feature_flags_has_a_constant_for_each_connector_flag(self) -> None:
+    def test_the_flag_keys_hold_a_constant_for_each_connector_flag(self) -> None:
         constants = {
-            value for name, value in vars(feature_flags).items() if name.startswith("FF_CONNECTOR_")
+            value for name, value in vars(flag_keys).items() if name.startswith("FF_CONNECTOR_")
         }
         self.assertEqual(constants, set(source_descriptors.CONNECTOR_FLAGS))
 
@@ -489,7 +489,7 @@ class TestHandWrittenPlaces(unittest.TestCase):
             ("site_rotation_views.PLACEMENT_SOURCES", site_rotation_views.PLACEMENT_SOURCES),
             ("site_rotation_views.DECLARED_SOURCES", site_rotation_views.DECLARED_SOURCES),
             ("classification.NON_ESTATE_SOURCES", classification.NON_ESTATE_SOURCES),
-            ("node_quality.RUNTIME_SOURCES", node_quality.RUNTIME_SOURCES),
+            ("source_descriptors.RUNTIME_SOURCES", source_descriptors.RUNTIME_SOURCES),
             ("node_quality.DRAWING_SOURCES", node_quality.DRAWING_SOURCES),
             ("node_quality._TAGGED_SOURCES", node_quality._TAGGED_SOURCES),
             ("registries._CLOUDS", registries._CLOUDS),
@@ -948,7 +948,7 @@ LITERALS_PASSED_BY: Dict[Literal, Tuple[Optional[int], str]] = {
         "the reader behind _RESILIENCY_PROVIDERS, held above",
     ),
     (f"{_PACKAGE}/architecture/drift.py", "_alias_keys (branches)"): (1, _BRANCHES),
-    (f"{_PACKAGE}/sync/runtime_resources.py", "resource_keys (branches)"): (1, _BRANCHES),
+    (f"{_PACKAGE}/architecture/drift.py", "resource_keys (branches)"): (1, _BRANCHES),
     (f"{_PACKAGE}/masking/classification.json", "/component_names/sources"): (
         1,
         "how each source's component names are masked; a source that is absent "

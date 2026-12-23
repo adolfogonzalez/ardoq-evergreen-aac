@@ -57,6 +57,7 @@ from ardoq_sync.utils.bounded_lists import ended
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.numbers import finite_float
 from ardoq_sync.utils.security import sanitize_for_log
+from ardoq_sync.utils.text import bounded, one_line
 from ardoq_sync.vmware_property_fields import IN_MAINTENANCE, IN_SERVICE
 
 logger = logging.getLogger(__name__)
@@ -100,7 +101,6 @@ BYTES_PER_GB = 1024**3
 
 # Matched whole, with ``fullmatch``.
 _UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
-_CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 # A disk's path names its datastore first: "[datastore1] web/web.vmdk".
 _DATASTORE_OF_PATH = re.compile(r"^\[([^\]]+)\]")
 _DAY = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}")
@@ -130,9 +130,7 @@ Record = Dict[str, Any]
 
 def text_of(value: object, limit: int = MAX_TEXT) -> str:
     """``value`` as one line of text Azure Migrate reported, or nothing."""
-    if not isinstance(value, str):
-        return ""
-    return _CONTROL.sub(" ", value).strip()[:limit]
+    return bounded(one_line(value), limit)
 
 
 def digest(*parts: str) -> str:

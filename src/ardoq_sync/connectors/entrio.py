@@ -16,7 +16,7 @@ from ardoq_sync.entrio.client import (
 )
 from ardoq_sync.entrio.settings import ANSWERS_API
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_ENTRIO
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_ENTRIO
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.security import (
     PostRetry,

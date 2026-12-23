@@ -79,12 +79,13 @@ from typing import (
     cast,
 )
 
-from ardoq_sync.models import ResourceNode
+from ardoq_sync.models import FOUND_GONE_FIELD, ResourceNode, is_found_gone
 from ardoq_sync.utils.exceptions import IntegrationError
 from ardoq_sync.utils.identity_names import label_of
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.logging import AuditLogger
 from ardoq_sync.utils.security import REDACTED, sanitize_for_log
+from ardoq_sync.utils.tree_roots import Scopes, root_of
 
 if TYPE_CHECKING:
     # Not at run time: the read model's readers load this module without the engine.
@@ -123,12 +124,6 @@ FOLDED = "folded"
 # On a carried node: the day its kind was last read. No Ardoq field has this
 # name, so it is not pushed; Bronze and the canonical model keep it with the record.
 NOT_READ_SINCE_FIELD = "not_read_since"
-# On a record Bronze keeps of a component a run found gone under a root that
-# listed its kind whole: the day it was found. Ardoq deletes the component
-# after the grace period; until then Bronze keeps the record, so a later run
-# can still place it, and nothing reads the record as part of the estate
-# (``is_found_gone``).
-FOUND_GONE_FIELD = "found_gone_since"
 UNKNOWN_DAY = "unknown"
 _LINE_START = "Not read since "
 _PROVENANCE_START = "\n\nSource: "
@@ -246,11 +241,6 @@ def _held_as(found: Mapping[str, Any], kind: str, fold: bool) -> str:
     return next((held for held in sorted(found) if held.casefold() == folded), kind)
 
 
-# By resource type, the ids of the root nodes under which it is unread; a type
-# that is not named is unread wherever it is.
-Scopes = Mapping[str, Collection[str]]
-
-
 def kinds_by_root(value: object) -> Dict[str, FrozenSet[str]]:
     """The resource types a connector names by the id of a tree's root, or none
     when it names them in no mapping of ids to collections of texts."""
@@ -286,20 +276,6 @@ def stated_unread(
         for kind in kinds - whole:
             scopes.setdefault(kind, set()).add(root)
     return whole | frozenset(scopes), scopes
-
-
-def root_of(identifier: object, parents: Mapping[str, Optional[str]]) -> Optional[str]:
-    """The id of the root above ``identifier``, by each id's parent in
-    ``parents``; None when the way up leaves ``parents`` or turns on itself."""
-    seen: Set[str] = set()
-    current = identifier
-    while isinstance(current, str) and current in parents and current not in seen:
-        seen.add(current)
-        parent = parents[current]
-        if parent is None:
-            return current
-        current = parent
-    return None
 
 
 def in_scope(
@@ -391,13 +367,6 @@ def listed_whole(
 def _says_not_read(record: Mapping[str, Any]) -> bool:
     extra: object = record.get("extra_fields")
     return is_json_object(extra) and NOT_READ_SINCE_FIELD in extra
-
-
-def is_found_gone(record: object) -> bool:
-    """Whether ``record`` is one Bronze keeps of a component a run found gone
-    (``lost_records``): it is not part of the estate."""
-    extra: object = record.get("extra_fields") if is_json_object(record) else None
-    return is_json_object(extra) and FOUND_GONE_FIELD in extra
 
 
 def found_gone_names(records: object) -> Dict[str, List[str]]:

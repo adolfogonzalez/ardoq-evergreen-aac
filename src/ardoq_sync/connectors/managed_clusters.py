@@ -18,7 +18,7 @@ documentation; not read live).
 from typing import Any, Dict, Iterable, List, Mapping, Sequence, Tuple
 from urllib.parse import urlsplit
 
-from ardoq_sync.utils.feature_flags import FF_FEATURE_KUBERNETES_CLOUD_LINKS
+from ardoq_sync.utils.flag_keys import FF_FEATURE_KUBERNETES_CLOUD_LINKS
 from ardoq_sync.utils.json_types import is_json_array, is_json_object, is_mapping
 
 CONTROL_PLANE_FIELD = "control_plane"

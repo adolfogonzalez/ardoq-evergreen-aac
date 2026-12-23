@@ -56,7 +56,7 @@ from ardoq_sync.sync.tree_alignment import TreePush
 from ardoq_sync.sync.tree_references import NETWORK_SOURCES, OWNED_REFERENCE_SETTINGS
 from ardoq_sync.sync.tree_threats import TreeThreats
 from ardoq_sync.utils.exceptions import ConfigurationError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_ALIGNER_ORPHAN_DELETION,
     FF_FEATURE_CLEANSING,
     FF_FEATURE_CLEAR_UNSOURCED_FIELDS,

@@ -11,8 +11,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set
 from unittest.mock import MagicMock
 
+from ardoq_sync.catalog_identity import GC_STALE_DAYS_LIMIT
 from ardoq_sync.store.databricks import DatabricksStore
-from ardoq_sync.sync.lifecycle import GC_STALE_DAYS_LIMIT
 from ardoq_sync.sync.native_delta import (
     ENTRIO_CATALOG,
     ENTRIO_FULL_RESYNC_AFTER_DAYS,

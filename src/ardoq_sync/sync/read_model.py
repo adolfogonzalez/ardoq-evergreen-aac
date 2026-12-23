@@ -11,7 +11,7 @@ files read with ``read_files``; no value is spliced into statement text.
 Publishing never fails the operation that triggered it.
 
 Evidence envelopes are also published as typed views, one row per finding
-(``ardoq_sync.sync.evidence_views``). The metric view ``mv_platform_sync_slo``
+(``ardoq_sync.store.evidence_views``). The metric view ``mv_platform_sync_slo``
 governs the run measures. Every view carries comments
 (``ardoq_sync.store.uc_semantics``).
 """
@@ -40,21 +40,34 @@ from ardoq_sync.masking.classification import load_classification
 from ardoq_sync.masking.documents import masked_document
 from ardoq_sync.masking.pseudonyms import KEY_SETTING, Pseudonymizer, checked_key
 from ardoq_sync.masking.views import ViewMasking
+from ardoq_sync.read_surface import (
+    METRIC_VIEW_SYNC_SLO,
+    TABLE_BACKUPS,
+    TABLE_ENABLED_SOURCES,
+    TABLE_ENVIRONMENTS,
+    TABLE_EVIDENCE,
+    TABLE_RUN_RESULTS,
+    VOLUMES_PREFIX,
+)
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.evidence import EvidenceError, verify_envelope, with_content
+from ardoq_sync.store.evidence_views import EVIDENCE_VIEWS, intel_key_fault
+from ardoq_sync.store.read_model_tables import (
+    SCORECARD_TABLES,
+    TABLE_SCORECARD_FINDINGS,
+    TABLE_SCORECARDS,
+    TABLES,
+    platform_sync_slo,
+    table_columns,
+    view_semantics,
+)
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient, validate_schema_name
 from ardoq_sync.store.uc_semantics import (
-    Dimension,
-    Measure,
-    MetricView,
     Relation,
-    Semantics,
     UnityCatalogSemantics,
     evolve_table,
-    semantics_for,
 )
-from ardoq_sync.sync.evidence_views import EVIDENCE_VIEWS, intel_key_fault
-from ardoq_sync.sync.unity_catalog import READ_SURFACE_COLUMN_COMMENTS, configured_warehouse_client
+from ardoq_sync.sync.unity_catalog import configured_warehouse_client
 from ardoq_sync.utils.exceptions import (
     APIError,
     ConfigurationError,
@@ -62,7 +75,7 @@ from ardoq_sync.utils.exceptions import (
     SecurityError,
     ValidationError,
 )
-from ardoq_sync.utils.feature_flags import FF_FEATURE_UNITY_CATALOG_PUBLISH
+from ardoq_sync.utils.flag_keys import FF_FEATURE_UNITY_CATALOG_PUBLISH
 from ardoq_sync.utils.json_types import is_json_object
 from ardoq_sync.utils.logging import AuditLogger
 from ardoq_sync.utils.security import sanitize_for_log
@@ -78,28 +91,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-TABLE_BACKUPS = "backups"
-TABLE_EVIDENCE = "evidence"
-TABLE_RUN_RESULTS = "sync_run_results"
-TABLE_ENVIRONMENTS = "environments"
-TABLE_ENABLED_SOURCES = "enabled_sources"
-# Each application's architecture scorecard and the rules it fails (ADR 0050).
-TABLE_SCORECARDS = scorecard_fields.READ_MODEL_SCORECARDS
-TABLE_SCORECARD_FINDINGS = scorecard_fields.READ_MODEL_FINDINGS
 # The categories the canonical job writes and signs with its own key, named here as
 # the sync never imports the canonical model: only that key makes one ``signed``.
 CANONICAL_EVIDENCE_CATEGORIES = frozenset({"canonical_data_quality", "site_rotation"})
 # The state file a store rooted at the canonical stage is built with, as the canonical
 # job builds it; reading evidence never opens it.
 CANONICAL_STATE_FILE = "canonical_state.json"
-VIEW_BACKUPS = "v_backups"
-VIEW_EVIDENCE = "v_evidence"
-VIEW_RUN_RESULTS = "v_sync_run_results"
-VIEW_ENVIRONMENTS = "v_environments"
-VIEW_ENABLED_SOURCES = "v_enabled_sources"
-VIEW_SCORECARDS = scorecard_fields.READ_MODEL_SCORECARDS_VIEW
-VIEW_SCORECARD_FINDINGS = scorecard_fields.READ_MODEL_FINDINGS_VIEW
-VOLUMES_PREFIX = "/Volumes/"
 # Evidence is matched on its ID, so re-reading a day of files costs nothing extra
 # and catches files written while an earlier publish was running.
 EVIDENCE_OVERLAP = timedelta(days=1)
@@ -110,34 +107,6 @@ MAX_INLINE_EVIDENCE_BYTES = 24 * 1024 * 1024
 # Backup IDs removed by one DELETE; each is a named parameter of the statement.
 BACKUP_DELETE_BATCH = 100
 
-Columns = Tuple[Tuple[str, str], ...]
-
-BACKUP_COLUMNS: Columns = (
-    ("workspace_key", "STRING"),
-    ("backup_id", "STRING"),
-    ("kind", "STRING"),
-    ("created_at", "TIMESTAMP"),
-    ("base_backup_id", "STRING"),
-    ("component_count", "BIGINT"),
-    ("reference_count", "BIGINT"),
-    ("published_at", "TIMESTAMP"),
-)
-EVIDENCE_COLUMNS: Columns = (
-    ("evidence_id", "STRING"),
-    ("category", "STRING"),
-    ("source", "STRING"),
-    ("created_at", "TIMESTAMP"),
-    ("sha256", "STRING"),
-    ("signed", "BOOLEAN"),
-    ("content", "STRING"),
-    ("published_at", "TIMESTAMP"),
-)
-# The envelope as a masked deployment's readers are served it, and its digest
-# (ADR 0061). Only a masked read model holds the two columns.
-MASKED_EVIDENCE_COLUMNS: Columns = (
-    ("masked_sha256", "STRING"),
-    ("masked_content", "STRING"),
-)
 # The most envelopes published before the read model was masked that one
 # publication masks; the newest first, so the next ones follow.
 MASKED_EVIDENCE_BACKFILL = 25
@@ -156,34 +125,6 @@ _BACKFILL_MERGE = (
     "WHEN MATCHED THEN UPDATE SET masked_sha256 = s.masked_sha256, "
     "masked_content = s.masked_content"
 )
-RUN_RESULT_COLUMNS: Columns = (
-    ("run_id", "STRING"),
-    ("request_id", "STRING"),
-    ("source_id", "STRING"),
-    ("extracted", "BIGINT"),
-    ("upserts", "BIGINT"),
-    ("deletes", "BIGINT"),
-    ("stale", "BIGINT"),
-    ("breaker_tripped", "BOOLEAN"),
-    ("published_at", "TIMESTAMP"),
-)
-ENVIRONMENT_COLUMNS: Columns = (
-    ("env_id", "BIGINT"),
-    ("label", "STRING"),
-    ("role", "STRING"),
-    ("host", "STRING"),
-    ("drift_status", "STRING"),
-    ("last_push_at", "TIMESTAMP"),
-    ("published_at", "TIMESTAMP"),
-)
-# Append-only: one row per source each run enabled, so the API knows every source
-# the engine runs, including those that publish no catalog items.
-ENABLED_SOURCE_COLUMNS: Columns = (
-    ("run_id", "STRING"),
-    ("source_id", "STRING"),
-    ("published_at", "TIMESTAMP"),
-)
-
 _KEYS = {
     TABLE_BACKUPS: ("backup_id",),
     TABLE_EVIDENCE: ("evidence_id",),
@@ -202,52 +143,7 @@ _NEWEST_RUN_OF: Mapping[str, str] = {
     TABLE_SCORECARDS: TABLE_SCORECARDS,
     TABLE_SCORECARD_FINDINGS: TABLE_SCORECARDS,
 }
-# Created by the first run that publishes scorecards, and by no other: a
-# deployment that never turns them on holds neither table, and a failure to
-# create them fails the scorecards' publish alone.
-SCORECARD_TABLES: Tuple[str, ...] = (TABLE_SCORECARD_FINDINGS, TABLE_SCORECARDS)
-TABLES: Mapping[str, Tuple[Columns, str]] = {
-    TABLE_BACKUPS: (BACKUP_COLUMNS, VIEW_BACKUPS),
-    TABLE_EVIDENCE: (EVIDENCE_COLUMNS, VIEW_EVIDENCE),
-    TABLE_RUN_RESULTS: (RUN_RESULT_COLUMNS, VIEW_RUN_RESULTS),
-    TABLE_ENVIRONMENTS: (ENVIRONMENT_COLUMNS, VIEW_ENVIRONMENTS),
-    TABLE_ENABLED_SOURCES: (ENABLED_SOURCE_COLUMNS, VIEW_ENABLED_SOURCES),
-    TABLE_SCORECARDS: (scorecard_fields.READ_MODEL_SCORECARD_COLUMNS, VIEW_SCORECARDS),
-    TABLE_SCORECARD_FINDINGS: (
-        scorecard_fields.READ_MODEL_FINDING_COLUMNS,
-        VIEW_SCORECARD_FINDINGS,
-    ),
-}
 _TABLE_COMMENT = "COMMENT 'Written by ardoq-sync. Query the v_ views instead.'"
-
-VIEW_COMMENTS: Mapping[str, str] = {
-    VIEW_BACKUPS: "Every Ardoq workspace backup on the storage volume, full and delta.",
-    VIEW_EVIDENCE: (
-        "Every signed evidence envelope the platform wrote, whole. The v_evidence_ views "
-        "give the findings as typed rows."
-    ),
-    VIEW_RUN_RESULTS: "One row per source per sync run: what it extracted, changed and deleted.",
-    VIEW_ENVIRONMENTS: "Each Ardoq environment as the latest push saw it.",
-    VIEW_ENABLED_SOURCES: "The sources the newest sync run enabled.",
-    VIEW_SCORECARDS: (
-        "The score of each application against the Azure Well-Architected Framework pillars and "
-        "the NIST SP 800-160 Vol. 2 cyber resiliency objectives, as the newest run that "
-        "scored them saw it. Evidence from the inventory, not a certification."
-    ),
-    VIEW_SCORECARD_FINDINGS: (
-        "Each rule an application fails in the newest run that scored them, with its "
-        "pillar, its cyber resiliency technique and what to change."
-    ),
-}
-
-
-def table_columns(table: str, masked: bool = False) -> Columns:
-    """The columns of ``table``; a masked read model's evidence holds two more,
-    before the time of publication."""
-    columns, _ = TABLES[table]
-    if masked and table == TABLE_EVIDENCE:
-        return (*columns[:-1], *MASKED_EVIDENCE_COLUMNS, columns[-1])
-    return columns
 
 
 def _create_table(table: str, masked: bool = False) -> str:
@@ -317,122 +213,6 @@ def _view(
         # The row of a run that found nothing to score names no application.
         query += f" AND {scorecard_fields.APPLICATION} <> ''"
     return query
-
-
-def view_semantics(table: str, masked: bool = False) -> Semantics:
-    columns, view = table_columns(table, masked), TABLES[table][1]
-    return semantics_for(
-        VIEW_COMMENTS[view],
-        [n for n, _ in columns if n != "published_at"],
-        {**READ_SURFACE_COLUMN_COMMENTS, **scorecard_fields.READ_MODEL_COLUMN_COMMENTS},
-    )
-
-
-# --- Governed run measures ---------------------------------------------------
-
-METRIC_VIEW_SYNC_SLO = "mv_platform_sync_slo"
-# A run ID begins with its UTC start, yyyyMMddTHHmmssZ.
-_RUN_DATE = "to_date(substr(run_id, 1, 8), 'yyyyMMdd')"
-
-
-def platform_sync_slo(catalog: str, schema: str) -> MetricView:
-    """Governed run measures over ``v_sync_run_results``, one row per source per run."""
-    return MetricView(
-        METRIC_VIEW_SYNC_SLO,
-        "Sync run health: how often the platform ran, per source and day, what it changed, "
-        "and how often a deletion breaker held a source back.",
-        Relation(catalog, schema, VIEW_RUN_RESULTS),
-        dimensions=(
-            Dimension(
-                "source_id",
-                "source_id",
-                READ_SURFACE_COLUMN_COMMENTS["source_id"],
-                "Source",
-                ("source_id",),
-                ("connector", "system"),
-            ),
-            Dimension(
-                "run_date",
-                _RUN_DATE,
-                "The UTC day the run started.",
-                "Run Date",
-                ("run_id",),
-                ("day", "date"),
-            ),
-            Dimension(
-                "run_id", "run_id", READ_SURFACE_COLUMN_COMMENTS["run_id"], "Run", ("run_id",)
-            ),
-        ),
-        measures=(
-            Measure(
-                "runs",
-                "COUNT(DISTINCT run_id)",
-                "Distinct sync runs. The schedule starts four a day, at 00, 06, 12 and 18 UTC, "
-                "so a day with fewer missed a slot.",
-                "Runs",
-                ("run_id",),
-                synonyms=("sync runs", "number of runs"),
-            ),
-            Measure(
-                "source_runs",
-                "COUNT(1)",
-                "Source runs: one per source per run.",
-                "Source Runs",
-            ),
-            Measure(
-                "items_extracted",
-                "SUM(extracted)",
-                READ_SURFACE_COLUMN_COMMENTS["extracted"],
-                "Items Extracted",
-                ("extracted",),
-            ),
-            Measure(
-                "upserts",
-                "SUM(upserts)",
-                READ_SURFACE_COLUMN_COMMENTS["upserts"],
-                "Upserts",
-                ("upserts",),
-                synonyms=("changes", "updates"),
-            ),
-            Measure(
-                "deletes",
-                "SUM(deletes)",
-                READ_SURFACE_COLUMN_COMMENTS["deletes"],
-                "Deletes",
-                ("deletes",),
-            ),
-            Measure(
-                "stale_items",
-                "SUM(stale)",
-                "Items the sources stopped returning, within their 7 days.",
-                "Stale Items",
-                ("stale",),
-            ),
-            Measure(
-                "breaker_trips",
-                "COUNT(1) FILTER (WHERE breaker_tripped)",
-                "Source runs whose deletion breaker held back deletions.",
-                "Breaker Trips",
-                ("breaker_tripped",),
-                synonyms=("circuit breaker", "deletions held back"),
-            ),
-            Measure(
-                "breaker_trip_rate",
-                "try_divide(MEASURE(breaker_trips), MEASURE(source_runs))",
-                "Share of source runs whose deletion breaker tripped.",
-                "Breaker Trip Rate",
-                measures=("breaker_trips", "source_runs"),
-            ),
-            Measure(
-                "latest_run_date",
-                f"MAX({_RUN_DATE})",
-                "The newest day a run started; a gap from today means runs stopped.",
-                "Latest Run Date",
-                ("run_id",),
-                synonyms=("freshness", "last run"),
-            ),
-        ),
-    )
 
 
 class ReadModelPublisher:

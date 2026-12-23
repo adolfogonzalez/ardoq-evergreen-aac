@@ -173,7 +173,7 @@ MAX_UNQUOTE_PASSES = 3
 AZURE_DATABRICKS_DOMAIN = ".azuredatabricks.net"
 
 # Canonical registry vocabulary, matching ardoq_sync.canonical.layout and
-# ardoq_sync.utils.registry_validator.
+# ardoq_sync.registry_validator.
 CANONICAL_ATTRIBUTES: Tuple[str, ...] = (
     "canonical_name",
     "entity_type",
@@ -661,7 +661,7 @@ def structured_registry(
 ) -> Dict[str, Any]:
     """A canonical registry: a JSON object whose values are lists of source names
     (survivorship precedence) or objects of rule settings (match rules), enforcing
-    the same schema rules as ardoq_sync.utils.registry_validator.RegistryValidator."""
+    the same schema rules as ardoq_sync.registry_validator.RegistryValidator."""
     if not _is_mapping(value):
         raise ParameterError(f"{where} must be a JSON object.")
     cleaned: Dict[str, Any] = {}

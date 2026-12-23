@@ -59,9 +59,9 @@ from ardoq_sync.entrio.answers import (
     STALE,
 )
 from ardoq_sync.entrio.names import clean, fold
-from ardoq_sync.utils.bounded_lists import words_within
 from ardoq_sync.utils.exceptions import IntegrationError
 from ardoq_sync.utils.security import sanitize_for_log, validate_id
+from ardoq_sync.utils.text import words_within
 
 # What a record says of its correction.
 CORRECTION_NONE = "None"

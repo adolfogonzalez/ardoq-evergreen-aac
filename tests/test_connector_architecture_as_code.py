@@ -16,7 +16,7 @@ from ardoq_sync.connectors.architecture_as_code import (
 )
 from ardoq_sync.models import MAX_HIERARCHY_DEPTH
 from ardoq_sync.sync.mapper import ArdoqModelMapper
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_ARCHITECTURE_AS_CODE
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_ARCHITECTURE_AS_CODE
 
 
 class ArchitectureAsCodeTestCase(ConfigSandbox):

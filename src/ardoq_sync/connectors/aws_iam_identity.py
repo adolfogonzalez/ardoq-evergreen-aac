@@ -65,6 +65,7 @@ from ardoq_sync.identity_attributes import (
 )
 from ardoq_sync.utils.dog_tag import DogTag, normalize_tags
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.utils.text import bounded as bounded_text
 
 # An access key older than this is due for rotation (CIS AWS Foundations
 # Benchmark, "access keys are rotated every 90 days or less").
@@ -255,7 +256,7 @@ _HIGH, _BROAD, _STANDARD = 2, 1, 0
 def arn_of(value: object) -> str:
     """``value`` as an ARN, bounded before anything reads it; anything that is not
     a text is empty."""
-    return value.strip()[:MAX_IDENTIFIER_LENGTH] if isinstance(value, str) else ""
+    return bounded_text(value, MAX_IDENTIFIER_LENGTH)
 
 
 def _strings(value: object) -> List[str]:

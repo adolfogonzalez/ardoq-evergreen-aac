@@ -29,7 +29,7 @@ from ardoq_sync.connectors.terraform_governance import (
 from ardoq_sync.declared_sources.enrichments import ENRICHMENTS, terraform_cloud_governance
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_FEATURE_TERRAFORM_GOVERNANCE
+from ardoq_sync.utils.flag_keys import FF_FEATURE_TERRAFORM_GOVERNANCE
 
 BASE_URL = "https://app.terraform.io"
 LOGGER = "test.TerraformGovernance"

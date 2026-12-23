@@ -10,7 +10,7 @@ from _testsupport import ConfigSandbox, FakeResponse
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.github import REPOS_PAGE_SIZE, GitHubConnector
 from ardoq_sync.utils.exceptions import APIError, IntegrationError
-from ardoq_sync.utils.feature_flags import FF_FEATURE_GITHUB_DEPENDABOT_ALERTS
+from ardoq_sync.utils.flag_keys import FF_FEATURE_GITHUB_DEPENDABOT_ALERTS
 
 
 def encoded_package_json(dependencies: Union[Dict[str, str], List[str]]):

@@ -196,7 +196,7 @@ class TestCreation(EntrioTestCase):
         from ardoq_sync.store.databricks import DatabricksStore
         from ardoq_sync.sync.lifecycle import LifecycleOrchestrator
         from ardoq_sync.sync.native_delta import ENTRIO_CATALOG, EntrioAlertReader
-        from ardoq_sync.utils.feature_flags import FF_CONNECTOR_ENTRIO
+        from ardoq_sync.utils.flag_keys import FF_CONNECTOR_ENTRIO
         from ardoq_sync.utils.security import PostRetry
 
         Config.ENTRIO_BASE_URL = "https://api.entrio.io"
@@ -226,7 +226,7 @@ class TestCreation(EntrioTestCase):
 
         from _testsupport import FakeFlags
 
-        from ardoq_sync.utils.feature_flags import FF_CONNECTOR_ENTRIO
+        from ardoq_sync.utils.flag_keys import FF_CONNECTOR_ENTRIO
 
         Config.ENTRIO_BASE_URL = "https://api.entrio.io"
         Config.ENTRIO_API_KEY = "k"

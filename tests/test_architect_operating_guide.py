@@ -19,9 +19,11 @@ from ardoq_sync.canonical.dq_exceptions import ANOMALY_CODES
 from ardoq_sync.canonical.genie_metric_views import METRIC_VIEWS, canonical_metric_views
 from ardoq_sync.canonical.genie_ontology import PERSONAS, genie_space
 from ardoq_sync.canonical.layout import CanonicalSchemas
+from ardoq_sync.catalog_identity import GC_STALE_DAYS_LIMIT
 from ardoq_sync.csdm import CSDM_CLASS_DOMAINS, CSDM_DOMAINS
 from ardoq_sync.engine_settings import SETTING_NAMES
 from ardoq_sync.registries import RegistryManager
+from ardoq_sync.store.read_model_tables import platform_sync_slo
 from ardoq_sync.sync import (
     aws_iam_links,
     gcp_identity_links,
@@ -29,10 +31,9 @@ from ardoq_sync.sync import (
     servicenow_links,
     terraform_links,
 )
-from ardoq_sync.sync.lifecycle import GC_SAFETY_THRESHOLD_PERCENT, GC_STALE_DAYS_LIMIT
+from ardoq_sync.sync.lifecycle import GC_SAFETY_THRESHOLD_PERCENT
 from ardoq_sync.sync.mapper import RESERVED_PAYLOAD_KEYS, SURVEY_ANSWER_FIELDS
-from ardoq_sync.sync.read_model import platform_sync_slo
-from ardoq_sync.utils import feature_flags
+from ardoq_sync.utils import flag_keys
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 GUIDE = REPO_ROOT / "docs" / "architect_operating_guide.md"
@@ -55,19 +56,19 @@ RECONCILER_DESCRIPTIONS = (
     "Threatens",
 )
 LINK_FLAGS = (
-    feature_flags.FF_FEATURE_ARCHITECTURE_REPOSITORY_LINKS,
-    feature_flags.FF_FEATURE_ARCHITECTURE_THREAT_MODEL_LINKS,
-    feature_flags.FF_FEATURE_ARCHITECTURE_RUNTIME_LINKS,
-    feature_flags.FF_FEATURE_THREAT_ENGINE_LINKS,
-    feature_flags.FF_FEATURE_SERVICENOW_RUNTIME_LINKS,
-    feature_flags.FF_FEATURE_DOG_TAG_LINKS,
-    feature_flags.FF_FEATURE_TERRAFORM_STATE_LINKS,
+    flag_keys.FF_FEATURE_ARCHITECTURE_REPOSITORY_LINKS,
+    flag_keys.FF_FEATURE_ARCHITECTURE_THREAT_MODEL_LINKS,
+    flag_keys.FF_FEATURE_ARCHITECTURE_RUNTIME_LINKS,
+    flag_keys.FF_FEATURE_THREAT_ENGINE_LINKS,
+    flag_keys.FF_FEATURE_SERVICENOW_RUNTIME_LINKS,
+    flag_keys.FF_FEATURE_DOG_TAG_LINKS,
+    flag_keys.FF_FEATURE_TERRAFORM_STATE_LINKS,
 )
 SYNC_FLAGS = (
-    feature_flags.FF_FEATURE_MODEL_ALIGNER,
-    feature_flags.FF_FEATURE_ALIGNER_ORPHAN_DELETION,
-    feature_flags.FF_FEATURE_CANONICAL_DATA_MODEL,
-    feature_flags.FF_FEATURE_CLEAR_UNSOURCED_FIELDS,
+    flag_keys.FF_FEATURE_MODEL_ALIGNER,
+    flag_keys.FF_FEATURE_ALIGNER_ORPHAN_DELETION,
+    flag_keys.FF_FEATURE_CANONICAL_DATA_MODEL,
+    flag_keys.FF_FEATURE_CLEAR_UNSOURCED_FIELDS,
 )
 _FENCE = re.compile(r"^```[^\n]*\n.*?^```[ \t]*$", re.MULTILINE | re.DOTALL)
 _HEADING = re.compile(r"^#{1,6} (.+?)[ \t]*$", re.MULTILINE)
@@ -237,7 +238,7 @@ class WorkspacesAndEnvironmentsTest(unittest.TestCase):
 
     def test_every_connector_flag_is_documented(self) -> None:
         connectors = [
-            value for name, value in vars(feature_flags).items() if name.startswith("FF_CONNECTOR_")
+            value for name, value in vars(flag_keys).items() if name.startswith("FF_CONNECTOR_")
         ]
         self.assertEqual(sorted(connectors), sorted(CONNECTOR_FLAGS))
         for flag in (*connectors, *LINK_FLAGS, *SYNC_FLAGS):

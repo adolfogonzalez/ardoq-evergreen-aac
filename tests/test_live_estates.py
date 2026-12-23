@@ -44,7 +44,7 @@ from ardoq_sync.connectors.github import GitHubConnector
 from ardoq_sync.connectors.kubernetes import KubernetesConnector
 from ardoq_sync.connectors.oci import OCIConnector
 from ardoq_sync.models import ResourceNode
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_AWS,
     FF_CONNECTOR_AZURE,
     FF_CONNECTOR_GCP,

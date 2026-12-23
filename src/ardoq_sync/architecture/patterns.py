@@ -31,6 +31,7 @@ from ardoq_sync.architecture.technology import is_safe_technology_name
 from ardoq_sync.models import C4Level
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.security import sanitize_for_log
+from ardoq_sync.utils.text import ASCII_CONTROLS
 
 PATTERN_SCHEMA_VERSION = 2
 MAX_PATTERN_FILE_BYTES = 5 * 1024 * 1024
@@ -59,7 +60,6 @@ SEVERITIES = (SEVERITY_ERROR, SEVERITY_WARNING)
 # Up to three numeric parts, for example "2" or "1.4.0".
 VERSION_PATTERN = re.compile(r"^(0|[1-9][0-9]{0,3})(\.(0|[1-9][0-9]{0,3})){0,2}$")
 CATEGORY_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,63}$")
-_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 # Descriptions may span lines; other control characters are refused.
 _DESCRIPTION_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
@@ -386,7 +386,7 @@ def parse_relationship(
     if not isinstance(relationship_type, str) or not relationship_type.strip():
         raise PatternError(f"{where}.relationshipType must be a non-blank string.")
     _text(
-        relationship_type, f"{where}.relationshipType", MAX_RELATIONSHIP_TYPE_LENGTH, _CONTROL_CHARS
+        relationship_type, f"{where}.relationshipType", MAX_RELATIONSHIP_TYPE_LENGTH, ASCII_CONTROLS
     )
     required = relationship.get("required", True)
     if type(required) is not bool:
@@ -407,7 +407,7 @@ def parse_pattern_definition(raw: Any, where: str) -> PatternDefinition:
         raise PatternError(f"{where}.id is not a valid pattern identifier.")
     source = where
     where = f"{where} ({pattern_id})"
-    name = _text(pattern["name"], f"{where}.name", MAX_NAME_LENGTH, _CONTROL_CHARS)
+    name = _text(pattern["name"], f"{where}.name", MAX_NAME_LENGTH, ASCII_CONTROLS)
     if not name.strip():
         raise PatternError(f"{where}.name must not be blank.")
     version = pattern["version"]

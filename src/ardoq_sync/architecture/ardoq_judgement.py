@@ -20,7 +20,7 @@ from ardoq_sync.architecture.ardoq_use_cases import (
     expected_report_names,
     use_cases_for,
 )
-from ardoq_sync.sync.field_model import workspace_fields
+from ardoq_sync.field_model import workspace_fields
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 
 # Where a readiness result is kept: the evidence category it is signed under, the

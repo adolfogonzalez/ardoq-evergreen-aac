@@ -17,11 +17,12 @@ from _testsupport import (
 )
 from test_manager import StubConnector
 
+from ardoq_sync.architecture.drift import resource_keys
 from ardoq_sync.config import Config
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.sync.link_reconciler import CrossWorkspaceLinkReconciler
 from ardoq_sync.sync.link_sets import LinkSet
-from ardoq_sync.sync.runtime_resources import RuntimeResourceIndex, resource_keys
+from ardoq_sync.sync.runtime_resources import RuntimeResourceIndex
 from ardoq_sync.sync.servicenow_links import (
     ServiceNowLinks,
     discovery_link_plans,
@@ -33,10 +34,7 @@ from ardoq_sync.utils.dog_tag import (
     DOG_TAG_TRMP_ALL_FIELD,
     DOG_TAG_TRMP_FIELD,
 )
-from ardoq_sync.utils.feature_flags import (
-    FF_FEATURE_DOG_TAG_LINKS,
-    FF_FEATURE_SERVICENOW_RUNTIME_LINKS,
-)
+from ardoq_sync.utils.flag_keys import FF_FEATURE_DOG_TAG_LINKS, FF_FEATURE_SERVICENOW_RUNTIME_LINKS
 
 LOGGER = "test.ServiceNowLinks"
 WORKSPACES = {"ServiceNow": "ws-snow", "AWS": "ws-cloud", "VMware": "ws-dc", "Ansible": "ws-cm"}

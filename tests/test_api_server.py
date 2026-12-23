@@ -16,19 +16,16 @@ from ardoq_sync.engine_settings import EngineSettings
 
 class TestWhatTheApiLoads(unittest.TestCase):
     def test_the_app_loads_no_connector_client_and_no_engine(self) -> None:
-        # In a process of its own, so this one's imports do not count. The API reads
-        # two connector vocabularies through the canonical names it keeps; neither
-        # holds a client or makes a request.
+        # In a process of its own, so this one's imports do not count. Nothing of
+        # the connectors or of the sync is loaded, not a vocabulary either: the
+        # names the API shares with them live in leaf modules (ADR 0066).
         script = (
             "import json, sys\n"
             "import ardoq_sync.api.app\n"
-            "vocabulary = ('ardoq_sync.connectors', 'ardoq_sync.connectors.servicenow_records',\n"
-            "              'ardoq_sync.connectors.active_placement')\n"
-            "engine = ('ardoq_sync.sync.client', 'ardoq_sync.sync.multi_client',\n"
-            "          'ardoq_sync.sync.manager', 'ardoq_sync.config',\n"
-            "          'ardoq_sync.settings_sources')\n"
+            "engine = ('ardoq_sync.connectors', 'ardoq_sync.sync', 'ardoq_sync.config',\n"
+            "          'ardoq_sync.settings_sources', 'ardoq_sync.main', 'ardoq_sync.migration')\n"
             "loaded = sorted(m for m in sys.modules if sys.modules[m] is not None and (\n"
-            "    m in engine or (m.startswith('ardoq_sync.connectors') and m not in vocabulary)))\n"
+            "    m in engine or m.startswith(('ardoq_sync.connectors.', 'ardoq_sync.sync.'))))\n"
             "print(json.dumps(loaded))\n"
         )
         done = subprocess.run(  # noqa: S603

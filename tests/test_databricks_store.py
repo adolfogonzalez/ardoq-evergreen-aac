@@ -10,14 +10,18 @@ from unittest.mock import patch
 
 from ardoq_sync.masking import departed
 from ardoq_sync.models import ResourceNode
-from ardoq_sync.store import databricks, stage_batches
-from ardoq_sync.store.databricks import (
-    MAX_NAME_LENGTH,
-    STAGE_DIRNAME,
-    DatabricksStore,
-    StagedBatch,
+from ardoq_sync.store import (
+    catalog_files,
+    databricks,
+    kept_files,
+    raw_files,
+    stage_batches,
+    state_file,
 )
+from ardoq_sync.store.databricks import DatabricksStore
+from ardoq_sync.store.stage_batches import STAGE_DIRNAME, StagedBatch
 from ardoq_sync.store.volume_files import ORPHAN_AGE_SECONDS, OVERSIZE_FIELD, TEMP_SUFFIX
+from ardoq_sync.store.volume_folder import MAX_NAME_LENGTH, VolumeFolder
 from ardoq_sync.utils.exceptions import IntegrationError, SecurityError
 from ardoq_sync.utils.security import redact_sensitive_fields
 
@@ -193,7 +197,7 @@ class TestPathContainment(StoreTestCase):
         # Fixtures for the containment check; nothing is created at these paths.
         for path in ("/etc/passwd", "/var/tmp/elsewhere"):  # noqa: S108
             with self.assertRaises(SecurityError, msg=path):
-                self.store._ensure_dir(path)
+                self.store._folder.ensure_dir(path)
 
     def test_traversal_out_of_the_base_is_blocked(self):
         with self.assertRaises(SecurityError):
@@ -208,7 +212,9 @@ class TestPathContainment(StoreTestCase):
             self.store.load_backup(os.path.join(sibling, "x.json"))
 
     def test_paths_inside_the_base_are_allowed(self):
-        self.assertTrue(os.path.isdir(self.store._ensure_dir(os.path.join(self.base, "sub"))))
+        self.assertTrue(
+            os.path.isdir(self.store._folder.ensure_dir(os.path.join(self.base, "sub")))
+        )
 
     def test_deleting_outside_the_base_is_blocked(self):
         with self.assertRaises(SecurityError):
@@ -301,22 +307,22 @@ class TestWorkspaceKey(unittest.TestCase):
 class TestAtomicWrite(StoreTestCase):
     def test_content_and_permissions(self):
         target = os.path.join(self.base, "test.json")
-        self.store._atomic_write(target, {"key": "value"})
+        self.store._folder.atomic_write(target, {"key": "value"})
         with open(target, encoding="utf-8") as f:
             self.assertEqual(json.load(f), {"key": "value"})
         self.assertEqual(stat.S_IMODE(os.stat(target).st_mode), 0o600)
 
     def test_no_temp_files_are_left_behind_on_failure(self):
         with self.assertRaises(IntegrationError):
-            self.store._atomic_write(os.path.join(self.base, "x.json"), {"bad": {1, 2}})
+            self.store._folder.atomic_write(os.path.join(self.base, "x.json"), {"bad": {1, 2}})
         leftovers = [n for n in os.listdir(self.base) if n.startswith("tmp")]
         self.assertEqual(leftovers, [])
 
     def test_an_existing_file_survives_a_failed_write(self):
         target = os.path.join(self.base, "keep.json")
-        self.store._atomic_write(target, {"good": 1})
+        self.store._folder.atomic_write(target, {"good": 1})
         with self.assertRaises(IntegrationError):
-            self.store._atomic_write(target, {"bad": {1, 2}})
+            self.store._folder.atomic_write(target, {"bad": {1, 2}})
         with open(target, encoding="utf-8") as f:
             self.assertEqual(json.load(f), {"good": 1})
 
@@ -350,8 +356,8 @@ class TestCatalogStreaming(StoreTestCase):
         with open(path, "w", encoding="utf-8") as f:
             f.write('{"id": "1"}\n{"id": "' + "x" * 500 + '"}\n{"id": "2"}\n')
         with (
-            patch.object(databricks, "MAX_CATALOG_LINE_CHARS", 64),
-            patch.object(databricks, "_READ_CHUNK_CHARS", 16),
+            patch.object(catalog_files, "MAX_CATALOG_LINE_CHARS", 64),
+            patch.object(catalog_files, "_READ_CHUNK_CHARS", 16),
             self.assertLogs("ardoq_sync.store.databricks", "WARNING"),
         ):
             ids = [i["id"] for i in self.store.stream_catalog("huge")]
@@ -362,7 +368,7 @@ class TestCatalogStreaming(StoreTestCase):
         with open(path, "w", encoding="utf-8") as f:
             f.write('{"id": "1"}\n{"id": "' + "x" * 500 + '"}')
         with (
-            patch.object(databricks, "MAX_CATALOG_LINE_CHARS", 64),
+            patch.object(catalog_files, "MAX_CATALOG_LINE_CHARS", 64),
             self.assertLogs("ardoq_sync.store.databricks", "WARNING"),
         ):
             self.assertEqual([i["id"] for i in self.store.stream_catalog("tail")], ["1"])
@@ -623,7 +629,7 @@ class TestTheRecordOfMaskedNames(StoreTestCase):
 
     def test_what_the_file_holds_is_what_was_meant_or_the_save_fails(self):
         self.store.save_masking_names(self.KEPT)
-        replace = self.store._atomic_replace
+        replace = self.store._folder.atomic_replace
 
         def other(
             filepath: str,
@@ -635,14 +641,16 @@ class TestTheRecordOfMaskedNames(StoreTestCase):
             )
 
         with (
-            patch.object(self.store, "_atomic_replace", other),
+            patch.object(self.store._folder, "atomic_replace", other),
             self.assertLogs(databricks.__name__ + ".DatabricksStore", "ERROR"),
             self.assertRaisesRegex(IntegrationError, "not written whole"),
         ):
             self.store.save_masking_names(self.KEPT)
         # One that cannot be read back at all is no better.
         with (
-            patch.object(self.store, "_file_digest", side_effect=IntegrationError("Storage Error")),
+            patch.object(
+                self.store._folder, "file_digest", side_effect=IntegrationError("Storage Error")
+            ),
             self.assertRaises(IntegrationError),
         ):
             self.store.save_masking_names(self.KEPT)
@@ -686,7 +694,7 @@ class TestTheRecordOfMaskedNames(StoreTestCase):
         self.assertEqual(json.loads(self.written()), {"generation": 2, "names": added})
         # A write whose file is in place, and which could not be read back,
         # left the very text the store tried: it writes over its own.
-        digest = maintenance._file_digest
+        digest = maintenance._folder.file_digest
         calls: List[str] = []
 
         def unread_once(filepath: str) -> str:
@@ -695,7 +703,7 @@ class TestTheRecordOfMaskedNames(StoreTestCase):
             return "" if len(calls) == 2 else digest(filepath)
 
         with (
-            patch.object(maintenance, "_file_digest", unread_once),
+            patch.object(maintenance._folder, "file_digest", unread_once),
             self.assertLogs(databricks.__name__ + ".DatabricksStore", "ERROR"),
             self.assertRaisesRegex(IntegrationError, "not written whole"),
         ):
@@ -713,24 +721,24 @@ class TestTheRecordOfMaskedNames(StoreTestCase):
         second = DatabricksStore(self.base, self.state_file)
         first.load_masking_names()
         second.load_masking_names()
-        replace = DatabricksStore._atomic_replace
+        replace = VolumeFolder.atomic_replace
         lost = {**self.KEPT, "lost": 1}
 
         def while_written(
-            store: DatabricksStore,
+            folder: VolumeFolder,
             filepath: str,
             write: Callable[[Any], Any],
             before_replace: Optional[Callable[[], None]] = None,
         ) -> None:
             def written_then_another(handle: Any) -> None:
                 write(handle)
-                if store is first:
+                if folder is first._folder:
                     second.save_masking_names(lost)
 
-            replace(store, filepath, written_then_another, before_replace)
+            replace(folder, filepath, written_then_another, before_replace)
 
         with (
-            patch.object(DatabricksStore, "_atomic_replace", while_written),
+            patch.object(VolumeFolder, "atomic_replace", while_written),
             self.assertLogs(databricks.__name__ + ".DatabricksStore", "ERROR") as logs,
             self.assertRaisesRegex(IntegrationError, "written by another process"),
         ):
@@ -763,11 +771,11 @@ class TestTheRecordOfMaskedNames(StoreTestCase):
         second = DatabricksStore(self.base, self.state_file)
         first.load_masking_names()
         second.load_masking_names()
-        replace = DatabricksStore._atomic_replace
+        replace = VolumeFolder.atomic_replace
         lost = {**self.KEPT, "lost": 1}
 
         def between(
-            store: DatabricksStore,
+            folder: VolumeFolder,
             filepath: str,
             write: Callable[[Any], Any],
             before_replace: Optional[Callable[[], None]] = None,
@@ -775,12 +783,14 @@ class TestTheRecordOfMaskedNames(StoreTestCase):
             def checked_then_written_over() -> None:
                 if before_replace is not None:
                     before_replace()
-                if store is first and not json.loads(self.written()).get("names", {}).get("lost"):
+                if folder is first._folder and not json.loads(self.written()).get("names", {}).get(
+                    "lost"
+                ):
                     second.save_masking_names(lost)
 
-            replace(store, filepath, write, checked_then_written_over)
+            replace(folder, filepath, write, checked_then_written_over)
 
-        with patch.object(DatabricksStore, "_atomic_replace", between):
+        with patch.object(VolumeFolder, "atomic_replace", between):
             first.save_masking_names(self.KEPT)
         self.assertEqual(json.loads(self.written()), {"generation": 2, "names": self.KEPT})
         # Its next write is refused.
@@ -1137,20 +1147,20 @@ class TestTheRecordOfMaskedNames(StoreTestCase):
     def test_one_too_large_to_read_back_is_refused_and_the_one_before_stays(self):
         self.store.save_masking_names(self.KEPT)
         with (
-            patch.object(databricks, "MAX_MASKING_NAMES_BYTES", 64),
+            patch.object(state_file, "MAX_MASKING_NAMES_BYTES", 64),
             self.assertRaisesRegex(IntegrationError, "exceed"),
         ):
             self.store.save_masking_names(self.KEPT)
         self.assertEqual(self.store.load_masking_names(), self.KEPT)
-        with patch.object(databricks, "MAX_MASKING_NAMES_BYTES", 64):
+        with patch.object(state_file, "MAX_MASKING_NAMES_BYTES", 64):
             self.refused("could not be read")
 
     def test_it_may_be_larger_than_the_state_and_holds_a_full_record(self):
-        self.assertEqual(databricks.MAX_MASKING_NAMES_BYTES, 128 * 1024 * 1024)
+        self.assertEqual(state_file.MAX_MASKING_NAMES_BYTES, 128 * 1024 * 1024)
         # The longest a name is written: a dated one under a longer pseudonym.
         longest = len('"' + "a" * 24 + '":"masked-' + "0" * 24 + ' 24 2026-12-21",')
         self.assertEqual(longest, 75)
-        self.assertLess(departed.MAX_ENTRIES * longest, databricks.MAX_MASKING_NAMES_BYTES * 0.6)
+        self.assertLess(departed.MAX_ENTRIES * longest, state_file.MAX_MASKING_NAMES_BYTES * 0.6)
 
     def test_a_link_out_of_the_base_is_refused(self):
         outside = tempfile.mkdtemp()
@@ -1187,16 +1197,16 @@ class TestRawAndBackups(StoreTestCase):
 
     def test_a_raw_payload_is_refused_as_soon_as_it_passes_the_limit(self):
         records = [{"id": str(number), "blob": "x" * 100} for number in range(1000)]
-        with patch.object(databricks, "MAX_RAW_SOURCE_BYTES", 1000):
+        with patch.object(raw_files, "MAX_RAW_SOURCE_BYTES", 1000):
             # Nine items fit; the write stopped at the tenth, not after the thousandth.
             calls: List[object] = []
-            real = databricks.DatabricksStore._raw_item
+            real = raw_files.raw_item
 
             def counting(item: object) -> object:
                 calls.append(item)
                 return real(item)
 
-            with patch.object(databricks.DatabricksStore, "_raw_item", staticmethod(counting)):
+            with patch.object(raw_files, "raw_item", counting):
                 with self.assertRaisesRegex(IntegrationError, "limit"):
                     self.store.write_source_raw("big", records)
         self.assertLess(len(calls), 12)
@@ -1219,14 +1229,14 @@ class TestRawAndBackups(StoreTestCase):
             self.assertEqual(f.read(), "[]")
 
     def test_a_backup_whose_counts_cannot_be_written_is_not_kept(self):
-        real = self.store._atomic_write
+        real = self.store._folder.atomic_write
 
         def failing(path: str, *args: object, **kwargs: object) -> None:
             if path.endswith(".counts.json"):
                 raise IntegrationError("Storage Error: full")
             real(path, *args, **kwargs)  # type: ignore[arg-type]
 
-        with patch.object(self.store, "_atomic_write", side_effect=failing):
+        with patch.object(self.store._folder, "atomic_write", side_effect=failing):
             with self.assertRaises(IntegrationError):
                 self.store.save_backup(
                     "ws-1", {"components": []}, counts={"components": 0, "references": 0}
@@ -1259,11 +1269,11 @@ class TestRawAndBackups(StoreTestCase):
         with open(target, "w", encoding="utf-8") as handle:
             handle.write("{}")
         with patch("os.chmod", side_effect=OSError("not supported")):
-            self.store._remove_quietly(target)
+            self.store._folder.remove_quietly(target)
         self.assertFalse(os.path.exists(target))
 
     def test_an_archive_too_large_to_read_back_is_refused_before_it_is_written(self):
-        with patch.object(databricks, "MAX_BACKUP_FILE_BYTES", 64):
+        with patch.object(kept_files, "MAX_BACKUP_FILE_BYTES", 64):
             with self.assertLogs(level="ERROR"), self.assertRaises(IntegrationError):
                 self.store.save_archive("ws-1", "1", {"blob": "x" * 200}, "<html></html>")
         self.assertEqual(os.listdir(os.path.join(self.base, "archives", "1")), [])
@@ -1340,7 +1350,7 @@ class TestRawAndBackups(StoreTestCase):
     def test_backups_in_one_second_get_their_own_ordered_names(self):
         # A second backup in the same second overwrote the first.
         moment = datetime(2026, 11, 22, 10, 0, 0, tzinfo=timezone.utc)
-        with patch.object(databricks, "datetime", wraps=datetime) as clock:
+        with patch.object(kept_files, "datetime", wraps=datetime) as clock:
             clock.now.return_value = moment
             paths = [
                 self.store.save_backup("ws1", {"n": 1}, "full"),
@@ -1373,7 +1383,7 @@ class TestRawAndBackups(StoreTestCase):
         self.assertEqual(
             [os.path.basename(p) for p in self.store.list_backups()], [os.path.basename(path)]
         )
-        self.assertGreater(databricks.MAX_BACKUP_FILE_BYTES, databricks.MAX_STATE_FILE_BYTES)
+        self.assertGreater(kept_files.MAX_BACKUP_FILE_BYTES, state_file.MAX_STATE_FILE_BYTES)
         self.store.delete_backup(path)
         self.assertEqual(os.listdir(os.path.dirname(path)), [])
         self.assertIsNone(self.store.backup_counts(path))
@@ -1382,12 +1392,12 @@ class TestRawAndBackups(StoreTestCase):
         path = os.path.join(self.base, "big.json")
         with open(path, "w", encoding="utf-8") as f:
             json.dump({"components": ["x" * 200]}, f)
-        with patch.object(databricks, "MAX_BACKUP_FILE_BYTES", 100):
+        with patch.object(kept_files, "MAX_BACKUP_FILE_BYTES", 100):
             with self.assertRaisesRegex(IntegrationError, "exceeds maximum allowed size"):
                 self.store.load_backup(path)
 
     def test_backup_that_could_not_be_read_back_is_not_written(self):
-        with patch.object(databricks, "MAX_BACKUP_FILE_BYTES", 100):
+        with patch.object(kept_files, "MAX_BACKUP_FILE_BYTES", 100):
             with self.assertRaisesRegex(IntegrationError, "read limit"):
                 self.store.save_backup("ws1", {"components": ["x" * 200]})
         self.assertEqual(self.store.list_backups(), [])
@@ -1395,7 +1405,7 @@ class TestRawAndBackups(StoreTestCase):
 
     def test_oversized_state_keeps_the_previous_state(self):
         self.store.save_state({"last_run_timestamp": "2026-11-01T00:00:00+00:00"})
-        with patch.object(databricks, "MAX_STATE_FILE_BYTES", 100):
+        with patch.object(state_file, "MAX_STATE_FILE_BYTES", 100):
             with self.assertRaises(IntegrationError):
                 self.store.save_state({"processed_alert_ids": ["x" * 200]})
         self.assertEqual(self.store.load_state()["last_run_timestamp"], "2026-11-01T00:00:00+00:00")
@@ -1487,7 +1497,7 @@ class TestArchivesAndSnapshots(StoreTestCase):
         self.assertNotEqual(first, second)
 
     def test_a_failed_write_leaves_no_partial_archive(self) -> None:
-        real_write = self.store._write_exclusive
+        real_write = self.store._folder.write_exclusive
         calls: List[str] = []
 
         def fail_on_ledger(path: str, text: str) -> None:
@@ -1497,7 +1507,7 @@ class TestArchivesAndSnapshots(StoreTestCase):
             real_write(path, text)
 
         with (
-            patch.object(self.store, "_write_exclusive", side_effect=fail_on_ledger),
+            patch.object(self.store._folder, "write_exclusive", side_effect=fail_on_ledger),
             self.assertRaises(IntegrationError),
         ):
             self.store.save_archive("ws1", "4", {}, "")

@@ -90,7 +90,7 @@ from ardoq_sync.openshift_attributes import (
 )
 from ardoq_sync.utils.dog_tag import DogTag, read_dog_tag, stamp_tag
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_KUBERNETES,
     FF_FEATURE_KUBERNETES_CLOUD_LINKS,
     FF_FEATURE_KUBERNETES_OPENSHIFT,

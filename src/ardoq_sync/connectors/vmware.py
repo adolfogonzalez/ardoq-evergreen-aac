@@ -57,7 +57,6 @@ from ardoq_sync.connectors.azure_migrate_vmware import (
     workload_node,
 )
 from ardoq_sync.connectors.base import SourceConnector
-from ardoq_sync.connectors.entra_graph import PagedReader
 from ardoq_sync.connectors.estate_reads import CapabilityReads, PlacementReads
 from ardoq_sync.connectors.vmware_properties import (
     VSpherePropertyReader,
@@ -70,7 +69,7 @@ from ardoq_sync.models import ResourceNode, qualify_duplicate_names
 from ardoq_sync.setting_parsers import ReferenceType
 from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields
 from ardoq_sync.utils.exceptions import APIError, IntegrationError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_VMWARE,
     FF_FEATURE_TERRAFORM_STATE_LINKS,
     FF_FEATURE_VMWARE_AZURE_MIGRATE,
@@ -78,6 +77,7 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_VMWARE_PLATFORM_PROPERTIES,
 )
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.utils.microsoft_paging import PagedReader
 from ardoq_sync.utils.security import (
     PerThreadSession,
     PostRetry,

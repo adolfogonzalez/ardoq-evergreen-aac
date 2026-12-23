@@ -45,9 +45,10 @@ What it does not find, and so does not claim:
 
 - a source reached through a collaborator that is not a connector. Three
   stand today and are outside this test: ``manager.py`` keeps the one
-  connector that is read as changes and builds its alert reader and its
-  enrichment; ``aligner.py`` holds ``RETIRED_SOURCES``, an owner no source
-  writes under any more, excepted by name in ``EXCEPTED``; and
+  connector that is read as changes and builds its enrichment, and
+  ``flat_catalogues.py`` builds its alert reader; ``aligner.py`` holds
+  ``RETIRED_SOURCES``, an owner no source writes under any more, excepted
+  by name in ``EXCEPTED``; and
   ``manager_trees.py`` asks its design collaborator about the one source
   whose tree is the designs;
 - the lists themselves. ``tree_steps.py``, ``tree_stamps.py`` and
@@ -57,7 +58,7 @@ What it does not find, and so does not claim:
   link classes it lists, each about one source, are of the kind below;
 - a name put together at run time: two texts joined (``"Service" + "Now"``),
   ``getattr`` with a name that is worked out, a flag fetched as
-  ``getattr(feature_flags, "FF_" + name)``, ``globals()``, and ``isinstance``
+  ``getattr(flag_keys, "FF_" + name)``, ``globals()``, and ``isinstance``
   fetched from ``builtins`` by such a name;
 - a test of how a name starts or ends (``source_name.startswith("AWS")`` is
   found, because the text is a source's name; ``startswith("Azure ")`` or
@@ -88,7 +89,7 @@ from typing import Collection, Dict, Iterator, List, Mapping, Optional, Set, Tup
 from ardoq_sync.connectors import contract
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.source_descriptors import PUSH_STAGES, SOURCE_NAMES
-from ardoq_sync.utils import feature_flags
+from ardoq_sync.utils import flag_keys
 
 SYNC = Path(__file__).resolve().parent.parent / "src" / "ardoq_sync" / "sync"
 PACKAGE = "ardoq_sync"
@@ -105,7 +106,21 @@ RUNNERS = (
     "trees_so_far.py",
     "tree_copy.py",
     "link_steps.py",
+    "flat_catalogues.py",
 )
+# The modules of the catalogue path: they ask the store and the lifecycle for
+# what ``sync/catalog_contract.py`` names, and never what class either is.
+CATALOGUE_PATH = (
+    "manager.py",
+    "manager_handoff.py",
+    "flat_catalogues.py",
+    "lifecycle.py",
+    "native_delta.py",
+)
+COLLABORATOR_CLASSES = frozenset({"DatabricksStore", "LifecycleOrchestrator"})
+# Two more that call a collaborator through what it declares: the aligner its
+# destination (``ArdoqTarget``), the canonical stager its store.
+DECLARED_CALLERS = (SYNC / "aligner.py", SYNC.parent / "canonical" / "orchestrator.py")
 # A finding that stands, by module, with why. One that is no longer found
 # fails the test, so the list cannot outlive what it excuses.
 EXCEPTED: Mapping[str, Mapping[str, str]] = {
@@ -142,7 +157,7 @@ _FLAG_NAME = re.compile(r"^FF_")
 _FLAG_KEY = re.compile(r"^(?:feature|connector)\.[a-z0-9_.]+$")
 FLAG_CONSTANTS: Mapping[str, str] = {
     name: value
-    for name, value in vars(feature_flags).items()
+    for name, value in vars(flag_keys).items()
     if _FLAG_NAME.match(name) and isinstance(value, str)
 }
 FLAG_KEYS = frozenset(FLAG_CONSTANTS.values())
@@ -420,6 +435,57 @@ def findings_of(name: str) -> List[Finding]:
     return source_names_in(text, f"{SYNC_PACKAGE}.{name.removesuffix('.py')}")
 
 
+def _is_call_of(node: ast.AST, name: str) -> bool:
+    return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == name
+
+
+def _literal_name(call: ast.Call) -> str:
+    """The member a ``getattr`` or ``hasattr`` call names by a literal, or ''."""
+    if len(call.args) < 2:
+        return ""
+    named = call.args[1]
+    return named.value if isinstance(named, ast.Constant) and isinstance(named.value, str) else ""
+
+
+def _checked_classes(call: ast.Call) -> Iterator[str]:
+    """The class names an ``isinstance`` call checks against."""
+    if not (isinstance(call.func, ast.Name) and call.func.id == "isinstance"):
+        return
+    if len(call.args) < 2:
+        return
+    second = call.args[1]
+    for checked in second.elts if isinstance(second, ast.Tuple) else [second]:
+        if isinstance(checked, ast.Name):
+            yield checked.id
+        elif isinstance(checked, ast.Attribute):
+            yield checked.attr
+
+
+def collaborator_probes_in(source: str) -> List[Tuple[int, str]]:
+    """Where ``source``, the text of a module, asks what one of its
+    collaborators is, which is how a test double was told from the real thing:
+    a comparison of its exact type, an ``isinstance`` of a collaborator's
+    class, or a look for a member by its name."""
+    found: List[Tuple[int, str]] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Compare):
+            sides = [node.left, *node.comparators]
+            classes = [
+                side.id for side in sides if isinstance(side, ast.Name) and side.id[:1].isupper()
+            ]
+            if classes and any(_is_call_of(side, "type") for side in sides):
+                found.append((node.lineno, f"compares an exact type with {classes[0]}"))
+        elif isinstance(node, ast.Call):
+            for name in _checked_classes(node):
+                if name in COLLABORATOR_CLASSES:
+                    found.append((node.lineno, f"checks for the collaborator class {name}"))
+            if _is_call_of(node, "hasattr") and _literal_name(node):
+                found.append((node.lineno, f"looks for the member {_literal_name(node)!r}"))
+            if _is_call_of(node, "getattr") and len(node.args) == 3 and _literal_name(node):
+                found.append((node.lineno, f"looks for the member {_literal_name(node)!r}"))
+    return sorted(set(found))
+
+
 class RunnersNameNoSourceTest(unittest.TestCase):
     def test_no_runner_names_a_source_in_a_form_this_test_finds(self) -> None:
         for name in RUNNERS:
@@ -600,10 +666,10 @@ class RunnersNameNoSourceTest(unittest.TestCase):
             "def f(flags):\n    return flags.is_enabled(FF_FEATURE_MODEL_ALIGNER)\n": [
                 (2, "names the feature flag FF_FEATURE_MODEL_ALIGNER")
             ],
-            "from ardoq_sync.utils.feature_flags import FF_CONNECTOR_AWS as ON\n": [
+            "from ardoq_sync.utils.flag_keys import FF_CONNECTOR_AWS as ON\n": [
                 (1, "names the feature flag FF_CONNECTOR_AWS")
             ],
-            "from ardoq_sync.utils import feature_flags\nON = feature_flags.FF_CONNECTOR_AWS\n": [
+            "from ardoq_sync.utils import flag_keys\nON = flag_keys.FF_CONNECTOR_AWS\n": [
                 (2, "names the feature flag FF_CONNECTOR_AWS")
             ],
             "from x import FF_OF_ANOTHER_MODULE\n": [
@@ -651,6 +717,61 @@ class RunnersNameNoSourceTest(unittest.TestCase):
             "    return held, 'a feature. Of the run'\n"
         )
         self.assertEqual(source_names_in(allowed), [])
+
+
+class NothingAsksWhatACollaboratorIsTest(unittest.TestCase):
+    def test_the_catalogue_path_asks_no_collaborator_what_it_is(self) -> None:
+        for name in CATALOGUE_PATH:
+            with self.subTest(module=name):
+                text = (SYNC / name).read_text(encoding="utf-8")
+                self.assertGreater(len(text), 1000)
+                self.assertEqual(collaborator_probes_in(text), [])
+
+    def test_the_aligner_and_the_stager_look_for_no_member_by_name(self) -> None:
+        for path in DECLARED_CALLERS:
+            with self.subTest(module=path.name):
+                text = path.read_text(encoding="utf-8")
+                self.assertGreater(len(text), 1000)
+                self.assertEqual(collaborator_probes_in(text), [])
+
+    def test_each_way_of_asking_is_found(self) -> None:
+        cases = {
+            "def f(self):\n    return type(self.store) is DatabricksStore\n": [
+                (2, "compares an exact type with DatabricksStore")
+            ],
+            "def f(self):\n    return LifecycleOrchestrator is not type(self.lifecycle)\n": [
+                (2, "compares an exact type with LifecycleOrchestrator")
+            ],
+            "def f(x):\n    return type(x) == Stager\n": [
+                (2, "compares an exact type with Stager")
+            ],
+            "def f(x):\n    return x if isinstance(x, LifecycleOrchestrator) else None\n": [
+                (2, "checks for the collaborator class LifecycleOrchestrator")
+            ],
+            "def f(x):\n    return isinstance(x, (dict, databricks.DatabricksStore))\n": [
+                (2, "checks for the collaborator class DatabricksStore")
+            ],
+            'def f(self):\n    return hasattr(self.store, "_batches")\n': [
+                (2, "looks for the member '_batches'")
+            ],
+            'def f(self):\n    return getattr(self.lifecycle, "has_staged_catalog", None)\n': [
+                (2, "looks for the member 'has_staged_catalog'")
+            ],
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(collaborator_probes_in(text), expected)
+
+    def test_what_is_no_probe_is_not_taken_for_one(self) -> None:
+        allowed = (
+            "def f(x, name, count):\n"
+            "    kinds = [type(count) is int, type(x).__name__, isinstance(x, dict)]\n"
+            "    delta = x if isinstance(x, EntrioDeltaSource) else None\n"
+            "    return kinds, delta, getattr(x, name), getattr(x, name, None)\n"
+            # A member read by its name is no look for it: it fails when it is missing.
+            'def g(x):\n    return getattr(x, "has_staged_catalog")\n'
+        )
+        self.assertEqual(collaborator_probes_in(allowed), [])
 
 
 if __name__ == "__main__":

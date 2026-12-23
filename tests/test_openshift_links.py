@@ -98,7 +98,7 @@ from ardoq_sync.sync.openshift_links import (
     ROSA_TAGS,
     stamp_managed_service,
 )
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_LUCIDCHART,
     FF_FEATURE_KUBERNETES_CLOUD_LINKS,
     FF_FEATURE_KUBERNETES_OPENSHIFT,

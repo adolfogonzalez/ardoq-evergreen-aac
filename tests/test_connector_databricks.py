@@ -16,7 +16,7 @@ from ardoq_sync.connectors.databricks import DatabricksConnector
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.databricks_auth import DatabricksOAuthCredential
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_DATABRICKS
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_DATABRICKS
 
 BASE = "https://dbc-a1b2345c-d6e7.cloud.databricks.com"
 AZURE = "https://adb-1234567890123456.7.azuredatabricks.net"

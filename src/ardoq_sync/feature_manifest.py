@@ -14,23 +14,21 @@ The rows are in the order the products have always been listed in: the order a
 deployment names them and the blueprint reports them. A run asks the flag
 service for the flags of ``GATED_DEFAULTS`` and ``PRODUCT_FLAGS`` in the order
 of each, and names the first it could not read, so both keep the order they
-always had (``read_order``). Two places name the
-products themselves, because neither can load this module: the bootstrap, which
-runs without the package (ADR 0013), and the use-case catalogue
-(``ardoq_sync.architecture.ardoq_use_cases``), which is exported from a checkout
-without the flag client's libraries. ``tests/test_feature_manifest.py`` holds
-both copies to the rows.
+always had (``read_order``). The use-case catalogue and the blueprint
+(``ardoq_sync.architecture.ardoq_use_cases``, ``ardoq_sync.architecture.ardoq_blueprint``)
+read their products and the sources each brings from here (``PRODUCTS``,
+``PRODUCT_SOURCES``). One place still names the products itself, because it
+cannot load this module: the bootstrap, which runs without the package
+(ADR 0013); ``tests/test_feature_manifest.py`` holds its copy to the rows.
 
-The flags themselves, and the client that reads them, are in
-``ardoq_sync.utils.feature_flags``. Of the package that module imports only
-``ardoq_sync.utils.exceptions`` and ``ardoq_sync.utils.security``; it also
-imports the flag client's libraries, which is why a checkout without them
-cannot load this one.
+The keys of the flags are in ``ardoq_sync.utils.flag_keys``, which imports
+nothing. This module imports no flag client: it is loaded wherever the rows are
+read, with or without the client's libraries.
 """
 
 import re
 from dataclasses import dataclass
-from typing import Dict, Mapping, Optional, Sequence, Tuple
+from typing import Dict, Mapping, Optional, Protocol, Sequence, Tuple
 
 from ardoq_sync.architecture.cloud_network_catalogue import NETWORK_ATTRIBUTES
 from ardoq_sync.architecture.network_exposure_catalogue import NETWORK_EXPOSURE_ATTRIBUTES
@@ -39,6 +37,7 @@ from ardoq_sync.aws_iam_attributes import (
     AWS_IAM_ATTRIBUTES,
     PRODUCT_AWS_IDENTITY,
 )
+from ardoq_sync.aws_iam_attributes import AWS_IAM_SOURCE_NAME as AWS_IAM_SOURCE
 from ardoq_sync.azure_migrate_fields import (
     AZURE_MIGRATE_ATTRIBUTES,
     AZURE_MIGRATE_DEPENDENCY_ATTRIBUTES,
@@ -72,11 +71,13 @@ from ardoq_sync.default_registries import (
 from ardoq_sync.entra_attributes import ENTRA_ATTRIBUTES
 from ardoq_sync.entrio_attributes import NAME_ATTRIBUTES, PRODUCT_NAMES, VENDOR_ATTRIBUTES
 from ardoq_sync.gcp_identity_attributes import GCP_IDENTITY_ATTRIBUTES, PRODUCT_GCP_IDENTITY
+from ardoq_sync.gcp_identity_attributes import SOURCE as GCP_IDENTITY_SOURCE
 from ardoq_sync.identity_attributes import PRODUCT_IDENTITY
 from ardoq_sync.kubernetes_attributes import KUBERNETES_CLUSTER_ATTRIBUTES, PRODUCT_KUBERNETES
 from ardoq_sync.lucid_design_attributes import DESIGN_ATTRIBUTES, PRODUCT_DESIGN
 from ardoq_sync.messaging.model import MESSAGING_ATTRIBUTES, MESSAGING_TYPES
 from ardoq_sync.oci_identity_attributes import OCI_IDENTITY_ATTRIBUTES, PRODUCT_OCI_IDENTITY
+from ardoq_sync.oci_identity_attributes import SOURCE as OCI_IDENTITY_SOURCE
 from ardoq_sync.openshift_attributes import (
     OPENSHIFT_CLUSTER_MANAGER_ATTRIBUTES,
     OPENSHIFT_PLATFORM_ATTRIBUTES,
@@ -84,7 +85,7 @@ from ardoq_sync.openshift_attributes import (
     PRODUCT_OPENSHIFT,
 )
 from ardoq_sync.security_findings.catalog import ATTRIBUTES as SECURITY_FINDINGS_ATTRIBUTES
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_ARCHITECTURE_SCORECARD,
     FF_CONNECTOR_AWS_IAM,
     FF_CONNECTOR_ENTRA_ID,
@@ -113,9 +114,17 @@ from ardoq_sync.utils.feature_flags import (
     FF_FEATURE_VMWARE_AZURE_MIGRATE,
     FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES,
     FF_FEATURE_VMWARE_PLATFORM_PROPERTIES,
-    FeatureFlags,
 )
 from ardoq_sync.vmware_property_fields import PRODUCT_VMWARE_PLATFORM, VMWARE_PROPERTY_ATTRIBUTES
+
+
+class FlagReader(Protocol):
+    """What the rows ask of a source of flags: one flag's answer. The flag
+    client and its doubles give it; naming it here keeps this module free of
+    the client's libraries."""
+
+    def is_enabled(self, flag_key: str, default: bool = False) -> bool: ...
+
 
 _FLAG = re.compile(r"^(?:connector|feature)\.[a-z][a-z0-9_]*\.enabled$")
 # A product name as a deployment writes it in its parameter file.
@@ -151,6 +160,9 @@ class Feature:
     each of their rows. ``owned_reference`` is a reference type the feature's
     sources own inside their tree: it is none of the sync's while the feature
     is off, and with it on no other setting may hold the same type.
+    ``sources`` are the sources a workspace is asked for only while the
+    feature's product is on: with the product off, the workspace's requirement
+    is what it was without them.
     """
 
     flag: str
@@ -159,6 +171,7 @@ class Feature:
     attributes: Tuple[str, ...] = ()
     types: Tuple[str, ...] = ()
     owned_reference: Optional[OwnedReference] = None
+    sources: Tuple[str, ...] = ()
 
 
 # In the order the products are listed in. A feature without a product stands
@@ -229,16 +242,19 @@ FEATURES: Tuple[Feature, ...] = (
         FF_CONNECTOR_AWS_IAM,
         product=PRODUCT_AWS_IDENTITY,
         attributes=AWS_IAM_ATTRIBUTES,
+        sources=(AWS_IAM_SOURCE,),
     ),
     Feature(
         FF_CONNECTOR_GCP_IDENTITY,
         product=PRODUCT_GCP_IDENTITY,
         attributes=GCP_IDENTITY_ATTRIBUTES,
+        sources=(GCP_IDENTITY_SOURCE,),
     ),
     Feature(
         FF_CONNECTOR_OCI_IDENTITY,
         product=PRODUCT_OCI_IDENTITY,
         attributes=OCI_IDENTITY_ATTRIBUTES,
+        sources=(OCI_IDENTITY_SOURCE,),
     ),
     # The names with one flag, what is public about a vendor with another (ADR 0059).
     Feature(
@@ -325,6 +341,8 @@ def _check(feature: Feature, needing: Mapping[str, str]) -> None:
         raise FeatureManifestError(
             f"Feature {flag} names no product, attribute or type, so the row says nothing."
         )
+    if feature.sources and not feature.product:
+        raise FeatureManifestError(f"Feature {flag} names sources and no product that brings them.")
     if feature.needs:
         # ``in_effect`` reads one flag and the one it needs, and no further.
         if not _FLAG.fullmatch(feature.needs) or feature.needs == flag:
@@ -352,6 +370,7 @@ def validate(features: Tuple[Feature, ...]) -> None:
         _check(feature, needing)
     _unique(tuple(f.flag for f in features), "Feature flag")
     _unique(tuple(f.product for f in features if f.product), "Product")
+    _unique(tuple(source for f in features for source in f.sources), "Source a product brings")
 
 
 validate(FEATURES)
@@ -431,6 +450,10 @@ PRODUCT_FLAGS: Tuple[Tuple[str, str], ...] = tuple(
 )
 # The products in the order a deployment names them and the blueprint reports them.
 PRODUCTS: Tuple[str, ...] = tuple(f.product for f in FEATURES if f.product)
+# Each source a workspace is asked for only while a product is on, with the product.
+PRODUCT_SOURCES: Mapping[str, str] = {
+    source: f.product for f in FEATURES if f.product for source in f.sources
+}
 # Each reference type a feature's sources own, with the feature's flag.
 OWNED_REFERENCES: Tuple[Tuple[str, OwnedReference], ...] = tuple(
     (f.flag, f.owned_reference) for f in FEATURES if f.owned_reference is not None
@@ -449,7 +472,7 @@ def product_needs(features: Sequence[Feature] = FEATURES) -> Dict[str, str]:
     }
 
 
-def in_effect(flags: FeatureFlags, flag_key: str) -> bool:
+def in_effect(flags: FlagReader, flag_key: str) -> bool:
     """Whether ``flag_key`` is on together with the flag it needs, if any."""
     needed = FLAG_NEEDS.get(flag_key)
     return flags.is_enabled(flag_key, default=False) and (
@@ -458,7 +481,7 @@ def in_effect(flags: FeatureFlags, flag_key: str) -> bool:
 
 
 def decided_or_read(
-    flags: FeatureFlags, flag: str, decided: Optional[Mapping[str, bool]] = None
+    flags: FlagReader, flag: str, decided: Optional[Mapping[str, bool]] = None
 ) -> bool:
     """Whether ``flag`` is on: the decision ``decided`` holds for it, as for a flag
     a run read once when it built the connector that reads it, or else the flag

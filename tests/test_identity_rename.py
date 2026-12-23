@@ -29,7 +29,7 @@ from ardoq_sync.sync.identity_rename import (
 )
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.utils import identity_names
-from ardoq_sync.utils.feature_flags import FF_FEATURE_IDENTITY_HIDE_NAMES
+from ardoq_sync.utils.flag_keys import FF_FEATURE_IDENTITY_HIDE_NAMES
 
 SOURCE = "CloudIdentity"
 OTHER = "OtherIdentity"

@@ -13,6 +13,7 @@ import requests
 from _testsupport import ConfigSandbox, FakeFlags, FakeResponse, setting
 from requests.auth import HTTPBasicAuth
 
+from ardoq_sync import servicenow_vocabulary
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import servicenow_records as records
 from ardoq_sync.connectors.servicenow import ROOT_ID, ServiceNowConnector
@@ -20,13 +21,13 @@ from ardoq_sync.connectors.servicenow_records import (
     business_app_fields,
     finops_rollup,
     fiscal_period_order,
-    record_node_id,
     stream_layer,
 )
 from ardoq_sync.csdm import BUSINESS_APPLICATION, INFRASTRUCTURE_CI, SERVICE_DELIVERY
+from ardoq_sync.servicenow_vocabulary import record_node_id
 from ardoq_sync.setting_parsers import ServiceNowHamTables, ServiceNowTables, ServiceNowVrTables
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_SERVICENOW,
     FF_FEATURE_SERVICENOW_HAM,
     FF_FEATURE_SERVICENOW_SAM,
@@ -769,7 +770,7 @@ class TestRuntimeBindings(ServiceNowCase):
         }
         for value, expected in cases.items():
             with self.subTest(value=value):
-                self.assertEqual(records.runtime_binding(value), expected)
+                self.assertEqual(servicenow_vocabulary.runtime_binding(value), expected)
 
     def test_a_service_offering_says_which_service_it_offers(self) -> None:
         business = row(

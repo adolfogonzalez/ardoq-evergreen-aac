@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from unittest.mock import MagicMock, patch
 
 import requests
+from _ardoq_doubles import calls_of
 from _fake_ardoq import FakeArdoq, FakeArdoqAdapter
 from _testsupport import ConfigSandbox, FakeFlags, as_mock, make_node
 from test_manager import TreeStub, bare_manager
@@ -67,7 +68,7 @@ from ardoq_sync.sync.manager import SyncManager
 from ardoq_sync.sync.manager_handoff import SyncHandoffPublisher
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.utils.exceptions import ConfigurationError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_AWS_IAM,
     FF_CONNECTOR_ENTRA_ID,
     FF_FEATURE_ARDOQ_READINESS_AUDIT,
@@ -789,8 +790,8 @@ class InTheRunTest(ConfigSandbox):
         def publish_evidence() -> None:
             order.append("read model")
 
-        as_mock(mgr.ardoq).environments.side_effect = environments
-        as_mock(mgr.store.write_evidence).side_effect = write_evidence
+        calls_of(mgr.state.ardoq).environments.side_effect = environments
+        as_mock(mgr.state.store.write_evidence).side_effect = write_evidence
         as_mock(mgr.state.read_model.publish_evidence).side_effect = publish_evidence
         with self.assertNoLogs("ardoq_sync.sync.ardoq_readiness", "ERROR"):
             logging.disable(logging.WARNING)
@@ -802,9 +803,9 @@ class InTheRunTest(ConfigSandbox):
         off, off_order, _ = self.run_sync(False)
         on, on_order, seen = self.run_sync(True)
         self.assertEqual(on.state.failed_sources, off.state.failed_sources)
-        self.assertEqual(len(as_mock(on.ardoq.push_model_tree).call_args_list), 1)
+        self.assertEqual(len(as_mock(on.state.ardoq.push_model_tree).call_args_list), 1)
         self.assertEqual(on.state.push_failures, off.state.push_failures)
-        completed = [call.args[0] for call in as_mock(on._audit.log).call_args_list]
+        completed = [call.args[0] for call in as_mock(on.state.audit.log).call_args_list]
         self.assertIn("run.complete", completed)
         self.assertNotIn(EVIDENCE_CATEGORY, off_order)
         self.assertLess(on_order.index(EVIDENCE_CATEGORY), on_order.index("read model"))

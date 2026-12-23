@@ -41,7 +41,7 @@ from ardoq_sync.security_findings import readers as findings_readers
 from ardoq_sync.security_findings.attach import FindingsReader, findings_on, with_findings
 from ardoq_sync.utils.dog_tag import normalize_tags, stamp_dog_tag_fields
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_AWS,
     FF_CONNECTOR_AWS_IAM,
     FF_FEATURE_AWS_AI_DISCOVERY,

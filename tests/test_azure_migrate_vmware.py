@@ -35,7 +35,6 @@ from ardoq_sync.connectors.azure_migrate_reader import (
     arm_key,
     words_of,
 )
-from ardoq_sync.connectors.entra_graph import PagedReader
 from ardoq_sync.connectors.vmware import VMwareConnector
 from ardoq_sync.default_registries import (
     DEFAULT_ATTRIBUTE_REGISTRY,
@@ -49,12 +48,13 @@ from ardoq_sync.registries import RegistryManager
 from ardoq_sync.sync.ardoq_readiness import PRODUCT_FLAGS, products_switched_on
 from ardoq_sync.sync.gated_defaults import ardoq_settings
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_VMWARE,
     FF_FEATURE_TERRAFORM_STATE_LINKS,
     FF_FEATURE_VMWARE_AZURE_MIGRATE,
     FF_FEATURE_VMWARE_PLATFORM_PROPERTIES,
 )
+from ardoq_sync.utils.microsoft_paging import PagedReader
 from ardoq_sync.vmware_property_fields import IN_SERVICE, NOT_REPORTED
 
 SUBSCRIPTION = "00000000-1111-2222-3333-444444444444"
@@ -1134,6 +1134,18 @@ class TestValuesKeptWholeOrCounted(unittest.TestCase):
         self.assertEqual(words_of("a" * 81, 80), "")
         self.assertEqual(words_of(" alpha\x00beta ", 20), "alpha beta")
         self.assertEqual(words_of(7, 20), "")
+        self.assertEqual(words_of("alpha\tbeta\ngamma", 12), "alpha beta")
+
+    def test_only_ascii_s_space_is_a_place_to_cut(self) -> None:
+        # A no-break space joins two words into one for this reader, as it
+        # always did: a value whose first ASCII space lies past the limit is
+        # left out whole, and one is cut at an ASCII space alone.
+        self.assertEqual(words_of("alpha\u00a0betagamma delta", 8), "")
+        self.assertEqual(words_of("alpha\u3000beta", 8), "")
+        self.assertEqual(words_of("alpha\u00a0beta gamma", 12), "alpha\u00a0beta")
+        self.assertEqual(words_of("alpha beta\u00a0gamma", 12), "alpha")
+        # Within the limit the value is kept as it stands, as it always was.
+        self.assertEqual(words_of("alpha\u00a0beta", 20), "alpha\u00a0beta")
 
     def test_a_site_lists_ten_bindings_and_counts_the_rest(self) -> None:
         text = bindings_written(*(https(f"shop{number:02d}") for number in range(1, 12)))

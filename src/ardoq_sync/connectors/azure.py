@@ -26,7 +26,6 @@ from ardoq_sync.connectors.aro_clusters import (
 )
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.cloud_network_azure import azure_network_leaves
-from ardoq_sync.connectors.entra_graph import PagedReader
 from ardoq_sync.connectors.estate_reads import CapabilityReads, CloudEstateReads
 from ardoq_sync.connectors.managed_clusters import (
     AZURE_CLUSTER_TYPE,
@@ -47,12 +46,13 @@ from ardoq_sync.security_findings import readers as findings_readers
 from ardoq_sync.security_findings.attach import FindingsReader, with_findings
 from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_AZURE,
     FF_FEATURE_DATA_ARCHITECTURE,
     FF_FEATURE_KUBERNETES_OPENSHIFT,
 )
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.utils.microsoft_paging import PagedReader
 from ardoq_sync.utils.optional_imports import optional
 from ardoq_sync.utils.security import create_session_with_retries, sanitize_for_log
 

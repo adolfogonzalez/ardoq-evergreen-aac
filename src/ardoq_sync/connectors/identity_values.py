@@ -21,6 +21,7 @@ from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.bounded_lists import is_more, more
 from ardoq_sync.utils.dog_tag import ADDRESS_PLACEHOLDER, address_spans
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.utils.text import ASCII_CONTROLS
 
 MAX_LIST_LENGTH = 50
 MAX_TEXT_LENGTH = 256
@@ -41,7 +42,6 @@ _LOCAL_MARKS = frozenset("_.%+-")
 _DOMAIN_MARKS = frozenset("_.-")
 # As far as an address that holds a given character can reach to the right.
 _ADDRESS_RUN = re.compile(r"[\w.%+@-]*")
-_ASCII_CONTROLS = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def _of_local(character: str) -> bool:
@@ -119,7 +119,7 @@ def moment_of(value: object) -> Optional[datetime]:
 def _printed(value: str) -> str:
     """``value`` without the characters no node carries."""
     if value.isascii():
-        return _ASCII_CONTROLS.sub("", value)
+        return ASCII_CONTROLS.sub("", value)
     return "".join(
         character
         for character in value

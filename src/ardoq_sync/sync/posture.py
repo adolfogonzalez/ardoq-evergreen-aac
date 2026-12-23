@@ -50,7 +50,12 @@ from ardoq_sync.architecture.ai_governance import (
     AiGovernance,
 )
 from ardoq_sync.architecture.ai_products import ai_product
-from ardoq_sync.architecture.drift import GROUPING_RESOURCE_TYPES, DriftReport, detect_drift
+from ardoq_sync.architecture.drift import (
+    GROUPING_RESOURCE_TYPES,
+    DriftReport,
+    detect_drift,
+    resource_keys,
+)
 from ardoq_sync.architecture.manifest_parser import ParsedManifest
 from ardoq_sync.architecture.patterns import ReferencePattern
 from ardoq_sync.csdm import (
@@ -82,8 +87,7 @@ from ardoq_sync.default_registries import (
 )
 from ardoq_sync.models import ELEMENT_NODE_ID_PREFIX, ResourceNode
 from ardoq_sync.source_descriptors import SERVICENOW_SOURCE as SERVICENOW_SOURCE
-from ardoq_sync.sync.runtime_resources import PROVIDER_SOURCES, SOURCE_PROVIDERS, resource_keys
-from ardoq_sync.utils.bounded_lists import words_within
+from ardoq_sync.sync.runtime_resources import PROVIDER_SOURCES, SOURCE_PROVIDERS
 from ardoq_sync.utils.dog_tag import (
     DOG_TAG_APM_FIELD,
     DOG_TAG_INVALID_FIELD,
@@ -93,6 +97,7 @@ from ardoq_sync.utils.json_types import is_json_array
 from ardoq_sync.utils.logging import AuditLogger
 from ardoq_sync.utils.numbers import ascii_int
 from ardoq_sync.utils.security import redact_sensitive_fields, sanitize_for_log
+from ardoq_sync.utils.text import words_within
 from ardoq_sync.utils.timeutils import utc_now
 
 logger = logging.getLogger(__name__)

@@ -4,7 +4,8 @@ from datetime import datetime, timedelta, timezone
 from itertools import pairwise
 from typing import AbstractSet, Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
-from ardoq_sync.store.databricks import BACKUP_FILENAME, DatabricksStore
+from ardoq_sync.store.databricks import DatabricksStore
+from ardoq_sync.store.kept_files import BACKUP_FILENAME
 from ardoq_sync.sync.client import ArdoqClient
 from ardoq_sync.sync.restore_phases import (
     MAX_ATOMIC_RESTORE_OPERATIONS,

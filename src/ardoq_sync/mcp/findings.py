@@ -6,16 +6,16 @@ envelope the API's data source returns."""
 import threading
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple, cast
 
-from ardoq_sync.sync.evidence_views import (
-    DRIFT_FINDINGS_VIEW,
-    POLICY_VIOLATIONS_VIEW,
-    THREAT_EXPOSURES_VIEW,
+from ardoq_sync.read_surface import (
+    DRIFT_FINDING_COLUMNS,
+    POLICY_VIOLATION_COLUMNS,
+    THREAT_EXPOSURE_COLUMNS,
 )
 from ardoq_sync.utils.json_types import EMPTY_OBJECT, is_mapping
 
-_DRIFT_COLUMNS: Tuple[str, ...] = tuple(name for name, _ in DRIFT_FINDINGS_VIEW.columns[4:])
-_POLICY_COLUMNS: Tuple[str, ...] = tuple(name for name, _ in POLICY_VIOLATIONS_VIEW.columns[4:])
-_EXPOSURE_COLUMNS: Tuple[str, ...] = tuple(name for name, _ in THREAT_EXPOSURES_VIEW.columns[4:])
+_DRIFT_COLUMNS: Tuple[str, ...] = tuple(name for name, _ in DRIFT_FINDING_COLUMNS)
+_POLICY_COLUMNS: Tuple[str, ...] = tuple(name for name, _ in POLICY_VIOLATION_COLUMNS)
+_EXPOSURE_COLUMNS: Tuple[str, ...] = tuple(name for name, _ in THREAT_EXPOSURE_COLUMNS)
 
 # Evidence array -> (drift kind, {row column: finding key}).
 _DRIFT_ARRAYS: Tuple[Tuple[str, str, Mapping[str, str]], ...] = (

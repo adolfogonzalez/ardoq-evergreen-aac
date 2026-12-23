@@ -78,6 +78,7 @@ from starlette.datastructures import QueryParams
 from test_api_unity_catalog_data import CATALOG_SPEC, CODEC, QUERIES
 from test_sql_databricks_dialect import module_statements, problems
 
+from ardoq_sync import read_surface
 from ardoq_sync.api import SCOPE_INTEL, SCOPE_READ
 from ardoq_sync.api.core import sql_dialect
 from ardoq_sync.api.core.querying import Filter, Op, Query, SortKey, parse_query
@@ -144,10 +145,10 @@ from ardoq_sync.mcp.tools import (
     RotationSearch,
     ToolData,
 )
-from ardoq_sync.store import uc_semantics
+from ardoq_sync.store import read_model_tables, uc_semantics
+from ardoq_sync.store.evidence_views import EVIDENCE_VIEWS
 from ardoq_sync.store.uc_semantics import MetricView
-from ardoq_sync.sync import read_model, rotation_posture, unity_catalog
-from ardoq_sync.sync.evidence_views import EVIDENCE_VIEWS
+from ardoq_sync.sync import rotation_posture, unity_catalog
 from ardoq_sync.utils.exceptions import StatementRefusedError
 
 # Every view the canonical job creates in Gold, whatever a feature flag says.
@@ -163,11 +164,11 @@ JOB_VIEWS: Tuple[str, ...] = (
     *DATA_QUALITY_VIEWS,
 )
 READ_MODEL_VIEWS: Tuple[str, ...] = (
-    *(view for _, view in read_model.TABLES.values()),
+    *(view for _, view in read_model_tables.TABLES.values()),
     *(view.name for view in EVIDENCE_VIEWS),
-    unity_catalog.VIEW_CATALOG_ITEMS,
-    unity_catalog.VIEW_SOURCES,
-    unity_catalog.VIEW_SYNC_RUNS,
+    read_surface.VIEW_CATALOG_ITEMS,
+    read_surface.VIEW_SOURCES,
+    read_surface.VIEW_SYNC_RUNS,
 )
 NEWEST = run_of(STEPS - 1)
 # What a view reads from the day it is asked on, not from the estate: equal on
@@ -1157,7 +1158,7 @@ class ReadModelCases(PublishedCases):
 
     def test_the_run_results_are_one_row_a_source_a_run(self) -> None:
         rows = self.read(
-            read_model.VIEW_RUN_RESULTS,
+            read_surface.VIEW_RUN_RESULTS,
             ("run_id", "request_id", "source_id", "extracted", "deletes", "breaker_tripped"),
         )
         self.assertEqual(
@@ -1177,7 +1178,7 @@ class ReadModelCases(PublishedCases):
 
     def test_the_sync_metric_view_measures_the_runs(self) -> None:
         backend = self.backend
-        metric = read_model.platform_sync_slo(backend.catalog, backend.read_model_schema)
+        metric = read_model_tables.platform_sync_slo(backend.catalog, backend.read_model_schema)
         found = self.measures(backend.read_model_schema, metric)
         self.assertEqual(sorted(found), sorted(m.name for m in metric.measures))
         for name, value in (
@@ -1196,17 +1197,17 @@ class ReadModelCases(PublishedCases):
         self.assertEqual(len(found), SYNC_MEASURES)
 
     def test_the_views_of_the_newest_run_show_that_run_alone(self) -> None:
-        enabled = self.read(read_model.VIEW_ENABLED_SOURCES, ("run_id", "source_id"))
+        enabled = self.read(read_surface.VIEW_ENABLED_SOURCES, ("run_id", "source_id"))
         self.assertEqual({r["run_id"] for r in enabled}, {NEWEST})
         self.assertEqual(sorted(str(r["source_id"]) for r in enabled), ["AWS", "Azure", "GitHub"])
-        cards = self.read(read_model.VIEW_SCORECARDS, ("run_id", "application"))
+        cards = self.read(read_model_tables.VIEW_SCORECARDS, ("run_id", "application"))
         self.assertEqual(cards, [{"run_id": NEWEST, "application": SCORED_APPLICATION}])
-        failed = self.read(read_model.VIEW_SCORECARD_FINDINGS, ("run_id", "application"))
+        failed = self.read(read_model_tables.VIEW_SCORECARD_FINDINGS, ("run_id", "application"))
         self.assertEqual(failed, [{"run_id": NEWEST, "application": SCORED_APPLICATION}])
 
     def test_a_failed_push_keeps_the_time_of_the_last_that_succeeded(self) -> None:
         (environment,) = self.read(
-            read_model.VIEW_ENVIRONMENTS, ("env_id", "label", "drift_status", "last_push_at")
+            read_surface.VIEW_ENVIRONMENTS, ("env_id", "label", "drift_status", "last_push_at")
         )
         self.assertEqual(
             (environment["env_id"], environment["label"], environment["drift_status"]),
@@ -1215,14 +1216,14 @@ class ReadModelCases(PublishedCases):
         self.assertEqual(comparable(environment["last_push_at"]), "2026-11-01T05:00:00")
 
     def test_a_backup_retention_removed_leaves_the_read_model(self) -> None:
-        rows = self.read(read_model.VIEW_BACKUPS, ("backup_id", "kind", "component_count"))
+        rows = self.read(read_surface.VIEW_BACKUPS, ("backup_id", "kind", "component_count"))
         self.assertEqual(
             sorted((r["backup_id"], r["kind"], r["component_count"]) for r in rows),
             [(BACKUP_ID, "delta", "20"), ("backup-3", "delta", "30")],
         )
 
     def test_the_catalogue_replaces_a_source_s_items_and_counts_them(self) -> None:
-        items = self.read(unity_catalog.VIEW_CATALOG_ITEMS, ("source_id", "item_id", "stale"))
+        items = self.read(read_surface.VIEW_CATALOG_ITEMS, ("source_id", "item_id", "stale"))
         self.assertEqual(
             sorted((r["source_id"], r["item_id"], r["stale"]) for r in items),
             [
@@ -1234,7 +1235,7 @@ class ReadModelCases(PublishedCases):
             ],
         )
         sources = self.read(
-            unity_catalog.VIEW_SOURCES, ("source_id", "item_count", "stale_count", "ardoq_pending")
+            read_surface.VIEW_SOURCES, ("source_id", "item_count", "stale_count", "ardoq_pending")
         )
         self.assertEqual(
             sorted(tuple(r.values()) for r in sources),
@@ -1244,7 +1245,7 @@ class ReadModelCases(PublishedCases):
         # and no row among the sources; the run counted it.
         self.assertNotIn(EMPTIED_SOURCE, {r["source_id"] for r in items})
         runs = self.read(
-            unity_catalog.VIEW_SYNC_RUNS, ("run_id", "source_count", "item_count", "stale_count")
+            read_surface.VIEW_SYNC_RUNS, ("run_id", "source_count", "item_count", "stale_count")
         )
         self.assertEqual(
             sorted(tuple(r.values()) for r in runs),
@@ -1252,7 +1253,7 @@ class ReadModelCases(PublishedCases):
         )
 
     def test_an_envelope_is_signed_only_when_its_writer_s_key_verifies(self) -> None:
-        rows = self.read(read_model.VIEW_EVIDENCE, ("evidence_id", "category", "signed"))
+        rows = self.read(read_surface.VIEW_EVIDENCE, ("evidence_id", "category", "signed"))
         signed = sorted(str(r["category"]) for r in rows if r["signed"] == "true")
         # One data quality envelope a run, the prelude's too, and one for each move.
         self.assertEqual(signed, ["canonical_data_quality"] * (STEPS + 1) + ["site_rotation"] * 2)
@@ -2124,8 +2125,8 @@ class TestTheWarehouseAnswersAsTheModelDoes(unittest.TestCase):
             (
                 live.read_model_schema,
                 model.read_model_schema,
-                read_model.platform_sync_slo(live.catalog, live.read_model_schema),
-                read_model.platform_sync_slo(model.catalog, model.read_model_schema),
+                read_model_tables.platform_sync_slo(live.catalog, live.read_model_schema),
+                read_model_tables.platform_sync_slo(model.catalog, model.read_model_schema),
             )
         )
         compared: List[str] = []

@@ -25,7 +25,7 @@ from ardoq_sync.models import ResourceNode
 from ardoq_sync.source_descriptors import STAGE_SCORECARDS, sources_in_stage
 from ardoq_sync.utils.dog_tag import stamp_tag
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_PRODUCT_REFERENCE
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_PRODUCT_REFERENCE
 from ardoq_sync.utils.security import sanitize_for_log
 
 # The sources read from this tree, so pushed after it: the reference does not

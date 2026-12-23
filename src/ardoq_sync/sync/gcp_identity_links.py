@@ -56,7 +56,7 @@ from ardoq_sync.sync.link_reconciler import (
     plan_targets,
 )
 from ardoq_sync.sync.link_sets import CrossWorkspaceLink
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_GCP_IDENTITY
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_GCP_IDENTITY
 from ardoq_sync.utils.json_types import is_json_array
 
 GCP_IDENTITY_SOURCE = SOURCE

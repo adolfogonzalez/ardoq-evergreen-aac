@@ -10,9 +10,9 @@ from typing import Collection, Dict, Mapping, Sequence
 
 from ardoq_sync.connectors.contract import NamesUnloadedInputs
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.read_surface import run_started_at
 from ardoq_sync.sync.manager_handoff import SyncRunState
 from ardoq_sync.sync.rotation_posture import ROTATION_INPUT
-from ardoq_sync.sync.unity_catalog import run_started_at
 
 
 class RunSoFar:

@@ -41,10 +41,7 @@ from ardoq_sync.utils.dog_tag import (
     DOG_TAG_TRMP_ALL_FIELD,
     DOG_TAG_TRMP_FIELD,
 )
-from ardoq_sync.utils.feature_flags import (
-    FF_FEATURE_DOG_TAG_LINKS,
-    FF_FEATURE_SERVICENOW_RUNTIME_LINKS,
-)
+from ardoq_sync.utils.flag_keys import FF_FEATURE_DOG_TAG_LINKS, FF_FEATURE_SERVICENOW_RUNTIME_LINKS
 from ardoq_sync.utils.json_types import is_json_array
 
 DISCOVERY_DESCRIPTION = "Discovered as"

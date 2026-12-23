@@ -30,7 +30,7 @@ from ardoq_sync.architecture.technology import Technology
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import architecture_as_code
 from ardoq_sync.connectors.architecture_as_code import ArchitectureAsCodeConnector
-from ardoq_sync.sync.field_model import workspace_fields
+from ardoq_sync.field_model import workspace_fields
 from ardoq_sync.sync.mapper import ArdoqModelMapper
 
 EXAMPLE_REPOSITORY = Path(__file__).resolve().parents[1] / "examples" / "architecture-repository"

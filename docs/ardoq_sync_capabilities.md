@@ -811,7 +811,7 @@ operations.
     API takes custom fields (ADR 0024).
   - Before a push the client reads the workspace context
     (`GET /api/v2/workspaces/{id}/context`) once per run
-    (`src/ardoq_sync/sync/field_model.py`). A field is sent only where the
+    (`src/ardoq_sync/field_model.py`). A field is sent only where the
     component's type holds it and it is neither calculated nor read-only; any
     other is left out with one warning per batch. Every `ATTRIBUTE_REGISTRY`
     target and `Survey_Owner_Email` and the two risk scores are the sync's own:
@@ -1969,7 +1969,11 @@ in section 6. It ignores the IriusRisk connector flag.
 ## 12. Storage, evidence and Unity Catalog
 
 `DatabricksStore` (`src/ardoq_sync/store/databricks.py`) keeps everything under
-`DBFS_BASE_PATH`.
+`DBFS_BASE_PATH`. It is one object to its callers and passes each call to the
+collaborator that owns that family of files: the folder and its writes
+(`volume_folder.py`), the state and the record of masked names (`state_file.py`),
+the catalogues (`catalog_files.py`), the staged batches (`stage_batches.py`), the
+raw copies (`raw_files.py`), and evidence, backups and archives (`kept_files.py`).
 
 - **Paths.** Every path is resolved and must stay inside the base directory.
 - **Names.** A source, an evidence category or a run ID is filed under its

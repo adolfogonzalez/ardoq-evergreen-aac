@@ -15,10 +15,10 @@ from test_connector_servicenow import INSTANCE, FakeTableApi, field, row, sessio
 from ardoq_sync import csdm
 from ardoq_sync.connectors import servicenow_vr as vr
 from ardoq_sync.connectors.servicenow import ServiceNowConnector
-from ardoq_sync.connectors.servicenow_records import record_node_id
+from ardoq_sync.servicenow_vocabulary import record_node_id
 from ardoq_sync.setting_parsers import ServiceNowTables, ServiceNowVrTables
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_SERVICENOW_HAM,
     FF_FEATURE_SERVICENOW_SAM,
     FF_FEATURE_SERVICENOW_VR,

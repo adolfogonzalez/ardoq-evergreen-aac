@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from unittest import mock
 
+from _catalog_doubles import scripted
 from _testsupport import ConfigSandbox, FakeFlags, as_mock, make_node
 from test_connector_servicenow import SERVER, FakeTableApi, field, row, table_rows
 from test_connector_servicenow_placement import asked, read
@@ -39,12 +40,12 @@ from ardoq_sync.cmdb_first.elements import (
 )
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import servicenow_records as records
-from ardoq_sync.connectors.servicenow_records import record_node_id
 from ardoq_sync.default_registries import (
     DEFAULT_ATTRIBUTE_REGISTRY,
     UNSETTLED_POSTURE_FIELDS,
 )
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.servicenow_vocabulary import record_node_id
 from ardoq_sync.setting_parsers import ServiceNowTables
 from ardoq_sync.source_descriptors import SOURCES
 from ardoq_sync.sync import cmdb_first
@@ -73,7 +74,7 @@ from ardoq_sync.sync.mapper import MAPPER_FIELDS
 from ardoq_sync.sync.posture import dog_tag_status
 from ardoq_sync.sync.run_records import score_nodes
 from ardoq_sync.sync.runtime_resources import binding_names
-from ardoq_sync.utils.feature_flags import FF_FEATURE_CMDB_FIRST
+from ardoq_sync.utils.flag_keys import FF_FEATURE_CMDB_FIRST
 
 REPO = Path(__file__).resolve().parents[1]
 GUIDE = REPO / "docs" / "cmdb_data_elements.md"
@@ -774,7 +775,7 @@ class TestRunOrder(ConfigSandbox):
             TreeStub([make_node("gh-1", "repo", source="GitHub")], "GitHub", workspace="ws-gh"),
         ]
         mgr = bare_manager(sources, FakeFlags(**flags))
-        as_mock(mgr.lifecycle).tripped_sources = frozenset(tripped)
+        scripted(mgr.state.lifecycle).tripped_sources = frozenset(tripped)
         return mgr
 
     def _run(
@@ -804,7 +805,7 @@ class TestRunOrder(ConfigSandbox):
         self,
     ) -> None:
         mgr, ci, cloud = self._run(ON)
-        pushed = [call.args[1] for call in as_mock(mgr.ardoq.push_model_tree).call_args_list]
+        pushed = [call.args[1] for call in as_mock(mgr.state.ardoq.push_model_tree).call_args_list]
         self.assertEqual(pushed, ["ws-sn", "ws-aws", "ws-gh"])
         self.assertEqual(ci.extra_fields["cmdb_status"], IN_CMDB)
         self.assertEqual(ci.extra_fields["cmdb_enriched_fields"], ["Owner: bob@example.com (AWS)"])
@@ -848,7 +849,7 @@ class TestRunOrder(ConfigSandbox):
         ) as load:
             mgr, ci, cloud = self._run(OFF)
         load.assert_not_called()
-        self.assertEqual(as_mock(mgr.ardoq.push_model_tree).call_count, 3)
+        self.assertEqual(as_mock(mgr.state.ardoq.push_model_tree).call_count, 3)
         for node in (ci, cloud):
             self.assertNotIn("cmdb_status", node.extra_fields)
             self.assertNotIn(UNSETTLED_POSTURE_FIELDS, node.extra_fields)
@@ -861,7 +862,7 @@ class TestRunOrder(ConfigSandbox):
         ):
             with self.assertRaisesRegex(DataElementError, "described twice"):
                 mgr.trees.push_model_trees()
-        as_mock(mgr.ardoq.push_model_tree).assert_not_called()
+        as_mock(mgr.state.ardoq.push_model_tree).assert_not_called()
 
     def test_without_a_whole_servicenow_tree_nothing_is_said_and_ardoq_keeps_its_values(
         self,
@@ -894,7 +895,7 @@ class TestRunOrder(ConfigSandbox):
         self.assertIn("no whole ServiceNow tree", "\n".join(logs.output))
         for node in (held, other, ci):
             self.assertTrue(self._unsettled(node))
-        self.assertEqual(as_mock(mgr.ardoq.push_model_tree).call_count, 3)
+        self.assertEqual(as_mock(mgr.state.ardoq.push_model_tree).call_count, 3)
 
     def test_a_discovery_read_the_breaker_held_back_is_no_evidence_of_absence(self) -> None:
         gone = item("servicenow-2", "gone?", runtime_bindings=["aws|i-0bbbbbbbbbbbbbbbb"])
@@ -921,7 +922,7 @@ class TestRunOrder(ConfigSandbox):
             with self.assertLogs("test.SyncManager", level="ERROR") as logs:
                 mgr.trees.push_model_trees()
         self.assertIn("[ServiceNow] The comparison with the CMDB failed", "\n".join(logs.output))
-        self.assertEqual(as_mock(mgr.ardoq.push_model_tree).call_count, 3)
+        self.assertEqual(as_mock(mgr.state.ardoq.push_model_tree).call_count, 3)
         self.assertTrue(self._unsettled(ci))
         self.assertTrue(self._unsettled(cloud))
         mgr = self._manager(ON, [cloud], [bound()])
@@ -935,7 +936,7 @@ class TestRunOrder(ConfigSandbox):
             mgr, ci, _ = self._run(ON, aws=RuntimeError("down"))
         self.assertEqual("\n".join(logs.output).count("[AWS] Model-tree read failed"), 1)
         self.assertEqual(mgr.state.failed_trees, {"AWS"})
-        pushed = [call.args[1] for call in as_mock(mgr.ardoq.push_model_tree).call_args_list]
+        pushed = [call.args[1] for call in as_mock(mgr.state.ardoq.push_model_tree).call_args_list]
         self.assertEqual(pushed, ["ws-sn", "ws-gh"])
         self.assertEqual(ci.extra_fields["cmdb_status"], SOURCE_NOT_READ)
 

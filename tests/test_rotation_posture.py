@@ -35,7 +35,7 @@ from ardoq_sync.sync.rotation_posture import (
     takes_rotation_posture,
 )
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_MODEL_ALIGNER,
     FF_FEATURE_SITE_ROTATION_ATTESTATION,
 )
@@ -404,7 +404,7 @@ class TestInTheRun(ConfigSandbox):
         self.warehouse = Warehouse([ROW])
 
     def pushed(self) -> Dict[str, ResourceNode]:
-        calls = as_mock(self.mgr.ardoq.push_model_tree).call_args_list
+        calls = as_mock(self.mgr.state.ardoq.push_model_tree).call_args_list
         return {call.args[0][0].source: call.args[0][0] for call in calls}
 
     def test_with_the_feature_off_no_node_changes_and_nothing_is_read(self) -> None:
@@ -430,7 +430,7 @@ class TestInTheRun(ConfigSandbox):
     def test_the_record_kept_for_bronze_carries_no_rotation_posture(self) -> None:
         self.mgr.state.rotation_posture = self.warehouse.posture()
         self.mgr.trees.push_model_trees()
-        calls = as_mock(self.mgr.store.write_source_raw).call_args_list
+        calls = as_mock(self.mgr.state.store.write_source_raw).call_args_list
         kept = [record for call in calls for record in call.args[1]]
         self.assertEqual(len(kept), 2)
         for record in kept:

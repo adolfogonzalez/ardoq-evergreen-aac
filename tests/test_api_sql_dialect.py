@@ -24,6 +24,7 @@ from sqlglot.errors import ParseError, TokenError
 from starlette.datastructures import QueryParams
 
 import ardoq_sync
+from ardoq_sync import read_surface
 from ardoq_sync.api.core.querying import (
     CursorCodec,
     FieldType,
@@ -61,7 +62,8 @@ from ardoq_sync.canonical import (
 from ardoq_sync.canonical.layout import CanonicalSchemas
 from ardoq_sync.mcp import gold_queries
 from ardoq_sync.mcp.gold_queries import GoldViews, finops_allocation_statement
-from ardoq_sync.sync import evidence_views, read_model, unity_catalog
+from ardoq_sync.store import evidence_views, read_model_tables
+from ardoq_sync.sync import read_model, unity_catalog
 from ardoq_sync.utils.exceptions import ConfigurationError
 
 CODEC = CursorCodec(b"k" * 32)
@@ -622,12 +624,12 @@ class TestServedTables(unittest.TestCase):
             ),
             **{
                 view: tuple(name for name, _ in columns)
-                for columns, view in read_model.TABLES.values()
+                for columns, view in read_model_tables.TABLES.values()
             },
-            unity_catalog.VIEW_CATALOG_ITEMS: tuple(n for n, _ in unity_catalog._ITEM_COLUMNS),
+            read_surface.VIEW_CATALOG_ITEMS: tuple(n for n, _ in unity_catalog._ITEM_COLUMNS),
             # The view of sources is an aggregate of the items; its one column
             # named here is the one it groups by.
-            unity_catalog.VIEW_SOURCES: ("source_id",),
+            read_surface.VIEW_SOURCES: ("source_id",),
         }
         for table in served_tables():
             with self.subTest(view=table.view):
@@ -636,8 +638,8 @@ class TestServedTables(unittest.TestCase):
     def test_a_key_the_engine_merges_on_is_part_of_the_key_of_its_copy(self) -> None:
         # The read model keeps one row for each of these keys, so a copy keyed on
         # them, or on more, never meets two rows with one key.
-        views = {view: table for table, (_, view) in read_model.TABLES.items()}
-        newest_run_only = {read_model.TABLES[t][1] for t in read_model._NEWEST_RUN_OF}
+        views = {view: table for table, (_, view) in read_model_tables.TABLES.items()}
+        newest_run_only = {read_model_tables.TABLES[t][1] for t in read_model._NEWEST_RUN_OF}
         for table in served_tables():
             if table.view not in views:
                 continue

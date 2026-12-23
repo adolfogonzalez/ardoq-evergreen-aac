@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 from unittest.mock import MagicMock, patch
 
 import test_unread_kinds as runner
+from _catalog_doubles import scripted
 from _fake_ardoq import BASE_URL as ARDOQ_URL
 from _fake_ardoq import FakeArdoq, fake_session
 from _testsupport import FakeFlags, as_mock
@@ -79,7 +80,7 @@ from ardoq_sync.sync.aligner import ModelAligner
 from ardoq_sync.sync.client import ArdoqClient
 from ardoq_sync.sync.unread_kinds import NOT_READ_SINCE_FIELD
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_VMWARE, FF_FEATURE_VMWARE_AZURE_MIGRATE
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_VMWARE, FF_FEATURE_VMWARE_AZURE_MIGRATE
 
 SOURCE = "VMware"
 MACHINE = "VMwareVirtualMachine"
@@ -241,8 +242,7 @@ class RunnerCase(runner.RunnerCase, MigrateTestCase):
         def manager(connectors: Any, flags: Any) -> Any:
             made = build(connectors, flags)
             if tripped:
-                made.state.lifecycle = MagicMock()
-                made.state.lifecycle.tripped_sources = frozenset({SOURCE})
+                scripted(made.state.lifecycle).tripped_sources = frozenset({SOURCE})
             return made
 
         now = datetime(2026, 12, day, 8, tzinfo=timezone.utc)
@@ -250,7 +250,7 @@ class RunnerCase(runner.RunnerCase, MigrateTestCase):
             with patch.object(runner, "bare_manager", manager):
                 mgr, logged = self.run_with(Read(source))
         # The tree as it was handed to the push, held back or not.
-        sent: List[ResourceNode] = as_mock(mgr.ardoq.push_model_tree).call_args.args[0]
+        sent: List[ResourceNode] = as_mock(mgr.state.ardoq.push_model_tree).call_args.args[0]
         return {node.id: node for node in sent}, source, logged
 
     def refused(self, *paths: str, routes: Optional[Dict[str, Any]] = None) -> FakeArm:

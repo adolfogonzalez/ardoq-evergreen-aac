@@ -85,15 +85,3 @@ def joined_within(
             break
         kept, length = kept + 1, grown
     return ended(separator.join(entries[:kept]), len(entries) - kept)
-
-
-def words_within(text: str, limit: int) -> str:
-    """``text`` whole when it has at most ``limit`` characters, or cut at the
-    last space before them, never inside a word; nothing when its first word
-    is longer."""
-    if len(text) <= limit:
-        return text
-    for cut in range(limit, 0, -1):
-        if text[cut].isspace():
-            return text[:cut].rstrip()
-    return ""

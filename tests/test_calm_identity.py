@@ -7,18 +7,19 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from unittest.mock import MagicMock, patch
 
 import requests
+from _ardoq_doubles import one_environment
 from _fake_ardoq import BASE_URL, FakeArdoq, FakeArdoqAdapter, fake_session
 from _testsupport import ConfigSandbox, FakeFlags, make_node
 
 from ardoq_sync.config import Config
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.field_model import WorkspaceFields
 from ardoq_sync.models import CALM_UNIQUE_ID_FIELD, ELEMENT_NODE_ID_PREFIX, ResourceNode
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.sync.aligner import ModelAligner
 from ardoq_sync.sync.batch_ops import to_batch_request
 from ardoq_sync.sync.calm_identity import Rename, plan_renames, rename_in_place
 from ardoq_sync.sync.client import ArdoqClient, owner_of
-from ardoq_sync.sync.field_model import WorkspaceFields
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.utils.exceptions import APIError
 
@@ -408,7 +409,7 @@ class AlignerTest(ConfigSandbox):
     def setUp(self) -> None:
         super().setUp()
         self.ardoq = MagicMock()
-        self.aligner = ModelAligner(self.ardoq)
+        self.aligner = ModelAligner(one_environment(self.ardoq))
 
     def test_a_failed_rename_is_audited_and_the_tree_waits_for_the_next_run(self) -> None:
         self.ardoq.fetch_components.return_value = []

@@ -39,6 +39,7 @@ from typing import Any, Dict, List, Mapping, Tuple
 from unittest.mock import MagicMock, patch
 
 import test_connector_entra as entra
+from _ardoq_doubles import one_environment
 from _testsupport import FakeFlags, as_mock
 from test_manager import bare_manager
 from test_unread_kinds import Memory
@@ -63,10 +64,7 @@ from ardoq_sync.sync.unread_kinds import (
 )
 from ardoq_sync.utils import identity_names
 from ardoq_sync.utils.dog_tag import DOG_TAG_FIELDS, parse_dog_tag, stamp_dog_tag_fields
-from ardoq_sync.utils.feature_flags import (
-    FF_CONNECTOR_OCI_IDENTITY,
-    FF_FEATURE_IDENTITY_HIDE_NAMES,
-)
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_OCI_IDENTITY, FF_FEATURE_IDENTITY_HIDE_NAMES
 
 CA = "EntraConditionalAccessPolicy"
 BEFORE = Path(__file__).parent / "data" / "entra_before_shared_identity_fields.json"
@@ -200,7 +198,7 @@ class TestWhatDiffersWithBothFlagsOff(unittest.TestCase):
         mgr = bare_manager([source], FakeFlags())
         mgr.state.unread_kinds = state
         self.memory.attach(mgr)
-        as_mock(mgr.ardoq.fetch_components).return_value = []
+        as_mock(mgr.state.ardoq.fetch_components).return_value = []
         with (
             patch.object(source, "get_ardoq_workspace_id", return_value=WS),
             self.assertLogs(level=logging.INFO),
@@ -397,7 +395,7 @@ class TestWhatDiffersWithBothFlagsOff(unittest.TestCase):
             tree = [ResourceNode(id="k", name="Kept", depth=0, source="EntraID")]
             day = datetime(2026, 12, 1, tzinfo=timezone.utc)
             with self.assertLogs("ardoq_sync.sync.aligner", logging.WARNING) as logs:
-                ModelAligner(ardoq).align_workspace(WS, tree, "EntraID", {}, day)
+                ModelAligner(one_environment(ardoq)).align_workspace(WS, tree, "EntraID", {}, day)
             warned = [r.getMessage() for r in logs.records if "orphaned" in r.getMessage()]
             # Before: 3 orphaned component(s), the other source's and the
             # hand-made one named among them.

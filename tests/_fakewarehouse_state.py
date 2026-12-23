@@ -24,7 +24,8 @@ from typing import (
 
 from ardoq_sync.canonical import survivorship as task4
 from ardoq_sync.canonical.statements import CHANGE_DATA_FEED_PROPERTY
-from ardoq_sync.store.databricks import PUBLISH_DIRNAME, STAGE_DIRNAME, StagedBatch
+from ardoq_sync.store.catalog_files import PUBLISH_DIRNAME
+from ardoq_sync.store.stage_batches import STAGE_DIRNAME, StagedBatch
 
 Row = Dict[str, Any]
 VOLUME = "/Volumes/arch/inventory/sync"
@@ -70,6 +71,18 @@ class FakeVolume:
 
     def remove_stage_batch(self, path: str) -> None:
         del self.files[path]
+
+    def begin_stage_run(self, batch_id: str) -> None:
+        """A run's files are staged together from here; kept as they are written."""
+
+    def commit_stage_run(self, batch_id: str) -> None:
+        """Nothing to publish: a file is where it is read from once written."""
+
+    def abort_stage_run(self, batch_id: str) -> None:
+        """Nothing of an interrupted run stays staged."""
+        for batch in self.list_stage_batches():
+            if batch.batch_id == batch_id:
+                self.remove_stage_batch(batch.path)
 
     def staged(self) -> List[str]:
         return sorted(p for p in self.files if f"/{STAGE_DIRNAME}/" in p)

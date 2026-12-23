@@ -43,6 +43,7 @@ from ardoq_sync.sync.runtime_resources import (
 )
 from ardoq_sync.utils.json_types import is_json_array, is_mapping
 from ardoq_sync.utils.serial_numbers import serial_key
+from ardoq_sync.utils.text import clipped
 
 # The sources whose resources a configuration item names, and the provider
 # token it names each one's by.
@@ -123,7 +124,7 @@ def _first(node: ResourceNode, enrich: Enrichment, elements: DataElements) -> He
 
 
 def _clip(value: str) -> str:
-    return value if len(value) <= MAX_VALUE_LENGTH else value[: MAX_VALUE_LENGTH - 3] + "..."
+    return clipped(value, MAX_VALUE_LENGTH)
 
 
 def _host_label(name: str) -> Optional[Tuple[str, bool]]:

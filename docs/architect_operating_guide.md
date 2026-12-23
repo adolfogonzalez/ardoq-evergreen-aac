@@ -152,7 +152,7 @@ environment's own ID, `<NAMED_VALUE>_<priority>` (for example
 **Field checks.** Before each push, each environment's client reads the
 workspace context (`GET /api/v2/workspaces/{id}/context`) once per run
 (`fetch_workspace_fields` in `src/ardoq_sync/sync/client.py`, parsed by
-`src/ardoq_sync/sync/field_model.py`): which custom fields each component type
+`src/ardoq_sync/field_model.py`): which custom fields each component type
 may carry, and which of them are calculated or read-only. When it cannot be read,
 fields are sent unchecked, nothing is emptied, and the built-in default
 `ATTRIBUTE_REGISTRY` entries are held back until a workspace model confirms them.

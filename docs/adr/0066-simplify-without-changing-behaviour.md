@@ -93,11 +93,12 @@ system wrote could stop a run or, in the MCP transport, fail a request.
    deployment's parameter file, the other two by a run, which asks the flag
    service for the flags in them and names the first it could not read. The
    gated defaults and the products' flags therefore keep their orders, each
-   written once as the flags that are read first (`read_order`). Two places cannot
-   load the rows and name the products themselves, each held to the rows by a
-   test: the bootstrap, which runs without the package (ADR 0013), and the
-   use-case catalogue, which is exported from a checkout without the flag
-   client's libraries.
+   written once as the flags that are read first (`read_order`). A row also
+   names the `sources` a workspace is asked for only while its product is on.
+   The use-case catalogue and the blueprint read their products and those
+   sources from the rows, which load no flag client (item 7). One place
+   cannot load the rows and names the products itself, held to the rows by a
+   test: the bootstrap, which runs without the package (ADR 0013).
 5. **A connector contract.** `SourceConnector`
    (`src/ardoq_sync/connectors/base.py`) declares what the sync reads from a
    connector, and the sync reads it no other way: no `getattr`, `hasattr` or
@@ -191,10 +192,11 @@ system wrote could stop a run or, in the MCP transport, fail a request.
      `KIND_TYPE_KEYS` in `src/ardoq_sync/default_registries.py`) and the
      run's own switches (`src/ardoq_sync/sync/run_switches.py`).
    - **What is checked, and what is not.** `tests/test_runner_hygiene.py`
-     reads eleven modules of `src/ardoq_sync/sync/`
+     reads twelve modules of `src/ardoq_sync/sync/`
      (`manager.py`, `manager_trees.py`, `tree_alignment.py`, `aligner.py`,
      `multi_client.py`, `masked_client.py`, `tree_step.py`, `push_order.py`,
-     `trees_so_far.py`, `tree_copy.py` and `link_steps.py`)
+     `trees_so_far.py`, `tree_copy.py`, `link_steps.py` and
+     `flat_catalogues.py`)
      and fails when one of them imports a connector module or the connectors
      package, by an absolute or a relative import or through `importlib`;
      names a connector class other than the abstract one, in an `isinstance`,
@@ -209,8 +211,8 @@ system wrote could stop a run or, in the MCP transport, fail a request.
      a member of the connector contract by name. It does not
      find a source reached through a collaborator that is not a connector,
      and three stand outside it: `sync/manager.py` keeps the one connector
-     that is read as changes (Entrio's) and builds its alert reader and its
-     enrichment; `sync/aligner.py` holds `RETIRED_SOURCES`, an owner no
+     that is read as changes (Entrio's) and builds its enrichment, and
+     `sync/flat_catalogues.py` builds its alert reader; `sync/aligner.py` holds `RETIRED_SOURCES`, an owner no
      source writes under any more, which the test excepts by name; and
      `sync/manager_trees.py` asks its design collaborator about the one
      source whose tree is the designs. `link_steps.py` holds the list of
@@ -219,22 +221,67 @@ system wrote could stop a run or, in the MCP transport, fail a request.
      about one source. The lists of steps (`tree_steps.py`, `tree_stamps.py`,
      `cmdb_steps.py`) are where a source is named and are not read. Nor can
      the test see a name put together at run time or a source's name inside
-     a longer text; its docstring lists what it does not claim.
-7. **Imports point one way.** The API and the MCP server import nothing of the
-   sync, the connectors or the store; the canonical model imports nothing of
-   the sync. A name several of them need lives in a module that imports none
-   of them. One test holds the table and has no list of exceptions.
-8. **Generated tables.** The flag and source tables of the guides are written
+     a longer text; its docstring lists what it does not claim. The same test reads the catalogue
+     path (`manager.py`, `manager_handoff.py`, `flat_catalogues.py`,
+     `lifecycle.py`, `native_delta.py`) and fails when one of them asks a
+     collaborator what it is: an exact type compared, `DatabricksStore` or
+     `LifecycleOrchestrator` checked for, or a member looked for by a
+     literal name.
+7. **Imports point one way.** The package is six layers, bottom first:
+   - *leaves*: `utils/`, `read_surface.py`, `catalog_identity.py`,
+     `quality_bands.py`, `field_model.py`, `csdm.py`,
+     `servicenow_vocabulary.py` and the attribute modules. They import each
+     other and nothing else of the package;
+   - *models*: `models.py`;
+   - *descriptions*: `source_descriptors.py`, `feature_manifest.py`,
+     `default_registries.py` and the field catalogues they are built from;
+   - *engine parts*: the connectors, the store, masking, the canonical model,
+     the architecture checks, the domain packages, the settings and the
+     registries;
+   - *the sync*: `sync/`;
+   - *entry points*: `main.py`, `migration.py`, `cli_arguments.py`.
+
+   A module imports from its own layer or a lower one. The API and the MCP
+   server stand beside the stack: they import each other, the lower three
+   layers, and of the engine parts only `architecture`, `canonical`, `intel`,
+   `store`, `registries`, `engine_settings` and `settings_sources`, none of
+   which holds an Ardoq token or a connector's client. They import nothing of
+   the sync, of a connector or of `config.py`, and loading them loads no
+   module of either package. A name two layers need lives in the lower one:
+   the names of the read surface in `src/ardoq_sync/read_surface.py`, the
+   flag keys in `src/ardoq_sync/utils/flag_keys.py`, the ServiceNow words the
+   canonical model shares with the connector in
+   `src/ardoq_sync/servicenow_vocabulary.py`, the identity and hash of a
+   catalogue item in `src/ardoq_sync/catalog_identity.py`. Nothing is
+   re-exported from where it was. `tests/test_import_direction.py` holds the
+   table, reads every import wherever it is made, and has no list of
+   exceptions; `docs/ardoq_sync_architecture.md` draws it. With the flag keys
+   apart from the flag client, the feature row gains `sources`, and the
+   products of the use-case catalogue and the sources each product brings are
+   read from the rows.
+8. **One module for text.** `src/ardoq_sync/utils/text.py` holds the few
+   ways text from outside is made fit to keep: `one_line(value, controls)`,
+   `bounded(value, limit)`, `words_within(text, limit)`,
+   `clipped(value, limit)` and `markup_as_words`. Four sets of control
+   characters are in use (ASCII's own; with the C1 block; with the line and
+   paragraph separators; with the marks that reorder text) and they stay
+   four: the module names them side by side and each reader passes the one
+   it always used, with its own limit. Making them one would change what
+   readers write and is left out (item 10). `words_within` cuts at any
+   space unless it is told `ascii_spaces_only`, which Azure Migrate's
+   `words_of` passes, as only ASCII's space was ever a place to cut there. No
+   reader's answer changes.
+9. **Generated tables.** The flag and source tables of the guides are written
    from the rows and the description, and CI fails on a stale one, as it does
    for `docs/cmdb_data_elements.md` (ADR 0045).
-9. **What is left out.** Cuts that leave part of a word, the rename a
-   same-named node causes, identifier columns in masked views and the
-   retirement of further flags each change behaviour. Each is a decision of
-   its own.
+10. **What is left out.** One set of control characters for every reader,
+    cuts that leave part of a word, the rename a same-named node causes,
+    identifier columns in masked views and the retirement of further flags
+    each change behaviour. Each is a decision of its own.
 
-Items 1 to 6 are built as this record states them, with the removal of the
-dead constants and a faster Ardoq test double. Items 7 and 8 are not built
-yet; each is built in a pull request of its own.
+Items 1 to 8 are built as this record states them, with the removal of the
+dead constants and a faster Ardoq test double. Item 9, the generated tables,
+is not built yet; it is built in a pull request of its own.
 
 ## Design patterns the pipeline uses
 
@@ -250,7 +297,9 @@ instead of adding a second way.
 | Template method | `SourceConnector` in `src/ardoq_sync/connectors/base.py` | The run takes every connector through the same calls (`create`, `fetch_data`, the tree, `release_run_data`, `close`); a connector fills in what it needs and inherits the rest |
 | Strategy | `TreeStep` in `src/ardoq_sync/sync/tree_step.py`; the listing rows of `src/ardoq_sync/connectors/cloud_network_aws.py`; `EntrioDeltaSource` in `src/ardoq_sync/sync/native_delta.py` is a protocol with one implementation today, so it is a seam for a second way and not yet a choice between two | One of several ways to do a step is chosen by data, and each way decides for itself whether it applies |
 | Adapter | Each module of `src/ardoq_sync/connectors/` | A source's own shapes become `ResourceNode`, the one shape the sync knows |
-| Facade | `ArdoqMultiClient` in `src/ardoq_sync/sync/multi_client.py` | One call delivers to every Ardoq environment in priority order |
+| Facade | `ArdoqMultiClient` in `src/ardoq_sync/sync/multi_client.py`; `DatabricksStore` in `src/ardoq_sync/store/databricks.py` over `VolumeFolder`, `StateFile`, `CatalogFiles`, `RawFiles` and `KeptFiles` | One call delivers to every Ardoq environment in priority order; one object is the store, and each kind of file has one small class behind it |
+| Protocol (structural interface) | `CatalogStore`, `CatalogStager` and `CatalogLifecycle` in `src/ardoq_sync/sync/catalog_contract.py`; `ArdoqTarget` in `src/ardoq_sync/sync/client.py`, which the aligner calls; the connector protocols of `src/ardoq_sync/connectors/contract.py` | Code asks a collaborator for what it does, never what class it is, so a subclass, a wrapper and a test double all take the same path |
+| Layered imports | `LAYERS` in `tests/test_import_direction.py` | A module imports from its own layer or a lower one; the API's side imports no part of the sync |
 | Decorator | `MaskedEnvironmentClient` in `src/ardoq_sync/sync/masked_client.py` (ADR 0061) | A DEV or QA environment's client is wrapped so what it sends is masked |
 | Medallion (Bronze, Silver, Gold) | `src/ardoq_sync/canonical/` | Records are kept as read, then cleansed and matched, then served as views |
 | Slowly changing dimension, type 2 | `src/ardoq_sync/canonical/gold_reconciliation.py` | An entity's history is kept as versions, not overwritten |
@@ -442,9 +491,30 @@ instead of adding a second way.
   another's name is treated as its name says.
 - The connector that is read as changes is found by its description
   (`sync_mode`), where the module of its class was compared with a string.
-- Until items 7 and 8 are built two things are still kept by hand. The API,
-  the MCP server and the canonical model still import the sync where they
-  did, and no test holds the direction of imports. The flag table of
+- The run's catalogue path asks its store and its lifecycle for a protocol
+  (`src/ardoq_sync/sync/catalog_contract.py`). A store that subclasses or wraps
+  `DatabricksStore` stages its catalogues on disk as the store itself does,
+  where the check of its exact class sent it down a path that kept them in
+  memory. Only test doubles took that path; it is gone, and the doubles
+  implement the protocol.
+- The aligner calls its destination through `ArdoqTarget`
+  (`src/ardoq_sync/sync/client.py`), which declares what it looked up by
+  name: `held_as_modelled`, `stored_forms`, `mark_unread_components` and
+  `reconcile_carried_orphans`. `ArdoqClient` answers the three it lacked as
+  the aligner did in its place: what the one environment holds, each name
+  under itself, and nothing to catch up. The canonical stager always stages a
+  run as one transaction of its store; removing the files one by one was
+  reached by test doubles alone and is gone.
+- The registry validator logs under the name of the module it moved to,
+  `ardoq_sync.registry_validator`. A filter by logger name must take it.
+- A name that moved to a lower layer is imported from there and from nowhere
+  else: `ardoq_sync.sync.field_model` is `ardoq_sync.field_model`,
+  `ardoq_sync.sync.evidence_views` is `ardoq_sync.store.evidence_views`,
+  `ardoq_sync.connectors.entra_graph` is `ardoq_sync.utils.microsoft_paging`,
+  `ardoq_sync.utils.registry_validator` is `ardoq_sync.registry_validator`,
+  and the flag keys are in `ardoq_sync.utils.flag_keys`. No document, example
+  or script imported one from its old place, so none is kept there.
+- Until item 9 is built the flag table of
   `docs/ardoq_sync_config_management.md` and the source table of
   `docs/adding_a_source.md` are still written by hand; a test already holds
   the second to the description.

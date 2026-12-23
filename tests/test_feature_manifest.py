@@ -5,6 +5,9 @@ which it keeps because it runs without the package (ADR 0013), is the rows'."""
 
 import dataclasses
 import importlib
+import json
+import subprocess
+import sys
 import unittest
 from typing import Any, Dict, Tuple
 
@@ -30,7 +33,7 @@ from ardoq_sync.feature_manifest import (
     read_order,
     validate,
 )
-from ardoq_sync.utils import feature_flags
+from ardoq_sync.utils import flag_keys
 
 fields_script = importlib.import_module("_bootstrap_fields")
 
@@ -121,12 +124,28 @@ class TestValidation(unittest.TestCase):
         # A feature without a product is no repeat of another without one.
         validate((Feature(FLAG, attributes=(ATTRIBUTE,)), Feature(OTHER, attributes=(ATTRIBUTE,))))
 
+    def test_a_source_is_brought_by_one_product(self) -> None:
+        validate((changed(ROW, sources=("One", "Two")), Feature(OTHER, product="other")))
+        self.refused(
+            f"Feature {FLAG} names sources and no product that brings them.",
+            Feature(FLAG, attributes=(ATTRIBUTE,), sources=("One",)),
+        )
+        self.refused(
+            "Source a product brings described more than once: One",
+            changed(ROW, sources=("One",)),
+            Feature(OTHER, product="other", sources=("Two", "One")),
+        )
+        self.refused(
+            "Source a product brings described more than once: One",
+            changed(ROW, sources=("One", "One")),
+        )
+
 
 class TestDerivedLists(unittest.TestCase):
     def test_every_flag_is_a_named_flag_of_the_package(self) -> None:
         named = {
             value
-            for name, value in vars(feature_flags).items()
+            for name, value in vars(flag_keys).items()
             if name.startswith("FF_") and isinstance(value, str)
         }
         self.assertTrue(named)
@@ -178,11 +197,11 @@ class TestDerivedLists(unittest.TestCase):
         self.assertEqual(
             gates[:5],
             [
-                feature_flags.FF_FEATURE_SITE_ROTATION_ATTESTATION,
-                feature_flags.FF_FEATURE_TERRAFORM_STATE_LINKS,
-                feature_flags.FF_FEATURE_TERRAFORM_GOVERNANCE,
-                feature_flags.FF_FEATURE_DATA_ARCHITECTURE,
-                feature_flags.FF_FEATURE_CMDB_FIRST,
+                flag_keys.FF_FEATURE_SITE_ROTATION_ATTESTATION,
+                flag_keys.FF_FEATURE_TERRAFORM_STATE_LINKS,
+                flag_keys.FF_FEATURE_TERRAFORM_GOVERNANCE,
+                flag_keys.FF_FEATURE_DATA_ARCHITECTURE,
+                flag_keys.FF_FEATURE_CMDB_FIRST,
             ],
         )
         read = [product for product, _ in PRODUCT_FLAGS]
@@ -306,14 +325,37 @@ class TestWhoReadsTheRows(unittest.TestCase):
         self.assertIs(gated_defaults.GATED_DEFAULTS, GATED_DEFAULTS)
         self.assertIs(gated_defaults.GATED_TYPE_DEFAULTS, GATED_TYPE_DEFAULTS)
         self.assertIs(ardoq_readiness.PRODUCT_FLAGS, PRODUCT_FLAGS)
-        # The catalogue is exported without the flag client's libraries, so it
-        # names the products itself: the same ones, in the same order.
-        self.assertEqual(ardoq_use_cases.SERVICENOW_PRODUCTS, PRODUCTS)
-        products = set(PRODUCTS)
-        self.assertTrue(ardoq_blueprint.PRODUCT_SOURCES)
-        for brought in (ardoq_blueprint.PRODUCT_SOURCES, ardoq_blueprint.PRODUCT_REFERENCE_TYPES):
-            self.assertEqual(sorted(set(brought.values()) - products), [])
+        # The catalogue's products and the blueprint's sources are the rows'.
+        self.assertIs(ardoq_use_cases.SERVICENOW_PRODUCTS, PRODUCTS)
+        self.assertEqual(
+            dict(feature_manifest.PRODUCT_SOURCES),
+            {
+                "AwsIam": "aws_identity",
+                "GCPIdentity": "gcp_identity",
+                "OCIIdentity": "oci_identity",
+            },
+        )
+        self.assertEqual(
+            sorted(set(ardoq_blueprint.PRODUCT_REFERENCE_TYPES.values()) - set(PRODUCTS)), []
+        )
         self.assertIs(feature_manifest.FEATURES, FEATURES)
+
+    def test_the_rows_are_read_without_the_flag_client_or_the_engine(self) -> None:
+        # In a process of its own: the catalogue is exported to places that hold
+        # neither the flag client's libraries nor a connector's.
+        script = (
+            "import json, sys\n"
+            "import ardoq_sync.architecture.ardoq_blueprint\n"
+            "import ardoq_sync.architecture.ardoq_use_cases\n"
+            "print(json.dumps(sorted(m for m in sys.modules if m == 'ldclient'\n"
+            "    or m.startswith(('ldclient.', 'ardoq_sync.utils.feature_flags',\n"
+            "                     'ardoq_sync.connectors', 'ardoq_sync.sync')))))\n"
+        )
+        done = subprocess.run(  # noqa: S603
+            [sys.executable, "-c", script], capture_output=True, text=True, timeout=120, check=False
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout.strip().splitlines()[-1]), [])
 
 
 if __name__ == "__main__":

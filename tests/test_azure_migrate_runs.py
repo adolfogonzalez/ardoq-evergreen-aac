@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple, Union
 from unittest.mock import MagicMock, patch
 
+from _catalog_doubles import doubled, scripted
 from _fake_ardoq import BASE_URL, FakeArdoq, fake_session
 from _testsupport import FakeFlags, as_mock
 from test_azure_migrate_dependencies import (
@@ -56,15 +57,15 @@ from test_manager import bare_manager
 from test_unread_kinds import Memory
 
 from ardoq_sync import azure_migrate_fields as names
+from ardoq_sync.catalog_identity import GC_STALE_DAYS_LIMIT
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import azure_migrate_dependencies as dependencies
 from ardoq_sync.connectors.azure_migrate_dependencies import SiteDependencies, parse_export
 from ardoq_sync.connectors.vmware import UNREAD_ELSEWHERE, VMwareConnector
 from ardoq_sync.models import ResourceNode
-from ardoq_sync.store.databricks import redact_state
+from ardoq_sync.store.state_file import redact_state
 from ardoq_sync.sync.aligner import ORPHAN_STATE_KEY
 from ardoq_sync.sync.client import ArdoqClient
-from ardoq_sync.sync.lifecycle import GC_STALE_DAYS_LIMIT
 from ardoq_sync.sync.manager_tree_gaps import TREE_COPY_STATE_KEY
 from ardoq_sync.sync.tree_references import is_owned, owned_description
 from ardoq_sync.sync.unread_kinds import UNREAD_STATE_KEY
@@ -137,21 +138,19 @@ class Runs(MigrateTestCase):
         workspace = self.workspace
         source.get_ardoq_workspace_id = lambda: workspace  # type: ignore[method-assign]
         manager = bare_manager([source], FakeFlags())
-        manager.ardoq = self.client  # type: ignore[assignment]
+        manager.state.ardoq = self.client  # type: ignore[assignment]
         manager.state.ardoq = self.client  # type: ignore[assignment]
         manager.state.unread_kinds = self.unread
         manager.state.orphan_marks = self.marks
         manager.state.tree_copies = self.copies
         if tripped:
-            manager.state.lifecycle = MagicMock(
-                tripped_sources=frozenset({SOURCE}), withheld_items={}
-            )
+            scripted(manager.state.lifecycle).tripped_sources = frozenset({SOURCE})
         manager.state.canonical = MagicMock()
         manager.state.audit = self.audit
         manager.handoff.keep_canonical = MagicMock()  # type: ignore[method-assign]
         self.handed = as_mock(manager.handoff.keep_canonical)
         self.memory.attach(manager)
-        store = as_mock(manager.state.store)
+        store = doubled(manager.state.store).other
         store.load_state.side_effect = lambda: copy.deepcopy(self.disk)
         store.save_state.side_effect = self.save_state
         self.audit.reset_mock()

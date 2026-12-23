@@ -36,7 +36,7 @@ from ardoq_sync.architecture.policy_engine import evaluate
 from ardoq_sync.connectors.architecture_as_code import ArchitectureAsCodeConnector
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
-from ardoq_sync.utils.feature_flags import FF_FEATURE_SITE_ROTATION_ATTESTATION
+from ardoq_sync.utils.flag_keys import FF_FEATURE_SITE_ROTATION_ATTESTATION
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA: Dict[str, Any] = json.loads(

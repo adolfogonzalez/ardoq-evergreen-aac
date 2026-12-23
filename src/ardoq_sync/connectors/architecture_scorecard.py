@@ -70,7 +70,7 @@ from ardoq_sync.security_findings.catalog import FINDING_TYPE as CLOUD_FINDING_T
 from ardoq_sync.source_descriptors import SERVICENOW_SOURCE
 from ardoq_sync.utils.dog_tag import DOG_TAG_APM_FIELD, DogTag, stamp_tag
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_ARCHITECTURE_SCORECARD
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_ARCHITECTURE_SCORECARD
 from ardoq_sync.utils.security import sanitize_for_log
 
 # Sources whose trees are built from the others', and so are not scored again.

@@ -26,7 +26,7 @@ from ardoq_sync.connectors.kubernetes_clusters import Cluster, parse_clusters
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_KUBERNETES,
     FF_FEATURE_KUBERNETES_CLOUD_LINKS,
     FF_FEATURE_KUBERNETES_OPENSHIFT,

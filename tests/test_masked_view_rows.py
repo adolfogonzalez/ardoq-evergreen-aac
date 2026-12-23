@@ -48,12 +48,14 @@ from ardoq_sync.masking.views import (
     PREPARED_PREFIX,
     ViewMasking,
 )
+from ardoq_sync.read_surface import TABLE_BACKUPS, TABLE_EVIDENCE
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.evidence import build_envelope
+from ardoq_sync.store.read_model_tables import TABLES
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
 from ardoq_sync.store.uc_semantics import Relation, Semantics, UnityCatalogSemantics
-from ardoq_sync.sync.read_model import TABLE_BACKUPS, TABLE_EVIDENCE, TABLES, ReadModelPublisher
+from ardoq_sync.sync.read_model import ReadModelPublisher
 from ardoq_sync.sync.unity_catalog import UnityCatalogPublisher
 from ardoq_sync.utils.json_types import is_json_object
 

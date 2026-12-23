@@ -29,10 +29,11 @@ import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Mapping, Optional, Set, Tuple
 
-from ardoq_sync.connectors.entra_graph import PagedReader
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.utils.microsoft_paging import PagedReader
 from ardoq_sync.utils.security import sanitize_for_log
+from ardoq_sync.utils.text import one_line, words_within
 
 SOURCE = "AzureMigrate"
 ARM_BASE_URL = "https://management.azure.com"
@@ -56,7 +57,6 @@ _RESOURCE_ID = re.compile(
     re.ASCII | re.IGNORECASE,
 )
 
-_CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 # Why ``words_of`` leaves a value out: it cuts one only between two words.
 LONGER_THAN_A_WORD = "each begins with a word longer than such a value is kept, and no word is cut"
 
@@ -80,18 +80,12 @@ def words_of(value: object, limit: int) -> str:
     one is cut between two words, never inside one, and is nothing when its
     first word is longer: masking replaces a host name or an address only
     whole, so a part of one must never be written."""
-    if not isinstance(value, str):
-        return ""
-    text = _CONTROL.sub(" ", value).strip()
-    if len(text) <= limit:
-        return text
-    head = text[: limit + 1]
-    return head.rsplit(" ", 1)[0].rstrip() if " " in head else ""
+    return words_within(one_line(value), limit, ascii_spaces_only=True)
 
 
 def is_said(value: object) -> bool:
     """Whether ``value`` is text with something in it beside controls and spaces."""
-    return isinstance(value, str) and bool(_CONTROL.sub(" ", value).strip())
+    return bool(one_line(value))
 
 
 class LeftOut:

@@ -18,28 +18,29 @@ from pathlib import Path
 from typing import List, Set
 from unittest.mock import MagicMock
 
+from _catalog_doubles import scripted
 from _testsupport import as_mock
 from test_manager import bare_manager
 
 from ardoq_sync.canonical import site_rotation
 from ardoq_sync.canonical.data_quality import CANONICAL_DATA_QUALITY_CATEGORY
 from ardoq_sync.main import DRIFT_EVIDENCE_CATEGORY
-from ardoq_sync.sync.evidence_views import SITE_ROTATION_CATEGORY
-from ardoq_sync.sync.manager_handoff import (
-    ARCHITECTURE_POLICY_EVIDENCE_CATEGORY,
-    DATA_QUALITY_EVIDENCE_CATEGORY,
-    THREAT_INTEL_EVIDENCE_CATEGORY,
-    THREAT_INTEL_PARTIAL_EVIDENCE_CATEGORY,
-)
-from ardoq_sync.sync.read_model import TABLES
-from ardoq_sync.sync.unity_catalog import (
+from ardoq_sync.read_surface import (
+    SITE_ROTATION_CATEGORY,
     TABLE_CATALOG_ITEMS,
     TABLE_SYNC_RUNS,
     VIEW_CATALOG_ITEMS,
     VIEW_SOURCES,
     VIEW_SYNC_RUNS,
 )
-from ardoq_sync.utils.feature_flags import FF_FEATURE_CANONICAL_DATA_MODEL
+from ardoq_sync.store.read_model_tables import TABLES
+from ardoq_sync.sync.manager_handoff import (
+    ARCHITECTURE_POLICY_EVIDENCE_CATEGORY,
+    DATA_QUALITY_EVIDENCE_CATEGORY,
+    THREAT_INTEL_EVIDENCE_CATEGORY,
+    THREAT_INTEL_PARTIAL_EVIDENCE_CATEGORY,
+)
+from ardoq_sync.utils.flag_keys import FF_FEATURE_CANONICAL_DATA_MODEL
 
 SRC = Path(__file__).resolve().parent.parent / "src" / "ardoq_sync"
 CANONICAL = SRC / "canonical"
@@ -110,8 +111,8 @@ class TestExistingSurface(unittest.TestCase):
                 self.assertNotIn(FF_FEATURE_CANONICAL_DATA_MODEL, text)
 
     def test_no_sync_module_imports_the_model_and_the_manager_only_when_it_runs(self):
-        # The canonical package imports sync modules, and the sync package's
-        # __init__ imports the manager: a module-level import would be a cycle.
+        # The sync runs with the model switched off, so it loads none of it until
+        # the manager is asked to run it.
         sync = sorted((SRC / "sync").glob("*.py"))
         names = {path.name for path in sync}
         self.assertLessEqual(
@@ -202,12 +203,12 @@ class TestSyncResults(unittest.TestCase):
     def test_a_canonical_failure_leaves_the_runs_results_unchanged(self):
         mgr = bare_manager()
         mgr.state.run_id = "20261120T120000Z-0123abcd"
-        as_mock(mgr.lifecycle).tripped_sources = set()
+        scripted(mgr.state.lifecycle).tripped_sources = frozenset()
         mgr.state.extracted = {"Azure": 3}
         mgr.state.changes = {"Azure": (1, 0)}
         before = mgr.handoff.run_results({})
-        mgr.canonical = MagicMock(execution="sync")
-        as_mock(mgr.canonical).publish.side_effect = RuntimeError("warehouse gone")
+        mgr.state.canonical = MagicMock(execution="sync")
+        as_mock(mgr.state.canonical).publish.side_effect = RuntimeError("warehouse gone")
         with self.assertLogs("test.SyncManager", "ERROR"):
             mgr.handoff.publish_canonical()
         self.assertEqual(mgr.handoff.run_results({}), before)

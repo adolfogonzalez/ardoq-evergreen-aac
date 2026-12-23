@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple, Union, cast
 from unittest.mock import MagicMock, patch
 
+from _catalog_doubles import scripted
 from _testsupport import ConfigSandbox, FakeFlags, as_mock, every_gated_flag_on, make_node
 from test_manager import TreeStub, bare_manager
 
@@ -78,23 +79,24 @@ from ardoq_sync.default_registries import (
 )
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.read_surface import run_started_at
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.security_findings import catalog as findings_catalog
 from ardoq_sync.security_findings import model as findings_model
 from ardoq_sync.security_findings.attach import FindingsReader, with_findings
 from ardoq_sync.security_findings.readers import FindingsNotEnabled, FindingsUnavailable
+from ardoq_sync.store import read_model_tables
+from ardoq_sync.store.read_model_tables import TABLE_SCORECARD_FINDINGS, TABLE_SCORECARDS, TABLES
 from ardoq_sync.store.uc_semantics import Relation
 from ardoq_sync.sync import posture, terraform_links
 from ardoq_sync.sync.aligner import ModelAligner
 from ardoq_sync.sync.ardoq_readiness import products_switched_on
 from ardoq_sync.sync.gated_defaults import ardoq_settings
 from ardoq_sync.sync.mapper import ArdoqModelMapper
-from ardoq_sync.sync.read_model import TABLE_SCORECARD_FINDINGS, TABLE_SCORECARDS, TABLES
 from ardoq_sync.sync.rotation_posture import IN_ROTATION_SCOPE, RotationPosture, summary_of
-from ardoq_sync.sync.unity_catalog import run_started_at
 from ardoq_sync.utils.dog_tag import DOG_TAG_FIELDS
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_ARCHITECTURE_SCORECARD,
     FF_FEATURE_CLOUD_SECURITY_FINDINGS,
     FF_FEATURE_TERRAFORM_STATE_LINKS,
@@ -1545,7 +1547,8 @@ class TestTheRun(ConfigSandbox):
 
     def pushed(self, mgr: Any) -> Dict[str, List[ResourceNode]]:
         return {
-            call.args[1]: call.args[0] for call in as_mock(mgr.ardoq.push_model_tree).call_args_list
+            call.args[1]: call.args[0]
+            for call in as_mock(mgr.state.ardoq.push_model_tree).call_args_list
         }
 
     def cloud(self, tree: Optional[Any] = None) -> TreeStub:
@@ -1577,7 +1580,7 @@ class TestTheRun(ConfigSandbox):
             [node.id for node in self.pushed(mgr)["ws-scorecards"][2:]],
             ["scorecard-apm10001-sec-09"],
         )
-        as_mock(mgr.ardoq.push_model_tree).reset_mock()
+        as_mock(mgr.state.ardoq.push_model_tree).reset_mock()
         source.tree = [
             resource("repo", "GitHub", "GitHubRepository", lifecycle_posture="Supported")
         ]
@@ -1602,7 +1605,7 @@ class TestTheRun(ConfigSandbox):
             [node.id for node in self.pushed(mgr)["ws-scorecards"][2:]],
             ["scorecard-apm10001-sec-10"],
         )
-        as_mock(mgr.ardoq.push_model_tree).reset_mock()
+        as_mock(mgr.state.ardoq.push_model_tree).reset_mock()
         source.records = FindingsUnavailable("timed out")
         self.withheld(mgr, "AWS: security_highest_severity")
         bucket = self.pushed(mgr)["ws-aws"][-1]
@@ -1625,7 +1628,7 @@ class TestTheRun(ConfigSandbox):
         reading.records = [cloud_record("Critical")]
         mgr = bare_manager([self.scorecards, off, reading], self.flags)
         for _ in range(2):
-            as_mock(mgr.ardoq.push_model_tree).reset_mock()
+            as_mock(mgr.state.ardoq.push_model_tree).reset_mock()
             mgr.trees.push_model_trees()
             pushed = self.pushed(mgr)
             self.assertEqual(mgr.state.withheld_this_run, set())
@@ -1645,7 +1648,7 @@ class TestTheRun(ConfigSandbox):
         # With the reading cloud clean, the rule passes on what was read, and
         # the cloud that is off still adds nothing to it.
         reading.records = []
-        as_mock(mgr.ardoq.push_model_tree).reset_mock()
+        as_mock(mgr.state.ardoq.push_model_tree).reset_mock()
         mgr.trees.push_model_trees()
         self.assertEqual(len(self.pushed(mgr)["ws-scorecards"]), 2)
         # Alone, the cloud that is off leaves the rule not assessed: the
@@ -1764,7 +1767,9 @@ class TestTheRun(ConfigSandbox):
         self.assertEqual(card.extra_fields["scorecard_resources"], 1)
         self.assertIn("ArchitectureScorecard", mgr.state.pushed_trees)
         # Kept as it was read, and not copied for the canonical model.
-        written = [call.args[0] for call in as_mock(mgr.store.write_source_raw).call_args_list]
+        written = [
+            call.args[0] for call in as_mock(mgr.state.store.write_source_raw).call_args_list
+        ]
         self.assertEqual(written, ["Azure_tree", "ArchitectureScorecard_tree"])
         mgr.state.canonical = MagicMock()
         with patch.object(mgr.handoff, "keep_canonical") as keep:
@@ -1819,7 +1824,7 @@ class TestTheRun(ConfigSandbox):
                 mgr = bare_manager([self.scorecards, self.cloud(), self.empty()], self.flags)
                 if tripped:
                     mgr.state.extracted_records = {"Jira": [{"id": "SYNC-1"}]}
-                    as_mock(mgr.lifecycle).tripped_sources = frozenset({"Jira"})
+                    scripted(mgr.state.lifecycle).tripped_sources = frozenset({"Jira"})
                 with (
                     patch.object(ModelAligner, "source_is_absent", return_value=False),
                     self.assertLogs("test.SyncManager", "WARNING"),
@@ -1830,13 +1835,13 @@ class TestTheRun(ConfigSandbox):
 
     def test_a_whole_run_publishes_its_scorecards_to_the_read_model(self) -> None:
         mgr = bare_manager([self.scorecards, self.cloud()], self.flags)
-        mgr.read_model = MagicMock()
+        mgr.state.read_model = MagicMock()
         mgr.run()
         self.assertEqual(list(self.pushed(mgr)), ["ws-azure", "ws-scorecards"])
         # The trees are let go before the read model is published; the rows
         # were taken from them first.
         self.assertEqual(mgr.state.pushed_trees, {})
-        run_id, cards, findings = mgr.read_model.publish_scorecards.call_args.args
+        run_id, cards, findings = mgr.state.read_model.publish_scorecards.call_args.args
         self.assertEqual(run_id, mgr.state.run_id)
         self.assertEqual([card["application"] for card in cards], [APP])
         self.assertEqual([row["scorecard_rule_id"] for row in findings], ["REL-01"])
@@ -1855,27 +1860,27 @@ class TestTheRun(ConfigSandbox):
         # would leave those of applications that are gone on show.
         untagged = self.cloud([make_node("vm", "vm", 0, "Azure", resource_type="VM")])
         mgr = bare_manager([self.scorecards, untagged], self.flags)
-        mgr.read_model = MagicMock()
+        mgr.state.read_model = MagicMock()
         mgr.run()
         self.assertEqual([len(tree) for tree in self.pushed(mgr).values()], [1, 1])
-        run_id, cards, findings = mgr.read_model.publish_scorecards.call_args.args
+        run_id, cards, findings = mgr.state.read_model.publish_scorecards.call_args.args
         self.assertEqual((run_id, cards, findings), (mgr.state.run_id, [], []))
 
     def test_a_run_that_was_not_read_whole_leaves_the_published_scorecards(self) -> None:
         failed = self.cloud(APIError("Azure Fetch Failed: denied"))
         mgr = bare_manager([self.scorecards, failed], self.flags)
-        mgr.read_model = MagicMock()
+        mgr.state.read_model = MagicMock()
         with self.assertLogs("test.SyncManager", "WARNING"):
             mgr.run()
         self.assertIn("ArchitectureScorecard", mgr.state.withheld_this_run)
-        mgr.read_model.publish_scorecards.assert_not_called()
+        mgr.state.read_model.publish_scorecards.assert_not_called()
 
     def test_a_whole_run_that_pushed_no_scorecards_publishes_none(self) -> None:
         mgr = bare_manager([self.cloud()], self.flags)
-        mgr.read_model = MagicMock()
+        mgr.state.read_model = MagicMock()
         mgr.run()
-        mgr.read_model.publish_run_results.assert_called_once()
-        mgr.read_model.publish_scorecards.assert_not_called()
+        mgr.state.read_model.publish_run_results.assert_called_once()
+        mgr.state.read_model.publish_scorecards.assert_not_called()
 
 
 class TestReadModel(unittest.TestCase):
@@ -1956,7 +1961,7 @@ class TestReadModel(unittest.TestCase):
 
         with closing(sqlite3.connect(":memory:")) as connection:
             for table, name in tables.items():
-                columns = ", ".join(column for column, _ in read_model.TABLES[table][0])
+                columns = ", ".join(column for column, _ in read_model_tables.TABLES[table][0])
                 connection.execute(f"CREATE TABLE {name} ({columns})")
             connection.execute("INSERT INTO cards (run_id, application) VALUES ('1', 'APM1')")
             connection.execute("INSERT INTO findings (run_id, application) VALUES ('1', 'APM1')")

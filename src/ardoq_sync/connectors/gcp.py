@@ -29,7 +29,7 @@ from ardoq_sync.security_findings import readers as findings_readers
 from ardoq_sync.security_findings.attach import FindingsReader, findings_on, with_findings
 from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_GCP,
     FF_CONNECTOR_GCP_IDENTITY,
     FF_FEATURE_GCP_RESOURCE_MANAGER_TAGS,

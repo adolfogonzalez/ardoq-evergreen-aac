@@ -63,9 +63,9 @@ from ardoq_sync.connectors.azure_migrate_dependencies import (
 )
 from ardoq_sync.connectors.azure_migrate_reader import AzureMigrateReader, arm_key
 from ardoq_sync.connectors.azure_migrate_vmware import instance_key
-from ardoq_sync.connectors.entra_graph import PagedReader
 from ardoq_sync.connectors.vmware import VMwareConnector
 from ardoq_sync.utils import security
+from ardoq_sync.utils.microsoft_paging import PagedReader
 from ardoq_sync.utils.security import BoundedSession, ResponseTooLarge, send_repeated
 
 # Each is a digit to ``str.isdigit()`` and no number to ``int()``.

@@ -35,7 +35,7 @@ from ardoq_sync.connectors.vmware import (
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.sync.threat_engine import ThreatEngine
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_VMWARE
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_VMWARE
 from ardoq_sync.utils.security import PostRetry
 
 BASE_URL = "https://vcenter.example.com"

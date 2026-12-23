@@ -39,10 +39,10 @@ from ardoq_sync.store.masking_record import TABLE_MASKING_RECORD, MaskingRecord,
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
 from ardoq_sync.store.uc_semantics import Relation, UnityCatalogSemantics
 from ardoq_sync.utils.exceptions import ConfigurationError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.feature_flags import FeatureFlags
+from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_CANONICAL_DATA_MODEL,
     FF_FEATURE_UNITY_CATALOG_PUBLISH,
-    FeatureFlags,
 )
 from ardoq_sync.utils.logging import AuditLogger
 

@@ -12,26 +12,25 @@ from unittest.mock import MagicMock, patch
 import requests
 from _testsupport import ConfigSandbox, FakeFlags, FakeResponse, as_mock
 
+from ardoq_sync.catalog_identity import catalog_content_hash
 from ardoq_sync.config import Config
-from ardoq_sync.store.databricks import PUBLISH_DIRNAME, DatabricksStore
+from ardoq_sync.read_surface import MAX_FIELD_LENGTH, MAX_PAYLOAD_BYTES, run_started_at
+from ardoq_sync.store.catalog_files import PUBLISH_DIRNAME
+from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.sql_warehouse import (
     AZURE_DATABRICKS_SCOPE,
     STATEMENTS_PATH,
     SqlWarehouseClient,
     validate_workspace_url,
 )
-from ardoq_sync.sync.lifecycle import catalog_content_hash
 from ardoq_sync.sync.unity_catalog import (
     CATALOG_VIEW_SEMANTICS,
-    MAX_FIELD_LENGTH,
-    MAX_PAYLOAD_BYTES,
     UnityCatalogPublisher,
     bounded_item_id,
     build_publisher,
     catalog_rows,
     configured_warehouse_client,
     new_run_id,
-    run_started_at,
 )
 from ardoq_sync.utils.databricks_auth import DatabricksOAuthCredential
 from ardoq_sync.utils.exceptions import (
@@ -40,7 +39,7 @@ from ardoq_sync.utils.exceptions import (
     StatementRefusedError,
     ValidationError,
 )
-from ardoq_sync.utils.feature_flags import FF_FEATURE_UNITY_CATALOG_PUBLISH
+from ardoq_sync.utils.flag_keys import FF_FEATURE_UNITY_CATALOG_PUBLISH
 from ardoq_sync.utils.security import REDACTED
 
 HOST = "https://adb-1234567890123456.7.azuredatabricks.net"
@@ -383,6 +382,18 @@ class TestCatalogRows(unittest.TestCase):
     def test_oversized_payloads_are_dropped(self):
         row = self.rows([{"id": "a", "blob": "x" * (MAX_PAYLOAD_BYTES + 1)}])[0]
         self.assertIsNone(row["payload"])
+
+    def test_a_payload_of_64_kib_is_kept_and_one_byte_more_dropped(self):
+        def payload(blob_length: int) -> Optional[str]:
+            return self.rows([{"id": "a", "blob": "x" * blob_length}])[0]["payload"]
+
+        without_blob = payload(0)
+        assert without_blob is not None
+        room = 65_536 - len(without_blob.encode("utf-8"))
+        kept = payload(room)
+        assert kept is not None
+        self.assertEqual(len(kept.encode("utf-8")), 65_536)
+        self.assertIsNone(payload(room + 1))
 
     def test_a_marked_item_is_stale_whether_or_not_the_catalogue_keeps_it(self):
         # The catalogue keeps a missing item through its grace

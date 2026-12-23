@@ -107,7 +107,7 @@ class TestStoreWriteEvidence(unittest.TestCase):
         self.assertEqual(events[0]["signed"], "True")
 
     def test_storage_without_posix_permissions_still_accepts_writes(self):
-        with patch("ardoq_sync.store.databricks.os.chmod", side_effect=PermissionError("EPERM")):
+        with patch("ardoq_sync.store.volume_folder.os.chmod", side_effect=PermissionError("EPERM")):
             path = self.store.write_evidence("threat_intel", "src", CONTENT)
             self.store.save_state({"k": "v"})
             self.store.save_catalog_stream([{"id": 1}], "src")
@@ -116,7 +116,7 @@ class TestStoreWriteEvidence(unittest.TestCase):
         self.assertEqual(self.store.load_state(), {"k": "v"})
 
     def test_never_overwrites_existing_evidence(self):
-        with patch("ardoq_sync.store.databricks.os.open", side_effect=FileExistsError):
+        with patch("ardoq_sync.store.kept_files.os.open", side_effect=FileExistsError):
             with self.assertRaisesRegex(IntegrationError, "refusing to overwrite"):
                 self.store.write_evidence("threat_intel", "src", CONTENT)
 
@@ -125,7 +125,7 @@ class TestStoreWriteEvidence(unittest.TestCase):
         self.assertTrue(path.startswith(os.path.realpath(self.base) + os.sep))
 
     def test_partial_file_is_removed_when_the_write_fails(self):
-        with patch("ardoq_sync.store.databricks.json.dump", side_effect=OSError("disk full")):
+        with patch("ardoq_sync.store.kept_files.json.dump", side_effect=OSError("disk full")):
             with self.assertRaisesRegex(IntegrationError, "Storage Error"):
                 self.store.write_evidence("threat_intel", "src", CONTENT)
         evidence_dir = os.path.join(self.base, "evidence", "threat_intel")
@@ -188,6 +188,6 @@ class TestEnvelopeMetadataIsAuthenticated(unittest.TestCase):
         base = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, base, ignore_errors=True)
         store = DatabricksStore(base, os.path.join(base, "state.json"))
-        with patch.object(store, "_audit") as audit:
+        with patch.object(store._kept, "_audit") as audit:
             store.write_evidence("threat_intel", "src", CONTENT, signing_key="")
         self.assertIs(audit.log.call_args.kwargs["signed"], False)

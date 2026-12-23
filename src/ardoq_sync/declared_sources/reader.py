@@ -30,6 +30,7 @@ from ardoq_sync.utils.security import (
     sanitize_for_log,
     validate_url,
 )
+from ardoq_sync.utils.text import bounded
 
 HTTP_TIMEOUT = 30
 MAX_NODE_ID_LENGTH = 128
@@ -63,9 +64,9 @@ def _field(value: object) -> object:
     if isinstance(value, bool) or isinstance(value, (int, float)):
         return value
     if isinstance(value, str):
-        return value.strip()[:MAX_TEXT_LENGTH] or None
+        return bounded(value, MAX_TEXT_LENGTH) or None
     if is_json_array(value):
-        texts = [item.strip()[:MAX_TEXT_LENGTH] for item in value if isinstance(item, str)]
+        texts = [bounded(item, MAX_TEXT_LENGTH) for item in value if isinstance(item, str)]
         return sorted({text for text in texts if text})[:MAX_LIST_LENGTH] or None
     return None
 

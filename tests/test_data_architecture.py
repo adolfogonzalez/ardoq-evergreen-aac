@@ -69,15 +69,15 @@ from ardoq_sync.default_registries import (
     PRODUCT_ATTRIBUTES,
 )
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.field_model import WorkspaceFields
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.security_findings.catalog import FINDING_TYPE
 from ardoq_sync.sync.ardoq_readiness import PRODUCT_FLAGS
-from ardoq_sync.sync.field_model import WorkspaceFields
 from ardoq_sync.sync.gated_defaults import GATED_DEFAULTS, ardoq_settings
 from ardoq_sync.sync.mapper import ArdoqModelMapper
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_FEATURE_DATA_ARCHITECTURE
+from ardoq_sync.utils.flag_keys import FF_FEATURE_DATA_ARCHITECTURE
 
 LINEAGE = "/api/2.0/lineage-tracking/table-lineage"
 LOG = logging.getLogger("test.data_architecture")
@@ -1220,7 +1220,7 @@ class TestRun(ConfigSandbox):
         with self.assertLogs("test.SyncManager", level="INFO") as logs:
             manager, store = self.run_tree(ON)
         self.assertIn("[AWS] 1 data stores: 1 classified, 0 with an owner", "\n".join(logs.output))
-        pushed = as_mock(manager.ardoq.push_model_tree).call_args_list
+        pushed = as_mock(manager.state.ardoq.push_model_tree).call_args_list
         self.assertEqual(len(pushed), 1)
         self.assertEqual(store.extra_fields["data_attention"], "Sensitive data without an owner")
         self.assertEqual(store.extra_fields["data_residency"], "United Kingdom")
@@ -1238,7 +1238,7 @@ class TestRun(ConfigSandbox):
             FakeFlags(**{"feature.model_aligner.enabled": False, **ON}),
         )
         manager.trees.push_model_trees()
-        self.assertEqual(as_mock(manager.ardoq.push_model_tree).call_count, 1)
+        self.assertEqual(as_mock(manager.state.ardoq.push_model_tree).call_count, 1)
         self.assertNotIn("data_store_kind", declared.extra_fields)
         self.assertNotIn("data_classification_level", declared.extra_fields)
         # A tag named like a field is still never published as it.
@@ -1247,7 +1247,7 @@ class TestRun(ConfigSandbox):
 
     def test_with_the_flag_off_nothing_is_said(self) -> None:
         manager, store = self.run_tree({})
-        self.assertEqual(as_mock(manager.ardoq.push_model_tree).call_count, 1)
+        self.assertEqual(as_mock(manager.state.ardoq.push_model_tree).call_count, 1)
         self.assertEqual(
             store.extra_fields, {"tags": {"classification": "restricted"}, "location": "eu-west-2"}
         )

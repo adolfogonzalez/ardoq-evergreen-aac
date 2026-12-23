@@ -64,7 +64,7 @@ from ardoq_sync.sync.aws_iam_links import (
     resource_link_plans,
     stamp_role_resources,
 )
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_AWS,
     FF_CONNECTOR_AWS_IAM,
     FF_FEATURE_IDENTITY_HIDE_NAMES,

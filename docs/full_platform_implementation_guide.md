@@ -295,7 +295,11 @@ identifier, URL and path that crosses a boundary is validated first.
 |---|---|
 | `src/ardoq_sync/utils/security.py` | SSRF-safe URL validation, ID whitelisting, log sanitisation, masking, retrying HTTP sessions |
 | `src/ardoq_sync/utils/exceptions.py` | `ConfigurationError`, `AuthenticationError`, `APIError`, `ValidationError`, `IntegrationError` |
-| `src/ardoq_sync/utils/registry_validator.py` | Shape checks for the JSON registries |
+| `src/ardoq_sync/registry_validator.py` | Shape checks for the JSON registries |
+| `src/ardoq_sync/utils/text.py` | Text from outside made fit to keep: `one_line`, `bounded`, `words_within`, `clipped`, `markup_as_words`, and the four sets of control characters the readers use, each by name |
+| `src/ardoq_sync/utils/flag_keys.py` | Every feature flag's key, and nothing else, so a module can name a flag without loading the flag client |
+| `src/ardoq_sync/utils/microsoft_paging.py` | `PagedReader`: a Microsoft listing read whole by its next links, bounded and held to its host |
+| `src/ardoq_sync/utils/tree_roots.py`, `src/ardoq_sync/utils/resource_ids.py` | The root a node hangs from, and the short forms of a cloud resource's ID |
 | `src/ardoq_sync/utils/json_types.py` | Type guards that narrow decoded JSON to objects and arrays, and the read-only `EMPTY_OBJECT` default |
 | `src/ardoq_sync/utils/logging.py` | `AuditLogger` and the JSON log format |
 | `src/ardoq_sync/settings_sources.py` | `SecretsManager` (API Management named values) and `EnvironmentSettings` (the canonical job's environment) |
@@ -305,12 +309,13 @@ identifier, URL and path that crosses a boundary is validated first.
 | `src/ardoq_sync/cli_arguments.py` | The command line's options and the checks an operation's arguments must pass |
 
 ```python
-# --- IN FILE: src/ardoq_sync/utils/security.py :: _CONTROL_CHARS, _SAFE_ID, _LOOPBACK_HOSTNAMES, _INTERNAL_HOST_SUFFIXES ---
-# Why: The control characters a log line may not hold (C1 and the Unicode separators too), the identifier whitelist ^[a-zA-Z0-9_\-:.]+$, the loopback blocklist and the internal name suffixes (cluster DNS included) are module constants so every caller applies the same rule.
-# C0 and C1 controls and the Unicode line and paragraph separators: each can start a
-# forged line in a log viewer.
-_CONTROL_CHARS = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
-
+# --- IN FILE: src/ardoq_sync/utils/text.py :: LINE_CONTROLS ---
+# Why: The control characters a log line may not hold: C0, C1 and the Unicode line and paragraph separators, each of which can start a forged line in a log viewer. One of the four sets `utils/text.py` names; `sanitize_for_log` and `validate_url` use this one.
+LINE_CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+```
+```python
+# --- IN FILE: src/ardoq_sync/utils/security.py :: _SAFE_ID, _LOOPBACK_HOSTNAMES, _INTERNAL_HOST_SUFFIXES ---
+# Why: The identifier whitelist ^[a-zA-Z0-9_\-:.]+$, the loopback blocklist and the internal name suffixes (cluster DNS included) are module constants so every caller applies the same rule.
 _SAFE_ID = re.compile(r"^[a-zA-Z0-9_\-:.]+$")
 
 # Blocklist of loopback/wildcard hosts rejected by validate_url; not a bind address.
@@ -328,7 +333,7 @@ _INTERNAL_HOST_SUFFIXES = (".localhost", ".local", ".internal", ".svc", ".cluste
 # Why: Log injection defence: control characters (including newlines) are removed and length is capped before any external value reaches a log line.
 def sanitize_for_log(value: Any, max_len: int = 200) -> str:
     """Produces a safe string for log interpolation (strips control chars, caps length)."""
-    s = _CONTROL_CHARS.sub("", str(value))
+    s = LINE_CONTROLS.sub("", str(value))
     if len(s) > max_len:
         return s[:max_len] + " [TRUNCATED]"
     return s
@@ -417,7 +422,7 @@ def validate_url(url: str, context: str = "URL", allow_query: bool = True) -> st
     if len(url) > MAX_URL_LENGTH:
         raise ConfigurationError(f"Invalid {context}: URL exceeds maximum length.")
 
-    if "\\" in url or _CONTROL_CHARS.search(url) or any(ch.isspace() for ch in url):
+    if "\\" in url or LINE_CONTROLS.search(url) or any(ch.isspace() for ch in url):
         raise ConfigurationError(f"Invalid {context}: Malformed URL.")
 
     try:
@@ -526,9 +531,9 @@ Path containment uses `os.path.realpath`, so `..` segments and symlinks are
 resolved before the comparison:
 
 ```python
-# --- IN FILE: src/ardoq_sync/store/databricks.py :: DatabricksStore._resolve_within_base ---
+# --- IN FILE: src/ardoq_sync/store/volume_folder.py :: VolumeFolder.resolve ---
 # Why: A source or workspace name becomes part of a file name; resolving and comparing against the base stops it from escaping the storage root.
-    def _resolve_within_base(self, path: str) -> str:
+    def resolve(self, path: str) -> str:
         """Resolves ``path`` and asserts it stays inside the DBFS base directory."""
         resolved = os.path.realpath(path)
         if resolved != self._base_real and not resolved.startswith(self._base_real + os.sep):
@@ -537,7 +542,7 @@ resolved before the comparison:
 ```
 
 ```python
-# --- CREATE FILE: src/ardoq_sync/utils/registry_validator.py ---
+# --- CREATE FILE: src/ardoq_sync/registry_validator.py ---
 import logging
 from typing import Any, Dict, List, NoReturn, cast
 
@@ -1370,7 +1375,7 @@ def _standing(row: Mapping[str, Any]) -> Optional[str]:
     """What the row's own status says of its remediation target, when it says
     something this reader knows. A negated word, as in Not Breached, says the
     opposite; any other text says nothing and the target's date decides."""
-    standing = words_of(first_display(row, _TARGET_STATUS_FIELDS))
+    standing = upper_snake(first_display(row, _TARGET_STATUS_FIELDS))
     negated = bool(_NEGATIONS.intersection(standing.split("_")))
     if any(word in standing for word in _PAST_WORDS):
         return WITHIN_TTR if negated else PAST_DUE_TTR
@@ -1380,12 +1385,11 @@ def _standing(row: Mapping[str, Any]) -> Optional[str]:
         return APPROACHING_TTR
     return WITHIN_TTR if _ON_TRACK_WORDS.intersection(standing.split("_")) else None
 
-
 def item_status(row: Mapping[str, Any], today: date, deferral: Optional[str] = None) -> str:
     """One active item's standing: against its deferral when it is deferred, else
     against its remediation target, from the target's status where the row gives
     one this reader knows and from its date otherwise."""
-    if "DEFER" in words_of(display_of(row, "state")):
+    if "DEFER" in upper_snake(display_of(row, "state")):
         until = date_of(row, _DEFERRAL_FIELDS) or deferral
         return EXPIRED_DEFERRAL if until is not None and until < today.isoformat() else DEFERRED
     standing = _standing(row)
@@ -1412,28 +1416,36 @@ read one line at a time, so memory stays constant whatever the catalogue size.
 
 | File | Purpose |
 |---|---|
-| `src/ardoq_sync/store/databricks.py` | `DatabricksStore`: bounded reads, JSONL streaming, atomic writes, write-once evidence |
+| `src/ardoq_sync/store/databricks.py` | `DatabricksStore`: the one object callers hold; it passes each call to the collaborator below that owns the files |
+| `src/ardoq_sync/store/volume_folder.py` | `VolumeFolder`: paths kept inside the base folder, atomic and exclusive writes, storage tokens |
+| `src/ardoq_sync/store/state_file.py` | `StateFile`: the sync state, bounded on read and write, and the record of the names of the masked trees |
+| `src/ardoq_sync/store/catalog_files.py` | `CatalogFiles`: JSONL catalogues streamed a line at a time, and a run's publish files |
+| `src/ardoq_sync/store/raw_files.py` | `RawFiles`: raw copies, carried kinds and exports |
+| `src/ardoq_sync/store/kept_files.py` | `KeptFiles`: write-once evidence, backups with their counts, archives |
 | `src/ardoq_sync/store/evidence.py` | Signed evidence envelopes |
 | `src/ardoq_sync/store/sql_warehouse.py` | Databricks SQL Statement Execution client, parameters only |
+| `src/ardoq_sync/read_surface.py` | The names of what the API and the MCP server read: tables, views, evidence categories, the typed views' columns and `run_started_at`. It imports nothing of the package, so both sides of the trust boundary name one thing one way (ADR 0066) |
 | `src/ardoq_sync/sync/unity_catalog.py` | Delta tables and the `v_catalog_items`, `v_sources` and `v_sync_runs` views |
-| `src/ardoq_sync/sync/read_model.py` | The control-plane API's read model tables, the typed evidence views and `mv_platform_sync_slo` |
+| `src/ardoq_sync/store/read_model_tables.py` | The read model's tables and views as data: names, columns, comments and the SLO metric view |
+| `src/ardoq_sync/store/evidence_views.py` | The typed evidence views, built from the names and columns of `read_surface.py` |
+| `src/ardoq_sync/sync/read_model.py` | Publishes the read model: creates its tables and views and writes each run's rows |
 | `src/ardoq_sync/store/uc_semantics.py` | Column and relation comments, informational keys and metric views, applied by fingerprint |
 | `src/ardoq_sync/store/databricks_jobs.py` | Jobs API client for the sync job (Module 9) |
 
 ```python
-# --- IN FILE: src/ardoq_sync/store/databricks.py :: MAX_STATE_FILE_BYTES ---
+# --- IN FILE: src/ardoq_sync/store/state_file.py :: MAX_STATE_FILE_BYTES ---
 # Why: A state file over 50 MiB is refused before it is parsed, so a corrupt or hostile file cannot exhaust memory.
 MAX_STATE_FILE_BYTES: int = 50 * 1024 * 1024
 ```
 ```python
-# --- IN FILE: src/ardoq_sync/store/databricks.py :: DatabricksStore.stream_catalog, _stream_jsonl_path ---
+# --- IN FILE: src/ardoq_sync/store/catalog_files.py :: CatalogFiles.stream_catalog, _stream_jsonl_path ---
 # Why: Streaming keeps memory constant per catalogue; an oversized line is skipped, not loaded, and a link out of the base is refused.
     def stream_catalog(self, source_name: str = "master") -> Iterator[Dict[str, Any]]:
         """Reads a catalog line-by-line as JSONL to bound memory usage."""
-        return self._stream_jsonl_path(self._catalog_path(source_name))
+        return self._stream_jsonl_path(self.catalog_path(source_name))
 
     def _stream_jsonl_path(self, raw_path: str) -> Iterator[Dict[str, Any]]:
-        path = self._resolve_within_base(raw_path)
+        path = self._folder.resolve(raw_path)
         if not os.path.exists(path):
             return
 
@@ -1468,9 +1480,9 @@ MAX_STATE_FILE_BYTES: int = 50 * 1024 * 1024
             raise IntegrationError("Storage access failed while streaming catalog.") from e
 ```
 ```python
-# --- IN FILE: src/ardoq_sync/store/databricks.py :: DatabricksStore._atomic_write ---
+# --- IN FILE: src/ardoq_sync/store/volume_folder.py :: VolumeFolder.atomic_write ---
 # Why: Write to a 0600 temporary file in the same directory, then os.replace: a crash leaves either the old file or the new one, never half of either.
-    def _atomic_write(
+    def atomic_write(
         self,
         filepath: str,
         data: Any,
@@ -1489,10 +1501,10 @@ MAX_STATE_FILE_BYTES: int = 50 * 1024 * 1024
                     f"the {max_bytes}-byte read limit."
                 )
 
-        self._atomic_replace(filepath, write)
+        self.atomic_replace(filepath, write)
 ```
 ```python
-# --- IN FILE: src/ardoq_sync/store/databricks.py :: DatabricksStore.write_evidence ---
+# --- IN FILE: src/ardoq_sync/store/kept_files.py :: KeptFiles.write_evidence ---
 # Why: O_CREAT | O_EXCL means evidence is never overwritten, and 0400 makes it read-only once written.
     def write_evidence(
         self,
@@ -1509,18 +1521,18 @@ MAX_STATE_FILE_BYTES: int = 50 * 1024 * 1024
         """
         created_at = datetime.now(timezone.utc)
         envelope = build_envelope(category, source, content, created_at, signing_key)
-        directory = self._ensure_dir(
-            os.path.join(self.dbfs_base_path, EVIDENCE_DIRNAME, self.safe_name(category))
+        directory = self._folder.ensure_dir(
+            os.path.join(self._folder.base_path, EVIDENCE_DIRNAME, safe_name(category))
         )
         filename = f"{created_at.strftime('%Y%m%dT%H%M%S%fZ')}_{envelope['sha256'][:12]}.json"
-        path = self._resolve_within_base(os.path.join(directory, filename))
+        path = self._folder.resolve(os.path.join(directory, filename))
         try:
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 json.dump(envelope, handle, separators=(",", ":"), sort_keys=True)
                 handle.flush()
                 os.fsync(handle.fileno())
-            self._restrict_permissions(path, 0o400)
+            self._folder.restrict_permissions(path, 0o400)
         except FileExistsError as e:
             raise IntegrationError("Evidence file already exists; refusing to overwrite.") from e
         except (OSError, TypeError, ValueError) as e:
@@ -1530,7 +1542,7 @@ MAX_STATE_FILE_BYTES: int = 50 * 1024 * 1024
                 sanitize_for_log(e),
             )
             # Remove the partial file; it would fail verification.
-            self._cleanup_temp(path if os.path.exists(path) else None)
+            self._folder.cleanup_temp(path if os.path.exists(path) else None)
             raise IntegrationError(f"Storage Error: {sanitize_for_log(e)}") from e
         self._log.info("Wrote %s evidence to %s", sanitize_for_log(category, 32), filename)
         self._audit.log(
@@ -1547,33 +1559,27 @@ short lower-case token is filed under a digest of the exact ID, so two IDs that
 differ only in case, or only after the length limit, never share a backup chain:
 
 ```python
-# --- IN FILE: src/ardoq_sync/store/databricks.py :: DatabricksStore._token ---
+# --- IN FILE: src/ardoq_sync/store/volume_folder.py :: _token ---
 # Why: Truncating or lower-casing an ID maps different workspaces to one name; a digest of the whole value keeps them apart, and a name that already looks digested is digested again so it cannot be forged.
-    @staticmethod
-    def _token(value: str, exact: str) -> str:
-        """``exact`` when it is already a storage token; otherwise a readable prefix of
-        it and a SHA-256 digest of ``value``, so that tokens made from different
-        values differ unless the digest collides."""
-        if (
-            len(exact) <= MAX_NAME_LENGTH
-            and _TOKEN.fullmatch(exact)
-            and (not _DIGESTED.search(exact))
-        ):
-            return exact
-        digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:NAME_DIGEST_HEX]
-        room = MAX_NAME_LENGTH - NAME_DIGEST_HEX - 1
-        prefix = _NOT_TOKEN_CHARS.sub("_", exact.lower())[:room].strip("_-")
-        return f"{prefix or 'unnamed'}-{digest}"
+def _token(value: str, exact: str) -> str:
+    """``exact`` when it is already a storage token; otherwise a readable prefix of
+    it and a SHA-256 digest of ``value``, so that tokens made from different
+    values differ unless the digest collides."""
+    if len(exact) <= MAX_NAME_LENGTH and _TOKEN.fullmatch(exact) and (not _DIGESTED.search(exact)):
+        return exact
+    digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:NAME_DIGEST_HEX]
+    room = MAX_NAME_LENGTH - NAME_DIGEST_HEX - 1
+    prefix = _NOT_TOKEN_CHARS.sub("_", exact.lower())[:room].strip("_-")
+    return f"{prefix or 'unnamed'}-{digest}"
 ```
 ```python
-# --- IN FILE: src/ardoq_sync/store/databricks.py :: DatabricksStore.workspace_key ---
+# --- IN FILE: src/ardoq_sync/store/volume_folder.py :: workspace_key ---
 # Why: Backups and archives are listed and restored by this key, so one workspace can never be restored from another's files.
-    @staticmethod
-    def workspace_key(workspace_id: str) -> str:
-        """Case-preserving filename token for a workspace's backups and archives."""
-        if not workspace_id:
-            raise IntegrationError("A workspace ID is required.")
-        return DatabricksStore._token(workspace_id, workspace_id)
+def workspace_key(workspace_id: str) -> str:
+    """Case-preserving filename token for a workspace's backups and archives."""
+    if not workspace_id:
+        raise IntegrationError("A workspace ID is required.")
+    return _token(workspace_id, workspace_id)
 ```
 ```python
 # --- IN FILE: src/ardoq_sync/store/evidence.py :: build_envelope ---
@@ -1599,7 +1605,7 @@ def build_envelope(
     return envelope
 ```
 ```python
-# --- IN FILE: src/ardoq_sync/sync/unity_catalog.py :: VIEW_CATALOG_ITEMS, VIEW_SOURCES, VIEW_SYNC_RUNS ---
+# --- IN FILE: src/ardoq_sync/read_surface.py :: VIEW_CATALOG_ITEMS, VIEW_SOURCES, VIEW_SYNC_RUNS ---
 # Why: Consumers get SELECT on the v_ views only, never on base tables or raw payloads (NFR-SEC-22).
 VIEW_CATALOG_ITEMS = "v_catalog_items"
 VIEW_SOURCES = "v_sources"
@@ -2343,6 +2349,8 @@ Ardoq environment in priority order.
 | `src/ardoq_sync/sync/multi_client.py` | `ArdoqMultiClient`: priority fan-out, secondary retries and drift status per environment |
 | `src/ardoq_sync/sync/lifecycle.py` | Content hashes, the deletion circuit breaker, soft then hard deletion, catalogues staged until the state is saved |
 | `src/ardoq_sync/sync/manager.py` | `SyncManager`: connectors, diffing, pushes, evidence, enrichment |
+| `src/ardoq_sync/sync/flat_catalogues.py` | `FlatCatalogues`: the flat sources of a run, composed inside `SyncManager`: the buffered pushes, the whole catalogue sent again to an environment that drifted or whose masking changed, and the native-delta read with its alert window |
+| `src/ardoq_sync/sync/catalog_contract.py` | `CatalogStore`, `CatalogStager` and `CatalogLifecycle`: what the catalogue path asks of its store and its lifecycle, as protocols, so that no code asks what class either is |
 | `src/ardoq_sync/sync/connector_discovery.py` | Finds and builds the enabled connectors |
 | `src/ardoq_sync/sync/catalog_ops.py` | Batch API upsert and delete operations for catalog items |
 | `src/ardoq_sync/sync/native_delta.py` | Entrio's alert window and the reader that merges alerted companies into its catalog |
@@ -2551,20 +2559,24 @@ def load_workspace_routes(
         return [self._resolve_operation(operation) for operation in operations]
 ```
 ```python
-# --- IN FILE: src/ardoq_sync/sync/lifecycle.py :: GC_SAFETY_THRESHOLD_PERCENT, GC_STALE_DAYS_LIMIT, _HASH_HEX_LENGTH ---
-# Why: The diff cache keeps 64 bits of SHA-256 per item; deletions above 20% of a catalogue trip the breaker; an item missing from the source is kept for 7 days before it is hard-deleted.
+# --- IN FILE: src/ardoq_sync/sync/lifecycle.py :: GC_SAFETY_THRESHOLD_PERCENT ---
+# Why: Deletions above 20% of a catalogue trip the breaker.
 GC_SAFETY_THRESHOLD_PERCENT = 0.20
-GC_STALE_DAYS_LIMIT = 7
-_HASH_HEX_LENGTH = 16
 ```
 ```python
-# --- IN FILE: src/ardoq_sync/sync/lifecycle.py :: catalog_content_hash ---
+# --- IN FILE: src/ardoq_sync/catalog_identity.py :: GC_STALE_DAYS_LIMIT, HASH_HEX_LENGTH ---
+# Why: An item missing from the source is kept for 7 days before it is hard-deleted; the diff cache keeps 64 bits of SHA-256 per item. The canonical model ages and hashes by the same two, so they live in a module that imports nothing of the package (ADR 0066).
+GC_STALE_DAYS_LIMIT = 7
+HASH_HEX_LENGTH = 16
+```
+```python
+# --- IN FILE: src/ardoq_sync/catalog_identity.py :: catalog_content_hash ---
 # Why: Identity keys are excluded, so renaming an ID field does not mark every item as changed.
 def catalog_content_hash(item: Dict[str, Any]) -> str:
     """Hashes an item's payload, excluding its identity keys, for change detection."""
     payload = {k: v for k, v in item.items() if k not in _HASH_EXCLUDED_KEYS}
     encoded = json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()[:_HASH_HEX_LENGTH]
+    return hashlib.sha256(encoded).hexdigest()[:HASH_HEX_LENGTH]
 ```
 
 A diff stages the new catalogue instead of writing it. The catalogues are
@@ -2587,20 +2599,19 @@ that stops in between finds the same changes again instead of losing them:
         again and they are pushed twice, never lost.
         """
         with self._staged_lock:
-            sources = set(self._staged) | set(self._staged_on_disk) | set(self._staged_errors)
+            sources = set(self._staged_on_disk) | set(self._staged_errors)
             self._staged_native.clear()
         return self._commit(sources, exclude)
 
     def _commit(self, sources: Collection[str], exclude: Collection[str]) -> List[str]:
         with self._staged_lock:
-            staged = {s: self._staged.pop(s) for s in sources if s in self._staged}
             on_disk = {s: self._staged_on_disk.pop(s) for s in sources if s in self._staged_on_disk}
             errors = {s: self._staged_errors.pop(s) for s in sources if s in self._staged_errors}
         failed: List[str] = []
-        all_sources = sorted(set(staged) | set(on_disk) | set(errors))
+        all_sources = sorted(set(on_disk) | set(errors))
         for source_name in all_sources:
             if source_name in exclude:
-                if source_name in on_disk and self._uses_disk_staging():
+                if source_name in on_disk:
                     self.store.discard_staged_catalog(source_name)
                 continue
             if source_name in errors:
@@ -2613,12 +2624,7 @@ that stops in between finds the same changes again instead of losing them:
                 )
                 continue
             try:
-                if source_name in on_disk:
-                    self.store.commit_staged_catalog(source_name, on_disk[source_name])
-                else:
-                    self.store.save_catalog_stream(
-                        staged[source_name], source_name, slim=slim_catalog_item
-                    )
+                self.store.commit_staged_catalog(source_name, on_disk[source_name])
             except IntegrationError as e:
                 failed.append(source_name)
                 self._log.error(

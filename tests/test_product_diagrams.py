@@ -39,9 +39,8 @@ from ardoq_sync.architecture.technology_products import (
 )
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.architecture_as_code import ArchitectureAsCodeConnector
-from ardoq_sync.models import ResourceNode
+from ardoq_sync.models import FOUND_GONE_FIELD, ResourceNode
 from ardoq_sync.sync.run_records import canonical_records
-from ardoq_sync.sync.unread_kinds import FOUND_GONE_FIELD
 
 
 def node(

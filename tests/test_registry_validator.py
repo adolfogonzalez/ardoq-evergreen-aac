@@ -3,8 +3,8 @@ from typing import Any, Tuple
 
 from ardoq_sync.models import CALM_UNIQUE_ID_FIELD
 from ardoq_sync.registries import RegistryManager
+from ardoq_sync.registry_validator import RegistryValidationError, RegistryValidator
 from ardoq_sync.utils.exceptions import ValidationError
-from ardoq_sync.utils.registry_validator import RegistryValidationError, RegistryValidator
 
 
 class TestRegistryValidator(unittest.TestCase):

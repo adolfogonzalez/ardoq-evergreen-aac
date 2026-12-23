@@ -19,6 +19,7 @@ from ardoq_sync.config import Config
 from ardoq_sync.engine_settings import EngineSettings, thawed
 from ardoq_sync.masking.views import MASKING_REMOVED_SETTING, ViewMasking, view_masking_from
 from ardoq_sync.registries import RegistryManager, parse_registry
+from ardoq_sync.registry_validator import MATCH_REGISTRY, SURVIVORSHIP_REGISTRY
 from ardoq_sync.setting_parsers import (
     DEFAULT_STALE_DISCOVERY_DAYS,
     RotationBounds,
@@ -29,7 +30,6 @@ from ardoq_sync.settings_sources import EnvironmentSettings
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient, validate_workspace_url
 from ardoq_sync.utils.databricks_auth import workspace_credential
 from ardoq_sync.utils.exceptions import ConfigurationError
-from ardoq_sync.utils.registry_validator import MATCH_REGISTRY, SURVIVORSHIP_REGISTRY
 
 # Set by Terraform on the canonical job's cluster.
 SETTINGS_SOURCE_VARIABLE = "ARDOQ_SYNC_CANONICAL_SETTINGS"

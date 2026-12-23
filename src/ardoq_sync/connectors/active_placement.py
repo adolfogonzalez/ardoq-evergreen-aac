@@ -15,21 +15,19 @@ from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequ
 from ardoq_sync.csdm import ACTIVE, STANDBY, STOPPED, UNKNOWN
 from ardoq_sync.default_registries import ACTIVE_STATE, HOSTING_SITE, HOSTING_UNIT
 from ardoq_sync.utils.json_types import is_json_array, is_mapping
+from ardoq_sync.utils.text import bounded, one_line
 
 MAX_TEXT = 256
 MAX_ZONES = 10
 # The key a connector keeps the leaves under on the record it built.
 LEAVES = "placement"
 
-_CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 Path = Tuple[str, ...]
 
 
 def _text(value: object) -> str:
     """``value`` as one bounded line, or nothing when it is not text."""
-    if not isinstance(value, str):
-        return ""
-    return _CONTROL.sub(" ", value).strip()[:MAX_TEXT]
+    return bounded(one_line(value), MAX_TEXT)
 
 
 def named(value: object) -> str:

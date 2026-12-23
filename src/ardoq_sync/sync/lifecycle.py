@@ -1,14 +1,19 @@
-import hashlib
 import itertools
-import json
 import logging
 import re
 import threading
 from datetime import datetime
 from typing import Any, Collection, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
-from ardoq_sync.store.databricks import DatabricksStore
+from ardoq_sync.catalog_identity import (
+    CONTENT_HASH_FIELD,
+    GC_STALE_DAYS_LIMIT,
+    HASH_HEX_LENGTH,
+    IDENTITY_KEYS,
+    catalog_content_hash,
+)
 from ardoq_sync.store.volume_files import OVERSIZE_FIELD, oversize_marker
+from ardoq_sync.sync.catalog_contract import CatalogStore
 from ardoq_sync.utils.exceptions import IntegrationError
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.logging import AuditLogger
@@ -16,33 +21,18 @@ from ardoq_sync.utils.security import sanitize_for_log
 from ardoq_sync.utils.timeutils import parse_iso_utc
 
 GC_SAFETY_THRESHOLD_PERCENT = 0.20
-GC_STALE_DAYS_LIMIT = 7
 # The most missing items one read of the stored catalogue holds for ageing.
 MAX_MISSING_ITEMS_HELD = 10_000
 # State key for the items a tripped breaker held back, per source:
 # {"workspace_id", "ids", "at"}.
 LIFECYCLE_WITHHELD_KEY = "lifecycle_withheld"
 
-# A catalog item's own identifiers, tried in order. Entrio items carry entrioID.
-IDENTITY_KEYS = ("id", "Identifier", "identifier", "entrioID")
 # Keys tried in order when deriving a stable identity for a catalog item.
 _ID_KEYS = (*IDENTITY_KEYS, "name")
 
-# Truncated to 64 bits of the digest: enough to detect content drift while
-# keeping the in-memory index small for catalogs in the hundreds of thousands.
-_HASH_HEX_LENGTH = 16
 # In the catalogue's marker for an item too long for a line: the item's own hash, so
 # the next diff still sees whether it changed.
-CONTENT_HASH_FIELD = "_content_hash"
-_HASH_EXCLUDED_KEYS = (*IDENTITY_KEYS, CONTENT_HASH_FIELD)
-_VALID_HASH = re.compile(rf"^[0-9a-f]{{{_HASH_HEX_LENGTH}}}$")
-
-
-def catalog_content_hash(item: Dict[str, Any]) -> str:
-    """Hashes an item's payload, excluding its identity keys, for change detection."""
-    payload = {k: v for k, v in item.items() if k not in _HASH_EXCLUDED_KEYS}
-    encoded = json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()[:_HASH_HEX_LENGTH]
+_VALID_HASH = re.compile(rf"^[0-9a-f]{{{HASH_HEX_LENGTH}}}$")
 
 
 def stored_content_hash(item: Dict[str, Any]) -> str:
@@ -82,7 +72,7 @@ class LifecycleOrchestrator:
     for good. ``commit_catalogs`` writes the staged catalogs after that save.
     """
 
-    def __init__(self, store: DatabricksStore) -> None:
+    def __init__(self, store: CatalogStore) -> None:
         self._log = logging.getLogger(f"{__name__}.LifecycleOrchestrator")
         self._audit = AuditLogger("LifecycleOrchestrator")
         self.store = store
@@ -91,46 +81,36 @@ class LifecycleOrchestrator:
         # The items each tripped source's breaker held back, for the operator.
         self._withheld: Dict[str, List[str]] = {}
         self._tripped_lock = threading.Lock()
-        self._staged: Dict[str, List[Dict[str, Any]]] = {}
         self._staged_on_disk: Dict[str, int] = {}
         self._staged_errors: Dict[str, IntegrationError] = {}
         # The staged catalogs a native-delta reader wrote, not a diff.
         self._staged_native: Set[str] = set()
         self._staged_lock = threading.Lock()
 
-    def _uses_disk_staging(self) -> bool:
-        return type(self.store) is DatabricksStore and hasattr(self.store, "_batches")
-
     def stage_catalog_items(self, source_name: str, items: Iterable[Dict[str, Any]]) -> None:
         """Stages the catalog a native-delta reader merged (raising IntegrationError
         on failure); ``commit_native_catalogs`` writes it."""
         with self._staged_lock:
             self._staged_native.add(source_name)
-        if self._uses_disk_staging():
-            stamped = (
-                item
-                if CONTENT_HASH_FIELD in item
-                else {**item, CONTENT_HASH_FIELD: stored_content_hash(item)}
-                for item in items
-            )
-            replaced = self.store.stage_catalog_stream(stamped, source_name, slim=slim_catalog_item)
-            with self._staged_lock:
-                self._staged_on_disk[source_name] = replaced
-                self._staged_errors.pop(source_name, None)
-            return
+        stamped = (
+            item
+            if CONTENT_HASH_FIELD in item
+            else {**item, CONTENT_HASH_FIELD: stored_content_hash(item)}
+            for item in items
+        )
+        replaced = self.store.stage_catalog_stream(stamped, source_name, slim=slim_catalog_item)
         with self._staged_lock:
-            self._staged[source_name] = list(items)
+            self._staged_on_disk[source_name] = replaced
+            self._staged_errors.pop(source_name, None)
 
     def discard_staged_catalogs(self) -> None:
         """Removes any uncommitted staged catalog files left by an aborted run."""
         with self._staged_lock:
             on_disk, self._staged_on_disk = self._staged_on_disk, {}
-            self._staged = {}
             self._staged_errors = {}
             self._staged_native.clear()
-        if self._uses_disk_staging():
-            for source_name in on_disk:
-                self.store.discard_staged_catalog(source_name)
+        for source_name in on_disk:
+            self.store.discard_staged_catalog(source_name)
 
     @property
     def tripped_sources(self) -> FrozenSet[str]:
@@ -252,35 +232,29 @@ class LifecycleOrchestrator:
             source_name, current_ids, source_stale, now, missing
         )
         if updates or deletes or new_source_stale != raw_source_stale:
-            if self._uses_disk_staging():
-                stream = itertools.chain(
-                    (
-                        {**item, CONTENT_HASH_FIELD: content_hash}
-                        for item, content_hash in deduped.values()
-                    ),
-                    (
-                        item
-                        if CONTENT_HASH_FIELD in item
-                        else {**item, CONTENT_HASH_FIELD: stored_content_hash(item)}
-                        for item in retained_stale
-                    ),
+            stream = itertools.chain(
+                (
+                    {**item, CONTENT_HASH_FIELD: content_hash}
+                    for item, content_hash in deduped.values()
+                ),
+                (
+                    item
+                    if CONTENT_HASH_FIELD in item
+                    else {**item, CONTENT_HASH_FIELD: stored_content_hash(item)}
+                    for item in retained_stale
+                ),
+            )
+            try:
+                replaced = self.store.stage_catalog_stream(
+                    stream, source_name, slim=slim_catalog_item
                 )
-                try:
-                    replaced = self.store.stage_catalog_stream(
-                        stream, source_name, slim=slim_catalog_item
-                    )
-                    with self._staged_lock:
-                        self._staged_on_disk[source_name] = replaced
-                        self._staged_errors.pop(source_name, None)
-                except IntegrationError as e:
-                    with self._staged_lock:
-                        self._staged_errors[source_name] = e
-                        self._staged_on_disk.pop(source_name, None)
-            else:
                 with self._staged_lock:
-                    self._staged[source_name] = [
-                        item for item, _ in deduped.values()
-                    ] + retained_stale
+                    self._staged_on_disk[source_name] = replaced
+                    self._staged_errors.pop(source_name, None)
+            except IntegrationError as e:
+                with self._staged_lock:
+                    self._staged_errors[source_name] = e
+                    self._staged_on_disk.pop(source_name, None)
 
         return updates, deletes, new_source_stale
 
@@ -315,20 +289,19 @@ class LifecycleOrchestrator:
         again and they are pushed twice, never lost.
         """
         with self._staged_lock:
-            sources = set(self._staged) | set(self._staged_on_disk) | set(self._staged_errors)
+            sources = set(self._staged_on_disk) | set(self._staged_errors)
             self._staged_native.clear()
         return self._commit(sources, exclude)
 
     def _commit(self, sources: Collection[str], exclude: Collection[str]) -> List[str]:
         with self._staged_lock:
-            staged = {s: self._staged.pop(s) for s in sources if s in self._staged}
             on_disk = {s: self._staged_on_disk.pop(s) for s in sources if s in self._staged_on_disk}
             errors = {s: self._staged_errors.pop(s) for s in sources if s in self._staged_errors}
         failed: List[str] = []
-        all_sources = sorted(set(staged) | set(on_disk) | set(errors))
+        all_sources = sorted(set(on_disk) | set(errors))
         for source_name in all_sources:
             if source_name in exclude:
-                if source_name in on_disk and self._uses_disk_staging():
+                if source_name in on_disk:
                     self.store.discard_staged_catalog(source_name)
                 continue
             if source_name in errors:
@@ -341,12 +314,7 @@ class LifecycleOrchestrator:
                 )
                 continue
             try:
-                if source_name in on_disk:
-                    self.store.commit_staged_catalog(source_name, on_disk[source_name])
-                else:
-                    self.store.save_catalog_stream(
-                        staged[source_name], source_name, slim=slim_catalog_item
-                    )
+                self.store.commit_staged_catalog(source_name, on_disk[source_name])
             except IntegrationError as e:
                 failed.append(source_name)
                 self._log.error(

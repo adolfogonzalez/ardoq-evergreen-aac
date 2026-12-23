@@ -31,7 +31,7 @@ from ardoq_sync.sync import name_corrections
 from ardoq_sync.sync.ardoq_readiness import PRODUCT_FLAGS, products_switched_on
 from ardoq_sync.sync.gated_defaults import ardoq_settings
 from ardoq_sync.sync.mapper import ArdoqModelMapper
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_ENTRIO_NAME_NORMALISATION,
     FF_FEATURE_ENTRIO_VENDOR_PROFILE,
 )

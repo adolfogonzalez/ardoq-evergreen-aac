@@ -2,7 +2,6 @@ import concurrent.futures
 import contextlib
 import copy
 import logging
-import threading
 from datetime import datetime
 from typing import (
     TYPE_CHECKING,
@@ -10,16 +9,12 @@ from typing import (
     Callable,
     Collection,
     Dict,
-    Generic,
-    Iterable,
     List,
     Mapping,
     Optional,
     Sequence,
     Set,
     Tuple,
-    TypeVar,
-    cast,
 )
 
 from ardoq_sync.config import Config
@@ -30,8 +25,9 @@ from ardoq_sync.masking.agreement import check_masking_agreement
 from ardoq_sync.masking.departed import MaskingRecordError
 from ardoq_sync.masking.policy import MASKING_STATE_KEY
 from ardoq_sync.source_descriptors import reads_native_delta
-from ardoq_sync.store.databricks import RESTORES_STATE_KEY, DatabricksStore
+from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
+from ardoq_sync.store.state_file import RESTORES_STATE_KEY
 from ardoq_sync.sync.aligner import (
     NAMES_HIDDEN_STATE_KEY,
     ORPHAN_STATE_KEY,
@@ -39,35 +35,23 @@ from ardoq_sync.sync.aligner import (
 )
 from ardoq_sync.sync.canonical_handoff import release, release_finops, spill_finops, spilled
 from ardoq_sync.sync.catalog_ops import (
-    merge_pending,
-    push_pending,
-    resolve_name,
     should_push,
-    upsert_operations,
 )
 from ardoq_sync.sync.connector_discovery import discover_connectors
 from ardoq_sync.sync.design_workspace import decided_flags
 from ardoq_sync.sync.entrio_enrichment import build_entrio_enrichment
+from ardoq_sync.sync.flat_catalogues import ConnectorResult, FlatCatalogues
 from ardoq_sync.sync.gated_defaults import ardoq_settings
 from ardoq_sync.sync.lifecycle import (
     LIFECYCLE_WITHHELD_KEY,
-    LifecycleOrchestrator,
-    catalog_item_id,
 )
 from ardoq_sync.sync.manager_handoff import (
-    CanonicalPublisher,
     SyncHandoffPublisher,
     SyncRunState,
 )
 from ardoq_sync.sync.manager_tree_gaps import TREE_COPY_STATE_KEY
 from ardoq_sync.sync.manager_trees import TreeSyncRunner
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
-from ardoq_sync.sync.native_delta import (
-    ENTRIO_CATALOG,
-    EntrioAlertReader,
-    alert_window,
-    native_delta_source,
-)
 from ardoq_sync.sync.read_model import ReadModelPublisher, build_read_model_publisher
 from ardoq_sync.sync.rotation_posture import (
     PinnedRotationFlag,
@@ -81,7 +65,6 @@ from ardoq_sync.sync.run_records import (
 from ardoq_sync.sync.runtime_resources import (
     RuntimeResourceIndex,
 )
-from ardoq_sync.sync.threat_engine import ThreatEngine
 from ardoq_sync.sync.unity_catalog import (
     UnityCatalogPublisher,
     build_publisher,
@@ -106,11 +89,6 @@ DRIFTED_ENVIRONMENTS_KEY = "drifted_environments"
 # Sources read and pushed at once; each holds its whole estate in memory meanwhile.
 MAX_PARALLEL_SOURCES = 6
 
-ConnectorResult = Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Dict[str, Any]]
-
-
-_Kept = TypeVar("_Kept")
-
 
 def _names_hidden(held: object) -> Dict[str, bool]:
     """The record of whether each source's last tree hid its names, as state
@@ -120,41 +98,15 @@ def _names_hidden(held: object) -> Dict[str, bool]:
     return {key: said for key, said in held.items() if isinstance(said, bool)}
 
 
-class _Shared(Generic[_Kept]):
-    """An attribute of ``SyncManager`` that is kept on its run state, where the
-    manager's collaborators read and replace it too."""
-
-    def __init__(self, name: str) -> None:
-        self._name = name
-
-    def __get__(self, manager: "SyncManager", owner: Optional[type] = None) -> _Kept:
-        return cast(_Kept, getattr(manager.state, self._name))
-
-    def __set__(self, manager: "SyncManager", value: _Kept) -> None:
-        setattr(manager.state, self._name, value)
-
-
 class SyncManager:
     """Orchestrates the ETL process across all configured source connectors concurrently.
 
-    It reads the sources and keeps the sync state itself, and is composed of two
+    It reads the sources and keeps the sync state itself, and is composed of three
     collaborators that work on the same ``SyncRunState``: ``trees`` builds and
-    pushes the model trees and joins them, and ``handoff`` publishes and stages
-    what the run produced."""
-
-    _log = _Shared[logging.Logger]("log")
-    _audit = _Shared[AuditLogger]("audit")
-    _flags = _Shared[FeatureFlags]("flags")
-    store = _Shared[DatabricksStore]("store")
-    lifecycle = _Shared[LifecycleOrchestrator]("lifecycle")
-    threat_engine = _Shared[ThreatEngine]("threat_engine")
-    ardoq = _Shared[ArdoqMultiClient]("ardoq")
-    connectors = _Shared[List[SourceConnector]]("connectors")
-    entrio_connector = _Shared[Optional[SourceConnector]]("entrio_connector")
-    intel_enricher = _Shared[Optional[ThreatIntelEnricher]]("intel_enricher")
-    uc_publisher = _Shared[Optional[UnityCatalogPublisher]]("uc_publisher")
-    canonical = _Shared[Optional[CanonicalPublisher]]("canonical")
-    read_model = _Shared[Optional[ReadModelPublisher]]("read_model")
+    pushes the model trees and joins them, ``flat`` buffers and pushes the
+    catalogues of the sources that build no tree, and ``handoff`` publishes and
+    stages what the run produced. What the manager and they share (the store,
+    the Ardoq client, the connectors, the logger) is read from ``state``."""
 
     def __init__(
         self,
@@ -178,45 +130,41 @@ class SyncManager:
         )
         self.handoff = SyncHandoffPublisher(self.state)
         self.trees = TreeSyncRunner(self.state, self.handoff)
-        # True while a run re-sends the flat catalogues to an environment that drifted,
-        # and then the names each flat source should have there.
-        self._resync_flat_for_drift = False
-        # The whole catalogue of each flat source a change of masking made due
-        # again, for the environments whose state changed (ADR 0061).
-        self._flat_resends: Dict[str, Tuple[List[Any], Set[str]]] = {}
-        self._flat_keep: Dict[str, Set[str]] = {}
-        # Guards the alert-dedup set shared by the connector worker threads.
-        self._alert_lock = threading.Lock()
+        self.flat = FlatCatalogues(self.state, self.handoff)
         # One client of the configured warehouse for every publisher, built when the
         # first needs it, so they share one credential, token cache and sessions.
         self._warehouse: Optional[SqlWarehouseClient] = None
 
         self._init_connectors()
-        self.intel_enricher = self._init_threat_intel()
-        self.uc_publisher = self._init_unity_catalog()
-        self.canonical = self._init_canonical()
-        self.read_model = self._init_read_model()
+        self.state.intel_enricher = self._init_threat_intel()
+        self.state.uc_publisher = self._init_unity_catalog()
+        self.state.canonical = self._init_canonical()
+        self.state.read_model = self._init_read_model()
         self.state.rotation_posture = build_rotation_posture(
             flags, self._shared_warehouse, self.state.settings
         )
         self.state.entrio_enrichment = build_entrio_enrichment(
-            flags, self.store, self._shared_warehouse, self.state.settings
+            flags, self.state.store, self._shared_warehouse, self.state.settings
         )
         # What the connectors were built with decides these, not a second read
         # of a flag.
-        self.state.decided_flags = decided_flags([*self.connectors, *self.state.excluded])
-        self.ardoq = ArdoqMultiClient(
+        self.state.decided_flags = decided_flags([*self.state.connectors, *self.state.excluded])
+        self.state.ardoq = ArdoqMultiClient(
             flags, settings=ardoq_settings(flags, active, self.state.decided_flags)
         )
 
     def _init_threat_intel(self) -> Optional[ThreatIntelEnricher]:
         try:
-            enricher = build_enricher(self._flags, self.state.configured)
+            enricher = build_enricher(self.state.flags, self.state.configured)
         except Exception as e:
-            self._log.error("Failed to initialise threat-intel enrichment: %s", sanitize_for_log(e))
+            self.state.log.error(
+                "Failed to initialise threat-intel enrichment: %s", sanitize_for_log(e)
+            )
             return None
         if enricher is not None:
-            self._log.info("Threat-intel enrichment enabled: %s.", ", ".join(enricher.providers))
+            self.state.log.info(
+                "Threat-intel enrichment enabled: %s.", ", ".join(enricher.providers)
+            )
         return enricher
 
     def _shared_warehouse(self) -> SqlWarehouseClient:
@@ -227,15 +175,17 @@ class SyncManager:
     def _init_unity_catalog(self) -> Optional[UnityCatalogPublisher]:
         try:
             publisher = build_publisher(
-                self._flags, self.store, self._shared_warehouse, self.state.configured
+                self.state.flags, self.state.store, self._shared_warehouse, self.state.configured
             )
         except Exception as e:
-            self._log.error(
+            self.state.log.error(
                 "Failed to initialise Unity Catalog publishing: %s", sanitize_for_log(e)
             )
             return None
         if publisher is not None:
-            self._log.info("Publishing catalogs to Unity Catalog schema %s.", publisher.schema_name)
+            self.state.log.info(
+                "Publishing catalogs to Unity Catalog schema %s.", publisher.schema_name
+            )
         return publisher
 
     def _exposure_rows(self, report: Any) -> List[Dict[str, Optional[str]]]:
@@ -251,15 +201,15 @@ class SyncManager:
 
         try:
             orchestrator = build_canonical_publisher(
-                self._flags, self.store, self._shared_warehouse, self.state.configured
+                self.state.flags, self.state.store, self._shared_warehouse, self.state.configured
             )
         except Exception as e:
-            self._log.error(
+            self.state.log.error(
                 "Failed to initialise the canonical data model: %s", sanitize_for_log(e)
             )
             return None
         if orchestrator is not None:
-            self._log.info(
+            self.state.log.info(
                 "Canonical data model on, run by the %s.",
                 "sync" if orchestrator.execution == EXECUTION_SYNC else "canonical job",
             )
@@ -268,31 +218,39 @@ class SyncManager:
     def _init_read_model(self) -> Optional[ReadModelPublisher]:
         try:
             return build_read_model_publisher(
-                self._flags, self.store, self._shared_warehouse, self.state.configured
+                self.state.flags, self.state.store, self._shared_warehouse, self.state.configured
             )
         except Exception as e:
-            self._log.error("Failed to initialise read-model publishing: %s", sanitize_for_log(e))
+            self.state.log.error(
+                "Failed to initialise read-model publishing: %s", sanitize_for_log(e)
+            )
             return None
 
     def _init_connectors(self) -> None:
         """Every enabled connector, then the run's source filter."""
-        self.connectors = discover_connectors(
-            self._flags, self._log, self.state.discovery_failures, self.state.configured
+        self.state.connectors = discover_connectors(
+            self.state.flags, self.state.log, self.state.discovery_failures, self.state.configured
         )
-        self.entrio_connector = next(
-            (c for c in self.connectors if reads_native_delta(c.source_name)), None
+        self.state.entrio_connector = next(
+            (c for c in self.state.connectors if reads_native_delta(c.source_name)), None
         )
         if self._source_filter is not None:
             self._apply_source_filter(self._source_filter)
 
     def _apply_source_filter(self, requested: Set[str]) -> None:
-        enabled = {c.source_name.lower() for c in self.connectors}
+        enabled = {c.source_name.lower() for c in self.state.connectors}
         missing = sorted(requested - enabled)
         if missing:
             raise ConfigurationError(f"Requested sources are not enabled: {', '.join(missing)}.")
-        self.state.excluded = [c for c in self.connectors if c.source_name.lower() not in requested]
-        self.connectors = [c for c in self.connectors if c.source_name.lower() in requested]
-        self._log.info("Limited this run to %s.", ", ".join(c.source_name for c in self.connectors))
+        self.state.excluded = [
+            c for c in self.state.connectors if c.source_name.lower() not in requested
+        ]
+        self.state.connectors = [
+            c for c in self.state.connectors if c.source_name.lower() in requested
+        ]
+        self.state.log.info(
+            "Limited this run to %s.", ", ".join(c.source_name for c in self.state.connectors)
+        )
 
     def close(self) -> None:
         """Drops what the run kept of the estates it read, with the files it kept
@@ -305,18 +263,19 @@ class SyncManager:
             ("what the run kept", self._release_run_data)
         ]
         closers += [
-            (f"connector {c.source_name}", c.close) for c in self.connectors + self.state.excluded
+            (f"connector {c.source_name}", c.close)
+            for c in self.state.connectors + self.state.excluded
         ]
-        closers.append(("the Ardoq client", self.ardoq.close))
+        closers.append(("the Ardoq client", self.state.ardoq.close))
         if self._warehouse is not None:
             closers.append(("the SQL warehouse client", self._warehouse.close))
-        if self.intel_enricher is not None:
-            closers.append(("the threat-intel clients", self.intel_enricher.close))
+        if self.state.intel_enricher is not None:
+            closers.append(("the threat-intel clients", self.state.intel_enricher.close))
         for what, close in closers:
             try:
                 close()
             except Exception as e:
-                self._log.warning("Could not close %s: %s", what, sanitize_for_log(e))
+                self.state.log.warning("Could not close %s: %s", what, sanitize_for_log(e))
 
     def run(self, request_id: Optional[str] = None, full_resync: bool = False) -> None:
         """``request_id`` is the API job that asked for this run, when there is one.
@@ -331,27 +290,27 @@ class SyncManager:
             # One ID joins this run's audit events, evidence and Unity Catalog sync_runs rows.
             self.state.run_id = new_run_id(utc_now())
             self.state.request_id = request_id
-            details: Dict[str, Any] = {"connectors": len(self.connectors)}
+            details: Dict[str, Any] = {"connectors": len(self.state.connectors)}
             if request_id:
                 details["request_id"] = request_id
             if self._source_filter is not None:
-                details["sources"] = sorted(c.source_name for c in self.connectors)
+                details["sources"] = sorted(c.source_name for c in self.state.connectors)
             if full_resync:
                 details["full_resync"] = True
-            self._audit.log("run.start", run_id=self.state.run_id, **details)
+            self.state.audit.log("run.start", run_id=self.state.run_id, **details)
             try:
                 self._run(full_resync)
             except BaseException as e:
                 # Without this a crashed or terminated run is indistinguishable from one
                 # still running.
                 error = sanitize_for_log(e) or type(e).__name__
-                self._audit.log("run.failure", run_id=self.state.run_id, error=error)
+                self.state.audit.log("run.failure", run_id=self.state.run_id, error=error)
                 raise
 
     def _require_native_delta_filter(self) -> None:
-        if self._source_filter is None or not self.connectors:
+        if self._source_filter is None or not self.state.connectors:
             raise ConfigurationError("A full resync must name the sources to resync.")
-        other = sorted(c.source_name for c in self.connectors if not c.supports_native_delta)
+        other = sorted(c.source_name for c in self.state.connectors if not c.supports_native_delta)
         if other:
             raise ConfigurationError(
                 f"Only native-delta sources can be resynced in full: {', '.join(other)}."
@@ -366,21 +325,21 @@ class SyncManager:
         evidence as in a sync. The connectors are closed when the enrichment ends.
         """
         with contextlib.closing(self):
-            if self.intel_enricher is None:
+            if self.state.intel_enricher is None:
                 raise ConfigurationError("No threat-intel provider is enabled and configured.")
             if providers:
-                limited = self.intel_enricher.limited_to(providers)
+                limited = self.state.intel_enricher.limited_to(providers)
                 self.state.intel_limited = set(limited.providers) != set(
-                    self.intel_enricher.providers
+                    self.state.intel_enricher.providers
                 )
-                self.intel_enricher = limited
+                self.state.intel_enricher = limited
             self.state.run_id = new_run_id(utc_now())
-            details: Dict[str, Any] = {"providers": sorted(self.intel_enricher.providers)}
+            details: Dict[str, Any] = {"providers": sorted(self.state.intel_enricher.providers)}
             if request_id:
                 details["request_id"] = request_id
-            self._audit.log("intel_enrichment.start", run_id=self.state.run_id, **details)
+            self.state.audit.log("intel_enrichment.start", run_id=self.state.run_id, **details)
             try:
-                state = dict(self.store.load_state())
+                state = dict(self.state.store.load_state())
                 loaded = copy.deepcopy({key: state.get(key) for key in OPERATOR_STATE_KEYS})
                 drifted = state.get(DRIFTED_ENVIRONMENTS_KEY)
                 carried_drift = (
@@ -389,7 +348,7 @@ class SyncManager:
                     else []
                 )
                 if carried_drift:
-                    self.ardoq.carry_drift(carried_drift)
+                    self.state.ardoq.carry_drift(carried_drift)
                 self._record_masking(state)
                 self._hold_back_restoring(state)
                 marks = state.get(ORPHAN_STATE_KEY)
@@ -409,7 +368,9 @@ class SyncManager:
                         WITHHELD_STATE_KEY: self.state.withheld,
                         NAMES_HIDDEN_STATE_KEY: self.state.names_hidden,
                         UNREAD_STATE_KEY: self.state.unread_kinds,
-                        DRIFTED_ENVIRONMENTS_KEY: self.ardoq.drifted_environments(full_run=False),
+                        DRIFTED_ENVIRONMENTS_KEY: self.state.ardoq.drifted_environments(
+                            full_run=False
+                        ),
                     }
                 )
                 self._keep_departed_names()
@@ -427,11 +388,11 @@ class SyncManager:
                 if problem:
                     raise APIError(problem)
             except Exception as e:
-                self._audit.log(
+                self.state.audit.log(
                     "intel_enrichment.failure", run_id=self.state.run_id, error=sanitize_for_log(e)
                 )
                 raise
-            self._audit.log("intel_enrichment.complete", run_id=self.state.run_id)
+            self.state.audit.log("intel_enrichment.complete", run_id=self.state.run_id)
             # With every provider the trees and their exposures are complete, so the
             # canonical model takes them as this run's batch. With only some, their
             # exposures would replace the others'.
@@ -441,11 +402,13 @@ class SyncManager:
             self.handoff.publish_read_model()
 
     def _run(self, full_resync: bool = False) -> None:
-        self._log.info("SyncManager.run() started with %d connector(s).", len(self.connectors))
+        self.state.log.info(
+            "SyncManager.run() started with %d connector(s).", len(self.state.connectors)
+        )
 
-        state = self.store.load_state()
+        state = self.state.store.load_state()
         # What a run or job that was stopped mid-write left on the volume.
-        self.store.sweep_orphans()
+        self.state.store.sweep_orphans()
         # As read, to tell what an operator's command saves while this run is going.
         loaded = copy.deepcopy({key: state.get(key) for key in OPERATOR_STATE_KEYS})
         last_run_iso: Optional[str] = state.get("last_run_timestamp")
@@ -472,7 +435,7 @@ class SyncManager:
         carried_day_alerts: Set[str] = set()
         if last_processed_date != today_str:
             if last_run_day == today_str:
-                self._log.info("Day rollover detected. Resetting dedup cache.")
+                self.state.log.info("Day rollover detected. Resetting dedup cache.")
                 processed_alert_ids = set()
                 prior_alert_ids = ()
                 last_processed_date = today_str
@@ -480,7 +443,7 @@ class SyncManager:
                 carried_day_alerts = set(processed_alert_ids)
         recorded_alert_ids = processed_alert_ids
         if full_resync:
-            self._log.info("Full resync: reading every item and clearing the dedup cache.")
+            self.state.log.info("Full resync: reading every item and clearing the dedup cache.")
             last_run_iso = None
             processed_alert_ids = set()
             prior_alert_ids = ()
@@ -491,12 +454,11 @@ class SyncManager:
             [env for env in drifted if isinstance(env, int)] if is_json_array(drifted) else []
         )
         if carried_drift:
-            self.ardoq.carry_drift(carried_drift)
+            self.state.ardoq.carry_drift(carried_drift)
         self._record_masking(state)
 
         self._hold_back_restoring(state)
-        self._resync_flat_for_drift = bool(carried_drift)
-        self._flat_resends = {}
+        self.flat.begin(bool(carried_drift))
         self.state.withheld_this_run = set()
         # Each source's markers as they were: _run_connectors replaces a source's
         # mapping, it never changes one in place.
@@ -512,18 +474,18 @@ class SyncManager:
 
         # Whatever is buffered for an environment being renamed back is pushed
         # now: after the last such run it would go there without its masking.
-        at_once = carried_drift or self.ardoq.renaming_back is True
+        at_once = carried_drift or self.state.ardoq.renaming_back is True
         if should_push(pending_buffers, pending_deletes, last_ardoq_push_iso, now) or (
             at_once and (any(pending_buffers.values()) or any(pending_deletes.values()))
         ):
-            self._push_pending(pending_buffers, pending_deletes)
-            self._catch_up_flat_deletes()
+            self.flat.push_pending(pending_buffers, pending_deletes)
+            self.flat.catch_up_deletes()
             if not self.state.push_failures:
                 # A failed push keeps its buffer, which the next run pushes at once.
                 last_ardoq_push_iso = now.isoformat()
-        elif carried_drift and self._flat_keep:
-            self._catch_up_flat_deletes()
-        self._resend_flat_catalogues()
+        elif carried_drift and self.flat.has_names_to_keep:
+            self.flat.catch_up_deletes()
+        self.flat.resend()
 
         marks = state.get(ORPHAN_STATE_KEY)
         self.state.orphan_marks = marks if is_json_object(marks) else {}
@@ -539,17 +501,17 @@ class SyncManager:
 
         # Before the state: it records these sources' alerts as processed, and a
         # catalog written after it could be lost with nothing to read them again.
-        uncommitted = self.lifecycle.commit_native_catalogs()
+        uncommitted = self.state.lifecycle.commit_native_catalogs()
         if uncommitted:
-            for connector in self.connectors:
+            for connector in self.state.connectors:
                 if connector.supports_native_delta:
                     self.state.record_read_failure(connector.source_name)
-            self._log.error(
+            self.state.log.error(
                 "The catalog of %s could not be written; its alerts are read again on the "
                 "next run.",
                 sanitize_for_log(", ".join(sorted(uncommitted))),
             )
-            self._audit.log(
+            self.state.audit.log(
                 "run.native_catalog.failure", run_id=self.state.run_id, catalogs=sorted(uncommitted)
             )
             if not full_resync:
@@ -559,7 +521,7 @@ class SyncManager:
             recorded_alert_ids = processed_alert_ids
         # A failed full resync keeps the cache it cleared, as if it never ran.
         state.update(
-            self._native_delta_state(
+            self.flat.alert_window(
                 now,
                 last_processed_date,
                 recorded_alert_ids,
@@ -569,7 +531,7 @@ class SyncManager:
         )
         discovery_failures = self.state.discovery_failures
         unpushed = self._roll_back_unpushed_trees(stale_items, prior_stale)
-        has_tripped = bool(self.lifecycle.tripped_sources)
+        has_tripped = bool(self.state.lifecycle.tripped_sources)
         full_run = (
             self._source_filter is None
             and not self.state.push_failures
@@ -581,7 +543,7 @@ class SyncManager:
         )
         if MASKING_STATE_KEY in state:
             # An environment that was being renamed back is done after a whole run.
-            state[MASKING_STATE_KEY] = self.ardoq.settled_masking_states(full_run)
+            state[MASKING_STATE_KEY] = self.state.ardoq.settled_masking_states(full_run)
         self._keep_departed_names(full_run and not self.state.withheld_this_run)
         state.update(
             {
@@ -594,14 +556,14 @@ class SyncManager:
                 NAMES_HIDDEN_STATE_KEY: self.state.names_hidden,
                 UNREAD_STATE_KEY: self.state.unread_kinds,
                 LIFECYCLE_WITHHELD_KEY: self._lifecycle_withheld(state, now),
-                DRIFTED_ENVIRONMENTS_KEY: self.ardoq.drifted_environments(full_run=full_run),
+                DRIFTED_ENVIRONMENTS_KEY: self.state.ardoq.drifted_environments(full_run=full_run),
             }
         )
         self._keep_tree_copies(state)
         self._save_state(state, loaded)
         # Only now: the saved state holds every change these catalogs would hide. One
         # that cannot be written is logged there, and its next diff finds its changes.
-        self.lifecycle.commit_catalogs(exclude=unpushed)
+        self.state.lifecycle.commit_catalogs(exclude=unpushed)
         self.handoff.publish_to_unity_catalog(stale_items, pending_buffers, pending_deletes, now)
         self.handoff.publish_canonical()
         self.handoff.record_data_quality_evidence()
@@ -617,7 +579,7 @@ class SyncManager:
                 self.state.failed_sources | self.state.failed_trees | discovery_failures
             )
         problem = run_problem(
-            [c.source_name for c in self.connectors] + sorted(discovery_failures),
+            [c.source_name for c in self.state.connectors] + sorted(discovery_failures),
             failed,
             self.state.push_failures,
             self._source_filter is not None,
@@ -627,16 +589,16 @@ class SyncManager:
             # good work is kept; run() audits run.failure and the job fails.
             raise APIError(problem)
         # A run that finishes can still have lost sources; monitoring reads this field.
-        self._audit.log(
+        self.state.audit.log(
             "run.complete",
             run_id=self.state.run_id,
-            connectors=len(self.connectors),
+            connectors=len(self.state.connectors),
             failed_sources=",".join(failed) or "none",
         )
         if failed:
-            self._log.warning("Sync complete; %s did not finish.", ", ".join(failed))
+            self.state.log.warning("Sync complete; %s did not finish.", ", ".join(failed))
             return
-        self._log.info("Sync complete.")
+        self.state.log.info("Sync complete.")
 
     def _record_masking(self, state: Dict[str, Any]) -> None:
         """Keeps, with the sync state, the state each Ardoq environment that may be
@@ -645,15 +607,15 @@ class SyncManager:
         deployment that never masked keeps nothing. Before that, the run is
         refused where the deployment's masking settings do not agree."""
         check_masking_agreement(
-            self._flags,
+            self.state.flags,
             self.state.settings,
             self._shared_warehouse,
             formerly_masked=bool(state.get(MASKING_STATE_KEY)),
         )
-        states = self.ardoq.masking_states(state.get(MASKING_STATE_KEY))
+        states = self.state.ardoq.masking_states(state.get(MASKING_STATE_KEY))
         if states or MASKING_STATE_KEY in state:
             state[MASKING_STATE_KEY] = states
-        self.ardoq.open_departed_names(self.store, state, self.state.run_id)
+        self.state.ardoq.open_departed_names(self.state.store, state, self.state.run_id)
 
     def _keep_departed_names(self, whole_run: bool = False) -> None:
         """Has the record of the names of the masked trees (ADR 0061) kept in
@@ -663,9 +625,9 @@ class SyncManager:
         record that cannot be written is logged: the names are in the store
         already, and the next whole run dates them again."""
         try:
-            self.ardoq.keep_departed_names(whole_run)
+            self.state.ardoq.keep_departed_names(whole_run)
         except MaskingRecordError as e:
-            self._log.error(
+            self.state.log.error(
                 "Could not keep the record of the names of the masked trees: %s",
                 sanitize_for_log(e),
             )
@@ -676,18 +638,20 @@ class SyncManager:
         records with a backup that is partly applied. They count as failed."""
         marks = state.get(RESTORES_STATE_KEY)
         restoring: Set[str] = set(marks) if is_json_object(marks) else set()
-        held = [c for c in self.connectors if c.get_ardoq_workspace_id() in restoring]
+        held = [c for c in self.state.connectors if c.get_ardoq_workspace_id() in restoring]
         if not held:
             return
         names = sorted(c.source_name for c in held)
-        self._log.error(
+        self.state.log.error(
             "A restore of the workspace of %s has not finished; run it again, or reset "
             "the sync state. They are left out of this run.",
             ", ".join(names),
         )
-        self._audit.log("run.restore_pending", run_id=self.state.run_id, sources=",".join(names))
+        self.state.audit.log(
+            "run.restore_pending", run_id=self.state.run_id, sources=",".join(names)
+        )
         self.state.excluded = self.state.excluded + held
-        self.connectors = [c for c in self.connectors if c not in held]
+        self.state.connectors = [c for c in self.state.connectors if c not in held]
         with self.state.results_lock:
             self.state.discovery_failures = self.state.discovery_failures | set(names)
 
@@ -721,10 +685,10 @@ class SyncManager:
         nothing withheld any more; one that did not run keeps what it had."""
         stored = state.get(LIFECYCLE_WITHHELD_KEY)
         withheld: Dict[str, Any] = dict(stored) if is_json_object(stored) else {}
-        held = self.lifecycle.withheld_items
+        held = self.state.lifecycle.withheld_items
         with self.state.results_lock:
             failed = set(self.state.failed_sources)
-        for connector in self.connectors:
+        for connector in self.state.connectors:
             source = connector.source_name
             if source in held:
                 withheld[source] = {
@@ -748,22 +712,24 @@ class SyncManager:
         """Saves the run's state, joined with what an operator's command saved since
         the run read it (``merge_operator_state``)."""
         try:
-            on_disk = self.store.load_state()
+            on_disk = self.state.store.load_state()
         except IntegrationError as e:
             # The save below replaces the file; what it held cannot be joined.
-            self._log.error(
+            self.state.log.error(
                 "Could not re-read the sync state before saving it: %s", sanitize_for_log(e)
             )
             on_disk = None
         if is_json_object(on_disk):
             joined = merge_operator_state(state, loaded, on_disk)
             if joined:
-                self._log.warning(
+                self.state.log.warning(
                     "The sync state changed while this run was going; kept its changes to %s.",
                     ", ".join(joined),
                 )
-                self._audit.log("state.merged", run_id=self.state.run_id, keys=",".join(joined))
-        self.store.save_state(state)
+                self.state.audit.log(
+                    "state.merged", run_id=self.state.run_id, keys=",".join(joined)
+                )
+        self.state.store.save_state(state)
 
     def _release_run_data(self) -> None:
         """Drops the estates this run read, once everything that takes them has, so
@@ -774,13 +740,11 @@ class SyncManager:
             held, self.state.canonical_records = self.state.canonical_records, {}
         for records in (*extracted_held.values(), *held.values()):
             release(records)
-        discard = getattr(self.lifecycle, "discard_staged_catalogs", None)
-        if callable(discard):
-            discard()
+        self.state.lifecycle.discard_staged_catalogs()
         self.state.canonical_exposures = {}
         self._release_trees()
-        release_finops(self.connectors)
-        for connector in self.connectors:
+        release_finops(self.state.connectors)
+        for connector in self.state.connectors:
             connector.release_run_data()
 
     def _release_trees(self) -> None:
@@ -790,44 +754,6 @@ class SyncManager:
         self.state.threat_unread = {}
         self.state.runtime_index = RuntimeResourceIndex()
         self.state.runtime_bindings = None
-
-    def _native_delta_state(
-        self,
-        now: datetime,
-        last_processed_date: Optional[str],
-        processed_alert_ids: Set[str],
-        prior_alert_ids: Tuple[str, ...] = (),
-        carried_day_alerts: Optional[Set[str]] = None,
-    ) -> Dict[str, Any]:
-        """What this run may record about the alert window of the native-delta sources.
-
-        They read their changes since ``last_run_timestamp``. A run in which none of
-        them ran (left out by a source filter, or switched off) records nothing, so
-        the window and the dedup cache stay where they were. A run in which one
-        failed, or left alerts unread, records only the dedup cache: what was
-        processed stays processed, and the window stays put so the rest is read
-        again.
-        """
-        ran = {c.source_name for c in self.connectors if c.supports_native_delta}
-        if not ran or any(c.supports_native_delta for c in self.state.excluded):
-            return {}
-        with self.state.results_lock:
-            unfinished = ran & (self.state.failed_sources | self.state.delta_incomplete)
-        effective_ids = set(processed_alert_ids)
-        effective_prior = prior_alert_ids
-        effective_date = last_processed_date
-        if not unfinished and carried_day_alerts:
-            effective_ids -= carried_day_alerts
-            effective_prior = tuple(a for a in prior_alert_ids if a not in carried_day_alerts)
-            effective_date = now.strftime("%Y-%m-%d")
-        return alert_window(
-            now,
-            effective_date,
-            effective_ids,
-            unfinished,
-            self._log,
-            prior_alert_ids=effective_prior,
-        )
 
     def _run_connectors(
         self,
@@ -839,11 +765,11 @@ class SyncManager:
         pending_deletes: Dict[str, List[Any]],
     ) -> None:
         """Runs every connector concurrently and merges their results into the buffers."""
-        if not self.connectors:
-            self._log.warning("No connectors are enabled - nothing to extract.")
+        if not self.state.connectors:
+            self.state.log.warning("No connectors are enabled - nothing to extract.")
             return
         # Bounded: each source's estate is in memory while it is read and pushed.
-        workers = max(1, min(MAX_PARALLEL_SOURCES, len(self.connectors)))
+        workers = max(1, min(MAX_PARALLEL_SOURCES, len(self.state.connectors)))
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
             future_to_connector = {
                 executor.submit(
@@ -855,7 +781,7 @@ class SyncManager:
                     # A copy: this thread replaces entries while the workers read.
                     dict(stale_items),
                 ): connector
-                for connector in self.connectors
+                for connector in self.state.connectors
             }
 
             # Results are merged on this thread only, so the shared buffers need no lock.
@@ -865,7 +791,7 @@ class SyncManager:
                     updates, deletes, new_stale = future.result()
                 except Exception as e:
                     self.state.record_read_failure(connector.source_name)
-                    self._log.error(
+                    self.state.log.error(
                         "Connector %s failed: %s",
                         connector.source_name,
                         sanitize_for_log(e),
@@ -880,180 +806,10 @@ class SyncManager:
                     # handling; flat components would duplicate them, unowned.
                     stale_items[source_name] = new_stale
                     continue
-                effective_updates = updates
-                if self._resync_flat_for_drift:
-                    whole = self._whole_flat_catalog(connector, new_stale)
-                    effective_updates = merge_pending(whole, updates)
-                    self._flat_keep[source_name] = self._names_to_keep(source_name, whole, deletes)
-                if self.ardoq.flat_resend_due(source_name) is True:
-                    # Sent this run to the environments whose masking changed
-                    # alone; until one of them takes it, it stays due there.
-                    # The items still in their grace period go too: they are
-                    # held there under the names the state before gave them.
-                    # Those are for the environments that hold them alone: one
-                    # that never did is not given an item about to be deleted.
-                    self._flat_resends[source_name] = (
-                        self._whole_flat_catalog(connector, new_stale, in_grace=deletes),
-                        set(new_stale),
-                    )
-                if effective_updates:
-                    pending_buffers[source_name] = merge_pending(
-                        pending_buffers.get(source_name, []), effective_updates
-                    )
-                if deletes:
-                    pending_deletes[source_name] = merge_pending(
-                        pending_deletes.get(source_name, []), deletes
-                    )
+                self.flat.merge(
+                    connector, (updates, deletes, new_stale), pending_buffers, pending_deletes
+                )
                 stale_items[source_name] = new_stale
-
-    def _names_to_keep(
-        self, source_name: str, active: Sequence[Any], deletes: Sequence[Any]
-    ) -> Set[str]:
-        """The names of the flat components ``source_name`` should have in Ardoq: its
-        active items and the stored ones still in their grace period, without those
-        this run deletes."""
-        stored = self._stored_flat_catalog(source_name)
-        names = {resolve_name(item) for item in (*active, *stored) if is_json_object(item)}
-        gone = {resolve_name(item) for item in deletes if is_json_object(item)}
-        return {name for name in names - gone if name}
-
-    def _stored_flat_catalog(self, source_name: str) -> Iterable[Any]:
-        """The catalogue a flat source keeps between runs, as this run left it
-        where it staged one."""
-        catalog_key = ENTRIO_CATALOG if not self._has_own_catalog(source_name) else source_name
-        has_staged = getattr(self.lifecycle, "has_staged_catalog", None)
-        prefer_staged = bool(callable(has_staged) and has_staged(catalog_key))
-        if type(self.store) is DatabricksStore and hasattr(self.store, "_batches"):
-            return self.store.stream_latest_catalog(catalog_key, prefer_staged=prefer_staged)
-        return self.store.stream_catalog(catalog_key)
-
-    def _has_own_catalog(self, source_name: str) -> bool:
-        connector = self.handoff.connector_for(source_name)
-        return connector is None or not connector.supports_native_delta
-
-    def _catch_up_flat_deletes(self) -> None:
-        """On environments that drifted, removes the flat components their sources
-        no longer have: the deletes pushed while those environments were out."""
-        for source_name, keep in sorted(self._flat_keep.items()):
-            connector = self.handoff.connector_for(source_name)
-            if connector is None or source_name in self.state.push_failures:
-                continue
-            self.ardoq.reconcile_carried_flat_items(
-                connector.get_ardoq_workspace_id(), keep, source_name
-            )
-
-    def _resend_flat_catalogues(self) -> None:
-        """Sends the whole catalogue of each flat source a change of masking made
-        due to the environments whose state changed, and to no other: the
-        names its unchanged items have there are those of the state before. A
-        source whose catalogue one of them did not take is sent it again by
-        the next run; where that was the primary environment, the source's
-        push failed this run."""
-        for source_name, (items, stale) in sorted(self._flat_resends.items()):
-            connector = self.handoff.connector_for(source_name)
-            if connector is None:
-                continue
-            workspace = connector.get_ardoq_workspace_id()
-            in_grace: List[Any] = []
-            active: List[Any] = []
-            for item in items:
-                kept_only = is_json_object(item) and str(catalog_item_id(item) or "") in stale
-                (in_grace if kept_only else active).append(item)
-            configured = self.state.configured
-            operations = upsert_operations(active, workspace, source_name, configured)
-            kept = upsert_operations(in_grace, workspace, source_name, configured)
-            try:
-                self.ardoq.resend_flat_catalogue(source_name, operations, workspace, kept)
-            except Exception as e:
-                self.state.record_push_failure([source_name])
-                self._log.error(
-                    "Sending the whole %s catalogue again after a change of masking failed; "
-                    "it is sent again next run: %s",
-                    sanitize_for_log(source_name, 64),
-                    sanitize_for_log(e),
-                )
-        self._flat_resends = {}
-
-    def _whole_flat_catalog(
-        self,
-        connector: SourceConnector,
-        stale_markers: Mapping[str, Any],
-        in_grace: Optional[Sequence[Any]] = None,
-    ) -> List[Any]:
-        """Every active item of a flat source, to send again to an environment that
-        drifted: what the source returned this run, or, for a native-delta source
-        whose read holds only what changed, its stored catalogue without the items
-        marked stale. Given this run's deletes as ``in_grace``, the stored items
-        still in their grace period too, for an environment whose masking changed:
-        it holds them under the names the state before gave them. The ones this
-        run deletes are not among them."""
-        source_name = connector.source_name
-        with self.state.results_lock:
-            records = self.state.extracted_records.get(source_name)
-        if in_grace is not None:
-            return self._catalog_in_grace(connector, records, stale_markers, in_grace)
-        if records is not None:
-            return list(records)
-        if not connector.supports_native_delta:
-            return []
-        if type(self.store) is DatabricksStore and hasattr(self.store, "_batches"):
-            has_staged = getattr(self.lifecycle, "has_staged_catalog", None)
-            prefer_staged = bool(callable(has_staged) and has_staged(ENTRIO_CATALOG))
-            stale_ids = set(stale_markers)
-            return [
-                item
-                for item in self.store.stream_latest_catalog(
-                    ENTRIO_CATALOG, prefer_staged=prefer_staged
-                )
-                if not (is_json_object(item) and str(item.get("entrioID") or "") in stale_ids)
-            ]
-        return self.handoff.native_catalog(stale_markers)
-
-    def _catalog_in_grace(
-        self,
-        connector: SourceConnector,
-        records: Optional[Collection[Any]],
-        stale_markers: Mapping[str, Any],
-        deletes: Sequence[Any],
-    ) -> List[Any]:
-        """The items of a flat source this run read and the stored ones marked
-        stale and still kept, without this run's deletes. A native-delta source's
-        stored catalogue holds both."""
-        gone = {resolve_name(item) for item in deletes if is_json_object(item)}
-        if records is not None:
-            stale = set(stale_markers)
-            kept = [
-                item
-                for item in self._stored_flat_catalog(connector.source_name)
-                if is_json_object(item) and str(catalog_item_id(item) or "") in stale
-            ]
-            items = merge_pending(kept, list(records))
-        elif connector.supports_native_delta:
-            items = list(self._stored_flat_catalog(connector.source_name))
-        else:
-            return []
-        return [item for item in items if not (is_json_object(item) and resolve_name(item) in gone)]
-
-    def _push_pending(
-        self, pending_buffers: Dict[str, List[Any]], pending_deletes: Dict[str, List[Any]]
-    ) -> None:
-        """Flushes the buffered upserts and deletes to Ardoq, per source workspace;
-        a source whose push failed keeps its buffer and fails the run."""
-        self.state.record_push_failure(
-            push_pending(
-                self.ardoq,
-                pending_buffers,
-                pending_deletes,
-                lambda source: (
-                    self.handoff.connector_for(source)
-                    if self.handoff.flat_catalog(source)
-                    else None
-                ),
-                lambda source: self.handoff.connector_for(source) is not None,
-                self._log,
-                self.state.configured,
-            )
-        )
 
     def _process_connector(
         self,
@@ -1065,71 +821,26 @@ class SyncManager:
     ) -> ConnectorResult:
         """Extracts one connector's data. Runs on a worker thread."""
         source_name = connector.source_name
-        self._log.info("Processing connector %s", source_name)
+        self.state.log.info("Processing connector %s", source_name)
 
         if connector.supports_native_delta:
-            delta = native_delta_source(connector)
-            if delta is not None:
-                reader = EntrioAlertReader(
-                    self.store, self._alert_lock, self._log, lifecycle=self.lifecycle
-                )
-                updates, unread = reader.read(
-                    source_name,
-                    delta,
-                    now,
-                    last_run_iso,
-                    processed_alert_ids,
-                    stale_items=stale_items,
-                )
-                if unread:
-                    with self.state.results_lock:
-                        self.state.delta_incomplete.add(source_name)
-                    self._log.error(
-                        "[%s] %d changed company(ies) could not be read; their alerts are read "
-                        "again on the next run.",
-                        source_name,
-                        unread,
-                    )
-                self._record_extracted(source_name, len(updates))
-                if (
-                    type(self.lifecycle) is LifecycleOrchestrator
-                    and reader.last_catalog is not None
-                ):
-                    if self.state.canonical is not None and not unread:
-                        stale_ids = set(reader.last_stale_markers)
-                        self.handoff.keep_canonical(
-                            source_name,
-                            [
-                                item
-                                for item in reader.last_catalog
-                                if not (
-                                    is_json_object(item)
-                                    and str(item.get("entrioID") or "") in stale_ids
-                                )
-                            ],
-                        )
-                else:
-                    self.handoff.capture_native_catalog(source_name, reader.last_stale_markers)
-                return updates, reader.last_deleted, reader.last_stale_markers
-            self._log.error(
-                "%s declares native delta support but does not implement the "
-                "native-delta interface - falling back to full fetch and local diff.",
-                source_name,
+            read = self.flat.read_native_delta(
+                connector, now, last_run_iso, processed_alert_ids, stale_items
             )
+            if read is not None:
+                return read
 
         current_data = connector.fetch_data()
         # Now, not when its tree is built: every other source is read in between.
         spill_finops(connector)
-        self.store.write_source_raw(source_name, current_data)
-        self._record_extracted(source_name, len(current_data))
-        diff = self.lifecycle.process_catalog_diff(source_name, current_data, stale_items, now)
+        self.state.store.write_source_raw(source_name, current_data)
+        self.state.record_extracted(source_name, len(current_data))
+        diff = self.state.lifecycle.process_catalog_diff(
+            source_name, current_data, stale_items, now
+        )
         kept: Collection[Dict[str, Any]] = (
             spilled(current_data, f"{source_name} extracted", redact=False) if current_data else []
         )
         with self.state.results_lock:
             self.state.extracted_records[source_name] = kept
         return diff
-
-    def _record_extracted(self, source_name: str, count: int) -> None:
-        with self.state.results_lock:
-            self.state.extracted[source_name] = count

@@ -27,7 +27,7 @@ from ardoq_sync.security_findings.model import (
     stamp_score,
 )
 from ardoq_sync.security_findings.readers import FindingsNotEnabled, FindingsUnavailable
-from ardoq_sync.utils.feature_flags import FF_FEATURE_CLOUD_SECURITY_FINDINGS
+from ardoq_sync.utils.flag_keys import FF_FEATURE_CLOUD_SECURITY_FINDINGS
 from ardoq_sync.utils.security import sanitize_for_log
 
 Read = Callable[[ProviderMapping], Sequence[object]]

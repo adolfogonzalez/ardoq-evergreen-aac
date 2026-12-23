@@ -16,7 +16,7 @@ from ardoq_sync.default_registries import (
     DEFAULT_TYPE_REGISTRY,
     RENAMED_TYPE_KEYS,
 )
-from ardoq_sync.utils.registry_validator import (
+from ardoq_sync.registry_validator import (
     MATCH_REGISTRY,
     SURVIVORSHIP_REGISTRY,
     RegistryValidationError,

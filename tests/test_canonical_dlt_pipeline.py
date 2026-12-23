@@ -43,8 +43,8 @@ from ardoq_sync.canonical.survivorship import (
     survivorship_tables,
 )
 from ardoq_sync.registries import RegistryManager
+from ardoq_sync.registry_validator import RegistryValidationError
 from ardoq_sync.utils.exceptions import ConfigurationError, ValidationError
-from ardoq_sync.utils.registry_validator import RegistryValidationError
 
 DEFAULTS = RegistryManager.DEFAULT_CANONICAL_SURVIVORSHIP_REGISTRY
 SNAPSHOT = "canonical_entity_survivorship"

@@ -15,7 +15,7 @@ from _testsupport import ConfigSandbox, FakeFlags
 from ardoq_sync.connectors import gcp, gcp_tags
 from ardoq_sync.connectors.gcp import SEARCH_READ_MASK, TAGS_RECORD, GCPConnector
 from ardoq_sync.models import ResourceNode
-from ardoq_sync.utils.feature_flags import FF_FEATURE_GCP_RESOURCE_MANAGER_TAGS
+from ardoq_sync.utils.flag_keys import FF_FEATURE_GCP_RESOURCE_MANAGER_TAGS
 
 PROJECT = "my-project"
 KEY = f"{PROJECT}/dog-tag"

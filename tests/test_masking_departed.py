@@ -29,6 +29,7 @@ from test_masked_client import (
 )
 from test_masked_runs import ACE
 
+from ardoq_sync.catalog_identity import GC_STALE_DAYS_LIMIT
 from ardoq_sync.config import Config
 from ardoq_sync.masking import departed
 from ardoq_sync.masking.departed import (
@@ -51,10 +52,9 @@ from ardoq_sync.masking.pseudonyms import Pseudonymizer
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.sync import masked_departed
 from ardoq_sync.sync.client import ArdoqClient
-from ardoq_sync.sync.lifecycle import GC_STALE_DAYS_LIMIT
 from ardoq_sync.sync.masked_client import MaskedEnvironmentClient
 from ardoq_sync.utils.exceptions import APIError, IntegrationError
-from ardoq_sync.utils.feature_flags import FF_FEATURE_ENVIRONMENT_MASKING_UNMASK_DEV
+from ardoq_sync.utils.flag_keys import FF_FEATURE_ENVIRONMENT_MASKING_UNMASK_DEV
 
 MASKER = Pseudonymizer(bytes.fromhex(KEY))
 OTHER_KEY = Pseudonymizer(bytes.fromhex("22" * 32))
@@ -1669,19 +1669,19 @@ class TestTheRecordThroughWholeRuns(Runs):
             TreeStub(self.others, name="AWS", workspace="ws2"),
         ]
         mgr = bare_manager(connectors, FakeFlags(**flags))
-        mgr.ardoq = self.multi(flags)
+        mgr.state.ardoq = self.multi(flags)
         names: Dict[str, Any] = self.state.pop(DEPARTED_STATE_KEY, {})
-        as_mock(mgr.store.load_state).return_value = copy.deepcopy(self.state)
-        as_mock(mgr.store.load_masking_names).return_value = copy.deepcopy(names)
+        as_mock(mgr.state.store.load_state).return_value = copy.deepcopy(self.state)
+        as_mock(mgr.state.store.load_masking_names).return_value = copy.deepcopy(names)
 
         def save(record: Dict[str, Any]) -> None:
             names.clear()
             names.update(json.loads(json.dumps(record)))
 
-        as_mock(mgr.store.save_masking_names).side_effect = save
+        as_mock(mgr.state.store.save_masking_names).side_effect = save
         start = len(self.servers[DEV].batch_requests)
         mgr.run()
-        saved: Dict[str, Any] = as_mock(mgr.store.save_state).call_args.args[0]
+        saved: Dict[str, Any] = as_mock(mgr.state.store.save_state).call_args.args[0]
         # The record is in its own store, never in the sync state.
         self.assertNotIn(DEPARTED_STATE_KEY, saved)
         self.state = {**saved, DEPARTED_STATE_KEY: names}
@@ -1750,14 +1750,14 @@ class TestKeepingTheRecordAtTheEndOfARun(unittest.TestCase):
         for whole_run in (True, False):
             mgr = bare_manager()
             mgr._keep_departed_names(whole_run)  # pyright: ignore[reportPrivateUsage]
-            as_mock(mgr.ardoq.keep_departed_names).assert_called_once_with(whole_run)
+            as_mock(mgr.state.ardoq.keep_departed_names).assert_called_once_with(whole_run)
             # It is the client that has the record written, through its saver.
-            as_mock(mgr.store.save_masking_names).assert_not_called()
-            as_mock(mgr.store.load_masking_names).assert_not_called()
+            as_mock(mgr.state.store.save_masking_names).assert_not_called()
+            as_mock(mgr.state.store.load_masking_names).assert_not_called()
 
     def test_a_record_that_cannot_be_kept_at_the_end_of_a_run_is_logged(self) -> None:
         mgr = bare_manager()
-        as_mock(mgr.ardoq.keep_departed_names).side_effect = MaskingRecordError(
+        as_mock(mgr.state.ardoq.keep_departed_names).side_effect = MaskingRecordError(
             REASON_UNSAVED, "could not be written (seeded)"
         )
         with self.assertLogs("test.SyncManager", "ERROR") as logs:
@@ -1817,20 +1817,20 @@ class TestWhichRunsOfADeploymentDateWhatLeft(Runs):
 class TestTheRecordAfterAnEnrichment(unittest.TestCase):
     def test_an_enrichment_keeps_the_record_and_drops_no_part(self) -> None:
         mgr = bare_manager()
-        mgr.intel_enricher = MagicMock(providers=["GTI"])
-        as_mock(mgr.ardoq.drifted_environments).return_value = []
+        mgr.state.intel_enricher = MagicMock(providers=["GTI"])
+        as_mock(mgr.state.ardoq.drifted_environments).return_value = []
         with (
             patch.object(mgr.trees, "push_model_trees"),
             patch.object(mgr.handoff, "publish_canonical"),
         ):
             mgr.enrich_model_trees()
-        saved = as_mock(mgr.store.save_state).call_args.args[0]
+        saved = as_mock(mgr.state.store.save_state).call_args.args[0]
         self.assertNotIn(DEPARTED_STATE_KEY, saved)
-        opened = as_mock(mgr.ardoq.open_departed_names).call_args.args
-        self.assertIs(opened[0], mgr.store)
+        opened = as_mock(mgr.state.ardoq.open_departed_names).call_args.args
+        self.assertIs(opened[0], mgr.state.store)
         self.assertEqual(opened[2], mgr.state.run_id)
         # It is not a whole run: nothing is dated.
-        as_mock(mgr.ardoq.keep_departed_names).assert_called_once_with(False)
+        as_mock(mgr.state.ardoq.keep_departed_names).assert_called_once_with(False)
 
 
 if __name__ == "__main__":

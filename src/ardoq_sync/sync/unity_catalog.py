@@ -18,7 +18,7 @@ import logging
 import re
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -34,8 +34,21 @@ from typing import (
     Tuple,
 )
 
+from ardoq_sync.catalog_identity import CONTENT_HASH_FIELD
 from ardoq_sync.masking.views import ViewMasking
 from ardoq_sync.models import REGION_KEYS
+from ardoq_sync.read_surface import (
+    MAX_FIELD_LENGTH,
+    MAX_PAYLOAD_BYTES,
+    READ_SURFACE_COLUMN_COMMENTS,
+    RUN_ID_TIME_FORMAT,
+    TABLE_CATALOG_ITEMS,
+    TABLE_SYNC_RUNS,
+    VIEW_CATALOG_ITEMS,
+    VIEW_SOURCES,
+    VIEW_SYNC_RUNS,
+    VOLUMES_PREFIX,
+)
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
 from ardoq_sync.store.uc_semantics import (
@@ -45,18 +58,14 @@ from ardoq_sync.store.uc_semantics import (
     evolve_table,
     semantics_for,
 )
-from ardoq_sync.sync.lifecycle import (
-    CONTENT_HASH_FIELD,
-    catalog_item_id,
-    stored_content_hash,
-)
+from ardoq_sync.sync.lifecycle import catalog_item_id, stored_content_hash
 from ardoq_sync.utils.exceptions import (
     APIError,
     IntegrationError,
     StatementRefusedError,
     ValidationError,
 )
-from ardoq_sync.utils.feature_flags import FF_FEATURE_UNITY_CATALOG_PUBLISH
+from ardoq_sync.utils.flag_keys import FF_FEATURE_UNITY_CATALOG_PUBLISH
 from ardoq_sync.utils.logging import AuditLogger
 from ardoq_sync.utils.security import redact_sensitive_fields, sanitize_for_log
 from ardoq_sync.utils.timeutils import utc_now
@@ -66,14 +75,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-TABLE_CATALOG_ITEMS = "catalog_items"
-TABLE_SYNC_RUNS = "sync_runs"
-VIEW_CATALOG_ITEMS = "v_catalog_items"
-VIEW_SOURCES = "v_sources"
-VIEW_SYNC_RUNS = "v_sync_runs"
-VOLUMES_PREFIX = "/Volumes/"
-MAX_PAYLOAD_BYTES = 65_536
-MAX_FIELD_LENGTH = 512
 ITEM_ID_DIGEST_LENGTH = 16
 
 NAME_KEYS = ("normalizedName", "name", "display_name", "displayName")
@@ -106,66 +107,6 @@ _SELECT_COLUMNS = ", ".join(
 )
 _TABLE_COMMENT = "COMMENT 'Written by ardoq-sync. Query the v_ views instead.'"
 
-# What each column of the read surface's views means: these views and the API's
-# read model (ardoq_sync.sync.read_model). One meaning per name.
-READ_SURFACE_COLUMN_COMMENTS: Mapping[str, str] = {
-    "source_id": "The source a row is about, as --sources names it, such as Azure or Entrio.",
-    "item_id": "The item ID within its source.",
-    "name": "The name the source gives the item.",
-    "item_type": "The type the source gives the item.",
-    "region": "The region or location the source reports for the item.",
-    "content_hash": "Digest of the item content; it changes when the item changes.",
-    "stale": "True when the source no longer returns the item; it is deleted after 7 days.",
-    "stale_since": "When the item went missing from its source; empty while it is present.",
-    "last_published_at": "When the item, or the latest of the source, was last published.",
-    "item_count": "Items the source holds that are not stale.",
-    "stale_count": "Items the source no longer returns, within their 7 days.",
-    "ardoq_pending": "Items still waiting to reach Ardoq after the latest run.",
-    "run_id": "The sync run, named after its UTC start time, yyyyMMddTHHmmssZ.",
-    "started_at": "When the run started.",
-    "published_at": "When the run was published to Unity Catalog.",
-    "source_count": "Sources the run published.",
-    "workspace_key": "The Ardoq workspace the backup is of, by its workspace key.",
-    "backup_id": "The backup, by its file name.",
-    "kind": "full or delta; a delta records changes since the full backup it builds on.",
-    "created_at": "When the backup or the evidence was created.",
-    "base_backup_id": "For a delta, the full backup it builds on.",
-    "component_count": "Components in the backup.",
-    "reference_count": "References in the backup.",
-    "evidence_id": "The evidence envelope, by its file name.",
-    "category": (
-        "What the evidence records: threat_intel, threat_intel_partial, architecture_policy "
-        "or architecture_drift, among others."
-    ),
-    "source": "The source the evidence is about.",
-    "sha256": "SHA-256 digest of the evidence content.",
-    "signed": (
-        "True when the envelope carries an HMAC-SHA256 signature that verified with the "
-        "platform signing key when it was published."
-    ),
-    "content": "The whole signed evidence envelope as JSON; the v_evidence_ views type it.",
-    "masked_sha256": (
-        "SHA-256 digest of masked_content; the word unmaskable where an envelope published "
-        "before the read model was masked could not be read."
-    ),
-    "masked_content": (
-        "The envelope with its content masked and its digest taken over that, which a "
-        "reader of a masked read model is served as content; empty where it is not masked."
-    ),
-    "request_id": "The API request that started the run, if any.",
-    "extracted": "Items the source returned in the run.",
-    "upserts": "Items created or changed in the run.",
-    "deletes": "Items deleted in the run.",
-    "breaker_tripped": "True when the deletion breaker held back deletions in the run.",
-    "env_id": "Ardoq environment priority: 4 PROD, 3 UAT, 2 QA, 1 DEV.",
-    "label": "Ardoq environment label: PROD, UAT, QA or DEV.",
-    "role": "primary for the authoritative environment, else secondary.",
-    "host": "The Ardoq host of the environment.",
-    "drift_status": (
-        "in_sync, drifted (a secondary that failed every retry) or unknown (not pushed)."
-    ),
-    "last_push_at": "When the environment was last pushed successfully.",
-}
 CATALOG_VIEW_SEMANTICS: Mapping[str, Semantics] = {
     VIEW_CATALOG_ITEMS: semantics_for(
         "Every item each source returned, with whether it has gone missing.",
@@ -273,20 +214,8 @@ def _batch_record_sync_runs(count: int) -> str:
     )
 
 
-RUN_ID_TIME_FORMAT = "%Y%m%dT%H%M%SZ"
-
-
 def new_run_id(started_at: datetime) -> str:
     return f"{started_at:{RUN_ID_TIME_FORMAT}}-{uuid.uuid4().hex[:8]}"
-
-
-def run_started_at(run_id: str) -> Optional[datetime]:
-    """The UTC start a run ID begins with, or None for an ID in another form."""
-    try:
-        started = datetime.strptime(run_id.split("-", 1)[0], RUN_ID_TIME_FORMAT)
-    except ValueError:
-        return None
-    return started.replace(tzinfo=timezone.utc)
 
 
 def _first_text(item: Mapping[str, Any], keys: Sequence[str]) -> Optional[str]:

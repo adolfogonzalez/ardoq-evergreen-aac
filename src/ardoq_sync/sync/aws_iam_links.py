@@ -50,7 +50,7 @@ from ardoq_sync.sync.link_reconciler import (
 )
 from ardoq_sync.sync.link_sets import CrossWorkspaceLink
 from ardoq_sync.utils.dog_tag import DOG_TAG_APM_FIELD
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_AWS_IAM
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_AWS_IAM
 from ardoq_sync.utils.json_types import is_json_array
 
 AWS_IAM_SOURCE = SOURCE

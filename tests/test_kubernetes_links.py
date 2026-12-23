@@ -90,7 +90,7 @@ from ardoq_sync.sync.link_sets import LinkSet
 from ardoq_sync.sync.mapper import ArdoqModelMapper
 from ardoq_sync.sync.runtime_resources import RuntimeResourceIndex
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_DATA_ARCHITECTURE,
     FF_FEATURE_GKE_CLUSTER_CONTENTS_EXCLUDED,
     FF_FEATURE_KUBERNETES_CLOUD_LINKS,
@@ -1832,7 +1832,7 @@ class TestRunOrder(ConfigSandbox):
     def test_the_cluster_says_what_the_provider_s_tree_holds(self) -> None:
         Config.KUBERNETES_CLOUD_REFERENCE_TYPE = 16
         mgr, node = self._run(ON)
-        pushed = [call.args[1] for call in as_mock(mgr.ardoq.push_model_tree).call_args_list]
+        pushed = [call.args[1] for call in as_mock(mgr.state.ardoq.push_model_tree).call_args_list]
         self.assertEqual(pushed, ["ws-gcp", "ws-k8s"])
         self.assertEqual(own_fields(node)["cloud_link_status"], LINKED)
         self.assertEqual(own_fields(node)["cloud_cluster_name"], "pay")
@@ -1845,7 +1845,7 @@ class TestRunOrder(ConfigSandbox):
 
     def test_with_the_flag_off_nothing_is_said(self) -> None:
         mgr, node = self._run({})
-        self.assertEqual(as_mock(mgr.ardoq.push_model_tree).call_count, 2)
+        self.assertEqual(as_mock(mgr.state.ardoq.push_model_tree).call_count, 2)
         self.assertNotIn("cloud_link_status", own_fields(node))
 
 

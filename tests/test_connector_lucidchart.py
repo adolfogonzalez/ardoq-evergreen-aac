@@ -35,7 +35,7 @@ from ardoq_sync.connectors.lucidchart import (
 from ardoq_sync.models import ResourceNode, qualify_duplicate_names
 from ardoq_sync.utils import security
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_LUCIDCHART
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_LUCIDCHART
 from ardoq_sync.utils.security import REDACTED, PerThreadSession, PostRetry
 
 BASE = "https://api.lucid.co"

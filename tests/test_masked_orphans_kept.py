@@ -25,11 +25,11 @@ from test_masked_client import (
     fleet,
 )
 
+from ardoq_sync.catalog_identity import GC_STALE_DAYS_LIMIT
 from ardoq_sync.masking.policy import MASKING_STATE_KEY
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.sync.aligner import NAMES_HIDDEN_STATE_KEY, ModelAligner, _may_hide
 from ardoq_sync.sync.client import ArdoqClient, owner_of
-from ardoq_sync.sync.lifecycle import GC_STALE_DAYS_LIMIT
 from ardoq_sync.sync.multi_client import ArdoqMultiClient, label_for
 from ardoq_sync.sync.unread_kinds import not_read_line
 from ardoq_sync.utils.exceptions import APIError

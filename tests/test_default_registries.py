@@ -67,6 +67,7 @@ from ardoq_sync.default_registries import (
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.entra_attributes import ENTRA_ATTRIBUTE_FIELDS, ENTRA_ATTRIBUTES, ENTRA_TYPE_NAMES
 from ardoq_sync.feature_manifest import FLAG_NEEDS
+from ardoq_sync.field_model import workspace_fields
 from ardoq_sync.gcp_identity_attributes import (
     GCP_IDENTITY_ATTRIBUTE_FIELDS,
     GCP_IDENTITY_ATTRIBUTES,
@@ -96,11 +97,10 @@ from ardoq_sync.openshift_attributes import (
     PLATFORM_FIELD,
 )
 from ardoq_sync.registries import RegistryManager
-from ardoq_sync.sync.field_model import workspace_fields
 from ardoq_sync.sync.gated_defaults import GATED_DEFAULTS, ardoq_settings, withheld_attributes
 from ardoq_sync.sync.mapper import RESERVED_PAYLOAD_KEYS, SURVEY_ANSWER_FIELDS, ArdoqModelMapper
 from ardoq_sync.sync.runtime_resources import PROVIDER_SOURCES
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_AWS_IAM,
     FF_CONNECTOR_ENTRA_ID,
     FF_CONNECTOR_GCP_IDENTITY,

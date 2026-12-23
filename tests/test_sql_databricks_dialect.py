@@ -45,6 +45,7 @@ from test_api_unity_catalog_data import CATALOG_COLUMNS, CATALOG_SPEC, CODEC, QU
 from test_integration_canonical_pipeline import RUNS, Platform
 
 import ardoq_sync
+from ardoq_sync import read_surface
 from ardoq_sync.api import SCOPE_INTEL, SCOPE_READ
 from ardoq_sync.api.core.querying import Filter, Op, Query, SortKey, parse_query
 from ardoq_sync.api.service.unity_catalog_data import UnityCatalogData, UnityCatalogRepository
@@ -99,9 +100,10 @@ from ardoq_sync.mcp.tools import (
     RotationSearch,
     ToolData,
 )
+from ardoq_sync.store import read_model_tables
+from ardoq_sync.store.evidence_views import EVIDENCE_VIEWS
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
 from ardoq_sync.sync import read_model, unity_catalog
-from ardoq_sync.sync.evidence_views import EVIDENCE_VIEWS
 from ardoq_sync.sync.node_quality import NodeQuality, SourceQuality
 from ardoq_sync.sync.run_records import data_quality_evidence
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
@@ -812,7 +814,7 @@ class TestCanonicalPipeline(DialectTestCase):
 class TestReadModelAndEvidence(DialectTestCase):
     def test_every_read_model_statement_parses(self) -> None:
         statements: Dict[str, str] = {}
-        for table, (_, view) in read_model.TABLES.items():
+        for table, (_, view) in read_model_tables.TABLES.items():
             quoted_table = f"`main`.`ardoq_sync`.`{table}`"
             statements[f"{table} create"] = read_model._create_table(table)
             statements[f"{table} source"] = read_model._source_query(table)
@@ -821,7 +823,7 @@ class TestReadModelAndEvidence(DialectTestCase):
         self.assert_parse(statements)
 
     def test_every_read_model_view_runs_and_selects_its_columns(self) -> None:
-        for table, (columns, view) in read_model.TABLES.items():
+        for table, (columns, view) in read_model_tables.TABLES.items():
             with self.subTest(view=view), closing(sqlite3.connect(":memory:")) as connection:
                 connection.execute(f"CREATE TABLE t ({', '.join(n for n, _ in columns)})")
                 for run in ("20261101T000000Z-1", "20261102T000000Z-2"):
@@ -836,7 +838,7 @@ class TestReadModelAndEvidence(DialectTestCase):
                 self.assertEqual(len(rows), expected)
 
     def test_the_platform_metric_view_parses(self) -> None:
-        metric = read_model.platform_sync_slo("main", "ardoq_sync")
+        metric = read_model_tables.platform_sync_slo("main", "ardoq_sync")
         self.assertEqual(metric_view_problems(metric.yaml()), [])
 
     def test_every_evidence_view_parses(self) -> None:
@@ -897,12 +899,12 @@ class TestApiQueries(DialectTestCase):
             ddl = re.sub(r"\) (COMMENT|TBLPROPERTIES|USING) .*$", ")", statement, flags=re.S)
             connection.execute(for_duckdb(ddl.replace("IDENTIFIER(:table)", f"`{flat}`")))
 
-        for table, (_, view) in read_model.TABLES.items():
+        for table, (_, view) in read_model_tables.TABLES.items():
             create(read_model._create_table(table), f"ardoq__{table}")
             body = read_model._view(table, f"`main`.`ardoq`.`{table}`")
             connection.execute(f'CREATE VIEW "ardoq__{view}" AS {for_duckdb(body)}')
-        create(unity_catalog._CREATE_CATALOG_ITEMS, f"ardoq__{unity_catalog.TABLE_CATALOG_ITEMS}")
-        create(unity_catalog._CREATE_SYNC_RUNS, f"ardoq__{unity_catalog.TABLE_SYNC_RUNS}")
+        create(unity_catalog._CREATE_CATALOG_ITEMS, f"ardoq__{read_surface.TABLE_CATALOG_ITEMS}")
+        create(unity_catalog._CREATE_SYNC_RUNS, f"ardoq__{read_surface.TABLE_SYNC_RUNS}")
         publisher = unity_catalog.UnityCatalogPublisher.__new__(unity_catalog.UnityCatalogPublisher)
         publisher.schema_name = "main.ardoq"
         for view, body in publisher._view_definitions().items():
@@ -1017,7 +1019,7 @@ def _canonical_tables() -> Dict[str, str]:
             f"{SCHEMAS.gold}__fact_entity_finops_costs": finops.CREATE_FINOPS_FACT,
             f"{SCHEMAS.gold}__fact_data_quality_dimension_scores": CREATE_DIMENSIONS_TABLE,
             f"{SCHEMAS.gold}__fact_data_quality_exceptions": CREATE_EXCEPTIONS_TABLE,
-            "ardoq_sync__evidence": read_model._create_table(read_model.TABLE_EVIDENCE),
+            "ardoq_sync__evidence": read_model._create_table(read_surface.TABLE_EVIDENCE),
         }
     )
     tables.update({f"{SCHEMAS.gold}__{r.name}": ddl for r, ddl, _ in rotation_ledger().tables()})

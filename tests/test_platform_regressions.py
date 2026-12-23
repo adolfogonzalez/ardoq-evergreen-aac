@@ -274,12 +274,12 @@ class TestLargeSubtreePhasedRestore(ConfigSandbox):
                 TreeStub([make_node(source="GCP")], name="GCP", workspace="ws-other"),
             ]
         )
-        as_mock(mgr.store.load_state).side_effect = self.store.load_state
+        as_mock(mgr.state.store.load_state).side_effect = self.store.load_state
         with self.assertLogs("test.SyncManager", "ERROR"):
             mgr.run()
-        pushed = [call.args[1] for call in as_mock(mgr.ardoq.push_model_tree).call_args_list]
+        pushed = [call.args[1] for call in as_mock(mgr.state.ardoq.push_model_tree).call_args_list]
         self.assertEqual(pushed, ["ws-other"])
-        events = {c.args[0]: c.kwargs for c in as_mock(mgr._audit.log).call_args_list}
+        events = {c.args[0]: c.kwargs for c in as_mock(mgr.state.audit.log).call_args_list}
         self.assertEqual(events["run.restore_pending"]["sources"], "AWS")
         self.assertEqual(events["run.complete"]["failed_sources"], "AWS")
 

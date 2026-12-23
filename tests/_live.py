@@ -16,7 +16,7 @@ from urllib.parse import quote
 
 import requests
 
-from ardoq_sync.store.databricks import PUBLISH_DIRNAME
+from ardoq_sync.store.catalog_files import PUBLISH_DIRNAME
 from ardoq_sync.store.sql_warehouse import AZURE_DATABRICKS_SCOPE, validate_workspace_url
 from ardoq_sync.store.stage_batches import STAGE_DIRNAME, StagedBatch
 from ardoq_sync.utils.azure_auth import TokenCredential
@@ -221,6 +221,18 @@ class LiveVolume:
 
     def remove_stage_batch(self, path: str) -> None:
         self._workspace.send("DELETE", _fs("files", path), missing_ok=True)
+
+    def begin_stage_run(self, batch_id: str) -> None:
+        """A run's files are staged together from here; kept as they are written."""
+
+    def commit_stage_run(self, batch_id: str) -> None:
+        """Nothing to publish: a file is where it is read from once written."""
+
+    def abort_stage_run(self, batch_id: str) -> None:
+        """Nothing of an interrupted run stays staged."""
+        for batch in self.list_stage_batches():
+            if batch.batch_id == batch_id:
+                self.remove_stage_batch(batch.path)
 
     def staged(self) -> List[str]:
         return [batch.path for batch in self.list_stage_batches()]

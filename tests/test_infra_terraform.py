@@ -52,11 +52,11 @@ from ardoq_sync.canonical.vmware_guest_views import (
     VIEW_MACHINES_CURRENT,
     VMWARE_GUEST_VIEWS,
 )
+from ardoq_sync.read_surface import VIEW_CATALOG_ITEMS, VIEW_SOURCES, VIEW_SYNC_RUNS
 from ardoq_sync.setting_parsers import ROTATION_BOUND_SETTINGS, RotationBounds
-from ardoq_sync.store.databricks import STAGE_DIRNAME
 from ardoq_sync.store.masking_record import TABLE_MASKING_RECORD
-from ardoq_sync.sync.read_model import SCORECARD_TABLES, TABLES
-from ardoq_sync.sync.unity_catalog import VIEW_CATALOG_ITEMS, VIEW_SOURCES, VIEW_SYNC_RUNS
+from ardoq_sync.store.read_model_tables import SCORECARD_TABLES, TABLES
+from ardoq_sync.store.stage_batches import STAGE_DIRNAME
 
 TERRAFORM = Path(__file__).resolve().parent.parent / "infra" / "terraform"
 

@@ -13,7 +13,7 @@ import shutil
 import tempfile
 import unittest
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Sequence, Set
+from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 from unittest.mock import patch
 
 from _testsupport import ConfigSandbox, FakeFlags, as_mock, every_gated_flag_on, make_node
@@ -40,6 +40,7 @@ from ardoq_sync.security_findings.readers import AwsHubs, FindingsUnavailable
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.sync.aligner import ModelAligner
 from ardoq_sync.sync.ardoq_readiness import products_switched_on
+from ardoq_sync.sync.calm_identity import Rename
 from ardoq_sync.sync.client import ArdoqClient, node_owner, owner_of
 from ardoq_sync.sync.gated_defaults import GATED_DEFAULTS, ardoq_settings
 from ardoq_sync.sync.manager import SyncManager
@@ -47,7 +48,7 @@ from ardoq_sync.sync.mapper import ArdoqModelMapper
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.sync.run_records import score_nodes
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_FEATURE_CLOUD_SECURITY_FINDINGS
+from ardoq_sync.utils.flag_keys import FF_FEATURE_CLOUD_SECURITY_FINDINGS
 
 LOG = logging.getLogger("tests.security_findings_alignment")
 ON = FakeFlags(**{FF_FEATURE_CLOUD_SECURITY_FINDINGS: True})
@@ -148,6 +149,7 @@ class Workspace:
     def __init__(self) -> None:
         self.components: Dict[str, Dict[str, Any]] = {}
         self.deletes: List[Sequence[str]] = []
+        self.marked: List[Tuple[List[str], str, Dict[str, str]]] = []
         self.fail_deletes = False
         self.down = False
 
@@ -195,8 +197,38 @@ class Workspace:
         environment: Any = self
         return ArdoqClient.delete_owned_components(environment, workspace_id, names, sources)
 
-    def rename_calm_components(self, *_: Any) -> List[Any]:
+    def rename_calm_components(
+        self,
+        workspace_id: str,
+        nodes: Sequence[ResourceNode],
+        components: Optional[Sequence[Dict[str, Any]]] = None,
+    ) -> List[Rename]:
         return []
+
+    def held_as_modelled(
+        self, workspace_id: str, nodes: Sequence[ResourceNode]
+    ) -> List[Dict[str, Any]]:
+        return self.fetch_components(workspace_id)
+
+    def stored_forms(
+        self, names: Sequence[str], workspace_id: Optional[str] = None
+    ) -> Dict[str, Set[str]]:
+        return {name: {name} for name in names}
+
+    def mark_unread_components(
+        self, workspace_id: str, names: Sequence[str], source: str, lines: Mapping[str, str]
+    ) -> int:
+        self.marked.append((list(names), source, dict(lines)))
+        return 0
+
+    def reconcile_carried_orphans(
+        self,
+        workspace_id: str,
+        keep_names: Collection[str],
+        sources: Sequence[str],
+        dependants: Sequence[str] = (),
+    ) -> None:
+        """One environment: none missed a delete."""
 
     def of_findings(self) -> Set[str]:
         return {
@@ -209,8 +241,7 @@ class Workspace:
 class TestFindingsThroughTheAligner(unittest.TestCase):
     def setUp(self) -> None:
         self.ardoq = Workspace()
-        target: Any = self.ardoq
-        self.aligner = ModelAligner(target)
+        self.aligner = ModelAligner(self.ardoq)
         self.marks: Dict[str, str] = {}
         self.day = 0
 
@@ -474,8 +505,7 @@ class TestAwsRegionsThroughTheAligner(unittest.TestCase):
 
     def setUp(self) -> None:
         self.ardoq = Workspace()
-        target: Any = self.ardoq
-        self.aligner = ModelAligner(target)
+        self.aligner = ModelAligner(self.ardoq)
         self.marks: Dict[str, str] = {}
         self.day = 0
         self.east_open = hub_finding(queue(EAST), "east-control", EAST)
@@ -665,13 +695,13 @@ class TestFindingsInTheBronzeCopy(ConfigSandbox):
 
     def _handed_over(self, nodes: List[ResourceNode]) -> List[Dict[str, Any]]:
         mgr: SyncManager = bare_manager([TreeStub(nodes, "AWS", workspace="ws-aws")])
-        as_mock(mgr.store.load_state).return_value = {}
+        as_mock(mgr.state.store.load_state).return_value = {}
         with patch("ardoq_sync.sync.manager_trees.ModelAligner") as aligner_cls:
             aligner_cls.return_value.align_workspace.return_value = {}
             aligner_cls.return_value.last_withheld = []
             aligner_cls.return_value.last_spared = []
             mgr.run()
-        name, records = as_mock(mgr.store.write_source_raw).call_args.args
+        name, records = as_mock(mgr.state.store.write_source_raw).call_args.args
         self.assertEqual(name, "AWS_tree")
         return list(records)
 
@@ -759,8 +789,8 @@ class TestFindingsAreNotScoredAsResources(unittest.TestCase):
 class TestTheRunSaysWhichFindingsItReplaces(ConfigSandbox):
     def _replaced(self, nodes: List[ResourceNode], tripped: Sequence[str] = ()) -> Any:
         mgr: SyncManager = bare_manager([TreeStub(nodes, "AWS", workspace="ws-aws")])
-        as_mock(mgr.store.load_state).return_value = {}
-        lifecycle: Any = mgr.lifecycle
+        as_mock(mgr.state.store.load_state).return_value = {}
+        lifecycle: Any = mgr.state.lifecycle
         lifecycle.tripped_sources = frozenset(tripped)
         with patch("ardoq_sync.sync.manager_trees.ModelAligner") as aligner_cls:
             aligner_cls.return_value.align_workspace.return_value = {}

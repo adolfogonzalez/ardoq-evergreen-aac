@@ -18,13 +18,13 @@ from ardoq_sync.connectors.servicenow_records import (
     date_of,
     lifecycle_dates,
     lifecycle_field,
-    record_node_id,
     take_earlier,
-    words_of,
+    upper_snake,
 )
+from ardoq_sync.servicenow_vocabulary import record_node_id
 from ardoq_sync.setting_parsers import ServiceNowHamTables, ServiceNowTables
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_FEATURE_SERVICENOW_HAM
+from ardoq_sync.utils.flag_keys import FF_FEATURE_SERVICENOW_HAM
 
 LINK_TABLE = "clm_m2m_contract_asset"
 CI_CLASSES = ("cmdb_ci_server", "cmdb_ci_linux_server")
@@ -258,7 +258,7 @@ class TestModels(ConfigSandbox):
         self.assertEqual(
             lifecycle_dates([row(lifecycle_phase="End of Life", start_date="2030-01-01")]), {}
         )
-        self.assertEqual(words_of(" In  use "), "IN_USE")
+        self.assertEqual(upper_snake(" In  use "), "IN_USE")
 
     def test_an_earlier_date_wins_and_text_that_is_no_date_is_replaced(self) -> None:
         fields: Dict[str, Any] = {"end_of_life_date": "2029-01-01", "end_of_support_date": "TBD"}

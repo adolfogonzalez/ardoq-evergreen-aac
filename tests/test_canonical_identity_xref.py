@@ -56,7 +56,8 @@ from ardoq_sync.canonical.statements import CHANGE_DATA_FEED_CHECK, CHANGE_DATA_
 from ardoq_sync.canonical.tombstone import MergeRecord, redirects
 from ardoq_sync.connectors.github import repository_node
 from ardoq_sync.registries import RegistryManager
-from ardoq_sync.store.databricks import PUBLISH_DIRNAME, DatabricksStore
+from ardoq_sync.store.catalog_files import PUBLISH_DIRNAME
+from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.utils.exceptions import APIError, ValidationError
 
 NOW = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)

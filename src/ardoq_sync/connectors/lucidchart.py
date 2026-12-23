@@ -46,10 +46,10 @@ from ardoq_sync.models import (
     ResourceNode,
 )
 from ardoq_sync.setting_parsers import DEFAULT_LUCIDCHART_BASE_URL
-from ardoq_sync.utils.bounded_lists import joined_within, words_within
+from ardoq_sync.utils.bounded_lists import joined_within
 from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_LUCIDCHART,
     FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE,
 )
@@ -63,6 +63,7 @@ from ardoq_sync.utils.security import (
     sanitize_for_log,
     validate_url,
 )
+from ardoq_sync.utils.text import LINE_CONTROLS, MARKUP, markup_as_words, words_within
 
 SOURCE_NAME = "Lucidchart"
 PRODUCT = "lucidchart"
@@ -112,8 +113,6 @@ GROUP = "group"
 # A page's item: its kind and its ID. A shape and a group may share an ID.
 ItemKey = Tuple[str, str]
 # A tag starts with a letter, "/" and a letter, or "!"; "lag < 5s -> worker" has none.
-_MARKUP = re.compile(r"</?[A-Za-z!][^<>]{0,256}>")
-_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 _KEY_NOISE = re.compile(r"[\s_\-]+")
 _C4_LEVELS = {level.value.lower(): level.value for level in C4Level}
 
@@ -145,8 +144,7 @@ def _one_line(value: str) -> str:
     """``value`` with markup stripped, entities decoded, and control characters
     and runs of whitespace collapsed. Text longer than ``MAX_RAW_TEXT_LENGTH``
     is read up to a space before it."""
-    text = html.unescape(_MARKUP.sub(" ", words_within(value, MAX_RAW_TEXT_LENGTH)))
-    return " ".join(_CONTROL.sub(" ", text).split())
+    return markup_as_words(value, MAX_RAW_TEXT_LENGTH, LINE_CONTROLS)
 
 
 def plain_text(value: object, limit: int = MAX_TEXT_LENGTH) -> str:
@@ -166,8 +164,8 @@ def name_cut_inside_a_word(value: object, limit: int) -> str:
     (``sync/cut_name_rename.py``); nothing is written with it."""
     if not isinstance(value, str):
         return ""
-    text = html.unescape(_MARKUP.sub(" ", value[:MAX_RAW_TEXT_LENGTH]))
-    return " ".join(_CONTROL.sub(" ", text).split())[:limit]
+    text = html.unescape(MARKUP.sub(" ", value[:MAX_RAW_TEXT_LENGTH]))
+    return " ".join(LINE_CONTROLS.sub(" ", text).split())[:limit]
 
 
 def item_name(kind: str, text: str, shape_class: str, item_id: str) -> str:

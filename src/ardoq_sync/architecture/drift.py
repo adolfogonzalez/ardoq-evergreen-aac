@@ -71,9 +71,10 @@ from ardoq_sync.architecture.resiliency_evidence import (
     Observation,
     observe,
 )
-from ardoq_sync.sync.unread_kinds import is_found_gone
-from ardoq_sync.utils.json_types import is_json_array, is_mapping
+from ardoq_sync.models import ResourceNode, is_found_gone
+from ardoq_sync.utils.json_types import is_json_array, is_json_object, is_mapping
 from ardoq_sync.utils.logging import AuditLogger
+from ardoq_sync.utils.resource_ids import arn_tail, gcp_alias_keys
 from ardoq_sync.utils.security import sanitize_for_log
 
 if TYPE_CHECKING:
@@ -198,13 +199,6 @@ class DriftReport:
         }
 
 
-def arn_tail(arn: str) -> str:
-    """The resource part of an ARN, as the AWS connector's identifiers name it: after
-    the last slash, or after the last colon when there is none."""
-    resource = arn.split(":", 5)[-1]
-    return resource.rsplit("/", 1)[-1] if "/" in resource else resource.rsplit(":", 1)[-1]
-
-
 def resource_key(provider: str, extra_fields: object) -> Optional[str]:
     """The key a runtime binding finds a discovered node under: the provider's ID field
     lower-cased, as ``RuntimeBinding.key`` lower-cases the declared ID. None when the
@@ -215,16 +209,24 @@ def resource_key(provider: str, extra_fields: object) -> Optional[str]:
     return resource_id.lower() if isinstance(resource_id, str) and resource_id else None
 
 
-def gcp_alias_keys(full_name: object) -> Tuple[str, ...]:
-    """The lower-cased name a Google Cloud resource is known by beside its asset
-    name: the name without its service, as infrastructure as code writes an ID.
-    ``//pubsub.googleapis.com/projects/p/topics/t`` is ``projects/p/topics/t``,
-    and the bucket ``//storage.googleapis.com/b`` is ``b``, as seen live."""
-    if not isinstance(full_name, str) or not full_name.startswith("//"):
+def resource_keys(provider: str, node: ResourceNode) -> Tuple[str, ...]:
+    """Every lower-cased ID ``node`` is known by: its provider ID first, then a VMware
+    instance UUID, an AWS ARN and its resource part, or a Google Cloud asset name
+    without its service."""
+    primary = resource_key(provider, node.extra_fields)
+    if primary is None:
         return ()
-    _, _, path = full_name[2:].partition("/")
-    path = path.strip().lower()
-    return (path,) if path else ()
+    keys = [primary]
+    fields = node.extra_fields
+    if provider == "vmware" and isinstance(fields.get("instance_uuid"), str):
+        keys.append(str(fields["instance_uuid"]).lower())
+    properties: object = fields.get("properties")
+    arn = properties.get("Arn") if is_json_object(properties) else None
+    if provider == "aws" and isinstance(arn, str) and arn.lower().startswith("arn:aws"):
+        keys += [arn.lower(), arn_tail(arn).lower()]
+    if provider == "gcp":
+        keys += gcp_alias_keys(fields.get("full_name"))
+    return tuple(dict.fromkeys(keys))
 
 
 def _alias_keys(provider: str, extra: Mapping[str, Any]) -> Tuple[str, ...]:

@@ -60,7 +60,6 @@ from ardoq_sync.connectors.azure_migrate_dependencies import (
     stamp_dependencies,
 )
 from ardoq_sync.connectors.azure_migrate_reader import AzureMigrateReader
-from ardoq_sync.connectors.entra_graph import PagedReader
 from ardoq_sync.connectors.vmware import VMwareConnector
 from ardoq_sync.default_registries import (
     DEFAULT_ATTRIBUTE_REGISTRY,
@@ -75,11 +74,12 @@ from ardoq_sync.sync.ardoq_readiness import PRODUCT_FLAGS, products_switched_on
 from ardoq_sync.sync.gated_defaults import ardoq_settings
 from ardoq_sync.sync.tree_references import owned_types
 from ardoq_sync.utils.exceptions import ConfigurationError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_VMWARE,
     FF_FEATURE_VMWARE_AZURE_MIGRATE,
     FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES,
 )
+from ardoq_sync.utils.microsoft_paging import PagedReader
 
 LOGGER = "ardoq_sync.connectors.azure_migrate_dependencies.DependencyExporter"
 VM_202 = f"vmware-vm-{UUID_202}"

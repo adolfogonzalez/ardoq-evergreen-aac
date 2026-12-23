@@ -8,7 +8,7 @@ from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode, qualify_duplicate_names
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_IRIUSRISK
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_IRIUSRISK
 from ardoq_sync.utils.json_types import EMPTY_OBJECT, is_json_array, is_json_object
 from ardoq_sync.utils.security import (
     PerThreadSession,
@@ -17,6 +17,7 @@ from ardoq_sync.utils.security import (
     quote_path_segment,
     sanitize_for_log,
 )
+from ardoq_sync.utils.text import clipped
 
 HTTP_TIMEOUT_LONG = 30
 ROOT_DEPTH = 0
@@ -89,7 +90,7 @@ class _ProjectReading(NamedTuple):
 def _bounded_name(*parts: str) -> str:
     """Ardoq upserts match on name, so names carry their component and project."""
     name = parts[0] if len(parts) == 1 else f"{parts[0]} ({', '.join(parts[1:])})"
-    return name if len(name) <= MAX_NAME_LENGTH else name[: MAX_NAME_LENGTH - 3] + "..."
+    return clipped(name, MAX_NAME_LENGTH)
 
 
 def component_template() -> ResourceNode:

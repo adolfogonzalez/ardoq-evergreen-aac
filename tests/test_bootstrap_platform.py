@@ -1330,7 +1330,10 @@ CATALOGUE_MODULES = (
     # And of what Azure Migrate's discovery says of a VMware estate (ADR 0064).
     "ardoq_sync.azure_migrate_fields",
     # The mapper's reading of a workspace context, which the judgement shares.
-    "ardoq_sync.sync.field_model",
+    "ardoq_sync.field_model",
+    # A feature behind a flag, one row each, and the flags' keys (ADR 0066).
+    "ardoq_sync.feature_manifest",
+    "ardoq_sync.utils.flag_keys",
     "ardoq_sync.utils.json_types",
     # The Kubernetes cluster fields, report and viewpoint (ADR 0052).
     "ardoq_sync.kubernetes_attributes",

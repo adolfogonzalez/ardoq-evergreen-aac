@@ -24,17 +24,19 @@ from ardoq_sync.canonical.classification import _DEPTH_SQL
 from ardoq_sync.canonical.site_rotation_moves import MOVE_NAMES
 from ardoq_sync.connectors.architecture_as_code import ArchitectureAsCodeConnector
 from ardoq_sync.main import DRIFT_EVIDENCE_CATEGORY
-from ardoq_sync.sync.evidence_views import (
+from ardoq_sync.read_surface import (
+    DRIFT_CATEGORY,
+    POLICY_CATEGORY,
+    SITE_ROTATION_CATEGORY,
+    THREAT_CATEGORIES,
+)
+from ardoq_sync.store.evidence_views import (
     _INTEL_OBJECT_FIELDS,
     DATA_QUALITY_VIEW,
-    DRIFT_CATEGORY,
     DRIFT_FINDINGS_VIEW,
     EVIDENCE_VIEWS,
-    POLICY_CATEGORY,
     POLICY_VIOLATIONS_VIEW,
-    SITE_ROTATION_CATEGORY,
     SITE_ROTATIONS_VIEW,
-    THREAT_CATEGORIES,
     THREAT_EXPOSURES_VIEW,
     EvidenceArray,
     EvidenceView,

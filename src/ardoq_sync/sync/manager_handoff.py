@@ -35,6 +35,7 @@ from ardoq_sync.sync.canonical_handoff import (
     spilled,
     staged_records,
 )
+from ardoq_sync.sync.catalog_contract import CatalogLifecycle
 from ardoq_sync.sync.entrio_enrichment import EntrioEnrichment
 from ardoq_sync.sync.lifecycle import LifecycleOrchestrator
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
@@ -119,7 +120,7 @@ class SyncRunState:
         # A threat-intelligence report's exposures as the canonical model's rows;
         # the manager supplies it, since only the manager names that model.
         self.exposure_rows = exposure_rows
-        self.lifecycle = LifecycleOrchestrator(store)
+        self.lifecycle: CatalogLifecycle = LifecycleOrchestrator(store)
         self.threat_engine = ThreatEngine(settings)
         self.connectors: List[SourceConnector] = []
         # Connectors a source filter or an unfinished restore left out of the run.
@@ -216,6 +217,12 @@ class SyncRunState:
             self.failed_sources.add(source)
             if tree:
                 self.failed_trees.add(source)
+
+    def record_extracted(self, source: str, count: int) -> None:
+        """``source`` returned ``count`` records this run. Under the lock: the
+        sources are read on worker threads."""
+        with self.results_lock:
+            self.extracted[source] = count
 
     def record_push_failure(self, sources: Iterable[str], tree: bool = False) -> None:
         """Ardoq did not take what ``sources`` pushed this run: their trees when

@@ -42,10 +42,11 @@ from ardoq_sync.canonical.dq_exceptions import (
 )
 from ardoq_sync.canonical.layout import CanonicalSchemas
 from ardoq_sync.canonical.site_rotation_views import ROTATION_ANOMALY_CODES
+from ardoq_sync.read_surface import CANONICAL_DATA_QUALITY_CATEGORY
 from ardoq_sync.setting_parsers import DEFAULT_STALE_DISCOVERY_DAYS, canonical_layout
 from ardoq_sync.settings_sources import EnvironmentSettings
+from ardoq_sync.store.evidence_views import DATA_QUALITY_VIEW
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
-from ardoq_sync.sync.evidence_views import CANONICAL_DATA_QUALITY_CATEGORY, DATA_QUALITY_VIEW
 from ardoq_sync.utils.exceptions import ConfigurationError
 
 SCHEMAS = CanonicalSchemas()

@@ -20,12 +20,13 @@ from test_connector_servicenow import (
 from test_connector_servicenow_ham import ASSET, ham_rows
 from test_connector_servicenow_ham import TABLES as HAM_TABLES
 
+from ardoq_sync import servicenow_vocabulary
 from ardoq_sync.connectors import servicenow_records as records
 from ardoq_sync.connectors.servicenow import ServiceNowConnector
 from ardoq_sync.connectors.servicenow_ham import ASSET_FIELDS, ASSET_PLACEMENT_FIELDS
-from ardoq_sync.connectors.servicenow_records import record_node_id
+from ardoq_sync.servicenow_vocabulary import record_node_id
 from ardoq_sync.setting_parsers import ServiceNowTables
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_SERVICENOW_HAM,
     FF_FEATURE_SITE_ROTATION_ATTESTATION,
 )
@@ -123,7 +124,7 @@ class TestOff(ConfigSandbox):
                 types = next(r for r in api.requests if r["table"] == "cmdb_rel_ci")
                 self.assertEqual(
                     types["sysparm_query"].split("^")[0],
-                    "type.nameIN" + ",".join(records.RELATIONSHIP_TYPES),
+                    "type.nameIN" + ",".join(servicenow_vocabulary.RELATIONSHIP_TYPES),
                 )
 
     def test_no_record_says_where_it_is_active_and_no_added_shape_binds(self) -> None:
@@ -202,7 +203,7 @@ class TestOn(ConfigSandbox):
         server = self.tree[record_node_id("c1")].extra_fields
         self.assertIn("vmware|vm-42", server["runtime_bindings"])
         for value in ("host-", "host-12a", "domain-7", "datacenter-", "resgroup-9"):
-            self.assertIsNone(records.runtime_binding(value, True), value)
+            self.assertIsNone(servicenow_vocabulary.runtime_binding(value, True), value)
 
     def test_a_rack_is_never_bound_by_its_name(self) -> None:
         self.assertNotIn("runtime_bindings", self.tree[record_node_id("k9")].extra_fields)
@@ -210,7 +211,9 @@ class TestOn(ConfigSandbox):
     def test_the_added_relationship_types_are_read_and_the_old_keep_their_meaning(self) -> None:
         types = next(r for r in self.api.requests if r["table"] == "cmdb_rel_ci")
         named = types["sysparm_query"].split("^")[0][len("type.nameIN") :].split(",")
-        self.assertEqual(named, [*records.RELATIONSHIP_TYPES, *(name for name, _ in ADDED_TYPES)])
+        self.assertEqual(
+            named, [*servicenow_vocabulary.RELATIONSHIP_TYPES, *(name for name, _ in ADDED_TYPES)]
+        )
         esx = self.tree[record_node_id("e1")].extra_fields
         self.assertEqual(
             sorted(kind for _, kind in esx["cmdb_relationships"]),

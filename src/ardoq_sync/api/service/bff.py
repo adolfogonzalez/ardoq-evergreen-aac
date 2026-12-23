@@ -29,7 +29,7 @@ from ardoq_sync.api.service.evidence_summary import (
 )
 from ardoq_sync.api.service.handlers import JOB_SYNC_RUN
 from ardoq_sync.api.service.records import sync_run_record
-from ardoq_sync.sync.unity_catalog import run_started_at
+from ardoq_sync.read_surface import run_started_at
 
 router = APIRouter(prefix="/api/v1", tags=["bff"])
 

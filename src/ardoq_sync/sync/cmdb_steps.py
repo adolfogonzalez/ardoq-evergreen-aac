@@ -24,7 +24,7 @@ from ardoq_sync.sync.cmdb_first import (
 from ardoq_sync.sync.entrio_enrichment import stamp_names, vendor_nodes
 from ardoq_sync.sync.posture import SERVICENOW_SOURCE
 from ardoq_sync.sync.tree_step import Phase, TreeRun, TreeStep
-from ardoq_sync.utils.feature_flags import FF_FEATURE_CMDB_FIRST
+from ardoq_sync.utils.flag_keys import FF_FEATURE_CMDB_FIRST
 from ardoq_sync.utils.security import sanitize_for_log
 
 if TYPE_CHECKING:

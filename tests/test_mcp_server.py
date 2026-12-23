@@ -57,12 +57,9 @@ from ardoq_sync.mcp.resources import (
     anomaly_catalogue,
 )
 from ardoq_sync.mcp.tools import IDENTITY_REVIEW_CODES, MAX_REVIEW_ROWS, MAX_ROWS
+from ardoq_sync.read_surface import DRIFT_CATEGORY
 from ardoq_sync.store.evidence import build_envelope
-from ardoq_sync.sync.evidence_views import (
-    DRIFT_CATEGORY,
-    DRIFT_FINDINGS_VIEW,
-    POLICY_VIOLATIONS_VIEW,
-)
+from ardoq_sync.store.evidence_views import DRIFT_FINDINGS_VIEW, POLICY_VIOLATIONS_VIEW
 from ardoq_sync.utils.databricks_auth import DatabricksOAuthCredential
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
@@ -1661,14 +1658,10 @@ class TestConfiguration(unittest.TestCase):
             "          'ardoq_sync.sync.manager', 'ardoq_sync.sync.backup',\n"
             "          'ardoq_sync.connectors.architecture_as_code',\n"
             "          'ardoq_sync.config', 'ardoq_sync.settings_sources')\n"
-            "# Any connector module but the package and two vocabularies that hold no\n"
-            "# client: servicenow_records, which the canonical model has always read,\n"
-            "# and active_placement, whose state words servicenow_records reads.\n"
-            "vocabulary = ('ardoq_sync.connectors', 'ardoq_sync.connectors.servicenow_records',\n"
-            "              'ardoq_sync.connectors.active_placement')\n"
+            "# Nor any module of the connectors or of the sync, a vocabulary included.\n"
             "readers = [m for m in sys.modules\n"
-            "           if m.startswith('ardoq_sync.connectors')\n"
-            "           and m not in vocabulary and sys.modules[m] is not None]\n"
+            "           if m.startswith(('ardoq_sync.connectors', 'ardoq_sync.sync'))\n"
+            "           and m not in engine and sys.modules[m] is not None]\n"
             "print(json.dumps(sorted([m for m in sys.modules if m in engine] + readers)))\n"
         )
         done = subprocess.run(  # noqa: S603
@@ -1709,11 +1702,10 @@ class TestConfiguration(unittest.TestCase):
             "          'ardoq_sync.sync.multi_client', 'ardoq_sync.sync.backup',\n"
             "          'ardoq_sync.sync.aligner', 'ardoq_sync.sync.calm_identity',\n"
             "          'ardoq_sync.sync.rotation_posture')\n"
-            "vocabulary = ('ardoq_sync.connectors', 'ardoq_sync.connectors.servicenow_records',\n"
-            "              'ardoq_sync.connectors.active_placement')\n"
             "loaded = [m for m in sys.modules if sys.modules[m] is not None and (\n"
             "    m in engine\n"
-            "    or (m.startswith('ardoq_sync.connectors') and m not in vocabulary))]\n"
+            "    or m.startswith(('ardoq_sync.connectors', 'ardoq_sync.sync')))]\n"
+            "loaded = sorted(set(loaded))\n"
             "print(json.dumps(sorted(loaded)))\n"
         )
         done = subprocess.run(  # noqa: S603

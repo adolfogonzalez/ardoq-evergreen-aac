@@ -40,7 +40,7 @@ from ardoq_sync.entrio.names import (
     SOURCE_VERSION,
 )
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError, IntegrationError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_ENTRIO_NAME_NORMALISATION,
     FF_FEATURE_SERVICENOW_NAME_WRITE_BACK,
     FF_FEATURE_SERVICENOW_SAM,

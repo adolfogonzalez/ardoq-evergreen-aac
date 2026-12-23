@@ -52,7 +52,7 @@ from ardoq_sync.oci_identity_attributes import (
 )
 from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_OCI_IDENTITY
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_OCI_IDENTITY
 from ardoq_sync.utils.identity_names import (
     NAMES_HIDDEN_FIELD,
     PERSON_TYPES_FIELD,

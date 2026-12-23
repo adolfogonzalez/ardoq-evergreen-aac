@@ -17,6 +17,8 @@ from typing import (
     Union,
 )
 
+from ardoq_sync.utils.json_types import is_json_object
+
 DEFAULT_REF_TYPE_CONTAINS = "Contains"
 DEFAULT_REF_TYPE_CONNECTS = "Connects"
 DEFAULT_REF_TYPE_USES = "Uses"
@@ -122,11 +124,6 @@ SENSITIVITY_KEYS = (
     "Data_Sensitivity",
     "data_classification",
 )
-# The dog-tag fields every connector stamps (ardoq_sync.utils.dog_tag): the first
-# key in sort order, then all of them. A record names its Business Application by
-# APMnnnnn and its Technology Product by TRMPnnnnn (ADR 0022).
-DOG_TAG_APM_KEYS = ("dog_tag_apm", "dog_tag_apm_all")
-DOG_TAG_TRMP_KEYS = ("dog_tag_trmp", "dog_tag_trmp_all")
 
 # The field a FINOS CALM element carries its unique-id in. The attribute registry
 # publishes it as CALM_Unique_ID, which the aligner renames components by (ADR 0029).
@@ -373,3 +370,18 @@ def source_qualified_names(node: ResourceNode) -> Tuple[str, str]:
 def _qualified_name(node: ResourceNode, by_id: Dict[str, ResourceNode]) -> str:
     parent = by_id.get(node.parent_id) if node.parent_id else None
     return f"{node.name} ({parent.name})" if parent is not None else node.name
+
+
+# On a record Bronze keeps of a component a run found gone under a root that
+# listed its kind whole: the day it was found. Ardoq deletes the component
+# after the grace period; until then Bronze keeps the record, so a later run
+# can still place it, and nothing reads the record as part of the estate
+# (``is_found_gone``).
+FOUND_GONE_FIELD = "found_gone_since"
+
+
+def is_found_gone(record: object) -> bool:
+    """Whether ``record`` is one Bronze keeps of a component a run found gone
+    (``lost_records``): it is not part of the estate."""
+    extra: object = record.get("extra_fields") if is_json_object(record) else None
+    return is_json_object(extra) and FOUND_GONE_FIELD in extra

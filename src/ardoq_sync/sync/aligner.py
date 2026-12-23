@@ -1,8 +1,9 @@
 import logging
 import re
 from datetime import datetime
-from typing import Any, Callable, Collection, Dict, List, Mapping, Optional, Sequence, Set
+from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Set
 
+from ardoq_sync.catalog_identity import GC_STALE_DAYS_LIMIT
 from ardoq_sync.models import (
     MAX_QUALIFIED_NAME_LENGTH,
     ResourceNode,
@@ -31,7 +32,7 @@ from ardoq_sync.sync.identity_rename import (
     hides_names,
     unconfirmed,
 )
-from ardoq_sync.sync.lifecycle import GC_SAFETY_THRESHOLD_PERCENT, GC_STALE_DAYS_LIMIT
+from ardoq_sync.sync.lifecycle import GC_SAFETY_THRESHOLD_PERCENT
 from ardoq_sync.sync.unread_kinds import folded_kinds, kind_among, not_read_line
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.identity_names import description_key
@@ -366,13 +367,7 @@ class ModelAligner:
         """The components the workspace holds, each under the name ``nodes`` give
         it. A destination that holds pseudonyms (ADR 0061) says which component
         is which node's; any other holds the names themselves."""
-        # Looked up on the class: a stand-in that answers to every name offers nothing.
-        held: Optional[Callable[[Any, str, Sequence[ResourceNode]], List[Dict[str, Any]]]] = (
-            getattr(type(self.ardoq), "held_as_modelled", None)
-        )
-        if held is not None:
-            return held(self.ardoq, workspace_id, nodes)
-        return self.ardoq.fetch_components(workspace_id)
+        return self.ardoq.held_as_modelled(workspace_id, nodes)
 
     def _held_names(
         self, workspace_id: str, listed: Mapping[str, Collection[str]]
@@ -387,12 +382,10 @@ class ModelAligner:
         component is kept as one of a kind that was not read rather than taken
         for gone."""
         names = sorted({name for kind_names in listed.values() for name in kind_names})
-        stored: Optional[Callable[[Any, List[str], str], Mapping[str, Collection[str]]]] = getattr(
-            type(self.ardoq), "stored_forms", None
-        )
-        if stored is None or not names:
+        if not names:
             return {kind: {name: name for name in named} for kind, named in listed.items()}
-        forms = {name: set(held) for name, held in stored(self.ardoq, names, workspace_id).items()}
+        stored = self.ardoq.stored_forms(names, workspace_id)
+        forms = {name: set(held) for name, held in stored.items()}
         owners: Dict[str, Set[str]] = {}
         for name, held in forms.items():
             for form in held:
@@ -514,12 +507,11 @@ class ModelAligner:
     def _mark_spared(self, workspace_id: str, source: str, lines: Mapping[str, str]) -> None:
         """Has the spared components say in every environment that their kind was
         not read. A failure is tried again next run: the line is written once."""
-        mark = getattr(self.ardoq, "mark_unread_components", None)
-        if not callable(mark) or not lines:
+        if not lines:
             self.last_spared_marked = False
             return
         try:
-            mark(workspace_id, self.last_spared, source, dict(lines))
+            self.ardoq.mark_unread_components(workspace_id, self.last_spared, source, dict(lines))
         except APIError as e:
             self.last_spared_marked = False
             self._log.error(
@@ -1067,13 +1059,12 @@ class ModelAligner:
         """Has an environment that missed deletes catch up. ``dependants`` are
         owners whose components go with a missed one they are under: a resource's
         security findings, which would otherwise keep it there for good."""
-        reconcile = getattr(self.ardoq, "reconcile_carried_orphans", None)
-        if not callable(reconcile):
-            return
         if dependants:
-            reconcile(workspace_id, keep_names, sorted(owners), sorted(dependants))
+            self.ardoq.reconcile_carried_orphans(
+                workspace_id, keep_names, sorted(owners), sorted(dependants)
+            )
         else:
-            reconcile(workspace_id, keep_names, sorted(owners))
+            self.ardoq.reconcile_carried_orphans(workspace_id, keep_names, sorted(owners))
 
 
 def deleted_by_kind(

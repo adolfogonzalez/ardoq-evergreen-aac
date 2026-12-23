@@ -17,9 +17,9 @@ from ardoq_sync import csdm
 from ardoq_sync.connectors import servicenow_licensing as licensing
 from ardoq_sync.connectors import servicenow_sam as sam
 from ardoq_sync.connectors.servicenow import ServiceNowConnector
-from ardoq_sync.connectors.servicenow_records import record_node_id
+from ardoq_sync.servicenow_vocabulary import record_node_id
 from ardoq_sync.setting_parsers import ServiceNowSamTables, ServiceNowTables
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER,
     FF_FEATURE_SERVICENOW_SAM,
 )

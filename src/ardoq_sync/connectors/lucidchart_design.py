@@ -13,7 +13,6 @@ a value too long for its field is left out and named, and a list or a label is
 cut between its entries or words, never inside one (``bounded_lists``).
 """
 
-import html
 import re
 from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -37,8 +36,9 @@ from ardoq_sync.lucid_design_attributes import (
     WORKSPACE_SETTING,
 )
 from ardoq_sync.source_descriptors import WORKSPACE_SETTINGS
-from ardoq_sync.utils.bounded_lists import joined_within, words_within
+from ardoq_sync.utils.bounded_lists import joined_within
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.utils.text import DIRECTION_CONTROLS, markup_as_words, words_within
 
 MAX_TECHNOLOGY_LENGTH = 250
 # Below the length the connector cuts a custom data value to, so a value that
@@ -52,9 +52,7 @@ _KEY_NOISE = re.compile(r"[\s_\-]+")
 _KIND_NOISE = re.compile(r"[\s\-]+")
 # Control characters, line and paragraph separators, and the bidirectional
 # embeddings, overrides and isolates, which make text read as other text.
-_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")
 # A tag as the connector's reading of a shape's text knows one.
-_MARKUP = re.compile(r"</?[A-Za-z!][^<>]{0,256}>")
 MAX_RAW_LENGTH = 8192
 # What a spreadsheet reads as the start of a formula.
 _FORMULA_STARTS = ("=", "+", "-", "@")
@@ -140,8 +138,7 @@ def _one_line(value: str) -> str:
     entities decoded as a shape's text is, control characters and the characters
     that reorder what follows them removed. Text longer than ``MAX_RAW_LENGTH``
     is read up to a space before it."""
-    text = html.unescape(_MARKUP.sub(" ", words_within(value, MAX_RAW_LENGTH)))
-    return " ".join(_CONTROL.sub(" ", text).split())
+    return markup_as_words(value, MAX_RAW_LENGTH, DIRECTION_CONTROLS)
 
 
 def _no_formula(text: str) -> str:
@@ -209,7 +206,7 @@ def design_fields(
     elif technology:
         fields[TECHNOLOGY_FIELD] = technology
     provider = lookup.get(_PROVIDER, "").lower()
-    resource_id = _CONTROL.sub("", lookup.get(_RESOURCE_ID, ""))
+    resource_id = DIRECTION_CONTROLS.sub("", lookup.get(_RESOURCE_ID, ""))
     too_long = (
         len(resource_id) >= MAX_RESOURCE_ID_LENGTH
         or lengths.get(_RESOURCE_ID, 0) >= MAX_RESOURCE_ID_LENGTH

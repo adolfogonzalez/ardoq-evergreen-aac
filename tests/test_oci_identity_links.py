@@ -45,7 +45,7 @@ from ardoq_sync.sync.oci_identity_links import (
     resource_link_plans,
     stamp_admitted_resources,
 )
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_OCI_IDENTITY
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_OCI_IDENTITY
 
 LOGGER = "test.OciIdentityLinks"
 ON = {FF_CONNECTOR_OCI_IDENTITY: True}
@@ -456,7 +456,7 @@ class TestRunOrder(ConfigSandbox):
     def test_the_group_says_what_the_oci_tree_holds(self) -> None:
         Config.OCI_IDENTITY_RESOURCE_REFERENCE_TYPE = 17
         mgr, node = self._run([TreeStub(oci_tree(), "OCI", workspace="ws-oci")])
-        pushed = [call.args[1] for call in as_mock(mgr.ardoq.push_model_tree).call_args_list]
+        pushed = [call.args[1] for call in as_mock(mgr.state.ardoq.push_model_tree).call_args_list]
         self.assertEqual(pushed, ["ws-oci", "ws-identity"])
         self.assertEqual(node.extra_fields[LINK_STATUS_FIELD], LINKED)
         self.assertEqual(node.extra_fields[APPLICATIONS_FIELD], ["APM10001"])
@@ -472,7 +472,7 @@ class TestRunOrder(ConfigSandbox):
         mgr, node = self._run([])
         self.assertEqual(node.extra_fields[LINK_STATUS_FIELD], SOURCE_NOT_READ)
         reconcile_links([LINK_STEPS_BY_NAME["oci_identity"]], mgr.trees.run)
-        as_mock(mgr.ardoq.reconcile_link_targets).assert_not_called()
+        as_mock(mgr.state.ardoq.reconcile_link_targets).assert_not_called()
 
 
 class TestBlueprint(unittest.TestCase):

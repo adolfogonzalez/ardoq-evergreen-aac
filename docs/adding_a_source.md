@@ -38,7 +38,7 @@ pytest tests/test_source_descriptors.py
    too. The module refuses to load when the two tables contradict each other,
    and says which line is wrong.
 2. **Name its flag.** Add `FF_CONNECTOR_<NAME>` to
-   `src/ardoq_sync/utils/feature_flags.py`, with the flag key the description
+   `src/ardoq_sync/utils/flag_keys.py`, with the flag key the description
    gives. A new connector is off until its flag is switched on.
 3. **Give it settings.** Add a `<name>_ardoq_workspace_id` field, and the
    source's own settings, to `src/ardoq_sync/engine_settings.py`. A credential is
@@ -214,11 +214,12 @@ feature flag is on is one `Feature` row in
 
 | In the row | Meaning |
 | --- | --- |
-| `flag` | The flag, off by default, as `src/ardoq_sync/utils/feature_flags.py` names it |
+| `flag` | The flag, off by default, as `src/ardoq_sync/utils/flag_keys.py` names it |
 | `needs` | A flag that must be on too, when the feature does nothing without it |
 | `product` | The name a deployment switches the feature's Ardoq fields and types on by |
 | `attributes` | The default attributes only this feature writes; the sync leaves them alone while the flag is off |
 | `types` | The type registry keys only this feature gives a component type to |
+| `sources` | The sources a workspace is asked for only while the feature's product is on; a row that names one names a product |
 
 These lists are built from the rows and are never edited by hand:
 
@@ -227,6 +228,8 @@ These lists are built from the rows and are never edited by hand:
 | The flag each flag needs | `in_effect` in `src/ardoq_sync/feature_manifest.py` |
 | The attributes and types withheld while a flag is off | `src/ardoq_sync/sync/gated_defaults.py` |
 | The products, and the flag that switches each on | `src/ardoq_sync/sync/ardoq_readiness.py` |
+| The products of the use-case catalogue (`SERVICENOW_PRODUCTS`) | `src/ardoq_sync/architecture/ardoq_use_cases.py` |
+| The sources each product brings (`PRODUCT_SOURCES`) | `src/ardoq_sync/architecture/ardoq_blueprint.py` |
 
 The module refuses to load when a row says nothing, names an attribute or
 type that is not known, or needs a flag that itself needs one. Three places
@@ -235,7 +238,7 @@ are still written by hand, and a test names each when it is missing:
 | What | Where |
 | --- | --- |
 | Which product needs each field and type | `PRODUCT_ATTRIBUTES`, `PRODUCT_TYPE_NAMES` and `PRODUCT_TYPE_KEYS` in `src/ardoq_sync/default_registries.py` |
-| The product's name, for the use-case catalogue, which is exported without the flag client's libraries | `SERVICENOW_PRODUCTS` in `src/ardoq_sync/architecture/ardoq_use_cases.py`, and the sources and reference types a product brings in `src/ardoq_sync/architecture/ardoq_blueprint.py`; `tests/test_feature_manifest.py` holds them to the rows |
+| The reference types a product brings | `PRODUCT_REFERENCE_TYPES` in `src/ardoq_sync/architecture/ardoq_blueprint.py`; `tests/test_feature_manifest.py` holds its products to the rows |
 | The product's name, for a bootstrap that runs without the package | The pattern, the count and the needs beside it in `scripts/_bootstrap_fields.py`; `tests/test_feature_manifest.py` holds them to the rows |
 
 ## A source without a connector: the mapping file

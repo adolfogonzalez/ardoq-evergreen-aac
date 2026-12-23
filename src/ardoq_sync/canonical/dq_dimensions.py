@@ -51,10 +51,10 @@ from ardoq_sync.canonical.layout import ACTIVE, SOURCE_TABLE_TOKENS
 from ardoq_sync.canonical.relationships import SERVICENOW, SERVICENOW_TOKEN
 from ardoq_sync.canonical.statements import Columns, create_table
 from ardoq_sync.canonical.survivorship import attribute_extraction
-from ardoq_sync.connectors.servicenow_records import RELATIONSHIP_TYPES
 from ardoq_sync.csdm import AI_PRODUCT_MODEL, BUSINESS_APPLICATION, TECHNOLOGY_PRODUCT_MODEL
+from ardoq_sync.servicenow_vocabulary import RELATIONSHIP_TYPES
 from ardoq_sync.setting_parsers import DEFAULT_STALE_DISCOVERY_DAYS
-from ardoq_sync.sync.node_quality import ARCHITECTURE_SOURCE
+from ardoq_sync.source_descriptors import ARCHITECTURE_SOURCE
 
 DIMENSIONS: Tuple[str, ...] = (
     "completeness",

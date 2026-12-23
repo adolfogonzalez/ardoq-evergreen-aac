@@ -30,7 +30,7 @@ from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils import identity_names
 from ardoq_sync.utils.dog_tag import read_dog_tag
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_AWS,
     FF_CONNECTOR_AWS_IAM,
     FF_FEATURE_IDENTITY_HIDE_NAMES,

@@ -41,7 +41,8 @@ from ardoq_sync.canonical.tombstone import (
     RedirectError,
     redirects,
 )
-from ardoq_sync.store.databricks import PUBLISH_DIRNAME, DatabricksStore
+from ardoq_sync.store.catalog_files import PUBLISH_DIRNAME
+from ardoq_sync.store.databricks import DatabricksStore
 
 NOW = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
 RUN = "20261120T120000Z-0123abcd"

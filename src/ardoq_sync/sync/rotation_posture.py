@@ -28,7 +28,8 @@ from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
 from ardoq_sync.store.uc_semantics import Relation
 from ardoq_sync.utils.dog_tag import APM_PATTERN, DOG_TAG_APM_FIELD
 from ardoq_sync.utils.exceptions import ConfigurationError
-from ardoq_sync.utils.feature_flags import FF_FEATURE_SITE_ROTATION_ATTESTATION, FeatureFlags
+from ardoq_sync.utils.feature_flags import FeatureFlags
+from ardoq_sync.utils.flag_keys import FF_FEATURE_SITE_ROTATION_ATTESTATION
 from ardoq_sync.utils.json_types import is_json_array
 from ardoq_sync.utils.logging import AuditLogger
 from ardoq_sync.utils.numbers import number_of

@@ -44,7 +44,6 @@ the replicas of an AWS, Google Cloud or OCI store are.
 from dataclasses import dataclass
 from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
-from ardoq_sync.connectors.collibra import sensitivity_rank
 from ardoq_sync.data_architecture.model import (
     APPLICATION_SPREAD_FIELD,
     ATTENTION_FIELD,
@@ -83,8 +82,10 @@ from ardoq_sync.data_architecture.model import (
     UNRECOGNISED,
 )
 from ardoq_sync.data_architecture.rules import DataRules, region_of_host
+from ardoq_sync.data_architecture.sensitivity import sensitivity_rank
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.dog_tag import DOG_TAG_APM_FIELD
+from ardoq_sync.utils.text import bounded
 
 MAX_LIST_LENGTH = 50
 MAX_TEXT_LENGTH = 128
@@ -119,7 +120,7 @@ class _Store:
 
 
 def _text(value: object) -> str:
-    return value.strip()[:MAX_TEXT_LENGTH] if isinstance(value, str) else ""
+    return bounded(value, MAX_TEXT_LENGTH)
 
 
 def _inherited_keys(node: ResourceNode, field_name: str, rules: DataRules) -> Set[str]:

@@ -39,12 +39,12 @@ from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.sync.runtime_resources import PROVIDER_SOURCES, RuntimeLink, RuntimeResourceIndex
 from ardoq_sync.sync.threat_engine import ThreatMatch
 from ardoq_sync.sync.unread_kinds import folds_case
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.feature_flags import FeatureFlags
+from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_ARCHITECTURE_REPOSITORY_LINKS,
     FF_FEATURE_ARCHITECTURE_RUNTIME_LINKS,
     FF_FEATURE_ARCHITECTURE_THREAT_MODEL_LINKS,
     FF_FEATURE_THREAT_ENGINE_LINKS,
-    FeatureFlags,
 )
 from ardoq_sync.utils.security import sanitize_for_log
 

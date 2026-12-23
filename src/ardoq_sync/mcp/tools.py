@@ -54,7 +54,7 @@ from ardoq_sync.mcp.gold_queries import (
     page,
 )
 from ardoq_sync.mcp.protocol import Caller, Tool, ToolError
-from ardoq_sync.sync.evidence_views import DRIFT_CATEGORY
+from ardoq_sync.read_surface import DRIFT_CATEGORY
 
 # One bound for every tool, the local model's included.
 MAX_ROWS = MAX_ITEMS

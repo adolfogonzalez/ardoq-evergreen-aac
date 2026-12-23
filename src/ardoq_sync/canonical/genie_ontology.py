@@ -87,23 +87,19 @@ from ardoq_sync.csdm import (
     VALUE_STREAM_STAGE,
 )
 from ardoq_sync.models import C4Level
-from ardoq_sync.store.uc_semantics import MetricView, Relation, checked_name
-from ardoq_sync.sync.evidence_views import (
-    EVIDENCE_VIEWS,
-    VIEW_DRIFT_FINDINGS,
-    VIEW_POLICY_VIOLATIONS,
-    VIEW_THREAT_EXPOSURES,
-)
-from ardoq_sync.sync.read_model import (
+from ardoq_sync.read_surface import (
     METRIC_VIEW_SYNC_SLO,
     TABLE_ENVIRONMENTS,
     TABLE_RUN_RESULTS,
-    TABLES,
+    VIEW_DRIFT_FINDINGS,
     VIEW_ENVIRONMENTS,
+    VIEW_POLICY_VIOLATIONS,
     VIEW_RUN_RESULTS,
-    platform_sync_slo,
-    view_semantics,
+    VIEW_THREAT_EXPOSURES,
 )
+from ardoq_sync.store.evidence_views import EVIDENCE_VIEWS
+from ardoq_sync.store.read_model_tables import TABLES, platform_sync_slo, view_semantics
+from ardoq_sync.store.uc_semantics import MetricView, Relation, checked_name
 from ardoq_sync.utils.exceptions import ConfigurationError
 
 ONTOLOGY_VERSION = 1

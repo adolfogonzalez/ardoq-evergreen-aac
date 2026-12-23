@@ -44,7 +44,7 @@ from ardoq_sync.identity_attributes import NOT_APPLICABLE
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_AWS_IAM
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_AWS_IAM
 from ardoq_sync.utils.identity_names import (
     NAMES_HIDDEN_FIELD,
     PERSON_TYPES_FIELD,

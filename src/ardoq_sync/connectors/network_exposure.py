@@ -38,9 +38,10 @@ from ardoq_sync.architecture.network_exposure_catalogue import (
     ROLE_RULE_SET,
     UNKNOWN,
 )
-from ardoq_sync.models import DOG_TAG_APM_KEYS, ResourceNode
-from ardoq_sync.utils.bounded_lists import words_within
+from ardoq_sync.models import ResourceNode
+from ardoq_sync.utils.dog_tag import DOG_TAG_APM_KEYS
 from ardoq_sync.utils.json_types import is_json_array, is_mapping
+from ardoq_sync.utils.text import words_within
 
 # The key a connector keeps a resource's leaves under on the record it built.
 LEAVES = "exposure"

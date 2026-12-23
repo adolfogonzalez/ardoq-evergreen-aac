@@ -46,10 +46,7 @@ from ardoq_sync.connectors.gcp_identity import GcpIdentityConnector
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils import identity_names
-from ardoq_sync.utils.feature_flags import (
-    FF_CONNECTOR_GCP_IDENTITY,
-    FF_FEATURE_IDENTITY_HIDE_NAMES,
-)
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_GCP_IDENTITY, FF_FEATURE_IDENTITY_HIDE_NAMES
 
 ROOT = f"Google Cloud IAM ({PROJECT})"
 GHOST = f"//iam.googleapis.com/projects/{PROJECT}/serviceAccounts/100000000000000000777"

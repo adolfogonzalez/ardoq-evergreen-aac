@@ -49,17 +49,17 @@ from test_azure_migrate_vmware import (
 from test_connector_vmware import BASE_URL, VM_101, VM_DETAIL, http_session, vcenter_routes
 
 from ardoq_sync import azure_migrate_fields as names
+from ardoq_sync.catalog_identity import GC_STALE_DAYS_LIMIT
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import azure_migrate_vmware as shaping
 from ardoq_sync.connectors.azure_migrate_reader import arm_key
-from ardoq_sync.connectors.entra_graph import PagedReader
 from ardoq_sync.connectors.vmware import VMwareConnector
 from ardoq_sync.connectors.vmware_properties import SERVICE_CONTENT_PATH
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.sync.aligner import ModelAligner
 from ardoq_sync.sync.client import ArdoqClient
-from ardoq_sync.sync.lifecycle import GC_STALE_DAYS_LIMIT
 from ardoq_sync.utils.exceptions import APIError
+from ardoq_sync.utils.microsoft_paging import PagedReader
 
 MACHINE = "VMwareVirtualMachine"
 DATACENTER = "VMwareDatacenter"

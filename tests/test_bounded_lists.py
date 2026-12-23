@@ -16,7 +16,6 @@ from ardoq_sync.utils.bounded_lists import (
     left_out,
     more,
     without_more,
-    words_within,
 )
 
 
@@ -70,15 +69,6 @@ class TestACutIsNeverInsideAValue(unittest.TestCase):
                 kept = listed.split(", ") if listed else []
                 self.assertEqual(kept, hosts[: len(kept)])
                 self.assertEqual(count.strip(), more(3 - len(kept)) if len(kept) < 3 else "")
-
-    def test_a_text_is_cut_between_two_words_or_written_not_at_all(self) -> None:
-        text = "calls db01.corp.example.com over TLS"
-        self.assertEqual(words_within(text, len(text)), text)
-        self.assertEqual(words_within(text, 30), "calls db01.corp.example.com")
-        self.assertEqual(words_within(text, 27), "calls db01.corp.example.com")
-        self.assertEqual(words_within(text, 26), "calls")
-        self.assertEqual(words_within(text, 4), "")
-        self.assertEqual(words_within("x" * 10, 5), "")
 
 
 class TestEveryWriterWritesTheOneCount(unittest.TestCase):

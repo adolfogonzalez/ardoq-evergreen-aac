@@ -18,15 +18,17 @@ from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Set
 from unittest.mock import MagicMock, patch
 
 import test_connector_entra as entra
+from _ardoq_doubles import calls_of, one_environment
 from _fake_ardoq import BASE_URL, FakeArdoq, fake_session
 from _testsupport import ConfigSandbox, FakeFlags, as_mock
 from test_manager import TreeStub, bare_manager
 
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.contract import ReadReport
-from ardoq_sync.models import ResourceNode
-from ardoq_sync.store import databricks
-from ardoq_sync.store.databricks import DatabricksStore, redact_state
+from ardoq_sync.models import FOUND_GONE_FIELD, ResourceNode, is_found_gone
+from ardoq_sync.store import raw_files, state_file
+from ardoq_sync.store.databricks import DatabricksStore
+from ardoq_sync.store.state_file import StateFile, redact_state
 from ardoq_sync.sync.aligner import ModelAligner
 from ardoq_sync.sync.client import ArdoqClient, owner_of, resource_type_of
 from ardoq_sync.sync.manager_tree_gaps import TREE_COPY_STATE_KEY, TreeGaps
@@ -34,7 +36,6 @@ from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.sync.tree_step import Phase, TreeRun, TreeStep
 from ardoq_sync.sync.tree_steps import TREE_STEPS
 from ardoq_sync.sync.unread_kinds import (
-    FOUND_GONE_FIELD,
     LISTED_GONE,
     NOT_READ_SINCE_FIELD,
     UNREAD_STATE_KEY,
@@ -50,7 +51,6 @@ from ardoq_sync.sync.unread_kinds import (
     held_only,
     in_scope,
     is_carried,
-    is_found_gone,
     kinds_by_root,
     kinds_of,
     listed_whole,
@@ -61,7 +61,6 @@ from ardoq_sync.sync.unread_kinds import (
     record_outcome,
     remember,
     remember_gone,
-    root_of,
     settle,
     state_of,
     stated_roots,
@@ -71,8 +70,9 @@ from ardoq_sync.sync.unread_kinds import (
 )
 from ardoq_sync.utils import identity_names
 from ardoq_sync.utils.exceptions import APIError, IntegrationError
-from ardoq_sync.utils.feature_flags import FF_FEATURE_IDENTITY_HIDE_NAMES
+from ardoq_sync.utils.flag_keys import FF_FEATURE_IDENTITY_HIDE_NAMES
 from ardoq_sync.utils.security import REDACTED, redact_sensitive_fields
+from ardoq_sync.utils.tree_roots import root_of
 
 SOURCE = "CloudIdentity"
 WS = "ws-identity"
@@ -610,16 +610,16 @@ class TestFaithfulStore(unittest.TestCase):
         self.store.save_carried_kind(name, "[1]")
         self.assertEqual(self.store.load_carried_kind(name), "[1]")
         self.assertNotEqual(
-            self.store._carried_kind_path(name), self.store._carried_kind_path(name.lower())
+            self.store._raw.carried_kind_path(name), self.store._raw.carried_kind_path(name.lower())
         )
         self.store.delete_carried_kind(name)
         self.store.delete_carried_kind(name)
         self.assertIsNone(self.store.load_carried_kind(name))
-        with patch.object(databricks, "MAX_RAW_SOURCE_BYTES", 8):
+        with patch.object(raw_files, "MAX_RAW_SOURCE_BYTES", 8):
             with self.assertRaises(IntegrationError):
                 self.store.save_carried_kind(name, "x" * 9)
             self.store.save_carried_kind(name, "x" * 8)
-        with patch.object(databricks, "MAX_RAW_SOURCE_BYTES", 4):
+        with patch.object(raw_files, "MAX_RAW_SOURCE_BYTES", 4):
             with self.assertRaises(IntegrationError):
                 self.store.load_carried_kind(name)
 
@@ -1246,7 +1246,7 @@ class RunnerCase(unittest.TestCase):
         mgr.state.canonical = MagicMock()
         mgr.handoff.keep_canonical = MagicMock()
         self.memory.attach(mgr)
-        as_mock(mgr.ardoq.fetch_components).return_value = list(held)
+        as_mock(mgr.state.ardoq.fetch_components).return_value = list(held)
         with self.assertLogs(level=logging.INFO) as logs:
             logging.getLogger("test").info("run")
             mgr.trees.push_model_trees()
@@ -1258,7 +1258,7 @@ class RunnerCase(unittest.TestCase):
 
     def sent(self, mgr: Any) -> Dict[str, Dict[str, Any]]:
         """The tree Ardoq was pushed, by node id."""
-        nodes = as_mock(mgr.ardoq.push_model_tree).call_args.args[0]
+        nodes = as_mock(mgr.state.ardoq.push_model_tree).call_args.args[0]
         return {n.id: dataclasses.asdict(n) for n in nodes}
 
     def bronze(self) -> Dict[str, Dict[str, Any]]:
@@ -1330,7 +1330,7 @@ class TestSteadyRefusal(RunnerCase):
             # Nothing downstream is held back, and nothing is taken for an orphan.
             self.assertNotIn(SOURCE, mgr.state.withheld_this_run)
             self.assertEqual(mgr.state.failed_sources, set())
-            as_mock(mgr.ardoq.delete_owned_components).assert_not_called()
+            as_mock(mgr.state.ardoq.delete_owned_components).assert_not_called()
             # The state and the run's summary say which kind, since when, what
             # became of it and how many.
             summary = unread_summary(self.state[KEY])
@@ -1374,8 +1374,10 @@ class TestSteadyRefusal(RunnerCase):
         self.assertEqual(self.state[KEY]["kinds"][POLICY]["count"], 501)
         self.assertNotIn(SOURCE, mgr.state.withheld_this_run)
         # No component of the kind had to be spared.
-        self.assertNotIn("unread_lines", str(as_mock(mgr.ardoq.mark_unread_components).mock_calls))
-        as_mock(mgr.ardoq.mark_unread_components).assert_not_called()
+        self.assertNotIn(
+            "unread_lines", str(as_mock(mgr.state.ardoq.mark_unread_components).mock_calls)
+        )
+        as_mock(mgr.state.ardoq.mark_unread_components).assert_not_called()
 
     def test_carried_nodes_are_stamped_with_the_rest_of_the_tree(self) -> None:
         self.run_with(OptionalStub(whole()))
@@ -1384,7 +1386,7 @@ class TestSteadyRefusal(RunnerCase):
         mgr = bare_manager([stub], FakeFlags())
         mgr.state.unread_kinds = self.state
         self.memory.attach(mgr)
-        as_mock(mgr.ardoq.fetch_components).return_value = []
+        as_mock(mgr.state.ardoq.fetch_components).return_value = []
         stamps = [step for step in TREE_STEPS if step.phase is Phase.READ]
         self.assertGreaterEqual(len(stamps), 6)
 
@@ -1412,7 +1414,7 @@ class TestSteadyRefusal(RunnerCase):
         mgr = bare_manager([stub], FakeFlags())
         mgr.state.unread_kinds = self.state
         self.memory.attach(mgr)
-        as_mock(mgr.ardoq.fetch_components).return_value = []
+        as_mock(mgr.state.ardoq.fetch_components).return_value = []
         writes = self.memory.bronze_writes
         tripped = MagicMock(tripped_sources=frozenset({SOURCE}))
         with patch.object(mgr.state, "lifecycle", tripped), self.assertLogs(level=logging.INFO):
@@ -1458,7 +1460,7 @@ class TestSteadyRefusal(RunnerCase):
             mgr = bare_manager(connectors, FakeFlags())
             mgr.state.unread_kinds = self.state
             self.memory.attach(mgr)
-            as_mock(mgr.ardoq.fetch_components).return_value = []
+            as_mock(mgr.state.ardoq.fetch_components).return_value = []
             mgr.trees.push_model_trees()
             return mgr
 
@@ -1498,7 +1500,7 @@ class TestSteadyRefusal(RunnerCase):
                     mgr.state.excluded = [OptionalStub([])]
                 else:
                     mgr.state.discovery_failures = {SOURCE}
-                as_mock(mgr.ardoq.fetch_components).return_value = []
+                as_mock(mgr.state.ardoq.fetch_components).return_value = []
                 mgr.trees.push_model_trees()
                 self.assertEqual(self.state, kept)
                 self.assertIn(file_name(KEY, POLICY), self.memory.kinds)
@@ -1525,7 +1527,7 @@ class TestSteadyRefusal(RunnerCase):
                 mgr.state.excluded = [OptionalStub([])]
             elif case == "discovery failed":
                 mgr.state.discovery_failures = {SOURCE}
-            as_mock(mgr.ardoq.fetch_components).return_value = []
+            as_mock(mgr.state.ardoq.fetch_components).return_value = []
             with self.assertLogs(level=logging.INFO) as logs:
                 logging.getLogger("test").info("run")
                 mgr.trees.push_model_trees()
@@ -1552,7 +1554,7 @@ class TestEmptyTree(RunnerCase):
         mgr.state.orphan_marks = {}
         mgr.state.canonical = MagicMock()
         self.memory.attach(mgr)
-        ardoq = as_mock(mgr.ardoq)
+        ardoq = calls_of(mgr.state.ardoq)
         ardoq.fetch_components.return_value = held
         with self.assertLogs(level=logging.INFO):
             mgr.trees.push_model_trees()
@@ -1571,7 +1573,7 @@ class TestEmptyTree(RunnerCase):
         mgr.state.unread_kinds = self.state
         mgr.state.canonical = MagicMock()
         self.memory.attach(mgr)
-        as_mock(mgr.ardoq.fetch_components).return_value = in_ardoq("P1", "P2")
+        as_mock(mgr.state.ardoq.fetch_components).return_value = in_ardoq("P1", "P2")
         tripped = MagicMock(tripped_sources=frozenset({SOURCE}))
         with (
             patch("ardoq_sync.sync.manager_trees.utc_now", return_value=DAY2),
@@ -1595,7 +1597,7 @@ class TestEmptyTree(RunnerCase):
         self.run_with(OptionalStub(whole()))
         with patch("ardoq_sync.sync.manager_trees.utc_now", return_value=DAY2):
             mgr, logged = self.run_with(OptionalStub(tree, [POLICY]), held)
-        marked = as_mock(mgr.ardoq.mark_unread_components).call_args
+        marked = as_mock(mgr.state.ardoq.mark_unread_components).call_args
         return mgr, logged, (marked.args[3] if marked else None)
 
     def test_a_first_refusal_is_recorded_and_reported_as_for_a_tree(self) -> None:
@@ -1673,7 +1675,7 @@ class TestUnreadCause(RunnerCase):
                 "Not read since an unknown date: Red Hat's cluster manager was not read, "
                 "and this is what was last read.",
             )
-            (call,) = as_mock(mgr.ardoq.mark_unread_components).call_args_list
+            (call,) = as_mock(mgr.state.ardoq.mark_unread_components).call_args_list
             self.assertEqual(sorted(call.args[1]), ["P1", "gone-cluster"])
             self.assertEqual(call.args[3], {"Cluster": line, POLICY: UNKNOWN_LINE})
             self.assertIn(
@@ -1697,7 +1699,7 @@ class TestUnreadCause(RunnerCase):
         )
         stub._report = dataclasses.replace(stub._report, unread_causes={"Cluster": self.CAUSE})
         mgr, logged = self.run_with(stub, in_ardoq("gone-cluster", kind="Cluster"))
-        call = as_mock(mgr.ardoq.mark_unread_components).call_args
+        call = as_mock(mgr.state.ardoq.mark_unread_components).call_args
         self.assertEqual(call.args[3], {"Cluster": not_read_line("", self.CAUSE)})
         self.assertIn(
             "Components of the kind 'Cluster' could not be confirmed because "
@@ -1706,7 +1708,7 @@ class TestUnreadCause(RunnerCase):
         )
         (event,) = self.events(mgr)
         self.assertEqual(event["cause"], self.CAUSE)
-        as_mock(mgr.ardoq.delete_owned_components).assert_not_called()
+        as_mock(mgr.state.ardoq.delete_owned_components).assert_not_called()
 
     def test_a_cause_that_is_not_a_text_is_not_said(self) -> None:
         for causes in (None, ["Cluster"], {"Cluster": ""}, {"Cluster": 7}, {"": self.CAUSE}):
@@ -1715,7 +1717,7 @@ class TestUnreadCause(RunnerCase):
                 mgr, logged = self.run_with(
                     self.stub(causes), in_ardoq("gone-cluster", kind="Cluster")
                 )
-                call = as_mock(mgr.ardoq.mark_unread_components).call_args
+                call = as_mock(mgr.state.ardoq.mark_unread_components).call_args
                 self.assertEqual(call.args[3]["Cluster"], UNKNOWN_LINE)
                 self.assertIn("kind 'Cluster' could not be listed", logged)
         self.assertEqual(causes_of({"Cluster": self.CAUSE, 3: "x"}), {"Cluster": self.CAUSE})
@@ -1750,9 +1752,9 @@ class TestStateLost(RunnerCase):
                     mgr, logged = self.run_with(OptionalStub(read, [POLICY]), in_ardoq("P1", "P2"))
                     # Ardoq is not pushed a node nobody can vouch for, and deletes none.
                     self.assertEqual(sorted(self.sent(mgr)), ["app", "root"])
-                    as_mock(mgr.ardoq.delete_owned_components).assert_not_called()
+                    as_mock(mgr.state.ardoq.delete_owned_components).assert_not_called()
                     # Its components there are made to say they were not read.
-                    as_mock(mgr.ardoq.mark_unread_components).assert_called_once_with(
+                    as_mock(mgr.state.ardoq.mark_unread_components).assert_called_once_with(
                         WS, ["P1", "P2"], SOURCE, {POLICY: line}
                     )
                     # Bronze and the canonical model keep the kind, marked, once.
@@ -1784,7 +1786,7 @@ class TestStateLost(RunnerCase):
         self.assertEqual(sorted(self.bronze()), ["p1", "p2", "root"])
         (row,) = unread_rows(self.state)
         self.assertEqual((row["state"], row["count"]), ("spared", 2))
-        as_mock(mgr.ardoq.mark_unread_components).assert_not_called()
+        as_mock(mgr.state.ardoq.mark_unread_components).assert_not_called()
 
     def test_a_kind_named_in_another_case_is_the_kind_last_read(self) -> None:
         self.run_with(OptionalStub(whole()))
@@ -1794,7 +1796,7 @@ class TestStateLost(RunnerCase):
         stub = OptionalStub([root(), node("app", APP)], ["policy"], fold=True)
         mgr, _ = self.run_with(stub, in_ardoq("P1"))
         # Ardoq, Bronze and the state all say the day it was last read.
-        as_mock(mgr.ardoq.mark_unread_components).assert_called_once_with(
+        as_mock(mgr.state.ardoq.mark_unread_components).assert_called_once_with(
             WS, ["P1"], SOURCE, {"policy": line, POLICY: line}
         )
         for kept in ("p1", "p2"):
@@ -1838,8 +1840,8 @@ class TestStateLost(RunnerCase):
         mgr, _ = self.run_with(
             OptionalStub([root(), node("app", APP)], [POLICY], optional=kinds), held
         )
-        as_mock(mgr.ardoq.mark_unread_components).assert_called_once()
-        self.assertEqual(as_mock(mgr.ardoq.mark_unread_components).call_args.args[1], ["U1"])
+        as_mock(mgr.state.ardoq.mark_unread_components).assert_called_once()
+        self.assertEqual(as_mock(mgr.state.ardoq.mark_unread_components).call_args.args[1], ["U1"])
         self.assertEqual(sorted(self.bronze()), ["app", "root", "u1"])
         self.assertEqual(sorted(self.canonical(mgr)), ["app", "root", "u1"])
         (row,) = unread_rows(self.state)
@@ -1861,8 +1863,8 @@ class TestStateLost(RunnerCase):
             as_mock(mgr.handoff.keep_canonical).assert_not_called()
             self.assertIn(SOURCE, mgr.state.withheld_this_run)
             self.assertNotIn(SOURCE, mgr.state.pushed_trees)
-            as_mock(mgr.ardoq.delete_owned_components).assert_not_called()
-            as_mock(mgr.ardoq.mark_unread_components).assert_called_once_with(
+            as_mock(mgr.state.ardoq.delete_owned_components).assert_not_called()
+            as_mock(mgr.state.ardoq.mark_unread_components).assert_called_once_with(
                 WS, ["P1"], SOURCE, {POLICY: UNKNOWN_LINE}
             )
             (row,) = unread_rows(self.state)
@@ -1951,7 +1953,7 @@ class TestSparedInArdoq(ConfigSandbox):
         target.fetch_components.return_value = in_ardoq("P1")
         target.rename_calm_components.return_value = []
         target.mark_unread_components.side_effect = APIError("down")
-        aligner = ModelAligner(target)
+        aligner = ModelAligner(one_environment(target))
         with self.assertLogs(level=logging.ERROR) as logs:
             aligner.align_workspace(
                 "ws", [root()], SOURCE, {}, DAY2, (), (), {POLICY}, {POLICY: UNKNOWN_LINE}
@@ -2029,7 +2031,7 @@ class TestEntraConditionalAccess(RunnerCase):
             summary = unread_summary(self.state[self.ENTRA_KEY])
             since = since or summary[self.CA]
             self.assertEqual(summary, {self.CA: since})
-            as_mock(mgr.ardoq.delete_owned_components).assert_not_called()
+            as_mock(mgr.state.ardoq.delete_owned_components).assert_not_called()
 
         self.run_tenant(entra.estate())
         self.assertEqual(self.records(), first)
@@ -2049,19 +2051,19 @@ class TestEntraConditionalAccess(RunnerCase):
 
 class TestState(unittest.TestCase):
     def test_the_state_is_kept_across_a_reset_and_must_be_a_mapping(self) -> None:
-        self.assertIn(UNREAD_STATE_KEY, databricks._RESET_KEEPS)
+        self.assertIn(UNREAD_STATE_KEY, state_file._RESET_KEEPS)
         kept: Dict[str, Any] = {UNREAD_STATE_KEY: {KEY: {"kinds": {}}}}
         self.assertEqual(
-            DatabricksStore._validate_state_shape(dict(kept))[UNREAD_STATE_KEY],
+            StateFile._validate_state_shape(dict(kept))[UNREAD_STATE_KEY],
             kept[UNREAD_STATE_KEY],
         )
-        broken = DatabricksStore._validate_state_shape({UNREAD_STATE_KEY: ["not", "a", "mapping"]})
+        broken = StateFile._validate_state_shape({UNREAD_STATE_KEY: ["not", "a", "mapping"]})
         self.assertEqual(broken[UNREAD_STATE_KEY], {})
 
     def test_the_digests_do_not_outlive_a_reset_and_must_be_a_mapping(self) -> None:
         # After a reset no push is known to have left the copy: all is spared.
-        self.assertNotIn(TREE_COPY_STATE_KEY, databricks._RESET_KEEPS)
-        broken = DatabricksStore._validate_state_shape({TREE_COPY_STATE_KEY: ["x"]})
+        self.assertNotIn(TREE_COPY_STATE_KEY, state_file._RESET_KEEPS)
+        broken = StateFile._validate_state_shape({TREE_COPY_STATE_KEY: ["x"]})
         self.assertEqual(broken[TREE_COPY_STATE_KEY], {})
 
     def test_a_name_the_estate_gives_is_not_read_as_the_name_of_a_field(self) -> None:

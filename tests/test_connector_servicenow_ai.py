@@ -14,11 +14,11 @@ from ardoq_sync.architecture import ai_governance as declared_ai
 from ardoq_sync.canonical import ai_governance as canonical_ai
 from ardoq_sync.connectors import servicenow_ai as ai
 from ardoq_sync.connectors.servicenow import ServiceNowConnector
-from ardoq_sync.connectors.servicenow_records import record_node_id
 from ardoq_sync.registries import RegistryManager
+from ardoq_sync.servicenow_vocabulary import record_node_id
 from ardoq_sync.setting_parsers import ServiceNowTables
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER
+from ardoq_sync.utils.flag_keys import FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER
 
 LINK_TABLE = "u_ai_asset_ci"
 TABLES = ServiceNowTables(

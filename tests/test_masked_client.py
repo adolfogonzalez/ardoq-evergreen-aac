@@ -15,11 +15,13 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 from unittest.mock import patch
 
 import requests
+from _catalog_doubles import scripted
 from _fake_ardoq import FakeArdoq, FakeArdoqAdapter
 from _masked_warehouse import scrubbed
 from _testsupport import ConfigSandbox, FakeFlags, as_mock, make_node
 from test_manager import StubConnector, bare_manager
 
+from ardoq_sync.catalog_identity import GC_STALE_DAYS_LIMIT
 from ardoq_sync.config import Config
 from ardoq_sync.masking.classification import Classification
 from ardoq_sync.masking.names import NamesInText, base_names
@@ -52,7 +54,6 @@ from ardoq_sync.models import ResourceNode, source_qualified_names
 from ardoq_sync.sync.aligner import NAMES_HIDDEN_STATE_KEY, ModelAligner
 from ardoq_sync.sync.catalog_ops import delete_operations, upsert_operations
 from ardoq_sync.sync.client import ArdoqClient, provenance_of
-from ardoq_sync.sync.lifecycle import GC_STALE_DAYS_LIMIT
 from ardoq_sync.sync.link_sets import CrossWorkspaceLink
 from ardoq_sync.sync.manager import SyncManager
 from ardoq_sync.sync.masked_client import BATCH_ID_PREFIX, MaskedEnvironmentClient
@@ -60,7 +61,7 @@ from ardoq_sync.sync.masked_forms import TREE_MARK_LABEL
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.sync.tree_references import TreeReferences
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_ENVIRONMENT_MASKING,
     FF_FEATURE_ENVIRONMENT_MASKING_UNMASK_DEV,
     FF_FEATURE_ENVIRONMENT_MASKING_UNMASK_QA,
@@ -1063,13 +1064,16 @@ class TestStates(ThreeEnvironments):
                 opened.append(given)
 
             manager = SimpleNamespace(
-                ardoq=SimpleNamespace(
-                    masking_states=masking_states,
-                    open_departed_names=opens,
+                state=SimpleNamespace(
+                    ardoq=SimpleNamespace(
+                        masking_states=masking_states,
+                        open_departed_names=opens,
+                    ),
+                    store="the store",
+                    flags=FakeFlags(),
+                    settings=Config.current(),
+                    run_id="run-1",
                 ),
-                store="the store",
-                _flags=FakeFlags(),
-                state=SimpleNamespace(settings=Config.current(), run_id="run-1"),
                 _shared_warehouse=lambda: self.fail("no warehouse is asked for"),
             )
             record(manager, state)  # type: ignore[arg-type]
@@ -2125,16 +2129,16 @@ class TestAFlatCatalogueAcrossAChangeOfState(Deployment):
         mgr = bare_manager(
             [StubConnector(name="VMware", data=items, workspace=WS)], FakeFlags(**(flags or {}))
         )
-        mgr.ardoq = self.multi(flags)
-        as_mock(mgr.lifecycle.process_catalog_diff).return_value = (
+        mgr.state.ardoq = self.multi(flags)
+        scripted(mgr.state.lifecycle).diff = (
             [items[index] for index in changed],
             [],
             {},
         )
-        as_mock(mgr.store.load_state).return_value = copy.deepcopy(self.state)
+        as_mock(mgr.state.store.load_state).return_value = copy.deepcopy(self.state)
         before = {priority: len(self.servers[priority].batch_requests) for priority in self.servers}
         mgr.run()
-        self.state = as_mock(mgr.store.save_state).call_args.args[0]
+        self.state = as_mock(mgr.state.store.save_state).call_args.args[0]
 
         def sent(priority: int) -> int:
             return sum(

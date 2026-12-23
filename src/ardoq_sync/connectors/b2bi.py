@@ -10,7 +10,7 @@ from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_B2BI
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_B2BI
 from ardoq_sync.utils.security import (
     PLATFORM_SERVICE_ADDRESSES,
     normalize_ascii_hostname,

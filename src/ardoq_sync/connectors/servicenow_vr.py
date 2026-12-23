@@ -38,8 +38,8 @@ from ardoq_sync.connectors.servicenow_records import (
     first_value,
     read_layer,
     stream_layer,
+    upper_snake,
     value_of,
-    words_of,
 )
 from ardoq_sync.csdm import (
     APPROACHING_TTR,
@@ -158,7 +158,7 @@ def _standing(row: Mapping[str, Any]) -> Optional[str]:
     """What the row's own status says of its remediation target, when it says
     something this reader knows. A negated word, as in Not Breached, says the
     opposite; any other text says nothing and the target's date decides."""
-    standing = words_of(first_display(row, _TARGET_STATUS_FIELDS))
+    standing = upper_snake(first_display(row, _TARGET_STATUS_FIELDS))
     negated = bool(_NEGATIONS.intersection(standing.split("_")))
     if any(word in standing for word in _PAST_WORDS):
         return WITHIN_TTR if negated else PAST_DUE_TTR
@@ -191,7 +191,7 @@ def item_status(row: Mapping[str, Any], today: date, deferral: Optional[str] = N
     """One active item's standing: against its deferral when it is deferred, else
     against its remediation target, from the target's status where the row gives
     one this reader knows and from its date otherwise."""
-    if "DEFER" in words_of(display_of(row, "state")):
+    if "DEFER" in upper_snake(display_of(row, "state")):
         until = date_of(row, _DEFERRAL_FIELDS) or deferral
         return EXPIRED_DEFERRAL if until is not None and until < today.isoformat() else DEFERRED
     standing = _standing(row)
@@ -209,7 +209,7 @@ def item_status(row: Mapping[str, Any], today: date, deferral: Optional[str] = N
 def _count(rollup: _Rollup, row: Mapping[str, Any], status: str) -> None:
     rollup.open += 1
     rollup.statuses.add(status)
-    rating = words_of(display_of(row, "risk_rating"))
+    rating = upper_snake(display_of(row, "risk_rating"))
     rollup.critical += "CRITICAL" in rating
     rollup.high += "HIGH" in rating
     rollup.overdue += status == PAST_DUE_TTR
@@ -258,7 +258,7 @@ def _granted(row: Mapping[str, Any]) -> bool:
     request may still show an approval that was never asked for. A request
     that says neither was not refused."""
     for name in _EXCEPTION_STATE_FIELDS:
-        state = words_of(display_of(row, name))
+        state = upper_snake(display_of(row, name))
         if any(word in state for word in _UNGRANTED_WORDS):
             return False
         if any(word in state for word in _GRANTED_WORDS):
@@ -323,7 +323,7 @@ def read_vulnerability_response(
     for kind, names in ((CIS, ("cmdb_ci",)), (APPS, _APPLICATION_FIELDS)):
         layer = layers[kind]
         for row in stream_layer(stream, layer, VIT_FIELDS, ACTIVE_QUERY):
-            state = words_of(display_of(row, "state"))
+            state = upper_snake(display_of(row, "state"))
             if "CLOSED" in state or "RESOLVED" in state:
                 result.closed_items += 1
                 continue

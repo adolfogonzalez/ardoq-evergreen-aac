@@ -66,6 +66,7 @@ from ardoq_sync.messaging.model import (
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.numbers import ascii_number, finite_float
+from ardoq_sync.utils.text import bounded
 
 RULES_FILE = "rules.json"
 RULES_VERSION = 1
@@ -351,7 +352,7 @@ def resource_name(rule: KindRule, document: Mapping[str, Any]) -> str:
     if not rule.name_path:
         return ""
     found = walk(document, rule.name_path)
-    return found.strip()[:MAX_TEXT_CHARS] if isinstance(found, str) else ""
+    return bounded(found, MAX_TEXT_CHARS)
 
 
 def kept_properties(rule: KindRule, properties: Mapping[str, Any]) -> Dict[str, Any]:
@@ -416,7 +417,7 @@ def _scalar(value: object) -> object:
     if isinstance(value, (int, float)):
         return value
     if isinstance(value, str):
-        return value.strip()[:MAX_TEXT_CHARS]
+        return bounded(value, MAX_TEXT_CHARS)
     if is_json_array(value):
         items = sorted(str(item).strip() for item in value if isinstance(item, (str, int)))
         return ", ".join(items[:MAX_LIST_ITEMS])[:MAX_TEXT_CHARS]

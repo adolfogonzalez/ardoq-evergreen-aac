@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, Optional, Tuple
 
 from ardoq_sync.connectors import cloud_network
 from ardoq_sync.connectors.base import SourceConnector
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_CLOUD_NETWORK_MODEL,
     FF_FEATURE_MESSAGING_INTERNALS,
     FF_FEATURE_NETWORK_EXPOSURE,

@@ -48,7 +48,7 @@ from ardoq_sync.models import (
     technology_node_id,
 )
 from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_ARCHITECTURE_AS_CODE
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_ARCHITECTURE_AS_CODE
 from ardoq_sync.utils.logging import AuditLogger
 from ardoq_sync.utils.security import sanitize_for_log
 from ardoq_sync.utils.timeutils import utc_now

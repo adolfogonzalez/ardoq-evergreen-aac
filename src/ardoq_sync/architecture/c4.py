@@ -27,6 +27,7 @@ from ardoq_sync.architecture.yaml_loader import StrictYamlError, load_yaml_docum
 from ardoq_sync.models import TECHNOLOGY_CATALOG_STATUSES, C4Level
 from ardoq_sync.source_descriptors import provider_sources
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.utils.text import ASCII_CONTROLS
 
 MAX_DECLARATIONS = 10000
 MAX_REFERENCE_TYPE_LENGTH = 256
@@ -90,7 +91,6 @@ MAX_RUNTIME_PROPERTY_CHARS = 256
 _RUNTIME_KEYS = frozenset({"provider", "resourceId", "resourceType", "properties"})
 _RESOURCE_TYPE_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$")
 _PROPERTY_KEY_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")
-_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 _ISO_DATE_PATTERN = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 _EXCEPTION_KEYS = frozenset({"rule", "elementId", "reason", "expires", "approvedBy"})
 MAX_EXCEPTION_TEXT = 500
@@ -496,7 +496,7 @@ def parse_runtime(raw: Any, level: Optional[str], context: str) -> RuntimeBindin
         not isinstance(resource_id, str)
         or not resource_id.strip()
         or len(resource_id) > MAX_RUNTIME_ID_LENGTH
-        or _CONTROL_CHARS.search(resource_id)
+        or ASCII_CONTROLS.search(resource_id)
     ):
         raise C4Error(
             f"{context}.runtime.resourceId must be 1-{MAX_RUNTIME_ID_LENGTH} printable characters."

@@ -275,7 +275,7 @@ Without that setting the API starts only when `ARDOQ_API_DEV_SEEDED=true` asks f
 
 **Deployment** ([ADR 0010](adr/0010-provision-with-terraform-on-aks.md)): `infra/terraform/` provisions the sync job, the API on AKS, Azure Managed Redis and the API's access. The API's workload identity reaches Databricks and Redis (`ARDOQ_API_REDIS_AUTH=entra`), so it holds no stored credential. Terraform also sets `SYNC_SCHEDULE_OWNER=databricks` in APIM, which stops `--continuous` before its next cycle. `api/acceptance.py` (`ardoq-sync-acceptance`) checks a deployed API end to end. In API Management the API has three kinds of operation: `GET` and `POST` under `/api/`, which need an Entra ID token, and `GET /healthz` and `GET /readyz`, which the policy admits without one and limits per client address.
 
-### 3.8. Unity Catalog Read Surface (`sync/unity_catalog.py`, `store/sql_warehouse.py`)
+### 3.8. Unity Catalog Read Surface (`read_surface.py`, `sync/unity_catalog.py`, `store/sql_warehouse.py`)
 The organisation reads inventory from governed Unity Catalog views, not from the engine's files or the API ([ADR 0008](adr/0008-unity-catalog-read-surface.md)).
 
 1. **Normalise.** After Ardoq and the state file are saved, `UnityCatalogPublisher` streams each source's catalog. Every item becomes one row with a fixed schema: `source_id`, `item_id`, `name`, `item_type`, `region`, `content_hash`, `stale`, `stale_since`, `payload`, `run_id` and `published_at`.
@@ -489,6 +489,42 @@ How the code is divided, and what each division buys:
 - **API layering:** the API's gateway middleware, core mechanisms and domain routers are separate packages. Routers depend on `Repository` and `OffsetRepository` protocols and on an injected `ServiceContainer`, not on concrete stores.
 - **Static Typing:** The package passes mypy's strict flag set, and the whole repository passes pyright (the Pylance engine) at the strict level, both enforced in CI and pre-commit. Decoded JSON is narrowed through the type guards in `utils/json_types.py`, and dependencies that ship no type information get a stub under `typings/`.
 
+### 4.1. Which way imports point
+
+The package is a stack of layers. A module imports from its own layer and from the layers below it, never from one above. The API and the MCP server stand beside the stack, on the other side of the trust boundary (ADR 0066).
+
+```mermaid
+graph TD
+    subgraph "The engine (Databricks job)"
+        EP[Entry points<br/>main, migration, cli_arguments] --> SY[The sync<br/>sync/]
+        SY --> PA[Engine parts<br/>connectors, store, masking, canonical, architecture,<br/>intel, entrio, the domain packages, settings and registries]
+        PA --> DE[Descriptions<br/>source_descriptors, feature_manifest, default_registries,<br/>the field catalogues]
+        DE --> MO[Models<br/>models.py]
+        MO --> LE[Leaves<br/>utils/, read_surface, the attribute and vocabulary modules]
+    end
+    subgraph "The API's side (AKS)"
+        AP[api/ and mcp/]
+    end
+    AP --> |"architecture, canonical, intel, store,<br/>registries, engine_settings, settings_sources"| PA
+    AP --> DE
+    AP --> MO
+    AP --> LE
+```
+
+| Layer, bottom first | What is in it | May import |
+| --- | --- | --- |
+| Leaves | `utils/`, `read_surface.py`, `catalog_identity.py`, `quality_bands.py`, `field_model.py`, `csdm.py`, `servicenow_vocabulary.py`, and the attribute modules (`identity_attributes.py`, `aws_iam_attributes.py`, `azure_migrate_fields.py`, `entra_attributes.py`, `entrio_attributes.py`, `gcp_identity_attributes.py`, `kubernetes_attributes.py`, `lucid_design_attributes.py`, `oci_identity_attributes.py`, `openshift_attributes.py`, `vmware_property_fields.py`) | Each other only |
+| Models | `models.py` | Leaves |
+| Descriptions | `source_descriptors.py`, `feature_manifest.py`, `default_registries.py`, and the field catalogues they are built from: `architecture/cloud_network_catalogue.py`, `architecture/network_exposure_catalogue.py`, `architecture/scorecard_fields.py`, `cmdb_first/attributes.py`, `data_architecture/model.py`, `declared_sources/definition.py`, `messaging/model.py`, `security_findings/catalog.py` | Models and leaves |
+| Engine parts | `connectors/`, `store/`, `masking/`, `canonical/`, `architecture/`, `intel/`, `entrio/`, `cmdb_first/`, `declared_sources/`, `messaging/`, `security_findings/`, `data_architecture/`, and `settings_sources.py`, `setting_parsers.py`, `engine_settings.py`, `config.py`, `registries.py`, `registry_validator.py` | Each other and everything below |
+| The sync | `sync/` | Engine parts and everything below |
+| Entry points | `main.py`, `migration.py`, `cli_arguments.py` | Everything of the engine |
+| The API's side | `api/`, `mcp/` | Each other; leaves, models and descriptions; and of the engine parts only `architecture`, `canonical`, `intel`, `store`, `registries`, `engine_settings` and `settings_sources`. Never the sync, a connector, `config.py` or an entry point, and the engine never imports them |
+
+A module that belongs lower than its package is placed by its own name: `messaging/model.py` is a description, the rest of `messaging/` an engine part. `tests/test_import_direction.py` holds this table as `LAYERS` and reads every import of every module, wherever it is made: at the top, inside a function, for the type checker alone, or by a name written as text and handed to `import_module`, `__import__` or `optional`. A name worked out at run time, as the sync's own lazy exports and the discovery of connectors do within their layer, is not read. The same test holds the table above to `LAYERS`, row for row. It has no list of exceptions. A failure names the two layers and what to do, which is always the same: move the name that is needed to a module of a lower layer and import it from there in both places. That is how the names of the read surface came to live in `read_surface.py`, the flag keys in `utils/flag_keys.py` and the ServiceNow words the canonical model shares with the connector in `servicenow_vocabulary.py`.
+
+The engine parts the API's side may import hold no Ardoq token and no connector's client. Importing them loads no module of `sync/` or `connectors/`; `tests/test_api_server.py` and `tests/test_mcp_server.py` check that in a process of their own.
+
 ---
 
 ## 5. Security Controls
@@ -515,7 +551,7 @@ internal name needs a TLS endpoint with a public name in front of it.
 
 ### 5.2. Path Traversal
 To prevent directory traversal attacks that try to read sensitive host files:
-- **Storage Protection:** `DatabricksStore._resolve_within_base` resolves every path with `os.path.realpath` and requires it to equal the base directory or start with the base plus a path separator, so a sibling such as `<base>-evil` is also rejected:
+- **Storage Protection:** `VolumeFolder.resolve` (`store/volume_folder.py`), which every file of `DatabricksStore` goes through, resolves every path with `os.path.realpath` and requires it to equal the base directory or start with the base plus a path separator, so a sibling such as `<base>-evil` is also rejected:
   ```python
   resolved = os.path.realpath(path)
   if resolved != self._base_real and not resolved.startswith(self._base_real + os.sep):
@@ -626,7 +662,7 @@ Threat-intel lookups embed values in provider queries, so only constrained value
   | `masking.agreement.refused` | `masking/agreement.py` | A run stopped before it pushed or published anything because the deployment's masking settings disagree (ADR 0061): `reason`, one of `read_model_unmasked`, `ardoq_unmasked`, `no_key`, `key`, `canonical_masked`, `canonical_key` and `no_record`. No key and no fingerprint. The canonical job refuses for itself with `canonical.masking.refused` |
   | `masking.environment.refused` | `masking/policy.py` | A run stopped before it built an Ardoq client because environment masking is on and cannot do what it says (ADR 0061): `reason`, `no_maskable_environment` where no configured environment is DEV or QA (a deployment's one tenant under the unnumbered `ARDOQ_BASE_URL` is priority 4 and is never masked), `public_domains` where one is and `ARDOQ_MASKING_PUBLIC_DOMAINS` holds a value masking cannot use, which the settings left out, or `no_key` where one is and `ARDOQ_MASKING_KEY` is not set |
   | `ardoq.masking.qualified` | `sync/masked_client.py` | Two or more names of one workspace had the same pseudonym and were pushed under a longer one each, or, in a flat catalogue, the later of them was, so that they stay apart in the masked environment: `environment`, `workspace_id` and `count`, how many names. No name and no pseudonym |
-  | `ardoq.masking.withheld` | `sync/masked_departed.py`, `store/databricks.py` | A tree was not pushed to a masked environment because the record of the names of the masked trees could not be trusted with it (ADR 0061, Runbook 34): `environment`, `workspace_id` and `reason`, one of `full` (the record holds as many names as it may and too few of them left their tree unnamed), `unreadable` (its file could not be read at the start of the run) and `unsaved` (it could not be written before the push). Nothing of the tree was sent to that environment. From the store, with the reason `record_replaced` alone, at the end of a run whose last write of the record another process wrote over, or that finds the record gone: the sync state's count is stamped `unreadable`, and the next run pushes nothing masked until the operator acts. No name and no pseudonym |
+  | `ardoq.masking.withheld` | `sync/masked_departed.py`, `store/state_file.py` | A tree was not pushed to a masked environment because the record of the names of the masked trees could not be trusted with it (ADR 0061, Runbook 34): `environment`, `workspace_id` and `reason`, one of `full` (the record holds as many names as it may and too few of them left their tree unnamed), `unreadable` (its file could not be read at the start of the run) and `unsaved` (it could not be written before the push). Nothing of the tree was sent to that environment. From the store, with the reason `record_replaced` alone, at the end of a run whose last write of the record another process wrote over, or that finds the record gone: the sync state's count is stamped `unreadable`, and the next run pushes nothing masked until the operator acts. No name and no pseudonym |
   | `ardoq.masking.record_unreadable` | `sync/multi_client.py` | The record of the names of the masked trees is not provably whole when it is read before a push, so no tree is pushed masked (ADR 0061, Runbook 34): the file could not be read, is not wholly a record, is gone while the sync state says one was written, or is older than the one the state saw. `run_id`, which a push outside a sync run has none of |
   | `ardoq.masking.record_reset` | `main.py` | An operator removed the record of the names of the masked trees with `--reset-masking-names` and accepted that the names that left before are known to nothing (ADR 0061, Runbook 34): `generation` (the count of the record's writes that was removed) and `trigger` (`operator`) |
   | `ardoq.masking.record_reset_cancelled` | `main.py` | `--reset-masking-names` was given another word than its confirmation, or an empty one, and nothing was removed |
@@ -639,14 +675,14 @@ Threat-intel lookups embed values in provider queries, so only constrained value
   | `policy.violation` | `connectors/architecture_as_code.py`, `architecture/pr_policy.py` | A risk, policy-engine, policy-file, load or risk-link failure, or changed paths outside the working tree (`changed-paths`) |
   | `policy.pattern_conformance.evaluated` | `architecture/policy_engine.py` | A solution declaring `implementsPattern` was evaluated: `solution`, `pattern`, `status` (`Compliant`, `Non-Compliant` or `Exempt`), `violations`, `waived` |
   | `drift.report` | `architecture/drift.py` | Drift metrics published |
-  | `evidence.written` | `store/databricks.py` | A signed evidence envelope is written |
-  | `state.reset` | `store/databricks.py` | Sync state and stored catalogues reset so the next run pushes every item again; queued deletions, stale markers, orphan marks and the archive record are kept |
+  | `evidence.written` | `store/kept_files.py` | A signed evidence envelope is written |
+  | `state.reset` | `store/state_file.py` | Sync state and stored catalogues reset so the next run pushes every item again; queued deletions, stale markers, orphan marks and the archive record are kept |
   | `run.restore_pending` | `sync/manager.py` | Sources were left out of a run because a phased restore of their workspace started and has not finished: `run_id`, `sources` |
   | `run.native_catalog.failure` | `sync/manager.py` | A catalogue a connector keeps natively in Delta could not be written after the pushes; the alert ids of the run are not recorded, so the next run reads the same alerts again: `run_id`, `catalogs` |
   | `canonical.schema.unreadable` | `canonical/statements.py` | The information schema showed no column of a canonical table the task had just created, so the table's columns could not be checked against the release's: `catalog`, `schema`, `table` |
   | `state.merged` | `sync/manager.py` | The sync state changed on disk while a run was going (an `accept_orphans` or an archive record); the run saved its state joined with those changes: `run_id`, `keys` |
   | `store.orphans.swept` | `store/databricks.py` | A sync run removed temporary files, publish folders or uncommitted staging folders a stopped process left on the volume more than a day earlier: `removed` |
-  | `state.corrupt` | `store/databricks.py` | The sync state file is not valid JSON or not a JSON object; the run stops, a copy is kept as `sync_state.json.corrupt`, and a state reset starts over; carries the `problem` |
+  | `state.corrupt` | `store/state_file.py` | The sync state file is not valid JSON or not a JSON object; the run stops, a copy is kept as `sync_state.json.corrupt`, and a state reset starts over; carries the `problem` |
   | `threat_intel.enrich.complete`, `threat_intel.provider.error` | `intel/enricher.py` | Enrichment finished; a provider failed and was skipped |
   | `gti.threat_profile.read` | `intel/gti.py` | Recommendations read from a GTI threat profile |
   | `sentinel.tlp.withheld` | `intel/sentinel.py` | TLP:RED objects withheld from a query result |
@@ -758,6 +794,7 @@ tests/
 |-- test_security_utils.py        # SSRF, masking, sanitisation, session hardening
 |-- test_azure_auth.py            # Entra ID token cache shared between threads
 |-- test_databricks_store.py      # Atomic writes, path containment, JSONL streaming
+|-- test_store_guards.py          # Links, taken names and credentials the store refuses
 |-- test_logging.py               # Deduplication and audit-record integrity
 |-- test_feature_flags.py         # Fail-safe initialisation and evaluation
 |-- test_registry_validator.py    # Registry schema enforcement

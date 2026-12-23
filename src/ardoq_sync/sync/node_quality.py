@@ -24,22 +24,20 @@ from ardoq_sync.models import (
     C4Level,
     ResourceNode,
 )
+from ardoq_sync.quality_bands import COMPLETE_SCORE, PARTIAL_FLOOR
 from ardoq_sync.security_findings.catalog import FINDING_TYPE
 from ardoq_sync.source_descriptors import (
     ANSIBLE_SOURCE,
+    ARCHITECTURE_SOURCE,
     KUBERNETES_SOURCE,
+    RUNTIME_SOURCES,
     SERVICENOW_SOURCE,
     TRAIT_DRAWING,
     TRAIT_WORK,
     sources_with,
 )
-from ardoq_sync.source_descriptors import ARCHITECTURE_SOURCE as ARCHITECTURE_SOURCE
-from ardoq_sync.sync.runtime_resources import PROVIDER_SOURCES
 from ardoq_sync.utils.dog_tag import DOG_TAG_APM_FIELD, DOG_TAG_INVALID_FIELD, DOG_TAG_TRMP_FIELD
 
-COMPLETE_SCORE = 100
-# At or above this a record is Incomplete; below it, a Critical Gap.
-PARTIAL_FLOOR = 50
 STATUS_COMPLETE = "Complete"
 STATUS_INCOMPLETE = "Incomplete"
 STATUS_CRITICAL_GAP = "Critical Gap"
@@ -70,8 +68,6 @@ _DEFAULTS = {CRITICALITY: "unspecified", SENSITIVITY: "unclassified"}
 DRAWING_SOURCES = frozenset(sources_with(TRAIT_DRAWING))
 # Work on the estate, such as a Jira epic: it has no estate owner to ask (ADR 0034).
 WORK_SOURCES = frozenset(sources_with(TRAIT_WORK))
-# Sources that discover running resources: each of their nodes runs somewhere.
-RUNTIME_SOURCES: Tuple[str, ...] = tuple(sorted(PROVIDER_SOURCES.values()))
 _HOSTING_LEVELS = frozenset({C4Level.DEPLOYMENT_NODE.value, C4Level.INFRASTRUCTURE_NODE.value})
 # Below their accounts, regions, datacenters and groups, these sources' nodes are
 # resources, and a resource should carry a dog-tag.

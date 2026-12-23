@@ -15,17 +15,16 @@ from ardoq_sync.masking.classification import load_classification
 from ardoq_sync.masking.documents import masked_document, unnamed_keys
 from ardoq_sync.masking.pseudonyms import Pseudonymizer
 from ardoq_sync.masking.views import ViewMasking
+from ardoq_sync.read_surface import TABLE_EVIDENCE
 from ardoq_sync.store.evidence import EvidenceError, build_envelope, verify_envelope, with_content
-from ardoq_sync.sync.evidence_views import EVIDENCE_VIEWS
+from ardoq_sync.store.evidence_views import EVIDENCE_VIEWS
+from ardoq_sync.store.read_model_tables import EVIDENCE_COLUMNS, table_columns
 from ardoq_sync.sync.read_model import (
-    _BACKFILL_MERGE,  # pyright: ignore[reportPrivateUsage]
-    _BACKFILL_READ,  # pyright: ignore[reportPrivateUsage]
-    EVIDENCE_COLUMNS,
+    _BACKFILL_MERGE,
+    _BACKFILL_READ,
     MASKED_EVIDENCE_BACKFILL,
-    TABLE_EVIDENCE,
     UNMASKABLE_EVIDENCE,
     ReadModelPublisher,
-    table_columns,
 )
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.logging import AUDIT_LOG_NAME

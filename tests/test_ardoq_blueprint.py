@@ -118,6 +118,7 @@ from ardoq_sync.entra_attributes import (
     ENTRA_TYPE_NAMES,
     ENTRA_USE_CASE_ID,
 )
+from ardoq_sync.field_model import workspace_fields
 from ardoq_sync.gcp_identity_attributes import (
     GCP_IDENTITY_ATTRIBUTE_FIELDS,
     GCP_IDENTITY_FIELD_TYPES,
@@ -147,7 +148,6 @@ from ardoq_sync.openshift_attributes import (
     ROSA_REPORT,
 )
 from ardoq_sync.setting_parsers import WORKSPACE_ID_SETTINGS, WORKSPACE_SETTING_SOURCES
-from ardoq_sync.sync.field_model import workspace_fields
 from ardoq_sync.sync.mapper import MAPPER_FIELDS, OWNER_EMAIL_FIELD, SURVEY_ANSWER_FIELDS
 from ardoq_sync.sync.runtime_resources import PROVIDER_SOURCES
 from ardoq_sync.vmware_property_fields import PRODUCT_VMWARE_PLATFORM, VMWARE_PLATFORM_NAME
@@ -530,7 +530,9 @@ class CatalogueTest(unittest.TestCase):
             "ardoq_sync.openshift_attributes",
             "ardoq_sync.source_descriptors",
             "ardoq_sync.security_findings.catalog",
-            "ardoq_sync.sync.field_model",
+            "ardoq_sync.field_model",
+            # The products and the sources each brings, read from the rows (ADR 0066).
+            "ardoq_sync.feature_manifest",
             "ardoq_sync.utils.json_types",
             # What a number in text is, from the standard library alone (ADR 0066).
             "ardoq_sync.utils.numbers",

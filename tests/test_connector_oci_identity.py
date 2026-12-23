@@ -36,7 +36,7 @@ from ardoq_sync.registries import RegistryManager
 from ardoq_sync.sync.gated_defaults import GATED_DEFAULTS, ardoq_settings, withheld_attributes
 from ardoq_sync.sync.mapper import ArdoqModelMapper
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_ENTRA_ID, FF_CONNECTOR_OCI_IDENTITY
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_ENTRA_ID, FF_CONNECTOR_OCI_IDENTITY
 
 NOW = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
 TENANCY = "ocid1.tenancy.oc1..tenancy"

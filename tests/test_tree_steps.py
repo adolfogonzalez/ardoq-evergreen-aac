@@ -21,7 +21,7 @@ from ardoq_sync.sync.tree_stamps import CodeNotes
 from ardoq_sync.sync.tree_step import Phase, TreeRun, TreeStep, run_steps
 from ardoq_sync.sync.tree_steps import TREE_STEPS, TREE_STEPS_BY_NAME, step_names
 from ardoq_sync.utils.exceptions import ConfigurationError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_CMDB_FIRST,
     FF_FEATURE_DATA_ARCHITECTURE,
     FF_FEATURE_KUBERNETES_CLOUD_LINKS,
@@ -303,10 +303,10 @@ class TestAFlagThatCannotBeRead(unittest.TestCase):
                     mgr = bare_manager(connectors, flags)
                     mgr.state.orphan_marks = {}
                     as_mock(mgr.state.store.read_source_raw).return_value = None
-                    as_mock(mgr.ardoq.fetch_components).return_value = []
+                    as_mock(mgr.state.ardoq.fetch_components).return_value = []
                     with self.assertRaises(ConfigurationError):
                         mgr.trees.push_model_trees()
-                    as_mock(mgr.ardoq.push_model_tree).assert_not_called()
+                    as_mock(mgr.state.ardoq.push_model_tree).assert_not_called()
                     as_mock(mgr.state.store.write_source_raw).assert_not_called()
                     self.assertEqual(mgr.state.pushed_trees, {})
                     self.assertEqual(set(mgr.state.push_failures), set())
@@ -366,8 +366,8 @@ class TestTheRunnerRunsTheRegistry(unittest.TestCase):
             seen.append("push")
 
         as_mock(mgr.state.store.write_source_raw).side_effect = copied
-        as_mock(mgr.ardoq.fetch_components).return_value = list(held)
-        as_mock(mgr.ardoq.push_model_tree).side_effect = pushed
+        as_mock(mgr.state.ardoq.fetch_components).return_value = list(held)
+        as_mock(mgr.state.ardoq.push_model_tree).side_effect = pushed
         with (
             patch("ardoq_sync.sync.manager_trees.TREE_STEPS", self.steps(seen, sources)),
             self.assertLogs(level=logging.INFO),
@@ -423,8 +423,8 @@ class TestTheRunnerRunsTheRegistry(unittest.TestCase):
         mgr = bare_manager([TreeStub(tree, "AWS", workspace="ws")], FakeFlags())
         mgr.state.orphan_marks = {}
         as_mock(mgr.state.store.read_source_raw).return_value = None
-        as_mock(mgr.ardoq.fetch_components).return_value = []
-        as_mock(mgr.ardoq.push_model_tree).side_effect = RuntimeError("refused")
+        as_mock(mgr.state.ardoq.fetch_components).return_value = []
+        as_mock(mgr.state.ardoq.push_model_tree).side_effect = RuntimeError("refused")
         with (
             patch("ardoq_sync.sync.manager_trees.TREE_STEPS", self.steps(seen, ["AWS"])),
             self.assertLogs(level=logging.ERROR),
@@ -471,7 +471,7 @@ class TestTheRunnerRunsTheRegistry(unittest.TestCase):
         mgr = bare_manager([first, second], FakeFlags())
         mgr.state.orphan_marks = {}
         as_mock(mgr.state.store.read_source_raw).return_value = None
-        as_mock(mgr.ardoq.fetch_components).return_value = []
+        as_mock(mgr.state.ardoq.fetch_components).return_value = []
         steps: List[TreeStep] = [
             Failing("names", Phase.BEFORE_COPY, seen, ["AWS"]),
             Recorded("after", Phase.AFTER_PUSH, seen, ["AWS", "Azure"]),
@@ -523,7 +523,7 @@ class TestATreeReadAhead(unittest.TestCase):
         mgr = bare_manager(connectors, FakeFlags(**{flag: True}))
         mgr.state.orphan_marks = {}
         as_mock(mgr.state.store.read_source_raw).return_value = None
-        as_mock(mgr.ardoq.fetch_components).return_value = []
+        as_mock(mgr.state.ardoq.fetch_components).return_value = []
         with self.assertLogs("test.SyncManager", logging.INFO) as logs:
             logging.getLogger("test.SyncManager").info("run")
             mgr.trees.push_model_trees()
@@ -570,7 +570,7 @@ class TestATreeReadAhead(unittest.TestCase):
         mgr = bare_manager([first, second], FakeFlags())
         mgr.state.orphan_marks = {}
         as_mock(mgr.state.store.read_source_raw).return_value = None
-        as_mock(mgr.ardoq.fetch_components).return_value = []
+        as_mock(mgr.state.ardoq.fetch_components).return_value = []
         steps: List[TreeStep] = [
             Ahead("ahead", Phase.READ, seen, ["AWS"]),
             Recorded("read", Phase.READ, seen, ["AWS"]),
@@ -580,7 +580,7 @@ class TestATreeReadAhead(unittest.TestCase):
         self.assertEqual((first.reads, second.reads), (0, 1))
         pushed = [
             [node.id for node in call.args[0]]
-            for call in as_mock(mgr.ardoq.push_model_tree).call_args_list
+            for call in as_mock(mgr.state.ardoq.push_model_tree).call_args_list
         ]
         self.assertEqual(pushed, [["ahead"], ["b"]])
 

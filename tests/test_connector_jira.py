@@ -20,7 +20,7 @@ from ardoq_sync.connectors.jira import (
 )
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_JIRA
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_JIRA
 
 BASE = "https://acme.atlassian.net"
 PROJECTS = f"{BASE}/rest/api/3/project/search"

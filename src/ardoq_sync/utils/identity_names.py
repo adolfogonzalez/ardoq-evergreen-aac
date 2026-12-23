@@ -24,7 +24,7 @@ import hashlib
 import re
 from typing import Any, Optional
 
-from ardoq_sync.utils.feature_flags import FF_FEATURE_IDENTITY_HIDE_NAMES
+from ardoq_sync.utils.flag_keys import FF_FEATURE_IDENTITY_HIDE_NAMES
 
 MAX_NAME_LENGTH = 256
 # How much of a key a label keeps: 48 bits, so two of 50,000 people share a

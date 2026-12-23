@@ -16,33 +16,30 @@ from typing import List, Mapping, Optional, Tuple
 
 from ardoq_sync.architecture.aigf_controls import AIGF_ID_RANGE
 from ardoq_sync.architecture.ardoq_judgement import EVIDENCE_CATEGORY, READINESS_VIEW
+from ardoq_sync.read_surface import (
+    CANONICAL_DATA_QUALITY_CATEGORY,
+    DATA_QUALITY_CATEGORY,
+    DRIFT_CATEGORY,
+    DRIFT_FINDING_COLUMNS,
+    ENVELOPE_COLUMNS,
+    POLICY_CATEGORY,
+    POLICY_VIOLATION_COLUMNS,
+    READ_SURFACE_COLUMN_COMMENTS,
+    SITE_ROTATION_CATEGORY,
+    THREAT_CATEGORIES,
+    THREAT_EXPOSURE_COLUMNS,
+    VIEW_DATA_QUALITY,
+    VIEW_DRIFT_FINDINGS,
+    VIEW_POLICY_VIOLATIONS,
+    VIEW_SITE_ROTATIONS,
+    VIEW_THREAT_EXPOSURES,
+    Columns,
+)
 from ardoq_sync.store.uc_semantics import Semantics, semantics_for
-from ardoq_sync.sync.unity_catalog import READ_SURFACE_COLUMN_COMMENTS
 from ardoq_sync.utils.json_types import EMPTY_OBJECT, is_json_array, is_json_object
 
-Columns = Tuple[Tuple[str, str], ...]
-
-VIEW_DRIFT_FINDINGS = "v_evidence_drift_findings"
-VIEW_POLICY_VIOLATIONS = "v_evidence_policy_violations"
-VIEW_THREAT_EXPOSURES = "v_evidence_threat_exposures"
-VIEW_DATA_QUALITY = "v_evidence_data_quality"
-DRIFT_CATEGORY = "architecture_drift"
-POLICY_CATEGORY = "architecture_policy"
-THREAT_CATEGORIES = ("threat_intel", "threat_intel_partial")
-DATA_QUALITY_CATEGORY = "data_quality"
-CANONICAL_DATA_QUALITY_CATEGORY = "canonical_data_quality"
 VIEW_ARDOQ_READINESS = READINESS_VIEW
-VIEW_SITE_ROTATIONS = "v_evidence_site_rotations"
-# What Task 5 of the canonical model files its rotation envelopes under (ADR 0033).
-SITE_ROTATION_CATEGORY = "site_rotation"
 ARDOQ_READINESS_CATEGORY = EVIDENCE_CATEGORY
-# Every typed view starts with the envelope columns.
-_ENVELOPE_COLUMNS: Columns = (
-    ("evidence_id", "STRING"),
-    ("created_at", "TIMESTAMP"),
-    ("sha256", "STRING"),
-    ("signed", "BOOLEAN"),
-)
 _INTEL_OBJECT_FIELDS: Columns = (
     ("key", "STRING"),
     ("provider", "STRING"),
@@ -118,7 +115,7 @@ class EvidenceView:
             schema = ", ".join(f"{n}: {t}" for n, t in array.fields)
             select = ", ".join(
                 f"{array.select.get(name, f'CAST(NULL AS {kind})')} AS {name}"
-                for name, kind in self.columns[len(_ENVELOPE_COLUMNS) :]
+                for name, kind in self.columns[len(ENVELOPE_COLUMNS) :]
             )
             categories = ", ".join(f"'{c}'" for c in array.categories)
             if array.envelope_select:
@@ -147,7 +144,7 @@ class EvidenceView:
 
 
 EVIDENCE_VIEW_COLUMN_COMMENTS: Mapping[str, str] = {
-    **{name: READ_SURFACE_COLUMN_COMMENTS[name] for name, _ in _ENVELOPE_COLUMNS},
+    **{name: READ_SURFACE_COLUMN_COMMENTS[name] for name, _ in ENVELOPE_COLUMNS},
     "category": READ_SURFACE_COLUMN_COMMENTS["category"],
     "drift_kind": (
         "phantom (declared, not discovered), shadow (discovered, not declared), "
@@ -293,20 +290,8 @@ DRIFT_FINDINGS_VIEW = EvidenceView(
     "One row per drift finding of each architecture_drift envelope: declared runtime "
     "bindings compared with the discovered estate.",
     (
-        *_ENVELOPE_COLUMNS,
-        ("drift_kind", "STRING"),
-        ("severity", "STRING"),
-        ("element_id", "STRING"),
-        ("provider", "STRING"),
-        ("resource_id", "STRING"),
-        ("resource_name", "STRING"),
-        ("resource_type", "STRING"),
-        ("capability", "STRING"),
-        ("declared_value", "STRING"),
-        ("observed_value", "STRING"),
-        ("message", "STRING"),
-        ("ccc_control_ids", "ARRAY<STRING>"),
-        ("aigf_control_ids", "ARRAY<STRING>"),
+        *ENVELOPE_COLUMNS,
+        *DRIFT_FINDING_COLUMNS,
     ),
     (
         EvidenceArray(
@@ -391,16 +376,8 @@ POLICY_VIOLATIONS_VIEW = EvidenceView(
     "One row per unwaived policy finding, and per risk that breaks the mitigation policy, "
     "of each architecture_policy envelope a sync wrote.",
     (
-        *_ENVELOPE_COLUMNS,
-        ("rule", "STRING"),
-        ("severity", "STRING"),
-        ("element_id", "STRING"),
-        ("risk_id", "STRING"),
-        ("message", "STRING"),
-        ("elevated_risks", "BIGINT"),
-        ("exceptions_expiring_30d", "BIGINT"),
-        ("ccc_control_ids", "ARRAY<STRING>"),
-        ("aigf_control_ids", "ARRAY<STRING>"),
+        *ENVELOPE_COLUMNS,
+        *POLICY_VIOLATION_COLUMNS,
     ),
     (
         EvidenceArray(
@@ -443,15 +420,8 @@ THREAT_EXPOSURES_VIEW = EvidenceView(
     "One row per component exposure of each threat_intel envelope, with the CVE and "
     "exploitation state of what it is exposed to.",
     (
-        *_ENVELOPE_COLUMNS,
-        ("category", "STRING"),
-        ("provider", "STRING"),
-        ("cve_id", "STRING"),
-        ("intel_key", "STRING"),
-        ("exploitation_state", "STRING"),
-        ("component_id", "STRING"),
-        ("match_method", "STRING"),
-        ("matched_on", "STRING"),
+        *ENVELOPE_COLUMNS,
+        *THREAT_EXPOSURE_COLUMNS,
     ),
     (
         EvidenceArray(
@@ -493,7 +463,7 @@ DATA_QUALITY_VIEW = EvidenceView(
     "six dimensions of the canonical model, and its exceptions by anomaly code and "
     "dimension).",
     (
-        *_ENVELOPE_COLUMNS,
+        *ENVELOPE_COLUMNS,
         ("category", "STRING"),
         ("source_id", "STRING"),
         ("scored_nodes", "BIGINT"),
@@ -590,7 +560,7 @@ ARDOQ_READINESS_VIEW = EvidenceView(
     "a workspace, component type, field, survey field, reference type or report that the "
     "use-case blueprint asks for.",
     (
-        *_ENVELOPE_COLUMNS,
+        *ENVELOPE_COLUMNS,
         ("environment", "STRING"),
         ("workspace_role", "STRING"),
         ("check_kind", "STRING"),
@@ -658,7 +628,7 @@ SITE_ROTATIONS_VIEW = EvidenceView(
     "between sites, zones or ESXi hosts, as Task 5 of the canonical model signed it "
     "before writing its ledger row.",
     (
-        *_ENVELOPE_COLUMNS,
+        *ENVELOPE_COLUMNS,
         ("batch_id", "STRING"),
         ("observed_at", "TIMESTAMP"),
         *_ROTATION_FIELDS,

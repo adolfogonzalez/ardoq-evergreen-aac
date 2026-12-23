@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple, Union
 from unittest.mock import MagicMock, patch
 
+from _catalog_doubles import doubled
 from _testsupport import ConfigSandbox, FakeFlags, as_mock, make_node
 from test_manager import DeltaStub, StubConnector, TreeStub, bare_manager
 
@@ -73,8 +74,8 @@ class TestNativeDeltaWindow(ConfigSandbox):
         """Runs ``source`` alone; ``fails`` when it fails, which fails the whole run
         after the state is saved."""
         mgr = bare_manager([source])
-        as_mock(mgr.store.stream_catalog).return_value = iter([])
-        as_mock(mgr.store.load_state).return_value = {
+        doubled(mgr.state.store).baseline = []
+        as_mock(mgr.state.store.load_state).return_value = {
             "last_run_timestamp": self.YESTERDAY,
             "last_processed_date": utc_now().strftime("%Y-%m-%d"),
             # A push just happened, so this run's updates stay buffered in the state.
@@ -86,7 +87,7 @@ class TestNativeDeltaWindow(ConfigSandbox):
                 mgr.run()
         else:
             mgr.run()
-        return mgr, as_mock(mgr.store.save_state).call_args.args[0]
+        return mgr, as_mock(mgr.state.store.save_state).call_args.args[0]
 
     def test_alerts_are_processed_and_the_window_moves_when_every_company_was_read(self):
         _, state = self._run(AlertSource(self.ALERTS, self.COMPANIES))
@@ -134,16 +135,20 @@ class TestNativeDeltaWindow(ConfigSandbox):
         # The delta holds only what changed; staging it alone would drop the rest.
         stored = [{"entrioID": "c1", "name": "One"}, {"entrioID": "c9", "name": "Nine"}]
         mgr = bare_manager([AlertSource(self.ALERTS, self.COMPANIES)])
-        mgr.canonical = MagicMock()
-        as_mock(mgr.store.stream_catalog).side_effect = catalog_of(stored)
-        mgr._process_connector(mgr.connectors[0], utc_now(), self.YESTERDAY, set(), {})
-        self.assertEqual(list(mgr.state.canonical_records["Entrio"]), stored)
+        mgr.state.canonical = MagicMock()
+        doubled(mgr.state.store).baseline = list(stored)
+        mgr._process_connector(mgr.state.connectors[0], utc_now(), self.YESTERDAY, set(), {})
+        # With the companies this run's alerts named merged in.
+        self.assertEqual(
+            list(mgr.state.canonical_records["Entrio"]),
+            [*stored, {"entrioID": "c2", "name": "Two"}],
+        )
 
     def test_an_incomplete_delta_stages_nothing(self):
         source = AlertSource(self.ALERTS, self.COMPANIES, unreadable={"c2"})
         mgr = bare_manager([source])
-        mgr.canonical = MagicMock()
-        as_mock(mgr.store.stream_catalog).side_effect = catalog_of([])
+        mgr.state.canonical = MagicMock()
+        doubled(mgr.state.store).baseline = list([])
         with self.assertLogs("test.SyncManager", "ERROR"):
             mgr._process_connector(source, utc_now(), self.YESTERDAY, set(), {})
         self.assertNotIn("Entrio", mgr.state.canonical_records)
@@ -152,8 +157,8 @@ class TestNativeDeltaWindow(ConfigSandbox):
 
     def test_nothing_is_read_for_the_canonical_model_while_it_is_off(self):
         mgr = bare_manager([AlertSource(self.ALERTS, self.COMPANIES)])
-        as_mock(mgr.store.stream_catalog).side_effect = catalog_of([])
-        mgr._process_connector(mgr.connectors[0], utc_now(), self.YESTERDAY, set(), {})
+        doubled(mgr.state.store).baseline = list([])
+        mgr._process_connector(mgr.state.connectors[0], utc_now(), self.YESTERDAY, set(), {})
         self.assertEqual(mgr.state.canonical_records, {})
 
     def test_a_failed_alert_read_keeps_the_window_and_the_cache(self):
@@ -167,15 +172,14 @@ class TestNativeDeltaWindow(ConfigSandbox):
     def test_a_catalog_that_cannot_be_written_records_no_alert(self):
         source = AlertSource(self.ALERTS, self.COMPANIES)
         mgr = bare_manager([source])
-        as_mock(mgr.store.stream_catalog).return_value = iter([])
-        as_mock(mgr.store.save_catalog_stream).side_effect = IntegrationError("volume full")
-        as_mock(mgr.store.load_state).return_value = {
+        doubled(mgr.state.store).cannot_stage = {"entrio"}
+        as_mock(mgr.state.store.load_state).return_value = {
             "last_run_timestamp": self.YESTERDAY,
             "last_processed_date": utc_now().strftime("%Y-%m-%d"),
         }
         with self.assertLogs("test.SyncManager", "ERROR"), self.assertRaises(APIError):
             mgr.run()
-        state = as_mock(mgr.store.save_state).call_args.args[0]
+        state = as_mock(mgr.state.store.save_state).call_args.args[0]
         self.assertEqual(state["processed_alert_ids"], [])
         self.assertEqual(state["last_run_timestamp"], self.YESTERDAY)
 
@@ -183,13 +187,13 @@ class TestNativeDeltaWindow(ConfigSandbox):
         # While the source is switched off the window must not creep forward past
         # the changes it has not read.
         mgr = bare_manager([StubConnector("Azure")])
-        as_mock(mgr.store.load_state).return_value = {
+        as_mock(mgr.state.store.load_state).return_value = {
             "last_run_timestamp": self.YESTERDAY,
             "processed_alert_ids": ["a1"],
             "last_processed_date": "2026-10-01",
         }
         mgr.run()
-        state = as_mock(mgr.store.save_state).call_args.args[0]
+        state = as_mock(mgr.state.store.save_state).call_args.args[0]
         self.assertEqual(
             (
                 state["last_run_timestamp"],
@@ -209,7 +213,7 @@ class TestSourceFilter(ConfigSandbox):
 
     def test_only_requested_sources_run_and_names_match_any_case(self):
         mgr = self._manager({"azure"})
-        self.assertEqual([c.source_name for c in mgr.connectors], ["Azure"])
+        self.assertEqual([c.source_name for c in mgr.state.connectors], ["Azure"])
         self.assertEqual({c.source_name for c in mgr.state.excluded}, {"AWS", "Entrio"})
 
     def test_a_requested_source_that_is_not_enabled_stops_the_run(self):
@@ -219,30 +223,30 @@ class TestSourceFilter(ConfigSandbox):
 
     def test_skipping_a_native_delta_source_keeps_its_window(self):
         mgr = self._manager({"azure"})
-        as_mock(mgr.store.load_state).return_value = {
+        as_mock(mgr.state.store.load_state).return_value = {
             "last_run_timestamp": "2026-10-01T00:00:00+00:00",
             "last_processed_date": "2026-10-01",
             "processed_alert_ids": ["a-1"],
         }
         mgr.run()
-        state = as_mock(mgr.store.save_state).call_args.args[0]
+        state = as_mock(mgr.state.store.save_state).call_args.args[0]
         self.assertEqual(state["last_run_timestamp"], "2026-10-01T00:00:00+00:00")
         self.assertEqual(state["last_processed_date"], "2026-10-01")
         self.assertEqual(state["processed_alert_ids"], ["a-1"])
 
     def test_a_run_including_the_delta_source_moves_the_window(self):
         mgr = self._manager({"azure", "entrio", "aws"})
-        as_mock(mgr.store.load_state).return_value = {
+        as_mock(mgr.state.store.load_state).return_value = {
             "last_run_timestamp": "2026-10-01T00:00:00+00:00"
         }
         with patch.object(mgr, "_run_connectors"):
             mgr.run()
-        state = as_mock(mgr.store.save_state).call_args.args[0]
+        state = as_mock(mgr.state.store.save_state).call_args.args[0]
         self.assertNotEqual(state["last_run_timestamp"], "2026-10-01T00:00:00+00:00")
 
     def test_a_full_resync_reads_the_delta_source_from_the_start(self):
         mgr = self._manager({"entrio"})
-        as_mock(mgr.store.load_state).return_value = {
+        as_mock(mgr.state.store.load_state).return_value = {
             "last_run_timestamp": "2026-10-01T00:00:00+00:00",
             "last_processed_date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
             "processed_alert_ids": ["a-1"],
@@ -251,7 +255,7 @@ class TestSourceFilter(ConfigSandbox):
             mgr.run(full_resync=True)
         self.assertIsNone(run_connectors.call_args.args[1])
         self.assertEqual(run_connectors.call_args.args[2], set())
-        self.assertTrue(as_mock(mgr._audit.log).call_args_list[0].kwargs["full_resync"])
+        self.assertTrue(as_mock(mgr.state.audit.log).call_args_list[0].kwargs["full_resync"])
 
     def test_a_full_resync_needs_native_delta_sources_only(self):
         with self.assertRaises(ConfigurationError):
@@ -259,12 +263,12 @@ class TestSourceFilter(ConfigSandbox):
         unfiltered = bare_manager([DeltaStub("Entrio")])
         with self.assertRaises(ConfigurationError):
             unfiltered.run(full_resync=True)
-        as_mock(unfiltered.store.save_state).assert_not_called()
+        as_mock(unfiltered.state.store.save_state).assert_not_called()
 
     def test_run_start_records_the_request_and_sources(self):
         mgr = self._manager({"aws"})
         mgr.run("job_" + "1" * 32)
-        start = as_mock(mgr._audit.log).call_args_list[0]
+        start = as_mock(mgr.state.audit.log).call_args_list[0]
         self.assertEqual(start.args[0], "run.start")
         self.assertEqual(start.kwargs["request_id"], "job_" + "1" * 32)
         self.assertEqual(start.kwargs["sources"], ["AWS"])
@@ -307,7 +311,7 @@ class TestSingleProviderRead(ConfigSandbox):
         mgr = bare_manager([cloud], self.flags())
         mgr.run()
         self.assertEqual(cloud.reads, 1)
-        pushed = as_mock(mgr.ardoq.push_model_tree).call_args.args
+        pushed = as_mock(mgr.state.ardoq.push_model_tree).call_args.args
         self.assertEqual(([n.id for n in pushed[0]], pushed[1]), (["aws#b-1"], "ws-aws"))
 
     def test_a_failed_extraction_builds_no_tree_from_a_second_read(self):
@@ -316,14 +320,14 @@ class TestSingleProviderRead(ConfigSandbox):
         with self.assertLogs("test.SyncManager", "WARNING"), self.assertRaises(APIError):
             mgr.run()
         self.assertEqual(cloud.reads, 1)
-        as_mock(mgr.ardoq.push_model_tree).assert_not_called()
+        as_mock(mgr.state.ardoq.push_model_tree).assert_not_called()
 
     def test_without_an_extraction_the_tree_reads_the_provider(self):
         cloud = CountingCloud()
         mgr = bare_manager([cloud], self.flags())
         mgr.trees.push_model_trees()
         self.assertEqual(cloud.reads, 1)
-        as_mock(mgr.ardoq.push_model_tree).assert_called_once()
+        as_mock(mgr.state.ardoq.push_model_tree).assert_called_once()
 
 
 class TestOrphanMarkWiring(ConfigSandbox):
@@ -335,11 +339,11 @@ class TestOrphanMarkWiring(ConfigSandbox):
 
     def run_with(self, flags: FakeFlags, state: Dict[str, Any]):
         mgr = bare_manager([self.source], flags)
-        as_mock(mgr.store.load_state).return_value = state
+        as_mock(mgr.state.store.load_state).return_value = state
         with patch("ardoq_sync.sync.manager_trees.ModelAligner") as aligner_cls:
             aligner_cls.return_value.align_workspace.return_value = {"Gone": "2026-11-01"}
             mgr.run()
-        saved = as_mock(mgr.store.save_state).call_args.args[0]
+        saved = as_mock(mgr.state.store.save_state).call_args.args[0]
         return aligner_cls.return_value.align_workspace.call_args, saved
 
     def test_marks_are_read_from_state_and_saved_back(self):
@@ -371,7 +375,7 @@ class TestOrphanMarkWiring(ConfigSandbox):
         names, and what the state saves of it, by a sync or an enrichment run
         whose aligner says the tree it pushed hid them."""
         mgr = bare_manager([self.source], FakeFlags())
-        as_mock(mgr.store.load_state).return_value = {
+        as_mock(mgr.state.store.load_state).return_value = {
             "aligner_names_hidden": {
                 "ws-aws|AWS": False,
                 "ws-other|Azure": True,
@@ -388,11 +392,11 @@ class TestOrphanMarkWiring(ConfigSandbox):
             aligner_cls.return_value.align_workspace.side_effect = align
             aligner_cls.return_value.last_names_hidden = True
             if enrich:
-                mgr.intel_enricher = MagicMock(providers=["GTI"])
+                mgr.state.intel_enricher = MagicMock(providers=["GTI"])
                 mgr.enrich_model_trees(["GTI"])
             else:
                 mgr.run()
-        saved: Dict[str, Any] = as_mock(mgr.store.save_state).call_args.args[0]
+        saved: Dict[str, Any] = as_mock(mgr.state.store.save_state).call_args.args[0]
         return seen, saved
 
     def test_whether_each_source_s_last_tree_hid_its_names_is_read_and_saved_back(self):
@@ -412,32 +416,32 @@ class TestOrphanMarkWiring(ConfigSandbox):
 
     def test_withheld_components_are_saved_and_cleared(self):
         mgr = bare_manager([self.source], FakeFlags())
-        as_mock(mgr.store.load_state).return_value = {
+        as_mock(mgr.state.store.load_state).return_value = {
             "aligner_withheld": {"ws-x|GCP": {"names": ["Z"]}}
         }
         with patch("ardoq_sync.sync.manager_trees.ModelAligner") as aligner_cls:
             aligner_cls.return_value.align_workspace.return_value = {}
             aligner_cls.return_value.last_withheld = ["A", "B"]
             mgr.run()
-        saved = as_mock(mgr.store.save_state).call_args.args[0]["aligner_withheld"]
+        saved = as_mock(mgr.state.store.save_state).call_args.args[0]["aligner_withheld"]
         self.assertEqual(saved["ws-aws|AWS"]["names"], ["A", "B"])
         self.assertEqual(saved["ws-x|GCP"], {"names": ["Z"]})
         mgr = bare_manager([self.source], FakeFlags())
-        as_mock(mgr.store.load_state).return_value = {"aligner_withheld": saved}
+        as_mock(mgr.state.store.load_state).return_value = {"aligner_withheld": saved}
         with patch("ardoq_sync.sync.manager_trees.ModelAligner") as aligner_cls:
             aligner_cls.return_value.align_workspace.return_value = {}
             aligner_cls.return_value.last_withheld = []
             aligner_cls.return_value.last_spared = []
             mgr.run()
         self.assertNotIn(
-            "ws-aws|AWS", as_mock(mgr.store.save_state).call_args.args[0]["aligner_withheld"]
+            "ws-aws|AWS", as_mock(mgr.state.store.save_state).call_args.args[0]["aligner_withheld"]
         )
 
     def test_a_run_that_holds_every_type_keeps_what_the_breaker_held_back(self):
         held = {"ws-aws|AWS": {"names": ["A"], "at": "2026-11-01"}}
         self.source._report = replace(self.source._report, untyped_resources=1)
         mgr = bare_manager([self.source], FakeFlags())
-        as_mock(mgr.store.load_state).return_value = {"aligner_withheld": dict(held)}
+        as_mock(mgr.state.store.load_state).return_value = {"aligner_withheld": dict(held)}
         with patch("ardoq_sync.sync.manager_trees.ModelAligner") as aligner_cls:
             aligner_cls.return_value.align_workspace.return_value = {}
             aligner_cls.return_value.last_withheld = []
@@ -445,7 +449,9 @@ class TestOrphanMarkWiring(ConfigSandbox):
             mgr.run()
         call = aligner_cls.return_value.align_workspace.call_args
         self.assertIs(call.kwargs["every_type_unread"], True)
-        self.assertEqual(as_mock(mgr.store.save_state).call_args.args[0]["aligner_withheld"], held)
+        self.assertEqual(
+            as_mock(mgr.state.store.save_state).call_args.args[0]["aligner_withheld"], held
+        )
 
     def test_outside_a_sync_run_orphans_are_only_logged(self):
         mgr = bare_manager([self.source])

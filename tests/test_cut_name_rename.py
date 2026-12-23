@@ -29,6 +29,7 @@ from test_masked_client import DEV, MASKING_ON, PROD, WS, Deployment
 from test_unread_kinds import Memory
 
 from ardoq_sync import lucid_design_attributes as design
+from ardoq_sync.catalog_identity import GC_STALE_DAYS_LIMIT
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import lucidchart
 from ardoq_sync.connectors.contract import ReadReport
@@ -57,8 +58,7 @@ from ardoq_sync.sync.cut_name_rename import (
     plan_cut_name_renames,
     with_former_names,
 )
-from ardoq_sync.sync.lifecycle import GC_STALE_DAYS_LIMIT
-from ardoq_sync.utils.feature_flags import FF_FEATURE_ALIGNER_ORPHAN_DELETION
+from ardoq_sync.utils.flag_keys import FF_FEATURE_ALIGNER_ORPHAN_DELETION
 from ardoq_sync.utils.logging import AUDIT_LOG_NAME
 
 NOW = datetime(2026, 12, 22, tzinfo=timezone.utc)
@@ -652,7 +652,7 @@ class TestTheTreeStageHandsOnTheFormerNames(Runs):
             [CutStub(nodes, self.ws, former)],
             FakeFlags(**{FF_FEATURE_ALIGNER_ORPHAN_DELETION: True}),
         )
-        manager.ardoq = self.client  # type: ignore[assignment]
+        manager.state.ardoq = self.client  # type: ignore[assignment]
         manager.state.ardoq = self.client  # type: ignore[assignment]
         manager.state.unread_kinds = {}
         manager.state.orphan_marks = self.marks

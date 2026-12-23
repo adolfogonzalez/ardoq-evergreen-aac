@@ -11,6 +11,7 @@ import re
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 from unittest.mock import patch
 
+from _catalog_doubles import doubled, scripted
 from _testsupport import FakeFlags, as_mock, make_node
 from test_manager import StubConnector, bare_manager
 from test_masked_client import (
@@ -28,6 +29,7 @@ from test_masked_client import (
     integration,
 )
 
+from ardoq_sync.catalog_identity import GC_STALE_DAYS_LIMIT
 from ardoq_sync.config import Config
 from ardoq_sync.masking.names import NamesInText, base_names, is_public_word
 from ardoq_sync.masking.policy import (
@@ -51,7 +53,6 @@ from ardoq_sync.models import (
 )
 from ardoq_sync.sync.aligner import ModelAligner
 from ardoq_sync.sync.catalog_ops import upsert_operations
-from ardoq_sync.sync.lifecycle import GC_STALE_DAYS_LIMIT
 from ardoq_sync.sync.link_sets import CrossWorkspaceLink
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.utils.exceptions import APIError
@@ -589,29 +590,29 @@ class FlatRuns(Deployment):
         mgr = bare_manager(
             [StubConnector(name="VMware", data=read, workspace=WS)], FakeFlags(**(flags or {}))
         )
-        mgr.ardoq = self.multi(flags)
-        as_mock(mgr.lifecycle.process_catalog_diff).return_value = (
+        mgr.state.ardoq = self.multi(flags)
+        scripted(mgr.state.lifecycle).diff = (
             [dict(item) for item in changed],
             [dict(item) for item in deleted],
             dict(stale or {}),
         )
-        as_mock(mgr.store.stream_catalog).return_value = [dict(item) for item in stored]
+        doubled(mgr.state.store).baseline = [dict(item) for item in stored]
         state = copy.deepcopy(self.state)
         if due:
             state.pop("last_ardoq_push_timestamp", None)
-        as_mock(mgr.store.load_state).return_value = state
+        as_mock(mgr.state.store.load_state).return_value = state
         names_kept: Dict[str, Any] = getattr(self, "names_kept", {})
-        as_mock(mgr.store.load_masking_names).return_value = copy.deepcopy(names_kept)
+        as_mock(mgr.state.store.load_masking_names).return_value = copy.deepcopy(names_kept)
         self.names_saved: List[Any] = []
-        as_mock(mgr.store.save_masking_names).side_effect = self.names_saved.append
+        as_mock(mgr.state.store.save_masking_names).side_effect = self.names_saved.append
         try:
             mgr.run()
         finally:
             # A run that fails saves its state before it raises.
-            saved = as_mock(mgr.store.save_state).call_args
+            saved = as_mock(mgr.state.store.save_state).call_args
             if saved is not None:
                 self.state = saved.args[0]
-            self.names_read = as_mock(mgr.store.load_masking_names).call_count
+            self.names_read = as_mock(mgr.state.store.load_masking_names).call_count
 
     def names(self, *items: Mapping[str, Any]) -> List[str]:
         return sorted(str(item["name"]) for item in items)
@@ -1314,12 +1315,12 @@ class TestAFlatItemInItsGracePeriod(FlatRuns):
             native = connector.supports_native_delta
             with self.subTest(native=native):
                 mgr = bare_manager([connector])
-                as_mock(mgr.store.stream_catalog).return_value = [dict(i) for i in self.ITEMS]
+                doubled(mgr.state.store).baseline = [dict(i) for i in self.ITEMS]
                 if not native:
                     mgr.state.extracted_records["VMware"] = [dict(kept)]
-                resent = mgr._whole_flat_catalog(connector, marker, in_grace=[dict(gone)])
+                resent = mgr.flat.whole(connector, marker, in_grace=[dict(gone)])
                 self.assertEqual(self.names(*resent), self.names(kept))
-                held = mgr._whole_flat_catalog(connector, marker, in_grace=[])
+                held = mgr.flat.whole(connector, marker, in_grace=[])
                 self.assertEqual(self.names(*held), self.names(*self.ITEMS))
 
 

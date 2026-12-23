@@ -182,9 +182,9 @@ class TestTheOrderIsWhatItWas(unittest.TestCase):
         mgr = bare_manager(connectors, FakeFlags())
         mgr.state.orphan_marks = {}
         as_mock(mgr.state.store.read_source_raw).return_value = None
-        as_mock(mgr.ardoq.fetch_components).return_value = []
+        as_mock(mgr.state.ardoq.fetch_components).return_value = []
         mgr.trees.push_model_trees()
-        pushed = [call.args[1] for call in as_mock(mgr.ardoq.push_model_tree).call_args_list]
+        pushed = [call.args[1] for call in as_mock(mgr.state.ardoq.push_model_tree).call_args_list]
         self.assertEqual(
             pushed,
             [
@@ -396,7 +396,7 @@ class TestTheRunAsksEachConnector(unittest.TestCase):
         )
         self.assertEqual(mgr.state.withheld_this_run, {"Derived"})
         self.assertEqual(refusing.asked, [mgr.trees.so_far])
-        as_mock(mgr.ardoq.push_model_tree).assert_not_called()
+        as_mock(mgr.state.ardoq.push_model_tree).assert_not_called()
         self.assertEqual(
             (mgr.state.failed_trees, mgr.state.push_failures, mgr.state.pushed_trees),
             (set(), set(), {}),
@@ -456,7 +456,7 @@ class TestTheRunAsksEachConnector(unittest.TestCase):
         mgr = bare_manager([TreeStub([], "Empty", workspace="ws")], FakeFlags())
         mgr.state.orphan_marks = {}
         as_mock(mgr.state.store.read_source_raw).return_value = None
-        as_mock(mgr.ardoq.fetch_components).return_value = []
+        as_mock(mgr.state.ardoq.fetch_components).return_value = []
         mgr.trees.push_model_trees()
         self.assertEqual(mgr.trees.so_far.pushed_trees(), {"Empty": ()})
         # The next run starts from nothing, and the connector is told the same way.

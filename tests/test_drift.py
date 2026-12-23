@@ -8,6 +8,7 @@ from contextlib import redirect_stdout
 from dataclasses import asdict
 from datetime import date, datetime, timezone
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Dict, List, Union
 
 from _testsupport import ConfigSandbox
@@ -19,11 +20,12 @@ from ardoq_sync.architecture.drift import (
     detect_drift,
     load_inventory,
     load_servicenow_tree,
+    resource_keys,
 )
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.architecture_as_code import ArchitectureAsCodeConnector
-from ardoq_sync.models import ResourceNode
-from ardoq_sync.sync.unread_kinds import FOUND_GONE_FIELD
+from ardoq_sync.models import FOUND_GONE_FIELD, ResourceNode
+from ardoq_sync.utils.resource_ids import arn_tail, gcp_alias_keys
 
 EXAMPLE_REPOSITORY = Path(__file__).resolve().parents[1] / "examples" / "architecture-repository"
 EXAMPLE_PATTERNS = Path(__file__).resolve().parents[1] / "examples" / "reference-architectures"
@@ -89,6 +91,71 @@ class DriftTestCase(ConfigSandbox):
 
     def drift(self, model: Dict[str, Any], inventory: Dict[str, Any]):
         return detect_drift(self.connector.parse_manifest(model), inventory, NOW)
+
+
+class TestShortResourceIds(unittest.TestCase):
+    def test_an_arn_is_also_known_by_its_last_part(self) -> None:
+        for arn, tail in (
+            ("arn:aws:ec2:eu-west-1:1:instance/i-0abc", "i-0abc"),
+            ("arn:aws:lambda:eu-west-1:1:function:orders", "orders"),
+            ("arn:aws:s3:::bucket", "bucket"),
+            ("arn:aws:elasticloadbalancing:eu-west-1:1:loadbalancer/app/web/50dc", "50dc"),
+            ("arn:aws:ecs:eu-west-1:1:service/cluster:blue/web", "web"),
+        ):
+            with self.subTest(arn=arn):
+                self.assertEqual(arn_tail(arn), tail)
+
+    def test_only_a_slash_in_the_resource_part_divides_it(self) -> None:
+        # No account holds a slash, and an identifier from outside that puts one
+        # there is still read by its resource part, which here has none.
+        self.assertEqual(arn_tail("arn:aws:lambda:eu-west-1:1/2:function:orders"), "orders")
+
+    def test_a_google_resource_is_also_known_without_its_service(self) -> None:
+        self.assertEqual(
+            gcp_alias_keys("//pubsub.googleapis.com/projects/P/topics/T "), ("projects/p/topics/t",)
+        )
+        self.assertEqual(gcp_alias_keys("//storage.googleapis.com/b"), ("b",))
+        for other in (
+            "projects/p",
+            "//storage.googleapis.com",
+            "//storage.googleapis.com/",
+            None,
+            7,
+        ):
+            with self.subTest(other=other):
+                self.assertEqual(gcp_alias_keys(other), ())
+
+
+class TestEveryIdOfANode(unittest.TestCase):
+    ARN = "arn:aws:lambda:eu-west-1:1:function:Orders"
+
+    def node(self, **fields: Any) -> ResourceNode:
+        return ResourceNode(id="n", name="N", depth=0, source="AWS", extra_fields=fields)
+
+    def test_an_aws_node_is_known_by_its_arn_and_the_last_part_of_it(self) -> None:
+        node = self.node(identifier="Orders", properties={"Arn": self.ARN})
+        self.assertEqual(resource_keys("aws", node), ("orders", self.ARN.lower()))
+        other = self.node(identifier="fn-1", properties={"Arn": self.ARN})
+        self.assertEqual(resource_keys("aws", other), ("fn-1", self.ARN.lower(), "orders"))
+
+    def test_properties_that_are_no_dict_give_no_arn(self) -> None:
+        # The properties of a node are what a connector read as JSON, a dict.
+        # A read-only view of one is not taken for it, here as where the keys
+        # were worked out before.
+        for properties in (MappingProxyType({"Arn": self.ARN}), [("Arn", self.ARN)], self.ARN):
+            with self.subTest(properties=type(properties).__name__):
+                node = self.node(identifier="fn-1", properties=properties)
+                self.assertEqual(resource_keys("aws", node), ("fn-1",))
+
+    def test_a_google_cloud_node_is_also_known_without_its_service(self) -> None:
+        node = self.node(full_name="//pubsub.googleapis.com/projects/P/topics/T")
+        self.assertEqual(
+            resource_keys("gcp", node),
+            ("//pubsub.googleapis.com/projects/p/topics/t", "projects/p/topics/t"),
+        )
+
+    def test_a_node_without_its_provider_s_id_has_no_key(self) -> None:
+        self.assertEqual(resource_keys("aws", self.node(properties={"Arn": self.ARN})), ())
 
 
 class TestDriftDetection(DriftTestCase):

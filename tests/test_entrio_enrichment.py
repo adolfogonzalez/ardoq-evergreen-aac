@@ -65,7 +65,7 @@ from ardoq_sync.sync.entrio_enrichment import (
     vendor_nodes,
 )
 from ardoq_sync.utils.exceptions import ConfigurationError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_ENTRIO_NAME_NORMALISATION,
     FF_FEATURE_ENTRIO_VENDOR_PROFILE,
     FF_FEATURE_MODEL_ALIGNER,
@@ -584,7 +584,7 @@ class TestInTheRun(EnrichmentCase):
         self.mgr = bare_manager([self.connector], FakeFlags(**{FF_FEATURE_MODEL_ALIGNER: False}))
 
     def pushed(self) -> List[ResourceNode]:
-        return list(as_mock(self.mgr.ardoq.push_model_tree).call_args.args[0])
+        return list(as_mock(self.mgr.state.ardoq.push_model_tree).call_args.args[0])
 
     def test_off_the_tree_is_pushed_as_it_was_read(self) -> None:
         self.assertIsNone(self.mgr.state.entrio_enrichment)
@@ -621,7 +621,7 @@ class TestInTheRun(EnrichmentCase):
 
         subject.start_run.side_effect = noted("start")
         subject.refresh.side_effect = noted("refresh")
-        as_mock(self.mgr.ardoq.push_model_tree).side_effect = noted("push")
+        as_mock(self.mgr.state.ardoq.push_model_tree).side_effect = noted("push")
         self.mgr.state.entrio_enrichment = subject
         self.mgr.trees.push_model_trees()
         self.assertEqual(order, ["start", "push", "refresh"])
@@ -674,7 +674,7 @@ class TestInTheRun(EnrichmentCase):
             for source, root in ROOTS.items()
         ]
         mgr = bare_manager([*trees, self.connector, entrio], flags)
-        mgr.entrio_connector = entrio
+        mgr.state.entrio_connector = entrio
         return mgr
 
     def left(self) -> str:
@@ -720,7 +720,7 @@ class TestInTheRun(EnrichmentCase):
                 self.assertNotIn("originalNames", left)
                 pushed = {
                     call.args[0][0].name
-                    for call in as_mock(mgr.ardoq.push_model_tree).call_args_list
+                    for call in as_mock(mgr.state.ardoq.push_model_tree).call_args_list
                 }
                 self.assertLessEqual(set(ROOTS.values()), pushed)
 

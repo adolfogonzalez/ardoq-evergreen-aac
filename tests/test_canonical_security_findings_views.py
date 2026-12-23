@@ -50,7 +50,7 @@ from ardoq_sync.security_findings.readers import FindingsUnavailable
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
 from ardoq_sync.utils.exceptions import ValidationError
-from ardoq_sync.utils.feature_flags import FF_FEATURE_CLOUD_SECURITY_FINDINGS
+from ardoq_sync.utils.flag_keys import FF_FEATURE_CLOUD_SECURITY_FINDINGS
 
 LOG = logging.getLogger("tests.security_findings_views")
 ON = FakeFlags(**{FF_FEATURE_CLOUD_SECURITY_FINDINGS: True})

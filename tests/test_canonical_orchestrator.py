@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple, cast
 from unittest.mock import MagicMock, patch
 
+from _catalog_doubles import scripted
 from _testsupport import FakeFlags, as_mock, make_node, setting
 from test_manager import StubConnector, TreeStub, bare_manager
 
@@ -41,13 +42,14 @@ from ardoq_sync.canonical.settings import CanonicalSettings
 from ardoq_sync.canonical.survivorship import CanonicalSurvivorship
 from ardoq_sync.canonical.tombstone import CanonicalTombstoneSynchronizer
 from ardoq_sync.registries import RegistryManager
-from ardoq_sync.store.databricks import DatabricksStore, StagedBatch
+from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
+from ardoq_sync.store.stage_batches import StagedBatch
 from ardoq_sync.sync.canonical_handoff import SPILL_PREFIX, SpilledRecords, spilled
 from ardoq_sync.sync.manager import SyncManager
 from ardoq_sync.sync.run_records import canonical_records
 from ardoq_sync.utils.exceptions import APIError, IntegrationError, ValidationError
-from ardoq_sync.utils.feature_flags import FF_FEATURE_CANONICAL_DATA_MODEL
+from ardoq_sync.utils.flag_keys import FF_FEATURE_CANONICAL_DATA_MODEL
 
 RUN = "20261120T120000Z-0123abcd"
 EARLIER = "20261119T120000Z-0123abcd"
@@ -62,6 +64,7 @@ class FakeStore:
         self.files: Dict[str, List[Any]] = {}
         self.unreadable: set[str] = set()
         self.newest_first = False
+        self.transactions: List[Tuple[str, str]] = []
 
     def write_stage_batch(self, batch_id: str, name: str, rows: Iterable[Any]) -> str:
         path = f"{VOLUME}/canonical_stage/{batch_id}/{name}.jsonl"
@@ -82,6 +85,21 @@ class FakeStore:
 
     def remove_stage_batch(self, path: str) -> None:
         del self.files[path]
+
+    def begin_stage_run(self, batch_id: str) -> None:
+        """A run's files are staged together from here; kept as they are written."""
+        self.transactions.append(("begin", batch_id))
+
+    def commit_stage_run(self, batch_id: str) -> None:
+        """Nothing to publish: a file is where it is read from once written."""
+        self.transactions.append(("commit", batch_id))
+
+    def abort_stage_run(self, batch_id: str) -> None:
+        """Nothing of an interrupted run stays staged."""
+        self.transactions.append(("abort", batch_id))
+        for batch in self.list_stage_batches():
+            if batch.batch_id == batch_id:
+                self.remove_stage_batch(batch.path)
 
 
 class FakeWarehouse:
@@ -278,6 +296,30 @@ class TestPublish(unittest.TestCase):
         with self.assertRaises(IntegrationError):
             harness.orchestrator.stage(RUN, {"AWS": [{"id": "a"}], "Entrio": [{"id": "e"}]})
         self.assertEqual(harness.store.files, {})
+        # One transaction of the store, given up and never committed.
+        self.assertEqual(harness.store.transactions, [("begin", RUN), ("abort", RUN)])
+
+    def test_a_run_is_staged_as_one_transaction_of_its_store(self):
+        harness = Harness(execution=EXECUTION_JOB)
+        original = harness.store.write_stage_batch
+        seen: List[List[Tuple[str, str]]] = []
+
+        def watching(batch_id: str, name: str, rows: Iterable[Any]) -> str:
+            seen.append(list(harness.store.transactions))
+            return original(batch_id, name, rows)
+
+        harness.store.write_stage_batch = watching  # type: ignore[method-assign]
+        staged = harness.orchestrator.stage(RUN, {"AWS": [{"id": "a"}], "Entrio": [{"id": "e"}]})
+        self.assertEqual(staged, 2)
+        # Every file is written inside the transaction, which is committed once.
+        self.assertEqual(seen, [[("begin", RUN)], [("begin", RUN)]])
+        self.assertEqual(harness.store.transactions, [("begin", RUN), ("commit", RUN)])
+        self.assertEqual(len(harness.store.files), 2)
+
+    def test_a_run_with_nothing_to_stage_still_opens_and_commits_its_transaction(self):
+        harness = Harness(execution=EXECUTION_JOB)
+        self.assertEqual(harness.orchestrator.stage(RUN, {}), 0)
+        self.assertEqual(harness.store.transactions, [("begin", RUN), ("commit", RUN)])
 
     def test_a_source_outside_the_allowlist_is_refused_and_audited(self):
         harness = Harness(execution=EXECUTION_JOB)
@@ -694,8 +736,8 @@ class TestSyncHook(unittest.TestCase):
     def manager(self, connectors: Optional[List[Any]] = None) -> SyncManager:
         mgr = bare_manager(connectors)
         mgr.state.run_id = RUN
-        mgr.canonical = MagicMock(execution=EXECUTION_SYNC)
-        as_mock(mgr.lifecycle).tripped_sources = {"GCP"}
+        mgr.state.canonical = MagicMock(execution=EXECUTION_SYNC)
+        scripted(mgr.state.lifecycle).tripped_sources = frozenset({"GCP"})
         return mgr
 
     def test_accepted_sources_are_handed_over_after_unity_catalog(self):
@@ -712,7 +754,7 @@ class TestSyncHook(unittest.TestCase):
             "Collibra": [{"intel_key": "GTI:y"}],
         }
         mgr.handoff.publish_canonical()
-        as_mock(mgr.canonical).publish.assert_called_once_with(
+        as_mock(mgr.state.canonical).publish.assert_called_once_with(
             RUN,
             {"Entrio": [{"id": "e"}], "AWS": [{"id": "n1"}]},
             {"AWS": [{"intel_key": "GTI:x"}]},
@@ -725,8 +767,8 @@ class TestSyncHook(unittest.TestCase):
         for errors, staged in (([], True), (["GTI: request budget exhausted"], False)):
             mgr = self.manager()
             report = MagicMock(errors=errors, is_empty=True, exposures=set(), objects={})
-            mgr.intel_enricher = MagicMock()
-            mgr.intel_enricher.enrich.return_value = ([], report)
+            mgr.state.intel_enricher = MagicMock()
+            mgr.state.intel_enricher.enrich.return_value = ([], report)
             with self.subTest(errors=errors):
                 mgr.trees.threats.apply("AWS", [make_node("n1")])
                 self.assertEqual("AWS" in mgr.state.canonical_exposures, staged)
@@ -736,7 +778,7 @@ class TestSyncHook(unittest.TestCase):
         mgr = self.manager([TreeStub([], name="AWS"), StubConnector(name="Entrio")])
         mgr.state.extracted_records = {"AWS": [{"Identifier": "i-1"}], "Entrio": [{"id": "e"}]}
         mgr.handoff.publish_canonical()
-        as_mock(mgr.canonical).publish.assert_called_once_with(
+        as_mock(mgr.state.canonical).publish.assert_called_once_with(
             RUN,
             {"Entrio": [{"id": "e"}]},
             {},
@@ -746,11 +788,11 @@ class TestSyncHook(unittest.TestCase):
     def test_a_tree_that_comes_back_empty_stages_its_catalogue(self):
         # IriusRisk without IRIUSRISK_PROJECTS builds no tree but has a catalogue.
         mgr = self.manager([TreeStub([], name="IriusRisk")])
-        mgr._flags = FakeFlags(**{"feature.model_aligner.enabled": False})
+        mgr.state.flags = FakeFlags(**{"feature.model_aligner.enabled": False})
         mgr.state.extracted_records = {"IriusRisk": [{"name": "Badger App", "ref": "badger"}]}
         mgr.trees.push_model_trees()
         mgr.handoff.publish_canonical()
-        as_mock(mgr.canonical).publish.assert_called_once_with(
+        as_mock(mgr.state.canonical).publish.assert_called_once_with(
             RUN,
             {"IriusRisk": [{"name": "Badger App", "ref": "badger"}]},
             {},
@@ -763,7 +805,7 @@ class TestSyncHook(unittest.TestCase):
         with self.assertLogs("test.SyncManager", "ERROR"):
             mgr.trees.push_model_trees()
         mgr.handoff.publish_canonical()
-        as_mock(mgr.canonical).publish.assert_called_once_with(RUN, {}, {}, {})
+        as_mock(mgr.state.canonical).publish.assert_called_once_with(RUN, {}, {}, {})
 
     def test_bronze_trees_carry_architecture_bindings_with_or_without_the_model(self):
         node = make_node("aac-db", "Ledger DB")
@@ -773,10 +815,10 @@ class TestSyncHook(unittest.TestCase):
         for canonical in (MagicMock(execution=EXECUTION_SYNC), None):
             with self.subTest(canonical_model=canonical is not None):
                 mgr = self.manager([tree])
-                mgr.canonical = canonical
-                mgr._flags = FakeFlags(**{"feature.model_aligner.enabled": False})
+                mgr.state.canonical = canonical
+                mgr.state.flags = FakeFlags(**{"feature.model_aligner.enabled": False})
                 mgr.trees.push_model_trees()
-                name, records = as_mock(mgr.store.write_source_raw).call_args.args
+                name, records = as_mock(mgr.state.store.write_source_raw).call_args.args
                 self.assertEqual(name, "ArchitectureAsCode_tree")
                 self.assertEqual(records[0]["runtime"], binding["runtime"])
 
@@ -786,14 +828,16 @@ class TestSyncHook(unittest.TestCase):
         mgr.state.canonical_exposures = {"Entrio": [{"intel_key": "GTI:x"}]}
         mgr.state.delta_incomplete = {"Entrio"}
         mgr.handoff.publish_canonical()
-        as_mock(mgr.canonical).publish.assert_called_once_with(RUN, {"AWS": [{"id": "n1"}]}, {}, {})
+        as_mock(mgr.state.canonical).publish.assert_called_once_with(
+            RUN, {"AWS": [{"id": "n1"}]}, {}, {}
+        )
 
     def test_an_unexpected_failure_never_fails_the_sync(self):
         mgr = self.manager()
-        as_mock(mgr.canonical).publish.side_effect = RuntimeError("bug")
+        as_mock(mgr.state.canonical).publish.side_effect = RuntimeError("bug")
         with self.assertLogs("test.SyncManager", "ERROR"):
             mgr.handoff.publish_canonical()
-        as_mock(mgr._audit).log.assert_called_once_with(
+        as_mock(mgr.state.audit).log.assert_called_once_with(
             "canonical.publish.failure",
             run_id=RUN,
             execution=EXECUTION_SYNC,
@@ -803,15 +847,15 @@ class TestSyncHook(unittest.TestCase):
 
     def test_off_without_an_orchestrator(self):
         mgr = self.manager()
-        mgr.canonical = None
+        mgr.state.canonical = None
         mgr.handoff.publish_canonical()
-        as_mock(mgr._audit).log.assert_not_called()
+        as_mock(mgr.state.audit).log.assert_not_called()
 
     def test_tree_nodes_are_captured_before_entrio_renames_them(self):
         node = make_node("n1", "web-01.prod")
         tree = TreeStub([node], name="AWS", workspace="ws-aws")
         mgr = self.manager([tree])
-        mgr._flags = FakeFlags(**{"feature.model_aligner.enabled": False})
+        mgr.state.flags = FakeFlags(**{"feature.model_aligner.enabled": False})
 
         def cleanse(nodes: List[Any]) -> List[Any]:
             for each in nodes:
@@ -826,7 +870,7 @@ class TestSyncHook(unittest.TestCase):
     def test_records_kept_for_staging_are_on_disk_and_freed_with_the_run(self) -> None:
         tree = TreeStub([make_node("n1", "web-01")], name="AWS", workspace="ws-aws")
         mgr = self.manager([tree])
-        mgr._flags = FakeFlags(**{"feature.model_aligner.enabled": False})
+        mgr.state.flags = FakeFlags(**{"feature.model_aligner.enabled": False})
         mgr.trees.push_model_trees()
         kept = mgr.state.canonical_records["AWS"]
         assert isinstance(kept, SpilledRecords)
@@ -868,24 +912,24 @@ class TestSyncHook(unittest.TestCase):
         snow.finops_read = True  # type: ignore[attr-defined]
         # AWS holds nothing in Ardoq, so its empty tree is a whole read.
         mgr = self.manager([empty_aws, snow])
-        as_mock(mgr.ardoq.fetch_components).return_value = []
+        as_mock(mgr.state.ardoq.fetch_components).return_value = []
         mgr.trees.push_model_trees()
         mgr.handoff.publish_canonical()
-        published_args = as_mock(mgr.canonical).publish.call_args
+        published_args = as_mock(mgr.state.canonical).publish.call_args
         self.assertEqual(list(published_args.args[1]["AWS"]), [])
         self.assertEqual(list(published_args.args[3]["ServiceNow"]), [])
 
         # With the aligner off the workspace is still read to learn that; when it
         # cannot be read, nothing says the source is gone and it is held back.
         unconfirmed = self.manager([empty_aws])
-        unconfirmed._flags = FakeFlags(**{"feature.model_aligner.enabled": False})
-        unconfirmed.state.flags = unconfirmed._flags
-        as_mock(unconfirmed.ardoq.fetch_components).side_effect = APIError("unavailable")
+        unconfirmed.state.flags = FakeFlags(**{"feature.model_aligner.enabled": False})
+        unconfirmed.state.flags = unconfirmed.state.flags
+        as_mock(unconfirmed.state.ardoq.fetch_components).side_effect = APIError("unavailable")
         with self.assertLogs("test.SyncManager", "WARNING"):
             unconfirmed.trees.push_model_trees()
         unconfirmed.handoff.publish_canonical()
         self.assertEqual(unconfirmed.state.withheld_this_run, {"AWS"})
-        self.assertNotIn("AWS", as_mock(unconfirmed.canonical).publish.call_args.args[1])
+        self.assertNotIn("AWS", as_mock(unconfirmed.state.canonical).publish.call_args.args[1])
 
     def test_pushed_trees_are_held_as_link_views(self) -> None:
         node = make_node("n1", "web-01", extra_fields={"dog_tag_apm": "APM00001"})
@@ -893,7 +937,7 @@ class TestSyncHook(unittest.TestCase):
         node.connections = ["n2"]
         tree = TreeStub([node], name="AWS", workspace="ws-aws")
         mgr = self.manager([tree])
-        mgr._flags = FakeFlags(**{"feature.model_aligner.enabled": False})
+        mgr.state.flags = FakeFlags(**{"feature.model_aligner.enabled": False})
         mgr.trees.push_model_trees()
         (view,) = mgr.state.pushed_trees["AWS"]
         self.assertIsNot(view, node)
@@ -925,9 +969,7 @@ class TestSyncHook(unittest.TestCase):
         source = (
             Path(cli.__file__).with_name("sync").joinpath("manager.py").read_text(encoding="utf-8")
         )
-        run = source[
-            source.index("    def _run(self") : source.index("    def _native_delta_state")
-        ]
+        run = source[source.index("    def _run(self") : source.index("    def _record_masking")]
         self.assertRegex(
             run,
             re.compile(

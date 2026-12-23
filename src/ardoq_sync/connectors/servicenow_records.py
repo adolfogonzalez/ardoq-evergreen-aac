@@ -28,7 +28,6 @@ from typing import (
     cast,
 )
 
-from ardoq_sync.architecture.drift import arn_tail
 from ardoq_sync.architecture.technology import is_cpe, is_safe_technology_name
 from ardoq_sync.connectors import active_placement
 from ardoq_sync.csdm import (
@@ -40,6 +39,12 @@ from ardoq_sync.csdm import (
     TECHNOLOGY_PRODUCT_TYPE,
     csdm_domain,
     servicenow_csdm_class,
+)
+from ardoq_sync.servicenow_vocabulary import (
+    DERIVED_COST_PREFIXES,
+    FISCAL_PERIOD,
+    RELATIONSHIP_TYPES,
+    runtime_binding,
 )
 from ardoq_sync.utils.dog_tag import (
     APM_PATTERN,
@@ -156,15 +161,6 @@ PLACEMENT_RELATIONSHIP_TYPES: Mapping[str, str] = {
 }
 KEY_VALUE_FIELDS: Tuple[str, ...] = ("sys_id", "configuration_item", "key", "value")
 RELATIONSHIP_FIELDS: Tuple[str, ...] = ("sys_id", "parent", "child", "type")
-# The CMDB relationship types the model reads, by their cmdb_rel_type name, and the
-# canonical relationship each becomes.
-RELATIONSHIP_TYPES: Mapping[str, str] = {
-    "Runs on::Runs": "RUNS_ON",
-    "Depends on::Used by": "DEPENDS_ON",
-    "Contains::Contained by": "CONTAINS",
-    "Consumes::Consumed by": "CONSUMES",
-    "Realizes::Realized by": "REALIZES",
-}
 # The TBM cost table's columns. A custom table names its own columns u_<name>, so
 # both spellings are read; the cost table is the customer's, not ServiceNow's.
 FINOPS_COLUMNS: Tuple[str, ...] = (
@@ -196,23 +192,11 @@ FINOPS_FIELDS: Tuple[str, ...] = (
 
 _APM_KEY_FIELDS = ("number", "apm_number", "u_apm_number", "correlation_id")
 TRMP_KEY_FIELDS = ("number", "trmp_number", "u_trmp_number", "model_number", "correlation_id")
-_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
-_EC2_INSTANCE = re.compile(r"^i-[0-9a-f]{8,17}$", re.I)
-_VCENTER_VM = re.compile(r"^vm-[0-9]+$")
-_VCENTER_HOSTING = re.compile(r"^(?:host-|domain-c|datacenter-)[0-9]+$")
 _RUNTIME_ID_FIELDS = ("object_id", "vm_inst_id", "correlation_id")
 # ServiceNow's own highest data classification, in the word the model ranks
 # highest: a base instance offers Highly Sensitive, Confidential, Internal and Public.
 _SENSITIVITY_WORDS = {"highly sensitive": "Restricted"}
 _TBD = "TBD"
-
-
-# A record's node ID in the ServiceNow tree, and so its ID in the canonical model.
-NODE_PREFIX = "servicenow-"
-
-
-def record_node_id(sys_id: str) -> str:
-    return f"{NODE_PREFIX}{sys_id}"
 
 
 def value_of(record: Mapping[str, Any], name: str) -> Optional[str]:
@@ -278,31 +262,6 @@ def lifecycle_fields(record: Mapping[str, Any]) -> Dict[str, str]:
     elif _TBD in (stage.upper(), status.upper()):
         fields["csdm_lifecycle_invalid"] = "UNMAPPED_VALUE"
     return fields
-
-
-def runtime_binding(value: Optional[str], placement: bool = False) -> Optional[Tuple[str, str]]:
-    """The runtime provider and resource ID a CI's identifier names, by its shape: an
-    OCID, an Azure resource ID, a GCP full resource name, an AWS ARN or EC2
-    instance ID, a VMware instance UUID or vCenter VM ID. None for any other. With
-    ``placement`` a vCenter host, cluster or datacenter ID is one too."""
-    if not value:
-        return None
-    lowered = value.lower()
-    if lowered.startswith("ocid1."):
-        return "oci", value
-    if lowered.startswith("/subscriptions/"):
-        return "azure", value
-    if value.startswith("//"):
-        return "gcp", value
-    if lowered.startswith("arn:aws"):
-        return "aws", arn_tail(value)
-    if _EC2_INSTANCE.match(value):
-        return "aws", value
-    if _UUID.match(value) or _VCENTER_VM.match(value):
-        return "vmware", value
-    if placement and _VCENTER_HOSTING.match(value):
-        return "vmware", value
-    return None
 
 
 def runtime_bindings(record: Mapping[str, Any], placement: bool = False) -> List[str]:
@@ -563,9 +522,6 @@ def finops_row(record: Mapping[str, Any]) -> Dict[str, Optional[str]]:
     return row
 
 
-FISCAL_PERIOD = re.compile(
-    r"^(?:[0-9]{4}-(?:0[1-9]|1[0-2])|[0-9]{4}-Q[1-4]|FY[0-9]{4}-P(?:0[1-9]|1[0-3]))$"
-)
 _CURRENCY = re.compile(r"^[A-Z]{3}$")
 
 
@@ -673,11 +629,9 @@ MODEL_LIFECYCLE_FIELDS: Tuple[str, ...] = (
 CURRENCY_FIELDS = ("currency", "cost_currency", "u_currency_code")
 MAX_STATE_LENGTH = 40
 _WORD_BREAK = re.compile(r"[^A-Z0-9]+")
-# The derived cost rows' record IDs start with one of these; a TBM row's is a sys_id.
-DERIVED_COST_PREFIXES: Tuple[str, ...] = ("ham-", "sam-")
 
 
-def words_of(text: Optional[str]) -> str:
+def upper_snake(text: Optional[str]) -> str:
     """``text`` as upper-case words joined by underscores, such as IN_USE."""
     return _WORD_BREAK.sub("_", (text or "").upper()).strip("_")[:MAX_STATE_LENGTH]
 
@@ -715,7 +669,7 @@ def currency_of(record: Mapping[str, Any], default: Optional[str]) -> Optional[s
 
 def lifecycle_field(record: Mapping[str, Any]) -> Optional[str]:
     """Which support date a life cycle row gives, or None for another phase."""
-    phase = words_of(first_display(record, _LIFECYCLE_PHASE_FIELDS))
+    phase = upper_snake(first_display(record, _LIFECYCLE_PHASE_FIELDS))
     if "EXTENDED" in phase and "SUPPORT" in phase:
         return "end_of_extended_support_date"
     if "END_OF_LIFE" in phase or phase == "EOL":

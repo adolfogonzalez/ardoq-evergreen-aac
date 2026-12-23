@@ -56,8 +56,8 @@ from ardoq_sync.messaging.rules import (
     MessagingRules,
 )
 from ardoq_sync.models import ResourceNode, qualify_duplicate_names
-from ardoq_sync.sync.unread_kinds import Scopes, root_of
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.utils.tree_roots import Scopes, root_of
 
 MAX_NAMES = 20
 MAX_FIELD_CHARS = 512

@@ -20,14 +20,14 @@ from ardoq_sync.connectors import entra
 from ardoq_sync.connectors import entra_identity as identity
 from ardoq_sync.connectors import entra_roles as roles
 from ardoq_sync.connectors.entra import ARM_BASE_URL, DEFAULT_GRAPH_BASE_URL, EntraIdConnector
-from ardoq_sync.connectors.entra_graph import MAX_PAGES, PagedReader, SignInError
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_ENTRA_ID,
     FF_FEATURE_ENTRA_SIGN_IN_ACTIVITY,
     FF_FEATURE_IDENTITY_HIDE_NAMES,
 )
+from ardoq_sync.utils.microsoft_paging import MAX_PAGES, PagedReader, SignInError
 
 GRAPH = DEFAULT_GRAPH_BASE_URL
 LOGGER = "test.Entra"
@@ -494,9 +494,9 @@ class TestReader(unittest.TestCase):
 
     def test_more_records_than_the_bound_is_refused(self) -> None:
         session = FakeSession({"/v1.0/things": [{"id": n} for n in range(5)]}, page_size=2)
-        with patch("ardoq_sync.connectors.entra_graph.MAX_RECORDS", 3), self.assertRaises(APIError):
+        with patch("ardoq_sync.utils.microsoft_paging.MAX_RECORDS", 3), self.assertRaises(APIError):
             reader(session).listing("/v1.0/things", "things")
-        with patch("ardoq_sync.connectors.entra_graph.MAX_RECORDS", 3), self.assertRaises(APIError):
+        with patch("ardoq_sync.utils.microsoft_paging.MAX_RECORDS", 3), self.assertRaises(APIError):
             reader(
                 FakeSession({f"arm:{GRAPH_QUERY}:roleassignments": [{}] * 5}), ARM_BASE_URL
             ).query(GRAPH_QUERY, "roles", "roleassignments")
@@ -527,7 +527,7 @@ class TestReader(unittest.TestCase):
     def test_a_listing_of_exactly_as_many_pages_as_allowed_is_read_whole(self) -> None:
         rows = [{"id": n} for n in range(3)]
         key = f"arm:{GRAPH_QUERY}:roleassignments"
-        with patch("ardoq_sync.connectors.entra_graph.MAX_PAGES", 3):
+        with patch("ardoq_sync.utils.microsoft_paging.MAX_PAGES", 3):
             session = FakeSession({"/v1.0/things": rows, key: rows}, page_size=1)
             self.assertEqual(reader(session).listing("/v1.0/things", "things"), rows)
             queried = reader(session, ARM_BASE_URL).query(GRAPH_QUERY, "roles", "roleassignments")

@@ -23,7 +23,6 @@ from enum import Enum
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 from urllib.parse import quote
 
-from ardoq_sync.connectors.entra_graph import PagedReader, SignInError
 from ardoq_sync.messaging.model import (
     NOT_REPORTED,
     PARTLY_READ,
@@ -40,6 +39,7 @@ from ardoq_sync.messaging.rules import (
 )
 from ardoq_sync.models import MAX_QUALIFIED_NAME_LENGTH, with_digest
 from ardoq_sync.utils.exceptions import APIError
+from ardoq_sync.utils.microsoft_paging import PagedReader, SignInError
 from ardoq_sync.utils.security import quote_path_segment, sanitize_for_log
 
 SOURCE = "Azure"

@@ -12,7 +12,7 @@ from datetime import datetime
 from typing import Any, Callable, Collection, Dict, List, Mapping, Sequence, Set
 
 from ardoq_sync.connectors.base import SourceConnector
-from ardoq_sync.models import ResourceNode
+from ardoq_sync.models import ResourceNode, is_found_gone
 from ardoq_sync.source_descriptors import SOURCES_BY_NAME
 from ardoq_sync.sync.canonical_handoff import release, spill_finops
 from ardoq_sync.sync.carried_facets import carry_facets, facets_of
@@ -31,7 +31,6 @@ from ardoq_sync.sync.unread_kinds import (
     folds_case,
     forget,
     held_only,
-    is_found_gone,
     kind_among,
     kinds_of,
     lost_records,

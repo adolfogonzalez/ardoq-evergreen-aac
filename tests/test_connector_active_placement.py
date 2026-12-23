@@ -25,10 +25,7 @@ from ardoq_sync.default_registries import HOSTING_UNIT
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import (
-    FF_CONNECTOR_AWS,
-    FF_FEATURE_SITE_ROTATION_ATTESTATION,
-)
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_AWS, FF_FEATURE_SITE_ROTATION_ATTESTATION
 
 ON = {FF_FEATURE_SITE_ROTATION_ATTESTATION: True}
 FIELDS = ("active_state", "hosting_site", "hosting_unit")

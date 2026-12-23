@@ -26,8 +26,8 @@ from ardoq_sync.masking.pseudonyms import (
     KINDS,
     Pseudonymizer,
 )
+from ardoq_sync.store import evidence_views, read_model_tables
 from ardoq_sync.store.uc_semantics import Semantics
-from ardoq_sync.sync import evidence_views, read_model
 from ardoq_sync.sync.mapper import MAPPER_FIELDS
 from ardoq_sync.utils.exceptions import ConfigurationError
 
@@ -86,8 +86,8 @@ def published_view_columns() -> Dict[str, Set[str]]:
                 for key, item in value.items():  # pyright: ignore[reportUnknownVariableType]
                     if isinstance(item, Semantics):
                         add(str(key), item)  # pyright: ignore[reportUnknownArgumentType]
-    for table in read_model.TABLES:
-        add(table, read_model.view_semantics(table))
+    for table in read_model_tables.TABLES:
+        add(table, read_model_tables.view_semantics(table))
     for view in evidence_views.EVIDENCE_VIEWS:
         add(view.name, view.semantics())
     return columns

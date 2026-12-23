@@ -28,7 +28,7 @@ from ardoq_sync.main import DRIFT_EVIDENCE_CATEGORY
 from ardoq_sync.masking.classification import load_classification
 from ardoq_sync.masking.documents import masked_document, snake_case, unnamed_keys
 from ardoq_sync.masking.pseudonyms import KIND_PLAIN, Pseudonymizer
-from ardoq_sync.sync.evidence_views import EVIDENCE_VIEWS
+from ardoq_sync.store.evidence_views import EVIDENCE_VIEWS
 from ardoq_sync.sync.manager_handoff import (
     ARCHITECTURE_POLICY_EVIDENCE_CATEGORY,
     DATA_QUALITY_EVIDENCE_CATEGORY,

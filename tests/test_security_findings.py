@@ -61,7 +61,7 @@ from ardoq_sync.security_findings.model import (
 )
 from ardoq_sync.security_findings.readers import FindingsNotEnabled, FindingsUnavailable
 from ardoq_sync.utils.exceptions import ConfigurationError
-from ardoq_sync.utils.feature_flags import FF_FEATURE_CLOUD_SECURITY_FINDINGS
+from ardoq_sync.utils.flag_keys import FF_FEATURE_CLOUD_SECURITY_FINDINGS
 from ardoq_sync.utils.json_types import is_json_array
 
 TODAY = date(2026, 12, 18)

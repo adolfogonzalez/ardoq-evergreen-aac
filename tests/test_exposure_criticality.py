@@ -33,7 +33,7 @@ from ardoq_sync.sync.exposure_criticality import (
     application_criticalities,
     stamp_exposure_criticality,
 )
-from ardoq_sync.utils.feature_flags import FF_FEATURE_NETWORK_EXPOSURE
+from ardoq_sync.utils.flag_keys import FF_FEATURE_NETWORK_EXPOSURE
 
 FIELD = "Exposure_Application_Criticality"
 PAYMENTS = "APM00001"

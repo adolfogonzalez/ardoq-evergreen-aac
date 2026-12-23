@@ -53,7 +53,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
-from ardoq_sync.architecture.drift import resource_key
+from ardoq_sync.architecture.drift import resource_key, resource_keys
 from ardoq_sync.connectors.aro_clusters import ARO_CLUSTER_TYPE, ARO_HCP_CLUSTER_TYPE
 from ardoq_sync.connectors.kubernetes_nodes import (
     CLOUD_NODE_COUNTS_FIELD,
@@ -73,12 +73,8 @@ from ardoq_sync.sync.link_reconciler import (
     plan_targets,
 )
 from ardoq_sync.sync.link_sets import CrossWorkspaceLink
-from ardoq_sync.sync.runtime_resources import (
-    PROVIDER_SOURCES,
-    RuntimeResourceIndex,
-    resource_keys,
-)
-from ardoq_sync.utils.feature_flags import FF_FEATURE_KUBERNETES_CLOUD_LINKS
+from ardoq_sync.sync.runtime_resources import PROVIDER_SOURCES, RuntimeResourceIndex
+from ardoq_sync.utils.flag_keys import FF_FEATURE_KUBERNETES_CLOUD_LINKS
 from ardoq_sync.utils.json_types import is_json_array, is_json_object, is_mapping
 
 CLUSTER_TYPE = "KubernetesCluster"

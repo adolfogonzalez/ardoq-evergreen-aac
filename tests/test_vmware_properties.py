@@ -36,6 +36,7 @@ from ardoq_sync.architecture.ardoq_blueprint import (
     requirement_for,
 )
 from ardoq_sync.architecture.ardoq_use_cases import expected_report_names
+from ardoq_sync.architecture.drift import resource_keys
 from ardoq_sync.architecture.scorecard import packaged_rule_book
 from ardoq_sync.azure_migrate_fields import (
     PRODUCT_AZURE_MIGRATE,
@@ -70,7 +71,7 @@ from ardoq_sync.sync.ardoq_readiness import PRODUCT_FLAGS, products_switched_on
 from ardoq_sync.sync.gated_defaults import ardoq_settings
 from ardoq_sync.sync.kubernetes_links import NOT_IN_INVENTORY, cloud_link_plans, stamp_cloud_footing
 from ardoq_sync.sync.mapper import ArdoqModelMapper
-from ardoq_sync.sync.runtime_resources import RuntimeResourceIndex, resource_keys
+from ardoq_sync.sync.runtime_resources import RuntimeResourceIndex
 from ardoq_sync.sync.terraform_links import (
     MANAGED,
     NOT_MANAGED,
@@ -79,7 +80,7 @@ from ardoq_sync.sync.terraform_links import (
     stamp_cloud_links,
     stamp_managed_by_code,
 )
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_TERRAFORM_STATE_LINKS,
     FF_FEATURE_VMWARE_AZURE_MIGRATE,
     FF_FEATURE_VMWARE_PLATFORM_PROPERTIES,

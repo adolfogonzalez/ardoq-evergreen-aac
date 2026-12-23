@@ -12,12 +12,9 @@ import threading
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Protocol, Set, Tuple, cast, runtime_checkable
 
-from ardoq_sync.store.databricks import DatabricksStore
-from ardoq_sync.sync.lifecycle import (
-    GC_SAFETY_THRESHOLD_PERCENT,
-    GC_STALE_DAYS_LIMIT,
-    LifecycleOrchestrator,
-)
+from ardoq_sync.catalog_identity import GC_STALE_DAYS_LIMIT
+from ardoq_sync.sync.catalog_contract import CatalogStager, CatalogStore
+from ardoq_sync.sync.lifecycle import GC_SAFETY_THRESHOLD_PERCENT
 from ardoq_sync.utils.exceptions import APIError, IntegrationError
 from ardoq_sync.utils.json_types import is_json_object
 from ardoq_sync.utils.security import sanitize_for_log
@@ -113,15 +110,15 @@ class EntrioAlertReader:
 
     def __init__(
         self,
-        store: DatabricksStore,
+        store: CatalogStore,
         alert_lock: threading.Lock,
         log: logging.Logger,
-        lifecycle: Optional[Any] = None,
+        lifecycle: Optional[CatalogStager] = None,
     ) -> None:
         self._store = store
         self._alert_lock = alert_lock
         self._log = log
-        self._lifecycle = lifecycle if isinstance(lifecycle, LifecycleOrchestrator) else None
+        self._lifecycle = lifecycle
         self.last_deleted: List[Dict[str, Any]] = []
         self.last_stale_markers: Dict[str, str] = {}
         self.last_catalog: Optional[List[Dict[str, Any]]] = None

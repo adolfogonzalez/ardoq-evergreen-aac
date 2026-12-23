@@ -19,7 +19,7 @@ from ardoq_sync.intel.gti import GTIClient
 from ardoq_sync.sync.link_steps import LINK_STEPS_BY_NAME, reconcile_links
 from ardoq_sync.sync.manager import SyncManager
 from ardoq_sync.utils.exceptions import ConfigurationError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_SERVICENOW,
     FF_FEATURE_MODEL_ALIGNER,
     FF_FEATURE_SERVICENOW_SAM,
@@ -34,7 +34,7 @@ class TestThreatEngineLinks(ConfigSandbox):
         super().setUp()
         from ardoq_sync.connectors.iriusrisk import IriusRiskConnector
         from ardoq_sync.sync.threat_engine import ThreatMatch
-        from ardoq_sync.utils.feature_flags import FF_FEATURE_THREAT_ENGINE_LINKS
+        from ardoq_sync.utils.flag_keys import FF_FEATURE_THREAT_ENGINE_LINKS
 
         Config.THREAT_ENGINE_REFERENCE_TYPE = 11
         Config.IRIUSRISK_ARDOQ_WORKSPACE_ID = "ws-irius"
@@ -64,7 +64,7 @@ class TestThreatEngineLinks(ConfigSandbox):
 
     def test_matches_become_links_from_the_threat_and_unknown_threats_block_deletion(self):
         reconcile_links([LINK_STEPS_BY_NAME["threat_engine"]], self.mgr.trees.run)
-        ((source_ws, target_ws, link_set),) = target_calls(self.mgr.ardoq)
+        ((source_ws, target_ws, link_set),) = target_calls(self.mgr.state.ardoq)
         self.assertEqual(
             [(link.source, link.target) for link in link_set.links], [(self.threat, self.bucket)]
         )
@@ -78,9 +78,9 @@ class TestThreatEngineLinks(ConfigSandbox):
 
     def test_each_missing_precondition_turns_the_links_off_with_one_message(self):
         cases = [
-            ("flag", lambda: setattr(self.mgr, "_flags", FakeFlags(**{self.flag: False}))),
+            ("flag", lambda: setattr(self.mgr.state, "flags", FakeFlags(**{self.flag: False}))),
             ("type", lambda: setattr(Config, "THREAT_ENGINE_REFERENCE_TYPE", None)),
-            ("iriusrisk", lambda: self.mgr.connectors.remove(self.iriusrisk)),
+            ("iriusrisk", lambda: self.mgr.state.connectors.remove(self.iriusrisk)),
         ]
         for name, disable in cases:
             with self.subTest(name):
@@ -88,7 +88,7 @@ class TestThreatEngineLinks(ConfigSandbox):
                 disable()
                 with self.assertLogs("test.SyncManager", "INFO") as logs:
                     reconcile_links([LINK_STEPS_BY_NAME["threat_engine"]], self.mgr.trees.run)
-                as_mock(self.mgr.ardoq.reconcile_link_targets).assert_not_called()
+                as_mock(self.mgr.state.ardoq.reconcile_link_targets).assert_not_called()
                 self.assertEqual(len(logs.records), 1)
                 self.assertIn("Threat-engine links are off", logs.records[0].getMessage())
 
@@ -96,13 +96,13 @@ class TestThreatEngineLinks(ConfigSandbox):
         self.mgr.state.threat_matches = {}
         reconcile_links([LINK_STEPS_BY_NAME["threat_engine"]], self.mgr.trees.run)
         as_mock(self.iriusrisk.fetch_threat_libraries).assert_not_called()
-        as_mock(self.mgr.ardoq.reconcile_link_targets).assert_not_called()
+        as_mock(self.mgr.state.ardoq.reconcile_link_targets).assert_not_called()
 
     def test_a_source_with_no_matches_left_has_its_last_links_removed(self):
         # It used to be skipped, so a remediated resource kept its threat link for good.
         self.mgr.state.threat_matches = {"AWS": []}
         reconcile_links([LINK_STEPS_BY_NAME["threat_engine"]], self.mgr.trees.run)
-        ((_, target_ws, link_set),) = target_calls(self.mgr.ardoq)
+        ((_, target_ws, link_set),) = target_calls(self.mgr.state.ardoq)
         self.assertEqual((link_set.links, target_ws), ([], "ws-aws"))
         self.assertEqual((link_set.known_unresolved, link_set.target_owners), ([], ["AWS"]))
         # Nothing to resolve, so the libraries are not read.
@@ -121,18 +121,18 @@ class TestThreatEngineLinks(ConfigSandbox):
         mgr.state.excluded = [aws]
         mgr.state.threat_matches = {"Azure": [ThreatMatch(vm, "iriusrisk_threat_s3")]}
         reconcile_links([LINK_STEPS_BY_NAME["threat_engine"]], mgr.trees.run)
-        ((_, target_ws, link_set),) = target_calls(mgr.ardoq)
+        ((_, target_ws, link_set),) = target_calls(mgr.state.ardoq)
         self.assertEqual((target_ws, link_set.target_owners), ("ws-cloud", ["Azure"]))
 
     def test_sources_sharing_a_workspace_are_reconciled_together(self):
         from ardoq_sync.sync.threat_engine import ThreatMatch
 
         azure = StubConnector("Azure", workspace="ws-aws")
-        self.mgr.connectors.append(azure)
+        self.mgr.state.connectors.append(azure)
         vm = make_node("vm-1", "VM", depth=2, source="Azure", resource_type="virtualmachine")
         self.mgr.state.threat_matches["Azure"] = [ThreatMatch(vm, "iriusrisk_threat_s3")]
         reconcile_links([LINK_STEPS_BY_NAME["threat_engine"]], self.mgr.trees.run)
-        ((_, _, link_set),) = target_calls(self.mgr.ardoq)
+        ((_, _, link_set),) = target_calls(self.mgr.state.ardoq)
         self.assertEqual(link_set.target_owners, ["AWS", "Azure"])
         self.assertEqual({link.target.name for link in link_set.links}, {"Bucket", "VM"})
 
@@ -155,14 +155,14 @@ class TestThreatEngineLinks(ConfigSandbox):
         source = TreeStub([repo], "GitHub", workspace="ws-github")
         mgr = bare_manager([source], FakeFlags(**{"feature.model_aligner.enabled": False}))
         mgr.trees.push_model_trees()
-        as_mock(mgr.threat_engine.process).assert_not_called()
+        as_mock(mgr.state.threat_engine.process).assert_not_called()
         self.assertEqual(mgr.state.threat_matches, {})
 
     def test_a_library_read_failure_never_fails_the_run(self):
         as_mock(self.iriusrisk.fetch_threat_libraries).side_effect = RuntimeError("down")
         with self.assertLogs("test.SyncManager", "ERROR"):
             reconcile_links([LINK_STEPS_BY_NAME["threat_engine"]], self.mgr.trees.run)
-        as_mock(self.mgr.ardoq.reconcile_link_targets).assert_not_called()
+        as_mock(self.mgr.state.ardoq.reconcile_link_targets).assert_not_called()
 
     def test_a_read_of_something_of_no_type_leaves_the_source_s_links_alone(self):
         from ardoq_sync.sync.threat_engine import ThreatMatch
@@ -173,11 +173,11 @@ class TestThreatEngineLinks(ConfigSandbox):
             [source, self.iriusrisk],
             FakeFlags(**{self.flag: True, "feature.model_aligner.enabled": False}),
         )
-        as_mock(mgr.threat_engine.process).return_value = [ThreatMatch(self.bucket, "t1")]
+        as_mock(mgr.state.threat_engine.process).return_value = [ThreatMatch(self.bucket, "t1")]
         mgr.trees.push_model_trees()
         self.assertEqual((mgr.state.threat_matches, mgr.state.threat_unread), ({}, {}))
         reconcile_links([LINK_STEPS_BY_NAME["threat_engine"]], mgr.trees.run)
-        as_mock(mgr.ardoq.reconcile_link_targets).assert_not_called()
+        as_mock(mgr.state.ardoq.reconcile_link_targets).assert_not_called()
         # A read that names a type for everything reconciles them again.
         source._report = replace(source._report, untyped_resources=0)
         mgr.trees.push_model_trees()
@@ -195,7 +195,7 @@ class TestThreatEngineLinks(ConfigSandbox):
             [source, self.iriusrisk],
             FakeFlags(**{self.flag: True, "feature.model_aligner.enabled": False}),
         )
-        as_mock(mgr.threat_engine.process).return_value = [
+        as_mock(mgr.state.threat_engine.process).return_value = [
             ThreatMatch(self.bucket, "iriusrisk_threat_s3")
         ]
         mgr.trees.push_model_trees()
@@ -203,7 +203,7 @@ class TestThreatEngineLinks(ConfigSandbox):
             mgr.state.threat_unread, {"AWS": frozenset({"aws-s3-bucket", "AWS-SQS-Queue"})}
         )
         reconcile_links([LINK_STEPS_BY_NAME["threat_engine"]], mgr.trees.run)
-        ((_, target_ws, link_set),) = target_calls(mgr.ardoq)
+        ((_, target_ws, link_set),) = target_calls(mgr.state.ardoq)
         self.assertEqual(target_ws, "ws-aws")
         self.assertEqual(
             link_set.kept_target_types, {"AWS": frozenset({"aws-s3-bucket", "AWS-SQS-Queue"})}
@@ -213,7 +213,7 @@ class TestThreatEngineLinks(ConfigSandbox):
         source._report = replace(source._report, case_insensitive_types=True)
         mgr.trees.push_model_trees()
         reconcile_links([LINK_STEPS_BY_NAME["threat_engine"]], mgr.trees.run)
-        self.assertEqual(target_calls(mgr.ardoq)[-1][2].case_folded_owners, ["AWS"])
+        self.assertEqual(target_calls(mgr.state.ardoq)[-1][2].case_folded_owners, ["AWS"])
         # A source that lists every type keeps no type's links on its own word.
         source._report = replace(
             source._report, unread_resource_types=frozenset(), unread_resource_types_by_root={}
@@ -226,9 +226,9 @@ class TestThreatEngineLinks(ConfigSandbox):
 
         source = TreeStub([self.bucket], "AWS", workspace="ws-aws")
         mgr = bare_manager([source], FakeFlags(**{"feature.model_aligner.enabled": False}))
-        as_mock(mgr.threat_engine.process).return_value = [ThreatMatch(self.bucket, "t1")]
+        as_mock(mgr.state.threat_engine.process).return_value = [ThreatMatch(self.bucket, "t1")]
         mgr.trees.push_model_trees()
-        pushed = as_mock(mgr.ardoq.push_model_tree).call_args.args[0]
+        pushed = as_mock(mgr.state.ardoq.push_model_tree).call_args.args[0]
         self.assertEqual([n.id for n in pushed], ["bucket-1"])
         self.assertEqual([m.threat_id for m in mgr.state.threat_matches["AWS"]], ["t1"])
 
@@ -236,18 +236,18 @@ class TestThreatEngineLinks(ConfigSandbox):
 class TestIntelEnrichmentRun(unittest.TestCase):
     def setUp(self):
         self.mgr = bare_manager()
-        self.mgr.intel_enricher = MagicMock(providers=["GTI", "Sentinel"])
+        self.mgr.state.intel_enricher = MagicMock(providers=["GTI", "Sentinel"])
         self.limited = MagicMock(providers=["GTI"])
-        self.mgr.intel_enricher.limited_to.return_value = self.limited
+        self.mgr.state.intel_enricher.limited_to.return_value = self.limited
 
     def test_pushes_model_trees_with_the_requested_providers(self):
         with patch.object(self.mgr.trees, "push_model_trees") as push:
             self.mgr.enrich_model_trees(["GTI"], "job_" + "2" * 32)
         push.assert_called_once_with()
-        self.assertIs(self.mgr.intel_enricher, self.limited)
-        events = [c.args[0] for c in as_mock(self.mgr._audit.log).call_args_list]
+        self.assertIs(self.mgr.state.intel_enricher, self.limited)
+        events = [c.args[0] for c in as_mock(self.mgr.state.audit.log).call_args_list]
         self.assertEqual(events, ["intel_enrichment.start", "intel_enrichment.complete"])
-        start = as_mock(self.mgr._audit.log).call_args_list[0].kwargs
+        start = as_mock(self.mgr.state.audit.log).call_args_list[0].kwargs
         self.assertEqual((start["providers"], start["request_id"]), (["GTI"], "job_" + "2" * 32))
 
     def test_failures_are_audited_and_raised(self):
@@ -257,7 +257,7 @@ class TestIntelEnrichmentRun(unittest.TestCase):
         ):
             self.mgr.enrich_model_trees()
         self.assertEqual(
-            as_mock(self.mgr._audit.log).call_args_list[-1].args[0], "intel_enrichment.failure"
+            as_mock(self.mgr.state.audit.log).call_args_list[-1].args[0], "intel_enrichment.failure"
         )
 
     def test_a_full_enrichment_publishes_to_the_canonical_model(self):
@@ -278,7 +278,7 @@ class TestIntelEnrichmentRun(unittest.TestCase):
         publish.assert_not_called()
 
     def test_needs_an_enricher_and_model_trees(self):
-        self.mgr.intel_enricher = None
+        self.mgr.state.intel_enricher = None
         with self.assertRaises(ConfigurationError):
             self.mgr.enrich_model_trees()
 
@@ -287,9 +287,9 @@ class TestIntelEnrichmentRun(unittest.TestCase):
 
         aws = TreeStub([make_node("a", "App", source="AWS")], name="AWS", workspace="ws-aws")
         mgr = bare_manager([aws])
-        mgr.intel_enricher = MagicMock(providers=["GTI"])
-        as_mock(mgr.ardoq.drifted_environments).return_value = [3]
-        as_mock(mgr.store.load_state).return_value = {
+        mgr.state.intel_enricher = MagicMock(providers=["GTI"])
+        as_mock(mgr.state.ardoq.drifted_environments).return_value = [3]
+        as_mock(mgr.state.store.load_state).return_value = {
             "drifted_environments": [3],
             "aligner_orphans": {"ws-aws|AWS": {"Old": "2026-12-01T00:00:00+00:00"}},
             "restores_in_progress": {"ws-aws": "2026-12-03T00:00:00+00:00"},
@@ -299,9 +299,9 @@ class TestIntelEnrichmentRun(unittest.TestCase):
             self.assertRaisesRegex(APIError, "Not pushed to Ardoq: AWS"),
         ):
             mgr.enrich_model_trees(["GTI"])
-        as_mock(mgr.ardoq.carry_drift).assert_called_once_with([3])
-        as_mock(mgr.ardoq.push_model_tree).assert_not_called()
-        saved = as_mock(mgr.store.save_state).call_args.args[0]
+        as_mock(mgr.state.ardoq.carry_drift).assert_called_once_with([3])
+        as_mock(mgr.state.ardoq.push_model_tree).assert_not_called()
+        saved = as_mock(mgr.state.store.save_state).call_args.args[0]
         self.assertEqual(saved["drifted_environments"], [3])
         self.assertEqual(
             saved["aligner_orphans"], {"ws-aws|AWS": {"Old": "2026-12-01T00:00:00+00:00"}}
@@ -321,15 +321,17 @@ class PolicyStub(StubConnector):
 class TestThreatIntelWiring(unittest.TestCase):
     def setUp(self):
         self.mgr = bare_manager()
-        self.mgr.intel_enricher = MagicMock()
+        self.mgr.state.intel_enricher = MagicMock()
         self.nodes = [make_node("a", "A")]
 
     def test_intel_nodes_are_appended_and_signed_evidence_written(self):
         intel_node = make_node("threat-intel-root", "Threat Intelligence")
         report = MagicMock(is_empty=False)
         report.to_evidence.return_value = {"objects": []}
-        as_mock(self.mgr.intel_enricher).enrich.return_value = ([intel_node], report)
-        as_mock(self.mgr.store.write_evidence).return_value = "/dbfs/evidence/threat_intel/x.json"
+        as_mock(self.mgr.state.intel_enricher).enrich.return_value = ([intel_node], report)
+        as_mock(
+            self.mgr.state.store.write_evidence
+        ).return_value = "/dbfs/evidence/threat_intel/x.json"
         Config.HMAC_SALT_KEY = "salt"
         self.addCleanup(setattr, Config, "HMAC_SALT_KEY", None)
         self.mgr.state.run_id = "20261101T000000Z-abcdef12"
@@ -338,7 +340,7 @@ class TestThreatIntelWiring(unittest.TestCase):
         result = self.mgr.trees.threats.apply("ArchitectureAsCode", self.nodes)
 
         self.assertEqual(result, (self.nodes + [intel_node], True))
-        as_mock(self.mgr.store.write_evidence).assert_called_once_with(
+        as_mock(self.mgr.state.store.write_evidence).assert_called_once_with(
             "threat_intel",
             "ArchitectureAsCode",
             {"runId": "20261101T000000Z-abcdef12", "objects": []},
@@ -351,21 +353,23 @@ class TestThreatIntelWiring(unittest.TestCase):
         # exploited.
         report = MagicMock(is_empty=False, errors=[])
         report.to_evidence.return_value = {"providers": ["Sentinel"]}
-        as_mock(self.mgr.intel_enricher).enrich.return_value = ([], report)
+        as_mock(self.mgr.state.intel_enricher).enrich.return_value = ([], report)
         self.mgr.state.intel_limited = True
         _, complete = self.mgr.trees.threats.apply("ArchitectureAsCode", self.nodes)
         self.assertEqual(
-            as_mock(self.mgr.store.write_evidence).call_args.args[0], "threat_intel_partial"
+            as_mock(self.mgr.state.store.write_evidence).call_args.args[0], "threat_intel_partial"
         )
         self.assertFalse(complete)
 
     def test_a_provider_error_makes_the_enrichment_incomplete(self):
         report = MagicMock(is_empty=False, errors=["GTI: lookup failed; intel is partial"])
         report.to_evidence.return_value = {}
-        as_mock(self.mgr.intel_enricher).enrich.return_value = ([], report)
+        as_mock(self.mgr.state.intel_enricher).enrich.return_value = ([], report)
         _, complete = self.mgr.trees.threats.apply("ArchitectureAsCode", self.nodes)
         self.assertFalse(complete)
-        self.assertEqual(as_mock(self.mgr.store.write_evidence).call_args.args[0], "threat_intel")
+        self.assertEqual(
+            as_mock(self.mgr.state.store.write_evidence).call_args.args[0], "threat_intel"
+        )
 
     def test_a_lookup_a_limit_left_out_does_not_make_the_enrichment_incomplete(self):
         # A large tree meets a limit on every run. Were that an error its exposures
@@ -376,7 +380,7 @@ class TestThreatIntelWiring(unittest.TestCase):
         self.mgr.state.intel_enricher = enricher
         _, complete = self.mgr.trees.threats.apply("ArchitectureAsCode", self.nodes)
         self.assertTrue(complete)
-        evidence = as_mock(self.mgr.store.write_evidence).call_args.args[2]
+        evidence = as_mock(self.mgr.state.store.write_evidence).call_args.args[2]
         self.assertEqual((evidence["errors"], len(evidence["capped"])), ([], 1))
 
     def test_policy_evidence_carries_the_risk_summary(self):
@@ -385,7 +389,7 @@ class TestThreatIntelWiring(unittest.TestCase):
         connector = PolicyStub(report, summary={"elevated": 1, "exceptionsExpiring30d": 0})
         self.mgr.state.run_id = "20261101T000000Z-abcdef12"
         self.mgr.handoff.record_policy_evidence(connector)
-        content = as_mock(self.mgr.store.write_evidence).call_args.args[2]
+        content = as_mock(self.mgr.state.store.write_evidence).call_args.args[2]
         self.assertEqual(content["riskPolicy"], {"elevated": 1, "exceptionsExpiring30d": 0})
 
     def test_policy_evidence_records_risk_breaches_found_at_sync_time(self):
@@ -395,7 +399,7 @@ class TestThreatIntelWiring(unittest.TestCase):
         connector = PolicyStub(report, violations=[breach])
         self.mgr.state.run_id = "20261101T000000Z-abcdef12"
         self.mgr.handoff.record_policy_evidence(connector)
-        content = as_mock(self.mgr.store.write_evidence).call_args.args[2]
+        content = as_mock(self.mgr.state.store.write_evidence).call_args.args[2]
         self.assertEqual(content["riskPolicyViolations"], [breach])
 
     def test_architecture_policy_results_are_written_as_evidence(self):
@@ -406,7 +410,7 @@ class TestThreatIntelWiring(unittest.TestCase):
         Config.HMAC_SALT_KEY = "salt"
         self.addCleanup(setattr, Config, "HMAC_SALT_KEY", None)
         self.mgr.handoff.record_policy_evidence(connector)
-        as_mock(self.mgr.store.write_evidence).assert_called_once_with(
+        as_mock(self.mgr.state.store.write_evidence).assert_called_once_with(
             "architecture_policy",
             "ArchitectureAsCode",
             {"runId": "20261101T000000Z-abcdef12", "passed": False, "violations": []},
@@ -415,20 +419,20 @@ class TestThreatIntelWiring(unittest.TestCase):
 
     def test_sources_without_a_policy_report_write_no_policy_evidence(self):
         self.mgr.handoff.record_policy_evidence(StubConnector("AWS"))
-        as_mock(self.mgr.store.write_evidence).assert_not_called()
+        as_mock(self.mgr.state.store.write_evidence).assert_not_called()
 
     def test_empty_report_writes_no_evidence(self):
-        as_mock(self.mgr.intel_enricher).enrich.return_value = ([], MagicMock(is_empty=True))
+        as_mock(self.mgr.state.intel_enricher).enrich.return_value = ([], MagicMock(is_empty=True))
         self.assertEqual(self.mgr.trees.threats.apply("X", self.nodes), (self.nodes, True))
-        as_mock(self.mgr.store.write_evidence).assert_not_called()
+        as_mock(self.mgr.state.store.write_evidence).assert_not_called()
 
     def test_enrichment_failure_keeps_the_original_tree(self):
-        as_mock(self.mgr.intel_enricher).enrich.side_effect = RuntimeError("boom")
+        as_mock(self.mgr.state.intel_enricher).enrich.side_effect = RuntimeError("boom")
         with self.assertLogs("test.SyncManager", "ERROR"):
             self.assertEqual(self.mgr.trees.threats.apply("X", self.nodes), (self.nodes, False))
 
     def test_no_enricher_is_a_no_op(self):
-        self.mgr.intel_enricher = None
+        self.mgr.state.intel_enricher = None
         nodes, complete = self.mgr.trees.threats.apply("X", self.nodes)
         self.assertIs(nodes, self.nodes)
         self.assertFalse(complete)
@@ -444,9 +448,9 @@ class TestThreatIntelOrphans(ConfigSandbox):
         )
 
     def _also_owned(self, mgr: SyncManager, report: MagicMock):
-        mgr.intel_enricher = MagicMock()
-        mgr.intel_enricher.enrich.return_value = ([], report)
-        as_mock(mgr.store.load_state).return_value = {}
+        mgr.state.intel_enricher = MagicMock()
+        mgr.state.intel_enricher.enrich.return_value = ([], report)
+        as_mock(mgr.state.store.load_state).return_value = {}
         with patch("ardoq_sync.sync.manager_trees.ModelAligner") as aligner_cls:
             aligner_cls.return_value.align_workspace.return_value = {}
             aligner_cls.return_value.last_withheld = []
@@ -504,12 +508,14 @@ class TestVulnerabilityResponseWithoutThreatIntel(ConfigSandbox):
         )
         flags = FakeFlags(**{FF_FEATURE_MODEL_ALIGNER: False, FF_FEATURE_SERVICENOW_VR: True})
         self.mgr = bare_manager([self.cloud, self.servicenow], flags)
-        self.mgr.intel_enricher = None
+        self.mgr.state.intel_enricher = None
         self.mgr.state.canonical = MagicMock()
 
     def test_no_vulnerability_component_and_no_exposure_row_is_made(self):
         self.mgr.trees.push_model_trees()
-        pushed = [call.args[0] for call in as_mock(self.mgr.ardoq.push_model_tree).call_args_list]
+        pushed = [
+            call.args[0] for call in as_mock(self.mgr.state.ardoq.push_model_tree).call_args_list
+        ]
         self.assertEqual([tree[0].source for tree in pushed], ["ServiceNow", "AWS"])
         intel_types = {
             "Vulnerability",
@@ -525,7 +531,9 @@ class TestVulnerabilityResponseWithoutThreatIntel(ConfigSandbox):
                 self.assertNotIn(node.resource_type, intel_types)
                 self.assertNotEqual(node.source, "ThreatIntel")
         self.assertEqual(self.mgr.state.canonical_exposures, {})
-        written = [call.args[0] for call in as_mock(self.mgr.store.write_evidence).call_args_list]
+        written = [
+            call.args[0] for call in as_mock(self.mgr.state.store.write_evidence).call_args_list
+        ]
         self.assertFalse([category for category in written if category.startswith("threat_intel")])
         # The counts are on the item; the cloud node of the same machine has the
         # CVE IDs as an input, and no count.
@@ -577,14 +585,14 @@ class TestSoftwareInputsMissing(ConfigSandbox):
             mgr.state.excluded = [TreeStub([], "ServiceNow", workspace="ws-snow")]
         report = MagicMock(is_empty=False, errors=[])
         report.to_evidence.return_value = {}
-        mgr.intel_enricher = MagicMock()
-        mgr.intel_enricher.enrich.return_value = ([], report)
+        mgr.state.intel_enricher = MagicMock()
+        mgr.state.intel_enricher.enrich.return_value = ([], report)
         mgr.state.canonical = MagicMock()
         with patch.object(mgr.state, "exposure_rows", return_value=[]):
             mgr.trees.push_model_trees()
         written = {
             call.args[1]: call.args[0]
-            for call in as_mock(mgr.store.write_evidence).call_args_list
+            for call in as_mock(mgr.state.store.write_evidence).call_args_list
             if call.args[0].startswith("threat_intel")
         }
         return sorted(mgr.state.canonical_exposures), written

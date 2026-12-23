@@ -15,6 +15,7 @@ from ardoq_sync.architecture.technology_products import enrich_resource_nodes
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.contract import DeclaresArchitecture, TakesTrees
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.read_surface import run_started_at
 from ardoq_sync.security_findings.attach import findings_read_whole
 from ardoq_sync.security_findings.catalog import findings_owner
 from ardoq_sync.sync.aligner import ModelAligner
@@ -48,7 +49,6 @@ from ardoq_sync.sync.tree_step import Phase, TreeRun, run_steps
 from ardoq_sync.sync.tree_steps import TREE_STEPS
 from ardoq_sync.sync.tree_threats import TreeThreats
 from ardoq_sync.sync.trees_so_far import RunSoFar
-from ardoq_sync.sync.unity_catalog import run_started_at
 from ardoq_sync.sync.unread_kinds import (
     folds_case,
 )

@@ -105,6 +105,7 @@ from ardoq_sync.default_registries import (
 )
 from ardoq_sync.entra_attributes import ENTRA_ATTRIBUTES, ENTRA_FIELD_TYPES
 from ardoq_sync.entrio_attributes import ENTRIO_FIELD_TYPES
+from ardoq_sync.feature_manifest import PRODUCT_SOURCES
 from ardoq_sync.gcp_identity_attributes import (
     GCP_IDENTITY_ATTRIBUTE_FIELDS,
     GCP_IDENTITY_FIELD_TYPES,
@@ -824,11 +825,6 @@ def products_on(products: Sequence[str]) -> Tuple[str, ...]:
 # A source, and a reference type, that a workspace is asked for only while the
 # product that brings it is on: with the product off the workspace's
 # requirement is what it was without the source (ADR 0054, ADR 0055, ADR 0056).
-PRODUCT_SOURCES: Mapping[str, str] = {
-    AWS_IAM_SOURCE_NAME: PRODUCT_AWS_IDENTITY,
-    GCP_IDENTITY_SOURCE: PRODUCT_GCP_IDENTITY,
-    OCI_IDENTITY_SOURCE: PRODUCT_OCI_IDENTITY,
-}
 PRODUCT_REFERENCE_TYPES: Mapping[str, str] = {
     AWS_IAM_LINK_KEY: PRODUCT_AWS_IDENTITY,
     GCP_RESOURCE_LINK_KEY: PRODUCT_GCP_IDENTITY,

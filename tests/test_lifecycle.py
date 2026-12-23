@@ -1,38 +1,125 @@
+import hashlib
 import unittest
 from datetime import timedelta
-from typing import Any, Dict, Iterable, Iterator, List, Optional
-from unittest.mock import MagicMock, patch
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional
+from unittest.mock import patch
 
+from _catalog_doubles import MemoryCatalogs
+
+from ardoq_sync.catalog_identity import (
+    CONTENT_HASH_FIELD,
+    GC_STALE_DAYS_LIMIT,
+    HASH_HEX_LENGTH,
+    IDENTITY_KEYS,
+    catalog_content_hash,
+)
 from ardoq_sync.sync.lifecycle import (
     GC_SAFETY_THRESHOLD_PERCENT,
-    GC_STALE_DAYS_LIMIT,
     LifecycleOrchestrator,
-    catalog_content_hash,
     catalog_item_id,
+    slim_catalog_item,
 )
 from ardoq_sync.utils.timeutils import utc_now
 
 
+class RecordingCatalogs(MemoryCatalogs):
+    """The catalogues of a store, in memory, with a record of what was asked of
+    them: how often a stored catalogue was read, which were committed and in
+    what order, and what each commit wrote."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reads = 0
+        self.committed_sources: List[str] = []
+        self.written: List[List[Dict[str, Any]]] = []
+
+    def stream_catalog(self, source_name: str = "master") -> Iterator[Dict[str, Any]]:
+        self.reads += 1
+        return super().stream_catalog(source_name)
+
+    def commit_staged_catalog(self, source_name: str, replaced: int = 0) -> None:
+        staged = list(self.staged.get(source_name, []))
+        super().commit_staged_catalog(source_name, replaced)
+        self.written.append(staged)
+        self.committed_sources.append(source_name)
+
+
+class SlimRecordingCatalogs(RecordingCatalogs):
+    """Also records how each staged catalogue was to be made smaller."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.slims: List[Any] = []
+
+    def stage_catalog_stream(
+        self,
+        catalog_items: Iterable[Dict[str, Any]],
+        source_name: str = "master",
+        slim: Optional[Callable[[Any, int], Any]] = None,
+    ) -> int:
+        self.slims.append(slim)
+        return super().stage_catalog_stream(catalog_items, source_name, slim)
+
+
+class StagingTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.store = SlimRecordingCatalogs()
+        self.orchestrator = LifecycleOrchestrator(self.store)
+
+    def test_every_staged_catalogue_is_made_smaller_the_same_way(self) -> None:
+        self.orchestrator.stage_catalog_items("Native", [{"id": "1", "name": "A"}])
+        self.orchestrator.process_catalog_diff("Flat", [{"id": "2", "name": "B"}], {}, utc_now())
+        self.assertEqual(self.store.slims, [slim_catalog_item, slim_catalog_item])
+
+    def test_what_was_discarded_is_not_committed_later(self) -> None:
+        self.orchestrator.process_catalog_diff("Flat", [{"id": "2", "name": "B"}], {}, utc_now())
+        self.orchestrator.discard_staged_catalogs()
+        self.assertEqual(self.store.staged, {})
+        self.assertFalse(self.orchestrator.has_staged_catalog("Flat"))
+        self.assertEqual(self.orchestrator.commit_catalogs(), [])
+        self.assertEqual(self.store.committed_sources, [])
+
+    def test_a_catalogue_that_could_not_be_staged_is_reported_by_the_commit(self) -> None:
+        self.store.cannot_stage = {"Flat"}
+        self.orchestrator.process_catalog_diff("Flat", [{"id": "2", "name": "B"}], {}, utc_now())
+        with self.assertLogs("ardoq_sync.sync.lifecycle", "ERROR") as logs:
+            self.assertEqual(self.orchestrator.commit_catalogs(), ["Flat"])
+        self.assertIn("Could not write the catalog", logs.output[0])
+        self.assertEqual(self.store.committed_sources, [])
+        # Reported once: the next commit has nothing left to say of it.
+        self.assertEqual(self.orchestrator.commit_catalogs(), [])
+
+
 class LifecycleTestCase(unittest.TestCase):
     def setUp(self) -> None:
-        self.store = MagicMock()
-        self.saved: List[List[Dict[str, Any]]] = []
-
-        def save(items: Iterable[Dict[str, Any]], name: str, slim: Any = None) -> None:
-            self.saved.append(list(items))
-
-        self.store.save_catalog_stream.side_effect = save
+        self.store = RecordingCatalogs()
+        self.saved = self.store.written
         self.orchestrator = LifecycleOrchestrator(self.store)
         self.now = utc_now()
 
     def previous(self, items: List[Any]) -> None:
-        def stream(source: str) -> Iterator[Any]:
-            return iter(list(items))
+        self.store.baseline = list(items)
 
-        self.store.stream_catalog.side_effect = stream
+    def assert_nothing_committed(self) -> None:
+        self.assertEqual(self.store.committed_sources, [])
+        self.assertEqual(self.store.committed, {})
 
     def diff(self, current: Any, stale: Optional[Dict[str, Any]] = None):
         return self.orchestrator.process_catalog_diff("src", current, stale or {}, self.now)
+
+
+class TestTheContentHash(unittest.TestCase):
+    def test_it_is_sixteen_hex_digits_of_the_payload_alone(self) -> None:
+        item = {"name": "A", "tier": 1}
+        digest = catalog_content_hash(item)
+        self.assertEqual(len(digest), HASH_HEX_LENGTH)
+        self.assertEqual(HASH_HEX_LENGTH, 16)
+        self.assertEqual(digest, hashlib.sha256(b'{"name": "A", "tier": 1}').hexdigest()[:16])
+        # Neither what the item is known by nor the hash kept beside it is hashed.
+        for key in (*IDENTITY_KEYS, CONTENT_HASH_FIELD):
+            with self.subTest(key=key):
+                self.assertEqual(catalog_content_hash({**item, key: "x"}), digest)
+        self.assertNotEqual(catalog_content_hash({**item, "tier": 2}), digest)
 
 
 class TestChangeDetection(LifecycleTestCase):
@@ -56,7 +143,7 @@ class TestChangeDetection(LifecycleTestCase):
         updates, deletes, markers = self.diff(current)
         self.assertEqual([i["id"] for i in updates], ["0"])
         self.assertEqual((deletes, list(markers)), ([], ["9"]))
-        self.assertEqual(self.store.stream_catalog.call_count, 1)
+        self.assertEqual(self.store.reads, 1)
 
     def test_more_missing_items_than_one_read_holds_are_read_again(self):
         stored = [{"id": str(n), "val": "same"} for n in range(60)]
@@ -65,7 +152,7 @@ class TestChangeDetection(LifecycleTestCase):
         with patch("ardoq_sync.sync.lifecycle.MAX_MISSING_ITEMS_HELD", 3):
             _, _, markers = self.diff(current)
         self.assertEqual(sorted(markers, key=int), [str(n) for n in range(54, 60)])
-        self.assertEqual(self.store.stream_catalog.call_count, 2)
+        self.assertEqual(self.store.reads, 2)
 
     def test_an_unchanged_catalog_produces_nothing(self):
         items = [{"id": "1", "val": "same"}]
@@ -181,13 +268,15 @@ class TestStagedCatalogs(LifecycleTestCase):
     def test_a_diff_does_not_write_the_catalog(self):
         self.previous([{"id": "1", "val": "old"}])
         self.diff([{"id": "1", "val": "new"}])
-        self.store.save_catalog_stream.assert_not_called()
+        self.assert_nothing_committed()
 
     def test_commit_writes_each_staged_catalog_once(self):
         self.previous([])
         self.diff([{"id": "1"}])
         self.assertEqual(self.orchestrator.commit_catalogs(), [])
-        self.assertEqual(self.saved, [[{"id": "1"}]])
+        self.assertEqual(
+            self.saved, [[{"id": "1", "_content_hash": catalog_content_hash({"id": "1"})}]]
+        )
         self.assertEqual(self.orchestrator.commit_catalogs(), [])
         self.assertEqual(len(self.saved), 1)
 
@@ -197,7 +286,7 @@ class TestStagedCatalogs(LifecycleTestCase):
         with self.assertLogs("ardoq_sync.sync.lifecycle.LifecycleOrchestrator", "ERROR"):
             self.diff([{"id": "0"}])
         self.orchestrator.commit_catalogs()
-        self.store.save_catalog_stream.assert_not_called()
+        self.assert_nothing_committed()
 
     def test_a_native_delta_catalog_is_written_before_the_state_and_only_once(self) -> None:
         self.previous([])
@@ -205,39 +294,32 @@ class TestStagedCatalogs(LifecycleTestCase):
         self.orchestrator.stage_catalog_items("entrio", [{"entrioID": "e1"}])
         self.assertEqual(self.orchestrator.commit_native_catalogs(), [])
         # The diffed source waits for the state; the native one does not.
+        self.assertEqual(self.store.committed_sources, ["entrio"])
         self.assertEqual(
-            [call.args[1] for call in self.store.save_catalog_stream.call_args_list], ["entrio"]
+            self.store.committed["entrio"],
+            [{"entrioID": "e1", "_content_hash": catalog_content_hash({"entrioID": "e1"})}],
         )
         self.assertEqual(self.orchestrator.commit_catalogs(), [])
-        self.assertEqual(self.store.save_catalog_stream.call_count, 2)
+        self.assertEqual(self.store.committed_sources, ["entrio", "src"])
         self.assertEqual(self.orchestrator.commit_native_catalogs(), [])
-        self.assertEqual(self.store.save_catalog_stream.call_count, 2)
+        self.assertEqual(self.store.committed_sources, ["entrio", "src"])
 
     def test_a_native_delta_catalog_that_cannot_be_written_is_returned(self) -> None:
-        from ardoq_sync.utils.exceptions import IntegrationError
-
-        self.store.save_catalog_stream.side_effect = IntegrationError("volume full")
+        self.store.cannot_commit = {"entrio"}
         self.orchestrator.stage_catalog_items("entrio", [{"entrioID": "e1"}])
         with self.assertLogs("ardoq_sync.sync.lifecycle.LifecycleOrchestrator", "ERROR"):
             self.assertEqual(self.orchestrator.commit_native_catalogs(), ["entrio"])
 
     def test_a_catalog_that_cannot_be_written_does_not_stop_the_others(self) -> None:
-        from ardoq_sync.utils.exceptions import IntegrationError
-
-        written: List[str] = []
-
-        def save(items: List[Dict[str, Any]], name: str, slim: Any = None) -> None:
-            if name == "broken":
-                raise IntegrationError("volume full")
-            written.append(name)
-
-        self.store.save_catalog_stream.side_effect = save
+        self.store.cannot_commit = {"broken"}
         self.previous([])
         for source in ("broken", "healthy"):
             self.orchestrator.process_catalog_diff(source, [{"id": "1"}], {}, self.now)
         with self.assertLogs("ardoq_sync.sync.lifecycle.LifecycleOrchestrator", "ERROR"):
             self.assertEqual(self.orchestrator.commit_catalogs(), ["broken"])
-        self.assertEqual(written, ["healthy"])
+        self.assertEqual(self.store.committed_sources, ["healthy"])
+        # The one that failed stays staged beside its catalogue, for the sweep.
+        self.assertEqual(sorted(self.store.staged), ["broken"])
 
 
 class TestSafetyThreshold(LifecycleTestCase):
@@ -249,7 +331,7 @@ class TestSafetyThreshold(LifecycleTestCase):
     def test_the_catalog_is_not_overwritten_when_aborting(self):
         self.previous([{"id": str(i)} for i in range(10)])
         self.diff([{"id": str(i)} for i in range(5)])
-        self.store.save_catalog_stream.assert_not_called()
+        self.assert_nothing_committed()
 
     def test_existing_stale_markers_survive_an_abort(self):
         self.previous([{"id": str(i)} for i in range(10)])
@@ -271,7 +353,7 @@ class TestSafetyThreshold(LifecycleTestCase):
         with self.assertLogs("ardoq_sync.audit", "INFO") as audit:
             updates, deletes, stale = self.diff([])
         self.assertEqual((updates, deletes, stale), ([], [], {}))
-        self.store.save_catalog_stream.assert_not_called()
+        self.assert_nothing_committed()
         self.assertIn("lifecycle.deletion_breaker.tripped", audit.output[0])
 
     def test_items_already_stale_do_not_count_as_a_new_drop(self):

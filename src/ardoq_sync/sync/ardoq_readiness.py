@@ -59,10 +59,8 @@ from ardoq_sync.lucid_design_attributes import RESOURCE_LINK_KEY as DESIGN_LINK_
 from ardoq_sync.oci_identity_attributes import RESOURCE_LINK_KEY
 from ardoq_sync.sync.ardoq_reports import ArdoqReportError, ArdoqReports
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import (
-    FF_FEATURE_ARDOQ_READINESS_AUDIT,
-    FeatureFlags,
-)
+from ardoq_sync.utils.feature_flags import FeatureFlags
+from ardoq_sync.utils.flag_keys import FF_FEATURE_ARDOQ_READINESS_AUDIT
 from ardoq_sync.utils.logging import AuditLogger
 from ardoq_sync.utils.security import quote_path_segment, sanitize_for_log
 from ardoq_sync.utils.timeutils import utc_now

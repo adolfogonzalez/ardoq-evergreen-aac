@@ -17,12 +17,12 @@ from _testsupport import (
 )
 from test_manager import StubConnector, TreeStub, bare_manager
 
-from ardoq_sync.architecture.drift import gcp_alias_keys
+from ardoq_sync.architecture.drift import resource_keys
 from ardoq_sync.config import Config
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.sync.link_reconciler import CrossWorkspaceLinkReconciler
 from ardoq_sync.sync.link_sets import LinkSet
-from ardoq_sync.sync.runtime_resources import RuntimeResourceIndex, resource_keys
+from ardoq_sync.sync.runtime_resources import RuntimeResourceIndex
 from ardoq_sync.sync.terraform_links import (
     LINKED,
     MANAGED,
@@ -36,7 +36,8 @@ from ardoq_sync.sync.terraform_links import (
     stamp_cloud_links,
     stamp_managed_by_code,
 )
-from ardoq_sync.utils.feature_flags import FF_FEATURE_TERRAFORM_STATE_LINKS
+from ardoq_sync.utils.flag_keys import FF_FEATURE_TERRAFORM_STATE_LINKS
+from ardoq_sync.utils.resource_ids import gcp_alias_keys
 
 LOGGER = "test.TerraformLinks"
 WORKSPACES = {"TerraformCloud": "ws-tf", "AWS": "ws-aws", "Azure": "ws-azure"}
@@ -406,7 +407,7 @@ class TestRunOrder(ConfigSandbox):
 
     def test_both_sides_say_what_the_other_holds(self) -> None:
         mgr, cloud, source = self._run(None, ON)
-        pushed = [call.args[1] for call in as_mock(mgr.ardoq.push_model_tree).call_args_list]
+        pushed = [call.args[1] for call in as_mock(mgr.state.ardoq.push_model_tree).call_args_list]
         self.assertEqual(pushed, ["ws-aws", "ws-tf"])
         self.assertEqual(cloud.extra_fields["managed_by_code"], MANAGED)
         self.assertEqual(cloud.extra_fields["terraform_workspace"], "payments-prod")
@@ -416,7 +417,7 @@ class TestRunOrder(ConfigSandbox):
 
     def test_with_the_links_off_nothing_is_said(self) -> None:
         mgr, cloud, source = self._run(None, {})
-        self.assertEqual(as_mock(mgr.ardoq.push_model_tree).call_count, 2)
+        self.assertEqual(as_mock(mgr.state.ardoq.push_model_tree).call_count, 2)
         self.assertNotIn("managed_by_code", cloud.extra_fields)
         assert isinstance(source.tree, list)
         self.assertNotIn("cloud_link_status", source.tree[1].extra_fields)
@@ -427,7 +428,7 @@ class TestRunOrder(ConfigSandbox):
         self.assertIn("[TerraformCloud] Model-tree read failed", "\n".join(logs.output))
         self.assertEqual(mgr.state.failed_sources, {"TerraformCloud"})
         self.assertEqual(mgr.state.failed_trees, {"TerraformCloud"})
-        pushed = [call.args[1] for call in as_mock(mgr.ardoq.push_model_tree).call_args_list]
+        pushed = [call.args[1] for call in as_mock(mgr.state.ardoq.push_model_tree).call_args_list]
         self.assertEqual(pushed, ["ws-aws"])
         self.assertNotIn("managed_by_code", cloud.extra_fields)
 
@@ -439,4 +440,4 @@ class TestRunOrder(ConfigSandbox):
         )
         mgr.state.failed_sources.add("TerraformCloud")
         mgr.trees.push_model_trees()
-        as_mock(mgr.ardoq.push_model_tree).assert_not_called()
+        as_mock(mgr.state.ardoq.push_model_tree).assert_not_called()

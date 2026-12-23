@@ -41,11 +41,12 @@ from ardoq_sync.canonical.bronze_silver import prepare_batch as _prepare_batch
 from ardoq_sync.canonical.layout import SOURCE_TABLE_TOKENS, CanonicalSchemas
 from ardoq_sync.canonical.row_spool import RowSpool
 from ardoq_sync.canonical.statements import COLUMNS_READ
+from ardoq_sync.catalog_identity import catalog_content_hash
 from ardoq_sync.models import ResourceNode
-from ardoq_sync.store.databricks import PUBLISH_DIRNAME, DatabricksStore
+from ardoq_sync.read_surface import MAX_PAYLOAD_BYTES
+from ardoq_sync.store.catalog_files import PUBLISH_DIRNAME
+from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.volume_files import OVERSIZE_FIELD
-from ardoq_sync.sync.lifecycle import catalog_content_hash
-from ardoq_sync.sync.unity_catalog import MAX_PAYLOAD_BYTES
 from ardoq_sync.utils.exceptions import APIError, IntegrationError, ValidationError
 from ardoq_sync.utils.security import REDACTED
 

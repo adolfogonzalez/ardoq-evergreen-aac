@@ -38,7 +38,7 @@ from ardoq_sync.sync.runtime_resources import (
     hydrate_runtime_nodes,
     hydrate_software_inputs,
 )
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_ARCHITECTURE_RUNTIME_LINKS,
     FF_FEATURE_MODEL_ALIGNER,
 )
@@ -452,7 +452,9 @@ class TestManagerRuntimeFlow(ConfigSandbox):
         self.mgr = bare_manager([self.architecture, self.aws], flags)
 
     def pushed(self) -> List[List[ResourceNode]]:
-        return [call.args[0] for call in as_mock(self.mgr.ardoq.push_model_tree).call_args_list]
+        return [
+            call.args[0] for call in as_mock(self.mgr.state.ardoq.push_model_tree).call_args_list
+        ]
 
     def test_the_architecture_tree_is_pushed_last_and_hydrated(self) -> None:
         self.mgr.trees.push_model_trees()
@@ -467,7 +469,7 @@ class TestManagerRuntimeFlow(ConfigSandbox):
         self.mgr.trees.push_model_trees()
         written = {
             call.args[0]: call.args[1]
-            for call in as_mock(self.mgr.store.write_source_raw).call_args_list
+            for call in as_mock(self.mgr.state.store.write_source_raw).call_args_list
         }
         (aws_record,) = written["AWS_tree"]
         self.assertNotIn("technology_product", aws_record["extra_fields"])
@@ -477,7 +479,7 @@ class TestManagerRuntimeFlow(ConfigSandbox):
     def test_runtime_links_follow_the_pushes(self) -> None:
         self.mgr.trees.push_model_trees()
         reconcile_links([LINK_STEPS_BY_NAME["runtime"]], self.mgr.trees.run)
-        ((source_ws, target_ws, link_set),) = target_calls(self.mgr.ardoq)
+        ((source_ws, target_ws, link_set),) = target_calls(self.mgr.state.ardoq)
         (link,) = link_set.links
         self.assertEqual(
             (link.source.id, link.target.id), (component_node_id("orders-storage"), "aws-Bucket-1")
@@ -490,11 +492,11 @@ class TestManagerRuntimeFlow(ConfigSandbox):
             self.mgr.trees.push_model_trees()
         self.assertIsNone(self.mgr.state.runtime_bindings)
         reconcile_links([LINK_STEPS_BY_NAME["runtime"]], self.mgr.trees.run)
-        as_mock(self.mgr.ardoq.reconcile_link_targets).assert_not_called()
+        as_mock(self.mgr.state.ardoq.reconcile_link_targets).assert_not_called()
 
     def test_each_run_starts_with_an_empty_index(self) -> None:
         self.mgr.trees.push_model_trees()
-        self.mgr.connectors.remove(self.aws)
+        self.mgr.state.connectors.remove(self.aws)
         self.mgr.trees.push_model_trees()
         self.assertEqual(self.mgr.state.runtime_index.providers, frozenset())
 
@@ -521,7 +523,9 @@ class TestManagerSoftwareInputs(ConfigSandbox):
         self.mgr.state.intel_enricher = MagicMock()
         self.mgr.state.intel_enricher.enrich.side_effect = enrich
         self.mgr.trees.push_model_trees()
-        pushed = [call.args[0] for call in as_mock(self.mgr.ardoq.push_model_tree).call_args_list]
+        pushed = [
+            call.args[0] for call in as_mock(self.mgr.state.ardoq.push_model_tree).call_args_list
+        ]
         self.assertEqual([tree[0].source for tree in pushed], ["ServiceNow", "AWS"])
         named, other = pushed[1]
         self.assertEqual(named.known_vulnerabilities, ["CVE-2024-3094", "CVE-2023-0001"])
@@ -532,15 +536,17 @@ class TestManagerSoftwareInputs(ConfigSandbox):
         self.assertEqual(seen[-1], ["CVE-2024-3094", "CVE-2023-0001"])
         written = {
             call.args[0]: call.args[1]
-            for call in as_mock(self.mgr.store.write_source_raw).call_args_list
+            for call in as_mock(self.mgr.state.store.write_source_raw).call_args_list
         }
         for record in written["AWS_tree"]:
             self.assertEqual((record["technologies"], record["known_vulnerabilities"]), ([], []))
 
     def test_without_a_servicenow_tree_no_node_is_changed(self) -> None:
-        self.mgr.connectors.remove(self.servicenow)
+        self.mgr.state.connectors.remove(self.servicenow)
         self.mgr.trees.push_model_trees()
-        (cloud,) = [call.args[0] for call in as_mock(self.mgr.ardoq.push_model_tree).call_args_list]
+        (cloud,) = [
+            call.args[0] for call in as_mock(self.mgr.state.ardoq.push_model_tree).call_args_list
+        ]
         for found in cloud:
             self.assertEqual((found.technologies, found.known_vulnerabilities), ([], []))
 

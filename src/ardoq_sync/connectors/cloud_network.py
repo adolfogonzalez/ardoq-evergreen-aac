@@ -38,6 +38,7 @@ from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.setting_parsers import ReferenceType
 from ardoq_sync.utils.json_types import is_json_array, is_mapping
+from ardoq_sync.utils.text import bounded as bounded_text
 
 # The key a connector keeps a resource's leaves under on the record it built.
 LEAVES = "network"
@@ -118,7 +119,7 @@ def key_of(value: object) -> str:
 
 
 def _text(value: object) -> str:
-    return value.strip()[:MAX_TEXT] if isinstance(value, str) else ""
+    return bounded_text(value, MAX_TEXT)
 
 
 def _keys(values: object, limit: int = MAX_KEYS) -> Tuple[str, ...]:

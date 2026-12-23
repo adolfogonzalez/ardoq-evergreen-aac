@@ -154,12 +154,12 @@ from ardoq_sync.canonical.statements import (
     require_change_data_feed,
     validated_location,
 )
+from ardoq_sync.registry_validator import MATCH_REGISTRY, RegistryValidator
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
 from ardoq_sync.utils.exceptions import IntegrationError, ValidationError
 from ardoq_sync.utils.logging import AuditLogger
 from ardoq_sync.utils.numbers import required_number
-from ardoq_sync.utils.registry_validator import MATCH_REGISTRY, RegistryValidator
 from ardoq_sync.utils.security import sanitize_for_log
 from ardoq_sync.utils.timeutils import utc_now
 

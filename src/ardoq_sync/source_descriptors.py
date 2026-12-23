@@ -658,6 +658,10 @@ def provider_sources() -> Dict[str, str]:
     return {source.provider: source.name for source in bound}
 
 
+# Sources that discover running resources: each of their nodes runs somewhere.
+RUNTIME_SOURCES: Tuple[str, ...] = tuple(sorted(provider_sources().values()))
+
+
 def bound_first(trait: str) -> Tuple[str, ...]:
     """The sources that have ``trait``: those a manifest binds to first, in the
     order of their provider tokens, then the others in the order described. The

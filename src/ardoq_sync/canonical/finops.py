@@ -78,7 +78,8 @@ from ardoq_sync.canonical.statements import (
     validated_location,
 )
 from ardoq_sync.canonical.survivorship import CANONICAL_ENTITY_TABLE
-from ardoq_sync.connectors.servicenow_records import (
+from ardoq_sync.catalog_identity import catalog_content_hash
+from ardoq_sync.servicenow_vocabulary import (
     DERIVED_COST_PREFIXES,
     FISCAL_PERIOD,
     record_node_id,
@@ -87,13 +88,13 @@ from ardoq_sync.connectors.servicenow_records import (
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
 from ardoq_sync.store.uc_semantics import Semantics, semantics_for
-from ardoq_sync.sync.lifecycle import catalog_content_hash
 from ardoq_sync.utils.dog_tag import APM_PATTERN, TRMP_PATTERN
 from ardoq_sync.utils.exceptions import IntegrationError
 from ardoq_sync.utils.json_types import is_json_object
 from ardoq_sync.utils.logging import AuditLogger
 from ardoq_sync.utils.numbers import is_ascii_number
 from ardoq_sync.utils.security import sanitize_for_log
+from ardoq_sync.utils.text import LATIN_CONTROLS
 from ardoq_sync.utils.timeutils import utc_now
 
 FINOPS_SUFFIX = "-finops"
@@ -133,7 +134,6 @@ AMOUNT_QUANTUM = Decimal("0.0001")
 MAX_AMOUNT = Decimal(10) ** 15
 MAX_TEXT_LENGTH = 256
 _CURRENCY = re.compile(r"^[A-Z]{3}$")
-_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 TEXT_FIELDS: Tuple[str, ...] = (
     "fiscal_period",
@@ -276,7 +276,7 @@ def _taxonomy(fields: Mapping[str, Optional[str]]) -> None:
     """TBM names differ between taxonomy versions, so only their shape is checked."""
     for name in _TBM_FIELDS:
         value = fields.get(name)
-        if value is not None and _CONTROL_CHARACTERS.search(value):
+        if value is not None and LATIN_CONTROLS.search(value):
             raise _Rejected(INVALID_TBM_TAXONOMY, f"{name} holds a control character")
     if fields.get("tbm_sub_tower") and not fields.get("tbm_tower"):
         raise _Rejected(INVALID_TBM_TAXONOMY, "a sub-tower without a tower")
@@ -359,7 +359,7 @@ def prepare_finops(
         if not isinstance(record_id, str) or not record_id.strip():
             quarantine(None, MISSING_IDENTITY, "no record_id", raw)
             continue
-        if len(record_id) > MAX_TEXT_LENGTH or _CONTROL_CHARACTERS.search(record_id):
+        if len(record_id) > MAX_TEXT_LENGTH or LATIN_CONTROLS.search(record_id):
             quarantine(record_id, INVALID_RECORD_ID, "too long or holds a control character", raw)
             continue
         try:

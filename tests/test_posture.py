@@ -13,7 +13,6 @@ from unittest.mock import patch
 from _testsupport import ConfigSandbox, FakeFlags, as_mock, make_node, stored
 from test_manager import TreeStub, bare_manager
 
-from ardoq_sync.architecture.drift import arn_tail
 from ardoq_sync.architecture.manifest_parser import (
     ArchitectureManifestError,
     validate_manifest_structure,
@@ -41,9 +40,9 @@ from ardoq_sync.default_registries import (
     ROTATION_POSTURE,
     UNSETTLED_POSTURE_FIELDS,
 )
+from ardoq_sync.field_model import workspace_fields
 from ardoq_sync.models import TECHNOLOGY_STANDARD_TYPE, ResourceNode
 from ardoq_sync.sync import posture
-from ardoq_sync.sync.field_model import workspace_fields
 from ardoq_sync.sync.mapper import ArdoqModelMapper
 from ardoq_sync.sync.posture import (
     AI_POSTURES,
@@ -70,8 +69,9 @@ from ardoq_sync.sync.posture import (
     stamp_posture,
 )
 from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields
-from ardoq_sync.utils.feature_flags import FF_FEATURE_MODEL_ALIGNER
+from ardoq_sync.utils.flag_keys import FF_FEATURE_MODEL_ALIGNER
 from ardoq_sync.utils.logging import AUDIT_LOG_NAME
+from ardoq_sync.utils.resource_ids import arn_tail
 from ardoq_sync.utils.security import REDACTED
 
 RDS = "orders-db"
@@ -657,10 +657,12 @@ class PostureInTheRunTest(ConfigSandbox):
         self.mgr = bare_manager([self.aws, self.servicenow], flags)
 
     def pushed(self) -> List[List[ResourceNode]]:
-        return [call.args[0] for call in as_mock(self.mgr.ardoq.push_model_tree).call_args_list]
+        return [
+            call.args[0] for call in as_mock(self.mgr.state.ardoq.push_model_tree).call_args_list
+        ]
 
     def kept(self) -> List[Dict[str, Any]]:
-        calls = as_mock(self.mgr.store.write_source_raw).call_args_list
+        calls = as_mock(self.mgr.state.store.write_source_raw).call_args_list
         return [record for call in calls for record in call.args[1]]
 
     def test_servicenow_is_pushed_first_and_the_cloud_tree_is_judged_against_it(self) -> None:
@@ -709,7 +711,7 @@ class DriftInTheRunTest(ConfigSandbox):
 
     def test_a_runtime_bound_element_carries_the_drift_the_cloud_tree_gives(self) -> None:
         self.mgr.trees.push_model_trees()
-        calls = as_mock(self.mgr.ardoq.push_model_tree).call_args_list
+        calls = as_mock(self.mgr.state.ardoq.push_model_tree).call_args_list
         first, second = (call.args[0] for call in calls)
         self.assertEqual(first[0].source, "AWS")
         store = next(node for node in second if node.id == component_node_id("store"))

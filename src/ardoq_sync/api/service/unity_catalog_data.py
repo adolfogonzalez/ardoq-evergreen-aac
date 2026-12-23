@@ -56,16 +56,17 @@ from ardoq_sync.api.service.data import (
 )
 from ardoq_sync.api.settings import validate_gold_schema
 from ardoq_sync.architecture.ardoq_judgement import READINESS_VIEW, status_counts
-from ardoq_sync.store.databricks import DatabricksStore
-from ardoq_sync.store.sql_warehouse import validate_schema_name
-from ardoq_sync.sync.read_model import (
+from ardoq_sync.read_surface import (
     VIEW_BACKUPS,
+    VIEW_CATALOG_ITEMS,
     VIEW_ENABLED_SOURCES,
     VIEW_ENVIRONMENTS,
     VIEW_EVIDENCE,
     VIEW_RUN_RESULTS,
+    VIEW_SOURCES,
 )
-from ardoq_sync.sync.unity_catalog import VIEW_CATALOG_ITEMS, VIEW_SOURCES
+from ardoq_sync.store.databricks import DatabricksStore
+from ardoq_sync.store.sql_warehouse import validate_schema_name
 
 SOURCE_CACHE_SECONDS = 60.0
 # How long the newest evidence envelope of a category is served without reading

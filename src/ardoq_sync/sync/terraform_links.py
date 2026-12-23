@@ -24,6 +24,7 @@ vCenter's virtual machines are a provider's inventory too (ADR 0053).
 from dataclasses import dataclass
 from typing import Callable, Dict, FrozenSet, Mapping, Optional, Sequence, Tuple
 
+from ardoq_sync.architecture.drift import resource_keys
 from ardoq_sync.connectors.terraform_state import (
     ADDRESS_FIELD,
     CLOUD_PROVIDER_FIELD,
@@ -44,9 +45,8 @@ from ardoq_sync.sync.runtime_resources import (
     PROVIDER_SOURCES,
     SOURCE_PROVIDERS,
     RuntimeResourceIndex,
-    resource_keys,
 )
-from ardoq_sync.utils.feature_flags import FF_FEATURE_TERRAFORM_STATE_LINKS
+from ardoq_sync.utils.flag_keys import FF_FEATURE_TERRAFORM_STATE_LINKS
 from ardoq_sync.utils.json_types import is_json_array
 from ardoq_sync.vmware_property_fields import NOT_REPORTED, VMWARE_COVERAGE_FIELDS
 

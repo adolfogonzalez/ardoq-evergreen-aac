@@ -80,7 +80,9 @@ from ardoq_sync.canonical.site_rotation_views import VIEW_COMPLIANCE, VIEW_ROTAT
 from ardoq_sync.canonical.statements import COLUMN_COMMENTS, evolve_table, quoted
 from ardoq_sync.canonical.survivorship import QUARANTINE_TABLE as SURVIVORSHIP_QUARANTINE_TABLE
 from ardoq_sync.csdm import BUSINESS_APPLICATION, INFRASTRUCTURE_CI, TECHNOLOGY_PRODUCT_MODEL
+from ardoq_sync.quality_bands import COMPLETE_SCORE, PARTIAL_FLOOR
 from ardoq_sync.setting_parsers import DEFAULT_STALE_DISCOVERY_DAYS
+from ardoq_sync.source_descriptors import ARCHITECTURE_SOURCE
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
 from ardoq_sync.store.uc_semantics import (
     Dimension,
@@ -89,11 +91,6 @@ from ardoq_sync.store.uc_semantics import (
     Relation,
     Semantics,
     semantics_for,
-)
-from ardoq_sync.sync.node_quality import (
-    ARCHITECTURE_SOURCE,
-    COMPLETE_SCORE,
-    PARTIAL_FLOOR,
 )
 from ardoq_sync.utils.exceptions import IntegrationError
 from ardoq_sync.utils.logging import AuditLogger

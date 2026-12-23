@@ -51,6 +51,7 @@ from typing import (
 )
 
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.field_model import WorkspaceFields
 from ardoq_sync.models import (
     CALM_UNIQUE_ID_FIELD,
     ELEMENT_NODE_ID_PREFIX,
@@ -58,7 +59,6 @@ from ardoq_sync.models import (
     ResourceNode,
     with_digest,
 )
-from ardoq_sync.sync.field_model import WorkspaceFields
 from ardoq_sync.sync.restore_phases import MAX_ATOMIC_RESTORE_OPERATIONS
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.json_types import is_json_object

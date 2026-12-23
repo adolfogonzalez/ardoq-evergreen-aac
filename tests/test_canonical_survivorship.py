@@ -61,9 +61,9 @@ from ardoq_sync.canonical.survivorship import (
 from ardoq_sync.intel.gti import EXPLOITATION_SEVERITY
 from ardoq_sync.models import OWNER_EMAIL_KEYS
 from ardoq_sync.registries import RegistryManager
+from ardoq_sync.registry_validator import RegistryValidationError
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
 from ardoq_sync.utils.exceptions import IntegrationError, ValidationError
-from ardoq_sync.utils.registry_validator import RegistryValidationError
 
 NOW = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
 RUN = "20261120T120000Z-0123abcd"

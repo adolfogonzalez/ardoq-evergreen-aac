@@ -86,10 +86,7 @@ from ardoq_sync.sync.unread_kinds import (
     stated_unread,
 )
 from ardoq_sync.utils.exceptions import IntegrationError
-from ardoq_sync.utils.feature_flags import (
-    FF_FEATURE_ALIGNER_ORPHAN_DELETION,
-    FF_FEATURE_MODEL_ALIGNER,
-)
+from ardoq_sync.utils.flag_keys import FF_FEATURE_ALIGNER_ORPHAN_DELETION, FF_FEATURE_MODEL_ALIGNER
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.security import sanitize_for_log
 

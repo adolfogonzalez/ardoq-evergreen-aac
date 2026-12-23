@@ -44,7 +44,7 @@ from ardoq_sync.sync.gcp_identity_links import (
 from ardoq_sync.sync.link_reconciler import CrossWorkspaceLinkReconciler
 from ardoq_sync.sync.link_sets import LinkSet
 from ardoq_sync.sync.link_steps import LINK_STEPS_BY_NAME, reconcile_links
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_GCP_IDENTITY
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_GCP_IDENTITY
 
 LOGGER = "test.GcpIdentityLinks"
 ON = {FF_CONNECTOR_GCP_IDENTITY: True}
@@ -327,12 +327,12 @@ class TestRunOrder(ConfigSandbox):
     def test_the_account_says_what_the_google_cloud_tree_holds(self) -> None:
         Config.GCP_IDENTITY_RESOURCE_REFERENCE_TYPE = 17
         mgr, node = self._run([TreeStub(gcp_tree(), "GCP", workspace="ws-gcp")])
-        pushed = [call.args[1] for call in as_mock(mgr.ardoq.push_model_tree).call_args_list]
+        pushed = [call.args[1] for call in as_mock(mgr.state.ardoq.push_model_tree).call_args_list]
         self.assertEqual(pushed, ["ws-gcp", "ws-identity"])
         self.assertEqual(node.extra_fields[LINK_STATUS_FIELD], LINKED)
         self.assertEqual(mgr.state.failed_sources, set())
         reconcile_links([LINK_STEPS_BY_NAME["gcp_identity"]], mgr.trees.run)
-        as_mock(mgr.ardoq.reconcile_link_targets).assert_called_once()
+        as_mock(mgr.state.ardoq.reconcile_link_targets).assert_called_once()
 
     def test_with_no_reference_type_set_the_account_is_not_said_to_be_linked(self) -> None:
         Config.GCP_IDENTITY_RESOURCE_REFERENCE_TYPE = None
@@ -344,4 +344,4 @@ class TestRunOrder(ConfigSandbox):
         mgr, node = self._run([])
         self.assertEqual(node.extra_fields[LINK_STATUS_FIELD], SOURCE_NOT_READ)
         reconcile_links([LINK_STEPS_BY_NAME["gcp_identity"]], mgr.trees.run)
-        as_mock(mgr.ardoq.reconcile_link_targets).assert_not_called()
+        as_mock(mgr.state.ardoq.reconcile_link_targets).assert_not_called()

@@ -49,8 +49,8 @@ from ardoq_sync.canonical.site_rotation_views import (
 )
 from ardoq_sync.canonical.statements import COLUMN_COMMENTS
 from ardoq_sync.intel.gti import EXPLOITATION_SEVERITY
+from ardoq_sync.read_surface import METRIC_VIEW_SYNC_SLO
 from ardoq_sync.store.uc_semantics import Dimension, Measure, MetricView, Relation
-from ardoq_sync.sync.read_model import METRIC_VIEW_SYNC_SLO
 
 METRIC_VIEW_RISK_POSTURE = "mv_enterprise_risk_posture"
 METRIC_VIEW_CONFORMANCE = "mv_pattern_and_resiliency_conformance"

@@ -33,7 +33,7 @@ from ardoq_sync.connectors.network_exposure_sources import (
 from ardoq_sync.connectors.oci import RESOURCE_SEARCH_QUERY, OCIConnector
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_FEATURE_NETWORK_EXPOSURE
+from ardoq_sync.utils.flag_keys import FF_FEATURE_NETWORK_EXPOSURE
 
 ADDRESS = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b(?!/0)")
 SUB = "/subscriptions/s/resourceGroups/rg/providers"

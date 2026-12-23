@@ -23,13 +23,13 @@ from dataclasses import dataclass
 from typing import Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from ardoq_sync.architecture.c4 import RuntimeBinding
-from ardoq_sync.architecture.drift import arn_tail, gcp_alias_keys, resource_key
+from ardoq_sync.architecture.drift import resource_keys
 from ardoq_sync.architecture.technology_products import TECHNOLOGY_FIELDS, declared_region
 from ardoq_sync.default_registries import PLACEMENT_ATTRIBUTES
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.source_descriptors import ANSIBLE_SOURCE as ANSIBLE_SOURCE
 from ardoq_sync.source_descriptors import SOURCES_BY_NAME, provider_sources
-from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.utils.json_types import is_json_array
 from ardoq_sync.utils.serial_numbers import serial_key
 
 # Runtime provider -> the source name of the connector that discovers it.
@@ -47,26 +47,6 @@ MAX_NODE_TECHNOLOGIES = 50
 MAX_NODE_VULNERABILITIES = 200
 _RUNTIME_BINDINGS_FIELD = "runtime_bindings"
 _SERIAL_FIELD = "serial_number"
-
-
-def resource_keys(provider: str, node: ResourceNode) -> Tuple[str, ...]:
-    """Every lower-cased ID ``node`` is known by: its provider ID first, then a VMware
-    instance UUID, an AWS ARN and its resource part, or a Google Cloud asset name
-    without its service."""
-    primary = resource_key(provider, node.extra_fields)
-    if primary is None:
-        return ()
-    keys = [primary]
-    fields = node.extra_fields
-    if provider == "vmware" and isinstance(fields.get("instance_uuid"), str):
-        keys.append(str(fields["instance_uuid"]).lower())
-    properties: object = fields.get("properties")
-    arn = properties.get("Arn") if is_json_object(properties) else None
-    if provider == "aws" and isinstance(arn, str) and arn.lower().startswith("arn:aws"):
-        keys += [arn.lower(), arn_tail(arn).lower()]
-    if provider == "gcp":
-        keys += gcp_alias_keys(fields.get("full_name"))
-    return tuple(dict.fromkeys(keys))
 
 
 RuntimeLink = Tuple[ResourceNode, RuntimeBinding]

@@ -54,10 +54,7 @@ from ardoq_sync.intel.sentinel import SentinelClient
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.source_descriptors import THREAT_INTEL_SOURCE as THREAT_INTEL_SOURCE
 from ardoq_sync.utils.exceptions import ConfigurationError, IntegrationError
-from ardoq_sync.utils.feature_flags import (
-    FF_FEATURE_THREAT_INTEL_GTI,
-    FF_FEATURE_THREAT_INTEL_SENTINEL,
-)
+from ardoq_sync.utils.flag_keys import FF_FEATURE_THREAT_INTEL_GTI, FF_FEATURE_THREAT_INTEL_SENTINEL
 from ardoq_sync.utils.logging import AuditLogger
 from ardoq_sync.utils.security import sanitize_for_log
 from ardoq_sync.utils.timeutils import utc_now

@@ -26,7 +26,7 @@ from ardoq_sync.connectors.gcp import SEARCH_READ_MASK, GCPConnector
 from ardoq_sync.connectors.oci import RESOURCE_SEARCH_QUERY, OCIConnector
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import FF_FEATURE_CLOUD_NETWORK_MODEL
+from ardoq_sync.utils.flag_keys import FF_FEATURE_CLOUD_NETWORK_MODEL
 
 # An address of one host: bare, or as a range that holds only it.
 HOST_ADDRESS = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b(?!/(?:[12]?\d|3[01])\b)")

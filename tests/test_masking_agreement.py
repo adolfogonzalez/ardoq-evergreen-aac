@@ -34,7 +34,7 @@ from ardoq_sync.store.masking_record import (
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
 from ardoq_sync.store.uc_semantics import MASKED_MARK, PROPERTY_READ, Relation
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError, IntegrationError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_CANONICAL_DATA_MODEL,
     FF_FEATURE_ENVIRONMENT_MASKING,
     FF_FEATURE_ENVIRONMENT_MASKING_UNMASK_DEV,

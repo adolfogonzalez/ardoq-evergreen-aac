@@ -20,7 +20,7 @@ from ardoq_sync.entrio.client import (
 )
 from ardoq_sync.sync.entrio_enrichment import build_entrio_enrichment
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError
-from ardoq_sync.utils.feature_flags import FF_FEATURE_ENTRIO_NAME_NORMALISATION
+from ardoq_sync.utils.flag_keys import FF_FEATURE_ENTRIO_NAME_NORMALISATION
 
 
 class ClientTestCase(unittest.TestCase):

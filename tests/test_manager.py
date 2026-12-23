@@ -5,15 +5,18 @@ import threading
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union, cast
 from unittest.mock import MagicMock, patch
 
+from _ardoq_doubles import OneEnvironment
+from _catalog_doubles import ScriptedLifecycle, StoreDouble, doubled, scripted
 from _testsupport import ConfigSandbox, FakeFlags, as_mock, make_node
 
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.contract import ReadReport
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.sync import manager_handoff
 from ardoq_sync.sync.catalog_ops import (
     ARDOQ_PUSH_THRESHOLD,
@@ -23,11 +26,17 @@ from ardoq_sync.sync.catalog_ops import (
     upsert_operations,
 )
 from ardoq_sync.sync.connector_discovery import close_quietly, discover_connectors
+from ardoq_sync.sync.flat_catalogues import FlatCatalogues
 from ardoq_sync.sync.gated_defaults import ardoq_settings
 from ardoq_sync.sync.manager import SyncManager
 from ardoq_sync.sync.manager_handoff import SyncHandoffPublisher, SyncRunState
 from ardoq_sync.sync.manager_trees import TreeSyncRunner
-from ardoq_sync.sync.native_delta import MAX_PROCESSED_ALERT_IDS, EntrioAlertReader, alert_id
+from ardoq_sync.sync.native_delta import (
+    ENTRIO_CATALOG,
+    MAX_PROCESSED_ALERT_IDS,
+    EntrioAlertReader,
+    alert_id,
+)
 from ardoq_sync.sync.rotation_posture import PinnedRotationFlag
 from ardoq_sync.sync.tree_copy import read_tree
 from ardoq_sync.utils.exceptions import (
@@ -99,33 +108,23 @@ class FailingFetch(StubConnector):
 def bare_manager(connectors: Optional[List[Any]] = None, flags: Optional[FakeFlags] = None):
     """Builds a SyncManager without touching DBFS, Ardoq or LaunchDarkly."""
     mgr = SyncManager.__new__(SyncManager)
-    import logging
-    import threading
-
     mgr._source_filter = None
-    mgr._alert_lock = threading.Lock()
-    store = MagicMock()
-    store.load_state.return_value = {}
+    store = StoreDouble()
     mgr.state = SyncRunState(
         flags or FakeFlags(),
         logging.getLogger("test.SyncManager"),
         MagicMock(),
-        store,
+        cast(DatabricksStore, store),
         mgr._exposure_rows,
     )
     mgr.handoff = SyncHandoffPublisher(mgr.state)
     mgr.trees = TreeSyncRunner(mgr.state, mgr.handoff)
-    mgr.lifecycle = MagicMock()
-    mgr.lifecycle.process_catalog_diff.return_value = ([], [], {})
-    mgr.lifecycle.tripped_sources = frozenset()
-    mgr.lifecycle.withheld_items = {}
-    mgr.lifecycle.commit_native_catalogs.return_value = []
-    mgr.threat_engine = MagicMock()
-    mgr.threat_engine.process.return_value = []
-    mgr.ardoq = MagicMock()
-    mgr.connectors = connectors if connectors is not None else []
-    mgr._resync_flat_for_drift = False
-    mgr._flat_keep = {}
+    mgr.flat = FlatCatalogues(mgr.state, mgr.handoff)
+    mgr.state.lifecycle = ScriptedLifecycle(store)
+    mgr.state.threat_engine = MagicMock()
+    mgr.state.threat_engine.process.return_value = []
+    mgr.state.ardoq = cast(Any, OneEnvironment())
+    mgr.state.connectors = connectors if connectors is not None else []
     mgr._warehouse = None
     return mgr
 
@@ -251,7 +250,7 @@ class TestRunFailuresAreRecordedUnderTheLock(ConfigSandbox):
         self.assertEqual(set(guarded), {"a", "b"})
 
     def test_a_tree_that_cannot_be_read_or_pushed_is_recorded_with_the_lock_held(self) -> None:
-        as_mock(self.mgr.ardoq.push_model_tree).side_effect = RuntimeError("refused")
+        as_mock(self.mgr.state.ardoq.push_model_tree).side_effect = RuntimeError("refused")
         with self.assertLogs("test.SyncManager", "ERROR"):
             self.mgr.trees.push_model_trees()
         self.assertEqual(self.sets(), ({"AWS"}, {"AWS", "Azure"}, {"Azure"}))
@@ -364,30 +363,31 @@ class TestPushPending(ConfigSandbox):
 
     def test_buffers_are_cleared_after_a_successful_push(self):
         buffers = {"Stub": [{"name": "App"}]}
-        self.mgr._push_pending(buffers, {})
+        self.mgr.flat.push_pending(buffers, {})
         self.assertEqual(buffers["Stub"], [])
-        as_mock(self.mgr.ardoq.push_batch).assert_called_once()
+        as_mock(self.mgr.state.ardoq.push_batch).assert_called_once()
 
     def test_buffers_are_retained_when_the_push_fails(self):
         # Losing the buffer would silently drop the changes for good.
-        as_mock(self.mgr.ardoq.push_batch).side_effect = RuntimeError("ardoq down")
+        as_mock(self.mgr.state.ardoq.push_batch).side_effect = RuntimeError("ardoq down")
         buffers = {"Stub": [{"name": "App"}]}
-        self.mgr._push_pending(buffers, {})
+        self.mgr.flat.push_pending(buffers, {})
         self.assertEqual(buffers["Stub"], [{"name": "App"}])
 
     def test_buffers_for_disabled_connectors_are_retained(self):
         buffers = {"Retired": [{"name": "App"}]}
-        self.mgr._push_pending(buffers, {})
-        as_mock(self.mgr.ardoq.push_batch).assert_not_called()
+        self.mgr.flat.push_pending(buffers, {})
+        as_mock(self.mgr.state.ardoq.push_batch).assert_not_called()
         self.assertEqual(buffers["Retired"], [{"name": "App"}])
 
     def test_deletes_are_pushed_too(self):
         deletes = {"Stub": [{"name": "Gone"}]}
-        self.mgr._push_pending({}, deletes)
-        ops = as_mock(self.mgr.ardoq.push_batch).call_args.args[0]
+        self.mgr.flat.push_pending({}, deletes)
+        ops = as_mock(self.mgr.state.ardoq.push_batch).call_args.args[0]
         self.assertEqual(ops[0]["op"], "delete")
         self.assertEqual(
-            as_mock(self.mgr.ardoq.push_batch).call_args.kwargs["deletion_reason"], "catalog_gc"
+            as_mock(self.mgr.state.ardoq.push_batch).call_args.kwargs["deletion_reason"],
+            "catalog_gc",
         )
 
 
@@ -408,7 +408,7 @@ class TestTreeSourcesAreNotPushedFlat(ConfigSandbox):
         Config.ARDOQ_COMPONENT_TYPE_ID = "ct-1"
         self.tree, self.flat = TreeStubConnector(name="Azure"), StubConnector(name="Entrio")
         self.mgr = bare_manager([self.tree, self.flat])
-        as_mock(self.mgr.lifecycle.process_catalog_diff).return_value = (
+        scripted(self.mgr.state.lifecycle).diff = (
             [{"name": "u"}],
             [{"name": "d"}],
             {"stale": "2026-01-01T00:00:00+00:00"},
@@ -424,11 +424,11 @@ class TestTreeSourcesAreNotPushedFlat(ConfigSandbox):
 
     def test_items_an_earlier_release_buffered_for_a_tree_source_are_dropped(self) -> None:
         buffers = {"Azure": [{"name": "App"}], "Entrio": [{"name": "Vendor"}]}
-        self.mgr._push_pending(buffers, {})
+        self.mgr.flat.push_pending(buffers, {})
         self.assertEqual(buffers, {"Azure": [], "Entrio": []})
-        pushed = [c.args[1] for c in as_mock(self.mgr.ardoq.push_batch).call_args_list]
+        pushed = [c.args[1] for c in as_mock(self.mgr.state.ardoq.push_batch).call_args_list]
         self.assertEqual(pushed, ["ws-stub"])
-        self.assertEqual(as_mock(self.mgr.ardoq.push_batch).call_count, 1)
+        self.assertEqual(as_mock(self.mgr.state.ardoq.push_batch).call_count, 1)
 
 
 class TestConnectorExecution(ConfigSandbox):
@@ -439,7 +439,7 @@ class TestConnectorExecution(ConfigSandbox):
 
     def test_results_are_merged_per_source(self) -> None:
         mgr = bare_manager([StubConnector(name="A"), StubConnector(name="B")])
-        as_mock(mgr.lifecycle.process_catalog_diff).return_value = (
+        scripted(mgr.state.lifecycle).diff = (
             [{"name": "u"}],
             [{"name": "d"}],
             {"stale-1": "2024-01-01T00:00:00+00:00"},
@@ -463,14 +463,14 @@ class TestConnectorExecution(ConfigSandbox):
                 raise RuntimeError("extraction failed")
             return ([{"name": "u"}], [], {})
 
-        as_mock(mgr.lifecycle.process_catalog_diff).side_effect = diff
+        scripted(mgr.state.lifecycle).diff_by = diff
         buffers: Dict[str, List[Any]] = {}
         mgr._run_connectors(utc_now(), None, set(), {}, buffers, {})
         self.assertEqual(list(buffers), ["Good"])
 
     def test_a_buffer_carried_across_runs_holds_each_item_once(self) -> None:
         mgr = bare_manager([StubConnector(name="A")])
-        as_mock(mgr.lifecycle.process_catalog_diff).return_value = (
+        scripted(mgr.state.lifecycle).diff = (
             [{"id": "1", "v": "new"}, {"name": "two", "v": "new"}],
             [{"id": "9"}],
             {},
@@ -490,7 +490,7 @@ class TestConnectorExecution(ConfigSandbox):
         connector = StubConnector(name="A", data=[{"id": "1"}])
         mgr = bare_manager([connector])
         mgr._process_connector(connector, utc_now(), None, set(), {})
-        as_mock(mgr.store.write_source_raw).assert_called_once_with("A", [{"id": "1"}])
+        as_mock(mgr.state.store.write_source_raw).assert_called_once_with("A", [{"id": "1"}])
 
 
 class TestModelTreePush(ConfigSandbox):
@@ -500,30 +500,30 @@ class TestModelTreePush(ConfigSandbox):
         self.mgr = bare_manager([self.connector])
 
     def test_tree_is_pushed_to_the_connector_workspace(self):
-        self.mgr._flags = FakeFlags(**{"feature.model_aligner.enabled": False})
+        self.mgr.state.flags = FakeFlags(**{"feature.model_aligner.enabled": False})
         self.mgr.trees.push_model_trees()
-        self.assertEqual(as_mock(self.mgr.ardoq.push_model_tree).call_args.args[1], "ws-tree")
+        self.assertEqual(as_mock(self.mgr.state.ardoq.push_model_tree).call_args.args[1], "ws-tree")
 
     def test_tree_is_pushed_exactly_once_per_connector(self):
         # Regression: manager and aligner both pushed the tree.
         self.mgr.trees.push_model_trees()
-        self.assertEqual(as_mock(self.mgr.ardoq.push_model_tree).call_count, 1)
+        self.assertEqual(as_mock(self.mgr.state.ardoq.push_model_tree).call_count, 1)
 
     def test_the_aligner_owns_the_push_when_enabled(self):
         with patch("ardoq_sync.sync.manager_trees.ModelAligner") as aligner_cls:
             self.mgr.trees.push_model_trees()
         aligner_cls.return_value.align_workspace.assert_called_once()
-        as_mock(self.mgr.ardoq.push_model_tree).assert_not_called()
+        as_mock(self.mgr.state.ardoq.push_model_tree).assert_not_called()
 
     def test_connectors_without_a_tree_are_skipped(self):
         mgr = bare_manager([StubConnector(name="Flat")])
         mgr.trees.push_model_trees()
-        as_mock(mgr.ardoq.push_model_tree).assert_not_called()
+        as_mock(mgr.state.ardoq.push_model_tree).assert_not_called()
 
     def test_empty_tree_is_not_pushed(self):
         self.connector.tree = []
         self.mgr.trees.push_model_trees()
-        as_mock(self.mgr.ardoq.push_model_tree).assert_not_called()
+        as_mock(self.mgr.state.ardoq.push_model_tree).assert_not_called()
 
     def _empty_source(self, orphan_deletion: bool, held_in_ardoq: int) -> Any:
         """A manager whose one source returns no tree, with the real aligner."""
@@ -531,7 +531,7 @@ class TestModelTreePush(ConfigSandbox):
         flags = FakeFlags(**{"feature.aligner_orphan_deletion.enabled": orphan_deletion})
         mgr = bare_manager([connector], flags)
         mgr.state.orphan_marks = {}
-        as_mock(mgr.ardoq.fetch_components).return_value = [
+        as_mock(mgr.state.ardoq.fetch_components).return_value = [
             {
                 "_id": f"c{index}",
                 "name": f"bucket-{index}",
@@ -552,8 +552,8 @@ class TestModelTreePush(ConfigSandbox):
                     mgr.trees.push_model_trees()
                 self.assertEqual(mgr.state.withheld_this_run, {"AWS"})
                 as_mock(mgr.state.store.write_source_raw).assert_not_called()
-                as_mock(mgr.ardoq.push_model_tree).assert_not_called()
-                as_mock(mgr.ardoq.delete_components).assert_not_called()
+                as_mock(mgr.state.ardoq.push_model_tree).assert_not_called()
+                as_mock(mgr.state.ardoq.delete_components).assert_not_called()
 
     def test_a_source_with_nothing_before_and_nothing_now_is_read_as_empty(self):
         for orphan_deletion in (True, False):
@@ -578,29 +578,29 @@ class TestModelTreePush(ConfigSandbox):
                     mgr.trees.push_model_trees()
                 self.assertEqual(mgr.state.withheld_this_run, withheld)
                 self.assertEqual(as_mock(mgr.state.store.write_source_raw).called, not withheld)
-                as_mock(mgr.ardoq.delete_components).assert_not_called()
-                as_mock(mgr.ardoq.delete_owned_components).assert_not_called()
+                as_mock(mgr.state.ardoq.delete_components).assert_not_called()
+                as_mock(mgr.state.ardoq.delete_owned_components).assert_not_called()
 
     def test_an_empty_source_whose_workspace_cannot_be_read_is_held_back(self):
         mgr = self._empty_source(True, held_in_ardoq=0)
-        as_mock(mgr.ardoq.fetch_components).side_effect = APIError("unavailable")
+        as_mock(mgr.state.ardoq.fetch_components).side_effect = APIError("unavailable")
         with self.assertLogs(level="WARNING"):
             mgr.trees.push_model_trees()
         self.assertEqual(mgr.state.withheld_this_run, {"AWS"})
         as_mock(mgr.state.store.write_source_raw).assert_not_called()
 
     def test_disabled_aligner_still_pushes_once(self):
-        self.mgr._flags = FakeFlags(**{"feature.model_aligner.enabled": False})
+        self.mgr.state.flags = FakeFlags(**{"feature.model_aligner.enabled": False})
         self.mgr.trees.push_model_trees()
-        self.assertEqual(as_mock(self.mgr.ardoq.push_model_tree).call_count, 1)
+        self.assertEqual(as_mock(self.mgr.state.ardoq.push_model_tree).call_count, 1)
 
     def test_threat_engine_failure_does_not_block_the_push(self):
         cloud = TreeStub([make_node("n1", "Root", source="AWS")], name="AWS", workspace="ws-aws")
         mgr = bare_manager([cloud], FakeFlags(**{"feature.model_aligner.enabled": False}))
-        as_mock(mgr.threat_engine.process).side_effect = RuntimeError("rules broken")
+        as_mock(mgr.state.threat_engine.process).side_effect = RuntimeError("rules broken")
         with self.assertLogs("test.SyncManager", "ERROR"):
             mgr.trees.push_model_trees()
-        as_mock(mgr.ardoq.push_model_tree).assert_called_once()
+        as_mock(mgr.state.ardoq.push_model_tree).assert_called_once()
         # A source the engine could not evaluate keeps the links it has.
         self.assertEqual(mgr.state.threat_matches, {})
 
@@ -610,10 +610,10 @@ class TestModelTreePush(ConfigSandbox):
             [broken, self.connector], flags=FakeFlags(**{"feature.model_aligner.enabled": False})
         )
         mgr.trees.push_model_trees()
-        as_mock(mgr.ardoq.push_model_tree).assert_called_once()
+        as_mock(mgr.state.ardoq.push_model_tree).assert_called_once()
 
     def test_aligner_is_skipped_when_the_flag_is_off(self):
-        self.mgr._flags = FakeFlags(**{"feature.model_aligner.enabled": False})
+        self.mgr.state.flags = FakeFlags(**{"feature.model_aligner.enabled": False})
         with patch("ardoq_sync.sync.manager_trees.ModelAligner") as aligner_cls:
             self.mgr.trees.push_model_trees()
         aligner_cls.return_value.align_workspace.assert_not_called()
@@ -659,13 +659,13 @@ class TestConstruction(ConfigSandbox):
 
     def test_the_constructor_wires_its_collaborators(self) -> None:
         mgr, seams, (aws, entrio), flags = self.build()
-        self.assertEqual(mgr.connectors, [aws, entrio])
-        self.assertIs(mgr.entrio_connector, entrio)
+        self.assertEqual(mgr.state.connectors, [aws, entrio])
+        self.assertIs(mgr.state.entrio_connector, entrio)
         self.assertEqual(mgr.state.withheld, {})
-        self.assertIsNone(mgr.intel_enricher)
-        self.assertIsNone(mgr.uc_publisher)
-        self.assertIsNone(mgr.canonical)
-        self.assertIsNone(mgr.read_model)
+        self.assertIsNone(mgr.state.intel_enricher)
+        self.assertIsNone(mgr.state.uc_publisher)
+        self.assertIsNone(mgr.state.canonical)
+        self.assertIsNone(mgr.state.read_model)
         # Built without settings, the manager hands none on: each part reads Config.
         # The Ardoq clients take those in force, without the eight rotation fields
         # while the feature is off, so the sync neither writes nor empties them.
@@ -678,11 +678,11 @@ class TestConstruction(ConfigSandbox):
         self.assertNotIn("active_state", handed.kwargs["settings"].attribute_registry)
         # Two publishers asked for the warehouse; one client was built.
         seams["configured_warehouse_client"].assert_called_once_with(None)
-        self.assertIs(mgr.store, seams["DatabricksStore"].return_value)
+        self.assertIs(mgr.state.store, seams["DatabricksStore"].return_value)
 
     def test_a_source_filter_keeps_the_excluded_connectors_for_closing(self) -> None:
         mgr, _, (aws, entrio), _ = self.build(sources=["aws"])
-        self.assertEqual(mgr.connectors, [aws])
+        self.assertEqual(mgr.state.connectors, [aws])
         self.assertEqual(mgr.state.excluded, [entrio])
         with self.assertRaises(ConfigurationError):
             self.build(sources=["github"])
@@ -690,7 +690,7 @@ class TestConstruction(ConfigSandbox):
     def test_a_failed_enrichment_set_up_leaves_the_sync_running(self) -> None:
         with self.assertLogs("ardoq_sync.sync.manager.SyncManager", "ERROR"):
             mgr, *_ = self.build(enricher=MagicMock(side_effect=RuntimeError("no key")))
-        self.assertIsNone(mgr.intel_enricher)
+        self.assertIsNone(mgr.state.intel_enricher)
 
 
 class TestSharedWarehouse(ConfigSandbox):
@@ -709,7 +709,7 @@ class TestStatePersistence(ConfigSandbox):
     def test_run_persists_the_expected_state_keys(self):
         mgr = bare_manager([DeltaStub("Entrio")])
         mgr.run()
-        state = as_mock(mgr.store.save_state).call_args.args[0]
+        state = as_mock(mgr.state.store.save_state).call_args.args[0]
         for key in (
             "last_run_timestamp",
             "last_processed_date",
@@ -724,9 +724,11 @@ class TestStatePersistence(ConfigSandbox):
     def test_catalogs_are_committed_only_after_the_state_is_saved(self):
         mgr = bare_manager([])
         order = MagicMock()
-        order.attach_mock(as_mock(mgr.store.save_state), "save_state")
-        order.attach_mock(as_mock(mgr.lifecycle.commit_catalogs), "commit_catalogs")
-        order.attach_mock(as_mock(mgr.lifecycle.commit_native_catalogs), "commit_native")
+        order.attach_mock(as_mock(mgr.state.store.save_state), "save_state")
+        order.attach_mock(scripted(mgr.state.lifecycle).seen.commit_catalogs, "commit_catalogs")
+        order.attach_mock(
+            scripted(mgr.state.lifecycle).seen.commit_native_catalogs, "commit_native"
+        )
         mgr.run()
         self.assertEqual(
             [call[0] for call in order.mock_calls],
@@ -736,12 +738,12 @@ class TestStatePersistence(ConfigSandbox):
     def test_a_native_catalog_that_was_not_written_records_none_of_its_alerts(self):
         mgr = bare_manager([DeltaStub("Entrio"), StubConnector("Azure")])
         today = utc_now().strftime("%Y-%m-%d")
-        as_mock(mgr.store.load_state).return_value = {
+        as_mock(mgr.state.store.load_state).return_value = {
             "last_processed_date": today,
             "last_run_timestamp": "2026-12-01T00:00:00+00:00",
             "processed_alert_ids": ["before"],
         }
-        as_mock(mgr.lifecycle.commit_native_catalogs).return_value = ["entrio"]
+        scripted(mgr.state.lifecycle).native_uncommitted = ["entrio"]
 
         def run_connectors(
             now: datetime,
@@ -758,52 +760,54 @@ class TestStatePersistence(ConfigSandbox):
             self.assertLogs("test.SyncManager", "ERROR"),
         ):
             mgr.run()
-        saved = as_mock(mgr.store.save_state).call_args.args[0]
+        saved = as_mock(mgr.state.store.save_state).call_args.args[0]
         self.assertEqual(saved["processed_alert_ids"], ["before"])
         # The window stays where it was, so the alert is read again.
         self.assertEqual(saved["last_run_timestamp"], "2026-12-01T00:00:00+00:00")
         self.assertIn("Entrio", mgr.state.failed_sources)
-        as_mock(mgr._audit.log).assert_any_call(
+        as_mock(mgr.state.audit.log).assert_any_call(
             "run.native_catalog.failure", run_id=mgr.state.run_id, catalogs=["entrio"]
         )
 
     def test_no_catalog_is_committed_when_the_state_cannot_be_saved(self):
         mgr = bare_manager([])
-        as_mock(mgr.store.save_state).side_effect = RuntimeError("state too large")
+        as_mock(mgr.state.store.save_state).side_effect = RuntimeError("state too large")
         with self.assertRaises(RuntimeError):
             mgr.run()
-        as_mock(mgr.lifecycle.commit_catalogs).assert_not_called()
+        scripted(mgr.state.lifecycle).seen.commit_catalogs.assert_not_called()
 
     def test_alert_cache_resets_on_a_new_day(self):
         mgr = bare_manager([DeltaStub("Entrio")])
-        as_mock(mgr.store.load_state).return_value = {
+        as_mock(mgr.state.store.load_state).return_value = {
             "last_processed_date": "1999-01-01",
             "processed_alert_ids": ["old-1", "old-2"],
         }
         mgr.run()
-        self.assertEqual(as_mock(mgr.store.save_state).call_args.args[0]["processed_alert_ids"], [])
+        self.assertEqual(
+            as_mock(mgr.state.store.save_state).call_args.args[0]["processed_alert_ids"], []
+        )
 
     def test_the_alert_cache_is_bounded(self):
         mgr = bare_manager([DeltaStub("Entrio")])
         ids = {f"a-{i:06d}" for i in range(MAX_PROCESSED_ALERT_IDS + 10)}
         with self.assertLogs("test.SyncManager", "WARNING"):
-            recorded = mgr._native_delta_state(utc_now(), "2026-11-20", ids)
+            recorded = mgr.flat.alert_window(utc_now(), "2026-11-20", ids)
         self.assertEqual(len(recorded["processed_alert_ids"]), MAX_PROCESSED_ALERT_IDS)
         self.assertLessEqual(set(recorded["processed_alert_ids"]), ids)
 
     def test_alert_cache_survives_within_the_same_day(self):
         mgr = bare_manager([DeltaStub("Entrio")])
-        as_mock(mgr.store.load_state).return_value = {
+        as_mock(mgr.state.store.load_state).return_value = {
             "last_processed_date": utc_now().strftime("%Y-%m-%d"),
             "processed_alert_ids": ["keep-1"],
         }
         mgr.run()
-        saved = as_mock(mgr.store.save_state).call_args.args[0]
+        saved = as_mock(mgr.state.store.save_state).call_args.args[0]
         self.assertEqual(saved["processed_alert_ids"], ["keep-1"])
 
     def test_run_publishes_to_unity_catalog_after_saving_state(self) -> None:
         mgr = bare_manager([StubConnector("azure"), StubConnector("github")])
-        mgr.uc_publisher = MagicMock()
+        mgr.state.uc_publisher = MagicMock()
         order: List[str] = []
 
         def record(step: str) -> Callable[..., None]:
@@ -812,15 +816,15 @@ class TestStatePersistence(ConfigSandbox):
 
             return side_effect
 
-        as_mock(mgr.store.save_state).side_effect = record("state")
-        as_mock(mgr.uc_publisher).publish.side_effect = record("publish")
-        as_mock(mgr.store.load_state).return_value = {
+        as_mock(mgr.state.store.save_state).side_effect = record("state")
+        as_mock(mgr.state.uc_publisher).publish.side_effect = record("publish")
+        as_mock(mgr.state.store.load_state).return_value = {
             "pending_deletes": {"github": [{"id": "gone"}]},
             "last_ardoq_push_timestamp": utc_now().isoformat(),
         }
         mgr.run()
         self.assertEqual(order, ["state", "publish"])
-        sources, stale, _, pending = mgr.uc_publisher.publish.call_args.args
+        sources, stale, _, pending = mgr.state.uc_publisher.publish.call_args.args
         self.assertEqual(sorted(sources), ["azure", "github"])
         self.assertIsInstance(stale, dict)
         self.assertEqual(pending, {"azure": 0, "github": 1})
@@ -829,34 +833,34 @@ class TestStatePersistence(ConfigSandbox):
         # A failed source's cached catalogue was published again,
         # with this run's time, as if it had just been read.
         mgr = bare_manager([StubConnector("azure"), FailingFetch("github")])
-        mgr.uc_publisher = MagicMock()
+        mgr.state.uc_publisher = MagicMock()
         with self.assertLogs("test.SyncManager", "ERROR"):
             mgr.run()
-        sources = mgr.uc_publisher.publish.call_args.args[0]
+        sources = mgr.state.uc_publisher.publish.call_args.args[0]
         self.assertEqual(sources, ["azure"])
 
     def test_one_run_id_joins_audit_events_and_the_published_run(self):
         mgr = bare_manager([])
-        mgr.uc_publisher = MagicMock()
+        mgr.state.uc_publisher = MagicMock()
         mgr.run()
-        events = {c.args[0]: c.kwargs for c in as_mock(mgr._audit.log).call_args_list}
+        events = {c.args[0]: c.kwargs for c in as_mock(mgr.state.audit.log).call_args_list}
         run_id = events["run.start"]["run_id"]
         self.assertRegex(run_id, r"^\d{8}T\d{6}Z-[0-9a-f]{8}$")
         self.assertEqual(events["run.complete"]["run_id"], run_id)
-        self.assertEqual(mgr.uc_publisher.publish.call_args.kwargs["run_id"], run_id)
+        self.assertEqual(mgr.state.uc_publisher.publish.call_args.kwargs["run_id"], run_id)
 
     def test_a_completed_run_names_the_sources_that_failed(self):
         healthy, broken = StubConnector("Azure"), FailingFetch("AWS")
         mgr = bare_manager([healthy, broken])
         with self.assertLogs("test.SyncManager", "WARNING") as logs:
             mgr.run()
-        events = {c.args[0]: c.kwargs for c in as_mock(mgr._audit.log).call_args_list}
+        events = {c.args[0]: c.kwargs for c in as_mock(mgr.state.audit.log).call_args_list}
         self.assertEqual(events["run.complete"]["failed_sources"], "AWS")
         self.assertIn("AWS did not finish", "\n".join(logs.output))
 
         clean = bare_manager([StubConnector("Azure")])
         clean.run()
-        events = {c.args[0]: c.kwargs for c in as_mock(clean._audit.log).call_args_list}
+        events = {c.args[0]: c.kwargs for c in as_mock(clean.state.audit.log).call_args_list}
         self.assertEqual(events["run.complete"]["failed_sources"], "none")
 
     def test_a_tree_that_cannot_be_read_loses_the_source_not_the_run(self):
@@ -867,7 +871,7 @@ class TestStatePersistence(ConfigSandbox):
         )
         with self.assertLogs("test.SyncManager", "ERROR"):
             mgr.run()
-        events = {c.args[0]: c.kwargs for c in as_mock(mgr._audit.log).call_args_list}
+        events = {c.args[0]: c.kwargs for c in as_mock(mgr.state.audit.log).call_args_list}
         self.assertEqual(events["run.complete"]["failed_sources"], "GitHub")
         self.assertEqual(mgr.state.push_failures, set())
         self.assertEqual(mgr.state.failed_sources, {"GitHub"})
@@ -880,21 +884,21 @@ class TestStatePersistence(ConfigSandbox):
 
     def test_a_crashed_run_is_audited_and_re_raised(self):
         mgr = bare_manager([])
-        as_mock(mgr.store.load_state).side_effect = RuntimeError("state unreadable")
+        as_mock(mgr.state.store.load_state).side_effect = RuntimeError("state unreadable")
         with self.assertRaises(RuntimeError):
             mgr.run()
-        start, failure = as_mock(mgr._audit.log).call_args_list
+        start, failure = as_mock(mgr.state.audit.log).call_args_list
         self.assertEqual(failure.args, ("run.failure",))
         self.assertEqual(failure.kwargs["error"], "state unreadable")
         self.assertEqual(failure.kwargs["run_id"], start.kwargs["run_id"])
 
     def test_unity_catalog_failure_does_not_fail_the_run(self):
         mgr = bare_manager([])
-        mgr.uc_publisher = MagicMock()
-        mgr.uc_publisher.publish.side_effect = RuntimeError("warehouse down")
+        mgr.state.uc_publisher = MagicMock()
+        mgr.state.uc_publisher.publish.side_effect = RuntimeError("warehouse down")
         with self.assertLogs("test.SyncManager", "ERROR"):
             mgr.run()
-        self.assertEqual(as_mock(mgr._audit.log).call_args.args, ("run.complete",))
+        self.assertEqual(as_mock(mgr.state.audit.log).call_args.args, ("run.complete",))
 
     def test_accepted_withheld_entries_stay_cleared_when_in_flight_run_refreshes_at(self):
         from ardoq_sync.sync.run_records import merge_operator_state
@@ -928,11 +932,10 @@ class TestStatePersistence(ConfigSandbox):
     def test_empty_flat_source_still_reconciles_carried_secondary_drift(self):
         connector = StubConnector(name="Flat", data=[], workspace="ws-flat")
         mgr = bare_manager([connector])
-        as_mock(mgr.store.load_state).return_value = {"drifted_environments": [3]}
-        as_mock(mgr.store.stream_catalog).return_value = iter([])
-        as_mock(mgr.ardoq.drifted_environments).return_value = []
+        as_mock(mgr.state.store.load_state).return_value = {"drifted_environments": [3]}
+        as_mock(mgr.state.ardoq.drifted_environments).return_value = []
         mgr.run()
-        as_mock(mgr.ardoq.reconcile_carried_flat_items).assert_called_once_with(
+        as_mock(mgr.state.ardoq.reconcile_carried_flat_items).assert_called_once_with(
             "ws-flat", set(), "Flat"
         )
 
@@ -941,12 +944,9 @@ class TestStatePersistence(ConfigSandbox):
         import shutil
         import tempfile
 
+        from ardoq_sync.catalog_identity import CONTENT_HASH_FIELD, catalog_content_hash
         from ardoq_sync.store.databricks import DatabricksStore
-        from ardoq_sync.sync.lifecycle import (
-            CONTENT_HASH_FIELD,
-            LifecycleOrchestrator,
-            catalog_content_hash,
-        )
+        from ardoq_sync.sync.lifecycle import LifecycleOrchestrator
 
         base = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, base, ignore_errors=True)
@@ -957,15 +957,17 @@ class TestStatePersistence(ConfigSandbox):
             "AWS", [{"id": "i-1", "name": " web "}], {}, now
         )
         self.assertEqual((len(updates), deletes, stale), (1, [], {}))
-        # Staged on disk, not held in _staged dict in RAM, and not yet visible as committed.
-        self.assertEqual(lifecycle._staged, {})
+        # Staged on disk, not held in RAM, and not yet visible as committed.
+        self.assertFalse(hasattr(lifecycle, "_staged"))
+        self.assertTrue(lifecycle.has_staged_catalog("AWS"))
+        self.assertEqual(len(list(store.stream_latest_catalog("AWS"))), 1)
         self.assertEqual(list(store.stream_catalog("AWS")), [])
         self.assertEqual(lifecycle.commit_catalogs(), [])
         (stored,) = list(store.stream_catalog("AWS"))
         self.assertEqual(
             stored[CONTENT_HASH_FIELD], catalog_content_hash({"id": "i-1", "name": " web "})
         )
-        with patch("ardoq_sync.sync.lifecycle.hashlib.sha256") as sha:
+        with patch("ardoq_sync.catalog_identity.hashlib.sha256") as sha:
             sha.return_value.hexdigest.return_value = stored[CONTENT_HASH_FIELD] + "0" * 48
             lifecycle2 = LifecycleOrchestrator(store)
             # The read of the stored catalog reuses each persisted _content_hash
@@ -993,7 +995,7 @@ class TestConnectorLifecycle(ConfigSandbox):
     def test_connectors_are_closed_when_the_run_fails(self):
         connector = self._closable("Stub")
         mgr = bare_manager([connector])
-        as_mock(mgr.store.load_state).side_effect = RuntimeError("state unreadable")
+        as_mock(mgr.state.store.load_state).side_effect = RuntimeError("state unreadable")
         with self.assertRaises(RuntimeError):
             mgr.run()
         as_mock(connector.close).assert_called_once_with()
@@ -1009,7 +1011,7 @@ class TestConnectorLifecycle(ConfigSandbox):
     def test_an_enrichment_closes_the_connectors_too(self):
         connector = self._closable("Stub")
         mgr = bare_manager([connector])
-        mgr.intel_enricher = MagicMock(providers=["GTI"])
+        mgr.state.intel_enricher = MagicMock(providers=["GTI"])
         with patch.object(mgr.trees, "push_model_trees"):
             mgr.enrich_model_trees()
         as_mock(connector.close).assert_called_once_with()
@@ -1017,11 +1019,11 @@ class TestConnectorLifecycle(ConfigSandbox):
     def test_an_enrichment_whose_tree_cannot_be_read_fails(self):
         # It re-pushes every tree, so a tree it could not read is its failure.
         mgr = bare_manager([TreeStub(APIError("AWS read failed"), name="AWS")])
-        mgr.intel_enricher = MagicMock(providers=["GTI"])
+        mgr.state.intel_enricher = MagicMock(providers=["GTI"])
         with self.assertLogs("test.SyncManager", "ERROR"):
             with self.assertRaisesRegex(APIError, "Not pushed to Ardoq: AWS"):
                 mgr.enrich_model_trees()
-        events = [c.args[0] for c in as_mock(mgr._audit.log).call_args_list]
+        events = [c.args[0] for c in as_mock(mgr.state.audit.log).call_args_list]
         self.assertIn("intel_enrichment.failure", events)
         self.assertNotIn("intel_enrichment.complete", events)
 
@@ -1029,15 +1031,14 @@ class TestConnectorLifecycle(ConfigSandbox):
 class TestEntrioCatalogMerge(ConfigSandbox):
     def test_entries_that_are_not_objects_are_dropped_not_fatal(self):
         mgr = bare_manager()
-        as_mock(mgr.store.stream_catalog).return_value = [
-            {"entrioID": "a", "v": 1},
-            "stored junk",
-            {"name": "no id"},
-        ]
+        stored: Any = [{"entrioID": "a", "v": 1}, "stored junk", {"name": "no id"}]
+        doubled(mgr.state.store).committed[ENTRIO_CATALOG] = stored
         updates: Any = [{"entrioID": "a", "v": 2}, "update junk", None, {"entrioID": "b"}]
         with self.assertLogs("test.SyncManager", "WARNING") as logs:
-            EntrioAlertReader(mgr.store, mgr._alert_lock, mgr._log).merge_into_catalog(updates)
-        saved = as_mock(mgr.store.save_catalog_stream).call_args.args[0]
+            EntrioAlertReader(
+                mgr.state.store, mgr.flat._alert_lock, mgr.state.log
+            ).merge_into_catalog(updates)
+        saved = doubled(mgr.state.store).committed[ENTRIO_CATALOG]
         self.assertEqual(saved, [{"entrioID": "a", "v": 2}, {"entrioID": "b"}])
         self.assertEqual(len(logs.output), 2)
 
@@ -1121,7 +1122,7 @@ class TestConnectorDiscovery(ConfigSandbox):
     def test_any_other_factory_failure_only_skips_that_source(self):
         with self.assertLogs("test.SyncManager", "ERROR"):
             mgr = self._discover(RuntimeError("bad setting"))
-        self.assertNotIn("Entrio", [c.source_name for c in mgr.connectors])
+        self.assertNotIn("Entrio", [c.source_name for c in mgr.state.connectors])
 
     def test_a_connector_module_that_cannot_be_imported_is_a_failed_source(self):
         import importlib
@@ -1165,9 +1166,9 @@ class DeltaStub(StubConnector):
 class TestReadModelResults(ConfigSandbox):
     def test_a_sync_publishes_per_source_results_environments_and_evidence(self):
         mgr = bare_manager([StubConnector("Azure"), StubConnector("AWS")])
-        mgr.read_model = MagicMock()
-        as_mock(mgr.lifecycle).tripped_sources = frozenset({"AWS"})
-        as_mock(mgr.ardoq.environment_statuses).return_value = ["prod"]
+        mgr.state.read_model = MagicMock()
+        scripted(mgr.state.lifecycle).tripped_sources = frozenset({"AWS"})
+        as_mock(mgr.state.ardoq.environment_statuses).return_value = ["prod"]
 
         def run_connectors(
             now: datetime,
@@ -1177,13 +1178,13 @@ class TestReadModelResults(ConfigSandbox):
             buffers: Dict[str, Any],
             deletes: Dict[str, Any],
         ):
-            mgr._record_extracted("Azure", 7)
+            mgr.state.record_extracted("Azure", 7)
             mgr.state.changes["Azure"] = (3, 1)
             stale["Azure"] = {"vm-1": "2026-11-01T00:00:00+00:00"}
 
         with patch.object(mgr, "_run_connectors", side_effect=run_connectors):
             mgr.run("job_" + "3" * 32)
-        run_id, request_id, results = mgr.read_model.publish_run_results.call_args.args
+        run_id, request_id, results = mgr.state.read_model.publish_run_results.call_args.args
         self.assertEqual((run_id, request_id), (mgr.state.run_id, "job_" + "3" * 32))
         self.assertEqual(
             results,
@@ -1206,16 +1207,16 @@ class TestReadModelResults(ConfigSandbox):
                 },
             ],
         )
-        mgr.read_model.publish_environments.assert_called_once_with(["prod"])
-        mgr.read_model.publish_evidence.assert_called_once_with()
+        mgr.state.read_model.publish_environments.assert_called_once_with(["prod"])
+        mgr.state.read_model.publish_evidence.assert_called_once_with()
 
     def test_every_created_connector_is_published_as_enabled_even_when_filtered(self):
         mgr = bare_manager([StubConnector("GitHub")])
         mgr.state.excluded = [StubConnector("Azure")]
-        mgr.read_model = MagicMock()
+        mgr.state.read_model = MagicMock()
         with patch.object(mgr, "_run_connectors"):
             mgr.run()
-        run_id, sources = mgr.read_model.publish_enabled_sources.call_args.args
+        run_id, sources = mgr.state.read_model.publish_enabled_sources.call_args.args
         self.assertEqual((run_id, sorted(sources)), (mgr.state.run_id, ["Azure", "GitHub"]))
 
 

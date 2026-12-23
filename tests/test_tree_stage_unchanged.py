@@ -75,7 +75,7 @@ class Stage:
         workspace = self.workspace
         connector.get_ardoq_workspace_id = lambda: workspace
         manager = bare_manager([connector], FakeFlags())
-        manager.ardoq = self.client  # type: ignore[assignment]
+        manager.state.ardoq = self.client  # type: ignore[assignment]
         manager.state.ardoq = self.client  # type: ignore[assignment]
         manager.state.unread_kinds = self.unread
         manager.state.orphan_marks = self.marks

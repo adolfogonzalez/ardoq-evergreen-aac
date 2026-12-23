@@ -22,7 +22,7 @@ from ardoq_sync.connectors.terraform_state import (
     stamp_cloud_identities,
 )
 from ardoq_sync.models import ResourceNode
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_TERRAFORM_GOVERNANCE,
     FF_FEATURE_TERRAFORM_STATE_LINKS,
     FF_FEATURE_VMWARE_PLATFORM_PROPERTIES,

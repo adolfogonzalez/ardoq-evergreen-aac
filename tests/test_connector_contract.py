@@ -43,7 +43,7 @@ from ardoq_sync.sync.run_records import canonical_records, policy_evidence
 from ardoq_sync.sync.terraform_links import TERRAFORM_SOURCE
 from ardoq_sync.sync.tree_steps import TREE_STEPS_BY_NAME
 from ardoq_sync.sync.unread_kinds import folds_case
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_CLOUD_NETWORK_MODEL,
     FF_FEATURE_CMDB_FIRST,
     FF_FEATURE_TERRAFORM_STATE_LINKS,
@@ -274,22 +274,22 @@ class TestTheTreeRead(unittest.TestCase):
         flat.fetch_resource_tree = MagicMock()  # type: ignore[method-assign]
         mgr.trees.push_model_trees()
         as_mock(flat.fetch_resource_tree).assert_not_called()
-        as_mock(mgr.ardoq.push_model_tree).assert_not_called()
+        as_mock(mgr.state.ardoq.push_model_tree).assert_not_called()
         self.assertTrue(mgr.handoff.flat_catalog(SOURCE))
         self.assertEqual(mgr.state.failed_trees, set())
 
     def test_a_tree_read_that_returns_none_fails_the_read_and_pushes_nothing(self) -> None:
         mgr = bare_manager([NoTree([], SOURCE, workspace=WS)], FakeFlags())
         mgr.state.orphan_marks = {}
-        as_mock(mgr.ardoq.fetch_components).return_value = [in_ardoq("P1", POLICY)]
+        as_mock(mgr.state.ardoq.fetch_components).return_value = [in_ardoq("P1", POLICY)]
         with self.assertLogs(level=logging.ERROR) as logs:
             mgr.trees.push_model_trees()
         self.assertIn("Model-tree read failed", "\n".join(logs.output))
         self.assertIn(SOURCE, mgr.state.failed_trees)
         self.assertFalse(mgr.handoff.flat_catalog(SOURCE))
         self.assertEqual(mgr.state.orphan_marks, {})
-        as_mock(mgr.ardoq.push_model_tree).assert_not_called()
-        as_mock(mgr.ardoq.delete_owned_components).assert_not_called()
+        as_mock(mgr.state.ardoq.push_model_tree).assert_not_called()
+        as_mock(mgr.state.ardoq.delete_owned_components).assert_not_called()
 
 
 class TestTheTreeIsOneList(ConfigSandbox):
@@ -613,7 +613,7 @@ class TestTheReadReport(unittest.TestCase):
         mgr.state.canonical = MagicMock()
         as_mock(mgr.state.store.read_source_raw).return_value = None
         as_mock(mgr.state.store.load_carried_kind).return_value = None
-        as_mock(mgr.ardoq.fetch_components).return_value = held()
+        as_mock(mgr.state.ardoq.fetch_components).return_value = held()
         with self.assertLogs(level=logging.INFO):
             logging.getLogger("test").info("run")
             mgr.trees.push_model_trees()
@@ -622,14 +622,14 @@ class TestTheReadReport(unittest.TestCase):
     def test_a_kind_the_report_names_unread_is_spared_and_one_it_omits_is_an_orphan(self) -> None:
         named = self.run_with(ReadReport(unread_resource_types=frozenset({POLICY})))
         self.assertEqual(named.state.orphan_marks.get(KEY, {}), {})
-        marked = as_mock(named.ardoq.mark_unread_components).call_args.args
+        marked = as_mock(named.state.ardoq.mark_unread_components).call_args.args
         self.assertEqual((marked[0], marked[1], marked[2]), (WS, ["P1"], SOURCE))
 
         for report in (None, ReadReport()):
             with self.subTest(report=report):
                 omitted = self.run_with(report)
                 self.assertEqual(set(omitted.state.orphan_marks[KEY]), {"P1"})
-                as_mock(omitted.ardoq.mark_unread_components).assert_not_called()
+                as_mock(omitted.state.ardoq.mark_unread_components).assert_not_called()
 
     def test_the_report_is_read_after_each_read(self) -> None:
         class Changing(TreeStub):
@@ -644,12 +644,12 @@ class TestTheReadReport(unittest.TestCase):
         mgr.state.canonical = MagicMock()
         as_mock(mgr.state.store.read_source_raw).return_value = None
         as_mock(mgr.state.store.load_carried_kind).return_value = None
-        as_mock(mgr.ardoq.fetch_components).return_value = held()
+        as_mock(mgr.state.ardoq.fetch_components).return_value = held()
         with self.assertLogs(level=logging.INFO):
             logging.getLogger("test").info("run")
             mgr.trees.push_model_trees()
         self.assertEqual(mgr.state.orphan_marks.get(KEY, {}), {})
-        as_mock(mgr.ardoq.mark_unread_components).assert_called_once()
+        as_mock(mgr.state.ardoq.mark_unread_components).assert_called_once()
 
 
 class TestWhatSingleSourcesOffer(unittest.TestCase):

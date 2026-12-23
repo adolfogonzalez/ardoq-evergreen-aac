@@ -5,12 +5,13 @@ import unittest
 from typing import List
 from unittest.mock import patch
 
-from ardoq_sync.models import DOG_TAG_APM_KEYS, DOG_TAG_TRMP_KEYS
 from ardoq_sync.utils import dog_tag
 from ardoq_sync.utils.dog_tag import (
+    DOG_TAG_APM_KEYS,
     DOG_TAG_FIELDS,
     DOG_TAG_INVALID_FIELD,
     DOG_TAG_RAW_FIELD,
+    DOG_TAG_TRMP_KEYS,
     MAX_DOG_TAG_TOKENS,
     MAX_TOKEN_LENGTH,
     dog_tag_values,

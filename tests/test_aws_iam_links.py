@@ -37,7 +37,7 @@ from ardoq_sync.sync.aws_iam_links import (
 from ardoq_sync.sync.link_reconciler import CrossWorkspaceLinkReconciler
 from ardoq_sync.sync.link_sets import LinkSet
 from ardoq_sync.sync.link_steps import LINK_STEPS_BY_NAME, reconcile_links
-from ardoq_sync.utils.feature_flags import FF_CONNECTOR_AWS_IAM
+from ardoq_sync.utils.flag_keys import FF_CONNECTOR_AWS_IAM
 
 LOGGER = "test.AwsIamLinks"
 SOURCE = "AwsIam"
@@ -323,14 +323,14 @@ class TestRunOrder(ConfigSandbox):
     def test_the_role_says_what_the_aws_tree_holds(self) -> None:
         Config.AWS_IAM_RESOURCE_REFERENCE_TYPE = 17
         mgr, node = self._run([TreeStub(aws_tree(), "AWS", workspace="ws-aws")])
-        pushed = [call.args[1] for call in as_mock(mgr.ardoq.push_model_tree).call_args_list]
+        pushed = [call.args[1] for call in as_mock(mgr.state.ardoq.push_model_tree).call_args_list]
         self.assertEqual(pushed, ["ws-aws", "ws-identity"])
         self.assertEqual(node.extra_fields[LINK_STATUS_FIELD], LINKED)
         self.assertEqual(node.extra_fields[APPLICATIONS_FIELD], ["APM10001", "APM10002"])
         self.assertEqual(mgr.state.failed_sources, set())
-        as_mock(mgr.ardoq.reconcile_link_targets).side_effect = echo_targets
+        as_mock(mgr.state.ardoq.reconcile_link_targets).side_effect = echo_targets
         reconcile_links([LINK_STEPS_BY_NAME["aws_iam"]], mgr.trees.run)
-        ((source, target, link_set),) = target_calls(mgr.ardoq)
+        ((source, target, link_set),) = target_calls(mgr.state.ardoq)
         self.assertEqual((source, target, len(link_set.links)), ("ws-identity", "ws-aws", 2))
 
     def test_with_no_reference_type_set_the_role_is_not_said_to_be_linked(self) -> None:
@@ -343,7 +343,7 @@ class TestRunOrder(ConfigSandbox):
         mgr, node = self._run([])
         self.assertEqual(node.extra_fields[LINK_STATUS_FIELD], SOURCE_NOT_READ)
         reconcile_links([LINK_STEPS_BY_NAME["aws_iam"]], mgr.trees.run)
-        as_mock(mgr.ardoq.reconcile_link_targets).assert_not_called()
+        as_mock(mgr.state.ardoq.reconcile_link_targets).assert_not_called()
 
 
 class TestUnreadKinds(ConfigSandbox):
@@ -355,7 +355,7 @@ class TestUnreadKinds(ConfigSandbox):
         stub = TreeStub([node], SOURCE, workspace="ws-identity")
         stub._report = replace(stub._report, unread_resource_types=frozenset({"AwsIamUser"}))
         mgr = bare_manager([stub], FakeFlags())
-        as_mock(mgr.ardoq.fetch_components).return_value = held
+        as_mock(mgr.state.ardoq.fetch_components).return_value = held
         mgr.trees.push_model_trees()
         return mgr
 
@@ -366,7 +366,7 @@ class TestUnreadKinds(ConfigSandbox):
         with self.assertLogs(level=logging.WARNING) as logs:
             mgr = self._run(held)
         self.assertIn("could not be listed", "".join(logs.output))
-        as_mock(mgr.ardoq.delete_owned_components).assert_not_called()
+        as_mock(mgr.state.ardoq.delete_owned_components).assert_not_called()
         self.assertNotIn(SOURCE, mgr.state.withheld_this_run)
         self.assertIn(SOURCE, mgr.state.pushed_trees)
         kept = mgr.state.unread_kinds[f"ws-identity|{SOURCE}"]["kinds"]["AwsIamUser"]

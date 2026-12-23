@@ -80,13 +80,14 @@ from ardoq_sync.canonical.tombstone import CanonicalTombstoneSynchronizer
 from ardoq_sync.canonical.vmware_guest_views import VMwareGuestViews
 from ardoq_sync.config import Config
 from ardoq_sync.engine_settings import EngineSettings
-from ardoq_sync.store.databricks import DatabricksStore, StagedBatch
+from ardoq_sync.read_surface import VOLUMES_PREFIX
+from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.masking_record import TABLE_MASKING_RECORD
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
+from ardoq_sync.store.stage_batches import StagedBatch
 from ardoq_sync.store.uc_semantics import Relation, Semantics
-from ardoq_sync.sync.unity_catalog import VOLUMES_PREFIX
 from ardoq_sync.utils.exceptions import IntegrationError, ValidationError
-from ardoq_sync.utils.feature_flags import FF_FEATURE_CANONICAL_DATA_MODEL
+from ardoq_sync.utils.flag_keys import FF_FEATURE_CANONICAL_DATA_MODEL
 from ardoq_sync.utils.logging import AuditLogger
 from ardoq_sync.utils.security import sanitize_for_log
 
@@ -281,21 +282,14 @@ class CanonicalStager:
         is refused and audited."""
         validate_run_id(run_id)
         written: List[str] = []
-        atomic = callable(getattr(self._store, "begin_stage_run", None))
-        if atomic:
-            self._store.begin_stage_run(run_id)
+        self._store.begin_stage_run(run_id)
         try:
             self._stage_all(run_id, batches, exposures or {}, finops or {}, written)
-            if atomic:
-                self._store.commit_stage_run(run_id)
+            self._store.commit_stage_run(run_id)
         except Exception:
             # A run's files are loaded together or not at all: Task 1 would load a
             # part of the run as if it were the whole of it.
-            if atomic:
-                self._store.abort_stage_run(run_id)
-            else:
-                for path in written:
-                    self._store.remove_stage_batch(path)
+            self._store.abort_stage_run(run_id)
             raise
         return len(written)
 

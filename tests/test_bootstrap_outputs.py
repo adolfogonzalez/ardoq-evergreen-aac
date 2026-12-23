@@ -21,8 +21,8 @@ from test_bootstrap_platform import (
     validators,
 )
 
+from ardoq_sync import catalog_identity, setting_parsers
 from ardoq_sync import main as platform_main
-from ardoq_sync import setting_parsers
 from ardoq_sync.architecture.ardoq_blueprint import ENVIRONMENT_LABELS, ENVIRONMENT_NAMES
 from ardoq_sync.canonical.layout import CanonicalSchemas
 from ardoq_sync.config import Config
@@ -391,7 +391,7 @@ class TestPlatformParity(ConfigSandbox):
             bootstrap.DELETION_CIRCUIT_BREAKER_PERCENT,
             round(lifecycle.GC_SAFETY_THRESHOLD_PERCENT * 100),
         )
-        self.assertEqual(bootstrap.SOFT_DELETE_RETENTION_DAYS, lifecycle.GC_STALE_DAYS_LIMIT)
+        self.assertEqual(bootstrap.SOFT_DELETE_RETENTION_DAYS, catalog_identity.GC_STALE_DAYS_LIMIT)
         self.assertEqual(
             bootstrap.SYNC_SCHEDULE_UTC_HOURS, platform_main.REGIONAL_SYNC_SCHEDULE_UTC
         )

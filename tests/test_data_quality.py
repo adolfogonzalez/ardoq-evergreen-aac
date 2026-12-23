@@ -76,11 +76,12 @@ from ardoq_sync.canonical.statements import quoted
 from ardoq_sync.canonical.survivorship import _record_select, attribute_extraction
 from ardoq_sync.config import Config
 from ardoq_sync.models import RISK_TYPE, ResourceNode
+from ardoq_sync.quality_bands import COMPLETE_SCORE, PARTIAL_FLOOR
+from ardoq_sync.read_surface import CANONICAL_DATA_QUALITY_CATEGORY as READ_MODEL_CANONICAL_CATEGORY
+from ardoq_sync.read_surface import DATA_QUALITY_CATEGORY
+from ardoq_sync.source_descriptors import RUNTIME_SOURCES
+from ardoq_sync.store.evidence_views import DATA_QUALITY_VIEW
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
-from ardoq_sync.sync.evidence_views import (
-    CANONICAL_DATA_QUALITY_CATEGORY as READ_MODEL_CANONICAL_CATEGORY,
-)
-from ardoq_sync.sync.evidence_views import DATA_QUALITY_CATEGORY, DATA_QUALITY_VIEW
 from ardoq_sync.sync.manager import SyncManager
 from ardoq_sync.sync.manager_handoff import (
     DATA_QUALITY_EVIDENCE_CATEGORY,
@@ -88,9 +89,6 @@ from ardoq_sync.sync.manager_handoff import (
 )
 from ardoq_sync.sync.mapper import ArdoqModelMapper
 from ardoq_sync.sync.node_quality import (
-    COMPLETE_SCORE,
-    PARTIAL_FLOOR,
-    RUNTIME_SOURCES,
     STATUS_COMPLETE,
     STATUS_CRITICAL_GAP,
     STATUS_INCOMPLETE,
@@ -329,11 +327,11 @@ class TestSignedSummary(unittest.TestCase):
     def manager(self) -> SyncManager:
         mgr = bare_manager()
         mgr.state.run_id = RUN
-        mgr.store = MagicMock()
+        mgr.state.store = MagicMock()
         return mgr
 
     def written(self, mgr: SyncManager) -> Dict[str, Any]:
-        call = as_mock(mgr.store.write_evidence).call_args
+        call = as_mock(mgr.state.store.write_evidence).call_args
         self.assertEqual(
             call.args[:2], (DATA_QUALITY_EVIDENCE_CATEGORY, DATA_QUALITY_EVIDENCE_SOURCE)
         )
@@ -363,15 +361,15 @@ class TestSignedSummary(unittest.TestCase):
     def test_a_run_that_pushed_nothing_writes_nothing(self) -> None:
         mgr = self.manager()
         mgr.handoff.record_data_quality_evidence()
-        as_mock(mgr.store.write_evidence).assert_not_called()
+        as_mock(mgr.state.store.write_evidence).assert_not_called()
 
     def test_a_failed_write_never_fails_the_run(self) -> None:
         mgr = self.manager()
         mgr.state.node_quality = {"AWS": SourceQuality("AWS")}
-        as_mock(mgr.store.write_evidence).side_effect = OSError("volume gone")
-        mgr._log = MagicMock()
+        as_mock(mgr.state.store.write_evidence).side_effect = OSError("volume gone")
+        mgr.state.log = MagicMock()
         mgr.handoff.record_data_quality_evidence()
-        as_mock(mgr._log).error.assert_called_once()
+        as_mock(mgr.state.log).error.assert_called_once()
 
     def test_the_typed_view_reads_what_the_summary_writes(self) -> None:
         summary = SourceQuality("AWS")

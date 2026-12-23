@@ -71,6 +71,7 @@ from ardoq_sync.entra_attributes import (
     ENTRA_VIEWPOINTS,
     ENTRA_WIDGETS,
 )
+from ardoq_sync.feature_manifest import PRODUCTS
 from ardoq_sync.gcp_identity_attributes import (
     GCP_IDENTITY_BROADCASTS,
     GCP_IDENTITY_REPORT_NAMES,
@@ -123,7 +124,6 @@ from ardoq_sync.openshift_attributes import (
     OPENSHIFT_REPORT_SCOPES,
     OPENSHIFT_REPORTS,
     OPENSHIFT_VIEWPOINTS,
-    PRODUCT_CLUSTER_MANAGER,
     PRODUCT_OPENSHIFT,
 )
 from ardoq_sync.vmware_property_fields import (
@@ -180,32 +180,9 @@ MESSAGING = MESSAGING_PRODUCT
 DESIGN = PRODUCT_DESIGN
 # Every identity source: what all of them say alike is wanted by any of them.
 IDENTITY_SOURCES: Tuple[str, ...] = (IDENTITY, AWS_IDENTITY, GCP_IDENTITY, OCI_IDENTITY)
-SERVICENOW_PRODUCTS: Tuple[str, ...] = (
-    HAM,
-    SAM,
-    VR,
-    ROTATION,
-    CMDB,
-    BUSINESS,
-    IDENTITY,
-    FINDINGS,
-    EXPOSURE,
-    SCORECARD,
-    DATA,
-    KUBERNETES,
-    VMWARE_PLATFORM,
-    AWS_IDENTITY,
-    GCP_IDENTITY,
-    OCI_IDENTITY,
-    NAMES,
-    NETWORK,
-    MESSAGING,
-    PRODUCT_OPENSHIFT,
-    PRODUCT_CLUSTER_MANAGER,
-    AZURE_MIGRATE,
-    AZURE_MIGRATE_DEPENDENCIES,
-    DESIGN,
-)
+# Every product, in the order a deployment names them: the rows of the feature
+# manifest, which describes each feature once (ADR 0066).
+SERVICENOW_PRODUCTS: Tuple[str, ...] = PRODUCTS
 
 # Answered by people in Ardoq surveys; the sync never writes them.
 SURVEY_FIELDS: Tuple[str, ...] = (

@@ -19,9 +19,13 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
-from ardoq_sync.models import DOG_TAG_APM_KEYS, DOG_TAG_TRMP_KEYS
 from ardoq_sync.utils.json_types import is_json_array, is_mapping
 
+# The dog-tag fields every connector stamps: the first key in sort order, then
+# all of them. A record names its Business Application by APMnnnnn and its
+# Technology Product by TRMPnnnnn (ADR 0022).
+DOG_TAG_APM_KEYS = ("dog_tag_apm", "dog_tag_apm_all")
+DOG_TAG_TRMP_KEYS = ("dog_tag_trmp", "dog_tag_trmp_all")
 APM_PATTERN = re.compile(r"^APM[0-9]{5,}$")
 TRMP_PATTERN = re.compile(r"^TRMP[0-9]{5,}$")
 # Source keys a dog-tag is read from, lower-cased; ServiceNow names its custom

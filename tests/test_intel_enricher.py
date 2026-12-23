@@ -30,12 +30,10 @@ from ardoq_sync.intel.models import (
 )
 from ardoq_sync.intel.sentinel import SentinelClient
 from ardoq_sync.models import ResourceNode
-from ardoq_sync.sync.evidence_views import THREAT_CATEGORIES, intel_key_fault
+from ardoq_sync.read_surface import THREAT_CATEGORIES
+from ardoq_sync.store.evidence_views import intel_key_fault
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError
-from ardoq_sync.utils.feature_flags import (
-    FF_FEATURE_THREAT_INTEL_GTI,
-    FF_FEATURE_THREAT_INTEL_SENTINEL,
-)
+from ardoq_sync.utils.flag_keys import FF_FEATURE_THREAT_INTEL_GTI, FF_FEATURE_THREAT_INTEL_SENTINEL
 
 NOW = datetime(2026, 10, 5, tzinfo=timezone.utc)
 LOG4J_CPE = "cpe:2.3:a:apache:log4j:2.14.1:*:*:*:*:*:*:*"

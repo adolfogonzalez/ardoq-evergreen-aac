@@ -53,7 +53,7 @@ from ardoq_sync.gcp_identity_attributes import (
 from ardoq_sync.identity_attributes import UNUSED_AFTER_DAYS
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_GCP_IDENTITY,
     FF_FEATURE_GCP_IDENTITY_ACTIVITY,
     FF_FEATURE_GCP_RESOURCE_MANAGER_TAGS,

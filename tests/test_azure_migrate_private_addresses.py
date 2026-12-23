@@ -61,14 +61,14 @@ from ardoq_sync.connectors.azure_migrate_dependencies import (
     DependencyExporter,
 )
 from ardoq_sync.connectors.azure_migrate_reader import AzureMigrateReader
-from ardoq_sync.connectors.entra_graph import PagedReader, SignInError
 from ardoq_sync.connectors.vmware import VMwareConnector
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_VMWARE,
     FF_FEATURE_VMWARE_AZURE_MIGRATE,
     FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES,
 )
+from ardoq_sync.utils.microsoft_paging import PagedReader, SignInError
 from ardoq_sync.utils.security import (
     MAX_SEND_ATTEMPTS,
     RETRY_AFTER_MAX_SECONDS,

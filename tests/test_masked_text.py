@@ -11,7 +11,8 @@ import unicodedata
 import unittest
 from typing import Any, List, Mapping
 
-from _testsupport import as_mock, make_node
+from _catalog_doubles import doubled
+from _testsupport import make_node
 from test_manager import StubConnector, bare_manager
 from test_masked_client import DEV, KEY, MASKING_ON, PROD, QA, WS, Deployment
 from test_masked_runs import FlatRuns
@@ -620,10 +621,14 @@ class TestAFlatItemInGraceWhereItWasNeverHeld(FlatRuns):
         newer = {**stale, "os": "new"}
         connector = StubConnector(name="VMware", workspace=WS)
         mgr = bare_manager([connector])
-        as_mock(mgr.store.stream_catalog).return_value = [dict(kept), {**stale, "os": "old"}, old]
+        doubled(mgr.state.store).baseline = [
+            dict(kept),
+            {**stale, "os": "old"},
+            old,
+        ]
         mgr.state.extracted_records["VMware"] = [dict(kept), newer]
         marker = {"2": self.NOW.isoformat()}
-        resent = mgr._whole_flat_catalog(connector, marker, in_grace=[])  # pyright: ignore[reportPrivateUsage]
+        resent = mgr.flat.whole(connector, marker, in_grace=[])  # pyright: ignore[reportPrivateUsage]
         self.assertEqual(self.names(*resent), self.names(kept, stale))
         # What this run read of an item is what is sent of it.
         self.assertIn(newer, resent)

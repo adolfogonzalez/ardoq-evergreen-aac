@@ -65,7 +65,7 @@ from ardoq_sync.lucid_design_attributes import (
     RESOURCE_LINK_SETTING,
     SOURCE,
 )
-from ardoq_sync.models import ResourceNode
+from ardoq_sync.models import FOUND_GONE_FIELD, ResourceNode
 from ardoq_sync.source_descriptors import KUBERNETES_SOURCE, SERVICENOW_SOURCE
 from ardoq_sync.sync.link_reconciler import (
     CrossWorkspaceLinkReconciler,
@@ -75,9 +75,9 @@ from ardoq_sync.sync.link_reconciler import (
 from ardoq_sync.sync.link_sets import CrossWorkspaceLink, UnreadKinds
 from ardoq_sync.sync.posture import drift_postures
 from ardoq_sync.sync.runtime_resources import PROVIDER_SOURCES, RuntimeResourceIndex
-from ardoq_sync.sync.unread_kinds import FOUND_GONE_FIELD, is_carried, not_read_link_line
+from ardoq_sync.sync.unread_kinds import is_carried, not_read_link_line
 from ardoq_sync.utils.dog_tag import DOG_TAG_APM_FIELD, DOG_TAG_TRMP_FIELD
-from ardoq_sync.utils.feature_flags import FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE
+from ardoq_sync.utils.flag_keys import FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE
 from ardoq_sync.utils.logging import AuditLogger
 from ardoq_sync.utils.security import sanitize_for_log
 

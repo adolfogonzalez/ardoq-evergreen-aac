@@ -123,7 +123,7 @@ from ardoq_sync.canonical.site_rotation_views import (
     UNCONFIRMED_SHORT_SOAK_ROTATION,
 )
 from ardoq_sync.setting_parsers import DEFAULT_STALE_DISCOVERY_DAYS
-from ardoq_sync.sync.node_quality import RUNTIME_SOURCES
+from ardoq_sync.source_descriptors import RUNTIME_SOURCES
 
 VIEW_DQ_EXCEPTIONS = "vw_data_quality_exceptions"
 # Task 5 writes the findings here once a run; the view reads this table, so a read of

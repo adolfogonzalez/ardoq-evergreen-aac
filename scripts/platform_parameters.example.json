@@ -113,7 +113,7 @@
     }
   },
   "registries": {
-    "$comment": "Each registry becomes one API Management named value of compact JSON, at most 4096 characters. String keys and string values only (ardoq_sync.utils.registry_validator), except the two canonical registries: canonicalSurvivorshipRegistry maps an attribute to its sources, most trusted first, and canonicalMatchRegistry a match rule to its priority and enabled flag. Omit a registry to keep the platform's built-in defaults.",
+    "$comment": "Each registry becomes one API Management named value of compact JSON, at most 4096 characters. String keys and string values only (ardoq_sync.registry_validator), except the two canonical registries: canonicalSurvivorshipRegistry maps an attribute to its sources, most trusted first, and canonicalMatchRegistry a match rule to its priority and enabled flag. Omit a registry to keep the platform's built-in defaults.",
     "typeRegistry": {
       "$comment": "Overrides only. The built-in registry gives every node type the sources emit a component type name (ADR 0031), so an entry is needed only where a workspace uses another name. Key: <source>_<resource type>_<depth>, then for a C4 element <source>_<c4Level>_<depth> and <source>_<c4Level> (for example ArchitectureAsCode_Container), then <source>_<depth>, then <source>_<resource type>, exactly as the connector emits them: a key no node produces maps nothing. Value: an Ardoq component type name or id. The two entries below restate the built-in values as an example.",
       "Entrio_Application_0": "Business Application",

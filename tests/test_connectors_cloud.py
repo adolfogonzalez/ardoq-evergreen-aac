@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 from _testsupport import ConfigSandbox, FakeFlags
 from test_cloud_network_runs import DAY, NOT_READ, RunsTest
 
+from ardoq_sync.architecture.drift import resource_keys
 from ardoq_sync.architecture.technology_products import NAMED_PRODUCTS
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.aws import (
@@ -27,9 +28,8 @@ from ardoq_sync.connectors.oci import OCIConnector
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.sync.mapper import ArdoqModelMapper
-from ardoq_sync.sync.runtime_resources import resource_keys
 from ardoq_sync.utils.exceptions import APIError, IntegrationError
-from ardoq_sync.utils.feature_flags import FF_FEATURE_AWS_AI_DISCOVERY
+from ardoq_sync.utils.flag_keys import FF_FEATURE_AWS_AI_DISCOVERY
 
 STACK_TAG = "aws:cloudformation:stack-name"
 

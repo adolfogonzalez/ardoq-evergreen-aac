@@ -36,7 +36,7 @@ from ardoq_sync.sync.tree_alignment import (
     unanswered_sources,
 )
 from ardoq_sync.sync.tree_step import TreeRun, TreeStep
-from ardoq_sync.utils.feature_flags import (
+from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_DATA_ARCHITECTURE,
     FF_FEATURE_KUBERNETES_CLOUD_LINKS,
     FF_FEATURE_MESSAGING_INTERNALS,
