@@ -498,7 +498,7 @@ graph TD
     subgraph "The engine (Databricks job)"
         EP[Entry points<br/>main, migration, cli_arguments] --> SY[The sync<br/>sync/]
         SY --> PA[Engine parts<br/>connectors, store, masking, canonical, architecture,<br/>intel, entrio, the domain packages, settings and registries]
-        PA --> DE[Descriptions<br/>source_descriptors, feature_manifest, default_registries,<br/>the field catalogues]
+        PA --> DE[Descriptions<br/>source_descriptors, feature_manifest, default_registries,<br/>the field catalogues, doc_tables]
         DE --> MO[Models<br/>models.py]
         MO --> LE[Leaves<br/>utils/, read_surface, the attribute and vocabulary modules]
     end
@@ -515,7 +515,7 @@ graph TD
 | --- | --- | --- |
 | Leaves | `utils/`, `read_surface.py`, `catalog_identity.py`, `quality_bands.py`, `field_model.py`, `csdm.py`, `servicenow_vocabulary.py`, and the attribute modules (`identity_attributes.py`, `aws_iam_attributes.py`, `azure_migrate_fields.py`, `entra_attributes.py`, `entrio_attributes.py`, `gcp_identity_attributes.py`, `kubernetes_attributes.py`, `lucid_design_attributes.py`, `oci_identity_attributes.py`, `openshift_attributes.py`, `vmware_property_fields.py`) | Each other only |
 | Models | `models.py` | Leaves |
-| Descriptions | `source_descriptors.py`, `feature_manifest.py`, `default_registries.py`, and the field catalogues they are built from: `architecture/cloud_network_catalogue.py`, `architecture/network_exposure_catalogue.py`, `architecture/scorecard_fields.py`, `cmdb_first/attributes.py`, `data_architecture/model.py`, `declared_sources/definition.py`, `messaging/model.py`, `security_findings/catalog.py` | Models and leaves |
+| Descriptions | `source_descriptors.py`, `feature_manifest.py`, `default_registries.py`, `doc_tables.py` (which writes the guides' tables from them), and the field catalogues they are built from: `architecture/cloud_network_catalogue.py`, `architecture/network_exposure_catalogue.py`, `architecture/scorecard_fields.py`, `cmdb_first/attributes.py`, `data_architecture/model.py`, `declared_sources/definition.py`, `messaging/model.py`, `security_findings/catalog.py` | Models and leaves |
 | Engine parts | `connectors/`, `store/`, `masking/`, `canonical/`, `architecture/`, `intel/`, `entrio/`, `cmdb_first/`, `declared_sources/`, `messaging/`, `security_findings/`, `data_architecture/`, and `settings_sources.py`, `setting_parsers.py`, `engine_settings.py`, `config.py`, `registries.py`, `registry_validator.py` | Each other and everything below |
 | The sync | `sync/` | Engine parts and everything below |
 | Entry points | `main.py`, `migration.py`, `cli_arguments.py` | Everything of the engine |

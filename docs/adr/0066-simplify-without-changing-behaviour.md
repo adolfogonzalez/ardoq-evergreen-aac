@@ -40,7 +40,9 @@ system wrote could stop a run or, in the MCP transport, fail a request.
    or MCP response and no audit event changes. Each step is shown to change
    nothing by comparing what the code produced before and after: the payloads
    the tests build, and a replaced function's answers over the same inputs.
-   The one exception is item 2.
+   Item 2 sets out to change an answer. Every
+   difference of the whole feature, that one included, is listed once under
+   "Every difference of behaviour".
 2. **A number in outside text is ASCII digits.** `ardoq_sync.utils.numbers`
    holds `is_ascii_digits` and `ascii_int`: one to eighteen of the digits `0`
    to `9`, and None for anything else, never an exception. A third function,
@@ -234,7 +236,8 @@ system wrote could stop a run or, in the MCP transport, fail a request.
      other and nothing else of the package;
    - *models*: `models.py`;
    - *descriptions*: `source_descriptors.py`, `feature_manifest.py`,
-     `default_registries.py` and the field catalogues they are built from;
+     `default_registries.py`, the field catalogues they are built from, and
+     `doc_tables.py`, which writes the guides' tables from them (item 9);
    - *engine parts*: the connectors, the store, masking, the canonical model,
      the architecture checks, the domain packages, the settings and the
      registries;
@@ -267,21 +270,155 @@ system wrote could stop a run or, in the MCP transport, fail a request.
    paragraph separators; with the marks that reorder text) and they stay
    four: the module names them side by side and each reader passes the one
    it always used, with its own limit. Making them one would change what
-   readers write and is left out (item 10). `words_within` cuts at any
+   readers write and is left as it is (see "Left as it is, and why").
+   `words_within` cuts at any
    space unless it is told `ascii_spaces_only`, which Azure Migrate's
    `words_of` passes, as only ASCII's space was ever a place to cut there. No
    reader's answer changes.
-9. **Generated tables.** The flag and source tables of the guides are written
-   from the rows and the description, and CI fails on a stale one, as it does
-   for `docs/cmdb_data_elements.md` (ADR 0045).
-10. **What is left out.** One set of control characters for every reader,
-    cuts that leave part of a word, the rename a same-named node causes,
-    identifier columns in masked views and the retirement of further flags
-    each change behaviour. Each is a decision of its own.
+9. **Generated tables.** A table of a guide that restates what the code
+   holds is written from the code. `python -m ardoq_sync.doc_tables`
+   (`src/ardoq_sync/doc_tables.py`, standard library and the descriptions
+   only) replaces what stands between two marker lines,
+   `<!-- generated:<name> by python -m ardoq_sync.doc_tables -->` and
+   `<!-- /generated:<name> -->`, and leaves the rest of the page alone. Four
+   parts exist:
+   - `flags` in `docs/ardoq_sync_config_management.md`: every flag of
+     `src/ardoq_sync/utils/flag_keys.py` in the order defined, its default
+     (`On` for the six of `ON_UNLESS_SET` there, ADR 0044), and the flag it
+     needs (`FLAG_NEEDS`). The last cell, what the flag gates, is a sentence
+     no code holds: the command keeps it from the page and fails for a flag
+     whose cell is empty, so a new flag cannot go undescribed;
+   - `sources` and `workspaces` in `docs/adding_a_source.md`, from `SOURCES`
+     and `WORKSPACES`;
+   - `source-names` in `README.md`, the display names of the listed sources.
 
-Items 1 to 8 are built as this record states them, with the removal of the
-dead constants and a faster Ardoq test double. Item 9, the generated tables,
-is not built yet; it is built in a pull request of its own.
+   With `--check` the command changes nothing and exits 1 with the difference
+   when a page is stale. That check is a quality gate: a step of CI, a
+   pre-commit hook and a line of `CONTRIBUTING.md`. `ON_UNLESS_SET` is read
+   by no code of a run; a test holds every `is_enabled(..., default=...)` of
+   the package to it. The tests that held the hand-written tables to the
+   code are retired, as the check does that now.
+10. **What is left out.** Whatever would change behaviour, and whatever a
+    cut would not make simpler. "Left as it is, and why" lists each.
+
+Items 1 to 9 are built as this record states them. Four things the items rest
+on were built with them:
+
+- **The store is one object over five collaborators.** `DatabricksStore`
+  (`src/ardoq_sync/store/databricks.py`) was one class of 76 methods at the
+  size limit. It passes each call to `VolumeFolder`
+  (`store/volume_folder.py`: paths inside the base folder, atomic and
+  exclusive writes), `StateFile` (`store/state_file.py`: the sync state),
+  `CatalogFiles` (`store/catalog_files.py`: catalogues and publish files),
+  `RawFiles` (`store/raw_files.py`: raw copies, carried kinds and exports)
+  and `KeptFiles` (`store/kept_files.py`: evidence, backups and archives).
+  Callers hold the same object and call the same methods.
+- **The catalogue path asks for a protocol.** `CatalogStore`,
+  `CatalogStager` and `CatalogLifecycle`
+  (`src/ardoq_sync/sync/catalog_contract.py`) replace the tests of a store's
+  or a lifecycle's exact class, and `ArdoqTarget`
+  (`src/ardoq_sync/sync/client.py`) declares the four members the aligner
+  looked up by name.
+- **The manager hands on what is not its own.** The flat sources go to
+  `FlatCatalogues` (`src/ardoq_sync/sync/flat_catalogues.py`), the tree as
+  read to `src/ardoq_sync/sync/tree_copy.py` and the threat matching to
+  `src/ardoq_sync/sync/tree_threats.py`.
+- **Housekeeping.** Four constants nothing referenced and two functions only
+  tests called are removed, and the Ardoq test double is faster.
+
+## What moved and what replaced what
+
+The changelog names each change in a sentence; the full lists are here.
+
+**Names moved to a lower layer (item 7).** None is re-exported from where it
+was.
+
+| Now in | What | Was in |
+|---|---|---|
+| `src/ardoq_sync/read_surface.py` | The table, view and category names of the read surface, the typed evidence views' columns, `run_started_at` | `sync/unity_catalog.py`, `sync/read_model.py`, `sync/evidence_views.py` |
+| `src/ardoq_sync/store/evidence_views.py` | The whole module | `sync/evidence_views.py` |
+| `src/ardoq_sync/store/read_model_tables.py` | The read model's tables as data; the publisher stays | `sync/read_model.py` |
+| `src/ardoq_sync/utils/flag_keys.py` | Every `FF_*` key; the client stays | `utils/feature_flags.py` |
+| `src/ardoq_sync/feature_manifest.py` | `FLAG_NEEDS`, `in_effect`, `decided_or_read`, `PRODUCT_SOURCES` | `utils/feature_flags.py`, `architecture/ardoq_blueprint.py` |
+| `src/ardoq_sync/catalog_identity.py` | `IDENTITY_KEYS`, `catalog_content_hash`, `GC_STALE_DAYS_LIMIT` | `sync/lifecycle.py` |
+| `src/ardoq_sync/quality_bands.py` | The quality bands | `sync/node_quality.py` |
+| `src/ardoq_sync/servicenow_vocabulary.py` | `RELATIONSHIP_TYPES`, `record_node_id`, `runtime_binding`, `FISCAL_PERIOD`, `DERIVED_COST_PREFIXES` | `connectors/servicenow_records.py` |
+| `src/ardoq_sync/field_model.py` | The whole module | `sync/field_model.py` |
+| `src/ardoq_sync/registry_validator.py` | The whole module, and so its logger's name | `utils/registry_validator.py` |
+| `src/ardoq_sync/utils/microsoft_paging.py` | The whole module | `connectors/entra_graph.py` |
+| `src/ardoq_sync/models.py` | `FOUND_GONE_FIELD`, `is_found_gone` | a module of a higher layer |
+| `src/ardoq_sync/utils/dog_tag.py` | The dog-tag key lists | a module of a higher layer |
+| `src/ardoq_sync/utils/resource_ids.py` | `arn_tail`, `gcp_alias_keys` | a module of a higher layer |
+| `src/ardoq_sync/utils/tree_roots.py` | `Scopes`, `root_of` | a module of a higher layer |
+| `src/ardoq_sync/architecture/drift.py` | `resource_keys` | a module of a higher layer |
+| `src/ardoq_sync/data_architecture/sensitivity.py` | `sensitivity_rank` | a module of a higher layer |
+| `src/ardoq_sync/source_descriptors.py` | `RUNTIME_SOURCES` | a module of a higher layer |
+| `src/ardoq_sync/architecture/ardoq_use_cases.py` | `SERVICENOW_PRODUCTS`, built from the rows | `default_registries.py`, a third copy only tests read |
+| `src/ardoq_sync/store/kept_files.py`, `store/state_file.py`, `store/catalog_files.py` | `BACKUP_FILENAME`; `RESTORES_STATE_KEY`, `redact_state`; `PUBLISH_DIRNAME` | `store/databricks.py` |
+
+**Text helpers replaced (item 8).** `utils/text.py` replaced the three
+identical strip-and-slice helpers of the Azure Migrate and active-placement
+readers; ten more uses of `value.strip()[:limit]` (GCP tags, cloud networks,
+data stamps, ARNs, messaging names and fields, vSphere properties, a declared
+source's fields); the two three-dot clips (`sync/cmdb_first.py`,
+`connectors/iriusrisk.py`); the two Lucidchart one-line readers; and the
+control-character pattern that several modules each compiled for themselves. `words_within` came
+from `utils/bounded_lists.py`. `words_of` of
+`connectors/servicenow_records.py` is `upper_snake`, which is what it
+returns. The four sets are `ASCII_CONTROLS` (with `ASCII_CONTROL_RUNS`),
+`LATIN_CONTROLS`, `LINE_CONTROLS` and `DIRECTION_CONTROLS`.
+
+**Checks of a collaborator's class removed.** From `sync/manager.py`, two
+`type(self.store) is DatabricksStore and hasattr(self.store, "_batches")`
+tests, the `type(self.lifecycle) is LifecycleOrchestrator` test and two
+`getattr(self.lifecycle, ...)` probes; from `sync/native_delta.py`, an
+`isinstance` test; from the lifecycle, `_uses_disk_staging` with the
+in-memory staging only a mock store reached; from the aligner, four `getattr`
+lookups; from the canonical stager, the file-by-file removal only test
+doubles reached; and the descriptor that made thirteen fields of the run
+state look like the manager's own, which are read as `manager.state.<name>`.
+
+**Removed outright.** `FOLD_NONE`, `_SUBNET_MARK`, `API_KINDS`,
+`NAME_CORRECTIONS`, `servicenow_sam.eol_software_names` and
+`security_findings.readers.aws_records`.
+
+**Test doubles.** `tests/_catalog_doubles.py` (the catalogue protocols in
+memory), `tests/_ardoq_doubles.py` (the aligner's destination) and stub
+connectors in place of the mocks that stood in for a connector. A double implements the contract it
+stands in for; none is looked for by the engine.
+
+**How "no behaviour change" was shown.** Each step compared what the code
+produced before and after: the events and payloads the tests build, captured
+by a plugin over the test modules that reach a connector, the manager or the
+tree stage; a replaced function's answers over one set of inputs (5,055
+answers of 45 text readers; 120 combinations of the flags); one scenario of calls
+across the store's public methods, whose answers, errors, log lines and files
+were equal byte for byte; the Ardoq test
+double of before and after over 225,000 random requests; every text literal
+that reads as SQL; and mutants of each changed line, each survivor leading to
+a test or shown equivalent.
+
+## Left as it is, and why
+
+Things a reader may expect this record to have changed. Each is here so that
+a later feature, or a review of test coverage, can find it.
+
+| What | Why it stays |
+|---|---|
+| `sync/masked_client.py`, `sync/aligner.py`, `sync/multi_client.py`, `sync/client.py` and `sync/unread_kinds.py`, each over 1,000 lines | Each was read for a collaborator with its own state and a narrow interface. None was found: a cut would make a second half that shares the first's fields. They are under the limit; the next feature that adds to one must look again |
+| The default of a connector that reports nothing: "everything was read" | The safer default, "nothing was read", would stop a source deleting. It is a change of behaviour and a decision of its own |
+| Entrio named in `sync/manager.py` (the one connector read as changes, and its enrichment) and in `sync/flat_catalogues.py` (its alert reader) | One source is read this way. A registry for one entry would hide it without removing it |
+| `RETIRED_SOURCES` in `sync/aligner.py` | An owner no source writes under any more, which only the aligner's clean-up reads; the runner test excepts it by name |
+| The design collaborator of `sync/manager_trees.py` asking about the one source whose tree is the designs | The same: one source, one question |
+| Four sets of control characters in `utils/text.py`, not one | Each reader removes the set it always removed. One set would change what readers write |
+| `clean_text` of `intel/models.py`, of `connectors/identity_values.py` and of `security_findings/model.py` | Three functions of one name and three meanings: the first makes text safe to log and cuts it, the second also replaces mail addresses whole, the third is `one_line` with the spaces collapsed. One function would change an answer; a rename is all that is left to do |
+| Ten places outside `utils/text.py` that still write `.strip()[:n]` | Three cut a date to its first ten characters, which bounds no text. Seven are in readers (`connectors/ansible.py`, `connectors/azure.py`, `connectors/oci_identity_facts.py`, `connectors/terraform_governance.py`, `connectors/servicenow_records.py` twice, `utils/identity_names.py`) that have already tested the value or converted it with `str`, or go on to change the result; `bounded` gives the same answer for text and is what a new reader uses |
+| The control-character pattern and the copy of `ascii_int` in `scripts/_bootstrap_validators.py` | The bootstrap runs without the package (ADR 0013), so it keeps copies; a test holds the copy of `ascii_int` to the helper |
+| The API and the MCP server load `masking` | An engine part they may import loads it. It holds no token and no client, so the trust boundary is not crossed; the layer test holds what they import, not everything that is loaded |
+| The lists of sources that are judgements (the orders of trust, the thirty-three lists of clouds, the decisions of `docs/adding_a_source.md`) | Nothing can build a judgement. A test holds each to the described sources, and each absence to a reason |
+| The `Gates` cell of the flag table, and every other table of the guides | A sentence, or a table no data of the code holds. Only what the code states is generated |
+| `EMITTERS` and `CLOSED` in `tests/test_default_registries.py`, which do not cover every source | A test now fails for a source with no type entry at all. That each type of each connector has one is checked only for the modules those two lists name |
+| Cuts that leave part of a word, the rename a same-named node causes, identifier columns in masked views, the retirement of further flags | Each changes what is pushed or served. Each is a decision of its own |
 
 ## Design patterns the pipeline uses
 
@@ -305,12 +442,35 @@ instead of adding a second way.
 | Slowly changing dimension, type 2 | `src/ardoq_sync/canonical/gold_reconciliation.py` | An entity's history is kept as versions, not overwritten |
 | Circuit breaker | `src/ardoq_sync/sync/lifecycle.py`, `src/ardoq_sync/sync/aligner.py` | A run that would delete too much holds the deletions back |
 | Write-ahead record | `src/ardoq_sync/sync/manager_tree_gaps.py` (ADR 0060) | What a push is about to rely on is saved before the push |
-| Generated document with a staleness check | `src/ardoq_sync/cmdb_first/page.py`, `src/ardoq_sync/architecture/diagrams.py` | A page or a diagram is written from data, and CI fails when it is stale |
+| Generated document with a staleness check | `src/ardoq_sync/doc_tables.py` (the flag, source and workspace tables); `src/ardoq_sync/cmdb_first/page.py`; `src/ardoq_sync/architecture/diagrams.py` | A table, a page or a diagram is written from data, and a gate fails when it is stale |
 | Trust boundary held by tests | The engine and the API | The API holds no secret and starts work only by triggering the job |
 
 ## Consequences
 
-- The changes of behaviour are these and no others.
+### Every difference of behaviour
+
+This is the whole list for the feature, stated once; the changelog points
+here. Anything not in it is the same as before: what is pushed to Ardoq,
+every SQL statement, every API and MCP response and every audit event.
+
+**What an operator may notice.**
+
+- The registry validator logs under the name of the module it moved to,
+  `ardoq_sync.registry_validator`. A filter by logger name must take it.
+
+**What a run does with an input no source gives today.**
+
+- A connector whose tree read returns `None` fails its read: the source is
+  recorded in the run's failed sources and failed trees, nothing of it is
+  aligned and nothing is sent to change any environment. Before, `None` was
+  read as an empty tree: nothing was recorded as failed, the aligner warned
+  that the source "returned no tree; its components are treated as orphans",
+  and only the deletion breaker, which holds a deletion back when too much of
+  a source goes missing in one run, kept its components. No connector returns
+  `None`.
+- **A number in outside text is read differently (item 2).** For one to
+  eighteen ASCII digits, and for a number with a fraction in an ordinary
+  form, every place answers as before. What differs, in full:
   - A digit `int` cannot read, such as a superscript two, no longer fails a
     ServiceNow sign-in (the token's lifetime), an Azure source (a port
     range), a module version's comparison, the posture step (a count held as
@@ -452,6 +612,51 @@ instead of adding a second way.
     no tier 1.
   No source, server or operator writes a number in any of these ways; the
   changes remove the ways to fail.
+- `clean_text` of `src/ardoq_sync/security_findings/model.py` answers an
+  empty text for a value that is no text, as `one_line` does, where it
+  raised `TypeError`. Every caller passes a text.
+
+**What only a test double, a subclass or a wrapper could reach.**
+
+- The run's catalogue path asks its store and its lifecycle for a protocol
+  (`src/ardoq_sync/sync/catalog_contract.py`). A store that subclasses or wraps
+  `DatabricksStore` stages its catalogues on disk as the store itself does,
+  where the check of its exact class sent it down a path that kept them in
+  memory. Only test doubles took that path; it is gone, and the doubles
+  implement the protocol.
+- A connector is asked for its tree by its class. A read patched onto one
+  object of a class without a tree is not seen, so a test double is a class
+  that overrides the read.
+- A source offers costs, designs, policy results, bindings or unloaded inputs
+  only when it has every member of the protocol. A double with half of one is
+  passed over, where the probes read whichever attribute it had.
+- The order of the push, the Bronze and canonical copies of a source without
+  canonical tables, and the trees the product reference waits for are decided
+  by the source's name through its description, where the class of the
+  connector decided them. Every connector bears the name its class always
+  had, so a run is ordered as before; a test double of one class under
+  another's name is treated as its name says.
+- A step is asked whether it applies before it is run. The functions the
+  runner called for every tree, each of which returned at once for a source
+  that was not its own, are no longer called for such a source; a test stamps
+  every seeded tree with each of those eight steps where it does not apply
+  and finds it unchanged. The flags are read as they were: the two that
+  were read for every tree before the source was asked still are, and a test
+  holds that a flag service that cannot answer either of them stops the stage
+  before any tree is copied or pushed.
+
+**Outside a run.**
+
+- A flag, a source or a workspace added to the code makes the check of the
+  generated tables fail until `python -m ardoq_sync.doc_tables` is run, and a
+  new flag until the sentence of what it gates is written. The flag table is
+  in the order the flags are defined in, and gained the column `Needs`.
+- The Ardoq test double is faster and a refused request is taken back from a
+  record of what it changed; nothing a test can observe of it differs (see
+  below).
+
+### Other consequences
+
 - The Ardoq test double no longer copies its stores for each request. A push
   of 6,000 nodes through it takes a twelfth of the time. It still reads its
   look-ups from the store once a request, because tests write to the stores
@@ -461,42 +666,8 @@ instead of adding a second way.
 - A list of sources or of flagged features that is a judgement is still kept
   by hand. `docs/adding_a_source.md` names each, and a test fails when a source
   with the `cloud` trait is absent from one without a reason.
-- A connector whose tree read returns `None` fails its read: the source is
-  recorded in the run's failed sources and failed trees, nothing of it is
-  aligned and nothing is sent to change any environment. Before, `None` was
-  read as an empty tree: nothing was recorded as failed, the aligner warned
-  that the source "returned no tree; its components are treated as orphans",
-  and only the deletion breaker, which holds a deletion back when too much of
-  a source goes missing in one run, kept its components. No connector returns
-  `None`.
-- A connector is asked for its tree by its class. A read patched onto one
-  object of a class without a tree is not seen, so a test double is a class
-  that overrides the read.
-- A source offers costs, designs, policy results, bindings or unloaded inputs
-  only when it has every member of the protocol. A double with half of one is
-  passed over, where the probes read whichever attribute it had.
-- A step is asked whether it applies before it is run. The functions the
-  runner called for every tree, each of which returned at once for a source
-  that was not its own, are no longer called for such a source; a test stamps
-  every seeded tree with each of those eight steps where it does not apply
-  and finds it unchanged. The flags are read as they were: the two that
-  were read for every tree before the source was asked still are, and a test
-  holds that a flag service that cannot answer either of them stops the stage
-  before any tree is copied or pushed.
-- The order of the push, the Bronze and canonical copies of a source without
-  canonical tables, and the trees the product reference waits for are decided
-  by the source's name through its description, where the class of the
-  connector decided them. Every connector bears the name its class always
-  had, so a run is ordered as before; a test double of one class under
-  another's name is treated as its name says.
 - The connector that is read as changes is found by its description
   (`sync_mode`), where the module of its class was compared with a string.
-- The run's catalogue path asks its store and its lifecycle for a protocol
-  (`src/ardoq_sync/sync/catalog_contract.py`). A store that subclasses or wraps
-  `DatabricksStore` stages its catalogues on disk as the store itself does,
-  where the check of its exact class sent it down a path that kept them in
-  memory. Only test doubles took that path; it is gone, and the doubles
-  implement the protocol.
 - The aligner calls its destination through `ArdoqTarget`
   (`src/ardoq_sync/sync/client.py`), which declares what it looked up by
   name: `held_as_modelled`, `stored_forms`, `mark_unread_components` and
@@ -505,8 +676,6 @@ instead of adding a second way.
   under itself, and nothing to catch up. The canonical stager always stages a
   run as one transaction of its store; removing the files one by one was
   reached by test doubles alone and is gone.
-- The registry validator logs under the name of the module it moved to,
-  `ardoq_sync.registry_validator`. A filter by logger name must take it.
 - A name that moved to a lower layer is imported from there and from nowhere
   else: `ardoq_sync.sync.field_model` is `ardoq_sync.field_model`,
   `ardoq_sync.sync.evidence_views` is `ardoq_sync.store.evidence_views`,
@@ -514,12 +683,8 @@ instead of adding a second way.
   `ardoq_sync.utils.registry_validator` is `ardoq_sync.registry_validator`,
   and the flag keys are in `ardoq_sync.utils.flag_keys`. No document, example
   or script imported one from its old place, so none is kept there.
-- Until item 9 is built the flag table of
-  `docs/ardoq_sync_config_management.md` and the source table of
-  `docs/adding_a_source.md` are still written by hand; a test already holds
-  the second to the description.
-- Each later item removes a hand-kept list only after a test has compared the
-  built list with it, so an item can be reverted alone.
+- Each item removed a hand-kept list only after a test had compared the built
+  list with it, so an item can be reverted alone.
 
 ## Alternatives considered
 
@@ -535,3 +700,11 @@ instead of adding a second way.
 - **Change the default of a connector that reports nothing to "nothing was
   read".** It is the safer default and it changes behaviour: a source would
   stop deleting. It is left for a decision of its own.
+
+## Note, 2026-12-22
+
+This record was written and completed in place on 2026-12-22, while its items
+were built in six pull requests the same day: each pull request stated its
+item as built, and the last added the lists of what moved and of what is left
+as it is. Nothing it decided was reversed. From here on it changes as every
+record on the main branch does, by a dated note like this one.

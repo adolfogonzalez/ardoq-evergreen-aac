@@ -26,9 +26,20 @@ Enterprise architecture repositories decay when diagrams are drawn by hand and n
 | **Medallion Canonical Model, FinOps & DORA Rotation** | Five-schema Unity Catalog pipeline (`bronze`, `silver`, `canonical`, `gold`, `stewardship`) with `APMnnnnn`/`TRMPnnnnn` dog-tag & serial-number crosswalks, merge/split tombstones, Lakeflow attribute-provenance survivorship, Apptio/Cloudability TBM cost allocation, 6-dimension DAMA data quality scorecards, 7-year HMAC-signed site/host rotation ledgers, and 4 persona Databricks Genie spaces |
 | **Zero-Engine-Secret API & Read-Only MCP** | Entra ID RS256-authenticated FastAPI control plane on AKS (RFC 9457 Problem Details, Lua-fenced Redis idempotency, Databricks job mutex) and a read-only Model Context Protocol server (`ardoq-sync-mcp` over stdio or `POST /api/v1/mcp`) structurally isolated from sync-engine clients and secrets |
 
-Source connectors (Azure, AWS, GCP, OCI, VMware vSphere, Ansible AWX, GitHub,
-Collibra, IBM ACE, IBM Sterling B2Bi, Entrio, IriusRisk, ServiceNow, Lucidchart, Jira, Databricks, Kubernetes, Microsoft Entra ID, AWS IAM, Google Cloud identity, Oracle Cloud identity), and a product reference built from them, are discovered
-dynamically and gated behind OpenFeature flags. Extracted inventory is diffed against a JSONL catalog in Databricks storage,
+Source connectors are discovered dynamically and gated behind OpenFeature flags,
+one flag a source; the product reference and the architecture scorecards are
+built from what the others read.
+
+<!-- generated:source-names by python -m ardoq_sync.doc_tables -->
+The sources: Azure Resource Graph, AWS Cloud Control, GCP Cloud Asset, OCI
+Resource Search, VMware vSphere, GitHub, Entrio, Collibra, IriusRisk, Ansible
+AWX, IBM App Connect Enterprise, IBM Sterling B2Bi, ServiceNow CMDB,
+Lucidchart, Databricks, Kubernetes, Product Reference Architectures,
+Architecture Scorecards, HCP Terraform, Microsoft Entra ID, AWS IAM, Google
+Cloud identity, Oracle Cloud identity, Jira, Architecture manifest.
+<!-- /generated:source-names -->
+
+Extracted inventory is diffed against a JSONL catalog in Databricks storage,
 aged through a garbage-collection window, and pushed to one or more Ardoq
 environments in priority order (PROD > UAT > QA > DEV).
 
@@ -416,6 +427,7 @@ behind the gateway and the `sync.read` scope
 | `src/ardoq_sync/setting_parsers.py` | The names, defaults and parsers of the engine's settings |
 | `src/ardoq_sync/config.py` | The `Config` facade over the settings in force, for code that is not handed any |
 | `src/ardoq_sync/registries.py` | The JSON registries the sync and the canonical model map with, and their defaults |
+| `src/ardoq_sync/doc_tables.py` | The tables of the guides that restate the code, written from it between two marker lines: the flags, the sources, the workspaces and the names of the sources. `python -m ardoq_sync.doc_tables` rewrites them and `--check` fails with the difference when a page is stale (ADR 0066) |
 | `src/ardoq_sync/default_registries.py` | The built-in type and attribute registries for all twenty-two workspaces, which a published registry overrides key by key (ADR 0031), and the ServiceNow product that owns each asset and exposure entry (ADR 0032) |
 | `src/ardoq_sync/kubernetes_attributes.py` | What a Kubernetes cluster says of itself and of the cloud it runs on, as data: the `kubernetes` product, the cluster's one structured field and the twelve Ardoq fields addressed by its paths, and the report, viewpoint and use case that show them (ADR 0052) |
 | `src/ardoq_sync/messaging/` | The internals of the clouds' messaging and streaming services: the rules file that says what is read of each kind and the parser that refuses a secret or an unguarded address, the Azure, AWS and Oracle Cloud readers, the stamp that links a channel to its consumers and dead-letter target and says what was not read, and the fields, types and Ardoq visuals built from them (ADR 0062) |

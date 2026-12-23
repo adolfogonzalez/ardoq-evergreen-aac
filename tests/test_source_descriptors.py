@@ -12,7 +12,19 @@ import sys
 import unittest
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple, cast
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    FrozenSet,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Set,
+    Tuple,
+    cast,
+)
 from unittest import mock
 
 from test_bootstrap_platform import artefacts, field_specs, validators
@@ -73,7 +85,6 @@ PACKAGE = ROOT / "src" / "ardoq_sync"
 CONNECTORS = PACKAGE / "connectors"
 SCORECARD_RULES = PACKAGE / "architecture" / "scorecard_rules.json"
 GUIDE = ROOT / "docs" / "adding_a_source.md"
-CONFIG_GUIDE = ROOT / "docs" / "ardoq_sync_config_management.md"
 
 DEFAULT = Workspace("default", "ARDOQ_WORKSPACE_ID", "Portfolio", "Default")
 OWN = Workspace("crm", "CRM_ARDOQ_WORKSPACE_ID", "CRM", "CRM")
@@ -415,21 +426,54 @@ class TestDerivedLists(unittest.TestCase):
         self.assertEqual(list(tokens), sorted(tokens, key=str.casefold))
 
 
+def handed_to_the_base(tree: ast.AST) -> List[ast.expr]:
+    """What a connector module hands its base class as the source's name: the
+    ``source_name`` keyword of any call, and the first positional argument of
+    ``super().__init__(...)`` inside a class that defines ``create``, the
+    factory every connector has and no exception or helper class does."""
+    handed: List[ast.expr] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            handed.extend(k.value for k in node.keywords if k.arg == "source_name")
+    for owner in ast.walk(tree):
+        if not isinstance(owner, ast.ClassDef):
+            continue
+        if not any(isinstance(m, ast.FunctionDef) and m.name == "create" for m in owner.body):
+            continue
+        for node in ast.walk(owner):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "__init__"
+                and isinstance(node.func.value, ast.Call)
+                and isinstance(node.func.value.func, ast.Name)
+                and node.func.value.func.id == "super"
+                and node.args
+            ):
+                handed.append(node.args[0])
+    return handed
+
+
+def source_names_in(tree: ast.AST, constants: Mapping[str, object]) -> List[str]:
+    """The names ``handed_to_the_base`` finds, a literal as it is and a name
+    by the module constant it stands for."""
+    names: List[str] = []
+    for value in handed_to_the_base(tree):
+        if isinstance(value, ast.Constant):
+            names.append(str(value.value))
+        elif isinstance(value, ast.Name):
+            names.append(str(constants.get(value.id, "")))
+    return names
+
+
 def connector_source_names() -> Dict[str, str]:
-    """The source name each connector module publishes under: the ``source_name``
-    it hands its base class, a literal or a constant of the module."""
+    """The source name each connector module publishes under."""
     found: Dict[str, str] = {}
     for path in sorted(CONNECTORS.glob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         module = importlib.import_module(f"ardoq_sync.connectors.{path.stem}")
-        for node in ast.walk(tree):
-            for keyword in node.keywords if isinstance(node, ast.Call) else ():
-                if keyword.arg != "source_name":
-                    continue
-                if isinstance(keyword.value, ast.Constant):
-                    found[path.name] = str(keyword.value.value)
-                elif isinstance(keyword.value, ast.Name):
-                    found[path.name] = str(getattr(module, keyword.value.id, ""))
+        for name in source_names_in(tree, vars(module)):
+            found[path.name] = name
     return found
 
 
@@ -470,7 +514,48 @@ class TestHandWrittenPlaces(unittest.TestCase):
         self.assertEqual(sorted(set(declared) & set(published.values())), [])
         read = {*published.values(), *declared}
         without = sorted({s.name for s in SOURCES if s.listed} - read)
-        self.assertEqual(without, [], "A listed source has no connector module or mapping file.")
+        self.assertEqual(
+            without,
+            [],
+            "A listed source has no mapping file in ardoq_sync/declared_sources and no module of "
+            "ardoq_sync/connectors that hands its name to SourceConnector.__init__, as the "
+            "source_name keyword or the first argument, written as text or as a constant of "
+            "the module.",
+        )
+
+    def test_a_connector_s_source_name_is_read_as_a_keyword_or_the_first_argument(self) -> None:
+        constants = {"SOURCE_NAME": "Named"}
+        opening = "class C(SourceConnector):\n    @classmethod\n    def create(cls): ...\n"
+        cases = {
+            opening + "    def __init__(self):\n        super().__init__(source_name='A')": ["A"],
+            opening + "    def __init__(self):\n        super().__init__('A', flags)": ["A"],
+            opening + "    def __init__(self):\n        super().__init__(SOURCE_NAME, f)": [
+                "Named"
+            ],
+            opening
+            + "    def __init__(self):\n        super().__init__(source_name=SOURCE_NAME)": [
+                "Named"
+            ],
+            # An exception's message is no source, and nor is a helper's argument.
+            "class E(Exception):\n    def __init__(self):\n        super().__init__('status')": [],
+            opening + "    def __init__(self):\n        other('A')": [],
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                self.assertEqual(source_names_in(ast.parse(source), constants), expected)
+
+    def test_the_type_registry_gives_each_source_a_component_type(self) -> None:
+        # A node that no entry matches is given no component type of its own,
+        # so a source with no entry at all was never mapped.
+        keys = default_registries.DEFAULT_TYPE_REGISTRY
+        without = sorted(
+            s.name for s in SOURCES if not any(key.startswith(f"{s.name}_") for key in keys)
+        )
+        self.assertEqual(
+            without,
+            [],
+            "A source has no entry in DEFAULT_TYPE_REGISTRY of ardoq_sync/default_registries.py.",
+        )
 
     def test_the_orders_of_trust_name_only_described_sources(self) -> None:
         providers = layout.THREAT_INTEL_PROVIDERS
@@ -1362,25 +1447,12 @@ def table_rows(text: str, heading: str) -> List[Tuple[str, ...]]:
 
 
 class TestGuide(unittest.TestCase):
-    """docs/adding_a_source.md lists what is described, so it cannot go stale."""
+    """What docs/adding_a_source.md says by hand of the description. Its tables
+    of the sources and of the workspaces are written from the description
+    (``tests/test_doc_tables.py``)."""
 
     def setUp(self) -> None:
         self.text = GUIDE.read_text(encoding="utf-8")
-
-    def test_the_guide_lists_every_source(self) -> None:
-        expected = [
-            (
-                s.name,
-                s.api_id or "-",
-                s.flag or "-",
-                s.workspace,
-                "yes" if s.canonical else "no",
-                s.provider or "-",
-                ", ".join(s.traits) or "-",
-            )
-            for s in SOURCES
-        ]
-        self.assertEqual(table_rows(self.text, "The sources today"), expected)
 
     def test_the_guide_names_the_modules_that_read_each_trait(self) -> None:
         self.assertEqual(
@@ -1458,19 +1530,6 @@ class TestGuide(unittest.TestCase):
                 explained.append(row)
         self.assertEqual(sorted(set(explained)), sorted(passed_by))
 
-    def test_the_guide_lists_every_workspace(self) -> None:
-        expected = [
-            (
-                w.role,
-                w.setting,
-                w.ardoq_name,
-                "yes" if w.falls_back_to_default else "no",
-                "yes" if w.threat_intel else "no",
-            )
-            for w in WORKSPACES
-        ]
-        self.assertEqual(table_rows(self.text, "The workspaces today"), expected)
-
     def test_every_file_the_guide_names_exists(self) -> None:
         named: Set[str] = set()
         for word in self.text.replace("(", " ").replace(")", " ").split():
@@ -1480,11 +1539,6 @@ class TestGuide(unittest.TestCase):
                 named.add(path)
         self.assertGreater(len(named), 8)
         missing = sorted(path for path in named if not (ROOT / path).exists())
-        self.assertEqual(missing, [])
-
-    def test_the_configuration_guide_names_every_connector_flag(self) -> None:
-        text = CONFIG_GUIDE.read_text(encoding="utf-8")
-        missing = sorted(flag for flag in source_descriptors.CONNECTOR_FLAGS if flag not in text)
         self.assertEqual(missing, [])
 
 

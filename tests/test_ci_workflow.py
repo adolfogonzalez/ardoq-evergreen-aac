@@ -49,11 +49,16 @@ class CiWorkflowTest(unittest.TestCase):
             "ardoq_sync.architecture.diagrams",
             "ardoq_sync.architecture.pr_policy",
             "ardoq_sync.intel.exposure_check",
+            "python -m ardoq_sync.doc_tables --check\n",
             "scripts/bootstrap_platform.py --config scripts/platform_parameters.example.json"
             " --dry-run",
         ):
             with self.subTest(command=command):
                 self.assertIn(command, self.text)
+
+    def test_the_generated_tables_are_checked_before_a_commit_too(self):
+        hooks = (REPO_ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        self.assertIn("        entry: python -m ardoq_sync.doc_tables --check\n", hooks)
 
     def test_the_gate_sees_a_renamed_file_under_its_old_path(self):
         # Without --no-renames a moved security decorator is listed only where it went.

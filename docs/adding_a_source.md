@@ -26,6 +26,16 @@ missing:
 pytest tests/test_source_descriptors.py
 ```
 
+The tables of this page under "The sources today" and "The workspaces today",
+the names of the sources in `README.md` and the flag table of
+`docs/ardoq_sync_config_management.md` are written from the code, between two
+marker lines. Never edit them by hand. One command rewrites them, and the same
+command with `--check` is a quality gate that fails while one is stale:
+
+```bash
+python -m ardoq_sync.doc_tables
+```
+
 ## The steps
 
 1. **Describe it.** Add one `Source` line to `SOURCES` in
@@ -33,37 +43,95 @@ pytest tests/test_source_descriptors.py
    under, the workspace it pushes to, its API identifier, display name, kind and
    flag, and what it is: its traits, and its provider token when a trait needs
    one (see "What a source is: its traits"), and its `stage` when its tree reads
-   another source's and so must be pushed after it (see "Adding a step"). If it
-   has an Ardoq workspace of its own, add one `Workspace` line to `WORKSPACES`
-   too. The module refuses to load when the two tables contradict each other,
-   and says which line is wrong.
+   another source's and so must be pushed after it (see "Adding a step"). The
+   module refuses to load when the tables contradict each other, and says
+   which line is wrong. Then run `python -m ardoq_sync.doc_tables`. A source
+   put in the default workspace is also added to the sources of
+   `ARDOQ_WORKSPACE_ID` that `tests/test_source_descriptors.py` pins by name.
+
+   Most sources push to a workspace that exists. One that needs an Ardoq
+   workspace of its own adds one `Workspace` line to `WORKSPACES` too, and
+   that is a larger change:
+   - the bootstrap's copy of the row (step 6);
+   - in `docs/architect_operating_guide.md`, the workspace's row in section
+     3.1, its row in section 3.2 and its name in the second guardrail, with
+     its key in `WORKSPACE_KEYS` of `tests/test_architect_operating_guide.py`;
+   - the number of workspaces wherever it is written: `README.md`, that guide
+     and `tests/test_ardoq_readiness.py`.
 2. **Name its flag.** Add `FF_CONNECTOR_<NAME>` to
    `src/ardoq_sync/utils/flag_keys.py`, with the flag key the description
-   gives. A new connector is off until its flag is switched on.
-3. **Give it settings.** Add a `<name>_ardoq_workspace_id` field, and the
-   source's own settings, to `src/ardoq_sync/engine_settings.py`. A credential is
-   read at run time through the settings; it is never written into a file.
-   Document each setting and the flag in `docs/ardoq_sync_config_management.md`.
+   gives, and the key to `FLAG_KEYS` in `tests/test_feature_flags.py`. A new
+   connector is off until its flag is switched on. Run
+   `python -m ardoq_sync.doc_tables`: it adds the flag's row to
+   `docs/ardoq_sync_config_management.md` and fails until you have written,
+   in the last cell of that row, what the flag gates. Name the flag in
+   `docs/architect_operating_guide.md` as well, in the row of the source's
+   workspace, and in `CONNECTOR_FLAGS` of
+   `tests/test_architect_operating_guide.py`.
+3. **Give it settings.** A setting is written in three places, and
+   `tests/test_engine_settings.py` names one that is missing:
+   - a field in `src/ardoq_sync/engine_settings.py`, such as
+     `<name>_ardoq_workspace_id` for a workspace of its own, with
+     `field(default=None, repr=False)` for a credential;
+   - its name in capitals in the tuple of the same module that says how it is
+     read: `_OPTIONAL_BASE_URLS` for an address, which is then validated, or
+     `_OPTIONAL_TEXT` for any other text;
+   - the same name, with its type, on the `Config` class of
+     `src/ardoq_sync/config.py`.
+
+   A credential is read at run time through the settings; it is never written
+   into a file. Describe each setting in the table of its kind in
+   `docs/ardoq_sync_config_management.md`.
 4. **Write the connector.** Add `src/ardoq_sync/connectors/<name>.py` with a
    subclass of `SourceConnector` (`src/ardoq_sync/connectors/base.py`). It is
    found by itself (`src/ardoq_sync/sync/connector_discovery.py`); there is no
    list of connectors to add it to. "What a connector must implement" below
    lists its members. Requests go through
    `create_session_with_retries()` or `PerThreadSession`, to a URL that passed
-   `validate_url()`.
+   `validate_url()`. Three tests then ask for the connector by name:
+   - its class in `CONNECTOR_CLASSES` of `tests/test_connectors_common.py`,
+     which runs the checks every connector must pass;
+   - a tree it builds in `TREES`, under the source's name in `CASES`, of
+     `tests/test_masked_connector_payloads.py`: at least two nodes, with a
+     host name, an address or the like among their values, so that what the
+     connector sends to a masked DEV or QA environment is searched for them;
+   - a word it writes where a value is missing, held in a constant named
+     `UNKNOWN`, `NOT_REPORTED`, `NOT_SET` or the like, in `PLACEHOLDERS` of
+     `src/ardoq_sync/masking/names.py`
+     (`tests/test_masking_classification.py`), so that masking keeps the word
+     and never takes it for a name.
+
+   A repository that keeps a tree or a map of the package's modules has a
+   test that names the new module until it is added there.
 5. **Map its types.** Add its record types to the type registry in
    `src/ardoq_sync/default_registries.py`, so each becomes an Ardoq component
-   type.
-6. **Let the bootstrap ask for it.** Add its workspace row to `WORKSPACES` in
-   `scripts/_bootstrap_fields.py` and its parameters to
-   `scripts/platform_parameters.example.json`. The bootstrap runs without the
-   package installed, so it keeps a copy of the row; the test holds the copy to
-   the description.
+   type. A key is `<Source>_<resource type>_<depth>`.
+   `tests/test_source_descriptors.py` fails while the source has no entry at
+   all; it cannot tell that one type of several is missing, so add the
+   connector's module to `EMITTERS` in `tests/test_default_registries.py`,
+   which then names each type the module writes that has no entry. Say how
+   the names of its components are masked: add the source under
+   `component_names.sources` in `src/ardoq_sync/masking/classification.json`,
+   with the kind of each type whose name is not a name to mask.
+   `tests/test_masking_classification.py` fails for a source of the type
+   registry that is not listed there.
+6. **Let the bootstrap ask for it.** Add its parameters to
+   `scripts/platform_parameters.example.json`, its name to
+   `SURVIVORSHIP_SOURCES` in `scripts/_bootstrap_validators.py` when the
+   canonical model keeps tables for it, and, for a workspace of its own, the
+   workspace's row to `WORKSPACES` in `scripts/_bootstrap_fields.py`. The
+   bootstrap runs without the package installed, so it keeps copies;
+   `tests/test_source_descriptors.py` and `tests/test_bootstrap_outputs.py`
+   hold them to the package.
 7. **Test it.** Add `tests/test_connector_<name>.py` against a fake of the
    source's API, and list it in `docs/testing.md`. Say there whether the
    connector has been run against a live system.
 8. **Document it.** Add its row to `docs/ardoq_sync_capabilities.md` and an
    entry to `CHANGELOG.md`.
+9. **Run the gates.** `CONTRIBUTING.md` lists them. The ones a new source
+   most often fails are the test of step 1,
+   `python -m ardoq_sync.doc_tables --check` and
+   `pytest tests/test_connector_contract.py tests/test_feature_flags.py`.
 
 ## What a connector must implement
 
@@ -83,8 +151,10 @@ base gives it.
 | `resource_tree_from(data)`, `release_run_data()`, `supports_native_delta` | no | For a connector that builds its tree from the records it already returned, keeps run data to drop, or is told by its source what changed. |
 | `close()` | only to close a client of your own | Call `super().close()` in a `finally`. |
 
-Pass the source's name to `super().__init__(source_name, flags, session,
-settings)`; it is the name of its `Source` line.
+Pass the source's name to the base, as most connectors do by keyword:
+`super().__init__(source_name=SOURCE_NAME, flags=flags, session=session,
+settings=settings)`. It is the name of its `Source` line, written as text or
+as a constant of the module.
 
 **State what you could not read.** A kind of record the connector asked for and
 was refused must be named, or the run takes every record of that kind as gone
@@ -138,7 +208,7 @@ protocol and the collaborator that reads it finds it; add no method to the base.
 
 Something done to a tree for one source or one feature is a step, not a branch
 in the runner. `tests/test_runner_hygiene.py` reads the runner
-(`src/ardoq_sync/sync/manager_trees.py`) and ten more modules of
+(`src/ardoq_sync/sync/manager_trees.py`) and eleven more modules of
 `src/ardoq_sync/sync/`, named in the test, and fails when one imports a
 connector, names a connector class, a source constant or a feature flag, or
 holds a source's name or a flag's key as text. Its docstring lists each form
@@ -230,6 +300,12 @@ These lists are built from the rows and are never edited by hand:
 | The products, and the flag that switches each on | `src/ardoq_sync/sync/ardoq_readiness.py` |
 | The products of the use-case catalogue (`SERVICENOW_PRODUCTS`) | `src/ardoq_sync/architecture/ardoq_use_cases.py` |
 | The sources each product brings (`PRODUCT_SOURCES`) | `src/ardoq_sync/architecture/ardoq_blueprint.py` |
+
+The flag itself is added as a source's is (step 2 of "The steps"): a
+`FF_FEATURE_<NAME>` constant, its key in `FLAG_KEYS` of
+`tests/test_feature_flags.py`, and `python -m ardoq_sync.doc_tables`, which
+writes the flag's row with the flag it needs and waits for your sentence of
+what it gates.
 
 The module refuses to load when a row says nothing, names an attribute or
 type that is not known, or needs a flag that itself needs one. Three places
@@ -404,8 +480,8 @@ The literals passed by are not lists a new cloud belongs in:
 | `AI_PRODUCTS` in `src/ardoq_sync/architecture/ai_products.py` | One row for each resource type that is an AI product |
 | `_DEAD_LETTER_ROLES` in `src/ardoq_sync/messaging/model.py` | The clouds with a kind that can lack a dead-letter target; `tests/test_messaging.py` holds them to the rules file |
 | `RESILIENCY_SOURCE_FIELDS` and `observe` in `src/ardoq_sync/architecture/resiliency_evidence.py` | The fields two connectors copy and the reader behind `_RESILIENCY_PROVIDERS`, which is held above |
-| `_alias_keys` in `src/ardoq_sync/architecture/drift.py` and `resource_keys` in `src/ardoq_sync/sync/runtime_resources.py` | Branches for what one provider writes differently |
-| The `sources` of `component_names` in `src/ardoq_sync/masking/classification.json` | How each source's names are masked; an absent source takes the default, which masks |
+| `_alias_keys` in `src/ardoq_sync/architecture/drift.py` and `resource_keys` in the same module | Branches for what one provider writes differently |
+| The `sources` of `component_names` in `src/ardoq_sync/masking/classification.json` | How each source's names are masked. An absent source takes the default, which masks, but `tests/test_masking_classification.py` fails for a source of the type registry that is not listed, so that the default is a decision (step 5) |
 | `PUBLIC_WORDS` in `src/ardoq_sync/masking/names.py` | Words any text may hold, not sources |
 | `WORKSPACE_CLOUDS` in `src/ardoq_sync/utils/databricks_auth.py` | The clouds a Databricks workspace runs on, by its host name |
 | `SEEDED_SOURCE_IDS` in `src/ardoq_sync/api/service/data.py` | The sample sources the API serves without a warehouse |
@@ -440,45 +516,51 @@ workspace keeps by hand is left alone (`tests/test_default_registries.py`).
 
 ## The sources today
 
+This table is written from `SOURCES` by `python -m ardoq_sync.doc_tables`.
 `-` marks a source that rides with another source's connector: it has no API
-entry and no flag of its own. The last column says whether the canonical model
-keeps tables for it.
+entry and no flag of its own. "Canonical tables" says whether the canonical
+model keeps tables for the source, and "Push stage" when its tree is pushed
+(see "Adding a step").
 
-| Source | API id | Flag | Workspace | Canonical tables | Provider | Traits |
-| --- | --- | --- | --- | --- | --- | --- |
-| `Azure` | `azure` | `connector.azure.enabled` | `azure` | yes | `azure` | cloud, runtime, cmdb_named, machine_discovery |
-| `AWS` | `aws` | `connector.aws.enabled` | `aws` | yes | `aws` | cloud, runtime, cmdb_named, machine_discovery |
-| `GCP` | `gcp` | `connector.gcp.enabled` | `gcp` | yes | `gcp` | cloud, runtime, cmdb_named, machine_discovery |
-| `OCI` | `oci` | `connector.oci.enabled` | `oci` | yes | `oci` | cloud, runtime, cmdb_named, machine_discovery |
-| `VMware` | `vmware` | `connector.vmware.enabled` | `vmware` | yes | `vmware` | runtime, cmdb_named, machine_discovery |
-| `GitHub` | `github` | `connector.github.enabled` | `github` | yes | - | - |
-| `Entrio` | `entrio` | `connector.entrio.enabled` | `default` | yes | - | - |
-| `Collibra` | `collibra` | `connector.collibra.enabled` | `collibra` | yes | - | - |
-| `IriusRisk` | `iriusrisk` | `connector.iriusrisk.enabled` | `iriusrisk` | yes | - | - |
-| `IriusRiskLibrary` | - | - | `iriusrisk` | yes | - | - |
-| `Ansible` | `ansible` | `connector.ansible.enabled` | `ansible` | yes | `ansible` | cmdb_named, machine_discovery |
-| `IBM_ACE` | `ibm_ace` | `connector.ibm_ace.enabled` | `ace` | yes | - | - |
-| `IBM_B2BI` | `ibm_b2bi` | `connector.b2bi.enabled` | `b2bi` | yes | - | - |
-| `ServiceNow` | `servicenow` | `connector.servicenow.enabled` | `servicenow` | yes | - | - |
-| `Lucidchart` | `lucidchart` | `connector.lucidchart.enabled` | `lucidchart` | yes | - | drawing |
-| `Databricks` | `databricks` | `connector.databricks.enabled` | `databricks` | yes | - | - |
-| `Kubernetes` | `kubernetes` | `connector.kubernetes.enabled` | `kubernetes` | yes | - | - |
-| `ProductReference` | `product_reference` | `connector.product_reference.enabled` | `product_reference` | no | - | - |
-| `ArchitectureScorecard` | `architecture_scorecard` | `connector.architecture_scorecard.enabled` | `architecture_scorecard` | no | - | - |
-| `TerraformCloud` | `terraform_cloud` | `connector.terraform_cloud.enabled` | `terraform_cloud` | yes | - | - |
-| `EntraID` | `entra_id` | `connector.entra_id.enabled` | `identity` | yes | - | - |
-| `AwsIam` | `aws_iam` | `connector.aws_iam.enabled` | `identity` | yes | - | - |
-| `GCPIdentity` | `gcp_identity` | `connector.gcp_identity.enabled` | `identity` | yes | - | - |
-| `OCIIdentity` | `oci_identity` | `connector.oci_identity.enabled` | `identity` | yes | - | - |
-| `Jira` | `jira` | `connector.jira.enabled` | `jira` | yes | - | work |
-| `ArchitectureAsCode` | `architecture_as_code` | `connector.architecture_as_code.enabled` | `architecture` | yes | - | - |
+<!-- generated:sources by python -m ardoq_sync.doc_tables -->
+| Source | API id | Flag | Workspace | Canonical tables | Provider | Traits | Push stage |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `Azure` | `azure` | `connector.azure.enabled` | `azure` | yes | `azure` | cloud, runtime, cmdb_named, machine_discovery | estate |
+| `AWS` | `aws` | `connector.aws.enabled` | `aws` | yes | `aws` | cloud, runtime, cmdb_named, machine_discovery | estate |
+| `GCP` | `gcp` | `connector.gcp.enabled` | `gcp` | yes | `gcp` | cloud, runtime, cmdb_named, machine_discovery | estate |
+| `OCI` | `oci` | `connector.oci.enabled` | `oci` | yes | `oci` | cloud, runtime, cmdb_named, machine_discovery | estate |
+| `VMware` | `vmware` | `connector.vmware.enabled` | `vmware` | yes | `vmware` | runtime, cmdb_named, machine_discovery | estate |
+| `GitHub` | `github` | `connector.github.enabled` | `github` | yes | - | - | estate |
+| `Entrio` | `entrio` | `connector.entrio.enabled` | `default` | yes | - | - | estate |
+| `Collibra` | `collibra` | `connector.collibra.enabled` | `collibra` | yes | - | - | estate |
+| `IriusRisk` | `iriusrisk` | `connector.iriusrisk.enabled` | `iriusrisk` | yes | - | - | estate |
+| `IriusRiskLibrary` | - | - | `iriusrisk` | yes | - | - | estate |
+| `Ansible` | `ansible` | `connector.ansible.enabled` | `ansible` | yes | `ansible` | cmdb_named, machine_discovery | estate |
+| `IBM_ACE` | `ibm_ace` | `connector.ibm_ace.enabled` | `ace` | yes | - | - | estate |
+| `IBM_B2BI` | `ibm_b2bi` | `connector.b2bi.enabled` | `b2bi` | yes | - | - | estate |
+| `ServiceNow` | `servicenow` | `connector.servicenow.enabled` | `servicenow` | yes | - | - | cmdb |
+| `Lucidchart` | `lucidchart` | `connector.lucidchart.enabled` | `lucidchart` | yes | - | drawing | designs |
+| `Databricks` | `databricks` | `connector.databricks.enabled` | `databricks` | yes | - | - | estate |
+| `Kubernetes` | `kubernetes` | `connector.kubernetes.enabled` | `kubernetes` | yes | - | - | after_estate |
+| `ProductReference` | `product_reference` | `connector.product_reference.enabled` | `product_reference` | no | - | - | products |
+| `ArchitectureScorecard` | `architecture_scorecard` | `connector.architecture_scorecard.enabled` | `architecture_scorecard` | no | - | - | scorecards |
+| `TerraformCloud` | `terraform_cloud` | `connector.terraform_cloud.enabled` | `terraform_cloud` | yes | - | - | code |
+| `EntraID` | `entra_id` | `connector.entra_id.enabled` | `identity` | yes | - | - | estate |
+| `AwsIam` | `aws_iam` | `connector.aws_iam.enabled` | `identity` | yes | - | - | after_estate |
+| `GCPIdentity` | `gcp_identity` | `connector.gcp_identity.enabled` | `identity` | yes | - | - | after_estate |
+| `OCIIdentity` | `oci_identity` | `connector.oci_identity.enabled` | `identity` | yes | - | - | after_estate |
+| `Jira` | `jira` | `connector.jira.enabled` | `jira` | yes | - | work | estate |
+| `ArchitectureAsCode` | `architecture_as_code` | `connector.architecture_as_code.enabled` | `architecture` | yes | - | - | architecture |
+<!-- /generated:sources -->
 
 ## The workspaces today
 
-A workspace that falls back sends its sources to the default workspace while
+This table is written from `WORKSPACES` by the same command. A workspace that
+falls back sends its sources to the default workspace while
 its own setting is empty; the others have no workspace until theirs is set.
 Threat intelligence is added to the trees of the workspaces marked for it.
 
+<!-- generated:workspaces by python -m ardoq_sync.doc_tables -->
 | Workspace | Setting | Name in Ardoq | Falls back to default | Threat intelligence |
 | --- | --- | --- | --- | --- |
 | `default` | `ARDOQ_WORKSPACE_ID` | Application Portfolio | no | no |
@@ -503,3 +585,4 @@ Threat intelligence is added to the trees of the workspaces marked for it.
 | `identity` | `IDENTITY_ARDOQ_WORKSPACE_ID` | Identity and Access | no | no |
 | `product_reference` | `PRODUCT_REFERENCE_ARDOQ_WORKSPACE_ID` | Product Reference Architectures | no | no |
 | `architecture_scorecard` | `ARCHITECTURE_SCORECARD_ARDOQ_WORKSPACE_ID` | Architecture Scorecards | no | no |
+<!-- /generated:workspaces -->

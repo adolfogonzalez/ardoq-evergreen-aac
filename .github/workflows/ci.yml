@@ -163,6 +163,10 @@ jobs:
           python -m ardoq_sync.architecture.diagrams --design-kit \
             --out examples/lucid-design-kit --check
 
+      # The tables of the guides that restate the code are written from it.
+      - name: Generated tables match the code
+        run: python -m ardoq_sync.doc_tables --check
+
       # Exercises the offline exposure gate on every Python version with a fictional snapshot.
       - name: Threat-intel exposure check (example snapshot)
         shell: bash

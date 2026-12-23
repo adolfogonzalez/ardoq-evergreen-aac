@@ -6,8 +6,9 @@ source's description, a row of the feature manifest, a catalogue of fields)
 does not load the flag client and its libraries with it. The client that reads
 the flags is ``ardoq_sync.utils.feature_flags``.
 
-A flag is off unless the flag service says otherwise; the ones that are on by
-default say so where they are read.
+A flag is off unless the flag service says otherwise. The few that are on
+unless it says otherwise are ``ON_UNLESS_SET`` at the foot of this module, and
+each says so again where it is read.
 """
 
 FF_CONNECTOR_ENTRIO = "connector.entrio.enabled"
@@ -154,3 +155,18 @@ FF_FEATURE_CANONICAL_DATA_MODEL = "feature.canonical_data_model.enabled"
 # Checks every Ardoq environment against the use-case blueprint after a sync's
 # pushes and signs the result (ADR 0031). Off by default: it adds read requests.
 FF_FEATURE_ARDOQ_READINESS_AUDIT = "feature.ardoq_readiness_audit.enabled"
+
+# On while the flag service does not hold the flag (ADR 0044): each stays only
+# while turning it off still protects something. Every other flag is off. The
+# default a read site passes is held to this set by the flags' own test, and
+# the flag table of the configuration guide is written from it.
+ON_UNLESS_SET = frozenset(
+    {
+        FF_CONNECTOR_AZURE,
+        FF_CONNECTOR_ENTRIO,
+        FF_FEATURE_CLEANSING,
+        FF_FEATURE_MODEL_ALIGNER,
+        FF_FEATURE_ALIGNER_ORPHAN_DELETION,
+        FF_FEATURE_CLEAR_UNSOURCED_FIELDS,
+    }
+)

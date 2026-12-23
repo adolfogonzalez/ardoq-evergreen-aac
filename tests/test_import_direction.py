@@ -73,6 +73,7 @@ LAYERS: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
             "security_findings.catalog",
             "default_registries",
             "feature_manifest",
+            "doc_tables",
         ),
     ),
     (

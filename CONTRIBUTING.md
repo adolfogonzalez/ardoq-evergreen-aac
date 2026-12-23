@@ -28,6 +28,7 @@ ruff format --check src tests scripts   # formatting; run `ruff format` to apply
 mypy                         # strict for src/ardoq_sync and scripts, check_untyped_defs for tests
 pyright                      # Pylance's engine, strict across src, tests and scripts
 pytest --cov=ardoq_sync      # fails below the coverage floor in pyproject.toml
+python -m ardoq_sync.doc_tables --check   # the generated tables say what the code says
 pre-commit run --all-files   # ruff lint and format, mypy and pyright, file hygiene
 ```
 

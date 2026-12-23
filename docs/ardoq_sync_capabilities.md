@@ -48,6 +48,7 @@ For why the platform is built this way, read the
 | `python -m ardoq_sync.architecture.pr_policy` | `src/ardoq_sync/architecture/pr_policy.py` | The pull-request gate; changed paths on stdin |
 | `python -m ardoq_sync.architecture.diagrams <path> --out <dir>` | `src/ardoq_sync/architecture/diagrams.py` | Generates C4 diagrams; `--check` compares only |
 | `python -m ardoq_sync.architecture.diagrams [<path>] --products --inventory <dir> --out <dir>` | `src/ardoq_sync/architecture/product_diagrams.py` | C4 diagrams of the discovered technology products; `--check` compares only |
+| `python -m ardoq_sync.doc_tables [<page> ...]` | `src/ardoq_sync/doc_tables.py` | Rewrites the tables of the guides that restate the code (flags, sources, workspaces, the names of the sources); `--check` compares only and exits 1 with the difference |
 | `python -m ardoq_sync.architecture.drift <path> --inventory <dir>` | `src/ardoq_sync/architecture/drift.py` | Drift against saved cloud inventory, without APIM |
 | `python -m ardoq_sync.intel.exposure_check <path> --snapshot <file>` | `src/ardoq_sync/intel/exposure_check.py` | Exposure check against a threat-intel evidence file |
 | `python scripts/bootstrap_platform.py` | `scripts/bootstrap_platform.py` | Generates a new environment's configuration |

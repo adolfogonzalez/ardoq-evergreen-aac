@@ -1,5 +1,4 @@
 import ast
-import re
 import unittest
 from pathlib import Path
 from typing import Any, List
@@ -11,7 +10,6 @@ from ardoq_sync.utils.exceptions import ConfigurationError
 
 SDK_KEY = "sdk-test-key"  # noqa: S105 - dummy value, not a credential
 REPO_ROOT = Path(__file__).resolve().parent.parent
-CONFIG_DOC = REPO_ROOT / "docs" / "ardoq_sync_config_management.md"
 
 
 FLAG_KEYS = frozenset(
@@ -251,12 +249,11 @@ class TestFlagKeys(unittest.TestCase):
             "feature.servicenow_ai_control_tower.enabled",
         )
         self.assertEqual(fk.FF_FEATURE_AWS_AI_DISCOVERY, "feature.aws_ai_discovery.enabled")
-        documented = CONFIG_DOC.read_text(encoding="utf-8")
         for key in (
             fk.FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER,
             fk.FF_FEATURE_AWS_AI_DISCOVERY,
         ):
-            self.assertIn(f"| `{key}` | Off |", documented)
+            self.assertNotIn(key, fk.ON_UNLESS_SET)
 
     def test_the_three_servicenow_products_are_off_unless_set(self):
         # ADR 0032: each product is licensed apart, and a table the instance lacks
@@ -266,10 +263,9 @@ class TestFlagKeys(unittest.TestCase):
             fk.FF_FEATURE_SERVICENOW_SAM: "feature.servicenow_sam.enabled",
             fk.FF_FEATURE_SERVICENOW_VR: "feature.servicenow_vr.enabled",
         }
-        documented = CONFIG_DOC.read_text(encoding="utf-8")
         for key, expected in keys.items():
             self.assertEqual(key, expected)
-            self.assertIn(f"| `{key}` | Off |", documented)
+            self.assertNotIn(key, fk.ON_UNLESS_SET)
         self.assertEqual(len(set(keys)), 3)
 
     def test_rotation_attestation_is_off_unless_set(self):
@@ -278,8 +274,7 @@ class TestFlagKeys(unittest.TestCase):
             fk.FF_FEATURE_SITE_ROTATION_ATTESTATION,
             "feature.site_rotation_attestation.enabled",
         )
-        documented = CONFIG_DOC.read_text(encoding="utf-8")
-        self.assertIn(f"| `{fk.FF_FEATURE_SITE_ROTATION_ATTESTATION}` | Off |", documented)
+        self.assertNotIn(fk.FF_FEATURE_SITE_ROTATION_ATTESTATION, fk.ON_UNLESS_SET)
         keys = [
             value
             for name, value in vars(fk).items()
@@ -293,31 +288,26 @@ class TestFlagKeys(unittest.TestCase):
             fk.FF_FEATURE_GCP_RESOURCE_MANAGER_TAGS,
             "feature.gcp_resource_manager_tags.enabled",
         )
-        documented = CONFIG_DOC.read_text(encoding="utf-8")
-        self.assertIn(f"| `{fk.FF_FEATURE_GCP_RESOURCE_MANAGER_TAGS}` | Off |", documented)
+        self.assertNotIn(fk.FF_FEATURE_GCP_RESOURCE_MANAGER_TAGS, fk.ON_UNLESS_SET)
 
     def test_the_readiness_audit_is_off_unless_set(self):
         # ADR 0031: the check adds read requests to every run, so a tenant opts in.
         self.assertEqual(
             fk.FF_FEATURE_ARDOQ_READINESS_AUDIT, "feature.ardoq_readiness_audit.enabled"
         )
-        documented = CONFIG_DOC.read_text(encoding="utf-8")
-        self.assertIn(f"| `{fk.FF_FEATURE_ARDOQ_READINESS_AUDIT}` | Off |", documented)
+        self.assertNotIn(fk.FF_FEATURE_ARDOQ_READINESS_AUDIT, fk.ON_UNLESS_SET)
 
-    def test_documented_defaults_match_the_code(self):
-        documented = dict(
-            re.findall(
-                r"^\| `((?:connector|feature)\.[a-z0-9_]+\.enabled)` \| (On|Off) \|",
-                CONFIG_DOC.read_text(encoding="utf-8"),
-                re.MULTILINE,
-            )
-        )
+    def test_every_read_passes_the_default_the_keys_declare(self):
+        # The flag table of the configuration guide is written from
+        # ``ON_UNLESS_SET`` (``ardoq_sync.doc_tables``), so the set has to be
+        # what each read site passes.
         keys = {
             name: value
             for name, value in vars(fk).items()
             if name.startswith(("FF_CONNECTOR_", "FF_FEATURE_"))
         }
-        self.assertEqual(sorted(documented), sorted(keys.values()))
+        self.assertLessEqual(fk.ON_UNLESS_SET, set(keys.values()))
+        read_on: set[str] = set()
         # Flags read through a variable (the link flags) are passed default=False.
         for path in sorted((REPO_ROOT / "src" / "ardoq_sync").rglob("*.py")):
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -330,10 +320,13 @@ class TestFlagKeys(unittest.TestCase):
                 ):
                     continue
                 default = next((k.value for k in node.keywords if k.arg == "default"), None)
+                key = keys[node.args[0].id]
                 with self.subTest(flag=node.args[0].id, file=path.name):
                     assert isinstance(default, ast.Constant)
-                    expected = "On" if default.value else "Off"
-                    self.assertEqual(documented[keys[node.args[0].id]], expected)
+                    self.assertIs(default.value, key in fk.ON_UNLESS_SET)
+                    if default.value:
+                        read_on.add(key)
+        self.assertEqual(read_on, set(fk.ON_UNLESS_SET))
 
     def test_only_these_flags_are_on_unless_set(self):
         # ADR 0044: a flag that is on by default stays only while turning it off
@@ -346,12 +339,7 @@ class TestFlagKeys(unittest.TestCase):
             fk.FF_FEATURE_ALIGNER_ORPHAN_DELETION,  # stops deletes in Ardoq
             fk.FF_FEATURE_CLEAR_UNSOURCED_FIELDS,  # stops fields being emptied in Ardoq
         }
-        documented = re.findall(
-            r"^\| `((?:connector|feature)\.[a-z0-9_]+\.enabled)` \| On \|",
-            CONFIG_DOC.read_text(encoding="utf-8"),
-            re.MULTILINE,
-        )
-        self.assertEqual(sorted(documented), sorted(kept_on))
+        self.assertEqual(fk.ON_UNLESS_SET, kept_on)
 
     def test_a_retired_flag_is_read_nowhere(self):
         retired = ("feature.model_tree.enabled", "feature.multi_url_sync.enabled")

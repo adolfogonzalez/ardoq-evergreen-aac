@@ -39,3 +39,11 @@ repos:
         language: system
         types: [python]
         pass_filenames: false
+      # The tables of the guides that restate the code; `python -m
+      # ardoq_sync.doc_tables` rewrites them.
+      - id: doc-tables
+        name: generated tables match the code
+        entry: python -m ardoq_sync.doc_tables --check
+        language: system
+        files: ^(README\.md|docs/|src/ardoq_sync/)
+        pass_filenames: false

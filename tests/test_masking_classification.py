@@ -209,7 +209,8 @@ class CompletenessTest(unittest.TestCase):
         self.assertEqual(
             sorted(value for value in words if not is_placeholder(value)),
             [],
-            "add each to PLACEHOLDERS in src/ardoq_sync/masking/names.py",
+            "add each to PLACEHOLDERS in src/ardoq_sync/masking/names.py if a source "
+            "writes it for a missing value; if none does, give the constant another name",
         )
         self.assertEqual({value.lower() for value in words}, set(PLACEHOLDER_WORDS))
         self.assertLessEqual(_STATEMENTS, set(found))
