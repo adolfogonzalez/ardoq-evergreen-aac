@@ -26,11 +26,11 @@ from ardoq_sync.connectors.servicenow_records import (
     currency_of,
     date_of,
     derived_cost_row,
-    display_of,
     fields_of,
     first_display,
     read_layer,
     record_fields,
+    record_names,
     value_of,
     whole_number_of,
 )
@@ -197,7 +197,7 @@ def _entitlements(
         inventory.records.append(
             {
                 "id": sys_id,
-                "name": display_of(row, "display_name") or fields["entitlement_id"],
+                **record_names(row, ("display_name",), fields["entitlement_id"]),
                 "kind": ENTITLEMENTS,
                 "type": SOFTWARE_ENTITLEMENT_TYPE,
                 "fields": fields,

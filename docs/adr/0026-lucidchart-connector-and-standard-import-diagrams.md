@@ -227,3 +227,10 @@ of `src/ardoq_sync/connectors/contract.py`, which the connector states with
 reads from `read_report()`. Nothing else of the note changed; what may be
 removed once no deployment renames is that field, `name_cut_inside_a_word`
 and the rename.
+
+## Note, 2026-12-22: the rename serves other sources
+
+ADR 0068 uses the same rename for ServiceNow record names, through the same
+`former_names` field. `src/ardoq_sync/sync/cut_name_rename.py` is unchanged
+and names no source in its code. It can be removed only once no source
+states a former name.

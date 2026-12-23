@@ -190,3 +190,10 @@ Use the helpers of `src/ardoq_sync/utils/text.py`. Do not slice.
   already do; plain text does not.
 - **A flag.** The correction ADR 0065 made had none. Showing part of a mail
   address in DEV is not a behaviour anyone would choose.
+
+## Note, 2026-12-22: ServiceNow names
+
+ADR 0068 cuts a ServiceNow record's name between words and renames its
+component in place. Item 7 above and "Left as it is" still hold for every
+other name. `value_of` and `display_of` are unchanged; a record is named
+through `record_names` of `src/ardoq_sync/connectors/servicenow_records.py`.

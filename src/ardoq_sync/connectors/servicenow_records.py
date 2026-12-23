@@ -252,6 +252,89 @@ def first_prose(record: Mapping[str, Any], names: Iterable[str], limit: int) -> 
     return next((value for name in names if (value := prose_of(record, name, limit))), None)
 
 
+# The columns a product, a model and an asset are named by, in this order.
+PRODUCT_NAME_COLUMNS = ("display_name", "name")
+# On a record until its read ends: the name a release that cut inside a word
+# gave it, where it differs from its name now. The connector takes it off and
+# states it, so the component is renamed in place (ADR 0068).
+FORMER_NAME_KEY = "name_before_word_cuts"
+
+
+def name_cut_inside_a_word(
+    record: Mapping[str, Any], columns: Iterable[str], limit: int = MAX_FIELD_LENGTH
+) -> Optional[str]:
+    """The name releases before ADR 0068 read from ``columns``: the first that
+    holds a text, cut at ``limit`` characters whatever stood there. Only to
+    find the component such a release pushed and rename it in place; nothing
+    is written with it."""
+    text = first_display(record, columns)
+    return text[:limit] if text else None
+
+
+def record_names(
+    record: Mapping[str, Any],
+    columns: Sequence[str],
+    fallback: Optional[str],
+    limit: int = MAX_FIELD_LENGTH,
+) -> Dict[str, Optional[str]]:
+    """What a record is called, as the ``name`` of its record: the first of
+    ``columns`` that holds a name, cut between two words to ``limit``
+    characters (ADR 0068). A column whose one word is longer names nothing,
+    as an empty one, so the next is read and then ``fallback``, the
+    identifier a record without a name always took. With it, under
+    ``FORMER_NAME_KEY``, the name an earlier release gave where that differs."""
+    name = first_prose(record, columns, limit) or fallback
+    former = name_cut_inside_a_word(record, columns, limit) or fallback
+    return {"name": name} if former == name else {"name": name, FORMER_NAME_KEY: former}
+
+
+def shown_names(
+    product: Optional[Mapping[str, Any]], row: Mapping[str, Any], columns: Sequence[str]
+) -> Dict[str, Optional[str]]:
+    """What a row's product is shown as, under ``name``: the name of its
+    record, else what the row displays for it, cut between two words; and
+    under ``former`` the same as releases before ADR 0068 cut it."""
+    if product is None:
+        return {
+            "name": first_prose(row, columns, MAX_FIELD_LENGTH),
+            "former": first_display(row, columns),
+        }
+    name = str(product["name"])
+    return {"name": name, "former": str(product.get(FORMER_NAME_KEY) or name)}
+
+
+def bounded_names(shown: str, former: str, fallback: str, limit: int) -> Dict[str, str]:
+    """The ``name`` of a record named by ``shown``: its whole words within
+    ``limit`` characters, else ``fallback``, an identifier, cut to them
+    (ADR 0068). With it, under ``FORMER_NAME_KEY``, what an earlier release
+    made of ``former`` where that differs."""
+    name = words_within(shown, limit) or fallback[:limit]
+    before = (former or fallback)[:limit]
+    return {"name": name} if before == name else {"name": name, FORMER_NAME_KEY: before}
+
+
+def whole_words_of(former: str) -> str:
+    """A text as displayed, without the word a cut at the bound of a field
+    may have ended in: a text as long as that bound may have been longer, and
+    the start of a longer word is not that word. An operator's keyword is
+    looked for here as well as in the name, so that one inside a word the name
+    leaves out is found as it was."""
+    if len(former) < MAX_FIELD_LENGTH:
+        return former
+    return re.sub(r"[A-Za-z0-9]+\Z", "", former)
+
+
+def take_former_names(records: Iterable[Dict[str, Any]]) -> Dict[str, str]:
+    """By record ID, the former name each of ``records`` carries, taken off
+    it: a record is handed on without one."""
+    taken: Dict[str, str] = {}
+    for record in records:
+        former, record_id = record.pop(FORMER_NAME_KEY, None), record.get("id")
+        if isinstance(former, str) and former and isinstance(record_id, str) and record_id:
+            taken[record_id] = former
+    return taken
+
+
 def own_key(
     record: Mapping[str, Any], fields: Sequence[str], pattern: "re.Pattern[str]"
 ) -> Optional[str]:
@@ -445,7 +528,8 @@ def tech_product_fields(record: Mapping[str, Any], tags: Sequence[str] = ()) -> 
     own = own_key(record, TRMP_KEY_FIELDS, TRMP_PATTERN)
     _stamp(fields, record, tags, own, DOG_TAG_TRMP_FIELD)
     # The product's own fields: technology classification leaves a field it has.
-    fields["technology_product"] = first_display(record, ("display_name", "name")) or ""
+    # The name the product's record takes, cut as it is (ADR 0068).
+    fields["technology_product"] = first_prose(record, PRODUCT_NAME_COLUMNS, MAX_FIELD_LENGTH) or ""
     fields["technology_product_id"] = own or str(fields.get("sys_id") or "")
     fields["technology_vendor"] = fields.get("vendor", "")
     fields["technology_category"] = fields.get("tbm_tower", "")

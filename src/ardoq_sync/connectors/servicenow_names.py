@@ -15,6 +15,7 @@ from importlib import resources
 from typing import Any, Dict, FrozenSet, List, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
 
 from ardoq_sync.connectors.servicenow_records import (
+    FORMER_NAME_KEY,
     PRODUCTS,
     TableReader,
     display_of,
@@ -248,12 +249,17 @@ def app_name_fields(record: Mapping[str, Any]) -> Dict[str, str]:
     return {name: value for name, value in fields.items() if value}
 
 
-def product_name_fields(fields: Mapping[str, Any]) -> Dict[str, str]:
-    """A technology product's names, from the node fields it already has."""
+def product_name_fields(
+    fields: Mapping[str, Any], former_name: Optional[str] = None
+) -> Dict[str, str]:
+    """A technology product's names, from the node fields it already has.
+    ``former_name`` is the product's name as it was cut before ADR 0068,
+    where that differs: the names sent to be cleansed are found again by
+    their text, so the product's is the text it always was."""
     named = {
         NAME_KIND: KIND_PRODUCT,
         SOURCE_VENDOR: str(fields.get("vendor") or ""),
-        SOURCE_PRODUCT: str(fields.get("technology_product") or ""),
+        SOURCE_PRODUCT: str(former_name or fields.get("technology_product") or ""),
         SOURCE_VERSION: str(fields.get("version") or ""),
     }
     return {name: value for name, value in named.items() if value}
@@ -266,7 +272,10 @@ def name_products(records: Sequence[Dict[str, Any]]) -> None:
         if record.get("kind") == PRODUCTS:
             fields = fields_of(record)
             if NAME_KIND not in fields:
-                fields.update(product_name_fields(fields))
+                former: object = record.get(FORMER_NAME_KEY)
+                fields.update(
+                    product_name_fields(fields, former if isinstance(former, str) else None)
+                )
 
 
 class _Title:

@@ -1351,18 +1351,17 @@ def compliance_status(unlicensed: int, true_up: Optional[Decimal], over: Optiona
 ```python
 # --- IN FILE: src/ardoq_sync/connectors/servicenow_sam.py :: _is_shadow_ai ---
 def _is_shadow_ai(
-    name: str, ref: str, keywords: Sequence[str], ai_identities: Optional[AbstractSet[str]]
+    name: str, ref: str, keywords: Sequence[str], known: Optional[AbstractSet[str]], more: str = ""
 ) -> bool:
-    """Whether a subscribed product is an AI product by an operator's keyword that
-    no AI Control Tower record read this run names."""
-    if ai_identities is None or not keywords:
+    """Whether a subscribed product is an AI product by an operator's keyword, a whole
+    word of its name or of ``more`` displayed for it, that no AI Control Tower record names."""
+    if known is None or not keywords:
         return False
     lowered = name.lower()
-    if lowered in ai_identities or ref in ai_identities:
+    if lowered in known or ref in known:
         return False
-    return any(
-        re.search(rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])", lowered) for word in keywords
-    )
+    text = f"{lowered}\n{more.lower()}"
+    return any(re.search(rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])", text) for word in keywords)
 ```
 
 Each active vulnerable item is judged against its deferral or its remediation

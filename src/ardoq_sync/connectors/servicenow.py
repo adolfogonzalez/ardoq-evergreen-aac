@@ -64,10 +64,12 @@ from ardoq_sync.connectors.servicenow_records import (
     CIS,
     CMDB_FIRST_CI_FIELDS,
     FINOPS_FIELDS,
+    FORMER_NAME_KEY,
     KEY_VALUE_FIELDS,
     PLACEMENT_APP_FIELDS,
     PLACEMENT_CI_FIELDS,
     PLACEMENT_RELATIONSHIP_TYPES,
+    PRODUCT_NAME_COLUMNS,
     PRODUCTS,
     RELATIONSHIP_FIELDS,
     TECH_PRODUCT_FIELDS,
@@ -76,14 +78,15 @@ from ardoq_sync.connectors.servicenow_records import (
     ci_fields,
     ci_resource_type,
     cmdb_first_fields,
-    display_of,
     finops_rollup,
     finops_row,
     is_derived_cost,
     key_value_tags,
     names_missing_table,
     product_technologies,
+    record_names,
     relationship,
+    take_former_names,
     tech_product_fields,
     value_of,
 )
@@ -428,6 +431,8 @@ class ServiceNowConnector(PlacementReads):
         service or CI, each with its node fields. Relationships and cost rows are
         kept on the connector, not returned: they are not catalogue items."""
         self._authenticate()
+        # Each read says its own former names; one that fails says none.
+        self._state(former_names={})
         keys = ",".join(sorted(DOG_TAG_SOURCE_KEYS))
         tags = key_value_tags(
             self.read_table(self.tables.key_values, KEY_VALUE_FIELDS, f"keyIN{keys}")
@@ -458,11 +463,12 @@ class ServiceNowConnector(PlacementReads):
             records.append(self._record(APPS, row, fields))
         for row in self.read_table(self.tables.tech_products, (*TECH_PRODUCT_FIELDS, *dedicated)):
             fields = tech_product_fields(row, self._tags(row, tags))
+            record = self._record(PRODUCTS, row, fields)
             if names:
-                fields.update(product_name_fields(fields))
+                fields.update(product_name_fields(fields, record.get(FORMER_NAME_KEY)))
             if written is not None:
                 fields.update(written_fields(row, written, self.tables.tech_products))
-            records.append(self._record(PRODUCTS, row, fields))
+            records.append(record)
         # None unless AI Control Tower is read: off, no request differs.
         inventory = AiInventory() if self._reads_ai_control_tower() else None
         if inventory is not None:
@@ -517,6 +523,10 @@ class ServiceNowConnector(PlacementReads):
             ),
             *(derived or []),
         ]
+        # The names an earlier release cut inside a word, by node: the run
+        # renames such a component in place (``sync/cut_name_rename.py``).
+        former = take_former_names(records)
+        self._state(former_names={record_node_id(key): name for key, name in former.items()})
         self._log.info("Fetched %d ServiceNow records.", len(records))
         return records
 
@@ -625,13 +635,13 @@ class ServiceNowConnector(PlacementReads):
     @staticmethod
     def _record(kind: str, row: Mapping[str, Any], fields: Dict[str, Any]) -> Dict[str, Any]:
         sys_id = value_of(row, "sys_id")
-        name = display_of(row, "display_name") if kind == PRODUCTS else None
+        columns = PRODUCT_NAME_COLUMNS if kind == PRODUCTS else ("name",)
         resource_type = {APPS: BUSINESS_APPLICATION_TYPE, PRODUCTS: TECHNOLOGY_PRODUCT_TYPE}.get(
             kind, ""
         )
         return {
             "id": sys_id,
-            "name": name or display_of(row, "name") or sys_id,
+            **record_names(row, columns, sys_id),
             "kind": kind,
             "type": resource_type,
             "fields": fields,

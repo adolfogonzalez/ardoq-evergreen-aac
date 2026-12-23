@@ -26,27 +26,31 @@ from ardoq_sync.connectors.servicenow_records import (
     LIFECYCLE_DATE_FIELDS,
     LIFECYCLE_MODEL_FIELDS,
     MODEL_LIFECYCLE_FIELDS,
+    PRODUCT_NAME_COLUMNS,
     PRODUCTS,
     TECH_PRODUCT_FIELDS,
     TableReader,
+    bounded_names,
     date_of,
-    display_of,
     fields_of,
-    first_display,
     first_value,
     iso_date,
     lifecycle_dates,
     product_technologies,
     read_layer,
     record_fields,
+    record_names,
+    shown_names,
     stream_layer,
     take_earlier,
     tech_product_fields,
     value_of,
+    whole_words_of,
 )
 from ardoq_sync.csdm import SAAS_SUBSCRIPTION_TYPE, TECHNOLOGY_PRODUCT_TYPE
 from ardoq_sync.setting_parsers import ServiceNowTables
 from ardoq_sync.utils.dog_tag import DOG_TAG_TRMP_FIELD
+from ardoq_sync.utils.text import words_within
 
 logger = logging.getLogger(__name__)
 
@@ -125,7 +129,7 @@ class Products:
             held.update({n: d for n, d in stored.items() if iso_date(held.get(n)) is None})
         record = known or {
             "id": sys_id,
-            "name": display_of(row, "display_name") or display_of(row, "name") or sys_id,
+            **record_names(row, PRODUCT_NAME_COLUMNS, sys_id),
             "kind": PRODUCTS,
             "type": TECHNOLOGY_PRODUCT_TYPE,
             "fields": fields,
@@ -271,7 +275,8 @@ def _installs(
             key = (technology["name"], technology.get("version", ""))
             installed.technologies[key] = technology
             _keep_first(installed.technologies, MAX_TECHNOLOGIES)
-        name = str(product.get("name") or "").replace(";", ",")[:MAX_TEXT_LENGTH]
+        # Whole words of the product's name; one too long a word is left out.
+        name = words_within(str(product.get("name") or "").replace(";", ","), MAX_TEXT_LENGTH)
         if name and _is_past(held, today):
             installed.unsupported[name] = None
             _keep_first(installed.unsupported, MAX_EOL_SOFTWARE)
@@ -299,18 +304,17 @@ def ai_identities(records: Sequence[Mapping[str, Any]], links: Sequence[Link]) -
 
 
 def _is_shadow_ai(
-    name: str, ref: str, keywords: Sequence[str], ai_identities: Optional[AbstractSet[str]]
+    name: str, ref: str, keywords: Sequence[str], known: Optional[AbstractSet[str]], more: str = ""
 ) -> bool:
-    """Whether a subscribed product is an AI product by an operator's keyword that
-    no AI Control Tower record read this run names."""
-    if ai_identities is None or not keywords:
+    """Whether a subscribed product is an AI product by an operator's keyword, a whole
+    word of its name or of ``more`` displayed for it, that no AI Control Tower record names."""
+    if known is None or not keywords:
         return False
     lowered = name.lower()
-    if lowered in ai_identities or ref in ai_identities:
+    if lowered in known or ref in known:
         return False
-    return any(
-        re.search(rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])", lowered) for word in keywords
-    )
+    text = f"{lowered}\n{more.lower()}"
+    return any(re.search(rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])", text) for word in keywords)
 
 
 def _subscriptions(
@@ -329,23 +333,24 @@ def _subscriptions(
         if not ref:
             continue
         if ref not in counted:
-            shown = str(product["name"]) if product is not None else first_display(row, names)
-            counted[ref] = {"count": 0, "product": product, "name": shown}
+            counted[ref] = {"count": 0, "product": product, **shown_names(product, row, names)}
         counted[ref]["count"] += 1
     for ref in sorted(counted):
         entry = counted[ref]
-        name = str(entry["name"] or ref)[:MAX_TEXT_LENGTH]
+        shown, former = str(entry["name"] or ""), str(entry["former"] or "")
+        named = bounded_names(shown, former, ref, MAX_TEXT_LENGTH)
         sys_id = f"{SUBSCRIPTION_ID_PREFIX}{ref}"
         fields = record_fields(
             {"sys_id": sys_id}, SAAS_SUBSCRIPTION_TYPE, (), None, DOG_TAG_TRMP_FIELD
         )
         fields["subscription_count"] = entry["count"]
-        if _is_shadow_ai(name, ref, tables.sam.ai_keywords, ai_identities):
+        keywords, displayed = tables.sam.ai_keywords, whole_words_of(former)
+        if _is_shadow_ai(shown, ref, keywords, ai_identities, displayed):
             fields["shadow_ai_candidate"] = True
         inventory.records.append(
             {
                 "id": sys_id,
-                "name": name,
+                **named,
                 "kind": SUBSCRIPTIONS,
                 "type": SAAS_SUBSCRIPTION_TYPE,
                 "fields": fields,

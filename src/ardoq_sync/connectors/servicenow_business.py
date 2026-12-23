@@ -32,6 +32,7 @@ from ardoq_sync.connectors.servicenow_records import (
     display_of,
     fields_of,
     prose_of,
+    record_names,
     value_of,
 )
 from ardoq_sync.csdm import (
@@ -200,7 +201,7 @@ def _record(
     }
     return {
         "id": sys_id,
-        "name": display_of(row, "name") or sys_id,
+        **record_names(row, ("name",), sys_id),
         "kind": kind,
         "type": resource_type,
         "fields": {name: value for name, value in fields.items() if value is not None},
@@ -261,7 +262,7 @@ def _read_capabilities(
         if record is None:
             record = {
                 "id": sys_id,
-                "name": display_of(row, "name") or sys_id,
+                **record_names(row, ("name",), sys_id),
                 "kind": CIS,
                 "type": BUSINESS_CAPABILITY_CLASS,
                 "fields": ci_fields(row, BUSINESS_CAPABILITY_CLASS),
@@ -381,7 +382,8 @@ def _read_stages(
             fields[STAGE_SEQUENCE] = sequence
         if stream in streams:
             owner = streams[str(stream)]
-            fields[STAGE_VALUE_STREAM] = str(owner["name"])[:MAX_TEXT_LENGTH]
+            # A record's name is within the bound already, cut between words.
+            fields[STAGE_VALUE_STREAM] = str(owner["name"])
             _set(fields, {STREAM_TYPE: fields_of(owner).get(STREAM_TYPE)})
             result.links.append((str(stream), sys_id, CONTAINS))
             per_stream[str(stream)] = per_stream.get(str(stream), 0) + 1

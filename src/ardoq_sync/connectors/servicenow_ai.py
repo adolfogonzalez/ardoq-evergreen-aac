@@ -20,13 +20,14 @@ from ardoq_sync.connectors.servicenow_records import (
     CIS,
     LIFECYCLE_FIELDS,
     OWNER_FIELDS,
+    PRODUCT_NAME_COLUMNS,
     TRMP_KEY_FIELDS,
-    display_of,
     first_display,
     first_prose,
     first_value,
     own_key,
     record_fields,
+    record_names,
     value_of,
 )
 from ardoq_sync.csdm import (
@@ -227,7 +228,7 @@ def _record(
     sys_id = value_of(row, "sys_id")
     return {
         "id": sys_id,
-        "name": display_of(row, "display_name") or display_of(row, "name") or sys_id,
+        **record_names(row, PRODUCT_NAME_COLUMNS, sys_id),
         "kind": kind,
         "type": resource_type,
         "fields": fields,

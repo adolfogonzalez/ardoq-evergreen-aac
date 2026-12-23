@@ -1,10 +1,11 @@
-"""Keeps a Lucidchart component whose name an earlier release cut inside a word
-(ADR 0026, the note of 2026-12-22).
+"""Keeps a component whose name an earlier release cut inside a word: a
+Lucidchart shape, page or document (ADR 0026, the note of 2026-12-22) and a
+ServiceNow record (ADR 0068). Nothing here names a source: a connector states
+its former names and this module does the rest.
 
-Those releases cut a shape's text, a page's title and a document's title to a
-name of 250 characters, whatever stood there, which could leave a part of a
-host, an address or an identifier that masking finds only whole (ADR 0061).
-The connector now cuts between two words. The tree is upserted by
+Those releases cut a name at its limit, whatever stood there, which could
+leave a part of a host, an address or an identifier that masking finds only
+whole (ADR 0061). The connector now cuts between two words. The tree is upserted by
 ``(rootWorkspace, name)``, so a node pushed under its new name would make a
 new component and leave the old one, its references and the fields set by
 hand on it, to age out as an orphan.
@@ -39,8 +40,9 @@ of the component, the former name is marked as ADR 0029's rename marks one
 it ages out as an orphan, after the days of grace, unless its own rename
 reaches it first.
 
-The former names come from ``connectors.lucidchart.name_cut_inside_a_word``,
-which is kept for this alone (ADR 0026 says when it goes).
+The former names come from ``connectors.lucidchart.name_cut_inside_a_word``
+and ``connectors.servicenow_records.name_cut_inside_a_word``, each kept for
+this alone (ADR 0026 and ADR 0068 say when they go).
 """
 
 import dataclasses
