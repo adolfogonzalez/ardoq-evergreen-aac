@@ -610,7 +610,10 @@ class TestIriusRiskThreatModelTree(IriusTestCase):
     def test_long_names_are_bounded(self):
         self.threats = [dict(self.THREATS[0], name="x" * 400)]
         nodes = self.tree()
-        self.assertEqual(len(nodes["iriusrisk-threats-t1"].name), MAX_NAME_LENGTH)
+        # One word too long is no name: the threat is named by its ID (ADR 0068).
+        self.assertEqual(nodes["iriusrisk-threats-t1"].name, "t1 (User Database, Badger App)")
+        self.threats = [dict(self.THREATS[0], name="x " * 200)]
+        self.assertEqual(len(self.tree()["iriusrisk-threats-t1"].name), MAX_NAME_LENGTH)
 
     def test_no_configured_projects_means_no_tree_and_no_calls(self):
         Config.IRIUSRISK_PROJECTS = []

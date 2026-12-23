@@ -294,9 +294,13 @@ class EachReaderKeepsItsOwnBoundTest(unittest.TestCase):
         # A difference's value is cut between two words (ADR 0067).
         self.assertEqual(cmdb_first._clip("v" * 40 + " " + "w" * 40), "v" * 40 + "...")
         self.assertEqual(iriusrisk.MAX_NAME_LENGTH, 250)
-        self.assertEqual(iriusrisk._bounded_name("n" * 250), "n" * 250)
-        self.assertEqual(iriusrisk._bounded_name("n" * 251), "n" * 247 + "...")
-        self.assertEqual(iriusrisk._bounded_name("threat", "web", "shop"), "threat (web, shop)")
+        # A name is cut between two words now (ADR 0068); this is the reader
+        # of what earlier releases named it.
+        self.assertEqual(iriusrisk.name_cut_inside_a_word("n" * 250), "n" * 250)
+        self.assertEqual(iriusrisk.name_cut_inside_a_word("n" * 251), "n" * 247 + "...")
+        self.assertEqual(
+            iriusrisk.name_cut_inside_a_word("threat", "web", "shop"), "threat (web, shop)"
+        )
 
     def test_a_finding_s_words_lose_escapes_and_runs_of_space(self) -> None:
         self.assertEqual(

@@ -6,7 +6,6 @@ the former names each connector states, and the three kinds of environment a
 run renames in."""
 
 import copy
-import dataclasses
 import hashlib
 import unittest
 from types import SimpleNamespace
@@ -14,9 +13,10 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 from unittest.mock import MagicMock, patch
 
 import test_security_findings as findings_tests
+from _name_cut_scenarios import RenamedInPlace
 from _testsupport import ConfigSandbox, FakeFlags
-from test_cut_name_rename import across, parts_in, renames_sent, text_held, words
-from test_masked_client import DEV, MASKING_ON, PROD, WS, Deployment
+from test_cut_name_rename import across, parts_in, words
+from test_masked_client import DEV, MASKING_ON, PROD
 from test_messaging import (
     AWS_ESTATE,
     BUS,
@@ -452,7 +452,7 @@ class TestAFindingOnARenamedResource(findings_tests.WithoutCloudSdks, AzureRead)
         self.assertEqual(former[finding.id], f"Rotate keys on {was[:MAX_RESOURCE_NAME_IN_TITLE]}")
 
 
-class TestRenamedInPlaceInEveryEnvironment(Deployment):
+class TestRenamedInPlaceInEveryEnvironment(RenamedInPlace):
     """A messaging resource pushed under a name cut inside a word is renamed
     by the next run where it stands: same ``_id``, what people added kept,
     nothing deleted, and a run after that renames nothing."""
@@ -486,106 +486,23 @@ class TestRenamedInPlaceInEveryEnvironment(Deployment):
         stamp_messaging(nodes, "AWS", RULES)
         return nodes, former_names_of(connector), "AWS"
 
-    def as_earlier(
-        self, nodes: List[ResourceNode], former: Mapping[str, str]
-    ) -> List[ResourceNode]:
-        return [dataclasses.replace(n, name=former.get(n.id, n.name)) for n in nodes]
-
-    def by_hand(self, priority: int) -> None:
-        server = self.servers[priority]
-        first, second = sorted(self.ids(priority))[:2]
-        server.references[f"r-hand-{priority}"] = {
-            "_id": f"r-hand-{priority}",
-            "rootWorkspace": WS,
-            "source": first,
-            "target": second,
-            "type": 2,
-        }
-        for component in server.components_in(WS):
-            component.setdefault("customFields", {})["Owner_Note"] = "kept by hand"
-
-    def links(self, priority: int) -> List[Tuple[str, str, str]]:
-        return sorted(
-            (str(r.get("source")), str(r.get("target")), str(r.get("type")))
-            for r in self.servers[priority].references.values()
-        )
-
-    def renamed_in_place(
-        self, cloud: str, flags: Optional[Mapping[str, bool]], *priorities: int
-    ) -> None:
-        self.deploy(*priorities)
-        nodes, former, source = self.azure() if cloud == "azure" else self.aws()
-        renamed = len(former)
-        self.assertEqual(renamed, 3)
-        marks = self.run_once(flags, self.as_earlier(nodes, former), {}, source=source)
-        before = {priority: self.ids(priority) for priority in priorities}
-        names_before = {priority: set(self.held(priority)) for priority in priorities}
-        for priority in priorities:
-            self.assertEqual(len(before[priority]), len(nodes))
-            self.by_hand(priority)
-            self.servers[priority].batch_requests.clear()
-        links = {priority: self.links(priority) for priority in priorities}
-
-        marks = self.run_once(flags, nodes, marks, days=1, source=source, former_names=dict(former))
-        self.assertEqual(marks, {})
-        after_names: Dict[int, set[str]] = {}
-        for priority in priorities:
-            server = self.servers[priority]
-            with self.subTest(environment=priority):
-                self.assertEqual(self.ids(priority), before[priority])
-                self.assertEqual(self.deletes(priority), [])
-                self.assertEqual(len(renames_sent(server)), renamed)
-                # Every reference stands between the components it stood between.
-                self.assertEqual(self.links(priority), links[priority])
-                for component in server.components_in(WS):
-                    self.assertEqual(component["customFields"]["Owner_Note"], "kept by hand")
-                after_names[priority] = set(self.held(priority))
-                self.assertEqual(len(names_before[priority] - after_names[priority]), renamed)
-                held = text_held(server.components_in(WS))
-                if priority == DEV and flags:
-                    for value in VALUES:
-                        self.assertEqual(parts_in(value, held), [])
-                else:
-                    self.assertLessEqual({n.name for n in nodes}, after_names[priority])
-            server.batch_requests.clear()
-
-        sent: Dict[int, Tuple[List[Tuple[str, str]], List[Dict[str, Any]]]] = {}
-        for day in (2, 3):
-            for priority in priorities:
-                self.servers[priority].request_log.clear()
-            marks = self.run_once(
-                flags, nodes, marks, days=day, source=source, former_names=dict(former)
-            )
-            self.assertEqual(marks, {})
-            for priority in priorities:
-                server = self.servers[priority]
-                with self.subTest(environment=priority, day=day):
-                    self.assertEqual(renames_sent(server), [])
-                    self.assertEqual(self.deletes(priority), [])
-                    self.assertEqual(self.ids(priority), before[priority])
-                    self.assertEqual(set(self.held(priority)), after_names[priority])
-                    now = (list(server.request_log), list(server.batch_requests))
-                    self.assertEqual(sent.setdefault(priority, now), now)
-                    self.assertTrue(now[0])
-                server.batch_requests.clear()
-
     def test_azure_in_a_primary_that_holds_real_names(self) -> None:
-        self.renamed_in_place("azure", None, PROD)
+        self.renamed_in_place(self.azure, None, PROD, values=VALUES)
 
     def test_azure_in_a_masked_primary(self) -> None:
-        self.renamed_in_place("azure", MASKING_ON, DEV)
+        self.renamed_in_place(self.azure, MASKING_ON, DEV, values=VALUES)
 
     def test_azure_in_a_masked_secondary_beside_its_primary(self) -> None:
-        self.renamed_in_place("azure", MASKING_ON, PROD, DEV)
+        self.renamed_in_place(self.azure, MASKING_ON, PROD, DEV, values=VALUES)
 
     def test_aws_in_a_primary_that_holds_real_names(self) -> None:
-        self.renamed_in_place("aws", None, PROD)
+        self.renamed_in_place(self.aws, None, PROD, values=VALUES)
 
     def test_aws_in_a_masked_primary(self) -> None:
-        self.renamed_in_place("aws", MASKING_ON, DEV)
+        self.renamed_in_place(self.aws, MASKING_ON, DEV, values=VALUES)
 
     def test_aws_in_a_masked_secondary_beside_its_primary(self) -> None:
-        self.renamed_in_place("aws", MASKING_ON, PROD, DEV)
+        self.renamed_in_place(self.aws, MASKING_ON, PROD, DEV, values=VALUES)
 
     def test_a_masked_environment_that_showed_a_pseudonym_now_shows_the_words(self) -> None:
         # A name kept as text is shown as a pseudonym when it is longer than

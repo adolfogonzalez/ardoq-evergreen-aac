@@ -315,3 +315,41 @@ in place.
   was never cut here.
 
 The row "A messaging resource's name" of "Still to do" is done.
+
+## Note, 2026-12-23: IriusRisk names
+
+An IriusRisk project is named by its name, a component `<name> (<project>)`,
+a threat or a countermeasure `<name> (<component>, <project>)`. A text longer
+than 250 characters was cut at 247 and ended with three dots. It now ends at
+the last space within 247 characters, still with the three dots, and the
+component is renamed in place.
+
+- **A name whose first word is too long** is made with the source's
+  identifier in place of the name (a project's reference; the ID of a
+  component, a threat or a countermeasure), with the same component and
+  project. It is what names a node the source gave no name. The three dots
+  alone would be the name of every such node.
+- **No ID changes.** Each node ID is a fixed prefix and the ID IriusRisk
+  gives.
+- **This cut was readable in a masked environment.** Every IriusRisk type is
+  read as text, and a name of 250 characters is shown as text, so the part of
+  a host name or an address before the three dots was shown as it was.
+- **A threat carries its component's and project's names uncut**, and the
+  whole text is cut once. No former name depends on another node's.
+- **The catalogue of threat models is not touched**: it holds each project's
+  name uncut, and its identity is that name.
+- **A link from an architecture element** holds the component's node and
+  finds the component by the node's name after the tree was pushed. The
+  canonical key of a threat model is made of references, not of names. The
+  match by type and name follows the name as displayed. No SQL changes.
+- **Before upgrading**, count the records whose match could change with the
+  query of "The match by name" above, reading
+  `02_silver_cleansed`.`iriusrisk_clean` in place of `servicenow_clean` and
+  `length(c.natural_name) = 250` in place of `>= 512`: a name that was cut
+  is exactly 250 characters long, three dots included. Zero means no entity
+  changes. A record of a class that is matched to nothing gives no key and
+  is not counted. The query was not run against a warehouse.
+- **The library is not named here**: its threats, weaknesses and
+  countermeasures are named by their names, uncut by the connector.
+
+The row "IriusRisk names" of "Still to do" is done.

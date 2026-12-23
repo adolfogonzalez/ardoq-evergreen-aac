@@ -17,7 +17,7 @@ from ardoq_sync.utils.security import (
     quote_path_segment,
     sanitize_for_log,
 )
-from ardoq_sync.utils.text import clipped
+from ardoq_sync.utils.text import clipped, words_within
 
 HTTP_TIMEOUT_LONG = 30
 ROOT_DEPTH = 0
@@ -87,10 +87,45 @@ class _ProjectReading(NamedTuple):
     countermeasures: List[Dict[str, Any]]
 
 
-def _bounded_name(*parts: str) -> str:
+# What ends a name that was cut, within its limit.
+_CUT_MARK = "..."
+
+
+def _qualified(name: str, *within: str) -> str:
     """Ardoq upserts match on name, so names carry their component and project."""
-    name = parts[0] if len(parts) == 1 else f"{parts[0]} ({', '.join(parts[1:])})"
-    return clipped(name, MAX_NAME_LENGTH)
+    return f"{name} ({', '.join(within)})" if within else name
+
+
+def _cut_between_words(text: str, fallback: str) -> str:
+    """``text`` whole within the limit, else its whole words and the mark of a
+    cut; ``fallback`` where its first word alone is too long."""
+    if len(text) <= MAX_NAME_LENGTH:
+        return text
+    kept = words_within(text, MAX_NAME_LENGTH - len(_CUT_MARK))
+    return kept + _CUT_MARK if kept else fallback
+
+
+def node_name(identifier: str, name: str, *within: str) -> str:
+    """What a project, a component, a threat or a countermeasure called
+    ``name`` is named, with the component and the project it is in
+    (``within``). A name longer than the limit ends between two words, never
+    inside one (ADR 0068): the name is read as text where it is masked, and a
+    host name or an address is replaced only whole. One whose first word is
+    too long is named by ``identifier`` instead, the source's own ID, as one
+    the source gave no name; an identifier too long for that is cut at the
+    limit, being no words."""
+    by_identifier = _qualified(identifier, *within)
+    return _cut_between_words(
+        _qualified(name, *within),
+        _cut_between_words(by_identifier, clipped(by_identifier, MAX_NAME_LENGTH)),
+    )
+
+
+def name_cut_inside_a_word(name: str, *within: str) -> str:
+    """What releases before ADR 0068 named the same node: cut at the limit,
+    whatever stood there. Only to find the component such a release pushed
+    and rename it in place; nothing is written with it."""
+    return clipped(_qualified(name, *within), MAX_NAME_LENGTH)
 
 
 def component_template() -> ResourceNode:
@@ -252,6 +287,7 @@ class IriusRiskConnector(SourceConnector):
         countermeasures are per-project endpoints read here.
         """
         self.last_component_index = {}
+        self._state(former_names={})
         wanted = set(self.settings.iriusrisk_projects)
         if not wanted:
             self._log.debug("IRIUSRISK_PROJECTS is empty - no threat-model tree to build.")
@@ -273,8 +309,12 @@ class IriusRiskConnector(SourceConnector):
         # are the same whichever project answered first.
         readings = self._sessions.map(self._read_project, ordered, MAX_READ_WORKERS, "iriusrisk")
         nodes: List[ResourceNode] = []
+        # By node ID, the name a release that cut inside a word gave a node
+        # whose name differs now (ADR 0068).
+        former: Dict[str, str] = {}
         for project, reading in zip(ordered, readings, strict=True):
-            nodes.extend(self._project_nodes(project, reading))
+            nodes.extend(self._project_nodes(project, reading, former))
+        self._state(former_names=former)
         self._log.info("Built IriusRisk threat-model tree: %d nodes.", len(nodes))
         # The tree stands for them now.
         self._last_projects = None
@@ -301,15 +341,25 @@ class IriusRiskConnector(SourceConnector):
         )
 
     def _project_nodes(
-        self, project: Dict[str, Any], reading: _ProjectReading
+        self, project: Dict[str, Any], reading: _ProjectReading, former: Dict[str, str]
     ) -> List[ResourceNode]:
+        """One project's nodes. ``former`` is given the former name of each
+        whose name is cut otherwise now."""
+
+        def named(node_id: str, identifier: str, name: str, *within: str) -> str:
+            shown = node_name(identifier, name, *within)
+            before = name_cut_inside_a_word(name, *within)
+            if before != shown:
+                former[node_id] = before
+            return shown
+
         project_id, project_ref = str(project["id"]), str(project["referenceId"])
         project_name = str(project.get("name") or project_ref)
         project_node_id = f"iriusrisk-project-{project_id}"
         nodes = [
             ResourceNode(
                 id=project_node_id,
-                name=_bounded_name(project_name),
+                name=named(project_node_id, project_ref, project_name),
                 depth=DEPTH_PROJECT,
                 source=self.source_name,
                 resource_type="IriusRiskProject",
@@ -323,9 +373,10 @@ class IriusRiskConnector(SourceConnector):
             if not component_id:
                 continue
             name = str(component.get("name") or component_id)
+            node_id = f"iriusrisk-component-{component_id}"
             node = ResourceNode(
-                id=f"iriusrisk-component-{component_id}",
-                name=_bounded_name(name, project_name),
+                id=node_id,
+                name=named(node_id, str(component_id), name, project_name),
                 depth=DEPTH_COMPONENT,
                 source=self.source_name,
                 parent_id=project_node_id,
@@ -354,11 +405,16 @@ class IriusRiskConnector(SourceConnector):
                     continue
                 component_node, component_name = owner
                 priority = (finding.get("priority") or EMPTY_OBJECT).get("calculated")
+                node_id = f"iriusrisk-{key}-{finding['id']}"
                 nodes.append(
                     ResourceNode(
-                        id=f"iriusrisk-{key}-{finding['id']}",
-                        name=_bounded_name(
-                            str(finding.get("name") or finding["id"]), component_name, project_name
+                        id=node_id,
+                        name=named(
+                            node_id,
+                            str(finding["id"]),
+                            str(finding.get("name") or finding["id"]),
+                            component_name,
+                            project_name,
                         ),
                         depth=DEPTH_FINDING,
                         source=self.source_name,
