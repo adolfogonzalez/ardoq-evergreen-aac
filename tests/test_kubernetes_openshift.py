@@ -1157,6 +1157,25 @@ class TestReaderManifest(unittest.TestCase):
         )
 
 
+class TestNamesPeopleGave(unittest.TestCase):
+    """A name an operator or a project is shown by is cut between two words
+    (ADR 0067); the name it is keyed by is cut where the bound falls."""
+
+    def test_an_operator_s_display_name_ends_on_a_word(self) -> None:
+        shown = "Operator " * 28 + "of the platform team"
+        listed = [csv("gitops.v1.14.2", shown, "1.14.2", "openshift-operators")]
+        (found,), _ = openshift.operator_rows(None, (CSV_COLUMNS, listed))
+        self.assertEqual(found["fields"]["operator_display_name"], "Operator " * 28 + "of")
+        self.assertLess(len(shown[:256]), len(shown))
+        self.assertTrue(shown[:256].endswith("of t"))
+
+    def test_a_project_s_display_name_ends_on_a_word(self) -> None:
+        shown = "Project " * 32 + "of the platform team"
+        annotations = {openshift.DISPLAY_NAME_ANNOTATION: shown}
+        found = openshift.project_fields({"annotations": annotations})
+        self.assertEqual(found["project_display_name"], ("Project " * 32).strip())
+
+
 class TestOperatorsWithoutSubscriptions(PlatformCase):
     """A reader that is not granted subscriptions knows the operators from
     their cluster service versions alone."""

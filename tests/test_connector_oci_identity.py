@@ -541,7 +541,10 @@ class TestStatements(unittest.TestCase):
         self.assertEqual(
             text, "Allow group A to read buckets in tenancy where request.user.name = <name>"
         )
-        self.assertEqual(len(policy.shown("a" * 1000)), policy.MAX_STATEMENT_LENGTH)
+        # A longer statement is cut between two words (ADR 0067).
+        long = policy.shown("Allow group A to read buckets in tenancy " * 30)
+        self.assertEqual(long, "Allow group A to read buckets in tenancy " * 6 + "Allow")
+        self.assertEqual(policy.shown("a" * 1000), "")
 
     def test_a_user_name_is_not_shown_in_whatever_form_the_condition_gives_it(self) -> None:
         start = "Allow group A to read buckets in tenancy where "

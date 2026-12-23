@@ -23,6 +23,7 @@ from ardoq_sync.connectors.servicenow_records import (
     TRMP_KEY_FIELDS,
     display_of,
     first_display,
+    first_prose,
     first_value,
     own_key,
     record_fields,
@@ -233,7 +234,15 @@ def _record(
     }
 
 
-def _bounded(row: Mapping[str, Any], names: Sequence[str], limit: int) -> Optional[str]:
+# The fields people write text in: a family and a list of frameworks. They are
+# cut between two words. The others hold one identifier, or a vendor's name,
+# which names are normalised by and so is cut as a name is.
+_WORD_FIELDS = frozenset({MODEL_FAMILY_FIELD, "ai_regulatory_frameworks"})
+
+
+def _bounded(row: Mapping[str, Any], field: str, names: Sequence[str], limit: int) -> Optional[str]:
+    if field in _WORD_FIELDS:
+        return first_prose(row, names, limit)
     value = first_display(row, names)
     return value[:limit] if value else None
 
@@ -252,7 +261,7 @@ def product_model_fields(row: Mapping[str, Any], tags: Sequence[str] = ()) -> Di
         ("ai_context_window", _CONTEXT_FIELDS, MAX_COUNT_LENGTH),
         ("ai_parameter_count", _PARAMETER_FIELDS, MAX_COUNT_LENGTH),
     ):
-        value = _bounded(row, sources, limit)
+        value = _bounded(row, name, sources, limit)
         if value:
             fields[name] = value
     return fields
@@ -285,7 +294,7 @@ def digital_asset_fields(
         (MODEL_FAMILY_FIELD, _FAMILY_FIELDS, MAX_FAMILY_LENGTH),
         ("ai_regulatory_frameworks", _FRAMEWORK_FIELDS, MAX_FRAMEWORKS_LENGTH),
     ):
-        value = _bounded(row, sources, limit)
+        value = _bounded(row, name, sources, limit)
         if value:
             fields[name] = value
     return fields

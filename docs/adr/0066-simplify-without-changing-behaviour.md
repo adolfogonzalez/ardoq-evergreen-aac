@@ -708,3 +708,12 @@ were built in six pull requests the same day: each pull request stated its
 item as built, and the last added the lists of what moved and of what is left
 as it is. Nothing it decided was reversed. From here on it changes as every
 record on the main branch does, by a dated note like this one.
+
+## Note, 2026-12-22: a field's text
+
+ADR 0067 decides one of the things "Left as it is, and why" lists: a field's
+text is now cut between two words. The cut of a name, which is a rename, is
+still a decision of its own. Of the ten places that wrote `.strip()[:n]`,
+eight are left: the two of `connectors/servicenow_records.py` now strip and
+cut in two steps, with the same answer, so that a column of sentences can be
+read whole and cut between words.

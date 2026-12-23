@@ -56,6 +56,7 @@ from ardoq_sync.messaging.rules import (
     MessagingRules,
 )
 from ardoq_sync.models import ResourceNode, qualify_duplicate_names
+from ardoq_sync.utils.bounded_lists import joined_within
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.tree_roots import Scopes, root_of
 
@@ -332,7 +333,9 @@ def _attention(
 
 
 def _joined(names: Collection[str]) -> str:
-    return ", ".join(sorted(names)[:MAX_NAMES])[:MAX_FIELD_CHARS]
+    """The names as one field: each whole, no more than are kept, and the
+    count of the rest (ADR 0067)."""
+    return joined_within(sorted(names), MAX_FIELD_CHARS, most=MAX_NAMES)
 
 
 def stamp_messaging(

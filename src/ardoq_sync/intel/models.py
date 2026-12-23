@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from ardoq_sync.utils.security import sanitize_for_log
+from ardoq_sync.utils.text import words_within
 
 # The evidence category of a complete threat-intelligence snapshot.
 THREAT_INTEL_CATEGORY = "threat_intel"
@@ -31,6 +32,15 @@ def clean_text(value: Any, max_len: int) -> str:
     if value is None:
         return ""
     return sanitize_for_log(value, max_len + 1)[:max_len]
+
+
+def clean_words(value: Any, max_len: int) -> str:
+    """``clean_text`` for a text of several words, such as a description: one
+    longer than ``max_len`` is cut between two words, never inside one, and
+    is empty when its first word is longer (ADR 0067)."""
+    if value is None:
+        return ""
+    return words_within(sanitize_for_log(value, max_len + 1)[: max_len + 1], max_len)
 
 
 @dataclass(frozen=True)
@@ -73,7 +83,7 @@ class IntelObject:
             provider_id=clean_text(provider_id, MAX_NAME_LENGTH),
             kind=kind,
             name=clean_text(name, MAX_NAME_LENGTH) or clean_text(provider_id, MAX_NAME_LENGTH),
-            description=clean_text(description, MAX_DESCRIPTION_LENGTH),
+            description=clean_words(description, MAX_DESCRIPTION_LENGTH),
             cve_id=cve_id,
             cpes=tuple(cpes),
             attributes=cleaned_attributes,

@@ -42,6 +42,7 @@ from ardoq_sync.connectors.identity_values import (
     bounded,
     clean_text,
     cut,
+    cut_words,
     moment_of,
     records_of,
     text_of,
@@ -369,7 +370,7 @@ class Policy:
 
     @property
     def text(self) -> str:
-        return cut(f"{self.kind} {self.name}".strip())
+        return cut_words(f"{self.kind} {self.name}".strip())
 
 
 @dataclass(frozen=True)
@@ -576,7 +577,7 @@ class Assessment:
 
     def high(self, policy: "Policy", reason: str) -> None:
         self.level = _HIGH
-        self.reasons.append(cut(f"{policy.text}: {reason}"))
+        self.reasons.append(cut_words(f"{policy.text}: {reason}"))
 
 
 def _named(pattern: _Pattern, holder: Holder) -> str:
@@ -631,7 +632,8 @@ def _judge_named(
             # A role of an account or a partition a wildcard names is no one
             # role of the tree: it is given no ARN, and so is read as unread.
             target = pattern.as_iam if pattern.one_account else ""
-            held.borrows.append((target, cut(f"{policy.text}: {action} on {shown}")))
+            # Cut once, with what the role is worth, where it becomes a reason.
+            held.borrows.append((target, f"{policy.text}: {action} on {shown}"))
         else:
             held.high(policy, f"{action} on {shown}, which names no role")
 
@@ -686,7 +688,7 @@ def _weigh_statement(
         weight, reason = _judge(action, reach)
         held.level = max(held.level, weight)
         if reason:
-            held.reasons.append(cut(f"{policy.text}: {reason}"))
+            held.reasons.append(cut_words(f"{policy.text}: {reason}"))
 
 
 def _weigh(policy: Policy, held: Assessment, holder: Holder) -> None:
@@ -854,7 +856,7 @@ def privilege_fields(
         unread = unread or partly
         if worth == _HIGH:
             what = "a high-privilege role" if worths.knows(target) else "a role that was not read"
-            reasons.append(cut(f"{said}, {what}"))
+            reasons.append(cut_words(f"{said}, {what}"))
     if level == _HIGH:
         fields["identity_privilege"] = HIGH_PRIVILEGE
         fields["identity_high_privilege"] = bounded(reasons)
@@ -1319,7 +1321,7 @@ def _key_text(
     service = text_of(row.get(f"access_key_{slot}_last_used_service"))
     region = text_of(row.get(f"access_key_{slot}_last_used_region"))
     where = [part for part in (service, region) if part and part != "N/A"]
-    return cut(f"{text} ({', '.join(where)})") if where else text
+    return cut_words(f"{text} ({', '.join(where)})") if where else text
 
 
 def role_activity_fields(role: Mapping[str, Any], now: datetime) -> Dict[str, Any]:

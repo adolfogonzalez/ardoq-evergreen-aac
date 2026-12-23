@@ -22,6 +22,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ardoq_sync.kubernetes_attributes import CLUSTER_FIELD
 from ardoq_sync.utils.json_types import is_mapping
+from ardoq_sync.utils.text import words_within
 
 Row = Dict[str, Any]
 
@@ -124,15 +125,24 @@ def _mapping(container: object, key: str) -> Mapping[str, Any]:
     return value if is_mapping(value) else {}
 
 
-def safe_text(value: object) -> str:
-    """A text a node reports, as it may be shown: printable characters only,
-    bounded, and never one a spreadsheet would run as a formula."""
+def _shown(value: object) -> str:
     if not isinstance(value, str):
         return ""
     text = "".join(character for character in value if character.isprintable()).strip()
-    if text.startswith(_FORMULA_STARTS):
-        text = "'" + text
-    return text[:MAX_TEXT]
+    return "'" + text if text.startswith(_FORMULA_STARTS) else text
+
+
+def safe_text(value: object) -> str:
+    """A text a node reports, as it may be shown: printable characters only,
+    bounded, and never one a spreadsheet would run as a formula."""
+    return _shown(value)[:MAX_TEXT]
+
+
+def safe_words(value: object) -> str:
+    """``safe_text`` for a value of several words, such as an image's name or
+    a name people gave: one longer than is kept is cut between two words,
+    never inside one, and is empty when its first word is longer (ADR 0067)."""
+    return words_within(_shown(value), MAX_TEXT)
 
 
 def _values(found: Sequence[str], limit: int = MAX_VALUES) -> List[str]:
@@ -168,7 +178,7 @@ def node_facts(nodes: Sequence[Mapping[str, Any]]) -> Row:
         types.append(safe_text(labels.get(INSTANCE_TYPE_LABEL)))
         info = _mapping(_mapping(node, "status"), "nodeInfo")
         kubelets.append(safe_text(info.get("kubeletVersion")))
-        images.append(safe_text(info.get("osImage")))
+        images.append(safe_words(info.get("osImage")))
         architectures.append(safe_text(info.get("architecture")))
         instance = cloud_instance(_mapping(node, "spec").get("providerID"))
         if instance is not None:

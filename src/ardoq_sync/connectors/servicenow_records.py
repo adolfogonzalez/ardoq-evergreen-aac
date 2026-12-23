@@ -58,6 +58,7 @@ from ardoq_sync.utils.dog_tag import (
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.json_types import is_mapping
 from ardoq_sync.utils.numbers import ascii_int, is_ascii_number
+from ardoq_sync.utils.text import words_within
 
 MAX_FIELD_LENGTH = 512
 # The kinds of record the connector reads beside the AI Control Tower layers.
@@ -199,26 +200,43 @@ _SENSITIVITY_WORDS = {"highly sensitive": "Restricted"}
 _TBD = "TBD"
 
 
-def value_of(record: Mapping[str, Any], name: str) -> Optional[str]:
-    """A field's stored value as trimmed text, or None when it is absent or blank."""
+def _whole_value(record: Mapping[str, Any], name: str) -> Optional[str]:
     field = record.get(name)
     if is_mapping(field):
         field = field.get("value")
     if field is None or isinstance(field, bool):
         return None
-    text = str(field).strip()[:MAX_FIELD_LENGTH]
-    return text or None
+    return str(field).strip() or None
+
+
+def _whole_display(record: Mapping[str, Any], name: str) -> Optional[str]:
+    field = record.get(name)
+    if is_mapping(field):
+        shown = field.get("display_value")
+        if shown is not None and str(shown).strip():
+            return str(shown).strip()
+    return _whole_value(record, name)
+
+
+def value_of(record: Mapping[str, Any], name: str) -> Optional[str]:
+    """A field's stored value as trimmed text, or None when it is absent or blank."""
+    text = _whole_value(record, name)
+    return text[:MAX_FIELD_LENGTH] if text else None
 
 
 def display_of(record: Mapping[str, Any], name: str) -> Optional[str]:
     """A field's display value (a choice label, a referenced record's name), else its
     stored value."""
-    field = record.get(name)
-    if is_mapping(field):
-        shown = field.get("display_value")
-        if shown is not None and str(shown).strip():
-            return str(shown).strip()[:MAX_FIELD_LENGTH]
-    return value_of(record, name)
+    text = _whole_display(record, name)
+    return text[:MAX_FIELD_LENGTH] if text else None
+
+
+def prose_of(record: Mapping[str, Any], name: str, limit: int = MAX_FIELD_LENGTH) -> Optional[str]:
+    """``display_of`` for a field people write text in, such as a description:
+    a text longer than ``limit`` is cut between two words, never inside one,
+    and is None when its first word is longer (ADR 0067)."""
+    text = _whole_display(record, name)
+    return (words_within(text, limit) or None) if text else None
 
 
 def first_value(record: Mapping[str, Any], names: Iterable[str]) -> Optional[str]:
@@ -227,6 +245,11 @@ def first_value(record: Mapping[str, Any], names: Iterable[str]) -> Optional[str
 
 def first_display(record: Mapping[str, Any], names: Iterable[str]) -> Optional[str]:
     return next((value for name in names if (value := display_of(record, name))), None)
+
+
+def first_prose(record: Mapping[str, Any], names: Iterable[str], limit: int) -> Optional[str]:
+    """The first of ``names`` that ``prose_of`` reads a text from."""
+    return next((value for name in names if (value := prose_of(record, name, limit))), None)
 
 
 def own_key(
@@ -389,7 +412,8 @@ def business_app_fields(
         ("department", "department"),
         ("cost_center", "cost_center"),
     ):
-        value = display_of(record, source)
+        read = prose_of if source == "short_description" else display_of
+        value = read(record, source)
         if value:
             fields[name] = value
     sensitivity = fields.get("data_sensitivity")

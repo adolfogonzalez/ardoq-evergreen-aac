@@ -30,7 +30,7 @@ from ardoq_sync.utils.security import (
     sanitize_for_log,
     validate_url,
 )
-from ardoq_sync.utils.text import bounded
+from ardoq_sync.utils.text import words_within
 
 HTTP_TIMEOUT = 30
 MAX_NODE_ID_LENGTH = 128
@@ -60,13 +60,17 @@ def _text(value: object) -> str:
 
 def _field(value: object) -> object:
     """A record's value as a node field: a text, a number, a truth value or a list
-    of texts, bounded; anything else, and an empty text or list, is not carried."""
+    of texts, bounded; anything else, and an empty text or list, is not carried.
+    A text longer than is kept is cut between two words, and is not carried
+    when its first word is longer (ADR 0067)."""
     if isinstance(value, bool) or isinstance(value, (int, float)):
         return value
     if isinstance(value, str):
-        return bounded(value, MAX_TEXT_LENGTH) or None
+        return words_within(value.strip(), MAX_TEXT_LENGTH) or None
     if is_json_array(value):
-        texts = [bounded(item, MAX_TEXT_LENGTH) for item in value if isinstance(item, str)]
+        texts = [
+            words_within(item.strip(), MAX_TEXT_LENGTH) for item in value if isinstance(item, str)
+        ]
         return sorted({text for text in texts if text})[:MAX_LIST_LENGTH] or None
     return None
 
@@ -216,7 +220,7 @@ class DeclaredSourceConnector(SourceConnector):
             depth=collection.depth,
             source=self.source_name,
             parent_id=parent_id,
-            description=description[:MAX_TEXT_LENGTH],
+            description=words_within(description, MAX_TEXT_LENGTH),
             resource_type=collection.record_type,
             extra_fields=extra,
         )

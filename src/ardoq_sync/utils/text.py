@@ -12,12 +12,13 @@ uses changes what it writes, so that is a decision of its own.
 
 A text cut to a bound is cut between two words where a part of a word must
 never be written: masking replaces a host name, an address or an identifier
-only whole (ADR 0061).
+only whole (ADR 0061). A field's text is always cut so, and a list between two
+of its entries (ADR 0067).
 """
 
 import html
 import re
-from typing import Pattern
+from typing import List, Pattern, Sequence
 
 # ASCII's own: C0 and DEL. A run of them is one match in the second, which is
 # for a reader that puts one space where they were.
@@ -63,10 +64,62 @@ def words_within(text: str, limit: int, *, ascii_spaces_only: bool = False) -> s
     return ""
 
 
+# What a URL holds between its scheme and its path, query or fragment: its
+# hosts, each with a user and often a password before it. Bounded, so a long
+# run is read once.
+_AUTHORITY = re.compile(r"(?<=://)[^\s/?#]{1,2048}")
+_FIRST_USER = re.compile(r"^[^@]{1,512}@")
+_LATER_USER = re.compile(r"(?<=,)[^@,]{1,512}@")
+
+
+def _hosts(match: "re.Match[str]") -> str:
+    return _LATER_USER.sub("", _FIRST_USER.sub("", match.group()))
+
+
+def without_userinfo(text: str) -> str:
+    """``text`` with the user and password of each URL in it removed, the
+    scheme and the host left: a reader that replaces a mail address would
+    take the password and the host for one and leave the user. Only what
+    stands before the path, the query and the fragment is read, so an address
+    in those is left for the reader.
+
+    Everything before the first ``@`` there is taken as the user, since a
+    password may hold a comma; each later host of a list then loses its own.
+    So the hosts of a list that come before the first host with a user are
+    not shown. No secret is written.
+
+    Not found, and left as it is: a user before a password that holds a ``/``,
+    ``?`` or ``#`` that is not encoded, and a user and password of more than
+    512 characters (ADR 0067)."""
+    return _AUTHORITY.sub(_hosts, text)
+
+
 def clipped(value: str, limit: int) -> str:
     """``value`` whole when it has at most ``limit`` characters, or its start
     with three dots in place of the rest, ``limit`` characters in all."""
     return value if len(value) <= limit else value[: limit - 3] + "..."
+
+
+def clipped_words(value: str, limit: int) -> str:
+    """``value`` whole when it has at most ``limit`` characters, or its words
+    with three dots in place of the rest, at most ``limit`` characters in all
+    and no word cut; the dots alone when its first word is longer."""
+    return value if len(value) <= limit else words_within(value, limit - 3) + "..."
+
+
+def entries_within(entries: Sequence[str], limit: int, separator: str = ", ") -> List[str]:
+    """As many of ``entries`` from the first as, joined by ``separator``, have
+    at most ``limit`` characters, each whole; none when the first is longer.
+    For a list that says in words of its own what it left out: any other is
+    joined by ``bounded_lists.joined_within``, which ends with the count."""
+    kept: List[str] = []
+    length = 0
+    for entry in entries:
+        length += len(entry) + (len(separator) if kept else 0)
+        if length > limit:
+            break
+        kept.append(entry)
+    return kept
 
 
 def markup_as_words(value: str, raw_limit: int, controls: Pattern[str]) -> str:

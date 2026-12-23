@@ -3541,6 +3541,10 @@ estate. A name kept as text (a job's, a diagram's, a product's) keeps its
 words, except the masked names of its own tree, which read as their
 pseudonyms there too (a Kubernetes namespace shows its cluster's pseudonym,
 and two IBM ACE applications of one name the pseudonyms of their servers). A
+field's text longer than its limit ends between two words (ADR 0067), so
+a mail address, a host name, an IP address or an account ID is sent whole
+and masked, or not at all; a name of several words that the limit falls
+in can still show its first words. A
 DEV and QA stay readable to the people who develop and test against them:
 free text keeps its words and loses only the values of the approved kinds,
 in the forms they are normally written in (ADR 0061 lists them, the

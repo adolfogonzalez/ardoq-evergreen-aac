@@ -43,7 +43,7 @@ from ardoq_sync.utils.dog_tag import DOG_TAG_APM_FIELD, DOG_TAG_TRMP_FIELD
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.resource_ids import arn_tail, gcp_alias_keys
 from ardoq_sync.utils.security import sanitize_for_log
-from ardoq_sync.utils.text import one_line
+from ardoq_sync.utils.text import one_line, words_within
 
 MAPPINGS_FILE = Path(__file__).with_name("mappings.json")
 # The provider token of each cloud a findings service speaks of. The mapping
@@ -408,10 +408,11 @@ def finding_of(record: object, mapping: ProviderMapping) -> Optional[Finding]:
         resources=_resources(record, finding_id, mapping),
         title=title[:MAX_TITLE_LENGTH],
         severity=severity or catalog.UNKNOWN,
-        standard=clean_text(_first_text(record, mapping.standard) or mapping.standard_default)[
-            :MAX_TEXT_LENGTH
-        ],
-        control=clean_text(_first_text(record, mapping.control))[:MAX_TEXT_LENGTH],
+        standard=words_within(
+            clean_text(_first_text(record, mapping.standard) or mapping.standard_default),
+            MAX_TEXT_LENGTH,
+        ),
+        control=words_within(clean_text(_first_text(record, mapping.control)), MAX_TEXT_LENGTH),
         first_seen=_day(record, mapping.first_seen),
         last_seen=_day(record, mapping.last_seen),
         unmapped="" if severity else clean_text(word)[:MAX_TEXT_LENGTH] or "(none)",

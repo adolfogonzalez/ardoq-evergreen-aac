@@ -392,6 +392,19 @@ class TestTree(unittest.TestCase):
         self.assertEqual(source.fetch_data(), [])
         self.assertIsNone(DeclaredSourceConnector.create(FakeFlags()))
 
+    def test_a_description_longer_than_is_kept_ends_on_a_word(self) -> None:
+        # ADR 0067: a text is cut between two words, never inside one.
+        estate = live_estate()
+        long = "state only " * 90 + "runs are local"
+        for rows in estate.values():
+            for row in rows:
+                if "description" in row.get("attributes", {}):
+                    row["attributes"]["description"] = long
+        source, _ = connector(estate)
+        nodes = {node.name: node for node in source.fetch_resource_tree()}
+        self.assertEqual(nodes["payments-azure"].description, "state only " * 90 + "runs are")
+        self.assertTrue(long[:1000].endswith("runs are l"))
+
     def test_a_node_carries_the_named_fields_and_nothing_else(self) -> None:
         source, _ = connector()
         nodes = {node.name: node for node in source.fetch_resource_tree()}

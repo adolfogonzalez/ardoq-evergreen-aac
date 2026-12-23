@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from typing import Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from ardoq_sync.connectors.identity_values import clean_text
+from ardoq_sync.utils.bounded_lists import joined_within
+from ardoq_sync.utils.text import without_userinfo, words_within
 
 MAX_STATEMENT_LENGTH = 256
 # A rule or a statement longer than this is not parsed: it is not one of ours to class.
@@ -99,12 +101,31 @@ _OF_TENANCY = re.compile(r"(?i)\s+of\s+tenancy\s+\S+$")
 
 
 def shown(statement: str) -> str:
-    """``statement`` as it is kept: on one line, bounded, with no address, no
-    user's name and no character that is not printed in it. It is cut to the
+    """``statement`` as it is kept: on one line, cut between two words where
+    it is longer than is kept (ADR 0067), with no address, no user's name and
+    no character that is not printed in it. It is cut to the
     length that is parsed before anything else is done, so the work is bounded
     whatever the length of the text."""
-    text = clean_text(_SPACE.sub(" ", statement[:MAX_PARSED_LENGTH]), MAX_PARSED_LENGTH)
-    return _USER_NAME.sub(r"\1<name>", text)[:MAX_STATEMENT_LENGTH]
+    return words_within(_readable(statement), MAX_STATEMENT_LENGTH)
+
+
+def _readable(text: str) -> str:
+    """``text`` on one line with no address, no user's name and no character
+    that is not printed, not yet cut to what is kept."""
+    spaced = without_userinfo(_SPACE.sub(" ", text[:MAX_PARSED_LENGTH]))
+    cleaned = clean_text(spaced, MAX_PARSED_LENGTH)
+    return _USER_NAME.sub(r"\1<name>", cleaned)
+
+
+def shown_rule(rule: str) -> str:
+    """A dynamic group's matching rule as it is kept. A rule is a list of
+    clauses with a comma between them and often no space in it, so one longer
+    than is kept is cut between two clauses, never inside an OCID, and ends
+    with the count of the clauses left out (ADR 0067)."""
+    text = _readable(rule)
+    if len(text) <= MAX_STATEMENT_LENGTH:
+        return text
+    return joined_within(text.split(","), MAX_STATEMENT_LENGTH, separator=",")
 
 
 @dataclass(frozen=True)

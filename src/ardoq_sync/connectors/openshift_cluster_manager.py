@@ -66,6 +66,7 @@ from ardoq_sync.utils.security import (
     sanitize_for_log,
     validate_url,
 )
+from ardoq_sync.utils.text import entries_within
 
 # Red Hat's single sign-on and its API, as its SDK names them. Fixed: a setting
 # that moved either would send the service account's secret wherever it said.
@@ -204,9 +205,12 @@ def _upgrades(version: Mapping[str, Any]) -> str:
     if not is_json_array(held):
         return ""
     found = [text for text in map(safe_text, held) if text]
-    text = ", ".join(found[:MAX_UPGRADES])[:MAX_FIELD_TEXT]
-    if len(found) > MAX_UPGRADES:
-        return f"{text} ({TRUNCATED}: {MAX_UPGRADES} of {len(found)})"
+    # Each version whole: the text is cut between two of them (ADR 0067).
+    kept = entries_within(found[:MAX_UPGRADES], MAX_FIELD_TEXT)
+    text = ", ".join(kept)
+    if len(kept) < len(found):
+        # An entry is far shorter than the field, so one is always kept.
+        return f"{text} ({TRUNCATED}: {len(kept)} of {len(found)})"
     return text or NONE
 
 
@@ -283,14 +287,16 @@ def pool_fields(pools: Optional[Sequence[Mapping[str, Any]]]) -> Row:
     if not named:
         return {"rosa_worker_pools": NONE}
     names = sorted(named)[:MAX_POOLS]
-    text = ", ".join(_pool_text(named[name]) for name in names)[:MAX_FIELD_TEXT]
-    if len(named) > MAX_POOLS:
+    # Each pool whole: the text is cut between two of them (ADR 0067).
+    kept = entries_within([_pool_text(named[name]) for name in names], MAX_FIELD_TEXT)
+    text = ", ".join(kept)
+    if len(kept) < len(named):
         logging.getLogger(__name__).warning(
             "A cluster has %d pools; %d are kept and its machines are not counted.",
             len(named),
-            MAX_POOLS,
+            len(kept),
         )
-        return {"rosa_worker_pools": f"{text} ({TRUNCATED}: {MAX_POOLS} of {len(named)} pools)"}
+        return {"rosa_worker_pools": f"{text} ({TRUNCATED}: {len(kept)} of {len(named)} pools)"}
     found: Row = {"rosa_worker_pools": text}
     fixed = [named[name]["replicas"] for name in names]
     if all(count is not None for count in fixed):

@@ -14,6 +14,7 @@ from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.flag_keys import FF_CONNECTOR_COLLIBRA
 from ardoq_sync.utils.json_types import EMPTY_OBJECT, is_json_array, is_json_object
 from ardoq_sync.utils.security import create_session_with_retries, sanitize_for_log
+from ardoq_sync.utils.text import words_within
 
 HTTP_TIMEOUT_LONG = 30
 ASSETS_PAGE_SIZE = 500
@@ -47,11 +48,12 @@ _WHITESPACE = re.compile(r"\s+")
 
 def sensitivity_text(value: Any) -> Optional[str]:
     """An attribute value as plain text: Collibra rich text loses its markup, spaces
-    collapse, and the text is bounded. None for a value that is not text."""
+    collapse, and a text longer than is kept is cut between two words (ADR 0067).
+    None for a value that is not text, and for one word longer than is kept."""
     if not isinstance(value, str):
         return None
     text = _WHITESPACE.sub(" ", _MARKUP.sub(" ", value)).strip()
-    return text[:MAX_SENSITIVITY_LENGTH] or None
+    return words_within(text, MAX_SENSITIVITY_LENGTH) or None
 
 
 def most_sensitive(values: Sequence[str]) -> Optional[str]:

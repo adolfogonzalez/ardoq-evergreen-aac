@@ -408,7 +408,7 @@ def rule_fields(rule: Optional[str], inventory: Optional[Inventory]) -> Dict[str
     names no resource."""
     if rule is None:
         return {"oci_identity_rule_resolution": NOT_REPORTED}
-    fields: Dict[str, Any] = {"oci_identity_matching_rule": policy.shown(rule)}
+    fields: Dict[str, Any] = {"oci_identity_matching_rule": policy.shown_rule(rule)}
     clauses = policy.rule_clauses(rule)
     if clauses is None:
         fields["oci_identity_rule_resolution"] = NOT_RESOLVED

@@ -66,14 +66,20 @@ def without_more(text: str) -> Tuple[str, str]:
 
 
 def joined_within(
-    entries: Sequence[str], limit: int, separator: str = ", ", most: Optional[int] = None
+    entries: Sequence[str],
+    limit: int,
+    separator: str = ", ",
+    most: Optional[int] = None,
+    beyond: int = 0,
 ) -> str:
     """``entries``, in their order, joined by ``separator`` in at most ``limit``
     characters: all of them when they fit, or as many whole as fit, and no more
     than ``most``, before the count of the rest. The count stands alone when
-    not even the first entry fits beside it."""
+    not even the first entry fits beside it. ``beyond`` is the number of
+    entries the caller left out before it built these, counted with the rest."""
     room = len(entries) if most is None else max(0, min(most, len(entries)))
-    if room == len(entries):
+    total = len(entries) + max(0, beyond)
+    if room == total:
         whole = separator.join(entries)
         if len(whole) <= limit:
             return whole
@@ -81,7 +87,7 @@ def joined_within(
     for entry in entries[:room]:
         grown = length + (len(separator) if kept else 0) + len(entry)
         # The count of what is left once this entry is kept, and its space.
-        if grown + 1 + len(more(len(entries) - kept - 1)) > limit:
+        if grown + 1 + len(more(total - kept - 1)) > limit:
             break
         kept, length = kept + 1, grown
-    return ended(separator.join(entries[:kept]), len(entries) - kept)
+    return ended(separator.join(entries[:kept]), total - kept)

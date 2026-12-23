@@ -51,6 +51,7 @@ from ardoq_sync.connectors.azure_migrate_reader import (
     arm_key,
     is_said,
     properties_of,
+    words_of,
 )
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.bounded_lists import ended
@@ -207,9 +208,13 @@ def _guest_os(held: Mapping[str, Any]) -> str:
     for key in ("guestOsDetails", "operatingSystemDetails"):
         details: object = held.get(key)
         if is_json_object(details):
-            found = _spaced(text_of(details.get("osName")), text_of(details.get("osVersion")))
+            # A system's name is several words: it is cut between two (ADR 0067).
+            found = _spaced(
+                words_of(details.get("osName"), MAX_TEXT),
+                words_of(details.get("osVersion"), MAX_TEXT),
+            )
             if found:
-                return found[:MAX_TEXT]
+                return words_of(found, MAX_TEXT)
     return ""
 
 
@@ -442,7 +447,7 @@ class _Tree:
             "memory_size_mib": held.get("allocatedMemoryInMb")
             if _number(held.get("allocatedMemoryInMb")) is not None
             else None,
-            "guest_os": text_of(held.get("altGuestName")) or None,
+            "guest_os": words_of(held.get("altGuestName"), MAX_TEXT) or None,
             "instance_uuid": key,
             "bios_uuid": instance_key(held.get("biosGuid")) if self._keep_bios_uuid else None,
             "datastores": self._datastores(held, vcenter, place),
@@ -792,7 +797,7 @@ def _sql_records(
         count: object = held.get("numberOfUserDatabases")
         record.update(
             {
-                names.SQL_EDITION_FIELD: text_of(held.get("edition")),
+                names.SQL_EDITION_FIELD: words_of(held.get("edition"), MAX_TEXT),
                 names.SQL_VERSION_FIELD: text_of(held.get("version"), 50),
                 names.SQL_SUPPORT_STATUS_FIELD: status
                 if status in _SUPPORT

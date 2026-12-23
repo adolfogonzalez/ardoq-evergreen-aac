@@ -63,10 +63,11 @@ from ardoq_sync.messaging.model import (
     SUMMARY_FIELDS,
     YES,
 )
+from ardoq_sync.utils.bounded_lists import joined_within
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.numbers import ascii_number, finite_float
-from ardoq_sync.utils.text import bounded
+from ardoq_sync.utils.text import bounded, words_within
 
 RULES_FILE = "rules.json"
 RULES_VERSION = 1
@@ -411,16 +412,19 @@ def _missing(value: object) -> bool:
 
 
 def _scalar(value: object) -> object:
-    """A value as a field holds it: Yes or No, a number, or bounded text."""
+    """A value as a field holds it: Yes or No, a number, or bounded text. A
+    text is cut between two words, and a list between two entries, where it
+    ends with the count of those left out (ADR 0067)."""
     if isinstance(value, bool):
         return YES if value else NO
     if isinstance(value, (int, float)):
         return value
     if isinstance(value, str):
-        return bounded(value, MAX_TEXT_CHARS)
+        return words_within(value.strip(), MAX_TEXT_CHARS)
     if is_json_array(value):
-        items = sorted(str(item).strip() for item in value if isinstance(item, (str, int)))
-        return ", ".join(items[:MAX_LIST_ITEMS])[:MAX_TEXT_CHARS]
+        texts = (str(item).strip() for item in value if isinstance(item, (str, int)))
+        # An entry that is nothing but space is no entry.
+        return joined_within(sorted(filter(None, texts)), MAX_TEXT_CHARS, most=MAX_LIST_ITEMS)
     return None
 
 
@@ -430,15 +434,19 @@ def evaluate(spec: FieldSpec, document: Mapping[str, Any], depth: int = 0) -> ob
         return spec["value"]
     if "flags" in spec:
         flags: Mapping[str, str] = spec["flags"]
-        return ", ".join(name for name, path in flags.items() if walk(document, path) is True)
+        named = [name for name, path in flags.items() if walk(document, path) is True]
+        return joined_within(named, MAX_TEXT_CHARS)
     if "join" in spec:
         paths: Sequence[str] = spec["join"]
         parts = [_scalar(walk(document, path)) for path in paths]
-        return ", ".join(str(part) for part in parts if not _missing(part))
+        # Each part is whole; the field is cut once, between two of them.
+        return joined_within([str(part) for part in parts if not _missing(part)], MAX_TEXT_CHARS)
     found = walk(document, str(spec["path"]))
     if "parts" in spec:
         rows = [row for row in found if is_json_object(row)] if is_json_array(found) else []
-        return summary_text(SummaryRule("", _part_rules(spec["parts"], "a field")), rows)
+        # A listing in a field is cut once, between two rows, at a field's limit.
+        listed = SummaryRule("", _part_rules(spec["parts"], "a field"))
+        return summary_text(listed, rows, MAX_TEXT_CHARS)
     if _missing(found):
         if "or" in spec and depth < MAX_OR_DEPTH:
             return evaluate(spec["or"], document, depth + 1)
@@ -483,7 +491,7 @@ def _typed(name: str, value: object) -> object:
     if _missing(value):
         return None
     if name not in NUMBER_FIELDS:
-        return str(value)[:MAX_TEXT_CHARS]
+        return _words(str(value))
     if isinstance(value, str):
         # A 64-bit number comes as text from an API that speaks protobuf's JSON.
         value = ascii_number(value)
@@ -493,6 +501,14 @@ def _typed(name: str, value: object) -> object:
     if number is None:
         return None
     return int(value) if number.is_integer() else value
+
+
+def _words(text: str) -> Optional[str]:
+    """``text`` as a field holds it: cut between two words where it is longer
+    than is kept; None when its first word is longer (ADR 0067). A list or a
+    listing reaches here already cut between two entries, and is not cut
+    again."""
+    return words_within(text, MAX_TEXT_CHARS) or None
 
 
 def _cased(rule: KindRule, key: str) -> str:
@@ -603,9 +619,15 @@ def _links(rule: KindRule, document: Mapping[str, Any]) -> List[List[str]]:
     return links
 
 
-def summary_text(rule: SummaryRule, rows: Sequence[Mapping[str, Any]]) -> str:
+def summary_text(
+    rule: SummaryRule, rows: Sequence[Mapping[str, Any]], limit: int = MAX_TEXT_CHARS * 2
+) -> str:
     """The rows of a listing as one text: each ``first (rest, rest)``, in order
-    of name. Only the parts the rule names are read from a row."""
+    of name. Only the parts the rule names are read from a row, and only the
+    first rows are read at all, so the work is bounded; every row past them is
+    counted with the rows left out, unread (ADR 0067). Where the rows read
+    show nothing the listing is empty, as it was: a count alone would list
+    nothing."""
     entries: List[str] = []
     for row in rows[:MAX_LIST_ITEMS]:
         shown: List[str] = []
@@ -620,7 +642,9 @@ def summary_text(rule: SummaryRule, rows: Sequence[Mapping[str, Any]]) -> str:
         if shown:
             rest = f" ({'; '.join(shown[1:])})" if len(shown) > 1 else ""
             entries.append(f"{shown[0]}{rest}")
-    return ", ".join(sorted(entries))[: MAX_TEXT_CHARS * 2]
+    if not entries:
+        return ""
+    return joined_within(sorted(entries), limit, beyond=max(0, len(rows) - MAX_LIST_ITEMS))
 
 
 def _text(value: object, what: str, allow_empty: bool = False) -> str:

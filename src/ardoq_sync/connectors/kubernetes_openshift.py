@@ -57,7 +57,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
-from ardoq_sync.connectors.kubernetes_nodes import MAX_FIELD_TEXT, safe_text
+from ardoq_sync.connectors.kubernetes_nodes import MAX_FIELD_TEXT, safe_text, safe_words
 from ardoq_sync.openshift_attributes import (
     NONE,
     NOT_REPORTED,
@@ -67,6 +67,7 @@ from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.numbers import ascii_int
 from ardoq_sync.utils.security import sanitize_for_log
+from ardoq_sync.utils.text import entries_within
 
 Row = Dict[str, Any]
 # The names of a table's columns, and its rows.
@@ -289,7 +290,7 @@ def project_fields(metadata: Mapping[str, Any]) -> Row:
     asked for it. Empty where the namespace carries neither."""
     annotations = _object(metadata, "annotations")
     found = {
-        "project_display_name": safe_text(annotations.get(DISPLAY_NAME_ANNOTATION)),
+        "project_display_name": safe_words(annotations.get(DISPLAY_NAME_ANNOTATION)),
         "project_requester": safe_text(annotations.get(REQUESTER_ANNOTATION)),
     }
     return {key: value for key, value in found.items() if value}
@@ -340,9 +341,19 @@ def version_fields(listed: Optional[Sequence[Mapping[str, Any]]]) -> Row:
         "update_available": YES if updates else NO if retrieved else UNKNOWN,
         # None only where the update service said so: unanswered, it is not known.
         "latest_update": updates[-1] if updates else NONE if retrieved else UNKNOWN,
-        "update_history": "; ".join(part for part in history if part)[:MAX_FIELD_TEXT] or NONE,
+        "update_history": _history_text([part for part in history if part]),
         "cluster_id": safe_text(spec.get("clusterID")) or NOT_REPORTED,
     }
+
+
+def _history_text(updates: Sequence[str]) -> str:
+    """The updates as one text, each whole: where not all fit, as many as do
+    and how many of them that is (ADR 0067)."""
+    kept = entries_within(updates, MAX_FIELD_TEXT, "; ")
+    text = "; ".join(kept)
+    if len(kept) < len(updates):
+        return f"{text} ({TRUNCATED}: {len(kept)} of {len(updates)})"
+    return text or NONE
 
 
 def infrastructure_fields(listed: Optional[Sequence[Mapping[str, Any]]]) -> Row:
@@ -598,7 +609,7 @@ def _installed_versions(table: Optional[Table]) -> Optional[Dict[Tuple[str, str]
         found.setdefault(
             key,
             {
-                "operator_display_name": safe_text(by_name.get("Display", "")),
+                "operator_display_name": safe_words(by_name.get("Display", "")),
                 "operator_version": safe_text(by_name.get("Version", "")),
                 "operator_phase": safe_text(by_name.get("Phase", "")),
             },

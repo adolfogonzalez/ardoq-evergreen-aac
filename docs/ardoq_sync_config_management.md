@@ -554,8 +554,10 @@ was made, the day it lapses and whether it is inactive: never its value, its
 fingerprint, its identifier or its description. A failed request is logged
 with its status and the service's code only, since the SDK's own text names the
 address asked, which holds an OCID; the SDK's error is not chained to the one
-the source raises, so a traceback holds none either. A statement or a matching
-rule is kept in 256 characters, with any address and any value compared with
+the source raises, so a traceback holds none either. A statement is kept in 256 characters and ends between two words; a
+matching rule, which has no spaces, ends between two clauses with the count
+of the rest (ADR 0067). Each has a URL's user and password removed, and any
+address and any value compared with
 `user.name` replaced and characters that are not printed removed. A dog-tag's
 raw or invalid value that holds an address is kept with the address replaced,
 for every source.

@@ -19,6 +19,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
+from ardoq_sync.utils.bounded_lists import joined_within
 from ardoq_sync.utils.json_types import is_json_array, is_mapping
 
 # The dog-tag fields every connector stamps: the first key in sort order, then
@@ -94,7 +95,7 @@ class DogTag:
         carries no tag, so a missing tag stays missing."""
         if not self.present:
             return {}
-        fields: Dict[str, Any] = {DOG_TAG_RAW_FIELD: ", ".join(self.raw)[:MAX_RAW_LENGTH]}
+        fields: Dict[str, Any] = {DOG_TAG_RAW_FIELD: joined_within(self.raw, MAX_RAW_LENGTH)}
         if self.apm:
             fields[DOG_TAG_APM_FIELD] = self.apm[0]
             fields[DOG_TAG_APM_ALL_FIELD] = list(self.apm)

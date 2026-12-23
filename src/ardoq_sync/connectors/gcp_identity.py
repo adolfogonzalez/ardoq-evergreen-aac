@@ -178,8 +178,8 @@ def resource_record(result: Any, tags: bool, project_id: str) -> Dict[str, Any]:
     record: Dict[str, Any] = {
         "name": facts.text(getattr(result, "name", None)),
         "assetType": asset_type,
-        "displayName": facts.text(getattr(result, "display_name", None)),
-        "description": facts.text(getattr(result, "description", None)),
+        "displayName": facts.words(getattr(result, "display_name", None)),
+        "description": facts.words(getattr(result, "description", None)),
         "state": facts.text(getattr(result, "state", None)),
         "project": project,
         "parent": facts.text(getattr(result, "parent_full_resource_name", None)),

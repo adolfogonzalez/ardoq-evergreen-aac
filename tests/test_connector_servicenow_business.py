@@ -27,6 +27,7 @@ from ardoq_sync.setting_parsers import (
     servicenow_tables,
 )
 from ardoq_sync.settings_sources import EnvironmentSettings
+from ardoq_sync.utils.bounded_lists import joined_within, without_more
 from ardoq_sync.utils.exceptions import APIError, IntegrationError
 from ardoq_sync.utils.flag_keys import FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE
 
@@ -294,6 +295,59 @@ class TestCapabilities(BusinessCase):
         self.assertNotIn(business.CAPABILITY_VALUE_STREAMS, self.fields("cap1"))
         self.assertEqual(self.fields("cap4")[business.CAPABILITY_APPLICATIONS], 1)
         self.assertEqual(self.fields("cap3")[business.CAPABILITY_APPLICATIONS], 0)
+
+    def test_a_capability_names_no_more_value_streams_than_are_kept(self) -> None:
+        rows = business_rows()
+        names = [f"S{number:02d}" for number in range(business.MAX_NAMES + 4)]
+        for number, name in enumerate(names):
+            rows[STREAM].append(stream(f"vsy{number}", name))
+            rows[STAGE].append(stage(f"sty{number}", f"Stage {number}", f"vsy{number}", "1"))
+            rows["cmdb_rel_ci"].append(
+                row(sys_id=f"ey{number}", parent=f"sty{number}", child="cap3", type=ENABLES)
+            )
+        self.api = BusinessApi(rows)
+        self.read()
+        self.assertEqual(
+            self.fields("cap3")[business.CAPABILITY_VALUE_STREAMS],
+            ", ".join(names[: business.MAX_NAMES]) + " ... and 5 more",
+        )
+
+    def test_a_capability_s_value_streams_are_cut_between_two_names(self) -> None:
+        # ADR 0067: a list longer than the field keeps whole names only, and
+        # ends with the count of those it left out.
+        rows = business_rows()
+        names = [f"Financing stream {number:02d} of the group's lending" for number in range(14)]
+        for number, name in enumerate(names):
+            rows[STREAM].append(stream(f"vsx{number}", name))
+            rows[STAGE].append(stage(f"stx{number}", f"Stage {number}", f"vsx{number}", "1"))
+            rows["cmdb_rel_ci"].append(
+                row(sys_id=f"ex{number}", parent=f"stx{number}", child="cap3", type=ENABLES)
+            )
+        self.api = BusinessApi(rows)
+        self.read()
+        every = sorted([*names, "Syndicated Financing"])
+        text = self.fields("cap3")[business.CAPABILITY_VALUE_STREAMS]
+        self.assertEqual(text, joined_within(every, business.MAX_TEXT_LENGTH))
+        listed, count = without_more(text)
+        kept = listed.split(", ")
+        self.assertEqual(kept, every[: len(kept)])
+        self.assertEqual(count, f" ... and {len(every) - len(kept)} more")
+        self.assertLess(len(kept), len(every))
+        self.assertLessEqual(len(text), business.MAX_TEXT_LENGTH)
+        self.assertEqual(self.fields("cap3")[business.CAPABILITY_STAGES], 15)
+
+    def test_a_description_is_cut_between_two_words(self) -> None:
+        rows = business_rows()
+        long = "Arranging and servicing loans for sponsors. " * 20
+        rows[STREAM].append(
+            stream("vs9", "Lending", short_description=long, correlation_id="V" * 80)
+        )
+        self.api = BusinessApi(rows)
+        self.read()
+        kept = self.fields("vs9")[business.BUSINESS_DESCRIPTION]
+        self.assertEqual(kept, long[: business.MAX_TEXT_LENGTH].rsplit(" ", 1)[0])
+        # An identifier is one word: it is cut where its limit falls, as before.
+        self.assertEqual(self.fields("vs9")[business.VALUE_STREAM_ID], "V" * business.MAX_ID_LENGTH)
 
     def test_a_capability_no_class_table_returned_is_added_once(self) -> None:
         tables = TABLES._replace(ci_classes=("cmdb_ci_server", "cmdb_ci_linux_server"))

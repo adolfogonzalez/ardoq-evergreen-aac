@@ -256,15 +256,9 @@ class EachReaderKeepsItsOwnBoundTest(unittest.TestCase):
             messaging_rules.MAX_TEXT_CHARS,
             False,
         ),
-        "a messaging field": (messaging_rules._scalar, messaging_rules.MAX_TEXT_CHARS, False),
         "a vSphere property": (
             lambda value: vmware_properties._text(cast(Any, _of({"p": value})), "p") or "",
             vmware_properties.MAX_TEXT_LENGTH,
-            False,
-        ),
-        "a declared source's field": (
-            lambda value: declared_reader._field(value) or "",
-            declared_reader.MAX_TEXT_LENGTH,
             False,
         ),
     }
@@ -289,12 +283,14 @@ class EachReaderKeepsItsOwnBoundTest(unittest.TestCase):
         self.assertIsNone(vmware_properties._text(cast(Any, _of({"p": 7})), "p"))
         self.assertIsNone(vmware_properties._text(None, "p"))
         self.assertIsNone(declared_reader._field("  "))
-        self.assertEqual(declared_reader._field(["  b  ", "a" * 2000, 7, " "]), ["a" * 1000, "b"])
+        # A declared source's text is cut between two words (ADR 0067).
+        self.assertEqual(declared_reader._field(["  b  ", "a" * 2000, 7, " "]), ["b"])
 
     def test_a_long_value_ends_in_three_dots_at_each_reader_s_limit(self) -> None:
         self.assertEqual(cmdb_first.MAX_VALUE_LENGTH, 80)
         self.assertEqual(cmdb_first._clip("v" * 80), "v" * 80)
-        self.assertEqual(cmdb_first._clip("v" * 81), "v" * 77 + "...")
+        # A difference's value is cut between two words (ADR 0067).
+        self.assertEqual(cmdb_first._clip("v" * 40 + " " + "w" * 40), "v" * 40 + "...")
         self.assertEqual(iriusrisk.MAX_NAME_LENGTH, 250)
         self.assertEqual(iriusrisk._bounded_name("n" * 250), "n" * 250)
         self.assertEqual(iriusrisk._bounded_name("n" * 251), "n" * 247 + "...")

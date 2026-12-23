@@ -541,7 +541,10 @@ class TestWhatAFieldReads(unittest.TestCase):
 
     def test_text_is_bounded_and_an_embedded_document_too_large_is_not_read(self) -> None:
         long = {"text": "x" * 5000, "embedded": json.dumps({"a": "y" * 70_000})}
-        self.assertEqual(len(str(rules.evaluate({"path": "text"}, long))), rules.MAX_TEXT_CHARS)
+        # One word longer than is kept is left out whole (ADR 0067).
+        self.assertEqual(rules.evaluate({"path": "text"}, long), "")
+        words = {"text": "word " * 1000}
+        self.assertEqual(rules.evaluate({"path": "text"}, words), ("word " * 51).strip())
         self.assertIsNone(rules.evaluate({"path": "embedded.a"}, long))
 
     def test_without_a_document_a_resource_says_what_it_is_and_no_more(self) -> None:
@@ -3223,6 +3226,17 @@ class TestTheStamp(unittest.TestCase):
         text = node.extra_fields["messaging_delivery_target"]
         self.assertEqual(len(text.split(", ")), stamps.MAX_NAMES)
         self.assertLessEqual(len(text), stamps.MAX_FIELD_CHARS)
+        # The names left out are counted (ADR 0067).
+        self.assertTrue(text.endswith("target-019 ... and 40 more"), text[-40:])
+
+    def test_names_longer_than_the_field_are_each_whole(self) -> None:
+        links = [("delivers", "", f"target-{n:03d}-" + "t" * 90) for n in range(8)]
+        node = consumer("s", "sub", *links)
+        stamp_messaging([node], "AWS", RULES)
+        text = node.extra_fields["messaging_delivery_target"]
+        names = [f"target-{n:03d}-" + "t" * 90 for n in range(8)]
+        self.assertEqual(text, ", ".join(names[:4]) + " ... and 4 more")
+        self.assertEqual(len(", ".join(names[:5])), 513)
 
     def test_azure_names_are_matched_whatever_their_case(self) -> None:
         rule = RULES.kind("Azure", "microsoft.eventhub/namespaces/eventhubs")

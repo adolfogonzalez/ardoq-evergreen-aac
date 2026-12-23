@@ -21,10 +21,12 @@ from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.bounded_lists import is_more, more
 from ardoq_sync.utils.dog_tag import ADDRESS_PLACEHOLDER, address_spans
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
-from ardoq_sync.utils.text import ASCII_CONTROLS
+from ardoq_sync.utils.text import ASCII_CONTROLS, words_within
 
 MAX_LIST_LENGTH = 50
 MAX_TEXT_LENGTH = 256
+# Why an identity is high privilege when no reason of it can be written.
+REASON_NOT_SHOWN = "A grant whose text is too long to show"
 # The longest identifier a cloud gives an identity (an AWS ARN is at most 2,048).
 MAX_IDENTIFIER_LENGTH = 2048
 
@@ -82,6 +84,14 @@ def cut(value: str, limit: int = MAX_TEXT_LENGTH) -> str:
         if begin + start < limit < begin + end:
             return (value[: begin + start] + ADDRESS_REMOVED)[:limit]
     return value[:limit]
+
+
+def cut_words(value: str, limit: int = MAX_TEXT_LENGTH) -> str:
+    """``value`` no longer than ``limit``, for a text of several words such as
+    a role with its scope or a reason: it is cut between two words, never
+    inside one, so no part of a name or an address is kept, and is empty when
+    its first word is longer (ADR 0067)."""
+    return words_within(value, limit)
 
 
 def text_of(value: object) -> str:
@@ -173,6 +183,15 @@ def bounded(values: Sequence[str]) -> List[str]:
     if len(held) <= MAX_LIST_LENGTH:
         return held
     return [*held[:MAX_LIST_LENGTH], more(len(held) - MAX_LIST_LENGTH)]
+
+
+def reasons_shown(reasons: Sequence[str]) -> List[str]:
+    """``bounded`` for the reasons an identity is high privilege. A reason
+    that is one word longer than is kept is left out whole (ADR 0067); when
+    that leaves none, the list says so and is never empty. Entra's reasons
+    begin with a name; those of the other sources begin with a short word of
+    the sync's own or of the grammar, so they are never left out."""
+    return bounded(reasons) or [REASON_NOT_SHOWN]
 
 
 def is_cut(values: Sequence[object]) -> bool:

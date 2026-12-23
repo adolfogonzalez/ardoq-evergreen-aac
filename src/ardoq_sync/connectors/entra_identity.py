@@ -22,7 +22,7 @@ from ardoq_sync.connectors.entra_roles import (
 )
 from ardoq_sync.connectors.identity_values import MAX_LIST_LENGTH as MAX_LIST_LENGTH
 from ardoq_sync.connectors.identity_values import MAX_TEXT_LENGTH as MAX_TEXT_LENGTH
-from ardoq_sync.connectors.identity_values import activity_fields
+from ardoq_sync.connectors.identity_values import activity_fields, cut_words, reasons_shown
 from ardoq_sync.connectors.identity_values import bounded as bounded
 from ardoq_sync.connectors.identity_values import moment_of as moment_of
 from ardoq_sync.connectors.identity_values import records_of as records_of
@@ -182,7 +182,7 @@ class Permission:
 
     @property
     def text(self) -> str:
-        return f"{self.resource}: {self.value} ({self.kind})"[:MAX_TEXT_LENGTH]
+        return cut_words(f"{self.resource}: {self.value} ({self.kind})")
 
     @property
     def _action(self) -> str:
@@ -342,7 +342,7 @@ class DirectoryRole:
     def text(self) -> str:
         whole = self.scope in ("", "/")
         name = self.name if whole else f"{self.name} on {self.scope}"
-        return _held(name, self.through)[:MAX_TEXT_LENGTH]
+        return cut_words(_held(name, self.through))
 
     @property
     def privileged(self) -> bool:
@@ -376,7 +376,7 @@ class AzureRole:
 
     @property
     def text(self) -> str:
-        return _held(f"{self.name or self.role_id} on {self.scope}", self.through)[:MAX_TEXT_LENGTH]
+        return cut_words(_held(f"{self.name or self.role_id} on {self.scope}", self.through))
 
     @property
     def controls(self) -> bool:
@@ -421,8 +421,15 @@ def privilege_fields(
     permission whose definition was not returned. An app registration holds no
     roles and is asked only what it requests."""
     reasons = [permission.text for permission in permissions if permission.high]
-    reasons += [f"Directory role: {role.text}" for role in directory_roles or () if role.privileged]
-    reasons += [f"Azure role: {role.text}" for role in azure_roles or () if role.broad]
+    # A role whose text is left out gives an empty reason, never a label alone.
+    reasons += [
+        role.text and f"Directory role: {role.text}"
+        for role in directory_roles or ()
+        if role.privileged
+    ]
+    reasons += [
+        role.text and f"Azure role: {role.text}" for role in azure_roles or () if role.broad
+    ]
     fields: Dict[str, Any] = {"identity_permission_count": len(permissions)}
     if permissions:
         fields["identity_permissions"] = bounded([permission.text for permission in permissions])
@@ -444,7 +451,7 @@ def privilege_fields(
         fields["identity_privilege"] = (
             HIGH_PRIVILEGE_REQUESTED if requested_only else HIGH_PRIVILEGE
         )
-        fields["identity_high_privilege"] = bounded(reasons)
+        fields["identity_high_privilege"] = reasons_shown(reasons)
     elif unread:
         fields["identity_privilege"] = NOT_REPORTED
     elif any(permission.broad_read for permission in permissions):

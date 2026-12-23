@@ -54,6 +54,7 @@ from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_VMWARE_AZURE_MIGRATE,
     FF_FEATURE_VMWARE_PLATFORM_PROPERTIES,
 )
+from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.microsoft_paging import PagedReader
 from ardoq_sync.vmware_property_fields import IN_SERVICE, NOT_REPORTED
 
@@ -781,6 +782,37 @@ class TestWorkloads(MigrateTestCase):
             self.assertIsNone(
                 shaping.workload_node({"kind": shaping.SQL_INSTANCE, "id": "x"}, "VMware")
             )
+
+
+def _with(held: Any, key: str, value: str) -> Any:
+    """``held`` with ``value`` under every ``key`` in it, at any depth."""
+    if is_json_object(held):
+        return {
+            name: value if name == key else _with(found, key, value) for name, found in held.items()
+        }
+    if is_json_array(held):
+        return [_with(found, key, value) for found in held]
+    return held
+
+
+class TestTextsOfSeveralWords(MigrateTestCase):
+    """A system's name and an edition are cut between two words (ADR 0067)."""
+
+    LONG = "Windows Server " * 13 + "2019"
+
+    def test_a_guest_system_s_name_ends_on_a_word(self) -> None:
+        self.assertEqual(len(self.LONG), 199)
+        nodes = tree(migrate_only(FakeArm(_with(arm_routes(), "altGuestName", self.LONG + " x y"))))
+        self.assertEqual(nodes[VM_101].extra_fields["guest_os"], self.LONG)
+        nodes = tree(migrate_only(FakeArm(_with(arm_routes(), "altGuestName", self.LONG + "xx y"))))
+        self.assertEqual(nodes[VM_101].extra_fields["guest_os"], self.LONG[:-5])
+        nodes = tree(migrate_only(FakeArm(_with(arm_routes(), "altGuestName", "x" * 300))))
+        self.assertNotIn("guest_os", nodes[VM_101].extra_fields)
+
+    def test_a_sql_server_s_edition_ends_on_a_word(self) -> None:
+        nodes = tree(migrate_only(FakeArm(_with(arm_routes(), "edition", self.LONG + "xx y"))))
+        instance = next(n for n in nodes.values() if n.resource_type == names.SQL_INSTANCE_TYPE)
+        self.assertEqual(instance.extra_fields[names.SQL_EDITION_FIELD], self.LONG[:-5])
 
 
 class TestBesideVCenter(MigrateTestCase):

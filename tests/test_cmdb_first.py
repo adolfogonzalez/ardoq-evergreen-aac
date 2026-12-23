@@ -424,8 +424,13 @@ class TestComparison(unittest.TestCase):
 
     def test_a_long_value_is_cut_and_a_name_is_compared_but_never_offered(self) -> None:
         ci = bound()
+        long = "pay web " * 25
+        (difference,) = compare(CmdbItem.of(ci, MAP), instance(long), MAP).differences
+        kept = long[: MAX_VALUE_LENGTH - 3].rsplit(" ", 1)[0]
+        self.assertIn(f"'{kept}...'", difference)
+        # One word longer than is kept is left out whole (ADR 0067).
         (difference,) = compare(CmdbItem.of(ci, MAP), instance("x" * 200), MAP).differences
-        self.assertIn("'" + "x" * (MAX_VALUE_LENGTH - 3) + "...'", difference)
+        self.assertIn("AWS '...'", difference)
         unnamed = compare(CmdbItem.of(ci, MAP), instance(" "), MAP)
         self.assertEqual(unnamed.differences, ())
         self.assertNotIn("Server, virtual machine and host", dict(unnamed.from_item))

@@ -31,6 +31,7 @@ from ardoq_sync.connectors.servicenow_records import (
     ci_fields,
     display_of,
     fields_of,
+    prose_of,
     value_of,
 )
 from ardoq_sync.csdm import (
@@ -43,6 +44,7 @@ from ardoq_sync.csdm import (
     csdm_domain,
 )
 from ardoq_sync.setting_parsers import ServiceNowBusinessTables
+from ardoq_sync.utils.bounded_lists import joined_within
 from ardoq_sync.utils.numbers import ascii_int
 from ardoq_sync.utils.security import sanitize_for_log
 
@@ -153,9 +155,15 @@ def _own_rows(
     ]
 
 
-def _text(row: Mapping[str, Any], column: str, limit: int = MAX_TEXT_LENGTH) -> Optional[str]:
+def _text(row: Mapping[str, Any], column: str) -> Optional[str]:
+    """A column people write text in, cut between two words (ADR 0067)."""
+    return prose_of(row, column, MAX_TEXT_LENGTH)
+
+
+def _identifier(row: Mapping[str, Any], column: str) -> Optional[str]:
+    """A column that holds an identifier: one word, cut where the bound falls."""
     value = display_of(row, column)
-    return value[:limit] if value else None
+    return value[:MAX_ID_LENGTH] if value else None
 
 
 def _set(fields: Dict[str, Any], values: Mapping[str, Optional[str]]) -> None:
@@ -268,7 +276,7 @@ def _read_capabilities(
         _set(
             fields,
             {
-                CAPABILITY_ID: _text(row, tables.capability_id, MAX_ID_LENGTH),
+                CAPABILITY_ID: _identifier(row, tables.capability_id),
                 CAPABILITY_LEVEL: f"L{levels[sys_id]}" if sys_id in levels else None,
                 CAPABILITY_PARENT: _text(row, tables.capability_parent) if parent in rows else None,
                 DELIVERY_MODEL: _text(row, tables.delivery_model),
@@ -308,7 +316,7 @@ def _read_value_streams(
         _set(
             fields_of(record),
             {
-                VALUE_STREAM_ID: _text(row, tables.value_stream_id, MAX_ID_LENGTH),
+                VALUE_STREAM_ID: _identifier(row, tables.value_stream_id),
                 TRIGGER_EVENT: _text(row, tables.trigger_event),
                 VALUE_DELIVERED: _text(row, tables.value_delivered),
                 CLIENT_SEGMENT: _text(row, tables.client_segment),
@@ -362,7 +370,7 @@ def _read_stages(
         _set(
             fields,
             {
-                STAGE_ID: _text(row, tables.stage_id, MAX_ID_LENGTH),
+                STAGE_ID: _identifier(row, tables.stage_id),
                 EXECUTION_TYPE: _text(row, tables.execution_type),
                 PARTICIPATING_ENTITIES: _text(row, tables.participating_entities),
                 BUSINESS_DESCRIPTION: _text(row, "short_description"),
@@ -428,7 +436,7 @@ def _link_stages(
             fields[CAPABILITY_STAGES] = len(used_by.get(capability, ()))
         names = sorted(streams_of.get(capability, ()))
         if names:
-            fields[CAPABILITY_VALUE_STREAMS] = ", ".join(names[:MAX_NAMES])[:MAX_TEXT_LENGTH]
+            fields[CAPABILITY_VALUE_STREAMS] = joined_within(names, MAX_TEXT_LENGTH, most=MAX_NAMES)
     result.stage_capabilities = sum(len(found) for found in enabled.values())
 
 

@@ -32,6 +32,7 @@ from ardoq_sync.connectors.gcp_role_rules import rules
 from ardoq_sync.utils.dog_tag import ADDRESS_PLACEHOLDER
 from ardoq_sync.utils.identity_names import local_part
 from ardoq_sync.utils.json_types import is_json_object
+from ardoq_sync.utils.text import without_userinfo, words_within
 
 PROJECT_ASSET = "cloudresourcemanager.googleapis.com/Project"
 FOLDER_ASSET = "cloudresourcemanager.googleapis.com/Folder"
@@ -198,13 +199,22 @@ def text(value: object, limit: int = values.MAX_TEXT_LENGTH) -> str:
     return "".join(c for c in cut if not unicodedata.category(c).startswith("C")).strip()
 
 
+def words(value: object, limit: int = values.MAX_TEXT_LENGTH) -> str:
+    """``text`` for a value people wrote, such as a display name or a
+    description: one longer than ``limit`` is cut between two words, never
+    inside one, and is empty when its first word is longer (ADR 0067)."""
+    return text(words_within(value, limit), limit) if isinstance(value, str) else ""
+
+
 def _withheld(found: "re.Match[str]") -> str:
     return found.group() if _ACCOUNT_EMAIL.fullmatch(found.group()) else WITHHELD
 
 
 def redacted(value: object) -> str:
-    """``text`` with every address withheld that is not a service account's."""
-    return _ADDRESS.sub(_withheld, text(value))
+    """``words`` with every address withheld that is not a service account's,
+    and no user or password of a URL."""
+    whole = without_userinfo(value) if isinstance(value, str) else value
+    return _ADDRESS.sub(_withheld, words(whole))
 
 
 def _name_of(match: "re.Match[str]") -> str:
@@ -742,7 +752,8 @@ def _holder(member: str, own: FrozenSet[str]) -> str:
     if kind in ("user", "group"):
         return principal_label(kind, value)
     if kind == "domain":
-        return f"domain {redacted(value)}"
+        # One word, an identifier: it is not read as words.
+        return f"domain {_ADDRESS.sub(_withheld, text(value))}"
     if kind in _PUBLIC_MEMBERS:
         return kind
     if kind in _FEDERATED_KINDS:
