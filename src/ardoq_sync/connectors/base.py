@@ -7,6 +7,7 @@ from typing import (
     Any,
     Dict,
     List,
+    Mapping,
     Optional,
     Unpack,
 )
@@ -94,6 +95,16 @@ class SourceConnector(ABC):
         after they have joined."""
         with self._report_lock:
             self._report = replace(self._report, **stated)
+
+    def _state_more_former_names(self, names: Mapping[str, str]) -> None:
+        """Adds ``names`` to the former names the report states (ADR 0068),
+        under the same lock. For a tree several readers name: the read states
+        none at its start (``self._state(former_names={})``) and each reader
+        adds its own, where a statement would replace another reader's."""
+        with self._report_lock:
+            self._report = replace(
+                self._report, former_names={**self._report.former_names, **names}
+            )
 
     @property
     def settings(self) -> EngineSettings:

@@ -181,6 +181,8 @@ class GCPConnector(CloudEstateReads, FindingsReader):
         return self.settings.gcp_ardoq_workspace_id or ""
 
     def fetch_data(self) -> List[Dict[str, Any]]:
+        # No name an earlier read said a release cut inside a word (ADR 0068).
+        self._state(former_names={})
         if self.client is None:
             self._log.warning("GCP Asset client not available - skipping GCP fetch.")
             return []
@@ -476,6 +478,8 @@ class GCPConnector(CloudEstateReads, FindingsReader):
                 self.security_findings_client, self.project_id, mapping
             ),
             reader=self,
+            state_former_names=self._state_more_former_names,
+            resources_before=self.read_report().former_names,
         )
 
 

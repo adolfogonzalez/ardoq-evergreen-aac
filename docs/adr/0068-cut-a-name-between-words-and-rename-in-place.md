@@ -221,3 +221,47 @@ is a separate decision. Jira names and a ROSA cluster's name are not cut.
   have two names.
 - **A flag.** ADR 0026 and ADR 0067 made the same correction without one.
 - **Raise the limit.** A longer limit moves the cut; it does not remove it.
+
+## Note, 2026-12-22: security findings
+
+A security finding is named `<title> on <resource>`. Both parts are now cut
+between words, and the component is renamed in place.
+
+| Part | Limit | With one word longer than the limit |
+|---|---|---|
+| The title | 200 | No title: the finding is called by its ID, as one without a title. An ID longer than 200 characters is cut at 200, as before |
+| The resource's name | 100 | Left out: the name is the title and a digest of the node's ID in brackets, so it is never another finding's |
+
+- **No ID changes.** A finding's node ID is its resource's node ID and a
+  digest of the finding's own ID. The name is not in it.
+- **A finding component has an owner of its own**, `<cloud> security
+  findings` (ADR 0048). The rename looked for a component under the node's
+  source and found none of these. It now looks under the owner the type is
+  pushed for (`under_their_owners` of `src/ardoq_sync/sync/client.py`).
+  Without that, the old component was left and a second one made.
+- **A run that replaces the findings whole deletes none of them.** The rename
+  runs before the push, so the component is in the tree under its new name.
+- **Several readers name one tree.** The cloud's connector states no former
+  name at the start of a read, and each reader adds its own
+  (`_state_more_former_names` of `src/ardoq_sync/connectors/base.py`).
+- **The canonical match is not touched.** A finding is matched to nothing.
+  The Gold view shows the new name and joins by record ID. No SQL changes.
+- **Which of two copies of one finding is kept** is decided, in a tie of
+  severity and time, by the title that sorts first. The titles are compared
+  as a release before this one cut them, at 200 characters, so the copy kept
+  is the one that release kept and the former name is one it pushed.
+- **A finding on a resource the same run renames** was pushed under the
+  resource's former name. The connector hands the findings the former names
+  its read stated so far, and a finding's former name ends with that one,
+  cut at 100 characters as it was.
+- **A former name a masked environment shows as it shows the name now**
+  needs no rename there. A former name that ended in the space the cut fell
+  after is such a one where another node is named as the value masking
+  replaces: masked, the two are one text. The environment that holds real
+  names renames; the masked one says which former names it had no need to
+  rename (`needless_renames` of `src/ardoq_sync/sync/masked_client.py`),
+  and no mark is made of them. Before, the old name was marked in the
+  primary, a mark no component stood under, which ran out within a month
+  and deleted nothing.
+
+The first two rows of "Still to do" are done.

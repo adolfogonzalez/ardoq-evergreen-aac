@@ -232,6 +232,8 @@ class MaskedEnvironmentClient:
         self._colliding: Dict[str, Set[str]] = {}
         # Workspace -> name -> the name this run pushed its node under.
         self._pushed: Dict[str, Dict[str, str]] = {}
+        # By workspace, the former names the last rename there had no need of.
+        self._needless: Dict[str, Set[str]] = {}
         # Workspace -> what ``read_ahead`` read of it, for the one push that
         # follows.
         self._read_ahead: Dict[str, List[Component]] = {}
@@ -1209,6 +1211,13 @@ class MaskedEnvironmentClient:
             [self._shown(node, workspace_id, tree) for node in nodes],
             lambda node: self._shown(node, workspace_id, tree).name,
         )
+        # A former name this environment shows as it shows the name now needs
+        # no rename here: its component is under that name already.
+        self._needless[workspace_id] = {
+            old
+            for node, as_shown in zip(nodes, shown, strict=True)
+            if (old := former_name(node)) is not None and former_name(as_shown) is None
+        }
         if held is not None:
             wanted = {self._forms.mark(old): masked for masked, old in former.items()}
             held = under_former_names(held, wanted, {node.name for node in shown}, tree_mark)
@@ -1226,6 +1235,13 @@ class MaskedEnvironmentClient:
             )
             for rename in renames
         ]
+
+    def needless_renames(self, workspace_id: str) -> Set[str]:
+        """The former names of the last rename asked for in ``workspace_id``
+        that this environment shows as it shows the names now: a former name
+        that differed only by what masking drops, such as a space at its end.
+        No rename was needed for them here, and none is missing."""
+        return set(self._needless.get(workspace_id, ()))
 
     def reconcile_tree_references(
         self,

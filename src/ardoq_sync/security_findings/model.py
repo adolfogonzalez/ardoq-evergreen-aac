@@ -36,7 +36,7 @@ from typing import (
 )
 
 from ardoq_sync.architecture.drift import resource_keys
-from ardoq_sync.models import ResourceNode
+from ardoq_sync.models import ResourceNode, with_digest
 from ardoq_sync.security_findings import catalog
 from ardoq_sync.source_descriptors import SOURCES_BY_NAME
 from ardoq_sync.utils.dog_tag import DOG_TAG_APM_FIELD, DOG_TAG_TRMP_FIELD
@@ -128,6 +128,9 @@ class Finding:
     # When the cloud last changed or saw it, as a UTC time that sorts as text;
     # empty when it gives none. Of two copies of one finding the later is kept.
     changed: str = ""
+    # The title a release that cut inside a word gave it, where it differs
+    # from its title now: only to rename its component in place (ADR 0068).
+    former_title: str = ""
 
 
 def _paths(raw: object, name: str) -> Tuple[Path_, ...]:
@@ -365,7 +368,10 @@ def _one_copy(copies: Sequence[Finding]) -> Finding:
         return _rank(finding.severity)
 
     def order(finding: Finding) -> Tuple[float, Tuple[str, ...]]:
-        rest = (finding.title, finding.standard, finding.control, finding.first_seen)
+        # By the title as it was cut before ADR 0068, so the copy kept is the
+        # one a release before it kept, and the former name is one it pushed.
+        title = finding.former_title or finding.title
+        rest = (title, finding.standard, finding.control, finding.first_seen)
         return severity(finding), (*rest, finding.changed, *finding.resources)
 
     if all(finding.changed for finding in copies):
@@ -402,11 +408,15 @@ def finding_of(record: object, mapping: ProviderMapping) -> Optional[Finding]:
         return None
     if mapping.excluded and _first_text(record, mapping.excluded) in mapping.excluded_values:
         return None
-    title = clean_text(_first_text(record, mapping.title)) or clean_text(finding_id)
+    shown, identifier = clean_text(_first_text(record, mapping.title)), clean_text(finding_id)
+    # Between two words (ADR 0068). A title of one word longer than the limit
+    # is no title: the finding is called by its ID, as one without a title.
+    title = words_within(shown, MAX_TITLE_LENGTH) or identifier[:MAX_TITLE_LENGTH]
+    former = title_cut_inside_a_word(shown)
     return Finding(
         id=finding_id,
         resources=_resources(record, finding_id, mapping),
-        title=title[:MAX_TITLE_LENGTH],
+        title=title,
         severity=severity or catalog.UNKNOWN,
         standard=words_within(
             clean_text(_first_text(record, mapping.standard) or mapping.standard_default),
@@ -417,7 +427,40 @@ def finding_of(record: object, mapping: ProviderMapping) -> Optional[Finding]:
         last_seen=_day(record, mapping.last_seen),
         unmapped="" if severity else clean_text(word)[:MAX_TEXT_LENGTH] or "(none)",
         changed=_changed(record, mapping.last_seen),
+        former_title="" if former == title else former,
     )
+
+
+def title_cut_inside_a_word(title: str) -> str:
+    """The title releases before ADR 0068 gave a finding: cut at the limit,
+    whatever stood there. Only to find the component such a release pushed
+    and rename it in place; nothing is written with it."""
+    return title[:MAX_TITLE_LENGTH]
+
+
+def resource_cut_inside_a_word(name: str) -> str:
+    """The same for the name of its resource, which ends a finding's name."""
+    return name[:MAX_RESOURCE_NAME_IN_TITLE]
+
+
+def finding_names(
+    finding: Finding, resource: str, node_id: str, resource_before: Optional[str] = None
+) -> Tuple[str, str]:
+    """What the finding ``node_id`` of ``finding`` on a resource called
+    ``resource`` is named, and what a release before ADR 0068 named it:
+    after ``resource_before``, the name that release gave the resource, where
+    its own name changed too.
+
+    A control fails on many resources; the resource's name keeps each
+    finding's own, so a second one never renames the first. That name is
+    cut between two words. One word longer than the limit is left out: the
+    title is then told apart by a digest of the node's ID, as two nodes of
+    one name are, so the name is never another finding's."""
+    shown = clean_text(resource)
+    on = words_within(shown, MAX_RESOURCE_NAME_IN_TITLE)
+    name = with_digest(finding.title, node_id) if shown and not on else f"{finding.title} on {on}"
+    before = shown if resource_before is None else clean_text(resource_before)
+    return name, f"{finding.former_title or finding.title} on {resource_cut_inside_a_word(before)}"
 
 
 def finding_keys(provider: str, resource: str) -> Tuple[str, ...]:
@@ -524,9 +567,20 @@ def _rank(severity: str) -> int:
 
 
 def _finding_node(
-    resource: ResourceNode, finding: Finding, service: str, today: date
+    resource: ResourceNode,
+    finding: Finding,
+    service: str,
+    today: date,
+    former_names: Optional[Dict[str, str]] = None,
+    resources_before: Optional[Mapping[str, str]] = None,
 ) -> ResourceNode:
     digest = hashlib.sha256(finding.id.encode("utf-8")).hexdigest()[:FINDING_ID_DIGEST]
+    node_id = f"{resource.id}#finding-{digest}"
+    called, former = finding_names(
+        finding, resource.name, node_id, (resources_before or {}).get(resource.id)
+    )
+    if former_names is not None and former != called:
+        former_names[node_id] = former
     fields: Dict[str, Any] = {
         catalog.SEVERITY_FIELD: finding.severity,
         catalog.FINDING_STATUS_FIELD: catalog.OPEN,
@@ -548,10 +602,8 @@ def _finding_node(
         if name in resource.extra_fields:
             fields[name] = resource.extra_fields[name]
     return ResourceNode(
-        id=f"{resource.id}#finding-{digest}",
-        # A control fails on many resources; the resource's name keeps each
-        # finding's own, so a second one never renames the first.
-        name=f"{finding.title} on {clean_text(resource.name)[:MAX_RESOURCE_NAME_IN_TITLE]}",
+        id=node_id,
+        name=called,
         depth=resource.depth + 1,
         source=resource.source,
         parent_id=resource.id,
@@ -633,9 +685,16 @@ def stamp_findings(
     log: logging.Logger,
     heard: Optional[Collection[str]] = None,
     regions: Optional[RegionsRead] = None,
+    former_names: Optional[Dict[str, str]] = None,
+    resources_before: Optional[Mapping[str, str]] = None,
 ) -> List[ResourceNode]:
     """Stamps each resource of ``nodes`` with its open findings among ``records`` and
     returns the nodes of the findings the mapping file gives a node.
+
+    ``former_names`` is given, by node ID, the name a release that cut inside
+    a word gave each finding node whose name differs now (ADR 0068).
+    ``resources_before`` holds, by node ID, the name such a release gave each
+    resource whose own name differs now: a finding was named after that one.
 
     ``heard`` names, as lower-cased ID prefixes, the parts of the cloud the
     service spoke for (the Azure subscriptions that hold an assessment); a
@@ -712,7 +771,7 @@ def stamp_findings(
         matched.update(dict.fromkeys(own))
         shown = [f for f in ordered if f.severity in mappings.node_severities]
         added.extend(
-            _finding_node(node, finding, mapping.service, today)
+            _finding_node(node, finding, mapping.service, today, former_names, resources_before)
             for finding in shown[: mappings.max_nodes_per_resource]
         )
     unmatched = len(findings) - len(matched)

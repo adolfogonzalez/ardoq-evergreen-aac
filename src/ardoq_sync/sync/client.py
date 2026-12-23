@@ -1,3 +1,4 @@
+import dataclasses
 import logging
 import re
 import time
@@ -145,6 +146,18 @@ def node_owner(source: str, resource_type: Optional[str]) -> str:
     if resource_type == FINDING_TYPE:
         return findings_owner(source)
     return str(source)
+
+
+def under_their_owners(nodes: Sequence[ResourceNode]) -> List[ResourceNode]:
+    """``nodes``, each of a type its source pushes for another owner as a copy
+    whose source is that owner. The rename of a name cut inside a word finds a
+    component by the owner its description names (``cut_name_rename.py``)."""
+    return [
+        node
+        if (owner := node_owner(node.source, node.resource_type)) == node.source
+        else dataclasses.replace(node, source=owner)
+        for node in nodes
+    ]
 
 
 # Why the platform deleted something, and whether an operator asked for it.
@@ -676,7 +689,9 @@ class ArdoqClient:
             *rename_identities_in_place(
                 self, workspace_id, nodes, owner_of, components, resource_type_of
             ),
-            *rename_cut_names_in_place(self, workspace_id, nodes, owner_of, components),
+            *rename_cut_names_in_place(
+                self, workspace_id, under_their_owners(nodes), owner_of, components
+            ),
         ]
 
     def _cached_read(self, collection: str, workspace_id: str) -> List[Dict[str, Any]]:

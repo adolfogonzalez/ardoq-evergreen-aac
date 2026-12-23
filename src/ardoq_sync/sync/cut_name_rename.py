@@ -1,7 +1,8 @@
 """Keeps a component whose name an earlier release cut inside a word: a
-Lucidchart shape, page or document (ADR 0026, the note of 2026-12-22) and a
-ServiceNow record (ADR 0068). Nothing here names a source: a connector states
-its former names and this module does the rest.
+Lucidchart shape, page or document (ADR 0026, the note of 2026-12-22), a
+ServiceNow record and a cloud's security finding (ADR 0068 and its notes).
+Nothing here names a source: a connector states its former names and this
+module does the rest.
 
 Those releases cut a name at its limit, whatever stood there, which could
 leave a part of a host, an address or an identifier that masking finds only
@@ -46,6 +47,7 @@ this alone (ADR 0026 and ADR 0068 say when they go).
 """
 
 import dataclasses
+import itertools
 import logging
 from typing import (
     TYPE_CHECKING,
@@ -280,15 +282,22 @@ def marked_where_not_renamed(
     renames: Sequence[Rename],
     nodes: Sequence[ResourceNode],
     elsewhere: Sequence[Optional[Sequence[Rename]]],
+    needless: Sequence[Collection[str]] = (),
 ) -> List[Rename]:
     """``renames``, those of the environment a run reads, with each from a
     former name of ``nodes`` that one of the others did not make given as no
     person's rename: the aligner then marks its former name, and an
     environment that still holds a component under it lets it age out.
     ``elsewhere`` holds what each other environment renamed, None for one
-    whose rename failed or was not asked."""
+    whose rename failed or was not asked. ``needless`` holds, for each of them
+    in the same order, the former names it needed no rename for: it shows the
+    former name as it shows the name now (a masked environment, ADR 0061), so
+    its component is under that name already and nothing there ages out."""
     former = {name for node in nodes if (name := former_name(node)) is not None}
-    made = [None if done is None else {r.old_name for r in done} for done in elsewhere]
+    made = [
+        None if done is None else {r.old_name for r in done} | set(same)
+        for done, same in itertools.zip_longest(elsewhere, needless, fillvalue=())
+    ]
     return [
         dataclasses.replace(rename, personal=False)
         if rename.old_name in former and any(m is None or rename.old_name not in m for m in made)

@@ -170,6 +170,8 @@ class OCIConnector(CloudEstateReads, FindingsReader):
         return self.settings.oci_ardoq_workspace_id or ""
 
     def fetch_data(self) -> List[Dict[str, Any]]:
+        # No name an earlier read said a release cut inside a word (ADR 0068).
+        self._state(former_names={})
         if self.client is None or StructuredSearchDetails is None:
             self._log.warning("OCI Search client not available - skipping OCI fetch.")
             return []
@@ -536,6 +538,8 @@ class OCIConnector(CloudEstateReads, FindingsReader):
             self._log,
             lambda _: findings_readers.oci_records(self.security_findings_client, self.tenancy_id),
             reader=self,
+            state_former_names=self._state_more_former_names,
+            resources_before=self.read_report().former_names,
         )
 
 

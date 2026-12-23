@@ -432,6 +432,8 @@ class AWSConnector(CloudEstateReads, CapabilityReads, FindingsReader):
         )
 
     def fetch_data(self) -> List[Dict[str, Any]]:
+        # No name an earlier read said a release cut inside a word (ADR 0068).
+        self._state(former_names={})
         if self.client is None:
             self._log.warning("AWS client not available - skipping AWS fetch.")
             return []
@@ -856,6 +858,8 @@ class AWSConnector(CloudEstateReads, CapabilityReads, FindingsReader):
             self._log,
             hubs.records,
             reader=self,
+            state_former_names=self._state_more_former_names,
+            resources_before=self.read_report().former_names,
             read_regions=hubs.heard,
         )
 

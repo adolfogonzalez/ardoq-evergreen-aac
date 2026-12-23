@@ -408,6 +408,25 @@ class TestThePlan(ConfigSandbox):
                 self.assertEqual(
                     marked_where_not_renamed([cut, person], nodes, elsewhere), [cut, person]
                 )
+        # An environment that had no need of the rename missed nothing: it
+        # shows the former name as it shows the name now. One whose rename
+        # failed is still not known to hold nothing under the old name.
+        self.assertEqual(
+            marked_where_not_renamed([cut, person], nodes, [[]], [{"old"}]), [cut, person]
+        )
+        self.assertEqual(
+            marked_where_not_renamed([cut, person], nodes, [[cut], []], [set(), {"old"}]),
+            [cut, person],
+        )
+        for needless in ([{"other"}], [set[str]()]):
+            self.assertEqual(
+                marked_where_not_renamed([cut, person], nodes, [[]], needless),
+                [dataclasses.replace(cut, personal=False), person],
+            )
+        self.assertEqual(
+            marked_where_not_renamed([cut, person], nodes, [None], [{"old"}]),
+            [dataclasses.replace(cut, personal=False), person],
+        )
 
 
 # Seven shapes whose text crosses the bound six characters into a value.

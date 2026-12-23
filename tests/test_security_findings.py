@@ -542,7 +542,8 @@ class TestFindingOf(unittest.TestCase):
             self.providers["aws"],
         )
         assert finding is not None
-        self.assertEqual(len(finding.title), 200)
+        # One word longer than the bound is no title (ADR 0068): the ID is.
+        self.assertEqual(finding.title, finding.id)
         self.assertEqual((finding.first_seen, finding.last_seen), ("", ""))
         untitled = finding_of(titled(""), self.providers["aws"])
         assert untitled is not None
@@ -957,7 +958,8 @@ class TestFindingNames(unittest.TestCase):
         tree = aws_tree()
         next(node for node in tree if node.id == "bucket").name = "b\r\n" + "x" * 300
         (node,) = stamp_findings(tree, "aws", [aws_finding()], mappings(), TODAY, LOG)
-        self.assertEqual(node.name, "S3.8 on b " + "x" * 98)
+        # Cut between two words (ADR 0068): the word the bound fell in is left out.
+        self.assertEqual(node.name, "S3.8 on b")
 
 
 class _Graph:

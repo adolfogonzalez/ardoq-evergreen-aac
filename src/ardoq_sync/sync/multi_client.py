@@ -1111,8 +1111,13 @@ class ArdoqMultiClient:
                     }
                     concurrent.futures.wait(futures.values())
                 made.update({env_id: future.result() for env_id, future in futures.items()})
-        others = [made.get(env_id) for env_id, _ in self._clients if env_id != reader]
-        return marked_where_not_renamed(made[reader] or [], nodes, others)
+        elsewhere = [env_id for env_id, _ in self._clients if env_id != reader]
+        others = [made.get(env_id) for env_id in elsewhere]
+        needless = [
+            boundary.needless_renames(workspace_id) if boundary is not None else set[str]()
+            for boundary in map(self._boundary, elsewhere)
+        ]
+        return marked_where_not_renamed(made[reader] or [], nodes, others, needless)
 
     def stored_forms(
         self, names: Collection[str], workspace_id: Optional[str] = None

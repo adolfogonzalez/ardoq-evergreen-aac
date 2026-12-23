@@ -171,7 +171,10 @@ different fields each keep what the other stated, and
 anywhere but in the base. A statement replaces a field whole. A connector that
 reads in several threads gathers what they could not read and states it once,
 after they have finished; two statements of one field from two threads would
-leave the later one alone.
+leave the later one alone. One field is added to as well: a tree that several
+readers name states no former name at the start of its read
+(`self._state(former_names={})`), and each reader adds its own with
+`self._state_more_former_names(...)`.
 
 State the report again at the start of every read, so one run's gaps do not
 outlive it. A field you misspell fails `mypy` and raises when the line runs,

@@ -179,6 +179,8 @@ class AzureConnector(CloudEstateReads, CapabilityReads, FindingsReader):
         return self.settings.azure_ardoq_workspace_id or ""
 
     def fetch_data(self) -> List[Dict[str, Any]]:
+        # No name an earlier read said a release cut inside a word (ADR 0068).
+        self._state(former_names={})
         if self.client is None or QueryRequest is None or QueryRequestOptions is None:
             self._log.warning("ResourceGraphClient not available - skipping Azure fetch.")
             return []
@@ -533,6 +535,8 @@ class AzureConnector(CloudEstateReads, CapabilityReads, FindingsReader):
                 self.client, self.subscription_id, mapping
             ),
             reader=self,
+            state_former_names=self._state_more_former_names,
+            resources_before=self.read_report().former_names,
         )
 
 
