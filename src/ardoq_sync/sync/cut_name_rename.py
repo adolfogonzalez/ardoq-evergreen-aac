@@ -2,8 +2,9 @@
 Lucidchart shape, page or document (ADR 0026, the note of 2026-12-22), a
 ServiceNow record, a cloud's security finding, an AWS or Azure messaging
 resource, an IriusRisk project, component, threat or countermeasure, an
-identity of AWS IAM, Entra ID or OCI and an Ansible inventory's group
-(ADR 0068 and its notes).
+identity of AWS IAM, Entra ID or OCI, an Ansible inventory's group, and the
+title of discovered software and the vendor ServiceNow's records name, whose
+node IDs are made of the name (ADR 0068 and its notes).
 Nothing here names a source: a connector states its former names and this
 module does the rest.
 

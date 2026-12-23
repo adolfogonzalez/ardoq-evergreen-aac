@@ -376,3 +376,29 @@ Rejected:
   reports and findings on end of life, and its source field says so.
 - An estate with many unmatched bought products gains as many low-severity
   findings; in-house applications gain none.
+
+## Note, 2026-12-23: a name longer than the bound ends between two words
+
+A name ServiceNow holds that is longer than 256 characters was sent, shown
+and keyed as its first 256 characters. It is now its whole words within them
+(`sent_name` of `src/ardoq_sync/entrio/names.py`, ADR 0068); one longer word
+is cut at the bound as before. The key of such a name, the ID of its row in
+the portfolio file, a discovered title's record ID and the node ID of a
+vendor named as ServiceNow names it follow the name. An answer, an override
+and Entrio's own row under the former key still stand for the name, and a
+title's and a vendor's component is renamed in place; ADR 0068 says how.
+`source_vendor_name` and `source_product_name` of a discovered title hold
+the name as ServiceNow holds it, up to 512 characters, where they held the
+first 256. What Entrio or an override answers with is read as before.
+
+Two records whose different names are one text once each is cut at the
+bound are given no answer by it: each says `Not reported`, with `Ambiguous:
+the name as sent is also the name of another record` in
+`Name_Match_Reason`, and no correction is planned or sent for either. An
+override written for that text is not applied to them either, and no answer
+is kept under the key while two names stand behind it: the name left when
+the other goes starts from Entrio's own row for it. The
+run counts them in a warning and in the audit event
+`entrio.names.ambiguous`. Releases before this one gave both the answer of
+the first, for names alike in their first 256 characters, and sent it to
+ServiceNow where the write-back applied (ADR 0068).

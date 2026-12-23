@@ -25,6 +25,7 @@ from typing import (
     Any,
     Callable,
     Dict,
+    FrozenSet,
     List,
     Mapping,
     NamedTuple,
@@ -48,6 +49,8 @@ from ardoq_sync.entrio.answers import (
     CANDIDATES,
     DIFFER,
     ENTRIO_ID,
+    MATCH_REASON,
+    MATCH_STATUS,
     MATCHED,
     NORMALISED_PRODUCT,
     NORMALISED_VENDOR,
@@ -56,9 +59,11 @@ from ardoq_sync.entrio.answers import (
     Answer,
     AnswerBook,
     answer_from_row,
+    former_keys,
     keys_without_id,
     resolve,
     stalest_first,
+    with_carried,
     with_entrio_ids,
 )
 from ardoq_sync.entrio.client import (
@@ -74,6 +79,7 @@ from ardoq_sync.entrio.names import (
     KIND_PRODUCT,
     KIND_VENDOR,
     NAME_KIND,
+    NOT_REPORTED,
     RECORD_KINDS,
     SAM_PUBLISHER,
     SOURCE_PRODUCT,
@@ -81,7 +87,10 @@ from ardoq_sync.entrio.names import (
     SOURCE_VERSION,
     clean,
     fold,
+    keys_of_several_names,
     name_key,
+    names_before,
+    sent_name,
 )
 from ardoq_sync.entrio.overrides import Override, load_overrides
 from ardoq_sync.entrio.portfolio import (
@@ -178,6 +187,9 @@ MAX_NAMES_ASKED_PER_RUN = 2_000
 ALERT_DAYS = 30
 # The most runs a correction is counted as pending for.
 MAX_PENDING_RUNS = 9_999
+# Why a record is given no answer while another record's different name is the
+# same text once both are cut at the bound (ADR 0068).
+AMBIGUOUS_NAME = "Ambiguous: the name as sent is also the name of another record"
 # When a vendor's profile was last read from Entrio. Kept with it, never stamped.
 READ_AT = "read_at"
 _COUNTED = {
@@ -185,6 +197,37 @@ _COUNTED = {
     KIND_PRODUCT: VENDOR_PRODUCTS,
     KIND_DISCOVERY: VENDOR_DISCOVERED,
 }
+
+
+def _vendor_of(fields: Mapping[str, Any]) -> str:
+    """The vendor a record names: the normalised name it was given, else the
+    one ServiceNow holds as it is sent."""
+    return clean(fields.get(NORMALISED_VENDOR)) or sent_name(fields.get(SOURCE_VENDOR))
+
+
+def _vendor_before(fields: Mapping[str, Any]) -> str:
+    """The vendor the same record named in a release before ADR 0068, which
+    cut the name ServiceNow holds at the bound whatever stood there, and a
+    discovered title's once more where the record was made. Only to find the
+    vendor's component and rename it in place."""
+    held = clean(fields.get(SOURCE_VENDOR))
+    if fields.get(NAME_KIND) == KIND_DISCOVERY:
+        held = clean(held)
+    return clean(fields.get(NORMALISED_VENDOR)) or held
+
+
+def _as_answered(
+    named: Mapping[str, str], names: Tuple[str, str], before: Tuple[str, str]
+) -> Tuple[str, str]:
+    """The record's two names as a correction is judged by them: each as it
+    is sent now, or as a release before ADR 0068 cut it where the answer gives
+    that very text back. Such an answer changed nothing then and plans no
+    correction now."""
+    answered = (named.get(NORMALISED_VENDOR, ""), named.get(NORMALISED_PRODUCT, ""))
+    return (
+        before[0] if before[0] and answered[0] == before[0] else names[0],
+        before[1] if before[1] and answered[1] == before[1] else names[1],
+    )
 
 
 class _Kept(NamedTuple):
@@ -206,6 +249,10 @@ class _Judged(NamedTuple):
     pending_runs: Mapping[str, int]
     # Every record read from a table whose dedicated fields were read.
     records: Set[Tuple[str, str]]
+    # The records given no answer because their name as sent is another's too.
+    ambiguous: int = 0
+    # The keys more than one of the records' names stands behind.
+    shared_keys: FrozenSet[str] = frozenset()
 
 
 class EntrioEnrichment:
@@ -321,18 +368,37 @@ class EntrioEnrichment:
         pending_now: Dict[str, int] = {}
         records: Set[Tuple[str, str]] = set()
         stamped = 0
+        several = keys_of_several_names(
+            (str(fields[NAME_KIND]), fields.get(SOURCE_VENDOR), fields.get(SOURCE_PRODUCT))
+            for fields in (node.extra_fields for node in nodes)
+            if fields.get(NAME_KIND) in RECORD_KINDS
+        )
+        ambiguous = 0
         for node in nodes:
             fields = node.extra_fields
             kind = fields.get(NAME_KIND)
             if kind not in RECORD_KINDS:
                 continue
-            vendor = clean(fields.get(SOURCE_VENDOR))
-            product = clean(fields.get(SOURCE_PRODUCT))
+            # As they are sent and keyed, and as a release before ADR 0068
+            # cut them where that differs: what was kept under those stands.
+            vendor = sent_name(fields.get(SOURCE_VENDOR))
+            product = sent_name(fields.get(SOURCE_PRODUCT))
+            before = names_before(fields.get(SOURCE_VENDOR), fields.get(SOURCE_PRODUCT))
             version = clean(fields.get(SOURCE_VERSION))
-            named = book.fields(str(kind), vendor, product)
+            # A text two different names are cut to says nothing of either:
+            # the record takes no answer, no date and no correction by it.
+            shared = bool(
+                {name_key(str(kind), vendor, product), name_key(KIND_VENDOR, vendor, "")} & several
+            )
+            ambiguous += shared
+            named = (
+                {MATCH_STATUS: NOT_REPORTED, MATCH_REASON: AMBIGUOUS_NAME}
+                if shared
+                else book.fields(str(kind), vendor, product, before)
+            )
             known_as = self._known_as(named, product)
             life: Dict[str, str] = {}
-            if kind == KIND_PRODUCT:
+            if kind == KIND_PRODUCT and not shared:
                 life = lifecycle.lifecycle_fields(kept.lifecycles, known_as, version, fields)
             written = {key: clean(fields.pop(f"{WRITTEN_PREFIX}{key}", "")) for key in CORRECTED}
             table = clean(fields.pop(WRITTEN_TABLE, ""))
@@ -346,7 +412,13 @@ class EntrioEnrichment:
                 dates_stale = bool(life) and lifecycle.is_stale_row(
                     kept.lifecycles, known_as, version, today
                 )
-                state, values = due(named, vendor, product, life, written, dates_stale)
+                state, values = due(
+                    named,
+                    *_as_answered(named, (vendor, product), before),
+                    life,
+                    written,
+                    dates_stale,
+                )
                 sys_id = clean(fields.get("sys_id"))
                 if table and sys_id:
                     records.add((table, sys_id))
@@ -383,7 +455,14 @@ class EntrioEnrichment:
                 fields.update(profiles.solution_fields(solutions, entrio_id, known_as))
             stamped += 1
         with self._lock:
-            self._judged = _Judged(corrections, pending_now, records)
+            self._judged = _Judged(corrections, pending_now, records, ambiguous, frozenset(several))
+        if ambiguous:
+            self._log.warning(
+                "%d records share their name as it is sent with a record of another "
+                "name; they are given no answer and no correction is planned for them.",
+                ambiguous,
+            )
+            self._audit.log("entrio.names.ambiguous", records=ambiguous, names=len(several))
         return stamped
 
     def cleansed_roots(self, nodes: Sequence[ResourceNode]) -> List[ResourceNode]:
@@ -400,7 +479,11 @@ class EntrioEnrichment:
         book = AnswerBook(kept.answers, self._overrides, self._now().date())
         # New nodes, so a caller's tree (copied for the canonical model) keeps its names.
         return [
-            dataclasses.replace(node, name=book.vendor_name(node.name) or node.name)
+            dataclasses.replace(
+                node,
+                name=book.vendor_name(sent_name(node.name), names_before(node.name, "")[0])
+                or node.name,
+            )
             if node.depth == ROOT_DEPTH
             else node
             for node in nodes
@@ -456,7 +539,7 @@ class EntrioEnrichment:
         for node in nodes:
             fields = node.extra_fields
             kind = fields.get(NAME_KIND)
-            name = clean(fields.get(NORMALISED_VENDOR)) or clean(fields.get(SOURCE_VENDOR))
+            name = _vendor_of(fields)
             if kind not in RECORD_KINDS or not name:
                 continue
             source = node.source
@@ -502,16 +585,43 @@ class EntrioEnrichment:
         )
         return [group, *(vendors[key] for key in sorted(vendors))]
 
+    def vendor_names_before(self, nodes: Sequence[ResourceNode]) -> Dict[str, str]:
+        """By the ID of each vendor whose name a release before ADR 0068 cut
+        inside a word: the name that release pushed it under, so that its
+        component is renamed in place. A vendor's ID is made of its name and
+        follows it; the component is found by the former name. Of two former
+        vendors that are one now, the first in the order of their names."""
+        if not self._vendors:
+            return {}
+        now = self._most_common(nodes, "")
+        was = self._most_common(nodes, "", _vendor_before)
+        former: Dict[str, Set[str]] = {}
+        for node in nodes:
+            fields = node.extra_fields
+            name, before = _vendor_of(fields), _vendor_before(fields)
+            if fields.get(NAME_KIND) not in RECORD_KINDS or not name or not before:
+                continue
+            vendor_id = f"{VENDOR_NODE_PREFIX}{name_key(KIND_VENDOR, name, '')}"
+            pushed = was[f"{VENDOR_NODE_PREFIX}{name_key(KIND_VENDOR, before, '')}"]
+            if pushed != now[vendor_id]:
+                former.setdefault(vendor_id, set()).add(pushed)
+        return {vendor_id: min(names) for vendor_id, names in former.items()}
+
     @staticmethod
-    def _most_common(nodes: Sequence[ResourceNode], field: str) -> Dict[str, str]:
+    def _most_common(
+        nodes: Sequence[ResourceNode],
+        field: str,
+        vendor_of: Callable[[Mapping[str, Any]], str] = lambda fields: _vendor_of(fields),
+    ) -> Dict[str, str]:
         """For each vendor node, the value of ``field`` most of the vendor's
         records carry, and of two as common the first in the order of their
         text, so the order the records arrive in decides nothing. Without a
-        ``field`` the value is the vendor's name as the record writes it."""
+        ``field`` the value is the vendor's name as the record writes it.
+        ``vendor_of`` reads a record's vendor."""
         counted: Dict[str, Dict[str, int]] = {}
         for node in nodes:
             fields = node.extra_fields
-            name = clean(fields.get(NORMALISED_VENDOR)) or clean(fields.get(SOURCE_VENDOR))
+            name = vendor_of(fields)
             value = clean(fields.get(field)) if field else name
             if fields.get(NAME_KIND) in RECORD_KINDS and name and value:
                 held = counted.setdefault(
@@ -568,12 +678,20 @@ class EntrioEnrichment:
         if len(rows) > MAX_PORTFOLIO_ROWS:
             # Cut at the bound, the file would hold a part of the portfolio.
             raise PortfolioTooLarge(f"The portfolio holds more than {MAX_PORTFOLIO_ROWS} rows.")
-        return rows_from_view(dict(zip(PORTFOLIO_COLUMNS, row, strict=True)) for row in rows)
+        found = rows_from_view(dict(zip(PORTFOLIO_COLUMNS, row, strict=True)) for row in rows)
+        with self._lock:
+            judged = self._judged
+        shared: FrozenSet[str] = judged.shared_keys if judged is not None else frozenset()
+        # Shared by what the view holds, or by the records stamped in this run.
+        return [row._replace(shared=row.shared or row.key in shared) for row in found]
 
     def _refresh_names(self, client: Optional[Callable[[], EntrioApiClient]]) -> Dict[str, Answer]:
         portfolio = self._portfolio()
         with self._lock:
-            previous = dict(self._kept.answers)
+            kept = dict(self._kept.answers)
+        # With what was kept under the key a name had before ADR 0068.
+        previous = with_carried(kept, portfolio)
+        held_before = former_keys(portfolio)
         if not portfolio and previous:
             # A view that answers nothing where names were known was not built
             # or lost its batch: saved, it would delete every answer.
@@ -598,7 +716,7 @@ class EntrioEnrichment:
                     for row in portfolio
                     if row.key in exported or (row.key in previous and previous[row.key].exported)
                 ]
-                clean_rows, asked = self._ask_about(client(), previous, handed)
+                clean_rows, asked = self._ask_about(client(), previous, handed, held_before)
             if not clean_rows and any(held.status == MATCHED for held in previous.values()):
                 # An empty answer where names were matched is taken as not read:
                 # believed, it would unmatch every name at once.
@@ -610,7 +728,7 @@ class EntrioEnrichment:
         now = self._now().strftime(TIME_FORMAT)
         answers = resolve(previous, portfolio, exported, clean_rows, now, asked)
         if client is not None:
-            self._read_ids(client(), answers)
+            self._read_ids(client(), answers, held_before)
         self._store.save_catalog_stream(
             (answers[key].to_row() for key in sorted(answers)), ANSWERS_STREAM
         )
@@ -644,21 +762,28 @@ class EntrioEnrichment:
         return len(asked) if asked is not None else len(answers)
 
     def _ask_about(
-        self, client: EntrioApiClient, previous: Mapping[str, Answer], handed: Sequence[str]
+        self,
+        client: EntrioApiClient,
+        previous: Mapping[str, Answer],
+        handed: Sequence[str],
+        held_before: Mapping[str, str],
     ) -> Tuple[List[Dict[str, Any]], Set[str]]:
         """Entrio's whole answer is too large to read: asks about the names that
         were handed to it, those longest unconfirmed first, up to the run's
-        bound, by the IDs they were handed over under."""
-        keys = stalest_first(previous, handed, MAX_NAMES_ASKED_PER_RUN)
+        bound, by the IDs they were handed over under. A name that had another
+        key before ADR 0068 is asked about under both: Entrio holds it under
+        the former one until it is handed the portfolio again."""
+        asked = stalest_first(previous, handed, MAX_NAMES_ASKED_PER_RUN)
+        keys = [*asked, *(held_before[key] for key in asked if key in held_before)]
         self._log.info(
             "Entrio's whole answer is too large to read; %d of %d names are asked about.",
-            len(keys),
+            len(asked),
             len(handed),
         )
         rows: List[Dict[str, Any]] = []
         for start in range(0, len(keys), MAX_FILTER_VALUES):
             rows.extend(client.clean_names(original_ids=keys[start : start + MAX_FILTER_VALUES]))
-        return rows, set(keys)
+        return rows, set(asked)
 
     def _export(self, rows: Sequence[PortfolioRow]) -> Set[str]:
         """Writes the file and its manifest, whole or not at all, and returns the
@@ -680,10 +805,16 @@ class EntrioEnrichment:
             )
         return {row.key for row in rows}
 
-    def _read_ids(self, client: EntrioApiClient, answers: Dict[str, Answer]) -> None:
-        wanted = keys_without_id(answers, MAX_IDS_PER_RUN)
+    def _read_ids(
+        self, client: EntrioApiClient, answers: Dict[str, Answer], held_before: Mapping[str, str]
+    ) -> None:
+        """Asks Entrio for the ID of each matched name that has none, under the
+        name's key and under the one it had before ADR 0068."""
+        without = keys_without_id(answers, MAX_IDS_PER_RUN)
+        now = {held_before[key]: key for key in without if key in held_before}
+        wanted = [*without, *sorted(now)]
         for start in range(0, len(wanted), MAX_FILTER_VALUES):
-            with_entrio_ids(answers, client.map_ids(wanted[start : start + MAX_FILTER_VALUES]))
+            with_entrio_ids(answers, client.map_ids(wanted[start : start + MAX_FILTER_VALUES]), now)
 
     def _read_vendors(self, client: EntrioApiClient, answers: Mapping[str, Answer]) -> None:
         """Each matched vendor's profile, solutions and newest event. At most the
@@ -875,6 +1006,14 @@ def vendor_nodes(
     nodes: Sequence[ResourceNode], enrichment: Optional[EntrioEnrichment]
 ) -> List[ResourceNode]:
     return enrichment.vendor_nodes(nodes) if enrichment is not None else []
+
+
+def vendor_names_before(
+    nodes: Sequence[ResourceNode], enrichment: Optional[EntrioEnrichment]
+) -> Dict[str, str]:
+    """By vendor node, the name an earlier release pushed it under, where that
+    differs; nothing while the feature is off."""
+    return enrichment.vendor_names_before(nodes) if enrichment is not None else {}
 
 
 def build_entrio_enrichment(

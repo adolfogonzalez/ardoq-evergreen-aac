@@ -22,6 +22,7 @@ from typing import (
     Sequence,
     Set,
     Tuple,
+    TypeVar,
 )
 
 from ardoq_sync.entrio.names import KIND_VENDOR, NOT_REPORTED, clean, fold, name_key
@@ -288,6 +289,64 @@ def _judged(
     )
 
 
+def with_carried(
+    previous: Mapping[str, Answer], portfolio: Sequence[PortfolioRow]
+) -> Dict[str, Answer]:
+    """``previous`` and, for each name of ``portfolio`` that a release before
+    ADR 0068 kept under another key, cut inside a word, and that has no answer
+    under its own: the answer kept under that key, as the name's own. Its
+    status, its days, Entrio's ID and whether it was handed over are as they
+    were, so a name loses nothing by being cut between words and is not taken
+    for a new one. A row several names are cut to carries none: the answer
+    kept under one name's former key is not the other's."""
+    known = dict(previous)
+    for row in portfolio:
+        held = previous.get(row.former_key) if row.former_key and not row.shared else None
+        if held is not None and row.key not in previous:
+            known[row.key] = held._replace(key=row.key, vendor=row.vendor, product=row.product)
+    return known
+
+
+def former_keys(portfolio: Sequence[PortfolioRow]) -> Dict[str, str]:
+    """By the key of each name of ``portfolio`` that had another before
+    ADR 0068: that key, which Entrio holds the name under until it is handed
+    the portfolio again."""
+    return {row.key: row.former_key for row in portfolio if row.former_key}
+
+
+def _found(
+    row: PortfolioRow,
+    pairs: Mapping[Tuple[str, str], _Cleaned],
+    vendors: Mapping[str, _Cleaned],
+) -> Optional[_Cleaned]:
+    """Entrio's row for a name: under the names as they are sent now, else
+    under the names as a release before ADR 0068 sent them, which is how
+    Entrio holds them until it is handed the portfolio again."""
+    for vendor, product in ((row.vendor, row.product), row.before):
+        if not (vendor or product):
+            continue
+        found = (
+            vendors.get(fold(vendor))
+            if row.kind == KIND_VENDOR
+            else pairs.get((fold(vendor), fold(product)))
+        )
+        if found is not None:
+            return found
+    return None
+
+
+def _unanswered(row: PortfolioRow, was_exported: bool) -> Answer:
+    """A name nothing is known of but whether it was handed over."""
+    return Answer(
+        row.key,
+        row.kind,
+        row.vendor,
+        row.product,
+        status=SENT if was_exported else NOT_SENT,
+        exported=was_exported,
+    )
+
+
 def resolve(
     previous: Mapping[str, Answer],
     portfolio: Sequence[PortfolioRow],
@@ -302,32 +361,28 @@ def resolve(
     ``clean_rows`` is what Entrio answered, or None when it was not read.
     ``asked`` holds the keys the rows answer for when Entrio was asked about
     some names only, and is None when the rows are its whole answer. What was
-    known of a name that was not asked about is kept.
+    known of a name that was not asked about is kept. No answer is kept for a
+    row several names are cut to, only whether its text was handed over, so
+    the name left when the others go starts from Entrio's own row for it.
     """
     pairs, vendors = _index(clean_rows) if clean_rows is not None else ({}, {})
+    known = with_carried(previous, portfolio)
     answers: Dict[str, Answer] = {}
     for row in portfolio:
         key = row.key
-        before = previous.get(key)
+        before = known.get(key)
         was_exported = key in exported or (before is not None and before.exported)
-        if clean_rows is not None and (asked is None or key in asked):
-            found = (
-                vendors.get(fold(row.vendor))
-                if row.kind == KIND_VENDOR
-                else pairs.get((fold(row.vendor), fold(row.product)))
+        if row.shared:
+            former = previous.get(row.former_key)
+            answers[key] = _unanswered(
+                row, was_exported or (former is not None and former.exported)
             )
-            answers[key] = _judged(row, before, found, was_exported, now)
+        elif clean_rows is not None and (asked is None or key in asked):
+            answers[key] = _judged(row, before, _found(row, pairs, vendors), was_exported, now)
         elif before is not None and before.status in ANSWERED:
             answers[key] = before._replace(exported=was_exported)
         else:
-            answers[key] = Answer(
-                key,
-                row.kind,
-                row.vendor,
-                row.product,
-                status=SENT if was_exported else NOT_SENT,
-                exported=was_exported,
-            )
+            answers[key] = _unanswered(row, was_exported)
     return answers
 
 
@@ -342,13 +397,23 @@ def stalest_first(answers: Mapping[str, Answer], keys: Iterable[str], limit: int
     return sorted(set(keys), key=order)[:limit]
 
 
-def with_entrio_ids(answers: Dict[str, Answer], mapped: Iterable[Mapping[str, Any]]) -> None:
-    """Gives each matched answer the Entrio ID that Entrio maps its key to."""
+def with_entrio_ids(
+    answers: Dict[str, Answer],
+    mapped: Iterable[Mapping[str, Any]],
+    held_as: Optional[Mapping[str, str]] = None,
+) -> None:
+    """Gives each matched answer the Entrio ID that Entrio maps its key to.
+    ``held_as`` names, by a key Entrio holds a name under from before
+    ADR 0068, the key the name has now: such a name takes the ID mapped to its
+    former key while Entrio maps none to its own."""
+    now = held_as or {}
     for row in mapped:
-        key, entrio_id = clean(row.get("orgId")), clean(row.get("entrioId"))
-        held = answers.get(key)
-        if held is not None and entrio_id and held.status == MATCHED:
-            answers[key] = held._replace(entrio_id=entrio_id)
+        org_id, entrio_id = clean(row.get("orgId")), clean(row.get("entrioId"))
+        for key in (org_id, now.get(org_id, "")):
+            held = answers.get(key)
+            mine = key == org_id or (held is not None and not held.entrio_id)
+            if held is not None and entrio_id and held.status == MATCHED and mine:
+                answers[key] = held._replace(entrio_id=entrio_id)
 
 
 def keys_without_id(answers: Mapping[str, Answer], limit: int) -> List[str]:
@@ -356,6 +421,20 @@ def keys_without_id(answers: Mapping[str, Answer], limit: int) -> List[str]:
     return sorted(
         key for key, held in answers.items() if held.status == MATCHED and not held.entrio_id
     )[:limit]
+
+
+Names = Tuple[str, str]
+_Held = TypeVar("_Held")
+
+
+def _kept(held: Mapping[str, _Held], kind: str, names: Names, before: Names) -> Optional[_Held]:
+    """What ``held`` keeps for a pair of names: under their own key, else,
+    where ``before`` gives the names as a release before ADR 0068 cut them,
+    under the key of those."""
+    found = held.get(name_key(kind, *names))
+    if found is None and any(before):
+        found = held.get(name_key(kind, *before))
+    return found
 
 
 class AnswerBook:
@@ -379,15 +458,19 @@ class AnswerBook:
             return STALE if is_stale(held.checked_at, self._today) else held.status
         return held.status
 
-    def vendor_name(self, vendor: str) -> str:
-        """The normalised name of ``vendor``, or an empty text when none is known."""
+    def _answer(self, kind: str, names: Names, before: Names) -> Optional[Answer]:
+        return _kept(self._answers, kind, names, before)
+
+    def vendor_name(self, vendor: str, before: str = "") -> str:
+        """The normalised name of ``vendor``, or an empty text when none is known.
+        ``before`` is the same name as a release before ADR 0068 cut it, where
+        that differs: what is kept under it stands for the name."""
         if not vendor:
             return ""
-        key = name_key(KIND_VENDOR, vendor, "")
-        override = self._overrides.get(key)
+        override = _kept(self._overrides, KIND_VENDOR, (vendor, ""), (before, ""))
         if override is not None:
             return override.normalised_vendor
-        return self.entrio_vendor_name(vendor)
+        return self.entrio_vendor_name(vendor, before)
 
     def _lendable(self, held: Answer) -> bool:
         """Whether a record may borrow from the answer ``held``: only one that is
@@ -396,39 +479,45 @@ class AnswerBook:
         an answer it could not be judged by lends nothing."""
         return self._status(held) == MATCHED and held.candidates <= 1
 
-    def entrio_vendor_name(self, vendor: str) -> str:
+    def entrio_vendor_name(self, vendor: str, before: str = "") -> str:
         """The name Entrio alone gives ``vendor``, whatever an override says; an
         empty text while Entrio's answer for the vendor is stale or one of several."""
-        held = self._answers.get(name_key(KIND_VENDOR, vendor, "")) if vendor else None
+        held = self._answer(KIND_VENDOR, (vendor, ""), (before, "")) if vendor else None
         return held.entrio_vendor if held is not None and self._lendable(held) else ""
 
-    def entrio_id_of(self, vendor: str, named: str) -> str:
+    def entrio_id_of(self, vendor: str, named: str, before: str = "") -> str:
         """Entrio's ID of ``vendor``, when Entrio's name for it is ``named``: the
         ID of one company is never given to a record that names another, and
         none is given from an answer that is stale or one of several."""
-        held = self._answers.get(name_key(KIND_VENDOR, vendor, "")) if vendor else None
+        held = self._answer(KIND_VENDOR, (vendor, ""), (before, "")) if vendor else None
         if held is None or not self._lendable(held) or not named:
             return ""
         return held.entrio_id if fold(held.entrio_vendor) == fold(named) else ""
 
-    def fields(self, kind: str, vendor: str, product: str) -> Dict[str, str]:
+    def fields(
+        self, kind: str, vendor: str, product: str, before: Names = ("", "")
+    ) -> Dict[str, str]:
         """The name fields of the record with these names. An override wins over
         Entrio; a name nothing is known of is ``Not reported``; an answer Entrio
-        has not confirmed within the bound keeps its names and is ``Stale``."""
-        key = name_key(kind, vendor, product)
-        override = self._overrides.get(key)
-        held = self._answers.get(key)
+        has not confirmed within the bound keeps its names and is ``Stale``.
+        ``before`` holds the two names as a release before ADR 0068 cut them,
+        where that differs (``names_before``): an override or an answer kept
+        under them is the record's while none is kept under its names as they
+        are cut now."""
+        override = _kept(self._overrides, kind, (vendor, product), before)
+        held = self._answer(kind, (vendor, product), before)
+        was = before[0]
         matched = held is not None and held.status == MATCHED
         if override is not None:
             fields = {
-                NORMALISED_VENDOR: override.normalised_vendor or self.vendor_name(vendor),
+                NORMALISED_VENDOR: override.normalised_vendor or self.vendor_name(vendor, was),
                 NORMALISED_PRODUCT: override.normalised_product,
                 MATCH_STATUS: MATCHED,
                 MATCH_REASON: override.reason,
                 MATCH_SOURCE: SOURCE_OVERRIDE,
             }
             entrio = (held.entrio_vendor if held is not None and matched else "") or (
-                self.entrio_vendor_name(vendor)
+                self.entrio_vendor_name(vendor, was)
             )
             if entrio and fields[NORMALISED_VENDOR]:
                 agree = fold(entrio) == fold(fields[NORMALISED_VENDOR])
@@ -439,7 +528,7 @@ class AnswerBook:
                     fields[ENTRIO_ID] = held.entrio_id
         elif held is not None and matched:
             fields = {
-                NORMALISED_VENDOR: held.entrio_vendor or self.vendor_name(vendor),
+                NORMALISED_VENDOR: held.entrio_vendor or self.vendor_name(vendor, was),
                 NORMALISED_PRODUCT: held.entrio_product,
                 MATCH_STATUS: self._status(held),
                 MATCH_REASON: held.reason,
@@ -448,7 +537,7 @@ class AnswerBook:
             }
         else:
             fields = {
-                NORMALISED_VENDOR: self.vendor_name(vendor),
+                NORMALISED_VENDOR: self.vendor_name(vendor, was),
                 MATCH_STATUS: self._status(held) if held is not None else NOT_REPORTED,
             }
         if held is not None and held.status in ANSWERED and override is None:
@@ -458,5 +547,5 @@ class AnswerBook:
             if held.candidates > 1:
                 fields[CANDIDATES] = str(held.candidates)
         if not fields.get(ENTRIO_ID):
-            fields[ENTRIO_ID] = self.entrio_id_of(vendor, fields.get(NORMALISED_VENDOR, ""))
+            fields[ENTRIO_ID] = self.entrio_id_of(vendor, fields.get(NORMALISED_VENDOR, ""), was)
         return {name: value for name, value in fields.items() if value}

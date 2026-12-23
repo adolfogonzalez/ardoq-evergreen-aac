@@ -21,9 +21,9 @@ from ardoq_sync.sync.cmdb_first import (
     stamp_cmdb_items,
     stamp_discovered,
 )
-from ardoq_sync.sync.entrio_enrichment import stamp_names, vendor_nodes
+from ardoq_sync.sync.entrio_enrichment import stamp_names, vendor_names_before, vendor_nodes
 from ardoq_sync.sync.posture import SERVICENOW_SOURCE
-from ardoq_sync.sync.tree_step import Phase, TreeRun, TreeStep
+from ardoq_sync.sync.tree_step import AddedFormerNames, Phase, TreeRun, TreeStep
 from ardoq_sync.utils.flag_keys import FF_FEATURE_CMDB_FIRST
 from ardoq_sync.utils.security import sanitize_for_log
 
@@ -220,7 +220,13 @@ class Vendors(TreeStep):
         return source == SERVICENOW_SOURCE
 
     def stamp(self, run: TreeRun, connector: "SourceConnector", nodes: List[ResourceNode]) -> None:
-        nodes.extend(vendor_nodes(nodes, run.state.entrio_enrichment))
+        enrichment = run.state.entrio_enrichment
+        # A vendor's ID is made of its name: one whose name an earlier release
+        # cut inside a word is found by that name and renamed (ADR 0068).
+        former = vendor_names_before(nodes, enrichment)
+        if former:
+            run.note(AddedFormerNames).state(connector.source_name, former)
+        nodes.extend(vendor_nodes(nodes, enrichment))
 
 
 class SoftwareInventory(TreeStep):

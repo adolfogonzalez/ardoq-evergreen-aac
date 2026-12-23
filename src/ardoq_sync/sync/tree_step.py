@@ -63,6 +63,22 @@ class Phase(enum.Enum):
 
 
 @dataclass
+class AddedFormerNames:
+    """A note of the run: by source, the former names (ADR 0068) of the nodes
+    a step added to that source's tree after its read, by node ID. The push
+    takes them with those the connector's read stated; a step never writes
+    into a connector's report."""
+
+    by_source: Dict[str, Dict[str, str]] = field(default_factory=lambda: {})
+
+    def state(self, source: str, names: Mapping[str, str]) -> None:
+        self.by_source.setdefault(source, {}).update(names)
+
+    def of(self, source: str) -> Mapping[str, str]:
+        return self.by_source.get(source, {})
+
+
+@dataclass
 class TreeRun:
     """What a step may read and write of the run: the run's state, where each
     source's read was whole in part only, the design workspace, a way to read

@@ -3160,6 +3160,20 @@ each of these with how it stands.
    `Previous_Normalised_Vendor_Name` and `Previous_Normalised_Product_Name`
    what it said before it last changed; the engine store keeps the last five
    changes of a name for two years.
+
+   Two records whose names are longer than 256 characters and are the same
+   text once each is cut there say `Not reported`, with `Ambiguous: the name
+   as sent is also the name of another record` in `Name_Match_Reason`. What
+   Entrio says of that text is given to neither and no correction is planned
+   or sent for them; a warning and the audit event `entrio.names.ambiguous`
+   count them. An override written for that text is not applied to either
+   record: nothing says which of the two it was written for. Change one of
+   the two names in ServiceNow so that they differ within their first 256
+   characters, in whole words; from the next run each name has its own
+   answer and takes an override written for it. Where one of the two
+   records is removed instead, the one left says `Sent` or `Not sent` for
+   one run and has Entrio's answer to its own name from the next: no answer
+   is kept for the shared text meanwhile (ADR 0068).
 5. To correct a name Entrio gets wrong or leaves out, add it to the file
    `ENTRIO_NAME_OVERRIDES_PATH` names:
 

@@ -6,7 +6,9 @@ says nothing of the record the name came from.
 """
 
 import hashlib
-from typing import NamedTuple
+from typing import Dict, Iterable, NamedTuple, Set, Tuple
+
+from ardoq_sync.utils.text import words_within
 
 MAX_NAME_LENGTH = 256
 
@@ -57,6 +59,49 @@ def clean(name: object) -> str:
     if not isinstance(name, str):
         return ""
     return " ".join(name.split())[:MAX_NAME_LENGTH]
+
+
+def as_held(name: object) -> str:
+    """``name`` as ServiceNow holds it, on one line: trimmed and its inner
+    white space collapsed, not bounded. The reader it came from bounds it."""
+    return " ".join(name.split()) if isinstance(name, str) else ""
+
+
+def sent_name(name: object) -> str:
+    """A name ServiceNow holds as it is sent to be cleansed, shown and keyed:
+    on one line, and one longer than the bound ends between two words, never
+    inside one (ADR 0068). A single word longer than the bound is cut at it,
+    as it always was: a name is never empty for its length."""
+    line = as_held(name)
+    return words_within(line, MAX_NAME_LENGTH) or line[:MAX_NAME_LENGTH]
+
+
+def names_before(vendor: object, product: object) -> Tuple[str, str]:
+    """What releases before ADR 0068 sent for the same two names, cut at the
+    bound whatever stood there, where either differs from what is sent now;
+    two empty texts where neither does. Only to find again what was kept or
+    answered under those names: an answer, an override, Entrio's own row and a
+    component. Nothing is sent or shown under them."""
+    before = (clean(vendor), clean(product))
+    # As a key reads them: cleaned again, which takes a space the cut ended in.
+    if (clean(before[0]), clean(before[1])) == (sent_name(vendor), sent_name(product)):
+        return ("", "")
+    return before
+
+
+def keys_of_several_names(named: Iterable[Tuple[str, object, object]]) -> Set[str]:
+    """The keys more than one name stands behind, of the records ``named`` by
+    kind, vendor and product as ServiceNow holds them: a pair's key where two
+    records share it and their names, whole and on one line, differ in more
+    than case, and a vendor's key likewise. Such names are one text once they
+    are cut at the bound, so what is known of that text is known of neither
+    (ADR 0068). A name is compared as far as its reader kept it."""
+    held: Dict[str, Set[Tuple[str, str]]] = {}
+    for kind, vendor, product in named:
+        whole = (as_held(vendor).casefold(), as_held(product).casefold())
+        held.setdefault(name_key(kind, sent_name(vendor), sent_name(product)), set()).add(whole)
+        held.setdefault(name_key(KIND_VENDOR, sent_name(vendor), ""), set()).add((whole[0], ""))
+    return {key for key, names in held.items() if len(names) > 1}
 
 
 def fold(name: object) -> str:

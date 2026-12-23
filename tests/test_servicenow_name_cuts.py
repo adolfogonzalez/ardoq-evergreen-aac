@@ -33,7 +33,6 @@ from ardoq_sync.canonical.bronze_silver import (
 from ardoq_sync.canonical.identity_clustering import KEY_REMOVED, SPLIT, mint_enterprise_id
 from ardoq_sync.cmdb_first import elements
 from ardoq_sync.connectors import servicenow_business as business
-from ardoq_sync.connectors import servicenow_names
 from ardoq_sync.connectors.servicenow import DEPTH_RECORD, SOURCE_NAME, ServiceNowConnector
 from ardoq_sync.connectors.servicenow_records import (
     APPS,
@@ -50,8 +49,7 @@ from ardoq_sync.connectors.servicenow_records import (
     whole_words_of,
 )
 from ardoq_sync.connectors.servicenow_sam import MAX_TEXT_LENGTH as MAX_SUBSCRIPTION_NAME
-from ardoq_sync.entrio.names import KIND_DISCOVERY, SOURCE_PRODUCT, name_key
-from ardoq_sync.entrio.names import MAX_NAME_LENGTH as MAX_TITLE_LENGTH
+from ardoq_sync.entrio.names import SOURCE_PRODUCT
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.servicenow_vocabulary import record_node_id
 from ardoq_sync.sync.cmdb_first import CmdbItem
@@ -669,35 +667,6 @@ class TestSoftware(SoftwareCase):
         # A keyword may hold a digit.
         self.assertTrue(marked("acme", "r", ("llama3",), set(), "acme-llama3-suite"))
         self.assertFalse(marked("acme", "r", ("llama3",), set(), "acme-llama30-suite"))
-
-
-class TestADiscoveredTitle(ConfigSandbox):
-    """The exception ADR 0068 states: the title of discovered software is a
-    ServiceNow component's name still cut inside a word, because the node's
-    identifier is a hash of that name. The increment that settles the names
-    sent to be cleansed changes this test with the cut."""
-
-    def test_a_title_longer_than_its_bound_still_ends_inside_a_word(self) -> None:
-        whole = across(HOST, 7, MAX_TITLE_LENGTH)
-        models = [row(sys_id="d1", publisher="Acme", display_name=whole, version="1")]
-        snow = names_tests.connector(
-            session(names_tests.api_with_discovery(models)), flags=names_tests.NAMES_AND_SAM
-        )
-        titles = [
-            record
-            for record in snow.fetch_data()
-            if record["kind"] == servicenow_names.DISCOVERED_SOFTWARE
-        ]
-        self.assertEqual([title["name"] for title in titles], [whole[:MAX_TITLE_LENGTH]])
-        self.assertNotEqual(parts_in(HOST, titles[0]["name"]), [])
-        self.assertNotEqual(titles[0]["name"], words_within(whole, MAX_TITLE_LENGTH))
-        # Its identifier is made of the name, so no former name can be stated.
-        self.assertEqual(
-            titles[0]["id"],
-            servicenow_names.DISCOVERED_ID_PREFIX
-            + name_key(KIND_DISCOVERY, "Acme", whole[:MAX_TITLE_LENGTH]),
-        )
-        self.assertNotIn(record_node_id(titles[0]["id"]), former_names_of(snow))
 
 
 def estate() -> Tuple[List[ResourceNode], Dict[str, str]]:

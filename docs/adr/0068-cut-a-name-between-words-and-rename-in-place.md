@@ -91,7 +91,7 @@ adds a digest of the node's ID where that is taken or too long.
 | `capability_value_streams` of a capability | The names of the streams of the stages it enables, so the new cut of each |
 | An entry of `eol_software` | Its whole words within 200 characters; one longer word is left out |
 | The shadow AI keyword test | A keyword is a whole word of the product's name (512), or of what was displayed for it where a word is left out of the name; the start of a longer word a cut ended is not one |
-| `source_product_name`, the text sent to be cleansed | **Unchanged.** Its answers are found by this text, so it keeps the former cut until the names sent to be cleansed are decided |
+| `source_product_name`, the text sent to be cleansed | **Unchanged.** What is sent is cut from this text, between words since the note of 2026-12-23 on the names sent to be cleansed |
 
 ### The match by name
 
@@ -163,8 +163,9 @@ from the table definitions and was not run against a warehouse.
   none of it. `tests/test_servicenow_name_cuts.py` holds it for a host name,
   a mail address and an IP address, in an environment of real names, a
   masked primary and a masked secondary.
-- **One ServiceNow name is still cut inside a word: the title of discovered
-  software.** It is the product's or the publisher's name as `clean` of
+- **One ServiceNow name was still cut inside a word when this was decided:
+  the title of discovered software** (cut between words since the note of
+  2026-12-23 on the names sent to be cleansed). It was the product's or the publisher's name as `clean` of
   `src/ardoq_sync/entrio/names.py` cuts it, at 256 characters, and the type
   is masked as text, so a part of a value the cut fell in stays readable in
   a masked environment. The node's ID is a hash of that name, so another cut
@@ -478,3 +479,181 @@ of `servicenow_clean` and `length(c.natural_name) >= 256` in place of 512.
 Zero means no entity changes. The query was not run against a warehouse.
 
 The row "An Ansible inventory's name" of "Still to do" is done.
+
+## Note, 2026-12-23: the names sent to be cleansed, a discovered title and a vendor
+
+The owner decided that the keys follow the cut, as the match by name does.
+A name ServiceNow holds is sent to be cleansed, shown and keyed as its whole
+words within 256 characters (`sent_name` of `src/ardoq_sync/entrio/names.py`):
+an application's and a product's vendor and name, a discovered title's
+publisher and product, and a vendor's name where no normalised one is known.
+One word longer than the limit is cut at the limit, as before. A name
+within the limit is sent, shown and keyed as before, to the character. A
+key changes only for a name whose cut fell inside a word. One thing changes
+for every discovered title over 256 characters, also a title of one long
+word and one whose cut fell between two words: its `source_product_name`
+and `source_vendor_name` hold the text up to 512 characters where they held
+the first 256. That is a field update in Ardoq and another value in Bronze
+and in `vw_name_normalisation`, where the two are plain columns: nothing
+there bounds or masks them. Its name, its key and its IDs stay as they were.
+
+### What follows the name, and how nothing is lost
+
+| What | For a name whose cut fell inside a word |
+|---|---|
+| The key of an answer, which is also the row's ID in the portfolio file | Another key: the digest of the whole words |
+| The answer kept under the former key | Read for the record from the first run on, and written under the new key by the first run that ends its exchange, with its status, the day it was first given, the day it was confirmed, Entrio's ID and whether it was handed over. No history entry says the name gained an answer |
+| An override written for the name | The file takes no name longer than 256 characters, so it was written with the cut: still read, under the former key. One written for the whole words wins |
+| The row Entrio holds | Under the name as it was handed over, until the operator hands Entrio the portfolio file again, which now holds the whole words. Until then that row answers: it is looked for under both names, asked for under both keys where the whole answer is too large to read, and its ID is read by either. A row under the name as it is sent now wins |
+| A discovered title | Named by its whole words. Its record ID and node ID, made of the key, are new. Its component is found by its former name and renamed in place: same `_id`, references and fields kept, nothing deleted |
+| A vendor named as ServiceNow names it | The same: a new node ID, the component renamed in place |
+| `source_vendor_name` and `source_product_name` | The text as ServiceNow holds it, on one line, up to 512 characters. An application's and a product's always were; a title's held the first 256 characters |
+| A correction to ServiceNow | None is planned only because a name is cut otherwise |
+
+The former names are made in each run from the text the names are cut from;
+nothing is stored to find an old key by. There is no day after which the
+former key is no longer read.
+
+`clean` is not changed. It still reads what Entrio or an override answers
+with. Such a name is compared with the one kept, is part of a correction's
+digest and, as a vendor's normalised name, is made into a node ID; cut
+otherwise it would report an answer as changed and send a correction again.
+A name Entrio gives is therefore still cut at 256 characters, whatever
+stands there.
+
+### Two records whose names are one text as sent
+
+Two applications or two products whose different names are the same text
+once each is cut at the limit share one key. They differ inside the word
+the limit falls in, or only beyond 256 characters. What Entrio or an
+override says of that text is said of neither record, so:
+
+- Neither record is given the answer: no normalised name, no Entrio ID, no
+  date of Entrio's and no vendor profile. Each says `Not reported` in
+  `Name_Match_Status`, and in `Name_Match_Reason` the text `Ambiguous: the
+  name as sent is also the name of another record`.
+- No correction is planned or sent to ServiceNow for them.
+- The same holds for the records of two vendors whose names are one text as
+  sent, whatever their products: the vendor's answer names neither.
+- The run counts them: a warning with the count, and the audit event
+  `entrio.names.ambiguous` with `records` and `names`. No name is logged.
+- An override written for that text is not applied either. It is one
+  entry under one key, and nothing says which of the two records it was
+  written for, so the records say `Not reported` with the same reason as
+  for an answer of Entrio's. To have an override or Entrio's answer apply,
+  change one of the two names in ServiceNow so that their whole words
+  within 256 characters differ: from the next run each has a key of its
+  own. An override that would win over this and apply to every record that
+  shares the key is not built.
+- The text is still one row of the portfolio, handed over once. No answer
+  is kept under its key while more than one name stands behind it, in the
+  portfolio view or among the records stamped in the run, and none is
+  carried to it from a key under which a release before this one kept one
+  of the names: only whether the text was handed over is kept. An answer
+  the key held before the second name came is dropped, and the answer
+  history has an entry for that day. When one name is left again its
+  answer comes back as a new one: `Name_Answered_On` is the day it came
+  back, and the day the answer was first given before is lost.
+- In the first run in which one name is left, its record has no answer
+  yet: it says `Sent` or `Not sent`, and no correction is planned. The end
+  of that run reads Entrio's row for the name left, under the name as it
+  is sent or as the release before sent it, and the record has that answer
+  from the next run on. The record is never given, and ServiceNow is never
+  sent, what was kept for the name that went, whichever of the two goes,
+  and the history holds the answer the name gained and no change from one
+  name's answer to the other's.
+- Names are compared whole, on one line, whatever their case, as far as the
+  reader kept them: 512 characters. Two names that differ only beyond that
+  are not told apart.
+
+**This changes what releases before this one did.** They cut every name at
+256 characters, so two names alike in their first 256 characters shared a
+key then too: the second record was given the first one's answer, and with
+the write-back applying, that answer was sent to ServiceNow for both. Such
+records now say `Not reported` and are sent nothing. A value written to
+ServiceNow before is not taken back.
+
+Discovered titles are joined before they are stamped: the discovery models
+whose publisher and product are one text as sent are one title, as models
+alike in their first 256 characters always were. A title is never corrected
+in ServiceNow. The title shows the names of the model read first, in
+`sys_id` order.
+
+### A long title whose whole words are another title's name
+
+A title over the limit whose whole words are exactly another title's name
+is one title with it now, under the node ID the shorter one had. Its
+component is the shorter title's, so no former name is stated: a rename
+onto a name that is held would be refused in every run. The component the
+longer title had under its cut name belongs to no node any more and is
+removed as any component nothing reads is, after its days of grace. This is
+so whichever model is read first. Of several former names of one title the
+first in the order of their text is stated, whatever the read order.
+
+### Going back a release
+
+The release before this one finds an answer only under the key of the name
+cut at 256 characters. Run after one run of this release, it finds no
+answer for a name whose key moved: the record shows none for that run, the
+name is answered again where Entrio is asked, and the answer comes back
+with a new first day and a history entry that says it was gained. Nothing in Ardoq is deleted by
+it; a title and a vendor are pushed under their cut names again as new
+components, and those under the whole words age out.
+
+### The answer history
+
+The history of a name's answers (`entrio_name_answer_history`, at most five
+entries for a name, at most 730 days) is kept by key. For a name whose key
+moved, the entries written before stay under the former key until they are
+730 days old, and the new key starts with none. The answer itself is
+carried, so no entry is written for the move.
+
+### A step that adds nodes states their former names to the run
+
+A vendor is added to ServiceNow's tree by a step of the run, after the
+connector's read. The step notes the vendors' former names on the run
+(`AddedFormerNames` of `src/ardoq_sync/sync/tree_step.py`), by source, and
+the push takes them with those the read stated. A step never writes into a
+connector's read report.
+
+### The canonical model
+
+An application and a product keep their record ID, so nothing of theirs
+changes. A discovered title's record ID is made of its names: for a title
+whose cut fell inside a word the crosswalk gains a row for the new ID, with
+an enterprise ID made from its own key, and the row of the former ID is left
+as it is. No event is written for it. A vendor is in Ardoq alone.
+
+**Before upgrading**, count the names this touches. Replace `<catalog>` with
+the deployment's catalog; the schema name is the default.
+
+```sql
+SELECT name_kind, count(*) AS names_to_review
+FROM `<catalog>`.`04_gold_architecture`.`vw_name_normalisation`
+WHERE length(source_vendor_name) >= 256
+   OR length(source_product_name) >= 256
+GROUP BY name_kind
+```
+
+Zero rows mean nothing changes. A row of kind `discovery` is a title whose
+node ID and enterprise ID may change; the others are names whose answer key
+may. The query counts every name at or over the limit, also one word too
+long and one whose cut fell between two words, which do not change. It was
+written from the view's definition and was not run against a warehouse.
+
+### Stated limits
+
+- Two names that differ only inside the word the limit falls in were two
+  and are one: one row of the portfolio, one title, one vendor. The answer
+  of the first, in the order of their text, is kept and the other is not
+  written again; the records of the two names are given neither, as said
+  above. Of two titles' or two vendors' components one is renamed and the
+  other ages out as an orphan after its days of grace. Such names share
+  about their first 250 characters.
+- A name the limit falls just after a space of was kept with that space. It
+  is sent without it; its key is the same.
+- Entrio was read from a test double. Whether a tenant keeps a row under a
+  name a later portfolio no longer holds was not verified.
+
+The row "The names sent to be cleansed, and with them the title of
+discovered software" of "Still to do" is done.

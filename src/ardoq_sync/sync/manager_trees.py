@@ -45,7 +45,7 @@ from ardoq_sync.sync.runtime_resources import (
 from ardoq_sync.sync.threat_engine import ThreatMatch
 from ardoq_sync.sync.tree_alignment import TreePush, align_tree
 from ardoq_sync.sync.tree_copy import TreeCopy, read_tree
-from ardoq_sync.sync.tree_step import Phase, TreeRun, run_steps
+from ardoq_sync.sync.tree_step import AddedFormerNames, Phase, TreeRun, run_steps
 from ardoq_sync.sync.tree_steps import TREE_STEPS
 from ardoq_sync.sync.tree_threats import TreeThreats
 from ardoq_sync.sync.trees_so_far import RunSoFar
@@ -438,7 +438,10 @@ class TreeSyncRunner:
                         every_type=self._gaps.holds_every_type(source),
                         fold=fold,
                         rewritten=self._design.rewritten_owners(source),
-                        former_names=former_names_of(connector),
+                        former_names={
+                            **former_names_of(connector),
+                            **self.run.note(AddedFormerNames).of(source),
+                        },
                     ),
                 )
                 if pushed:

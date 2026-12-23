@@ -42,9 +42,11 @@ from ardoq_sync.entrio.names import (
     SOURCE_PRODUCT,
     SOURCE_VENDOR,
     SOURCE_VERSION,
+    as_held,
     clean,
     fold,
     name_key,
+    sent_name,
 )
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
@@ -278,8 +280,24 @@ def name_products(records: Sequence[Dict[str, Any]]) -> None:
                 )
 
 
+def title_key(publisher: object, product: object) -> Tuple[str, str]:
+    """What makes two discovery models one title: their publisher and their
+    product as each is sent to be cleansed, whatever their case."""
+    return (fold(sent_name(publisher)), fold(sent_name(product)))
+
+
+def title_cut_inside_a_word(publisher: object, product: object) -> str:
+    """What releases before ADR 0068 named the title of the same publisher
+    and product: each cut at the bound, whatever stood there. Only to find the
+    component such a release pushed and rename it in place; nothing is
+    written with it."""
+    return clean(product) or clean(publisher)
+
+
 class _Title:
-    """The discovery models of one publisher and product, as they are counted."""
+    """The discovery models of one publisher and product, as they are counted.
+    The two names are kept as ServiceNow holds them, on one line: what is sent
+    and shown of each is cut from that (``sent_name``)."""
 
     def __init__(self, publisher: str, product: str) -> None:
         self.publisher = publisher
@@ -289,6 +307,18 @@ class _Title:
         self.versions: Set[str] = set()
         self.sam_publishers: Set[str] = set()
         self.sam_products: Set[str] = set()
+        # What a release before ADR 0068 named each of the models, where that
+        # is not the title's name now, and whether one was named as it is now.
+        self.former_names: Set[str] = set()
+        self.named_before = False
+
+    def spelt(self, publisher: str, product: str) -> None:
+        """Takes note of one model's own two names, as ServiceNow holds them."""
+        before = title_cut_inside_a_word(publisher, product)
+        if before == (sent_name(product) or sent_name(publisher)):
+            self.named_before = True
+        else:
+            self.former_names.add(before)
 
     def add(self, row: Mapping[str, Any], columns: DiscoveryColumns) -> None:
         self.models += 1
@@ -315,20 +345,30 @@ class _Title:
             SOURCE_VENDOR: self.publisher,
             SOURCE_PRODUCT: self.product,
             # As a product's vendor is shown.
-            "vendor": self.publisher,
+            "vendor": sent_name(self.publisher),
             DISCOVERY_MODELS: self.models,
             DISCOVERY_VERSIONS: len(self.versions),
             SAM_NORMALISATION: normalisation,
             SAM_PUBLISHER: _NAME_SEPARATOR.join(sorted(self.sam_publishers)[:MAX_SAM_NAMES]),
             SAM_PRODUCT: _NAME_SEPARATOR.join(sorted(self.sam_products)[:MAX_SAM_NAMES]),
         }
-        key = name_key(KIND_DISCOVERY, self.publisher, self.product)
+        # The key, and with it the record's ID, follows the names as they are
+        # sent (ADR 0068): the title's component is found by its former name.
+        publisher, product = sent_name(self.publisher), sent_name(self.product)
+        key = name_key(KIND_DISCOVERY, publisher, product)
+        shown = product or publisher
+        # No former name where a model was named as the title is now: its
+        # component is the title's already, and one of another model, named
+        # as that was cut, is removed as any component nothing reads is.
+        # Of several former names the first in the order of their text.
+        former = "" if self.named_before or not self.former_names else min(self.former_names)
         return {
             "id": f"{DISCOVERED_ID_PREFIX}{key}",
-            "name": self.product or self.publisher,
+            "name": shown,
             "kind": DISCOVERED_SOFTWARE,
             "type": DISCOVERED_SOFTWARE_TYPE,
             "fields": {name: value for name, value in fields.items() if value != ""},
+            **({FORMER_NAME_KEY: former} if former else {}),
         }
 
 
@@ -355,11 +395,12 @@ def read_discovered_software(read_table: TableReader) -> List[Dict[str, Any]]:
                 )
                 break
             read += 1
-            publisher = clean(value_of(row, columns.publisher))
-            product = clean(value_of(row, columns.product))
+            publisher = as_held(value_of(row, columns.publisher))
+            product = as_held(value_of(row, columns.product))
             if not (publisher or product):
                 continue
-            title = titles.setdefault((fold(publisher), fold(product)), _Title(publisher, product))
+            title = titles.setdefault(title_key(publisher, product), _Title(publisher, product))
+            title.spelt(publisher, product)
             title.add(row, columns)
     except APIError as error:
         logger.warning(

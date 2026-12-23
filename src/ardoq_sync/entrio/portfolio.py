@@ -11,9 +11,17 @@ import csv
 import hashlib
 import io
 import json
-from typing import Any, Dict, Iterable, List, Mapping, NamedTuple, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, NamedTuple, Sequence, Set, Tuple
 
-from ardoq_sync.entrio.names import KIND_VENDOR, NAME_KINDS, clean, name_key
+from ardoq_sync.entrio.names import (
+    KIND_VENDOR,
+    NAME_KINDS,
+    as_held,
+    clean,
+    name_key,
+    names_before,
+    sent_name,
+)
 
 MAX_PORTFOLIO_ROWS = 200_000
 EXPORT_FOLDER = "entrio_portfolio"
@@ -41,10 +49,23 @@ class PortfolioRow(NamedTuple):
     sourcing: str = ""
     # A vendor's row only: the kinds of record that name the vendor.
     of_kinds: Tuple[str, ...] = ()
+    # The two names as a release before ADR 0068 sent them, where its cut fell
+    # inside a word; two empty texts for every other row.
+    before: Tuple[str, str] = ("", "")
+    # Whether more than one name, whole, is cut to these: what is known of the
+    # text is then known of none of them, and nothing is kept or carried
+    # under its key (ADR 0068).
+    shared: bool = False
 
     @property
     def key(self) -> str:
         return name_key(self.kind, self.vendor, self.product)
+
+    @property
+    def former_key(self) -> str:
+        """The key the names were kept and handed over under before ADR 0068,
+        where that is another; else an empty text."""
+        return name_key(self.kind, *self.before) if any(self.before) else ""
 
 
 class PortfolioTooLarge(ValueError):
@@ -55,16 +76,18 @@ def rows_from_view(rows: Iterable[Mapping[str, Any]]) -> List[PortfolioRow]:
     """The view's rows as portfolio rows: one for each key, ordered by it, so the
     same portfolio always gives the same file whatever order the view answers
     in. Of two spellings of one name the first in the order of their text is
-    kept, and a vendor is of every kind any of its spellings is of. More rows
-    than one export may hold are refused whole, never cut."""
+    kept, and a vendor is of every kind any of its spellings is of. A row that
+    names differing in more than case and spacing are cut to is ``shared``.
+    More rows than one export may hold are refused whole, never cut."""
     found: List[PortfolioRow] = []
+    whole: Dict[str, Set[Tuple[str, str]]] = {}
     read = 0
     for held in rows:
         read += 1
         if read > MAX_PORTFOLIO_ROWS:
             raise PortfolioTooLarge(f"The portfolio holds more than {MAX_PORTFOLIO_ROWS} rows.")
         kind = clean(held.get("name_kind")).lower()
-        vendor, product = clean(held.get("vendor_name")), clean(held.get("product_name"))
+        vendor, product = sent_name(held.get("vendor_name")), sent_name(held.get("product_name"))
         if kind not in NAME_KINDS or not (vendor or product):
             continue
         of_kinds = tuple(
@@ -73,14 +96,20 @@ def rows_from_view(rows: Iterable[Mapping[str, Any]]) -> List[PortfolioRow]:
                 - {""}
             )
         )
-        found.append(
-            PortfolioRow(
-                kind,
-                vendor,
-                product,
-                clean(held.get("version")),
-                clean(held.get("sourcing")),
-                of_kinds if kind == KIND_VENDOR else (),
+        row = PortfolioRow(
+            kind,
+            vendor,
+            product,
+            clean(held.get("version")),
+            clean(held.get("sourcing")),
+            of_kinds if kind == KIND_VENDOR else (),
+            names_before(held.get("vendor_name"), held.get("product_name")),
+        )
+        found.append(row)
+        whole.setdefault(row.key, set()).add(
+            (
+                as_held(held.get("vendor_name")).casefold(),
+                as_held(held.get("product_name")).casefold(),
             )
         )
     by_key: Dict[str, PortfolioRow] = {}
@@ -90,7 +119,7 @@ def rows_from_view(rows: Iterable[Mapping[str, Any]]) -> List[PortfolioRow]:
             by_key[row.key] = first._replace(
                 of_kinds=tuple(sorted({*first.of_kinds, *row.of_kinds}))
             )
-    return [by_key[key] for key in sorted(by_key)]
+    return [by_key[key]._replace(shared=len(whole[key]) > 1) for key in sorted(by_key)]
 
 
 def sent_rows(rows: Sequence[PortfolioRow], kinds: Sequence[str]) -> List[PortfolioRow]:

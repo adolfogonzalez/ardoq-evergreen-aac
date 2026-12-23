@@ -18,7 +18,7 @@ from ardoq_sync.source_descriptors import SOURCE_NAMES
 from ardoq_sync.sync.cmdb_steps import CmdbNotes
 from ardoq_sync.sync.tree_alignment import TreePush
 from ardoq_sync.sync.tree_stamps import CodeNotes
-from ardoq_sync.sync.tree_step import Phase, TreeRun, TreeStep, run_steps
+from ardoq_sync.sync.tree_step import AddedFormerNames, Phase, TreeRun, TreeStep, run_steps
 from ardoq_sync.sync.tree_steps import TREE_STEPS, TREE_STEPS_BY_NAME, step_names
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.flag_keys import (
@@ -662,6 +662,22 @@ class TestWhatTheRunnerTellsTheAligner(unittest.TestCase):
                 "former_names": self.FORMER,
             },
         )
+
+    def test_a_tree_is_pushed_with_the_former_names_a_step_noted_too(self) -> None:
+        tree = [make_node("a", "A", source="AWS")]
+        steps = run_steps
+
+        def noting(
+            found: Any, phase: Phase, run: TreeRun, connector: Any, nodes: List[ResourceNode]
+        ) -> None:
+            steps(found, phase, run, connector, nodes)
+            if phase is Phase.AFTER_COPY:
+                run.note(AddedFormerNames).state("AWS", {"v": "V cut"})
+                run.note(AddedFormerNames).state("Azure", {"w": "W cut"})
+
+        with patch("ardoq_sync.sync.manager_trees.run_steps", side_effect=noting):
+            push = self.pushes(tree, ())
+        self.assertEqual(push.former_names, {**self.FORMER, "v": "V cut"})
 
     def test_an_empty_read_is_aligned_with_what_it_could_not_list(self) -> None:
         push = self.pushes([], ())
