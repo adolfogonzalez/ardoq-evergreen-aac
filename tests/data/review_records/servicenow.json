@@ -1,0 +1,63 @@
+{
+  "about": "Invented ServiceNow CMDB rows for the Payments Platform reference application (APM00042). A plain value stands for a field whose value and display value are the same.",
+  "tables": {
+    "cmdb_ci_business_app": [
+      {
+        "sys_id": "0a42payments0000000000000000app1",
+        "sys_class_name": "cmdb_ci_business_app",
+        "number": "APM00042",
+        "name": "Payments Platform",
+        "business_criticality": {"value": "1", "display_value": "1 - most critical"},
+        "data_classification": {"value": "confidential", "display_value": "Confidential"},
+        "it_application_owner.email": "payments-team@example.com",
+        "life_cycle_stage": {"value": "operational", "display_value": "Operational"},
+        "life_cycle_stage_status": {"value": "in_use", "display_value": "In Use"}
+      },
+      {
+        "sys_id": "0a77orders000000000000000000app2",
+        "sys_class_name": "cmdb_ci_business_app",
+        "number": "APM00077",
+        "name": "Order Management",
+        "business_criticality": {"value": "2", "display_value": "2 - somewhat critical"},
+        "it_application_owner.email": "orders-team@example.com",
+        "life_cycle_stage": {"value": "operational", "display_value": "Operational"},
+        "life_cycle_stage_status": {"value": "in_use", "display_value": "In Use"}
+      }
+    ],
+    "sn_tech_product": [
+      {
+        "sys_id": "0b16postgresql000000000000prod1",
+        "sys_class_name": "sn_tech_product",
+        "model_number": "TRMP00016",
+        "display_name": "PostgreSQL",
+        "vendor": {"value": "0c01vendor", "display_value": "PostgreSQL Global Development Group"},
+        "version": "16",
+        "life_cycle_stage": {"value": "operational", "display_value": "Operational"}
+      }
+    ],
+    "cmdb_ci_linux_server": [
+      {
+        "sys_id": "0d01settlement00000000000000srv1",
+        "sys_class_name": "cmdb_ci_linux_server",
+        "name": "pay-settlement-01",
+        "fqdn": "pay-settlement-01.payments.example.com",
+        "last_discovered": "2026-12-20 04:00:00",
+        "u_dog_tag": "APM00042"
+      }
+    ],
+    "cmdb_rel_ci": [
+      {
+        "sys_id": "0e01rel0000000000000000000000001",
+        "parent": "0a77orders000000000000000000app2",
+        "child": "0a42payments0000000000000000app1",
+        "type": {"value": "0f01type", "display_value": "Depends on::Used by"}
+      },
+      {
+        "sys_id": "0e02rel0000000000000000000000002",
+        "parent": "0a42payments0000000000000000app1",
+        "child": "0d01settlement00000000000000srv1",
+        "type": {"value": "0f02type", "display_value": "Runs on::Runs"}
+      }
+    ]
+  }
+}

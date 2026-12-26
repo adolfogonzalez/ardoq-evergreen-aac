@@ -50,7 +50,12 @@ from ardoq_sync.canonical.genie_ontology import (
     main,
     metric_view_yaml,
 )
-from ardoq_sync.canonical.gold_reconciliation import VIEW_COLUMNS, VIEW_ENTITY_CURRENT
+from ardoq_sync.canonical.gold_reconciliation import (
+    VIEW_COLUMNS,
+    VIEW_ENTITY_CURRENT,
+    VIEW_RELATIONSHIPS_CURRENT,
+    VIEW_SEMANTICS,
+)
 from ardoq_sync.canonical.layout import CanonicalSchemas
 from ardoq_sync.canonical.site_rotation import VIEW_SEMANTICS as ROTATION_VIEW_SEMANTICS
 from ardoq_sync.canonical.site_rotation_views import VIEW_COMPLIANCE
@@ -426,7 +431,82 @@ class TestGenieSpaces(unittest.TestCase):
         product = space("product_owner")["instructions"]["join_specs"]
         # Exposures, both ends of a relationship, and the cost records.
         self.assertEqual(len(product), 4)
-        self.assertEqual(space("arb")["instructions"]["join_specs"], [])
+        # The board follows a relationship to both of its ends too (ADR 0071).
+        board = space("arb")["instructions"]["join_specs"]
+        self.assertEqual(
+            sorted((join["right"]["alias"], join["sql"][0]) for join in board),
+            [
+                (
+                    f"{end}_entity",
+                    f"`{VIEW_RELATIONSHIPS_CURRENT}`.`{end}_enterprise_entity_id` = "
+                    f"`{end}_entity`.`enterprise_entity_id`",
+                )
+                for end in ("source", "target")
+            ],
+        )
+        for join in board:
+            self.assertEqual(
+                join["left"],
+                {
+                    "identifier": f"{CATALOG}.{SCHEMAS.gold}.{VIEW_RELATIONSHIPS_CURRENT}",
+                    "alias": VIEW_RELATIONSHIPS_CURRENT,
+                },
+            )
+            self.assertEqual(
+                join["right"]["identifier"], f"{CATALOG}.{SCHEMAS.gold}.{VIEW_ENTITY_CURRENT}"
+            )
+
+    def test_the_board_reads_the_current_relationships_and_how_to_read_them(self) -> None:
+        def holds_the_view(persona: str) -> bool:
+            return any(
+                table["identifier"].endswith(f".{VIEW_RELATIONSHIPS_CURRENT}")
+                for table in space(persona)["data_sources"]["tables"]
+            )
+
+        self.assertEqual(
+            [persona for persona in PERSONAS if holds_the_view(persona)], ["arb", "product_owner"]
+        )
+        board = space("arb")
+        table = next(
+            t
+            for t in board["data_sources"]["tables"]
+            if t["identifier"].endswith(f".{VIEW_RELATIONSHIPS_CURRENT}")
+        )
+        self.assertEqual(table["description"], [VIEW_SEMANTICS[VIEW_RELATIONSHIPS_CURRENT].comment])
+        self.assertEqual(
+            [config["column_name"] for config in table["column_configs"]],
+            sorted(VIEW_COLUMNS[VIEW_RELATIONSHIPS_CURRENT]),
+        )
+        # A plain connection is not to be read as more than it says, and only the
+        # board's space is told so: the other spaces are as they were.
+        sentence = (
+            "A relationship_type of CONNECTS, in any letter case, means connected, nature not "
+            "recorded: never report it as a data flow, a dependency or a deployment."
+        )
+        told = [
+            persona
+            for persona in PERSONAS
+            if sentence in space(persona)["instructions"]["text_instructions"][0]["content"][0]
+        ]
+        self.assertEqual(told, ["arb"])
+        text = board["instructions"]["text_instructions"][0]["content"][0]
+        self.assertIn(
+            "- What an application is made of, runs on and depends on is in "
+            f"{VIEW_RELATIONSHIPS_CURRENT}; name the contributing_sources of each answer. ",
+            text,
+        )
+        self.assertEqual(text.count("\n- What an application is made of"), 1)
+        asked = [q["question"][0] for q in board["config"]["sample_questions"]]
+        for question in (
+            "What is an application made of, and which repositories and resources realise it?",
+            "Which applications depend on a given application, and which source says so?",
+            "Which relationships of an application are recorded only as connected?",
+        ):
+            self.assertIn(question, asked)
+        self.assertEqual(len(asked), 9)
+        grants = build_genie_ontology_spec(CATALOG, SCHEMAS, READ_SCHEMA)["spaces"]["arb"]["grants"]
+        self.assertIn(f"{CATALOG}.{SCHEMAS.gold}.{VIEW_RELATIONSHIPS_CURRENT}", grants["select"])
+        self.assertEqual(grants["restricted"], [])
 
     def test_snippets_qualify_columns_with_tables_in_the_space(self) -> None:
         for persona in PERSONAS:

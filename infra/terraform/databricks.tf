@@ -334,7 +334,8 @@ locals {
   genie_spaces = {
     arb = {
       gold = [
-        "vw_canonical_entity_current", "vw_data_quality_entity_scorecard",
+        "vw_canonical_entity_current", "vw_fact_entity_relationships_current",
+        "vw_data_quality_entity_scorecard",
         "vw_data_quality_quarantine_summary", "vw_data_quality_dimension_scores",
         "vw_data_quality_exceptions", "mv_pattern_and_resiliency_conformance",
         "mv_estate_and_provenance_health", "mv_data_quality_six_dimensions",

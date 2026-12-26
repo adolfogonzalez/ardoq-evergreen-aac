@@ -1,0 +1,33 @@
+{
+  "about": "Invented GitHub answers for the Payments Platform reference application (APM00042): the repositories of one organization and the package.json of each, before its base64 encoding. A repository carries its application key as a topic.",
+  "organization": "example-payments",
+  "repositories": [
+    {
+      "name": "payments-api",
+      "full_name": "example-payments/payments-api",
+      "html_url": "https://github.example.com/example-payments/payments-api",
+      "description": "Authorises, captures and records card payments.",
+      "language": "TypeScript",
+      "size": 4210,
+      "topics": ["dog-tag-apm00042", "payments"],
+      "open_issues_count": 3
+    },
+    {
+      "name": "payments-gateway",
+      "full_name": "example-payments/payments-gateway",
+      "html_url": "https://github.example.com/example-payments/payments-gateway",
+      "description": "Public API gateway in front of the payments service.",
+      "language": "Go",
+      "size": 1280,
+      "topics": ["dog-tag-apm00042", "payments"],
+      "open_issues_count": 1
+    }
+  ],
+  "packageJson": {
+    "example-payments/payments-api": {
+      "name": "payments-api",
+      "version": "2.4.1",
+      "dependencies": {"express": "4.19.2", "pg": "8.11.5", "ioredis": "5.4.1"}
+    }
+  }
+}

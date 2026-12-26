@@ -1,0 +1,97 @@
+{
+  "about": "Invented Kubernetes API answers for the cluster of the Payments Platform reference application (APM00042), by path of the API server. The namespace carries the application key as a label.",
+  "cluster": {
+    "name": "aks-payments-prod",
+    "server": "https://aks-payments-prod.kubernetes.example.com"
+  },
+  "answers": {
+    "/version": {"gitVersion": "v1.33.2"},
+    "/api/v1/nodes": {
+      "items": [
+        {
+          "metadata": {
+            "name": "aks-system-00000000-vmss000000",
+            "labels": {"topology.kubernetes.io/region": "westeurope", "kubernetes.azure.com/cluster": "MC_rg-payments-prod_aks-payments-prod_westeurope"}
+          },
+          "spec": {"providerID": "azure:///subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/mc_rg-payments-prod_aks-payments-prod_westeurope/providers/Microsoft.Compute/virtualMachineScaleSets/aks-system-00000000-vmss/virtualMachines/0"}
+        }
+      ]
+    },
+    "/api/v1/namespaces": {
+      "items": [
+        {
+          "metadata": {
+            "name": "payments",
+            "labels": {"dog-tag": "APM00042"},
+            "annotations": {"owner": "payments-team@example.com"}
+          }
+        }
+      ]
+    },
+    "/apis/apps/v1/deployments": {
+      "items": [
+        {
+          "metadata": {"name": "payments-api", "namespace": "payments", "labels": {"app.kubernetes.io/name": "payments-api", "app.kubernetes.io/version": "2.4.1"}},
+          "spec": {
+            "replicas": 3,
+            "template": {
+              "metadata": {"labels": {"app": "payments-api"}},
+              "spec": {"serviceAccountName": "payments-api", "containers": [{"name": "api", "image": "registry.example.com/payments/payments-api:2.4.1"}]}
+            }
+          },
+          "status": {"readyReplicas": 3}
+        },
+        {
+          "metadata": {"name": "payments-gateway", "namespace": "payments", "labels": {"app.kubernetes.io/name": "payments-gateway", "app.kubernetes.io/version": "1.9.0"}},
+          "spec": {
+            "replicas": 2,
+            "template": {
+              "metadata": {"labels": {"app": "payments-gateway"}},
+              "spec": {"serviceAccountName": "payments-gateway", "containers": [{"name": "gateway", "image": "registry.example.com/payments/payments-gateway:1.9.0"}]}
+            }
+          },
+          "status": {"readyReplicas": 2}
+        }
+      ]
+    },
+    "/apis/apps/v1/statefulsets": {
+      "items": [
+        {
+          "metadata": {"name": "payments-cache", "namespace": "payments", "labels": {"app.kubernetes.io/name": "payments-cache", "app.kubernetes.io/version": "7.2.5"}},
+          "spec": {
+            "replicas": 3,
+            "template": {
+              "metadata": {"labels": {"app": "payments-cache"}},
+              "spec": {"serviceAccountName": "payments-cache", "containers": [{"name": "redis", "image": "registry.example.com/library/redis:7.2.5"}]}
+            }
+          },
+          "status": {"readyReplicas": 3}
+        }
+      ]
+    },
+    "/api/v1/services": {
+      "items": [
+        {
+          "metadata": {"name": "payments-gateway", "namespace": "payments"},
+          "spec": {"type": "LoadBalancer", "selector": {"app": "payments-gateway"}, "ports": [{"port": 443, "protocol": "TCP"}]}
+        },
+        {
+          "metadata": {"name": "payments-api", "namespace": "payments"},
+          "spec": {"type": "ClusterIP", "selector": {"app": "payments-api"}, "ports": [{"port": 8080, "protocol": "TCP"}]}
+        }
+      ]
+    },
+    "/apis/networking.k8s.io/v1/ingresses": {
+      "items": [
+        {
+          "metadata": {"name": "payments", "namespace": "payments"},
+          "spec": {
+            "ingressClassName": "nginx",
+            "defaultBackend": {"service": {"name": "payments-gateway"}},
+            "rules": [{"host": "pay.example.com", "http": {"paths": [{"path": "/", "backend": {"service": {"name": "payments-gateway"}}}]}}]
+          }
+        }
+      ]
+    }
+  }
+}

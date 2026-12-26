@@ -327,6 +327,8 @@ _PERSONA_OBJECTS: Mapping[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     PERSONA_ARB: (
         (
             VIEW_ENTITY_CURRENT,
+            # What a reviewed application is made of, runs on and depends on (ADR 0071).
+            VIEW_RELATIONSHIPS_CURRENT,
             VIEW_DRIFT_FINDINGS,
             VIEW_POLICY_VIOLATIONS,
             VIEW_DQ_SCORECARD,
@@ -425,7 +427,11 @@ _PERSONA_TITLES: Mapping[str, Tuple[str, str]] = {
 _PERSONA_FOCUS: Mapping[str, str] = {
     PERSONA_ARB: (
         "- Conformance questions use mv_pattern_and_resiliency_conformance; drift and policy "
-        "findings use the v_evidence_ views, the newest envelope per category."
+        "findings use the v_evidence_ views, the newest envelope per category.\n"
+        "- What an application is made of, runs on and depends on is in "
+        "vw_fact_entity_relationships_current; name the contributing_sources of each answer. "
+        "A relationship_type of CONNECTS, in any letter case, means connected, nature not "
+        "recorded: never report it as a data flow, a dependency or a deployment."
     ),
     PERSONA_PRODUCT_OWNER: (
         "- A product is a software system or ServiceNow Business Application (dog_tag_apm) or "
@@ -466,6 +472,9 @@ _SAMPLE_QUESTIONS: Mapping[str, Tuple[str, ...]] = {
         "Which sources have the lowest data quality, and on which dimension?",
         "Which TBM towers carry the most unallocated spend?",
         "Which high-severity data quality exceptions are open, by anomaly code?",
+        "What is an application made of, and which repositories and resources realise it?",
+        "Which applications depend on a given application, and which source says so?",
+        "Which relationships of an application are recorded only as connected?",
     ),
     PERSONA_PRODUCT_OWNER: (
         "Which components of my system are exposed to actively exploited vulnerabilities?",

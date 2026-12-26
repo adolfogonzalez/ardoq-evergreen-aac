@@ -1,0 +1,46 @@
+{
+  "about": "Invented Azure Resource Graph rows for the Payments Platform reference application (APM00042). The cluster and the database server carry the resource IDs the example architecture binds its elements to.",
+  "subscription": "00000000-0000-0000-0000-000000000000",
+  "resources": [
+    {
+      "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-payments-prod/providers/Microsoft.ContainerService/managedClusters/aks-payments-prod",
+      "name": "aks-payments-prod",
+      "type": "microsoft.containerservice/managedclusters",
+      "location": "westeurope",
+      "resourceGroup": "rg-payments-prod",
+      "subscriptionId": "00000000-0000-0000-0000-000000000000",
+      "tags": {"dog-tag": "APM00042", "Environment": "prod"},
+      "properties": {"kubernetesVersion": "1.33.2", "provisioningState": "Succeeded"}
+    },
+    {
+      "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-payments-prod/providers/Microsoft.DBforPostgreSQL/flexibleServers/psql-payments-prod",
+      "name": "psql-payments-prod",
+      "type": "microsoft.dbforpostgresql/flexibleservers",
+      "location": "westeurope",
+      "resourceGroup": "rg-payments-prod",
+      "subscriptionId": "00000000-0000-0000-0000-000000000000",
+      "tags": {"dog-tag": "APM00042", "Environment": "prod"},
+      "properties": {"version": "16", "state": "Ready", "network": {"publicNetworkAccess": "Disabled"}}
+    },
+    {
+      "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-payments-prod/providers/Microsoft.Network/virtualNetworks/vnet-payments-prod",
+      "name": "vnet-payments-prod",
+      "type": "microsoft.network/virtualnetworks",
+      "location": "westeurope",
+      "resourceGroup": "rg-payments-prod",
+      "subscriptionId": "00000000-0000-0000-0000-000000000000",
+      "tags": {"dog-tag": "APM00042", "Environment": "prod"},
+      "properties": {"addressSpace": {"addressPrefixes": ["10.42.0.0/16"]}}
+    },
+    {
+      "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-payments-prod/providers/Microsoft.Network/publicIPAddresses/pip-payments-gateway",
+      "name": "pip-payments-gateway",
+      "type": "microsoft.network/publicipaddresses",
+      "location": "westeurope",
+      "resourceGroup": "rg-payments-prod",
+      "subscriptionId": "00000000-0000-0000-0000-000000000000",
+      "tags": {"dog-tag": "APM00042", "Environment": "prod"},
+      "properties": {"ipAddress": "203.0.113.42", "publicIPAllocationMethod": "Static"}
+    }
+  ]
+}

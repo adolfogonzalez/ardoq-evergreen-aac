@@ -1,0 +1,92 @@
+{
+  "about": "Invented Collibra answers for the Payments Platform reference application (APM00042), by endpoint of /rest/2.0. A relation names its type by ID and resource type and carries no type name, as the documented answer of the relations endpoint does.",
+  "sensitivityTypeId": "00000000-0000-0000-0000-00000000a001",
+  "dogTagTypeId": "00000000-0000-0000-0000-00000000a002",
+  "assetTypes": [
+    {"id": "00000000-0000-0000-0000-00000000b001", "name": "System"},
+    {"id": "00000000-0000-0000-0000-00000000b002", "name": "Data Set"}
+  ],
+  "domains": [
+    {
+      "id": "00000000-0000-0000-0000-00000000c001",
+      "name": "Payments data",
+      "community": {"id": "00000000-0000-0000-0000-00000000c002", "name": "Payments"}
+    }
+  ],
+  "assets": [
+    {
+      "id": "00000000-0000-0000-0000-00000000d001",
+      "name": "Payments Platform",
+      "type": {"id": "00000000-0000-0000-0000-00000000b001", "name": "System"},
+      "domain": {"id": "00000000-0000-0000-0000-00000000c001", "name": "Payments data"}
+    },
+    {
+      "id": "00000000-0000-0000-0000-00000000d002",
+      "name": "Fraud Analytics",
+      "type": {"id": "00000000-0000-0000-0000-00000000b001", "name": "System"},
+      "domain": {"id": "00000000-0000-0000-0000-00000000c001", "name": "Payments data"}
+    },
+    {
+      "id": "00000000-0000-0000-0000-00000000d003",
+      "name": "Payment Records",
+      "type": {"id": "00000000-0000-0000-0000-00000000b002", "name": "Data Set"},
+      "domain": {"id": "00000000-0000-0000-0000-00000000c001", "name": "Payments data"}
+    },
+    {
+      "id": "00000000-0000-0000-0000-00000000d004",
+      "name": "Fraud Signals",
+      "type": {"id": "00000000-0000-0000-0000-00000000b002", "name": "Data Set"},
+      "domain": {"id": "00000000-0000-0000-0000-00000000c001", "name": "Payments data"}
+    }
+  ],
+  "relationTypes": [
+    {
+      "id": "00000000-0000-0000-0000-00000000e001",
+      "role": "contains",
+      "coRole": "is part of",
+      "sourceType": {"id": "00000000-0000-0000-0000-00000000b001", "name": "System"},
+      "targetType": {"id": "00000000-0000-0000-0000-00000000b002", "name": "Data Set"}
+    },
+    {
+      "id": "00000000-0000-0000-0000-00000000e002",
+      "role": "flows to",
+      "coRole": "flows from",
+      "sourceType": {"id": "00000000-0000-0000-0000-00000000b002", "name": "Data Set"},
+      "targetType": {"id": "00000000-0000-0000-0000-00000000b002", "name": "Data Set"}
+    }
+  ],
+  "relations": [
+    {
+      "id": "00000000-0000-0000-0000-00000000f001",
+      "source": {"id": "00000000-0000-0000-0000-00000000d001", "resourceType": "Asset"},
+      "target": {"id": "00000000-0000-0000-0000-00000000d003", "resourceType": "Asset"},
+      "type": {"id": "00000000-0000-0000-0000-00000000e001", "resourceType": "RelationType"}
+    },
+    {
+      "id": "00000000-0000-0000-0000-00000000f002",
+      "source": {"id": "00000000-0000-0000-0000-00000000d002", "resourceType": "Asset"},
+      "target": {"id": "00000000-0000-0000-0000-00000000d004", "resourceType": "Asset"},
+      "type": {"id": "00000000-0000-0000-0000-00000000e001", "resourceType": "RelationType"}
+    },
+    {
+      "id": "00000000-0000-0000-0000-00000000f003",
+      "source": {"id": "00000000-0000-0000-0000-00000000d003", "resourceType": "Asset"},
+      "target": {"id": "00000000-0000-0000-0000-00000000d004", "resourceType": "Asset"},
+      "type": {"id": "00000000-0000-0000-0000-00000000e002", "resourceType": "RelationType"}
+    }
+  ],
+  "attributes": [
+    {
+      "id": "00000000-0000-0000-0000-000000001001",
+      "type": {"id": "00000000-0000-0000-0000-00000000a001", "name": "Security Classification"},
+      "asset": {"id": "00000000-0000-0000-0000-00000000d003", "name": "Payment Records"},
+      "value": "Confidential"
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000001002",
+      "type": {"id": "00000000-0000-0000-0000-00000000a002", "name": "Dog-tag"},
+      "asset": {"id": "00000000-0000-0000-0000-00000000d001", "name": "Payments Platform"},
+      "value": "APM00042"
+    }
+  ]
+}
