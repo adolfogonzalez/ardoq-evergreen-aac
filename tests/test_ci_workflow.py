@@ -171,6 +171,52 @@ class CiWorkflowTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     conftest.shard_of(value)
 
+    def job(self, name: str) -> str:
+        """The text of the job called ``name``, up to the job after it."""
+        found = re.search(
+            rf"(?ms)^  {re.escape(name)}:\n(.*?)(?=^  (?:[a-z][\w-]*:|# )|\Z)", self.text
+        )
+        assert found is not None, name
+        return found.group(1)
+
+    def test_what_no_share_of_the_tests_changes_runs_once_for_each_python_version(self):
+        # The wheel, the examples and the generated documents are the same
+        # whichever tests a runner takes: a job of their own runs them on every
+        # Python version the tests run on, and no runner of the tests repeats them.
+        package, test = self.job("package"), self.job("test")
+        versions = re.findall(r"(?m)^        python-version: (\[.+\])$", self.text)
+        self.assertEqual(len(versions), 3)
+        self.assertEqual(len(set(versions)), 1)
+        self.assertIn(f"        python-version: {versions[0]}\n", package)
+        self.assertIn("          python-version: ${{ matrix.python-version }}\n", package)
+        self.assertNotIn("shard", package)
+        self.assertIn("          pip install -e '.[dev]'\n", package)
+        once = (
+            "python -m build --sdist --wheel",
+            "- name: Wheel smoke test (core install)",
+            "- name: Wheel smoke test (api extra)",
+            "scripts/bootstrap_platform.py --config scripts/platform_parameters.example.json",
+            "python -m ardoq_sync.connectors.architecture_as_code",
+            "ardoq_sync.architecture.policy_engine",
+            "ardoq_sync.architecture.diagrams",
+            "python -m ardoq_sync.doc_tables --check",
+            "--snapshot examples/threat-intel/example-snapshot.json",
+        )
+        for command in once:
+            with self.subTest(command=command):
+                self.assertIn(command, package)
+                self.assertNotIn(command, test)
+        # Nothing there is skipped for one version or allowed to fail.
+        for tolerant in ("if:", "continue-on-error"):
+            self.assertNotIn(tolerant, package)
+
+    def test_pyright_is_given_the_heap_its_whole_check_needs(self):
+        # Short of heap pyright empties its type cache as it goes, and has then
+        # reported an import that is used as unused.
+        step = self.step("Type check (pyright)")
+        self.assertIn("        env:\n          NODE_OPTIONS: --max-old-space-size=4096\n", step)
+        self.assertIn("        run: pyright\n", step)
+
     def test_the_wheel_is_built_before_it_is_smoke_tested(self):
         build = self.text.index("python -m build --sdist --wheel")
         core = self.text.index("- name: Wheel smoke test (core install)")

@@ -4,6 +4,7 @@ files keep local state out of git and out of the image's build context."""
 
 import ast
 import fnmatch
+import functools
 import re
 import shutil
 import subprocess  # noqa: S404
@@ -127,11 +128,18 @@ class ModuleSizeTest(unittest.TestCase):
 _ENDS_A_BLOCK = (ast.Return, ast.Raise, ast.Continue, ast.Break)
 
 
+@functools.lru_cache(maxsize=None)
+def _parsed(source: str) -> ast.Module:
+    """``source`` parsed. Three checks walk every module and none changes a
+    tree, so each module is parsed once for them all."""
+    return ast.parse(source)
+
+
 def _unreachable(source: str) -> List[int]:
     """The line of each statement that follows a ``return``, ``raise``,
     ``continue`` or ``break`` in its own block, and so can never run."""
     found: List[int] = []
-    for node in ast.walk(ast.parse(source)):
+    for node in ast.walk(_parsed(source)):
         for name in ("body", "orelse", "finalbody"):
             block: object = getattr(node, name, None)
             if not isinstance(block, list):
@@ -204,7 +212,7 @@ def _digit_checks(source: str) -> List[Tuple[int, str]]:
     ``str.__dict__["isdigit"]``); and ``unicodedata``'s ``digit``, ``decimal``
     and ``numeric``, which read a digit of any script. A name built at run time
     is not seen."""
-    tree = ast.parse(source)
+    tree = _parsed(source)
     found: List[Tuple[int, str]] = []
     unicode_names = {"unicodedata"}
     for node in ast.walk(tree):
@@ -286,7 +294,7 @@ def _unicode_digit_patterns(source: str) -> List[Tuple[int, str]]:
     docstring are left out. A pattern built at run time, a flag imported under
     a name of its own and the inline ``(?a)`` are not seen: the first passes,
     the other two are found and are written with ``[0-9]``."""
-    tree = ast.parse(source)
+    tree = _parsed(source)
     passed: Set[int] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):

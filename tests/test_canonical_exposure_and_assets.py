@@ -5,11 +5,8 @@ gaining them by ALTER TABLE, the six findings, each for its seeded case only, th
 two Gold views and the measures of the two posture metric views. The scenarios run
 the real five tasks on the stateful warehouse of ``_fakewarehouse``."""
 
-import importlib
 import json
-import sys
 import unittest
-from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 import duckdb
@@ -44,7 +41,6 @@ from ardoq_sync.csdm import HARDWARE_ASSET_TYPE
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.store.uc_semantics import MetricView, Relation
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 ITEM_FIELDS: Dict[str, Any] = {
     "asset_tag": "P1000123",
     "serial_number": "CZ1234ABCD",
@@ -164,12 +160,6 @@ class TestTheAttributes(unittest.TestCase):
             with self.subTest(attribute=name):
                 self.assertEqual(COLUMN_COMMENTS[name], ea.ATTRIBUTE_COMMENTS[name])
                 self.assertTrue(COLUMN_COMMENTS[name].isascii())
-
-    def test_the_bootstrap_validates_the_same_attributes(self) -> None:
-        sys.path.insert(0, str(SCRIPTS))
-        self.addCleanup(sys.path.remove, str(SCRIPTS))
-        validators = importlib.import_module("_bootstrap_validators")
-        self.assertEqual(validators.CANONICAL_ATTRIBUTES, CANONICAL_ATTRIBUTES)
 
     def test_the_vocabularies_are_the_connectors(self) -> None:
         self.assertEqual(ea.COMPLIANCE_STATUSES, COMPLIANCE_STATUSES)

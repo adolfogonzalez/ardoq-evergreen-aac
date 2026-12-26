@@ -474,29 +474,46 @@ class TestStores(unittest.IsolatedAsyncioTestCase):
 
 class TestRequestsThatOutlastTheirLock(unittest.IsolatedAsyncioTestCase):
     async def test_a_slow_request_keeps_its_key_claimed_until_it_answers(self):
+        from ardoq_sync.api.core import idempotency
         from ardoq_sync.api.core.idempotency import IdempotencyMiddleware
 
-        store = InMemoryIdempotencyStore()
+        # The store's clock and the renewal's wait are one hand-moved clock, so a
+        # busy machine cannot let the lock lapse between two renewals.
+        now = [0.0]
+        waits = 0
+        real_sleep = asyncio.sleep
+
+        async def wait(seconds: float) -> None:
+            nonlocal waits
+            now[0] += seconds
+            waits += 1
+            await real_sleep(0)
+
+        store = InMemoryIdempotencyStore(clock=lambda: now[0])
         claim = await store.acquire("k", "fp", 1)
         assert claim.token is not None
         middleware = IdempotencyMiddleware.__new__(IdempotencyMiddleware)
         middleware._store = store
         middleware._lock_seconds = 1
         middleware._log = __import__("logging").getLogger("test.idempotency")
-        with patch("ardoq_sync.api.core.idempotency.MIN_RENEW_INTERVAL_SECONDS", 0.01):
-            with patch.object(middleware, "_lock_seconds", 0.03):
-                keeper = asyncio.create_task(middleware._keep_claim("k", claim.token))
-                await asyncio.sleep(0.2)
-        # Its lock of 0.03 s would have lapsed several times over.
-        self.assertIs((await store.acquire("k", "fp", 60)).outcome, Outcome.IN_FLIGHT)
-        self.assertFalse(keeper.done())
-        await IdempotencyMiddleware._stop(keeper)
-        self.assertTrue(keeper.cancelled())
-        # A claim that is no longer the request's ends the renewal by itself.
-        await store.release("k", claim.token)
-        with patch("ardoq_sync.api.core.idempotency.MIN_RENEW_INTERVAL_SECONDS", 0.01):
-            with patch.object(middleware, "_lock_seconds", 0.03):
-                await asyncio.wait_for(middleware._keep_claim("k", claim.token), 1)
+        with (
+            patch.object(idempotency, "MIN_RENEW_INTERVAL_SECONDS", 0.01),
+            patch.object(middleware, "_lock_seconds", 0.03),
+            patch("ardoq_sync.api.core.idempotency.asyncio.sleep", wait),
+        ):
+            keeper = asyncio.create_task(middleware._keep_claim("k", claim.token))
+            while waits < 150:
+                await real_sleep(0)
+            # Its first lock of 1 s and its lock of 0.03 s have both lapsed, the
+            # second many times over.
+            self.assertGreater(now[0], 1.0)
+            self.assertIs((await store.acquire("k", "fp", 60)).outcome, Outcome.IN_FLIGHT)
+            self.assertFalse(keeper.done())
+            await IdempotencyMiddleware._stop(keeper)
+            self.assertTrue(keeper.cancelled())
+            # A claim that is no longer the request's ends the renewal by itself.
+            await store.release("k", claim.token)
+            await asyncio.wait_for(middleware._keep_claim("k", claim.token), 1)
 
 
 class TestCancellationWhileAClaimIsSettled(unittest.IsolatedAsyncioTestCase):

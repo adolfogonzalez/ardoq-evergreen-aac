@@ -2,6 +2,7 @@
 in CONTRIBUTING.md."""
 
 import ast
+import functools
 import re
 import unittest
 from pathlib import Path
@@ -31,9 +32,16 @@ def _source_files() -> List[Path]:
     return sorted(p for root in SOURCE_ROOTS for p in root.rglob("*.py"))
 
 
+@functools.lru_cache(maxsize=None)
+def _tree(path: Path) -> ast.Module:
+    """The parsed module at ``path``. Every check walks the same trees and none
+    changes one, so each file is read and parsed once for them all."""
+    return ast.parse(path.read_text(encoding="utf-8"))
+
+
 def _calls() -> Iterator[Tuple[Path, ast.Call]]:
     for path in _source_files():
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        for node in ast.walk(_tree(path)):
             if isinstance(node, ast.Call):
                 yield path.relative_to(REPO_ROOT), node
 
@@ -100,7 +108,7 @@ def _audit_events() -> Iterator[Tuple[Path, int, Optional[str]]]:
 
 def _functions() -> Iterator[Tuple[Path, ast.AST]]:
     for path in _source_files():
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        for node in ast.walk(_tree(path)):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 yield path.relative_to(REPO_ROOT), node
 
@@ -264,7 +272,7 @@ class LoggingConventionsTest(unittest.TestCase):
         offenders = [
             f"{path.relative_to(REPO_ROOT)}:{line} {name}"
             for path in _source_files()
-            for line, name in _foreign_class_loggers(ast.parse(path.read_text(encoding="utf-8")))
+            for line, name in _foreign_class_loggers(_tree(path))
         ]
         self.assertEqual(offenders, [], "Log through logging.getLogger(f'{__name__}.ClassName').")
 
@@ -302,7 +310,7 @@ class LoggingConventionsTest(unittest.TestCase):
         # A message built in a variable and then logged escapes the argument check above.
         offenders: List[str] = []
         for path in _source_files():
-            tree = ast.parse(path.read_text(encoding="utf-8"))
+            tree = _tree(path)
             for function in ast.walk(tree):
                 if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     continue

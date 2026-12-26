@@ -116,6 +116,11 @@ class FeatureFlagTestCase(unittest.TestCase):
             patch.object(ff, "openfeature_api", api),
             patch.object(ff, "EvaluationContext", MagicMock()),
         ]
+        # The stubbed OpenFeature stops no provider, so a close would wait the
+        # whole of this out; a test of the stop sets its own.
+        no_wait = patch.object(ff, "PROVIDER_STOP_WAIT_SECONDS", 0.0)
+        no_wait.start()
+        self.addCleanup(no_wait.stop)
         for p in patches:
             p.start()
             self.addCleanup(p.stop)

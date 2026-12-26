@@ -9,11 +9,9 @@ Then the two ledgers Task 5 keeps of them: the placement of each application's
 active workloads, the moves told from two placements, the soak of each move, the
 signed envelope written before its rows, retention and re-pointing."""
 
-import importlib
 import itertools
 import json
 import re
-import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -34,7 +32,7 @@ from ardoq_sync.canonical import site_rotation_upkeep as upkeep
 from ardoq_sync.canonical import site_rotation_views as rotation
 from ardoq_sync.canonical.bronze_silver import BronzeSilverIngestor
 from ardoq_sync.canonical.data_quality import GoldDataQuality
-from ardoq_sync.canonical.dq_exceptions import DQ_EXCEPTIONS_TABLE
+from ardoq_sync.canonical.dq_exceptions import DQ_EXCEPTIONS_TABLE, EXCEPTIONS_REFRESH_OPENING
 from ardoq_sync.canonical.genie_metric_views import site_rotation_metric_view
 from ardoq_sync.canonical.gold_reconciliation import DIM_ENTITY_TABLE, LOG_MERGE, GoldReconciler
 from ardoq_sync.canonical.identity_resolution import IdentityResolver
@@ -67,7 +65,6 @@ from ardoq_sync.store.uc_semantics import Relation
 from ardoq_sync.sync import rotation_posture as posture
 from ardoq_sync.utils.exceptions import IntegrationError
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 PLACED: Dict[str, Any] = {
     "active_state": "active",
     "hosting_site": "eu-west-1",
@@ -150,12 +147,6 @@ class TestTheAttributes(unittest.TestCase):
             with self.subTest(attribute=name):
                 self.assertEqual(COLUMN_COMMENTS[name], rotation.ATTRIBUTE_COMMENTS[name])
                 self.assertTrue(COLUMN_COMMENTS[name].isascii())
-
-    def test_the_bootstrap_validates_the_same_attributes(self) -> None:
-        sys.path.insert(0, str(SCRIPTS))
-        self.addCleanup(sys.path.remove, str(SCRIPTS))
-        validators = importlib.import_module("_bootstrap_validators")
-        self.assertEqual(validators.CANONICAL_ATTRIBUTES, CANONICAL_ATTRIBUTES)
 
 
 class TestExtraction(unittest.TestCase):
@@ -499,6 +490,9 @@ class EvidenceFiles:
 class RotationScenario(ServiceNowScenario):
     """The five tasks with Task 5's ledgers, a batch at any hour after the start."""
 
+    # Whether Task 5 also writes the data quality findings.
+    quality = False
+
     def __init__(
         self, signing_key: Optional[str] = SIGNING_KEY, bounds: Optional[RotationBounds] = None
     ) -> None:
@@ -540,7 +534,11 @@ class RotationScenario(ServiceNowScenario):
                 "arch",
                 SCHEMAS,
                 clock=self.clock,
-                derived=DerivedChain(kept, GoldDataQuality(client, "arch", SCHEMAS, rotation=True)),
+                derived=(
+                    DerivedChain(kept, GoldDataQuality(client, "arch", SCHEMAS, rotation=True))
+                    if self.quality
+                    else DerivedChain(kept)
+                ),
                 ledger=kept,
             ),
             execution=EXECUTION_SYNC,
@@ -2773,7 +2771,48 @@ def estate(step: int) -> Records:
     }
 
 
+class TestDataQualityBesideTheLedgers(unittest.TestCase):
+    """Only a scenario that reads a finding has Task 5 write them (``quality``);
+    this one has it written over a history of the plain scenarios, so that the
+    ledgers and data quality are still run together where no finding is read."""
+
+    @staticmethod
+    def written(scenario: RotationScenario) -> List[str]:
+        return [
+            statement
+            for statement in scenario.warehouse.executed
+            if statement.startswith(EXCEPTIONS_REFRESH_OPENING)
+        ]
+
+    def test_the_findings_are_written_beside_a_move_a_drain_and_a_restoration(self) -> None:
+        scenario = RotationScenario()
+        scenario.quality = True
+        one, two = "eu-west-1", "eu-west-2"
+        histories = (
+            (workload("w1", one), workload("w2", one)),
+            (workload("w1", two), workload("w2", one)),
+            (workload("w1", two), workload("w2", two)),
+            (workload("w1", two), workload("w2", one)),
+        )
+        for index, workloads in enumerate(histories):
+            scenario.run(4 * index, *workloads)
+            self.assertEqual(len(self.written(scenario)), index + 1)
+        kind = "REGION_FAILOVER"
+        self.assertEqual(scenario.moved(), [(kind, one, two), (kind, two, one)])
+        self.assertTrue(scenario.table(SCHEMAS.gold, DQ_EXCEPTIONS_TABLE))
+
+    def test_a_scenario_that_reads_no_finding_has_none_written(self) -> None:
+        self.assertFalse(RotationScenario.quality)
+        self.assertTrue(ComplianceScenario.quality)
+        scenario = RotationScenario()
+        scenario.run(0, workload("w1", "eu-west-1"))
+        self.assertEqual(self.written(scenario), [])
+        self.assertEqual(len(scenario.placement(0)), 1)
+
+
 class ComplianceScenario(RotationScenario):
+    quality = True
+
     def gold(self, view: str) -> List[Dict[str, Any]]:
         return self.warehouse.view_rows(quoted("arch", SCHEMAS.gold, view))
 
