@@ -7,6 +7,15 @@ enterprise entity and its name, the dog-tag and the field concerned), how bad it
 is (``severity``) and what its owner should do (``remediation_action``). It never
 holds a payload: only IDs, names, keys and the fields the checks read.
 
+Three summaries name what the finding is about, or a figure: the dataset an
+external AI system reads, the resource a CI names and the amount of an unallocated
+spend. A summary is free text, which a masked deployment masks by the shapes it
+holds and not by what it names (ADR 0061), so each of the three also writes
+``masked_issue_summary``, the same sentence without the name, the ID or the figure,
+and the name and the ID in ``subject_name`` and ``subject_id``, which are masked as
+a name and an ID are. A masked reader is served the masked sentence as the summary;
+every other reader reads the summary as it always was (ADR 0070).
+
 The anomaly codes, by dimension:
 
 - validity: ``QUARANTINED_RECORD`` (a record or TBM cost row cleansing set aside),
@@ -182,6 +191,9 @@ EXCEPTION_COLUMNS: Tuple[str, ...] = (
     "field_name",
     "issue_summary",
     "remediation_action",
+    "masked_issue_summary",
+    "subject_id",
+    "subject_name",
 )
 EXCEPTION_COLUMN_COMMENTS: Mapping[str, str] = {
     "exception_id": (
@@ -204,6 +216,15 @@ EXCEPTION_COLUMN_COMMENTS: Mapping[str, str] = {
     "field_name": "The attribute or check concerned, such as dog_tag_apm or owner_email.",
     "issue_summary": "What is wrong, in a sentence.",
     "remediation_action": "What the owner of the record should do about it.",
+    "masked_issue_summary": (
+        "The summary as a masked reader is served it: the same sentence without the "
+        "name, the ID or the figure it holds, which are in columns of their own."
+    ),
+    "subject_id": (
+        "The ID of what the summary names, when it names one: the enterprise entity "
+        "read by an AI system, or the resource a CI names."
+    ),
+    "subject_name": "The name of what the summary names, when it names an entity.",
 }
 EXCEPTIONS_READ = (
     "SELECT anomaly_code, dama_dimension, count(1) FROM IDENTIFIER(:view) "
@@ -307,20 +328,36 @@ def _row(
     summary: str = "CAST(NULL AS STRING)",
     run: str = "a.batch_id",
     identity_key: str = "CAST(NULL AS STRING)",
+    masked_summary: str = "CAST(NULL AS STRING)",
+    subject_id: str = "CAST(NULL AS STRING)",
+    subject_name: str = "CAST(NULL AS STRING)",
 ) -> str:
     """The finding's columns, in EXCEPTION_COLUMNS order after exception_id, then
     ``identity_key``: what tells apart two findings that agree on every column the ID
-    is made of. It is part of the ID and of nothing a reader sees."""
+    is made of. It is part of the ID and of nothing a reader sees.
+
+    ``masked_summary`` is the sentence a masked reader is served where ``summary``
+    holds a name, an ID or a figure, which free text is not masked for; without one
+    the summary is served, masked as text. ``subject_id`` and ``subject_name`` are
+    what the summary names, in columns masked as an ID and a name are."""
     return (
         f"{run} AS run_id, '{dimension}' AS dama_dimension, '{severity}' AS severity, "
         f"'{code}' AS anomaly_code, {source} AS source_system, {record} AS source_record_id, "
         f"{entity} AS enterprise_entity_id, {name} AS canonical_name, {dog_tag} AS dog_tag, "
         f"{field} AS field_name, {summary} AS issue_summary, "
-        f"'{_REMEDIATION[code]}' AS remediation_action, {identity_key} AS identity_key"
+        f"'{_REMEDIATION[code]}' AS remediation_action, "
+        f"{masked_summary} AS masked_issue_summary, {subject_id} AS subject_id, "
+        f"{subject_name} AS subject_name, {identity_key} AS identity_key"
     )
 
 
 _NULL = "CAST(NULL AS STRING)"
+# A finding whose summary holds nothing to leave out is served that summary.
+_PUBLISHED = {
+    "masked_issue_summary": (
+        "coalesce(masked_issue_summary, issue_summary) AS masked_issue_summary"
+    ),
+}
 _SOURCES = "array_join(e.contributing_sources, ', ')"
 # An entity-level finding: the entity's sources, no single record.
 _ENTITY = {
@@ -432,6 +469,12 @@ def _record_findings(stale_discovery_days: int) -> List[str]:
             "a.runtime_resource_id",
             _lit(", which its connector did not discover."),
         ),
+        masked_summary=_concat(
+            _lit("The CI names the "),
+            "a.runtime_provider",
+            _lit(" resource in subject_id, which its connector did not discover."),
+        ),
+        subject_id="a.runtime_resource_id",
     )
     untracked = _row(
         UNTRACKED_CLOUD_RESOURCE,
@@ -509,6 +552,15 @@ def _entity_findings(scorecard: str, finops_view: str) -> List[str]:
             "f.currency_code",
             _lit(" in "),
             "f.fiscal_period",
+        ),
+        # A figure in a sentence cannot be scaled as a cost column is, so the
+        # masked sentence holds none; the record it names holds the amount.
+        masked_summary=_concat(
+            _lit("Unallocated spend in "),
+            "f.currency_code",
+            _lit(" in "),
+            "f.fiscal_period",
+            _lit("; the cost record in source_record_id holds the amount."),
         ),
         run="f.batch_id",
     )
@@ -615,6 +667,13 @@ def _ai_findings(relationships: str) -> List[str]:
             "d.enterprise_entity_id",
             _lit(")"),
         ),
+        masked_summary=_concat(
+            _lit("The externally hosted AI system reads "),
+            "d.data_sensitivity",
+            _lit(" data of the entity in subject_id and subject_name."),
+        ),
+        subject_id="d.enterprise_entity_id",
+        subject_name="d.canonical_name",
         # One system may read several restricted datasets: each is its own finding.
         identity_key="d.enterprise_entity_id",
     )
@@ -908,6 +967,6 @@ def exceptions_body(
         "WITH "  # noqa: S608
         + ", ".join(f"{name} AS ({body})" for name, body in ctes.items())
         + f" SELECT {identity} AS exception_id, "
-        + ", ".join(EXCEPTION_COLUMNS[1:])
+        + ", ".join(_PUBLISHED.get(name, name) for name in EXCEPTION_COLUMNS[1:])
         + f" FROM ({numbered}) findings"
     )

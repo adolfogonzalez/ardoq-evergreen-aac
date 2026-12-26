@@ -11,6 +11,7 @@ from unittest.mock import patch
 from _api_support import INTEL, OPERATE, READ, ApiTestCase, auth, drain
 
 from ardoq_sync.api.service.handlers import JOB_SYNC_RUN
+from ardoq_sync.api.service.records import served_evidence
 from ardoq_sync.api.service.workspaces import WorkspacePolicy
 from ardoq_sync.intel.exposure_check import find_exposures, load_snapshot
 from ardoq_sync.store.evidence import build_envelope, verify_envelope
@@ -299,6 +300,51 @@ class TestEvidence(RecordsTestCase):
         missing = "20260101T000000000000Z_000000000000"
         self.assertEqual((await self.get(f"/api/v1/evidence/{missing}", INTEL)).status_code, 404)
 
+    async def test_an_envelope_the_reader_is_served_no_form_of_is_not_available(self):
+        # What a masked read model serves a reader outside its unmasked group
+        # (ADR 0061, ADR 0070): no digest and no content while the masked form
+        # waits to be made, and the word unmaskable where it could not be.
+        record, text = self.container.data.evidence_records[0]
+        waiting = {k: v for k, v in record.items() if k != "sha256"}
+        unmaskable = {**record, "sha256": "unmaskable"}
+        cases = (
+            (waiting, "has no masked form yet; a later publication of the read model makes it."),
+            (unmaskable, "could not be masked; a masked read model serves none of its content."),
+        )
+        base = f"/api/v1/evidence/{record['id']}"
+        for number, (served, said) in enumerate(cases):
+            self.container.data = replace(self.container.data, evidence_records=[(served, "")])
+            answers = (
+                await self.get(base, INTEL),
+                await self.get(f"{base}/content", INTEL),
+                await self.post(f"{base}/verifications", None, scope=INTEL, key=f"n-{number}"),
+            )
+            for answer in answers:
+                with self.subTest(said=said, path=answer.request.url.path):
+                    self.assertEqual(answer.status_code, 404)
+                    self.assertEqual(answer.headers["content-type"], "application/problem+json")
+                    problem = answer.json()
+                    self.assertEqual(
+                        (problem["code"], problem["title"], problem["detail"]),
+                        (
+                            "evidence-not-available",
+                            "evidence not available",
+                            f"Evidence '{record['id']}' {said}",
+                        ),
+                    )
+                    self.assertNotIn("digest_valid", answer.text)
+        # An envelope that has a digest and no text is one whose digest fails:
+        # that is said as before, and is not this.
+        self.container.data = replace(self.container.data, evidence_records=[(record, "")])
+        self.assertEqual((await self.get(base, INTEL)).status_code, 200)
+        failed = await self.post(f"{base}/verifications", None, scope=INTEL, key="n-digest")
+        self.assertEqual(failed.json()["data"]["digest_valid"], False)
+        # And one that has its text is served, whatever else: every reader of
+        # an unmasked read model, and a masked reader once the form is made.
+        self.container.data = replace(self.container.data, evidence_records=[(waiting, text)])
+        self.assertEqual((await self.get(f"{base}/content", INTEL)).text, text)
+        self.assertEqual(served_evidence((waiting, text), "x"), (waiting, text))
+
 
 class TestManifestChecks(RecordsTestCase):
     async def test_validation_reports_counts_or_the_error(self):
@@ -347,6 +393,23 @@ class TestManifestChecks(RecordsTestCase):
             self.container.data, evidence_records=[(record, snapshot_text)]
         )
         return str(record["id"])
+
+    async def test_a_snapshot_the_reader_is_served_no_form_of_is_not_available(self):
+        evidence_id = self._publish_snapshot()
+        record, _text = self.container.data.evidence_records[0]
+        waiting = {k: v for k, v in record.items() if k != "sha256"}
+        self.container.data = replace(self.container.data, evidence_records=[(waiting, "")])
+        body = {"manifest": json.loads(MANIFEST_V2.read_text()), "evidence_id": evidence_id}
+        refused = await self.post("/api/v1/exposure-checks", body, scope=INTEL, key="s-1")
+        self.assertEqual(refused.status_code, 404)
+        self.assertEqual(refused.json()["code"], "evidence-not-available")
+        # Evidence of another category is told so first, as before.
+        other = {**waiting, "category": "architecture_drift"}
+        self.container.data = replace(self.container.data, evidence_records=[(other, "")])
+        refused = await self.post("/api/v1/exposure-checks", body, scope=INTEL, key="s-2")
+        self.assertEqual(
+            (refused.status_code, refused.json()["code"]), (422, "evidence-not-a-snapshot")
+        )
 
     async def test_exposure_checks_match_the_cli(self):
         evidence_id = self._publish_snapshot()

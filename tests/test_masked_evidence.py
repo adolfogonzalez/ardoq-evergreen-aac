@@ -4,6 +4,7 @@ and the MCP server, which hold no key, still find it valid."""
 
 import json
 import unittest
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Tuple
 
@@ -12,21 +13,33 @@ from test_read_model import EVIDENCE_ID, NOW, VOLUME, FakeStore, FakeWarehouse
 from ardoq_sync.api.service.data import as_published, decode_envelope
 from ardoq_sync.api.service.records import _digest_valid  # pyright: ignore[reportPrivateUsage]
 from ardoq_sync.masking.classification import load_classification
-from ardoq_sync.masking.documents import masked_document, unnamed_keys
-from ardoq_sync.masking.pseudonyms import Pseudonymizer
+from ardoq_sync.masking.documents import (
+    RULES_PATTERN,
+    masked_document,
+    masked_form_rules,
+    unnamed_keys,
+)
+from ardoq_sync.masking.pseudonyms import KIND_PLAIN, Pseudonymizer
 from ardoq_sync.masking.views import ViewMasking
-from ardoq_sync.read_surface import TABLE_EVIDENCE
+from ardoq_sync.read_surface import TABLE_EVIDENCE, UNMASKABLE_EVIDENCE
 from ardoq_sync.store.evidence import EvidenceError, build_envelope, verify_envelope, with_content
 from ardoq_sync.store.evidence_views import EVIDENCE_VIEWS
-from ardoq_sync.store.read_model_tables import EVIDENCE_COLUMNS, table_columns
+from ardoq_sync.store.read_model_tables import (
+    EVIDENCE_COLUMNS,
+    MASKED_RULES_COLUMN,
+    served_columns,
+    table_columns,
+)
 from ardoq_sync.sync.read_model import (
     _BACKFILL_MERGE,
+    _BACKFILL_PENDING,
     _BACKFILL_READ,
     MASKED_EVIDENCE_BACKFILL,
-    UNMASKABLE_EVIDENCE,
+    MASKED_EVIDENCE_BACKFILL_CHARACTERS,
     ReadModelPublisher,
+    _view,
 )
-from ardoq_sync.utils.exceptions import ConfigurationError
+from ardoq_sync.utils.exceptions import ConfigurationError, ValidationError
 from ardoq_sync.utils.logging import AUDIT_LOG_NAME
 
 KEY = "11" * 32
@@ -203,8 +216,11 @@ class Published(unittest.TestCase):
 
     def published(self, text: str, masking: bool = True) -> Dict[str, Any]:
         self.warehouse.answers["SELECT is_account_group_member("] = [["true"]]
+        # The view shows every column of the table but the rules of a masked form.
         self.warehouse.answers["DESCRIBE QUERY"] = [
-            [name, kind.lower(), None] for name, kind in table_columns(TABLE_EVIDENCE, masking)
+            [name, kind.lower(), None]
+            for name, kind in table_columns(TABLE_EVIDENCE, masking)
+            if name != MASKED_RULES_COLUMN
         ]
         self.store.evidence = {PATH: text}
         self.assertEqual(self.publisher(masking).publish_evidence(), 1)
@@ -252,16 +268,81 @@ class TestPublishedEvidence(Published):
         self.assertNotIn("masked_content", dict(EVIDENCE_COLUMNS))
         self.assertNotIn("masked_content", [n for n, _ in table_columns(TABLE_EVIDENCE)])
 
-    def test_a_masked_read_model_holds_the_two_columns_before_the_time_of_publication(self) -> None:
+    def test_a_masked_read_model_holds_three_columns_before_the_time_of_publication(self) -> None:
         names = [name for name, _ in table_columns(TABLE_EVIDENCE, True)]
-        self.assertEqual(names[-3:], ["masked_sha256", "masked_content", "published_at"])
-        self.published(json.dumps(envelope()))
+        self.assertEqual(
+            names[-4:], ["masked_sha256", "masked_content", MASKED_RULES_COLUMN, "published_at"]
+        )
+        row = self.published(json.dumps(envelope()))
         created = next(
             statement
             for statement, _ in self.warehouse.statements
             if statement.startswith("CREATE TABLE") and "masked_content STRING" in statement
         )
         self.assertIn("masked_sha256 STRING", created)
+        self.assertIn(f"{MASKED_RULES_COLUMN} STRING", created)
+        # Each envelope is published with the rules its masked form was made with.
+        self.assertEqual(row[MASKED_RULES_COLUMN], masked_form_rules(MASKER, load_classification()))
+
+    def test_the_view_serves_a_masked_form_only_of_the_publisher_s_rules(self) -> None:
+        # A form made under other rules may hold what those left unmasked
+        # (ADR 0070): the view serves it to nobody, and never shows the rules.
+        rules = masked_form_rules(MASKER, load_classification())
+        self.published(json.dumps(envelope()))
+        created = next(
+            statement
+            for statement, _ in self.warehouse.statements
+            if "VIEW" in statement and "masked_content" in statement and "CASE WHEN" in statement
+        )
+        for column in ("masked_sha256", "masked_content"):
+            self.assertIn(
+                f"CASE WHEN {MASKED_RULES_COLUMN} = '{rules}' THEN {column} END AS {column}",
+                created,
+            )
+        self.assertNotIn(MASKED_RULES_COLUMN, served_columns(TABLE_EVIDENCE, True))
+        self.assertEqual(served_columns(TABLE_EVIDENCE), served_columns(TABLE_EVIDENCE, True)[:-2])
+        body = _view(TABLE_EVIDENCE, "`c`.`s`.`evidence`", masked=True, rules=rules)
+        self.assertEqual(body.count(f"{MASKED_RULES_COLUMN} = '{rules}'"), 2)
+        # With no rules given the form of no envelope is served.
+        self.assertEqual(
+            _view(TABLE_EVIDENCE, "`c`.`s`.`evidence`", masked=True).count(
+                f"{MASKED_RULES_COLUMN} = ''"
+            ),
+            2,
+        )
+        self.assertNotIn("CASE", _view(TABLE_EVIDENCE, "`c`.`s`.`evidence`"))
+        for refused in ("x' OR '1'='1", "ABCDEF" * 6, "0" * 31):
+            with self.subTest(rules=refused), self.assertRaises(ValidationError):
+                _view(TABLE_EVIDENCE, "`c`.`s`.`evidence`", masked=True, rules=refused)
+
+    def test_the_rules_change_with_what_masks_an_envelope_and_with_nothing_else(self) -> None:
+        known = load_classification()
+        rules = masked_form_rules(MASKER, known)
+        self.assertIsNotNone(RULES_PATTERN.fullmatch(rules))
+        self.assertEqual(masked_form_rules(Pseudonymizer(bytes.fromhex(KEY)), known), rules)
+        changed = {
+            "a view column": replace(
+                known, view_columns={**known.view_columns, "app_enterprise_entity_id": KIND_PLAIN}
+            ),
+            "an attribute": replace(
+                known, attributes={**known.attributes, "entra_directory_roles": KIND_PLAIN}
+            ),
+            "an envelope key": replace(known, envelope_keys={**known.envelope_keys, "new": "name"}),
+            "a key kept whole": replace(known, envelope_whole=known.envelope_whole | {"new"}),
+        }
+        for what, other in changed.items():
+            with self.subTest(changed=what):
+                self.assertNotEqual(masked_form_rules(MASKER, other), rules)
+        self.assertNotEqual(
+            masked_form_rules(Pseudonymizer(bytes.fromhex("22" * 32)), known), rules
+        )
+        self.assertNotEqual(
+            masked_form_rules(Pseudonymizer(bytes.fromhex(KEY), ("corp.example",)), known), rules
+        )
+        # What masks no envelope leaves them as they are.
+        other = replace(known, mapper_fields={**known.mapper_fields, "New_Field": "name"})
+        self.assertEqual(masked_form_rules(MASKER, other), rules)
+        self.assertNotIn(KEY, rules)
 
     def test_a_masked_read_model_needs_the_deployments_key(self) -> None:
         with self.assertRaisesRegex(ConfigurationError, "masking key"):
@@ -296,7 +377,7 @@ class TestPublishedEvidence(Published):
 
 class TestEarlierEvidence(Published):
     def backfill(self, rows: List[List[Any]]) -> List[Dict[str, Any]]:
-        self.warehouse.answers["SELECT evidence_id, content FROM IDENTIFIER(:table)"] = rows
+        self.warehouse.answers["SELECT e.evidence_id, e.content FROM (SELECT"] = rows
         self.published(json.dumps(envelope()))
         for run_id, batch in self.store.batches:
             if run_id.startswith("read-model-masked-"):
@@ -305,17 +386,60 @@ class TestEarlierEvidence(Published):
 
     def test_envelopes_published_before_the_masking_are_given_their_masked_form(self) -> None:
         earlier = json.dumps(envelope(signed=False))
-        with self.assertLogs(AUDIT_LOG_NAME, level="INFO") as audit:
+        with (
+            self.assertLogs(AUDIT_LOG_NAME, level="INFO") as audit,
+            self.assertLogs("ardoq_sync.sync.read_model", level="WARNING") as warned,
+        ):
             rows = self.backfill([["older", earlier], ["broken", "{"], ["tampered", "{}"]])
+        # The warning says what is true of any of them, whenever it was published.
+        self.assertEqual(
+            [record.getMessage() for record in warned.records],
+            [
+                "2 envelope(s) could not be read or verified to be masked under the "
+                "current rules; a masked reader is served none of their content."
+            ],
+        )
         self.assertEqual([row["evidence_id"] for row in rows], ["older", "broken", "tampered"])
         # What cannot be read is marked with nothing to serve, so that it is
         # not read again each time while older envelopes wait behind it.
+        rules = masked_form_rules(MASKER, load_classification())
         for row in rows[1:]:
             self.assertEqual(
                 (row["masked_sha256"], row["masked_content"]), (UNMASKABLE_EVIDENCE, None)
             )
-        self.assertIn("masked_sha256 IS NULL", _BACKFILL_READ)
-        self.assertIn("t.masked_sha256 IS NULL", _BACKFILL_MERGE)
+        # Each carries the rules it was masked, or tried, under: an envelope
+        # is read again only when they are no longer the publisher's.
+        self.assertEqual({row[MASKED_RULES_COLUMN] for row in rows}, {rules})
+        stale = f"({MASKED_RULES_COLUMN} IS NULL OR {MASKED_RULES_COLUMN} <> :rules)"
+        # The newest first, as many as the publication may and as much as it
+        # may hold; the newest of all whatever its size. The ranking reads the
+        # IDs, the dates and the lengths, never the text, which is joined for
+        # the chosen envelopes alone.
+        newest = "ORDER BY created_at DESC, evidence_id DESC"
+        self.assertEqual(
+            _BACKFILL_READ,
+            "SELECT e.evidence_id, e.content FROM (SELECT evidence_id, place FROM ("  # noqa: S608
+            f"SELECT evidence_id, row_number() OVER ({newest}) AS place, "
+            f"sum(size) OVER ({newest} "
+            "ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS held FROM ("
+            "SELECT evidence_id, created_at, length(content) AS size "
+            f"FROM IDENTIFIER(:table) WHERE {stale}) waiting) ranked "
+            "WHERE place = 1 OR (place <= CAST(:most AS BIGINT) "
+            "AND held <= CAST(:characters AS BIGINT))) chosen "
+            "JOIN IDENTIFIER(:table) e ON e.evidence_id = chosen.evidence_id "
+            "ORDER BY chosen.place",
+        )
+        self.assertEqual(_BACKFILL_READ.count("content"), 2)
+        self.assertTrue(_BACKFILL_PENDING.startswith("SELECT count(1) FROM IDENTIFIER(:table) "))
+        self.assertTrue(_BACKFILL_PENDING.endswith(f"WHERE {stale}"))
+        self.assertIn(
+            f"AND (t.{MASKED_RULES_COLUMN} IS NULL OR "
+            f"t.{MASKED_RULES_COLUMN} <> s.{MASKED_RULES_COLUMN}) ",
+            _BACKFILL_MERGE,
+        )
+        self.assertIn(f"{MASKED_RULES_COLUMN} = s.{MASKED_RULES_COLUMN}", _BACKFILL_MERGE)
+        reads = [p for s, p in self.warehouse.statements if s == _BACKFILL_READ]
+        self.assertEqual([p["rules"] for p in reads], [rules])
         self.assertTrue(
             _digest_valid(rows[0]["masked_content"], CATEGORY, rows[0]["masked_sha256"])
         )
@@ -332,25 +456,59 @@ class TestEarlierEvidence(Published):
         merges = [
             (statement, parameters)
             for statement, parameters in self.warehouse.statements
-            if "t.masked_content IS NULL" in statement
+            if statement == _BACKFILL_MERGE
         ]
         self.assertEqual(len(merges), 1)
         self.assertIn("/read-model-masked-", merges[0][1]["path"])
         self.assertTrue(any(run.startswith("read-model-masked-") for run in self.store.removed))
 
     def test_a_publication_masks_a_bounded_number_and_none_when_none_is_left(self) -> None:
-        reads = [s for s, _ in self.warehouse.statements if s.startswith("SELECT evidence_id, c")]
+        reads = [
+            s for s, _ in self.warehouse.statements if s.startswith("SELECT e.evidence_id, e.c")
+        ]
         self.assertEqual(reads, [])
         self.assertEqual(self.backfill([]), [])
-        reads = [s for s, _ in self.warehouse.statements if s.startswith("SELECT evidence_id, c")]
-        self.assertEqual(len(reads), 1)
-        self.assertTrue(reads[0].endswith(f"LIMIT {MASKED_EVIDENCE_BACKFILL}"))
-        self.assertIn("masked_content IS NULL", reads[0])
+        reads = [
+            s for s, _ in self.warehouse.statements if s.startswith("SELECT e.evidence_id, e.c")
+        ]
+        self.assertEqual(reads, [_BACKFILL_READ])
+        # Two thousand envelopes and six mebibytes of them at most: what one
+        # inline result of the warehouse holds with room to spare (ADR 0070).
+        self.assertEqual(MASKED_EVIDENCE_BACKFILL, 2000)
+        self.assertEqual(MASKED_EVIDENCE_BACKFILL_CHARACTERS, 6291456)
+        bounds = [p for s, p in self.warehouse.statements if s == _BACKFILL_READ]
+        self.assertEqual((bounds[0]["most"], bounds[0]["characters"]), ("2000", "6291456"))
+        # None was stale: none was made, and none is counted.
+        self.assertEqual([s for s, _ in self.warehouse.statements if s == _BACKFILL_PENDING], [])
+
+    def test_a_publication_that_masks_some_says_how_many_still_wait(self) -> None:
+        earlier = json.dumps(envelope(signed=False))
+        self.warehouse.answers[_BACKFILL_PENDING] = [["40"]]
+        with self.assertLogs(AUDIT_LOG_NAME, level="INFO") as audit:
+            rows = self.backfill([[f"older-{n}", earlier] for n in range(3)])
+        self.assertEqual(len(rows), 3)
+        events = [json.loads(record.getMessage()) for record in audit.records]
+        self.assertIn(
+            ("read_model.evidence.masking_pending", "40"),
+            [(event["event"], event.get("rows")) for event in events],
+        )
+        counted = [p for s, p in self.warehouse.statements if s == _BACKFILL_PENDING]
+        self.assertEqual(len(counted), 1)
+        self.assertEqual(sorted(counted[0]), ["rules", "table"])
+
+    def test_no_wait_is_said_when_none_is_left_after_a_publication(self) -> None:
+        earlier = json.dumps(envelope(signed=False))
+        self.warehouse.answers[_BACKFILL_PENDING] = [["0"]]
+        with self.assertLogs(AUDIT_LOG_NAME, level="INFO") as audit:
+            self.backfill([[f"older-{n}", earlier] for n in range(3)])
+        events = [json.loads(record.getMessage())["event"] for record in audit.records]
+        self.assertNotIn("read_model.evidence.masking_pending", events)
 
     def test_an_unmasked_read_model_reads_no_earlier_evidence(self) -> None:
         self.published(json.dumps(envelope()), masking=False)
         self.assertEqual(
-            [s for s, _ in self.warehouse.statements if s.startswith("SELECT evidence_id, c")], []
+            [s for s, _ in self.warehouse.statements if s.startswith("SELECT e.evidence_id, e.c")],
+            [],
         )
 
 

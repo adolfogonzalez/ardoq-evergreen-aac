@@ -447,6 +447,10 @@ def seed_rotation_compliance(now: datetime) -> List[Dict[str, Any]]:
     ]
 
 
+# What the summary of a seeded finding names, in the fields of its own.
+_SEEDED_SUBJECTS: Dict[str, Dict[str, str]] = {"PHANTOM_CMDB_CI": {"subject_id": "i-0dead"}}
+
+
 def _seed_exceptions() -> List[Dict[str, Any]]:
     """Findings of the kinds the canonical model reports, about the seeded estate."""
     rows = [
@@ -576,6 +580,7 @@ def _seed_exceptions() -> List[Dict[str, Any]]:
             entry["canonical_name"] = canonical_name
         if dog_tag is not None:
             entry["dog_tag"] = dog_tag
+        entry.update(_SEEDED_SUBJECTS.get(code, {}))
         records.append(entry)
     return records
 

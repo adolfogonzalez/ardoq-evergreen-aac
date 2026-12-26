@@ -11,10 +11,11 @@ not reviewed here reaches Postgres.
 
 import re
 from dataclasses import dataclass
-from typing import AbstractSet, Mapping, Protocol, Tuple
+from typing import AbstractSet, Dict, Mapping, Optional, Protocol, Tuple
 
 from ardoq_sync.api.core.lakebase import validate_postgres_identifier
 from ardoq_sync.api.core.querying import FieldType
+from ardoq_sync.store.uc_semantics import COLUMNS_READ, Relation
 from ardoq_sync.utils.exceptions import ConfigurationError
 
 _IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
@@ -53,6 +54,13 @@ class Dialect(Protocol):
     def contains_ignoring_case(self, expression: str, bound: str) -> str: ...
 
     def array_contains(self, column: str, bound: str) -> str: ...
+
+    def columns_read(
+        self, catalog: str, schema: str, view: str
+    ) -> Optional[Tuple[str, Dict[str, str]]]:
+        """The statement that answers the names of the columns of ``view``, one a
+        row, and its parameters; None where the store is not asked."""
+        ...
 
     def text_of(self, expression: str) -> str:
         """``expression`` as a reader receives it as text."""
@@ -99,6 +107,13 @@ class DatabricksDialect:
 
     def text_of(self, expression: str) -> str:
         return f"CAST({expression} AS STRING)"
+
+    def columns_read(
+        self, catalog: str, schema: str, view: str
+    ) -> Optional[Tuple[str, Dict[str, str]]]:
+        # The catalog's information schema, as the engine reads a table's columns.
+        columns = Relation(catalog, schema, view).columns_view
+        return COLUMNS_READ, {"columns": columns, "schema": schema, "table_name": view}
 
 
 DATABRICKS: Dialect = DatabricksDialect()
@@ -210,3 +225,11 @@ class PostgresDialect:
     def text_of(self, expression: str) -> str:
         # Left as it is, for the same reason as a cast column above.
         return expression
+
+    def columns_read(
+        self, catalog: str, schema: str, view: str
+    ) -> Optional[Tuple[str, Dict[str, str]]]:
+        # The copy is not asked. A statement that names a column it does not
+        # have yet is refused, the warehouse answers that read, and the view
+        # there holds what the copy will (ADR 0057).
+        return None

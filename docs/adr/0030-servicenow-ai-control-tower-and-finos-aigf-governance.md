@@ -241,3 +241,15 @@ name and differ by identifier and kind.
 Bedrock agents and knowledge bases stay unverified. Bedrock Agents is in
 maintenance mode and refuses a new agent to an account that has not used it,
 and the test account may not create a knowledge base.
+
+## Note, 2026-12-22
+
+The summary of `RESTRICTED_DATA_TO_EXTERNAL_AI` named the dataset, by its
+canonical name and its enterprise entity ID. Free text is masked by the shapes
+it holds, so a masked DEV or QA deployment served both whole (ADR 0070). The
+summary is as it was for a member of the unmasked group, UAT and production.
+The finding also writes the sentence without the name and the ID, which the
+masked rows of the view serve as the summary, and the dataset's ID and name in
+`subject_id` and `subject_name`, which are masked as an ID and a name are. The
+finding, its identifier, which still includes the dataset, and its count are
+as they were.

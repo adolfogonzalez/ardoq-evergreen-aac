@@ -1004,6 +1004,14 @@ shows the same pseudonyms, and so do the deployment's published views; two
 deployments, each with its own key, show different ones. A pseudonym cannot be
 turned back into its value without the key and the value to compare with.
 
+The canonical model's enterprise entity ID is an `id` in every view column
+that holds one ([ADR 0070](adr/0070-mask-the-enterprise-entity-id-in-dev-and-qa.md)).
+It is made from a source's name and its record's ID with no key, so the
+production value would say which record a masked row is. It is of no shape
+shown by its last characters: a masked reader is served `masked-` and twelve
+hexadecimal digits, the same in every view, and the API and the MCP tools
+return and take that form.
+
 **What is not classified is masked.** A field that a published
 `ATTRIBUTE_REGISTRY` entry adds, and the classification does not name, goes as
 a `name` pseudonym, or as another number of as many digits if it is a number.
@@ -1176,9 +1184,15 @@ a result from an envelope (the threat-intelligence snapshot, the readiness
 result) find it. `signed` says whether the signature of the real envelope
 verified when it was published; the masked form carries no signature of its
 own. The typed evidence views (`v_evidence_*`) keep the digest of the real
-envelope in `sha256`: join them to `v_evidence` on `evidence_id`. Envelopes
-published before the views were masked are given their masked form 25 a
-publication, newest first; one that cannot be read or verified is marked
+envelope in `sha256`: join them to `v_evidence` on `evidence_id`. A masked
+form is kept beside a fingerprint of the rules that made it (`masked_rules`:
+the classification, `MASKING_PUBLIC_DOMAINS`, the key and the masking's
+version), and `v_evidence` serves it only while those are the publisher's
+rules (ADR 0070). Envelopes published before the views were masked, and
+those masked under other rules, are given their masked form up to 2,000 a
+publication and 6 MiB of their content, newest first, and are served with no
+content and no digest
+until then; one that cannot be read or verified is marked
 `unmaskable` and a masked reader is served none of it. Only a masked read
 model holds the two columns.
 

@@ -682,6 +682,8 @@ class Published:
         self.keys_fingerprint: Optional[str] = None
         self.reanchored: List[str] = []
         self.portfolio: List[PortfolioRow] = []
+        # The rules the masked publisher recorded beside each envelope it masked.
+        self.masked_rules = ""
         # The statements building the estate sent, before any case sent its own.
         self.built: FrozenSet[str] = frozenset()
 
@@ -860,7 +862,7 @@ class Published:
         )
         record.write(MaskingSetting(False))
         assert record.read() == MaskingSetting(False)
-        # The two columns a masked publisher gives the evidence table.
+        # The columns a masked publisher gives the evidence table.
         evolve_table(
             backend.client,
             backend.catalog,
@@ -877,7 +879,10 @@ class Published:
             masking=MASKING,
             pseudonymizer=Pseudonymizer(MASKING_KEY),
         )
+        # Every envelope is given its masked form, and those that still wait
+        # are counted: none, of the rules every envelope now carries.
         assert masked._mask_earlier_evidence()  # pyright: ignore[reportPrivateUsage]
+        self.masked_rules = masked._rules  # pyright: ignore[reportPrivateUsage]
 
 
 def relation_names(published: Published) -> Tuple[str, str]:

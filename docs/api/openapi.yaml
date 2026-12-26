@@ -839,7 +839,8 @@ paths:
         `evidence_id` must name threat-intel evidence (422
         `evidence-not-a-snapshot`) whose digest verifies (422
         `evidence-invalid`). `blocking` is true when `fail_on` is `exploited`
-        and any finding is exploited.
+        and any finding is exploited. An envelope the caller is served no form
+        of is answered with 404 `evidence-not-available`.
       x-implementation-status: implemented
       x-idempotency: required
       security: [{entraId: [intel.read]}]
@@ -859,7 +860,7 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {$ref: '#/components/responses/NotFound'}
+        '404': {$ref: '#/components/responses/EvidenceNotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '413': {$ref: '#/components/responses/PayloadTooLarge'}
         '422': {$ref: '#/components/responses/UnprocessableContent'}
@@ -874,7 +875,11 @@ paths:
         Read from the evidence the engine publishes to Unity Catalog (ADR
         0011). Envelopes over 16 MiB stay on the engine's volume and are not
         listed. Filterable: `created_at` (date-time ops). Sortable: `id`,
-        `category`, `created_at`. Default sort `-created_at,id`.
+        `category`, `created_at`. Default sort `-created_at,id`. In a
+        deployment whose read model is masked (ADR 0061), an envelope is
+        listed for a reader outside the unmasked group once its masked form
+        is made (ADR 0070): until then it is not listed, and its ID is
+        answered with 404 `evidence-not-available`.
       x-implementation-status: implemented
       security: [{entraId: [intel.read]}]
       parameters:
@@ -905,7 +910,10 @@ paths:
         holds no threat intelligence and is also read with `sync.read` (ADR
         0033). Without `intel.read` the read asks only for that category, so
         no other envelope is fetched, and every other ID is answered with 403,
-        whether or not an envelope has it.
+        whether or not an envelope has it. An envelope the caller may read
+        but is served no form of is answered with 404
+        `evidence-not-available`, here, for its content and for its
+        verification alike.
       x-implementation-status: implemented
       security: [{entraId: [intel.read]}, {entraId: [sync.read]}]
       parameters:
@@ -918,7 +926,7 @@ paths:
               schema: {$ref: '#/components/schemas/EvidenceEnvelope'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {$ref: '#/components/responses/NotFound'}
+        '404': {$ref: '#/components/responses/EvidenceNotFound'}
         '422': {$ref: '#/components/responses/UnprocessableContent'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '500': {$ref: '#/components/responses/InternalError'}
@@ -930,7 +938,10 @@ paths:
       description: |
         Needs `intel.read`, or `sync.read` for an envelope of category
         `site_rotation` (ADR 0033); without `intel.read` every other ID is
-        answered with 403.
+        answered with 403. A reader outside the unmasked group of a masked
+        deployment is served the envelope's masked form, whose digest is taken
+        over that form (ADR 0061), and 404 `evidence-not-available` while
+        there is none.
       x-implementation-status: implemented
       security: [{entraId: [intel.read]}, {entraId: [sync.read]}]
       parameters:
@@ -943,7 +954,7 @@ paths:
               schema: {type: object, additionalProperties: true}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {$ref: '#/components/responses/NotFound'}
+        '404': {$ref: '#/components/responses/EvidenceNotFound'}
         '422': {$ref: '#/components/responses/UnprocessableContent'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '500': {$ref: '#/components/responses/InternalError'}
@@ -958,7 +969,10 @@ paths:
         offline (Runbook 9; Runbook 31 for a `site_rotation` envelope, which is
         signed with the canonical model's key). Needs `intel.read`, or
         `sync.read` for an envelope of category `site_rotation` (ADR 0033);
-        without `intel.read` every other ID is answered with 403.
+        without `intel.read` every other ID is answered with 403. An envelope
+        the caller is served no form of is answered with 404
+        `evidence-not-available`, never with `digest_valid` false: that says
+        the digest was checked and did not match.
       x-implementation-status: implemented
       x-idempotency: required
       security: [{entraId: [intel.read]}, {entraId: [sync.read]}]
@@ -974,7 +988,7 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {$ref: '#/components/responses/NotFound'}
+        '404': {$ref: '#/components/responses/EvidenceNotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '413': {$ref: '#/components/responses/PayloadTooLarge'}
         '422': {$ref: '#/components/responses/UnprocessableContent'}
@@ -1583,6 +1597,10 @@ components:
       name: enterprise_entity_id
       in: query
       required: false
+      description: >-
+        An enterprise entity ID as this deployment returns it. A deployment whose
+        views are masked (ADR 0061, ADR 0070) returns and takes a keyed pseudonym,
+        `masked-` and twelve hexadecimal digits; a real ID matches nothing there.
       style: deepObject
       explode: true
       schema: {$ref: '#/components/schemas/StringFilter'}
@@ -1755,6 +1773,20 @@ components:
           schema: {$ref: '#/components/schemas/Problem'}
     NotFound:
       description: The resource does not exist.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    EvidenceNotFound:
+      description: |
+        `not-found`: no envelope has this ID. `evidence-not-available`: the
+        envelope exists and the caller's scopes allow it, but the caller is
+        served no form of it. That is so only in a deployment whose read
+        model is masked (ADR 0061), for a reader outside its unmasked group:
+        the envelope has no masked form of the current rules. One waiting for
+        that form is given it by a later publication of the read model, the
+        newest first (ADR 0070), and is then answered; one that could not be
+        read or verified to be masked stays unavailable. Neither is listed by
+        `GET /api/v1/evidence`. `detail` says which of the two it is.
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
@@ -2297,7 +2329,7 @@ components:
       type: object
       required: [id, run_id, dama_dimension, severity, anomaly_code, issue_summary, remediation_action]
       properties:
-        id: {type: string, pattern: '^[0-9a-f]{64}$', description: Digest of the code, source, record, entity, field and dog-tag.}
+        id: {type: string, pattern: '^[0-9a-f]{64}$', description: 'Digest, without a key, of the code, source, record, entity, field and dog-tag. It is the same in every environment and a deployment whose views are masked serves it as it is (ADR 0070): a reader there who can list candidate records can confirm one against it, and a finding can be matched to the same finding in production.'}
         run_id: {type: string}
         dama_dimension: {type: string, enum: [completeness, validity, uniqueness, consistency, accuracy, timeliness]}
         severity: {type: string, enum: [HIGH, MEDIUM, LOW]}
@@ -2306,12 +2338,14 @@ components:
           enum: [QUARANTINED_RECORD, QUARANTINED_ENTITY, MALFORMED_DOG_TAG, MISSING_DOG_TAG, ORPHAN_APM_DOG_TAG, ORPHAN_TRMP_DOG_TAG, DOG_TAG_CMDB_REL_CONFLICT, PHANTOM_CMDB_CI, UNTRACKED_CLOUD_RESOURCE, INVALID_CSDM_LIFECYCLE, UNALLOCATED_FINOPS_COST, STALE_DISCOVERY_CI, DUPLICATE_BUSINESS_KEY, CROSS_SOURCE_ATTRIBUTE_CONFLICT, CRITICAL_COMPLETENESS_GAP, SHADOW_AI_RESOURCE, UNAPPROVED_AI_IN_PROD, RESTRICTED_DATA_TO_EXTERNAL_AI, ZOMBIE_DISPOSED_HARDWARE, HARDWARE_ASSET_WITHOUT_CI, UNLICENSED_SOFTWARE_EXPOSURE, EOL_ASSET_IN_PROD, OVERDUE_CRITICAL_VULNERABILITY, EXPIRED_VULNERABILITY_DEFERRAL, OVERDUE_APP_SITE_ROTATION, OVERDUE_ESXI_HOST_ROTATION, UNCONFIRMED_SHORT_SOAK_ROTATION, UNRESOLVED_NAME, AMBIGUOUS_NAME, VENDOR_NAME_MISMATCH, OVERDUE_NAME_CORRECTION]
         source_system: {type: string, description: The source at fault, or the sources of the entity, comma separated.}
         source_record_id: {type: string}
-        enterprise_entity_id: {type: string}
+        enterprise_entity_id: {type: string, description: 'The entity concerned, as the canonical model knows it. In a deployment whose views are masked (ADR 0061, ADR 0070) it is a keyed pseudonym, `masked-` and twelve hexadecimal digits, the same for one entity in every collection of that deployment; it is what the `enterprise_entity_id` filter takes there, and a real ID matches nothing.'}
         canonical_name: {type: string}
         dog_tag: {type: string, description: The APMnnnnn or TRMPnnnnn concerned, or the malformed tokens.}
         field_name: {type: string}
-        issue_summary: {type: string}
+        issue_summary: {type: string, description: 'What was found, in a sentence. Three codes name what the finding is about, or a figure: RESTRICTED_DATA_TO_EXTERNAL_AI the entity read, by name and ID, PHANTOM_CMDB_CI the resource, by ID, and UNALLOCATED_FINOPS_COST the amount. A deployment whose views are masked (ADR 0061, ADR 0070) serves a reader outside its unmasked group the same sentence without the name, the ID and the amount: the first two are in subject_name and subject_id, masked, and the amount is that of the cost record in source_record_id, scaled.'}
         remediation_action: {type: string}
+        subject_id: {type: string, description: 'The ID of what issue_summary names, when it names one: the enterprise entity an AI system reads (RESTRICTED_DATA_TO_EXTERNAL_AI) or the resource a CI names (PHANTOM_CMDB_CI). A deployment whose views are masked serves a reader outside its unmasked group the ID as an identifier is masked there (ADR 0061): an entity''s ID as the keyed pseudonym every collection of the deployment returns as its enterprise_entity_id, masked- and twelve hexadecimal digits; a resource''s ID that is a UUID, 32 hexadecimal digits, twelve digits (an AWS account) or three groups of four by its last four characters, an asterisk for each of the others; any other resource ID as a keyed pseudonym of the same form as an entity''s.'}
+        subject_name: {type: string, description: 'The name of the entity issue_summary names (RESTRICTED_DATA_TO_EXTERNAL_AI). In a deployment whose views are masked it is the pseudonym the entity has as canonical_name.'}
     DataQualityExceptionPage:
       type: object
       required: [data, meta, pagination]
@@ -2323,10 +2357,10 @@ components:
       type: object
       required: [id, rotation_type, dog_tag_apm, to_site, observed_at, soak_duration_hours, min_soak_hours, soak_met, soak_open]
       properties:
-        id: {type: string, pattern: '^[0-9a-f]{64}$', description: 'Digest of the application, the rotation type, where it moved from and to, and the earlier batch it was compared with (prior_batch_id).'}
+        id: {type: string, pattern: '^[0-9a-f]{64}$', description: 'Digest, without a key, of the application''s dog tag, the rotation type, where it moved from and to, and the earlier batch it was compared with (prior_batch_id). It is the same in every environment, and a deployment whose views are masked serves it as it is (ADR 0070).'}
         rotation_type: {type: string, enum: [REGION_FAILOVER, DATACENTER_SWITCHOVER, ZONE_ROTATION, ESXI_HOST_ROTATION]}
         dog_tag_apm: {type: string, description: The APMnnnnn of the application.}
-        enterprise_entity_id: {type: string, description: The Business Application as the canonical model knows it now.}
+        enterprise_entity_id: {type: string, description: 'The Business Application as the canonical model knows it now. In a deployment whose views are masked (ADR 0061, ADR 0070) it is a keyed pseudonym, `masked-` and twelve hexadecimal digits, the same for one entity in every collection of that deployment; it is what the `enterprise_entity_id` filter takes there, and a real ID matches nothing.'}
         from_site: {type: string, description: 'The region or datacenter left or, when a site was added and none left, the earlier site with the most workloads; for a zone or host rotation, the site it stayed in.'}
         to_site: {type: string, description: The region or datacenter the application is active in after the move.}
         from_unit: {type: string, description: 'The zone or ESXi host left, for a zone or host rotation.'}
@@ -2358,7 +2392,7 @@ components:
       required: [id, dog_tag_apm, active_workload_count, has_esxi_workload, sla_days, min_soak_hours, in_rotation_scope, rotation_compliance_status]
       properties:
         id: {type: string, description: 'The APMnnnnn of the application; the same value as dog_tag_apm.'}
-        enterprise_entity_id: {type: string, description: The Business Application in the canonical model.}
+        enterprise_entity_id: {type: string, description: 'The Business Application in the canonical model. In a deployment whose views are masked (ADR 0061, ADR 0070) it is a keyed pseudonym, `masked-` and twelve hexadecimal digits, the same for one entity in every collection of that deployment; it is what the `enterprise_entity_id` filter takes there, and a real ID matches nothing.'}
         canonical_name: {type: string}
         dog_tag_apm: {type: string}
         owner_email: {type: string}

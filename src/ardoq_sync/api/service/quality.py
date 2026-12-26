@@ -53,6 +53,8 @@ EXCEPTION_SPEC = ResourceQuerySpec(
         "field_name": _TEXT,
         "issue_summary": _TEXT,
         "remediation_action": _TEXT,
+        "subject_id": _TEXT,
+        "subject_name": _TEXT,
     },
     default_sort=(SortKey("anomaly_code"), SortKey("id")),
 )

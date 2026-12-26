@@ -37,7 +37,7 @@ from typing import (
 
 from ardoq_sync.architecture import scorecard_fields
 from ardoq_sync.masking.classification import load_classification
-from ardoq_sync.masking.documents import masked_document
+from ardoq_sync.masking.documents import RULES_PATTERN, masked_document, masked_form_rules
 from ardoq_sync.masking.pseudonyms import KEY_SETTING, Pseudonymizer, checked_key
 from ardoq_sync.masking.views import ViewMasking
 from ardoq_sync.read_surface import (
@@ -47,17 +47,21 @@ from ardoq_sync.read_surface import (
     TABLE_ENVIRONMENTS,
     TABLE_EVIDENCE,
     TABLE_RUN_RESULTS,
+    UNMASKABLE_EVIDENCE,
     VOLUMES_PREFIX,
 )
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.evidence import EvidenceError, verify_envelope, with_content
 from ardoq_sync.store.evidence_views import EVIDENCE_VIEWS, intel_key_fault
 from ardoq_sync.store.read_model_tables import (
+    MASKED_EVIDENCE_COLUMNS,
+    MASKED_RULES_COLUMN,
     SCORECARD_TABLES,
     TABLE_SCORECARD_FINDINGS,
     TABLE_SCORECARDS,
     TABLES,
     platform_sync_slo,
+    served_columns,
     table_columns,
     view_semantics,
 )
@@ -78,6 +82,7 @@ from ardoq_sync.utils.exceptions import (
 from ardoq_sync.utils.flag_keys import FF_FEATURE_UNITY_CATALOG_PUBLISH
 from ardoq_sync.utils.json_types import is_json_object
 from ardoq_sync.utils.logging import AuditLogger
+from ardoq_sync.utils.numbers import number_of
 from ardoq_sync.utils.security import sanitize_for_log
 from ardoq_sync.utils.timeutils import utc_now
 
@@ -107,23 +112,50 @@ MAX_INLINE_EVIDENCE_BYTES = 24 * 1024 * 1024
 # Backup IDs removed by one DELETE; each is a named parameter of the statement.
 BACKUP_DELETE_BATCH = 100
 
-# The most envelopes published before the read model was masked that one
-# publication masks; the newest first, so the next ones follow.
-MASKED_EVIDENCE_BACKFILL = 25
-# In masked_sha256, where an earlier envelope could not be masked.
-UNMASKABLE_EVIDENCE = "unmaskable"
+# The most envelopes one publication gives a masked form: those published
+# before the read model was masked, and those masked under other rules than
+# the publisher's (ADR 0070). The newest first, so the next ones follow. Large
+# enough that a change of rules is caught up with in a few publications, and
+# bounded twice, so that one publication neither runs long nor holds more than
+# it can: by their number, and by the characters of their content together.
+# They are read in one inline result, which the warehouse limits as above: six
+# mebibytes of characters leave room for the quotes JSON escapes and for text
+# that is not ASCII. The newest is made whatever its size, so none waits for
+# ever behind the bound.
+MASKED_EVIDENCE_BACKFILL = 2000
+MASKED_EVIDENCE_BACKFILL_CHARACTERS = 6 * 1024 * 1024
+# An envelope whose masked form is to be made: it has none, or the rules it
+# was made with are not ``:rules``. One that could not be masked carries the
+# rules it was tried under, so it is tried again only when they change.
+_STALE_FORM = f"({MASKED_RULES_COLUMN} IS NULL OR {MASKED_RULES_COLUMN} <> :rules)"
+_NEWEST_FIRST = "ORDER BY created_at DESC, evidence_id DESC"
+# The envelopes are ranked by their IDs, dates and lengths alone and the text of
+# the chosen ones is joined to that: a window that carried the content would
+# sort every waiting envelope's text to choose a few.
 _BACKFILL_READ = (
-    "SELECT evidence_id, content FROM IDENTIFIER(:table) "  # noqa: S608
-    "WHERE masked_content IS NULL AND masked_sha256 IS NULL "
-    f"ORDER BY created_at DESC LIMIT {MASKED_EVIDENCE_BACKFILL}"
+    "SELECT e.evidence_id, e.content FROM (SELECT evidence_id, place FROM ("  # noqa: S608
+    f"SELECT evidence_id, row_number() OVER ({_NEWEST_FIRST}) AS place, "
+    f"sum(size) OVER ({_NEWEST_FIRST} "
+    "ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS held FROM ("
+    "SELECT evidence_id, created_at, length(content) AS size "
+    f"FROM IDENTIFIER(:table) WHERE {_STALE_FORM}) waiting) ranked "
+    "WHERE place = 1 OR (place <= CAST(:most AS BIGINT) "
+    "AND held <= CAST(:characters AS BIGINT))) chosen "
+    "JOIN IDENTIFIER(:table) e ON e.evidence_id = chosen.evidence_id "
+    "ORDER BY chosen.place"
 )
+_BACKFILL_PENDING = f"SELECT count(1) FROM IDENTIFIER(:table) WHERE {_STALE_FORM}"  # noqa: S608
 _BACKFILL_MERGE = (
-    "MERGE INTO IDENTIFIER(:table) t USING (SELECT evidence_id, masked_sha256, masked_content "
-    "FROM read_files(:path, format => 'json', schema => "
-    "'evidence_id STRING, masked_sha256 STRING, masked_content STRING')) s "
-    "ON t.evidence_id = s.evidence_id AND t.masked_content IS NULL AND t.masked_sha256 IS NULL "
+    # Text comes only from the constant above; the table and the path are parameters.
+    "MERGE INTO IDENTIFIER(:table) t USING (SELECT evidence_id, masked_sha256, "  # noqa: S608
+    "masked_content, "
+    f"{MASKED_RULES_COLUMN} FROM read_files(:path, format => 'json', schema => "
+    f"'evidence_id STRING, masked_sha256 STRING, masked_content STRING, "
+    f"{MASKED_RULES_COLUMN} STRING')) s "
+    f"ON t.evidence_id = s.evidence_id AND (t.{MASKED_RULES_COLUMN} IS NULL "
+    f"OR t.{MASKED_RULES_COLUMN} <> s.{MASKED_RULES_COLUMN}) "
     "WHEN MATCHED THEN UPDATE SET masked_sha256 = s.masked_sha256, "
-    "masked_content = s.masked_content"
+    f"masked_content = s.masked_content, {MASKED_RULES_COLUMN} = s.{MASKED_RULES_COLUMN}"
 )
 _KEYS = {
     TABLE_BACKUPS: ("backup_id",),
@@ -191,15 +223,37 @@ def _merge(table: str, masked: bool = False) -> str:
     return f"{statement}WHEN NOT MATCHED THEN INSERT ({col_names}) VALUES ({col_values})"  # noqa: S608
 
 
+def _served(table: str, masked: bool, rules: str) -> str:
+    """The columns the view of ``table`` selects. A masked read model's evidence
+    shows the masked form of an envelope only where it was made with ``rules``,
+    the publisher's own: a form made under others is served to nobody, and reads
+    as an envelope not yet masked until the publisher has made it again."""
+    names = served_columns(table, masked)
+    if not (masked and table == TABLE_EVIDENCE):
+        return ", ".join(names)
+    if rules and not RULES_PATTERN.fullmatch(rules):
+        raise ValidationError("The rules of a masked form are 32 hexadecimal digits.")
+    guarded = {name for name, _ in MASKED_EVIDENCE_COLUMNS}
+    return ", ".join(
+        f"CASE WHEN {MASKED_RULES_COLUMN} = '{rules}' THEN {name} END AS {name}"
+        if name in guarded
+        else name
+        for name in names
+    )
+
+
 def _view(
-    table: str, quoted_table: str, quoted_newest: Optional[str] = None, masked: bool = False
+    table: str,
+    quoted_table: str,
+    quoted_newest: Optional[str] = None,
+    masked: bool = False,
+    rules: str = "",
 ) -> str:
     """The view's query. ``quoted_newest`` names the table whose newest run the
     view follows, for a caller whose tables are not in one schema; left out, it
-    is the table itself or its neighbour in the same schema."""
-    columns = table_columns(table, masked)
-    names = ", ".join(n for n, _ in columns if n != "published_at")
-    query = f"SELECT {names} FROM {quoted_table}"  # noqa: S608
+    is the table itself or its neighbour in the same schema. ``rules`` are the
+    rules a masked publisher masks an envelope with (``masked_form_rules``)."""
+    query = f"SELECT {_served(table, masked, rules)} FROM {quoted_table}"  # noqa: S608
     newest = _NEWEST_RUN_OF.get(table)
     if newest is not None:
         # Run IDs start with the run's UTC start time, so the greatest is the newest run.
@@ -260,6 +314,11 @@ class ReadModelPublisher:
         self._semantics = UnityCatalogSemantics(client, masking)
         self._pseudonymizer = pseudonymizer if masking is not None else None
         self._masked = masking is not None
+        self._rules = (
+            masked_form_rules(self._pseudonymizer, load_classification())
+            if self._pseudonymizer is not None
+            else ""
+        )
         self._store = store
         self._clock = clock
         self._signing_keys = tuple(key for key in signing_keys if key)
@@ -307,7 +366,7 @@ class ReadModelPublisher:
         columns, view = table_columns(table, self._masked), TABLES[table][1]
         self._client.execute(_create_table(table, self._masked), {"table": self._name(table)})
         evolve_table(self._client, catalog, schema, table, columns)
-        query = _view(table, self._quoted(table), masked=self._masked)
+        query = _view(table, self._quoted(table), masked=self._masked, rules=self._rules)
         self._semantics.refresh_view(
             self._relation(view), query, view_semantics(table, self._masked)
         )
@@ -491,18 +550,27 @@ class ReadModelPublisher:
         return {
             "masked_sha256": str(masked["sha256"]),
             "masked_content": json.dumps(masked, separators=(",", ":"), ensure_ascii=True),
+            MASKED_RULES_COLUMN: self._rules,
         }
 
     def _mask_earlier_evidence(self) -> bool:
-        """Gives the envelopes published before the read model was masked their
-        masked form, the newest MASKED_EVIDENCE_BACKFILL of them each time.
-        Returns whether any was given one."""
+        """Gives a masked form to the envelopes that have none of this
+        publisher's rules: those published before the read model was masked,
+        and those masked before the classification, the key or the masking
+        changed. The newest of them each time, as many as
+        MASKED_EVIDENCE_BACKFILL and as much as
+        MASKED_EVIDENCE_BACKFILL_CHARACTERS allow; the view serves the others
+        no masked form until their turn. Returns whether any was given one."""
         if self._pseudonymizer is None:
             return False
-        table = {"table": self._name(TABLE_EVIDENCE)}
+        table = {"table": self._name(TABLE_EVIDENCE), "rules": self._rules}
+        bounds = {
+            "most": str(MASKED_EVIDENCE_BACKFILL),
+            "characters": str(MASKED_EVIDENCE_BACKFILL_CHARACTERS),
+        }
         rows: List[Dict[str, Any]] = []
         unreadable = 0
-        for found in self._client.execute(_BACKFILL_READ, table):
+        for found in self._client.execute(_BACKFILL_READ, {**table, **bounds}):
             if len(found) < 2:
                 continue
             try:
@@ -512,26 +580,45 @@ class ReadModelPublisher:
             except (ValueError, TypeError, KeyError, EvidenceError):
                 # Marked, with nothing to serve: read again each time, the
                 # newest of them would keep every older envelope waiting.
-                masked = {"masked_sha256": UNMASKABLE_EVIDENCE, "masked_content": None}
+                masked = {
+                    "masked_sha256": UNMASKABLE_EVIDENCE,
+                    "masked_content": None,
+                    MASKED_RULES_COLUMN: self._rules,
+                }
                 unreadable += 1
             rows.append({"evidence_id": str(found[0]), **masked})
         if not rows:
             return False
         if unreadable:
             self._log.warning(
-                "%d envelope(s) published before the read model was masked could not be "
-                "read or verified; a masked reader is served none of their content.",
+                "%d envelope(s) could not be read or verified to be masked under the "
+                "current rules; a masked reader is served none of their content.",
                 unreadable,
             )
             self._audit.log("read_model.evidence.unmaskable", rows=unreadable)
         batch = f"read-model-masked-{uuid.uuid4().hex}"
         try:
             path = self._store.write_publish_batch(batch, TABLE_EVIDENCE, rows)
-            self._client.execute(_BACKFILL_MERGE, {**table, "path": path})
+            self._client.execute(_BACKFILL_MERGE, {"table": table["table"], "path": path})
         finally:
             self._store.remove_publish_batch(batch)
         self._audit.log("read_model.evidence.masked", rows=len(rows) - unreadable)
+        self._report_pending(table)
         return True
+
+    def _report_pending(self, table: Mapping[str, str]) -> None:
+        """Says how many envelopes still wait for a masked form of these rules,
+        after a publication that made some."""
+        counted = self._client.execute(_BACKFILL_PENDING, table)
+        pending = number_of(counted[0][0]) if counted and counted[0] else None
+        if not pending:
+            return
+        self._log.info(
+            "%d envelope(s) wait for their masked form; a masked reader is served no "
+            "content for them until a later publication has made it.",
+            int(pending),
+        )
+        self._audit.log("read_model.evidence.masking_pending", rows=int(pending))
 
     def _evidence_since(self, canonical: Optional[bool]) -> Optional[datetime]:
         """When the newest published envelope was created, less the overlap: of the

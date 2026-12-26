@@ -18,6 +18,7 @@ from ardoq_sync.api.problems import ApiProblem
 from ardoq_sync.api.service.authorization import IntelPrincipal, ReadPrincipal
 from ardoq_sync.api.service.container import container_of
 from ardoq_sync.api.service.evidence_summary import THREAT_INTEL_CATEGORY
+from ardoq_sync.api.service.records import served_evidence
 from ardoq_sync.architecture.manifest_parser import (
     ArchitectureManifestError,
     ParsedManifest,
@@ -98,14 +99,14 @@ async def _snapshot(request: Request, evidence_id: str) -> Dict[str, Any]:
         raise ApiProblem(
             404, "not-found", "evidence not found", detail=f"No evidence '{evidence_id}'."
         )
-    record, text = found
-    if record.get("category") != THREAT_INTEL_CATEGORY:
+    if found[0].get("category") != THREAT_INTEL_CATEGORY:
         raise ApiProblem(
             422,
             "evidence-not-a-snapshot",
             "Evidence is not a threat-intel snapshot",
             detail=f"Choose evidence in the {THREAT_INTEL_CATEGORY} category.",
         )
+    _record, text = served_evidence(found, evidence_id)
     try:
         # Off the event loop: a snapshot can be megabytes to parse and hash.
         envelope_data, content = await asyncio.to_thread(_verified_snapshot, text)

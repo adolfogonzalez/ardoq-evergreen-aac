@@ -44,6 +44,7 @@ from typing import (
     Protocol,
     Sequence,
     Tuple,
+    runtime_checkable,
 )
 
 from ardoq_sync.canonical.ai_governance import (
@@ -704,6 +705,15 @@ class DerivedViews(Protocol):
     def evaluate(self, run_id: str) -> None: ...
 
 
+@runtime_checkable
+class EvolvedTables(Protocol):
+    """Derived views whose tables gain columns between releases. ``evolve`` adds
+    the columns a table made by an earlier release lacks, before any view that
+    selects them is refreshed: a view cannot name a column its table has not."""
+
+    def evolve(self) -> None: ...
+
+
 class Ledger(Protocol):
     """What Task 5 records of a batch once its facts are reconciled (ADR 0033)."""
 
@@ -861,6 +871,8 @@ class GoldReconciler:
             self._created.create(self._client, statement, table)
         for relation, statement, _ in self._derived.tables() if self._derived else ():
             self._created.create(self._client, statement, relation.quoted)
+        if isinstance(self._derived, EvolvedTables):
+            self._derived.evolve()
         for schema, name, columns in (
             (self.schemas.silver_canonical, CANONICAL_ENTITY_TABLE, CANONICAL_ENTITY_COLUMNS),
             (self.schemas.gold, DIM_ENTITY_TABLE, DIM_ENTITY_COLUMNS),

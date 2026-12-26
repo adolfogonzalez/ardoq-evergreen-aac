@@ -40,6 +40,9 @@ TABLE_EVIDENCE = "evidence"
 TABLE_RUN_RESULTS = "sync_run_results"
 TABLE_ENVIRONMENTS = "environments"
 TABLE_ENABLED_SOURCES = "enabled_sources"
+# In the evidence table's masked_sha256, and so in the sha256 a masked reader is
+# served: an envelope that could not be read or verified to be masked.
+UNMASKABLE_EVIDENCE = "unmaskable"
 VIEW_BACKUPS = "v_backups"
 VIEW_EVIDENCE = "v_evidence"
 VIEW_RUN_RESULTS = "v_sync_run_results"
@@ -148,8 +151,8 @@ READ_SURFACE_COLUMN_COMMENTS: Mapping[str, str] = {
     ),
     "content": "The whole signed evidence envelope as JSON; the v_evidence_ views type it.",
     "masked_sha256": (
-        "SHA-256 digest of masked_content; the word unmaskable where an envelope published "
-        "before the read model was masked could not be read."
+        "SHA-256 digest of masked_content; the word unmaskable where an envelope that was to "
+        "be masked could not be read; empty where the masked form is not of the current rules."
     ),
     "masked_content": (
         "The envelope with its content masked and its digest taken over that, which a "

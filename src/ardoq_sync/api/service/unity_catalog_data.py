@@ -16,6 +16,7 @@ import asyncio
 import collections
 import contextlib
 import inspect
+import logging
 import math
 import threading
 import time
@@ -24,6 +25,7 @@ from datetime import datetime, timezone
 from typing import (
     AbstractSet,
     Any,
+    Awaitable,
     Callable,
     Dict,
     List,
@@ -31,6 +33,7 @@ from typing import (
     Optional,
     Protocol,
     Sequence,
+    Set,
     Tuple,
     TypeVar,
 )
@@ -67,8 +70,20 @@ from ardoq_sync.read_surface import (
 )
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.sql_warehouse import validate_schema_name
+from ardoq_sync.utils.exceptions import APIError
+from ardoq_sync.utils.security import sanitize_for_log
 
 SOURCE_CACHE_SECONDS = 60.0
+# The fields of a data quality exception whose columns the Gold view gains with
+# the first run of the canonical job on the release that writes them (ADR
+# 0072). An API deployed before that run reads a view without them: each is
+# read as NULL until the view has it, where a statement that named it would fail.
+LATE_EXCEPTION_FIELDS = frozenset({"subject_id", "subject_name"})
+# How long a view found without one of them is read so before it is asked again.
+LATE_COLUMN_SECONDS = 60.0
+_NO_VALUE = "CAST(NULL AS STRING)"
+# An envelope the view serves this reader a form of.
+SERVED_EVIDENCE = "content IS NOT NULL"
 # How long the newest evidence envelope of a category is served without reading
 # it again, and how many categories are kept: there are a handful.
 EVIDENCE_CACHE_SECONDS = 15.0
@@ -239,6 +254,8 @@ EXCEPTION_COLUMNS: Dict[str, Tuple[str, FieldType]] = {
             "field_name",
             "issue_summary",
             "remediation_action",
+            "subject_id",
+            "subject_name",
         )
     },
 }
@@ -432,6 +449,31 @@ class UnityCatalogRepository:
         return [record_from_row(row, self._columns, self._constants) for row in rows]
 
 
+class _LateColumns:
+    """The records of a view that may not have every column yet. ``missing``
+    answers those of its late columns the view lacks now, and a field read
+    from one of them is read as NULL."""
+
+    def __init__(
+        self,
+        rows: Callable[[ColumnMap], UnityCatalogRepository],
+        columns: ColumnMap,
+        missing: Callable[[], Awaitable[AbstractSet[str]]],
+    ) -> None:
+        self._rows = rows
+        self._columns = columns
+        self._missing = missing
+
+    async def fetch(self, query: Query) -> List[Dict[str, Any]]:
+        missing = await self._missing()
+        columns = {
+            name: (_NO_VALUE, kind) if expression in missing else read
+            for name, read in self._columns.items()
+            for expression, kind in (read,)
+        }
+        return await self._rows(columns).fetch(query)
+
+
 class _ReadinessChecks:
     """A readiness envelope's checks, each with its use cases as a list."""
 
@@ -510,6 +552,15 @@ class UnityCatalogData:
         self.evidence_cache = ExpiringValues(
             EVIDENCE_CACHE_SECONDS, EVIDENCE_CACHE_ENTRIES, failure_seconds=SOURCE_FAILURE_SECONDS
         )
+        # The columns a Gold view was last found without, by view; and the views
+        # found with every column asked for, which lose none and are not asked again.
+        self._missing_columns = ExpiringValues(
+            LATE_COLUMN_SECONDS, EVIDENCE_CACHE_ENTRIES, failure_seconds=SOURCE_FAILURE_SECONDS
+        )
+        self._complete_views: Set[str] = set()
+        # The views whose columns the store would not answer, each logged once.
+        self._unanswered_views: Set[str] = set()
+        self._log = logging.getLogger(f"{__name__}.UnityCatalogData")
         # The readiness envelopes whose digest or category did not match: none of
         # their checks is served, as the in-memory source serves none. Kept by ID,
         # so a request that read a newer result cannot clear the verdict on the one
@@ -544,6 +595,7 @@ class UnityCatalogData:
         scope: Optional[Mapping[str, str]] = None,
         constants: Optional[Mapping[str, Any]] = None,
         members: Optional[Mapping[str, str]] = None,
+        conditions: Sequence[str] = (),
     ) -> UnityCatalogRepository:
         return UnityCatalogRepository(
             self._client.execute,
@@ -551,6 +603,7 @@ class UnityCatalogData:
             columns,
             scope=scope,
             constants=constants,
+            conditions=conditions,
             members=members,
             dialect=self._dialect,
         )
@@ -661,7 +714,12 @@ class UnityCatalogData:
         return {**rows[0], "workspace_id": workspace_id} if rows else None
 
     def evidence(self) -> Repository:
-        return self._repository(self._view(VIEW_EVIDENCE), EVIDENCE_COLUMNS)
+        """The envelopes this reader is served a form of. A masked read model
+        serves a reader outside its unmasked group no content for one whose
+        masked form is not made, and such a record has no digest to list."""
+        return self._repository(
+            self._view(VIEW_EVIDENCE), EVIDENCE_COLUMNS, conditions=(SERVED_EVIDENCE,)
+        )
 
     async def evidence_record(
         self, evidence_id: str, categories: Optional[AbstractSet[str]] = None
@@ -699,7 +757,8 @@ class UnityCatalogData:
         rows = await self._rows(
             {"content": ("content", FieldType.STRING), "signed": ("signed", FieldType.BOOLEAN)},
             VIEW_EVIDENCE,
-            f"category = {self._dialect.named('category')}",
+            # The newest this reader is served a form of, as the list has it.
+            f"category = {self._dialect.named('category')} AND {SERVED_EVIDENCE}",
             {"category": category},
             # NULLS LAST is what the warehouse does unasked and Postgres does not.
             "ORDER BY created_at DESC NULLS LAST LIMIT 1",
@@ -759,7 +818,7 @@ class UnityCatalogData:
                 "content": ("content", FieldType.STRING),
             },
             VIEW_EVIDENCE,
-            f"category = {self._dialect.named('category')}",
+            f"category = {self._dialect.named('category')} AND {SERVED_EVIDENCE}",
             {"category": READINESS_CATEGORY},
             "ORDER BY created_at DESC NULLS LAST, "
             f"{self._dialect.ordered('evidence_id', FieldType.STRING)} DESC NULLS LAST LIMIT 1",
@@ -832,10 +891,69 @@ class UnityCatalogData:
         catalog, schema = self._gold_schema.split(".")
         return self._repository(f"`{catalog}`.`{schema}`.`{view}`", columns)
 
+    async def _columns_missing(
+        self, catalog: str, schema: str, view: str, wanted: AbstractSet[str]
+    ) -> AbstractSet[str]:
+        """Those of ``wanted`` the Gold view ``view`` does not have, by the
+        store's own account of its columns."""
+        if view in self._complete_views:
+            return frozenset()
+        asked = self._dialect.columns_read(catalog, schema, view)
+        if asked is None:
+            return frozenset()
+
+        async def read() -> AbstractSet[str]:
+            try:
+                rows = await in_warehouse_thread(self._client.execute, *asked)
+            except APIError as error:
+                # The store would not say, as where this identity may not read
+                # the information schema. That is no failure of the read asked
+                # for: the view is read by name, as it was before any column
+                # was late, and the answer is kept as long as one that names a
+                # missing column, so a refused statement is not sent again
+                # with every request.
+                if view not in self._unanswered_views:
+                    self._unanswered_views.add(view)
+                    self._log.warning(
+                        "The columns of the Gold view %s could not be read (%s); it is "
+                        "read by name, and its columns are asked for again every %d seconds.",
+                        view,
+                        sanitize_for_log(error),
+                        int(LATE_COLUMN_SECONDS),
+                    )
+                return frozenset()
+            self._unanswered_views.discard(view)
+            present = {str(row[0]).lower() for row in rows if row and row[0] is not None}
+            # A view the store shows no column of is read by name, as before:
+            # what it lacks cannot be told.
+            missing = frozenset(wanted - present) if present else frozenset[str]()
+            if present and not missing:
+                self._complete_views.add(view)
+            if missing:
+                self._log.warning(
+                    "The Gold view %s has no column %s yet; each is read as NULL until "
+                    "the canonical job has run on the release that writes it.",
+                    view,
+                    ", ".join(sorted(missing)),
+                )
+            return missing
+
+        found: AbstractSet[str] = await self._missing_columns.get(view, read)
+        return found
+
     def data_quality_exceptions(self) -> Repository:
-        return self._gold_view(
-            VIEW_DATA_QUALITY_EXCEPTIONS, EXCEPTION_COLUMNS
-        ) or InMemoryRepository([])
+        if self._gold_schema is None:
+            return InMemoryRepository([])
+        # Quoted: a canonical schema may begin with digits. Each part was validated.
+        catalog, schema = self._gold_schema.split(".")
+        view = VIEW_DATA_QUALITY_EXCEPTIONS
+        source = f"`{catalog}`.`{schema}`.`{view}`"
+        late = frozenset(EXCEPTION_COLUMNS[name][0] for name in LATE_EXCEPTION_FIELDS)
+        return _LateColumns(
+            lambda columns: self._repository(source, columns),
+            EXCEPTION_COLUMNS,
+            lambda: self._columns_missing(catalog, schema, view, late),
+        )
 
     def site_rotations(self) -> Repository:
         rows = self._gold_view(site_rotations.VIEW_ROTATIONS, site_rotations.ROTATION_COLUMNS)

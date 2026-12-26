@@ -62,11 +62,17 @@ EVIDENCE_COLUMNS: Columns = (
     ("published_at", "TIMESTAMP"),
 )
 # The envelope as a masked deployment's readers are served it, and its digest
-# (ADR 0061). Only a masked read model holds the two columns.
+# (ADR 0061), then the rules that masked form was made with (ADR 0070): the
+# view serves the form only while they are the publisher's own. Only a masked
+# read model holds the three columns, and no view shows the third.
+MASKED_RULES_COLUMN = "masked_rules"
 MASKED_EVIDENCE_COLUMNS: Columns = (
     ("masked_sha256", "STRING"),
     ("masked_content", "STRING"),
+    (MASKED_RULES_COLUMN, "STRING"),
 )
+# The columns of a table that its view leaves out.
+_NOT_SERVED = frozenset({"published_at", MASKED_RULES_COLUMN})
 RUN_RESULT_COLUMNS: Columns = (
     ("run_id", "STRING"),
     ("request_id", "STRING"),
@@ -134,7 +140,7 @@ VIEW_COMMENTS: Mapping[str, str] = {
 
 
 def table_columns(table: str, masked: bool = False) -> Columns:
-    """The columns of ``table``; a masked read model's evidence holds two more,
+    """The columns of ``table``; a masked read model's evidence holds three more,
     before the time of publication."""
     columns, _ = TABLES[table]
     if masked and table == TABLE_EVIDENCE:
@@ -142,11 +148,16 @@ def table_columns(table: str, masked: bool = False) -> Columns:
     return columns
 
 
+def served_columns(table: str, masked: bool = False) -> Tuple[str, ...]:
+    """The columns of ``table`` its view shows, in the table's order."""
+    return tuple(n for n, _ in table_columns(table, masked) if n not in _NOT_SERVED)
+
+
 def view_semantics(table: str, masked: bool = False) -> Semantics:
-    columns, view = table_columns(table, masked), TABLES[table][1]
+    view = TABLES[table][1]
     return semantics_for(
         VIEW_COMMENTS[view],
-        [n for n, _ in columns if n != "published_at"],
+        list(served_columns(table, masked)),
         {**READ_SURFACE_COLUMN_COMMENTS, **scorecard_fields.READ_MODEL_COLUMN_COMMENTS},
     )
 

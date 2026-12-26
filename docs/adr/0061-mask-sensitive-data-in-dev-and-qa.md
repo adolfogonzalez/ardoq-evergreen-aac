@@ -1920,3 +1920,33 @@ signing key signed other content.
   gathered as a name, so text that repeated it had it replaced too. A text
   that only looks like a count (no space before it, more than nine digits, a
   digit that is not ASCII) is an entry, masked as one.
+- **2026-12-22.** The canonical model's enterprise entity ID is an `id` in
+  every view column that holds one, where it was `plain` (ADR 0070). It is a
+  digest with no key of a source's name and its record's ID, and the views
+  mask the record's ID, so a reader outside the group was served
+  production's value. It is twenty characters, a shape never shown by its last four, so
+  it is replaced whole by the keyed pseudonym and joins on it hold. The view
+  of relationships, which held no sensitive column, is guarded from then on.
+  The Ardoq field `entra_directory_roles` is `text`, as `entra_azure_roles`
+  was: both name the group a role is held through.
+  `entra_conditional_access_policies`, names an administrator types, is
+  `text` for the rule above that `plain` is for a fixed vocabulary alone. The
+  masked form of an evidence envelope is from then on kept beside a
+  fingerprint of the rules that made it and served only under the
+  publisher's own, so a form made before a key was classified is made again
+  and never served as it was. A column the publisher prepared for a masked
+  reader, `masked_<name>`, was served in place of `<name>` as it was; it is
+  from then on masked as its own kind says, which for the evidence view's
+  two, of kind `plain`, is as it was, and for a finding's prepared summary,
+  of kind `text`, is by the shapes it holds. Two IDs the views serve as they are,
+  `relationship_id` and `exception_id`, are digests without a key against
+  which a guessed record can still be confirmed; ADR 0070 says what each of
+  six such IDs allows.
+- **2026-12-23.** An envelope a masked reader is served no form of, because
+  its masked form waits to be made or could not be made, is from then on
+  left out of the API's list of evidence and answered by its record, its
+  content and its verification with 404 `evidence-not-available`, where the
+  API answered 200 with no digest, an empty body or `digest_valid: false`
+  (ADR 0070). Earlier evidence is given its masked form up to 2,000
+  envelopes and 6 MiB of them a publication, where the consequences above
+  say 25.

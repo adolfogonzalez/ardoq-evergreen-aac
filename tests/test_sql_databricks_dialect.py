@@ -103,6 +103,7 @@ from ardoq_sync.mcp.tools import (
 from ardoq_sync.store import read_model_tables
 from ardoq_sync.store.evidence_views import EVIDENCE_VIEWS
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
+from ardoq_sync.store.uc_semantics import COLUMNS_READ
 from ardoq_sync.sync import read_model, unity_catalog
 from ardoq_sync.sync.node_quality import NodeQuality, SourceQuality
 from ardoq_sync.sync.run_records import data_quality_evidence
@@ -920,6 +921,10 @@ class TestApiQueries(DialectTestCase):
                 cancel_event: Any = None,
             ) -> List[List[Any]]:
                 values = dict(parameters or {})
+                if statement == COLUMNS_READ:
+                    # The information schema shows nothing here, so every
+                    # column is read by name, which is what this test is for.
+                    return []
 
                 def quoted_name(match: "re.Match[str]") -> str:
                     value = values[match.group(1)]

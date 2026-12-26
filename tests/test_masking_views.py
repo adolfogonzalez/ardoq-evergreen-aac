@@ -1498,6 +1498,29 @@ class TestMaskedRows(unittest.TestCase):
         )
         self.assertNotIn(FUNCTION_PREFIX, select)
 
+    def test_a_prepared_column_is_masked_as_its_own_kind_says(self) -> None:
+        # A finding's summary: the sentence prepared for a masked reader is
+        # free text, so it is still masked by the shapes it holds, and it is
+        # served in place of the summary and never beside the summary's value.
+        select = self.rows(
+            [
+                ("issue_summary", "string"),
+                ("masked_issue_summary", "string"),
+                ("severity", "string"),
+            ]
+        )
+        text = "`arch`.`gold`.`ardoq_mask_text`(`masked_issue_summary`)"
+        self.assertEqual(
+            select.partition(" FROM (")[0],
+            f"SELECT {text} AS `issue_summary`, {text} AS `masked_issue_summary`, `severity`",
+        )
+        self.assertNotIn("(`issue_summary`)", select)
+        self.assertNotIn("coalesce", select.partition(" FROM (")[0])
+
+    def test_a_prepared_column_nobody_classified_refuses_the_view(self) -> None:
+        with self.assertRaisesRegex(ConfigurationError, "masked_name"):
+            self.rows([("name", "string"), ("masked_name", "string")])
+
     def test_a_column_nobody_classified_refuses_the_view(self) -> None:
         with self.assertRaisesRegex(ConfigurationError, "never_seen_before"):
             self.rows([("name", "string"), ("never_seen_before", "string")])

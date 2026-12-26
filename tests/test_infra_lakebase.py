@@ -166,10 +166,12 @@ class LakebaseTerraformTest(unittest.TestCase):
         )
 
     def test_a_key_of_a_copy_stays_a_key_when_its_rows_are_masked(self) -> None:
-        # Two key columns are masked, and no other: the pseudonym of a name
+        # Three key columns are masked, and no other: the pseudonym of a name
         # and of an identifier is never null and differs where the real
         # values do. A key column of any other sensitive kind is a decision
         # to take here: a cost, a text or an address could repeat or be absent.
+        # The enterprise entity ID (ADR 0070) is of a shape that is replaced
+        # whole by the keyed pseudonym, never shown by its last characters.
         classification = load_classification()
         masked = {
             (column, classification.column_kind(column))
@@ -177,7 +179,14 @@ class LakebaseTerraformTest(unittest.TestCase):
             for column in table.primary_key
             if classification.column_kind(column) != KIND_PLAIN
         }
-        self.assertEqual(masked, {("item_id", KIND_NAME), ("quarantine_summary_id", KIND_ID)})
+        self.assertEqual(
+            masked,
+            {
+                ("item_id", KIND_NAME),
+                ("quarantine_summary_id", KIND_ID),
+                ("enterprise_entity_id", KIND_ID),
+            },
+        )
 
     def test_the_views_only_the_mcp_tools_read_are_copied_only_with_the_endpoint(self) -> None:
         declared = ROOT / "src" / "ardoq_sync" / "api" / "serving_tables.json"

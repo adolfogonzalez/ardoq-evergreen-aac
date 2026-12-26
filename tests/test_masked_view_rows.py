@@ -19,7 +19,7 @@ import re
 import unittest
 from datetime import date, datetime, timezone
 from decimal import Decimal
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, cast
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple, cast
 
 from _fakewarehouse import flat_relation_name
 from _fakewarehouse_state import FakeVolume
@@ -28,6 +28,7 @@ from test_integration_canonical_pipeline import DEFAULTS, RUNS, SCHEMAS, batches
 
 from ardoq_sync.api.core.serving_tables import LAYER_GOLD, served_tables
 from ardoq_sync.canonical.data_quality import quarantine_summary_body
+from ardoq_sync.canonical.identity_clustering import mint_enterprise_id
 from ardoq_sync.canonical.layout import EXECUTION_SYNC
 from ardoq_sync.canonical.orchestrator import canonical_orchestrator
 from ardoq_sync.canonical.settings import CanonicalSettings
@@ -77,8 +78,13 @@ def masked_table(view: str) -> str:
     return f"{view[:-1]}{MASKED_TABLE_SUFFIX}`"
 
 
-def published() -> MaskedWarehouse:
-    """A warehouse on which every publisher of views has published masked."""
+def published(
+    more: Optional[Mapping[str, Sequence[object]]] = None,
+    finops: Optional[Mapping[str, Sequence[object]]] = None,
+) -> MaskedWarehouse:
+    """A warehouse on which every publisher of views has published masked. The
+    canonical pipeline is given ``more`` records of a source beside its own,
+    and the cost rows of ``finops``, by source."""
     warehouse, volume = MaskedWarehouse(SurvivorshipPlan(DEFAULTS)), FakeVolume()
     warehouse.volume = volume
     client, store = cast(SqlWarehouseClient, warehouse), cast(DatabricksStore, volume)
@@ -96,7 +102,11 @@ def published() -> MaskedWarehouse:
     )
     orchestrator = canonical_orchestrator(settings, store, client)
     for run in (1, 2):
-        outcome = orchestrator.publish(RUNS[run][0], batches(run), exposures())
+        staged: Dict[str, List[object]] = {k: list(v) for k, v in batches(run).items()}
+        for source, records in (more or {}).items():
+            staged.setdefault(source, []).extend(records)
+        costs = {source: list(rows) for source, rows in (finops or {}).items()}
+        outcome = orchestrator.publish(RUNS[run][0], staged, exposures(), costs or None)
         assert outcome.ok, outcome
     read_model = ReadModelPublisher(
         client,
@@ -234,16 +244,21 @@ class MaskedViewRowsTest(unittest.TestCase):
     def test_no_key_a_synced_table_is_copied_by_is_shown_in_part(self) -> None:
         # A key tells a copy's rows apart, and two identifiers shown by their
         # last four characters may read alike: every key is kept as it is,
-        # is a name, or is a digest the masked view replaces with another.
+        # is a name, or is an identifier of a shape the masked view replaces
+        # whole: a digest, or the enterprise entity ID (ADR 0070).
+        whole = {"quarantine_summary_id", "enterprise_entity_id"}
         for table in served_tables():
             for column in table.primary_key:
                 kind = KNOWN.column_kind(column)
                 with self.subTest(view=table.view, column=column):
                     self.assertIn(kind, (KIND_PLAIN, KIND_NAME, KIND_ID))
                     if kind == KIND_ID:
-                        self.assertEqual(column, "quarantine_summary_id")
+                        self.assertIn(column, whole)
         body = quarantine_summary_body("`cleanse`", "`survivorship`")
         self.assertIn(", 256) AS quarantine_summary_id", body)
+        minted = mint_enterprise_id("servicenow:CI0000001")
+        self.assertRegex(minted, r"^ENT-[0-9a-f]{16}$")
+        self.assertFalse(self.warehouse.pseudonyms.shown_in_part(minted))
 
     def test_a_view_with_no_sensitive_column_is_not_guarded_and_any_other_is(self) -> None:
         guarded = 0
@@ -336,11 +351,17 @@ class MaskedViewRowsTest(unittest.TestCase):
                     for hidden in values_of:
                         with self.subTest(reads=reads, column=column, hidden=hidden):
                             self.assertNotIn(hidden, shown)
-                # What the publisher prepared is served in place of the column.
+                # What the publisher prepared is served in place of the column,
+                # as the prepared column is itself: as it is when it is plain,
+                # and masked as its own kind when it is not.
+                names = [held for held, _ in columns]
                 for column in prepared:
-                    at = [held for held, _ in columns].index(column)
+                    at, own = names.index(column), names.index(f"{PREPARED_PREFIX}{column}")
+                    plain = KNOWN.column_kind(names[own]) == KIND_PLAIN
+                    opening = f"plain {PREPARED_PREFIX}" if plain else "Owned by "
                     for served_row in served:
-                        self.assertTrue(str(served_row[at]).startswith(f"plain {PREPARED_PREFIX}"))
+                        self.assertEqual(served_row[at], served_row[own])
+                        self.assertTrue(str(served_row[at]).startswith(opening))
             sensitive_columns += sum(1 for values_of in secrets.values() if values_of)
         # Every kind of column was there to be masked, in a view of its own.
         self.assertGreater(sensitive_columns, 60)

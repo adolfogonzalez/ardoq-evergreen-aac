@@ -229,6 +229,23 @@ class TestEveryEnvelopeThePackageWrites(ConfigSandbox):
         self.assertEqual(masked["componentsConsidered"], 7)
         self.assertEqual(masked["links"][0]["target"], "kev:CVE-2026-0001")
 
+    def test_a_rotation_names_its_application_by_the_pseudonym_the_views_show(self) -> None:
+        # The enterprise entity ID is minted with no key (ADR 0070): a masked
+        # envelope holds the pseudonym a masked view holds for the same entity.
+        content = site_rotation()
+        masked = masked_document(content, MASKER, load_classification())
+        real = [rotation["app_enterprise_entity_id"] for rotation in content["rotations"]]
+        shown = [rotation["app_enterprise_entity_id"] for rotation in masked["rotations"]]
+        self.assertTrue(real)
+        for application in real:
+            self.assertRegex(application, r"^ENT-[0-9a-f]{16}$")
+            self.assertNotIn(application, json.dumps(masked))
+        self.assertEqual(shown, [MASKER.shown_identifier(application) for application in real])
+        # What tells one move from another, and one application's tag, is kept.
+        for before, after in zip(content["rotations"], masked["rotations"], strict=True):
+            self.assertEqual(after["rotation_id"], before["rotation_id"])
+            self.assertEqual(after["dog_tag_apm"], before["dog_tag_apm"])
+
     def test_a_key_kept_whole_or_plain_is_one_the_file_lists(self) -> None:
         classification = load_classification()
         for key in classification.envelope_whole:

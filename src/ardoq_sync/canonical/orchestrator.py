@@ -59,7 +59,11 @@ from ardoq_sync.canonical.finops import (
     finops_table,
 )
 from ardoq_sync.canonical.genie_metric_views import canonical_metric_views
-from ardoq_sync.canonical.gold_reconciliation import DerivedViews, GoldReconciler
+from ardoq_sync.canonical.gold_reconciliation import (
+    DerivedViews,
+    EvolvedTables,
+    GoldReconciler,
+)
 from ardoq_sync.canonical.identity_resolution import IdentityResolver
 from ardoq_sync.canonical.layout import (
     CANONICAL_EXECUTIONS,
@@ -548,6 +552,11 @@ class DerivedChain:
 
     def views(self) -> Tuple[Tuple[Relation, str, Semantics], ...]:
         return tuple(view for part in self._parts for view in part.views())
+
+    def evolve(self) -> None:
+        for part in self._parts:
+            if isinstance(part, EvolvedTables):
+                part.evolve()
 
     def materialise(self) -> None:
         for part in self._parts:

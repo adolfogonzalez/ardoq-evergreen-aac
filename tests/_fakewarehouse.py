@@ -920,6 +920,15 @@ class StatefulWarehouse(WarehouseState):
                 self._db.execute(f'ALTER TABLE "{flat}" ADD COLUMN "{name}" {duck_type}')
         return []
 
+    def _columns_read(self, p: Mapping[str, str]) -> List[List[Any]]:
+        """A view's columns are listed in the information schema as a table's are."""
+        catalog = p["columns"].split(".", 1)[0]
+        view = f"{catalog}.`{p['schema']}`.`{p['table_name']}`"
+        if view in self.columns or view not in self.views:
+            return super()._columns_read(p)
+        described = self._db.execute(f'PRAGMA table_info("{flat_relation_name(view)}")')
+        return [[str(row[1]).lower()] for row in described.fetchall()]
+
     def _refresh_view(self, statement: str, p: Mapping[str, str]) -> List[List[Any]]:
         view = p["view"]
         body = statement.split(" AS ", 1)[1]

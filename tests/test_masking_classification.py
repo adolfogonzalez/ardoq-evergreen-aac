@@ -11,6 +11,7 @@ from importlib import resources
 from typing import Any, Dict, Set
 
 import ardoq_sync
+from ardoq_sync.connectors import entra_identity
 from ardoq_sync.default_registries import DEFAULT_ATTRIBUTE_REGISTRY, DEFAULT_TYPE_REGISTRY
 from ardoq_sync.masking.classification import (
     CLASSIFICATION_FILE,
@@ -200,6 +201,41 @@ class CompletenessTest(unittest.TestCase):
         self.assertEqual(self.known.mapper_fields["Survey_Owner_Email"], "email")
         for column, kind in (("name", "name"), ("owner_email", "email"), ("actual_cost", "cost")):
             self.assertEqual(self.known.column_kind(column), kind, column)
+
+    def test_a_role_held_through_a_group_is_text_under_every_attribute_that_says_so(self) -> None:
+        # A role inherited from a group is written with the group's ID after
+        # it, under each of these: the role stays readable and the ID does not.
+        group = "4f2c1d9e-8a7b-4c6d-9e0f-1a2b3c4d5e6f"
+        held = entra_identity._held("Global Administrator", group)  # pyright: ignore[reportPrivateUsage]
+        self.assertEqual(held, f"Global Administrator, through group {group}")
+        masker = Pseudonymizer(bytes(range(32)))
+        for attribute in ("entra_directory_roles", "entra_azure_roles", "identity_high_privilege"):
+            kind = self.known.attribute_kind(attribute)
+            with self.subTest(attribute=attribute):
+                self.assertEqual(kind, KIND_TEXT)
+                shown = masker.value(kind, held)
+                self.assertNotIn(group, shown)
+                self.assertTrue(shown.startswith("Global Administrator, through group "), shown)
+                self.assertTrue(shown.endswith(group[-4:]), shown)
+        # Held directly, a role is the fixed word the directory gives it.
+        self.assertEqual(masker.value(KIND_TEXT, "Global Administrator"), "Global Administrator")
+
+    def test_a_policy_s_name_keeps_its_words_and_no_address_or_identifier(self) -> None:
+        # A Conditional Access policy is named by an administrator, in any
+        # words: it is text, never plain, which is for a fixed vocabulary.
+        kind = self.known.attribute_kind("entra_conditional_access_policies")
+        self.assertEqual(kind, KIND_TEXT)
+        masker = Pseudonymizer(bytes(range(32)))
+        for name in ("Require MFA for admins", "CA004: Block legacy authentication"):
+            self.assertEqual(masker.value(kind, name), name)
+        person, address = "ada.lovelace@example.com", "10.20.30.40"
+        host, group = "pay-db-prod-01.corp.example.com", "4f2c1d9e-8a7b-4c6d-9e0f-1a2b3c4d5e6f"
+        for written in (person, address, host, group):
+            shown = masker.value(kind, f"Exclude {written} from MFA")
+            with self.subTest(written=written):
+                self.assertNotIn(written, shown)
+                self.assertTrue(shown.startswith("Exclude "), shown)
+                self.assertTrue(shown.endswith(" from MFA"), shown)
 
     def test_every_word_a_source_writes_for_no_value_is_a_placeholder(self) -> None:
         # Masking keeps them, and never takes one for a name of its tree: the

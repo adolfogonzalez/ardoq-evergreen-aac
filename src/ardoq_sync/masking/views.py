@@ -393,6 +393,17 @@ class ViewMasking:
         # here can mask another type, so the reader gets no value.
         return f"CAST(NULL AS {data_type})"
 
+    def _prepared(
+        self, catalog: str, schema: str, column: str, data_type: str, known: Classification
+    ) -> str:
+        """A prepared column as a masked reader is served it: as it is when its
+        kind is plain, and otherwise masked as that kind is. One the
+        classification does not hold is refused where the view's columns are."""
+        kind = known.column_kind(column)
+        if kind in (KIND_PLAIN, KIND_UNCLASSIFIED):
+            return f"`{column}`"
+        return self._masked(catalog, schema, column, kind, data_type)
+
     def masked_select(
         self,
         catalog: str,
@@ -404,10 +415,14 @@ class ViewMasking:
         """The query of a view's masked rows: ``body`` with each sensitive
         column of ``columns``, its (name, type) pairs as the warehouse describes
         them, replaced by its pseudonym, or by the masked form the publisher
-        prepared. None when no column is sensitive. A column the classification
+        prepared: the column of its name after ``masked_``, itself masked as its
+        own kind says, so a prepared text is still masked by the shapes it holds
+        and a prepared form of the plain kind is served as it is. A prepared
+        column that holds nothing serves nothing: the real value never stands in
+        for it. None when no column is sensitive. A column the classification
         does not hold refuses the view. Only the publisher runs it."""
         known = classification or load_classification()
-        names = {column for column, _ in columns}
+        types = dict(columns)
         selected: List[str] = []
         sensitive = False
         for column, data_type in columns:
@@ -419,9 +434,11 @@ class ViewMasking:
                     f"Column {column} is not classified in the masking classification; "
                     "its view is not published until it is."
                 )
-            if f"{PREPARED_PREFIX}{column}" in names:
+            prepared = f"{PREPARED_PREFIX}{column}"
+            if prepared in types:
                 sensitive = True
-                selected.append(f"`{PREPARED_PREFIX}{column}` AS `{column}`")
+                served = self._prepared(catalog, schema, prepared, types[prepared], known)
+                selected.append(f"{served} AS `{column}`")
             elif kind == KIND_PLAIN:
                 selected.append(f"`{column}`")
             else:

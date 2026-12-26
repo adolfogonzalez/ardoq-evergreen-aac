@@ -557,6 +557,30 @@ class TestAReadUnderTheSwitch(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((state.store, state.reason), ("lakebase", None))
         self.assertEqual(await switch.run(self._from_lakebase, self._from_warehouse), "lakebase")
 
+    async def test_a_copy_without_a_column_the_view_gained_leaves_that_read_to_the_warehouse(
+        self,
+    ) -> None:
+        # The copy is a snapshot of the view as it was. A statement that names a
+        # column the view has gained since is refused (SQLSTATE 42703): the
+        # warehouse answers that read, and the copy goes on answering the others.
+        import psycopg
+
+        from ardoq_sync.api.core.lakebase import _is_refusal
+
+        unknown = psycopg.errors.UndefinedColumn('column "subject_id" does not exist')
+        self.assertEqual((_is_refusal(unknown), unknown.sqlstate), (True, "42703"))
+        self.assertNotIn("42703", MISSING_ACCESS_STATES)
+        switch = await switch_over(Copy())
+
+        async def refused() -> str:
+            raise LakebaseStatementRefusedError("Lakebase refused the statement.", "42703")
+
+        for _ in range(3):
+            self.assertEqual(await switch.run(refused, self._from_warehouse), "warehouse")
+        state = await switch.state()
+        self.assertEqual((state.store, state.reason), ("lakebase", None))
+        self.assertEqual(await switch.run(self._from_lakebase, self._from_warehouse), "lakebase")
+
     async def test_a_refusal_for_a_missing_grant_or_table_moves_everyone_to_the_warehouse(
         self,
     ) -> None:

@@ -35,6 +35,7 @@ from ardoq_sync.api.service.authorization import (
 from ardoq_sync.api.service.container import container_of
 from ardoq_sync.api.service.handlers import JOB_SOURCE_RESYNC, JOB_SYNC_RUN
 from ardoq_sync.api.service.views import job_location, sees_job_details
+from ardoq_sync.read_surface import UNMASKABLE_EVIDENCE
 from ardoq_sync.store.evidence import EvidenceError, verify_envelope
 from ardoq_sync.utils.json_types import is_json_object
 from ardoq_sync.utils.security import JOB_ID_PATTERN
@@ -77,6 +78,32 @@ EVIDENCE_SPEC = ResourceQuerySpec(
 
 def _not_found(kind: str, identifier: str) -> ApiProblem:
     return ApiProblem(404, "not-found", f"{kind} not found", detail=f"No {kind} '{identifier}'.")
+
+
+def served_evidence(
+    found: Tuple[Dict[str, Any], str], evidence_id: str
+) -> Tuple[Dict[str, Any], str]:
+    """``found`` when the caller is served a form of the envelope. A masked read
+    model serves a reader outside its unmasked group no content and no digest
+    for an envelope whose masked form is not made yet, and no content for one
+    that could not be masked. Neither is an envelope whose digest fails, so
+    neither is answered as one: the envelope is not this reader's to have, yet
+    or at all, and the answer says which."""
+    record, content = found
+    digest = record.get("sha256")
+    if content or (digest is not None and digest != UNMASKABLE_EVIDENCE):
+        return found
+    if digest is None:
+        detail = (
+            f"Evidence '{evidence_id}' has no masked form yet; "
+            "a later publication of the read model makes it."
+        )
+    else:
+        detail = (
+            f"Evidence '{evidence_id}' could not be masked; "
+            "a masked read model serves none of its content."
+        )
+    raise ApiProblem(404, "evidence-not-available", "evidence not available", detail=detail)
 
 
 async def _page(request: Request, repository: Repository, spec: ResourceQuerySpec) -> JSONResponse:
@@ -219,7 +246,7 @@ async def _evidence(
         ensure_scopes(request, principal, SCOPE_INTEL)
     if found is None:
         raise _not_found("evidence", evidence_id)
-    return found
+    return served_evidence(found, evidence_id)
 
 
 @router.get("/evidence/{evidence_id}", summary="Get evidence metadata")

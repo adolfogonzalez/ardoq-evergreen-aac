@@ -4,7 +4,7 @@ audits and signs, the evidence view, and the API that lists the findings."""
 
 import re
 import unittest
-from typing import Any, Dict, List, Tuple, cast
+from typing import Any, Dict, List, Mapping, Optional, Tuple, cast
 from unittest import mock
 from unittest.mock import MagicMock
 
@@ -13,7 +13,9 @@ from test_api_unity_catalog_data import FakeWarehouse as ApiWarehouse
 from test_canonical_gold_reconciliation import FakeWarehouse
 
 from ardoq_sync.api.core.querying import Query, SortKey
+from ardoq_sync.api.core.sql_dialect import PostgresDialect
 from ardoq_sync.api.service import unity_catalog_data
+from ardoq_sync.api.service.quality import EXCEPTION_SPEC
 from ardoq_sync.api.service.unity_catalog_data import UnityCatalogData
 from ardoq_sync.api.settings import validate_gold_schema
 from ardoq_sync.canonical import dq_exceptions
@@ -47,7 +49,8 @@ from ardoq_sync.setting_parsers import DEFAULT_STALE_DISCOVERY_DAYS, canonical_l
 from ardoq_sync.settings_sources import EnvironmentSettings
 from ardoq_sync.store.evidence_views import DATA_QUALITY_VIEW
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
-from ardoq_sync.utils.exceptions import ConfigurationError
+from ardoq_sync.store.uc_semantics import COLUMNS_READ
+from ardoq_sync.utils.exceptions import APIError, ConfigurationError, StatementRefusedError
 
 SCHEMAS = CanonicalSchemas()
 RUN = "20261122T120000Z-0123abcd"
@@ -310,7 +313,11 @@ class TestExceptionsView(unittest.TestCase):
         )
 
     def test_it_selects_its_columns_and_never_a_payload(self) -> None:
-        outer = f" AS exception_id, {', '.join(EXCEPTION_COLUMNS[1:])} FROM ("
+        # The sentence a masked reader is served is the summary where the
+        # finding wrote no other.
+        served = "coalesce(masked_issue_summary, issue_summary) AS masked_issue_summary"
+        chosen = [served if c == "masked_issue_summary" else c for c in EXCEPTION_COLUMNS[1:]]
+        outer = f" AS exception_id, {', '.join(chosen)} FROM ("
         self.assertEqual(self.body.count(outer), 1)
         self.assertTrue(self.body.endswith(") findings"))
         self.assertNotIn("raw_payload", self.body)
@@ -387,25 +394,276 @@ class TestStaleSetting(unittest.TestCase):
                 self.layout(bad)
 
 
+class Clock:
+    """A monotonic clock a test moves."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class ViewWarehouse(ApiWarehouse):
+    """Answers the columns of the exceptions view as ``columns``, and one finding
+    with a value for each column a statement reads by name."""
+
+    def __init__(self, columns: List[str]) -> None:
+        super().__init__([])
+        self.columns = columns
+        # What the store raises in place of an answer about the columns.
+        self.refusal: Optional[Exception] = None
+
+    def execute(
+        self,
+        statement: str,
+        parameters: Optional[Mapping[str, str]] = None,
+        cancel_event: Any = None,
+    ) -> List[List[Any]]:
+        super().execute(statement, parameters, cancel_event)
+        if statement == COLUMNS_READ:
+            if self.refusal is not None:
+                raise self.refusal
+            return [[name] for name in self.columns]
+        selected = statement.split(" FROM ", 1)[0].removeprefix("SELECT ").split(", ")
+        values = {
+            "exception_id": "e" * 64,
+            "issue_summary": "summary",
+            "subject_id": "i-0dead",
+            "subject_name": "name",
+        }
+        return [[values.get(one.split(" AS ")[0]) for one in selected]]
+
+
 class TestApiRepository(unittest.IsolatedAsyncioTestCase):
     def test_the_api_reads_the_columns_the_view_has(self) -> None:
         columns = unity_catalog_data.EXCEPTION_COLUMNS
         self.assertEqual(columns["id"][0], "exception_id")
-        self.assertEqual(tuple(expression for expression, _ in columns.values()), EXCEPTION_COLUMNS)
+        # Every column but the sentence prepared for a masked reader, which the
+        # view serves that reader as the summary (ADR 0070).
+        self.assertEqual(
+            tuple(expression for expression, _ in columns.values()),
+            tuple(c for c in EXCEPTION_COLUMNS if c != "masked_issue_summary"),
+        )
+        self.assertEqual(
+            EXCEPTION_COLUMNS[-3:], ("masked_issue_summary", "subject_id", "subject_name")
+        )
         self.assertEqual(unity_catalog_data.VIEW_DATA_QUALITY_EXCEPTIONS, VIEW_DQ_EXCEPTIONS)
 
     async def test_the_gold_view_is_read_by_a_quoted_name(self) -> None:
         warehouse = ApiWarehouse(
-            [["e" * 64, RUN, "accuracy", "HIGH", "PHANTOM_CMDB_CI"] + [None] * 8]
+            [["e" * 64, RUN, "accuracy", "HIGH", "PHANTOM_CMDB_CI"] + [None] * 10]
         )
         data = UnityCatalogData(warehouse, "main.ardoq", "main.04_gold_architecture")
         query = Query(filters=(), sort=(SortKey("anomaly_code"), SortKey("id")), limit=10)
         (record,) = await data.data_quality_exceptions().fetch(query)
         self.assertEqual((record["id"], record["severity"]), ("e" * 64, "HIGH"))
-        _, parameters = warehouse.calls[0]
+        _, parameters = warehouse.calls[-1]
         self.assertIn(
             "`main`.`04_gold_architecture`.`vw_data_quality_exceptions`", parameters.values()
         )
+
+    async def test_a_view_of_an_earlier_release_is_read_without_the_columns_it_lacks(
+        self,
+    ) -> None:
+        # The API may be deployed before the canonical job has run on the
+        # release that writes a finding's subject: the view then has the
+        # thirteen columns of the release before, written out here.
+        earlier = [
+            "exception_id",
+            "run_id",
+            "dama_dimension",
+            "severity",
+            "anomaly_code",
+            "source_system",
+            "source_record_id",
+            "enterprise_entity_id",
+            "canonical_name",
+            "dog_tag",
+            "field_name",
+            "issue_summary",
+            "remediation_action",
+        ]
+        clock = Clock()
+        warehouse = ViewWarehouse(earlier)
+        query = Query(filters=(), sort=(SortKey("id"),), limit=10)
+        data = UnityCatalogData(warehouse, "main.ardoq", "main.04_gold_architecture")
+        data._missing_columns._clock = clock
+        with self.assertLogs(unity_catalog_data.__name__, level="WARNING") as said:
+            (record,) = await data.data_quality_exceptions().fetch(query)
+            await data.data_quality_exceptions().fetch(query)
+        self.assertEqual(len(said.records), 1)
+        self.assertIn("no column subject_id, subject_name yet", said.output[0])
+        self.assertEqual((record["id"], record["issue_summary"]), ("e" * 64, "summary"))
+        self.assertNotIn("subject_id", record)
+        asked, read, again = warehouse.calls
+        self.assertEqual(
+            asked,
+            (
+                COLUMNS_READ,
+                {
+                    "columns": "`main`.`information_schema`.`columns`",
+                    "schema": "04_gold_architecture",
+                    "table_name": "vw_data_quality_exceptions",
+                },
+            ),
+        )
+        for statement, _ in (read, again):
+            self.assertIn("issue_summary AS issue_summary, ", statement)
+            self.assertIn(
+                "CAST(NULL AS STRING) AS subject_id, CAST(NULL AS STRING) AS subject_name "
+                "FROM IDENTIFIER(",
+                statement,
+            )
+        # The view is asked again a minute later, and read by name from
+        # the moment it has the columns; it is then asked no more.
+        self.assertEqual(unity_catalog_data.LATE_COLUMN_SECONDS, 60.0)
+        clock.now = 59.0
+        await data.data_quality_exceptions().fetch(query)
+        self.assertEqual(len(warehouse.calls), 4)
+        warehouse.columns = [*earlier, "subject_id"]
+        clock.now = 60.0
+        with self.assertLogs(unity_catalog_data.__name__, level="WARNING") as said:
+            await data.data_quality_exceptions().fetch(query)
+        self.assertIn("no column subject_name yet", said.output[0])
+        self.assertEqual(warehouse.calls[-2][0], COLUMNS_READ)
+        self.assertIn(
+            "subject_id AS subject_id, CAST(NULL AS STRING) AS subject_name FROM",
+            warehouse.calls[-1][0],
+        )
+        warehouse.columns = [*earlier, "MASKED_ISSUE_SUMMARY", "Subject_Id", "SUBJECT_NAME"]
+        clock.now = 120.0
+        with self.assertNoLogs(unity_catalog_data.__name__, level="WARNING"):
+            (record,) = await data.data_quality_exceptions().fetch(query)
+        self.assertEqual((record["subject_id"], record["subject_name"]), ("i-0dead", "name"))
+        self.assertIn(
+            "subject_id AS subject_id, subject_name AS subject_name FROM",
+            warehouse.calls[-1][0],
+        )
+        before = len(warehouse.calls)
+        clock.now = 100000.0
+        await data.data_quality_exceptions().fetch(query)
+        self.assertEqual(
+            [statement == COLUMNS_READ for statement, _ in warehouse.calls[before:]], [False]
+        )
+
+    async def test_a_view_the_store_shows_no_column_of_is_read_by_name(self) -> None:
+        # What it lacks cannot be told, so nothing is read as NULL in its place.
+        clock = Clock()
+        warehouse = ViewWarehouse([])
+        data = UnityCatalogData(warehouse, "main.ardoq", "main.04_gold_architecture")
+        data._missing_columns._clock = clock
+        query = Query(filters=(), sort=(SortKey("id"),), limit=10)
+        with self.assertNoLogs(unity_catalog_data.__name__, level="WARNING"):
+            (record,) = await data.data_quality_exceptions().fetch(query)
+        self.assertEqual(record["subject_id"], "i-0dead")
+        self.assertNotIn("NULL AS", warehouse.calls[-1][0])
+        # Nor is such a view taken to have every column: it is asked again a
+        # minute later, and what it then shows it lacks is read as NULL.
+        warehouse.columns = ["exception_id", "issue_summary"]
+        clock.now = 59.0
+        (record,) = await data.data_quality_exceptions().fetch(query)
+        self.assertEqual(record["subject_id"], "i-0dead")
+        clock.now = 61.0
+        with self.assertLogs(unity_catalog_data.__name__, level="WARNING"):
+            (record,) = await data.data_quality_exceptions().fetch(query)
+        self.assertNotIn("subject_id", record)
+        self.assertEqual([asked for asked, _ in warehouse.calls].count(COLUMNS_READ), 2)
+
+    async def test_a_store_that_will_not_say_the_columns_leaves_the_view_read_by_name(
+        self,
+    ) -> None:
+        # An identity the information schema is closed to is refused the
+        # statement (SQLSTATE 42501). That is no failure of the read of the
+        # findings: the view is read by name, as it was before a column could
+        # be late, and the refused statement is not sent with every request.
+        told = "SQL statement ended FAILED (INSUFFICIENT_PERMISSIONS).\n\x1b[31m42501 " + "x" * 400
+        for refusal in (StatementRefusedError(told), APIError(told)):
+            with self.subTest(refusal=type(refusal).__name__):
+                clock = Clock()
+                warehouse = ViewWarehouse(["exception_id"])
+                warehouse.refusal = refusal
+                data = UnityCatalogData(warehouse, "main.ardoq", "main.04_gold_architecture")
+                data._missing_columns._clock = clock
+                query = Query(filters=(), sort=(SortKey("id"),), limit=10)
+                with self.assertLogs(unity_catalog_data.__name__, level="WARNING") as said:
+                    for _ in range(3):
+                        (record,) = await data.data_quality_exceptions().fetch(query)
+                        self.assertEqual(
+                            (record["subject_id"], record["subject_name"]), ("i-0dead", "name")
+                        )
+                asked = [statement for statement, _ in warehouse.calls]
+                self.assertEqual(asked.count(COLUMNS_READ), 1)
+                self.assertEqual(len(asked), 4)
+                for statement in asked[1:]:
+                    # Every column by its name: one the view lacks is then the
+                    # warehouse's to refuse, as it was before a column could be late.
+                    self.assertIn(
+                        "subject_id AS subject_id, subject_name AS subject_name", statement
+                    )
+                    self.assertNotIn("NULL AS", statement)
+                # One line, through the class's logger, that says what is done
+                # and holds what the store said without its line breaks, its
+                # escapes or its length.
+                (line,) = said.records
+                self.assertEqual(line.name, f"{unity_catalog_data.__name__}.UnityCatalogData")
+                written = line.getMessage()
+                self.assertIn("The columns of the Gold view vw_data_quality_exceptions", written)
+                self.assertIn("INSUFFICIENT_PERMISSIONS", written)
+                self.assertIn("asked for again every 60 seconds", written)
+                self.assertNotIn(told, written)
+                self.assertNotIn("\n", written)
+                self.assertNotIn("\x1b", written)
+                self.assertIn("[TRUNCATED]", written)
+                self.assertLess(len(written), 450)
+                # Kept as long as an answer that names a missing column, and
+                # no longer: a minute later the store is asked again, and a
+                # second refusal is not logged again.
+                clock.now = 59.0
+                await data.data_quality_exceptions().fetch(query)
+                self.assertEqual([s for s, _ in warehouse.calls].count(COLUMNS_READ), 1)
+                clock.now = 61.0
+                with self.assertNoLogs(unity_catalog_data.__name__, level="WARNING"):
+                    await data.data_quality_exceptions().fetch(query)
+                self.assertEqual([s for s, _ in warehouse.calls].count(COLUMNS_READ), 2)
+                # Once it answers, what the view lacks is read as NULL; and a
+                # refusal after an answer is logged as the first was.
+                warehouse.refusal = None
+                clock.now = 122.0
+                with self.assertLogs(unity_catalog_data.__name__, level="WARNING") as said:
+                    (record,) = await data.data_quality_exceptions().fetch(query)
+                self.assertIn("has no column subject_id, subject_name yet", said.output[0])
+                self.assertNotIn("subject_id", record)
+                warehouse.refusal = refusal
+                clock.now = 183.0
+                with self.assertLogs(unity_catalog_data.__name__, level="WARNING") as said:
+                    (record,) = await data.data_quality_exceptions().fetch(query)
+                self.assertIn("could not be read", said.output[0])
+                self.assertEqual(record["subject_id"], "i-0dead")
+
+    async def test_a_failure_that_is_not_the_store_s_own_is_not_taken_for_a_refusal(self) -> None:
+        warehouse = ViewWarehouse(["exception_id"])
+        warehouse.refusal = RuntimeError("not the store's")
+        data = UnityCatalogData(warehouse, "main.ardoq", "main.04_gold_architecture")
+        query = Query(filters=(), sort=(SortKey("id"),), limit=10)
+        with self.assertRaises(RuntimeError):
+            await data.data_quality_exceptions().fetch(query)
+
+    async def test_the_copy_is_not_asked_for_its_columns_and_is_read_by_name(self) -> None:
+        # A copy that lacks a column refuses the statement that names it, and
+        # the warehouse answers that read (ADR 0057): the copy never serves a
+        # NULL where the view holds a value.
+        dialect = PostgresDialect("served", frozenset({"vw_data_quality_exceptions"}))
+        self.assertIsNone(dialect.columns_read("main", "04_gold_architecture", "anything"))
+        warehouse = ViewWarehouse(["exception_id"])
+        data = UnityCatalogData(
+            warehouse, "main.ardoq", "main.04_gold_architecture", dialect=dialect
+        )
+        query = Query(filters=(), sort=(SortKey("id"),), limit=10)
+        await data.data_quality_exceptions().fetch(query)
+        ((statement, _),) = warehouse.calls
+        self.assertIn("subject_id AS subject_id, subject_name AS subject_name FROM", statement)
+        self.assertNotIn("NULL AS", statement)
 
     async def test_without_a_gold_schema_there_are_no_exceptions(self) -> None:
         data = UnityCatalogData(ApiWarehouse([]), "main.ardoq")
@@ -430,11 +688,42 @@ class TestApiRoute(ApiTestCase):
         codes: List[str] = [row["anomaly_code"] for row in page.json()["data"]]
         self.assertEqual(codes, sorted(codes))
         self.assertIn("PHANTOM_CMDB_CI", codes)
+        # What a summary names is also in a field of its own (ADR 0070).
+        (phantom,) = [r for r in page.json()["data"] if r["anomaly_code"] == "PHANTOM_CMDB_CI"]
+        self.assertEqual(
+            phantom["issue_summary"],
+            "The CI names aws resource i-0dead, which its connector did not discover.",
+        )
+        self.assertEqual(phantom["subject_id"], "i-0dead")
+        self.assertNotIn("subject_name", phantom)
+        for field in ("subject_id", "subject_name"):
+            refused = await self.client.get(path, headers=auth(READ), params={f"{field}[eq]": "x"})
+            self.assertEqual(refused.status_code, 400)
         high = await self.client.get(path, headers=auth(READ), params={"severity[eq]": "HIGH"})
         rows: List[Dict[str, Any]] = high.json()["data"]
         self.assertEqual({row["severity"] for row in rows}, {"HIGH"})
         bad = await self.client.get(path, headers=auth(READ), params={"issue_summary[eq]": "x"})
         self.assertEqual(bad.status_code, 400)
+
+    async def test_what_a_summary_holds_or_names_is_no_sort_key(self) -> None:
+        # A page ordered by a masked sentence, ID or name would tell a masked
+        # reader the order of the real ones, and a view of an earlier release
+        # has no column to order by (ADR 0070).
+        path = "/api/v1/data-quality-exceptions"
+        for field in ("subject_id", "subject_name", "issue_summary"):
+            for sort in (field, f"-{field}", f"severity,{field}"):
+                with self.subTest(sort=sort):
+                    refused = await self.client.get(path, headers=auth(READ), params={"sort": sort})
+                    self.assertEqual(refused.status_code, 400)
+                    self.assertEqual(refused.json()["code"], "invalid-query")
+                    self.assertIn(field, refused.json()["detail"])
+        sorted_by = [n for n, spec in EXCEPTION_SPEC.fields.items() if spec.sortable]
+        self.assertEqual(
+            sorted_by,
+            ["id", "run_id", "dama_dimension", "severity", "anomaly_code", "source_system"],
+        )
+        taken = await self.client.get(path, headers=auth(READ), params={"sort": "-severity,id"})
+        self.assertEqual(taken.status_code, 200)
 
 
 if __name__ == "__main__":

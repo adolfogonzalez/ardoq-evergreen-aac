@@ -3685,6 +3685,107 @@ turn a pseudonym back into its name.
    created under its new pseudonym, and UAT and production are aligned by
    name as on any whole run.
 
+**The enterprise entity ID, after the upgrade that masks it.** The canonical
+model's ID of an entity (`ENT-` and sixteen hexadecimal digits) is made from
+its source's name and its record's ID with no key, so it is masked as an
+identifier ([ADR 0070](adr/0070-mask-the-enterprise-entity-id-in-dev-and-qa.md)):
+a reader outside the unmasked group is served `masked-` and twelve
+hexadecimal digits in every column that holds one, the same for one entity in
+every view, so joins, filters and counts on it hold. The API and the MCP tools
+return that form and take it back; a production ID sent to a masked
+deployment finds nothing. Members of the group, UAT and production see no
+change, and no ID in a base table changes.
+
+**Order.** Upgrade the jobs before the API and the MCP server, in every
+environment, production included, and let the canonical job run once before
+the API is rolled out. The findings view gains the columns `subject_id` and
+`subject_name` with that run, and the API serves them as two new fields of a
+data quality exception. The other order works and loses nothing but time: an
+API deployed first finds the view without the two columns, serves every
+finding without the two fields, logs `The Gold view vw_data_quality_exceptions
+has no column subject_id, subject_name yet` once a minute, and serves them
+within a minute of the job's first run, with no restart. That needs the API's
+identity to be shown the view's columns by the catalog's information schema.
+Where it is refused them, the log says once `The columns of the Gold view
+vw_data_quality_exceptions could not be read`, the view is read by name, and
+the collection and the two MCP tools over it fail until the job has run: with
+the jobs first, such an API serves every finding whole. Where the API serves
+from Lakebase (Runbook 32), a copy made before that run refuses the read of
+the collection, which the warehouse then answers, until the copies are
+refreshed (step 2).
+
+1. Run the sync and the canonical job once each. Each rebuilds its views and
+   writes their masked rows; until then the tables of masked rows
+   (`<view>__masked`) hold the IDs they held.
+   `vw_fact_entity_relationships_current`, which held no sensitive column,
+   becomes a guarded view like the others.
+2. Where the API serves from Lakebase (Runbook 32), refresh the copies. The
+   copy of `vw_canonical_entity_current` is keyed by the masked ID from then
+   on; the column keeps its name and type.
+3. Nothing is to be done for the evidence. Each envelope's masked form is
+   kept beside the rules it was made under (`masked_rules` in the read model's
+   evidence table: a keyed fingerprint of the classification, the public
+   domains and the masking's version). The publisher of this release has other
+   rules than the form of any envelope masked before it, a site rotation
+   envelope with the real ID among them, so from its first publication
+   `v_evidence` serves a masked reader no content and no digest for such an
+   envelope, and each publication of evidence makes the newest of them
+   again: up to 2,000 envelopes, and up to 6 MiB of their content counted in
+   characters, whichever is reached first. The same happens by itself after
+   any later change of the classification, of `MASKING_PUBLIC_DOMAINS` or of
+   the key. The newest are served first.
+
+   While an envelope waits, the API does not list it for a masked reader
+   (`GET /api/v1/evidence`) and answers its record, its content and its
+   verification with 404 `evidence-not-available`, whose detail says `has no
+   masked form yet; a later publication of the read model makes it`. It is
+   no sign of tampering: the API never answers `digest_valid: false` for an
+   envelope that only waits. A dashboard or an MCP tool that reads the newest
+   envelope of a category reads the newest that has its masked form. Between
+   the upgrade and the first publication that is none of them. An envelope
+   the publisher could not read or verify answers the same 404 with `could
+   not be masked` for as long as the rules stand, and
+   `read_model.evidence.unmaskable` counted it. Members of the unmasked
+   group, UAT and production are answered as before.
+
+   How long it takes, in publications of evidence (one for each sync run):
+
+   | Envelopes waiting | Each up to | Publications |
+   |---|---|---|
+   | 1,000 | 6 KB | 1 |
+   | 1,000 | 9 KB | 2 |
+   | 10,000 | 3 KB | 5 |
+   | 10,000 | 9 KB | 15 |
+
+   That is the larger of the envelopes waiting divided by 2,000 and their
+   characters together divided by 6,291,456, rounded up. With a sync run each
+   hour, 1,000 envelopes are served again within an hour or two and 10,000
+   within five to fifteen hours. Each publication is longer by about a second
+   for it where it was measured (ADR 0070).
+
+   To watch it: the audit event `read_model.evidence.masked` says how many
+   were made in a publication, and `read_model.evidence.masking_pending`, with
+   the log line `envelope(s) wait for their masked form`, how many still
+   wait after it. Neither is written once none waits. Or count
+   them, with the rules of the newest masked envelope:
+
+   ```sql
+   SELECT masked_rules, count(*), max(created_at)
+     FROM <catalog>.<read model schema>.evidence
+    GROUP BY masked_rules;
+   ```
+
+   One value means every envelope is served under the current rules. Only as
+   a fallback, to have every envelope made again when no rule changed, clear
+   the record as the identity that owns the table; the view stops serving
+   their masked form at once, and the next publications make it again:
+
+   ```sql
+   UPDATE <catalog>.<read model schema>.evidence SET masked_rules = NULL;
+   ```
+4. A saved query or a dashboard filter that names a real ID matches nothing
+   in the masked deployment: read the ID again from a view.
+
 **Known limits.** Masking is pseudonymisation. Someone who holds a list of the
 estate's hosts or assets can match parts of a masked environment to it: plain
 attributes go as they are (operating system, version, size, region, location,
@@ -4109,15 +4210,18 @@ A flat item in its grace period is
 not sent to an environment that never held it. Two items of one source whose
 `item_id` share a pseudonym, once in about 2^48 pairs, fail the refresh of
 that one Lakebase copy. Among 10,000 IPv4 addresses about three pairs read
-alike. An evidence envelope published before the views were masked that
-cannot be read or verified is marked (`read_model.evidence.unmaskable`) and a
-masked reader is served none of it. A
+alike. An evidence envelope that cannot be read or verified to be masked is
+marked (`read_model.evidence.unmaskable`) and a masked reader is served none
+of it: the API answers its ID with 404 `evidence-not-available`. A
 component the model no longer holds cannot be renamed back to a real name
 nobody knows any more: it keeps its pseudonym until it is deleted after its
 grace period. The masked rows of a view are as of the last
-publication. Evidence published before the views were masked is given its
-masked form 25 envelopes a publication, newest first; until then a masked
-reader is served no content for it.
+publication. Evidence published before the views were masked, or masked
+before the classification, the public domains or the key changed, is given
+its masked form by the publications that follow, newest first, up to 2,000
+envelopes and 6 MiB of them each; until then a masked reader is served no
+content for it, and the API answers its ID with 404
+`evidence-not-available`.
 
 **Check:** `tests/test_masked_client.py` runs every switch through a fake
 Ardoq, with DEV as the only environment and with several. It was not run

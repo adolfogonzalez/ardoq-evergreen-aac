@@ -23,16 +23,21 @@ from ardoq_sync.canonical import classification as classes
 from ardoq_sync.canonical.bronze_silver import BronzeSilverIngestor
 from ardoq_sync.canonical.csdm import csdm_class_sql
 from ardoq_sync.canonical.data_quality import GoldDataQuality
-from ardoq_sync.canonical.dq_exceptions import ANOMALY_CODES, DQ_EXCEPTIONS_TABLE
+from ardoq_sync.canonical.dq_dimensions import DQ_DIMENSIONS_TABLE
+from ardoq_sync.canonical.dq_exceptions import (
+    ANOMALY_CODES,
+    DQ_EXCEPTIONS_TABLE,
+    VIEW_DQ_EXCEPTIONS,
+)
 from ardoq_sync.canonical.genie_metric_views import (
     METRIC_VIEW_AI_GOVERNANCE,
     ai_governance_metric_view,
     canonical_metric_views,
 )
-from ardoq_sync.canonical.gold_reconciliation import GoldReconciler
+from ardoq_sync.canonical.gold_reconciliation import EvolvedTables, GoldReconciler
 from ardoq_sync.canonical.identity_resolution import IdentityResolver
 from ardoq_sync.canonical.layout import EXECUTION_SYNC
-from ardoq_sync.canonical.orchestrator import CanonicalPipelineOrchestrator
+from ardoq_sync.canonical.orchestrator import CanonicalPipelineOrchestrator, DerivedChain
 from ardoq_sync.canonical.statements import quoted
 from ardoq_sync.canonical.survivorship import (
     CANONICAL_ENTITY_COLUMNS,
@@ -55,6 +60,7 @@ from ardoq_sync.csdm import (
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
+from ardoq_sync.store.uc_semantics import COLUMNS_READ, Relation, Semantics
 
 COGNITIVE_ACCOUNT = "Microsoft.CognitiveServices/accounts"
 BEDROCK_AGENT = "AWS::Bedrock::Agent"
@@ -107,6 +113,45 @@ def element(
     if grounded_on:
         record["groundedOn"] = [component_node_id(dataset) for dataset in grounded_on]
     return record
+
+
+class NoDerivedTables:
+    """Derived views with no table of their own."""
+
+    def tables(self) -> Tuple[Tuple[Relation, str, Semantics], ...]:
+        return ()
+
+    def views(self) -> Tuple[Tuple[Relation, str, Semantics], ...]:
+        return ()
+
+    def materialise(self) -> None:
+        return None
+
+    def evaluate(self, run_id: str) -> None:
+        return None
+
+
+class EvolvingTables(NoDerivedTables):
+    """Derived views whose tables gain columns: says when it was asked to add them."""
+
+    def __init__(self, name: str, asked: List[str]) -> None:
+        self._name, self._asked = name, asked
+
+    def evolve(self) -> None:
+        self._asked.append(self._name)
+
+
+class TestDerivedChain(unittest.TestCase):
+    def test_a_chain_evolves_each_part_that_has_columns_to_add_in_order(self) -> None:
+        asked: List[str] = []
+        chain = DerivedChain(
+            EvolvingTables("first", asked), NoDerivedTables(), EvolvingTables("last", asked)
+        )
+        # Task 5 asks a chain as it asks one set of views.
+        self.assertIsInstance(chain, EvolvedTables)
+        self.assertNotIsInstance(NoDerivedTables(), EvolvedTables)
+        chain.evolve()
+        self.assertEqual(asked, ["first", "last"])
 
 
 class AiScenario(ServiceNowScenario):
@@ -421,6 +466,77 @@ class TestAiPosture(unittest.TestCase):
         summary = str(found[0]["issue_summary"])
         self.assertIn("RESTRICTED data of Claims Data", summary)
         self.assertIn(self.entity("Collibra", "col-claims"), summary)
+        # What the summary names is also in columns a masked deployment masks as
+        # an ID and a name, beside the sentence it serves without them (ADR 0070).
+        self.assertEqual(found[0]["subject_id"], self.entity("Collibra", "col-claims"))
+        self.assertEqual(found[0]["subject_name"], "Claims Data")
+        self.assertEqual(
+            found[0]["masked_issue_summary"],
+            "The externally hosted AI system reads RESTRICTED data of the entity in "
+            "subject_id and subject_name.",
+        )
+
+    def test_a_table_of_an_earlier_release_gains_its_columns_before_a_view_reads_them(
+        self,
+    ) -> None:
+        # The findings table as it was before a summary's subject had columns
+        # of its own. Task 5 refreshes the view, which selects every column by
+        # name, before it rewrites the table: the columns are added first.
+        earlier = (
+            "exception_id, run_id, dama_dimension, severity, anomaly_code, source_system, "
+            "source_record_id, enterprise_entity_id, canonical_name, dog_tag, field_name, "
+            "issue_summary, remediation_action"
+        )
+        scenario = AiScenario()
+        table = quoted("arch", SCHEMAS.gold, DQ_EXCEPTIONS_TABLE)
+        columns = ", ".join(f"{name} STRING" for name in earlier.split(", "))
+        scenario.warehouse.execute(
+            f"CREATE TABLE IF NOT EXISTS IDENTIFIER(:table) ({columns})", {"table": table}
+        )
+        self.assertNotIn("subject_id", scenario.warehouse.columns[table])
+        self.assertIn("issue_summary", scenario.warehouse.columns[table])
+        scenario.sync(0, estate())
+        self.assertIn("subject_id", scenario.warehouse.columns[table])
+        found = scenario.findings(ai.RESTRICTED_DATA_TO_EXTERNAL_AI)
+        self.assertEqual([r["subject_name"] for r in found], ["Claims Data"])
+        view = quoted("arch", SCHEMAS.gold, VIEW_DQ_EXCEPTIONS)
+        served = [
+            r
+            for r in scenario.warehouse.view_rows(view)
+            if r["anomaly_code"] == ai.RESTRICTED_DATA_TO_EXTERNAL_AI
+        ]
+        self.assertEqual([r["subject_id"] for r in served], [r["subject_id"] for r in found])
+        # A finding that names nothing is served its summary as it is.
+        for row in scenario.warehouse.view_rows(view):
+            if row["subject_id"] is None:
+                self.assertEqual(row["masked_issue_summary"], row["issue_summary"])
+
+    def test_the_tables_are_evolved_once_for_one_object(self) -> None:
+        # Task 5 asks before it refreshes the views and the rewrite asks again:
+        # the second call reads no column and adds none.
+        sent: List[Tuple[str, Mapping[str, str]]] = []
+
+        class Earlier:
+            """A warehouse whose two tables hold one column each."""
+
+            def execute(
+                self, statement: str, parameters: Optional[Mapping[str, str]] = None
+            ) -> List[List[Any]]:
+                sent.append((statement, dict(parameters or {})))
+                return [["run_id"]] if statement == COLUMNS_READ else []
+
+        quality = GoldDataQuality(cast(SqlWarehouseClient, Earlier()), "arch", SCHEMAS)
+        quality.evolve()
+        reads = [values["table_name"] for statement, values in sent if statement == COLUMNS_READ]
+        self.assertEqual(reads, [DQ_DIMENSIONS_TABLE, DQ_EXCEPTIONS_TABLE])
+        added = [statement for statement, _ in sent if statement != COLUMNS_READ]
+        self.assertEqual(len(added), 2)
+        self.assertTrue(all(one.startswith("ALTER TABLE ") for one in added), added)
+        self.assertIn("subject_id", added[1])
+        first = list(sent)
+        quality.evolve()
+        quality.evolve()
+        self.assertEqual(sent, first)
 
     def test_every_ai_finding_is_a_known_high_severity_code(self) -> None:
         for code in ai.AI_ANOMALY_CODES:

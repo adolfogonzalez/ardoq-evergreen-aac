@@ -25,8 +25,15 @@ under. Two kinds of key keep what they hold:
 Free text under a ``text`` key keeps its words and loses the addresses and
 identifiers in it. A host or a person named in such text is not found, as in
 any free text.
+
+A masked form is right for the rules it was made with. ``masked_form_rules``
+names those rules in one short text, which the publisher keeps beside each
+masked envelope: when the classification, the key, the public domains or the
+way a kind is masked changes, the text changes, and an envelope masked under
+another is masked again before it is served (ADR 0070).
 """
 
+import json
 import re
 from typing import Any, List
 
@@ -34,12 +41,40 @@ from ardoq_sync.masking.classification import Classification
 from ardoq_sync.masking.pseudonyms import KIND_UNCLASSIFIED, Pseudonymizer
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 
+# Raised when the engine masks a value of some kind in another way than it
+# did, with the classification unchanged: every masked envelope is then masked
+# again.
+MASKED_FORM_VERSION = "1"
+RULES_DIGITS = 32
+RULES_PATTERN = re.compile(rf"[0-9a-f]{{{RULES_DIGITS}}}")
+_RULES_KIND = "masked-form-rules"
 _WORD_START = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
 
 def snake_case(key: str) -> str:
     """``key`` as the classification names it: ``matchedOn`` is ``matched_on``."""
     return _WORD_START.sub("_", key).lower()
+
+
+def masked_form_rules(pseudonymizer: Pseudonymizer, classification: Classification) -> str:
+    """The rules a masked form is made with, as 32 hexadecimal digits: what the
+    classification says of every key an envelope may hold, the public domains
+    free text keeps, the version of the masking itself, and the key, of which
+    the digest shows nothing. Two publishers with one key and one
+    classification give the same text."""
+    held = json.dumps(
+        [
+            MASKED_FORM_VERSION,
+            sorted(classification.view_columns.items()),
+            sorted(classification.attributes.items()),
+            sorted(classification.envelope_keys.items()),
+            sorted(classification.envelope_whole),
+            list(pseudonymizer.public_domains),
+        ],
+        separators=(",", ":"),
+        ensure_ascii=True,
+    )
+    return pseudonymizer.digest(_RULES_KIND, held)[:RULES_DIGITS]
 
 
 def masked_document(

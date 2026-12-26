@@ -26,6 +26,7 @@ from typing import (
     Mapping,
     Optional,
     Sequence,
+    Set,
     Tuple,
 )
 from unittest.mock import patch
@@ -82,6 +83,7 @@ from ardoq_sync import read_surface
 from ardoq_sync.api import SCOPE_INTEL, SCOPE_READ
 from ardoq_sync.api.core import sql_dialect
 from ardoq_sync.api.core.querying import Filter, Op, Query, SortKey, parse_query
+from ardoq_sync.api.service import unity_catalog_data
 from ardoq_sync.api.service.unity_catalog_data import UnityCatalogData
 from ardoq_sync.architecture.ardoq_judgement import READINESS_VIEW
 from ardoq_sync.canonical import (
@@ -110,7 +112,12 @@ from ardoq_sync.canonical.exposure_and_assets import (
 )
 from ardoq_sync.canonical.finops import VIEW_FINOPS_CURRENT
 from ardoq_sync.canonical.genie_metric_views import canonical_metric_views
-from ardoq_sync.canonical.gold_reconciliation import GOLD_VIEWS, VIEW_EXPOSURES_CURRENT
+from ardoq_sync.canonical.gold_reconciliation import (
+    GOLD_VIEWS,
+    VIEW_ENTITY_CURRENT,
+    VIEW_EXPOSURES_CURRENT,
+    VIEW_RELATIONSHIPS_CURRENT,
+)
 from ardoq_sync.canonical.identity_tables import CANONICAL_ENTITY_TABLE, HISTORY_TABLE
 from ardoq_sync.canonical.messaging_views import MESSAGING_VIEWS
 from ardoq_sync.canonical.site_rotation_views import (
@@ -148,7 +155,7 @@ from ardoq_sync.mcp.tools import (
 from ardoq_sync.store import read_model_tables, uc_semantics
 from ardoq_sync.store.evidence_views import EVIDENCE_VIEWS
 from ardoq_sync.store.uc_semantics import MetricView
-from ardoq_sync.sync import rotation_posture, unity_catalog
+from ardoq_sync.sync import read_model, rotation_posture, unity_catalog
 from ardoq_sync.utils.exceptions import StatementRefusedError
 
 # Every view the canonical job creates in Gold, whatever a feature flag says.
@@ -1115,6 +1122,86 @@ class EngineStatementCases(PublishedCases):
         self.assertTrue(self.estate.portfolio)
         self.assertEqual(self.estate.portfolio, rows_from_view(held))
 
+    def test_the_envelopes_to_mask_again_are_the_newest_the_two_bounds_allow(self) -> None:
+        """The read that chooses them ranks IDs, dates and lengths and joins the
+        text of the chosen ones. Eight envelopes: one of the current rules, which
+        never waits; the newest; one far larger than the bound; three of one
+        instant; one whose text is no envelope; and the oldest."""
+        backend = self.backend
+        table = backend.relation(backend.schemas.silver_cleansed, "envelopes_to_mask")
+        backend.client.execute(
+            "CREATE TABLE IF NOT EXISTS IDENTIFIER(:table) (evidence_id STRING, "
+            f"created_at TIMESTAMP, content STRING, masked_rules STRING) {TABLE_COMMENT}",
+            {"table": table},
+        )
+        backend.execute("DELETE FROM IDENTIFIER(:table)", {"table": table})  # noqa: S608
+        backend.execute(
+            "INSERT INTO IDENTIFIER(:table) VALUES "  # noqa: S608
+            "('current', TIMESTAMP'2026-11-01 00:04:00', repeat('c', 10), :rules), "
+            "('newest', TIMESTAMP'2026-11-01 00:03:00', repeat('n', 10), NULL), "
+            "('huge', TIMESTAMP'2026-11-01 00:02:00', repeat('h', 500), 'earlier'), "
+            "('tie-a', TIMESTAMP'2026-11-01 00:01:00', repeat('a', 10), NULL), "
+            "('tie-b', TIMESTAMP'2026-11-01 00:01:00', repeat('b', 10), NULL), "
+            "('tie-c', TIMESTAMP'2026-11-01 00:01:00', repeat('c', 10), 'earlier'), "
+            "('unreadable', TIMESTAMP'2026-11-01 00:00:30', '{', NULL), "
+            "('oldest', TIMESTAMP'2026-11-01 00:00:00', repeat('o', 10), NULL)",
+            {"table": table, "rules": "now"},
+        )
+
+        def chosen(most: int, characters: int) -> List[str]:
+            rows = backend.execute(
+                read_model._BACKFILL_READ,
+                {
+                    "table": table,
+                    "rules": "now",
+                    "most": str(most),
+                    "characters": str(characters),
+                },
+            )
+            for name, content in rows:
+                # The text joined is the envelope's own.
+                self.assertIn(
+                    (name, content),
+                    [
+                        ("newest", "n" * 10),
+                        ("huge", "h" * 500),
+                        ("tie-a", "a" * 10),
+                        ("tie-b", "b" * 10),
+                        ("tie-c", "c" * 10),
+                        ("unreadable", "{"),
+                        ("oldest", "o" * 10),
+                    ],
+                )
+            return [str(name) for name, _ in rows]
+
+        def made(*names: str) -> None:
+            for name in names:
+                backend.execute(
+                    "DELETE FROM IDENTIFIER(:table) WHERE evidence_id = :id",  # noqa: S608
+                    {"table": table, "id": name},
+                )
+
+        everything = ["newest", "huge", "tie-c", "tie-b", "tie-a", "unreadable", "oldest"]
+        self.assertEqual(chosen(2000, 6291456), everything)
+        self.assertEqual(chosen(4, 6291456), everything[:4])
+        self.assertEqual(chosen(1, 6291456), ["newest"])
+        # Exactly what fits is taken, and one character less takes one fewer.
+        self.assertEqual(chosen(2000, 530), everything[:4])
+        self.assertEqual(chosen(2000, 529), everything[:3])
+        # The huge one holds every older envelope back until it is the newest,
+        # and is then made alone, whatever the bound.
+        self.assertEqual(chosen(3, 40), ["newest"])
+        made("newest")
+        self.assertEqual(chosen(3, 40), ["huge"])
+        self.assertEqual(chosen(3, 0), ["huge"])
+        made("huge")
+        self.assertEqual(chosen(3, 40), ["tie-c", "tie-b", "tie-a"])
+        self.assertEqual(chosen(3, 25), ["tie-c", "tie-b"])
+        made("tie-c", "tie-b", "tie-a")
+        self.assertEqual(chosen(3, 40), ["unreadable", "oldest"])
+        made("unreadable", "oldest")
+        self.assertEqual(chosen(3, 40), [])
+
     def test_a_table_s_keys_read_back_as_their_fingerprint(self) -> None:
         self.assertRegex(str(self.estate.keys_fingerprint), r"^[0-9a-f]{64}$")
 
@@ -1522,6 +1609,64 @@ class ApiAndMcpReadCases(PublishedCases):
         self.assertEqual(len(judged), 1)
         self.assertIn(judged[0]["rotation_compliance_status"], ROTATED_STATUSES)
 
+    def test_the_api_reads_exceptions_from_a_view_of_an_earlier_release(self) -> None:
+        """The API may be deployed before the canonical job has run on the
+        release that gives a finding its subject columns. The view is then the
+        one an earlier release built: thirteen columns, written out here."""
+        backend = self.backend
+        earlier = "vw_data_quality_exceptions_as_they_were"
+        current = backend.relation(backend.schemas.gold, VIEW_DQ_EXCEPTIONS)
+        backend.client.execute(
+            "CREATE VIEW IF NOT EXISTS IDENTIFIER(:view) AS SELECT exception_id, "  # noqa: S608
+            "run_id, dama_dimension, severity, anomaly_code, source_system, source_record_id, "
+            "enterprise_entity_id, canonical_name, dog_tag, field_name, issue_summary, "
+            f"remediation_action FROM {current}",
+            {"view": backend.relation(backend.schemas.gold, earlier)},
+        )
+        read_side, gold = relation_names(self.estate)
+        first = Query(filters=(), sort=(SortKey("id"),), limit=200)
+        asked = [s for s in backend.executed if s == uc_semantics.COLUMNS_READ]
+
+        async def read() -> Tuple[List[Dict[str, Any]], ...]:
+            now = await self.data.data_quality_exceptions().fetch(first)
+            with patch.object(unity_catalog_data, "VIEW_DATA_QUALITY_EXCEPTIONS", earlier):
+                before = UnityCatalogData(backend.client, read_side, gold)
+                with self.assertLogs(unity_catalog_data.__name__, level="WARNING") as said:
+                    then = await before.data_quality_exceptions().fetch(first)
+                    again = await before.data_quality_exceptions().fetch(first)
+            self.assertEqual(
+                [record.getMessage() for record in said.records],
+                [
+                    f"The Gold view {earlier} has no column subject_id, subject_name yet; "
+                    "each is read as NULL until the canonical job has run on the release "
+                    "that writes it."
+                ],
+            )
+            return now, then, again
+
+        now, then, again = asyncio.run(read())
+        subjects = ("subject_id", "subject_name")
+        self.assertGreater(len(then), 50)
+        self.assertEqual(then, again)
+        # Every finding is served, with every field the earlier view has.
+        self.assertEqual(
+            then, [{k: v for k, v in record.items() if k not in subjects} for record in now]
+        )
+        # The view of this release holds the two fields, and they are read from it.
+        self.assertTrue(any(record.get("subject_id") for record in now))
+        self.assertTrue(any(record.get("subject_name") for record in now))
+        self.assertTrue(
+            any(
+                "CAST(NULL AS STRING) AS subject_id, CAST(NULL AS STRING) AS subject_name" in s
+                for s in backend.executed
+            )
+        )
+        # The store is asked for each view's columns once, and not again for a
+        # view that has them all or within the minute for one that has not.
+        self.assertLessEqual(
+            len([s for s in backend.executed if s == uc_semantics.COLUMNS_READ]) - len(asked), 2
+        )
+
     def test_the_mcp_tools_search_and_read_an_entity_with_its_facts(self) -> None:
         tools = self.tools
         found: Any = asyncio.run(
@@ -1651,6 +1796,62 @@ TEXT_FUNCTIONS = {
     KIND_IP: "ip",
     KIND_TEXT: "text",
 }
+# Texts that are no figure in ASCII digits: not a number, an infinity, a digit
+# separator, the digits of two other scripts, and words.
+NO_FIGURES = (
+    "nan",
+    "NaN",
+    "inf",
+    "-inf",
+    "Infinity",
+    "-Infinity",
+    "1_000",
+    "\u0661\u0662\u0663",
+    "\uff11\uff12.50",
+    "about 40",
+)
+ASCII_FIGURES = ("1234.50", "1e3", " 1234.50 ")
+# Enterprise entity IDs as a column may hold them: as minted, in another case,
+# and padded. None is shown in part; the case does not change the pseudonym.
+MINTED = re.compile(r"ENT-[0-9a-f]{16}", re.IGNORECASE)
+ENTITY_ID = "ENT-0123456789abcdef"
+ENTITY_IDS_AS_TEXT = (
+    ENTITY_ID,
+    ENTITY_ID.upper(),
+    "Ent-0123456789ABCdef",
+    f" {ENTITY_ID} ",
+    f"{ENTITY_ID}\t",
+)
+# The views whose rows hold an enterprise entity ID in the staged estate, in a
+# column or inside an envelope. Written by hand.
+VIEWS_WITH_ENTITY_IDS = frozenset(
+    {
+        "vw_canonical_entity_current",
+        "vw_fact_entity_relationships_current",
+        "vw_fact_entity_finops_current",
+        "vw_fact_entity_exposures_current",
+        "vw_fact_app_active_placement_current",
+        "vw_fact_app_site_rotations_current",
+        "vw_app_site_rotation_compliance",
+        "vw_data_quality_exceptions",
+        "vw_data_quality_entity_scorecard",
+        "vw_ai_governance_current",
+        "vw_it_asset_lifecycle_current",
+        "vw_vr_exposure_current",
+        "v_evidence_site_rotations",
+        "v_evidence",
+    }
+)
+# The finding's summary as a masked reader is served it, and as every other
+# reader reads it: by the dataset's name and its entity ID.
+RESTRICTED_SUMMARY = (
+    "The externally hosted AI system reads RESTRICTED data of the entity in "
+    "subject_id and subject_name."
+)
+RESTRICTED_AS_WRITTEN = re.compile(
+    r"^The externally hosted AI system reads RESTRICTED data of Claims Data "
+    r"\((ENT-[0-9a-f]{16})\)$"
+)
 _MASKING_CALL = re.compile(rf"`\w+`\.`\w+`\.`{FUNCTION_PREFIX}(\w+)`\(`(\w+)`\)")
 _COST_FACTOR_CALL = re.compile(rf"`\w+`\.`\w+`\.`{FUNCTION_PREFIX}cost_factor`\(\)")
 _NUMERIC_TYPE = re.compile(r"^(tinyint|smallint|int|bigint|float|double|decimal(\(.*\))?)$")
@@ -1682,13 +1883,26 @@ class MaskedViewCases(PublishedCases):
         for statement in statements:
             cls.backend.execute(statement.replace(MASKING_SECRET, f"'{MASKING_KEY.hex()}'"))
 
-    def runnable(self, select: str, schema: str, view: str) -> Tuple[str, Dict[str, str]]:
-        """``select`` as this back end runs it, with its parameters."""
+    def runnable(
+        self, select: str, schema: str, view: str, values: Optional[Dict[str, str]] = None
+    ) -> Tuple[str, Dict[str, str]]:
+        """``select`` as this back end runs it, with its parameters, which are
+        added to ``values`` so that two statements can be run as one."""
         if self.backend.name == DATABRICKS:
             return select, {}
         names = [name for name, _ in self.backend.described(schema, view)]
         rows = self.backend.read_whole(schema, view)
-        values: Dict[str, str] = {}
+        return self.answered_in_python(select, names, rows, {} if values is None else values)
+
+    def answered_in_python(
+        self,
+        select: str,
+        names: Sequence[str],
+        rows: Sequence[Sequence[Optional[str]]],
+        values: Dict[str, str],
+    ) -> Tuple[str, Dict[str, str]]:
+        """``select`` with each call of a masking function replaced by what
+        the Python gives for each value of ``rows`` it is called with."""
 
         def answered(call: "re.Match[str]") -> str:
             function, column = self.functions[call.group(1)], call.group(2)
@@ -1728,14 +1942,10 @@ class MaskedViewCases(PublishedCases):
         statement, values = self.runnable(select, schema, view)
         return columns, self.backend.execute(statement, values)
 
-    def expected(
-        self, column: str, data_type: str, real: Optional[str], prepared: Optional[str]
-    ) -> Optional[str]:
-        """What the masked rows hold for ``real``, worked out in Python; a cost
-        is checked apart."""
+    def expected(self, column: str, data_type: str, real: Optional[str]) -> Optional[str]:
+        """What the masked rows hold for ``real`` of ``column``, worked out in
+        Python; a cost is checked apart."""
         kind = KNOWN.column_kind(column)
-        if prepared is not None:
-            return prepared
         if kind == KIND_PLAIN:
             return real
         if data_type != "string":
@@ -1745,12 +1955,15 @@ class MaskedViewCases(PublishedCases):
         single = kind[: -len(LIST_SUFFIX)] if kind.endswith(LIST_SUFFIX) else kind
         return self.functions[TEXT_FUNCTIONS.get(single, "name")](real)
 
+    def published_views(self) -> List[Tuple[str, str]]:
+        return [(self.backend.schemas.gold, view) for view in JOB_VIEWS] + [
+            (self.backend.read_model_schema, view) for view in READ_MODEL_VIEWS
+        ]
+
     def test_every_view_serves_each_sensitive_column_masked_and_the_rest_as_it_is(self) -> None:
         compared: Dict[Tuple[str, str], int] = {}
         masked_views = 0
-        views = [(self.backend.schemas.gold, view) for view in JOB_VIEWS] + [
-            (self.backend.read_model_schema, view) for view in READ_MODEL_VIEWS
-        ]
+        views = self.published_views()
         for schema, view in views:
             columns, rows = self.masked_beside_real(schema, view)
             names = [name for name, _ in columns]
@@ -1758,16 +1971,21 @@ class MaskedViewCases(PublishedCases):
             for row in rows:
                 real = row[len(columns) :]
                 for index, (column, data_type) in enumerate(columns):
+                    # A column the publisher prepared a form of is served that
+                    # form, masked as the prepared column's own kind says, and
+                    # nothing where none was prepared: never its own value.
                     prepared_name = f"{PREPARED_PREFIX}{column}"
-                    prepared = real[names.index(prepared_name)] if prepared_name in names else None
+                    served, at = column, index
+                    if prepared_name in names:
+                        served, at = prepared_name, names.index(prepared_name)
                     kind = KNOWN.column_kind(column)
                     scaled = kind == KIND_COST and _NUMERIC_TYPE.match(data_type)
                     with self.subTest(view=view, column=column, real=real[index]):
-                        if prepared is None and scaled:
+                        if served == column and scaled:
                             self.assert_cost(row[index], real[index])
                         else:
                             self.assertEqual(
-                                row[index], self.expected(column, data_type, real[index], prepared)
+                                row[index], self.expected(served, columns[at][1], real[at])
                             )
                     if kind != KIND_PLAIN and real[index]:
                         compared[(view, column)] = compared.get((view, column), 0) + 1
@@ -1782,6 +2000,263 @@ class MaskedViewCases(PublishedCases):
         # Every sensitive column of every published view is read masked beside a
         # value: the staged estate fills each one, and a new column's with it.
         self.assertEqual(unread, set())
+
+    def test_masked_views_join_on_the_entity_id_as_the_real_ones_do(self) -> None:
+        # The enterprise entity ID is replaced, whole, by the keyed pseudonym
+        # (ADR 0070): the same entity reads the same in every masked view, so
+        # a join on it matches the rows the real IDs match.
+        gold = self.backend.schemas.gold
+        entity = "enterprise_entity_id"
+        join = (
+            "SELECT count(*), count(DISTINCT a.`{left}`), count(DISTINCT b.`{right}`) "  # noqa: S608
+            "FROM {one} a JOIN {other} b ON a.`{left}` = b.`{right}`"
+        )
+        pairs = (
+            (
+                VIEW_ENTITY_CURRENT,
+                entity,
+                VIEW_RELATIONSHIPS_CURRENT,
+                "source_enterprise_entity_id",
+            ),
+            (
+                VIEW_ENTITY_CURRENT,
+                entity,
+                VIEW_RELATIONSHIPS_CURRENT,
+                "target_enterprise_entity_id",
+            ),
+            (VIEW_ENTITY_CURRENT, "current_enterprise_entity_id", VIEW_EXPOSURES_CURRENT, entity),
+            (VIEW_ENTITY_CURRENT, entity, VIEW_FINOPS_CURRENT, entity),
+            (VIEW_ENTITY_CURRENT, entity, VIEW_DQ_EXCEPTIONS, entity),
+            (
+                VIEW_RELATIONSHIPS_CURRENT,
+                "source_enterprise_entity_id",
+                VIEW_EXPOSURES_CURRENT,
+                entity,
+            ),
+        )
+        matched = 0
+        for one, left, other, right in pairs:
+            values: Dict[str, str] = {}
+            masked: List[str] = []
+            for view in (one, other):
+                body = f"SELECT * FROM {self.backend.relation(gold, view)}"  # noqa: S608
+                select = MASKING.masked_select(
+                    self.backend.catalog,
+                    self.backend.read_model_schema,
+                    body,
+                    self.backend.described(gold, view),
+                    KNOWN,
+                )
+                assert select is not None, view
+                masked.append(f"({self.runnable(select, gold, view, values)[0]})")
+            real = self.backend.execute(
+                join.format(
+                    left=left,
+                    right=right,
+                    one=self.backend.relation(gold, one),
+                    other=self.backend.relation(gold, other),
+                )
+            )
+            served = self.backend.execute(
+                join.format(left=left, right=right, one=masked[0], other=masked[1]), values
+            )
+            with self.subTest(left=f"{one}.{left}", right=f"{other}.{right}"):
+                self.assertEqual(served, real)
+            matched += int(real[0][0] or 0)
+        # The staged estate joins its entities to what is held under them.
+        self.assertGreater(matched, 10)
+
+    def test_a_cost_held_as_text_is_masked_as_the_engine_masks_what_is_no_figure(self) -> None:
+        # No function scales a figure held as text: the view shows it as a name
+        # (ADR 0061). The engine does the same with a text that is no figure in
+        # ASCII digits, so the two agree on NaN, an infinity, a digit separator
+        # and the digits of another script.
+        column, copy = "actual_cost", f"{REAL_COPY}0"
+        self.assertEqual(KNOWN.column_kind(column), KIND_COST)
+        held = (*NO_FIGURES, *ASCII_FIGURES)
+        given = {f"cost_{index}": figure for index, figure in enumerate(held)}
+        body = " UNION ALL ".join(
+            f"SELECT CAST(:{name} AS STRING) AS `{column}`, CAST(:{name} AS STRING) AS `{copy}`"
+            for name in given
+        )
+        known = replace(KNOWN, view_columns={**KNOWN.view_columns, copy: KIND_PLAIN})
+        select = MASKING.masked_select(
+            self.backend.catalog,
+            self.backend.read_model_schema,
+            body,
+            [(column, "string"), (copy, "string")],
+            known,
+        )
+        assert select is not None
+        self.assertIn(f"{FUNCTION_PREFIX}name`(`{column}`)", select)
+        statement, values = select, dict(given)
+        if self.backend.name != DATABRICKS:
+            statement, values = self.answered_in_python(
+                select, [column, copy], [[figure, figure] for figure in held], values
+            )
+        shown = {str(real): masked for masked, real in self.backend.execute(statement, values)}
+        self.assertEqual(sorted(shown), sorted(held))
+        for figure in held:
+            with self.subTest(figure=figure):
+                self.assertEqual(shown[figure], self.functions["name"](figure))
+        for figure in NO_FIGURES:
+            with self.subTest(figure=figure):
+                self.assertEqual(shown[figure], self.pseudonyms.value(KIND_COST, figure))
+        # A figure in ASCII digits the engine scales and the view names: the
+        # one difference, which no published view can show, as none holds a
+        # cost as text.
+        for figure in ASCII_FIGURES:
+            with self.subTest(figure=figure):
+                self.assertNotEqual(shown[figure], self.pseudonyms.value(KIND_COST, figure))
+        for schema, view in self.published_views():
+            for name, data_type in self.backend.described(schema, view):
+                if KNOWN.column_kind(name) == KIND_COST:
+                    with self.subTest(view=view, column=name):
+                        self.assertRegex(data_type, _NUMERIC_TYPE)
+
+    def masked_evidence(self) -> Tuple[List[str], List[List[Optional[str]]]]:
+        """The evidence as a masked publisher's view serves it outside the
+        group: the estate's own view is an unmasked publisher's, so this is the
+        masked one's query, over the same table, with the rules the estate's
+        masked publisher recorded."""
+        schema, table = self.backend.read_model_schema, read_surface.TABLE_EVIDENCE
+        body = read_model._view(  # pyright: ignore[reportPrivateUsage]
+            table, self.backend.relation(schema, table), masked=True, rules=self.estate.masked_rules
+        )
+        types = dict(self.backend.described(schema, table))
+        names = list(read_model_tables.served_columns(table, masked=True))
+        select = MASKING.masked_select(
+            self.backend.catalog, schema, body, [(name, types[name]) for name in names], KNOWN
+        )
+        assert select is not None
+        self.assertIn("`masked_content` AS `content`", select)
+        statement = select
+        values: Dict[str, str] = {}
+        if self.backend.name != DATABRICKS:
+            statement, values = self.answered_in_python(
+                select, names, self.backend.execute(body), values
+            )
+        return names, self.backend.execute(statement, values)
+
+    def test_no_cell_served_outside_the_group_holds_an_entity_id(self) -> None:
+        # By value, whatever the column is called or classified as: an ID a
+        # view answers under another column's name, or writes into a text or
+        # an envelope, is found here. Every view holds rows in this estate.
+        held: Set[str] = set()
+        for schema, view in self.published_views():
+            columns, rows = self.masked_beside_real(schema, view)
+            width = len(columns)
+            if view == read_surface.VIEW_EVIDENCE:
+                served = repr(self.masked_evidence()[1])
+                real = repr(self.backend.read_whole(schema, view))
+            elif rows:
+                served = repr([row[:width] for row in rows])
+                real = repr([row[width:] for row in rows])
+            else:
+                # No sensitive column: the view is served as it is.
+                served = real = repr(self.backend.read_whole(schema, view))
+                self.assertGreater(len(served), 2)
+            if MINTED.search(real):
+                held.add(view)
+            with self.subTest(view=view):
+                self.assertEqual(MINTED.findall(served), [])
+        self.assertEqual(held, VIEWS_WITH_ENTITY_IDS)
+
+    def test_an_entity_id_is_masked_by_the_view_as_the_engine_masks_it(self) -> None:
+        # On a warehouse this holds the SQL function to the engine's Python,
+        # byte for byte, for the shape no published row may leave in part.
+        column, copy = "enterprise_entity_id", f"{REAL_COPY}0"
+        self.assertEqual(KNOWN.column_kind(column), KIND_ID)
+        given = {f"id_{index}": value for index, value in enumerate(ENTITY_IDS_AS_TEXT)}
+        body = " UNION ALL ".join(
+            f"SELECT CAST(:{name} AS STRING) AS `{column}`, CAST(:{name} AS STRING) AS `{copy}`"
+            for name in given
+        )
+        known = replace(KNOWN, view_columns={**KNOWN.view_columns, copy: KIND_PLAIN})
+        select = MASKING.masked_select(
+            self.backend.catalog,
+            self.backend.read_model_schema,
+            body,
+            [(column, "string"), (copy, "string")],
+            known,
+        )
+        assert select is not None
+        self.assertIn(f"{FUNCTION_PREFIX}id`(`{column}`)", select)
+        statement, values = select, dict(given)
+        if self.backend.name != DATABRICKS:
+            statement, values = self.answered_in_python(
+                select, [column, copy], [[value, value] for value in ENTITY_IDS_AS_TEXT], values
+            )
+        shown = {str(real): masked for masked, real in self.backend.execute(statement, values)}
+        self.assertEqual(sorted(shown), sorted(ENTITY_IDS_AS_TEXT))
+        for value in ENTITY_IDS_AS_TEXT:
+            with self.subTest(value=value):
+                self.assertEqual(shown[value], self.pseudonyms.shown_identifier(value))
+                self.assertRegex(str(shown[value]), r"^masked-[0-9a-f]{12}$")
+        # One entity reads the same however its ID is cased.
+        self.assertEqual(shown[ENTITY_ID.upper()], shown[ENTITY_ID])
+        self.assertEqual(shown["Ent-0123456789ABCdef"], shown[ENTITY_ID])
+
+    def test_a_finding_and_an_envelope_are_served_with_no_entity_named_in_them(self) -> None:
+        gold, read = self.backend.schemas.gold, self.backend.read_model_schema
+        columns, rows = self.masked_beside_real(gold, VIEW_DQ_EXCEPTIONS)
+        names = [name for name, _ in columns]
+        code, summary = names.index("anomaly_code"), names.index("issue_summary")
+        subject, named = names.index("subject_id"), names.index("subject_name")
+        restricted = [row for row in rows if row[code] == "RESTRICTED_DATA_TO_EXTERNAL_AI"]
+        # The estate's pipeline raised it. Its summary names the dataset and
+        # its entity for a reader of the group, and a masked reader is served
+        # the sentence without them, beside their pseudonyms.
+        self.assertTrue(restricted)
+        for row in restricted:
+            masked, unmasked = row[: len(columns)], row[len(columns) :]
+            written = RESTRICTED_AS_WRITTEN.match(str(unmasked[summary]))
+            assert written is not None, unmasked[summary]
+            self.assertEqual((unmasked[subject], unmasked[named]), (written[1], "Claims Data"))
+            self.assertEqual(masked[summary], RESTRICTED_SUMMARY)
+            self.assertEqual(masked[subject], self.pseudonyms.shown_identifier(written[1]))
+            self.assertEqual(masked[named], self.pseudonyms.name("Claims Data"))
+            self.assertNotIn("Claims Data", repr(masked))
+            self.assertNotIn(written[1], repr(masked))
+        # Each envelope's masked form carries the rules it was made under, and
+        # the view serves that form: the rotation's with the ID's pseudonym.
+        self.assertRegex(self.estate.masked_rules, r"^[0-9a-f]{32}$")
+        names, served = self.masked_evidence()
+        content, masked_sha = names.index("content"), names.index("sha256")
+        real = {
+            str(row["evidence_id"]): str(row["content"])
+            for row in self.read(read_surface.VIEW_EVIDENCE, ("evidence_id", "content"))
+        }
+        self.assertEqual(len(served), EVIDENCE)
+        rotations = [
+            row for row in served if row[names.index("category")] == site_rotation.EVIDENCE_CATEGORY
+        ]
+        self.assertTrue(rotations)
+        for row in rotations:
+            envelope = json.loads(str(row[content]))
+            self.assertEqual(envelope["sha256"], row[masked_sha])
+            real_ids = MINTED.findall(real[str(row[names.index("evidence_id")])])
+            self.assertTrue(real_ids)
+            for minted in real_ids:
+                self.assertIn(self.pseudonyms.shown_identifier(minted), str(row[content]))
+        # Under any other rules the view serves no masked form at all.
+        other = read_model._view(  # pyright: ignore[reportPrivateUsage]
+            read_surface.TABLE_EVIDENCE,
+            self.backend.relation(read, read_surface.TABLE_EVIDENCE),
+            masked=True,
+            rules="0" * 32,
+        )
+        unserved = self.backend.execute(
+            f"SELECT count(*), count(masked_content), count(masked_sha256) FROM ({other})"  # noqa: S608
+        )
+        self.assertEqual([str(cell) for cell in unserved[0]], [str(EVIDENCE), "0", "0"])
+        stored = self.backend.execute(
+            "SELECT count(*), count(DISTINCT masked_rules), min(masked_rules) "  # noqa: S608
+            f"FROM {self.backend.relation(read, read_surface.TABLE_EVIDENCE)}"
+        )
+        self.assertEqual(
+            [str(cell) for cell in stored[0]], [str(EVIDENCE), "1", self.estate.masked_rules]
+        )
 
     def assert_cost(self, shown: Optional[str], real: Optional[str]) -> None:
         if real is None:

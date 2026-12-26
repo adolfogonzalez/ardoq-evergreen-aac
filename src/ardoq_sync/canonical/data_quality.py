@@ -654,6 +654,7 @@ class GoldDataQuality:
         self._stale_discovery_days = stale_discovery_days
         self._log = logging.getLogger(f"{__name__}.GoldDataQuality")
         self._audit = AuditLogger("GoldDataQuality")
+        self._evolved = False
 
     def tables(self) -> Tuple[Tuple[Relation, str, Semantics], ...]:
         """The tables the views read, each with the statement that creates it."""
@@ -667,10 +668,12 @@ class GoldDataQuality:
     def views(self) -> Tuple[Tuple[Relation, str, Semantics], ...]:
         return data_quality_views(self._catalog, self._schemas, self._stale_discovery_days)
 
-    def materialise(self) -> None:
-        """Rewrites the materialized dimension scores and exception findings. Raises
-        IntegrationError: a failed rewrite would leave stale rows unannounced."""
-        dimensions = Relation(self._catalog, self._schemas.gold, DQ_DIMENSIONS_TABLE)
+    def evolve(self) -> None:
+        """Adds the columns a table of an earlier release lacks. Task 5 calls it
+        before it refreshes the views, which select every column by name, and
+        the rewrite does when nothing has: once for this object."""
+        if self._evolved:
+            return
         evolve_table(
             self._client,
             self._catalog,
@@ -678,13 +681,6 @@ class GoldDataQuality:
             DQ_DIMENSIONS_TABLE,
             tuple(c for c in DIMENSION_TABLE_COLUMNS if c[0] != "source_system"),
         )
-        self._client.execute(
-            data_quality_dimensions_refresh(
-                self._catalog, self._schemas, self._stale_discovery_days
-            ),
-            {"table": dimensions.quoted},
-        )
-        table = Relation(self._catalog, self._schemas.gold, DQ_EXCEPTIONS_TABLE)
         evolve_table(
             self._client,
             self._catalog,
@@ -692,6 +688,20 @@ class GoldDataQuality:
             DQ_EXCEPTIONS_TABLE,
             tuple((name, "STRING") for name in EXCEPTION_COLUMNS),
         )
+        self._evolved = True
+
+    def materialise(self) -> None:
+        """Rewrites the materialized dimension scores and exception findings. Raises
+        IntegrationError: a failed rewrite would leave stale rows unannounced."""
+        dimensions = Relation(self._catalog, self._schemas.gold, DQ_DIMENSIONS_TABLE)
+        self.evolve()
+        self._client.execute(
+            data_quality_dimensions_refresh(
+                self._catalog, self._schemas, self._stale_discovery_days
+            ),
+            {"table": dimensions.quoted},
+        )
+        table = Relation(self._catalog, self._schemas.gold, DQ_EXCEPTIONS_TABLE)
         self._client.execute(
             data_quality_exceptions_refresh(
                 self._catalog, self._schemas, self._stale_discovery_days, self._rotation
