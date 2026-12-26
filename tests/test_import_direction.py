@@ -50,6 +50,7 @@ LAYERS: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
             "lucid_design_attributes",
             "oci_identity_attributes",
             "openshift_attributes",
+            "publish_target",
             "quality_bands",
             "read_surface",
             "servicenow_vocabulary",

@@ -37,6 +37,17 @@ from ardoq_sync.connectors.architecture_as_code import ArchitectureAsCodeConnect
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.masking.departed import EARLIER_STATE_KEY
 from ardoq_sync.masking.policy import MASKING_STATE_KEY
+from ardoq_sync.publish_target import (
+    API_PUBLISH_TARGET_SETTING,
+    PUBLISH_TARGET_SETTING,
+    OtherTargetStateError,
+    PublishingOffError,
+    adopted_state,
+    check_state,
+    publishing_off,
+    require_publishing,
+    written_to,
+)
 from ardoq_sync.setting_parsers import STATE_FILENAME, load_schedule_owner
 from ardoq_sync.settings_sources import EnvironmentSettings
 from ardoq_sync.store.databricks import DatabricksStore
@@ -78,12 +89,33 @@ def _load_config() -> EngineSettings:
     return settings
 
 
+def _load_publishing_config(what: str) -> EngineSettings:
+    """The settings of a command that works in Ardoq. A deployment that
+    publishes to no Ardoq environment refuses ``what`` here, before a client,
+    a store or a flag client is built (ADR 0072). The command then builds its
+    store with ``_publishing_store``."""
+    settings = _load_config()
+    require_publishing(settings, what)
+    return settings
+
+
 def _build_flags(settings: EngineSettings) -> FeatureFlagClient:
     return FeatureFlagClient(settings.get("LAUNCHDARKLY_SDK_KEY", required=True))
 
 
 def _new_store(settings: EngineSettings) -> DatabricksStore:
     return DatabricksStore(settings.dbfs_base_path, settings.state_file)
+
+
+def _publishing_store(settings: EngineSettings) -> DatabricksStore:
+    """The store of a command that works in Ardoq, once its sync state is
+    known to be the Ardoq target's: one written with no target records
+    nothing that was pushed, and is not this command's to read, add to or
+    reset (ADR 0072). Raises ``PublishingOffError`` for such a state, before
+    the command builds a client."""
+    store = _new_store(settings)
+    store.require_state_of(settings)
+    return store
 
 
 def run_once(
@@ -117,11 +149,11 @@ def run_ardoq_readiness(request_id: Optional[str]) -> int:
     """Checks every Ardoq environment against the use-case blueprint and signs the
     result (ADR 0031). Gaps are the result, not a failure: the exit code is a
     failure only when the check itself could not run."""
-    settings = _load_config()
+    settings = _load_publishing_config("The Ardoq readiness check")
     flags = _build_flags(settings)
     ardoq: Optional[ArdoqMultiClient] = None
     try:
-        store = _new_store(settings)
+        store = _publishing_store(settings)
         ardoq = ArdoqMultiClient(flags, settings=settings)
         result = auditor_for(flags, settings).run(environment_clients(ardoq), store, request_id)
         _publish_read_model(store, flags=flags, settings=settings)
@@ -209,8 +241,8 @@ def run_backup() -> int:
     highest-priority environment's backups are published for the API. Fails when any
     workspace of any environment was not backed up.
     """
-    settings = _load_config()
-    store = _new_store(settings)
+    settings = _load_publishing_config("A workspace backup")
+    store = _publishing_store(settings)
     flags = _build_flags(settings)
     try:
         managers = _backup_managers(store, flags, settings)
@@ -238,10 +270,14 @@ def run_scheduled() -> None:
     """One follow-the-sun cycle: back up every workspace, then sync every source.
 
     A failed backup is logged and does not stop the sync, as in ``--continuous``.
+    A deployment that publishes to no Ardoq environment has no workspace to back
+    up: the cycle says so and goes on to the sync (ADR 0072).
     """
     logger.info("Running follow-the-sun backup...")
     try:
         run_backup()
+    except PublishingOffError as e:
+        logger.info("No backup was made: %s", sanitize_for_log(str(e)))
     except Exception as e:
         logger.error("Backup failed: %s", sanitize_for_log(str(e)), exc_info=True)
     run_once()
@@ -258,7 +294,7 @@ def run_workspace_migration(
     """
     from ardoq_sync.migration import MigrationManager
 
-    settings = _load_config()
+    settings = _load_publishing_config(f"A workspace {action}")
     flags = _build_flags(settings)
     ardoq: Optional[ArdoqMultiClient] = None
     try:
@@ -268,8 +304,9 @@ def run_workspace_migration(
             sanitize_for_log(workspace_id, 128),
             request_id or "-",
         )
+        store = _publishing_store(settings)
         ardoq = ArdoqMultiClient(flags, settings=settings)
-        migration_mgr = MigrationManager(ardoq, _new_store(settings), settings=settings)
+        migration_mgr = MigrationManager(ardoq, store, settings=settings)
         if action == "archive":
             done = migration_mgr.archive_workspace(workspace_id)
         elif action == "delete":
@@ -289,8 +326,8 @@ def run_backup_workspace(workspace_id: str, kind: str) -> int:
     A lower environment without the workspace is skipped. Fails if the
     highest-priority environment's backup, or any other attempted one, failed.
     """
-    settings = _load_config()
-    store = _new_store(settings)
+    settings = _load_publishing_config("A workspace backup")
+    store = _publishing_store(settings)
     flags = _build_flags(settings)
     try:
         managers = _backup_managers(store, flags, settings)
@@ -339,6 +376,7 @@ def run_accept_orphans(workspace_id: str, source: str, confirm: str) -> int:
     it unless they return. ``confirm`` must equal the workspace ID."""
     from ardoq_sync.sync.aligner import accept_withheld_orphans
     from ardoq_sync.sync.lifecycle import accept_withheld_items
+    from ardoq_sync.sync.unpublished_trees import set_unreadable_copy_aside
 
     if confirm != workspace_id:
         logger.error("The accept_orphans confirmation does not match the workspace ID.")
@@ -351,7 +389,23 @@ def run_accept_orphans(workspace_id: str, source: str, confirm: str) -> int:
     settings = _load_config()
     store = _new_store(settings)
     state = store.load_state()
+    # What the other publishing target held back is not this one's to accept.
+    if not check_state(settings, state):
+        logger.error("The sync state holds nothing yet; nothing accepted.")
+        return EXIT_FAILURE
     now = utc_now()
+    if publishing_off(settings) and set_unreadable_copy_aside(state, store, workspace_id, source):
+        # The last Bronze copy of the tree could not be read (ADR 0072): the
+        # operator accepts that nothing says what it held, the copy is kept
+        # under another name, and the next read is the source's first.
+        store.save_state(state)
+        _audit.log("tree.last_copy.set_aside", workspace_id=workspace_id, source=source)
+        logger.warning(
+            "The last Bronze copy of %s could not be read and was set aside: its next "
+            "read is taken as its first.",
+            sanitize_for_log(source, 64),
+        )
+        return EXIT_OK
     accepted = accept_withheld_orphans(state, workspace_id, source, now)
     accepted_items = accept_withheld_items(state, workspace_id, source, now)
     if not accepted and not accepted_items:
@@ -438,11 +492,15 @@ def _verified_settings(settings: EngineSettings) -> List[Tuple[str, Optional[str
     """The settings ``--verify-secrets`` reports, under the names API Management
     holds them by: Entrio's pair, then the URL and token of each Ardoq
     environment. An environment read from ``ARDOQ_BASE_URL_<priority>`` is named
-    with its priority; the one built from the unnumbered pair is not."""
+    with its priority; the one built from the unnumbered pair is not. A
+    deployment that publishes to no Ardoq environment holds neither and is
+    asked for neither (ADR 0072)."""
     rows: List[Tuple[str, Optional[str]]] = [
         ("ENTRIO_API_KEY", settings.entrio_api_key),
         ("ENTRIO_BASE_URL", settings.entrio_base_url),
     ]
+    if publishing_off(settings):
+        return rows
     unnumbered = (settings.ardoq_base_url or "").rstrip("/")
     environments = settings.ardoq_environments
     for priority in sorted(environments):
@@ -472,6 +530,8 @@ def verify_secrets() -> int:
         return EXIT_FAILURE
 
     provider = settings.describe_provider()
+    # The API reads its own setting and must name the same target (ADR 0072).
+    print(f"Publish target: {settings.publish_target} ({API_PUBLISH_TARGET_SETTING} must agree)")
     print(f"Provider:       {provider['provider']}")
     print(f"APIM Service:   {provider['apim_service']}")
     print(f"Resource Group: {provider['resource_group']}\n")
@@ -497,11 +557,11 @@ def run_migration() -> None:
     """Runs the interactive workspace purge/delete wizard."""
     from ardoq_sync.migration import MigrationManager
 
-    settings = _load_config()
+    settings = _load_publishing_config("The workspace purge and delete wizard")
     flags = _build_flags(settings)
     ardoq: Optional[ArdoqMultiClient] = None
     try:
-        store = _new_store(settings)
+        store = _publishing_store(settings)
         ardoq = ArdoqMultiClient(flags, settings=settings)
         migration_mgr = MigrationManager(ardoq, store, settings=settings)
         migration_mgr.run_interactive_wizard()
@@ -540,11 +600,59 @@ def run_reset_masking_names(confirm: str) -> int:
         _audit.log("ardoq.masking.record_reset_cancelled")
         return EXIT_FAILURE
     settings = _load_config()
+    # The record is of the names pushed to a masked Ardoq environment: a
+    # deployment that publishes to none holds no such record (ADR 0072).
+    require_publishing(settings, "A reset of the record of the names of the masked trees")
     generation = _new_store(settings).reset_masking_names()
     _audit.log("ardoq.masking.record_reset", generation=generation, trigger="operator")
     logger.warning(
         "The record of the names of the masked trees was reset: the next masked run "
         "starts a new one (Runbook 34)."
+    )
+    return EXIT_OK
+
+
+def run_adopt_publish_target(confirm: str) -> int:
+    """Starts the sync state over for the publishing target the deployment is
+    now set to (ADR 0072, Runbook 36): every catalogue and every record of the
+    other target is removed, so the next run finds everything new, and for the
+    Ardoq target pushes everything. Only the record of the archives made is
+    kept. ``confirm`` must name the target ``PUBLISH_TARGET`` is set to, so the
+    setting is changed first and the operator says which way the move goes.
+
+    A state the other target wrote is started over, and so is one that
+    records nothing, whose catalogues may be what the other target left. A
+    state in which this target has recorded anything is left as it is, with
+    its catalogues: the command is no way to reset a deployment in use."""
+    settings = _load_config()
+    target = settings.publish_target
+    if confirm != target:
+        logger.error(
+            "The confirmation of --adopt-publish-target must be the target %s is set to (%s).",
+            PUBLISH_TARGET_SETTING,
+            target,
+        )
+        _audit.log("sync.publish_target.adoption_cancelled", publish_target=target)
+        return EXIT_FAILURE
+    store = _new_store(settings)
+    state = store.load_state()
+    try:
+        in_use = check_state(settings, state) and written_to(state)
+    except OtherTargetStateError:
+        in_use = False
+    if in_use:
+        logger.info(
+            "The sync state already belongs to the publishing target %s and holds its "
+            "records; nothing was changed.",
+            target,
+        )
+        return EXIT_OK
+    store.adopt_publish_target(adopted_state(target, store.kept_archives()))
+    _audit.log("sync.publish_target.adopted", publish_target=target, trigger="operator")
+    logger.warning(
+        "The sync state was started over for the publishing target %s: the next run "
+        "finds every item new (Runbook 36).",
+        target,
     )
     return EXIT_OK
 
@@ -555,7 +663,7 @@ def migrate_iriusrisk() -> int:
     when that is on."""
     from ardoq_sync.connectors.iriusrisk import LIBRARY_SOURCE_NAME, IriusRiskConnector
 
-    settings = _load_config()
+    settings = _load_publishing_config("The IriusRisk threat library migration")
     flags = _build_flags(settings)
     connector: Optional[IriusRiskConnector] = None
     ardoq: Optional[ArdoqMultiClient] = None
@@ -572,7 +680,7 @@ def migrate_iriusrisk() -> int:
             return EXIT_OK
 
         workspace_id = connector.get_ardoq_workspace_id()
-        store = _new_store(settings)
+        store = _publishing_store(settings)
         store.write_source_raw(f"{LIBRARY_SOURCE_NAME}_tree", nodes)
         _audit.log("iriusrisk.migrate.start", workspace_id=workspace_id, nodes=len(nodes))
         ardoq = ArdoqMultiClient(flags, settings=settings)
@@ -617,11 +725,11 @@ def archive_iriusrisk() -> int:
     """Archives every IriusRisk project before decommissioning."""
     from ardoq_sync.migration import MigrationManager
 
-    settings = _load_config()
+    settings = _load_publishing_config("The IriusRisk archive")
     flags = _build_flags(settings)
     ardoq: Optional[ArdoqMultiClient] = None
     try:
-        store = _new_store(settings)
+        store = _publishing_store(settings)
         ardoq = ArdoqMultiClient(flags, settings=settings)
         migration_mgr = MigrationManager(ardoq, store, settings=settings)
         path = migration_mgr.archive_iriusrisk()
@@ -644,9 +752,12 @@ def restore(
     ``environment`` is the priority of the Ardoq environment to restore, from its own
     backups; ``None`` means the highest priority. An unconfigured priority fails.
     """
-    settings = _load_config()
+    settings = _load_publishing_config("A workspace restore")
     flags = _build_flags(settings)
     try:
+        # Before a client is built: the state a restore resets must be this
+        # target's own (ADR 0072).
+        store = _publishing_store(settings)
         environments = ArdoqMultiClient(flags, settings=settings).environments()
         index = next(
             (
@@ -665,7 +776,6 @@ def restore(
             )
             return EXIT_FAILURE
         selected = environments[index]
-        store = _new_store(settings)
         manager = BackupManager(selected.client, store, None if index == 0 else selected.priority)
         restored = manager.restore_workspace(workspace_id, target_timestamp)
         if restored and index == 0:
@@ -796,6 +906,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             return verify_secrets()
         if args.reset_masking_names is not None:
             return run_reset_masking_names(args.reset_masking_names)
+        if args.adopt_publish_target is not None:
+            return run_adopt_publish_target(args.adopt_publish_target)
         if args.migrate:
             run_migration()
         elif args.migrate_iriusrisk:
@@ -842,6 +954,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     except KeyboardInterrupt:
         logger.info("Interrupted - shutting down.")
         return EXIT_FAILURE
+    except PublishingOffError as e:
+        logger.error("Run failed: %s", sanitize_for_log(str(e)), exc_info=True)
+        if request_id and operation in _DONE_IN_ARDOQ and not isinstance(e, OtherTargetStateError):
+            _api_disagrees(operation, request_id)
+        return EXIT_FAILURE
     except Exception as e:
         logger.error("Run failed: %s", sanitize_for_log(str(e)), exc_info=True)
         return EXIT_FAILURE
@@ -849,6 +966,33 @@ def main(argv: Optional[List[str]] = None) -> int:
         _restore_termination_handler(previous)
 
     return EXIT_OK
+
+
+# The operations the API refuses itself where it is told the deployment
+# publishes to no Ardoq environment.
+_DONE_IN_ARDOQ = frozenset(
+    {"purge", "delete", "archive", "backup", "restore", "iriusrisk_migrate", "ardoq_readiness"}
+)
+
+
+def _api_disagrees(operation: Optional[str], request_id: str) -> None:
+    """Says that the API and the sync name two publishing targets (ADR 0072).
+    The API refuses what is done in Ardoq itself where it is told the
+    deployment publishes to none; a request for it that reached the sync and
+    was refused here shows the API was not told."""
+    logger.error(
+        "The API asked for this (request %s) and the sync publishes to no Ardoq "
+        "environment: the two are set differently. Set %s to none for the API "
+        "(Terraform publish_target), or %s to ardoq for the sync (Runbook 36).",
+        sanitize_for_log(request_id, 64),
+        API_PUBLISH_TARGET_SETTING,
+        PUBLISH_TARGET_SETTING,
+    )
+    _audit.log(
+        "sync.publish_target.disagreement",
+        operation=operation or "",
+        request_id=sanitize_for_log(request_id, 64),
+    )
 
 
 def _on_termination(signum: int, frame: Optional[FrameType]) -> None:

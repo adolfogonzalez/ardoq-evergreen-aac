@@ -404,6 +404,14 @@ class TreeGaps:
         if self._save_ahead(connector.source_name, key, after):
             self._state.tree_copies[key] = after.saved()
             return True
+        if not self._state.publishes:
+            # Nothing is pushed where nothing is published (ADR 0072).
+            self._state.log.error(
+                "[%s] Not kept this run: the sync state could not be written to say "
+                "that its Bronze copy is not of this read.",
+                sanitize_for_log(connector.source_name, 64),
+            )
+            return False
         self._state.log.error(
             "[%s] Not pushed this run: its tree would reach Ardoq without its Bronze "
             "copy, and the sync state could not be written to say that copy is no "
@@ -438,8 +446,9 @@ class TreeGaps:
                 self._state.tree_copies_known.add(key)
         except Exception as e:
             self._state.log.error(
-                "[%s] The sync state could not be written before its tree is pushed: %s",
+                "[%s] The sync state could not be written before its tree is %s: %s",
                 sanitize_for_log(source, 64),
+                "pushed" if self._state.publishes else "kept",
                 sanitize_for_log(e),
             )
             return False
@@ -517,7 +526,9 @@ class TreeGaps:
     def _may_delete(self) -> bool:
         flags = self._state.flags
         return (
-            self._state.orphan_marks is not None
+            # Nothing is deleted where nothing is published (ADR 0072).
+            self._state.publishes
+            and self._state.orphan_marks is not None
             and flags.is_enabled(FF_FEATURE_MODEL_ALIGNER, default=True)
             and flags.is_enabled(FF_FEATURE_ALIGNER_ORPHAN_DELETION, default=True)
         )

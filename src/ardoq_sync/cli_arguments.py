@@ -100,6 +100,13 @@ def build_parser() -> argparse.ArgumentParser:
         f"(ADR 0061); CONFIRM must be {RESET_MASKING_NAMES_CONFIRMATION}.",
     )
     modes.add_argument(
+        "--adopt-publish-target",
+        default=None,
+        metavar="TARGET",
+        help="Start the sync state over after PUBLISH_TARGET was changed (ADR 0072); "
+        "TARGET must be the target the setting now names.",
+    )
+    modes.add_argument(
         "--operation",
         choices=OPERATIONS,
         help="Run one operation for the Databricks sync job: a scheduled cycle, or an "
@@ -190,6 +197,7 @@ def validate_operation_args(parser: argparse.ArgumentParser, args: argparse.Name
             # Given at all, even empty, it is the reset's mode: an empty
             # confirmation is refused there, never taken for a sync.
             args.reset_masking_names is not None,
+            args.adopt_publish_target is not None,
             operation,
         )
     )

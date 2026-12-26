@@ -26,6 +26,13 @@ from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.intel.enricher import ThreatIntelEnricher
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.publish_target import (
+    NOT_UPDATED,
+    TARGET_NONE,
+    PublishingOffError,
+    publishing_off,
+    refusal,
+)
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.sync.ardoq_readiness import audit_after_sync
 from ardoq_sync.sync.canonical_handoff import (
@@ -98,9 +105,6 @@ class SyncRunState:
     far. The manager owns it; ``SyncHandoffPublisher`` and ``TreeSyncRunner`` are
     given it, so each names what it reads and changes."""
 
-    # The Ardoq client is built last, once the connectors and publishers are.
-    ardoq: ArdoqMultiClient
-
     def __init__(
         self,
         flags: FeatureFlags,
@@ -113,6 +117,9 @@ class SyncRunState:
         self.flags = flags
         # The run's settings as the manager was handed them; None when it was not.
         self.configured = settings
+        # The Ardoq client, built last, once the connectors and publishers
+        # are; never built where nothing is published (ADR 0072).
+        self._ardoq: Optional[ArdoqMultiClient] = None
         # The manager's own logger and audit trail: its collaborators write to them.
         self.log = log
         self.audit = audit
@@ -218,6 +225,38 @@ class SyncRunState:
         """The run's settings, or the ones in force when the manager was handed none."""
         return self.configured if self.configured is not None else Config.current()
 
+    @property
+    def publishes(self) -> bool:
+        """Whether this run publishes to Ardoq. Where it does not (ADR 0072)
+        no Ardoq client exists: each step that would push, align, link or
+        check Ardoq asks here first and does none of it."""
+        return not publishing_off(self.settings)
+
+    @property
+    def ardoq(self) -> ArdoqMultiClient:
+        """The run's Ardoq client. Where nothing is published there is none,
+        and asking for it raises: a step that did not ask ``publishes`` first
+        fails where it stands, and can neither send a request nor record a
+        push that did not happen."""
+        if self._ardoq is not None:
+            return self._ardoq
+        if not self.publishes:
+            raise PublishingOffError(refusal("The Ardoq client"))
+        raise AttributeError("The Ardoq client is built once the connectors are.")
+
+    @ardoq.setter
+    def ardoq(self, client: ArdoqMultiClient) -> None:
+        self._ardoq = client
+
+    def said_of_ardoq(self, content: Dict[str, Any]) -> Dict[str, Any]:
+        """``content`` as a record of this run says it: unchanged where the run
+        publishes to Ardoq, and with the words that Ardoq was not updated
+        where it does not, so that no evidence or audit event of such a run
+        reads as one of a run that pushed."""
+        if self.publishes:
+            return content
+        return {**content, "publishTarget": TARGET_NONE, "ardoq": NOT_UPDATED}
+
     def record_read_failure(self, source: str, tree: bool = False) -> None:
         """``source`` could not be read this run; ``tree`` when it was its tree that
         could not. Under the lock: sources are read and their trees built on
@@ -285,7 +324,9 @@ class SyncHandoffPublisher:
             # One that pushed a tree with no application in it publishes that.
             if scorecards is not None:
                 self._state.read_model.publish_scorecards(self._state.run_id, *scorecards)
-        self._state.read_model.publish_environments(self._state.ardoq.environment_statuses())
+        if self._state.publishes:
+            # Where nothing is published no environment exists, and none is listed.
+            self._state.read_model.publish_environments(self._state.ardoq.environment_statuses())
         self._state.read_model.publish_evidence()
 
     def run_results(self, stale_items: Dict[str, Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -429,7 +470,10 @@ class SyncHandoffPublisher:
 
     def record_ardoq_readiness(self) -> None:
         """Checks the Ardoq environments against the use-case blueprint and signs
-        the result, when its flag is on (ADR 0031); a failure never fails the run."""
+        the result, when its flag is on (ADR 0031); a failure never fails the run.
+        Where nothing is published there is no environment to check (ADR 0072)."""
+        if not self._state.publishes:
+            return
         audit_after_sync(
             self._state.flags,
             self._state.settings,
@@ -440,11 +484,15 @@ class SyncHandoffPublisher:
         )
 
     def _sign(self, category: str, source: str, content: Dict[str, Any], what: str) -> None:
-        """Writes ``content`` as signed evidence; a failure never fails the run."""
+        """Writes ``content`` as signed evidence; a failure never fails the run.
+        Where nothing is published the evidence says so (ADR 0072)."""
         try:
             # Audited by the store as evidence.written.
             self._state.store.write_evidence(
-                category, source, content, signing_key=self._state.settings.hmac_salt_key
+                category,
+                source,
+                self._state.said_of_ardoq(content),
+                signing_key=self._state.settings.hmac_salt_key,
             )
         except Exception as e:
             self._state.log.error(

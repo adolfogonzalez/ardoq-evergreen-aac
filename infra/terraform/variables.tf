@@ -242,6 +242,17 @@ variable "job_poll_seconds" {
   default     = 15
 }
 
+variable "publish_target" {
+  description = "ARDOQ_API_PUBLISH_TARGET: where the deployment publishes its model (ADR 0072). \"ardoq\", the default, changes nothing. \"none\" is a deployment with no Ardoq environment: the API then refuses workspace backups, restores, purges, deletions and archives, the IriusRisk library migration and the Ardoq readiness result. Give it the value the sync's PUBLISH_TARGET named value holds; the bootstrap writes both from ardoq.publishTarget."
+  type        = string
+  default     = "ardoq"
+
+  validation {
+    condition     = contains(["ardoq", "none"], var.publish_target)
+    error_message = "publish_target must be \"ardoq\" or \"none\"."
+  }
+}
+
 variable "api_expose_mcp" {
   description = "ARDOQ_API_EXPOSE_MCP: serve the read-only MCP endpoint, POST /api/v1/mcp, and, with the canonical model on, let the API read the Gold views its tools query (ADR 0028). Off by default."
   type        = bool

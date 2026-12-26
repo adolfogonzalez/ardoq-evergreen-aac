@@ -13,6 +13,10 @@ it and 1 when one does not: an answered fact was lost, or a known gap has
 closed and its line still lists it. ``--expected`` prints the expected facts
 and runs nothing.
 
+``--publish-target none`` runs the same review for a deployment that publishes
+to no Ardoq environment (ADR 0072): the answers are the same, and the notice
+says that Ardoq was not updated in place of naming the stand-in.
+
 This is a test and a developer's tool. It is not a production path, and it
 proves nothing of Ardoq: the answers come from the curated data alone.
 """
@@ -34,6 +38,8 @@ from _review_answers import (
 )
 from _review_run import ReviewRun, run_review
 
+from ardoq_sync.publish_target import TARGET_ARDOQ, TARGETS
+
 
 def review(run: ReviewRun, expected: Optional[Expected] = None) -> Tuple[str, List[str]]:
     """The printed review of ``run`` and the points on which the data and the
@@ -43,7 +49,7 @@ def review(run: ReviewRun, expected: Optional[Expected] = None) -> Tuple[str, Li
     findings: List[Finding] = evaluate(held, curated)
     found = [f"The run did not finish {source}." for source in run.failed]
     found += application_problems(held, curated) + problems(findings)
-    return report(held, findings, found), found
+    return report(held, findings, found, run.notice), found
 
 
 def expected_facts(expected: Expected) -> str:
@@ -70,6 +76,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument(
         "--verbose", action="store_true", help="show the warnings the engine logs during the run"
     )
+    parser.add_argument(
+        "--publish-target",
+        choices=TARGETS,
+        default=TARGET_ARDOQ,
+        help="where the run publishes: the Ardoq stand-in, or nowhere (ADR 0072)",
+    )
     args = parser.parse_args(argv)
     if args.expected:
         sys.stdout.write(expected_facts(load_expected()))
@@ -78,7 +90,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     # the output here.
     logging.disable(logging.NOTSET if args.verbose else logging.CRITICAL)
     try:
-        text, found = review(run_review())
+        text, found = review(run_review(publish_target=args.publish_target))
     finally:
         logging.disable(logging.NOTSET)
     sys.stdout.write(text)

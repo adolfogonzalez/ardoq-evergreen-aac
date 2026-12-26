@@ -11,9 +11,16 @@ from ardoq_sync.api.core.idempotency import IdempotencyStore
 from ardoq_sync.api.core.jobs import JobStore, JobWorker
 from ardoq_sync.api.core.querying import CursorCodec
 from ardoq_sync.api.core.serving_switch import ServingSwitch
+from ardoq_sync.api.problems import ApiProblem
 from ardoq_sync.api.service.data import DataSource
 from ardoq_sync.api.service.workspaces import WorkspacePolicy
 from ardoq_sync.api.settings import ApiSettings
+from ardoq_sync.publish_target import (
+    API_PUBLISH_TARGET_SETTING,
+    PUBLISHING_OFF_CODE,
+    publishing_off,
+    refusal,
+)
 
 # Shorter than a client keeps its copy: a sync that just started shows on the
 # next poll but one at the latest.
@@ -59,3 +66,16 @@ def container_of(request: Request) -> ServiceContainer:
     if not isinstance(container, ServiceContainer):
         raise RuntimeError("Service container is not initialised.")
     return container
+
+
+def require_ardoq(container: ServiceContainer, what: str) -> None:
+    """409 ``ardoq-publishing-off`` where the deployment publishes to no Ardoq
+    environment (ADR 0072): ``what`` is done in Ardoq, so no job is created
+    for it and nothing is read for it."""
+    if publishing_off(container.settings):
+        raise ApiProblem(
+            409,
+            PUBLISHING_OFF_CODE,
+            "This deployment publishes to no Ardoq environment",
+            detail=refusal(what, API_PUBLISH_TARGET_SETTING),
+        )

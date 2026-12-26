@@ -137,7 +137,7 @@ class TreeThreats:
                 if partial
                 else THREAT_INTEL_EVIDENCE_CATEGORY,
                 source_name,
-                {"runId": self._state.run_id, **report.to_evidence()},
+                self._state.said_of_ardoq({"runId": self._state.run_id, **report.to_evidence()}),
                 signing_key=self._state.settings.hmac_salt_key,
             )
             return nodes + intel_nodes, not (partial or report.errors)

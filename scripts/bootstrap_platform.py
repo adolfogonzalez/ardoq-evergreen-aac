@@ -67,6 +67,7 @@ only what it uses.
 # pyright: reportPrivateUsage=false
 
 import argparse
+import dataclasses
 import os
 import sys
 import textwrap
@@ -97,6 +98,7 @@ from _bootstrap_artefacts import (
     verify_connectivity,
 )
 from _bootstrap_fields import (
+    REQUIRED_TO_PUBLISH,
     SECTIONS,
     Field,
     KeyPath,
@@ -106,8 +108,10 @@ from _bootstrap_schema import (
     FIELDS,
     PlatformParameters,
     _lookup,
+    is_environment_section,
     load_parameter_file,
     parse_json_object,
+    publishes_nowhere,
     read_bounded_file,
     validate_parameters,
 )
@@ -207,6 +211,10 @@ def run_wizard(input_fn: InputFn, out: TextIO, root: Path) -> Dict[str, Any]:
     )
     document: Dict[str, Any] = {"schemaVersion": PARAMETERS_SCHEMA_VERSION}
     for section in SECTIONS:
+        unpublished = publishes_nowhere(document)
+        if unpublished and is_environment_section(section):
+            # No Ardoq environment exists (ADR 0072): none is asked for.
+            continue
         out.write(f"\n[{section.title}]\n")
         if section.optional and not _ask_yes_no(f"Configure {section.title}?", input_fn, out):
             continue
@@ -214,6 +222,8 @@ def run_wizard(input_fn: InputFn, out: TextIO, root: Path) -> Dict[str, Any]:
             if item.kind == "fixed":
                 out.write(f"  {item.prompt}: {item.default} (fixed by the platform)\n")
                 continue
+            if unpublished and item.path in REQUIRED_TO_PUBLISH:
+                item = dataclasses.replace(item, required=False)
             value = _ask_field(item, input_fn, out, root)
             if value is not None:
                 _assign(document, item.path, value)
@@ -269,10 +279,13 @@ def report(
     row(f"Environment         {parameters.get(('environment',))}")
     row(
         "Ardoq environments  "
-        + ", ".join(
-            f"{n.upper()} (priority {p})"
-            for n, p in ENVIRONMENT_PRIORITIES.items()
-            if n in parameters.sections
+        + (
+            ", ".join(
+                f"{n.upper()} (priority {p})"
+                for n, p in ENVIRONMENT_PRIORITIES.items()
+                if n in parameters.sections
+            )
+            or "none: nothing is published to Ardoq (PUBLISH_TARGET none)"
         )
     )
     row(

@@ -7,6 +7,11 @@ from typing import Mapping, Optional, Tuple
 from urllib.parse import urlsplit
 
 from ardoq_sync.api.core.lakebase import LakebaseTarget
+from ardoq_sync.publish_target import (
+    API_PUBLISH_TARGET_SETTING,
+    TARGET_ARDOQ,
+    parse_publish_target,
+)
 from ardoq_sync.store.databricks_jobs import MAX_JOB_ID
 from ardoq_sync.store.sql_warehouse import (
     validate_schema_name,
@@ -170,6 +175,9 @@ class ApiSettings:
     # Reads come from the Lakebase copy when set; from the SQL warehouse when
     # None, which is the default (ADR 0057).
     lakebase: Optional[LakebaseServing] = None
+    # Where the deployment publishes its model: "ardoq", or "none" for one that
+    # has no Ardoq environment, which refuses what is done in Ardoq (ADR 0072).
+    publish_target: str = TARGET_ARDOQ
 
     @property
     def production(self) -> bool:
@@ -272,7 +280,12 @@ class ApiSettings:
                 "ARDOQ_API_DATABRICKS_HOST."
             )
 
+        publish_target = parse_publish_target(
+            source.get(API_PUBLISH_TARGET_SETTING), API_PUBLISH_TARGET_SETTING
+        )
+
         return cls(
+            publish_target=publish_target,
             jwt_issuer=source["ARDOQ_API_JWT_ISSUER"],
             jwt_audience=source["ARDOQ_API_JWT_AUDIENCE"],
             jwks_url=jwks_url,

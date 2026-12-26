@@ -123,7 +123,13 @@ class TreeCopy:
 
     def report(self) -> None:
         """Says, once every tree has had its turn, what was not read this run."""
-        report_unread(self._state.unread_kinds, self._causes, self._state.log, self._state.audit)
+        report_unread(
+            self._state.unread_kinds,
+            self._causes,
+            self._state.log,
+            self._state.audit,
+            self._state.publishes,
+        )
 
     def forget_unread(self) -> None:
         """Drops the unread kinds, and the record of the Bronze copy, of every

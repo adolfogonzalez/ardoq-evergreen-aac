@@ -114,14 +114,19 @@ def run_problem(
     failed: Collection[str],
     push_failures: Collection[str],
     targeted: bool,
+    publishes: bool = True,
 ) -> Optional[str]:
     """Why a run that finished must still report failure, or None.
 
     Ardoq refusing a push leaves the model behind its sources, so it always fails
     the run. A source failing does too when every source failed, or when the run
     was asked for named sources: there is nothing else it did. A scheduled run of
-    many sources that loses one still finishes, and names it.
+    many sources that loses one still finishes, and names it. Where the run
+    does not publish to Ardoq, a tree that could not be kept as read fails it
+    in the same way, and the message names no push.
     """
+    if push_failures and not publishes:
+        return f"Not kept as read: {', '.join(sorted(push_failures))}."
     if push_failures:
         return f"Not pushed to Ardoq: {', '.join(sorted(push_failures))}."
     if sources and set(sources) <= set(failed):

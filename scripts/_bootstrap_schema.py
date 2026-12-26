@@ -20,6 +20,8 @@ from typing import Any, Dict, List, Mapping, Tuple, TypeGuard
 from _bootstrap_fields import (
     _SOURCES,
     PLATFORM_FIELDS,
+    PUBLISH_TARGET_PATH,
+    REQUIRED_TO_PUBLISH,
     SECTIONS,
     WORKSPACES,
     Field,
@@ -33,6 +35,7 @@ from _bootstrap_validators import (
     ENVIRONMENT_PRIORITIES,
     MAX_PARAMETER_FILE_BYTES,
     PARAMETERS_SCHEMA_VERSION,
+    PUBLISH_TARGET_NONE,
     VOLUMES_PREFIX,
     ParameterError,
     _is_mapping,
@@ -140,7 +143,26 @@ def _reject_unknown_keys(document: Mapping[str, Any]) -> None:
     walk(document, ())
 
 
+_ENVIRONMENTS_PATH: KeyPath = ("ardoq", "environments")
+
+
+def publishes_nowhere(document: Mapping[str, Any]) -> bool:
+    """Whether ``document`` describes a deployment with no Ardoq environment
+    (ADR 0072): ``ardoq.publishTarget`` is ``none``, in any case."""
+    _, target = _lookup(document, PUBLISH_TARGET_PATH)
+    return isinstance(target, str) and target.strip().lower() == PUBLISH_TARGET_NONE
+
+
+def is_environment_section(section: Section) -> bool:
+    """Whether ``section`` describes an Ardoq environment or its workspaces."""
+    return section.path[: len(_ENVIRONMENTS_PATH)] == _ENVIRONMENTS_PATH
+
+
 def _section_present(document: Mapping[str, Any], section: Section) -> bool:
+    if is_environment_section(section) and publishes_nowhere(document):
+        # No environment exists, the production one included: none is asked
+        # for, and one that is given is refused (_unpublished_problems).
+        return False
     if not section.optional:
         return True
     present, value = _lookup(document, section.path)
@@ -167,13 +189,20 @@ def validate_parameters(document: Mapping[str, Any]) -> PlatformParameters:
     problems: List[str] = []
     values: Dict[KeyPath, Any] = {}
     active = tuple(s.key for s in SECTIONS if _section_present(document, s))
+    unpublished = publishes_nowhere(document)
+    if unpublished:
+        problems.extend(_unpublished_problems(document))
     for item in FIELDS:
         if item.section not in active:
             continue
         where = ".".join(item.path)
         present, raw = _lookup(document, item.path)
         if not present or raw is None:
-            if item.required and item.default is None:
+            if (
+                item.required
+                and item.default is None
+                and not (unpublished and item.path in REQUIRED_TO_PUBLISH)
+            ):
                 problems.append(f"{where} is required.")
             elif item.default is not None and item.kind != "fixed":
                 values[item.path] = item.default
@@ -188,6 +217,25 @@ def validate_parameters(document: Mapping[str, Any]) -> PlatformParameters:
     if problems:
         raise ParameterError("\n".join(f"- {problem}" for problem in problems))
     return parameters
+
+
+def _unpublished_problems(document: Mapping[str, Any]) -> List[str]:
+    """A deployment with no publishing target names no Ardoq environment: an
+    address or a token it gave would be held by nothing, and the target is
+    never a fallback for an environment that does not answer."""
+    _, environments = _lookup(document, _ENVIRONMENTS_PATH)
+    named: List[str] = (
+        sorted(str(key) for key in environments if key != COMMENT_KEY)
+        if _is_mapping(environments)
+        else []
+    )
+    if not named:
+        return []
+    return [
+        "ardoq.publishTarget is none, so no Ardoq environment exists: leave out "
+        "ardoq.environments (" + ", ".join(printable(name) for name in named) + "), or "
+        "set ardoq.publishTarget to ardoq."
+    ]
 
 
 def _lone_environment_problems(parameters: PlatformParameters) -> List[str]:

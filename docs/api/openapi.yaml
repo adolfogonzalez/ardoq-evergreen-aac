@@ -1160,7 +1160,9 @@ paths:
         check, whatever the filters. The API never calls Ardoq: the engine's
         `ardoq_readiness` operation, or a sync with
         `feature.ardoq_readiness_audit.enabled`, writes the evidence. Before any is
-        published, `data` is empty and `result` is null. `use_case` keeps the
+        published, `data` is empty and `result` is null. A deployment that
+        publishes to no Ardoq environment has no environment to check and
+        answers 409 `ardoq-publishing-off` (ADR 0072). `use_case` keeps the
         checks one use case of the catalogue needs (`UC-01` to `UC-26`; `UC-15`
         to `UC-26` are checked only while a product they need is
         switched on, ADR 0032, ADR 0033, ADR 0046, ADR 0047, ADR 0048, ADR 0049, ADR 0050, ADR 0052, ADR 0059, ADR 0060 and ADR 0065); another
@@ -1193,6 +1195,7 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '500': {$ref: '#/components/responses/InternalError'}
   /api/v1/iriusrisk-library-migrations:
@@ -1795,8 +1798,14 @@ components:
         `idempotency-request-in-progress` (a request with this key is still
         running; Retry-After), `sync-already-running`, `engine-busy`,
         `workspace-operation-in-progress` or `operation-in-progress`
-        (links.running_job when the running job is an API job), or
-        `job-not-cancellable`.
+        (links.running_job when the running job is an API job),
+        `job-not-cancellable`, or `ardoq-publishing-off`: the deployment
+        publishes to no Ardoq environment (ADR 0072), so a workspace backup,
+        restore, purge, deletion or archive, the IriusRisk library migration
+        and the Ardoq readiness result are refused, with no job created and
+        nothing read from or written to Ardoq. It is not a request to retry:
+        the answer stays the same until the deployment is given an Ardoq
+        environment.
       headers:
         Retry-After: {$ref: '#/components/headers/RetryAfter'}
       content:

@@ -42,6 +42,13 @@ from ardoq_sync.models import (
     DEFAULT_REF_TYPE_FLOWS_TO,
     DEFAULT_REF_TYPE_USES,
 )
+from ardoq_sync.publish_target import (
+    PUBLISH_TARGET_SETTING,
+    TARGET_ARDOQ,
+    TARGET_NONE,
+    parse_publish_target,
+    unpublished_workspace,
+)
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.setting_parsers import (
     CRIBL_LOG_LEVELS,
@@ -240,6 +247,9 @@ class EngineSettings:
     entrio_api_key: str = field(default="", repr=False)
     entrio_base_url: str = ""
 
+    # Where the model is published: Ardoq, or nowhere (ADR 0072). With no
+    # target no Ardoq address or token is read and no environment exists.
+    publish_target: str = TARGET_ARDOQ
     ardoq_base_url: str = ""
     ardoq_api_token: str = field(default="", repr=False)
     ardoq_org_label: Optional[str] = None
@@ -517,6 +527,10 @@ class EngineSettings:
             value = values[key.lower()]
             if value and not WORKSPACE_ID_PATTERN.fullmatch(value):
                 raise ConfigurationError(f"{key} must be 1-128 letters, digits, '-' or '_'.")
+            if not value and values["publish_target"] == TARGET_NONE:
+                # A source that needs a workspace only to push is still read:
+                # its setting reads as a name that is the address of nothing.
+                values[key.lower()] = unpublished_workspace(key)
         values["ardoq_workspace_routes"] = load_workspace_routes(
             s,
             {key: values[key.lower()] for key in WORKSPACE_ID_SETTINGS},
@@ -533,6 +547,12 @@ class EngineSettings:
         _refuse_shared_reference_types(values)
         cls._log.info("Engine settings loaded - all secrets read from APIM.")
         return cls(**values)
+
+    @property
+    def publishes_to_ardoq(self) -> bool:
+        """Whether this deployment publishes its model to Ardoq, which it does
+        unless its publishing target is none (ADR 0072)."""
+        return self.publish_target != TARGET_NONE
 
     @classmethod
     def load_log_forwarding(cls, source: Optional[SettingsSource] = None) -> "EngineSettings":
@@ -640,14 +660,10 @@ def _masking_public_domains(s: SettingsSource) -> Tuple[Tuple[str, ...], Optiona
         return (), str(error)
 
 
-def _core_settings(s: SecretsManager) -> Dict[str, Any]:
-    """Entrio, Ardoq and the storage path: what every run needs."""
-    values: Dict[str, Any] = {
-        "entrio_api_key": s.require_secret("ENTRIO_API_KEY"),
-        "entrio_base_url": validate_url(
-            s.require_secret("ENTRIO_BASE_URL"), "ENTRIO_BASE_URL", allow_query=False
-        ),
-    }
+def _ardoq_settings(s: SecretsManager) -> Dict[str, Any]:
+    """The Ardoq environments, the default workspace and the component type of
+    a deployment that publishes to Ardoq: each is needed to start."""
+    values: Dict[str, Any] = {}
     base_url = s.get_secret("ARDOQ_BASE_URL") or ""
     if base_url:
         base_url = validate_url(base_url, "ARDOQ_BASE_URL", allow_query=False)
@@ -671,6 +687,48 @@ def _core_settings(s: SecretsManager) -> Dict[str, Any]:
     values["ardoq_fallback_component_type_id"] = (
         s.get_secret("ARDOQ_FALLBACK_COMPONENT_TYPE_ID", default=component_type) or component_type
     )
+    return values
+
+
+def _unpublished_settings(s: SecretsManager) -> Dict[str, Any]:
+    """The same settings for a deployment that publishes nowhere (ADR 0072).
+    No Ardoq address, token or organisation label is read, so the process
+    holds none and no environment exists. The default workspace and the
+    component type may be absent; the batch settings are still held to their
+    bounds, so a value that would be refused later is refused now."""
+    component_type = s.get_secret("ARDOQ_COMPONENT_TYPE_ID") or ""
+    return {
+        "ardoq_environments": {},
+        "ardoq_batch_size": parse_bounded_int(
+            s.get_secret("ARDOQ_BATCH_SIZE"), 500, "ARDOQ_BATCH_SIZE", 10, 5000
+        ),
+        "ardoq_batch_delay_ms": parse_bounded_int(
+            s.get_secret("ARDOQ_BATCH_DELAY_MS"), 200, "ARDOQ_BATCH_DELAY_MS", 0, 10_000
+        ),
+        "ardoq_workspace_id": s.get_secret("ARDOQ_WORKSPACE_ID") or "",
+        "ardoq_component_type_id": component_type,
+        "ardoq_fallback_component_type_id": (
+            s.get_secret("ARDOQ_FALLBACK_COMPONENT_TYPE_ID", default=component_type)
+            or component_type
+        ),
+    }
+
+
+def _core_settings(s: SecretsManager) -> Dict[str, Any]:
+    """Entrio, Ardoq and the storage path: what every run needs."""
+    values: Dict[str, Any] = {
+        "entrio_api_key": s.require_secret("ENTRIO_API_KEY"),
+        "entrio_base_url": validate_url(
+            s.require_secret("ENTRIO_BASE_URL"), "ENTRIO_BASE_URL", allow_query=False
+        ),
+    }
+    # Read first: it decides what the rest of the start needs (ADR 0072).
+    target = parse_publish_target(s.get_secret(PUBLISH_TARGET_SETTING))
+    values["publish_target"] = target
+    if target == TARGET_NONE:
+        values.update(_unpublished_settings(s))
+    else:
+        values.update(_ardoq_settings(s))
     values["ardoq_reference_type_contains"] = parse_reference_type(
         s.get_secret("ARDOQ_REFERENCE_TYPE_CONTAINS"),
         DEFAULT_REF_TYPE_CONTAINS,

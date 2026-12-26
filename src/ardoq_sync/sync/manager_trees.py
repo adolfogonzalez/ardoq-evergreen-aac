@@ -51,6 +51,7 @@ from ardoq_sync.sync.tree_step import AddedFormerNames, Phase, TreeRun, run_step
 from ardoq_sync.sync.tree_steps import TREE_STEPS
 from ardoq_sync.sync.tree_threats import TreeThreats
 from ardoq_sync.sync.trees_so_far import RunSoFar
+from ardoq_sync.sync.unpublished_trees import UnpublishedTrees
 from ardoq_sync.sync.unread_kinds import (
     folds_case,
 )
@@ -92,6 +93,8 @@ class TreeSyncRunner:
         self.copy = TreeCopy(state, self._gaps, handoff, _now)
         # The threat rules a tree matches and the threat intelligence added to it.
         self.threats = TreeThreats(state)
+        # The deletion breaker of a tree where nothing is published (ADR 0072).
+        self._unpublished = UnpublishedTrees(state)
 
     def _save_names_ahead(self, key: str, record: Optional[Dict[str, Any]]) -> bool:
         """Writes one tree's record of the names of its push into the saved
@@ -108,12 +111,16 @@ class TreeSyncRunner:
 
     def push_model_trees(self) -> None:
         """Builds and pushes the hierarchical model tree for every capable connector."""
-        aligner = ModelAligner(
-            self._state.ardoq,
-            self._state.names_hidden,
-            self._state.pushed_names,
-            self._save_names_ahead,
-        )
+        # No aligner where nothing is published (ADR 0072): each tree is read,
+        # stamped, copied and staged as any other, and neither aligned nor pushed.
+        aligner: Optional[ModelAligner] = None
+        if self._state.publishes:
+            aligner = ModelAligner(
+                self._state.ardoq,
+                self._state.names_hidden,
+                self._state.pushed_names,
+                self._save_names_ahead,
+            )
         self._state.threat_matches = {}
         self._state.threat_unread = {}
         self._state.node_quality = {}
@@ -157,9 +164,12 @@ class TreeSyncRunner:
                 # A connector writes the reason, so it is a value from outside
                 # this module: made safe here, whatever the connector did.
                 self._state.log.warning(
-                    "[%s] Not built this run: %s; what Ardoq holds is kept.",
+                    "[%s] Not built this run: %s; what %s is kept.",
                     connector.source_name,
                     sanitize_for_log(reason, max_len=_REASON_MAX_LEN),
+                    "Ardoq holds"
+                    if self._state.publishes
+                    else "Bronze and the canonical model hold",
                 )
                 continue
             if connector.source_name in self.run.unread_ahead:
@@ -252,11 +262,13 @@ class TreeSyncRunner:
 
     def _push_tree(
         self,
-        aligner: ModelAligner,
+        aligner: Optional[ModelAligner],
         connector: SourceConnector,
         nodes: List[ResourceNode],
     ) -> None:
-        """Adds threat intelligence to one connector's tree and pushes it."""
+        """Adds threat intelligence to one connector's tree and pushes it.
+        Without an ``aligner`` nothing is published (ADR 0072): the tree is
+        kept as read and goes nowhere else."""
         source = connector.source_name
         ws_id = connector.get_ardoq_workspace_id()
         self.copy.note_causes(ws_id, connector)
@@ -276,7 +288,7 @@ class TreeSyncRunner:
                     self._state.withheld_this_run.add(source)
                 else:
                     self._whole_without_tree.add(source)
-                    if aligner_on(self._state.flags):
+                    if aligner is not None and aligner_on(self._state.flags):
                         align_tree(
                             self._state,
                             aligner,
@@ -297,6 +309,13 @@ class TreeSyncRunner:
             lost = {} if held_back else self.copy.note_unread(connector)
             if held_back:
                 self._state.withheld_this_run.add(source)
+            elif aligner is None:
+                # Nothing is published: whether the source holds nothing is said
+                # by the last Bronze copy of its tree, where Ardoq would say it.
+                # Not tripping the breaker does not say it: what the copy holds
+                # of a kind this run could not list is held still.
+                unread, _ = self._gaps.stated(connector)
+                absent = self._unpublished.empty_read_is_whole(connector, unread, utc_now())
             elif aligner_on(self._state.flags):
                 # Nothing to push: what the source left in Ardoq is now orphaned,
                 # save what is of a kind it could not list.
@@ -341,6 +360,8 @@ class TreeSyncRunner:
                 self.copy.forget_lost(source)
                 self.copy.keep_as_read(connector, [])
                 self._gaps.settle(ws_id, source, True)
+                if aligner is None:
+                    self._unpublished.copy_written(connector)
                 self.observe(connector, [])
                 self._whole_without_tree.add(source)
                 run_steps(TREE_STEPS, Phase.AFTER_PUSH, self.run, connector, [])
@@ -351,20 +372,26 @@ class TreeSyncRunner:
             self._state.withheld_this_run.add(source)
             self._state.log.warning(
                 "[%s] Returned no tree, and it could not be confirmed that it holds "
-                "nothing in Ardoq; Bronze, the canonical model and its links keep what "
+                "nothing %s; Bronze, the canonical model and its links keep what "
                 "they had.",
                 source,
+                "in Ardoq" if aligner is not None else "any more",
             )
             return
         run_steps(TREE_STEPS, Phase.BEFORE_COPY, self.run, connector, nodes)
+        if aligner is None and not held_back:
+            # The aligner's breaker, where there is no Ardoq to count in.
+            unread, _ = self._gaps.stated(connector)
+            held_back = self._unpublished.holds_back(connector, nodes, unread, utc_now())
         if held_back:
             # More of the catalogue went missing than the breaker allows, so this read
             # may be partial: Bronze and the canonical model keep the last whole one.
             self._state.withheld_this_run.add(source)
             self._state.log.warning(
-                "[%s] The deletion breaker tripped; its tree is pushed, but Bronze, the "
+                "[%s] The deletion breaker tripped; its tree is %s, but Bronze, the "
                 "canonical model and its links keep what they had.",
                 source,
+                self._fate(aligner),
             )
         elif not self.copy.keep_as_read(connector, nodes):
             # A kind that was not read, and of which neither the last read nor
@@ -374,24 +401,28 @@ class TreeSyncRunner:
             if self._gaps.holds_every_type(source):
                 self._state.log.warning(
                     "[%s] The read held something of no type, and the last Bronze copy "
-                    "cannot be used for what it lacks; its tree is pushed, but Bronze, the "
+                    "cannot be used for what it lacks; its tree is %s, but Bronze, the "
                     "canonical model and its links keep what they had until a read names "
                     "a type for everything.",
                     source,
+                    self._fate(aligner),
                 )
             else:
                 self._state.log.warning(
                     "[%s] %d kind(s) could not be listed and nothing kept of them can be "
-                    "used; its tree is pushed, but Bronze, the canonical model and its "
+                    "used; its tree is %s, but Bronze, the canonical model and its "
                     "links keep what they had until the listing returns.",
                     source,
                     self.copy.kinds_held_back(source),
+                    self._fate(aligner),
                 )
         if source in self._state.withheld_this_run and not self._gaps.before_push_without_copy(
             connector, nodes
         ):
             self._state.record_push_failure([source], tree=True)
             return
+        if aligner is None and source not in self._state.withheld_this_run:
+            self._unpublished.copy_written(connector)
         self._handoff.record_policy_evidence(connector)
         # After the Bronze copy, so Bronze and the canonical model keep what was read.
         enrich_resource_nodes(nodes)
@@ -429,7 +460,12 @@ class TreeSyncRunner:
         # Ardoq, and counts as a tree pushed without its copy.
         pushed = False
         try:
-            if aligner_on(self._state.flags):
+            if aligner is None:
+                # Nothing is published and nothing is sent: the tree stands as
+                # this run read it, and what follows keeps it as it keeps a tree
+                # that was pushed. No name, mark or time of a push is recorded.
+                self.copy.record_unread(ws_id, source, {}, folds_case(connector))
+            elif aligner_on(self._state.flags):
                 # The aligner reports drift, pushes the tree and removes its orphans.
                 owns_intel = intel_complete and self.is_only_tree_source(connector, ws_id)
                 # A cloud's findings read whole this run replace those in Ardoq
@@ -480,17 +516,19 @@ class TreeSyncRunner:
                 pushed = True
                 self.copy.record_unread(ws_id, source, {}, folds_case(connector))
         finally:
-            self._gaps.settle(ws_id, source, pushed)
-        if not pushed:
+            # With no target the tree stands once it was kept: nothing was to be pushed.
+            stands = pushed or aligner is None
+            self._gaps.settle(ws_id, source, stands)
+        if not stands:
             # The aligner logged why; the tree is not in Ardoq, so the run fails.
             self._state.record_push_failure([source], tree=True)
-        if pushed:
+        if stands:
             self._state.node_quality[source] = score_nodes(source, nodes)
         # Links are reconciled against what Ardoq holds, so matches and runtime
         # resources count only once the components they name have been pushed, and
         # never for a source a breaker held back: a link to a component this read
         # lacks would be removed on the word of a read that may be partial.
-        if not pushed or source in self._state.withheld_this_run:
+        if not stands or source in self._state.withheld_this_run:
             return
         # The tree is in Ardoq and was not held back: a reference of a type the
         # source owns that it no longer states between two of its components goes.
@@ -515,6 +553,12 @@ class TreeSyncRunner:
         if declared is not None:
             self._state.runtime_bindings = list(declared.last_runtime_links)
 
+    @staticmethod
+    def _fate(aligner: Optional[ModelAligner]) -> str:
+        """What becomes of a tree the run holds back from Bronze: it is pushed
+        all the same, or, where nothing is published, only read."""
+        return "pushed" if aligner is not None else "read"
+
     def is_only_tree_source(self, connector: SourceConnector, workspace_id: str) -> bool:
         """True when no other connector, in this run or left out of it, pushes a tree
         to ``workspace_id``. Threat-intelligence components do not say which tree they
@@ -527,5 +571,9 @@ class TreeSyncRunner:
         )
 
     def reconcile_links(self) -> None:
-        """Joins the pushed trees: every kind of link, in the order ``LINK_STEPS`` lists them."""
+        """Joins the pushed trees: every kind of link, in the order ``LINK_STEPS`` lists them.
+        The links are references in Ardoq, so a run that publishes nowhere
+        makes none (ADR 0072)."""
+        if not self._state.publishes:
+            return
         reconcile_links(LINK_STEPS, self.run)

@@ -4,9 +4,12 @@ kind a source may be refused, and the files an operator takes away.
 ``DatabricksStore`` holds one ``RawFiles``.
 """
 
+import contextlib
 import json
 import os
 import re
+import shutil
+from datetime import datetime, timezone
 from typing import Any, List, Optional
 
 from ardoq_sync.store.volume_files import TooLarge, write_json_array
@@ -14,6 +17,40 @@ from ardoq_sync.store.volume_folder import VolumeFolder, safe_name
 from ardoq_sync.utils.exceptions import IntegrationError
 from ardoq_sync.utils.json_types import is_json_array
 from ardoq_sync.utils.security import redact_sensitive_fields, sanitize_for_log
+
+# How many files one source may have set aside in one second before the
+# store gives up rather than look for a free name without end.
+_SET_ASIDE_NAMES = 1000
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _copied_to_a_new_file(path: str, stem: str) -> str:
+    """Copies ``path`` to the first of ``<stem>.json``, ``<stem>-2.json``, ...
+    that does not exist, and returns that name. The file is created
+    exclusively, so one that is there is never written over, by this process
+    or by another that sets the same copy aside in the same second. A copy
+    that fails part way leaves no file behind."""
+    for number in range(1, _SET_ASIDE_NAMES + 1):
+        aside = f"{stem}.json" if number == 1 else f"{stem}-{number}.json"
+        try:
+            target = open(aside, "xb")  # noqa: SIM115 - closed below, on every path
+        except FileExistsError:
+            continue
+        try:
+            with target, open(path, "rb") as source:
+                shutil.copyfileobj(source, target)
+                target.flush()
+                os.fsync(target.fileno())
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.unlink(aside)
+            raise
+        return aside
+    raise FileExistsError(f"no free name left for {os.path.basename(stem)}")
+
 
 # Raw Bronze tree inventories read whole by drift and diagram generation (256 MiB).
 MAX_RAW_SOURCE_BYTES: int = 256 * 1024 * 1024
@@ -75,6 +112,34 @@ class RawFiles:
         except (OSError, ValueError) as e:
             raise IntegrationError(f"Storage Error: {sanitize_for_log(e)}") from e
         return list(held) if is_json_array(held) else None
+
+    def _raw_path(self, source_name: str) -> str:
+        return self._folder.resolve(
+            os.path.join(self._folder.base_path, f"{safe_name(source_name)}_raw.json")
+        )
+
+    def holds_source_raw(self, source_name: str) -> bool:
+        """Whether a Bronze copy is held for ``source_name``, whatever is in
+        it: ``read_source_raw`` answers None both for no copy and for one that
+        is not a list of records."""
+        return os.path.isfile(self._raw_path(source_name))
+
+    def set_source_raw_aside(self, source_name: str) -> Optional[str]:
+        """Keeps the Bronze copy of ``source_name`` under another name, so that
+        no copy is held for it any more, and returns that name; None where
+        there was no copy. For a copy that cannot be read: nothing of it is
+        lost, and the next copy written is the source's first."""
+        path = self._raw_path(source_name)
+        if not os.path.isfile(path):
+            return None
+        stamp = _utc_now().strftime("%Y%m%dT%H%M%SZ")
+        stem = f"{path[: -len('.json')]}.set-aside-{stamp}"
+        try:
+            aside = _copied_to_a_new_file(path, stem)
+            os.unlink(path)
+        except OSError as e:
+            raise IntegrationError(f"Storage Error: {sanitize_for_log(e)}") from e
+        return os.path.basename(aside)
 
     def carried_kind_path(self, name: str) -> str:
         return os.path.join(self._folder.base_path, CARRIED_KINDS_DIR, f"{safe_name(name)}.json")

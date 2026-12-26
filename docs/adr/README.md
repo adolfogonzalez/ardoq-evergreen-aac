@@ -77,6 +77,7 @@ decision supersedes an earlier one rather than editing it.
 | [0069](0069-rename-in-place-when-a-namesake-comes-or-goes.md) | Rename a component in place when a node of the same name comes or goes, from a record of what the last push named each node, and cut the digest that tells two apart between words | Accepted |
 | [0070](0070-mask-the-enterprise-entity-id-in-dev-and-qa.md) | Mask the enterprise entity ID in DEV and QA with a keyed pseudonym, and leave the real IDs as they are | Accepted |
 | [0071](0071-ask-the-curated-data-the-review-questions-offline.md) | Ask the curated data the four review questions, offline, and list what it cannot answer | Accepted |
+| [0072](0072-publish-to-no-ardoq-environment.md) | Let a deployment publish to no Ardoq environment | Accepted |
 
 New records copy the structure of 0001 and take the next number. A correction
 that does not change a decision is added as a dated note at the end of the

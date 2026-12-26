@@ -54,6 +54,7 @@ from ardoq_sync.mcp.gold_queries import (
     page,
 )
 from ardoq_sync.mcp.protocol import Caller, Tool, ToolError
+from ardoq_sync.publish_target import API_PUBLISH_TARGET_SETTING, refusal
 from ardoq_sync.read_surface import DRIFT_CATEGORY
 
 # One bound for every tool, the local model's included.
@@ -304,6 +305,8 @@ class ToolData:
     architecture_path: Optional[str] = None
     today: Callable[[], date] = date.today
     finding_rows: findings.EnvelopeRows = field(default_factory=findings.EnvelopeRows)
+    # True where the deployment publishes to no Ardoq environment (ADR 0072).
+    publishing_off: bool = False
 
     def _data(self) -> DataSource:
         if self.data is None:
@@ -498,6 +501,8 @@ class ToolData:
     async def get_ardoq_use_case_readiness(
         self, arguments: UseCaseReadiness, caller: Caller
     ) -> object:
+        if self.publishing_off:
+            raise ToolError(refusal("An Ardoq readiness result", API_PUBLISH_TARGET_SETTING))
         return await ardoq_readiness.readiness(
             self._data(), arguments.use_case, arguments.environment, arguments.limit
         )

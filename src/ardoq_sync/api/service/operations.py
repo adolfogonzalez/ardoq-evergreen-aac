@@ -23,7 +23,12 @@ from ardoq_sync.api.gateway.principal import Principal
 from ardoq_sync.api.problems import ApiProblem
 from ardoq_sync.api.service import source_catalog
 from ardoq_sync.api.service.authorization import AdminPrincipal, OperatePrincipal
-from ardoq_sync.api.service.container import ServiceContainer, SyncEngine, container_of
+from ardoq_sync.api.service.container import (
+    ServiceContainer,
+    SyncEngine,
+    container_of,
+    require_ardoq,
+)
 from ardoq_sync.api.service.handlers import (
     JOB_INTEL_ENRICHMENT,
     JOB_IRIUSRISK_MIGRATION,
@@ -378,7 +383,9 @@ async def create_workspace_purge(
     principal: AdminPrincipal,
     workspace_id: str = WORKSPACE_ID,
 ) -> JSONResponse:
-    container_of(request).workspaces.require(workspace_id, destructive=True)
+    container = container_of(request)
+    require_ardoq(container, "A workspace purge")
+    container.workspaces.require(workspace_id, destructive=True)
     _require_confirmation(workspace_id, body.confirm)
     return await _workspace_job(
         request,
@@ -403,7 +410,9 @@ async def create_workspace_deletion(
     principal: AdminPrincipal,
     workspace_id: str = WORKSPACE_ID,
 ) -> JSONResponse:
-    container_of(request).workspaces.require(workspace_id, destructive=True)
+    container = container_of(request)
+    require_ardoq(container, "A workspace deletion")
+    container.workspaces.require(workspace_id, destructive=True)
     _require_confirmation(workspace_id, body.confirm)
     return await _workspace_job(
         request,
@@ -428,7 +437,9 @@ async def create_restore(
     principal: AdminPrincipal,
     workspace_id: str = WORKSPACE_ID,
 ) -> JSONResponse:
-    container_of(request).workspaces.require(workspace_id, destructive=True)
+    container = container_of(request)
+    require_ardoq(container, "A workspace restore")
+    container.workspaces.require(workspace_id, destructive=True)
     _require_confirmation(workspace_id, body.confirm)
     return await _workspace_job(
         request,
@@ -453,7 +464,9 @@ async def create_backup(
     principal: OperatePrincipal,
     workspace_id: str = WORKSPACE_ID,
 ) -> JSONResponse:
-    container_of(request).workspaces.require(workspace_id)
+    container = container_of(request)
+    require_ardoq(container, "A workspace backup")
+    container.workspaces.require(workspace_id)
     return await _workspace_job(
         request,
         principal,
@@ -477,7 +490,9 @@ async def create_archive(
     principal: OperatePrincipal,
     workspace_id: str = WORKSPACE_ID,
 ) -> JSONResponse:
-    container_of(request).workspaces.require(workspace_id)
+    container = container_of(request)
+    require_ardoq(container, "A workspace archive")
+    container.workspaces.require(workspace_id)
     return await _workspace_job(
         request,
         principal,
@@ -501,6 +516,7 @@ async def create_iriusrisk_library_migration(
     principal: AdminPrincipal,
 ) -> JSONResponse:
     container = container_of(request)
+    require_ardoq(container, "The IriusRisk threat library migration")
     await _refuse_if_engine_busy(container, "engine-busy")
     job = await _create(
         request,

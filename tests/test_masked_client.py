@@ -1074,6 +1074,7 @@ class TestStates(ThreeEnvironments):
                     flags=FakeFlags(),
                     settings=Config.current(),
                     run_id="run-1",
+                    publishes=True,
                 ),
                 _shared_warehouse=lambda: self.fail("no warehouse is asked for"),
             )

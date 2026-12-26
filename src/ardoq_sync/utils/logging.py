@@ -1,10 +1,11 @@
 import atexit
+import contextlib
 import json
 import logging
 import sys
 import threading
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional, TextIO, Tuple
+from typing import Any, Dict, Generator, Mapping, Optional, TextIO, Tuple
 
 from ardoq_sync.utils.security import sanitize_for_log
 
@@ -100,9 +101,34 @@ class AuditLogger:
     """Lightweight structured audit logger for security-relevant events."""
 
     _log = logging.getLogger(AUDIT_LOG_NAME)
+    # What every audit record of the process carries for as long as it is
+    # bound (``bound``), whichever logger writes it. Empty unless bound, and
+    # a record is then what it always was.
+    _bound: Mapping[str, str] = {}
 
     def __init__(self, source: str) -> None:
         self._source = sanitize_for_log(source, 64)
+
+    @classmethod
+    @contextlib.contextmanager
+    def bound(cls, **context: Any) -> Generator[None, None, None]:
+        """Has every audit record written inside the block, by any audit
+        logger and on any thread, carry ``context``: what is true of the whole
+        of a run and must not depend on each event remembering to say it. A
+        record's own value for a key wins. What was bound before is put back
+        when the block ends, however it ends."""
+        before = AuditLogger._bound
+        AuditLogger._bound = {
+            **before,
+            **{
+                sanitize_for_log(str(k), 32): sanitize_for_log(str(v), 200)
+                for k, v in context.items()
+            },
+        }
+        try:
+            yield
+        finally:
+            AuditLogger._bound = before
 
     def log(self, event: str, **context: Any) -> None:
         record: Dict[str, Any] = {
@@ -110,6 +136,7 @@ class AuditLogger:
             "event": sanitize_for_log(event, 64),
             "source": self._source,
         }
+        record.update(AuditLogger._bound)
         for k, v in context.items():
             record[sanitize_for_log(str(k), 32)] = sanitize_for_log(str(v), 200)
         self._log.info(json.dumps(record, ensure_ascii=True), extra={AUDIT_RECORD_ATTR: record})

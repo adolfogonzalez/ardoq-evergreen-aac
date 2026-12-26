@@ -20,6 +20,8 @@
     "keyVaultIdentityClientId": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
   },
   "ardoq": {
+    "$comment": "publishTarget is where the deployment publishes its model: ardoq, the default, or none for a deployment that has no Ardoq environment (ADR 0072). With none, leave out environments (no address and no token is held), and workspaces.default and componentTypeId are optional: the sync reads, stages and curates, and says in what it writes that Ardoq was not updated. It becomes PUBLISH_TARGET for the sync and ARDOQ_API_PUBLISH_TARGET for the API.",
+    "publishTarget": "ardoq",
     "environments": {
       "$comment": "Priority 4 (production) is mandatory and authoritative: its failure aborts a run. uat (3), qa (2) and development (1) are optional mirrors, retried three times and reported as drift if they still fail. Each becomes ARDOQ_BASE_URL_<priority>, ARDOQ_ORG_LABEL_<priority> and ARDOQ_API_TOKEN_<priority>. An environment that is its own Ardoq organisation has its own workspace IDs: its optional workspaces object gives, per key of ardoq.workspaces, the ID it knows that workspace by, and each becomes <named value>_<priority> (for example ARDOQ_WORKSPACE_ID_3). A key left out uses the ID in ardoq.workspaces.",
       "production": {

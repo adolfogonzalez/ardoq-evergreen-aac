@@ -130,6 +130,8 @@ class Config(metaclass=_SettingsFacade):
     ENTRIO_API_KEY: str
     ENTRIO_BASE_URL: str
 
+    PUBLISH_TARGET: str
+
     ARDOQ_BASE_URL: str
     ARDOQ_API_TOKEN: str
     ARDOQ_ORG_LABEL: Optional[str]

@@ -14,6 +14,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Collection, Dict, Iterator, Mapping, Optional, Sequence, Tuple
 
+from ardoq_sync.publish_target import STATE_KEY as PUBLISH_TARGET_STATE_KEY
 from ardoq_sync.store.volume_folder import VolumeFolder
 from ardoq_sync.utils.exceptions import IntegrationError, SecurityError
 from ardoq_sync.utils.json_types import is_json_object
@@ -530,7 +531,8 @@ class StateFile:
 
     def kept_by_a_reset(self) -> Dict[str, Any]:
         """What a reset of the whole state keeps of it: stale items, deletes,
-        orphan marks and archive records. A state that cannot be read keeps
+        orphan marks and archive records, and the mark of the publishing
+        target that wrote it. A state that cannot be read keeps
         nothing but the count of the record of the names of the masked trees."""
         try:
             state = self.load_state()
@@ -538,7 +540,13 @@ class StateFile:
             # A damaged file is what a reset is for; its copy is kept beside it.
             state = {}
             self._keep_names_marker()
-        return {key: state[key] for key in _RESET_KEEPS if isinstance(state.get(key), dict)}
+        kept = {key: state[key] for key in _RESET_KEEPS if isinstance(state.get(key), dict)}
+        if PUBLISH_TARGET_STATE_KEY in state:
+            # Which publishing target wrote the state (ADR 0072): a reset
+            # empties what a state records and never whose it is, or the
+            # other target would go on from what is left of it.
+            kept[PUBLISH_TARGET_STATE_KEY] = state[PUBLISH_TARGET_STATE_KEY]
+        return kept
 
     def save_reset(self, kept: Dict[str, Any]) -> None:
         """Saves ``kept`` as the whole state, once the catalogues are reduced."""

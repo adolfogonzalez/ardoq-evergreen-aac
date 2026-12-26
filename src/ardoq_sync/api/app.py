@@ -69,6 +69,12 @@ from ardoq_sync.api.settings import ApiSettings
 from ardoq_sync.mcp import http_transport as mcp_http
 from ardoq_sync.mcp.gold_queries import GoldViews
 from ardoq_sync.mcp.server import build_server
+from ardoq_sync.publish_target import (
+    API_PUBLISH_TARGET_SETTING,
+    PUBLISH_TARGET_SETTING,
+    PUBLISHING_OFF_CODE,
+    publishing_off,
+)
 from ardoq_sync.utils.exceptions import ConfigurationError
 
 logger = logging.getLogger(__name__)
@@ -265,6 +271,16 @@ def create_app(
             "Development mode: jobs use stand-in handlers and reads use seeded data. "
             "Set ARDOQ_API_DATABRICKS_HOST and the production settings for real runs."
         )
+    if publishing_off(settings):
+        # Said once, where an operator reads what the API was started with:
+        # the sync reads its own setting, and the two must name one target.
+        logger.warning(
+            "%s is none: what is done in Ardoq is refused with 409 %s. The sync must be "
+            "set the same (%s none).",
+            API_PUBLISH_TARGET_SETTING,
+            PUBLISHING_OFF_CODE,
+            PUBLISH_TARGET_SETTING,
+        )
     job_store: JobStore = backends.job_store or InMemoryJobStore()
     worker = JobWorker(
         job_store,
@@ -333,6 +349,7 @@ def create_app(
             gold,
             gold_schema=settings.canonical_gold_schema,
             read_schema=settings.unity_catalog_schema,
+            publishing_off=publishing_off(settings),
         )
         for router in OPTIONAL_ROUTERS:
             app.include_router(router)

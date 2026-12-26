@@ -4525,3 +4525,215 @@ and the thirteen fields are none of the sync's defaults, so
 Ardoq keeps their last values. Both Gold views are empty from the next
 Lucidchart batch. To generate the Lucid packages again, drop `--no-lucid` and commit what
 the command writes.
+
+---
+
+## Runbook 36: Build the Curated Data With No Ardoq Environment, and Move to Ardoq Later
+
+**When to use:** to run the platform for an organisation that has its sources
+and Databricks and no Ardoq tenant, so that the read model and the canonical
+model are built and can be queried (ADR 0072); and, later, to give that
+deployment an Ardoq environment.
+
+`PUBLISH_TARGET` names where a deployment publishes its model. It is `ardoq`
+unless it is set, and a deployment that leaves it alone is not changed by
+anything in this runbook. With `none` the sync reads every source, writes
+Bronze, publishes the read model and stages for the canonical model as any
+deployment does; it builds no Ardoq client, holds no Ardoq address or token and
+sends Ardoq nothing. The target is never a fallback: a deployment whose target
+is `ardoq` and whose tenant does not answer fails, as before.
+
+| What | With `ardoq` | With `none` |
+|---|---|---|
+| Ardoq address, token, default workspace, component type | Required at the start | Not read; workspace and type optional |
+| Sources read, Bronze, read model, canonical model | Yes | Yes, the same rows |
+| Components, references and links pushed | Yes | No |
+| Failed or partial read stages nothing; 20% deletion breaker; 7-day grace | Yes | Yes |
+| What a run says of Ardoq | Nothing more than before | `publish_target` `none` in every audit event written while a sync or an enrichment runs, `run.failure` included; "Ardoq was not updated" in every evidence envelope the sync signs and in the log. Evidence the canonical job and the drift command sign says nothing of Ardoq under either target |
+| Readiness check, workspace backup, restore, purge, deletion, archive, IriusRisk library migration | Yes | Refused with the reason: exit 1 on the command line, 409 `ardoq-publishing-off` from the API, an error from the MCP readiness tool |
+| Scheduled cycle | Backup, then sync | "No backup was made", then sync |
+
+**A. Deploy with no Ardoq environment**
+
+1. In the parameter file, set `ardoq.publishTarget` to `none` and leave
+   `ardoq.environments` out. `ardoq.workspaces.default` and
+   `ardoq.componentTypeId` may be left out too. A file that names `none` and an
+   environment is refused: no token is held by a deployment that publishes
+   nowhere.
+   ```bash
+   python scripts/bootstrap_platform.py --config ../dev.parameters.json --dry-run
+   ```
+   The report's line "Ardoq environments" reads "none: nothing is published to
+   Ardoq".
+2. Run the bootstrap and apply Terraform as in Runbook 00 and Runbook 15. The
+   bootstrap writes the named value `PUBLISH_TARGET` for the sync and
+   `publish_target` to `terraform.tfvars`; Terraform gives the API
+   `ARDOQ_API_PUBLISH_TARGET`.
+3. Check what the sync was given. No Ardoq setting is listed:
+   ```bash
+   python -m ardoq_sync.main --verify-secrets
+   ```
+   It prints `Publish target: none (ARDOQ_API_PUBLISH_TARGET must agree)`.
+   The API is told the target by a setting of its own, which Terraform sets
+   from `publish_target`; step E says how two that differ are found.
+4. Run the sync. A workspace setting that is not set reads as `unpublished`,
+   or `unpublished-<source>` for a source's own; these name the run's records
+   and are the address of nothing.
+5. Confirm from the run's own records: every audit event of the run, from
+   `run.start` to `run.complete`, carries `publish_target` `none`, the log ends
+   with "Ardoq was not updated", and each evidence envelope the sync signed
+   holds `"publishTarget": "none"`.
+
+**B. A source lost more than a fifth of a tree at once**
+
+The sync compares each tree with the last Bronze copy of it. When more than
+20% of what that copy held as read is missing, it logs the count, audits
+`tree.deletion_breaker.tripped`, and Bronze and the canonical model keep what
+they had. If the removal is real, accept it as for any deployment
+(Runbook 17), with the workspace the source's records are named by:
+
+```bash
+python -m ardoq_sync.main --operation accept_orphans \
+  --workspace-id unpublished-github --sources GitHub --confirm unpublished-github
+```
+
+The next run no longer counts what was accepted, and writes the copy without it.
+
+A read that returns nothing at all is held to the same record. The source is
+taken to be gone, and its copy emptied, only when the last copy holds nothing
+that is not already found gone or accepted. A resource of a kind the source
+could not list this run, and one not read since an earlier run, both count as
+held: the run logs "Not built this run", and Bronze and the canonical model
+keep what they had.
+
+**B2. The last Bronze copy of a tree cannot be read**
+
+The breaker needs the last copy to count against. When the copy is there and
+cannot be read (the file is damaged, holds something other than a list of
+records, or holds a record with no `id`), the sync does not take the read for the source's first: it writes
+nothing for that source, logs "The last Bronze copy of ... could not be read",
+audits `tree.last_copy.unreadable` with the source and the kind of error, and
+names the source in the sync state under `aligner_withheld` with
+`"copy": "unreadable"`. Every run says so again until an operator answers.
+
+1. Look at the file, `<source>_tree_raw.json` in the raw folder of the store.
+   If it can be repaired or restored from the storage account's versions, do
+   that; the next run reads it and the entry in the state goes.
+2. If it cannot, accept that nothing says what the source held:
+   ```bash
+   python -m ardoq_sync.main --operation accept_orphans \
+     --workspace-id unpublished-github --sources GitHub --confirm unpublished-github
+   ```
+   The file is kept beside the others as
+   `<source>_tree_raw.set-aside-<time>.json` (with `-2`, `-3` after the time
+   where one of that second is there already), nothing is deleted or
+   written over, the run
+   audits `tree.last_copy.set_aside`, and the source's next read is taken as
+   its first and written whole. The breaker has nothing to hold that one read
+   to, so check the count the run logs for the source against the source.
+
+**C. Move the deployment to Ardoq**
+
+1. Set up the tenant from the blueprint and check it (Runbook 29); store each
+   environment's token in Key Vault.
+2. In the parameter file, set `ardoq.publishTarget` to `ardoq`, or remove it,
+   and give `ardoq.environments`, `ardoq.workspaces` and
+   `ardoq.componentTypeId`. Run the bootstrap and apply Terraform. The
+   bootstrap writes the named value `PUBLISH_TARGET` and `publish_target` in
+   `terraform.tfvars` on every run, `ardoq` where the file names no target, so
+   a `none` written earlier does not stay behind.
+3. Start the sync state over. The state of a deployment with no target records
+   nothing as pushed, so the sync refuses to go on from it:
+   ```bash
+   python -m ardoq_sync.main --adopt-publish-target ardoq
+   ```
+   The word must be the target `PUBLISH_TARGET` is now set to. The state and
+   the catalogues are emptied; the record of the archives made is kept. The run
+   audits `sync.publish_target.adopted`. A state in which the target now set
+   has already recorded something is left as it is, and the command says so:
+   it is no way to reset a deployment in use.
+4. Run the sync. Every item is new to it, so the first run pushes everything,
+   PROD first; lower environments follow only after PROD succeeds.
+
+**D. The other way**
+
+A deployment that stops publishing to Ardoq sets `ardoq.publishTarget` to
+`none`, removes `ardoq.environments`, applies, and runs
+`python -m ardoq_sync.main --adopt-publish-target none`. Nothing in Ardoq is
+changed or removed by it; what Ardoq holds stays as the last push left it.
+
+**Round trip: `ardoq`, then `none`, then `ardoq` again**
+
+Each move starts the state over, so the second move back does not remember
+the first stay. What the first state knew and the new one does not:
+
+- the deletions of catalogue items that were buffered and not yet sent;
+- the orphan marks and their grace periods, and what a breaker held back;
+- which components the sync created, by the names it gave them.
+
+The first run after the return is a full push into a workspace that already
+holds components, and matches them as any push does. What a source stopped
+holding while the deployment published nowhere is still in Ardoq: the aligner
+finds the tree components among them as orphans of their source, marks them,
+and deletes them after the grace period, or holds them back if they are more
+than 20% of the source (Runbook 17). The catalogue items among them are not
+found, because the new catalogue never held them. After the return:
+
+1. Run the sync, then `python -m ardoq_sync.main --operation ardoq_readiness`.
+2. Read the run's orphan report and accept or investigate what it holds back.
+3. For the flat catalogues, compare the workspace with the catalogue's Gold
+   view and remove by hand, in Ardoq, the items the source no longer holds.
+
+**E. The sync and the API must name the same target**
+
+The sync reads `PUBLISH_TARGET` from API Management; the API and the MCP
+server read `ARDOQ_API_PUBLISH_TARGET` from their own deployment, set by
+Terraform from `publish_target`. The bootstrap writes both from one
+parameter, so they differ only when one was changed by hand or one of the two
+applies was not run.
+
+- The sync is `none` and the API is `ardoq`: the API accepts an operation done
+  in Ardoq and starts the job; the sync refuses it, logs "the two are set
+  differently" and audits `sync.publish_target.disagreement` with the
+  operation and the request. Nothing was sent to Ardoq.
+- The sync is `ardoq` and the API is `none`: the API answers 409
+  `ardoq-publishing-off`, whose reason names `ARDOQ_API_PUBLISH_TARGET`, for
+  operations the sync would carry out, and the sync cannot know. The API logs
+  a warning at its start that names both settings.
+
+To check, compare the line `Publish target:` of `--verify-secrets` with
+`publish_target` in `terraform.tfvars`, and apply whichever was left behind.
+
+**Troubleshooting:**
+
+- "The sync state was written while this deployment published to Ardoq" or
+  "was written with PUBLISH_TARGET none": the setting was changed and step C.3
+  or D was not run. Nothing was read and nothing was sent. A backup, restore,
+  purge, deletion, archive, migration and readiness check refuse the same
+  way, before a client is built, and a reset of the state keeps the mark.
+- "The confirmation of --adopt-publish-target must be the target
+  PUBLISH_TARGET is set to": change the setting first, then run the command
+  with that word.
+- "PUBLISH_TARGET must be one of ardoq, none": the value is misspelt. A
+  misspelt value never selects either target.
+- The sync state file was deleted by hand and the next run finds nothing new:
+  the catalogues were left behind. Run `--adopt-publish-target` for the target
+  in use before the next run: a state that records nothing is started over
+  with its catalogues. Once a run has written to the state the command leaves
+  it alone, and that is when "nothing new" is seen. Then stop the job, move
+  the state file the run wrote out of the store again, and run
+  `--adopt-publish-target` for the target in use before the next run: with no
+  state file the state records nothing, so the command empties the catalogues
+  and starts it over. What the state held (grace periods, orphan marks, what
+  a breaker held back) is lost with it, as it was when the file was first
+  deleted.
+- "The last Bronze copy of ... could not be read": step B2.
+- "the two are set differently", or a 409 `ardoq-publishing-off` from the API
+  of a deployment that publishes to Ardoq: step E.
+- "Environment masking is switched on for this deployment and its read model
+  is not masked": with no Ardoq environment the read model's masking settings
+  declare whether the deployment is masked. Set them (Runbook 34), or switch
+  the flag off.
+
+**Rollback:** the setting is the whole switch. A deployment returned to
+`ardoq` follows C; one returned to `none` follows D.

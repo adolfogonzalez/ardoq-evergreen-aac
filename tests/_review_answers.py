@@ -395,13 +395,19 @@ def _mark(status: str) -> str:
     return {ANSWERED: "answered", PARTLY: "partly  ", MISSING: "missing "}[status]
 
 
-def report(expected: Expected, findings: Sequence[Finding], found: Sequence[str]) -> str:
+def report(
+    expected: Expected,
+    findings: Sequence[Finding],
+    found: Sequence[str],
+    notice: str = STAND_IN_NOTICE,
+) -> str:
     """The four questions with the status of each fact, the known gaps by
-    name, and what the run does not prove."""
+    name, and what the run does not prove; ``notice`` is what it says of
+    Ardoq."""
     lines = [
         f"Offline architecture review of {expected.application_name} "
         f"({expected.application_key}), from the curated data alone",
-        STAND_IN_NOTICE,
+        notice,
         "",
     ]
     totals = dict.fromkeys(STATUSES, 0)

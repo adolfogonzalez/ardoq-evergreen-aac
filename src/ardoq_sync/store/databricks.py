@@ -24,6 +24,7 @@ import os
 from datetime import datetime
 from typing import Any, Callable, Collection, Dict, Iterable, Iterator, List, Mapping, Optional
 
+from ardoq_sync.publish_target import check_state
 from ardoq_sync.store.catalog_files import PUBLISH_DIRNAME, CatalogFiles
 from ardoq_sync.store.kept_files import KeptFiles
 from ardoq_sync.store.raw_files import RawFiles
@@ -188,6 +189,26 @@ class DatabricksStore:
         self._catalogs.keep_only_stale(kept.get("stale_items", {}))
         self._state.save_reset(kept)
 
+    def require_state_of(self, settings: object) -> bool:
+        """Whether the sync state is one the publishing target of ``settings``
+        may go on from (``publish_target.check_state``): raises
+        ``PublishingOffError`` where the other target wrote it, and answers
+        False for a state nothing was written to yet."""
+        return check_state(settings, self._state.load_state())
+
+    def adopt_publish_target(self, state: Dict[str, Any]) -> None:
+        """Starts the sync state over for a deployment that changed where it
+        publishes (ADR 0072): every catalogue is emptied, so the next run finds
+        every item new, and ``state`` is saved as the whole state. Nothing a
+        run under the other target recorded is kept but what ``state`` holds."""
+        self._catalogs.keep_only_stale({})
+        self._state.save_reset(state)
+
+    def kept_archives(self) -> object:
+        """The record of the archives made, as a reset keeps it; None where
+        there is none or the state cannot be read."""
+        return self._state.kept_by_a_reset().get("archives")
+
     def sweep_orphans(self) -> List[str]:
         """Removes day-old leftover temp files, publish folders, uncommitted stages
         and staged batch folders that were never marked committed."""
@@ -209,6 +230,12 @@ class DatabricksStore:
 
     def read_source_raw(self, source_name: str) -> Optional[List[Any]]:
         return self._raw.read_source_raw(source_name)
+
+    def holds_source_raw(self, source_name: str) -> bool:
+        return self._raw.holds_source_raw(source_name)
+
+    def set_source_raw_aside(self, source_name: str) -> Optional[str]:
+        return self._raw.set_source_raw_aside(source_name)
 
     def save_carried_kind(self, name: str, text: str) -> None:
         self._raw.save_carried_kind(name, text)

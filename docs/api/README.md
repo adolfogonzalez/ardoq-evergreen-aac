@@ -146,6 +146,7 @@ Errors are RFC 9457 problem details, served as `application/problem+json`. RFC 9
 | `idempotency-key-reused` | 422 | See [Idempotency](#idempotency). |
 | `sync-already-running`, `workspace-operation-in-progress`, `operation-in-progress`, `engine-busy` | 409 | A conflicting job is running: the first three name a job of the same kind, `engine-busy` an operation of another kind or an active run of the sync job. `links.running_job` points to it when it is an API job. |
 | `job-not-cancellable` | 409 | The job has already finished. |
+| `ardoq-publishing-off` | 409 | The deployment publishes to no Ardoq environment (`ARDOQ_API_PUBLISH_TARGET` is `none`, ADR 0072), and the request is for something done in Ardoq. Nothing was read from or written to Ardoq; a retry answers the same. |
 | `validation-failed` | 422 | The body failed validation. `errors[]` lists each field. |
 | `unknown-source`, `confirmation-mismatch` | 422 | A business rule rejected the request. |
 | `payload-too-large` | 413 | The body is over the limit. |
@@ -358,6 +359,7 @@ The three examples and the exact v2 threshold are in [Versioning and evolution](
 | `ARDOQ_API_LAKEBASE_MAX_AGE_SECONDS` | 93600 | 60-2592000. A copy whose oldest table last read its source longer ago than this is not served. |
 | `ARDOQ_API_WORKSPACE_IDS` | Empty | Comma-separated Ardoq workspace IDs the API may back up and archive; at most 100. Purgeable workspaces are included. Any other ID returns 404. |
 | `ARDOQ_API_PURGEABLE_WORKSPACE_IDS` | Empty (no destructive operations) | Comma-separated Ardoq workspace IDs the API may also purge, delete and restore; at most 100. Any other ID returns 404. |
+| `ARDOQ_API_PUBLISH_TARGET` | `ardoq` | `ardoq` or `none`; any other text stops the start. `none` is a deployment that publishes to no Ardoq environment (ADR 0072): a workspace purge, deletion, restore, backup or archive, the IriusRisk library migration and `GET /api/v1/ardoq-readiness` answer `409 ardoq-publishing-off` with the reason, and no job is created. A sync and every other read go on. Terraform sets it from `publish_target`, the value the engine's `PUBLISH_TARGET` is written from. |
 | `ARDOQ_API_JOB_POLL_SECONDS` | 15 | 5-300. How often a running job polls its Databricks run. |
 
 With `ARDOQ_API_SERVING_STORE=lakebase` the API holds no database password: it asks the workspace for a one-hour credential as the same Databricks identity, in the reading of the copy's state and never under a request, keeps it in memory and connects with `sslmode=verify-full`, against a named file of certificate authorities (`SSL_CERT_FILE`, or the operating system's), as a role that can only read. Its pods must reach port 5432 of the endpoint. `ARDOQ_API_LAKEBASE_PASSWORD` and `PGPASSWORD` are refused at start-up.

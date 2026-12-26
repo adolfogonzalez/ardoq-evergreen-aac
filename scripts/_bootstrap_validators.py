@@ -557,6 +557,21 @@ def boolean(value: Any, where: str) -> bool:
     return value
 
 
+# Where a deployment publishes its model (ADR 0072): the two words the engine's
+# PUBLISH_TARGET takes. The script runs without the package installed, so it
+# keeps its own copy of them.
+PUBLISH_TARGET_ARDOQ = "ardoq"
+PUBLISH_TARGET_NONE = "none"
+PUBLISH_TARGETS = (PUBLISH_TARGET_ARDOQ, PUBLISH_TARGET_NONE)
+
+
+def publish_target(value: Any, where: str) -> str:
+    text = _require_str(value, where).lower()
+    if text not in PUBLISH_TARGETS:
+        raise ParameterError(f"{where} must be one of {', '.join(PUBLISH_TARGETS)}.")
+    return text
+
+
 def choice(options: Sequence[str]) -> Check:
     def check(value: Any, where: str) -> str:
         text = _require_str(value, where).upper()

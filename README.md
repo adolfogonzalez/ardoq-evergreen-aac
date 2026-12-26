@@ -439,6 +439,7 @@ behind the gateway and the `sync.read` scope
 | `src/ardoq_sync/models.py` | `ResourceNode`, the node every connector produces, with its C4 level and naming helpers |
 | `src/ardoq_sync/csdm.py` | The ServiceNow CSDM 5.0 classes and domains the platform aligns to (ADR 0022) |
 | `src/ardoq_sync/read_surface.py` | The names of what the API and the MCP server read (tables, views, evidence categories, the typed views' columns) and `run_started_at`, in a module that imports nothing of the package (ADR 0066) |
+| `src/ardoq_sync/publish_target.py` | The deployment's publishing target, `ardoq` or `none` (ADR 0072): the setting's name and its two words, the reason an Ardoq operation is refused where nothing is published, and the mark that makes each target refuse the sync state the other wrote; a leaf the engine, the API and the MCP server share |
 | `src/ardoq_sync/catalog_identity.py`, `src/ardoq_sync/quality_bands.py`, `src/ardoq_sync/field_model.py`, `src/ardoq_sync/servicenow_vocabulary.py` | Leaf modules two layers share: a catalogue item's identity, content hash and grace period; the quality score bands; which fields a workspace's component types hold; the ServiceNow relationship types, ID shapes and cost words (ADR 0066) |
 | `src/ardoq_sync/registry_validator.py` | Shape checks for the JSON registries |
 | `src/ardoq_sync/migration.py` | `MigrationManager`: archives, renders and decommissions Ardoq workspaces in every environment |

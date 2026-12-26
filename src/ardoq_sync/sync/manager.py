@@ -8,6 +8,7 @@ from typing import (
     Any,
     Callable,
     Collection,
+    ContextManager,
     Dict,
     List,
     Mapping,
@@ -24,6 +25,7 @@ from ardoq_sync.intel.enricher import ThreatIntelEnricher, build_enricher
 from ardoq_sync.masking.agreement import check_masking_agreement
 from ardoq_sync.masking.departed import MaskingRecordError
 from ardoq_sync.masking.policy import MASKING_STATE_KEY
+from ardoq_sync.publish_target import NOT_UPDATED, TARGET_NONE, claim_state
 from ardoq_sync.source_descriptors import reads_native_delta
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
@@ -150,9 +152,13 @@ class SyncManager:
         # What the connectors were built with decides these, not a second read
         # of a flag.
         self.state.decided_flags = decided_flags([*self.state.connectors, *self.state.excluded])
-        self.state.ardoq = ArdoqMultiClient(
-            flags, settings=ardoq_settings(flags, active, self.state.decided_flags)
-        )
+        if self.state.publishes:
+            self.state.ardoq = ArdoqMultiClient(
+                flags, settings=ardoq_settings(flags, active, self.state.decided_flags)
+            )
+        else:
+            # No client is built, so nothing of this run can reach Ardoq (ADR 0072).
+            self.state.log.warning("%s; no Ardoq client is built.", NOT_UPDATED)
 
     def _init_threat_intel(self) -> Optional[ThreatIntelEnricher]:
         try:
@@ -267,7 +273,8 @@ class SyncManager:
             (f"connector {c.source_name}", c.close)
             for c in self.state.connectors + self.state.excluded
         ]
-        closers.append(("the Ardoq client", self.state.ardoq.close))
+        if self.state.publishes:
+            closers.append(("the Ardoq client", self.state.ardoq.close))
         if self._warehouse is not None:
             closers.append(("the SQL warehouse client", self._warehouse.close))
         if self.state.intel_enricher is not None:
@@ -285,7 +292,7 @@ class SyncManager:
         instead of from their last run, and clears their alert dedup cache.
         The connectors are closed when the run ends, however it ends.
         """
-        with contextlib.closing(self):
+        with self._audit_of_target(), contextlib.closing(self):
             if full_resync:
                 self._require_native_delta_filter()
             # One ID joins this run's audit events, evidence and Unity Catalog sync_runs rows.
@@ -308,6 +315,22 @@ class SyncManager:
                 self.state.audit.log("run.failure", run_id=self.state.run_id, error=error)
                 raise
 
+    def _audit_of_target(self) -> ContextManager[None]:
+        """Has every audit event written while this run goes, by the manager
+        or by anything it calls, say where the run publishes: nothing where
+        that is Ardoq, as before, and ``publish_target: none`` where it is
+        nowhere (ADR 0072). The event that says the run failed is one of them."""
+        if self.state.publishes:
+            return contextlib.nullcontext()
+        return AuditLogger.bound(publish_target=TARGET_NONE)
+
+    def _drifted_environments(self, full_run: bool) -> List[int]:
+        """The secondary environments this run leaves drifted; none where no
+        environment exists."""
+        if not self.state.publishes:
+            return []
+        return self.state.ardoq.drifted_environments(full_run=full_run)
+
     def _require_native_delta_filter(self) -> None:
         if self._source_filter is None or not self.state.connectors:
             raise ConfigurationError("A full resync must name the sources to resync.")
@@ -325,7 +348,7 @@ class SyncManager:
         No catalog is synced; the trees go through the same threat-intel step and
         evidence as in a sync. The connectors are closed when the enrichment ends.
         """
-        with contextlib.closing(self):
+        with self._audit_of_target(), contextlib.closing(self):
             if self.state.intel_enricher is None:
                 raise ConfigurationError("No threat-intel provider is enabled and configured.")
             if providers:
@@ -341,6 +364,9 @@ class SyncManager:
             self.state.audit.log("intel_enrichment.start", run_id=self.state.run_id, **details)
             try:
                 state = dict(self.state.store.load_state())
+                # Before anything is written: a state of the other publishing
+                # target is refused (ADR 0072).
+                claim_state(self.state.settings, state, self.state.store.save_state)
                 loaded = copy.deepcopy({key: state.get(key) for key in OPERATOR_STATE_KEYS})
                 drifted = state.get(DRIFTED_ENVIRONMENTS_KEY)
                 carried_drift = (
@@ -348,7 +374,7 @@ class SyncManager:
                     if is_json_array(drifted)
                     else []
                 )
-                if carried_drift:
+                if carried_drift and self.state.publishes:
                     self.state.ardoq.carry_drift(carried_drift)
                 self._record_masking(state)
                 self._hold_back_restoring(state)
@@ -372,9 +398,7 @@ class SyncManager:
                         WITHHELD_STATE_KEY: self.state.withheld,
                         NAMES_HIDDEN_STATE_KEY: self.state.names_hidden,
                         UNREAD_STATE_KEY: self.state.unread_kinds,
-                        DRIFTED_ENVIRONMENTS_KEY: self.state.ardoq.drifted_environments(
-                            full_run=False
-                        ),
+                        DRIFTED_ENVIRONMENTS_KEY: self._drifted_environments(full_run=False),
                     }
                 )
                 self._keep_departed_names()
@@ -388,7 +412,7 @@ class SyncManager:
                         | self.state.failed_trees
                         | self.state.discovery_failures
                     )
-                problem = run_problem([], [], unpushed, False)
+                problem = run_problem([], [], unpushed, False, self.state.publishes)
                 if problem:
                     raise APIError(problem)
             except Exception as e:
@@ -411,6 +435,9 @@ class SyncManager:
         )
 
         state = self.state.store.load_state()
+        # Before anything is written: a state of the other publishing target is
+        # refused, and a run with no target marks the state it starts (ADR 0072).
+        claim_state(self.state.settings, state, self.state.store.save_state)
         # What a run or job that was stopped mid-write left on the volume.
         self.state.store.sweep_orphans()
         # As read, to tell what an operator's command saves while this run is going.
@@ -457,7 +484,7 @@ class SyncManager:
         carried_drift = (
             [env for env in drifted if isinstance(env, int)] if is_json_array(drifted) else []
         )
-        if carried_drift:
+        if carried_drift and self.state.publishes:
             self.state.ardoq.carry_drift(carried_drift)
         self._record_masking(state)
 
@@ -476,20 +503,10 @@ class SyncManager:
             pending_deletes,
         )
 
-        # Whatever is buffered for an environment being renamed back is pushed
-        # now: after the last such run it would go there without its masking.
-        at_once = carried_drift or self.state.ardoq.renaming_back is True
-        if should_push(pending_buffers, pending_deletes, last_ardoq_push_iso, now) or (
-            at_once and (any(pending_buffers.values()) or any(pending_deletes.values()))
-        ):
-            self.flat.push_pending(pending_buffers, pending_deletes)
-            self.flat.catch_up_deletes()
-            if not self.state.push_failures:
-                # A failed push keeps its buffer, which the next run pushes at once.
-                last_ardoq_push_iso = now.isoformat()
-        elif carried_drift and self.flat.has_names_to_keep:
-            self.flat.catch_up_deletes()
-        self.flat.resend()
+        if self.state.publishes:
+            last_ardoq_push_iso = self._push_flat_catalogues(
+                now, pending_buffers, pending_deletes, last_ardoq_push_iso, carried_drift
+            )
 
         marks = state.get(ORPHAN_STATE_KEY)
         self.state.orphan_marks = marks if is_json_object(marks) else {}
@@ -548,7 +565,7 @@ class SyncManager:
             and not has_tripped
             and not discovery_failures
         )
-        if MASKING_STATE_KEY in state:
+        if MASKING_STATE_KEY in state and self.state.publishes:
             # An environment that was being renamed back is done after a whole run.
             state[MASKING_STATE_KEY] = self.state.ardoq.settled_masking_states(full_run)
         self._keep_departed_names(full_run and not self.state.withheld_this_run)
@@ -563,7 +580,7 @@ class SyncManager:
                 NAMES_HIDDEN_STATE_KEY: self.state.names_hidden,
                 UNREAD_STATE_KEY: self.state.unread_kinds,
                 LIFECYCLE_WITHHELD_KEY: self._lifecycle_withheld(state, now),
-                DRIFTED_ENVIRONMENTS_KEY: self.state.ardoq.drifted_environments(full_run=full_run),
+                DRIFTED_ENVIRONMENTS_KEY: self._drifted_environments(full_run),
             }
         )
         self._keep_tree_copies(state)
@@ -590,6 +607,7 @@ class SyncManager:
             failed,
             self.state.push_failures,
             self._source_filter is not None,
+            self.state.publishes,
         )
         if problem:
             # Raised after the state, catalogs and evidence are saved, so the run's
@@ -602,10 +620,38 @@ class SyncManager:
             connectors=len(self.state.connectors),
             failed_sources=",".join(failed) or "none",
         )
+        if not self.state.publishes:
+            self.state.log.warning("%s.", NOT_UPDATED)
         if failed:
             self.state.log.warning("Sync complete; %s did not finish.", ", ".join(failed))
             return
         self.state.log.info("Sync complete.")
+
+    def _push_flat_catalogues(
+        self,
+        now: datetime,
+        pending_buffers: Dict[str, List[Any]],
+        pending_deletes: Dict[str, List[Any]],
+        last_ardoq_push_iso: Optional[str],
+        carried_drift: Sequence[int],
+    ) -> Optional[str]:
+        """Pushes what the flat sources buffered, when it is due, and returns
+        when Ardoq last took a push: now, where this one went whole."""
+        # Whatever is buffered for an environment being renamed back is pushed
+        # now: after the last such run it would go there without its masking.
+        at_once = carried_drift or self.state.ardoq.renaming_back is True
+        if should_push(pending_buffers, pending_deletes, last_ardoq_push_iso, now) or (
+            at_once and (any(pending_buffers.values()) or any(pending_deletes.values()))
+        ):
+            self.flat.push_pending(pending_buffers, pending_deletes)
+            self.flat.catch_up_deletes()
+            if not self.state.push_failures:
+                # A failed push keeps its buffer, which the next run pushes at once.
+                last_ardoq_push_iso = now.isoformat()
+        elif carried_drift and self.flat.has_names_to_keep:
+            self.flat.catch_up_deletes()
+        self.flat.resend()
+        return last_ardoq_push_iso
 
     def _record_masking(self, state: Dict[str, Any]) -> None:
         """Keeps, with the sync state, the state each Ardoq environment that may be
@@ -619,6 +665,10 @@ class SyncManager:
             self._shared_warehouse,
             formerly_masked=bool(state.get(MASKING_STATE_KEY)),
         )
+        if not self.state.publishes:
+            # No environment is pushed to, masked or not; what the deployment
+            # publishes to Unity Catalog was checked above (ADR 0072).
+            return
         states = self.state.ardoq.masking_states(state.get(MASKING_STATE_KEY))
         if states or MASKING_STATE_KEY in state:
             state[MASKING_STATE_KEY] = states
@@ -630,7 +680,10 @@ class SyncManager:
         this adds only what the end of a run decides. After a ``whole_run``,
         one that failed nowhere and held nothing back, what left is dated. A
         record that cannot be written is logged: the names are in the store
-        already, and the next whole run dates them again."""
+        already, and the next whole run dates them again. Where nothing is
+        published there is no such record."""
+        if not self.state.publishes:
+            return
         try:
             self.state.ardoq.keep_departed_names(whole_run)
         except MaskingRecordError as e:
@@ -854,9 +907,11 @@ class SyncManager:
 
                 source_name = connector.source_name
                 self.state.changes[source_name] = (len(updates), len(deletes))
-                if not self.handoff.flat_catalog(source_name):
+                if not self.handoff.flat_catalog(source_name) or not self.state.publishes:
                     # Its tree carries these items, with their provenance and orphan
-                    # handling; flat components would duplicate them, unowned.
+                    # handling; flat components would duplicate them, unowned. And
+                    # where nothing is published nothing is buffered for a push that
+                    # will not come: the changes are counted and the markers kept.
                     stale_items[source_name] = new_stale
                     continue
                 self.flat.merge(

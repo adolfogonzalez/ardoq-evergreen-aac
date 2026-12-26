@@ -54,6 +54,11 @@ resource "kubernetes_config_map_v1" "api" {
     local.canonical_enabled ? {
       ARDOQ_API_CANONICAL_GOLD_SCHEMA = "${var.unity_catalog_catalog}.${local.canonical_schemas.gold}"
     } : {},
+    # A deployment with no Ardoq environment (ADR 0072): the API refuses what
+    # is done in Ardoq. Left out where the target is Ardoq, as before.
+    var.publish_target == "none" ? {
+      ARDOQ_API_PUBLISH_TARGET = "none"
+    } : {},
     # The read-only MCP endpoint (ADR 0028); the route does not exist without it.
     var.api_expose_mcp ? {
       ARDOQ_API_EXPOSE_MCP = "true"

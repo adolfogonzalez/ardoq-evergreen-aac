@@ -2890,6 +2890,80 @@ def audit_after_sync(
 
 **Verify:** `pytest tests/test_client.py tests/test_workspace_routes.py tests/test_batch_chunking.py tests/test_lifecycle.py tests/test_manager.py tests/test_manager_reads.py tests/test_manager_threats.py tests/test_mapper.py tests/test_threat_engine.py tests/test_aligner.py tests/test_backup.py tests/test_integration_pipeline.py tests/test_default_registries.py tests/test_posture.py tests/test_ardoq_reports.py tests/test_ardoq_readiness.py`.
 
+### Publishing to no Ardoq environment
+
+A deployment may have its sources and Databricks and no Ardoq tenant (ADR 0072). One deployment setting, `PUBLISH_TARGET`, says so: `ardoq` unless it is set, or `none`. It is not a feature flag and never a fallback: it is read once, when the settings are loaded, a word that is neither target stops the start, and a missing Ardoq address under `ardoq` stops it as before. `src/ardoq_sync/publish_target.py` holds the names and the rules and imports nothing of the engine, so the API and the MCP server read the same words from it (`ARDOQ_API_PUBLISH_TARGET`).
+
+```python
+# --- IN FILE: src/ardoq_sync/publish_target.py :: parse_publish_target ---
+# Why: A misspelt word is refused, never taken for either target, so a deployment cannot stop publishing, or start, by a typing error.
+def parse_publish_target(value: object, setting: str = PUBLISH_TARGET_SETTING) -> str:
+    """The publishing target ``value`` names: ``ardoq`` when it is not set.
+    Any other text than the two words raises, so a misspelt ``none`` is never
+    taken for ``ardoq`` and a misspelt ``ardoq`` never for ``none``.
+    ``setting`` is the name the value was read under, for the message."""
+    if not isinstance(value, str) or not value.strip():
+        return TARGET_ARDOQ
+    named = value.strip().lower()
+    if named not in TARGETS:
+        raise ConfigurationError(f"{setting} must be one of {', '.join(TARGETS)}; it is neither.")
+    return named
+```
+
+Under `none` the settings read no Ardoq address or token, and the run builds no Ardoq client. The run does not push to a client that does nothing: each step that would push, align, link or check Ardoq asks `SyncRunState.publishes` first, and the client itself raises where a step did not ask, so nothing can record a push that did not happen. The Ardoq path is the code it was.
+
+```python
+# --- IN FILE: src/ardoq_sync/sync/manager_handoff.py :: SyncRunState.ardoq ---
+# Why: A step that forgot to ask fails where it stands; it can neither send a request nor write a push time, a pushed name or a trusted copy.
+    @property
+    def ardoq(self) -> ArdoqMultiClient:
+        """The run's Ardoq client. Where nothing is published there is none,
+        and asking for it raises: a step that did not ask ``publishes`` first
+        fails where it stands, and can neither send a request nor record a
+        push that did not happen."""
+        if self._ardoq is not None:
+            return self._ardoq
+        if not self.publishes:
+            raise PublishingOffError(refusal("The Ardoq client"))
+        raise AttributeError("The Ardoq client is built once the connectors are.")
+```
+
+A tree is read, stamped, copied to Bronze and staged as any other. With no Ardoq to count in, its deletion breaker (`src/ardoq_sync/sync/unpublished_trees.py`) compares the read with the last Bronze copy of the same tree and holds the source back when more than a fifth went missing at once, under the same state key and with the same answer, `--operation accept_orphans`, as the aligner's. A read that returns nothing empties a source only when that copy holds nothing, and a copy that cannot be read holds the source back, audited, until the same operation sets it aside. Every audit event written while the run goes carries `publish_target`, bound once by `AuditLogger.bound`, and the evidence the sync signs says that Ardoq was not updated.
+
+The two targets never share a sync state. A run with no target marks the state before it writes anything else, and each target refuses the state the other wrote, in a run and in every command that works in Ardoq, until `--adopt-publish-target <target>` starts it over; a reset of the state keeps the mark, so a deployment that moves to Ardoq pushes everything on its first run (Runbook 36).
+
+```python
+# --- IN FILE: src/ardoq_sync/publish_target.py :: check_state ---
+# Why: A state written with no target records nothing that was pushed, and a run that went on from it would send Ardoq only what changed since.
+def check_state(settings: object, state: Mapping[str, Any]) -> bool:
+    """Whether ``state`` is one the target of ``settings`` may go on from;
+    raises ``OtherTargetStateError`` when the other target wrote it. False means
+    a state nothing was written to yet, which a run with no target must mark
+    before it writes anything (``claim_state``)."""
+    held: object = state.get(STATE_KEY)
+    if not publishing_off(settings):
+        if held is None or held == TARGET_ARDOQ:
+            return True
+        raise OtherTargetStateError(
+            f"The sync state was written with {PUBLISH_TARGET_SETTING} {TARGET_NONE}: nothing "
+            "it records was ever pushed to Ardoq. Run --adopt-publish-target ardoq, which "
+            "empties it, so that the first run pushes everything (Runbook 36)."
+        )
+    if held == TARGET_NONE:
+        return True
+    if held is None and not written_to(state):
+        return False
+    raise OtherTargetStateError(
+        f"The sync state was written while this deployment published to Ardoq, and "
+        f"{PUBLISH_TARGET_SETTING} is now {TARGET_NONE}. Run --adopt-publish-target none, "
+        "which empties it (Runbook 36)."
+    )
+```
+
+What is done in Ardoq is refused with the reason: the readiness check, backups, restores, migrations and archives on the command line, the same operations in the API (`409 ardoq-publishing-off`) and the readiness tool of the MCP server.
+
+**Verify:** `pytest tests/test_publish_target.py tests/test_publish_target_protections.py tests/test_publish_target_deployment.py tests/test_offline_review.py`
+
 ---
 
 ## Module 6: C4 architecture-as-code and the governance engine

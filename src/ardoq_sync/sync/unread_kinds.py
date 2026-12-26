@@ -1035,6 +1035,14 @@ _OUTCOMES = {
     "the canonical model keep what they had of the whole source",
     ABSENT: "component(s): nothing is held of this kind",
 }
+# The same of a run that publishes to no Ardoq environment (ADR 0072): what
+# is kept is kept in Bronze, and nothing is said to be in Ardoq.
+_OUTCOMES_UNPUBLISHED = {
+    **_OUTCOMES,
+    SPARED: "record(s) are kept as Bronze last held them, marked as not read",
+    WITHHELD: "record(s) are kept, marked as not read, and Bronze and the canonical "
+    "model keep what they had of the whole source",
+}
 
 
 def report_unread(
@@ -1042,6 +1050,7 @@ def report_unread(
     causes: Mapping[str, Mapping[str, str]],
     log: logging.Logger,
     audit: AuditLogger,
+    publishes: bool = True,
 ) -> None:
     """The run's summary of the kinds no source could list, through the
     manager's ``log`` and ``audit``: one warning and one audit event a kind,
@@ -1049,7 +1058,9 @@ def report_unread(
     stays unread; and for a source that read something it could name no type
     for, one of each for the source. ``causes`` gives, by
     ``<workspace>|<source>``, why a kind was not read where that is not the
-    source's own listing of it (``causes_of``)."""
+    source's own listing of it (``causes_of``). Without ``publishes`` the run
+    publishes to no Ardoq environment, and no line says what Ardoq keeps."""
+    outcomes = _OUTCOMES if publishes else _OUTCOMES_UNPUBLISHED
     for held in held_rows(unread_state):
         log.warning(
             "[%s] %d resource(s) were read with neither an ID nor a type, as on "
@@ -1065,7 +1076,7 @@ def report_unread(
         audit.log("sync.read.held", **held)
     for row in unread_rows(unread_state):
         cause = causes.get(f"{row['workspace_id']}|{row['source']}", {}).get(row["kind"], "")
-        outcome = _OUTCOMES.get(row[STATE], _OUTCOMES[ABSENT])
+        outcome = outcomes.get(row[STATE], outcomes[ABSENT])
         if cause:
             # The source listed what it could: what it did not read decides
             # whether the kind's components are still there.

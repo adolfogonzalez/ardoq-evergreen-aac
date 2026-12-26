@@ -118,10 +118,12 @@ reference, from the vault it names (`src/ardoq_sync/settings_sources.py`).
 
 Required: `ENTRIO_API_KEY`, `ENTRIO_BASE_URL`, `ARDOQ_WORKSPACE_ID`,
 `ARDOQ_COMPONENT_TYPE_ID`, `DBFS_BASE_PATH`, `LAUNCHDARKLY_SDK_KEY`, and at
-least one Ardoq environment.
+least one Ardoq environment. A deployment whose `PUBLISH_TARGET` is `none`
+needs no Ardoq environment, workspace or component type (ADR 0072).
 
 | Group | Named values | Notes |
 |---|---|---|
+| Publishing target | `PUBLISH_TARGET` | `ardoq` (the default) or `none`; any other text stops the start. With `none` the deployment has no Ardoq environment: the sync reads, stages and curates, builds no Ardoq client, reads no Ardoq address or token, sends Ardoq nothing, and says in its audit events, its evidence and its log that Ardoq was not updated. A workspace setting that is not set then reads as `unpublished`, or `unpublished-<source>`. Each target refuses the sync state the other wrote until `--adopt-publish-target` starts it over. The API and the MCP server are told by `ARDOQ_API_PUBLISH_TARGET` and refuse what is done in Ardoq (ADR 0072, Runbook 36). It is never a fallback: with `ardoq`, a missing Ardoq address stops the start. |
 | Ardoq environments | `ARDOQ_BASE_URL_<n>`, `ARDOQ_API_TOKEN_<n>`, `ARDOQ_ORG_LABEL_<n>` for `n` 1-10 | Priority 4 PROD, 3 UAT, 2 QA, 1 DEV. Per-environment token and org label fall back to `ARDOQ_API_TOKEN` and `ARDOQ_ORG_LABEL`. Without any `_n` URL, `ARDOQ_BASE_URL` becomes environment 4. |
 | Ardoq model | `ARDOQ_COMPONENT_TYPE_ID`, `ARDOQ_FALLBACK_COMPONENT_TYPE_ID`, `ARDOQ_REFERENCE_TYPE_CONTAINS`, `ARDOQ_REFERENCE_TYPE_CONNECTS`, `ARDOQ_REFERENCE_TYPE_CONFORMS_TO`, `CALM_REFERENCE_TYPE_USES`, `CALM_REFERENCE_TYPE_FLOWS_TO`, `CLOUD_NETWORK_REFERENCE_TYPE_LOCATED_IN`, `CLOUD_NETWORK_REFERENCE_TYPE_PEERS_WITH`, `CLOUD_NETWORK_REFERENCE_TYPE_ATTACHED_TO`, `CLOUD_NETWORK_REFERENCE_TYPE_ROUTES_THROUGH`, `CLOUD_NETWORK_REFERENCE_TYPE_GOVERNED_BY`, `VMWARE_DEPENDENCY_REFERENCE_TYPE` | Reference types are a numeric ID or a label; defaults `Contains`, `Connects`, `Uses` and `Flows To`, `Located In`, `Peers With`, `Attached To`, `Routes Through` and `Governed By` for the cloud network model (ADR 0060), and `Depends On` for VMware's server dependencies (ADR 0064). Without `CONFORMS_TO`, pattern references are skipped. The two CALM types are what a FINOS CALM relationship and flow become when no decorator names another. |
 | Workspaces | `ARDOQ_WORKSPACE_ID` and one `<SOURCE>_ARDOQ_WORKSPACE_ID` per connector | A connector is built only with its own workspace ID. Architecture as code, IriusRisk and Lucidchart use `ARDOQ_WORKSPACE_ID` when theirs is not set; Entrio always does. |

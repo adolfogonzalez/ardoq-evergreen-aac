@@ -14,6 +14,12 @@ different places, and nothing but this check makes them one decision:
   (``ardoq_sync.store.masking_record``) is the same. A masked deployment that
   cannot read the record is refused too: nothing says the Gold views are masked.
 
+A deployment that publishes to no Ardoq environment (ADR 0072) has no
+environment to be masked or not: what it shows follows what it declares, the
+masking settings of its read model. The first rule then reads: a deployment
+whose environment masking is switched on publishes a masked read model. The
+other two hold as they are.
+
 The check runs before the sync pushes or publishes anything, and only where the
 deployment publishes to Unity Catalog at all. The job checks for itself before
 it refreshes a view (``ardoq_sync.canonical.masking_agreement``), against what
@@ -35,6 +41,7 @@ from ardoq_sync.masking.views import (
     SECRET_SCOPE_SETTING,
     UNMASKED_GROUP_SETTING,
 )
+from ardoq_sync.publish_target import publishing_off
 from ardoq_sync.store.masking_record import TABLE_MASKING_RECORD, MaskingRecord, MaskingSetting
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
 from ardoq_sync.store.uc_semantics import Relation, UnityCatalogSemantics
@@ -42,6 +49,7 @@ from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.feature_flags import FeatureFlags
 from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_CANONICAL_DATA_MODEL,
+    FF_FEATURE_ENVIRONMENT_MASKING,
     FF_FEATURE_UNITY_CATALOG_PUBLISH,
 )
 from ardoq_sync.utils.logging import AuditLogger
@@ -102,8 +110,21 @@ def check_masking_agreement(
     )
     if not publishes:
         return None
-    ardoq_masked = masks_primary(flags, list(settings.ardoq_environments))
     views = settings.read_model_masking
+    if publishing_off(settings):
+        # No environment is pushed to: the masking settings of the read model
+        # are what the deployment declares, and the flag must not say more.
+        ardoq_masked = views is not None
+        if views is None and flags.is_enabled(FF_FEATURE_ENVIRONMENT_MASKING, default=False):
+            raise _refused(
+                audit,
+                "read_model_unmasked",
+                "Environment masking is switched on for this deployment and its read model "
+                f"is not masked: set {_VIEW_SETTINGS}, or its views would serve the real "
+                "values.",
+            )
+    else:
+        ardoq_masked = masks_primary(flags, list(settings.ardoq_environments))
     if ardoq_masked and views is None:
         raise _refused(
             audit,

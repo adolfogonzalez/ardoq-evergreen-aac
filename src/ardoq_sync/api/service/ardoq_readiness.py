@@ -23,7 +23,7 @@ from ardoq_sync.api.core.querying import (
 from ardoq_sync.api.envelope import CursorPagination, meta_for
 from ardoq_sync.api.problems import ApiProblem
 from ardoq_sync.api.service.authorization import ReadPrincipal
-from ardoq_sync.api.service.container import container_of
+from ardoq_sync.api.service.container import container_of, require_ardoq
 from ardoq_sync.architecture.ardoq_blueprint import environment_named
 from ardoq_sync.architecture.ardoq_use_cases import USE_CASE_IDS
 
@@ -94,6 +94,7 @@ def _environments_named(params: QueryParams) -> QueryParams:
 @router.get("/ardoq-readiness", summary="List the checks of the latest Ardoq readiness result")
 async def list_ardoq_readiness_checks(request: Request, _: ReadPrincipal) -> JSONResponse:
     container = container_of(request)
+    require_ardoq(container, "An Ardoq readiness result")
     use_case, params = _use_case(_environments_named(request.query_params))
     result = await container.data.ardoq_readiness()
     # A cursor belongs to one result and one use case: a newer result starts again.

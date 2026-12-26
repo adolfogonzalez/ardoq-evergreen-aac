@@ -54,6 +54,11 @@ from ardoq_sync.mcp.protocol import (
     parse_error,
 )
 from ardoq_sync.mcp.resources import build_resources
+from ardoq_sync.publish_target import (
+    API_PUBLISH_TARGET_SETTING,
+    TARGET_NONE,
+    parse_publish_target,
+)
 from ardoq_sync.store.sql_warehouse import (
     SqlWarehouseClient,
     validate_schema_name,
@@ -99,14 +104,17 @@ def build_server(
     architecture_path: Optional[str] = None,
     gold_schema: Optional[str] = None,
     read_schema: Optional[str] = None,
+    publishing_off: bool = False,
 ) -> McpServer:
-    """The server over ``data`` and ``gold``; either transport serves it."""
+    """The server over ``data`` and ``gold``; either transport serves it.
+    ``publishing_off`` is true where the deployment publishes to no Ardoq
+    environment: the readiness tool then says so instead of answering."""
     if data is None and gold is None:
         tools = [architecture_model.tool(architecture_path)] if architecture_path else []
     else:
         from ardoq_sync.mcp.tools import ToolData, build_tools
 
-        tools = build_tools(ToolData(data, gold, architecture_path))
+        tools = build_tools(ToolData(data, gold, architecture_path, publishing_off=publishing_off))
     return McpServer(
         tools,
         build_resources(gold_schema, read_schema),
@@ -161,8 +169,15 @@ def _server_over_data(
     from ardoq_sync.api.service.data import ServiceData
     from ardoq_sync.mcp.gold_queries import GoldViews
 
+    off = (
+        parse_publish_target(env.get(API_PUBLISH_TARGET_SETTING), API_PUBLISH_TARGET_SETTING)
+        == TARGET_NONE
+    )
     if not host:
-        return build_server(ServiceData.seeded(), GoldViews.seeded(), model_path), ()
+        seeded = build_server(
+            ServiceData.seeded(), GoldViews.seeded(), model_path, publishing_off=off
+        )
+        return seeded, ()
     from ardoq_sync.api.service.unity_catalog_data import UnityCatalogData
     from ardoq_sync.utils.databricks_auth import workspace_credential
 
@@ -202,7 +217,7 @@ def _server_over_data(
                 gold,
             )
         closers = (*copy.closers, *closers)
-    server = build_server(data, gold, model_path, gold_schema, schema)
+    server = build_server(data, gold, model_path, gold_schema, schema, off)
     return server, closers
 
 

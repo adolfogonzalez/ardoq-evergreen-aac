@@ -22,6 +22,13 @@ Every way to reach a network is refused while the run lasts, and an attempt
 fails the run even where the code that made it caught the refusal
 (``NetworkGuard`` of ``_calm_support``).
 
+``run_review(publish_target="none")`` is the same run for a deployment that
+publishes to no Ardoq environment (ADR 0072): its settings name no Ardoq
+address and no token, and its workspaces are the names such a deployment is
+given. The stand-in is still there, and so is the seam that builds the client,
+so a request the run sent or a client it built would be seen
+(``ReviewRun.requests``, ``ReviewRun.clients_built``).
+
 Ardoq is a stand-in here. It encodes what the platform assumes of Ardoq and
 confirms none of it, so a run says nothing about a live tenant; what it does
 give is every request the engine sent, byte for byte (``ReviewRun.requests``).
@@ -51,6 +58,12 @@ from ardoq_sync.canonical.statements import quoted
 from ardoq_sync.canonical.survivorship import SurvivorshipPlan
 from ardoq_sync.config import Config
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.publish_target import (
+    NOT_UPDATED,
+    TARGET_ARDOQ,
+    TARGET_NONE,
+    unpublished_workspace,
+)
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
@@ -78,6 +91,8 @@ STAND_IN_NOTICE = (
     "Ardoq was a stand-in: these answers are proven on the curated data alone, "
     "and nothing here is confirmed against a live Ardoq tenant."
 )
+# What the review says in its place where the run publishes to no Ardoq.
+NOT_PUBLISHED_NOTICE = f"{NOT_UPDATED}. These answers are proven on the curated data alone."
 
 Request = Tuple[str, str, bytes]
 
@@ -130,6 +145,16 @@ class ReviewRun:
     warehouse: StatefulWarehouse
     schemas: CanonicalSchemas
     failed: Sequence[str]
+    publish_target: str = TARGET_ARDOQ
+    # How many times the run built an Ardoq client.
+    clients_built: int = 0
+    # The evidence the canonical model was handed: category, source, content.
+    evidence: Sequence[Tuple[str, str, Dict[str, Any]]] = ()
+
+    @property
+    def notice(self) -> str:
+        """What the review says of Ardoq for this run."""
+        return NOT_PUBLISHED_NOTICE if self.publish_target == TARGET_NONE else STAND_IN_NOTICE
 
     def gold_views(self) -> List[str]:
         """The names of the Gold views the run built, in the order it built them."""
@@ -174,14 +199,39 @@ def _context(role: str, type_ids: Mapping[str, str]) -> Dict[str, Any]:
     }
 
 
-def _settings(base_path: str, workspaces: Mapping[str, str]) -> EngineSettings:
+def _unpublished(workspaces: Mapping[str, str]) -> Dict[str, str]:
+    """The workspace each role is given where nothing is published and none
+    is set: the names the settings loader gives such a deployment."""
+    named = {
+        role: unpublished_workspace(f"{role.upper()}_ARDOQ_WORKSPACE_ID") for role in workspaces
+    }
+    # The architecture repository is read into the default workspace here.
+    named["architecture"] = unpublished_workspace("ARDOQ_WORKSPACE_ID")
+    return named
+
+
+def _target_settings(target: str, workspaces: Mapping[str, str]) -> Dict[str, Any]:
+    """What the settings say of Ardoq: one environment at the stand-in, or for
+    a run with no target nothing at all, neither an address nor a token."""
+    if target == TARGET_NONE:
+        return {"publish_target": TARGET_NONE, "ardoq_environments": {}}
+    return {
+        "ardoq_environments": {1: {"url": BASE_URL, "token": NO_TOKEN, "org_label": None}},
+        "ardoq_component_type_id": "ct-general",
+        "ardoq_fallback_component_type_id": "ct-fallback",
+    }
+
+
+def _settings(
+    base_path: str, workspaces: Mapping[str, str], target: str = TARGET_ARDOQ
+) -> EngineSettings:
     attributes, defaulted = RegistryManager.merged_attributes({})
+    if target == TARGET_NONE:
+        workspaces = _unpublished(workspaces)
     return dataclasses.replace(
         EngineSettings(),
-        ardoq_environments={1: {"url": BASE_URL, "token": NO_TOKEN, "org_label": None}},
+        **_target_settings(target, workspaces),
         ardoq_workspace_id=workspaces["architecture"],
-        ardoq_component_type_id="ct-general",
-        ardoq_fallback_component_type_id="ct-fallback",
         architecture_as_code_ardoq_workspace_id=workspaces["architecture"],
         architecture_as_code_manifest_path=str(sources.ARCHITECTURE),
         reference_patterns_path=str(sources.PATTERNS),
@@ -218,9 +268,11 @@ class _SdkRequest:
 def run_review(
     flags_on: Sequence[str] = FLAGS_ON,
     before_run: Optional[Callable[[SyncManager], None]] = None,
+    publish_target: str = TARGET_ARDOQ,
 ) -> ReviewRun:
     """One whole run of the sync, offline. ``flags_on`` are the feature flags
-    switched on; ``before_run`` is handed the manager once it is built."""
+    switched on; ``before_run`` is handed the manager once it is built;
+    ``publish_target`` is where the deployment publishes, Ardoq or nowhere."""
     server = FakeArdoq()
     workspaces = {role: server.create_workspace(role) for role in WORKSPACE_ROLES}
     type_ids = _type_ids()
@@ -237,13 +289,14 @@ def run_review(
     warehouse.volume = volume
     flags = FakeFlags(**dict.fromkeys(flags_on, True))
     base_path = tempfile.mkdtemp(prefix="offline-review-")
-    settings = _settings(base_path, workspaces)
+    settings = _settings(base_path, workspaces, publish_target)
+    built: List[object] = []
 
     def discover(
         run_flags: Any, log: object, failures: object, configured: Optional[EngineSettings]
     ) -> List[Any]:
         return list(
-            sources.connectors(run_flags, configured or settings, workspaces["architecture"])
+            sources.connectors(run_flags, configured or settings, settings.ardoq_workspace_id)
         )
 
     def publisher(
@@ -262,6 +315,7 @@ def run_review(
         )
 
     def clients(run_flags: Any, settings: Optional[EngineSettings] = None) -> ArdoqMultiClient:
+        built.append(run_flags)
         return ArdoqMultiClient(run_flags, session=session, settings=settings)
 
     def no_sleep(seconds: float) -> None:
@@ -298,4 +352,14 @@ def run_review(
         shutil.rmtree(base_path, ignore_errors=True)
     if guard.attempts:
         raise NetworkUsed(f"the offline review tried the network: {guard.attempts}")
-    return ReviewRun(server, workspaces, kept, warehouse, CanonicalSchemas(), failed)
+    return ReviewRun(
+        server,
+        workspaces,
+        kept,
+        warehouse,
+        CanonicalSchemas(),
+        failed,
+        publish_target,
+        len(built),
+        tuple(volume.evidence),
+    )

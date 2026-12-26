@@ -29,6 +29,7 @@ from _bootstrap_validators import (
     match_registry,
     numeric_reference_type,
     pattern,
+    publish_target,
     reference_type,
     registry,
     survivorship_registry,
@@ -297,6 +298,14 @@ def readiness_products(value: Any, where: str) -> List[str]:
 
 
 _WORKSPACE_ID_TEXT = "1-128 letters, digits, '-' or '_'"
+# Where the deployment publishes its model (ADR 0072). Left out, it is Ardoq.
+PUBLISH_TARGET_PATH: KeyPath = ("ardoq", "publishTarget")
+# What only a deployment that publishes to Ardoq must give: with no target the
+# engine names its records' workspaces itself and creates no component.
+REQUIRED_TO_PUBLISH: Tuple[KeyPath, ...] = (
+    ("ardoq", "workspaces", "default"),
+    ("ardoq", "componentTypeId"),
+)
 
 # The environment, Azure and Ardoq fields and the registries, in wizard order.
 PLATFORM_FIELDS: Tuple[Field, ...] = (
@@ -307,6 +316,18 @@ PLATFORM_FIELDS: Tuple[Field, ...] = (
         pattern(_ENVIRONMENT, "2-10 lowercase letters or digits, starting with a letter"),
         default="dev",
         tfvar="environment",
+    ),
+    Field(
+        "environment",
+        PUBLISH_TARGET_PATH,
+        "Publishing target (ardoq, or none for a deployment with no Ardoq environment)",
+        publish_target,
+        False,
+        # Written even where the file leaves it out: a named value an earlier
+        # run set to none would otherwise stay none.
+        default="ardoq",
+        named_value="PUBLISH_TARGET",
+        tfvar="publish_target",
     ),
     Field(
         "environment",
