@@ -6,39 +6,26 @@ returning ``active_state`` and, where the source gives them, ``hosting_site`` an
 that holds no state named here is UNKNOWN, never ACTIVE: a proof of where an application runs
 must not count a resource whose state nobody read. Where signs disagree, stopped wins over
 standing by, and standing by over running. An unexpected shape raises nothing.
+
+How a site and a unit longer than ``MAX_TEXT`` are cut is in ``placement_names``.
 """
 
-import ipaddress
 import re
 from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
+from ardoq_sync.connectors.placement_names import MAX_TEXT as MAX_TEXT
+from ardoq_sync.connectors.placement_names import named as named
+from ardoq_sync.connectors.placement_names import text as _text
+from ardoq_sync.connectors.placement_names import unit_named as unit_named
 from ardoq_sync.csdm import ACTIVE, STANDBY, STOPPED, UNKNOWN
 from ardoq_sync.default_registries import ACTIVE_STATE, HOSTING_SITE, HOSTING_UNIT
 from ardoq_sync.utils.json_types import is_json_array, is_mapping
-from ardoq_sync.utils.text import bounded, one_line
 
-MAX_TEXT = 256
 MAX_ZONES = 10
 # The key a connector keeps the leaves under on the record it built.
 LEAVES = "placement"
 
 Path = Tuple[str, ...]
-
-
-def _text(value: object) -> str:
-    """``value`` as one bounded line, or nothing when it is not text."""
-    return bounded(one_line(value), MAX_TEXT)
-
-
-def named(value: object) -> str:
-    """``value`` as a site, unit or host name, or nothing when it is an IP address:
-    the ledgers and their evidence hold names, never an address."""
-    text = _text(value)
-    try:
-        ipaddress.ip_address(text.removeprefix("[").removesuffix("]"))
-    except ValueError:
-        return text
-    return ""
 
 
 def _word(value: object) -> str:
@@ -347,7 +334,7 @@ _STANDBY_ROLES = frozenset({"standby", "passive", "dr"})
 def ace(run_state: object, endpoint_host: str, server_name: object) -> Dict[str, str]:
     """``run_state`` is the ``state`` of an ACE resource's ``active`` block."""
     state = _state((run_state,), frozenset({"stopped"}), frozenset({"standby"}), _ACE_ACTIVE)
-    return _placement(state, endpoint_host, server_name)
+    return _placement(state, endpoint_host, unit_named(server_name))
 
 
 def _role(*values: object) -> bool:
@@ -364,8 +351,12 @@ def ansible(
         state = STANDBY if _role(variables.get("ha_role"), variables.get("role")) else ACTIVE
     else:
         state = UNKNOWN
-    name, number = named(fqdn), _text(serial)
+    # The host's name is cut as a unit is. A serial number that does not fit
+    # after it whole is left out: a part of one names no machine.
+    name, number = unit_named(fqdn), _text(serial)
     unit = f"{name} ({number})" if name and number else name
+    if len(unit) > MAX_TEXT:
+        unit = name
     return _placement(state, variables.get("site") or variables.get("datacenter"), unit)
 
 
@@ -386,11 +377,12 @@ def servicenow(
         _SERVICENOW_ACTIVE,
         replica=_role(*roles),
     )
-    return _placement(state, location, rack)
+    return _placement(state, location, unit_named(rack))
 
 
 def site_and_unit(site: object, unit: object) -> Dict[str, str]:
-    """A site and a unit alone, for a record that says where and not in what state."""
-    placed = _placement(UNKNOWN, site, unit)
+    """A site and a unit alone, for a record that says where and not in what state:
+    a Kubernetes cluster and a ServiceNow hardware asset."""
+    placed = _placement(UNKNOWN, site, unit_named(unit))
     del placed[ACTIVE_STATE]
     return placed

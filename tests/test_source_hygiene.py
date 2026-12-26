@@ -538,9 +538,11 @@ SERVICENOW_PRODUCT_MODULES = (
 )
 ROTATION_MODULES = (
     "connectors/active_placement.py",
+    "connectors/placement_names.py",
     "architecture/rotation_policy.py",
     "sync/rotation_posture.py",
     "canonical/site_rotation.py",
+    "canonical/site_rotation_extraction.py",
     "canonical/site_rotation_moves.py",
     "canonical/site_rotation_upkeep.py",
     "canonical/site_rotation_views.py",

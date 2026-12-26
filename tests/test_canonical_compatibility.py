@@ -190,7 +190,12 @@ class TestCanonicalEnvelopes(unittest.TestCase):
         self.assertEqual(SITE_ROTATION_CATEGORY, site_rotation.EVIDENCE_CATEGORY)
         # It names neither the sync's key nor an object of the read schema, which
         # the canonical job has no grant on.
-        for name in ("site_rotation.py", "site_rotation_moves.py", "site_rotation_views.py"):
+        for name in (
+            "site_rotation.py",
+            "site_rotation_extraction.py",
+            "site_rotation_moves.py",
+            "site_rotation_views.py",
+        ):
             module = (CANONICAL / name).read_text(encoding="utf-8")
             with self.subTest(module=name):
                 self.assertNotIn("HMAC_SALT_KEY", module)

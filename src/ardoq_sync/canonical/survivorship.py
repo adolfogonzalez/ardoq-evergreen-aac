@@ -108,15 +108,13 @@ from ardoq_sync.canonical.relationships import (
     CREATE_CANONICAL_RELATIONSHIP,
     RELATIONSHIP_MERGE,
 )
-from ardoq_sync.canonical.site_rotation_views import ATTRIBUTE_TYPES as ROTATION_ATTRIBUTE_TYPES
-from ardoq_sync.canonical.site_rotation_views import (
-    ROTATION_RULES,
-    survived_region,
-)
-from ardoq_sync.canonical.site_rotation_views import extractions as rotation_extractions
-from ardoq_sync.canonical.site_rotation_views import (
+from ardoq_sync.canonical.site_rotation_extraction import extractions as rotation_extractions
+from ardoq_sync.canonical.site_rotation_extraction import (
     source_extractions as rotation_source_extractions,
 )
+from ardoq_sync.canonical.site_rotation_extraction import survived_region
+from ardoq_sync.canonical.site_rotation_views import ATTRIBUTE_TYPES as ROTATION_ATTRIBUTE_TYPES
+from ardoq_sync.canonical.site_rotation_views import ROTATION_RULES
 from ardoq_sync.canonical.statements import (
     COLUMN_COMMENTS,
     Columns,
@@ -286,7 +284,7 @@ _SOURCE_EXTRACTIONS: Mapping[Tuple[str, str], str] = {
         f"coalesce({_EXTRACTIONS['application_criticality']}, "
         f"CASE WHEN {_TIER} IS NOT NULL THEN concat('TIER_', upper({_TIER})) END)"
     ),
-    **rotation_source_extractions(),
+    **rotation_source_extractions(_field_contract),
 }
 # ServiceNow's region is its site in survivorship alone: data quality compares the
 # region each source reports, as it did before the site was read (ADR 0033).

@@ -803,3 +803,172 @@ both it would send one record's names to ServiceNow for the other.
 
 An entry for one record, by its `sys_id`, would be a change to the file's
 format and is not built. No SQL changes.
+
+## Note, 2026-12-26: a hosting unit that is a name alone; a site, a zone and an ESXi host are a stated limitation
+
+The last row of "Still to do" is the two texts that say where a resource
+runs, `hosting_site` and `hosting_unit` (ADR 0033). Each is cut at 256
+characters twice: by the connector that reads it
+(`src/ardoq_sync/connectors/placement_names.py`) and by the statement that
+makes it an attribute of the canonical entity (`extractions` of
+`src/ardoq_sync/canonical/site_rotation_extraction.py`). Both cut wherever
+the limit fell. The two modules are new: the cuts were moved out of
+`active_placement.py` and `site_rotation_views.py`, which a test holds under
+400 lines each.
+
+### What each text feeds
+
+| Text | Read from | What is made of it |
+|---|---|---|
+| The site, of every source | The entity's `hosting_site` | `site_id` of `fact_app_active_placement`. A move between sites is told by comparing the sites of two runs, and the site is hashed into `placement_id` and `rotation_id`, written as `from_site` and `to_site` and signed in the envelope of the move |
+| The unit of Azure, AWS, GCP and OCI | The entity's `hosting_unit` | `zone_id`: a move between zones is told the same way, and it is hashed and signed as `from_unit` and `to_unit` |
+| The unit of VMware, `<cluster>/<host> (<host id>)` | The same | `zone_id`, `esxi_host_id` and `esxi_host_name`, read from its parts: a move between hosts |
+| The unit of IBM ACE, Ansible, Kubernetes and ServiceNow | The same | Nothing but the field in Ardoq and the column `hosting_unit`. The ledger reads no zone and no host from it: a machine or a rack added or replaced is no move |
+
+Neither text names a component, and no node ID is made of either.
+
+### The decision
+
+- **A unit that is a name alone is cut between two words.** The integration
+  server of an IBM ACE resource, the host name and serial number of an
+  Ansible host, the name of a Kubernetes cluster, and the rack or chassis
+  of a ServiceNow configuration item or hardware asset end at the last
+  space within 256 characters when they are longer. One longer word is cut at the
+  limit, as before: a unit is not left out for its length. A unit within
+  the limit is written as before, to the character.
+- **The engine and the statement make one cut.** `unit_named` of the
+  connectors' module and `words_within_sql` of the canonical one answer
+  the same characters for a text of one line that is no IP address. Any
+  space Python's `str.isspace` knows is a place to cut, in both: the
+  statement names those characters by number in a regular expression that
+  Databricks SQL and DuckDB read alike, where the space class of either is
+  ASCII's alone. A record a connector wrote is read back unchanged; one
+  that reached the cleansed layer another way is cut as its connector would
+  have cut it, with three differences, none of which a connector's own
+  record can show. The connector writes one space for a run of ASCII
+  control characters, and the statement keeps them: one that is a space to
+  `str.isspace` (a tab, the end of a line) is a place to cut and is taken
+  from the ends, any other stays in the text. The connector answers no unit
+  for an IP address, and the statement does not tell one. And a longer text
+  whose whole words within the limit are an address alone is cut at the
+  limit by the connector, as it always was, since an address names nothing
+  and the unit is not left out for its first word; the statement answers
+  the address.
+- **An Ansible host's name is cut as a unit is, and its serial number is
+  written whole or not at all.** The unit is the host's name and its serial
+  number in brackets. Where the two together are longer than the limit the
+  unit is the name alone: no part of a serial number ends it.
+- **Nothing is renamed.** The unit is a field. No name, no node ID and no
+  former name follows it, so the rename of this record has nothing to do:
+  the field is updated where the component stands.
+- **No flag and no setting.** The readers run only with
+  `feature.site_rotation_attestation.enabled`, as before.
+
+### A stated limitation: a site, a zone and an ESXi host keep their cut
+
+By the standing decision for this record, a name that an ID or a key across
+tables is made of is never cut otherwise. The site of every source, the unit
+of the four clouds and the unit of VMware are such keys. They are left as
+they are: cut at 256 characters wherever the limit falls, in the connector
+and in the statement, to the character as before.
+
+Cut otherwise, the first run after the upgrade would hold a workload at a
+site or zone of another text than the run before. The ledger would record a
+move that no workload made, sign it, and freeze the soak of the true move
+before it. An application could read as compliant on the strength of it, and
+the ledger is append-only: the row would stay. A region, a zone and an
+availability domain are one word, so the cut can fall inside a word only in
+a datacenter's, a location's or a cluster's name of more than 256
+characters. That is the limit: such a name is still cut inside a word.
+
+In a masked environment both fields are names and are replaced whole (ADR
+0061), before and now. The gain is where names are real.
+
+One difference between Ardoq and the canonical model is as old as the two
+cuts and is left for the texts the ledger reads: where the limit falls on a
+space, the connector's site or keyed unit ends in that space, and the
+statement reads a text without the spaces around it. A unit cut between
+words never ends in one, and for the four sources the field and the column
+hold the same text.
+
+### What an operator sees on the first run after the upgrade
+
+- **The sync.** For a resource of the four sources whose unit was longer
+  than 256 characters and cut inside a word, or whose cut left a space at
+  the end, the field `Hosting_Unit` is updated in every environment, masked
+  ones with another pseudonym. No component is renamed, made or deleted,
+  and no `ardoq.cut_names` event is written.
+- **The canonical job.** The entity's `hosting_unit` takes the new text. No
+  version is opened in `dim_entity`, which keeps no history of where an
+  entity is placed: its current row shows the former text until a version
+  opens for another reason, as for every attribute it does not version. No
+  row of either ledger changes: these units are no zone. The comment of the column `hosting_unit` is written again on
+  `canonical_entity`, `dim_entity` and `vw_canonical_entity_current`.
+- **Every other record** is written, read and pushed as before, byte for
+  byte.
+- **Going back a release** writes the former cut again, as a field update.
+
+**Before upgrading**, count the units this could touch. Replace `<catalog>`
+with the deployment's catalog; the schema name is the default.
+
+```sql
+SELECT _attr_provenance['hosting_unit'] AS source, count(*) AS units_to_review
+FROM `<catalog>`.`03_silver_canonical`.`canonical_entity`
+WHERE record_status = 'ACTIVE' AND length(hosting_unit) >= 255
+GROUP BY _attr_provenance['hosting_unit']
+```
+
+A row whose source is Azure, AWS, GCP, OCI or VMware does not change. Of the
+others, only a unit that was longer than the limit when it was read can
+change; the model holds the cut text alone, so the query counts every unit
+that fills the limit, and one of 255 characters, which may have ended in a
+space. No row means nothing changes. The query was written from the table
+definitions and was not run against a warehouse.
+
+### The statements
+
+One statement's text changes: the refresh of the survivorship candidates
+(`candidates_refresh` of `src/ardoq_sync/canonical/survivorship.py`), in the
+expression that reads `hosting_unit` for every source but the five named
+above and the declared architecture. The comment of `hosting_unit` changes
+on the three relations above. `tests/test_sql_on_both_backends.py` runs both
+on the DuckDB model in every run of the suite and on a SQL warehouse when
+its variables are set (`docs/testing.md`), with a rack's name longer than
+the limit in the seeded estate.
+
+Warehouse, 2026-12-26: the whole module ran on an Azure Databricks SQL
+warehouse at commit `9b24e538`, 155 passed with 33,167 subtests in 79
+minutes, on DuckDB and on the warehouse alike. The statement that refreshes
+the candidates, the comment of `hosting_unit` and the cases that hold the
+cut and the stripping of a unit to the connector's answer are among them:
+a no-break space and the other space separators at the ends of a unit are
+taken on the warehouse as the connector takes them. The query that counts
+the units to review was not run.
+
+**The spaces around a unit are the connector's too.** The connector takes
+every space `str.strip` knows from the ends of a unit, a no-break and an
+ideographic space among them. The statement read its text through `trim`,
+which Databricks documents as taking the space character alone, while the
+DuckDB model's takes the other space separators too. So the statement no
+longer relies on it for these units: it takes from the text all that stands
+between its first and its last character that is no space, by the same
+class of characters it cuts at, and a text of spaces alone is no unit. The
+pattern reads such a text in one pass: the warehouse's engine backtracks,
+and a pattern that let it try every split of a run of spaces would take the
+square of the run's length. For
+the four sources the field in Ardoq and the column `hosting_unit` then hold
+one text: a unit cut between words ends in no space, and none is left
+around it. This changes what the statement answers only for a text with
+such a space at an end that no connector wrote. A case of
+`tests/test_sql_on_both_backends.py` holds a no-break space and two other
+separators at each end of a unit within the limit and over it to the
+connector's answer, on both back ends.
+
+Left as it is, with the site and the keyed units: those are read through
+`trim` as before, so that no text the ledger compares changes. And where a
+record holds a unit at its top level that is spaces of another kind alone,
+and a second one in its extra fields, a warehouse reads the first and
+answers no unit; no connector writes such a record.
+
+The row "A hosting site and unit" of "Still to do" is done for the unit that
+is a name alone. A site, a zone and an ESXi host are a stated limitation.

@@ -11,7 +11,6 @@ from unittest.mock import MagicMock
 from ardoq_sync.architecture import c4
 from ardoq_sync.canonical import finops
 from ardoq_sync.connectors import (
-    active_placement,
     aws_iam_identity,
     azure_migrate_dependencies,
     azure_migrate_reader,
@@ -22,6 +21,7 @@ from ardoq_sync.connectors import (
     iriusrisk,
     lucidchart,
     lucidchart_design,
+    placement_names,
     servicenow_records,
     vmware_properties,
 )
@@ -238,7 +238,7 @@ class EachReaderKeepsItsOwnBoundTest(unittest.TestCase):
 
     # (reader, its limit, whether it puts a space for a control character)
     READERS: Dict[str, Tuple[Callable[[object], object], int, bool]] = {
-        "active placement": (active_placement._text, active_placement.MAX_TEXT, True),
+        "active placement": (placement_names.text, placement_names.MAX_TEXT, True),
         "Azure Migrate": (azure_migrate_vmware.text_of, azure_migrate_vmware.MAX_TEXT, True),
         "Azure Migrate, a process": (
             lambda value: azure_migrate_dependencies._clean(value, 80),

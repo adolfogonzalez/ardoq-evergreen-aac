@@ -62,6 +62,7 @@ from _sqlpublished import (
     FINDINGS_APPLICATION,
     HOSTED_APPLICATION,
     KEPT_CALL_DAY,
+    LONG_RACK,
     MASKING,
     MASKING_KEY,
     REQUESTS,
@@ -77,6 +78,7 @@ from _sqlpublished import (
 )
 from starlette.datastructures import QueryParams
 from test_api_unity_catalog_data import CATALOG_SPEC, CODEC, QUERIES
+from test_placement_name_cuts import LINE_ENDS, LONGER, WITHIN
 from test_sql_databricks_dialect import module_statements, problems
 
 from ardoq_sync import read_surface
@@ -94,7 +96,9 @@ from ardoq_sync.canonical import (
     gold_reconciliation,
     identity_resolution,
     site_rotation,
+    site_rotation_extraction,
     site_rotation_upkeep,
+    survivorship,
     tombstone,
     vmware_guest_views,
 )
@@ -121,12 +125,14 @@ from ardoq_sync.canonical.gold_reconciliation import (
 from ardoq_sync.canonical.identity_tables import CANONICAL_ENTITY_TABLE, HISTORY_TABLE
 from ardoq_sync.canonical.messaging_views import MESSAGING_VIEWS
 from ardoq_sync.canonical.site_rotation_views import (
+    MAX_TEXT_LENGTH,
     ROTATION_VIEWS,
     VIEW_COMPLIANCE,
     VIEW_PLACEMENT_CURRENT,
     VIEW_ROTATIONS_CURRENT,
 )
 from ardoq_sync.canonical.statements import TABLE_COMMENT, affected_rows
+from ardoq_sync.connectors import active_placement
 from ardoq_sync.entrio.portfolio import rows_from_view
 from ardoq_sync.masking.classification import load_classification
 from ardoq_sync.masking.pseudonyms import (
@@ -157,6 +163,7 @@ from ardoq_sync.store.evidence_views import EVIDENCE_VIEWS
 from ardoq_sync.store.uc_semantics import MetricView
 from ardoq_sync.sync import read_model, rotation_posture, unity_catalog
 from ardoq_sync.utils.exceptions import StatementRefusedError
+from ardoq_sync.utils.text import words_within
 
 # Every view the canonical job creates in Gold, whatever a feature flag says.
 JOB_VIEWS: Tuple[str, ...] = (
@@ -1099,6 +1106,27 @@ class EngineStatementCases(PublishedCases):
             with self.subTest(statement=name):
                 self.assertIn(statement, sent)
 
+    def test_a_unit_longer_than_its_limit_survives_as_its_whole_words(self) -> None:
+        """Through the statement that refreshes the survivorship candidates: the
+        rack the CMDB names is the unit of the entity its server became part of,
+        cut as the connector cuts one, and is no zone of the placement ledger."""
+        self.assertGreater(len(LONG_RACK), MAX_TEXT_LENGTH)
+        expected = active_placement.unit_named(LONG_RACK)
+        self.assertEqual(expected, ("row " * 62).rstrip())
+        backend = self.backend
+        held = backend.select(
+            backend.schemas.silver_canonical,
+            CANONICAL_ENTITY_TABLE,
+            ("hosting_unit", "hosting_site"),
+            "hosting_unit LIKE :start AND record_status = 'ACTIVE'",
+            start="row row %",
+        )
+        self.assertEqual(held, [{"hosting_unit": expected, "hosting_site": SITES[0]}])
+        placed = self.gold(
+            VIEW_PLACEMENT_CURRENT, ("zone_id",), "dog_tag_apm = :tag", tag=SETTLED_APPLICATION
+        )
+        self.assertEqual(placed, [{"zone_id": None}])
+
     def test_the_engine_reads_each_application_s_rotation_posture(self) -> None:
         posture = self.estate.posture
         assert posture is not None
@@ -1781,6 +1809,155 @@ class ExpressionCases(PublishedCases):
         self.assertEqual([row[6] for row in answered], ["false"] * 4 + ["true"])
         # Every row is of some class: the expression has an answer for any record.
         self.assertTrue(all(row[5] for row in answered))
+
+    def test_a_unit_is_cut_between_words_as_the_engine_cuts_it(self) -> None:
+        """The cut of a hosting unit in SQL against the connector's, row by row
+        (ADR 0068): whole within the limit, ended at the last space within it,
+        one longer word cut at the limit; and at the limit, wherever it falls,
+        for a site and for the unit of a source the ledger reads a zone from."""
+        spaced = {
+            f"a space numbered {ord(space):#x}": "a" * 200 + space + "b" * 100
+            for space in ("\t", "\x1c", "\x85", "\u00a0", "\u1680", "\u2003", "\u2028", "\u3000")
+        }
+        # The end of a line before the last space within the limit: the words
+        # after it are kept, whatever either engine takes for the end of a line.
+        lined = ["a" * 100 + end + "b" * 100 + " " + "c" * 100 for end in LINE_ENDS]
+        units = [
+            *WITHIN.values(),
+            *LONGER.values(),
+            *spaced.values(),
+            *lined,
+            *(f"  {unit}   " for unit in LONGER.values()),
+        ]
+        rows = [
+            cleansed({"extra_fields": {"hosting_unit": unit, "hosting_site": unit}})
+            for unit in units
+        ]
+        rows.append(cleansed({"hosting_unit": LONG_RACK}))
+        rows.append(cleansed({}))
+        expressions = (
+            survivorship.survived_extraction("ansible", "hosting_unit"),
+            survivorship.survived_extraction("servicenow", "hosting_unit"),
+            survivorship.survived_extraction("aws", "hosting_unit"),
+            survivorship.survived_extraction("kubernetes", "hosting_site"),
+        )
+        answered = self.backend.evaluate(expressions, rows)
+        self.assertEqual(len(answered), len(rows))
+        for unit, row in zip(units, answered, strict=False):
+            with self.subTest(unit=f"{len(unit)}: {unit[:12]!r}"):
+                # A tab is a space to the connector, which writes one line; the
+                # statement keeps it and cuts at it all the same.
+                text = unit.strip(" ")
+                between_words = words_within(text, MAX_TEXT_LENGTH) or text[:MAX_TEXT_LENGTH]
+                if "\t" not in unit and "\x1c" not in unit and unit not in lined:
+                    self.assertEqual(between_words, active_placement.unit_named(unit))
+                if unit in lined:
+                    self.assertEqual(between_words, unit[: unit.index(" ")])
+                self.assertEqual(row[0], between_words)
+                self.assertEqual(row[1], between_words)
+                self.assertEqual(row[2], text[:MAX_TEXT_LENGTH])
+                self.assertEqual(row[3], text[:MAX_TEXT_LENGTH])
+        whole_words = active_placement.unit_named(LONG_RACK)
+        self.assertEqual(
+            answered[-2], [whole_words, whole_words, LONG_RACK[:MAX_TEXT_LENGTH], None]
+        )
+        self.assertEqual(answered[-1], [None] * len(expressions))
+
+    def test_a_space_of_any_kind_around_a_unit_is_taken_as_the_engine_takes_it(self) -> None:
+        """A no-break space and the other space separators at either end of a
+        hosting unit (ADR 0068): ``trim`` takes the space character alone on a
+        warehouse, so the statement strips the class the connector strips. A
+        site and the unit of a source the ledger reads a zone from are read as
+        they always were."""
+        ends = ("\u00a0", "\u3000", "\u2003", "\u00a0 \u3000", " \u2003\u00a0")
+        bodies = (
+            "Rack 12",
+            f"Salle{chr(0xA0)}4 est",
+            "x" * MAX_TEXT_LENGTH,
+            LONG_RACK,
+            LONGER["one word too long"],
+            LONGER["a no-break space before the limit"],
+        )
+        units = [f"{end}{body}{end[::-1]}" for end in ends for body in bodies]
+        units += [f"{end}{body}" for end in ends[:2] for body in bodies[:4:3]]
+        units += [f"{body}{end}" for end in ends[:2] for body in bodies[:4:3]]
+        nothing = ["\u00a0", "\u3000\u00a0", " \u2003 "]
+        rows = [cleansed({"extra_fields": {"hosting_unit": unit}}) for unit in units + nothing]
+        rows += [cleansed({"hosting_unit": unit}) for unit in units]
+        expressions = (
+            survivorship.survived_extraction("ansible", "hosting_unit"),
+            survivorship.survived_extraction("servicenow", "hosting_unit"),
+            survivorship.attribute_extraction("kubernetes", "hosting_unit"),
+        )
+        answered = self.backend.evaluate(expressions, rows)
+        self.assertEqual(len(answered), len(rows))
+        for unit, row in zip(units + nothing + units, answered, strict=True):
+            with self.subTest(unit=f"{len(unit)}: {unit[:6]!r} to {unit[-6:]!r}"):
+                engine = active_placement.unit_named(unit)
+                self.assertEqual(engine, engine.strip())
+                self.assertLessEqual(len(engine), MAX_TEXT_LENGTH)
+                self.assertEqual(row, [engine or None] * len(expressions))
+        self.assertEqual(
+            active_placement.unit_named(f"\u00a0{LONG_RACK}\u3000"),
+            active_placement.unit_named(LONG_RACK),
+        )
+
+    def test_the_cut_of_a_unit_over_a_text_no_trim_touched(self) -> None:
+        """The statement's own stripping and cut (ADR 0068), over a text read
+        without ``trim``: the narrow and the thin space as places to cut, a
+        zero-width space as none and never stripped, a text of spaces alone as
+        no unit, one long word after spaces cut from its first letter; and a
+        VMware unit, which the ledger reads a host from, cut where it always was."""
+        untrimmed = site_rotation_extraction.words_within_sql(
+            "get_json_object(attributes_json, '$.hosting_unit')"
+        )
+        zero_width = "\u200b"
+        cut_places = {space: "a" * 200 + space + "b" * 100 for space in ("\u200a", "\u202f")}
+        units = [
+            *cut_places.values(),
+            "a" * 200 + zero_width + "b" * 100,
+            f"{zero_width}Rack 12{zero_width}",
+            f"\u00a0{zero_width} Rack 12 {zero_width}\u3000",
+            f"\u00a0 \u3000{'x' * 300}",
+            f" \u2003{'x' * 300} tail\u00a0",
+            f"\u3000{LONG_RACK}\u202f",
+            "\u200a Rack 12 \u202f",
+            "x",
+            "\u00a0x\u3000",
+        ]
+        nothing = ["\u00a0", " ", "\u3000\u00a0 \u2003", "\u200a\u202f", ""]
+        cluster = f"{'cluster a ' * 30}esx-01.corp.example.com (host-11)"
+        rows = [cleansed({"hosting_unit": unit}) for unit in [*units, *nothing, cluster]]
+        expressions = (
+            untrimmed,
+            survivorship.survived_extraction("servicenow", "hosting_unit"),
+            survivorship.survived_extraction("vmware", "hosting_unit"),
+        )
+        answered = self.backend.evaluate(expressions, rows)
+        self.assertEqual(len(answered), len(rows))
+        for unit, row in zip([*units, *nothing], answered, strict=False):
+            with self.subTest(unit=f"{len(unit)}: {unit[:4]!r} to {unit[-4:]!r}"):
+                engine = active_placement.unit_named(unit)
+                self.assertEqual(row[:2], [engine or None] * 2)
+        for space, unit in cut_places.items():
+            with self.subTest(space=repr(space)):
+                self.assertEqual(active_placement.unit_named(unit), "a" * 200)
+        self.assertEqual(answered[2][0], units[2][:MAX_TEXT_LENGTH])
+        self.assertEqual(answered[3][0], units[3])
+        self.assertEqual(answered[4][0], f"{zero_width} Rack 12 {zero_width}")
+        self.assertEqual(answered[5][0], "x" * MAX_TEXT_LENGTH)
+        self.assertEqual(answered[6][0], "x" * MAX_TEXT_LENGTH)
+        # The unit of a source the ledger keys by is cut at the limit, inside a word.
+        self.assertEqual(len(cluster), 333)
+        self.assertEqual(
+            answered[-1],
+            [
+                active_placement.unit_named(cluster),
+                active_placement.unit_named(cluster),
+                cluster[:MAX_TEXT_LENGTH],
+            ],
+        )
+        self.assertNotEqual(active_placement.unit_named(cluster), cluster[:MAX_TEXT_LENGTH])
 
 
 MASKING_SECRET = f"secret('{MASKING.secret_scope}', '{MASKING.secret_key}')"

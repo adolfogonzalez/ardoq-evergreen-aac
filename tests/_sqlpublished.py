@@ -150,6 +150,11 @@ BOUND_TO_ITS_WORKLOAD: Mapping[str, Any] = {
     "runtime_provider": "aws",
     "runtime_resource_id": "i-w2",
 }
+# The rack the CMDB names for that workload's server: a name longer than a
+# unit's limit, with a host name across it, so that the statement that cuts a
+# unit between two words cuts one on either back end (ADR 0068). No cloud
+# record of the workload names a unit, so the CMDB's is the entity's.
+LONG_RACK = f"{'row ' * 62}rack-web01.corp.example.com cage 4"
 PATTERN = "PAT-WEB"
 # Keys no other record of the estate carries: one designed, one running.
 DESIGNED_NOT_RUNNING = "APM09901"
@@ -395,7 +400,12 @@ def estate(step: int) -> Dict[str, List[object]]:
         # The CMDB's item for that workload. From the second run on it names the
         # resource it runs as, the cloud's own record bears it out, and the two,
         # entities of their own until then, become one.
-        snow("ci-w2", "cmdb_ci_server", **(BOUND_TO_ITS_WORKLOAD if step else {})),
+        snow(
+            "ci-w2",
+            "cmdb_ci_server",
+            hosting_unit=LONG_RACK,
+            **(BOUND_TO_ITS_WORKLOAD if step else {}),
+        ),
     ]
     workload = cloud(
         "w1",

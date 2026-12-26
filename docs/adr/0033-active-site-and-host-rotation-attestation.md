@@ -729,3 +729,14 @@ stopped, and one stopped application and message flow.
 
 Still not verified for IBM ACE: a state other than `started` and `stopped`,
 ACE 11, and a standalone integration server.
+
+## Note, 2026-12-26: how a site and a unit are cut
+
+A site and a unit hold at most 256 characters. ADR 0068 (its note of
+2026-12-26) cuts a longer unit between two words where the unit is a name
+alone: that of IBM ACE, Ansible, Kubernetes and ServiceNow, from which the
+ledgers read no zone and no host. The site of every source and the unit of
+the four clouds and of VMware are cut at the limit wherever it falls, as
+they always were. The ledgers tell a move by comparing those texts between
+two runs and make the IDs of their rows of them, so they are never cut
+otherwise: a place under another text would be a move no workload made.

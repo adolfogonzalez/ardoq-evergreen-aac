@@ -3,12 +3,13 @@
 
 The five attributes an entity gains: whether it is active and the site and unit it
 runs in, from the sources that discover it, and the rotation interval and soak its
-declared architecture asks for. This module holds how a cleansed record supplies
-each, the expectations that quarantine an entity holding a value outside their
-range, and what each column means. Statement text is built only from constants.
+declared architecture asks for. This module holds the expectations that
+quarantine an entity holding a value outside their range and what each column
+means; ``site_rotation_extraction`` holds how a cleansed record supplies each.
+Statement text is built only from constants.
 """
 
-from typing import Callable, Dict, Mapping, Sequence, Tuple
+from typing import Mapping, Sequence, Tuple
 
 from ardoq_sync.canonical.ai_governance import sql_list
 from ardoq_sync.csdm import ACTIVE_STATES as ACTIVE_STATES
@@ -45,32 +46,6 @@ SERVICENOW_SOURCE_TABLE = "servicenow"
 MAX_TEXT_LENGTH = 256
 MIN_INTERVAL_DAYS, MAX_INTERVAL_DAYS = 1, 3650
 MIN_SOAK_HOURS, MAX_SOAK_HOURS = 0, 8760
-_NO_VALUE = "CAST(NULL AS STRING)"
-
-
-def extractions(field_sql: Callable[[str], str]) -> Dict[str, str]:
-    """How a cleansed row supplies each attribute. ``field_sql`` gives the trimmed,
-    non-blank text a record holds under a name at its top level or in its extra
-    fields."""
-    out: Dict[str, str] = {ACTIVE_STATE: f"upper({field_sql(ACTIVE_STATE)})"}
-    for name in (HOSTING_SITE, HOSTING_UNIT):
-        out[name] = f"substr({field_sql(name)}, 1, {MAX_TEXT_LENGTH})"
-    for name in DECLARED_ATTRIBUTES:
-        out[name] = f"try_cast({field_sql(name)} AS BIGINT)"
-    return out
-
-
-def source_extractions() -> Dict[Tuple[str, str], str]:
-    """A declared element bound to a resource is given that resource's placement
-    for Ardoq; the model takes placement from the resource alone."""
-    return {(ARCHITECTURE_SOURCE_TABLE, name): _NO_VALUE for name in PLACEMENT_ATTRIBUTES}
-
-
-def survived_region(field_sql: Callable[[str], str]) -> Dict[Tuple[str, str], str]:
-    """A ServiceNow record's region in survivorship: its site, written as a region
-    is, lower case and without spaces. Data quality compares the region it reports."""
-    site = f"replace(lower({field_sql(HOSTING_SITE)}), ' ', '')"
-    return {(SERVICENOW_SOURCE_TABLE, "region"): f"nullif({site}, '')"}
 
 
 def versioned_provenance_sql() -> str:
@@ -107,7 +82,9 @@ ATTRIBUTE_COMMENTS: Mapping[str, str] = {
         "The region or datacenter the entity runs in, as its discovering source names it."
     ),
     HOSTING_UNIT: (
-        "The zone, the cluster and ESXi host, or the rack the entity runs in, within its site."
+        "The zone, the cluster and ESXi host, or the rack the entity runs in, within its site. "
+        "Longer than 256 characters it ends after a whole word, or at the limit for a zone "
+        "or an ESXi host."
     ),
     ROTATION_MAX_INTERVAL_DAYS: (
         "Days within which the declared architecture requires the workload to move to "
