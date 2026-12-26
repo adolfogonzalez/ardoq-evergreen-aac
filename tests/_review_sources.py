@@ -144,6 +144,7 @@ def collibra(flags: Any, settings: EngineSettings) -> SourceConnector:
         sensitivity_type_ids=[held["sensitivityTypeId"]],
         dog_tag_type_ids=[held["dogTagTypeId"]],
         settings=settings,
+        relation_rules=settings.collibra_relation_types,
     )
 
 

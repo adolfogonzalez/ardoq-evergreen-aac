@@ -1,92 +1,39 @@
 {
-  "about": "Invented Collibra answers for the Payments Platform reference application (APM00042), by endpoint of /rest/2.0. A relation names its type by ID and resource type and carries no type name, as the documented answer of the relations endpoint does.",
+  "about": "Invented Collibra answers for the Payments Platform reference application (APM00042), by endpoint of /rest/2.0, in the shape its documentation gives. A relation names its type by ID and resource type and carries no type name; a relation type has a public ID, here those of four out-of-the-box types and of one the sync is not told to read. The schemas and columns are ends of relations only: the sync reads systems and tables, and finds a table's system through its schema and a flow between two columns through their tables.",
   "sensitivityTypeId": "00000000-0000-0000-0000-00000000a001",
   "dogTagTypeId": "00000000-0000-0000-0000-00000000a002",
   "assetTypes": [
     {"id": "00000000-0000-0000-0000-00000000b001", "name": "System"},
-    {"id": "00000000-0000-0000-0000-00000000b002", "name": "Data Set"}
+    {"id": "00000000-0000-0000-0000-00000000b002", "name": "Table"}
   ],
   "domains": [
-    {
-      "id": "00000000-0000-0000-0000-00000000c001",
-      "name": "Payments data",
-      "community": {"id": "00000000-0000-0000-0000-00000000c002", "name": "Payments"}
-    }
+    {"id": "00000000-0000-0000-0000-00000000c001", "name": "Payments data", "community": {"id": "00000000-0000-0000-0000-00000000c002", "name": "Payments"}}
   ],
   "assets": [
-    {
-      "id": "00000000-0000-0000-0000-00000000d001",
-      "name": "Payments Platform",
-      "type": {"id": "00000000-0000-0000-0000-00000000b001", "name": "System"},
-      "domain": {"id": "00000000-0000-0000-0000-00000000c001", "name": "Payments data"}
-    },
-    {
-      "id": "00000000-0000-0000-0000-00000000d002",
-      "name": "Fraud Analytics",
-      "type": {"id": "00000000-0000-0000-0000-00000000b001", "name": "System"},
-      "domain": {"id": "00000000-0000-0000-0000-00000000c001", "name": "Payments data"}
-    },
-    {
-      "id": "00000000-0000-0000-0000-00000000d003",
-      "name": "Payment Records",
-      "type": {"id": "00000000-0000-0000-0000-00000000b002", "name": "Data Set"},
-      "domain": {"id": "00000000-0000-0000-0000-00000000c001", "name": "Payments data"}
-    },
-    {
-      "id": "00000000-0000-0000-0000-00000000d004",
-      "name": "Fraud Signals",
-      "type": {"id": "00000000-0000-0000-0000-00000000b002", "name": "Data Set"},
-      "domain": {"id": "00000000-0000-0000-0000-00000000c001", "name": "Payments data"}
-    }
+    {"id": "00000000-0000-0000-0000-00000000d001", "name": "Payments Platform", "type": {"id": "00000000-0000-0000-0000-00000000b001", "name": "System"}, "domain": {"id": "00000000-0000-0000-0000-00000000c001", "name": "Payments data"}},
+    {"id": "00000000-0000-0000-0000-00000000d002", "name": "Fraud Analytics", "type": {"id": "00000000-0000-0000-0000-00000000b001", "name": "System"}, "domain": {"id": "00000000-0000-0000-0000-00000000c001", "name": "Payments data"}},
+    {"id": "00000000-0000-0000-0000-00000000d003", "name": "Payment Records", "type": {"id": "00000000-0000-0000-0000-00000000b002", "name": "Table"}, "domain": {"id": "00000000-0000-0000-0000-00000000c001", "name": "Payments data"}},
+    {"id": "00000000-0000-0000-0000-00000000d004", "name": "Fraud Signals", "type": {"id": "00000000-0000-0000-0000-00000000b002", "name": "Table"}, "domain": {"id": "00000000-0000-0000-0000-00000000c001", "name": "Payments data"}}
   ],
   "relationTypes": [
-    {
-      "id": "00000000-0000-0000-0000-00000000e001",
-      "role": "contains",
-      "coRole": "is part of",
-      "sourceType": {"id": "00000000-0000-0000-0000-00000000b001", "name": "System"},
-      "targetType": {"id": "00000000-0000-0000-0000-00000000b002", "name": "Data Set"}
-    },
-    {
-      "id": "00000000-0000-0000-0000-00000000e002",
-      "role": "flows to",
-      "coRole": "flows from",
-      "sourceType": {"id": "00000000-0000-0000-0000-00000000b002", "name": "Data Set"},
-      "targetType": {"id": "00000000-0000-0000-0000-00000000b002", "name": "Data Set"}
-    }
+    {"id": "00000000-0000-0000-0000-00000000e001", "resourceType": "RelationType", "publicId": "TechnologyAssetHasSchema", "role": "has", "coRole": "belongs to", "sourceType": {"id": "00000000-0000-0000-0000-00000000b010", "resourceType": "AssetType", "name": "Technology Asset"}, "targetType": {"id": "00000000-0000-0000-0000-00000000b011", "resourceType": "AssetType", "name": "Schema"}},
+    {"id": "00000000-0000-0000-0000-00000000e002", "resourceType": "RelationType", "publicId": "SchemaContainsTable", "role": "contains", "coRole": "is part of", "sourceType": {"id": "00000000-0000-0000-0000-00000000b011", "resourceType": "AssetType", "name": "Schema"}, "targetType": {"id": "00000000-0000-0000-0000-00000000b002", "resourceType": "AssetType", "name": "Table"}},
+    {"id": "00000000-0000-0000-0000-00000000e003", "resourceType": "RelationType", "publicId": "ColumnIsPartOfTable", "role": "is part of", "coRole": "contains", "sourceType": {"id": "00000000-0000-0000-0000-00000000b012", "resourceType": "AssetType", "name": "Column"}, "targetType": {"id": "00000000-0000-0000-0000-00000000b002", "resourceType": "AssetType", "name": "Table"}},
+    {"id": "00000000-0000-0000-0000-00000000e004", "resourceType": "RelationType", "publicId": "DataElementTargetsDataElement", "role": "targets", "coRole": "sources", "sourceType": {"id": "00000000-0000-0000-0000-00000000b013", "resourceType": "AssetType", "name": "Data Element"}, "targetType": {"id": "00000000-0000-0000-0000-00000000b013", "resourceType": "AssetType", "name": "Data Element"}},
+    {"id": "00000000-0000-0000-0000-00000000e005", "resourceType": "RelationType", "publicId": "AssetRelatedToAsset", "role": "related to", "coRole": "impacted by", "sourceType": {"id": "00000000-0000-0000-0000-00000000b014", "resourceType": "AssetType", "name": "Asset"}, "targetType": {"id": "00000000-0000-0000-0000-00000000b014", "resourceType": "AssetType", "name": "Asset"}}
   ],
   "relations": [
-    {
-      "id": "00000000-0000-0000-0000-00000000f001",
-      "source": {"id": "00000000-0000-0000-0000-00000000d001", "resourceType": "Asset"},
-      "target": {"id": "00000000-0000-0000-0000-00000000d003", "resourceType": "Asset"},
-      "type": {"id": "00000000-0000-0000-0000-00000000e001", "resourceType": "RelationType"}
-    },
-    {
-      "id": "00000000-0000-0000-0000-00000000f002",
-      "source": {"id": "00000000-0000-0000-0000-00000000d002", "resourceType": "Asset"},
-      "target": {"id": "00000000-0000-0000-0000-00000000d004", "resourceType": "Asset"},
-      "type": {"id": "00000000-0000-0000-0000-00000000e001", "resourceType": "RelationType"}
-    },
-    {
-      "id": "00000000-0000-0000-0000-00000000f003",
-      "source": {"id": "00000000-0000-0000-0000-00000000d003", "resourceType": "Asset"},
-      "target": {"id": "00000000-0000-0000-0000-00000000d004", "resourceType": "Asset"},
-      "type": {"id": "00000000-0000-0000-0000-00000000e002", "resourceType": "RelationType"}
-    }
+    {"id": "00000000-0000-0000-0000-00000000f001", "resourceType": "Relation", "source": {"id": "00000000-0000-0000-0000-00000000d001", "resourceType": "Asset", "name": "Payments Platform"}, "target": {"id": "00000000-0000-0000-0000-00000000d101", "resourceType": "Asset", "name": "payments"}, "type": {"id": "00000000-0000-0000-0000-00000000e001", "resourceType": "RelationType"}},
+    {"id": "00000000-0000-0000-0000-00000000f002", "resourceType": "Relation", "source": {"id": "00000000-0000-0000-0000-00000000d002", "resourceType": "Asset", "name": "Fraud Analytics"}, "target": {"id": "00000000-0000-0000-0000-00000000d102", "resourceType": "Asset", "name": "fraud"}, "type": {"id": "00000000-0000-0000-0000-00000000e001", "resourceType": "RelationType"}},
+    {"id": "00000000-0000-0000-0000-00000000f003", "resourceType": "Relation", "source": {"id": "00000000-0000-0000-0000-00000000d101", "resourceType": "Asset", "name": "payments"}, "target": {"id": "00000000-0000-0000-0000-00000000d003", "resourceType": "Asset", "name": "Payment Records"}, "type": {"id": "00000000-0000-0000-0000-00000000e002", "resourceType": "RelationType"}},
+    {"id": "00000000-0000-0000-0000-00000000f004", "resourceType": "Relation", "source": {"id": "00000000-0000-0000-0000-00000000d102", "resourceType": "Asset", "name": "fraud"}, "target": {"id": "00000000-0000-0000-0000-00000000d004", "resourceType": "Asset", "name": "Fraud Signals"}, "type": {"id": "00000000-0000-0000-0000-00000000e002", "resourceType": "RelationType"}},
+    {"id": "00000000-0000-0000-0000-00000000f005", "resourceType": "Relation", "source": {"id": "00000000-0000-0000-0000-00000000d201", "resourceType": "Asset", "name": "payment_id"}, "target": {"id": "00000000-0000-0000-0000-00000000d003", "resourceType": "Asset", "name": "Payment Records"}, "type": {"id": "00000000-0000-0000-0000-00000000e003", "resourceType": "RelationType"}},
+    {"id": "00000000-0000-0000-0000-00000000f006", "resourceType": "Relation", "source": {"id": "00000000-0000-0000-0000-00000000d202", "resourceType": "Asset", "name": "payment_ref"}, "target": {"id": "00000000-0000-0000-0000-00000000d004", "resourceType": "Asset", "name": "Fraud Signals"}, "type": {"id": "00000000-0000-0000-0000-00000000e003", "resourceType": "RelationType"}},
+    {"id": "00000000-0000-0000-0000-00000000f007", "resourceType": "Relation", "source": {"id": "00000000-0000-0000-0000-00000000d201", "resourceType": "Asset", "name": "payment_id"}, "target": {"id": "00000000-0000-0000-0000-00000000d202", "resourceType": "Asset", "name": "payment_ref"}, "type": {"id": "00000000-0000-0000-0000-00000000e004", "resourceType": "RelationType"}},
+    {"id": "00000000-0000-0000-0000-00000000f008", "resourceType": "Relation", "source": {"id": "00000000-0000-0000-0000-00000000d004", "resourceType": "Asset", "name": "Fraud Signals"}, "target": {"id": "00000000-0000-0000-0000-00000000d003", "resourceType": "Asset", "name": "Payment Records"}, "type": {"id": "00000000-0000-0000-0000-00000000e005", "resourceType": "RelationType"}}
   ],
   "attributes": [
-    {
-      "id": "00000000-0000-0000-0000-000000001001",
-      "type": {"id": "00000000-0000-0000-0000-00000000a001", "name": "Security Classification"},
-      "asset": {"id": "00000000-0000-0000-0000-00000000d003", "name": "Payment Records"},
-      "value": "Confidential"
-    },
-    {
-      "id": "00000000-0000-0000-0000-000000001002",
-      "type": {"id": "00000000-0000-0000-0000-00000000a002", "name": "Dog-tag"},
-      "asset": {"id": "00000000-0000-0000-0000-00000000d001", "name": "Payments Platform"},
-      "value": "APM00042"
-    }
+    {"id": "00000000-0000-0000-0000-000000001001", "type": {"id": "00000000-0000-0000-0000-00000000a001", "name": "Security Classification"}, "asset": {"id": "00000000-0000-0000-0000-00000000d003", "name": "Payment Records"}, "value": "Confidential"},
+    {"id": "00000000-0000-0000-0000-000000001002", "type": {"id": "00000000-0000-0000-0000-00000000a002", "name": "Dog-tag"}, "asset": {"id": "00000000-0000-0000-0000-00000000d001", "name": "Payments Platform"}, "value": "APM00042"}
   ]
 }

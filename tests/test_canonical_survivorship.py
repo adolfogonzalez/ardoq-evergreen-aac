@@ -75,9 +75,11 @@ STATEMENTS = SurvivorshipStatements(PLAN)
 
 
 def pivot_columns(plan: SurvivorshipPlan) -> List[str]:
-    return ["enterprise_entity_id", "contributing_sources", "last_seen_batch_id"] + [
-        rule.column(source) for rule in plan.rules for source in rule.sources
-    ]
+    return (
+        ["enterprise_entity_id", "contributing_sources", "last_seen_batch_id"]
+        + [rule.column(source) for rule in plan.rules for source in rule.sources]
+        + [column for rule in plan.rules for column in rule.rolled_up_columns()]
+    )
 
 
 def pivot_row(plan: SurvivorshipPlan = PLAN, /, **values: Any) -> Dict[str, Any]:
@@ -121,6 +123,13 @@ def generated_rows(plan: SurvivorshipPlan = PLAN, count: int = 60) -> List[Dict[
                 if attribute == "exploitation_state"
                 else f"{column}-{i}"
             )
+        # A rolled-up value comes with its rank, or not at all.
+        for rule in plan.rules:
+            if rule.rolled_up_columns():
+                value, rank = rule.rolled_up_columns()
+                values.pop(rank, None)
+                if value in values:
+                    values[rank] = 3 - sensitivity.index(values[value])
         rows.append(pivot_row(plan, **values))
     return rows
 
@@ -337,6 +346,74 @@ class TestSurvivorshipPlan(unittest.TestCase):
                 self.assertEqual(row["_attr_provenance"]["region"], cloud)
                 self.assertEqual(row["_attr_provenance"]["entity_type"], cloud)
 
+    def test_a_rolled_up_sensitivity_never_lowers_what_a_source_states(self) -> None:
+        value, rank = PLAN.rule("data_sensitivity").rolled_up_columns()
+        for stated, rolled, level, survives, source in (
+            # Lower than what ServiceNow states: the stated value stays.
+            ("CONFIDENTIAL", "INTERNAL", 1, "CONFIDENTIAL", "ServiceNow"),
+            ("RESTRICTED", "PUBLIC", 0, "RESTRICTED", "ServiceNow"),
+            # Equal: the source that states it keeps the value and its name.
+            ("CONFIDENTIAL", "CONFIDENTIAL", 2, "CONFIDENTIAL", "ServiceNow"),
+            ("MEDIUM", "Confidential data", 2, "MEDIUM", "ServiceNow"),
+            # Higher: the rolled-up value survives, under Collibra's name.
+            ("CONFIDENTIAL", "RESTRICTED", 3, "RESTRICTED", "Collibra"),
+            ("INTERNAL", "CONFIDENTIAL", 2, "CONFIDENTIAL", "Collibra"),
+            ("PUBLIC", "INTERNAL", 1, "INTERNAL", "Collibra"),
+            # A stated value that is none of the model's words keeps its place
+            # against every rolled-up value: what it means is not known.
+            ("SENSITIVE", "PUBLIC", 0, "SENSITIVE", "ServiceNow"),
+            ("HIGHLY CONFIDENTIAL", "INTERNAL", 1, "HIGHLY CONFIDENTIAL", "ServiceNow"),
+            ("STRICTLY CONFIDENTIAL", "PUBLIC", 0, "STRICTLY CONFIDENTIAL", "ServiceNow"),
+            ("TOP SECRET", "INTERNAL", 1, "TOP SECRET", "ServiceNow"),
+            ("TOP SECRET", "RESTRICTED", 3, "TOP SECRET", "ServiceNow"),
+            ("confidential", "RESTRICTED", 3, "confidential", "ServiceNow"),
+            # Every word of the model is ranked.
+            ("SECRET", "RESTRICTED", 3, "SECRET", "ServiceNow"),
+            ("HIGH", "RESTRICTED", 3, "HIGH", "ServiceNow"),
+            ("LOW", "INTERNAL", 1, "INTERNAL", "Collibra"),
+            ("LOW", "PUBLIC", 0, "LOW", "ServiceNow"),
+            # Nothing stated: the rolled-up value is all there is.
+            (None, "INTERNAL", 1, "INTERNAL", "Collibra"),
+            (None, "ODD", -1, "ODD", "Collibra"),
+            # Nothing rolled up: as before.
+            ("INTERNAL", None, None, "INTERNAL", "ServiceNow"),
+            (None, None, None, "UNCLASSIFIED", DEFAULT_POLICY),
+        ):
+            with self.subTest(stated=stated, rolled=rolled):
+                row = snapshot_row(
+                    PLAN,
+                    pivot_row(
+                        **{"data_sensitivity__servicenow": stated, value: rolled, rank: level}
+                    ),
+                )
+                self.assertEqual(row["data_sensitivity"], survives)
+                self.assertEqual(row["_attr_provenance"]["data_sensitivity"], source)
+        # A value stated on the Collibra asset itself keeps Collibra's precedence.
+        row = snapshot_row(
+            PLAN,
+            pivot_row(
+                data_sensitivity__collibra="INTERNAL", data_sensitivity__servicenow="RESTRICTED"
+            ),
+        )
+        self.assertEqual(
+            (row["data_sensitivity"], row["_attr_provenance"]["data_sensitivity"]),
+            ("INTERNAL", "Collibra"),
+        )
+        # The risk score follows the value that survived.
+        low = pivot_row(
+            **{"data_sensitivity__servicenow": "CONFIDENTIAL", value: "INTERNAL", rank: 1}
+        )
+        self.assertEqual(snapshot_row(PLAN, low)["inherent_risk_score"], 20)
+
+    def test_a_registry_without_collibra_takes_no_rolled_up_value(self) -> None:
+        plan = SurvivorshipPlan({**DEFAULTS, "data_sensitivity": ["ServiceNow"]})
+        self.assertEqual(plan.rule("data_sensitivity").rolled_up_columns(), ())
+        self.assertNotIn("data_sensitivity__rolled_up", plan.survived_sql())
+        self.assertNotIn("__rolled_up", plan.pivot_sql())
+        self.assertEqual(
+            [rule.name for rule in PLAN.rules if rule.rolled_up_columns()], ["data_sensitivity"]
+        )
+
     def test_the_next_source_wins_when_the_owner_has_no_value(self):
         row = snapshot_row(
             PLAN,
@@ -374,6 +451,14 @@ class TestSurvivorshipPlan(unittest.TestCase):
             for rule in PLAN.rules:
                 source = provenance[rule.name]
                 supplied = [s for s in rule.sources if pivot[rule.column(s)] is not None]
+                rolled = rule.rolled_up_columns()
+                levels = ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"]
+                if rolled and pivot[rolled[0]] is not None:
+                    # A rolled-up value wins only above what is stated, or alone.
+                    stated = pivot[rule.column(supplied[0])] if supplied else None
+                    if stated is None or pivot[rolled[1]] > levels.index(stated):
+                        self.assertEqual((source, row[rule.name]), ("Collibra", pivot[rolled[0]]))
+                        continue
                 if supplied:
                     # The most trusted source with a value wins, and is named.
                     self.assertEqual(source, supplied[0])

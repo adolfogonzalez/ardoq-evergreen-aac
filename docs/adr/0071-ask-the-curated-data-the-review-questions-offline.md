@@ -129,3 +129,13 @@ current relationships. The product owners' space did.
 - **Tell every space what `CONNECTS` means.** It is true for all of them,
   but it changes three spaces nobody asked to change. Left for a decision of
   its own.
+
+## Notes
+
+- **2026-12-26.** ADR 0073 matches a Collibra relation by the ID of its
+  type. Three of the gaps named above are closed by it: which system holds
+  the table, the recorded flow and what is downstream. The review answers 20
+  facts, 2 partly and 6 missing of 28, and the recorded requests hold what
+  the Collibra batch gained. The requests as they were on the day of this
+  record are kept in
+  `tests/data/review_ardoq_requests_before_collibra_relations.json`.

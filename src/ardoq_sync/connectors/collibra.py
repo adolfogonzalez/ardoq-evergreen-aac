@@ -1,11 +1,34 @@
 import logging
 import re
-from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
+import time
+from dataclasses import dataclass, field
+from typing import Any, Dict, FrozenSet, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
 import requests
 
+from ardoq_sync.collibra_relation_rules import (
+    CONNECTS,
+    CONTAINMENT_FIELD,
+    CONTAINS,
+    DEFAULT_RELATION_RULES,
+    ELEMENT,
+    FLOWS,
+    FLOWS_FIELD,
+    FLOWS_TO,
+    FOUND,
+    HEAD,
+    MEANINGS,
+    NONE_FOUND,
+    NOT_READ_OFF,
+    NOT_REPORTED_UNDRAWN,
+    RELATIONSHIPS_FIELD,
+    ROLLED_UP_RANK_FIELD,
+    RelationRule,
+    state_without,
+)
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.collibra_relations import Relations, ends_of, resolve_rules, uuid_of
 from ardoq_sync.data_architecture.sensitivity import sensitivity_rank
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
@@ -19,6 +42,15 @@ from ardoq_sync.utils.text import words_within
 HTTP_TIMEOUT_LONG = 30
 ASSETS_PAGE_SIZE = 500
 RELATIONS_PAGE_SIZE = 1000
+# The Core API's maximum page: its relation types have no cursor and no unique
+# sort, so the fewer pages their list takes, the less a change between two
+# pages can move a row out of it.
+RELATION_TYPES_PAGE_SIZE = 1000
+# How many ends of flows are asked for one at a time, after the whole read of
+# what data elements belong to was cut: each costs a request for each type.
+MAX_ELEMENT_LOOKUPS = 1000
+# And for no longer than this in all: they are one request after another.
+ELEMENT_LOOKUPS_SECONDS = 300
 DOMAINS_PAGE_SIZE = 500
 # The Core API's maximum page. Attributes are read sorted by ID with a cursor, as
 # the Core API documents for large collections: an offset is deprecated there, and
@@ -30,6 +62,10 @@ MAX_PAGES = 200
 
 SYSTEM_ASSET_TYPES = ("System", "Application")
 TABLE_ASSET_TYPES = ("Table", "Data Set")
+SYSTEM_PREFIX = "collibra-system-"
+TABLE_PREFIX = "collibra-table-"
+# How many of the configured types Collibra lacks are named in one log line.
+MAX_TYPES_LOGGED = 10
 
 DEPTH_SYSTEM = 0
 DEPTH_TABLE = 1
@@ -62,11 +98,52 @@ def most_sensitive(values: Sequence[str]) -> Optional[str]:
     return max(values, key=lambda value: (sensitivity_rank(value), value)) if values else None
 
 
+class ReadCut(APIError):
+    """A paged read reached ``MAX_PAGES`` with more to come."""
+
+
+@dataclass
+class RelationTally:
+    """What was read of the relation types of one meaning.
+
+    configured: a rule of the meaning is set. types: how many of its types
+    Collibra holds. relations: the relations of those types that were read.
+    skipped: answers that were no relation of the type asked for, or lacked an
+    end. cut: a read stopped at the limit.
+    """
+
+    configured: bool = False
+    types: int = 0
+    relations: int = 0
+    skipped: int = 0
+    cut: bool = False
+
+
+@dataclass
+class FlowsDrawn:
+    """What the flows that were read did to the tree.
+
+    targets: node -> the nodes a flow connects it to. ends: the nodes a drawn
+    flow starts from, reaches or was lifted to. without: the nodes only flows
+    that drew nothing were lifted to. placed: flows that connected something.
+    undrawn: flows lifted to the tree that connected nothing. unlifted: flows
+    with an end no asset of the tree was found for.
+    """
+
+    targets: Dict[str, Set[str]] = field(default_factory=dict[str, Set[str]])
+    ends: Set[str] = field(default_factory=set[str])
+    without: Set[str] = field(default_factory=set[str])
+    placed: int = 0
+    undrawn: int = 0
+    unlifted: int = 0
+
+
 class CollibraConnector(SourceConnector):
     """
     Extracts dataset/table schemas and system/application containers from the
     Collibra Core REST API, deriving coarse-grained system lineage from the
-    fine-grained table-to-table flows.
+    fine-grained flows Collibra records, between tables or between their
+    columns (ADR 0073).
     """
 
     def __init__(
@@ -77,14 +154,20 @@ class CollibraConnector(SourceConnector):
         sensitivity_type_ids: Sequence[str] = (),
         dog_tag_type_ids: Sequence[str] = (),
         settings: Optional[EngineSettings] = None,
+        relation_rules: Optional[Sequence[RelationRule]] = None,
     ) -> None:
         """``sensitivity_type_ids`` are the attribute types (UUIDs) holding an asset's
         data sensitivity or classification, and ``dog_tag_type_ids`` those holding its
-        dog-tag; without any, none is read."""
+        dog-tag; without any, none is read. ``relation_rules`` say which relation
+        types are read and what each means: the documented defaults when left out,
+        and no relation at all when empty."""
         super().__init__(source_name="Collibra", flags=flags, session=session, settings=settings)
         self.base_url = base_url.rstrip("/")
         self.sensitivity_type_ids = list(sensitivity_type_ids)
         self.dog_tag_type_ids = list(dog_tag_type_ids)
+        self.relation_rules: Tuple[RelationRule, ...] = (
+            DEFAULT_RELATION_RULES if relation_rules is None else tuple(relation_rules)
+        )
 
     @classmethod
     def create(
@@ -114,6 +197,7 @@ class CollibraConnector(SourceConnector):
             sensitivity_type_ids=active.collibra_sensitivity_attribute_type_ids,
             dog_tag_type_ids=active.collibra_dog_tag_attribute_type_ids,
             settings=settings,
+            relation_rules=active.collibra_relation_types,
         )
 
     def get_ardoq_workspace_id(self) -> str:
@@ -176,41 +260,40 @@ class CollibraConnector(SourceConnector):
 
         return results
 
-    def _attribute_batches(self, type_ids: Sequence[str]) -> Iterator[List[Dict[str, Any]]]:
-        """The attributes of ``type_ids``, a page at a time, sorted by ID.
+    def _cursor_batches(
+        self, endpoint: str, base: Mapping[str, Any], page_size: int
+    ) -> Iterator[List[Dict[str, Any]]]:
+        """A collection of ``endpoint``, filtered by ``base``, a page at a time.
 
-        Read with a cursor. The Core API filters attributes by type and by one
-        asset only, so the pages hold every asset's attributes of those types; the
-        caller keeps the ones of the assets it read. A server that does not know
-        cursors, and answers the first request as an offset page or refuses it,
-        is read by offset from there. Any other page that fails raises APIError.
+        Read with a cursor, which the Core API prefers to an offset: an offset is
+        deprecated there, and the server reads past every earlier row to answer
+        one. A server that does not know cursors, and answers the first request
+        as an offset page or refuses it, is read by offset from there. Any other
+        page that fails raises APIError, and a collection of more than
+        ``MAX_PAGES`` pages raises ``ReadCut`` after the last page it gave. No
+        sort is asked for: the relations endpoint documents none, so pages read
+        by offset may repeat or miss a row of a catalogue that changes meanwhile.
         """
-        base = {
-            "typeIds": list(type_ids),
-            "sortField": "ID",
-            "sortOrder": "ASC",
-            "limit": ATTRIBUTES_PAGE_SIZE,
-        }
+        asked = {**base, "limit": page_size}
         cursor = ""
         by_cursor = True
         for page in range(MAX_PAGES):
             query = (
-                {**base, "cursor": cursor}
-                if by_cursor
-                else {**base, "offset": page * ATTRIBUTES_PAGE_SIZE}
+                {**asked, "cursor": cursor} if by_cursor else {**asked, "offset": page * page_size}
             )
             try:
-                payload = self._page("attributes", query, page)
+                payload = self._page(endpoint, query, page)
             except APIError:
                 if page or not by_cursor:
                     raise
                 # A server that refuses the cursor outright is asked once more, by
                 # offset; a failure that is not about the cursor fails that read too.
                 self._log.warning(
-                    "Collibra refused a cursor for attributes; reading them by offset."
+                    "Collibra refused a cursor for %s; reading them by offset.",
+                    sanitize_for_log(endpoint, 120),
                 )
                 by_cursor = False
-                payload = self._page("attributes", {**base, "offset": 0}, page)
+                payload = self._page(endpoint, {**asked, "offset": 0}, page)
             batch: List[Dict[str, Any]] = payload.get("results", [])
             if batch:
                 yield batch
@@ -218,7 +301,7 @@ class CollibraConnector(SourceConnector):
             if by_cursor and following is not None:
                 if not isinstance(following, str) or not 0 < len(following) <= MAX_CURSOR_LENGTH:
                     raise APIError(
-                        f"Collibra attributes fetch failed on page {page}: malformed cursor"
+                        f"Collibra {endpoint} fetch failed on page {page}: malformed cursor"
                     )
                 cursor = following
                 continue
@@ -226,9 +309,23 @@ class CollibraConnector(SourceConnector):
             # first request is an offset page, and a full one has more after it.
             if page == 0 and by_cursor and payload.get("offset") != -1:
                 by_cursor = False
-            if by_cursor or len(batch) < ATTRIBUTES_PAGE_SIZE:
+            if by_cursor or len(batch) < page_size:
                 return
-        raise APIError(f"Collibra attributes fetch failed: more than {MAX_PAGES} pages.")
+        # By cursor the last page named a next one. By offset it was only full:
+        # one row past the limit tells a longer collection from one that ends there.
+        beyond = {**base, "limit": 1, "offset": MAX_PAGES * page_size}
+        if by_cursor or self._page(endpoint, beyond, MAX_PAGES).get("results"):
+            raise ReadCut(f"Collibra {endpoint} fetch failed: more than {MAX_PAGES} pages.")
+
+    def _attribute_batches(self, type_ids: Sequence[str]) -> Iterator[List[Dict[str, Any]]]:
+        """The attributes of ``type_ids``, a page at a time, sorted by ID.
+
+        The Core API filters attributes by type and by one asset only, so the
+        pages hold every asset's attributes of those types; the caller keeps the
+        ones of the assets it read.
+        """
+        base = {"typeIds": list(type_ids), "sortField": "ID", "sortOrder": "ASC"}
+        return self._cursor_batches("attributes", base, ATTRIBUTES_PAGE_SIZE)
 
     def _asset_type_ids(self, type_names: Tuple[str, ...]) -> List[str]:
         """The IDs of the asset types named ``type_names``; empty when Collibra names
@@ -240,24 +337,6 @@ class CollibraConnector(SourceConnector):
             if is_json_object(asset_type)
             and str(asset_type.get("name", "")).lower() in wanted
             and isinstance(asset_type.get("id"), str)
-        )
-
-    def _relation_type_ids(self, roles: Tuple[str, ...]) -> List[str]:
-        """The IDs of the relation types matching ``roles``; empty when Collibra names
-        none of them, and the relation read is then not filtered by type."""
-        wanted = tuple(role.lower() for role in roles)
-        return sorted(
-            {
-                str(rel_type["id"])
-                for rel_type in self._fetch_paged("relationTypes", DOMAINS_PAGE_SIZE)
-                if is_json_object(rel_type)
-                and isinstance(rel_type.get("id"), str)
-                and any(
-                    needle in str(rel_type.get(field, "")).lower()
-                    for needle in wanted
-                    for field in ("name", "role", "coRole")
-                )
-            }
         )
 
     @staticmethod
@@ -329,22 +408,6 @@ class CollibraConnector(SourceConnector):
             )
         return nodes
 
-    @staticmethod
-    def _relation_endpoints(relation: Dict[str, Any]) -> Tuple[Optional[str], Optional[str]]:
-        source_id = (relation.get("source") or EMPTY_OBJECT).get("id")
-        target_id = (relation.get("target") or EMPTY_OBJECT).get("id")
-        return source_id, target_id
-
-    def _filter_relations(
-        self, relations: List[Dict[str, Any]], relation_type: str
-    ) -> List[Dict[str, Any]]:
-        needle = relation_type.lower()
-        return [
-            relation
-            for relation in relations
-            if needle in str((relation.get("type") or EMPTY_OBJECT).get("name", "")).lower()
-        ]
-
     def fetch_resource_tree(self) -> List[ResourceNode]:
         self._log.info("Fetching Collibra data lineage...")
 
@@ -381,36 +444,23 @@ class CollibraConnector(SourceConnector):
             )
         )
 
-        relation_type_ids = self._relation_type_ids(("contains", "flows to"))
-        if relation_type_ids:
-            seen_rel_ids: Set[str] = set()
-            relations: List[Dict[str, Any]] = []
-            for rel_type_id in relation_type_ids:
-                for rel in self._fetch_paged(
-                    "relations",
-                    RELATIONS_PAGE_SIZE,
-                    {"relationTypeId": rel_type_id, "sortField": "ID", "sortOrder": "ASC"},
-                ):
-                    rel_id = rel.get("id")
-                    if isinstance(rel_id, str) and rel_id:
-                        if rel_id in seen_rel_ids:
-                            continue
-                        seen_rel_ids.add(rel_id)
-                    relations.append(rel)
-        else:
-            relations = self._fetch_paged(
-                "relations", RELATIONS_PAGE_SIZE, {"sortField": "ID", "sortOrder": "ASC"}
-            )
-        table_to_system = self._apply_containment(
-            nodes_map, self._filter_relations(relations, "Contains")
+        systems = frozenset(
+            node_id.removeprefix(SYSTEM_PREFIX)
+            for node_id in nodes_map
+            if node_id.startswith(SYSTEM_PREFIX)
         )
-        self._apply_flows(nodes_map, self._filter_relations(relations, "Flows To"), table_to_system)
+        tables = frozenset(
+            node_id.removeprefix(TABLE_PREFIX)
+            for node_id in nodes_map
+            if node_id.startswith(TABLE_PREFIX)
+        )
+        relations, tallies, listed = self._read_relations(systems | tables)
+        table_to_system = self._apply_containment(nodes_map, relations, systems, tables)
+        drawn = self._apply_flows(nodes_map, relations, table_to_system, systems, tables)
+        self._state_relations(nodes_map, tallies, table_to_system, drawn, listed)
         # The assets of the tree: an attribute of any other asset is dropped as its
         # page is read, so a catalogue's column attributes are never all held.
-        in_tree = {
-            node_id.removeprefix("collibra-system-").removeprefix("collibra-table-")
-            for node_id in nodes_map
-        }
+        in_tree = set(systems | tables)
         self._apply_sensitivity(nodes_map, self._fetch_sensitivity(in_tree), table_to_system)
         self._apply_dog_tags(nodes_map, self._fetch_dog_tags(in_tree))
 
@@ -474,52 +524,291 @@ class CollibraConnector(SourceConnector):
         table_to_system: Dict[str, str],
     ) -> None:
         """Sets each asset's sensitivity, and gives each system the most sensitive of
-        its own and its tables', so a system holding restricted tables is restricted."""
+        its own and its tables', so a system holding restricted tables is restricted.
+
+        A system whose value is its tables' and not its own says so, with the
+        value's rank: it is a conclusion of this read and no statement of
+        Collibra's about the system, and the curated model does not let it
+        lower what another source states (ADR 0073).
+        """
         held: Dict[str, List[str]] = {}
-        for prefix in ("collibra-system-", "collibra-table-"):
+        stated: Dict[str, str] = {}
+        for prefix in (SYSTEM_PREFIX, TABLE_PREFIX):
             for asset_id, value in sensitivity.items():
                 if f"{prefix}{asset_id}" in nodes_map:
                     held.setdefault(f"{prefix}{asset_id}", []).append(value)
+                    stated[f"{prefix}{asset_id}"] = value
         for table_id, system_node_id in table_to_system.items():
             table_value = sensitivity.get(table_id)
             if table_value is not None:
                 held.setdefault(system_node_id, []).append(table_value)
         for node_id, candidates in held.items():
             chosen = most_sensitive(candidates)
-            if chosen is not None:
-                for name in SENSITIVITY_FIELDS:
-                    nodes_map[node_id].extra_fields[name] = chosen
+            if chosen is None:
+                continue
+            fields = nodes_map[node_id].extra_fields
+            for name in SENSITIVITY_FIELDS:
+                fields[name] = chosen
+            own = stated.get(node_id)
+            if own is None or sensitivity_rank(chosen) > sensitivity_rank(own):
+                fields[ROLLED_UP_RANK_FIELD] = sensitivity_rank(chosen)
+
+    def _relation_types(self) -> Optional[List[object]]:
+        """Collibra's relation types, or None when the list may not be whole.
+
+        The endpoint has no cursor and sorts only by a role, which is not
+        unique, so two pages of it are not known to hold every row once. The
+        list is taken as whole when it is as long as the total Collibra gives
+        and names no type twice; one page needs no total. A list that fails
+        either is not resolved from: a configured type missing from it would
+        read as a type Collibra lacks.
+        """
+        rows: List[object] = []
+        total: object = None
+        pages = 0
+        for page in range(MAX_PAGES):
+            query = {"limit": RELATION_TYPES_PAGE_SIZE, "offset": page * RELATION_TYPES_PAGE_SIZE}
+            payload = self._page("relationTypes", query, page)
+            batch: List[object] = payload.get("results", [])
+            total = payload.get("total", total)
+            pages += 1
+            rows.extend(batch)
+            if len(batch) < RELATION_TYPES_PAGE_SIZE:
+                break
+        counted = total if isinstance(total, int) and not isinstance(total, bool) else -1
+        ids = [uuid_of(row.get("id")) for row in rows if is_json_object(row)]
+        distinct = len({type_id for type_id in ids if type_id is not None})
+        whole = (
+            distinct == len([type_id for type_id in ids if type_id is not None])
+            and (counted < 0 or counted == len(rows))
+            and (pages == 1 or counted >= 0)
+        )
+        if whole:
+            return rows
+        self._log.warning(
+            "Collibra's relation types were not read whole: %d rows in %d pages, %d "
+            "distinct types, a total of %d given; no relation is read.",
+            len(rows),
+            pages,
+            distinct,
+            counted,
+        )
+        return None
+
+    def _read_relations(
+        self, tree: FrozenSet[str]
+    ) -> Tuple[Relations, Dict[str, RelationTally], bool]:
+        """The relations of the configured types, what was read of each
+        meaning, and whether the relation types could be listed whole. A
+        relation is told by the ID of its type (ADR 0073).
+
+        Containment is read whole: a page that fails, or more pages than the
+        limit, fails the source, since half a catalogue's structure would move
+        tables out of their systems. Flows are read next, and only then the
+        relations that say which table or data set a data element belongs to,
+        of which the ones that name an end of a flow are kept. A read of
+        either that reaches the limit is cut there, counted and logged; after
+        a cut read of the elements, the ends of flows still without a table
+        are asked for one at a time, to a limit.
+        """
+        relations = Relations()
+        tallies = {
+            meaning: RelationTally(any(rule.meaning == meaning for rule in self.relation_rules))
+            for meaning in MEANINGS
+        }
+        if not self.relation_rules:
+            return relations, tallies, True
+        listed = self._relation_types()
+        if listed is None:
+            if tallies[CONTAINS].configured:
+                # No table can be placed, so every table would leave its system and
+                # every system lose its tables' sensitivity: as for cut containment.
+                raise APIError("Collibra relationTypes fetch failed: the list was not read whole.")
+            return relations, tallies, False
+        resolved, missing = resolve_rules(self.relation_rules, listed)
+        if missing:
+            self._log.info(
+                "Collibra holds %d of the %d configured relation types; it lacks: %s",
+                len(resolved),
+                len(self.relation_rules),
+                sanitize_for_log(", ".join(missing[:MAX_TYPES_LOGGED]), 1200),
+            )
+        for meaning in (CONTAINS, FLOWS, ELEMENT):
+            # The ends of the flows that are data elements; with none, the
+            # largest read of a catalogue is not made.
+            wanted = relations.flow_ends(tree) if meaning == ELEMENT else set[str]()
+            if meaning == ELEMENT and not wanted:
+                continue
+            of_meaning = [
+                (tid, rule) for tid, rule in sorted(resolved.items()) if rule.meaning == meaning
+            ]
+            for type_id, rule in of_meaning:
+                tallies[meaning].types += 1
+                self._read_type(type_id, rule, relations, tallies[meaning], wanted)
+            if meaning == ELEMENT and tallies[meaning].cut:
+                self._read_elements(of_meaning, relations, tallies[meaning], wanted)
+        return relations, tallies, True
+
+    def _read_elements(
+        self,
+        rules: Sequence[Tuple[str, RelationRule]],
+        relations: Relations,
+        tally: RelationTally,
+        wanted: Set[str],
+    ) -> None:
+        """Asks, one element at a time, what the ends of flows belong to that
+        the cut read did not reach. The relations endpoint filters by one
+        source or one target, so each element costs one request for each type:
+        ``MAX_ELEMENT_LOOKUPS`` elements are asked for, in the order of their
+        IDs, and only an ID that is a UUID is sent. The read counts as whole
+        again when every such element was asked for and no answer was a full
+        page, which is more than an element belongs to and what a server that
+        ignores the filter answers. A request that fails, or the end of
+        ``ELEMENT_LOOKUPS_SECONDS``, stops the asking and leaves the read cut:
+        it does not fail the source."""
+        open_ends = sorted(end for end in wanted if end not in relations.element_holders)
+        asked = [end for end in open_ends if uuid_of(end) is not None][:MAX_ELEMENT_LOOKUPS]
+        # The end a rule names is the holder, so the element is the other one.
+        planned = [
+            (type_id, rule, "targetId" if rule.end == HEAD else "sourceId", element)
+            for type_id, rule in rules
+            for element in asked
+        ]
+        full = answered = 0
+        stopped = ""
+        started = time.monotonic()
+        for type_id, rule, side, element in planned:
+            if time.monotonic() - started >= ELEMENT_LOOKUPS_SECONDS:
+                stopped = "the time allowed ran out"
+                break
+            query = {"relationTypeId": type_id, side: element, "limit": RELATIONS_PAGE_SIZE}
+            try:
+                batch: List[object] = self._page("relations", query, 0).get("results", [])
+            except APIError as error:
+                # The flows are lineage already marked cut: one lookup that fails
+                # leaves them so, and the tree that was read is kept.
+                stopped = f"a request failed: {sanitize_for_log(error, 300)}"
+                break
+            answered += 1
+            full += len(batch) >= RELATIONS_PAGE_SIZE
+            for relation in batch:
+                self._keep(relation, type_id, rule, relations, tally, wanted)
+        tally.cut = full > 0 or len(asked) < len(open_ends) or answered < len(planned)
+        self._log.warning(
+            "After the cut, %d of the %d ends of flows without a table were asked for "
+            "one at a time, in %d of %d requests, %d answers were full pages; the read "
+            "of data elements is %s.",
+            len(asked),
+            len(open_ends),
+            answered,
+            len(planned),
+            full,
+            "still cut" if tally.cut else "whole for them",
+        )
+        if stopped:
+            self._log.warning(
+                "The requests for the ends of flows stopped after %d of %d: %s",
+                answered,
+                len(planned),
+                sanitize_for_log(stopped, 400),
+            )
+
+    @staticmethod
+    def _keep(
+        relation: object,
+        type_id: str,
+        rule: RelationRule,
+        relations: Relations,
+        tally: RelationTally,
+        wanted: Set[str],
+    ) -> None:
+        """Counts one answer, and keeps it when it is a relation of the type."""
+        ends = ends_of(relation, type_id, rule)
+        if ends is None:
+            tally.skipped += 1
+            return
+        tally.relations += 1
+        named, other = ends
+        if rule.meaning == CONTAINS:
+            relations.add_containment(named, other)
+        elif rule.meaning == FLOWS:
+            relations.flows.add(ends)
+        elif other in wanted:
+            relations.add_element(named, other)
+
+    def _read_type(
+        self,
+        type_id: str,
+        rule: RelationRule,
+        relations: Relations,
+        tally: RelationTally,
+        wanted: Set[str],
+    ) -> None:
+        try:
+            for batch in self._cursor_batches(
+                "relations", {"relationTypeId": type_id}, RELATIONS_PAGE_SIZE
+            ):
+                for relation in batch:
+                    self._keep(relation, type_id, rule, relations, tally, wanted)
+        except ReadCut:
+            if rule.meaning == CONTAINS:
+                raise
+            tally.cut = True
+            self._log.warning(
+                "The Collibra relations of one %s type were cut at %d pages; %d of the "
+                "meaning are read so far.",
+                rule.meaning,
+                MAX_PAGES,
+                tally.relations,
+            )
+
+    def _holds_relations(self) -> bool:
+        """Whether Collibra holds a relation of any type: one request for one."""
+        return bool(self._page("relations", {"limit": 1}, 0).get("results"))
 
     def _apply_containment(
-        self, nodes_map: Dict[str, ResourceNode], relations: List[Dict[str, Any]]
+        self,
+        nodes_map: Dict[str, ResourceNode],
+        relations: Relations,
+        systems: FrozenSet[str],
+        tables: FrozenSet[str],
     ) -> Dict[str, str]:
-        """
-        Parents each table under its containing system. Collibra does not guarantee
-        the relation direction, so both orientations are attempted.
-        """
+        """Parents each table under the nearest system that contains it, through
+        whatever Collibra records between them. Of several systems equally near,
+        the first by ID is taken, so the choice does not depend on the order
+        Collibra answered in."""
         table_to_system: Dict[str, str] = {}
-
-        for relation in relations:
-            source_id, target_id = self._relation_endpoints(relation)
-            if not source_id or not target_id:
+        several = 0
+        for table in sorted(tables):
+            found = relations.nearest(table, systems)
+            if not found:
                 continue
-
-            for system_raw, table_raw in ((source_id, target_id), (target_id, source_id)):
-                system_node_id = f"collibra-system-{system_raw}"
-                table_node_id = f"collibra-table-{table_raw}"
-                if system_node_id in nodes_map and table_node_id in nodes_map:
-                    nodes_map[table_node_id].parent_id = system_node_id
-                    table_to_system[table_raw] = system_node_id
-
+            several += len(found) > 1
+            system_node_id = f"{SYSTEM_PREFIX}{found[0]}"
+            nodes_map[f"{TABLE_PREFIX}{table}"].parent_id = system_node_id
+            table_to_system[table] = system_node_id
+        if several:
+            self._log.warning(
+                "%d Collibra tables are contained by more than one system; each is "
+                "placed under the first by ID.",
+                several,
+            )
         return table_to_system
 
     def _apply_flows(
         self,
         nodes_map: Dict[str, ResourceNode],
-        relations: List[Dict[str, Any]],
+        relations: Relations,
         table_to_system: Dict[str, str],
-    ) -> None:
-        """Records table-level flows and aggregates them into system-level lineage."""
+        systems: FrozenSet[str],
+        tables: FrozenSet[str],
+    ) -> "FlowsDrawn":
+        """Records each flow between the tables it lifts to, and between their
+        systems. A flow counts as drawn only when it connected something: one
+        inside a single asset, or between a table under no system and a system,
+        is lifted and draws nothing."""
+        tree = systems | tables
+        drawn = FlowsDrawn()
         system_flows: Set[Tuple[str, str]] = set()
 
         # What each node already connects to, as a set: a system with thousands of
@@ -534,22 +823,113 @@ class CollibraConnector(SourceConnector):
             if target not in seen:
                 seen.add(target)
                 connections.append(target)
+            drawn.targets.setdefault(source, set()).add(target)
 
-        for relation in relations:
-            source_id, target_id = self._relation_endpoints(relation)
-            if not source_id or not target_id:
+        def node_of(asset: str) -> str:
+            return f"{SYSTEM_PREFIX if asset in systems else TABLE_PREFIX}{asset}"
+
+        def system_of(asset: str) -> Optional[str]:
+            return f"{SYSTEM_PREFIX}{asset}" if asset in systems else table_to_system.get(asset)
+
+        for sender, receiver in sorted(relations.flows):
+            senders = relations.nearest(sender, tree, elements=True)
+            receivers = relations.nearest(receiver, tree, elements=True)
+            if not senders or not receivers:
+                drawn.unlifted += 1
                 continue
-
-            source_node_id = f"collibra-table-{source_id}"
-            target_node_id = f"collibra-table-{target_id}"
-            if source_node_id in nodes_map and target_node_id in nodes_map:
-                connect(source_node_id, target_node_id)
-
-            source_system = table_to_system.get(source_id)
-            target_system = table_to_system.get(target_id)
-            if source_system and target_system and source_system != target_system:
-                system_flows.add((source_system, target_system))
+            joined = False
+            for source in senders:
+                for target in receivers:
+                    if source == target:
+                        continue
+                    if source in tables and target in tables:
+                        connect(f"{TABLE_PREFIX}{source}", f"{TABLE_PREFIX}{target}")
+                        joined = True
+                    source_system, target_system = system_of(source), system_of(target)
+                    if source_system and target_system and source_system != target_system:
+                        system_flows.add((source_system, target_system))
+                        drawn.ends.update((source_system, target_system))
+                        joined = True
+            ends = {node_of(asset) for asset in (*senders, *receivers)}
+            if joined:
+                drawn.placed += 1
+                drawn.ends.update(ends)
+            else:
+                drawn.undrawn += 1
+                drawn.without.update(ends)
 
         self._log.info("Derived %d coarse-grain lineage edges from table flows.", len(system_flows))
-        for source_system, target_system in system_flows:
+        for source_system, target_system in sorted(system_flows):
             connect(source_system, target_system)
+        drawn.without -= drawn.ends
+        return drawn
+
+    def _state_relations(
+        self,
+        nodes_map: Dict[str, ResourceNode],
+        tallies: Mapping[str, RelationTally],
+        table_to_system: Mapping[str, str],
+        drawn: "FlowsDrawn",
+        listed: bool,
+    ) -> None:
+        """Says on every asset what was found of its containment and its flows,
+        or why nothing was: none found, not reported or not read. Keeps the type
+        of each connection for the curated model, which Ardoq is not sent."""
+        contains, flows, elements = tallies[CONTAINS], tallies[FLOWS], tallies[ELEMENT]
+        unread = listed and (
+            (contains.configured and not contains.relations)
+            or (flows.configured and not flows.relations)
+        )
+        others = self._holds_relations() if unread else False
+        # A list of types not read whole fails the source where containment is
+        # configured, so its state never has to say so.
+        without_containment = state_without(
+            contains.configured, False, contains.relations, len(table_to_system), others
+        )
+        # While the read that lifts a flow to its table is cut, a flow is not
+        # known to be absent from any asset.
+        flows_cut = flows.cut or elements.cut
+        without_flows = state_without(
+            flows.configured, flows_cut, flows.relations, drawn.placed, others, listed
+        )
+        holding = set(table_to_system.values())
+        for node_id, node in nodes_map.items():
+            held = node.parent_id is not None or node_id in holding
+            node.extra_fields[CONTAINMENT_FIELD] = FOUND if held else without_containment
+            node.extra_fields[FLOWS_FIELD] = (
+                FOUND
+                if node_id in drawn.ends
+                else NOT_REPORTED_UNDRAWN
+                if node_id in drawn.without
+                else without_flows
+            )
+            if node.connections:
+                targets = drawn.targets.get(node_id, set())
+                node.extra_fields[RELATIONSHIPS_FIELD] = [
+                    [target, FLOWS_TO if target in targets else CONNECTS]
+                    for target in node.connections
+                ]
+        self._log.info(
+            "Collibra relations: %d of containment in %d types placed %d tables; %d flows in "
+            "%d types, %d drawn, %d lifted and not drawn, %d not lifted; %d of data elements "
+            "in %d types; %d answers skipped.",
+            contains.relations,
+            contains.types,
+            len(table_to_system),
+            flows.relations,
+            flows.types,
+            drawn.placed,
+            drawn.undrawn,
+            drawn.unlifted,
+            elements.relations,
+            elements.types,
+            contains.skipped + flows.skipped + elements.skipped,
+        )
+        for what, state in (("containment", without_containment), ("flows", without_flows)):
+            if state not in (NONE_FOUND, NOT_READ_OFF):
+                self._log.warning("Collibra %s for assets that show none: %s", what, state)
+        if drawn.without:
+            self._log.warning(
+                "%d Collibra assets have flows that join no two tables and no two systems.",
+                len(drawn.without),
+            )

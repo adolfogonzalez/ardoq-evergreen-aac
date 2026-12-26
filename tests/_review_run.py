@@ -269,10 +269,12 @@ def run_review(
     flags_on: Sequence[str] = FLAGS_ON,
     before_run: Optional[Callable[[SyncManager], None]] = None,
     publish_target: str = TARGET_ARDOQ,
+    configure: Optional[Callable[[EngineSettings], EngineSettings]] = None,
 ) -> ReviewRun:
     """One whole run of the sync, offline. ``flags_on`` are the feature flags
     switched on; ``before_run`` is handed the manager once it is built;
-    ``publish_target`` is where the deployment publishes, Ardoq or nowhere."""
+    ``publish_target`` is where the deployment publishes, Ardoq or nowhere;
+    ``configure`` gives the settings of the run from the review's own."""
     server = FakeArdoq()
     workspaces = {role: server.create_workspace(role) for role in WORKSPACE_ROLES}
     type_ids = _type_ids()
@@ -290,6 +292,8 @@ def run_review(
     flags = FakeFlags(**dict.fromkeys(flags_on, True))
     base_path = tempfile.mkdtemp(prefix="offline-review-")
     settings = _settings(base_path, workspaces, publish_target)
+    if configure is not None:
+        settings = configure(settings)
     built: List[object] = []
 
     def discover(

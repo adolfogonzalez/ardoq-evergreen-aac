@@ -1314,9 +1314,15 @@ domain: Design and Planning (Information Object).
 
 **2. Daily workflow.**
 - Classifications are set in Collibra, which wins `data_sensitivity` in the
-  canonical model; Collibra attribute types holding sensitivity are configured as
+  canonical model for a value stated on the asset; a value a system takes
+  from its tables only raises what another source states, never lowers it
+  (ADR 0073). Collibra attribute types holding sensitivity are configured as
   `COLLIBRA_SENSITIVITY_ATTRIBUTE_TYPE_IDS`, and those holding the dog-tag as
   `COLLIBRA_DOG_TAG_ATTRIBUTE_TYPE_IDS`.
+- The relation types that place a table in its system and that record a flow
+  are named in `COLLIBRA_RELATION_TYPES`; left out, they are Collibra's
+  out-of-the-box types (ADR 0073). A system or table without either says why
+  in `collibra_containment` and `collibra_flows`.
 - Lineage is verified end to end: a Collibra data set flows to the cloud storage
   or database in `azure`, `aws`, `gcp` or `oci` that holds it.
 - Steward identity: review `quarantine_items`, split wrong merges with

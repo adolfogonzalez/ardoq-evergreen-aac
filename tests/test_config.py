@@ -559,7 +559,7 @@ class TestDefaultTypeRegistry(ConfigSandbox):
             return pages.get(endpoint, [])
 
         ace = ACEConnector(MagicMock(), "https://ace.example.com")
-        collibra = CollibraConnector(MagicMock(), "https://collibra.example.com")
+        collibra = CollibraConnector(MagicMock(), "https://collibra.example.com", relation_rules=())
         with (
             patch.object(ace, "_fetch_children", side_effect=ace_children),
             patch.object(collibra, "_fetch_paged", side_effect=collibra_pages),

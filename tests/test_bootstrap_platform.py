@@ -21,6 +21,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from ardoq_sync.architecture.policy_engine import evaluate
+from ardoq_sync.collibra_relation_rules import (
+    DEFAULT_RELATION_RULES,
+    MAX_RELATION_RULES,
+    NO_RELATIONS,
+    parse_relation_rules,
+)
 from ardoq_sync.connectors.architecture_as_code import ArchitectureAsCodeConnector
 from ardoq_sync.setting_parsers import (
     MAX_AWS_ADDITIONAL_REGIONS,
@@ -626,6 +632,52 @@ class TestParameterFile(BootstrapCase):
                 document = example()
                 document["sources"]["aws"]["additionalRegions"] = bad
                 self.assertIn("sources.aws.additionalRegions", self.problems_of(document))
+
+    def test_the_collibra_relation_types_are_the_rules_the_engine_reads(self) -> None:
+        key = "COLLIBRA_RELATION_TYPES"
+        self.assertEqual(validators.MAX_COLLIBRA_RELATION_RULES, MAX_RELATION_RULES)
+        self.assertEqual(validators.COLLIBRA_NO_RELATIONS, NO_RELATIONS)
+        values = dict((n, v) for n, v, _ in bootstrap.named_values(self.validated()))
+        # The example states the defaults, the documented out-of-the-box types.
+        self.assertEqual(parse_relation_rules(values[key], key), DEFAULT_RELATION_RULES)
+        resource_id = "12345678-AAAA-bbbb-cccc-1234567890ab"
+        for given in (
+            ["none"],
+            ["SystemImplementsDataSet=contains", f"{resource_id}=flows:tail", "X_C=element:head"],
+        ):
+            with self.subTest(given=given):
+                document = example()
+                document["sources"]["collibra"]["relationTypes"] = given
+                named = dict((n, v) for n, v, _ in bootstrap.named_values(self.validated(document)))
+                self.assertEqual(named[key], ",".join(given))
+                self.assertEqual(
+                    len(parse_relation_rules(named[key], key)), 0 if given == ["none"] else 3
+                )
+        document = example()
+        del document["sources"]["collibra"]["relationTypes"]
+        left_out = {name for name, _, _ in bootstrap.named_values(self.validated(document))}
+        self.assertNotIn(key, left_out)
+        for bad in (
+            "SchemaContainsTable=contains",
+            ["SchemaContainsTable"],
+            ["SchemaContainsTable=holds"],
+            ["SchemaContainsTable=contains:left"],
+            ["SchemaContainsTable=contains:"],
+            ["Schema ContainsTable=contains"],
+            ["Schema/x=contains"],
+            ["Schema\u0663=contains"],
+            ["none", "SchemaContainsTable=contains"],
+            ["SchemaContainsTable=contains", "SchemaContainsTable=flows"],
+            [f"{resource_id}=flows", f"{resource_id.lower()}=contains"],
+            [f"Type{number}_C=flows" for number in range(MAX_RELATION_RULES + 1)],
+        ):
+            with self.subTest(bad=str(bad)[:60]):
+                document = example()
+                document["sources"]["collibra"]["relationTypes"] = bad
+                self.assertIn("sources.collibra.relationTypes", self.problems_of(document))
+                if isinstance(bad, list):
+                    with self.assertRaises(ConfigurationError):
+                        parse_relation_rules(",".join(bad), key)
 
     def test_each_cloud_source_gets_the_credentials_its_connector_reads(self) -> None:
         entries = bootstrap.named_values(self.validated(example()))

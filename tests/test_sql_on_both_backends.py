@@ -132,6 +132,7 @@ from ardoq_sync.canonical.site_rotation_views import (
     VIEW_ROTATIONS_CURRENT,
 )
 from ardoq_sync.canonical.statements import TABLE_COMMENT, affected_rows
+from ardoq_sync.canonical.survivorship import SurvivorshipPlan, sql_literal
 from ardoq_sync.connectors import active_placement
 from ardoq_sync.entrio.portfolio import rows_from_view
 from ardoq_sync.masking.classification import load_classification
@@ -158,6 +159,7 @@ from ardoq_sync.mcp.tools import (
     RotationSearch,
     ToolData,
 )
+from ardoq_sync.registries import RegistryManager
 from ardoq_sync.store import read_model_tables, uc_semantics
 from ardoq_sync.store.evidence_views import EVIDENCE_VIEWS
 from ardoq_sync.store.uc_semantics import MetricView
@@ -1809,6 +1811,46 @@ class ExpressionCases(PublishedCases):
         self.assertEqual([row[6] for row in answered], ["false"] * 4 + ["true"])
         # Every row is of some class: the expression has an answer for any record.
         self.assertTrue(all(row[5] for row in answered))
+
+    def test_a_rolled_up_sensitivity_never_replaces_a_higher_or_an_unranked_stated_one(
+        self,
+    ) -> None:
+        plan = SurvivorshipPlan(RegistryManager.DEFAULT_CANONICAL_SURVIVORSHIP_REGISTRY)
+        rule = plan.rule("data_sensitivity")
+        value, rank = rule.rolled_up_columns()
+        stated_by = rule.column("ServiceNow")
+        columns = [rule.column(source) for source in rule.sources] + [value, rank]
+        cases: List[Tuple[Optional[str], Optional[str], Optional[int], str, str]] = [
+            ("CONFIDENTIAL", "INTERNAL", 1, "CONFIDENTIAL", "ServiceNow"),
+            ("CONFIDENTIAL", "CONFIDENTIAL", 2, "CONFIDENTIAL", "ServiceNow"),
+            ("CONFIDENTIAL", "RESTRICTED", 3, "RESTRICTED", "Collibra"),
+            ("HIGHLY CONFIDENTIAL", "INTERNAL", 1, "HIGHLY CONFIDENTIAL", "ServiceNow"),
+            ("STRICTLY CONFIDENTIAL", "PUBLIC", 0, "STRICTLY CONFIDENTIAL", "ServiceNow"),
+            ("TOP SECRET", "RESTRICTED", 3, "TOP SECRET", "ServiceNow"),
+            (None, "INTERNAL", 1, "INTERNAL", "Collibra"),
+            (None, "PCI DATA", -1, "PCI DATA", "Collibra"),
+            ("INTERNAL", None, None, "INTERNAL", "ServiceNow"),
+        ]
+
+        def cell(
+            column: str, case: Tuple[Optional[str], Optional[str], Optional[int], str, str]
+        ) -> str:
+            stated, rolled, level = case[:3]
+            if column == rank:
+                return f"CAST({'NULL' if level is None else level} AS INT)"
+            held = {stated_by: stated, value: rolled}.get(column)
+            return f"CAST({sql_literal(held)} AS STRING)"
+
+        rows = " UNION ALL ".join(
+            f"SELECT {n} AS n, "
+            + ", ".join(f"{cell(column, case)} AS {column}" for column in columns)
+            for n, case in enumerate(cases)
+        )
+        answered = self.backend.execute(
+            f"SELECT {rule.value_sql()}, {rule.provenance_sql()} "  # noqa: S608 - package SQL
+            f"FROM ({rows}) AS pivoted ORDER BY n"
+        )
+        self.assertEqual([tuple(row) for row in answered], [(case[3], case[4]) for case in cases])
 
     def test_a_unit_is_cut_between_words_as_the_engine_cuts_it(self) -> None:
         """The cut of a hosting unit in SQL against the connector's, row by row

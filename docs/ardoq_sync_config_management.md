@@ -1430,7 +1430,7 @@ connector builds no client.
 | VMware vSphere | `/api/vcenter/datacenter`, `cluster`, `host`, `vm` and each virtual machine's detail, `datastore`, `network`; `/api/session` | The Read-only role on the vCenter, propagated to its children. |
 | Lucidchart | `POST /documents/search` (`{"product": ["lucidchart"]}`) and `GET /documents/{id}/contents` | An API key with the `DocumentReadonly` grant, whose owner can read the documents to sync. Search Documents allows 300 requests and Document Contents 100 requests per 5 seconds per account; the connector keeps at most four contents reads in flight. A 403, including Lucid's answer for a document deleted mid-run, fails the source for that run. |
 | ServiceNow | `/api/now/table/<table>` for the Business Application, Technology Product, CI class, key-value, relationship and TBM cost tables | Read (ACL `read`) on those tables; rows the ACLs hide are not read, and a page the instance refuses fails the source for that run. |
-| Collibra | `/rest/2.0/assets`, `/relations` and `/domains`; with `COLLIBRA_SENSITIVITY_ATTRIBUTE_TYPE_IDS`, `/rest/2.0/attributes` filtered by those types, paged by cursor (by offset on a server without cursors) | Read access to the communities and domains to be synced, and to the attributes of those types. The Core API filters attributes by type and by one asset only, so every asset's attributes of those types are paged and those of assets outside the tree are dropped as each page is read. A failed attribute page fails the source for that run. |
+| Collibra | `/rest/2.0/assets`, `/relationTypes`, `/relations` and `/domains`; with `COLLIBRA_SENSITIVITY_ATTRIBUTE_TYPE_IDS`, `/rest/2.0/attributes` filtered by those types, paged by cursor (by offset on a server without cursors) | Read access to the communities and domains to be synced, and to the attributes of those types. The Core API filters attributes by type and by one asset only, so every asset's attributes of those types are paged and those of assets outside the tree are dropped as each page is read. A failed attribute page fails the source for that run. |
 
 New hierarchy information is recorded as fields, never as new tree levels, so
 existing node IDs and `TYPE_REGISTRY` depths do not change: Azure
@@ -1449,7 +1449,52 @@ high, then confidential or medium, then internal, then public or low) as
 its own and its tables'. Rich text loses its markup. Without the setting no
 attribute is read. The built-in `ATTRIBUTE_REGISTRY` maps `data_sensitivity` to
 `Data_Sensitivity` (ADR 0031); the canonical model ranks Collibra first for
-`data_sensitivity`.
+`data_sensitivity`, for a value stated on the asset itself. A value a system
+takes from its tables is marked (`collibra_rolled_up_sensitivity_rank`) and
+never lowers what a source states for the same entity: it survives where none
+is stated or where it ranks above the stated one, and the provenance names the
+source of the value that survived (ADR 0073). A stated value is ranked when it
+is one of the model's words (restricted, secret, high; confidential, medium;
+internal; public, low), whatever its case; any other label, such as "Highly
+Confidential", keeps its place against every such value.
+
+**Collibra relation types.** `COLLIBRA_RELATION_TYPES` (bootstrap parameter
+`sources.collibra.relationTypes`) names the relation types the connector reads,
+what each means and its direction (ADR 0073): comma-separated rules
+`<relation type>=<meaning>[:<end>]`. The relation type is its public ID, found
+under the operating model's relation types, or its resource ID (a UUID). The
+meaning is `contains` (the structure between a table and its system), `element`
+(a column or other data element belongs to a table or data set) or `flows`
+(lineage). The end is `head`, the default, or `tail`, and names the side that
+holds, that is the table or data set, or that sends; Collibra reads a type's
+role from its head. Left out, the setting is Collibra's out-of-the-box types:
+
+```
+SchemaContainsTable=contains,TableIsPartOfDatabase=contains:tail,
+TechnologyAssetHasSchema=contains,TechnologyAssetGroupsTechnologyAsset=contains,
+ColumnIsPartOfTable=element:tail,DataSetContainsDataElement=element,
+DataElementTargetsDataElement=flows
+```
+
+(one line in the setting). Setting it replaces the defaults, so repeat those
+that are still wanted. A type of your own is added by its public ID, for
+example `SystemContainsTable_C=contains` or `TableFlowsToTable_C=flows`; a type
+is no longer found by the words of its role. `none` reads no relation. At most
+40 rules; a rule that is not well formed stops the run. A type Collibra does
+not hold is named in the log and the others are read; a list of relation
+types that was not read whole resolves none, the log says so, and with a rule
+of `contains` configured the source fails for the run. Each system and table
+says in `collibra_containment` and `collibra_flows` what was found, or
+`None found`, `Not reported: ...` or `Not read: ...` with the reason; the log
+line `Collibra relations: ...` gives the counts. A read is at most 200 pages
+of 1,000 a type; after a cut read of the relations of data elements, up to
+1,000 ends of flows are asked for one at a time, for at most 300 seconds in
+all; a request of those that fails stops them, leaves the flows marked as not
+read and keeps the source. Without a cursor the read
+is by offset, which Collibra does not sort: on a catalogue that changes
+during the read a relation may be missed or repeated. The defaults and the request
+shapes were read from Collibra's documentation on 2026-12-26 and were not
+verified against an instance: check the first run's log line on yours.
 
 Unity Catalog volumes do not support appends or random writes; the store only
 writes whole files sequentially. Whether file replacement is atomic on volumes

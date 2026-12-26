@@ -1237,10 +1237,17 @@ def duckdb_snapshot(
     pivot_cols = ["enterprise_entity_id", "contributing_sources", "last_seen_batch_id"] + [
         rule.column(source) for rule in plan.rules for source in rule.sources
     ]
+    # A value its source rolled up, and the rank that came with it, a number.
+    ranks = {rule.rolled_up_columns()[1] for rule in plan.rules if rule.rolled_up_columns()}
+    pivot_cols += [column for rule in plan.rules for column in rule.rolled_up_columns()]
     conn = connect()
     try:
         col_defs = ", ".join(
-            f'"{c}" VARCHAR[]' if c == "contributing_sources" else f'"{c}" VARCHAR'
+            f'"{c}" VARCHAR[]'
+            if c == "contributing_sources"
+            else f'"{c}" INT'
+            if c in ranks
+            else f'"{c}" VARCHAR'
             for c in pivot_cols
         )
         conn.execute(f'CREATE TABLE "pivot" (n INT, {col_defs})')

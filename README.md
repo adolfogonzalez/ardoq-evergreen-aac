@@ -435,6 +435,7 @@ behind the gateway and the `sync.read` scope
 | `src/ardoq_sync/vmware_property_fields.py` | The names, values and Ardoq fields of what vCenter's Virtual Infrastructure JSON API says of virtual machines and hosts (ADR 0053) |
 | `src/ardoq_sync/azure_migrate_fields.py` | The names, values, component types and Ardoq fields of what Azure Migrate's discovery says of a VMware estate: its virtual machines' guests, software, SQL Server and web applications, and the dependencies between its servers (ADR 0064) |
 | `src/ardoq_sync/lucid_design_attributes.py` | The conventions of a C4 design drawn in Lucidchart, as data: the custom data keys, the kinds, the `Design_*` fields, the statuses and kinds of difference, and the owner of the comparison's records (ADR 0065) |
+| `src/ardoq_sync/collibra_relation_rules.py` | The rules of `COLLIBRA_RELATION_TYPES`, as data: which Collibra relation types are read, what each means (containment, a data element's table, a flow) and its direction, the documented defaults, and what an asset says when nothing was found, reported or read (ADR 0073) |
 | `src/ardoq_sync/main.py`, `src/ardoq_sync/cli_arguments.py` | The `ardoq-sync` entry point, and its command line and the checks an operation's arguments must pass |
 | `src/ardoq_sync/models.py` | `ResourceNode`, the node every connector produces, with its C4 level and naming helpers |
 | `src/ardoq_sync/csdm.py` | The ServiceNow CSDM 5.0 classes and domains the platform aligns to (ADR 0022) |

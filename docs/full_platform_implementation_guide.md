@@ -778,6 +778,7 @@ connector modules sit beside the abstract base in `src/ardoq_sync/connectors/`.
 | `connectors/vmware.py` | VMware vSphere through the vCenter REST API |
 | `connectors/entrio.py` | Entrio applications, with a native change feed |
 | `connectors/collibra.py` | Collibra dataset and table schemas, and their system or application containers |
+| `connectors/collibra_relations.py` | The Collibra relations that were read, by what their type means: a relation matched by the ID of its type, the nearest system above a table, and the tables a flow between columns is lifted to (ADR 0073) |
 | `connectors/iriusrisk.py` | IriusRisk projects and threat libraries (API v2) |
 | `connectors/ansible.py` | Ansible AWX inventory |
 | `connectors/ace.py` | IBM App Connect Enterprise servers and flows |

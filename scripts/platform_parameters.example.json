@@ -252,13 +252,22 @@
       }
     },
     "collibra": {
-      "$comment": "sensitivityAttributeTypeIds are the attribute types (UUIDs) that hold an asset's data sensitivity or classification; each table's and system's most sensitive value is published as Data_Sensitivity. dogTagAttributeTypeIds hold an asset's dog-tag (APMnnnnn or TRMPnnnnn, ADR 0022). Leave either out to read none.",
+      "$comment": "sensitivityAttributeTypeIds are the attribute types (UUIDs) that hold an asset's data sensitivity or classification; each table's and system's most sensitive value is published as Data_Sensitivity. dogTagAttributeTypeIds hold an asset's dog-tag (APMnnnnn or TRMPnnnnn, ADR 0022). Leave either out to read none. relationTypes says which relation types are read and what a relation of each means, as <type>=contains|element|flows[:head|tail], the type by its public ID or resource ID (ADR 0073); the list here is the default, Collibra's out-of-the-box types, and may be left out. [\"none\"] reads no relation.",
       "baseUrl": "https://acme.collibra.com",
       "apiKey": {
         "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/collibra-api-key"
       },
       "sensitivityAttributeTypeIds": ["12345678-aaaa-bbbb-cccc-1234567890ab"],
-      "dogTagAttributeTypeIds": ["23456789-aaaa-bbbb-cccc-1234567890ab"]
+      "dogTagAttributeTypeIds": ["23456789-aaaa-bbbb-cccc-1234567890ab"],
+      "relationTypes": [
+        "SchemaContainsTable=contains",
+        "TableIsPartOfDatabase=contains:tail",
+        "TechnologyAssetHasSchema=contains",
+        "TechnologyAssetGroupsTechnologyAsset=contains",
+        "ColumnIsPartOfTable=element:tail",
+        "DataSetContainsDataElement=element",
+        "DataElementTargetsDataElement=flows"
+      ]
     },
     "iriusrisk": {
       "baseUrl": "https://acme.iriusrisk.com",

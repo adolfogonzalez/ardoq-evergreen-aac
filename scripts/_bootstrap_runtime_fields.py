@@ -55,6 +55,7 @@ from _bootstrap_validators import (
     absolute_runtime_path,
     boolean,
     choice,
+    collibra_relation_types,
     databricks_host,
     databricks_source_host,
     fixed,
@@ -602,6 +603,16 @@ RUNTIME_FIELDS: Tuple[Field, ...] = (
         False,
         kind="list",
         named_value="COLLIBRA_DOG_TAG_ATTRIBUTE_TYPE_IDS",
+    ),
+    Field(
+        "collibra",
+        (*_SOURCES, "collibra", "relationTypes"),
+        "Relation types read, as <type>=contains|element|flows[:head|tail] "
+        "(blank: the documented defaults; none: no relation)",
+        collibra_relation_types,
+        False,
+        kind="list",
+        named_value="COLLIBRA_RELATION_TYPES",
     ),
     Field(
         "ace",

@@ -87,9 +87,6 @@ KNOWN_GAPS = (
     "cluster-is-the-cloud-resource",
     "internet-exposure",
     "flow-protocols",
-    "data-held",
-    "recorded-flow",
-    "downstream-data",
     "recovery-objectives",
 )
 
@@ -284,8 +281,8 @@ class OfflineReviewTest(unittest.TestCase):
             {
                 "composition": [4, 1, 2],
                 "runtime": [5, 1, 2],
-                "data-flows": [5, 0, 3],
-                "impact": [3, 0, 2],
+                "data-flows": [7, 0, 1],
+                "impact": [4, 0, 1],
             },
         )
 
@@ -460,11 +457,11 @@ class OfflineReviewTest(unittest.TestCase):
                 "2. Where does it run, and what is exposed to the internet?  "
                 "[5 answered, 1 partly, 2 missing]",
                 "3. What sends it data, what does it send out, how, and is any of it sensitive?  "
-                "[5 answered, 0 partly, 3 missing]",
-                "4. What is affected if it goes down?  [3 answered, 0 partly, 2 missing]",
+                "[7 answered, 0 partly, 1 missing]",
+                "4. What is affected if it goes down?  [4 answered, 0 partly, 1 missing]",
             ],
         )
-        self.assertIn("Known gaps (11): facts the curated data does not answer yet", lines)
+        self.assertIn("Known gaps (8): facts the curated data does not answer yet", lines)
         for identifier in KNOWN_GAPS:
             with self.subTest(gap=identifier):
                 listed = [line for line in lines if line.startswith(f"   {identifier} [")]
@@ -476,7 +473,7 @@ class OfflineReviewTest(unittest.TestCase):
         self.assertEqual(
             lines[-2:],
             [
-                "Total: 17 answered, 2 partly, 9 missing of 28 expected facts.",
+                "Total: 20 answered, 2 partly, 6 missing of 28 expected facts.",
                 "PASSED: every fact has the status the expected file gives it.",
             ],
         )

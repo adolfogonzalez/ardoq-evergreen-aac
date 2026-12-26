@@ -64,6 +64,7 @@ LAYERS: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
         "the descriptions are built from",
         (
             "source_descriptors",
+            "collibra_relation_rules",
             "architecture.cloud_network_catalogue",
             "architecture.network_exposure_catalogue",
             "architecture.scorecard_fields",

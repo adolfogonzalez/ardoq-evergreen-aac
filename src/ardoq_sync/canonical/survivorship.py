@@ -288,9 +288,37 @@ _SOURCE_EXTRACTIONS: Mapping[Tuple[str, str], str] = {
 }
 # ServiceNow's region is its site in survivorship alone: data quality compares the
 # region each source reports, as it did before the site was read (ADR 0033).
+# A Collibra system's sensitivity that its connector took from the tables the
+# system holds and not from the system (ADR 0073): the record says so with the
+# rank of the value, 3 the most sensitive. It is a conclusion, not a statement
+# of the source's about the entity, so it does not stand in Collibra's place in
+# the precedence. It survives only where no source states a value or where it
+# ranks above the one stated, and so never lowers a classification.
+ROLLED_UP_SOURCE = "Collibra"
+ROLLED_UP_ATTRIBUTE = "data_sensitivity"
+ROLLED_UP_RANK_PATH = "$.extra_fields.collibra_rolled_up_sensitivity_rank"
+ROLLED_UP_VALUE = "rolled_up_sensitivity"
+ROLLED_UP_RANK = "rolled_up_sensitivity_rank"
+# try_cast: a record's JSON is the source's, and ANSI mode fails the statement on text.
+_ROLLED_UP_RANK_SQL = f"try_cast({_json(ROLLED_UP_RANK_PATH)} AS INT)"
+# The rank of a stated value that is exactly one of the model's words, with the
+# numbers the connector gives its own (``sensitivity_rank``). The value is the
+# extraction's, trimmed and in capitals. The connector reads a level out of a
+# longer label; this does not, so any other stated value ("HIGHLY CONFIDENTIAL")
+# is given the highest rank, which no rolled-up value is above, and stays.
+_SENSITIVITY_RANKS = (
+    (("RESTRICTED", "SECRET", "HIGH"), 3),
+    (("CONFIDENTIAL", "MEDIUM"), 2),
+    (("INTERNAL",), 1),
+    (("PUBLIC", "LOW"), 0),
+)
+_UNRANKED_STATED = 3
 _SURVIVED_EXTRACTIONS: Mapping[Tuple[str, str], str] = {
     **_SOURCE_EXTRACTIONS,
     **survived_region(_field_contract),
+    (SOURCE_TABLE_TOKENS[ROLLED_UP_SOURCE], ROLLED_UP_ATTRIBUTE): (
+        f"CASE WHEN {_ROLLED_UP_RANK_SQL} IS NULL THEN {_EXTRACTIONS[ROLLED_UP_ATTRIBUTE]} END"
+    ),
 }
 _TABLE_ATTRIBUTES = tuple(name for name in CANONICAL_ATTRIBUTES if name in _EXTRACTIONS)
 EXPLOITATION_STATE = "exploitation_state"
@@ -310,12 +338,14 @@ _EXPLOITATION_POINTS = 30
 MAX_RISK_SCORE = 100
 
 
-def _points_sql(column: str, levels: Sequence[Tuple[Tuple[str, ...], int]]) -> str:
+def _points_sql(
+    column: str, levels: Sequence[Tuple[Tuple[str, ...], int]], otherwise: int = 0
+) -> str:
     branches = " ".join(
         f"WHEN {column} IN ({', '.join(sql_literal(v) for v in values)}) THEN {int(points)}"
         for values, points in levels
     )
-    return f"CASE {branches} ELSE 0 END"
+    return f"CASE {branches} ELSE {int(otherwise)} END"
 
 
 RISK_SCORE_SQL: str = (
@@ -370,13 +400,44 @@ class AttributeRule:
         token = _PROVIDER_TOKENS.get(source) or SOURCE_TABLE_TOKENS[source]
         return f"{self.name}__{token}"
 
-    def value_sql(self) -> str:
+    @property
+    def rolled_up(self) -> bool:
+        """Whether a value its source rolled up may survive for this attribute."""
+        return self.name == ROLLED_UP_ATTRIBUTE and ROLLED_UP_SOURCE in self.sources
+
+    def rolled_up_columns(self) -> Tuple[str, ...]:
+        """The pivot's columns of the rolled-up value and its rank, if it has them."""
+        return (
+            (f"{self.name}__{ROLLED_UP_VALUE}", f"{self.name}__{ROLLED_UP_RANK}")
+            if self.rolled_up
+            else ()
+        )
+
+    def _stated_sql(self, default: Optional[str]) -> str:
         operands = [self.column(s) for s in self.sources]
-        if self.default is not None:
-            operands.append(sql_literal(self.default))
+        if default is not None:
+            operands.append(sql_literal(default))
         if not operands:
             return "NULL"
         return operands[0] if len(operands) == 1 else f"coalesce({', '.join(operands)})"
+
+    def _rolled_up_wins_sql(self) -> str:
+        """True where the rolled-up value survives: nothing is stated, or it
+        ranks above what is. A stated value of the same rank keeps its place,
+        and so does one that is none of the model's words."""
+        value, rank = self.rolled_up_columns()
+        stated = self._stated_sql(None)
+        return (
+            f"{value} IS NOT NULL AND ({stated} IS NULL OR "
+            f"{rank} > {_points_sql(stated, _SENSITIVITY_RANKS, _UNRANKED_STATED)})"
+        )
+
+    def value_sql(self) -> str:
+        stated = self._stated_sql(self.default)
+        if not self.rolled_up:
+            return stated
+        value = self.rolled_up_columns()[0]
+        return f"CASE WHEN {self._rolled_up_wins_sql()} THEN {value} ELSE {stated} END"
 
     def provenance_sql(self) -> str:
         fallback = sql_literal(DEFAULT_POLICY if self.default is not None else NONE)
@@ -385,6 +446,10 @@ class AttributeRule:
         branches = " ".join(
             f"WHEN {self.column(s)} IS NOT NULL THEN {sql_literal(s)}" for s in self.sources
         )
+        if self.rolled_up:
+            branches = (
+                f"WHEN {self._rolled_up_wins_sql()} THEN {sql_literal(ROLLED_UP_SOURCE)} {branches}"
+            )
         return f"CASE {branches} ELSE {fallback} END"
 
 
@@ -447,6 +512,14 @@ class SurvivorshipPlan:
             if rule.name != EXPLOITATION_STATE
             for source in rule.sources
         ]
+        # One record of a source is in an entity, so each holds at most one value.
+        pivoted += [
+            f"max(r.{name}) AS {column}"
+            for rule in self.rules
+            for name, column in zip(
+                (ROLLED_UP_VALUE, ROLLED_UP_RANK), rule.rolled_up_columns(), strict=False
+            )
+        ]
         providers = self.rule(EXPLOITATION_STATE).sources
         pivoted += [
             f"max(e.{self.rule(EXPLOITATION_STATE).column(p)}) "
@@ -501,6 +574,16 @@ def _record_select(token: str) -> str:
     columns = ", ".join(
         f"{survived_extraction(token, name)} AS {name}" for name in _TABLE_ATTRIBUTES
     )
+    if token == SOURCE_TABLE_TOKENS[ROLLED_UP_SOURCE]:
+        # Without a rank the value is the stated one again, and never outranks itself.
+        columns += (
+            f", {_EXTRACTIONS[ROLLED_UP_ATTRIBUTE]} AS {ROLLED_UP_VALUE}, "
+            f"{_ROLLED_UP_RANK_SQL} AS {ROLLED_UP_RANK}"
+        )
+    else:
+        columns += (
+            f", CAST(NULL AS STRING) AS {ROLLED_UP_VALUE}, CAST(NULL AS INT) AS {ROLLED_UP_RANK}"
+        )
     latest = latest_source_batch_sql(
         KIND_RECORDS,
         f"IDENTIFIER(:clean_{token})",

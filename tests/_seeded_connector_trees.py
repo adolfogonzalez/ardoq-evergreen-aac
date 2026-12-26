@@ -14,7 +14,7 @@ tree holds is the limit the decision record states.
 import json
 import tempfile
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping
+from typing import Any, Callable, Dict, Iterator, List, Mapping
 from unittest.mock import MagicMock
 
 import test_architecture_scorecard as scorecard_tests
@@ -29,6 +29,7 @@ from _fake_entrio import BASE_URL as ENTRIO_URL
 from _fake_entrio import FakeEntrio
 from _testsupport import FakeFlags, FakeResponse
 
+from ardoq_sync.collibra_relation_rules import CONTAINS, RelationRule
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.architecture_as_code import ArchitectureAsCodeConnector
 from ardoq_sync.connectors.architecture_scorecard import ArchitectureScorecardConnector
@@ -199,7 +200,11 @@ def github() -> List[ResourceNode]:
 
 
 def collibra() -> List[ResourceNode]:
-    connector: Any = CollibraConnector(MagicMock(), "https://collibra.example.com")
+    connector: Any = CollibraConnector(
+        MagicMock(),
+        "https://collibra.example.com",
+        relation_rules=[RelationRule("SystemContainsTable_C", CONTAINS)],
+    )
     assets = [
         {
             "id": "s1",
@@ -211,14 +216,32 @@ def collibra() -> List[ResourceNode]:
         },
         {"id": "t1", "name": "customers", "type": {"name": "Table"}, "displayName": "customers"},
     ]
-    relations = [{"source": {"id": "s1"}, "target": {"id": "t1"}, "type": {"name": "Contains"}}]
+    # A relation as the Core API answers it: its type by ID, and no type name.
+    contains = "00000000-0000-0000-0000-0000000000c1"
+    relations = [
+        {
+            "id": "00000000-0000-0000-0000-0000000000f1",
+            "source": {"id": "s1", "name": f"CRM on {HOST}"},
+            "target": {"id": "t1", "name": "customers"},
+            "type": {"id": contains, "resourceType": "RelationType"},
+        }
+    ]
+    types = [{"id": contains, "publicId": "SystemContainsTable_C", "role": "contains"}]
     domains = [{"id": "d1", "name": "Customer data", "description": f"Owner {EMAIL}"}]
 
     def paged(endpoint: str, page_size: int, params: Any = None) -> List[Any]:
         held: Dict[str, List[Any]] = {"assets": assets, "domains": domains}
-        return held.get(endpoint, relations)
+        return held.get(endpoint, [])
+
+    def batches(endpoint: str, base: Any, page_size: int) -> Iterator[List[Any]]:
+        yield relations
+
+    def listed() -> List[object]:
+        return [*types]
 
     connector._fetch_paged = paged
+    connector._cursor_batches = batches
+    connector._relation_types = listed
     nodes: List[ResourceNode] = connector.fetch_resource_tree()
     return nodes
 

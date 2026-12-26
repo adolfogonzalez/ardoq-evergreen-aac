@@ -7,8 +7,10 @@ sources' present records assert:
   and typed references, such as an architecture element's; ServiceNow's CMDB
   relationships keep their own types (``RUNS_ON``, ``DEPENDS_ON``, ``CONTAINS``,
   ``CONSUMES``, ``REALIZES``, and the AI Control Tower ``DEPLOYED_AS`` and
-  ``INSTANCE_OF``) instead of plain connections; an architecture element is
-  ``GROUNDED_ON`` the datasets its AI governance declaration names (ADR 0030);
+  ``INSTANCE_OF``) instead of plain connections, and so does a flow Collibra
+  records between two of its assets (``Flows To``, ADR 0073); an architecture
+  element is ``GROUNDED_ON`` the datasets its AI governance declaration names
+  (ADR 0030);
 - across sources, by dog-tag: a ServiceNow Business Application is
   ``REALIZED_BY`` the software a record of any source tagged with its APMnnnnn is,
   and ``SUPPORTED_BY`` anything else so tagged; a record tagged with a Technology
@@ -81,6 +83,10 @@ SERVICENOW_TOKEN = SOURCE_TABLE_TOKENS[SERVICENOW]
 # A ServiceNow record's typed CMDB relationships, [target record ID, type] each,
 # which its connections repeat untyped for Ardoq.
 CMDB_RELATIONSHIPS_PATH = "$.extra_fields.cmdb_relationships"
+COLLIBRA_TOKEN = SOURCE_TABLE_TOKENS["Collibra"]
+# A Collibra asset's connections with the type of each, [target record ID,
+# type], where its connector wrote them: a recorded flow keeps its type.
+COLLIBRA_RELATIONSHIPS_PATH = "$.extra_fields.collibra_relationships"
 # The classes a Business Application is realized by; anything else tagged supports it.
 SOFTWARE_CLASSES: Tuple[str, ...] = (
     classes.SOFTWARE_SYSTEM,
@@ -124,10 +130,16 @@ def _links(token: str) -> str:
     references = (
         "from_json(get_json_object(attributes_json, '$.relationships'), 'ARRAY<ARRAY<STRING>>')"
     )
-    typed = (
-        f"from_json(get_json_object(attributes_json, '{CMDB_RELATIONSHIPS_PATH}'), "
-        "'ARRAY<ARRAY<STRING>>')"
-    )
+
+    def typed(path: str) -> str:
+        listed = f"from_json(get_json_object(attributes_json, '{path}'), 'ARRAY<ARRAY<STRING>>')"
+        return (
+            f"SELECT source_system, {ends}, get(relationship, 0), "  # noqa: S608
+            f"coalesce(get(relationship, 1), '{CONNECTS}'), _ingest_batch_id FROM (SELECT "
+            f"source_system, source_record_id, _ingest_batch_id, explode({listed}) "
+            f"AS relationship {present})"
+        )
+
     selects = [
         "SELECT source_system, source_system AS from_system, "  # noqa: S608
         "parent_source_record_id AS from_record_id, source_system AS to_system, "
@@ -140,17 +152,20 @@ def _links(token: str) -> str:
         f"AS reference {present})",
     ]
     if token == SERVICENOW_TOKEN:
-        selects.append(
-            f"SELECT source_system, {ends}, get(relationship, 0), "  # noqa: S608
-            f"coalesce(get(relationship, 1), '{CONNECTS}'), _ingest_batch_id FROM (SELECT "
-            f"source_system, source_record_id, _ingest_batch_id, explode({typed}) "
-            f"AS relationship {present})"
-        )
+        selects.append(typed(CMDB_RELATIONSHIPS_PATH))
     else:
+        untyped = ""
+        if token == COLLIBRA_TOKEN:
+            # A record with the typed list states each connection once, there; one
+            # written before the list was kept states its connections plainly.
+            selects.append(typed(COLLIBRA_RELATIONSHIPS_PATH))
+            untyped = (
+                f" AND get_json_object(attributes_json, '{COLLIBRA_RELATIONSHIPS_PATH}') IS NULL"
+            )
         selects.append(
             f"SELECT source_system, {ends}, target, "  # noqa: S608
             f"'{CONNECTS}', _ingest_batch_id FROM (SELECT source_system, source_record_id, "
-            f"_ingest_batch_id, explode({connections}) AS target {present})"
+            f"_ingest_batch_id, explode({connections}) AS target {present}{untyped})"
         )
     if token == ARCHITECTURE_TOKEN:
         grounding = (

@@ -124,6 +124,15 @@ SERVICENOW_BA_COLUMN_FIELDS: Tuple[str, ...] = (
     "participating_entities",
 )
 MAX_SERVICENOW_BA_COLUMNS = len(SERVICENOW_BA_COLUMN_FIELDS)
+# A rule of COLLIBRA_RELATION_TYPES, as the engine reads it (ADR 0073): a relation
+# type by public ID or resource ID, what a relation of it means, and the end named.
+_COLLIBRA_RELATION_RULE = re.compile(
+    r"^(?:[A-Za-z][A-Za-z0-9_]{0,99}|[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})"
+    r"=(?:contains|element|flows)(?::(?:head|tail))?$"
+)
+MAX_COLLIBRA_RELATION_RULES = 40
+# The one item that reads no relation at all.
+COLLIBRA_NO_RELATIONS = "none"
 _RELATIONSHIP_WORDS = r"[A-Za-z]+(?: [A-Za-z]+){0,5}"
 _SERVICENOW_RELATIONSHIP_NAME = re.compile(
     rf"^(?=.{{1,80}}$){_RELATIONSHIP_WORDS}::{_RELATIONSHIP_WORDS}$"
@@ -730,6 +739,23 @@ def id_list(regex: "re.Pattern[str]", description: str, maximum: int) -> Check:
         return list(dict.fromkeys(items))
 
     return check
+
+
+def collibra_relation_types(value: Any, where: str) -> List[str]:
+    """``<relation type>=<meaning>[:<end>]`` rules, each type named once, or the
+    one item ``none``, as the engine requires (ADR 0073)."""
+    if value == [COLLIBRA_NO_RELATIONS]:
+        return [COLLIBRA_NO_RELATIONS]
+    items: List[str] = id_list(
+        _COLLIBRA_RELATION_RULE,
+        "a <relation type>=<meaning>[:<end>] rule",
+        MAX_COLLIBRA_RELATION_RULES,
+    )(value, where)
+    named = [item.partition("=")[0] for item in items]
+    named = [name.lower() if _GUID.match(name) else name for name in named]
+    if len(set(named)) != len(named):
+        raise ParameterError(f"{where} must name each relation type once.")
+    return items
 
 
 def servicenow_ba_columns(value: Any, where: str) -> List[str]:

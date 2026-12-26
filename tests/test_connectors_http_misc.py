@@ -5,11 +5,13 @@ from unittest.mock import MagicMock, patch
 import requests
 from _testsupport import ConfigSandbox, FakeFlags, FakeResponse
 
+from ardoq_sync.collibra_relation_rules import MEANINGS, ROLLED_UP_RANK_FIELD
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import collibra
 from ardoq_sync.connectors.ace import ACEConnector
 from ardoq_sync.connectors.ansible import AnsibleConnector
-from ardoq_sync.connectors.collibra import CollibraConnector
+from ardoq_sync.connectors.collibra import CollibraConnector, RelationTally
+from ardoq_sync.connectors.collibra_relations import Relations
 from ardoq_sync.data_architecture.sensitivity import sensitivity_rank
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.flag_keys import FF_CONNECTOR_COLLIBRA, FF_CONNECTOR_IBM_ACE
@@ -418,22 +420,23 @@ class TestACEPathHandling(ConfigSandbox):
 
 
 class TestCollibraLineage(ConfigSandbox):
+    """The assets and domains of the tree. What Collibra's relations say of them is
+    held in test_collibra_relations.py, against answers of the documented shape."""
+
     def setUp(self):
         super().setUp()
         self.session = MagicMock()
-        self.connector = CollibraConnector(self.session, "https://collibra.example.com/")
+        # No relation is read here, so the assets are all the tree is built from.
+        self.connector = CollibraConnector(
+            self.session, "https://collibra.example.com/", relation_rules=()
+        )
 
     def _asset(self, asset_id: str, name: str, type_name: str):
         return {"id": asset_id, "name": name, "type": {"name": type_name}}
 
-    def _relation(self, source: str, target: str, type_name: str):
-        return {"source": {"id": source}, "target": {"id": target}, "type": {"name": type_name}}
-
-    def _build(
-        self, assets: List[Any], relations: List[Any], domains: Sequence[Dict[str, Any]] = ()
-    ):
+    def _build(self, assets: List[Any], domains: Sequence[Dict[str, Any]] = ()):
         def paged(endpoint: str, page_size: int, params: Any = None):
-            return {"assets": assets, "domains": list(domains)}.get(endpoint, relations)
+            return {"assets": assets, "domains": list(domains)}.get(endpoint, [])
 
         self.connector._fetch_paged = paged
         return {n.id: n for n in self.connector.fetch_resource_tree()}
@@ -443,88 +446,28 @@ class TestCollibraLineage(ConfigSandbox):
 
     def test_systems_and_tables_become_nodes(self):
         nodes = self._build(
-            [self._asset("s1", "CRM", "System"), self._asset("t1", "customers", "Table")], []
+            [self._asset("s1", "CRM", "System"), self._asset("t1", "customers", "Table")]
         )
         self.assertEqual(nodes["collibra-system-s1"].depth, 0)
         self.assertEqual(nodes["collibra-table-t1"].depth, 1)
 
     def test_applications_and_datasets_are_recognised(self):
         nodes = self._build(
-            [self._asset("s1", "Portal", "Application"), self._asset("t1", "orders", "Data Set")],
-            [],
+            [self._asset("s1", "Portal", "Application"), self._asset("t1", "orders", "Data Set")]
         )
         self.assertIn("collibra-system-s1", nodes)
         self.assertIn("collibra-table-t1", nodes)
 
     def test_assets_without_an_id_are_skipped(self):
-        nodes = self._build([{"name": "x", "type": {"name": "System"}}], [])
+        nodes = self._build([{"name": "x", "type": {"name": "System"}}])
         self.assertEqual(nodes, {})
-
-    def test_containment_parents_tables_under_systems(self):
-        nodes = self._build(
-            [self._asset("s1", "CRM", "System"), self._asset("t1", "customers", "Table")],
-            [self._relation("s1", "t1", "Contains")],
-        )
-        self.assertEqual(nodes["collibra-table-t1"].parent_id, "collibra-system-s1")
-
-    def test_containment_is_direction_agnostic(self):
-        nodes = self._build(
-            [self._asset("s1", "CRM", "System"), self._asset("t1", "customers", "Table")],
-            [self._relation("t1", "s1", "Contains")],
-        )
-        self.assertEqual(nodes["collibra-table-t1"].parent_id, "collibra-system-s1")
-
-    def test_table_flows_are_recorded(self):
-        nodes = self._build(
-            [self._asset("t1", "a", "Table"), self._asset("t2", "b", "Table")],
-            [self._relation("t1", "t2", "Flows To")],
-        )
-        self.assertIn("collibra-table-t2", nodes["collibra-table-t1"].connections)
-
-    def test_table_flows_aggregate_into_system_lineage(self):
-        nodes = self._build(
-            [
-                self._asset("s1", "CRM", "System"),
-                self._asset("s2", "DWH", "System"),
-                self._asset("t1", "a", "Table"),
-                self._asset("t2", "b", "Table"),
-            ],
-            [
-                self._relation("s1", "t1", "Contains"),
-                self._relation("s2", "t2", "Contains"),
-                self._relation("t1", "t2", "Flows To"),
-            ],
-        )
-        self.assertIn("collibra-system-s2", nodes["collibra-system-s1"].connections)
-
-    def test_flows_within_one_system_are_not_self_linked(self):
-        nodes = self._build(
-            [
-                self._asset("s1", "CRM", "System"),
-                self._asset("t1", "a", "Table"),
-                self._asset("t2", "b", "Table"),
-            ],
-            [
-                self._relation("s1", "t1", "Contains"),
-                self._relation("s1", "t2", "Contains"),
-                self._relation("t1", "t2", "Flows To"),
-            ],
-        )
-        self.assertEqual(nodes["collibra-system-s1"].connections, [])
-
-    def test_relations_with_missing_endpoints_are_ignored(self):
-        nodes = self._build(
-            [self._asset("t1", "a", "Table")],
-            [{"source": {}, "target": {"id": "t1"}, "type": {"name": "Flows To"}}],
-        )
-        self.assertEqual(nodes["collibra-table-t1"].connections, [])
 
     def test_communities_and_domains_form_a_separate_branch(self):
         domains: List[Dict[str, Any]] = [
             {"id": "d1", "name": "Customer Data", "community": {"id": "c1", "name": "Sales"}},
             {"id": "d2", "name": "Orphan Domain"},
         ]
-        nodes = self._build([], [], domains)
+        nodes = self._build([], domains)
         self.assertEqual(nodes["collibra-community-c1"].depth, 0)
         self.assertEqual(nodes["collibra-domain-d1"].parent_id, "collibra-community-c1")
         self.assertEqual(nodes["collibra-domain-d1"].depth, 1)
@@ -535,17 +478,25 @@ class TestCollibraLineage(ConfigSandbox):
         asset = {**self._asset("s1", "CRM", "System"), "domain": {"id": "d1"}}
         nodes = self._build(
             [asset],
-            [],
             [{"id": "d1", "name": "Customer Data", "community": {"id": "c1", "name": "Sales"}}],
         )
         system = nodes["collibra-system-s1"]
         self.assertEqual((system.depth, system.parent_id), (0, None))
-        self.assertEqual(system.extra_fields, {"domain": "Customer Data", "community": "Sales"})
+        self.assertEqual(
+            system.extra_fields,
+            {
+                "domain": "Customer Data",
+                "community": "Sales",
+                "collibra_containment": "Not read: no relation type is configured",
+                "collibra_flows": "Not read: no relation type is configured",
+                "collibra_relationships": [["collibra-domain-d1", "CONNECTS"]],
+            },
+        )
         self.assertEqual(system.connections, ["collibra-domain-d1"])
 
     def test_assets_in_unknown_domains_have_no_domain_link(self):
         asset = {**self._asset("s1", "CRM", "System"), "domain": {"id": "missing"}}
-        system = self._build([asset], [])["collibra-system-s1"]
+        system = self._build([asset])["collibra-system-s1"]
         self.assertEqual(system.connections, [])
         self.assertEqual(system.extra_fields["domain"], "")
 
@@ -618,7 +569,9 @@ class TestCollibraAssetTypes(ConfigSandbox):
     def test_assets_are_read_by_their_types_in_id_order(self):
         # Every asset, columns and terms too, was read, and a
         # large catalogue hit the page limit.
-        connector = CollibraConnector(MagicMock(), "https://collibra.example.com/")
+        connector = CollibraConnector(
+            MagicMock(), "https://collibra.example.com/", relation_rules=()
+        )
         queries: List[Tuple[str, Any]] = []
 
         def paged(endpoint: str, page_size: int, params: Any = None) -> List[Any]:
@@ -638,10 +591,12 @@ class TestCollibraAssetTypes(ConfigSandbox):
             params["assets"],
             {"sortField": "ID", "sortOrder": "ASC", "typeIds": ["type-system", "type-table"]},
         )
-        self.assertEqual(params["relations"], {"sortField": "ID", "sortOrder": "ASC"})
+        self.assertNotIn("relations", params)
 
     def test_without_known_types_every_asset_is_read(self):
-        connector = CollibraConnector(MagicMock(), "https://collibra.example.com/")
+        connector = CollibraConnector(
+            MagicMock(), "https://collibra.example.com/", relation_rules=()
+        )
         seen: Dict[str, Any] = {}
 
         def paged(endpoint: str, page_size: int, params: Any = None) -> List[Any]:
@@ -665,36 +620,39 @@ class TestCollibraSensitivity(ConfigSandbox):
         )
         self.queries: List[Any] = []
 
-    def _build(self, attributes: List[Any], relations: Sequence[Any] = ()):
+    def _build(self, attributes: List[Any], contained: Sequence[str] = ()):
+        """The tree of one system and two tables, the system holding ``contained``."""
         assets = [
             {"id": "s1", "name": "CRM", "type": {"name": "System"}},
             {"id": "t1", "name": "customers", "type": {"name": "Table"}},
             {"id": "t2", "name": "orders", "type": {"name": "Table"}},
         ]
+        held = Relations()
+        for table in contained:
+            held.add_containment("s1", table)
 
         def paged(endpoint: str, page_size: int, params: Any = None):
             self.queries.append((endpoint, page_size, params))
-            return {"assets": assets, "domains": [], "attributes": attributes}.get(
-                endpoint, list(relations)
-            )
+            return {"assets": assets, "domains": [], "attributes": attributes}.get(endpoint, [])
 
         def batches(type_ids: Sequence[str]) -> Iterator[List[Any]]:
             self.queries.append(("attributes", list(type_ids)))
             yield attributes
 
+        def relations(tree: Any) -> Tuple[Relations, Dict[str, RelationTally], bool]:
+            return held, {meaning: RelationTally() for meaning in MEANINGS}, True
+
         self.connector._fetch_paged = paged  # type: ignore[method-assign]
         self.connector._attribute_batches = batches  # type: ignore[method-assign]
+        self.connector._read_relations = relations  # type: ignore[method-assign]
         return {n.id: n for n in self.connector.fetch_resource_tree()}
 
     @staticmethod
     def _attribute(asset_id: str, value: Any) -> Dict[str, Any]:
         return {"asset": {"id": asset_id}, "type": {"id": "x"}, "value": value}
 
-    def contains(self) -> List[Dict[str, Any]]:
-        return [
-            {"source": {"id": "s1"}, "target": {"id": table}, "type": {"name": "Contains"}}
-            for table in ("t1", "t2")
-        ]
+    def contains(self) -> List[str]:
+        return ["t1", "t2"]
 
     def test_attributes_are_read_by_type(self) -> None:
         self._build([])
@@ -813,6 +771,27 @@ class TestCollibraSensitivity(ConfigSandbox):
         )
         self.assertEqual(nodes["collibra-system-s1"].extra_fields["Data_Sensitivity"], "Restricted")
         self.assertEqual(nodes["collibra-table-t2"].extra_fields["Data_Sensitivity"], "Restricted")
+        # The system's value is its table's and not its own, and says so with its rank.
+        self.assertEqual(nodes["collibra-system-s1"].extra_fields[ROLLED_UP_RANK_FIELD], 3)
+        self.assertNotIn(ROLLED_UP_RANK_FIELD, nodes["collibra-table-t2"].extra_fields)
+
+    def test_a_value_stated_on_the_system_is_not_marked_as_rolled_up(self) -> None:
+        for own, table, marked in (
+            ("Restricted", "Internal", None),
+            ("Confidential", "Confidential", None),
+            ("Internal", "Confidential", 2),
+            (None, "Internal", 1),
+            (None, "Public", 0),
+            (None, "Sensitive", -1),
+            ("Internal", None, None),
+        ):
+            with self.subTest(own=own, table=table):
+                attributes = [self._attribute("s1", own)] if own else []
+                attributes += [self._attribute("t1", table)] if table else []
+                nodes = self._build(attributes, self.contains())
+                fields = nodes["collibra-system-s1"].extra_fields
+                self.assertEqual(fields.get(ROLLED_UP_RANK_FIELD), marked)
+                self.assertNotIn(ROLLED_UP_RANK_FIELD, nodes["collibra-table-t1"].extra_fields)
 
     def test_a_negated_word_does_not_raise_the_rank(self) -> None:
         nodes = self._build(

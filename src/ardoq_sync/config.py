@@ -33,6 +33,7 @@ from typing import (
 )
 
 from ardoq_sync.canonical.layout import CanonicalSchemas
+from ardoq_sync.collibra_relation_rules import RelationRule
 from ardoq_sync.engine_settings import SETTING_NAMES, EngineSettings
 from ardoq_sync.entrio.settings import EntrioEnrichmentSettings
 from ardoq_sync.masking.views import ViewMasking
@@ -180,6 +181,7 @@ class Config(metaclass=_SettingsFacade):
     COLLIBRA_ARDOQ_WORKSPACE_ID: Optional[str]
     COLLIBRA_SENSITIVITY_ATTRIBUTE_TYPE_IDS: Sequence[str]
     COLLIBRA_DOG_TAG_ATTRIBUTE_TYPE_IDS: Sequence[str]
+    COLLIBRA_RELATION_TYPES: Sequence[RelationRule]
 
     ACE_BASE_URL: Optional[str]
     ACE_API_USER: Optional[str]

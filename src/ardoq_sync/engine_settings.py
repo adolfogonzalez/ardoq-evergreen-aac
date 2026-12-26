@@ -29,6 +29,11 @@ from ardoq_sync.azure_migrate_fields import (
     DEPENDENCY_REFERENCE_SETTING,
 )
 from ardoq_sync.canonical.layout import EXECUTION_SYNC, CanonicalSchemas
+from ardoq_sync.collibra_relation_rules import (
+    DEFAULT_RELATION_RULES,
+    RelationRule,
+    parse_relation_rules,
+)
 from ardoq_sync.entrio.settings import EntrioEnrichmentSettings, entrio_enrichment_settings
 from ardoq_sync.intel.gti import DEFAULT_REQUEST_BUDGET as DEFAULT_GTI_REQUEST_BUDGET
 from ardoq_sync.intel.sentinel import DEFAULT_LOOKBACK_DAYS as DEFAULT_SENTINEL_LOOKBACK_DAYS
@@ -316,6 +321,8 @@ class EngineSettings:
     # Attribute types holding an asset's data sensitivity; empty means none is read.
     collibra_sensitivity_attribute_type_ids: Tuple[str, ...] = ()
     collibra_dog_tag_attribute_type_ids: Tuple[str, ...] = ()
+    # Which relation types are read and what each means (ADR 0073); empty reads none.
+    collibra_relation_types: Tuple[RelationRule, ...] = DEFAULT_RELATION_RULES
 
     ace_base_url: Optional[str] = None
     ace_api_user: Optional[str] = None
@@ -800,6 +807,9 @@ def _source_settings(s: SecretsManager) -> Dict[str, Any]:
         values[key.lower()] = _optional_url(s, key)
     for key in ("COLLIBRA_SENSITIVITY_ATTRIBUTE_TYPE_IDS", "COLLIBRA_DOG_TAG_ATTRIBUTE_TYPE_IDS"):
         values[key.lower()] = parse_attribute_type_ids(s.get_secret(key), key)
+    values["collibra_relation_types"] = parse_relation_rules(
+        s.get_secret("COLLIBRA_RELATION_TYPES"), "COLLIBRA_RELATION_TYPES"
+    )
     values["servicenow_tables"] = servicenow_tables(s)
     values["entrio_enrichment"] = entrio_enrichment_settings(s)
     values["aws_additional_regions"] = parse_aws_regions(
