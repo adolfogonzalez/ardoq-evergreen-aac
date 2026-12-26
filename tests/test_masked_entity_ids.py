@@ -168,6 +168,25 @@ ENTITY_ID_COLUMNS: Mapping[str, Tuple[str, ...]] = {
     "vw_application_interfaces_current": _BUILD_ROW,
     "vw_application_repositories_current": (*_BUILD_ROW, "repository_enterprise_entity_id"),
     "vw_application_build_coverage_current": ("application_enterprise_entity_id",),
+    # The views of where an application runs and what is exposed (ADR 0076):
+    # the application of a row, what it is hosted on, the resource reported
+    # and the identity that reaches it, or the two ends of a link.
+    "vw_hosting_current": (
+        "application_enterprise_entity_id",
+        "hosted_enterprise_entity_id",
+        "resource_enterprise_entity_id",
+    ),
+    "vw_hosting_links_current": ("from_enterprise_entity_id", "to_enterprise_entity_id"),
+    "vw_internet_exposure_current": (
+        "application_enterprise_entity_id",
+        "resource_enterprise_entity_id",
+    ),
+    "vw_identity_privilege_current": (
+        "application_enterprise_entity_id",
+        "identity_enterprise_entity_id",
+        "resource_enterprise_entity_id",
+    ),
+    "vw_application_hosting_exposure_current": ("application_enterprise_entity_id",),
 }
 # Names the classification holds for an entity ID that no published view has
 # as a column today: a table's column, and the name the MCP tools answer by.

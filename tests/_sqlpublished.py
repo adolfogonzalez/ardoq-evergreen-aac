@@ -44,6 +44,7 @@ from typing import (
 
 import _build_records as build_records
 import _flow_records as flow_records
+import _hosting_records as hosting_records
 import test_canonical_ai_governance as ai_fixtures
 import test_canonical_cloud_network_views as network_fixtures
 import test_canonical_exposure_and_assets as asset_fixtures
@@ -486,6 +487,9 @@ def estate(step: int) -> Dict[str, List[object]]:
                 day,
             ),
             *azure_messaging(),
+            # What three applications run on, with what the exposure assessment
+            # stamped on each, a managed cluster and its nodes (ADR 0076).
+            *hosting_records.azure_estate(),
         ],
         "GCP": [
             *other_cloud(
@@ -508,13 +512,15 @@ def estate(step: int) -> Dict[str, List[object]]:
         # With two elements of a design and the flow a file declares between
         # them (ADR 0074), and an application declared from its system down to a
         # component, with the technologies and interfaces of each element and a
-        # catalogue (ADR 0075).
+        # catalogue (ADR 0075), and a part of an application deployed on a node
+        # (ADR 0076).
         "ArchitectureAsCode": [
             *ai["ArchitectureAsCode"],
             *patterned(),
             *flow_records.designed(),
             *build_records.architecture(),
             *build_records.lab()["ArchitectureAsCode"],
+            *hosting_records.design("Payments"),
         ],
         "Collibra": ai["Collibra"],
         # Three machines Azure Migrate discovered, with what is installed on
@@ -530,9 +536,13 @@ def estate(step: int) -> Dict[str, List[object]]:
         ],
         # The repositories of that application and the workload that runs its images.
         "GitHub": build_records.code(),
-        "Kubernetes": build_records.cluster(),
         # An identity and the API it is granted: a permission, and no flow.
-        "EntraID": [*flow_records.identities()],
+        # With three identities and the privilege each holds (ADR 0076).
+        "EntraID": [*flow_records.identities(), *hosting_records.entra_estate()],
+        # A cluster with what the run concluded of the cloud it stands on, and
+        # a resource managed as code with the cloud resource it is (ADR 0076).
+        "Kubernetes": [*build_records.cluster(), *hosting_records.cluster_estate()],
+        "TerraformCloud": [*hosting_records.code_estate()],
         # The architects' designs with the record of their comparison and two
         # differences, one of each side, so both design views hold rows.
         "Lucidchart": [*design_tree({RUNNING_UNDESIGNED: 2}, planned=DESIGNED_NOT_RUNNING)],

@@ -478,8 +478,13 @@ class AzureLeavesTest(unittest.TestCase):
         }
         self.assertEqual(
             azure_leaves(kind, attached),
-            {"role": ROLE_PUBLIC_ADDRESS, "fronts": [BALANCER.lower()]},
+            # The one address that is kept: that of the public address itself.
+            {"role": ROLE_PUBLIC_ADDRESS, "fronts": [BALANCER.lower()], "address": "203.0.113.7"},
         )
+        for unusable in ("not an address", "203.0.113.0/24", "", None, 7, "1" * 46):
+            with self.subTest(address=unusable):
+                held = azure_leaves(kind, {**attached, "ipAddress": unusable})
+                self.assertNotIn("address", held)
         free: Dict[str, Any] = {"role": ROLE_PUBLIC_ADDRESS, "fronts": []}
         # One a NAT gateway holds carries no IP configuration: outbound only.
         self.assertEqual(azure_leaves(kind, {"natGateway": {"id": "/n"}}), free)
@@ -1304,6 +1309,14 @@ class GcpLeavesTest(unittest.TestCase):
             found = states(("ip", unnamed, "ip"), ("gce", instance({"network": NETWORK}), "gce"))
             self.assertEqual((found["ip"], found["gce"]), (EXPOSED, UNKNOWN))
         self.assertEqual(gcp_leaves(kind, {"addressType": "INTERNAL"}), {})
+        # The address of an external one is kept, and of no other.
+        self.assertIn("address", GCP_FIELDS)
+        held = gcp_leaves(kind, {"addressType": "EXTERNAL", "address": " 2001:DB8::1 "})
+        self.assertEqual(held["address"], "2001:db8::1")
+        self.assertNotIn(
+            "address", gcp_leaves(kind, {"addressType": "EXTERNAL", "address": "pending"})
+        )
+        self.assertEqual(gcp_leaves(kind, {"addressType": "INTERNAL", "address": "10.0.0.4"}), {})
 
     def test_a_database_a_bucket_and_a_cluster(self) -> None:
         kind = "sqladmin.googleapis.com/Instance"

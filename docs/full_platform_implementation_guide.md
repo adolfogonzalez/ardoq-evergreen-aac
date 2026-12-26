@@ -1741,6 +1741,19 @@ entity per real-world element
   coverage. A declared version is compared with a discovered one, as dotted
   numbers only and between readings of the newest run only, and neither is
   changed.
+- `src/ardoq_sync/canonical/hosting_exposure_views.py` builds the five Gold
+  views of where an application runs and what is exposed, from the statements
+  of `src/ardoq_sync/canonical/hosting_exposure_sql.py` and the rules
+  `src/ardoq_sync/hosting_exposure/rules.py` checks (ADR 0076): each resource
+  an application runs on, the links the run found between a cluster or a
+  managed resource and the cloud, each resource with whether the internet
+  reaches it, the privilege of the identities tied to an application, and one
+  row for each application. A resource is `None found`, `Not reported` or
+  `Not read`, and only the first says it was found closed.
+  An identity is tied to a resource only by a grant
+  `vw_permitted_access_current` lists (ADR 0074); an account is read only
+  from an ID of its provider's form; and an application is said to run
+  nowhere only when every running source in use was read in the newest run.
 - A task fails before it writes when a table it owns lost its change feed:
 
 ```python

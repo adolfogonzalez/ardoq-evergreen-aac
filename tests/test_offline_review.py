@@ -66,12 +66,18 @@ from _review_run import (
     ReviewRun,
     run_review,
 )
+from _review_runtime import PUBLIC_ADDRESS, run_with_runtime
 
 from ardoq_sync.canonical.application_build_views import VIEW_APPLICATION_TECHNOLOGIES_CURRENT
 from ardoq_sync.canonical.data_flow_views import VIEW_DATA_FLOWS_CURRENT
 from ardoq_sync.canonical.gold_reconciliation import (
     VIEW_ENTITY_CURRENT,
     VIEW_RELATIONSHIPS_CURRENT,
+)
+from ardoq_sync.canonical.hosting_exposure_views import (
+    VIEW_APPLICATION_HOSTING_EXPOSURE_CURRENT,
+    VIEW_HOSTING_LINKS_CURRENT,
+    VIEW_INTERNET_EXPOSURE_CURRENT,
 )
 from ardoq_sync.config import Config
 from ardoq_sync.utils.flag_keys import FF_FEATURE_SERVICENOW_FLOW_RELATIONSHIPS
@@ -84,7 +90,6 @@ RECORDED_RUNS: Mapping[str, Sequence[str]] = {
 }
 KNOWN_GAPS = (
     "libraries",
-    "deployed-in",
     "cluster-is-the-cloud-resource",
     "internet-exposure",
     "recovery-objectives",
@@ -100,6 +105,11 @@ def the_run() -> ReviewRun:
 @functools.cache
 def the_run_with_every_flag_off() -> ReviewRun:
     return run_review(flags_on=())
+
+
+@functools.cache
+def the_run_with_runtime() -> ReviewRun:
+    return run_with_runtime()
 
 
 def sent(run: ReviewRun) -> List[str]:
@@ -280,7 +290,7 @@ class OfflineReviewTest(unittest.TestCase):
             counts,
             {
                 "composition": [9, 1, 0],
-                "runtime": [5, 1, 2],
+                "runtime": [6, 1, 1],
                 "data-flows": [8, 0, 0],
                 "impact": [4, 0, 1],
             },
@@ -455,13 +465,13 @@ class OfflineReviewTest(unittest.TestCase):
                 "1. What is it made of, in which technologies and versions?  "
                 "[9 answered, 1 partly, 0 missing]",
                 "2. Where does it run, and what is exposed to the internet?  "
-                "[5 answered, 1 partly, 2 missing]",
+                "[6 answered, 1 partly, 1 missing]",
                 "3. What sends it data, what does it send out, how, and is any of it sensitive?  "
                 "[8 answered, 0 partly, 0 missing]",
                 "4. What is affected if it goes down?  [4 answered, 0 partly, 1 missing]",
             ],
         )
-        self.assertIn("Known gaps (5): facts the curated data does not answer yet", lines)
+        self.assertIn("Known gaps (4): facts the curated data does not answer yet", lines)
         for identifier in KNOWN_GAPS:
             with self.subTest(gap=identifier):
                 listed = [line for line in lines if line.startswith(f"   {identifier} [")]
@@ -473,7 +483,7 @@ class OfflineReviewTest(unittest.TestCase):
         self.assertEqual(
             lines[-2:],
             [
-                "Total: 26 answered, 2 partly, 3 missing of 31 expected facts.",
+                "Total: 27 answered, 2 partly, 2 missing of 31 expected facts.",
                 "PASSED: every fact has the status the expected file gives it.",
             ],
         )
@@ -604,6 +614,40 @@ class OfflineReviewTest(unittest.TestCase):
         self.assertTrue(
             without.find({"row": ["Payments Platform", "Order Management", "DEPENDENCY ONLY"]}).held
         )
+
+    def test_the_two_readings_left_off_close_the_runtime_gaps_and_send_no_address(self) -> None:
+        # ADR 0076: the two facts of where the application runs that this run
+        # leaves unanswered are answered where the exposure assessment and the
+        # reading of what a cluster stands on are switched on.
+        asked, without = Curated(views(the_run_with_runtime())), Curated(views(the_run()))
+        runtime = [fact for fact in load_expected().facts if fact.question == "runtime"]
+        self.assertEqual(len(runtime), 8)
+        for fact in runtime:
+            for item in fact.find:
+                with self.subTest(fact=fact.id, find=item):
+                    self.assertTrue(asked.find(item).held)
+        cluster = {"row": ["aks-payments-prod", "AKS Payments Production"]}
+        link = asked.find({**cluster, "row": [*cluster["row"], "CLUSTER_IS_CLOUD_RESOURCE"]})
+        self.assertEqual(link.basis, VIEW_HOSTING_LINKS_CURRENT)
+        address = {"row": ["pip-payments-gateway", PUBLIC_ADDRESS, "Internet exposed", "Stated"]}
+        self.assertEqual(asked.find(address).basis, VIEW_INTERNET_EXPOSURE_CURRENT)
+        # Left off, neither is guessed: the views say the fact was not read.
+        self.assertFalse(without.find(cluster).held)
+        self.assertFalse(without.find(address).held)
+        not_read = {"row": ["aks-payments-prod", "CLUSTER_IS_CLOUD_RESOURCE", "Not read"]}
+        self.assertTrue(without.find({**not_read, "in": VIEW_HOSTING_LINKS_CURRENT}).held)
+        unread = {"row": ["pip-payments-gateway", "Not read"]}
+        self.assertTrue(without.find({**unread, "in": VIEW_INTERNET_EXPOSURE_CURRENT}).held)
+        # The address is kept for the curated data alone: a run that keeps none
+        # sends the stand-in the same bytes, and the summary names no address.
+        kept, kept_none = the_run_with_runtime(), run_with_runtime(keep_address=False)
+        self.assertFalse(Curated(views(kept_none)).find(address).held)
+        self.assertEqual(sent(kept), sent(kept_none))
+        for _, _, body in kept.requests:
+            self.assertNotIn(PUBLIC_ADDRESS.encode("ascii"), body)
+        for row in kept.gold(VIEW_APPLICATION_HOSTING_EXPOSURE_CURRENT):
+            self.assertNotIn(PUBLIC_ADDRESS, json.dumps(row, default=str))
+            self.assertNotIn("example.com", json.dumps(row, default=str))
 
     def test_the_recorded_requests_are_a_run_that_pushed_every_source(self) -> None:
         # A run that sent nothing would agree with its record and prove nothing.

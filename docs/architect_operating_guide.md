@@ -1297,6 +1297,40 @@ GROUP BY drift_kind, provider
 ORDER BY findings DESC
 ```
 
+Where an application runs and what of it the internet reaches is read from
+five Gold views (ADR 0076), by the infrastructure architect and by the
+architect who reviews its security:
+
+| Question | View | Read it this way |
+|---|---|---|
+| Where does it run? | `vw_hosting_current` | One row for each resource: kind, provider, account, region or site, cluster and namespace. `hosting_relation` says how the row is known: `DEPLOYED_IN` is what the architecture file declares, `SUPPORTED_BY` the key read on a running resource, `RUNS_ON` the CMDB. `Not reported` is a value no source gave; the account is one only when the provider's ID is of its form, so an AWS bucket or EC2 instance names none |
+| Is the cluster the cloud resource? | `vw_hosting_links_current` | The run's own conclusion, in its words. A cluster without `to_enterprise_entity_id` shows why in `link_status`; `Not read` means the run never compared it, `Not recognised` that its record holds a status that is none of the run's words |
+| What is exposed? | `vw_internet_exposure_current` | `exposure_status` first. `Internet exposed` has a reason and one word: `Stated` by the provider, `Inferred` from a rule, a path or a host name. `None found` is assessed and closed. `Not reported` and `Not read` are no finding either way |
+| Which identities are privileged? | `vw_identity_privilege_current` | A list of its own. `identity_link` says what ties the identity to the application: its key, a grant its source lists on a resource of the application (a row of `vw_permitted_access_current`), or a resource that runs as it. A registration, a policy and a group membership are no grant and no row. A privilege says what an identity may do, never that the internet reaches anything |
+| One line for the board | `vw_application_hosting_exposure_current` | `exposure_status` is `None found` only when every resource was assessed and found closed. `hosting_status` is `None found` only when every running source in use was read in the newest run that read any of them; `Partly read` and `Not read` are no finding, and `hosting_sources_read` names the sources that were read. A later run that read no running source at all leaves the status as it was, so read the age of the data beside it. Read the counts beside the status |
+
+The first, the third and the fourth hold accounts, addresses, host names and
+identities and are granted as the exposure views are. The summary and the
+links hold none and are in the `arb` Genie space. Most rows say `Not read`
+until `feature.network_exposure.enabled` is on, and a cluster's link until
+`feature.kubernetes_cloud_links.enabled` is: bring an application to review
+with those two read, or state that they were not.
+
+```text
+Where does a given application run, and is any of it reachable from the internet?
+For which applications was the exposure of a resource never read?
+```
+
+```sql
+SELECT e.canonical_name, h.hosting_status, h.exposure_status, h.exposed_resources,
+       h.none_found_resources, h.not_reported_resources, h.not_read_resources
+FROM `<catalog>`.`04_gold_architecture`.vw_application_hosting_exposure_current h
+JOIN `<catalog>`.`04_gold_architecture`.vw_canonical_entity_current e
+  ON e.enterprise_entity_id = h.application_enterprise_entity_id
+WHERE h.exposure_status <> 'None found'
+ORDER BY h.exposed_resources DESC
+```
+
 **5. ARB duties and executive deliverables.** Certifies the deployment layer of
 every Track 2 design, owns the drift and resiliency findings of Tier 1 systems,
 and reports rightsizing savings, commitment coverage and environment parity to
@@ -1419,7 +1453,7 @@ Print any of them with
 
 | Space | For | Certified views | Metric views |
 |---|---|---|---|
-| `arb` | Architecture Review Board | `vw_canonical_entity_current`, `vw_fact_entity_relationships_current`, `v_evidence_drift_findings`, `v_evidence_policy_violations`, `vw_data_quality_entity_scorecard`, `vw_data_quality_quarantine_summary`, `vw_data_quality_dimension_scores`, `vw_data_quality_exceptions`, `vw_app_site_rotation_compliance`, `vw_fact_app_site_rotations_current`, `vw_application_data_flows_current`, `vw_application_flow_coverage_current`, `vw_permitted_access_current`, `vw_application_components_current`, `vw_application_technologies_current`, `vw_application_interfaces_current`, `vw_application_repositories_current`, `vw_application_build_coverage_current` | `mv_pattern_and_resiliency_conformance`, `mv_estate_and_provenance_health`, `mv_data_quality_six_dimensions`, `mv_finops_tbm_posture`, `mv_ai_governance_posture`, `mv_it_asset_lifecycle_posture`, `mv_app_site_rotation_posture` |
+| `arb` | Architecture Review Board | `vw_canonical_entity_current`, `vw_fact_entity_relationships_current`, `v_evidence_drift_findings`, `v_evidence_policy_violations`, `vw_data_quality_entity_scorecard`, `vw_data_quality_quarantine_summary`, `vw_data_quality_dimension_scores`, `vw_data_quality_exceptions`, `vw_app_site_rotation_compliance`, `vw_fact_app_site_rotations_current`, `vw_application_data_flows_current`, `vw_application_flow_coverage_current`, `vw_permitted_access_current`, `vw_application_components_current`, `vw_application_technologies_current`, `vw_application_interfaces_current`, `vw_application_repositories_current`, `vw_application_build_coverage_current`, `vw_application_hosting_exposure_current`, `vw_hosting_links_current` | `mv_pattern_and_resiliency_conformance`, `mv_estate_and_provenance_health`, `mv_data_quality_six_dimensions`, `mv_finops_tbm_posture`, `mv_ai_governance_posture`, `mv_it_asset_lifecycle_posture`, `mv_app_site_rotation_posture` |
 | `product_owner` | Product owners | `vw_canonical_entity_current`, `vw_fact_entity_exposures_current`, `vw_fact_entity_relationships_current`, `v_evidence_threat_exposures`, `v_evidence_drift_findings`, `v_evidence_policy_violations`, `vw_data_quality_exceptions`, `vw_fact_entity_finops_current`, `vw_app_site_rotation_compliance`, `vw_fact_app_site_rotations_current` | `mv_enterprise_risk_posture`, `mv_pattern_and_resiliency_conformance`, `mv_finops_tbm_posture`, `mv_ai_governance_posture`, `mv_it_asset_lifecycle_posture`, `mv_vr_exposure_posture`, `mv_app_site_rotation_posture` |
 | `business_owner` | Business owners | `vw_canonical_entity_current`, `v_evidence_policy_violations`, `vw_data_quality_entity_scorecard`, `vw_fact_entity_finops_current`, `vw_app_site_rotation_compliance` | `mv_enterprise_risk_posture`, `mv_estate_and_provenance_health`, `mv_data_quality_six_dimensions`, `mv_finops_tbm_posture`, `mv_ai_governance_posture`, `mv_it_asset_lifecycle_posture`, `mv_app_site_rotation_posture` |
 | `c_suite` | CIO, CTO, CISO, CDO, CFO | `vw_canonical_entity_current`, `v_environments`, `v_sync_run_results`, `v_evidence_drift_findings`, `v_evidence_policy_violations`, `vw_fact_entity_finops_current` | All ten: `mv_enterprise_risk_posture`, `mv_pattern_and_resiliency_conformance`, `mv_estate_and_provenance_health`, `mv_data_quality_six_dimensions`, `mv_finops_tbm_posture`, `mv_ai_governance_posture`, `mv_it_asset_lifecycle_posture`, `mv_vr_exposure_posture`, `mv_app_site_rotation_posture`, `mv_platform_sync_slo` |

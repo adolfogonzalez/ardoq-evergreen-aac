@@ -7,8 +7,8 @@ returning the few leaves ``network_exposure.facts_of`` reads: the
 resource's part on the way in, whether it states a public endpoint, what it
 fronts, the networks it sits in and the rule sets that govern it. Nothing here
 makes a request or follows a URL found in a payload, no secret is read, and no
-address is kept: a rule keeps its ports and whether its source is the whole
-internet.
+address is kept but that of a public address resource (ADR 0076): a rule keeps
+its ports and whether its source is the whole internet.
 
 A leaf that closes a resource is written only on evidence: the part of the
 document that would show a public address was there to read. A document that
@@ -26,7 +26,12 @@ from ardoq_sync.architecture.network_exposure_catalogue import (
     ROLE_RESOURCE,
     ROLE_RULE_SET,
 )
-from ardoq_sync.connectors.network_exposure import ALL_PORTS, MAX_RULES, key_of
+from ardoq_sync.connectors.network_exposure import (
+    ALL_PORTS,
+    MAX_RULES,
+    key_of,
+    public_address,
+)
 from ardoq_sync.connectors.network_exposure_leaves import (
     ALL_PORTS_SPAN,
     Leaves,
@@ -210,6 +215,8 @@ GCP_FIELDS: Tuple[str, ...] = (
     "tags",
     "loadBalancingScheme",
     "addressType",
+    # Of an external address alone, for the curated views (ADR 0076).
+    "address",
     "status",
     "users",
     "settings",
@@ -324,11 +331,14 @@ def _gcp_address(document: Mapping[str, Any]) -> Leaves:
         return {}
     users = [gcp_key(user) for user in leaf_ids(document.get("users"))]
     reserved = key_of(document.get("status")) == "reserved"
+    # The address itself, for the curated views alone (ADR 0076).
+    held = public_address(document.get("address"))
     return {
         "role": ROLE_PUBLIC_ADDRESS,
         "fronts": users,
         # In use, or not saying, without naming what uses it.
         "targets_unread": not users and not reserved,
+        **({"address": held} if held else {}),
     }
 
 

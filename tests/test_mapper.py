@@ -1,9 +1,17 @@
+import json
 import unittest
 from typing import Any, Dict, Optional, Tuple
 
 from _testsupport import ConfigSandbox, make_node, stored
 
+from ardoq_sync.architecture.network_exposure_catalogue import (
+    EXPOSED,
+    EXPOSURE_PUBLIC_ADDRESS,
+    INTERNET_EXPOSURE,
+)
 from ardoq_sync.config import Config
+from ardoq_sync.data_flows.rules import ACCESS_GRANTS_FIELD, CMDB_CANONICAL_ADDRESS_FIELD
+from ardoq_sync.default_registries import DEFAULT_ATTRIBUTE_REGISTRY
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.sync.mapper import (
@@ -307,6 +315,38 @@ class TestFieldMapping(MapperTestCase):
         Config.ATTRIBUTE_REGISTRY = {"sys_id": "ServiceNow_SysID"}
         payload = self.payload(make_node(extra_fields={"sys_id": "SN-1"}))
         self.assertEqual(payload["ServiceNow_SysID"], "SN-1")
+
+    def test_what_only_the_curated_views_read_is_in_no_request(self):
+        # A public address, a canonical address and the grants of an identity are
+        # kept on a record for the views of the catalog (ADR 0074, ADR 0076). No
+        # registry names them, so no payload holds them or their values.
+        kept = {
+            EXPOSURE_PUBLIC_ADDRESS: "203.0.113.77",
+            CMDB_CANONICAL_ADDRESS_FIELD: "198.51.100.9",
+            ACCESS_GRANTS_FIELD: ["entra-granted-api"],
+        }
+        Config.ATTRIBUTE_REGISTRY = dict(DEFAULT_ATTRIBUTE_REGISTRY)
+        self.assertFalse(set(kept) & set(DEFAULT_ATTRIBUTE_REGISTRY))
+        node = make_node(extra_fields={INTERNET_EXPOSURE: EXPOSED, **kept})
+        ops = self.mapper.build_ops([node, make_node("n2", parent_id=node.id)], "ws-1")
+        sent = json.dumps(ops)
+        # The exposure state beside them is sent: the registry is the one in use.
+        self.assertEqual(
+            stored(ops[0]["data"])[DEFAULT_ATTRIBUTE_REGISTRY[INTERNET_EXPOSURE]], EXPOSED
+        )
+        for name, value in kept.items():
+            self.assertNotIn(name, sent)
+            for text in value if isinstance(value, list) else [value]:
+                self.assertNotIn(text, sent)
+        # Named by a registry of the deployment's own, a field is sent: nothing
+        # else keeps these three out, and no default may ever name them.
+        Config.ATTRIBUTE_REGISTRY = {EXPOSURE_PUBLIC_ADDRESS: "Public_Address"}
+        self.assertEqual(
+            ArdoqModelMapper().build_ops([node], "ws-1")[0]["data"]["customFields"][
+                "Public_Address"
+            ],
+            "203.0.113.77",
+        )
 
     def test_nested_attributes_are_addressable_both_ways(self):
         Config.ATTRIBUTE_REGISTRY = {"tags.sys_id": "A", "sys_id": "B"}

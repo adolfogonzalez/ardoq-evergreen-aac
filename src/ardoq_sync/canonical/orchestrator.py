@@ -66,6 +66,7 @@ from ardoq_sync.canonical.gold_reconciliation import (
     EvolvedTables,
     GoldReconciler,
 )
+from ardoq_sync.canonical.hosting_exposure_views import HostingExposureViews
 from ardoq_sync.canonical.identity_resolution import IdentityResolver
 from ardoq_sync.canonical.layout import (
     CANONICAL_EXECUTIONS,
@@ -628,6 +629,7 @@ def canonical_orchestrator(
                 VMwareGuestViews(catalog, schemas),
                 DataFlowViews(catalog, schemas),
                 ApplicationBuildViews(catalog, schemas),
+                HostingExposureViews(catalog, schemas),
                 DesignConsistencyViews(catalog, schemas),
                 quality,
             ),

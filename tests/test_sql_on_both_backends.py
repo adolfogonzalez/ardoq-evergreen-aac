@@ -33,6 +33,7 @@ from unittest.mock import patch
 
 import _build_records as build_records
 import _flow_records as flow_records
+import _hosting_records as hosting_records
 import _sqlbackends
 import duckdb
 from _live import have
@@ -107,6 +108,8 @@ from ardoq_sync.canonical import (
     vmware_guest_views,
 )
 from ardoq_sync.canonical import cloud_network_views as network_views
+from ardoq_sync.canonical import hosting_exposure_sql as hosting_sql
+from ardoq_sync.canonical import hosting_exposure_views as hosting_views
 from ardoq_sync.canonical import name_normalisation as name_views
 from ardoq_sync.canonical import security_findings_views as findings_views
 from ardoq_sync.canonical.ai_governance import VIEW_AI_GOVERNANCE_CURRENT
@@ -128,6 +131,7 @@ from ardoq_sync.canonical.gold_reconciliation import (
     VIEW_EXPOSURES_CURRENT,
     VIEW_RELATIONSHIPS_CURRENT,
 )
+from ardoq_sync.canonical.hosting_exposure_views import HOSTING_EXPOSURE_VIEWS
 from ardoq_sync.canonical.identity_tables import CANONICAL_ENTITY_TABLE, HISTORY_TABLE
 from ardoq_sync.canonical.messaging_views import MESSAGING_VIEWS
 from ardoq_sync.canonical.site_rotation_views import (
@@ -141,6 +145,7 @@ from ardoq_sync.canonical.statements import TABLE_COMMENT, affected_rows
 from ardoq_sync.canonical.survivorship import SurvivorshipPlan, sql_literal
 from ardoq_sync.connectors import active_placement
 from ardoq_sync.entrio.portfolio import rows_from_view
+from ardoq_sync.hosting_exposure import rules as hosting_rules
 from ardoq_sync.masking.classification import load_classification
 from ardoq_sync.masking.pseudonyms import (
     KIND_COST,
@@ -169,7 +174,7 @@ from ardoq_sync.registries import RegistryManager
 from ardoq_sync.store import read_model_tables, uc_semantics
 from ardoq_sync.store.evidence_views import EVIDENCE_VIEWS
 from ardoq_sync.store.uc_semantics import MetricView
-from ardoq_sync.sync import read_model, rotation_posture, unity_catalog
+from ardoq_sync.sync import kubernetes_links, read_model, rotation_posture, unity_catalog
 from ardoq_sync.utils.exceptions import StatementRefusedError
 from ardoq_sync.utils.text import words_within
 
@@ -185,6 +190,7 @@ JOB_VIEWS: Tuple[str, ...] = (
     *DESIGN_CONSISTENCY_VIEWS,
     *DATA_FLOW_VIEWS,
     *APPLICATION_BUILD_VIEWS,
+    *HOSTING_EXPOSURE_VIEWS,
     *DATA_QUALITY_VIEWS,
 )
 READ_MODEL_VIEWS: Tuple[str, ...] = (
@@ -1207,15 +1213,17 @@ class GoldViewCases(PublishedCases):
                 for name, entity in entities.items()
                 if entity in coverage
             },
-            {"Payments": "Reported", "Orders": "Not reported", "Ledger": "Not read"},
+            {"Payments": "Partly reported", "Orders": "Not reported", "Ledger": "Not read"},
         )
         self.assertEqual(coverage[ledger]["recorded_status"], "None found")
         self.assertEqual(coverage[payments]["recorded_status"], "Found")
         # The newest batch read the CMDB's flows, and the view says which
-        # sources were looked in; no host of these applications goes unwatched.
+        # sources were looked in. Two hosts of Payments are in no source that
+        # observes connections, both resources of Azure the hosting records
+        # hold, so its machines were analysed in part.
         for entity in (payments, orders, ledger):
             self.assertIn("ServiceNow", str(coverage[entity]["flow_sources_read"]))
-        self.assert_number(coverage[payments]["hosts_not_observed"], 0)
+        self.assert_number(coverage[payments]["hosts_not_observed"], 2)
         self.assert_number(coverage[payments]["observed_connections"], 4)
         self.assert_number(coverage[payments]["shared_service_connections"], 1)
         self.assert_number(coverage[payments]["unidentified_addresses"], 2)
@@ -1223,14 +1231,19 @@ class GoldViewCases(PublishedCases):
         self.assert_number(coverage[orders]["machines"], 1)
         self.assert_number(coverage[orders]["machines_reported"], 0)
 
-        permitted = self.gold(
+        granted = self.gold(
             data_flow_views.VIEW_PERMITTED_ACCESS_CURRENT,
             data_flow_views.PERMITTED_ACCESS_COLUMNS,
         )
         self.assertEqual(
-            [(row["evidence_grade"], row["relationship_type"]) for row in permitted],
-            [("PERMITTED", "CONNECTS")],
+            [(row["evidence_grade"], row["relationship_type"]) for row in granted],
+            [("PERMITTED", "CONNECTS")] * 2,
         )
+        # The hosting records hold a grant too, of an identity of no application.
+        permitted = [
+            row for row in granted if row["from_application_enterprise_entity_id"] == payments
+        ]
+        self.assertEqual(len(permitted), 1)
         self.assertEqual(json.loads(str(permitted[0]["contributing_sources"])), ["EntraID"])
         self.assertEqual(
             (
@@ -1867,6 +1880,286 @@ class GoldViewCases(PublishedCases):
             build_records.SHOP,
         )
 
+    def test_hosting_exposure_and_privilege_say_what_is_known_and_what_is_not(self) -> None:
+        """Where three applications run and what of each the internet reaches,
+        with the three absences, the links the run stated and the identities
+        tied to them, over the same statements on either back end."""
+        entities = {
+            str(row["canonical_name"]): str(row["enterprise_entity_id"])
+            for row in self.gold(
+                VIEW_ENTITY_CURRENT,
+                ("canonical_name", "enterprise_entity_id"),
+                "canonical_name IN ('Payments', 'Orders', 'Ledger') "
+                "AND csdm_class = 'Business Application'",
+            )
+        }
+        payments, orders, ledger = (entities[name] for name in ("Payments", "Orders", "Ledger"))
+        names = {
+            str(row["enterprise_entity_id"]): str(row["canonical_name"])
+            for row in self.gold(VIEW_ENTITY_CURRENT, ("canonical_name", "enterprise_entity_id"))
+            if row["canonical_name"] is not None
+        }
+
+        hosting = self.gold(
+            hosting_views.VIEW_HOSTING_CURRENT,
+            hosting_views.HOSTING_COLUMNS,
+            "application_enterprise_entity_id IN (:payments, :orders, :ledger)",
+            payments=payments,
+            orders=orders,
+            ledger=ledger,
+        )
+        self.assertEqual({row["last_seen_batch_id"] for row in hosting}, {NEWEST})
+        placed = {
+            names[str(row["resource_enterprise_entity_id"])]: row
+            for row in hosting
+            if row["application_enterprise_entity_id"] == payments
+        }
+        self.assertEqual(
+            {
+                name: (row["hosting_relation"], row["basis"], row["provider"])
+                for name, row in placed.items()
+            },
+            {
+                "pay-web": ("SUPPORTED_BY", "observed", "Azure"),
+                "pay-db": ("SUPPORTED_BY", "observed", "Azure"),
+                "pay-api": ("SUPPORTED_BY", "observed", "Kubernetes"),
+                "pay-ing": ("SUPPORTED_BY", "observed", "Kubernetes"),
+                "pay-web-01": ("SUPPORTED_BY", "observed", "VMware"),
+                "Payments Cluster": ("DEPLOYED_IN", "declared", "Not reported"),
+            },
+        )
+        web = placed["pay-web"]
+        self.assertEqual(
+            (web["account_scope_kind"], web["account_scope"], web["region"]),
+            ("Subscription", hosting_records.SUBSCRIPTION, "westeurope"),
+        )
+        self.assertEqual(web["resource_type"], "microsoft.compute/virtualmachines")
+        self.assertEqual(web["managed_by_code"], "Managed by code")
+        self.assertEqual(placed["pay-db"]["managed_by_code"], "Not reported")
+        workload = placed["pay-api"]
+        self.assertEqual((workload["cluster_name"], workload["namespace"]), ("aks-pay", "payments"))
+        self.assertIsNone(workload["account_scope"])
+        self.assertIsNone(placed["pay-web-01"]["account_scope_kind"])
+        node = placed["Payments Cluster"]
+        self.assertEqual(names[str(node["hosted_enterprise_entity_id"])], "Payments API")
+        self.assertEqual(json.loads(str(node["contributing_sources"])), ["ArchitectureAsCode"])
+        lone = self.gold(
+            hosting_views.VIEW_HOSTING_CURRENT,
+            ("hosted_enterprise_entity_id", "hosting_relation"),
+            "application_enterprise_entity_id IS NULL AND hosting_relation = 'DEPLOYED_IN'",
+        )
+        self.assertEqual(
+            [names[str(row["hosted_enterprise_entity_id"])] for row in lone], ["Lone Worker"]
+        )
+
+        links = self.gold(
+            hosting_views.VIEW_HOSTING_LINKS_CURRENT, hosting_views.HOSTING_LINKS_COLUMNS
+        )
+        self.assertEqual(
+            sorted(
+                (
+                    str(row["link_type"]),
+                    names.get(str(row["from_enterprise_entity_id"])),
+                    names.get(str(row["to_enterprise_entity_id"])),
+                    str(row["link_status"]),
+                )
+                for row in links
+            ),
+            [
+                ("CLUSTER_IS_CLOUD_RESOURCE", "aks-pay", "aks-pay", "Linked"),
+                ("CLUSTER_IS_CLOUD_RESOURCE", "edge-lab", None, "Not read"),
+                ("CLUSTER_IS_CLOUD_RESOURCE", "shop-cluster", None, "Not read"),
+                ("CLUSTER_RUNS_ON_INSTANCE", "aks-pay", "aks-nodes", "Linked"),
+                # No source an entity is named from names a resource managed as code.
+                ("MANAGED_AS_CODE", None, "pay-web", "Linked"),
+            ],
+        )
+        self.assertEqual({row["batch_id"] for row in links}, {NEWEST})
+        is_resource = next(row for row in links if row["link_status"] == "Linked")
+        self.assertNotEqual(
+            is_resource["from_enterprise_entity_id"], is_resource["to_enterprise_entity_id"]
+        )
+
+        exposure = {
+            names[str(row["resource_enterprise_entity_id"])]: row
+            for row in self.gold(
+                hosting_views.VIEW_INTERNET_EXPOSURE_CURRENT,
+                hosting_views.INTERNET_EXPOSURE_COLUMNS,
+                "source_system IN ('Azure', 'Kubernetes') AND (exposure_role IS NOT NULL "
+                "OR application_enterprise_entity_id IN (:payments, :orders, :ledger))",
+                payments=payments,
+                orders=orders,
+                ledger=ledger,
+            )
+        }
+        self.assertEqual(
+            {
+                name: (row["exposure_status"], row["exposure_reason"], row["evidence_word"])
+                for name, row in exposure.items()
+            },
+            {
+                "pip-pay": ("Internet exposed", "Public address", "Stated"),
+                "edge-apim": ("Internet exposed", "API gateway", "Stated"),
+                "ledger-lb": ("Internet exposed", "Rule open to any source", "Inferred"),
+                "ledger-gw": ("Internet exposed", "Public entry point", "Stated"),
+                "pay-web": ("Internet exposed", "Rule open to any source", "Inferred"),
+                "led-app": ("Internet exposed", "Behind a public entry point", "Inferred"),
+                "led-public": ("Internet exposed", "Public network access", "Stated"),
+                "pay-ing": ("Internet exposed", "Ingress with a public host name", "Inferred"),
+                "pay-internal": ("Not reported", None, None),
+                "pay-lb": ("Not reported", "Load balancer service", "Stated"),
+                # The three absences: found closed, not said, not assessed.
+                "pay-db": ("None found", None, None),
+                "ord-store": ("Not reported", None, None),
+                "ord-func": ("Not read", None, None),
+            },
+        )
+        self.assertEqual(exposure["pip-pay"]["public_address"], hosting_records.PUBLIC_ADDRESS)
+        self.assertEqual(exposure["pay-ing"]["host_names"], "pay.corp, pay.example.com")
+        self.assertEqual(exposure["pay-internal"]["host_names"], "localhost, pay.svc.cluster.local")
+        opened = exposure["pay-web"]
+        self.assertEqual(
+            (
+                opened["open_ports"],
+                opened["source_range"],
+                opened["exposure_path"],
+                opened["entry_points"],
+                opened["batch_id"],
+            ),
+            ("443", "0.0.0.0/0", "Internet > pip-pay > pay-web", "pip-pay", NEWEST),
+        )
+        self.assertEqual(exposure["ledger-lb"]["open_ports"], "80, 443")
+        self.assertIsNone(exposure["ord-func"]["exposure_role"])
+
+        privilege = self.gold(
+            hosting_views.VIEW_IDENTITY_PRIVILEGE_CURRENT,
+            hosting_views.IDENTITY_PRIVILEGE_COLUMNS,
+            "application_enterprise_entity_id IN (:payments, :ledger)",
+            payments=payments,
+            ledger=ledger,
+        )
+        self.assertEqual(
+            sorted(
+                (
+                    "Payments" if row["application_enterprise_entity_id"] == payments else "Ledger",
+                    str(row["identity_link"]),
+                    str(row["identity_kind"]),
+                    str(row["identity_privilege"]),
+                    str(row["high_privilege"]),
+                    row["privilege_reason"],
+                )
+                for row in privilege
+            ),
+            [
+                # Granted on the registration of the ledger's API, which is tagged
+                # for the application and is no identity itself.
+                (
+                    "Ledger",
+                    hosting_sql.LINK_MAY_REACH,
+                    "Service principal",
+                    *["Not reported"] * 2,
+                    None,
+                ),
+                (
+                    "Ledger",
+                    "Tagged with the application key",
+                    "Managed identity, user assigned",
+                    "Standard",
+                    "No",
+                    None,
+                ),
+                (
+                    "Payments",
+                    "Tagged with the application key",
+                    "Service principal",
+                    "High privilege",
+                    "Yes",
+                    "Owner of a subscription",
+                ),
+            ],
+        )
+        self.assertEqual({row["source_system"] for row in privilege}, {"EntraID"})
+        identities = {str(row["identity_enterprise_entity_id"]) for row in privilege}
+        self.assertFalse(
+            identities
+            & {
+                str(row["resource_enterprise_entity_id"])
+                for row in self.gold(
+                    hosting_views.VIEW_INTERNET_EXPOSURE_CURRENT, ("resource_enterprise_entity_id",)
+                )
+            }
+        )
+
+        summary = {
+            str(row["application_enterprise_entity_id"]): row
+            for row in self.gold(
+                hosting_views.VIEW_APPLICATION_HOSTING_EXPOSURE_CURRENT,
+                hosting_views.APPLICATION_HOSTING_EXPOSURE_COLUMNS,
+                "application_enterprise_entity_id IN (:payments, :orders, :ledger)",
+                payments=payments,
+                orders=orders,
+                ledger=ledger,
+            )
+        }
+        self.assertEqual(
+            {name: summary[entity]["exposure_status"] for name, entity in entities.items()},
+            {"Payments": "Internet exposed", "Ledger": "Internet exposed", "Orders": "Not read"},
+        )
+        self.assertEqual({row["hosting_status"] for row in summary.values()}, {"Found"})
+        counted = {
+            name: tuple(
+                int(float(str(summary[entity][column])))
+                for column in (
+                    "running_resources",
+                    "declared_resources",
+                    "exposed_resources",
+                    "none_found_resources",
+                    "not_reported_resources",
+                    "not_read_resources",
+                )
+            )
+            for name, entity in entities.items()
+        }
+        self.assertEqual(
+            counted,
+            {
+                # Two reachable, the database found closed, and the workload, the
+                # machine and the declared node that nothing assessed.
+                "Payments": (6, 1, 2, 1, 0, 3),
+                "Ledger": (5, 0, 5, 0, 0, 0),
+                # A store the source did not say of, and a function and a machine
+                # nothing assessed.
+                "Orders": (3, 0, 0, 0, 1, 2),
+            },
+        )
+        paid = summary[payments]
+        self.assertEqual(
+            json.loads(str(paid["exposure_reasons"])),
+            ["Ingress with a public host name", "Rule open to any source"],
+        )
+        self.assertEqual(json.loads(str(paid["evidence_words"])), ["Inferred"])
+        self.assertEqual(json.loads(str(paid["providers"])), ["Azure", "Kubernetes", "VMware"])
+        self.assertEqual(json.loads(str(paid["regions"])), ["westeurope"])
+        self.assertEqual(
+            json.loads(str(paid["hosting_sources_read"])),
+            ["AWS", "Azure", "GCP", "Kubernetes", "OCI", "ServiceNow", "VMware"],
+        )
+        self.assertEqual(paid["basis"], "observed")
+        self.assertEqual(paid["last_seen_batch_id"], NEWEST)
+        self.assertEqual(json.loads(str(summary[ledger]["evidence_words"])), ["Inferred", "Stated"])
+        # An application the sources hold nothing of runs nowhere that is known,
+        # and is never called closed.
+        nowhere = self.gold(
+            hosting_views.VIEW_APPLICATION_HOSTING_EXPOSURE_CURRENT,
+            ("hosting_status", "exposure_status", "basis"),
+            "running_resources = 0",
+        )
+        self.assertTrue(nowhere)
+        self.assertEqual(
+            {(row["hosting_status"], row["exposure_status"], row["basis"]) for row in nowhere},
+            {("None found", "Not read", "Not reported")},
+        )
+
     def test_a_record_set_aside_is_counted_by_run_source_and_reason(self) -> None:
         rows = self.gold(
             VIEW_DQ_QUARANTINE,
@@ -1943,8 +2236,8 @@ class GoldViewCases(PublishedCases):
             "mv_app_site_rotation_posture.applications": 3,
             "mv_app_site_rotation_posture.never_rotated_applications": 2,
             # AWS, ArchitectureAsCode, Azure, Collibra, EntraID, GCP, GitHub,
-            # Kubernetes, Lucidchart, OCI, ServiceNow and VMware.
-            "mv_data_quality_six_dimensions.sources": 12,
+            # Kubernetes, Lucidchart, OCI, ServiceNow, TerraformCloud and VMware.
+            "mv_data_quality_six_dimensions.sources": 13,
             "mv_data_quality_six_dimensions.accuracy_score": 100,
             "mv_data_quality_six_dimensions.quarantined_records": 1,
         }
@@ -2543,7 +2836,8 @@ class ApiAndMcpReadCases(PublishedCases):
             {"view": backend.relation(backend.schemas.gold, earlier)},
         )
         read_side, gold = relation_names(self.estate)
-        first = Query(filters=(), sort=(SortKey("id"),), limit=500)
+        # A page that holds every finding of the estate, those with a subject among them.
+        first = Query(filters=(), sort=(SortKey("id"),), limit=1000)
         asked = [s for s in backend.executed if s == uc_semantics.COLUMNS_READ]
 
         async def read() -> Tuple[List[Dict[str, Any]], ...]:
@@ -2890,6 +3184,151 @@ class ExpressionCases(PublishedCases):
         )
         self.assertNotEqual(active_placement.unit_named(cluster), cluster[:MAX_TEXT_LENGTH])
 
+    def test_a_host_an_account_a_cluster_s_status_and_the_end_of_an_id_read_alike(self) -> None:
+        """The expressions the hosting and exposure views judge text with (ADR
+        0076), over text the two back ends could read differently: a line break
+        at the end of a host or an ID, another case, and text of no known form."""
+        rules = hosting_rules.load_rules()
+        hosts: Dict[str, bool] = {
+            "shop.example.com": True,
+            "corp.example.com.attacker.net": True,
+            "pay.corp.attacker.net": True,
+            "x.internal.example.com.": True,
+            "x.notlocal": True,
+            "shop.example.com\n": True,
+            "SHOP.EXAMPLE.COM\r\n": True,
+            "x.local": False,
+            "X.LOCAL": False,
+            "a.corp.": False,
+            "localhost": False,
+            "": False,
+            " ": False,
+            "\r\n": False,
+            # A host that holds what no name holds is never judged internal,
+            # and a line break at its end is read alike on both back ends.
+            "x.local\n": True,
+            "x.local\r\n": True,
+            " x.local\t": True,
+            "a.corp.\n": True,
+            "attacker.com .corp": True,
+            "attacker.com\u00a0.corp": True,
+            "x.co\u00adrp": True,
+            "shop.example\u200b.corp": True,
+            "x.corp\t.": True,
+            "x.corp\u2028": True,
+        }
+        subscription = hosting_records.SUBSCRIPTION
+        compartment = hosting_records.COMPARTMENT
+        scopes: Sequence[Tuple[Dict[str, Any], List[Optional[str]]]] = (
+            (
+                {
+                    "azure_id": f"/subscriptions/{subscription}/resourceGroups/rg\n",
+                    "properties": {"Arn": "arn:aws:ecs:eu-west-1:123456789012:service/c/s\n"},
+                    "full_name": "//compute.googleapis.com/projects/demo-ledger/zones/z\n",
+                    "compartment_id": compartment,
+                },
+                [subscription, "123456789012", "demo-ledger", compartment],
+            ),
+            (
+                {
+                    "azure_id": f"evil/subscriptions/{subscription}/x",
+                    "properties": {"Arn": "arn:aws:ecs:eu-west-1:1234567890123:service/c/s"},
+                    "full_name": "//iam.googleapis.com/projects/-/serviceAccounts/x",
+                    "compartment_id": f"{compartment}\nand more",
+                },
+                [None, None, None, None],
+            ),
+            (
+                {
+                    "azure_id": f"x\n/subscriptions/{subscription}/x",
+                    "properties": {"Arn": "arn:aws:s3:::bucket"},
+                    "full_name": "//storage.googleapis.com/b/objects/projects/evil/x",
+                    "compartment_id": "ocid1.instance.oc1.phx.abuw4ljrlsfiqw6vzzxb43vyypt4pkod",
+                },
+                [None, None, None, None],
+            ),
+            (
+                {
+                    "properties": {"Arn": "x\narn:aws:ecs:eu-west-1:123456789012:service/c/s"},
+                    "full_name": "x\n//compute.googleapis.com/projects/demo-ledger/zones/z",
+                    "compartment_id": "not an ocid",
+                },
+                [None, None, None, None],
+            ),
+        )
+        on_word = kubernetes_links.LINKED_ON_WORD
+        statuses: Dict[Optional[str], Optional[str]] = {
+            kubernetes_links.LINKED: kubernetes_links.LINKED,
+            f" {kubernetes_links.LINKED} ": kubernetes_links.LINKED,
+            f"{kubernetes_links.LINKED}\n": hosting_sql.NOT_RECOGNISED,
+            on_word: hosting_sql.CLUSTER_ON_WORD,
+            on_word.replace("\u0027", ""): hosting_sql.NOT_RECOGNISED,
+            "linked": hosting_sql.NOT_RECOGNISED,
+            "Something a record said": hosting_sql.NOT_RECOGNISED,
+            "": None,
+            None: None,
+        }
+        ids = [
+            "/subscriptions/s/resourceGroups/rg/providers/p/managedClusters/pay-aks",
+            "/subscriptions/s/managedClusters/pay-aks/",
+            "/subscriptions/s/managedClusters/pay-aks//",
+            "pay-aks",
+            "pay-aks/",
+            "/",
+            "//",
+            "/" * 2000 + "x",
+            "x" + "/" * 2000,
+            "a/b\n",
+            "a/b/\n",
+            "a/b/\u2028",
+            "/subscriptions/s/managedClusters/pay-\u00e4ks",
+            "/subscriptions/s/managed\nClusters/pay-aks",
+        ]
+        rows = [
+            *(cleansed({"host": host}) for host in hosts),
+            *(cleansed({"extra_fields": fields}) for fields, _ in scopes),
+            *(
+                cleansed({"extra_fields": {"kubernetes_cluster": {"cloud_link_status": said}}})
+                for said in statuses
+            ),
+            *(cleansed({"id": identifier}) for identifier in ids),
+        ]
+        host = "get_json_object(attributes_json, '$.host')"
+        identifier = "get_json_object(attributes_json, '$.id')"
+        expressions = (
+            f"CAST({hosting_sql.public_host(rules, host)} AS STRING)",
+            *(hosting_sql.account_scope(source) for source in ("Azure", "AWS", "GCP", "OCI")),
+            hosting_sql.cluster_status(),
+            hosting_sql.last_part(identifier),
+            # The pattern this one replaced: slower on a long ID, and the same answer.
+            f"regexp_extract({identifier}, '([^/]+)/*$', 1)",
+        )
+        answered = self.backend.evaluate(expressions, rows)
+        self.assertEqual(len(answered), len(rows))
+        judged = answered[: len(hosts)]
+        self.assertEqual(
+            {name: row[0] for name, row in zip(hosts, judged, strict=True)},
+            {name: "true" if public else "false" for name, public in hosts.items()},
+        )
+        accounts = answered[len(hosts) : len(hosts) + len(scopes)]
+        self.assertEqual(
+            [[cell or None for cell in row[1:5]] for row in accounts],
+            [expected for _, expected in scopes],
+        )
+        said_of = answered[len(hosts) + len(scopes) : -len(ids)]
+        self.assertEqual([row[5] for row in said_of], list(statuses.values()))
+        ends = {name: row[6:] for name, row in zip(ids, answered[-len(ids) :], strict=True)}
+        for name, (found, before) in ends.items():
+            if "\n" in name or not name.isascii():
+                # Where a line break ends a text is not one place to both back ends.
+                self.assertIsNone(found, repr(name))
+            else:
+                self.assertEqual(found, before, name[:40])
+        self.assertEqual(
+            [found or None for found, _ in list(ends.values())[:7]], ["pay-aks"] * 5 + [None] * 2
+        )
+        self.assertEqual([found for found, _ in list(ends.values())[7:9]], ["x", "x"])
+
 
 MASKING_SECRET = f"secret('{MASKING.secret_scope}', '{MASKING.secret_key}')"
 KNOWN = load_classification()
@@ -2948,6 +3387,7 @@ VIEWS_WITH_ENTITY_IDS = frozenset(
         "vw_vr_exposure_current",
         *DATA_FLOW_VIEWS,
         *APPLICATION_BUILD_VIEWS,
+        *HOSTING_EXPOSURE_VIEWS,
         "v_evidence_site_rotations",
         "v_evidence",
     }
@@ -3110,6 +3550,28 @@ class MaskedViewCases(PublishedCases):
         # Every sensitive column of every published view is read masked beside a
         # value: the staged estate fills each one, and a new column's with it.
         self.assertEqual(unread, set())
+
+    def test_no_hosting_or_exposure_cell_shows_what_another_of_its_row_masks(self) -> None:
+        # What one column masks, no neighbour on the row may show: a name
+        # masked among the entry points is not read in the path beside it.
+        gold = self.backend.schemas.gold
+        looked = 0
+        for view in HOSTING_EXPOSURE_VIEWS:
+            columns, rows = self.masked_beside_real(gold, view)
+            kinds = [KNOWN.column_kind(column) for column, _ in columns]
+            for row in rows:
+                served, real = row[: len(columns)], row[len(columns) :]
+                for index, kind in enumerate(kinds):
+                    # A word of the views' own that masking leaves as it is hides nothing.
+                    if kind == KIND_PLAIN or not real[index] or served[index] == real[index]:
+                        continue
+                    whole = str(real[index])
+                    for part in {whole, *whole.split(", ")}:
+                        looked += 1
+                        for at, cell in enumerate(served):
+                            with self.subTest(view=view, masked=columns[index][0], part=part):
+                                self.assertNotIn(part, str(cell or ""), columns[at][0])
+        self.assertGreater(looked, 40)
 
     def test_masked_views_join_on_the_entity_id_as_the_real_ones_do(self) -> None:
         # The enterprise entity ID is replaced, whole, by the keyed pseudonym

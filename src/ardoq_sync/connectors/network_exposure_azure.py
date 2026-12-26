@@ -4,8 +4,9 @@
 One pure function over the properties the connector already holds. A leaf that
 closes a resource is written only on evidence: the part of the document that
 would show a public address was there to read. Nothing here makes a request,
-and no address is kept: a rule keeps its ports and whether its source is the
-whole internet. An unexpected shape raises nothing and says nothing.
+and no address is kept but that of a public address resource (ADR 0076): a rule
+keeps its ports and whether its source is the whole internet. An unexpected
+shape raises nothing and says nothing.
 """
 
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
@@ -17,7 +18,7 @@ from ardoq_sync.architecture.network_exposure_catalogue import (
     ROLE_RESOURCE,
     ROLE_RULE_SET,
 )
-from ardoq_sync.connectors.network_exposure import ALL_PORTS, key_of
+from ardoq_sync.connectors.network_exposure import ALL_PORTS, key_of, public_address
 from ardoq_sync.connectors.network_exposure_leaves import (
     ALL_PORTS_SPAN,
     PUBLIC,
@@ -335,13 +336,16 @@ def _azure_gateway(kind: str, properties: Mapping[str, Any]) -> Leaves:
 
 
 def _azure_address(properties: Mapping[str, Any]) -> Leaves:
+    # The address itself, for the curated views alone (ADR 0076).
+    held = public_address(properties.get("ipAddress"))
+    address: Leaves = {"address": held} if held else {}
     attached = leaf_at(properties, "ipConfiguration", "id")
     if isinstance(attached, str) and attached:
-        return {"role": ROLE_PUBLIC_ADDRESS, "fronts": [azure_parent(attached)]}
+        return {"role": ROLE_PUBLIC_ADDRESS, "fronts": [azure_parent(attached)], **address}
     if not any(name in properties for name in _AZURE_ADDRESS_EVIDENCE):
         return {}
     # Attached to nothing, or to a NAT gateway, which only sends traffic out.
-    return {"role": ROLE_PUBLIC_ADDRESS, "fronts": []}
+    return {"role": ROLE_PUBLIC_ADDRESS, "fronts": [], **address}
 
 
 def azure_leaves(resource_type: object, properties: object) -> Leaves:

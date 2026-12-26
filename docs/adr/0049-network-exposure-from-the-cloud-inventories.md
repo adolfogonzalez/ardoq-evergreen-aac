@@ -205,3 +205,13 @@ paid run or a request for each pair of resources.
   Ardoq tenant.
 - The exposure of an application is not written on its ServiceNow record; its
   criticality is read at the end of the viewpoint.
+
+## Notes
+
+- **2026-12-26.** ADR 0076 keeps one address the decision above dropped: the
+  address of a public address resource, where the Azure or the Google Cloud
+  inventory gives it, on that resource's record in the extra field
+  `exposure_public_address`. It is the provider's record of a resource whose
+  purpose is to be public, and the curated view of what the internet reaches
+  names it. No attribute of the registry and no Ardoq field holds it, no
+  request to Ardoq differs for it, and no other address is kept.

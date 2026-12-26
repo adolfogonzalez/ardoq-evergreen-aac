@@ -2317,6 +2317,44 @@ real-world element ([ADR 0015](adr/0015-canonical-data-model-and-provenance.md),
   only; the other five are in the review board's Genie space. No view holds
   a vulnerability, a risk score or a date of end of support. Ardoq is sent
   nothing of it. To be verified on a Databricks SQL warehouse.
+- **Where an application runs and what is exposed**
+  (`src/ardoq_sync/canonical/hosting_exposure_views.py`, ADR 0076). Five Gold
+  views over facts the connectors and the run already stage, with no table of
+  their own and no call to a source. `vw_hosting_current` holds each resource
+  a Business Application runs on, with its kind, provider, account, region or
+  site and, for a workload, its cluster and namespace; a row is known from the
+  application's key on a running resource (`observed`), from the CMDB
+  (`declared`) or from an architecture file that deploys a part of the
+  application on a node (`DEPLOYED_IN`, `declared`). A value no source gave is
+  `Not reported`, and the account is read only from an ID of its provider's
+  form. `vw_hosting_links_current` holds what the run concluded
+  between two sources: the cloud resource a Kubernetes cluster is, the
+  machines it runs on and the cloud resource behind a resource managed as
+  code, in the run's words; text that is none of them is `Not recognised`.
+  `vw_internet_exposure_current` gives each cloud
+  resource, ingress and load balancer service one status: `Internet exposed`,
+  with the reason and one word for how it is known (`Stated` by the provider,
+  `Inferred` from a rule, a path or a host name); `None found`, assessed and
+  nothing lets the internet in; `Not reported`, assessed and the source does
+  not say; or `Not read`, nothing assessed it.
+  `vw_identity_privilege_current` lists the identities tied to an application
+  by its key, by a grant their source lists (a row of
+  `vw_permitted_access_current`) or by a resource that runs as them, with the
+  level their source gives them; a registration and a policy are no
+  identities, and nothing in it is exposure.
+  `vw_application_hosting_exposure_current` holds each application once: it
+  is `None found` only when every resource was assessed and found closed, and
+  `Not read` when one was not; of where it runs it says `None found` only
+  when every running source in use was read in the newest run, and names the
+  sources read. The exposure assessment (ADR 0049) keeps the
+  address of an Azure or Google Cloud public address resource for the
+  exposure view; no Ardoq field holds it.
+  `src/ardoq_sync/hosting_exposure/rules.json` holds the relations, the
+  running sources, the reasons in order and the internal host suffixes. Unity
+  Catalog grants the hosting, exposure and privilege details, which hold
+  accounts, addresses, host names and identities, to the exposure groups
+  only; the summary and the links are in the review board's Genie space.
+  Ardoq is sent nothing of it. To be verified on a Databricks SQL warehouse.
 
 ## 13. Logging, audit and Cribl
 

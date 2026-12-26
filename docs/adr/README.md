@@ -54,7 +54,7 @@ decision supersedes an earlier one rather than editing it.
 | [0046](0046-servicenow-business-architecture.md) | Read business capabilities, value streams and their stages from ServiceNow | Accepted |
 | [0047](0047-entra-id-identity-and-access-as-metadata.md) | Read Microsoft Entra ID identity and access as metadata: app registrations, service principals, credential dates, permissions and Conditional Access coverage | Accepted |
 | [0048](0048-cloud-security-findings-on-the-resources-they-name.md) | Read each cloud's security findings onto the resources they name | Accepted |
-| [0049](0049-network-exposure-from-the-cloud-inventories.md) | Read whether the internet reaches a cloud resource from the inventories the connectors already read | Accepted |
+| [0049](0049-network-exposure-from-the-cloud-inventories.md) | Read whether the internet reaches a cloud resource from the inventories the connectors already read | Accepted; note 2026-12-26 (0076) |
 | [0050](0050-architecture-scorecards-from-one-rules-file.md) | Score each application against the Well-Architected pillars and the cyber resiliency objectives from one rules file | Accepted |
 | [0051](0051-data-stores-stamped-from-one-rules-file.md) | Say what a data architect acts on, on every data store, from one rules file | Accepted |
 | [0052](0052-kubernetes-clusters-linked-to-cloud-resources.md) | Link a Kubernetes cluster to the cloud resources it runs on, from the node listing it already reads | Accepted |
@@ -76,11 +76,12 @@ decision supersedes an earlier one rather than editing it.
 | [0068](0068-cut-a-name-between-words-and-rename-in-place.md) | Cut a name between words and rename the component in place, one source at a time, ServiceNow first | Accepted |
 | [0069](0069-rename-in-place-when-a-namesake-comes-or-goes.md) | Rename a component in place when a node of the same name comes or goes, from a record of what the last push named each node, and cut the digest that tells two apart between words | Accepted |
 | [0070](0070-mask-the-enterprise-entity-id-in-dev-and-qa.md) | Mask the enterprise entity ID in DEV and QA with a keyed pseudonym, and leave the real IDs as they are | Accepted |
-| [0071](0071-ask-the-curated-data-the-review-questions-offline.md) | Ask the curated data the four review questions, offline, and list what it cannot answer | Accepted; notes 2026-12-26 (0073, 0074, 0075) |
+| [0071](0071-ask-the-curated-data-the-review-questions-offline.md) | Ask the curated data the four review questions, offline, and list what it cannot answer | Accepted; notes 2026-12-26 (0073, 0074, 0075, 0076) |
 | [0072](0072-publish-to-no-ardoq-environment.md) | Let a deployment publish to no Ardoq environment | Accepted |
 | [0073](0073-match-a-collibra-relation-by-the-id-of-its-type.md) | Match a Collibra relation by the ID of its type, and read the types an operator names | Accepted |
 | [0074](0074-grade-a-data-flow-by-how-it-is-known.md) | Grade a data flow by how it is known, and compare the recorded with the observed | Accepted; note 2026-12-26 |
 | [0075](0075-publish-how-an-application-is-built.md) | Publish how an application is built, with what is declared beside what was discovered | Accepted |
+| [0076](0076-say-where-an-application-runs-and-what-is-exposed.md) | Say where an application runs and what is exposed, and never call unread closed | Accepted |
 
 New records copy the structure of 0001 and take the next number. A correction
 that does not change a decision is added as a dated note at the end of the

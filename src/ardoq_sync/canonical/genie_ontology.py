@@ -72,6 +72,14 @@ from ardoq_sync.canonical.gold_reconciliation import (
     VIEW_RELATIONSHIPS_CURRENT,
     VIEW_SEMANTICS,
 )
+from ardoq_sync.canonical.hosting_exposure_views import (
+    HOSTING_EXPOSURE_SHARED_VIEWS,
+    VIEW_APPLICATION_HOSTING_EXPOSURE_CURRENT,
+    VIEW_HOSTING_LINKS_CURRENT,
+)
+from ardoq_sync.canonical.hosting_exposure_views import (
+    VIEW_SEMANTICS as HOSTING_EXPOSURE_VIEW_SEMANTICS,
+)
 from ardoq_sync.canonical.layout import ACTIVE, CanonicalSchemas
 from ardoq_sync.canonical.site_rotation import VIEW_SEMANTICS as ROTATION_VIEW_SEMANTICS
 from ardoq_sync.canonical.site_rotation_views import (
@@ -123,9 +131,13 @@ from ardoq_sync.utils.exceptions import ConfigurationError
 ONTOLOGY_VERSION = 1
 SERIALIZED_SPACE_VERSION = 2
 # serialized_space holds at most 30 data sources, fewer than the 50 objects a space
-# can hold through the UI; one text instruction stays under 2,000 characters.
+# can hold through the UI. It takes one text instruction, of strings of at most
+# 25,000 characters each ("Use the Genie Agents API", size and length limits, in
+# the Azure Databricks documentation). The bound below is this module's own and
+# far under that: the same documentation asks for instructions that are few and
+# concise, and counts their tokens against the space.
 MAX_SPACE_TABLES = 30
-MAX_TEXT_INSTRUCTIONS = 2000
+MAX_TEXT_INSTRUCTIONS = 2500
 
 PERSONA_ARB = "arb"
 PERSONA_PRODUCT_OWNER = "product_owner"
@@ -287,6 +299,11 @@ class _Objects:
         for name in APPLICATION_BUILD_SHARED_VIEWS:
             semantics = APPLICATION_BUILD_VIEW_SEMANTICS[name]
             found[name] = (self.gold(name), semantics.comment, semantics.columns)
+        # Where an application runs and what is exposed, without an address,
+        # a host name, an account or an identity (ADR 0076).
+        for name in HOSTING_EXPOSURE_SHARED_VIEWS:
+            semantics = HOSTING_EXPOSURE_VIEW_SEMANTICS[name]
+            found[name] = (self.gold(name), semantics.comment, semantics.columns)
         for name in ROTATION_VIEWS:
             semantics = ROTATION_VIEW_SEMANTICS[name]
             found[name] = (self.gold(name), semantics.comment, semantics.columns)
@@ -360,6 +377,8 @@ _PERSONA_OBJECTS: Mapping[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
             *DATA_FLOW_SHARED_VIEWS,
             # What an application is built from, declared beside discovered (ADR 0075).
             *APPLICATION_BUILD_SHARED_VIEWS,
+            # Where an application runs and whether the internet reaches it (ADR 0076).
+            *HOSTING_EXPOSURE_SHARED_VIEWS,
             VIEW_DRIFT_FINDINGS,
             VIEW_POLICY_VIOLATIONS,
             VIEW_DQ_SCORECARD,
@@ -468,7 +487,14 @@ _PERSONA_FOCUS: Mapping[str, str] = {
         "moved or which way; suggested_sensitivity is a suggestion. No row is no answer: "
         "read vw_application_flow_coverage_current. RECORDED AND SHARED SERVICE OBSERVED "
         "neither confirms nor denies a flow. vw_permitted_access_current lists grants, "
-        "never data flows."
+        "never data flows.\n"
+        "- What an application is built from is in vw_application_technologies_current. "
+        "Where a declared and a discovered version differ, report both: neither is taken "
+        "for the right one.\n"
+        "- Where an application runs and whether the internet reaches it is in "
+        "vw_application_hosting_exposure_current. None found says every resource was "
+        "assessed and found closed; Not reported and Not read say nothing was assessed: "
+        "never call an application closed on either."
     ),
     PERSONA_PRODUCT_OWNER: (
         "- A product is a software system or ServiceNow Business Application (dog_tag_apm) or "
@@ -521,6 +547,8 @@ _SAMPLE_QUESTIONS: Mapping[str, Tuple[str, ...]] = {
         "Which technologies are DECLARED ONLY, which means that no discovering source read in "
         "the newest run names them, and which sources does "
         "vw_application_build_coverage_current say were not read?",
+        "Where does a given application run, and is any of it reachable from the internet?",
+        "For which applications was the exposure of a resource never read?",
     ),
     PERSONA_PRODUCT_OWNER: (
         "Which components of my system are exposed to actively exploited vulnerabilities?",
@@ -643,6 +671,12 @@ _APPLICATION_BUILD_ENDS: Mapping[str, Tuple[Tuple[str, str], ...]] = {
     VIEW_APPLICATION_BUILD_COVERAGE_CURRENT: (("application", "build_application"),),
 }
 
+# The same for the views of hosting a board reads (ADR 0076).
+_HOSTING_ENDS: Mapping[str, Tuple[Tuple[str, str], ...]] = {
+    VIEW_HOSTING_LINKS_CURRENT: (("from", "link_from"), ("to", "link_to")),
+    VIEW_APPLICATION_HOSTING_EXPOSURE_CURRENT: (("application", "hosting_application"),),
+}
+
 
 def _joins(objects: "_Objects", included: Sequence[str]) -> List[Dict[str, Any]]:
     entity = objects.gold(VIEW_ENTITY_CURRENT)
@@ -678,7 +712,7 @@ def _joins(objects: "_Objects", included: Sequence[str]) -> List[Dict[str, Any]]
                     ],
                 }
             )
-    for name, ends in {**_DATA_FLOW_ENDS, **_APPLICATION_BUILD_ENDS}.items():
+    for name, ends in {**_DATA_FLOW_ENDS, **_APPLICATION_BUILD_ENDS, **_HOSTING_ENDS}.items():
         if name not in included:
             continue
         flows = objects.gold(name)

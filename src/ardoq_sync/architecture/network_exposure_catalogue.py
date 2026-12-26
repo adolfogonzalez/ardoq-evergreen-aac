@@ -53,6 +53,11 @@ APPLICATION_INTERNET_EXPOSURE = "application_internet_exposure"
 # Application states it in this run; absent when the run does not hold it.
 EXPOSURE_APPLICATION_CRITICALITY = "exposure_application_criticality"
 
+# The address of a public address resource, as its provider gives it. It is
+# kept for the curated views alone (ADR 0076): it is no attribute of the
+# registry, so no field of Ardoq holds it and nothing of it is pushed.
+EXPOSURE_PUBLIC_ADDRESS = "exposure_public_address"
+
 NETWORK_EXPOSURE_ATTRIBUTES: Tuple[str, ...] = (
     INTERNET_EXPOSURE,
     EXPOSURE_ROLE,

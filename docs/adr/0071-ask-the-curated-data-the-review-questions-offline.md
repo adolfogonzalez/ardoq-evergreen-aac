@@ -152,3 +152,9 @@ current relationships. The product owners' space did.
   answers 26 facts, 2 partly and 3 missing of 31, with five known gaps. The
   recorded requests are unchanged, with the records as they are and as they
   were.
+- **2026-12-26.** ADR 0076 reads where an application runs and what is
+  exposed into views. The gap of "deployed in" is closed by it, and the
+  ingress's host is answered: the review answers 27 facts, 2 partly and 2
+  missing of 31, with four known gaps. The cluster's cloud resource and the
+  public address stay gaps of this run, which reads neither; a second run
+  with the two readings on holds both. The recorded requests are unchanged.

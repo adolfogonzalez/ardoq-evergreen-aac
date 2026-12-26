@@ -1,0 +1,34 @@
+{
+  "$comment": "Where an application runs and what of it the internet reaches (ADR 0076). hostingRelations: the canonical relationship types that lead from an application to what it runs on, each with what the row rests on (basis: declared when a person or the CMDB said so, observed when the key was read on the running resource); a row is kept only where the other end is a record of a running source. runningSources: the sources whose records are running resources, in the order one is named as the provider of a resource several of them report. accountScopes: for each provider, what its account is called. exposureReasons: read in order for a resource the exposure assessment found reachable; the first rule whose role, resourceTypes (lower case, empty for any) and requires (ports: ports open to any source were found; entry points: it is reached through an entry point) all hold gives the reason and the evidence word, Stated for a setting or a record of the provider and Inferred for what was worked out from rules and paths. ingress: an ingress host is taken for public unless it ends with one of internalHostSuffixes or has no dot. privilegeLevels: the levels an identity source gives, most privileged first; highPrivilege is the one counted as high. identitySources: the sources whose records are identities; a record is one when its source gave it a kind, and notIdentityKinds are the kinds that are a definition or a policy and no identity. Edit this file; the views, their comments and the checks are built from it.",
+  "hostingRelations": [
+    {"type": "SUPPORTED_BY", "basis": "observed"},
+    {"type": "RUNS_ON", "basis": "declared"},
+    {"type": "REALIZED_BY", "basis": "declared"}
+  ],
+  "runningSources": ["Azure", "AWS", "GCP", "OCI", "VMware", "Kubernetes", "ServiceNow", "Ansible"],
+  "accountScopes": [
+    {"source": "Azure", "kind": "Subscription"},
+    {"source": "AWS", "kind": "Account"},
+    {"source": "GCP", "kind": "Project"},
+    {"source": "OCI", "kind": "Compartment"}
+  ],
+  "exposureReasons": [
+    {"reason": "Public address", "evidence": "Stated", "role": "Public address", "resourceTypes": [], "requires": []},
+    {"reason": "API gateway", "evidence": "Stated", "role": "Entry point", "resourceTypes": ["microsoft.apimanagement/service", "aws-apigateway-restapi", "aws-apigatewayv2-api", "apigateway"], "requires": []},
+    {"reason": "Rule open to any source", "evidence": "Inferred", "role": "Entry point", "resourceTypes": [], "requires": ["ports"]},
+    {"reason": "Public entry point", "evidence": "Stated", "role": "Entry point", "resourceTypes": [], "requires": []},
+    {"reason": "Rule open to any source", "evidence": "Inferred", "role": "Resource", "resourceTypes": [], "requires": ["ports"]},
+    {"reason": "Behind a public entry point", "evidence": "Inferred", "role": "Resource", "resourceTypes": [], "requires": ["entry points"]},
+    {"reason": "Public network access", "evidence": "Stated", "role": "Resource", "resourceTypes": [], "requires": []}
+  ],
+  "ingress": {
+    "reason": "Ingress with a public host name",
+    "evidence": "Inferred",
+    "internalHostSuffixes": [".local", ".internal", ".svc", ".cluster", ".localhost", ".lan", ".corp", ".home", ".intranet", ".private"]
+  },
+  "loadBalancerService": {"reason": "Load balancer service"},
+  "privilegeLevels": ["High privilege", "Broad read", "Standard", "No permissions"],
+  "highPrivilege": "High privilege",
+  "identitySources": ["EntraID", "AwsIam", "GCPIdentity", "OCIIdentity"],
+  "notIdentityKinds": ["App registration", "OCI policy"]
+}

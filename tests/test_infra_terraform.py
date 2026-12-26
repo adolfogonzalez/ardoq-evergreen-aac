@@ -37,6 +37,11 @@ from ardoq_sync.canonical.exposure_and_assets import VIEW_VR_EXPOSURE_CURRENT
 from ardoq_sync.canonical.genie_metric_views import METRIC_VIEW_SITE_ROTATION
 from ardoq_sync.canonical.genie_ontology import PERSONAS, build_genie_ontology_spec
 from ardoq_sync.canonical.gold_reconciliation import GOLD_VIEWS, VIEW_EXPOSURES_CURRENT
+from ardoq_sync.canonical.hosting_exposure_views import (
+    HOSTING_EXPOSURE_DETAIL_VIEWS,
+    HOSTING_EXPOSURE_SHARED_VIEWS,
+    HOSTING_EXPOSURE_VIEWS,
+)
 from ardoq_sync.canonical.identity_resolution import (
     CANDIDATES_TABLE,
     EXCLUSIONS_TABLE,
@@ -535,6 +540,10 @@ class CanonicalTerraformTest(unittest.TestCase):
                 *DATA_FLOW_DETAIL_VIEWS,
                 # The software installed on the machines of each application (ADR 0075).
                 *APPLICATION_BUILD_DETAIL_VIEWS,
+                # Each resource with its account, with the address, host names
+                # and rule that expose it, and the privilege of the identities
+                # tied to an application (ADR 0076).
+                *HOSTING_EXPOSURE_DETAIL_VIEWS,
             },
         )
         open_to_consumers = set(re.findall(r'"(\w+)"', shared.group(1))) | set(ROTATION_VIEWS)
@@ -545,6 +554,10 @@ class CanonicalTerraformTest(unittest.TestCase):
         # What an application is built from, with nothing installed on a
         # machine, is for every consumer too (ADR 0075).
         self.assertLessEqual(set(APPLICATION_BUILD_SHARED_VIEWS), open_to_consumers)
+        # The summary of hosting and exposure and the links between sources hold
+        # no address, host name, account or identity (ADR 0076).
+        self.assertLessEqual(set(HOSTING_EXPOSURE_SHARED_VIEWS), open_to_consumers)
+        self.assertFalse(set(HOSTING_EXPOSURE_DETAIL_VIEWS) & open_to_consumers)
         self.assertEqual(
             open_to_consumers | restricted,
             set(GOLD_VIEWS)
@@ -557,7 +570,8 @@ class CanonicalTerraformTest(unittest.TestCase):
             | set(VMWARE_GUEST_VIEWS)
             | set(DESIGN_CONSISTENCY_VIEWS)
             | set(DATA_FLOW_VIEWS)
-            | set(APPLICATION_BUILD_VIEWS),
+            | set(APPLICATION_BUILD_VIEWS)
+            | set(HOSTING_EXPOSURE_VIEWS),
         )
         # The sync reads the portfolio view, and only that one, of the name views.
         self.assertIn(f"{{local.canonical_schemas.gold}}.{VIEW_PORTFOLIO}", databricks)

@@ -82,6 +82,19 @@ from ardoq_sync.canonical.gold_reconciliation import (
     VIEW_RELATIONSHIPS_CURRENT,
     VIEW_SEMANTICS,
 )
+from ardoq_sync.canonical.hosting_exposure_views import (
+    HOSTING_EXPOSURE_DETAIL_VIEWS,
+    HOSTING_EXPOSURE_SHARED_VIEWS,
+    HOSTING_EXPOSURE_VIEWS,
+    VIEW_APPLICATION_HOSTING_EXPOSURE_CURRENT,
+    VIEW_HOSTING_LINKS_CURRENT,
+)
+from ardoq_sync.canonical.hosting_exposure_views import (
+    VIEW_COLUMNS as HOSTING_EXPOSURE_VIEW_COLUMNS,
+)
+from ardoq_sync.canonical.hosting_exposure_views import (
+    VIEW_SEMANTICS as HOSTING_EXPOSURE_VIEW_SEMANTICS,
+)
 from ardoq_sync.canonical.layout import CanonicalSchemas
 from ardoq_sync.canonical.site_rotation import VIEW_SEMANTICS as ROTATION_VIEW_SEMANTICS
 from ardoq_sync.canonical.site_rotation_views import VIEW_COMPLIANCE
@@ -188,6 +201,7 @@ CERTIFIED_VIEWS = frozenset(
         "vw_application_build_coverage_current",
         "vw_application_components_current",
         "vw_application_data_flows_current",
+        "vw_application_hosting_exposure_current",
         "vw_application_flow_coverage_current",
         "vw_application_interfaces_current",
         "vw_application_repositories_current",
@@ -202,6 +216,7 @@ CERTIFIED_VIEWS = frozenset(
         "vw_fact_entity_exposures_current",
         "vw_fact_entity_finops_current",
         "vw_fact_entity_relationships_current",
+        "vw_hosting_links_current",
         "vw_permitted_access_current",
     }
 )
@@ -488,6 +503,10 @@ class TestGenieSpaces(unittest.TestCase):
             (VIEW_APPLICATION_REPOSITORIES_CURRENT, "element", "repository_element"),
             (VIEW_APPLICATION_REPOSITORIES_CURRENT, "repository", "repository_entity"),
             (VIEW_APPLICATION_BUILD_COVERAGE_CURRENT, "application", "build_application"),
+            # And each view of hosting to the entities it names (ADR 0076).
+            (VIEW_HOSTING_LINKS_CURRENT, "from", "link_from"),
+            (VIEW_HOSTING_LINKS_CURRENT, "to", "link_to"),
+            (VIEW_APPLICATION_HOSTING_EXPOSURE_CURRENT, "application", "hosting_application"),
         ]
         self.assertEqual(
             sorted(
@@ -559,7 +578,7 @@ class TestGenieSpaces(unittest.TestCase):
             "Which relationships of an application are recorded only as connected?",
         ):
             self.assertIn(question, asked)
-        self.assertEqual(len(asked), 16)
+        self.assertEqual(len(asked), 18)
         grants = build_genie_ontology_spec(CATALOG, SCHEMAS, READ_SCHEMA)["spaces"]["arb"]["grants"]
         self.assertIn(f"{CATALOG}.{SCHEMAS.gold}.{VIEW_RELATIONSHIPS_CURRENT}", grants["select"])
         self.assertEqual(grants["restricted"], [])
@@ -651,9 +670,15 @@ class TestGenieSpaces(unittest.TestCase):
             self.assertEqual(table["description"], [APPLICATION_BUILD_VIEW_SEMANTICS[name].comment])
             columns = [config["column_name"] for config in table["column_configs"]]
             self.assertEqual(columns, sorted(APPLICATION_BUILD_VIEW_COLUMNS[name]))
-        # The space has no room for another instruction: the rule that a
-        # difference is reported and never resolved is in the description of
-        # the column, which the space carries.
+        # The rule that a difference is reported and never resolved is in the
+        # instruction of the space and in the description of the column.
+        instruction = board["instructions"]["text_instructions"][0]["content"][0]
+        self.assertIn(
+            "What an application is built from is in vw_application_technologies_current. "
+            "Where a declared and a discovered version differ, report both: neither is "
+            "taken for the right one.",
+            instruction,
+        )
         described = {
             config["column_name"]: config["description"][0]
             for table in board["data_sources"]["tables"]
@@ -685,6 +710,90 @@ class TestGenieSpaces(unittest.TestCase):
                 held_by = grants[persona]["grants"]
                 self.assertNotIn(f"{CATALOG}.{SCHEMAS.gold}.{name}", held_by["select"])
                 self.assertNotIn(f"{CATALOG}.{SCHEMAS.gold}.{name}", held_by["restricted"])
+
+    def test_the_board_reads_hosting_and_exposure_without_an_address_or_an_account(self) -> None:
+        def held(persona: str) -> List[str]:
+            return [
+                name
+                for name in HOSTING_EXPOSURE_VIEWS
+                if any(
+                    table["identifier"].endswith(f".{name}")
+                    for table in space(persona)["data_sources"]["tables"]
+                )
+            ]
+
+        # The board alone, and never a view that holds an account, an address,
+        # a host name or an identity: those are for the exposure readers.
+        self.assertEqual(
+            {persona: held(persona) for persona in PERSONAS},
+            {
+                persona: list(HOSTING_EXPOSURE_SHARED_VIEWS) if persona == "arb" else []
+                for persona in PERSONAS
+            },
+        )
+        self.assertFalse(set(HOSTING_EXPOSURE_DETAIL_VIEWS) & set(HOSTING_EXPOSURE_SHARED_VIEWS))
+        board = space("arb")
+        withheld = {
+            "public_address",
+            "host_names",
+            "source_range",
+            "open_ports",
+            "exposure_path",
+            "entry_points",
+            "account_scope",
+            "cluster_name",
+            "namespace",
+            "identity_enterprise_entity_id",
+            "privilege_reason",
+        }
+        for name in HOSTING_EXPOSURE_SHARED_VIEWS:
+            table = next(
+                t for t in board["data_sources"]["tables"] if t["identifier"].endswith(f".{name}")
+            )
+            self.assertEqual(table["description"], [HOSTING_EXPOSURE_VIEW_SEMANTICS[name].comment])
+            columns = [config["column_name"] for config in table["column_configs"]]
+            self.assertEqual(columns, sorted(HOSTING_EXPOSURE_VIEW_COLUMNS[name]))
+            self.assertFalse(withheld & set(columns))
+        # How to read the three absences is said in the instruction of the space
+        # and where Genie reads it with the view.
+        instruction = board["instructions"]["text_instructions"][0]["content"][0]
+        self.assertIn(
+            "None found says every resource was assessed and found closed; Not reported "
+            "and Not read say nothing was assessed: never call an application closed on "
+            "either.",
+            instruction,
+        )
+        for persona in PERSONAS:
+            if persona != "arb":
+                other = space(persona)["instructions"]["text_instructions"][0]["content"][0]
+                self.assertNotIn(VIEW_APPLICATION_HOSTING_EXPOSURE_CURRENT, other)
+        summary = next(
+            t
+            for t in board["data_sources"]["tables"]
+            if t["identifier"].endswith(f".{VIEW_APPLICATION_HOSTING_EXPOSURE_CURRENT}")
+        )
+        for words in (
+            "None found, Not reported and Not read are three different answers",
+            "an application is never called closed because nothing was read",
+        ):
+            self.assertIn(words, summary["description"][0])
+        status = next(
+            config["description"][0]
+            for config in summary["column_configs"]
+            if config["column_name"] == "exposure_status"
+        )
+        self.assertIn("None found only when every one was assessed and found closed", status)
+        asked = [q["question"][0] for q in board["config"]["sample_questions"]]
+        for question in (
+            "Where does a given application run, and is any of it reachable from the internet?",
+            "For which applications was the exposure of a resource never read?",
+        ):
+            self.assertIn(question, asked)
+        grants = build_genie_ontology_spec(CATALOG, SCHEMAS, READ_SCHEMA)["spaces"]["arb"]["grants"]
+        for name in HOSTING_EXPOSURE_SHARED_VIEWS:
+            self.assertIn(f"{CATALOG}.{SCHEMAS.gold}.{name}", grants["select"])
+        for name in HOSTING_EXPOSURE_DETAIL_VIEWS:
+            self.assertNotIn(f"{CATALOG}.{SCHEMAS.gold}.{name}", grants["select"])
 
     def test_snippets_qualify_columns_with_tables_in_the_space(self) -> None:
         for persona in PERSONAS:

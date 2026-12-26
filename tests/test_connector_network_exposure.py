@@ -17,6 +17,7 @@ from _testsupport import ConfigSandbox, FakeFlags
 
 from ardoq_sync.architecture.network_exposure_catalogue import (
     EXPOSED,
+    EXPOSURE_PUBLIC_ADDRESS,
     NETWORK_EXPOSURE_ATTRIBUTES,
     NOT_EXPOSED,
     UNKNOWN,
@@ -31,6 +32,7 @@ from ardoq_sync.connectors.network_exposure_sources import (
     OCI_DETAIL_TYPES,
 )
 from ardoq_sync.connectors.oci import RESOURCE_SEARCH_QUERY, OCIConnector
+from ardoq_sync.default_registries import DEFAULT_ATTRIBUTE_REGISTRY
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.flag_keys import FF_FEATURE_NETWORK_EXPOSURE
@@ -55,7 +57,11 @@ def without_exposure(nodes: List[ResourceNode]) -> List[Any]:
             node.parent_id,
             node.depth,
             node.resource_type,
-            {k: v for k, v in node.extra_fields.items() if k not in NETWORK_EXPOSURE_ATTRIBUTES},
+            {
+                k: v
+                for k, v in node.extra_fields.items()
+                if k not in (*NETWORK_EXPOSURE_ATTRIBUTES, EXPOSURE_PUBLIC_ADDRESS)
+            },
         )
         for node in nodes
         if node.resource_type != "InternetBoundary"
@@ -230,6 +236,17 @@ class AzureTest(ConfigSandbox):
         self.assertEqual(targets(nodes, "front"), ["kubernetes"])
         self.assertEqual(targets(nodes, "kubernetes"), ["nodes"])
         no_address(self, nodes)
+        # The address of the public address resource is kept on that node alone,
+        # in a field no registry maps, so no field of Ardoq holds it.
+        self.assertNotIn(EXPOSURE_PUBLIC_ADDRESS, NETWORK_EXPOSURE_ATTRIBUTES)
+        self.assertNotIn(EXPOSURE_PUBLIC_ADDRESS, DEFAULT_ATTRIBUTE_REGISTRY)
+        holders = {
+            node.name: node.extra_fields[EXPOSURE_PUBLIC_ADDRESS]
+            for node in nodes
+            if EXPOSURE_PUBLIC_ADDRESS in node.extra_fields
+        }
+        self.assertEqual(holders, {"front": "203.0.113.7"})
+        self.assertTrue(all(EXPOSURE_PUBLIC_ADDRESS not in n.extra_fields for n in off_nodes))
         self.assertEqual(len({node.id for node in nodes}), len(nodes))
 
 

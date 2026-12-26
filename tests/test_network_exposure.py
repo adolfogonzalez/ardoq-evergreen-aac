@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ardoq_sync.architecture.network_exposure_catalogue import (
     EXPOSED,
+    EXPOSURE_PUBLIC_ADDRESS,
     EXPOSURE_VALUES,
     INTERNET_COMPONENT_TYPE,
     INTERNET_RESOURCE_TYPE,
@@ -170,6 +171,65 @@ class JudgementTest(unittest.TestCase):
                 else:
                     self.assertNotIn("Internet", tree)
                     self.assertNotIn("exposure_path", tree["vm"].extra_fields)
+
+    def test_a_public_address_keeps_its_address_for_the_curated_views_alone(self) -> None:
+        tree = judged(
+            resource(
+                "ip", {"role": ROLE_PUBLIC_ADDRESS, "fronts": ["vm"], "address": "2001:db8::7"}
+            ),
+            resource("plain", {"role": ROLE_PUBLIC_ADDRESS, "fronts": []}),
+            # Another role that names an address keeps none.
+            resource("vm", {"closed": False, "address": "203.0.113.9"}),
+        )
+        self.assertEqual(tree["ip"].extra_fields[EXPOSURE_PUBLIC_ADDRESS], "2001:db8::7")
+        for name in ("plain", "vm"):
+            self.assertNotIn(EXPOSURE_PUBLIC_ADDRESS, tree[name].extra_fields)
+        self.assertNotIn(EXPOSURE_PUBLIC_ADDRESS, NETWORK_EXPOSURE_ATTRIBUTES)
+        self.assertNotIn(EXPOSURE_PUBLIC_ADDRESS, DEFAULT_ATTRIBUTE_REGISTRY)
+        off = judged(
+            resource("ip", {"role": ROLE_PUBLIC_ADDRESS, "fronts": [], "address": "203.0.113.9"}),
+            on=False,
+        )
+        self.assertNotIn(EXPOSURE_PUBLIC_ADDRESS, off["ip"].extra_fields)
+
+    def test_only_one_whole_address_is_ever_an_address(self) -> None:
+        self.assertEqual(nx.public_address("203.0.113.7"), "203.0.113.7")
+        self.assertEqual(nx.public_address(" 2001:DB8:0::7 "), "2001:db8::7")
+        for unusable in (
+            None,
+            7,
+            "",
+            "host.example.com",
+            "203.0.113.0/24",
+            "203.0.113.7, 203.0.113.8",
+        ):
+            self.assertEqual(nx.public_address(unusable), "", unusable)
+        self.assertEqual(nx.public_address("2" * (nx.MAX_ADDRESS + 1)), "")
+
+    def test_an_address_with_a_zone_is_none(self) -> None:
+        # What follows the mark of a zone is any text, and no public address has one.
+        for zoned in ("fe80::1%eth0", "fe80::1%25eth0", "fe80::1%", "fe80::1%a name; of any kind"):
+            self.assertEqual(nx.public_address(zoned), "", zoned)
+            facts = nx.facts_of({"role": ROLE_PUBLIC_ADDRESS, "address": zoned})
+            assert facts is not None
+            self.assertEqual(facts.address, "", zoned)
+
+    def test_the_longest_address_is_kept_and_one_character_more_is_not(self) -> None:
+        longest = "0000:0000:0000:0000:0000:ffff:255.255.255.255"
+        self.assertEqual(len(longest), nx.MAX_ADDRESS)
+        self.assertEqual(nx.public_address(longest), "::ffff:255.255.255.255")
+        # The same address with a space before it is an address, and over the bound.
+        self.assertEqual(nx.public_address(" ::ffff:255.255.255.255"), "::ffff:255.255.255.255")
+        self.assertEqual(nx.public_address(" " + longest), "")
+
+    def test_what_a_record_holds_for_an_address_is_kept_only_as_an_address(self) -> None:
+        for held in ("host.example.com", "203.0.113.7 and more", 7, ["203.0.113.7"], None):
+            facts = nx.facts_of({"role": ROLE_PUBLIC_ADDRESS, "address": held})
+            assert facts is not None
+            self.assertEqual(facts.address, "", held)
+        kept = nx.facts_of({"role": ROLE_PUBLIC_ADDRESS, "address": " 203.0.113.7 "})
+        assert kept is not None
+        self.assertEqual(kept.address, "203.0.113.7")
 
     def test_a_public_address_leads_through_an_attachment_to_its_resource(self) -> None:
         tree = judged(

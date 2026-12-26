@@ -33,6 +33,7 @@ from ardoq_sync.canonical.gold_reconciliation import (
     VIEW_RELATIONSHIPS_CURRENT,
     GoldReconciler,
 )
+from ardoq_sync.canonical.hosting_exposure_views import HostingExposureViews
 from ardoq_sync.canonical.identity_resolution import IdentityResolver
 from ardoq_sync.canonical.identity_tables import CANONICAL_ENTITY_TABLE
 from ardoq_sync.canonical.layout import EXECUTION_SYNC, CanonicalSchemas
@@ -161,6 +162,7 @@ def gold_tasks(
                 VMwareGuestViews(catalog, schemas),
                 DataFlowViews(catalog, schemas),
                 ApplicationBuildViews(catalog, schemas),
+                HostingExposureViews(catalog, schemas),
                 DesignConsistencyViews(catalog, schemas),
                 GoldDataQuality(client, catalog, schemas, evidence, signing_key, rotation=True),
             ),

@@ -42,7 +42,13 @@ from ardoq_sync.architecture import (
     resiliency_evidence,
     technology_products,
 )
-from ardoq_sync.canonical import ai_governance, classification, layout, site_rotation_views
+from ardoq_sync.canonical import (
+    ai_governance,
+    classification,
+    hosting_exposure_sql,
+    layout,
+    site_rotation_views,
+)
 from ardoq_sync.cmdb_first import attributes as cmdb_attributes
 from ardoq_sync.connectors import architecture_scorecard, kubernetes_nodes
 from ardoq_sync.data_architecture import model as data_model
@@ -623,6 +629,7 @@ _PACKAGE = "src/ardoq_sync"
 _BLUEPRINT = f"{_PACKAGE}/architecture/ardoq_blueprint.py"
 _USE_CASES = f"{_PACKAGE}/architecture/ardoq_use_cases.py"
 _EXAMPLE = "scripts/platform_parameters.example.json"
+_HOSTING_RULES = f"{_PACKAGE}/hosting_exposure/rules.json"
 
 
 @dataclass(frozen=True)
@@ -812,6 +819,35 @@ def cloud_lists() -> List[CloudList]:
             "MANAGED_SERVICES",
         ),
         held(
+            "hosting_exposure_sql.PROVIDER_SOURCES",
+            hosting_exposure_sql.PROVIDER_SOURCES,
+            by_provider,
+            f"{_PACKAGE}/canonical/hosting_exposure_sql.py",
+            "PROVIDER_SOURCES",
+        ),
+        held(
+            "hosting_exposure_sql.MANAGED_CLUSTER_TYPES",
+            hosting_exposure_sql.MANAGED_CLUSTER_TYPES,
+            by_provider,
+            f"{_PACKAGE}/canonical/hosting_exposure_sql.py",
+            "MANAGED_CLUSTER_TYPES",
+        ),
+        held(
+            "hosting_exposure_sql._SCOPE_SQL",
+            hosting_exposure_sql._SCOPE_SQL,
+            by_name,
+            f"{_PACKAGE}/canonical/hosting_exposure_sql.py",
+            "_SCOPE_SQL",
+        ),
+        held(
+            "hosting_exposure/rules.json, runningSources",
+            read_json(ROOT / _HOSTING_RULES)["runningSources"],
+            by_name,
+            _HOSTING_RULES,
+            "/runningSources",
+            "`runningSources`",
+        ),
+        held(
             "ardoq_use_cases, UC-06",
             cases["UC-06"].workspaces,
             by_role,
@@ -951,6 +987,10 @@ def oke_was_not_read_live() -> bool:
     return "OKE was not read live" in text
 
 
+def no_oci_managed_service() -> bool:
+    return "oci" not in kubernetes_links.MANAGED_SERVICES
+
+
 def azure_reads_as_the_engine() -> bool:
     text = (CONNECTORS / "azure.py").read_text(encoding="utf-8")
     return "DefaultAzureCredential()" in text
@@ -981,6 +1021,12 @@ CLOUDS_LEFT_OUT: Dict[Tuple[str, str], LeftOut] = {
         "no mark of an OKE cluster was read live, so no row says how an OCI "
         "instance names its cluster; an OCI node is linked to its instance only",
         oke_was_not_read_live,
+    ),
+    ("hosting_exposure_sql.MANAGED_CLUSTER_TYPES", "OCI"): LeftOut(
+        "the link step names no managed cluster of OCI "
+        "(kubernetes_links.MANAGED_SERVICES), so no cluster record says it is one "
+        "and no type of the OCI inventory is read as its cluster",
+        no_oci_managed_service,
     ),
     ("scripts/_bootstrap_fields.SECTIONS", "Azure"): _AZURE_IS_THE_ENGINE,
     ("scripts/_bootstrap_servicenow_fields.CLOUD_FIELDS", "Azure"): _AZURE_IS_THE_ENGINE,

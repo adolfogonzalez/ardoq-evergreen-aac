@@ -47,6 +47,7 @@ LAYERS: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
             "entrio_attributes",
             "field_model",
             "gcp_identity_attributes",
+            "hosting_exposure",
             "identity_attributes",
             "kubernetes_attributes",
             "lucid_design_attributes",

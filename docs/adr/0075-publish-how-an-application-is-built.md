@@ -306,3 +306,16 @@ they are and as they were before one of them was changed.
   names and keys of configuration. Rejected for one bounded text.
 - **Read library versions, a software bill of materials or a build
   manifest.** New reads of a source; out of what this record decides.
+
+## Note, 2026-12-26: the statements of the six views ran on a SQL warehouse
+
+`tests/test_sql_on_both_backends.py` ran whole on a Databricks SQL warehouse
+on 2026-12-26, at commit `91374222`: 171 passed with 70,877 subtests in
+1 hour 44 minutes 37 seconds, on DuckDB and on the warehouse alike. A first
+run, at commit `1aa80ccf`, failed four comparisons of data quality between
+the two back ends, none of them of these views: the DuckDB stand-in rounded
+a double to its binary value where a warehouse rounds half up over the
+digits the double is written with, so the overall score of one source was
+90.5 on the stand-in and 90.6 on the warehouse. The stand-in was corrected
+(the table of ADR 0058); no statement of the product changed. That is
+evidence for the SQL only. No decision of this record changes.

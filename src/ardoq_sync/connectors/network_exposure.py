@@ -4,8 +4,9 @@ A connector hands this module what its source says of each resource's network,
 as plain leaves (``network_exposure_sources``), and ``assess`` works out the rest
 inside the one tree: which public addresses and entry points lead to a resource,
 which rule sets govern it, and whether any of them lets the whole internet in.
-Nothing here makes a request, and no address is kept: a resource is named by its
-name, a rule by its ports.
+Nothing here makes a request, and no address is kept, but one: a resource is
+named by its name and a rule by its ports, and a public address resource keeps
+the address its provider gives it, for the curated views alone (ADR 0076).
 
 The answer is read, never assumed. NOT_EXPOSED needs evidence: the resource
 states it has no public endpoint; or its attachments were all read, none is
@@ -14,6 +15,7 @@ reached and every rule set that governs it was read whole and none lets the
 whole internet in. Anything not read, read in part or not understood is UNKNOWN.
 """
 
+import ipaddress
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
@@ -23,6 +25,7 @@ from ardoq_sync.architecture.network_exposure_catalogue import (
     EXPOSURE_ENTRY_POINTS,
     EXPOSURE_OPEN_PORTS,
     EXPOSURE_PATH,
+    EXPOSURE_PUBLIC_ADDRESS,
     EXPOSURE_ROLE,
     EXPOSURE_SOURCE_RANGE,
     INTERNET_DEPTH,
@@ -49,6 +52,8 @@ ANY_IPV4 = "0.0.0.0/0"
 ANY_IPV6 = "::/0"
 ALL_PORTS = "all"
 MAX_TEXT = 256
+# The longest text an IPv6 address is written in.
+MAX_ADDRESS = 45
 MAX_PORTS = 20
 MAX_ENTRY_POINTS = 10
 # Bounds for what one resource may name, against a payload that never ends.
@@ -83,7 +88,8 @@ class Facts:
     ``groups``: the networks it sits in. ``ruled_by`` and ``governs`` tie it to
     rule sets from either side. ``rules_complete``: False when rules that may
     govern it, or a rule set's own rules, were not read whole. ``unplaced``: a
-    rule set that does not say what it governs.
+    rule set that does not say what it governs. ``address``: on a public address,
+    the address itself, when its provider gave one.
     """
 
     role: str = ROLE_RESOURCE
@@ -104,6 +110,20 @@ class Facts:
     rules: Tuple[Rule, ...] = ()
     rules_complete: bool = True
     unplaced: bool = False
+    address: str = ""
+
+
+def public_address(value: object) -> str:
+    """``value`` as the one IP address it is, in its usual form; nothing when it
+    is anything else, so that no other text is ever kept as an address. An
+    address with a zone (``fe80::1%eth0``) is refused: what follows the mark is
+    any text, and no public address has one."""
+    if not isinstance(value, str) or len(value) > MAX_ADDRESS or "%" in value:
+        return ""
+    try:
+        return str(ipaddress.ip_address(value.strip()))
+    except ValueError:
+        return ""
 
 
 def key_of(value: object) -> str:
@@ -178,6 +198,7 @@ def facts_of(leaves: object, own_keys: Iterable[object] = ()) -> Optional[Facts]
         and understood
         and not (_over(groups) or _over(ruled_by)),
         unplaced=leaves.get("unplaced") is True,
+        address=public_address(leaves.get("address")),
     )
 
 
@@ -550,6 +571,8 @@ def assess(
             # In use whatever it is attached to; closed only when attached to nothing.
             in_use = bool(known.fronts) or known.targets_unread
             fields[INTERNET_EXPOSURE] = EXPOSED if in_use else NOT_EXPOSED
+            if known.address:
+                fields[EXPOSURE_PUBLIC_ADDRESS] = known.address
     _roll_up(tree, states)
     internet = ResourceNode(
         id=f"{root_id}{_INTERNET_SUFFIX}",
