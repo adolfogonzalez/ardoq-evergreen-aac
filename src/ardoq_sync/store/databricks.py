@@ -164,15 +164,22 @@ class DatabricksStore:
 
     # The resets: the catalogues first, then the state.
 
-    def reset_sources(self, sources: Collection[str], forget_alert_window: bool = False) -> None:
-        """Forgets what ``sources`` last synced while keeping stale markers and other sources."""
+    def reset_sources(
+        self,
+        sources: Collection[str],
+        forget_alert_window: bool = False,
+        workspace_ids: Optional[Collection[str]] = None,
+    ) -> None:
+        """Forgets what ``sources`` last synced while keeping stale markers and other
+        sources. ``workspace_ids`` are the IDs of the workspace a restore put back,
+        where one did: the configured one, and the one its environment knows it by."""
         state = self._state.load_state()
         stale = state.get("stale_items")
         for source in sorted(sources):
             self._catalogs.forget_source(
                 source, stale.get(source) if is_json_object(stale) else None
             )
-        self._state.forget_sources(state, sources, forget_alert_window)
+        self._state.forget_sources(state, sources, forget_alert_window, workspace_ids)
 
     def reset_state(self) -> None:
         """Forgets what every source last synced while keeping stale items, deletes,

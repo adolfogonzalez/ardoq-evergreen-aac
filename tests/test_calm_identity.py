@@ -4,7 +4,7 @@ its _id, under the three conditions of ADR 0029, before the upsert by name."""
 import json
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, call, patch
 
 import requests
 from _ardoq_doubles import one_environment
@@ -18,8 +18,18 @@ from ardoq_sync.models import CALM_UNIQUE_ID_FIELD, ELEMENT_NODE_ID_PREFIX, Reso
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.sync.aligner import ModelAligner
 from ardoq_sync.sync.batch_ops import to_batch_request
-from ardoq_sync.sync.calm_identity import Rename, plan_renames, rename_in_place
-from ardoq_sync.sync.client import ArdoqClient, owner_of
+from ardoq_sync.sync.calm_identity import (
+    Rename,
+    plan_renames,
+    rename_in_place,
+    renames_planned,
+)
+from ardoq_sync.sync.client import ArdoqClient, owner_of, resource_type_of
+from ardoq_sync.sync.cut_name_rename import (
+    ARRIVED_FIELD,
+    FORMER_NAME_FIELD,
+    LAST_PUSHED_NAME_FIELD,
+)
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.utils.exceptions import APIError
 
@@ -29,6 +39,7 @@ TYPE_ID = "ct-general"
 NOW = datetime(2026, 12, 3, tzinfo=timezone.utc)
 WRITABLE = WorkspaceFields({TYPE_ID: frozenset({FIELD})})
 PROD_URL, UAT_URL = "https://prod.ardoq.test", "https://uat.ardoq.test"
+CLIENT = "ardoq_sync.sync.client"
 
 
 def calm_node(unique_id: str, name: str) -> ResourceNode:
@@ -80,6 +91,10 @@ class RecordingTarget:
     @property
     def host(self) -> str:
         return "ardoq.example.com"
+
+    @property
+    def place(self) -> str:
+        return self.host
 
     def fetch_components(self, workspace_id: str) -> List[Dict[str, Any]]:
         self.reads += 1
@@ -334,6 +349,26 @@ class RenameInPlaceTest(ConfigSandbox):
             rename_in_place(target, "ws-1", nodes, owner_of)
         self.assertEqual(target.batches, [])
 
+    def test_what_would_be_renamed_is_said_with_nothing_sent(self) -> None:
+        nodes = [calm_node("api", "Card API")]
+        target = RecordingTarget([carrier("c1", "A", "api")])
+        planned = renames_planned(target, "ws-1", nodes, owner_of, target.components)
+        self.assertEqual(planned, [Rename("c1", "A", "Card API")])
+        self.assertEqual((target.batches, target.reads), ([], 0))
+        self.assertEqual(rename_in_place(target, "ws-1", nodes, owner_of), planned)
+        # Where the rename itself would make none, or raise: nothing.
+        for other in (
+            RecordingTarget([carrier("c1", "A", "api")], registry={}),
+            RecordingTarget([carrier("c1", "A", "api")], fields=WorkspaceFields({})),
+            RecordingTarget([carrier("c1", "A", "api")], fields=None),
+        ):
+            self.assertEqual(renames_planned(other, "ws-1", nodes, owner_of, other.components), [])
+        plain = [make_node("n1", "Plain", source=SOURCE)]
+        fields = MagicMock(wraps=target.fetch_workspace_fields)
+        with patch.object(target, "fetch_workspace_fields", fields):
+            self.assertEqual(renames_planned(target, "ws-1", plain, owner_of, []), [])
+        fields.assert_not_called()
+
     def test_an_unmapped_or_unwritable_field_renames_nothing_and_reads_nothing(self) -> None:
         for target in (
             RecordingTarget([carrier("c1", "A", "api")], registry={}),
@@ -405,6 +440,105 @@ class RenameInPlaceTest(ConfigSandbox):
         self.assertEqual((logged["event"], logged["count"]), ("ardoq.calm.name_taken_over", "1"))
 
 
+class NameRenamesOfOneEnvironmentTest(ConfigSandbox):
+    """The plan by former name of one environment is told which components a
+    plan by key renames, whichever of the two is sent first."""
+
+    def client(self) -> Tuple[ArdoqClient, MagicMock]:
+        client = ArdoqClient.__new__(ArdoqClient)
+        read = MagicMock(return_value=[carrier("c1", "A", "a")])
+        client.fetch_components = read  # type: ignore[method-assign]
+        return client, read
+
+    def cut(self) -> ResourceNode:
+        node = calm_node("a", "Card API")
+        node.extra_fields[FORMER_NAME_FIELD] = "Card AP"
+        return node
+
+    def test_the_renames_by_key_are_sent_first_and_passed_over(self) -> None:
+        client, _ = self.client()
+        nodes, held, journal, remark = (
+            [self.cut()],
+            [carrier("c1", "A", "a")],
+            MagicMock(),
+            MagicMock(),
+        )
+        owned = [calm_node("z", "as its owner's")]
+        with (
+            patch(f"{CLIENT}.rename_in_place", return_value=[Rename("c1", "A", "B")]) as elements,
+            patch(f"{CLIENT}.rename_identities_in_place", return_value=[Rename("c2", "C", "D")]),
+            patch(f"{CLIENT}.under_their_owners", return_value=owned) as owners,
+            patch(f"{CLIENT}.begin_renames_in_place") as begin,
+            patch(f"{CLIENT}.renames_planned") as planned,
+        ):
+            begin.return_value.send.return_value = [Rename("c3", "E", "F")]
+            renames = client.rename_calm_components("ws-1", nodes, held, journal, remark)
+        self.assertEqual(
+            renames, [Rename("c1", "A", "B"), Rename("c2", "C", "D"), Rename("c3", "E", "F")]
+        )
+        elements.assert_called_once_with(client, "ws-1", nodes, owner_of, held)
+        owners.assert_called_once_with(nodes)
+        begin.assert_called_once_with(
+            client, "ws-1", owned, owner_of, held, {"c1", "c2"}, journal, remark
+        )
+        # What was sent is known: nothing is planned a second time.
+        planned.assert_not_called()
+
+    def test_a_plan_made_before_them_works_out_what_they_will_rename(self) -> None:
+        client, read = self.client()
+        nodes = [self.cut()]
+        with (
+            patch(f"{CLIENT}.begin_renames_in_place") as begin,
+            patch(f"{CLIENT}.renames_planned", return_value=[Rename("c1", "A", "B")]) as elements,
+            patch(
+                f"{CLIENT}.plan_identity_renames", return_value=[Rename("c2", "C", "D")]
+            ) as people,
+        ):
+            begun = client.begin_name_renames("ws-1", nodes, None, None)
+        self.assertIs(begun, begin.return_value)
+        # Read once, and handed on so that the plan reads nothing again.
+        read.assert_called_once_with("ws-1")
+        held = read.return_value
+        elements.assert_called_once_with(client, "ws-1", nodes, owner_of, held)
+        people.assert_called_once_with(nodes, held, owner_of, resource_type_of)
+        begin.assert_called_once_with(
+            client, "ws-1", nodes, owner_of, held, {"c1", "c2"}, None, None
+        )
+        # The components the caller has just read are the ones planned from.
+        read.reset_mock()
+        given = [carrier("c9", "Z", "z")]
+        with (
+            patch(f"{CLIENT}.begin_renames_in_place") as begin,
+            patch(f"{CLIENT}.renames_planned", return_value=[]) as elements,
+            patch(f"{CLIENT}.plan_identity_renames", return_value=[]),
+        ):
+            client.begin_name_renames("ws-1", nodes, given)
+        read.assert_not_called()
+        elements.assert_called_once_with(client, "ws-1", nodes, owner_of, given)
+        begin.assert_called_once_with(client, "ws-1", nodes, owner_of, given, set(), None, None)
+
+    def test_nothing_is_read_where_the_two_plans_cannot_meet(self) -> None:
+        plain = make_node("n1", "Plain", source=SOURCE)
+        renamed = make_node(
+            "n2", "Card API", source=SOURCE, extra_fields={FORMER_NAME_FIELD: "Card AP"}
+        )
+        for nodes in ([calm_node("a", "Card API")], [plain, renamed]):
+            with self.subTest(nodes=[node.id for node in nodes]):
+                client, read = self.client()
+                with (
+                    patch(f"{CLIENT}.begin_renames_in_place") as begin,
+                    patch(f"{CLIENT}.renames_planned") as elements,
+                    patch(f"{CLIENT}.plan_identity_renames") as people,
+                ):
+                    client.begin_name_renames("ws-1", nodes)
+                read.assert_not_called()
+                elements.assert_not_called()
+                people.assert_not_called()
+                begin.assert_called_once_with(
+                    client, "ws-1", nodes, owner_of, None, set(), None, None
+                )
+
+
 class AlignerTest(ConfigSandbox):
     def setUp(self) -> None:
         super().setUp()
@@ -430,7 +564,8 @@ class AlignerTest(ConfigSandbox):
         tree = [calm_node("api", "Card API")]
         marks = self.aligner.align_workspace("ws-1", tree, SOURCE, {}, NOW)
         self.assertEqual(self.ardoq.fetch_components.call_count, 1)
-        self.ardoq.rename_calm_components.assert_called_once_with("ws-1", tree, existing)
+        # Its own components, and the journal of the renames it begins.
+        self.ardoq.rename_calm_components.assert_called_once_with("ws-1", tree, existing, ANY)
         # The old name is gone here, but is marked for the environments that kept it.
         self.assertEqual(marks, {"Payments API": NOW.isoformat()})
         self.ardoq.push_model_tree.assert_called_once()
@@ -716,6 +851,110 @@ class TwoEnvironmentTest(FakeArdoqCase):
             multi.rename_calm_components("ws-1", [calm_node("api", "Card API")])
         uat.rename_calm_components.assert_not_called()
         self.assertEqual(multi.drifted_environments(full_run=True), [3])
+
+    def two_environments(self) -> Tuple[ArdoqMultiClient, MagicMock, MagicMock]:
+        prod, uat = MagicMock(place="prod-place"), MagicMock(place="uat-place")
+        with patch("ardoq_sync.sync.multi_client.ArdoqClient", side_effect=[prod, uat]):
+            return ArdoqMultiClient(FakeFlags()), prod, uat
+
+    def test_the_one_environment_that_is_read_and_primary_says_what_it_holds(self) -> None:
+        multi, prod, uat = self.two_environments()
+        journal = MagicMock()
+        multi.settle_renames("ws-1", journal)
+        prod.settle_renames.assert_called_once_with("ws-1", journal)
+        # No other is renamed because a namesake came or went, so none is asked.
+        uat.settle_renames.assert_not_called()
+        self.assertEqual(multi.record_places(), ("prod-place",))
+        # Reading is no push.
+        self.assertEqual([s.attempted for s in multi.environment_statuses()], [False, False])
+
+    def test_the_environment_the_run_reads_must_say_what_it_holds(self) -> None:
+        multi, prod, _ = self.two_environments()
+        prod.settle_renames.side_effect = APIError("timeout")
+        with self.assertRaises(APIError):
+            multi.settle_renames("ws-1", MagicMock())
+
+    def test_the_primary_says_what_it_holds_before_the_one_the_run_reads(self) -> None:
+        multi, prod, uat = self.two_environments()
+        asked = MagicMock()
+        asked.attach_mock(prod.settle_renames, "primary")
+        asked.attach_mock(uat.settle_renames, "read")
+        with patch.object(multi, "_reader", return_value=3):
+            journal = MagicMock()
+            multi.settle_renames("ws-1", journal)
+            self.assertEqual(
+                asked.mock_calls, [call.primary("ws-1", journal), call.read("ws-1", journal)]
+            )
+            # The one the run reads first, as the record's own.
+            self.assertEqual(multi.record_places(), ("uat-place", "prod-place"))
+            prod.settle_renames.side_effect = APIError("timeout")
+            with self.assertRaises(APIError):
+                multi.settle_renames("ws-1", MagicMock())
+
+    def namesake_nodes(self) -> List[ResourceNode]:
+        apart = calm_node("a", "Payments (Retail)")
+        apart.extra_fields[LAST_PUSHED_NAME_FIELD] = "Payments"
+        cut = calm_node("b", "Card API")
+        cut.extra_fields[FORMER_NAME_FIELD] = "Card AP"
+        new = calm_node("c", "Payments (Wholesale)")
+        new.extra_fields[ARRIVED_FIELD] = True
+        return [apart, cut, new, calm_node("d", "Ledger")]
+
+    def test_a_secondary_is_handed_no_name_of_the_last_push_and_no_journal(self) -> None:
+        multi, prod, uat = self.two_environments()
+        prod.rename_calm_components.return_value = []
+        uat.rename_calm_components.return_value = []
+        nodes, journal = self.namesake_nodes(), MagicMock()
+        multi.rename_calm_components("ws-1", nodes, None, journal)
+        prod.rename_calm_components.assert_called_once_with("ws-1", nodes, None, journal)
+        ((workspace, handed), named) = uat.rename_calm_components.call_args
+        self.assertEqual((workspace, named), ("ws-1", {}))
+        self.assertEqual([node.name for node in handed], [node.name for node in nodes])
+        # The name an earlier release cut inside a word is renamed from as before.
+        ours = (FORMER_NAME_FIELD, LAST_PUSHED_NAME_FIELD, ARRIVED_FIELD)
+        self.assertEqual(
+            [{k: v for k, v in node.extra_fields.items() if k in ours} for node in handed],
+            [{}, {FORMER_NAME_FIELD: "Card AP"}, {}, {}],
+        )
+        self.assertEqual([len(node.extra_fields) for node in handed], [1, 2, 1, 1])
+        self.assertIs(handed[3], nodes[3])
+        # And the nodes of the run are as they were.
+        self.assertEqual(nodes[0].extra_fields[LAST_PUSHED_NAME_FIELD], "Payments")
+        self.assertIs(nodes[2].extra_fields[ARRIVED_FIELD], True)
+
+    def test_the_primary_is_renamed_before_the_environment_the_run_reads(self) -> None:
+        multi, prod, uat = self.two_environments()
+        done: List[str] = []
+        begun = MagicMock()
+
+        def step(name: str, answer: object) -> Any:
+            def taken(*_: object) -> object:
+                done.append(name)
+                return answer
+
+            return taken
+
+        begun.send.side_effect = step("read sent", [Rename("u1", "A", "B")])
+        uat.begin_name_renames.side_effect = step("read planned", begun)
+        prod.rename_calm_components.side_effect = step("primary", [])
+        uat.rename_elements_and_people.return_value = [Rename("u2", "C", "D")]
+        nodes, journal, held = self.namesake_nodes(), MagicMock(), [{"_id": "u1"}]
+        with patch.object(multi, "_reader", return_value=3):
+            made = multi.rename_calm_components("ws-1", nodes, held, journal)
+        self.assertEqual(done, ["read planned", "primary", "read sent"])
+        uat.begin_name_renames.assert_called_once_with("ws-1", nodes, held, journal)
+        # The components handed in are those of the one the run reads alone.
+        prod.rename_calm_components.assert_called_once_with("ws-1", nodes, None, journal)
+        uat.rename_elements_and_people.assert_called_once_with("ws-1", nodes, held)
+        uat.rename_calm_components.assert_not_called()
+        self.assertEqual([r.component_id for r in made], ["u2", "u1"])
+
+    def test_a_primary_that_fails_leaves_the_one_the_run_reads_unsent(self) -> None:
+        multi, prod, uat = self.two_environments()
+        prod.rename_calm_components.side_effect = APIError("timeout")
+        with patch.object(multi, "_reader", return_value=3), self.assertRaises(APIError):
+            multi.rename_calm_components("ws-1", self.namesake_nodes(), None, MagicMock())
+        uat.begin_name_renames.return_value.send.assert_not_called()
 
     def test_a_secondary_that_failed_calm_rename_is_skipped_by_tree_push(self) -> None:
         self.with_field(self.uat, "ws")

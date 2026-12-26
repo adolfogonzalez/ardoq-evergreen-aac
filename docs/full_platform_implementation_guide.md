@@ -2653,7 +2653,9 @@ are qualified, and long IDs keep a digest, before a batch is built:
 ```python
 # --- IN FILE: src/ardoq_sync/models.py :: qualify_duplicate_names ---
 # Why: Two nodes with one name would be written to a single component; the qualified name depends on the node's parent and ID, never on its position, so it is the same on every run.
-def qualify_duplicate_names(nodes: List[ResourceNode]) -> int:
+def qualify_duplicate_names(
+    nodes: List[ResourceNode], told_apart: Optional[Callable[[str, str], str]] = None
+) -> int:
     """Renames, in place, nodes of one tree that share a name; returns how many.
 
     Ardoq finds the component an upsert addresses by its name within the workspace,
@@ -2664,7 +2666,14 @@ def qualify_duplicate_names(nodes: List[ResourceNode]) -> int:
     node already has) also gets a digest of its ID, never its position, so the same
     tree always yields the same names. Nodes that repeat one ID are the same node
     and keep their name.
+
+    A name depends on what else the tree holds, so a namesake that comes or goes
+    changes it; the run then renames the component in place
+    (``sync/pushed_names.py``, ADR 0069). ``told_apart`` is ``with_digest``, or
+    the digest of an earlier release for the run that works out what that
+    release named the tree.
     """
+    digest = with_digest if told_apart is None else told_apart
     ids_by_name: Dict[str, Set[str]] = {}
     for node in nodes:
         ids_by_name.setdefault(node.name, set()).add(node.id)
@@ -2683,7 +2692,7 @@ def qualify_duplicate_names(nodes: List[ResourceNode]) -> int:
         for node in level:
             name = proposed[node.id]
             if clashes[name] > 1 or name in taken or len(name) > MAX_QUALIFIED_NAME_LENGTH:
-                name = with_digest(name, node.id)
+                name = digest(name, node.id)
             if name != node.name:
                 node.name = name
                 renamed += 1

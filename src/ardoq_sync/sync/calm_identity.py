@@ -81,6 +81,9 @@ class RenameTarget(Protocol):
     @property
     def host(self) -> str: ...
 
+    @property
+    def place(self) -> str: ...
+
     def fetch_components(self, workspace_id: str) -> List[Dict[str, Any]]: ...
 
     def fetch_workspace_fields(self, workspace_id: str) -> Optional[WorkspaceFields]: ...
@@ -573,6 +576,26 @@ def pending_renames(
         if (source, name) in in_place:
             pending.add(retired_id)
     return sorted(pending)
+
+
+def renames_planned(
+    target: RenameTarget,
+    workspace_id: str,
+    nodes: Sequence[ResourceNode],
+    owner_of: OwnerOf,
+    components: Sequence[Component],
+) -> List[Rename]:
+    """The renames ``rename_in_place`` would make of ``components``; nothing
+    is sent or said. None where it would make none, or could not plan: it is
+    ``rename_in_place`` that raises then."""
+    if not any(node_unique_id(node) for node in nodes):
+        return []
+    field_name = target.settings.attribute_registry.get(CALM_UNIQUE_ID_FIELD)
+    fields = target.fetch_workspace_fields(workspace_id) if field_name else None
+    if not field_name or fields is None:
+        return []
+    # A field no type of the workspace may carry plans nothing.
+    return list(plan_renames(nodes, components, fields, field_name, owner_of).renames)
 
 
 def rename_in_place(

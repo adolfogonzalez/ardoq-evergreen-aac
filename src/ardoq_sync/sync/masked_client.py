@@ -114,6 +114,7 @@ from ardoq_sync.setting_parsers import ReferenceType
 from ardoq_sync.sync.calm_identity import Rename, RenamePlan, holders_by_name, settle
 from ardoq_sync.sync.client import HELD_NAME, ArdoqClient, node_owner, owner_of, provenance_of
 from ardoq_sync.sync.cut_name_rename import (
+    RenameJournal,
     former_name,
     renamed_back,
     shown_former_names,
@@ -132,6 +133,7 @@ from ardoq_sync.sync.masked_forms import (
     looked_for,
     own_names,
     tree_mark,
+    with_tree_mark,
 )
 from ardoq_sync.sync.tree_references import TreeReferences
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
@@ -234,6 +236,9 @@ class MaskedEnvironmentClient:
         self._pushed: Dict[str, Dict[str, str]] = {}
         # By workspace, the former names the last rename there had no need of.
         self._needless: Dict[str, Set[str]] = {}
+        # By workspace, the mark of each former name a rename of this run had
+        # no need of: what a component of a node of the tree may still carry.
+        self._own_former_marks: Dict[str, Set[str]] = {}
         # Workspace -> what ``read_ahead`` read of it, for the one push that
         # follows.
         self._read_ahead: Dict[str, List[Component]] = {}
@@ -247,6 +252,10 @@ class MaskedEnvironmentClient:
     @property
     def host(self) -> str:
         return self._client.host
+
+    @property
+    def place(self) -> str:
+        return self._client.place
 
     def close(self) -> None:
         self._client.close()
@@ -321,6 +330,40 @@ class MaskedEnvironmentClient:
             )
         known.update(found)
         return known
+
+    def _held_by_other_names(
+        self,
+        workspace_id: str,
+        nodes: Sequence[ResourceNode],
+        within: NamesInText,
+        components: Sequence[Component],
+    ) -> None:
+        """Takes as sharing its pseudonym each kept name of ``nodes`` that would
+        be shown as a name a component holds for another name: one that
+        carries the mark of a name the tree does not have, as what a node that
+        left is held as until it ages out; never the mark of a former name of
+        a node that this environment shows as it shows the name now, which is
+        that node's own component. Pushed under that name, the node
+        would be written onto that component, and its own, which a rename in
+        place would give the name, could not take it. It is shown under the
+        longer name instead, as beside a namesake of its tree, until the
+        other is gone."""
+        carried: Dict[str, Set[str]] = {}
+        for component in components:
+            held, mark = component.get("name"), tree_mark(component.get("description"))
+            if isinstance(held, str) and mark:
+                carried.setdefault(held, set()).add(mark)
+        if not carried:
+            return
+        own = self._model_marks(nodes).keys() | self._own_former_marks.get(workspace_id, set())
+        known = self._colliding.setdefault(workspace_id, set())
+        for node in nodes:
+            kind = self._kind(node)
+            if kind not in KEPT or node.name in known:
+                continue
+            masked = self._forms.masked_name(kind, node.name, within)
+            if masked != node.name and not carried.get(masked, set[str]()) <= own:
+                known.add(node.name)
 
     def held_as_modelled(
         self, workspace_id: str, nodes: Sequence[ResourceNode]
@@ -440,6 +483,8 @@ class MaskedEnvironmentClient:
             self._left_names.keep(workspace_id, sources, by_source, lambda: self._room_texts(nodes))
         domains = estate_domains(names)
         within = NamesInText(names, domains)
+        if components is not None and self.masked:
+            self._held_by_other_names(workspace_id, nodes, within, components)
         self._collisions(workspace_id, nodes, within)
         # Text shows a kept name as it shows any text: an identifier in it by
         # its last four characters, not by the pseudonym that tells the
@@ -1192,11 +1237,20 @@ class MaskedEnvironmentClient:
             workspace_id, self.stored_names(names, workspace_id), source, lines
         )
 
+    def settle_renames(self, workspace_id: str, journal: RenameJournal) -> None:
+        """What this environment holds of the renames written down, as it
+        holds it: the marks of a rename are of the names it was sent."""
+        self._client.settle_renames(workspace_id, journal)
+
+    def record_places(self) -> Sequence[str]:
+        return self._client.record_places()
+
     def rename_calm_components(
         self,
         workspace_id: str,
         nodes: Sequence[ResourceNode],
         components: Optional[Sequence[Dict[str, Any]]] = None,
+        journal: Optional[RenameJournal] = None,
     ) -> List[Rename]:
         """The renames by key, for the nodes as this environment holds them,
         each returned under the names the model gives where it gives one; a name
@@ -1206,10 +1260,12 @@ class MaskedEnvironmentClient:
         del components
         held = self._client.fetch_components(workspace_id) if self.masked else None
         tree = self._tree(nodes, workspace_id, held)
-        shown, former = shown_former_names(
+        carried = {tree_mark(component.get("description")) for component in held or ()}
+        shown, former, renamed = shown_former_names(
             nodes,
             [self._shown(node, workspace_id, tree) for node in nodes],
             lambda node: self._shown(node, workspace_id, tree).name,
+            lambda old: self._forms.mark(old) in carried,
         )
         # A former name this environment shows as it shows the name now needs
         # no rename here: its component is under that name already.
@@ -1218,11 +1274,24 @@ class MaskedEnvironmentClient:
             for node, as_shown in zip(nodes, shown, strict=True)
             if (old := former_name(node)) is not None and former_name(as_shown) is None
         }
+        self._own_former_marks.setdefault(workspace_id, set()).update(
+            self._forms.mark(old) for old in self._needless[workspace_id]
+        )
         if held is not None:
             wanted = {self._forms.mark(old): masked for masked, old in former.items()}
-            held = under_former_names(held, wanted, {node.name for node in shown}, tree_mark)
+            held = under_former_names(held, wanted, renamed, tree_mark)
         renames = renamed_back(
-            self._client.rename_calm_components(workspace_id, shown, held), former
+            self._client.rename_calm_components(
+                workspace_id,
+                shown,
+                held,
+                journal,
+                # The mark goes with the name: it says whose the component is.
+                lambda component, node: with_tree_mark(
+                    component.get("description"), tree_mark(node.description)
+                ),
+            ),
+            former,
         )
         names = self._modelled.get(workspace_id)
         if names is None:

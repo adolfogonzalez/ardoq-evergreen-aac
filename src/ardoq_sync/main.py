@@ -676,7 +676,13 @@ def restore(
             # configured source pushes to resets them all, as before.
             sources = settings.sources_in_workspace(workspace_id, selected.priority)
             if sources:
-                store.reset_sources(sources, forget_alert_window="Entrio" in sources)
+                # The record of what a push named is kept by the configured
+                # ID, whichever of its IDs the workspace was restored by.
+                store.reset_sources(
+                    sources,
+                    forget_alert_window="Entrio" in sources,
+                    workspace_ids=settings.workspace_known_as(workspace_id, selected.priority),
+                )
                 logger.info(
                     "Sync state reset for %s: their next run pushes everything again.",
                     ", ".join(sorted(sources)),

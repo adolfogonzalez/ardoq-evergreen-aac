@@ -121,6 +121,7 @@ class TestOneTreesPush(unittest.TestCase):
                 "fold": False,
                 "rewritten": (),
                 "former_names": None,
+                "names_as_read": None,
             },
         )
         self.assertIs(push.nodes, nodes)

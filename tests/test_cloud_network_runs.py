@@ -49,7 +49,7 @@ from ardoq_sync.models import ResourceNode, is_found_gone
 from ardoq_sync.store.state_file import redact_state
 from ardoq_sync.sync.aligner import ORPHAN_STATE_KEY, ModelAligner
 from ardoq_sync.sync.client import ArdoqClient
-from ardoq_sync.sync.manager_tree_gaps import TREE_COPY_STATE_KEY
+from ardoq_sync.sync.manager_tree_gaps import TREE_COPY_STATE_KEY, TreeGaps, copies_taken_away
 from ardoq_sync.sync.mapper import ArdoqModelMapper
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.sync.tree_references import (
@@ -1360,7 +1360,12 @@ class SavedDigestTest(ConfigSandbox):
         self.failing: Set[int] = set()
 
     def run_sync(
-        self, tree: List[ResourceNode], push: Any = None, roots: bool = True, tripped: bool = False
+        self,
+        tree: List[ResourceNode],
+        push: Any = None,
+        roots: bool = True,
+        tripped: bool = False,
+        load: Any = None,
     ) -> List[Any]:
         """One run; what each save of the state held of the copies, in order.
         ``roots``, the stub says per root what it read."""
@@ -1369,7 +1374,7 @@ class SavedDigestTest(ConfigSandbox):
             stub._report = replace(stub._report, unread_resource_types_by_root={"r": frozenset()})
         manager = bare_manager([stub], FakeFlags(**{FF_FEATURE_MODEL_ALIGNER: False}))
         store = doubled(manager.state.store).other
-        store.load_state.side_effect = lambda: copy.deepcopy(self.disk)
+        store.load_state.side_effect = load or (lambda: copy.deepcopy(self.disk))
         self.saves = []
 
         def save(state: Mapping[str, Any]) -> None:
@@ -1388,7 +1393,9 @@ class SavedDigestTest(ConfigSandbox):
             manager.run()
         return self.saves
 
-    def enrich(self, tree: Union[List[ResourceNode], Exception], tripped: bool = False) -> None:
+    def enrich(
+        self, tree: Union[List[ResourceNode], Exception], tripped: bool = False, load: Any = None
+    ) -> None:
         """One enrichment of the trees, with the stub saying per root what it read."""
         stub = TreeStub(tree)
         stub._report = replace(stub._report, unread_resource_types_by_root={"r": frozenset()})
@@ -1396,7 +1403,7 @@ class SavedDigestTest(ConfigSandbox):
         manager.state.intel_enricher = MagicMock(providers=["GTI"])
         as_mock(manager.state.intel_enricher.enrich).return_value = ([], MagicMock(errors=[]))
         store = doubled(manager.state.store).other
-        store.load_state.side_effect = lambda: copy.deepcopy(self.disk)
+        store.load_state.side_effect = load or (lambda: copy.deepcopy(self.disk))
 
         def save(state: Mapping[str, Any]) -> None:
             self.disk = json.loads(json.dumps(redact_state(state), default=str))
@@ -1491,6 +1498,153 @@ class SavedDigestTest(ConfigSandbox):
         with self.assertLogs(level=logging.WARNING):
             self.enrich(self.tree("a"), tripped=True)
         self.assertEqual(self.disk[TREE_COPY_STATE_KEY], self.held(False, "a", "b"))
+
+    def test_a_run_and_an_enrichment_read_what_the_last_push_named_and_save_it(self) -> None:
+        # Beside the copies: the aligner, off here, would have read and written it.
+        named = {self.KEY: {"seen": "0a" * 6, "names": {"a": "a (Root)"}}}
+        self.disk = {"pushed_names": copy.deepcopy(named)}
+        self.run_sync(self.tree("a"))
+        self.assertEqual(self.disk["pushed_names"], named)
+        self.enrich(self.tree("a"))
+        self.assertEqual(self.disk["pushed_names"], named)
+
+    def test_a_record_a_restore_took_away_while_the_run_was_going_is_not_written_back(
+        self,
+    ) -> None:
+        named = {self.KEY: {"seen": "0a" * 6, "names": {"a": "a (Root)"}}}
+        self.disk = {"pushed_names": copy.deepcopy(named)}
+
+        def restore(*_args: Any, **_kwargs: Any) -> None:
+            # A restore of the workspace resets its sources while the tree is pushed.
+            self.disk = {key: value for key, value in self.disk.items() if key != "pushed_names"}
+
+        with self.assertLogs(level=logging.WARNING) as logs:
+            self.run_sync(self.tree("a"), push=restore)
+        self.assertNotIn("pushed_names", self.disk)
+        self.assertIn("a restore took away are not written back", "\n".join(logs.output))
+        # One that is still there is saved as ever.
+        self.disk = {"pushed_names": copy.deepcopy(named)}
+        self.run_sync(self.tree("a"))
+        self.assertEqual(self.disk["pushed_names"], named)
+
+    def test_a_copy_record_a_restore_took_away_during_the_push_is_not_written_back(self) -> None:
+        """A restore of the workspace resets its sources: no push is known to
+        have left its copy, and the next run spares everything. A run that
+        was going must not say at its end that its own copy is what Ardoq
+        holds."""
+        self.run_sync(self.tree("a"))
+        self.assertEqual(self.disk[TREE_COPY_STATE_KEY], self.held(True, "a"))
+
+        def restore(*_args: Any, **_kwargs: Any) -> None:
+            self.disk = {k: v for k, v in self.disk.items() if k != TREE_COPY_STATE_KEY}
+
+        with self.assertLogs(level=logging.WARNING) as logs:
+            self.run_sync(self.tree("a", "b"), push=restore)
+        self.assertNotIn(TREE_COPY_STATE_KEY, self.disk)
+        self.assertIn(
+            "1 record(s) of a tree's Bronze copy that a restore took away are not written back, "
+            "and the next run spares what that tree lacks",
+            "\n".join(logs.output),
+        )
+        # The run after starts from no record, and trusts its own push.
+        self.run_sync(self.tree("a", "b"))
+        self.assertEqual(self.disk[TREE_COPY_STATE_KEY], self.held(True, "a", "b"))
+
+    def test_a_copy_record_a_restore_took_away_before_the_push_is_not_written_ahead(self) -> None:
+        self.run_sync(self.tree("a"))
+        loads = 0
+        whole = self.disk
+
+        def load() -> Dict[str, Any]:
+            # The run reads its state; the restore comes right after.
+            nonlocal loads
+            loads += 1
+            if loads == 2:
+                self.disk = {k: v for k, v in self.disk.items() if k != TREE_COPY_STATE_KEY}
+            return copy.deepcopy(whole if loads == 1 else self.disk)
+
+        with self.assertLogs(level=logging.WARNING):
+            saves = self.run_sync(self.tree("a", "b"), load=load)
+        # Neither ahead of the push nor at the end.
+        self.assertEqual(saves, [None])
+        self.assertNotIn(TREE_COPY_STATE_KEY, self.disk)
+        self.assertEqual(self.pushed.call_count, 1)
+
+    def test_a_copy_record_the_run_itself_wrote_first_is_not_written_back_either(self) -> None:
+        # No record when the run began: it wrote one ahead, and the restore
+        # came during the push.
+        def restore(*_args: Any, **_kwargs: Any) -> None:
+            self.assertIn(TREE_COPY_STATE_KEY, self.disk)
+            self.disk = {k: v for k, v in self.disk.items() if k != TREE_COPY_STATE_KEY}
+
+        with self.assertLogs(level=logging.WARNING):
+            self.run_sync(self.tree("a"), push=restore)
+        self.assertNotIn(TREE_COPY_STATE_KEY, self.disk)
+
+    def test_an_enrichment_going_during_a_restore_writes_no_copy_record_back(self) -> None:
+        self.run_sync(self.tree("a"))
+        self.assertIn(TREE_COPY_STATE_KEY, self.disk)
+
+        loads = 0
+        whole = self.disk
+
+        def load() -> Dict[str, Any]:
+            # The enrichment reads its state; the restore comes right after.
+            nonlocal loads
+            loads += 1
+            if loads == 2:
+                self.disk = {k: v for k, v in self.disk.items() if k != TREE_COPY_STATE_KEY}
+            return copy.deepcopy(whole if loads == 1 else self.disk)
+
+        with self.assertLogs(level=logging.WARNING):
+            self.enrich(self.tree("a", "b"), load=load)
+        self.assertNotIn(TREE_COPY_STATE_KEY, self.disk)
+
+    def test_a_record_taken_away_does_not_hold_the_tree_back(self) -> None:
+        manager = bare_manager([TreeStub(self.tree("a"))], FakeFlags())
+        store = doubled(manager.state.store).other
+        store.load_state.side_effect = lambda: {"other": 1}
+        manager.state.tree_copies_known = {"ws|Stub"}
+        gaps = TreeGaps(manager.state)
+        with self.assertNoLogs(level=logging.ERROR):
+            saved = gaps._save_ahead("Stub", "ws|Stub", None)  # pyright: ignore[reportPrivateUsage]
+        self.assertIs(saved, True)
+        store.save_state.assert_not_called()
+
+    def test_only_a_record_the_run_knew_and_the_state_lost_is_taken_for_restored(self) -> None:
+        held: Dict[str, Any] = {"copy": "0a", "trusted": True, "gone": {}, "deleted": {}}
+        copies: Dict[str, Any] = {"ws|A": held, "ws|B": held, "ws|New": held}
+        on_disk: Dict[str, Any] = {TREE_COPY_STATE_KEY: {"ws|B": held}}
+        self.assertEqual(copies_taken_away(copies, {"ws|A", "ws|B"}, on_disk), ["ws|A"])
+        self.assertEqual(copies_taken_away(copies, {"ws|A", "ws|B"}, {}), ["ws|A", "ws|B"])
+        self.assertEqual(copies_taken_away(copies, {"ws|A"}, {TREE_COPY_STATE_KEY: 7}), ["ws|A"])
+        # In one order from run to run, however the state holds them.
+        turned: Dict[str, Any] = {"ws|B": held, "ws|A": held}
+        self.assertEqual(copies_taken_away(turned, {"ws|A", "ws|B"}, {}), ["ws|A", "ws|B"])
+        # The other trees' records are saved as ever.
+        manager = bare_manager([TreeStub(self.tree("a"))], FakeFlags())
+        manager.state.tree_copies_known = {"ws|A", "ws|B"}
+        state: Dict[str, Any] = {TREE_COPY_STATE_KEY: dict(copies), "other": 1}
+        with self.assertLogs(level=logging.WARNING):
+            manager._drop_copies_taken_away(state, on_disk)  # pyright: ignore[reportPrivateUsage]
+        self.assertEqual(state, {TREE_COPY_STATE_KEY: {"ws|B": held, "ws|New": held}, "other": 1})
+        as_mock(manager.state.audit.log).assert_called_once_with(
+            "state.tree_copies.dropped", run_id=manager.state.run_id, count=1
+        )
+        state = {TREE_COPY_STATE_KEY: {"ws|A": held}}
+        with self.assertLogs(level=logging.WARNING):
+            manager._drop_copies_taken_away(state, on_disk)  # pyright: ignore[reportPrivateUsage]
+        self.assertEqual(state, {})
+        untouched: List[Dict[str, Any]] = [
+            {},
+            {TREE_COPY_STATE_KEY: 7},
+            {TREE_COPY_STATE_KEY: {"ws|B": held}},
+        ]
+        for nothing in untouched:
+            with self.assertNoLogs(level=logging.WARNING):
+                manager._drop_copies_taken_away(  # pyright: ignore[reportPrivateUsage]
+                    nothing, on_disk
+                )
 
     def test_a_source_that_says_nothing_per_root_keeps_no_record(self) -> None:
         # One save a run, with no record, and a held-back tree that goes

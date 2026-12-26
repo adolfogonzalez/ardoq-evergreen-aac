@@ -565,19 +565,20 @@ def audits(logs: Any, event: str) -> List[Dict[str, Any]]:
 
 
 def name_updates(request: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """The updates of ``request`` that set a component's name and nothing else."""
+    """The updates of ``request`` that set a component's name and nothing else,
+    but, in a masked environment, the description that carries its mark."""
     components: Dict[str, Any] = request.get("components") or {}
     updates: List[Dict[str, Any]] = components.get("update") or []
     found: List[Dict[str, Any]] = []
     for entry in updates:
         body: Dict[str, Any] = entry.get("body") or {}
-        if set(body) == {"name"}:
+        if "name" in body and set(body) <= {"name", "description"}:
             found.append(entry)
     return found
 
 
 def renames_sent(server: FakeArdoq) -> List[Dict[str, Any]]:
-    """Every update of a component that sets its name and nothing else."""
+    """Every update of a component that sets its name (``name_updates``)."""
     return [entry for request in server.batch_requests for entry in name_updates(request)]
 
 

@@ -59,6 +59,7 @@ from ardoq_sync.sync.manager import SyncManager
 from ardoq_sync.sync.masked_client import BATCH_ID_PREFIX, MaskedEnvironmentClient
 from ardoq_sync.sync.masked_forms import TREE_MARK_LABEL
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
+from ardoq_sync.sync.pushed_names import PUSHED_NAMES_STATE_KEY
 from ardoq_sync.sync.tree_references import TreeReferences
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError
 from ardoq_sync.utils.flag_keys import (
@@ -1116,6 +1117,11 @@ def fleet(hosts: int = 8) -> List[ResourceNode]:
 DEPARTED_STATE_KEY = "masking_departed_names"
 
 
+class Stopped(BaseException):
+    """A run stopped where it stood: nothing after it is done, as when its
+    process is killed."""
+
+
 class Deployment(ThreeEnvironments):
     """A deployment of the environments a test names, aligned as a run aligns.
     The record of the names that left a masked tree is kept from run to run
@@ -1126,6 +1132,13 @@ class Deployment(ThreeEnvironments):
     def setUp(self) -> None:
         super().setUp()
         self.departed: object = None
+        # How often a record of the names of a push was written ahead of a
+        # run's end, the write before or after which the run is stopped, and
+        # whether such a write fails.
+        self.written_ahead = 0
+        self.stop_before_ahead = 0
+        self.stop_after_ahead = 0
+        self.ahead_fails = False
 
     def deploy(self, *priorities: int) -> None:
         for priority in priorities:
@@ -1174,10 +1187,39 @@ class Deployment(ThreeEnvironments):
         multi.read_departed_names(kept.get(DEPARTED_STATE_KEY, self.departed), today, save)
         # As the run keeps it: whether the source's last tree hid its names.
         names_hidden: Dict[str, bool] = kept.setdefault(NAMES_HIDDEN_STATE_KEY, {})
-        self.aligner = ModelAligner(multi, names_hidden)
-        updated = self.aligner.align_workspace(
-            WS, nodes, source=source, marks=marks, now=self.NOW + timedelta(days=days), **unread
-        )
+        # And what the last push named each node, for the runs that share a state.
+        # The saved state holds it; the run works on what it read of it.
+        disk: Dict[str, Any] = kept.setdefault(PUSHED_NAMES_STATE_KEY, {})
+        pushed: Dict[str, Any] = json.loads(json.dumps(disk))
+
+        def ahead(key: str, record: Optional[Dict[str, Any]]) -> bool:
+            # As the store does, before the run ends.
+            if self.ahead_fails:
+                return False
+            if self.stop_before_ahead == self.written_ahead + 1:
+                raise Stopped
+            if record is None:
+                kept[PUSHED_NAMES_STATE_KEY].pop(key, None)
+            else:
+                kept[PUSHED_NAMES_STATE_KEY][key] = json.loads(json.dumps(record))
+            self.written_ahead += 1
+            if self.stop_after_ahead == self.written_ahead:
+                raise Stopped
+            return True
+
+        self.aligner = ModelAligner(multi, names_hidden, pushed, ahead)
+        try:
+            updated = self.aligner.align_workspace(
+                WS, nodes, source=source, marks=marks, now=self.NOW + timedelta(days=days), **unread
+            )
+        except Stopped:
+            # The run's end never came: the saved state is what was written ahead.
+            raise
+        except BaseException:
+            kept[PUSHED_NAMES_STATE_KEY] = json.loads(json.dumps(pushed))
+            raise
+        # As the store does: what is written is what the next run reads.
+        kept[PUSHED_NAMES_STATE_KEY] = json.loads(json.dumps(pushed))
         if self.aligner.last_names_hidden is not None:
             names_hidden[f"{WS}|{source}"] = self.aligner.last_names_hidden
         kept[MASKING_STATE_KEY] = multi.settled_masking_states(full_run)

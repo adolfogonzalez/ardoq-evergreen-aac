@@ -573,6 +573,13 @@ class EngineSettings:
                     found.add(source)
         return found
 
+    def workspace_known_as(self, workspace_id: str, priority: Optional[int] = None) -> Set[str]:
+        """Every ID ``workspace_id`` goes by: itself, and each configured ID
+        that environment ``priority`` knows by it. What the sync state keeps
+        by workspace, it keeps by the configured one."""
+        routes = self.workspace_routes(priority) if priority is not None else {}
+        return {workspace_id, *(at for at, known in routes.items() if known == workspace_id)}
+
 
 SETTING_NAMES: FrozenSet[str] = frozenset(
     spec.name.upper() for spec in fields(EngineSettings) if spec.name != "secrets"

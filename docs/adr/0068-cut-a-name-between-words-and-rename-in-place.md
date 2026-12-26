@@ -213,6 +213,12 @@ from the table definitions and was not run against a warehouse.
 The digest of a duplicate name (`with_digest` of `src/ardoq_sync/models.py`)
 is a separate decision. Jira names and a ROSA cluster's name are not cut.
 
+**Note of 2026-12-22.** The digest of a duplicate name is decided in ADR
+0069: it is cut between two words, and a component under the old form is
+renamed in place. The name of a messaging entity that a reader builds with a
+digest (`src/ardoq_sync/messaging/azure_reader.py`) is a name as read; it
+keeps its cut and changes with the messaging names in the table above.
+
 ## Alternatives considered
 
 - **Push under the new name and let the old component age out.** It loses

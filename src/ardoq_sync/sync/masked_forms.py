@@ -74,6 +74,18 @@ def tree_mark(description: object) -> Optional[str]:
     return str(found[-1]) if found else None
 
 
+def with_tree_mark(description: object, mark: Optional[str]) -> Optional[str]:
+    """``description`` with the mark it carries replaced by ``mark``, and
+    nothing else of it changed; None where it carries none, or that one
+    already, or there is no mark to give it."""
+    if not isinstance(description, str) or mark is None:
+        return None
+    found = list(TREE_MARK.finditer(description))
+    if not found or found[-1].group(1) == mark:
+        return None
+    return f"{description[: found[-1].start(1)]}{mark}{description[found[-1].end(1) :]}"
+
+
 def by_mark(components: Sequence[Component]) -> Dict[str, List[Component]]:
     marked: Dict[str, List[Component]] = {}
     for component in components:

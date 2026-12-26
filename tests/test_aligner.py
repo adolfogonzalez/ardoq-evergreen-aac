@@ -1501,6 +1501,8 @@ class TestTheDestinationIsAskedThroughItsProtocol(ConfigSandbox):
         "push_model_tree",
         "delete_owned_components",
         "rename_calm_components",
+        "settle_renames",
+        "record_places",
         "held_as_modelled",
         "stored_forms",
         "mark_unread_components",

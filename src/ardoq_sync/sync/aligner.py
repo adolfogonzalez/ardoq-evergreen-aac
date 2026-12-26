@@ -22,7 +22,6 @@ from ardoq_sync.sync.client import (
 from ardoq_sync.sync.cut_name_rename import (
     carries_former_names,
     former_name,
-    former_pushed_names,
     kept_former_names,
     with_former_names,
     with_stated_former_names,
@@ -35,6 +34,8 @@ from ardoq_sync.sync.identity_rename import (
     unconfirmed,
 )
 from ardoq_sync.sync.lifecycle import GC_SAFETY_THRESHOLD_PERCENT
+from ardoq_sync.sync.pushed_name_steps import PushedNameSteps
+from ardoq_sync.sync.pushed_names import PushedNames, WriteAhead
 from ardoq_sync.sync.unread_kinds import folded_kinds, kind_among, not_read_line
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.identity_names import description_key
@@ -105,15 +106,29 @@ class ModelAligner:
     ``names_hidden`` says, by ``<workspace>|<source>``, whether each source's
     last tree hid its names; ``last_names_hidden`` says it of the latest tree,
     and is None after a call that pushed none, for the caller to keep.
+
+    ``pushed_names`` is the state's record, by ``<workspace>|<source>``, of
+    what the last push named each node (``pushed_names.PushedNames``). The
+    aligner reads it and writes what it pushed into it; without it no
+    component is renamed because a namesake came or went. ``save_names_ahead``
+    writes one tree's record where the next run reads it, before the run
+    ends: the renames about to be made, and those made.
     """
 
     def __init__(
-        self, ardoq: ArdoqTarget, names_hidden: Optional[Mapping[str, bool]] = None
+        self,
+        ardoq: ArdoqTarget,
+        names_hidden: Optional[Mapping[str, bool]] = None,
+        pushed_names: Optional[Dict[str, Any]] = None,
+        save_names_ahead: Optional[WriteAhead] = None,
     ) -> None:
         self._log = logging.getLogger(f"{__name__}.ModelAligner")
         self._audit = AuditLogger("ModelAligner")
         self.ardoq = ardoq
         self._names_hidden: Mapping[str, bool] = names_hidden if names_hidden is not None else {}
+        # The state's record of what the last push named each source's nodes.
+        self._pushed_names = pushed_names
+        self._save_names_ahead = save_names_ahead
         self.last_names_hidden: Optional[bool] = None
         self.last_withheld: List[str] = []
         self.last_spared: List[str] = []
@@ -147,6 +162,7 @@ class ModelAligner:
         case_insensitive_types: bool = False,
         rewritten: Collection[str] = (),
         former_names: Optional[Mapping[str, str]] = None,
+        names_as_read: Optional[Mapping[str, str]] = None,
     ) -> Optional[OrphanMarks]:
         """Pushes the tree and returns the updated marks; ``marks`` itself is not
         changed. Without marks, or when nothing can safely change, the marks given
@@ -205,7 +221,10 @@ class ModelAligner:
         ``former_names`` gives, by node ID, the name an earlier release gave a
         node by cutting inside a word (``cut_name_rename``): its component is
         renamed in place to the node's name where that can be done, and is
-        otherwise left as it is for the run, neither marked nor counted.
+        otherwise left as it is for the run, neither marked nor counted. So is
+        the component of a node whose name changed because a namesake came or
+        went (``pushed_names``); ``names_as_read`` gives, by node ID, the name
+        its source gave a node the connector itself told apart from one.
         """
         self.last_withheld = []
         self.last_spared = []
@@ -231,9 +250,26 @@ class ModelAligner:
                 case_insensitive_types,
                 rewritten,
             )
-        # Under the names an earlier release cut inside a word, qualified as then.
-        before = former_pushed_names(target_nodes, former_names or {})
+        steps = PushedNameSteps(
+            self._log,
+            self._audit,
+            self._pushed_names,
+            self._save_names_ahead,
+            workspace_id,
+            source,
+            target_nodes,
+            names_as_read,
+            former_names,
+            tuple(self.ardoq.record_places()),
+        )
+        names = steps.names
+        if not steps.settle(self.ardoq):
+            return marks
+        never_pushed = names.never_pushed
         qualify_duplicate_names(target_nodes)
+        # The name the last push gave each node, or an earlier release that cut
+        # inside a word.
+        before = names.before(target_nodes)
 
         self._log.info(
             "Aligning workspace '%s' with %d target nodes.", workspace_id, len(target_nodes)
@@ -270,15 +306,33 @@ class ModelAligner:
         own = {*([source] if source else []), *also_owned}
         hidden = bool(hides_names(target_nodes))
         self.last_names_hidden = hidden
+        # A read that lacks a part of the source says nothing of the names it
+        # lacks, and the record keeps them; never those of a tree that hides
+        # its names, which may be people's.
+        whole = hidden or not (held_back or unread_types or every_type_unread)
         self._avoid_foreign_names(workspace_id, target_nodes, existing, own, hidden)
-        renaming = with_former_names(target_nodes, before)
-        renames = self._rename_calm_components(workspace_id, renaming, existing)
+        renaming = steps.with_former_names(target_nodes, before)
+        renames = self._rename_calm_components(workspace_id, renaming, existing, names)
         if renames is None:
+            steps.rename_failed()
             return marks
+        steps.renamed(renames, renaming)
+        kept_earlier = steps.keep_earlier_names(target_nodes, renaming)
+        if kept_earlier:
+            try:
+                # Read again under the names now pushed: a masked environment
+                # serves a component under the name its node has in the tree.
+                existing = self._held(workspace_id, target_nodes)
+            except APIError as e:
+                self._log.error(
+                    "ModelAligner: cannot fetch existing components: %s", sanitize_for_log(e)
+                )
+                return marks
         # A component under a name cut inside a word that was not renamed is left
         # as it is for the run.
         held_now = {str(c["name"]) for c in existing if isinstance(c.get("name"), str)}
-        kept_cut = kept_former_names(renaming, renames, held_now)
+        # One a node is pushed under once more is found, not spared.
+        kept_cut = kept_former_names(renaming, renames, held_now) - kept_earlier
         # The components read before the renames, under the names they now have.
         existing = renamed_components(existing, renames)
         # A node still under no component may be held under its former name as
@@ -320,6 +374,10 @@ class ModelAligner:
         renamed_away = {rename.old_name for rename in renames if not rename.personal} - {
             rename.new_name for rename in renames
         }
+        # Where a run that did not end renamed a node, an environment pushed
+        # by name holds it under the name it was renamed from, which that run
+        # did not mark, and never held it under the one it was renamed to.
+        renamed_away = (renamed_away - never_pushed) | names.renamed_from
         try:
             self.ardoq.push_model_tree(target_nodes, workspace_id)
         except APIError as e:
@@ -333,6 +391,7 @@ class ModelAligner:
             return marked_away(marks, renamed_away, target_names, now)
 
         self.last_push_succeeded = True
+        steps.pushed(target_nodes, whole)
         self._log.info(
             "Workspace '%s' alignment complete - %d components reconciled.",
             workspace_id,
@@ -828,7 +887,11 @@ class ModelAligner:
         )
 
     def _rename_calm_components(
-        self, workspace_id: str, nodes: List[ResourceNode], existing: List[Dict[str, Any]]
+        self,
+        workspace_id: str,
+        nodes: List[ResourceNode],
+        existing: List[Dict[str, Any]],
+        journal: Optional[PushedNames] = None,
     ) -> Optional[List[Rename]]:
         """Renames in place the components of renamed CALM elements, before the
         upsert would make new ones (calm_identity.py), and returns the primary
@@ -842,7 +905,7 @@ class ModelAligner:
         ):
             return []
         try:
-            return list(self.ardoq.rename_calm_components(workspace_id, nodes, existing))
+            return list(self.ardoq.rename_calm_components(workspace_id, nodes, existing, journal))
         except APIError as e:
             self._log.error(
                 "Workspace '%s': renaming CALM components failed; the tree is not pushed "

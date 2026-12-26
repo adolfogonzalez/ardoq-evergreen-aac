@@ -830,7 +830,13 @@ operations.
   that share a name are renamed before the push to `<name> (<parent's name>)`,
   with `[<8 hex digits>]` of a digest of the node ID added when that is still
   not unique; the names depend only on the tree, so they are the same on every
-  run. The batch ID is the node ID. An ID longer than 128 characters, or one
+  run. When a namesake comes or goes the tree names a node otherwise, and the
+  run renames its component in place by its `_id`, in the environment it
+  reads and in the primary, from the record of what the last push named each
+  node (`pushed_names` in sync state, ADR 0069). Every other environment is
+  pushed by name: the node makes a new component there and the old one ages
+  out. A resource its source renamed is a new component, as before. A name too long
+  for its digest ends between two words. The batch ID is the node ID. An ID longer than 128 characters, or one
   with a space, is sent as its first 115 characters and 12 hex digits of its
   SHA-256, so IDs that differ only at the end stay distinct.
 - **References:**

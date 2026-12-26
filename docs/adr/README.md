@@ -74,6 +74,7 @@ decision supersedes an earlier one rather than editing it.
 | [0066](0066-simplify-without-changing-behaviour.md) | Simplify the pipeline's wiring without changing what it does, read a number in outside text as ASCII digits only, and name the design patterns in use | Accepted |
 | [0067](0067-cut-a-fields-text-between-words.md) | Cut a field's text between words, so that no part of a value masking replaces whole is written | Accepted |
 | [0068](0068-cut-a-name-between-words-and-rename-in-place.md) | Cut a name between words and rename the component in place, one source at a time, ServiceNow first | Accepted |
+| [0069](0069-rename-in-place-when-a-namesake-comes-or-goes.md) | Rename a component in place when a node of the same name comes or goes, from a record of what the last push named each node, and cut the digest that tells two apart between words | Accepted |
 
 New records copy the structure of 0001 and take the next number. A correction
 that does not change a decision is added as a dated note at the end of the

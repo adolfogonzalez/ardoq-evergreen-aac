@@ -96,6 +96,11 @@ class ReadReport:
     former_names: by node ID, the name an earlier release gave a node of the
     latest tree where it differs from the one it gives it now, so the
     component is renamed in place (sync/cut_name_rename.py).
+
+    names_as_read: by node ID, the name the source gave a node of the latest
+    tree that the connector itself told apart from a namesake, so the run
+    knows the node kept its name when a namesake comes or goes
+    (sync/pushed_names.py). None for a connector that leaves that to the run.
     """
 
     unread_resource_types: FrozenSet[str] = frozenset()
@@ -109,6 +114,7 @@ class ReadReport:
     owned_reference_types: Tuple[ReferenceType, ...] = ()
     carried_facets: Tuple["CarriedFacet", ...] = ()
     former_names: Mapping[str, str] = field(default_factory=_no_texts)
+    names_as_read: Mapping[str, str] = field(default_factory=_no_texts)
 
 
 class StatedFields(TypedDict, total=False):
@@ -125,6 +131,7 @@ class StatedFields(TypedDict, total=False):
     owned_reference_types: Tuple[ReferenceType, ...]
     carried_facets: Tuple["CarriedFacet", ...]
     former_names: Mapping[str, str]
+    names_as_read: Mapping[str, str]
 
 
 @runtime_checkable

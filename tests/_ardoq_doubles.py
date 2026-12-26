@@ -17,6 +17,7 @@ from unittest.mock import MagicMock
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.sync.calm_identity import Rename
 from ardoq_sync.sync.client import ArdoqTarget
+from ardoq_sync.sync.cut_name_rename import RenameJournal
 
 
 class OneEnvironment:
@@ -37,7 +38,12 @@ class OneEnvironment:
             workspace_id: str,
             nodes: Sequence[ResourceNode],
             components: Optional[Sequence[Dict[str, Any]]] = None,
+            journal: Optional[RenameJournal] = None,
         ) -> List[Rename]: ...
+
+        def settle_renames(self, workspace_id: str, journal: RenameJournal) -> None: ...
+
+        def record_places(self) -> Sequence[str]: ...
 
         def mark_unread_components(
             self, workspace_id: str, names: Sequence[str], source: str, lines: Mapping[str, str]

@@ -188,7 +188,7 @@ class TestAResetReducesTheCataloguesBeforeItSavesTheState(StoreCase):
             [
                 call.forget_source("AWS", None),
                 call.forget_source("GCP", {"g": 1}),
-                call.forget_sources(held, ["GCP", "AWS"], True),
+                call.forget_sources(held, ["GCP", "AWS"], True, None),
             ],
         )
 
@@ -199,7 +199,7 @@ class TestAResetReducesTheCataloguesBeforeItSavesTheState(StoreCase):
         seen = self.watched()
         self.store.reset_sources(["AWS"])
         self.assertEqual(seen.mock_calls[0], call.forget_source("AWS", None))
-        self.assertEqual(seen.mock_calls[1].args[1:], (["AWS"], False))
+        self.assertEqual(seen.mock_calls[1].args[1:], (["AWS"], False, None))
 
     def test_a_catalogue_that_cannot_be_reduced_leaves_the_state_as_it_was(self) -> None:
         self.store.save_state({"pending_buffers": {"AWS": [1]}})

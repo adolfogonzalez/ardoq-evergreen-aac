@@ -60,7 +60,8 @@ class TreePush:
     case. ``rewritten`` names the owners whose components the run itself wrote
     into the tree, which holds all there is of them. ``former_names`` gives, by
     node ID, the name an earlier release cut inside a word
-    (``cut_name_rename``)."""
+    (``cut_name_rename``), and ``names_as_read`` the name its source gave a
+    node the connector itself told apart from a namesake (``pushed_names``)."""
 
     now: datetime
     workspace_id: str
@@ -75,6 +76,7 @@ class TreePush:
     fold: bool = False
     rewritten: Sequence[str] = ()
     former_names: Optional[Mapping[str, str]] = None
+    names_as_read: Optional[Mapping[str, str]] = None
 
 
 def align_tree(state: SyncRunState, aligner: ModelAligner, push: TreePush) -> bool:
@@ -91,7 +93,25 @@ def align_tree(state: SyncRunState, aligner: ModelAligner, push: TreePush) -> bo
     if state.orphan_marks is not None and orphan_deletion_on(state.flags):
         stored = state.orphan_marks.get(key)
         marks = dict(stored) if is_json_object(stored) else {}
-    if former_names:
+    if push.names_as_read:
+        updated = aligner.align_workspace(
+            workspace_id,
+            nodes,
+            source,
+            marks,
+            now,
+            also_owned,
+            replaced,
+            unread_types,
+            unread_lines,
+            listed_whole,
+            every_type_unread=every_type,
+            case_insensitive_types=fold,
+            rewritten=rewritten,
+            former_names=former_names,
+            names_as_read=push.names_as_read,
+        )
+    elif former_names:
         updated = aligner.align_workspace(
             workspace_id,
             nodes,

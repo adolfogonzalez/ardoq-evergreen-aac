@@ -47,7 +47,11 @@ from ardoq_sync.setting_parsers import ReferenceType
 from ardoq_sync.sync.calm_identity import Rename
 from ardoq_sync.sync.catalog_ops import delete_operations
 from ardoq_sync.sync.client import ArdoqClient, owner_of
-from ardoq_sync.sync.cut_name_rename import marked_where_not_renamed
+from ardoq_sync.sync.cut_name_rename import (
+    RenameJournal,
+    marked_where_not_renamed,
+    without_namesake_names,
+)
 from ardoq_sync.sync.link_sets import CrossWorkspaceLink, LinkReconciliation, LinkTarget
 from ardoq_sync.sync.masked_client import MaskedEnvironmentClient
 from ardoq_sync.sync.run_switches import clear_unsourced_on
@@ -1010,11 +1014,14 @@ class ArdoqMultiClient:
         workspace_id: str,
         nodes: Sequence[ResourceNode],
         components: Optional[Sequence[Dict[str, Any]]],
+        journal: Optional[RenameJournal] = None,
     ) -> List[Rename]:
         boundary = self._boundary(env_id)
         if boundary is not None:
-            return boundary.rename_calm_components(workspace_id, nodes)
-        return dict(self._clients)[env_id].rename_calm_components(workspace_id, nodes, components)
+            return boundary.rename_calm_components(workspace_id, nodes, None, journal)
+        return dict(self._clients)[env_id].rename_calm_components(
+            workspace_id, nodes, components, journal
+        )
 
     def reconcile_tree_references(
         self,
@@ -1057,34 +1064,74 @@ class ArdoqMultiClient:
                 )
         return result
 
+    def _place(self, env_id: int) -> str:
+        return (self._boundary(env_id) or dict(self._clients)[env_id]).place
+
+    def record_places(self) -> Sequence[str]:
+        """The places a record of pushed names is kept for (ADR 0069): that
+        of the environment a run reads and, where it is another, that of the
+        primary. A run cannot go on without either, so neither falls behind
+        the record; no other environment is renamed by it."""
+        places = (self._place(self._reader()), self._place(self._clients[0][0]))
+        return tuple(dict.fromkeys(places))
+
+    def settle_renames(self, workspace_id: str, journal: RenameJournal) -> None:
+        """The primary and the environment the run reads say what each holds
+        of the renames a run that was stopped wrote down, the primary first:
+        a rename it made and the other did not is then made there
+        (``settle_renames_begun``). A failure of either is raised, and the
+        tree waits."""
+        for env_id in dict.fromkeys((self._clients[0][0], self._reader())):
+            (self._boundary(env_id) or dict(self._clients)[env_id]).settle_renames(
+                workspace_id, journal
+            )
+
     def rename_calm_components(
         self,
         workspace_id: str,
         nodes: Sequence[ResourceNode],
         components: Optional[Sequence[Dict[str, Any]]] = None,
+        journal: Optional[RenameJournal] = None,
     ) -> List[Rename]:
-        """Each environment renames its own components by its own IDs, the primary
-        first; the renames returned are those of the environment the run reads
-        (``held_as_modelled``), which is the primary unless it holds pseudonyms
-        and another holds real names. ``components`` are that environment's, as
-        it served them; every other reads its own. A rename is not a push, so it
-        records no environment as pushed; a secondary whose rename fails is
+        """Each environment renames its own components by its own IDs; the
+        renames returned are those of the environment the run reads
+        (``held_as_modelled``: the primary, unless it holds pseudonyms and
+        another holds real names). ``components`` are that environment's, as
+        it served them; every other reads its own. A rename is not a push, so
+        it records no environment as pushed; a secondary whose rename fails is
         recorded as drifted. A failed rename may still have been made on the
-        primary, so the secondaries are then left alone and recorded as drifted
-        too: the catch-up of the next full run removes what they hold under old
-        names. A rename from a name cut inside a word that the environment the
-        run reads made and another did not is returned as no person's, so that
-        the old name is marked and ages out there (``marked_where_not_renamed``)."""
+        primary, so the secondaries are then left alone and recorded as
+        drifted too: the catch-up of the next full run removes what they hold
+        under old names. A rename that the environment the run reads made and
+        another did not is returned as no person's, so that the old name is
+        marked and ages out there (``marked_where_not_renamed``).
+
+        A component whose name changed because a namesake came or went
+        (ADR 0069) is renamed in the environment the run reads and in the
+        primary only, with ``journal``. Where they are two, the one the run
+        reads plans first, since what it leaves under an earlier name the
+        primary leaves too, and is renamed last: a run stopped between the
+        two has then renamed the primary alone, and the next finishes the
+        other from what was written down. Every other environment is handed
+        the nodes without those names (``without_namesake_names``) and no
+        journal: it is pushed by name, as it was before that decision."""
         primary_id = self._clients[0][0]
         reader = self._reader()
         secondaries = self._clients[1:]
         made: Dict[int, Optional[List[Rename]]] = {}
         try:
-            made[primary_id] = self._rename_in(
-                primary_id, workspace_id, nodes, components if reader == primary_id else None
-            )
-            if reader != primary_id:
-                made[reader] = self._rename_in(reader, workspace_id, nodes, components)
+            if reader == primary_id:
+                made[reader] = self._rename_in(reader, workspace_id, nodes, components, journal)
+            else:
+                # The one the run reads holds real names beside a primary that
+                # does not, and is a client with no masking of its own.
+                read = dict(self._clients)[reader]
+                begun = read.begin_name_renames(workspace_id, nodes, components, journal)
+                made[primary_id] = self._rename_in(primary_id, workspace_id, nodes, None, journal)
+                made[reader] = [
+                    *read.rename_elements_and_people(workspace_id, nodes, components),
+                    *begun.send(),
+                ]
         except Exception:
             for env_id, _ in secondaries:
                 self._record_push(env_id, succeeded=False)
@@ -1097,6 +1144,7 @@ class ArdoqMultiClient:
                     if env_id != reader and not self._statuses[env_id].drifted
                 ]
             if active_ids:
+                by_name = without_namesake_names(nodes)
                 with concurrent.futures.ThreadPoolExecutor(max_workers=len(active_ids)) as executor:
                     futures = {
                         env_id: executor.submit(
@@ -1104,7 +1152,7 @@ class ArdoqMultiClient:
                             env_id,
                             "rename_calm_components",
                             workspace_id,
-                            nodes,
+                            by_name,
                             record_success=False,
                         )
                         for env_id in active_ids

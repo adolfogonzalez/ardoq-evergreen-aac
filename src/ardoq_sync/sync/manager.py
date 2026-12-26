@@ -49,9 +49,10 @@ from ardoq_sync.sync.manager_handoff import (
     SyncHandoffPublisher,
     SyncRunState,
 )
-from ardoq_sync.sync.manager_tree_gaps import TREE_COPY_STATE_KEY
+from ardoq_sync.sync.manager_tree_gaps import TREE_COPY_STATE_KEY, copies_taken_away
 from ardoq_sync.sync.manager_trees import TreeSyncRunner
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
+from ardoq_sync.sync.pushed_names import drop_taken_away, keep_records, kept_records
 from ardoq_sync.sync.read_model import ReadModelPublisher, build_read_model_publisher
 from ardoq_sync.sync.rotation_posture import (
     PinnedRotationFlag,
@@ -356,10 +357,13 @@ class SyncManager:
                 withheld = state.get(WITHHELD_STATE_KEY)
                 self.state.withheld = dict(withheld) if is_json_object(withheld) else {}
                 self.state.names_hidden = _names_hidden(state.get(NAMES_HIDDEN_STATE_KEY))
+                self.state.pushed_names = kept_records(state)
+                self.state.pushed_names_known = set(self.state.pushed_names)
                 unread = state.get(UNREAD_STATE_KEY)
                 self.state.unread_kinds = dict(unread) if is_json_object(unread) else {}
                 copies = state.get(TREE_COPY_STATE_KEY)
                 self.state.tree_copies = dict(copies) if is_json_object(copies) else {}
+                self.state.tree_copies_known = set(self.state.tree_copies)
                 self.state.withheld_this_run = set()
                 self.trees.push_model_trees()
                 state.update(
@@ -492,10 +496,13 @@ class SyncManager:
         withheld = state.get(WITHHELD_STATE_KEY)
         self.state.withheld = withheld if is_json_object(withheld) else {}
         self.state.names_hidden = _names_hidden(state.get(NAMES_HIDDEN_STATE_KEY))
+        self.state.pushed_names = kept_records(state)
+        self.state.pushed_names_known = set(self.state.pushed_names)
         unread = state.get(UNREAD_STATE_KEY)
         self.state.unread_kinds = unread if is_json_object(unread) else {}
         copies = state.get(TREE_COPY_STATE_KEY)
         self.state.tree_copies = copies if is_json_object(copies) else {}
+        self.state.tree_copies_known = set(self.state.tree_copies)
         self.trees.push_model_trees()
         self.trees.reconcile_links()
 
@@ -702,11 +709,14 @@ class SyncManager:
 
     def _keep_tree_copies(self, state: Dict[str, Any]) -> None:
         """Puts the run's records of the trees' Bronze copies in ``state``, and
-        no key at all when no source keeps one (sync/manager_tree_gaps.py)."""
+        no key at all when no source keeps one (sync/manager_tree_gaps.py);
+        beside them, what each push named its nodes (sync/pushed_names.py)."""
         if self.state.tree_copies:
             state[TREE_COPY_STATE_KEY] = self.state.tree_copies
         else:
             state.pop(TREE_COPY_STATE_KEY, None)
+        # Beside them: what each push named its nodes (sync/pushed_names.py).
+        keep_records(state, self.state.pushed_names)
 
     def _save_state(self, state: Dict[str, Any], loaded: Mapping[str, Any]) -> None:
         """Saves the run's state, joined with what an operator's command saved since
@@ -729,7 +739,50 @@ class SyncManager:
                 self.state.audit.log(
                     "state.merged", run_id=self.state.run_id, keys=",".join(joined)
                 )
+            self._drop_names_taken_away(state, on_disk)
+            self._drop_copies_taken_away(state, on_disk)
         self.state.store.save_state(state)
+
+    def _drop_copies_taken_away(self, state: Dict[str, Any], on_disk: Mapping[str, Any]) -> None:
+        """Leaves out of ``state`` the record of a tree's Bronze copy that a
+        restore took out of the saved state while the run was going
+        (``manager_tree_gaps.copies_taken_away``)."""
+        copies: object = state.get(TREE_COPY_STATE_KEY)
+        if not is_json_object(copies):
+            return
+        taken = copies_taken_away(copies, self.state.tree_copies_known, on_disk)
+        if not taken:
+            return
+        kept = {key: held for key, held in copies.items() if key not in taken}
+        if kept:
+            state[TREE_COPY_STATE_KEY] = kept
+        else:
+            state.pop(TREE_COPY_STATE_KEY, None)
+        self.state.log.warning(
+            "The sync state changed while this run was going; %d record(s) of a tree's "
+            "Bronze copy that a restore took away are not written back, and the next run "
+            "spares what that tree lacks until a push has left its copy.",
+            len(taken),
+        )
+        self.state.audit.log(
+            "state.tree_copies.dropped", run_id=self.state.run_id, count=len(taken)
+        )
+
+    def _drop_names_taken_away(self, state: Dict[str, Any], on_disk: Mapping[str, Any]) -> None:
+        """Leaves out of ``state`` what a restore took out of the saved state
+        while the run was going: the record of what the last push named the
+        nodes of a restored workspace (``pushed_names.drop_taken_away``)."""
+        records = kept_records(state)
+        taken = drop_taken_away(records, self.state.pushed_names_known, on_disk)
+        if not taken:
+            return
+        keep_records(state, records)
+        self.state.log.warning(
+            "The sync state changed while this run was going; %d record(s) of the names "
+            "of a tree that a restore took away are not written back.",
+            taken,
+        )
+        self.state.audit.log("state.pushed_names.dropped", run_id=self.state.run_id, count=taken)
 
     def _release_run_data(self) -> None:
         """Drops the estates this run read, once everything that takes them has, so

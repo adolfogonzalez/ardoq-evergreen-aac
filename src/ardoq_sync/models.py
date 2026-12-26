@@ -18,6 +18,7 @@ from typing import (
 )
 
 from ardoq_sync.utils.json_types import is_json_object
+from ardoq_sync.utils.text import words_within
 
 DEFAULT_REF_TYPE_CONTAINS = "Contains"
 DEFAULT_REF_TYPE_CONNECTS = "Connects"
@@ -313,7 +314,9 @@ class ResourceNode:
             )
 
 
-def qualify_duplicate_names(nodes: List[ResourceNode]) -> int:
+def qualify_duplicate_names(
+    nodes: List[ResourceNode], told_apart: Optional[Callable[[str, str], str]] = None
+) -> int:
     """Renames, in place, nodes of one tree that share a name; returns how many.
 
     Ardoq finds the component an upsert addresses by its name within the workspace,
@@ -324,7 +327,14 @@ def qualify_duplicate_names(nodes: List[ResourceNode]) -> int:
     node already has) also gets a digest of its ID, never its position, so the same
     tree always yields the same names. Nodes that repeat one ID are the same node
     and keep their name.
+
+    A name depends on what else the tree holds, so a namesake that comes or goes
+    changes it; the run then renames the component in place
+    (``sync/pushed_names.py``, ADR 0069). ``told_apart`` is ``with_digest``, or
+    the digest of an earlier release for the run that works out what that
+    release named the tree.
     """
+    digest = with_digest if told_apart is None else told_apart
     ids_by_name: Dict[str, Set[str]] = {}
     for node in nodes:
         ids_by_name.setdefault(node.name, set()).add(node.id)
@@ -343,7 +353,7 @@ def qualify_duplicate_names(nodes: List[ResourceNode]) -> int:
         for node in level:
             name = proposed[node.id]
             if clashes[name] > 1 or name in taken or len(name) > MAX_QUALIFIED_NAME_LENGTH:
-                name = with_digest(name, node.id)
+                name = digest(name, node.id)
             if name != node.name:
                 node.name = name
                 renamed += 1
@@ -351,12 +361,32 @@ def qualify_duplicate_names(nodes: List[ResourceNode]) -> int:
     return renamed
 
 
+# What is left of a name for its own words once a digest follows it.
+_DIGEST_ROOM = MAX_QUALIFIED_NAME_LENGTH - NAME_DIGEST_HEX - 3
+
+
+def _id_digest(node_id: str) -> str:
+    return hashlib.sha256(node_id.encode("utf-8")).hexdigest()[:NAME_DIGEST_HEX]
+
+
 def with_digest(name: str, node_id: str) -> str:
     """``name`` made distinct by a digest of ``node_id``, within the length limit; the
-    same node always gets the same name."""
-    digest = hashlib.sha256(node_id.encode("utf-8")).hexdigest()[:NAME_DIGEST_HEX]
-    room = MAX_QUALIFIED_NAME_LENGTH - NAME_DIGEST_HEX - 3
-    return f"{name[:room]} [{digest}]"
+    same node always gets the same name. A name too long for the limit is cut
+    between two words, never inside one: masking replaces a host name, an
+    address or an identifier only whole (ADR 0061, ADR 0069). One whose first
+    word alone is too long has no place between two words to be cut at: that
+    word is cut at the limit, as every name once was, so that the name can
+    still be read."""
+    kept = words_within(name, _DIGEST_ROOM) or name[:_DIGEST_ROOM]
+    return f"{kept} [{_id_digest(node_id)}]"
+
+
+def digest_cut_inside_a_word(name: str, node_id: str) -> str:
+    """``with_digest`` as releases before the cut between words made it: the
+    name cut at the limit, whatever stood there. Kept to say what such a
+    release named a node, so that its component is renamed in place
+    (``sync/cut_name_rename.py``)."""
+    return f"{name[:_DIGEST_ROOM]} [{_id_digest(node_id)}]"
 
 
 def source_qualified_names(node: ResourceNode) -> Tuple[str, str]:

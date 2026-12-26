@@ -1301,6 +1301,127 @@ Components of other sources and components added by hand are never deleted.
   is now an orphan of its source and is deleted after 7 days. If the renamed
   components are more than 20% of the source's own, the breaker trips once;
   accept the removal as above.
+- **A namesake that comes or goes.** Such a name depends on what else the
+  tree holds: the day a second `Payments` is read, the first is pushed as
+  `Payments (Retail)`, and the day it leaves, as `Payments` again. The run
+  keeps what the last push named each node (`pushed_names` in sync state) and
+  renames the component in place by its `_id` before it pushes, so it keeps
+  its references and the fields set by hand and is no orphan (ADR 0069).
+  **That is done in two environments only: the one the run reads, which is
+  the primary, or production where the primary is masked and production
+  holds real names; and the primary.** Every other environment is pushed by
+  name, as before: there the node makes a new component, the old one is
+  marked and deleted after the days of grace, and what people added to the
+  old one there goes with it. The
+  log says `renamed <n> component(s) in place to the name each is told apart
+  from a namesake by now`, and `ardoq.duplicate_names.renamed` carries the
+  count. What to know:
+  1. The first run after the upgrade has no record yet. A namesake that comes
+     or goes in that one run makes a new component and leaves the old one to
+     age out, as before. The same holds for the one run after the record
+     was dropped: `the record of the names the last push gave is not read`
+     (`aligner.pushed_names.dropped`). With `cause` `places`, the run reads
+     another environment, or has another primary, than the record was
+     written for: the masking switch was turned, an environment was added
+     above the primary, or an address or an organisation's label changed.
+     With `cause` `form`, the state holds a record this release does not
+     write. Nothing is to be done in either case: that run's push writes
+     the record anew, and the next run renames in place again.
+  2. `<n> component(s) keep the name the last push gave them, though a
+     namesake came or went` (`ardoq.duplicate_names.kept`) means a rename was
+     not made. The node is pushed under the name it had
+     (`aligner.duplicate_names.kept_earlier`), so no second component is made
+     for it, and each run tries the rename again. Every environment is
+     pushed under that earlier name for the run, also those pushed by name.
+     There are two causes:
+     - **The name it would take is held** by a component of the source that
+       no node is pushed under any more, such as what a node that left, or a
+       resource its source renamed, has left. Nothing is to be done: that component ages out as
+       an orphan, and the run after renames in place. To have it sooner,
+       delete that component in Ardoq.
+     - **Two components of the source hold the name it has.** The log then
+       also says `push failed for workspace`: Ardoq refuses a push by a name
+       two components hold, and the tree is not pushed until one is gone.
+       To find the two:
+       1. In the log of that run, read the warning `Workspace '<id>' in
+          <host>: the components with the _id <id>, <id> are all the
+          source's and all hold one name a node was pushed under`. It names
+          the workspace, the environment's host and each component's `_id`,
+          never a name.
+       2. In that environment, open the workspace and search for the two:
+          both show the same name, of the type and under the parent the
+          source gives them, and a description that ends in the same
+          `Source: <source> | Type: <type>` line. To be sure which is which,
+          list the workspace's components through the API the sync itself
+          reads, `GET /api/v2/components?rootWorkspace=<workspace id>`, and
+          take the two whose `_id` the warning names.
+       3. Keep the one with the references and the fields people set; move
+          onto it what the other holds, and delete the other.
+       The next run renames the one that is left in place and pushes the
+       tree. Do not delete both, and do not rename either by hand.
+  3. A rename is written into the sync state before it is sent, by the
+     component's `_id`, with a mark of the name the component had and one
+     of the name it is given (digits of a digest, never a name), under a
+     name of the environment that no two
+     environments share: its host, with the port and the path where its
+     address has them, and a digest of its organisation's label where it
+     has one. If the log says `renaming CALM components failed; the tree is
+     not pushed this run` with `could not be written in the sync state`, the
+     state file could not be saved: check the volume that holds it. Nothing
+     was renamed. A run that finds a rename written down, because the run
+     before was stopped, first reads the components named, in the primary
+     and in the environment the run reads, and makes its record what they
+     hold. Where the two are two environments, the primary is renamed
+     first; a run stopped between them left a rename the primary made and
+     the other did not, and the next run makes it there from what was
+     written down. `what an earlier run renamed could not be read; the tree
+     is not pushed this run` and `the names an earlier run left could not
+     be written in the sync state; the tree is not pushed this run` say
+     that it could not, and the next run tries again: check the two
+     environments, or the volume. `<n> rename(s) an earlier run wrote down
+     as begun are let go` (`ardoq.duplicate_names.let_go`) means what was
+     written down no longer fits what Ardoq holds: the component is gone,
+     is another source's, or stands under a name the rename neither found
+     nor gave. Nothing is to be done; each such node is found by its name.
+     A component renamed by hand after a run was stopped, to a name that
+     run neither found nor gave, is let go in this way: where the node's
+     name is free a new component is made, and the one renamed by hand
+     ages out.
+  4. An environment that is neither the one the run reads nor the primary
+     is asked no rename for a namesake, whether it answered the last run or
+     not, and nothing is kept for it. One that does not answer is not
+     pushed that run, as with any drift, and is pushed by name by the next.
+     If the environment the run reads or the primary refuses a rename, the
+     tree is not pushed to any environment that run, and the next run
+     tries again.
+  5. `the record of the names this push gave is too large to keep`
+     (`aligner.pushed_names.not_kept`): a tree's record passed 8 MiB, or all
+     of them 24 MiB. A namesake that comes or goes then makes a new
+     component, as before the record. Tell the platform team.
+  6. A resource its source renamed is not renamed in place: it is a new
+     component, and the old one ages out as an orphan.
+  7. A state reset keeps the record. A restore of a workspace from a backup
+     drops it for the sources of that workspace, in that workspace only,
+     since the workspace then holds the names of the backup: their next run
+     renames nothing by it and writes it anew. The workspace may be named
+     by the configured ID or by the ID its environment knows it by: the
+     record is dropped either way. A run that was going while the restore
+     was made writes back neither that record (`state.pushed_names.dropped`)
+     nor the record of the tree's Bronze copy (`state.tree_copies.dropped`),
+     so its next run spares what the tree lacks until a push has left its
+     copy.
+  8. A name too long for its digest ends between two words now. A component
+     under the old form is renamed in place and counted by
+     `ardoq.cut_names.renamed`, with the other names cut inside a word.
+  9. After `feature.environment_masking.enabled` is turned off, an
+     environment that held pseudonyms and is neither the one the run reads
+     nor the primary can keep a component under a pseudonym for good: the
+     one a node had there before it was renamed in place, where that
+     rename was made within the seven days before the switch. No run
+     deletes it, since the primary holds no component under that
+     pseudonym to list. A week after the switch, look in that environment
+     for components of the source whose name is still a pseudonym
+     (`masked-...`), and remove them by hand.
 - **Threat intelligence.** A `Threat Intelligence` component the tree no
   longer carries is removed with the tree's orphans only when every enabled
   provider answered without an error and no other connector pushes a tree to

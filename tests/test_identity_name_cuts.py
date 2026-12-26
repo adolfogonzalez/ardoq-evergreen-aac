@@ -554,6 +554,32 @@ class TestANamesakeOfAUser(RenamedInPlace):
     def test_oci_in_a_masked_secondary_beside_its_primary(self) -> None:
         self.renamed_in_place(self.oci, MASKING_ON, PROD, DEV, renamed=2, values=VALUES)
 
+    def test_oci_where_the_run_reads_another_environment_than_its_masked_primary(self) -> None:
+        # The one the run reads plans its renames by former name before those
+        # by key are sent there (ADR 0069): what a plan by key will rename is
+        # worked out for it, and the user's component is renamed once.
+        primary = 5
+        self.deploy(primary, PROD)
+        nodes, former, source = self.oci()
+        marks = self.run_earlier(MASKING_ON, nodes, former, {}, source=source)
+        before = {priority: self.ids(priority) for priority in (primary, PROD)}
+        for priority in (primary, PROD):
+            self.servers[priority].batch_requests.clear()
+        for day in (1, 2):
+            marks = self.run_once(
+                MASKING_ON, nodes, marks, days=day, source=source, former_names=dict(former)
+            )
+            self.assertEqual(marks, {})
+            for priority in (primary, PROD):
+                with self.subTest(environment=priority, day=day):
+                    self.assertEqual(self.ids(priority), before[priority])
+                    self.assertEqual(self.deletes(priority), [])
+                    sent = renames_sent(self.servers[priority])
+                    self.assertEqual(len(sent), 2 if day == 1 else 0)
+                    self.assertEqual(len({str(rename) for rename in sent}), len(sent))
+                self.servers[priority].batch_requests.clear()
+        self.assertLessEqual({node.name for node in nodes}, set(self.held(PROD)))
+
     def test_aws_iam_in_a_primary_that_holds_real_names(self) -> None:
         self.renamed_in_place(self.aws, None, PROD, renamed=3, values=VALUES)
 
@@ -607,7 +633,7 @@ class TestAKindCarriedUnderItsFormerNames(RenamedInPlace):
         former, source = former_names_of(connector), connector.source_name
         self.assertEqual(len(former), 3)
         policy = f"ociidentity-policy-{TWIN_POLICY}"
-        marks = self.run_once(flags, self.as_earlier(nodes, former), {}, source=source)
+        marks = self.run_earlier(flags, nodes, former, {}, source=source)
         before = {priority: self.ids(priority) for priority in priorities}
         # The policies are not listed: theirs is carried as it was last read.
         listed = {key: was for key, was in former.items() if key != policy}
@@ -673,13 +699,11 @@ class TestAnOrphanANamesakeLeft(RenamedInPlace):
         # which takes a name of its own and has the first take one too.
         connector, one = oci_read(namesakes("group"))
         source = connector.source_name
-        marks = self.run_once(
-            flags, self.as_earlier(one, former_names_of(connector)), {}, source=source
-        )
+        marks = self.run_earlier(flags, one, former_names_of(connector), {}, source=source)
         first = set(self.ids(reader))
         connector, two = oci_read(namesakes("group", "dynamic-group"))
-        marks = self.run_once(
-            flags, self.as_earlier(two, former_names_of(connector)), marks, days=1, source=source
+        marks = self.run_earlier(
+            flags, two, former_names_of(connector), marks, days=1, source=source
         )
         self.assertEqual(len(marks), 1)
         left = {priority: self.ids(priority) for priority in priorities}

@@ -195,6 +195,7 @@ them:
 | `owned_reference_types` | The reference types the source owns between components of its own tree and which the latest tree stated whole. A reference of one of them that the sync wrote, and that two whole reads in a row do not state, is deleted. State one only for a read with no gap that could hide such a reference; none by default, so nothing is deleted. |
 | `carried_facets` | The parts of listed components that may go unread and are then shown as last read. |
 | `former_names` | By node ID, the name an earlier release gave a node of the latest tree where it differs from the one it gives it now, so the component is renamed in place. |
+| `names_as_read` | By node ID, the name the source gave a node of the latest tree that the connector itself told apart from a namesake, where it differs from the node's name. The run knows by it that the source did not rename the node, and renames its component in place when the namesake comes or goes (ADR 0069). A connector that leaves namesakes to the push states none. |
 
 **Reads behind a flag.** Extend a class of
 `src/ardoq_sync/connectors/estate_reads.py` in place of `SourceConnector` when

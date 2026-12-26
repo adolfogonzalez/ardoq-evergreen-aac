@@ -57,6 +57,8 @@ _RESET_KEEPS = (
     "aligner_withheld",
     # The last read of a kind a source cannot list: Ardoq still holds it.
     "unread_kinds",
+    # What the last push named each node: Ardoq still holds it under that name.
+    "pushed_names",
 )
 # Maps of the state whose keys are names the estate gives, of a component or
 # of a kind of component, and never the name of a field: where each is, a "*"
@@ -68,6 +70,8 @@ _NAME_KEYED_STATE = (
     ("unread_kinds", "*", "kinds", "*", "listed_gone"),
     ("tree_copies", "*", "gone"),
     ("tree_copies", "*", "deleted"),
+    # Keyed by a node's ID, which a source may end in a credential's word.
+    ("pushed_names", "*", "names"),
 )
 
 
@@ -140,6 +144,7 @@ class StateFile:
             "aligner_withheld",
             "unread_kinds",
             "tree_copies",
+            "pushed_names",
         ):
             if not isinstance(state.get(key, {}), dict):
                 state[key] = {}
@@ -482,20 +487,37 @@ class StateFile:
         self.save_state(state)
 
     def forget_sources(
-        self, state: Dict[str, Any], sources: Collection[str], forget_alert_window: bool
+        self,
+        state: Dict[str, Any],
+        sources: Collection[str],
+        forget_alert_window: bool,
+        workspace_ids: Optional[Collection[str]] = None,
     ) -> None:
         """Takes what ``sources`` last synced out of ``state`` and saves it;
-        their catalogues are the caller's to reduce first."""
+        their catalogues are the caller's to reduce first. ``workspace_ids``
+        are the IDs of the workspace that was restored, where one was: what
+        the last push named a source's nodes in another workspace is what
+        that one still holds, and is kept."""
         buffers = state.get("pending_buffers")
-        held = state.get("tree_copies")
-        copies: Dict[str, Any] = held if is_json_object(held) else {}
+        # No push is known to have left its Bronze copy: a tree stage that
+        # tells from it what is gone spares everything until it has. Nor is
+        # what the last push named a node what a restored workspace holds:
+        # nothing is renamed on the strength of it.
+        copies, named = state.get("tree_copies"), state.get("pushed_names")
         for source in sorted(sources):
             if is_json_object(buffers):
                 buffers.pop(source, None)
-            # No push is known to have left its Bronze copy: a tree stage that
-            # tells from it what is gone spares everything until it has.
-            for key in [key for key in copies if key.endswith(f"|{source}")]:
-                del copies[key]
+            if is_json_object(copies):
+                for key in [key for key in copies if key.endswith(f"|{source}")]:
+                    del copies[key]
+            if is_json_object(named):
+                for key in [
+                    key
+                    for key in named
+                    if (workspace_ids is None and key.endswith(f"|{source}"))
+                    or key in {f"{at}|{source}" for at in workspace_ids or ()}
+                ]:
+                    del named[key]
         if forget_alert_window:
             for key in ("last_run_timestamp", "last_processed_date", "processed_alert_ids"):
                 state.pop(key, None)

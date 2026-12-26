@@ -42,6 +42,7 @@ from ardoq_sync.sync.aligner import ModelAligner
 from ardoq_sync.sync.ardoq_readiness import products_switched_on
 from ardoq_sync.sync.calm_identity import Rename
 from ardoq_sync.sync.client import ArdoqClient, node_owner, owner_of
+from ardoq_sync.sync.cut_name_rename import RenameJournal
 from ardoq_sync.sync.gated_defaults import GATED_DEFAULTS, ardoq_settings
 from ardoq_sync.sync.manager import SyncManager
 from ardoq_sync.sync.mapper import ArdoqModelMapper
@@ -145,6 +146,7 @@ class Workspace:
     line the mapper writes, and deletes only what the named owners own."""
 
     host = "ardoq.test"
+    place = "ardoq.test"
 
     def __init__(self) -> None:
         self.components: Dict[str, Dict[str, Any]] = {}
@@ -202,8 +204,15 @@ class Workspace:
         workspace_id: str,
         nodes: Sequence[ResourceNode],
         components: Optional[Sequence[Dict[str, Any]]] = None,
+        journal: Optional[RenameJournal] = None,
     ) -> List[Rename]:
         return []
+
+    def settle_renames(self, workspace_id: str, journal: RenameJournal) -> None:
+        return None
+
+    def record_places(self) -> Sequence[str]:
+        return ()
 
     def held_as_modelled(
         self, workspace_id: str, nodes: Sequence[ResourceNode]

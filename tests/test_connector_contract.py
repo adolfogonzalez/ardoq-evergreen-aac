@@ -111,6 +111,7 @@ REPORT_FIELDS = frozenset(
         "owned_reference_types",
         "carried_facets",
         "former_names",
+        "names_as_read",
     }
 )
 

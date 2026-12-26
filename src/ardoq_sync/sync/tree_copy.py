@@ -19,6 +19,7 @@ from ardoq_sync.sync.carried_facets import carry_facets, facets_of
 from ardoq_sync.sync.identity_rename import hides_names
 from ardoq_sync.sync.manager_handoff import SyncHandoffPublisher, SyncRunState
 from ardoq_sync.sync.manager_tree_gaps import TreeGaps
+from ardoq_sync.sync.pushed_names import forget_retired
 from ardoq_sync.sync.run_records import canonical_records
 from ardoq_sync.sync.unread_kinds import (
     ABSENT,
@@ -129,7 +130,7 @@ class TreeCopy:
         source this run is not set to read at all: one that is switched off or
         gone. Not when a connector could not be built, which says nothing of
         whether its source is still wanted."""
-        if not (self._state.unread_kinds or self._state.tree_copies):
+        if not (self._state.unread_kinds or self._state.tree_copies or self._state.pushed_names):
             return
         if self._state.discovery_failures:
             return
@@ -155,6 +156,7 @@ class TreeCopy:
                 "Forgot the Bronze copy records of %d source(s) that are no longer read.",
                 retired,
             )
+        forget_retired(self._state.pushed_names, live)
 
     def carry_unread(
         self, connector: SourceConnector, nodes: Sequence[ResourceNode]

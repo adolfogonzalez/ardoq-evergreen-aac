@@ -4,11 +4,12 @@ next run where it stands, in each kind of environment."""
 
 import dataclasses
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from unittest.mock import patch
 
 from test_cut_name_rename import parts_in, renames_sent, text_held
 from test_masked_client import DEV, WS, Deployment
 
-from ardoq_sync.models import ResourceNode
+from ardoq_sync.models import ResourceNode, digest_cut_inside_a_word
 
 # What a source read: its nodes, the former name of each renamed one by node
 # ID, and the source the tree is pushed for.
@@ -24,6 +25,20 @@ class RenamedInPlace(Deployment):
         self, nodes: List[ResourceNode], former: Mapping[str, str]
     ) -> List[ResourceNode]:
         return [dataclasses.replace(n, name=former.get(n.id, n.name)) for n in nodes]
+
+    def run_earlier(
+        self,
+        flags: Optional[Mapping[str, bool]],
+        nodes: List[ResourceNode],
+        former: Mapping[str, str],
+        marks: Dict[str, str],
+        **more: Any,
+    ) -> Dict[str, str]:
+        """One run of a release that cut inside a word: ``nodes`` under their
+        former names, and two namesakes told apart by the digest that release
+        cut inside a word too (ADR 0069)."""
+        with patch("ardoq_sync.models.with_digest", digest_cut_inside_a_word):
+            return self.run_once(flags, self.as_earlier(nodes, former), marks, **more)
 
     def by_hand(self, priority: int) -> None:
         server = self.servers[priority]
@@ -58,7 +73,7 @@ class RenamedInPlace(Deployment):
         self.deploy(*priorities)
         nodes, former, source = read()
         self.assertEqual(len(former), renamed)
-        marks = self.run_once(flags, self.as_earlier(nodes, former), {}, source=source, **more)
+        marks = self.run_earlier(flags, nodes, former, {}, source=source, **more)
         before = {priority: self.ids(priority) for priority in priorities}
         names_before = {priority: set(self.held(priority)) for priority in priorities}
         for priority in priorities:

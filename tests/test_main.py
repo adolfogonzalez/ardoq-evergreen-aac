@@ -609,7 +609,10 @@ class TestOperations(unittest.TestCase):
             cls.return_value.restore_workspace.return_value = True
             self.assertEqual(cli.restore("ws-aws", None), cli.EXIT_OK)
             store = new_store.return_value
-            store.reset_sources.assert_called_once_with({"AWS"}, forget_alert_window=False)
+            # With the workspace: what the sources were named in another is kept.
+            store.reset_sources.assert_called_once_with(
+                {"AWS"}, forget_alert_window=False, workspace_ids={"ws-aws"}
+            )
             store.reset_state.assert_not_called()
             # The default workspace is Entrio's, whose alert window is forgotten too.
             store.reset_sources.reset_mock()
@@ -618,6 +621,36 @@ class TestOperations(unittest.TestCase):
             self.assertIn("Entrio", sources)
             self.assertNotIn("AWS", sources)
             self.assertTrue(store.reset_sources.call_args.kwargs["forget_alert_window"])
+            self.assertEqual(store.reset_sources.call_args.kwargs["workspace_ids"], {"ws-default"})
+
+    def test_a_restore_by_the_id_the_environment_knows_resets_the_configured_one(self):
+        """The record of what a push named is kept by the configured ID. A
+        workspace restored by the ID its environment knows it by is the same
+        workspace, and both IDs are handed on."""
+        # A second route, of a workspace that is not the one restored.
+        routes = {4: {"ws-aws": "live-aws", "ws-default": "live-default"}}
+        with (
+            setting("AWS_ARDOQ_WORKSPACE_ID", "ws-aws"),
+            setting("ARDOQ_WORKSPACE_ID", "ws-default"),
+            setting("ARDOQ_WORKSPACE_ROUTES", routes),
+            patch.object(Config, "load", side_effect=Config.current),
+            patch.object(cli, "_new_store") as new_store,
+            patch.object(cli, "_build_flags", return_value=MagicMock()),
+            patch.object(cli, "ArdoqMultiClient") as multi,
+            patch.object(cli, "BackupManager") as cls,
+        ):
+            multi.return_value.environments.return_value = self._environments(4)
+            cls.return_value.restore_workspace.return_value = True
+            store = new_store.return_value
+            for restored in ("live-aws", "ws-aws"):
+                with self.subTest(restored=restored):
+                    store.reset_sources.reset_mock()
+                    self.assertEqual(cli.restore(restored, None), cli.EXIT_OK)
+                    store.reset_sources.assert_called_once_with(
+                        {"AWS"},
+                        forget_alert_window=False,
+                        workspace_ids={restored, "ws-aws"},
+                    )
 
     def test_a_failed_restore_keeps_the_sync_state(self):
         with (

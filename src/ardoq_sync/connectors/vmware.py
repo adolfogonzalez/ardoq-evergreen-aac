@@ -899,7 +899,9 @@ class VMwareConnector(PlacementReads, CapabilityReads):
                     node.extra_fields.update(self._placement(record, hosts))
                 nodes.append(node)
         self._mark_unread_dependencies(nodes)
-        self._keep_names(nodes, data)
+        # The names told apart here, as vCenter gave them: the run renames a
+        # component in place when a namesake comes or goes (sync/pushed_names.py).
+        self._state(names_as_read=self._keep_names(nodes, data))
         self._log.info("Built resource tree: %d nodes.", len(nodes))
         return nodes
 
@@ -929,12 +931,13 @@ class VMwareConnector(PlacementReads, CapabilityReads):
                 node.extra_fields[names.DEPENDENCIES_UNNAMED_FIELD] = True
 
     @staticmethod
-    def _keep_names(nodes: List[ResourceNode], data: Sequence[Mapping[str, Any]]) -> None:
+    def _keep_names(nodes: List[ResourceNode], data: Sequence[Mapping[str, Any]]) -> Dict[str, str]:
         """Gives each node the name it has with vCenter's own IDs as the keys of
         the machines. Ardoq knows a component by its name, and of nodes that
         share one a digest of the ID tells them apart: keyed by instance UUID,
         a machine vCenter lists would otherwise take another name, and so be
-        another component, the day Azure Migrate's flag is switched on."""
+        another component, the day Azure Migrate's flag is switched on. Returns,
+        by node ID, the name vCenter gave each node renamed here."""
         was = {
             node_id(VM, str(record["key"])): node_id(VM, str(record["id"]))
             for record in data
@@ -942,7 +945,7 @@ class VMwareConnector(PlacementReads, CapabilityReads):
         }
         was = {now: before for now, before in was.items() if now != before}
         if not was:
-            return
+            return {}
         named = [
             dataclasses.replace(
                 node,
@@ -954,9 +957,13 @@ class VMwareConnector(PlacementReads, CapabilityReads):
             )
             for node in nodes
         ]
+        as_read: Dict[str, str] = {}
         if qualify_duplicate_names(named):
             for node, shadow in zip(nodes, named, strict=True):
-                node.name = shadow.name
+                if node.name != shadow.name:
+                    as_read[node.id] = node.name
+                    node.name = shadow.name
+        return as_read
 
     @staticmethod
     def _missing_field(record: Mapping[str, Any]) -> Optional[str]:

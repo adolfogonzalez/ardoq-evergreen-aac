@@ -53,6 +53,7 @@ from typing import (
     Collection,
     Dict,
     FrozenSet,
+    List,
     Mapping,
     Optional,
     Sequence,
@@ -413,7 +414,9 @@ class TreeGaps:
 
     def _save_ahead(self, source: str, key: str, held: Optional[CopyState]) -> bool:
         """Writes ``held`` for ``key`` into the saved state as it stands, and
-        nothing else of this run's; whether that could be done."""
+        nothing else of this run's; whether that could be done. A record the
+        run knew that the saved state holds no more is not written back
+        (``copies_taken_away``)."""
         store = self._state.store
         try:
             saved: object = store.load_state()
@@ -421,11 +424,18 @@ class TreeGaps:
                 raise IntegrationError("The sync state is not a mapping.")
             found: object = saved.get(TREE_COPY_STATE_KEY)
             copies: Dict[str, Any] = dict(found) if is_json_object(found) else {}
+            if key in self._state.tree_copies_known and key not in copies:
+                # A restore of the workspace took the record away while the
+                # run was going. The state then vouches for no copy, which
+                # spares everything, and is left saying so.
+                return True
             if held is None:
                 copies.pop(key, None)
             else:
                 copies[key] = held.saved()
             store.save_state({**saved, TREE_COPY_STATE_KEY: copies})
+            if held is not None:
+                self._state.tree_copies_known.add(key)
         except Exception as e:
             self._state.log.error(
                 "[%s] The sync state could not be written before its tree is pushed: %s",
@@ -579,3 +589,17 @@ class TreeGaps:
             self._state.audit.log(
                 "sync.tree_references.by_hand", source=source, count=self._by_hand[source]
             )
+
+
+def copies_taken_away(
+    copies: Mapping[str, Any], known: Collection[str], on_disk: Mapping[str, Any]
+) -> List[str]:
+    """The keys of ``copies``, a run's records about to be saved, that the
+    run read or wrote ahead (``known``) and that ``on_disk``, the saved state
+    now, holds no more. A restore of the workspace took each away while the
+    run was going, so that the next run spares everything until a push has
+    left its copy; the run's save would put the record back, and with it a
+    copy that is not what the restored workspace holds."""
+    found: object = on_disk.get(TREE_COPY_STATE_KEY)
+    saved: Mapping[str, Any] = found if is_json_object(found) else {}
+    return sorted(key for key in copies if key in known and key not in saved)

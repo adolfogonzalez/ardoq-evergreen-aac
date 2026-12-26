@@ -1,4 +1,5 @@
 import dataclasses
+import hashlib
 import logging
 import re
 import time
@@ -38,9 +39,25 @@ from ardoq_sync.sync.batch_ops import (
     to_batch_request,
 )
 from ardoq_sync.sync.batch_ops import DEFAULT_BATCH_SIZE as DEFAULT_BATCH_SIZE
-from ardoq_sync.sync.calm_identity import Rename, rename_in_place
-from ardoq_sync.sync.cut_name_rename import rename_cut_names_in_place
-from ardoq_sync.sync.identity_rename import rename_identities_in_place
+from ardoq_sync.sync.calm_identity import (
+    Rename,
+    node_unique_id,
+    rename_in_place,
+    renames_planned,
+)
+from ardoq_sync.sync.cut_name_rename import (
+    BegunRenames,
+    Remark,
+    RenameJournal,
+    begin_renames_in_place,
+    carries_former_names,
+    settle_renames_begun,
+)
+from ardoq_sync.sync.identity_rename import (
+    carries_identities,
+    plan_identity_renames,
+    rename_identities_in_place,
+)
 from ardoq_sync.sync.link_sets import (
     CrossWorkspaceLink,
     LinkEnd,
@@ -194,7 +211,12 @@ class ArdoqTarget(Protocol):
         workspace_id: str,
         nodes: Sequence[ResourceNode],
         components: Optional[Sequence[Dict[str, Any]]] = None,
+        journal: Optional[RenameJournal] = None,
     ) -> List[Rename]: ...
+
+    def settle_renames(self, workspace_id: str, journal: RenameJournal) -> None: ...
+
+    def record_places(self) -> Sequence[str]: ...
 
     def held_as_modelled(
         self, workspace_id: str, nodes: Sequence[ResourceNode]
@@ -278,6 +300,7 @@ class ArdoqClient:
         }
         if org_label:
             self.headers["X-org"] = org_label
+        self._org_label = org_label
         self._metamodel_cache: Dict[str, Dict[str, Any]] = {}
         self._fields_cache: Dict[str, Optional[WorkspaceFields]] = {}
         # Link reconciliation reads the same target workspaces again and again in a
@@ -516,6 +539,25 @@ class ArdoqClient:
     def host(self) -> str:
         return (urlsplit(self.base_url).hostname or "").lower()
 
+    @property
+    def place(self) -> str:
+        """What tells this environment from every other of a deployment, for
+        what the sync state keeps of one: the host of its address, with the
+        port and the path where the address has them, and a digest of its
+        organisation's label where it has one. Never the label itself, a
+        user or anything of the token. It is the host alone for an address
+        with neither port nor path and no label."""
+        parts = urlsplit(self.base_url)
+        try:
+            port = parts.port
+        except ValueError:
+            port = None
+        place = self.host + (f":{port}" if port is not None else "") + parts.path.rstrip("/")
+        if self._org_label:
+            digest = hashlib.sha256(self._org_label.encode("utf-8")).hexdigest()[:12]
+            place = f"{place}#{digest}"
+        return place
+
     def _audit_deletions(
         self,
         operations: List[Dict[str, Any]],
@@ -678,31 +720,95 @@ class ArdoqClient:
         workspace_id: str,
         nodes: Sequence[ResourceNode],
         components: Optional[Sequence[Dict[str, Any]]] = None,
+        journal: Optional[RenameJournal] = None,
+        remark: Optional[Remark] = None,
     ) -> List[Rename]:
         """Renames in place this environment's renamed CALM elements (calm_identity.py),
         the people whose name changed (identity_rename.py) and the components an
-        earlier release named with a cut inside a word (cut_name_rename.py);
+        earlier release named with a cut inside a word, or that a namesake's
+        coming or going names otherwise (cut_name_rename.py);
         ``components`` are this environment's, when the caller has just read them.
         A person whose name was also cut inside a word is in two plans: the one
         by key renames the component, and the one by former name passes over
-        what a plan by key renamed."""
-        by_key = [
+        what a plan by key renamed. ``journal`` is where the last of them writes
+        down what it is about to do, and ``remark`` the description a component
+        it renames takes with its name."""
+        by_key = self.rename_elements_and_people(workspace_id, nodes, components)
+        moved = {rename.component_id for rename in by_key}
+        begun = self.begin_name_renames(workspace_id, nodes, components, journal, remark, moved)
+        return [*by_key, *begun.send()]
+
+    def rename_elements_and_people(
+        self,
+        workspace_id: str,
+        nodes: Sequence[ResourceNode],
+        components: Optional[Sequence[Dict[str, Any]]] = None,
+    ) -> List[Rename]:
+        """The renames of ``rename_calm_components`` that no journal is kept
+        of, each found by its key: renamed CALM elements and people whose name
+        changed."""
+        return [
             *rename_in_place(self, workspace_id, nodes, owner_of, components),
             *rename_identities_in_place(
                 self, workspace_id, nodes, owner_of, components, resource_type_of
             ),
         ]
-        return [
-            *by_key,
-            *rename_cut_names_in_place(
-                self,
-                workspace_id,
-                under_their_owners(nodes),
-                owner_of,
-                components,
-                {rename.component_id for rename in by_key},
-            ),
+
+    def begin_name_renames(
+        self,
+        workspace_id: str,
+        nodes: Sequence[ResourceNode],
+        components: Optional[Sequence[Dict[str, Any]]] = None,
+        journal: Optional[RenameJournal] = None,
+        remark: Optional[Remark] = None,
+        moved: Optional[Collection[str]] = None,
+    ) -> BegunRenames:
+        """Plans the renames from a name cut inside a word, or that a
+        namesake's coming or going changed, and writes them down in
+        ``journal``; ``BegunRenames.send`` sends them. ``moved`` holds the
+        ``_id`` of each component a plan by key renamed already; where the
+        caller sends those renames after this plan is made, it gives none and
+        they are worked out here, with nothing sent."""
+        if moved is None:
+            moved, components = self._renamed_by_key(workspace_id, nodes, components)
+        return begin_renames_in_place(
+            self,
+            workspace_id,
+            under_their_owners(nodes),
+            owner_of,
+            components,
+            moved,
+            journal,
+            remark,
+        )
+
+    def _renamed_by_key(
+        self,
+        workspace_id: str,
+        nodes: Sequence[ResourceNode],
+        components: Optional[Sequence[Dict[str, Any]]],
+    ) -> Tuple[Set[str], Optional[Sequence[Dict[str, Any]]]]:
+        """The ``_id`` of each component ``rename_elements_and_people`` would
+        rename, and the components read for it, or those given. Nothing is
+        read where no plan by former name could meet one by key."""
+        by_key = any(node_unique_id(node) for node in nodes) or carries_identities(nodes)
+        if not by_key or not carries_former_names(nodes):
+            return set(), components
+        read = self.fetch_components(workspace_id) if components is None else components
+        planned = [
+            *renames_planned(self, workspace_id, nodes, owner_of, read),
+            *plan_identity_renames(nodes, read, owner_of, resource_type_of),
         ]
+        return {rename.component_id for rename in planned}, read
+
+    def record_places(self) -> Sequence[str]:
+        """The places a record of pushed names is kept for: this one."""
+        return (self.place,)
+
+    def settle_renames(self, workspace_id: str, journal: RenameJournal) -> None:
+        """Says in ``journal`` what this environment holds of the renames a
+        run that was stopped wrote down (``settle_renames_begun``)."""
+        settle_renames_begun(self, workspace_id, owner_of, journal)
 
     def _cached_read(self, collection: str, workspace_id: str) -> List[Dict[str, Any]]:
         """``collection`` of the workspace for link reconciliation: read once per run

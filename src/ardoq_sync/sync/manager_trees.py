@@ -4,6 +4,7 @@ links between trees."""
 
 from datetime import datetime
 from typing import (
+    Any,
     Dict,
     List,
     Optional,
@@ -20,7 +21,7 @@ from ardoq_sync.security_findings.attach import findings_read_whole
 from ardoq_sync.security_findings.catalog import findings_owner
 from ardoq_sync.sync.aligner import ModelAligner
 from ardoq_sync.sync.carried_facets import drop_markers, facets_of
-from ardoq_sync.sync.cut_name_rename import former_names_of
+from ardoq_sync.sync.cut_name_rename import former_names_of, names_as_read_of
 from ardoq_sync.sync.design_workspace import DesignWorkspace
 from ardoq_sync.sync.entrio_enrichment import cleansed_trees
 from ardoq_sync.sync.link_steps import LINK_STEPS, reconcile_links
@@ -31,6 +32,7 @@ from ardoq_sync.sync.manager_handoff import (
 from ardoq_sync.sync.manager_tree_gaps import TreeGaps
 from ardoq_sync.sync.posture import ArchitectureRun, stamp_posture
 from ardoq_sync.sync.push_order import push_order
+from ardoq_sync.sync.pushed_names import save_record_ahead
 from ardoq_sync.sync.rotation_posture import stamp_rotation_posture
 from ardoq_sync.sync.run_records import (
     link_view,
@@ -91,9 +93,27 @@ class TreeSyncRunner:
         # The threat rules a tree matches and the threat intelligence added to it.
         self.threats = TreeThreats(state)
 
+    def _save_names_ahead(self, key: str, record: Optional[Dict[str, Any]]) -> bool:
+        """Writes one tree's record of the names of its push into the saved
+        state as it stands; whether that was done (sync/pushed_names.py)."""
+        try:
+            return save_record_ahead(self._state.store, self._state.pushed_names_known, key, record)
+        except Exception as e:
+            self._state.log.error(
+                "The record of the names of a push could not be written in the sync state "
+                "ahead of the run's end: %s",
+                sanitize_for_log(e),
+            )
+            return False
+
     def push_model_trees(self) -> None:
         """Builds and pushes the hierarchical model tree for every capable connector."""
-        aligner = ModelAligner(self._state.ardoq, self._state.names_hidden)
+        aligner = ModelAligner(
+            self._state.ardoq,
+            self._state.names_hidden,
+            self._state.pushed_names,
+            self._save_names_ahead,
+        )
         self._state.threat_matches = {}
         self._state.threat_unread = {}
         self._state.node_quality = {}
@@ -442,6 +462,7 @@ class TreeSyncRunner:
                             **former_names_of(connector),
                             **self.run.note(AddedFormerNames).of(source),
                         },
+                        names_as_read=names_as_read_of(connector),
                     ),
                 )
                 if pushed:

@@ -146,12 +146,21 @@ class SyncRunState:
         self.decided_flags: Dict[str, bool] = {}
         # Whether each source's last tree hid its names, by "<workspace>|<source>".
         self.names_hidden: Dict[str, bool] = {}
+        # What the last push named each node of each source's tree, by
+        # "<workspace>|<source>" (sync/pushed_names.py).
+        self.pushed_names: Dict[str, Any] = {}
+        # The keys of it the run read a record for, or wrote one for ahead of
+        # its end: one of them the saved state lacks was taken away meanwhile.
+        self.pushed_names_known: Set[str] = set()
         # The kinds of component each source could not list, since when, and the
         # last read of each (unread_kinds.py), by "<workspace>|<source>".
         self.unread_kinds: Dict[str, Any] = {}
         # By workspace and source, the digest of the Bronze copy the last push
         # left (sync/manager_tree_gaps.py).
         self.tree_copies: Dict[str, Any] = {}
+        # The keys of them the run read, or wrote ahead of its end: one the
+        # saved state holds no more was taken away by a restore meanwhile.
+        self.tree_copies_known: Set[str] = set()
         # Sources a breaker held deletions back for this run, in the catalogue or the
         # tree. What they read may be partial, so nothing is pruned on its word.
         self.withheld_this_run: Set[str] = set()

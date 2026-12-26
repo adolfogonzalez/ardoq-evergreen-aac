@@ -170,7 +170,13 @@ on `{"rootWorkspace": workspace_id, "name": node.name}`
 Before the push, nodes of one tree that share a name are renamed to
 `<name> (<parent's name>)`, with a short digest when that is still not unique
 (`qualify_duplicate_names`). The name is therefore the identity: rename
-something at its source and Ardoq gets a new component.
+something at its source and Ardoq gets a new component. A name that changes
+only because a namesake was added or removed is the exception: the sync
+remembers what the last push called each node and renames the component in
+place, so it keeps its `_id`, its references and what you added to it. That
+holds in production, or in whichever environment the run reads, and in the
+primary; in a lower environment that is neither, a namesake still replaces
+the component and what was added to it there ages out with it (ADR 0069).
 
 **Provenance.** Every synced component's `description` ends with the line
 `Source: <source> | Type: <resource_type>`. `owner_of(description)` in

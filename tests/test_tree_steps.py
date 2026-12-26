@@ -609,6 +609,7 @@ class TestWhatTheRunnerTellsTheAligner(unittest.TestCase):
     LISTED: Mapping[str, Sequence[str]] = {"bucket": ("kept",)}
     LINES: Mapping[str, str] = {"bucket": "Not read"}
     FORMER: Mapping[str, str] = {"a": "A cut"}
+    AS_READ: Mapping[str, str] = {"a": "A as read"}
 
     def pushes(self, tree: List[ResourceNode], records: Sequence[Dict[str, Any]]) -> TreePush:
         connector = TreeStub(tree, "AWS", workspace="ws")
@@ -623,6 +624,7 @@ class TestWhatTheRunnerTellsTheAligner(unittest.TestCase):
             patch("ardoq_sync.sync.manager_trees.align_tree", return_value=True) as align,
             patch("ardoq_sync.sync.manager_trees.read_tree", return_value=tree),
             patch("ardoq_sync.sync.manager_trees.former_names_of", return_value=self.FORMER),
+            patch("ardoq_sync.sync.manager_trees.names_as_read_of", return_value=self.AS_READ),
             patch.object(runner._gaps, "stated", return_value=unread),
             patch.object(runner._gaps, "listed_whole", return_value=self.LISTED),
             patch.object(runner._gaps, "holds_every_type", return_value=True),
@@ -660,6 +662,7 @@ class TestWhatTheRunnerTellsTheAligner(unittest.TestCase):
                 "fold": False,
                 "rewritten": ("rewritten",),
                 "former_names": self.FORMER,
+                "names_as_read": self.AS_READ,
             },
         )
 
@@ -696,6 +699,7 @@ class TestWhatTheRunnerTellsTheAligner(unittest.TestCase):
                 "fold": False,
                 "rewritten": ("rewritten",),
                 "former_names": None,
+                "names_as_read": None,
             },
         )
 
@@ -716,5 +720,6 @@ class TestWhatTheRunnerTellsTheAligner(unittest.TestCase):
                 "fold": False,
                 "rewritten": ("rewritten",),
                 "former_names": None,
+                "names_as_read": None,
             },
         )
