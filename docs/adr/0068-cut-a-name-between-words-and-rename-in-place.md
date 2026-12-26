@@ -686,3 +686,114 @@ title are given that field. Both models are given `vendor` alone.
   limit as before; a test holds each to it.
 
 No SQL changes.
+
+## Note, 2026-12-23: Google Cloud identity names and a hardware model's vendor are a stated limitation
+
+The notes above left two names as they were and listed what could be done
+about each. The owner decided on 2026-12-23 that both stay as they are and
+that this is a limitation of the platform, not an open item. The options
+listed above are closed.
+
+- **A Google Cloud identity account's name** is its mail address, and its
+  node ID is made of the same text: `gcpidentity-account-<address>`. Cut
+  otherwise, the ID would change and the component would be made again. A
+  name over 256 characters is still cut at the limit, wherever it falls.
+- **A hardware model's vendor** names the vendor's node of the product
+  reference and makes its ID, `product-vendor-<slug>`. Cut otherwise, the
+  vendor's component would age out as an orphan and be made again. The
+  vendor is still cut at 200 characters, wherever the limit falls.
+
+Nothing in the code changes with this note.
+
+## Note, 2026-12-23: an override wins over the guard for the name it names
+
+The note above on two records whose names are one text as sent withheld an
+override from both. The owner decided on 2026-12-23 that an explicit
+override wins over the guard. That is the decision. How it is built is
+narrower, and the narrowing is this record's, not the decision's: an entry
+is applied over the guard only where it names one name of the run and no
+other. The file names a text and never a record, so an entry under the
+text two records share cannot say which of them it is for, and applied to
+both it would send one record's names to ServiceNow for the other.
+
+- **An entry under the text both names are cut to applies to neither
+  record. To override one of them, the operator writes the entry under the
+  first 256 characters of that record's name as ServiceNow holds it, on
+  one line.**
+- **What an entry can name.** The override file takes no text longer than
+  256 characters, and an entry is found by its kind and its two names. It
+  names a text, never a record. Two names that are one text as sent are
+  both longer than 256 characters, so no entry holds either whole. An
+  entry under the first 256 characters of a name, the cut of a release
+  before this one, is still read for that name (above), and it tells the
+  two apart wherever they differ within those characters: in the word the
+  limit falls in.
+- **Such an entry is applied** to the record of its name as it would be
+  without the guard: `Matched`, the source `Override`, the entry's names
+  and reason. With the write-back applying, the entry's names are sent to
+  ServiceNow for that record and for no other.
+- **An entry that more than one name stands behind is given to none of
+  them**, as before: one under the text both names are cut to, one under
+  256 characters both begin with (names that differ only beyond them), and
+  one under 256 characters that are a third record's whole name. Nothing
+  says whose it is. Those records still say `Not reported` with the
+  reason.
+- **A limit: two names that differ only beyond character 256 cannot be
+  overridden apart.** No entry of the file tells them from each other.
+  The operator changes one of the names in ServiceNow so that they differ
+  within their first 256 characters.
+- **A vendor's entry follows the same rule.** An entry of the kind
+  `vendor` names a vendor, which is many records'. Where one vendor's name
+  alone stands behind its key, as it is now or as the release before made
+  it, the entry's name is the normalised vendor of that vendor's guarded
+  records. It says nothing of a product, so such a record still says `Not
+  reported` with the reason and is sent no correction; with an entry for
+  its pair of names too, the record is `Matched` and takes the vendor's
+  name where the pair's entry gives none. A vendor's entry under a text
+  two vendors' names are cut to is given to neither vendor's records.
+- **Nothing of Entrio's comes with it.** The record is given no Entrio ID,
+  no comparison with Entrio's vendor name, no date and no vendor profile,
+  and no answer is kept, carried or written back from Entrio's side under
+  the shared key, as above. A record without an entry is guarded as
+  before.
+- A record that shares only its vendor's text with another takes an entry
+  written for its own pair of names, which is no other record's.
+- **The run says so.** The audit event `entrio.names.ambiguous` counts the
+  records that still say `Not reported`, as before, and
+  `entrio.names.overridden` counts the records given an entry over the
+  guard, a pair's or a vendor's, with one line in the log. A record given
+  a vendor's entry alone is in both. Neither holds a name.
+- **The override's names do not change** when the other record goes or
+  another comes. What Entrio itself answered for the name does: the Entrio
+  ID and the comparison with Entrio's vendor name are withheld while the
+  name is shared, and the same names are sent to ServiceNow again without
+  the ID where the write-back applies. When the other record goes, the
+  comparison is back in the first run and the ID in the second, with one
+  correction that carries the ID. Where Entrio holds no answer for the
+  name nothing changes and nothing is sent again.
+- **An entry under a key that is another record's own is that record's.**
+  A long name was also given an override written under its first 256
+  characters when those were the whole name of a shorter record of the
+  run: the longer record became `Matched` and was sent the shorter one's
+  names, in releases before this one too, where both had one key. The key
+  a release before made is no longer read for an override where it is the
+  present key of another record of the run, a pair's or a vendor's, with
+  or without the guard. The longer name is given what it would be with no
+  override. The run counts such records in a warning and in the audit
+  event `entrio.names.override_withheld`, without a name. With no such
+  record in the run, the entry under the first 256 characters is still
+  read for the longer name, as above. The same holds for the root of a
+  tree that is named as a vendor: it does not take the entry of a shorter
+  vendor that is another root of the same tree or a vendor the stamp of
+  the run saw, and keeps its own name. A root is not counted in the event:
+  a tree's roots are read more than once in a run.
+- **A limit: only the override is refused.** An answer of Entrio's kept
+  under the first 256 characters is still carried to the longer name, as
+  the note above says, because that text was sent for both names. It ends
+  by itself: once Entrio is handed the portfolio again and answers for the
+  longer name as it is sent now, that answer is the name's own. A root of
+  another source's tree read before ServiceNow's records are stamped sees
+  only the roots of its own tree.
+
+An entry for one record, by its `sys_id`, would be a change to the file's
+format and is not built. No SQL changes.

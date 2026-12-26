@@ -7,6 +7,7 @@ name, and what the canonical model makes of a title's new ID."""
 import dataclasses
 import datetime as dt
 import json
+import logging
 import os
 import unittest
 from types import SimpleNamespace
@@ -54,6 +55,7 @@ from ardoq_sync.entrio.names import (
     keys_of_several_names,
     name_key,
     names_before,
+    override_keys_of_several_names,
     sent_name,
 )
 from ardoq_sync.entrio.overrides import Override, parse_overrides
@@ -1003,6 +1005,543 @@ class TestTheNameLeftWhenTheOtherGoes(EnrichmentCase):
 
     def test_the_first_is_left_when_the_second_goes(self) -> None:
         self.left_alone("a1", "Jira Software", "E-100", "Confluence")
+
+
+def override_row(product: str, normalised: str, kind: str = KIND_APPLICATION) -> Dict[str, str]:
+    return {
+        "kind": kind,
+        "vendor": "Atlassian",
+        "product": product,
+        "normalisedVendor": "Atlassian Pty",
+        "normalisedProduct": normalised,
+        "reason": "By hand",
+    }
+
+
+class TestAnOverrideForOneOfTwoNames(EnrichmentCase):
+    """An override wins over the guard where it names one record's name and no
+    other's. The file takes no name over 256 characters, so that is an entry
+    under the first 256 characters of a name, which still differ where the
+    names differ in the word the bound falls in. One under the text both are
+    cut to, or under 256 characters both begin with, is given to neither.
+    Nothing of Entrio's is given with it, and only the record it names is
+    sent a correction."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.warehouse.rows = [list(row) for row in VIEW]
+        self.store.save_catalog_stream(
+            [kept_answer(key=NEW_KEY, product=WHOLE_WORDS).to_row()], ANSWERS_STREAM
+        )
+        self.writer = Writer()
+
+    def subject(self, *rows: Dict[str, str]) -> EntrioEnrichment:
+        path = os.path.join(self.base, "overrides.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"overrides": list(rows)}, handle)
+        return self.build(write_back=True, overrides_path=path, **APPLY)
+
+    def run_over(
+        self, subject: EntrioEnrichment, held: Dict[str, str]
+    ) -> Dict[str, Dict[str, Any]]:
+        """One run over the records ``held`` by ID, and their fields."""
+        subject.start_run()
+        nodes = [application(sys_id, name) for sys_id, name in held.items()]
+        subject.stamp(nodes)
+        subject.refresh(cast(Any, self.writer))
+        return {str(node.extra_fields["sys_id"]): node.extra_fields for node in nodes}
+
+    def sent(self) -> List[Tuple[str, str]]:
+        return [
+            (sys_id, values["normalised_product_name"]) for _, _, sys_id, values in self.writer.sent
+        ]
+
+    def assert_overridden(self, fields: Dict[str, Any], product: str) -> None:
+        self.assertEqual(fields["name_match_status"], MATCHED)
+        self.assertEqual(fields["name_match_source"], "Override")
+        self.assertEqual(fields["name_match_reason"], "By hand")
+        self.assertEqual(fields["normalised_vendor_name"], "Atlassian Pty")
+        self.assertEqual(fields["normalised_product_name"], product)
+        # Nothing Entrio said of the shared text comes with it.
+        for absent in ("entrio_id", "vendor_name_comparison", "name_answered_on"):
+            self.assertNotIn(absent, fields)
+
+    def assert_guarded(self, fields: Dict[str, Any]) -> None:
+        self.assertEqual(fields["name_match_status"], "Not reported")
+        self.assertEqual(fields["name_match_reason"], AMBIGUOUS_NAME)
+        self.assertEqual(fields["name_correction"], "None")
+        for absent in ("normalised_product_name", "name_match_source", "entrio_id"):
+            self.assertNotIn(absent, fields)
+
+    def test_the_keys_an_override_cannot_be_read_by(self) -> None:
+        named = [(KIND_APPLICATION, "Atlassian", LONG), (KIND_APPLICATION, "Atlassian", TWIN)]
+        self.assertEqual(override_keys_of_several_names(named), {NEW_KEY})
+        # Names alike in their first 256 characters share their former key too.
+        beyond = [(KIND_APPLICATION, "Atlassian", LONG), (KIND_APPLICATION, "Atlassian", BEYOND)]
+        self.assertEqual(override_keys_of_several_names(beyond), {NEW_KEY, OLD_KEY})
+        # A record named by the 256 characters themselves shares that key.
+        short = [(KIND_APPLICATION, "Atlassian", LONG), (KIND_APPLICATION, "Atlassian", CUT)]
+        self.assertEqual(override_keys_of_several_names(short), {OLD_KEY})
+        same = [(KIND_APPLICATION, "Atlassian", LONG), (KIND_APPLICATION, "ATLASSIAN", LONG)]
+        self.assertEqual(override_keys_of_several_names(same), set())
+        # A vendor two names are cut to shares its own key and no pair's.
+        vendors = [(KIND_APPLICATION, LONG, "One"), (KIND_APPLICATION, TWIN, "Two")]
+        shared_vendor = name_key(KIND_VENDOR, WHOLE_WORDS, "")
+        self.assertEqual(override_keys_of_several_names(vendors), {shared_vendor})
+        alike = [(KIND_APPLICATION, LONG, "One"), (KIND_APPLICATION, BEYOND, "Two")]
+        self.assertEqual(
+            override_keys_of_several_names(alike), {shared_vendor, name_key(KIND_VENDOR, CUT, "")}
+        )
+        # Many records of one vendor are one name of it.
+        one = [(KIND_APPLICATION, "Atlassian", "One"), (KIND_APPLICATION, "atlassian", "Two")]
+        self.assertEqual(override_keys_of_several_names(one), set())
+
+    def test_one_of_the_two_has_an_override(self) -> None:
+        subject = self.subject(override_row(CUT, "Jira"))
+        with (
+            self.assertLogs("ardoq_sync.sync.entrio_enrichment", "INFO") as logged,
+            patch.object(AuditLogger, "log") as audited,
+        ):
+            subject.start_run()
+            nodes = [application("a1", LONG), application("a2", TWIN)]
+            subject.stamp(nodes)
+        self.assert_overridden(nodes[0].extra_fields, "Jira")
+        self.assertEqual(nodes[0].extra_fields["name_correction"], "Pending")
+        self.assert_guarded(nodes[1].extra_fields)
+        calls = [
+            call.args + tuple(sorted(call.kwargs.items())) for call in as_mock(audited).mock_calls
+        ]
+        self.assertIn(("entrio.names.ambiguous", ("names", 1), ("records", 1)), calls)
+        self.assertIn(("entrio.names.overridden", ("records", 1)), calls)
+        counted = [line for line in logged.output if "override written for their own name" in line]
+        self.assertEqual(len(counted), 1)
+        self.assertIn("INFO", counted[0])
+        self.assertIn("1 records", counted[0])
+        self.assertEqual(parts_in(HOST, "\n".join(logged.output)), [])
+        subject.refresh(cast(Any, self.writer))
+        self.assertEqual(self.sent(), [("a1", "Jira")])
+        # Entrio's side of the shared key is as without an override.
+        (kept,) = [row for row in self.stream(ANSWERS_STREAM) if row["name_key"] == NEW_KEY]
+        self.assertEqual((kept["match_status"], kept["entrio_product_name"]), ("Sent", ""))
+
+    def test_each_has_an_override_of_its_own(self) -> None:
+        subject = self.subject(override_row(CUT, "Jira"), override_row(TWIN_CUT, "Confluence"))
+        with patch.object(AuditLogger, "log") as audited:
+            subject.start_run()
+            nodes = [application("a1", LONG), application("a2", TWIN)]
+            subject.stamp(nodes)
+        self.assert_overridden(nodes[0].extra_fields, "Jira")
+        self.assert_overridden(nodes[1].extra_fields, "Confluence")
+        names = [call.args[0] for call in as_mock(audited).mock_calls]
+        self.assertNotIn("entrio.names.ambiguous", names)
+        self.assertEqual(names.count("entrio.names.overridden"), 1)
+        subject.refresh(cast(Any, self.writer))
+        self.assertEqual(sorted(self.sent()), [("a1", "Jira"), ("a2", "Confluence")])
+
+    def test_an_override_that_names_both_is_given_to_neither(self) -> None:
+        both = {"a1": LONG, "a2": TWIN}
+        for rows, held in (
+            # Under the text both are cut to.
+            ((override_row(WHOLE_WORDS, "Jira"),), both),
+            # Under 256 characters both begin with.
+            ((override_row(CUT, "Jira"),), {"a1": LONG, "a2": BEYOND}),
+            # Under 256 characters that are another record's whole name.
+            ((override_row(CUT, "Jira"),), {**both, "a3": CUT}),
+            # One of another kind.
+            ((override_row(CUT, "Jira", KIND_PRODUCT),), both),
+        ):
+            with (
+                self.subTest(rows=len(rows), held=sorted(held)),
+                self.assertLogs("ardoq_sync.sync.entrio_enrichment", "WARNING"),
+            ):
+                fields = self.run_over(self.subject(*rows), held)
+                self.assert_guarded(fields["a1"])
+                self.assert_guarded(fields["a2"])
+                self.assertEqual([sys_id for sys_id, _ in self.sent() if sys_id != "a3"], [])
+
+    def test_a_guarded_record_is_counted_as_guarded_alone(self) -> None:
+        # The entry is a third record's; the two guarded ones are counted once.
+        subject = self.subject(override_row(CUT, "Jira"))
+        subject.start_run()
+        nodes = [application("a1", LONG), application("a2", TWIN), application("a3", CUT)]
+        with (
+            self.assertLogs("ardoq_sync.sync.entrio_enrichment", "WARNING") as logged,
+            patch.object(AuditLogger, "log") as audited,
+        ):
+            subject.stamp(nodes)
+        self.assertEqual(
+            [call.args[0] for call in as_mock(audited).mock_calls], ["entrio.names.ambiguous"]
+        )
+        self.assertEqual(len(logged.output), 1)
+        self.assertEqual(nodes[2].extra_fields["normalised_product_name"], "Jira")
+
+    def test_the_entry_for_the_name_itself_wins_over_one_for_the_shared_text(self) -> None:
+        subject = self.subject(override_row(WHOLE_WORDS, "Shared"), override_row(CUT, "Jira"))
+        with self.assertLogs("ardoq_sync.sync.entrio_enrichment", "WARNING"):
+            fields = self.run_over(subject, {"a1": LONG, "a2": TWIN})
+        self.assert_overridden(fields["a1"], "Jira")
+        self.assert_guarded(fields["a2"])
+
+    def test_a_record_that_shares_only_its_vendor_takes_its_own_override(self) -> None:
+        # The entry under the names as they are sent now is found first.
+        subject = self.subject(
+            {**override_row("One", "Former"), "vendor": CUT},
+            {**override_row("One", "Uno"), "vendor": WHOLE_WORDS},
+        )
+        subject.start_run()
+        nodes = [application("a1", "One", vendor=LONG), application("a2", "Two", vendor=TWIN)]
+        with self.assertLogs("ardoq_sync.sync.entrio_enrichment", "WARNING"):
+            subject.stamp(nodes)
+        self.assert_overridden(nodes[0].extra_fields, "Uno")
+        self.assert_guarded(nodes[1].extra_fields)
+
+    def vendor_row(self, vendor: str, normalised: str = "Acme Corp") -> Dict[str, str]:
+        return {
+            "kind": KIND_VENDOR,
+            "vendor": vendor,
+            "product": "",
+            "normalisedVendor": normalised,
+            "normalisedProduct": "",
+        }
+
+    def test_a_vendor_s_entry_names_the_vendor_of_the_records_it_is_alone_for(self) -> None:
+        # Two vendors that are one text as sent: an entry under the first 256
+        # characters of one names that vendor, and the record stays guarded.
+        held = [("a1", "One", LONG), ("a2", "Two", TWIN)]
+        for entry, given in ((CUT, ["a1"]), (TWIN_CUT, ["a2"]), (WHOLE_WORDS, [])):
+            with self.subTest(given=given):
+                subject = self.subject(self.vendor_row(entry))
+                subject.start_run()
+                nodes = [application(sys_id, name, vendor=vendor) for sys_id, name, vendor in held]
+                with (
+                    self.assertLogs("ardoq_sync.sync.entrio_enrichment", "WARNING"),
+                    patch.object(AuditLogger, "log") as audited,
+                ):
+                    subject.stamp(nodes)
+                for node in nodes:
+                    fields = node.extra_fields
+                    self.assert_guarded(fields)
+                    self.assertEqual(
+                        fields.get("normalised_vendor_name"),
+                        "Acme Corp" if fields["sys_id"] in given else None,
+                    )
+                calls = [
+                    call.args + tuple(sorted(call.kwargs.items()))
+                    for call in as_mock(audited).mock_calls
+                ]
+                self.assertIn(("entrio.names.ambiguous", ("names", 1), ("records", 2)), calls)
+                self.assertEqual(("entrio.names.overridden", ("records", 1)) in calls, bool(given))
+                subject.refresh(cast(Any, self.writer))
+                self.assertEqual(self.sent(), [])
+
+    def test_a_vendor_s_entry_names_the_vendor_of_two_products_that_are_one_text(self) -> None:
+        subject = self.subject(self.vendor_row("Atlassian", "Atlassian Pty"))
+        with self.assertLogs("ardoq_sync.sync.entrio_enrichment", "WARNING"):
+            fields = self.run_over(subject, {"a1": LONG, "a2": TWIN})
+        for found in fields.values():
+            self.assert_guarded(found)
+            self.assertEqual(found["normalised_vendor_name"], "Atlassian Pty")
+        self.assertEqual(self.sent(), [])
+
+    def test_a_pair_s_entry_without_a_vendor_takes_the_vendor_s_entry(self) -> None:
+        pair = {**override_row(CUT, "Jira"), "normalisedVendor": ""}
+        subject = self.subject(pair, self.vendor_row("Atlassian", "Atlassian Pty"))
+        with self.assertLogs("ardoq_sync.sync.entrio_enrichment", "WARNING"):
+            fields = self.run_over(subject, {"a1": LONG, "a2": TWIN})
+        self.assert_overridden(fields["a1"], "Jira")
+        self.assert_guarded(fields["a2"])
+        self.assertEqual(fields["a2"]["normalised_vendor_name"], "Atlassian Pty")
+
+    def test_the_override_stands_when_the_other_name_goes(self) -> None:
+        subject = self.subject(override_row(CUT, "Jira"))
+        with self.assertLogs("ardoq_sync.sync.entrio_enrichment", "WARNING"):
+            self.run_over(subject, {"a1": LONG, "a2": TWIN})
+        self.assertEqual(self.sent(), [("a1", "Jira")])
+        for _ in range(2):
+            with patch.object(AuditLogger, "log") as audited:
+                fields = self.run_over(subject, {"a1": LONG})
+            # An override for a name that is one record's is no event.
+            self.assertNotIn(
+                "entrio.names.overridden", [call.args[0] for call in as_mock(audited).mock_calls]
+            )
+            self.assertEqual(fields["a1"]["name_match_source"], "Override")
+            self.assertEqual(fields["a1"]["normalised_product_name"], "Jira")
+        # Sent once: the record's values did not change when it was left alone.
+        self.assertEqual(self.sent(), [("a1", "Jira")])
+
+    def test_the_override_stands_when_another_name_comes(self) -> None:
+        subject = self.subject(override_row(CUT, "Jira"))
+        alone = self.run_over(subject, {"a1": LONG})
+        self.assertEqual(alone["a1"]["normalised_product_name"], "Jira")
+        self.assertEqual(self.sent(), [("a1", "Jira")])
+        for _ in range(2):
+            with self.assertLogs("ardoq_sync.sync.entrio_enrichment", "WARNING"):
+                fields = self.run_over(subject, {"a1": LONG, "a2": TWIN})
+            self.assert_overridden(fields["a1"], "Jira")
+            self.assert_guarded(fields["a2"])
+        self.assertEqual(self.sent(), [("a1", "Jira")])
+
+    def with_entrio_s_answer(self) -> EntrioEnrichment:
+        """Entrio holds an answer and an ID for the name, and the override
+        names the vendor as Entrio does."""
+        self.entrio.clean_names = [entrio_row(WHOLE_WORDS), entrio_row(CUT)]
+        self.entrio.loaded = {NEW_KEY: ("Atlassian", WHOLE_WORDS)}
+        self.entrio.org_ids = {NEW_KEY: "E-100"}
+        return self.subject({**override_row(CUT, "Jira"), "normalisedVendor": "Atlassian"})
+
+    def of_entrio(self, fields: Dict[str, Any]) -> Tuple[Any, Any]:
+        self.assertEqual(
+            (fields["name_match_source"], fields["normalised_product_name"]), ("Override", "Jira")
+        )
+        self.assertEqual(fields["normalised_vendor_name"], "Atlassian")
+        return fields.get("entrio_id"), fields.get("vendor_name_comparison")
+
+    def ids_sent(self) -> List[Any]:
+        """Entrio's ID in each correction sent, in order; all carry the override's names."""
+        for _, _, sys_id, values in self.writer.sent:
+            self.assertEqual(
+                (sys_id, values["normalised_vendor_name"], values["normalised_product_name"]),
+                ("a1", "Atlassian", "Jira"),
+            )
+        return [values.get("entrio_id") for _, _, _, values in self.writer.sent]
+
+    def test_what_entrio_answered_is_withheld_while_another_name_is_there(self) -> None:
+        # The override's names never change. Entrio's ID and the comparison
+        # with its vendor name go while the name is shared, and the same
+        # names are sent again without the ID.
+        subject = self.with_entrio_s_answer()
+        for _ in range(2):
+            fields = self.run_over(subject, {"a1": LONG})
+            self.assertEqual(self.of_entrio(fields["a1"]), ("E-100", "Agree"))
+        self.assertEqual(self.ids_sent(), ["E-100"])
+        for _ in range(2):
+            with self.assertLogs("ardoq_sync.sync.entrio_enrichment", "WARNING"):
+                fields = self.run_over(subject, {"a1": LONG, "a2": TWIN})
+            self.assertEqual(self.of_entrio(fields["a1"]), (None, None))
+            self.assert_guarded(fields["a2"])
+        self.assertEqual(self.ids_sent(), ["E-100", None])
+
+    def test_what_entrio_answered_returns_when_the_other_name_goes(self) -> None:
+        # The comparison is back in the first run alone and the ID in the
+        # second, with one correction that carries the ID.
+        subject = self.with_entrio_s_answer()
+        with self.assertLogs("ardoq_sync.sync.entrio_enrichment", "WARNING"):
+            fields = self.run_over(subject, {"a1": LONG, "a2": TWIN})
+        self.assertEqual(self.of_entrio(fields["a1"]), (None, None))
+        self.assertEqual(self.ids_sent(), [None])
+        fields = self.run_over(subject, {"a1": LONG})
+        self.assertEqual(self.of_entrio(fields["a1"]), (None, "Agree"))
+        self.assertEqual(self.ids_sent(), [None])
+        for _ in range(2):
+            fields = self.run_over(subject, {"a1": LONG})
+            self.assertEqual(self.of_entrio(fields["a1"]), ("E-100", "Agree"))
+        self.assertEqual(self.ids_sent(), [None, "E-100"])
+
+
+SHORT = "Short tool"
+
+
+class TestAnOverrideForAShorterRecord(EnrichmentCase):
+    """A record whose whole name is the first 256 characters of a longer
+    record's name has that text as its own key. An override written under it
+    is the shorter record's: the longer name does not take it by its former
+    key, and is given what it would be with no override. With no such record
+    in the run the entry is still read for the longer name."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.writer = Writer()
+
+    def subject(self, *rows: Dict[str, str]) -> EntrioEnrichment:
+        path = os.path.join(self.base, "overrides.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"overrides": list(rows)}, handle)
+        return self.build(write_back=True, overrides_path=path, **APPLY)
+
+    def run_over(
+        self, subject: EntrioEnrichment, nodes: List[ResourceNode]
+    ) -> Tuple[Dict[str, Dict[str, Any]], List[Tuple[Any, ...]], List[str]]:
+        """One run: the fields by record, the audit events and the warnings."""
+        subject.start_run()
+        with (
+            self.assertLogs("ardoq_sync.sync.entrio_enrichment", "INFO") as logged,
+            patch.object(AuditLogger, "log") as audited,
+        ):
+            logging.getLogger("ardoq_sync.sync.entrio_enrichment").info("a line to find")
+            subject.stamp(nodes)
+        subject.refresh(cast(Any, self.writer))
+        events = [
+            call.args + tuple(sorted(call.kwargs.items())) for call in as_mock(audited).mock_calls
+        ]
+        warnings = [line for line in logged.output if line.startswith("WARNING")]
+        return (
+            {str(node.extra_fields["sys_id"]): node.extra_fields for node in nodes},
+            events,
+            warnings,
+        )
+
+    def sent_for(self) -> List[str]:
+        return [sys_id for _, _, sys_id, _ in self.writer.sent]
+
+    def test_a_pair_s_entry_is_the_shorter_record_s_in_either_order(self) -> None:
+        for order in (("a1", "a2"), ("a2", "a1")):
+            with self.subTest(order=order):
+                names = {"a1": LONG, "a2": CUT}
+                nodes = [application(sys_id, names[sys_id]) for sys_id in order]
+                fields, events, warnings = self.run_over(
+                    self.subject(override_row(CUT, "Jira")), nodes
+                )
+                self.assertEqual(fields["a2"]["name_match_source"], "Override")
+                self.assertEqual(fields["a2"]["normalised_product_name"], "Jira")
+                # The longer name is as with no override at all.
+                self.assertEqual(fields["a1"]["name_match_status"], "Not reported")
+                for absent in ("name_match_source", "normalised_product_name", "name_match_reason"):
+                    self.assertNotIn(absent, fields["a1"])
+                self.assertEqual(fields["a1"]["name_correction"], "None")
+                # Only the shorter record is ever sent the entry's names.
+                self.assertEqual(set(self.sent_for()), {"a2"})
+                self.assertIn(("entrio.names.override_withheld", ("records", 1)), events)
+                self.assertEqual(len(warnings), 1)
+                self.assertIn("1 records are not given an override", warnings[0])
+                self.assertEqual(parts_in(HOST, "\n".join(warnings)), [])
+
+    def test_a_vendor_s_entry_is_the_shorter_vendor_s_in_either_order(self) -> None:
+        entry = {
+            "kind": KIND_VENDOR,
+            "vendor": CUT,
+            "product": "",
+            "normalisedVendor": "Acme Corp",
+            "normalisedProduct": "",
+        }
+        for order in (("a1", "a2"), ("a2", "a1")):
+            with self.subTest(order=order):
+                vendors = {"a1": LONG, "a2": CUT}
+                nodes = [application(sys_id, SHORT, vendor=vendors[sys_id]) for sys_id in order]
+                fields, events, warnings = self.run_over(self.subject(entry), nodes)
+                self.assertEqual(fields["a2"]["normalised_vendor_name"], "Acme Corp")
+                self.assertNotIn("normalised_vendor_name", fields["a1"])
+                self.assertIn(("entrio.names.override_withheld", ("records", 1)), events)
+                self.assertEqual(len(warnings), 1)
+
+    def test_with_no_such_record_the_entry_is_still_the_longer_name_s(self) -> None:
+        vendor_entry = {
+            "kind": KIND_VENDOR,
+            "vendor": CUT,
+            "product": "",
+            "normalisedVendor": "Acme Corp",
+            "normalisedProduct": "",
+        }
+        for nodes, rows in (
+            ([application("a1", LONG), application("a2", "JIRA")], (override_row(CUT, "Jira"),)),
+            (
+                [application("a1", SHORT, vendor=LONG), application("a2", "JIRA")],
+                (vendor_entry,),
+            ),
+            # Another kind's record of those characters has another key.
+            (
+                [
+                    application("a1", LONG),
+                    record(
+                        "p1",
+                        "TechnologyProduct",
+                        **{
+                            NAME_KIND: KIND_PRODUCT,
+                            SOURCE_VENDOR: "Atlassian",
+                            SOURCE_PRODUCT: CUT,
+                        },
+                    ),
+                ],
+                (override_row(CUT, "Jira"),),
+            ),
+        ):
+            with self.subTest(rows=rows[0]["kind"], held=len(nodes)):
+                fields, events, warnings = self.run_over(self.subject(*rows), nodes)
+                given = fields["a1"]
+                self.assertEqual(
+                    given.get("normalised_product_name") or given.get("normalised_vendor_name"),
+                    "Jira" if rows[0]["kind"] == KIND_APPLICATION else "Acme Corp",
+                )
+                self.assertNotIn("entrio.names.override_withheld", [event[0] for event in events])
+                self.assertEqual(warnings, [])
+
+    def test_an_entry_under_the_longer_name_s_own_key_is_no_refusal(self) -> None:
+        nodes = [application("a1", LONG), application("a2", CUT)]
+        rows = (override_row(CUT, "Jira"), override_row(WHOLE_WORDS, "Whole"))
+        fields, events, warnings = self.run_over(self.subject(*rows), nodes)
+        self.assertEqual(fields["a1"]["normalised_product_name"], "Whole")
+        self.assertEqual(fields["a2"]["normalised_product_name"], "Jira")
+        self.assertNotIn("entrio.names.override_withheld", [event[0] for event in events])
+        self.assertEqual(warnings, [])
+
+    VENDOR_ENTRY: Dict[str, str] = {
+        "kind": KIND_VENDOR,
+        "vendor": CUT,
+        "product": "",
+        "normalisedVendor": "Acme Corp",
+        "normalisedProduct": "",
+    }
+
+    def root(self, node_id: str, name: str) -> ResourceNode:
+        return ResourceNode(id=node_id, name=name, depth=0, source="Vendor tree")
+
+    def test_a_root_does_not_take_the_entry_of_a_shorter_root_in_either_order(self) -> None:
+        subject = self.subject(self.VENDOR_ENTRY)
+        subject.start_run()
+        for roots in (
+            [self.root("long", LONG), self.root("short", CUT)],
+            [self.root("short", CUT), self.root("long", LONG)],
+        ):
+            with self.subTest(first=roots[0].id):
+                named = {node.id: node.name for node in subject.cleansed_roots(roots)}
+                self.assertEqual(named, {"long": LONG, "short": "Acme Corp"})
+
+    def test_a_root_does_not_take_the_entry_of_a_vendor_the_stamp_saw(self) -> None:
+        subject = self.subject(self.VENDOR_ENTRY)
+        subject.start_run()
+        with self.assertLogs("ardoq_sync.sync.entrio_enrichment", "INFO"):
+            logging.getLogger("ardoq_sync.sync.entrio_enrichment").info("a line to find")
+            subject.stamp([application("a2", SHORT, vendor=CUT)])
+        (named,) = subject.cleansed_roots([self.root("long", LONG)])
+        self.assertEqual(named.name, LONG)
+
+    def test_a_root_alone_still_takes_the_entry_under_its_first_characters(self) -> None:
+        subject = self.subject(self.VENDOR_ENTRY)
+        subject.start_run()
+        # No other root and no record of those characters: before and after a stamp.
+        nodes = [self.root("long", LONG), self.root("other", "Atlassian")]
+        self.assertEqual(
+            [node.name for node in subject.cleansed_roots(nodes)], ["Acme Corp", "Atlassian"]
+        )
+        subject.stamp([application("a2", SHORT, vendor="Atlassian")])
+        self.assertEqual(
+            [node.name for node in subject.cleansed_roots(nodes)], ["Acme Corp", "Atlassian"]
+        )
+        # A node below the root that is named by those characters is no vendor.
+        below = ResourceNode(id="below", name=CUT, depth=1, source="Vendor tree")
+        self.assertEqual(
+            [node.name for node in subject.cleansed_roots([self.root("long", LONG), below])],
+            ["Acme Corp", CUT],
+        )
+
+    def test_the_book_alone_reads_the_former_key_unless_it_is_taken(self) -> None:
+        overrides = parse_overrides({"overrides": [override_row(CUT, "Jira")]})
+        names, before = ("Atlassian", WHOLE_WORDS), ("Atlassian", CUT)
+        free = AnswerBook({}, overrides)
+        self.assertEqual(
+            free.fields(KIND_APPLICATION, *names, before)["normalised_product_name"], "Jira"
+        )
+        self.assertFalse(free.withholds(KIND_APPLICATION, names, before))
+        taken = AnswerBook({}, overrides, taken={OLD_KEY})
+        self.assertEqual(
+            taken.fields(KIND_APPLICATION, *names, before), {"name_match_status": "Not reported"}
+        )
+        self.assertTrue(taken.withholds(KIND_APPLICATION, names, before))
+        # Nothing is withheld where no entry is under the former key, or none was.
+        self.assertFalse(
+            AnswerBook({}, {}, taken={OLD_KEY}).withholds(KIND_APPLICATION, names, before)
+        )
+        self.assertFalse(taken.withholds(KIND_APPLICATION, names, ("", "")))
+        self.assertFalse(taken.withholds(KIND_APPLICATION, ("Atlassian", CUT), ("", "")))
 
 
 def discovery(models: List[Dict[str, Any]]) -> ServiceNowConnector:

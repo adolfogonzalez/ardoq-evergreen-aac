@@ -402,3 +402,18 @@ run counts them in a warning and in the audit event
 `entrio.names.ambiguous`. Releases before this one gave both the answer of
 the first, for names alike in their first 256 characters, and sent it to
 ServiceNow where the write-back applied (ADR 0068).
+
+## Note, 2026-12-23: an override for one of two names that are one text as sent
+
+The owner decided on 2026-12-23 that an explicit override wins over the
+guard of the note above. As it is built, an override is applied over the
+guard where it names one name of the run and no other, because the file
+names a text and not a record: one written under the first 256
+characters of one of the two names, where those tell them apart, is
+applied to that record, with nothing of Entrio's, and one under the text
+both are cut to is given to neither. Two names that differ only beyond
+character 256 cannot be overridden apart; a name is changed in
+ServiceNow. An override under a key that is another record's own in the
+run is that record's and is not read for a longer name by its former
+key. ADR 0068 says which entries name one name, for a pair and for a
+vendor.

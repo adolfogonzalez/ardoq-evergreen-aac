@@ -87,9 +87,11 @@ from ardoq_sync.entrio.names import (
     SOURCE_VERSION,
     clean,
     fold,
+    keys_as_sent,
     keys_of_several_names,
     name_key,
     names_before,
+    override_keys_of_several_names,
     sent_name,
 )
 from ardoq_sync.entrio.overrides import Override, load_overrides
@@ -253,6 +255,8 @@ class _Judged(NamedTuple):
     ambiguous: int = 0
     # The keys more than one of the records' names stands behind.
     shared_keys: FrozenSet[str] = frozenset()
+    # The keys that are a record's own, or its vendor's, where overrides are read.
+    taken: FrozenSet[str] = frozenset()
 
 
 class EntrioEnrichment:
@@ -362,18 +366,24 @@ class EntrioEnrichment:
         with self._lock:
             kept = self._kept
         today = self._now().date()
-        book = AnswerBook(kept.answers, self._overrides, today)
         solutions = profiles.solution_index(row for rows in kept.solutions.values() for row in rows)
         corrections: List[Correction] = []
         pending_now: Dict[str, int] = {}
         records: Set[Tuple[str, str]] = set()
         stamped = 0
-        several = keys_of_several_names(
+        held = [
             (str(fields[NAME_KIND]), fields.get(SOURCE_VENDOR), fields.get(SOURCE_PRODUCT))
             for fields in (node.extra_fields for node in nodes)
             if fields.get(NAME_KIND) in RECORD_KINDS
-        )
+        ]
+        several = keys_of_several_names(held)
+        unclear: Set[str] = override_keys_of_several_names(held) if several else set()
+        # An override under a key that is a record's own is that record's.
+        taken: Set[str] = keys_as_sent(held) if self._overrides else set()
+        book = AnswerBook(kept.answers, self._overrides, today, taken)
         ambiguous = 0
+        overridden = 0
+        withheld = 0
         for node in nodes:
             fields = node.extra_fields
             kind = fields.get(NAME_KIND)
@@ -390,9 +400,19 @@ class EntrioEnrichment:
             shared = bool(
                 {name_key(str(kind), vendor, product), name_key(KIND_VENDOR, vendor, "")} & several
             )
-            ambiguous += shared
+            # An override that names this record's name and no other's is the
+            # operator's word for it and stands; nothing of Entrio's does.
+            alone = (
+                self._overridden(str(kind), vendor, product, before, unclear) if shared else None
+            )
+            overridden += alone is not None
+            ambiguous += shared and (alone is None or alone[MATCH_STATUS] != MATCHED)
+            withheld += not shared and (
+                book.withholds(str(kind), (vendor, product), before)
+                or book.withholds(KIND_VENDOR, (vendor, ""), (before[0], ""))
+            )
             named = (
-                {MATCH_STATUS: NOT_REPORTED, MATCH_REASON: AMBIGUOUS_NAME}
+                (alone or {MATCH_STATUS: NOT_REPORTED, MATCH_REASON: AMBIGUOUS_NAME})
                 if shared
                 else book.fields(str(kind), vendor, product, before)
             )
@@ -455,7 +475,9 @@ class EntrioEnrichment:
                 fields.update(profiles.solution_fields(solutions, entrio_id, known_as))
             stamped += 1
         with self._lock:
-            self._judged = _Judged(corrections, pending_now, records, ambiguous, frozenset(several))
+            self._judged = _Judged(
+                corrections, pending_now, records, ambiguous, frozenset(several), frozenset(taken)
+            )
         if ambiguous:
             self._log.warning(
                 "%d records share their name as it is sent with a record of another "
@@ -463,7 +485,50 @@ class EntrioEnrichment:
                 ambiguous,
             )
             self._audit.log("entrio.names.ambiguous", records=ambiguous, names=len(several))
+        if withheld:
+            self._log.warning(
+                "%d records are not given an override written under the first characters "
+                "of their name or their vendor's: those are the whole name of another record.",
+                withheld,
+            )
+            self._audit.log("entrio.names.override_withheld", records=withheld)
+        if overridden:
+            self._log.info(
+                "%d records that share their name as it is sent with a record of "
+                "another name are given the override written for their own name or its vendor's.",
+                overridden,
+            )
+            self._audit.log("entrio.names.overridden", records=overridden)
         return stamped
+
+    def _overridden(
+        self, kind: str, vendor: str, product: str, before: Tuple[str, str], unclear: Set[str]
+    ) -> Optional[Dict[str, str]]:
+        """The name fields the override file gives a record whose name as it
+        is sent is another record's too, or None where no entry names its
+        name, or its vendor's, alone: one written under a key more than one
+        name stands behind (``unclear``) says nothing of either. An entry is
+        looked for under the key as it is now first, then under the key as a
+        release before ADR 0068 made it, which the first 256 characters of a
+        longer name still tell apart. An entry for the pair makes the record
+        ``Matched``; one for its vendor alone names the vendor and leaves the
+        record as the guard has it. Nothing Entrio answered is in the fields:
+        no ID and no comparison."""
+        found: Dict[str, Override] = {}
+        for of_kind, now, was in (
+            (kind, (vendor, product), before),
+            (KIND_VENDOR, (vendor, ""), (before[0], "")),
+        ):
+            for names in (now, was):
+                key = name_key(of_kind, *names)
+                if key not in unclear and key in self._overrides:
+                    found.setdefault(name_key(of_kind, *now), self._overrides[key])
+        if not found:
+            return None
+        fields = AnswerBook({}, found).fields(kind, vendor, product)
+        if fields[MATCH_STATUS] != MATCHED:
+            fields[MATCH_REASON] = AMBIGUOUS_NAME
+        return fields
 
     def cleansed_roots(self, nodes: Sequence[ResourceNode]) -> List[ResourceNode]:
         """``nodes`` with each root that is named as a vendor given the vendor's
@@ -471,12 +536,24 @@ class EntrioEnrichment:
         override or an answer of Entrio's that is fresh and the only one; no
         name of a tree is sent anywhere, so an account, a tenant or a host that
         names a root never leaves. Nothing is renamed while vendor names are not
-        among those the operator lets leave."""
+        among those the operator lets leave. An override written under the
+        first 256 characters of a longer root's name is not that root's where
+        those are the whole name of another root here or of a vendor the stamp
+        of this run saw."""
         if KIND_VENDOR not in self._options.names_sent:
             return list(nodes)
         with self._lock:
-            kept = self._kept
-        book = AnswerBook(kept.answers, self._overrides, self._now().date())
+            kept, judged = self._kept, self._judged
+        # An override written for a vendor that is a root of these, or a record
+        # the stamp saw, is that vendor's: no longer name takes it (ADR 0068).
+        taken: Set[str] = set(judged.taken) if judged is not None else set()
+        if self._overrides:
+            taken |= {
+                name_key(KIND_VENDOR, sent_name(node.name), "")
+                for node in nodes
+                if node.depth == ROOT_DEPTH
+            }
+        book = AnswerBook(kept.answers, self._overrides, self._now().date(), taken)
         # New nodes, so a caller's tree (copied for the canonical model) keeps its names.
         return [
             dataclasses.replace(

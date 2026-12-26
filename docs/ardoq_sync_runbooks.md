@@ -3167,7 +3167,26 @@ each of these with how it stands.
    Entrio says of that text is given to neither and no correction is planned
    or sent for them; a warning and the audit event `entrio.names.ambiguous`
    count them. An override written for that text is not applied to either
-   record: nothing says which of the two it was written for. Change one of
+   record: nothing says which of the two it was written for. To override
+   one of them, write the entry under the first 256 characters of its name
+   as ServiceNow holds it, on one line: where the two names differ within
+   those, the entry names that record alone, it is applied to it and, with
+   the write-back applying, sent for it alone, and the audit event
+   `entrio.names.overridden` counts it. Nothing Entrio says comes with it.
+   In one sentence: an entry under the text both names are cut to applies
+   to neither record, and an entry under the first 256 characters of one
+   record's name applies to that record. A `vendor` entry follows the same
+   rule for the vendor's name: under the first 256 characters of one
+   vendor's name it names that vendor on its guarded records, which still
+   say `Not reported` until an entry for their own pair of names is
+   written; under a text two vendors' names are cut to it names neither.
+   Two names that differ only beyond character 256 cannot be overridden
+   apart: change one of them in ServiceNow. An entry whose names are the
+   whole name of a record is that record's: a longer name that begins
+   with the same 256 characters does not take it, and
+   `entrio.names.override_withheld` counts such records. A tree's root
+   named as a vendor follows the same rule and is not counted.
+   Where the names are alike in their first 256 characters, change one of
    the two names in ServiceNow so that they differ within their first 256
    characters, in whole words; from the next run each name has its own
    answer and takes an override written for it. Where one of the two

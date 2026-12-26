@@ -13,6 +13,7 @@ import datetime as dt
 from typing import (
     Any,
     Callable,
+    Collection,
     Dict,
     Iterable,
     List,
@@ -445,10 +446,15 @@ class AnswerBook:
         answers: Mapping[str, Answer],
         overrides: Mapping[str, Override],
         today: Optional[dt.date] = None,
+        taken: Collection[str] = (),
     ) -> None:
         self._answers = answers
         self._overrides = overrides
         self._today = today
+        # The keys that are a record's own in this run. An override under one
+        # of them was written for that record's name: no longer name takes it
+        # by the key a release before ADR 0068 gave it (ADR 0068).
+        self._taken = taken
 
     def __len__(self) -> int:
         return len(self._answers)
@@ -457,6 +463,26 @@ class AnswerBook:
         if held.status in ANSWERED and self._today is not None:
             return STALE if is_stale(held.checked_at, self._today) else held.status
         return held.status
+
+    def _override(self, kind: str, names: Names, before: Names) -> Optional[Override]:
+        """The override for a pair of names: under their own key, else under
+        the key of the names as a release before ADR 0068 cut them, unless
+        that key is another record's own in this run."""
+        found = self._overrides.get(name_key(kind, *names))
+        if found is None and any(before) and not self.withholds(kind, names, before):
+            found = self._overrides.get(name_key(kind, *before))
+        return found
+
+    def withholds(self, kind: str, names: Names, before: Names) -> bool:
+        """Whether an override is written under the key ``before`` gives the
+        names and is not read for them: that key is another record's own in
+        this run, and no override is written under the names' own key."""
+        former = name_key(kind, *before)
+        return (
+            former in self._taken
+            and former in self._overrides
+            and name_key(kind, *names) not in self._overrides
+        )
 
     def _answer(self, kind: str, names: Names, before: Names) -> Optional[Answer]:
         return _kept(self._answers, kind, names, before)
@@ -467,7 +493,7 @@ class AnswerBook:
         that differs: what is kept under it stands for the name."""
         if not vendor:
             return ""
-        override = _kept(self._overrides, KIND_VENDOR, (vendor, ""), (before, ""))
+        override = self._override(KIND_VENDOR, (vendor, ""), (before, ""))
         if override is not None:
             return override.normalised_vendor
         return self.entrio_vendor_name(vendor, before)
@@ -504,7 +530,7 @@ class AnswerBook:
         where that differs (``names_before``): an override or an answer kept
         under them is the record's while none is kept under its names as they
         are cut now."""
-        override = _kept(self._overrides, kind, (vendor, product), before)
+        override = self._override(kind, (vendor, product), before)
         held = self._answer(kind, (vendor, product), before)
         was = before[0]
         matched = held is not None and held.status == MATCHED

@@ -104,6 +104,35 @@ def keys_of_several_names(named: Iterable[Tuple[str, object, object]]) -> Set[st
     return {key for key, names in held.items() if len(names) > 1}
 
 
+def keys_as_sent(named: Iterable[Tuple[str, object, object]]) -> Set[str]:
+    """The keys of the records ``named`` by kind, vendor and product, and of
+    their vendors, as the names are sent now."""
+    keys: Set[str] = set()
+    for kind, vendor, product in named:
+        keys.add(name_key(kind, sent_name(vendor), sent_name(product)))
+        keys.add(name_key(KIND_VENDOR, sent_name(vendor), ""))
+    return keys
+
+
+def override_keys_of_several_names(named: Iterable[Tuple[str, object, object]]) -> Set[str]:
+    """The keys an override may be written under that more than one name
+    stands behind, of the records ``named`` as for ``keys_of_several_names``:
+    a record's key and its vendor's, as the names are sent now and as a
+    release before ADR 0068 made them, where that is another. An override
+    under any other key of a record names that record's name, or its
+    vendor's, and no other's."""
+    held: Dict[str, Set[Tuple[str, str]]] = {}
+    for kind, vendor, product in named:
+        whole = (as_held(vendor).casefold(), as_held(product).casefold())
+        before = names_before(vendor, product)
+        for names in ((sent_name(vendor), sent_name(product)), before):
+            if any(names):
+                held.setdefault(name_key(kind, *names), set()).add(whole)
+            if names[0]:
+                held.setdefault(name_key(KIND_VENDOR, names[0], ""), set()).add((whole[0], ""))
+    return {key for key, names in held.items() if len(names) > 1}
+
+
 def fold(name: object) -> str:
     """``name`` as it is compared: cleaned and case-folded."""
     return clean(name).casefold()
