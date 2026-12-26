@@ -1084,10 +1084,12 @@ class NamesAndIdentifiersTest(unittest.TestCase):
         long = "abcdef " * 300
         columns = ("model_number", "vendor", "version", "cpe", "model_family")
         model = servicenow_ai.product_model_fields(dict.fromkeys(columns, long))
-        for name, limit in (("model_number", 200), ("vendor", 200), ("version", 200), ("cpe", 500)):
+        for name, limit in (("model_number", 200), ("version", 200), ("cpe", 500)):
             with self.subTest(field=name):
                 self.assertEqual(model[name], long[:limit])
                 self.assertFalse(long.startswith(model[name] + " "), "ends on a word")
+        # A vendor's name is cut between words, as a record's name is (ADR 0068).
+        self.assertEqual(model["vendor"], ("abcdef " * 28).strip())
         self.assertEqual(model[servicenow_ai.MODEL_FAMILY_FIELD], ("abcdef " * 28).strip())
         asset = servicenow_ai.digital_asset_fields(
             dict.fromkeys(("asset_tag", "model_family", "regulatory_frameworks"), long),
@@ -1098,14 +1100,14 @@ class NamesAndIdentifiersTest(unittest.TestCase):
         self.assertEqual(asset[servicenow_ai.MODEL_FAMILY_FIELD], ("abcdef " * 28).strip())
         self.assertEqual(asset["ai_regulatory_frameworks"], ("abcdef " * 71).strip())
 
-    def test_a_vendor_is_a_name_and_is_cut_at_the_limit(self) -> None:
-        # Names are normalised by a vendor's name, so it is cut as a name is.
+    def test_an_ai_vendor_is_cut_between_words_and_a_hardware_vendor_at_the_limit(self) -> None:
+        # An AI product model's vendor is cut between words, as a record's name is (ADR 0068).
         odd = "Apexx " * 60
         model = servicenow_ai.product_model_fields({"vendor": odd, "model_family": odd})
-        self.assertEqual(model["vendor"], odd[: servicenow_ai.MAX_FAMILY_LENGTH])
-        self.assertTrue(model["vendor"].endswith(" Ap"))
-        # Beside it, a family is words, and ends on one.
+        self.assertEqual(model["vendor"], ("Apexx " * 33).strip())
+        self.assertLessEqual(len(model["vendor"]), servicenow_ai.MAX_FAMILY_LENGTH)
         self.assertTrue(model[servicenow_ai.MODEL_FAMILY_FIELD].endswith("Apexx"))
+        # A hardware model's vendor names its node, so it stays cut at the limit.
         hardware = servicenow_ham.model_fields({"manufacturer": odd}, {})
         self.assertEqual(hardware["vendor"], odd[: servicenow_ham.MAX_TEXT_LENGTH])
         self.assertEqual(

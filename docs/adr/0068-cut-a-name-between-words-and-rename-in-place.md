@@ -657,3 +657,32 @@ written from the view's definition and was not run against a warehouse.
 
 The row "The names sent to be cleansed, and with them the title of
 discovered software" of "Still to do" is done.
+
+## Note, 2026-12-23: the vendor of an AI product model; a hardware model's is left
+
+"Still to do" said that the vendor of an AI product model and of a hardware
+model feeds `source_vendor_name`, the key names are normalised by. It does
+not: only a business application, a technology product and a discovered
+title are given that field. Both models are given `vendor` alone.
+
+- **An AI product model's vendor** is a field and nothing else. Longer than
+  200 characters it now ends at the last space within them; one longer word
+  is cut at the limit as before. The field is updated where the component
+  stands. No name, node ID or key changes.
+- **A hardware model's vendor is left as it is in this change.** The
+  product reference (`src/ardoq_sync/architecture/product_reference.py`)
+  names a vendor's node by this text and makes that node's ID and the
+  hardware product's ID of it. It reads the hardware model as it is pushed
+  and is not told what the vendor was called before, so it could not state
+  a former name: with a changed cut the vendor's component would age out
+  as an orphan and be made again. It stays cut at 200 characters, whatever
+  stands there. A manufacturer's display name over 200 characters is not
+  expected. The options that stay open: leave it; carry the former text to
+  the product reference and rename the vendor's component in place; or key
+  the vendor by the manufacturer's identifier, which changes every
+  hardware vendor's node ID once.
+- **Only the vendor is cut as a name.** An AI product model's number,
+  version, CPE and two counts hold one identifier each and are cut at their
+  limit as before; a test holds each to it.
+
+No SQL changes.

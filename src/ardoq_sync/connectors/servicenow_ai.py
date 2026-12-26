@@ -40,6 +40,7 @@ from ardoq_sync.csdm import (
 )
 from ardoq_sync.setting_parsers import ServiceNowTables
 from ardoq_sync.utils.dog_tag import DOG_TAG_APM_FIELD, DOG_TAG_TRMP_FIELD, TRMP_PATTERN
+from ardoq_sync.utils.text import words_within
 
 logger = logging.getLogger(__name__)
 
@@ -236,15 +237,20 @@ def _record(
 
 
 # The fields people write text in: a family and a list of frameworks. They are
-# cut between two words. The others hold one identifier, or a vendor's name,
-# which names are normalised by and so is cut as a name is.
+# cut between two words. So is a vendor's name (ADR 0068), which is shown and
+# feeds no key: a model is no record names are normalised for. One word longer
+# than the bound is cut at it, so a vendor is never without a name for its
+# length. The others hold one identifier.
 _WORD_FIELDS = frozenset({MODEL_FAMILY_FIELD, "ai_regulatory_frameworks"})
+_NAME_FIELDS = frozenset({"vendor"})
 
 
 def _bounded(row: Mapping[str, Any], field: str, names: Sequence[str], limit: int) -> Optional[str]:
     if field in _WORD_FIELDS:
         return first_prose(row, names, limit)
     value = first_display(row, names)
+    if value and field in _NAME_FIELDS:
+        return words_within(value, limit) or value[:limit]
     return value[:limit] if value else None
 
 
