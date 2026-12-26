@@ -1732,6 +1732,15 @@ entity per real-world element
   source states, apart. A flow is at most the square of the rules' limit of
   applications for one end in rows; an address is compared in the one writing
   of `src/ardoq_sync/utils/ip_addresses.py`.
+- `src/ardoq_sync/canonical/application_build_views.py` builds the six Gold
+  views of how an application is built after the views they read, from the
+  statements of `src/ardoq_sync/canonical/application_build_sql.py` and the
+  rules `src/ardoq_sync/application_build/rules.py` checks (ADR 0075): the
+  components, the technologies once for each place one was found, the
+  installed software apart, the interfaces, the repositories and the
+  coverage. A declared version is compared with a discovered one, as dotted
+  numbers only and between readings of the newest run only, and neither is
+  changed.
 - A task fails before it writes when a table it owns lost its change feed:
 
 ```python

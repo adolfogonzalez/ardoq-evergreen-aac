@@ -13,6 +13,22 @@ from typing import Any, Dict, Iterable, List, Set, cast
 import yaml
 
 from ardoq_sync.canonical.ai_governance import VIEW_AI_GOVERNANCE_CURRENT
+from ardoq_sync.canonical.application_build_views import (
+    APPLICATION_BUILD_DETAIL_VIEWS,
+    APPLICATION_BUILD_SHARED_VIEWS,
+    APPLICATION_BUILD_VIEWS,
+    VIEW_APPLICATION_BUILD_COVERAGE_CURRENT,
+    VIEW_APPLICATION_COMPONENTS_CURRENT,
+    VIEW_APPLICATION_INTERFACES_CURRENT,
+    VIEW_APPLICATION_REPOSITORIES_CURRENT,
+    VIEW_APPLICATION_TECHNOLOGIES_CURRENT,
+)
+from ardoq_sync.canonical.application_build_views import (
+    VIEW_COLUMNS as APPLICATION_BUILD_VIEW_COLUMNS,
+)
+from ardoq_sync.canonical.application_build_views import (
+    VIEW_SEMANTICS as APPLICATION_BUILD_VIEW_SEMANTICS,
+)
 from ardoq_sync.canonical.classification import (
     CLASS_RULES,
     SOFTWARE_SYSTEM,
@@ -169,8 +185,13 @@ CERTIFIED_VIEWS = frozenset(
         "v_evidence_threat_exposures",
         "v_sync_run_results",
         "vw_app_site_rotation_compliance",
+        "vw_application_build_coverage_current",
+        "vw_application_components_current",
         "vw_application_data_flows_current",
         "vw_application_flow_coverage_current",
+        "vw_application_interfaces_current",
+        "vw_application_repositories_current",
+        "vw_application_technologies_current",
         "vw_canonical_entity_current",
         "vw_data_quality_dimension_scores",
         "vw_data_quality_entity_scorecard",
@@ -455,6 +476,18 @@ class TestGenieSpaces(unittest.TestCase):
             (VIEW_APPLICATION_FLOW_COVERAGE_CURRENT, "application", "coverage_application"),
             (VIEW_PERMITTED_ACCESS_CURRENT, "from", "permitted_from"),
             (VIEW_PERMITTED_ACCESS_CURRENT, "to", "permitted_to"),
+            # And each view of how an application is built (ADR 0075).
+            (VIEW_APPLICATION_COMPONENTS_CURRENT, "application", "component_application"),
+            (VIEW_APPLICATION_COMPONENTS_CURRENT, "element", "component_element"),
+            (VIEW_APPLICATION_COMPONENTS_CURRENT, "parent", "component_parent"),
+            (VIEW_APPLICATION_TECHNOLOGIES_CURRENT, "application", "technology_application"),
+            (VIEW_APPLICATION_TECHNOLOGIES_CURRENT, "element", "technology_element"),
+            (VIEW_APPLICATION_INTERFACES_CURRENT, "application", "interface_application"),
+            (VIEW_APPLICATION_INTERFACES_CURRENT, "element", "interface_element"),
+            (VIEW_APPLICATION_REPOSITORIES_CURRENT, "application", "repository_application"),
+            (VIEW_APPLICATION_REPOSITORIES_CURRENT, "element", "repository_element"),
+            (VIEW_APPLICATION_REPOSITORIES_CURRENT, "repository", "repository_entity"),
+            (VIEW_APPLICATION_BUILD_COVERAGE_CURRENT, "application", "build_application"),
         ]
         self.assertEqual(
             sorted(
@@ -526,7 +559,7 @@ class TestGenieSpaces(unittest.TestCase):
             "Which relationships of an application are recorded only as connected?",
         ):
             self.assertIn(question, asked)
-        self.assertEqual(len(asked), 12)
+        self.assertEqual(len(asked), 16)
         grants = build_genie_ontology_spec(CATALOG, SCHEMAS, READ_SCHEMA)["spaces"]["arb"]["grants"]
         self.assertIn(f"{CATALOG}.{SCHEMAS.gold}.{VIEW_RELATIONSHIPS_CURRENT}", grants["select"])
         self.assertEqual(grants["restricted"], [])
@@ -589,6 +622,69 @@ class TestGenieSpaces(unittest.TestCase):
         for name in DATA_FLOW_SHARED_VIEWS:
             self.assertIn(f"{CATALOG}.{SCHEMAS.gold}.{name}", grants["select"])
         self.assertNotIn(f"{CATALOG}.{SCHEMAS.gold}.{VIEW_DATA_FLOWS_CURRENT}", grants["select"])
+
+    def test_the_board_reads_how_an_application_is_built_and_nothing_installed(self) -> None:
+        def held(persona: str) -> List[str]:
+            return [
+                name
+                for name in APPLICATION_BUILD_VIEWS
+                if any(
+                    table["identifier"].endswith(f".{name}")
+                    for table in space(persona)["data_sources"]["tables"]
+                )
+            ]
+
+        # The board alone, and never the view of what is installed on which
+        # machine: that one is for the exposure readers (ADR 0075).
+        self.assertEqual(
+            {persona: held(persona) for persona in PERSONAS},
+            {
+                persona: list(APPLICATION_BUILD_SHARED_VIEWS) if persona == "arb" else []
+                for persona in PERSONAS
+            },
+        )
+        board = space("arb")
+        for name in APPLICATION_BUILD_SHARED_VIEWS:
+            table = next(
+                t for t in board["data_sources"]["tables"] if t["identifier"].endswith(f".{name}")
+            )
+            self.assertEqual(table["description"], [APPLICATION_BUILD_VIEW_SEMANTICS[name].comment])
+            columns = [config["column_name"] for config in table["column_configs"]]
+            self.assertEqual(columns, sorted(APPLICATION_BUILD_VIEW_COLUMNS[name]))
+        # The space has no room for another instruction: the rule that a
+        # difference is reported and never resolved is in the description of
+        # the column, which the space carries.
+        described = {
+            config["column_name"]: config["description"][0]
+            for table in board["data_sources"]["tables"]
+            if table["identifier"].endswith(f".{VIEW_APPLICATION_TECHNOLOGIES_CURRENT}")
+            for config in table["column_configs"]
+        }
+        self.assertIn("neither row is taken for right", described["version_comparison"])
+        self.assertIn("is no version", described["image_tag"])
+        asked = [q["question"][0] for q in board["config"]["sample_questions"]]
+        for question in (
+            "Which technologies is an application built from, and where was each found?",
+            "Where does a declared version differ from the one a source discovered?",
+            "Which interfaces of an application do not report how a caller authenticates?",
+        ):
+            self.assertIn(question, asked)
+        # Declared only is said of the sources read, and the question says so.
+        self.assertTrue(
+            any(
+                "no discovering source read in the newest run" in question
+                and VIEW_APPLICATION_BUILD_COVERAGE_CURRENT in question
+                for question in asked
+            )
+        )
+        grants = build_genie_ontology_spec(CATALOG, SCHEMAS, READ_SCHEMA)["spaces"]
+        for name in APPLICATION_BUILD_SHARED_VIEWS:
+            self.assertIn(f"{CATALOG}.{SCHEMAS.gold}.{name}", grants["arb"]["grants"]["select"])
+        for persona in PERSONAS:
+            for name in APPLICATION_BUILD_DETAIL_VIEWS:
+                held_by = grants[persona]["grants"]
+                self.assertNotIn(f"{CATALOG}.{SCHEMAS.gold}.{name}", held_by["select"])
+                self.assertNotIn(f"{CATALOG}.{SCHEMAS.gold}.{name}", held_by["restricted"])
 
     def test_snippets_qualify_columns_with_tables_in_the_space(self) -> None:
         for persona in PERSONAS:

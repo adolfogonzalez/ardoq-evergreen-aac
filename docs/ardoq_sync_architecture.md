@@ -427,7 +427,15 @@ one end of a row are the rules of `data_flows/rules.json`. The summary and
 the coverage read the first view once each, and a flow is at most the limit
 squared rows of it. `utils/ip_addresses.py` gives the one writing an address
 is compared in. Only the exposure readers are granted the first,
-which holds addresses, ports and process names. A hardware serial number (`utils/serial_numbers.py`, the
+which holds addresses, ports and process names.
+`canonical/application_build_views.py` holds the six Gold views of how an
+application is built (ADR 0075), from the statements of
+`canonical/application_build_sql.py` and the rules of
+`application_build/rules.json`: the components of an application, its
+technologies once for each place one was found, with a declared version
+beside a discovered one and a disagreement reported, its interfaces, its
+repositories and what each source was read for. Only the exposure readers
+are granted `vw_application_installed_software_current`. A hardware serial number (`utils/serial_numbers.py`, the
 same rule in SQL through `identity_keys.py`) is a natural key, so the CMDB's
 record of a server and the Ansible record of the same machine resolve to one
 entity. The five `vr_*` columns are left out of `dim_entity`'s row hash, so a
@@ -527,7 +535,7 @@ graph TD
 
 | Layer, bottom first | What is in it | May import |
 | --- | --- | --- |
-| Leaves | `utils/`, `read_surface.py`, `publish_target.py`, `catalog_identity.py`, `quality_bands.py`, `field_model.py`, `csdm.py`, `data_flows/`, `servicenow_vocabulary.py`, and the attribute modules (`identity_attributes.py`, `aws_iam_attributes.py`, `azure_migrate_fields.py`, `entra_attributes.py`, `entrio_attributes.py`, `gcp_identity_attributes.py`, `kubernetes_attributes.py`, `lucid_design_attributes.py`, `oci_identity_attributes.py`, `openshift_attributes.py`, `vmware_property_fields.py`) | Each other only |
+| Leaves | `utils/`, `read_surface.py`, `publish_target.py`, `catalog_identity.py`, `quality_bands.py`, `field_model.py`, `csdm.py`, `data_flows/`, `servicenow_vocabulary.py`, `application_build/` (the rules of how an application is built, ADR 0075), and the attribute modules (`identity_attributes.py`, `aws_iam_attributes.py`, `azure_migrate_fields.py`, `entra_attributes.py`, `entrio_attributes.py`, `gcp_identity_attributes.py`, `kubernetes_attributes.py`, `lucid_design_attributes.py`, `oci_identity_attributes.py`, `openshift_attributes.py`, `vmware_property_fields.py`) | Each other only |
 | Models | `models.py` | Leaves |
 | Descriptions | `source_descriptors.py`, `feature_manifest.py`, `default_registries.py`, `doc_tables.py` (which writes the guides' tables from them), `collibra_relation_rules.py` (the rules of one setting and the states its read gives, ADR 0073), and the field catalogues they are built from: `architecture/cloud_network_catalogue.py`, `architecture/network_exposure_catalogue.py`, `architecture/scorecard_fields.py`, `cmdb_first/attributes.py`, `data_architecture/model.py`, `declared_sources/definition.py`, `messaging/model.py`, `security_findings/catalog.py` | Models and leaves |
 | Engine parts | `connectors/`, `store/`, `masking/`, `canonical/`, `architecture/`, `intel/`, `entrio/`, `cmdb_first/`, `declared_sources/`, `messaging/`, `security_findings/`, `data_architecture/`, and `settings_sources.py`, `setting_parsers.py`, `engine_settings.py`, `config.py`, `registries.py`, `registry_validator.py` | Each other and everything below |

@@ -37,6 +37,7 @@ from typing import (
     Tuple,
 )
 
+from ardoq_sync.canonical.application_build_views import ApplicationBuildViews
 from ardoq_sync.canonical.bronze_silver import (
     CREATE_BATCH_LOG,
     CREATE_CLEAN,
@@ -626,6 +627,7 @@ def canonical_orchestrator(
                 MessagingViews(catalog, schemas),
                 VMwareGuestViews(catalog, schemas),
                 DataFlowViews(catalog, schemas),
+                ApplicationBuildViews(catalog, schemas),
                 DesignConsistencyViews(catalog, schemas),
                 quality,
             ),

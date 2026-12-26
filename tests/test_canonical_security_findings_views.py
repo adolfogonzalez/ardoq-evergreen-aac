@@ -15,6 +15,7 @@ from test_canonical_resolution_scenarios import SCHEMAS, START, Records, Scenari
 from test_canonical_servicenow import cloud, snow
 
 from ardoq_sync.canonical import security_findings_views as views
+from ardoq_sync.canonical.application_build_views import ApplicationBuildViews
 from ardoq_sync.canonical.bronze_silver import BronzeSilverIngestor
 from ardoq_sync.canonical.cloud_network_views import CloudNetworkViews
 from ardoq_sync.canonical.data_flow_views import DataFlowViews
@@ -159,6 +160,7 @@ def gold_tasks(
                 MessagingViews(catalog, schemas),
                 VMwareGuestViews(catalog, schemas),
                 DataFlowViews(catalog, schemas),
+                ApplicationBuildViews(catalog, schemas),
                 DesignConsistencyViews(catalog, schemas),
                 GoldDataQuality(client, catalog, schemas, evidence, signing_key, rotation=True),
             ),

@@ -125,6 +125,7 @@ _FLOW_ENDS = (
     "from_application_enterprise_entity_id",
     "to_application_enterprise_entity_id",
 )
+_BUILD_ROW = ("application_enterprise_entity_id", "element_enterprise_entity_id")
 # Every column of a published view that holds an enterprise entity ID. Written
 # by hand: add a view's column here when the view gains one.
 ENTITY_ID_COLUMNS: Mapping[str, Tuple[str, ...]] = {
@@ -155,6 +156,18 @@ ENTITY_ID_COLUMNS: Mapping[str, Tuple[str, ...]] = {
     ),
     "vw_application_flow_coverage_current": ("application_enterprise_entity_id",),
     "vw_permitted_access_current": _FLOW_ENDS,
+    # The views of how an application is built (ADR 0075): the application of
+    # a row, the element a statement is of, and what the element is tied to.
+    "vw_application_components_current": (
+        "application_enterprise_entity_id",
+        "element_enterprise_entity_id",
+        "parent_enterprise_entity_id",
+    ),
+    "vw_application_technologies_current": _BUILD_ROW,
+    "vw_application_installed_software_current": _BUILD_ROW,
+    "vw_application_interfaces_current": _BUILD_ROW,
+    "vw_application_repositories_current": (*_BUILD_ROW, "repository_enterprise_entity_id"),
+    "vw_application_build_coverage_current": ("application_enterprise_entity_id",),
 }
 # Names the classification holds for an entity ID that no published view has
 # as a column today: a table's column, and the name the MCP tools answer by.

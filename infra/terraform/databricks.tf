@@ -322,6 +322,11 @@ locals {
     # process (ADR 0074).
     "vw_application_data_flows_current", "vw_application_flow_coverage_current",
     "vw_permitted_access_current",
+    # What an application is built from, declared beside discovered, with
+    # nothing of what is installed on which machine (ADR 0075).
+    "vw_application_components_current", "vw_application_technologies_current",
+    "vw_application_interfaces_current", "vw_application_repositories_current",
+    "vw_application_build_coverage_current",
   ], local.canonical_rotation_views)
   canonical_exposure_views = [
     "vw_fact_entity_exposures_current", "vw_vr_exposure_current",
@@ -332,6 +337,8 @@ locals {
     # Each flow and connection with the addresses, ports and processes an
     # observed one was seen with (ADR 0074).
     "vw_data_flows_current",
+    # The software installed on the machines of each application (ADR 0075).
+    "vw_application_installed_software_current",
   ]
   # Product owners' Genie space reads exposures, so its groups are exposure readers.
   canonical_exposure_groups = distinct(concat(var.canonical_exposure_reader_groups, var.genie_product_owner_groups))
@@ -344,6 +351,9 @@ locals {
         "vw_canonical_entity_current", "vw_fact_entity_relationships_current",
         "vw_application_data_flows_current", "vw_application_flow_coverage_current",
         "vw_permitted_access_current",
+        "vw_application_components_current", "vw_application_technologies_current",
+        "vw_application_interfaces_current", "vw_application_repositories_current",
+        "vw_application_build_coverage_current",
         "vw_data_quality_entity_scorecard",
         "vw_data_quality_quarantine_summary", "vw_data_quality_dimension_scores",
         "vw_data_quality_exceptions", "mv_pattern_and_resiliency_conformance",

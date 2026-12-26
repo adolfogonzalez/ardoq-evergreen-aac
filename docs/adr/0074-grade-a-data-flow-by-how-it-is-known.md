@@ -363,3 +363,11 @@ equal the recorded ones.
   answers the review without them.
 - **Read flow logs, agents or packet capture; read column lineage.** Out of
   what this record decides.
+
+## Note, 2026-12-26: the statements of the four views ran on a SQL warehouse
+
+`tests/test_sql_on_both_backends.py` ran whole on a Databricks SQL warehouse
+on 2026-12-26, at commit `e3df4fd8`, the last that changed a statement of
+the four views: 159 passed with 37,491 subtests in 1 hour 36 minutes 43
+seconds, on DuckDB and on the warehouse alike. That is evidence for the SQL
+only. No decision of this record changes.

@@ -2276,6 +2276,47 @@ real-world element ([ADR 0015](adr/0015-canonical-data-model-and-provenance.md),
   space. Lineage between lakehouse schemas is the relationship type `FEEDS`
   and message delivery `DELIVERS_TO`. Ardoq is sent nothing of it. To be
   verified on a Databricks SQL warehouse.
+- **How an application is built** (`src/ardoq_sync/canonical/application_build_views.py`,
+  ADR 0075). Six Gold views over what the model already holds, with no table
+  of their own and no column on the entity, each row keyed to the
+  application by its enterprise entity ID and application key.
+  `vw_application_components_current` holds each system, container and
+  component with its parent, its depth and its pattern.
+  `vw_application_technologies_current` holds one row for each technology
+  found on an entity in one place (`declared`, `repository`, `container
+  image`, `cloud service`), with the version its source gives or `Not
+  reported`, its basis, its source and its batch. A declared version is
+  compared with a discovered one of the same application and technology:
+  versions are compared only as dotted numbers, after a leading `v`, with
+  their epoch and with what follows a hyphen, and without what follows a
+  plus, so that `1.29.4` agrees with `v1.29.4+k3s1` and `16.04` is `16.4`:
+  `AGREES` when the numbers are the same or one has the first numbers of
+  the other, under the same epoch and with the same text after a hyphen,
+  `DIFFERS` with what from where a number or an epoch is another,
+  `NOT COMPARED` where a side gives a range, a wildcard, a word or no
+  version, or where the numbers fit and the texts after a hyphen do not
+  (`16.4` and `16.4-beta`), `DECLARED ONLY`, `DISCOVERED ONLY`, and
+  `NOT READ` where the row, or what it would stand beside, is of a source
+  the newest run did not read; neither row is changed and none is chosen. The tag of an image is shown as
+  `image_tag` and is no version. `vw_application_installed_software_current`
+  holds the same for the fifth place, `installed software`: what a VMware
+  machine reports, as the text it keeps, and the software of a CMDB item.
+  `vw_application_interfaces_current` holds each declared interface with its
+  protocol and how a caller authenticates, `Not reported` where the file does
+  not say. `vw_application_repositories_current` holds the link from an
+  element to the repository it declares (`Linked`, `Not found`, `Not read`,
+  `Not declared`), stated only where the files and the code host were both
+  read in the newest run, with the code host's batch on the row. `vw_application_build_coverage_current` says, for each
+  application, area and source, `Found`, `None found`, `Not reported` or
+  `Not read`. An entity of several applications gives a row for each, marked
+  `Ambiguous`. `src/ardoq_sync/application_build/rules.json` holds the levels
+  of a build, the links to an application, the names two sources give one
+  technology and the cloud resource types that report what they run; the
+  Azure connector keeps the one field `service_version` for those types.
+  Unity Catalog grants the installed-software view to the exposure groups
+  only; the other five are in the review board's Genie space. No view holds
+  a vulnerability, a risk score or a date of end of support. Ardoq is sent
+  nothing of it. To be verified on a Databricks SQL warehouse.
 
 ## 13. Logging, audit and Cribl
 

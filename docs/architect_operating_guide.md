@@ -1419,7 +1419,7 @@ Print any of them with
 
 | Space | For | Certified views | Metric views |
 |---|---|---|---|
-| `arb` | Architecture Review Board | `vw_canonical_entity_current`, `vw_fact_entity_relationships_current`, `v_evidence_drift_findings`, `v_evidence_policy_violations`, `vw_data_quality_entity_scorecard`, `vw_data_quality_quarantine_summary`, `vw_data_quality_dimension_scores`, `vw_data_quality_exceptions`, `vw_app_site_rotation_compliance`, `vw_fact_app_site_rotations_current`, `vw_application_data_flows_current`, `vw_application_flow_coverage_current`, `vw_permitted_access_current` | `mv_pattern_and_resiliency_conformance`, `mv_estate_and_provenance_health`, `mv_data_quality_six_dimensions`, `mv_finops_tbm_posture`, `mv_ai_governance_posture`, `mv_it_asset_lifecycle_posture`, `mv_app_site_rotation_posture` |
+| `arb` | Architecture Review Board | `vw_canonical_entity_current`, `vw_fact_entity_relationships_current`, `v_evidence_drift_findings`, `v_evidence_policy_violations`, `vw_data_quality_entity_scorecard`, `vw_data_quality_quarantine_summary`, `vw_data_quality_dimension_scores`, `vw_data_quality_exceptions`, `vw_app_site_rotation_compliance`, `vw_fact_app_site_rotations_current`, `vw_application_data_flows_current`, `vw_application_flow_coverage_current`, `vw_permitted_access_current`, `vw_application_components_current`, `vw_application_technologies_current`, `vw_application_interfaces_current`, `vw_application_repositories_current`, `vw_application_build_coverage_current` | `mv_pattern_and_resiliency_conformance`, `mv_estate_and_provenance_health`, `mv_data_quality_six_dimensions`, `mv_finops_tbm_posture`, `mv_ai_governance_posture`, `mv_it_asset_lifecycle_posture`, `mv_app_site_rotation_posture` |
 | `product_owner` | Product owners | `vw_canonical_entity_current`, `vw_fact_entity_exposures_current`, `vw_fact_entity_relationships_current`, `v_evidence_threat_exposures`, `v_evidence_drift_findings`, `v_evidence_policy_violations`, `vw_data_quality_exceptions`, `vw_fact_entity_finops_current`, `vw_app_site_rotation_compliance`, `vw_fact_app_site_rotations_current` | `mv_enterprise_risk_posture`, `mv_pattern_and_resiliency_conformance`, `mv_finops_tbm_posture`, `mv_ai_governance_posture`, `mv_it_asset_lifecycle_posture`, `mv_vr_exposure_posture`, `mv_app_site_rotation_posture` |
 | `business_owner` | Business owners | `vw_canonical_entity_current`, `v_evidence_policy_violations`, `vw_data_quality_entity_scorecard`, `vw_fact_entity_finops_current`, `vw_app_site_rotation_compliance` | `mv_enterprise_risk_posture`, `mv_estate_and_provenance_health`, `mv_data_quality_six_dimensions`, `mv_finops_tbm_posture`, `mv_ai_governance_posture`, `mv_it_asset_lifecycle_posture`, `mv_app_site_rotation_posture` |
 | `c_suite` | CIO, CTO, CISO, CDO, CFO | `vw_canonical_entity_current`, `v_environments`, `v_sync_run_results`, `v_evidence_drift_findings`, `v_evidence_policy_violations`, `vw_fact_entity_finops_current` | All ten: `mv_enterprise_risk_posture`, `mv_pattern_and_resiliency_conformance`, `mv_estate_and_provenance_health`, `mv_data_quality_six_dimensions`, `mv_finops_tbm_posture`, `mv_ai_governance_posture`, `mv_it_asset_lifecycle_posture`, `mv_vr_exposure_posture`, `mv_app_site_rotation_posture`, `mv_platform_sync_slo` |
@@ -1440,6 +1440,35 @@ hand-written answers to them too:
 - **Prefer a governed measure** to a hand-written count or rate, and read the
   newest evidence envelope (`created_at`) for the current state of `v_evidence_`
   views.
+
+The `arb` space also reads how an application is built (ADR 0075):
+`vw_application_components_current`, `vw_application_technologies_current`,
+`vw_application_interfaces_current`, `vw_application_repositories_current`
+and `vw_application_build_coverage_current`. Read them with three rules:
+
+- **A version is one source's statement.** `where_found` says which:
+  `declared` is what an architecture file says should run, the others what a
+  source discovered. Where `version_comparison` is `DIFFERS`, both rows stay
+  and neither is the corrected one; the review decides which is stale.
+  Only dotted numbers are compared: `16` agrees with `16.4`, and `>=16`,
+  `16.x` or `latest` is `NOT COMPARED`, with both texts shown as read. So
+  is `16.4` beside `16.4-beta` or `16.4-1ubuntu1`: what follows a hyphen
+  must be the same for two versions to agree, and what follows a plus is
+  not compared.
+- **A tag is not a version.** `image_tag` is what the publisher of an image
+  wrote, and the version of an image row is `Not reported`.
+- **An empty answer is not a clean one.** Read
+  `vw_application_build_coverage_current` first: `Not read` means the source
+  gave nothing in the newest run, `Not reported` that it holds the
+  application and says nothing of this, `None found` that it was read and
+  holds nothing. `DECLARED ONLY` says that no source read in the newest run
+  names the technology, not that every source was read; a row, a repository
+  link or a catalogue status that rests on an older reading says `NOT READ`
+  or `Not read`.
+
+What is installed on which machine is in
+`vw_application_installed_software_current`, which only the exposure readers
+are granted and no space names.
 
 Create or refresh the spaces from
 `python -m ardoq_sync.canonical.genie_ontology --catalog <catalog> --read-schema <schema> --persona <persona>`

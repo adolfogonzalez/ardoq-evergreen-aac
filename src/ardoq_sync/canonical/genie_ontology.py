@@ -25,6 +25,17 @@ import json
 import sys
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from ardoq_sync.canonical.application_build_views import (
+    APPLICATION_BUILD_SHARED_VIEWS,
+    VIEW_APPLICATION_BUILD_COVERAGE_CURRENT,
+    VIEW_APPLICATION_COMPONENTS_CURRENT,
+    VIEW_APPLICATION_INTERFACES_CURRENT,
+    VIEW_APPLICATION_REPOSITORIES_CURRENT,
+    VIEW_APPLICATION_TECHNOLOGIES_CURRENT,
+)
+from ardoq_sync.canonical.application_build_views import (
+    VIEW_SEMANTICS as APPLICATION_BUILD_VIEW_SEMANTICS,
+)
 from ardoq_sync.canonical.classification import CLASS_RULES
 from ardoq_sync.canonical.data_flow_views import (
     DATA_FLOW_SHARED_VIEWS,
@@ -271,6 +282,11 @@ class _Objects:
         for name in DATA_FLOW_SHARED_VIEWS:
             semantics = DATA_FLOW_VIEW_SEMANTICS[name]
             found[name] = (self.gold(name), semantics.comment, semantics.columns)
+        # The views of how an application is built that say nothing of what is
+        # installed on which machine (ADR 0075).
+        for name in APPLICATION_BUILD_SHARED_VIEWS:
+            semantics = APPLICATION_BUILD_VIEW_SEMANTICS[name]
+            found[name] = (self.gold(name), semantics.comment, semantics.columns)
         for name in ROTATION_VIEWS:
             semantics = ROTATION_VIEW_SEMANTICS[name]
             found[name] = (self.gold(name), semantics.comment, semantics.columns)
@@ -342,6 +358,8 @@ _PERSONA_OBJECTS: Mapping[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
             VIEW_RELATIONSHIPS_CURRENT,
             # What an application exchanges with which, and how that is known (ADR 0074).
             *DATA_FLOW_SHARED_VIEWS,
+            # What an application is built from, declared beside discovered (ADR 0075).
+            *APPLICATION_BUILD_SHARED_VIEWS,
             VIEW_DRIFT_FINDINGS,
             VIEW_POLICY_VIOLATIONS,
             VIEW_DQ_SCORECARD,
@@ -497,6 +515,12 @@ _SAMPLE_QUESTIONS: Mapping[str, Tuple[str, ...]] = {
         "Which applications exchange data with a given application, and how is each known?",
         "Which connections between applications were observed and are recorded nowhere?",
         "For which applications were connections never looked for?",
+        "Which technologies is an application built from, and where was each found?",
+        "Where does a declared version differ from the one a source discovered?",
+        "Which interfaces of an application do not report how a caller authenticates?",
+        "Which technologies are DECLARED ONLY, which means that no discovering source read in "
+        "the newest run names them, and which sources does "
+        "vw_application_build_coverage_current say were not read?",
     ),
     PERSONA_PRODUCT_OWNER: (
         "Which components of my system are exposed to actively exploited vulnerabilities?",
@@ -596,6 +620,30 @@ _DATA_FLOW_ENDS: Mapping[str, Tuple[Tuple[str, str], ...]] = {
 }
 
 
+# The same for each view of how an application is built.
+_APPLICATION_BUILD_ENDS: Mapping[str, Tuple[Tuple[str, str], ...]] = {
+    VIEW_APPLICATION_COMPONENTS_CURRENT: (
+        ("application", "component_application"),
+        ("element", "component_element"),
+        ("parent", "component_parent"),
+    ),
+    VIEW_APPLICATION_TECHNOLOGIES_CURRENT: (
+        ("application", "technology_application"),
+        ("element", "technology_element"),
+    ),
+    VIEW_APPLICATION_INTERFACES_CURRENT: (
+        ("application", "interface_application"),
+        ("element", "interface_element"),
+    ),
+    VIEW_APPLICATION_REPOSITORIES_CURRENT: (
+        ("application", "repository_application"),
+        ("element", "repository_element"),
+        ("repository", "repository_entity"),
+    ),
+    VIEW_APPLICATION_BUILD_COVERAGE_CURRENT: (("application", "build_application"),),
+}
+
+
 def _joins(objects: "_Objects", included: Sequence[str]) -> List[Dict[str, Any]]:
     entity = objects.gold(VIEW_ENTITY_CURRENT)
     specs: List[Dict[str, Any]] = []
@@ -630,7 +678,7 @@ def _joins(objects: "_Objects", included: Sequence[str]) -> List[Dict[str, Any]]
                     ],
                 }
             )
-    for name, ends in _DATA_FLOW_ENDS.items():
+    for name, ends in {**_DATA_FLOW_ENDS, **_APPLICATION_BUILD_ENDS}.items():
         if name not in included:
             continue
         flows = objects.gold(name)

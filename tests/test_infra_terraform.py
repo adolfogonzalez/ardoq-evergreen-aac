@@ -18,6 +18,11 @@ from ardoq_sync.api.app import OPENAPI_PATH, PUBLIC_PATHS, ROUTERS
 from ardoq_sync.api.service.handlers import JOB_PARAMETER_NAMES
 from ardoq_sync.architecture.ardoq_judgement import READINESS_VIEW
 from ardoq_sync.canonical import data_quality, finops, gold_reconciliation
+from ardoq_sync.canonical.application_build_views import (
+    APPLICATION_BUILD_DETAIL_VIEWS,
+    APPLICATION_BUILD_SHARED_VIEWS,
+    APPLICATION_BUILD_VIEWS,
+)
 from ardoq_sync.canonical.bronze_silver import QUARANTINE_TABLE as BRONZE_SILVER_QUARANTINE
 from ardoq_sync.canonical.cloud_network_views import CLOUD_NETWORK_VIEWS
 from ardoq_sync.canonical.data_flow_views import (
@@ -528,6 +533,8 @@ class CanonicalTerraformTest(unittest.TestCase):
                 # Each flow and connection, an observed one with its address,
                 # ports and processes (ADR 0074).
                 *DATA_FLOW_DETAIL_VIEWS,
+                # The software installed on the machines of each application (ADR 0075).
+                *APPLICATION_BUILD_DETAIL_VIEWS,
             },
         )
         open_to_consumers = set(re.findall(r'"(\w+)"', shared.group(1))) | set(ROTATION_VIEWS)
@@ -535,6 +542,9 @@ class CanonicalTerraformTest(unittest.TestCase):
         # The summary, the coverage and the permissions hold no address, port
         # or process, and are for every consumer (ADR 0074).
         self.assertLessEqual(set(DATA_FLOW_SHARED_VIEWS), open_to_consumers)
+        # What an application is built from, with nothing installed on a
+        # machine, is for every consumer too (ADR 0075).
+        self.assertLessEqual(set(APPLICATION_BUILD_SHARED_VIEWS), open_to_consumers)
         self.assertEqual(
             open_to_consumers | restricted,
             set(GOLD_VIEWS)
@@ -546,7 +556,8 @@ class CanonicalTerraformTest(unittest.TestCase):
             | set(MESSAGING_VIEWS)
             | set(VMWARE_GUEST_VIEWS)
             | set(DESIGN_CONSISTENCY_VIEWS)
-            | set(DATA_FLOW_VIEWS),
+            | set(DATA_FLOW_VIEWS)
+            | set(APPLICATION_BUILD_VIEWS),
         )
         # The sync reads the portfolio view, and only that one, of the name views.
         self.assertIn(f"{{local.canonical_schemas.gold}}.{VIEW_PORTFOLIO}", databricks)

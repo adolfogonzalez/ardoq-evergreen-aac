@@ -67,6 +67,7 @@ from _review_run import (
     run_review,
 )
 
+from ardoq_sync.canonical.application_build_views import VIEW_APPLICATION_TECHNOLOGIES_CURRENT
 from ardoq_sync.canonical.data_flow_views import VIEW_DATA_FLOWS_CURRENT
 from ardoq_sync.canonical.gold_reconciliation import (
     VIEW_ENTITY_CURRENT,
@@ -82,9 +83,7 @@ RECORDED_RUNS: Mapping[str, Sequence[str]] = {
     "every flag off": (),
 }
 KNOWN_GAPS = (
-    "technology-versions",
     "libraries",
-    "running-versions",
     "deployed-in",
     "cluster-is-the-cloud-resource",
     "internet-exposure",
@@ -280,7 +279,7 @@ class OfflineReviewTest(unittest.TestCase):
         self.assertEqual(
             counts,
             {
-                "composition": [4, 1, 2],
+                "composition": [9, 1, 0],
                 "runtime": [5, 1, 2],
                 "data-flows": [8, 0, 0],
                 "impact": [4, 0, 1],
@@ -454,7 +453,7 @@ class OfflineReviewTest(unittest.TestCase):
             [line for line in lines if line[:2] in ("1.", "2.", "3.", "4.")],
             [
                 "1. What is it made of, in which technologies and versions?  "
-                "[4 answered, 1 partly, 2 missing]",
+                "[9 answered, 1 partly, 0 missing]",
                 "2. Where does it run, and what is exposed to the internet?  "
                 "[5 answered, 1 partly, 2 missing]",
                 "3. What sends it data, what does it send out, how, and is any of it sensitive?  "
@@ -462,7 +461,7 @@ class OfflineReviewTest(unittest.TestCase):
                 "4. What is affected if it goes down?  [4 answered, 0 partly, 1 missing]",
             ],
         )
-        self.assertIn("Known gaps (7): facts the curated data does not answer yet", lines)
+        self.assertIn("Known gaps (5): facts the curated data does not answer yet", lines)
         for identifier in KNOWN_GAPS:
             with self.subTest(gap=identifier):
                 listed = [line for line in lines if line.startswith(f"   {identifier} [")]
@@ -474,7 +473,7 @@ class OfflineReviewTest(unittest.TestCase):
         self.assertEqual(
             lines[-2:],
             [
-                "Total: 21 answered, 2 partly, 5 missing of 28 expected facts.",
+                "Total: 26 answered, 2 partly, 3 missing of 31 expected facts.",
                 "PASSED: every fact has the status the expected file gives it.",
             ],
         )
@@ -543,6 +542,47 @@ class OfflineReviewTest(unittest.TestCase):
                 if now != before
             ]
             self.assertEqual(changed, [], name)
+
+    def test_the_seeded_version_mismatch_is_reported_and_changes_no_request(self) -> None:
+        # ADR 0075: the records declare PostgreSQL 16.4 and have Azure report 15.
+        # Both rows say so, and the version a service reports is nothing Ardoq
+        # is sent: with the records as they were, the requests are the same.
+        view = VIEW_APPLICATION_TECHNOLOGIES_CURRENT
+        server = "PostgreSQL Flexible Server Payments Production"
+        differing = [
+            ["Payments Database", "PostgreSQL", "16.4", "DIFFERS", "15 (cloud service, Azure)"],
+            [server, "PostgreSQL", "15", "DIFFERS", "16.4 (declared, ArchitectureAsCode)"],
+        ]
+        seeded = Curated.of(the_run())
+        for row in differing:
+            with self.subTest(row=row):
+                self.assertTrue(seeded.find({"row": row, "in": view}).held)
+        as_read = sources.recorded
+        held = as_read("azure")
+        servers = [
+            resource
+            for resource in held["resources"]
+            if resource["type"] == "microsoft.dbforpostgresql/flexibleservers"
+        ]
+        self.assertEqual([resource["properties"]["version"] for resource in servers], ["15"])
+        servers[0]["properties"]["version"] = "16"
+
+        def earlier(source: str) -> Dict[str, Any]:
+            return held if source == "azure" else as_read(source)
+
+        with patch.object(sources, "recorded", earlier):
+            before = run_review()
+        recorded: Dict[str, List[str]] = json.loads(RECORDED.read_text("ascii"))
+        self.assertEqual(sent(before), recorded["canonical data model on"])
+        self.assertEqual(before.request_digest(), the_run().request_digest())
+        agreeing = Curated(views(before))
+        for row in differing:
+            with self.subTest(row=row):
+                self.assertFalse(agreeing.find({"row": row, "in": view}).held)
+        self.assertTrue(
+            agreeing.find({"row": [server, "PostgreSQL", "16", "AGREES"], "in": view}).held
+        )
+        self.assertFalse(agreeing.find({"row": ["PostgreSQL", "DIFFERS"], "in": view}).held)
 
     def test_the_cmdb_flow_types_change_no_request_and_give_a_recorded_flow(self) -> None:
         # ADR 0074: a flow the CMDB records is read only when asked for, reaches
@@ -764,7 +804,7 @@ class ExpectedFileTest(unittest.TestCase):
         lines = EXPECTED.read_text("ascii").splitlines()
         facts = [line for line in lines if line.startswith('    {"id": ') and '"fact": ' in line]
         expected = load_expected()
-        self.assertEqual(len(facts), 28)
+        self.assertEqual(len(facts), 31)
         self.assertEqual(
             [json.loads(line.rstrip(","))["id"] for line in facts],
             [held.id for held in expected.facts],

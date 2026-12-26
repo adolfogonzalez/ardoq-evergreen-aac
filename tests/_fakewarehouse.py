@@ -160,8 +160,28 @@ def _cast_macros() -> List[str]:
     return macros
 
 
+# A double rounded to decimal places as a SQL warehouse rounds it: half away
+# from zero, over the digits the double is written with, so that 90.55 is 90.6
+# and 2.675 is 2.68. DuckDB rounds the binary value, which lies just under
+# either, to 90.5 and 2.67. The digits are read as a decimal wide enough to
+# hold every one of them; a double too large for that has no fraction to
+# round. A decimal or a whole number is rounded by DuckDB, which rounds it as
+# the warehouse does, and the answer has the type DuckDB gives it: the double's
+# answer is the second place of a list whose first holds DuckDB's own, and a
+# list has the type of what it was made of.
+_ROUNDED_DOUBLE = "CAST(round(CAST(CAST(v AS VARCHAR) AS DECIMAL(38, {scale})), d) AS DOUBLE)"
+_SPARK_ROUND = (
+    "spark_round(x, d) AS list_transform([x], lambda v: list_transform("
+    "[list_resize([round(v, d)], 2, CASE "
+    "WHEN typeof(v) NOT IN ('DOUBLE', 'FLOAT') OR NOT isfinite(CAST(v AS DOUBLE)) "
+    "OR abs(v) >= 1e15 THEN NULL "
+    f"WHEN abs(v) >= 1 THEN {_ROUNDED_DOUBLE.format(scale=22)} "
+    f"ELSE {_ROUNDED_DOUBLE.format(scale=37)} END)], "
+    "lambda two: coalesce(two[2], two[1]))[1])[1]"
+)
 SPARK_MACROS: Tuple[str, ...] = (
     *_cast_macros(),
+    _SPARK_ROUND,
     "try_to_timestamp(x) AS try_ansi_timestamp(x)",
     "try_to_date(x) AS try_ansi_date(x)",
     "arrays_overlap(a, b) AS list_has_any(a, b)",
@@ -432,6 +452,14 @@ def _transform_spark_node(node: exp.Expr) -> exp.Expr:
         )
     if isinstance(node, exp.Bracket) and len(node.expressions) == 1:
         return _bounded_array_read(node)
+    if isinstance(node, exp.Round) and node.args.get("decimals") is not None:
+        return exp.Anonymous(
+            this="spark_round",
+            expressions=[
+                node.this.transform(_transform_spark_node),
+                node.args["decimals"].transform(_transform_spark_node),
+            ],
+        )
     if isinstance(node, exp.Cast):
         cast = _ansi_cast(node)
         if cast is not None:

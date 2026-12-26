@@ -31,6 +31,7 @@ from typing import (
 )
 from unittest.mock import patch
 
+import _build_records as build_records
 import _flow_records as flow_records
 import _sqlbackends
 import duckdb
@@ -91,6 +92,7 @@ from ardoq_sync.api.service.unity_catalog_data import UnityCatalogData
 from ardoq_sync.architecture.ardoq_judgement import READINESS_VIEW
 from ardoq_sync.canonical import (
     ai_governance,
+    application_build_views,
     bronze_silver,
     classification,
     data_flow_views,
@@ -108,6 +110,7 @@ from ardoq_sync.canonical import cloud_network_views as network_views
 from ardoq_sync.canonical import name_normalisation as name_views
 from ardoq_sync.canonical import security_findings_views as findings_views
 from ardoq_sync.canonical.ai_governance import VIEW_AI_GOVERNANCE_CURRENT
+from ardoq_sync.canonical.application_build_views import APPLICATION_BUILD_VIEWS
 from ardoq_sync.canonical.csdm import CSDM_DOMAIN_SQL, csdm_class_sql
 from ardoq_sync.canonical.data_flow_views import DATA_FLOW_VIEWS
 from ardoq_sync.canonical.data_quality import DATA_QUALITY_VIEWS, VIEW_DQ_QUARANTINE
@@ -181,6 +184,7 @@ JOB_VIEWS: Tuple[str, ...] = (
     *vmware_guest_views.VMWARE_GUEST_VIEWS,
     *DESIGN_CONSISTENCY_VIEWS,
     *DATA_FLOW_VIEWS,
+    *APPLICATION_BUILD_VIEWS,
     *DATA_QUALITY_VIEWS,
 )
 READ_MODEL_VIEWS: Tuple[str, ...] = (
@@ -471,6 +475,59 @@ class DeltaRefusalCases(PublishedCases):
             "CAST(-1.5 AS DECIMAL(10, 0)), round(2.5), round(-2.5)"
         )
         self.assertEqual(rounded, [["2", "3", "-2", "3", "-3"]])
+
+    def test_a_double_is_rounded_half_up_over_the_digits_it_is_written_with(self) -> None:
+        """What a warehouse answered on 2026-12-26: a double that is written
+        as a half is rounded away from zero, though its binary value lies
+        under the half. The overall data quality score of a source with six
+        dimensions, one of 43.3 and five of 100, is such a double."""
+        scores = (
+            "SELECT round(avg(score), 1) AS completeness, round(100.0 * 3 / 3, 1) AS validity "
+            "FROM VALUES (43.3D), (43.3D) AS scored(score)"
+        )
+        (overall,) = self.run_sql(
+            "SELECT round((coalesce(1 * completeness, 0) + 5 * coalesce(1 * validity, 0)) / "  # noqa: S608
+            f"nullif(1 + 5, 0), 1) FROM ({scores}) dimensions"
+        )
+        self.assertEqual(overall, ["90.6"])
+        (answered,) = self.run_sql(
+            "SELECT round(CAST(90.55 AS DOUBLE), 1), round(-90.55D, 1), round(2.675D, 2), "
+            "round(1.005D, 2), round(0.285D, 2), round(8.345D, 2), round(1.45D, 1), "
+            "round(CAST(0.15 AS DOUBLE) + CAST(0.2 AS DOUBLE), 2), round(1234.5678D, -2), "
+            "round(CAST(5 AS DOUBLE) / 3, 20), round(1e300, 1), round(5e-7, 6), "
+            "round(CAST(NULL AS DOUBLE), 1), round(2.675, 2), round(90.54D, 1), round(2.5D)"
+        )
+        self.assertEqual(
+            [None if cell is None else float(cell) for cell in answered],
+            [
+                90.6,
+                -90.6,
+                2.68,
+                1.01,
+                0.29,
+                8.35,
+                1.5,
+                0.35,
+                1200.0,
+                1.6666666666666667,
+                1e300,
+                1e-06,
+                None,
+                2.68,
+                90.5,
+                3.0,
+            ],
+        )
+        # What is no double keeps its type, and with it the text it is
+        # answered as: a decimal the places it was rounded to, a whole number
+        # none.
+        (kept,) = self.run_sql(
+            "SELECT round(CAST(12.345 AS DECIMAL(10, 3)), 2), "
+            "round(CAST(12.5 AS DECIMAL(10, 2)), 0), round(CAST(1.005 AS DECIMAL(10, 3)), 2), "
+            "round(CAST(2.50 AS DECIMAL(10, 2)), 1), "
+            "round(7, 1), round(1250, -2), round(CAST(-12.345 AS DECIMAL(10, 3)), 2)"
+        )
+        self.assertEqual(kept, ["12.35", "13", "1.01", "2.5", "7", "1300", "-12.35"])
 
     def test_text_that_names_an_offset_is_the_instant_it_names(self) -> None:
         (answered,) = self.run_sql(
@@ -953,7 +1010,7 @@ class GoldViewCases(PublishedCases):
         }
         self.assertEqual(
             sorted(machines),
-            ["app-01", "db-01", "ord-db-01", "pay-web-01", "vm-hosted", "web-01"],
+            ["app-01", "db-01", "ord-db-01", "pay-web-01", "shop-vm-01", "vm-hosted", "web-01"],
         )
         self.assertEqual({row["batch_id"] for row in machines.values()}, {NEWEST})
         self.assertEqual(machines["web-01"]["vmware_dependency_status"], "Reported")
@@ -1193,6 +1250,623 @@ class GoldViewCases(PublishedCases):
         )
         self.assertEqual(reached, [])
 
+    def build_names(self) -> Dict[str, str]:
+        """The name of each entity of the estate whose build is read, by its ID."""
+        return {
+            str(row["enterprise_entity_id"]): str(row["canonical_name"])
+            for row in self.gold(VIEW_ENTITY_CURRENT, ("canonical_name", "enterprise_entity_id"))
+            if row["canonical_name"] is not None
+        }
+
+    def build_applications(self) -> Dict[str, str]:
+        found = {
+            str(row["canonical_name"]): str(row["enterprise_entity_id"])
+            for row in self.gold(
+                VIEW_ENTITY_CURRENT,
+                ("canonical_name", "enterprise_entity_id"),
+                "dog_tag_apm IN (:shop, :billing, :idle) AND csdm_class = 'Business Application'",
+                shop=build_records.SHOP,
+                billing=build_records.BILLING,
+                idle=build_records.IDLE,
+            )
+        }
+        self.assertEqual(sorted(found), ["Billing", "Idle", "Shop"])
+        return found
+
+    def test_two_versions_are_compared_only_as_dotted_numbers(self) -> None:
+        """Every way a version is written (ADR 0075): a suffix, an epoch and
+        zeros before a number set aside, and a range, a wildcard, a word and a
+        form of a vendor alone compared with nothing, each shown as read."""
+        names = self.build_names()
+        lab = [
+            str(row["enterprise_entity_id"])
+            for row in self.gold(
+                VIEW_ENTITY_CURRENT,
+                ("enterprise_entity_id",),
+                "dog_tag_apm = :lab AND csdm_class = 'Business Application'",
+                lab=build_records.LAB,
+            )
+        ]
+        self.assertEqual(len(lab), 1)
+        rows = self.gold(
+            application_build_views.VIEW_APPLICATION_TECHNOLOGIES_CURRENT,
+            application_build_views.TECHNOLOGIES_COLUMNS,
+            "application_enterprise_entity_id = :lab",
+            lab=lab[0],
+        )
+        stated = {
+            (
+                str(row["technology"]).lower(),
+                names[str(row["element_enterprise_entity_id"])],
+            ): row
+            for row in rows
+        }
+        self.assertEqual(len(stated), len(rows))
+        for name, version, versions, expected, each in build_records.VERSION_CASES:
+            with self.subTest(case=name):
+                declared = stated[(name, "Bench")]
+                self.assertEqual(
+                    (declared["version_comparison"], declared["technology_version"]),
+                    (expected, "Not reported" if version is None else version.strip(" ")),
+                )
+                self.assertEqual(declared["differs_from"] is not None, expected == "DIFFERS")
+                for number, (reported, comparison) in enumerate(zip(versions, each, strict=True)):
+                    row = stated[(name, f"{name}-{number}")]
+                    self.assertEqual(
+                        (row["version_comparison"], row["technology_version"]),
+                        (comparison, "Not reported" if reported is None else reported),
+                    )
+                    self.assertEqual(
+                        row["differs_from"],
+                        f"{str(version).strip(' ')} (declared, ArchitectureAsCode)"
+                        if comparison == "DIFFERS"
+                        else None,
+                    )
+
+    def test_a_technology_is_found_in_five_places_and_a_version_that_differs_is_reported(
+        self,
+    ) -> None:
+        """The view of technologies over one estate (ADR 0075): what is declared
+        beside what a repository, an image and a cloud service report, each
+        version compared and none corrected, and a tag shown as a tag."""
+        applications, names = self.build_applications(), self.build_names()
+        rows = self.gold(
+            application_build_views.VIEW_APPLICATION_TECHNOLOGIES_CURRENT,
+            application_build_views.TECHNOLOGIES_COLUMNS,
+            "application_enterprise_entity_id IN (:shop, :billing)",
+            shop=applications["Shop"],
+            billing=applications["Billing"],
+        )
+        self.assertEqual({row["batch_id"] for row in rows}, {NEWEST})
+        self.assertEqual({row["application_attribution"] for row in rows}, {"Attributed"})
+        found = sorted(
+            (
+                names[str(row["application_enterprise_entity_id"])],
+                names[str(row["element_enterprise_entity_id"])],
+                str(row["technology"]),
+                str(row["technology_version"]),
+                str(row["where_found"]),
+                str(row["source_system"]),
+                str(row["version_comparison"]),
+            )
+            for row in rows
+        )
+        image = "shop-cluster/shop/web (Deployment)"
+        self.assertEqual(
+            found,
+            sorted(
+                [
+                    (
+                        "Billing",
+                        "Ledger Store",
+                        "Kafka",
+                        "Not reported",
+                        "declared",
+                        "ArchitectureAsCode",
+                        "DECLARED ONLY",
+                    ),
+                    (
+                        "Billing",
+                        "Ledger Store",
+                        "PostgreSQL",
+                        "16",
+                        "declared",
+                        "ArchitectureAsCode",
+                        "AGREES",
+                    ),
+                    ("Billing", "ledger-db", "postgres", "16.4", "cloud service", "AWS", "AGREES"),
+                    (
+                        "Billing",
+                        "ledger-export",
+                        "python3.13",
+                        "Not reported",
+                        "cloud service",
+                        "AWS",
+                        "DISCOVERED ONLY",
+                    ),
+                    (
+                        "Shop",
+                        "Shop Database",
+                        "Postgres",
+                        "16.4",
+                        "declared",
+                        "ArchitectureAsCode",
+                        "DIFFERS",
+                    ),
+                    (
+                        "Shop",
+                        "Shop Platform",
+                        "Kubernetes",
+                        "1.33",
+                        "declared",
+                        "ArchitectureAsCode",
+                        "AGREES",
+                    ),
+                    (
+                        "Shop",
+                        "Shop Platform",
+                        "Redis",
+                        "7.4",
+                        "declared",
+                        "ArchitectureAsCode",
+                        "NOT COMPARED",
+                    ),
+                    (
+                        "Shop",
+                        "Shop Web",
+                        "Node",
+                        "20.11",
+                        "declared",
+                        "ArchitectureAsCode",
+                        "DECLARED ONLY",
+                    ),
+                    (
+                        "Shop",
+                        "Shop Web",
+                        "nginx",
+                        "1.26",
+                        "declared",
+                        "ArchitectureAsCode",
+                        "NOT COMPARED",
+                    ),
+                    (
+                        "Shop",
+                        "aks-shop-prod",
+                        "Kubernetes",
+                        "Not reported",
+                        "cloud service",
+                        "Azure",
+                        "NOT COMPARED",
+                    ),
+                    (
+                        "Shop",
+                        "psql-shop-prod",
+                        "PostgreSQL",
+                        "15",
+                        "cloud service",
+                        "Azure",
+                        "DIFFERS",
+                    ),
+                    (
+                        "Shop",
+                        "shop-cluster",
+                        "Kubernetes",
+                        "v1.33.2",
+                        "cloud service",
+                        "Kubernetes",
+                        "AGREES",
+                    ),
+                    (
+                        "Shop",
+                        image,
+                        "nginx",
+                        "Not reported",
+                        "container image",
+                        "Kubernetes",
+                        "NOT COMPARED",
+                    ),
+                    (
+                        "Shop",
+                        image,
+                        "redis",
+                        "Not reported",
+                        "container image",
+                        "Kubernetes",
+                        "NOT COMPARED",
+                    ),
+                    (
+                        "Shop",
+                        image,
+                        "shop-web",
+                        "Not reported",
+                        "container image",
+                        "Kubernetes",
+                        "DISCOVERED ONLY",
+                    ),
+                    (
+                        "Shop",
+                        image,
+                        "sidecar",
+                        "Not reported",
+                        "container image",
+                        "Kubernetes",
+                        "DISCOVERED ONLY",
+                    ),
+                    (
+                        "Shop",
+                        "shop-tools",
+                        "TypeScript",
+                        "Not reported",
+                        "repository",
+                        "GitHub",
+                        "DISCOVERED ONLY",
+                    ),
+                    (
+                        "Shop",
+                        "shop-web",
+                        "TypeScript",
+                        "Not reported",
+                        "repository",
+                        "GitHub",
+                        "DISCOVERED ONLY",
+                    ),
+                    (
+                        "Shop",
+                        "shop-web",
+                        "express",
+                        "Not reported",
+                        "repository",
+                        "GitHub",
+                        "DISCOVERED ONLY",
+                    ),
+                ]
+            ),
+        )
+        by_version = {
+            str(row["technology_version"]): row
+            for row in rows
+            if row["version_comparison"] == "DIFFERS"
+        }
+        self.assertEqual(sorted(by_version), ["15", "16.4"])
+        self.assertEqual(by_version["16.4"]["differs_from"], "15 (cloud service, Azure)")
+        self.assertEqual(by_version["15"]["differs_from"], "16.4 (declared, ArchitectureAsCode)")
+        self.assertEqual(
+            (by_version["16.4"]["basis"], by_version["15"]["basis"]), ("declared", "discovered")
+        )
+        self.assertEqual(
+            {
+                str(row["technology"]): row["differs_from"]
+                for row in rows
+                if row["version_comparison"] != "DIFFERS"
+            },
+            {
+                str(row["technology"]): None
+                for row in rows
+                if row["version_comparison"] != "DIFFERS"
+            },
+        )
+        images = {
+            str(row["image"]): (str(row["technology"]), row["image_tag"], row["image_digest"])
+            for row in rows
+            if row["where_found"] == "container image"
+        }
+        self.assertEqual(
+            images,
+            {
+                build_records.WEB_IMAGE: ("shop-web", "3.1.0", None),
+                build_records.PINNED_IMAGE: ("sidecar", None, "sha256:0123abcd"),
+                build_records.PINNED_TAGGED_IMAGE: ("redis", "7.2.5", "sha256:4567ef01"),
+                build_records.BARE_IMAGE: ("nginx", None, None),
+            },
+        )
+        catalogue = {
+            str(row["technology"]): (row["catalogue_status"], row["catalogue_replacement"])
+            for row in rows
+            if row["where_found"] == "declared"
+        }
+        self.assertEqual(catalogue["nginx"], ("deprecated", "Envoy"))
+        self.assertEqual(catalogue["Postgres"], ("approved", None))
+        self.assertEqual(catalogue["Kafka"], ("uncatalogued", None))
+        # Nothing installed on a machine is in the view every reader is given.
+        self.assertNotIn("installed software", {row["where_found"] for row in rows})
+        # A resource of no application is a row of none.
+        spare = self.gold(
+            application_build_views.VIEW_APPLICATION_TECHNOLOGIES_CURRENT,
+            ("application_enterprise_entity_id", "application_attribution", "version_comparison"),
+            "technology_version = '1.32' AND source_system = 'AWS'",
+        )
+        self.assertEqual(
+            [
+                (row["application_enterprise_entity_id"], row["application_attribution"])
+                for row in spare
+            ],
+            [(None, "Not attributed")],
+        )
+
+    def test_installed_software_is_compared_with_what_is_declared_in_its_own_view(self) -> None:
+        applications, names = self.build_applications(), self.build_names()
+        rows = self.gold(
+            application_build_views.VIEW_APPLICATION_INSTALLED_SOFTWARE_CURRENT,
+            application_build_views.INSTALLED_SOFTWARE_COLUMNS,
+            "application_enterprise_entity_id IN (:shop, :billing)",
+            shop=applications["Shop"],
+            billing=applications["Billing"],
+        )
+        self.assertEqual({row["where_found"] for row in rows}, {"installed software"})
+        self.assertEqual({row["batch_id"] for row in rows}, {NEWEST})
+        found = sorted(
+            (
+                names[str(row["application_enterprise_entity_id"])],
+                names[str(row["element_enterprise_entity_id"])],
+                str(row["technology"]),
+                str(row["technology_version"]),
+                str(row["source_system"]),
+                str(row["version_comparison"]),
+                str(row["application_attribution"]),
+                row["differs_from"],
+            )
+            for row in rows
+        )
+        declared = "1.26 (declared, ArchitectureAsCode)"
+        self.assertEqual(
+            found,
+            sorted(
+                [
+                    (
+                        "Billing",
+                        "shared-host-01",
+                        "OpenSSL",
+                        "Not reported",
+                        "ServiceNow",
+                        "DISCOVERED ONLY",
+                        "Ambiguous",
+                        None,
+                    ),
+                    (
+                        "Shop",
+                        "shared-host-01",
+                        "OpenSSL",
+                        "Not reported",
+                        "ServiceNow",
+                        "DISCOVERED ONLY",
+                        "Ambiguous",
+                        None,
+                    ),
+                    (
+                        "Shop",
+                        "shop-app-01",
+                        "Node",
+                        "20.11.1",
+                        "ServiceNow",
+                        "AGREES",
+                        "Attributed",
+                        None,
+                    ),
+                    (
+                        "Shop",
+                        "shop-app-01",
+                        "nginx",
+                        "1.24.0",
+                        "ServiceNow",
+                        "DIFFERS",
+                        "Attributed",
+                        declared,
+                    ),
+                    (
+                        "Shop",
+                        "shop-vm-01",
+                        "Contoso Agent 2.1",
+                        "Not reported",
+                        "VMware",
+                        "DISCOVERED ONLY",
+                        "Attributed",
+                        None,
+                    ),
+                    (
+                        "Shop",
+                        "shop-vm-01",
+                        "nginx 1.24.0 (F5)",
+                        "Not reported",
+                        "VMware",
+                        "DISCOVERED ONLY",
+                        "Attributed",
+                        None,
+                    ),
+                ]
+            ),
+        )
+
+    def test_the_components_interfaces_and_repositories_of_an_application_are_rows(self) -> None:
+        applications, names = self.build_applications(), self.build_names()
+        shop = applications["Shop"]
+        components = self.gold(
+            application_build_views.VIEW_APPLICATION_COMPONENTS_CURRENT,
+            application_build_views.COMPONENTS_COLUMNS,
+            "application_enterprise_entity_id = :shop",
+            shop=shop,
+        )
+        self.assertEqual(
+            sorted(
+                (
+                    names[str(row["element_enterprise_entity_id"])],
+                    names.get(str(row["parent_enterprise_entity_id"])),
+                    str(row["c4_level"]),
+                    float(str(row["containment_depth"])),
+                    str(row["technology_catalog_status"]),
+                    str(row["basis"]),
+                )
+                for row in components
+            ),
+            [
+                ("Checkout", "Shop Web", "Component", 2.0, "Not reported", "declared"),
+                ("Shop", None, "Context", 0.0, "Not reported", "declared"),
+                ("Shop Database", "Shop", "Container", 1.0, "approved", "declared"),
+                ("Shop Platform", "Shop", "Container", 1.0, "Not reported", "declared"),
+                ("Shop Web", "Shop", "Container", 1.0, "deprecated", "declared"),
+            ],
+        )
+        web = next(
+            r for r in components if names[str(r["element_enterprise_entity_id"])] == "Shop Web"
+        )
+        self.assertEqual(
+            (web["pattern_id"], web["pattern_role"], web["pattern_conformance"]),
+            ("resilient-web-api", "app_service", "Compliant"),
+        )
+        self.assertEqual(json.loads(str(web["contributing_sources"])), ["ArchitectureAsCode"])
+        self.assertEqual(web["last_seen_batch_id"], NEWEST)
+
+        interfaces = self.gold(
+            application_build_views.VIEW_APPLICATION_INTERFACES_CURRENT,
+            application_build_views.INTERFACES_COLUMNS,
+            "application_enterprise_entity_id = :shop",
+            shop=shop,
+        )
+        self.assertEqual(
+            sorted(
+                (
+                    names[str(row["element_enterprise_entity_id"])],
+                    str(row["interface_id"]),
+                    str(row["interface_kind"]),
+                    str(row["interface_protocol"]),
+                    str(row["interface_authentication"]),
+                    row["interface_specification"],
+                    str(row["basis"]),
+                    str(row["source_system"]),
+                    str(row["batch_id"]),
+                )
+                for row in interfaces
+            ),
+            [
+                (
+                    "Shop Database",
+                    "db-tcp",
+                    "protocol",
+                    "Not reported",
+                    "Not reported",
+                    None,
+                    "declared",
+                    "ArchitectureAsCode",
+                    NEWEST,
+                ),
+                (
+                    "Shop Web",
+                    "web-https",
+                    "api",
+                    "HTTPS",
+                    "OAuth2",
+                    "specs/shop.openapi.yaml",
+                    "declared",
+                    "ArchitectureAsCode",
+                    NEWEST,
+                ),
+            ],
+        )
+
+        repositories = self.gold(
+            application_build_views.VIEW_APPLICATION_REPOSITORIES_CURRENT,
+            application_build_views.REPOSITORIES_COLUMNS,
+            "application_enterprise_entity_id = :shop",
+            shop=shop,
+        )
+        self.assertEqual(
+            sorted(
+                (
+                    str(row["repository"]),
+                    str(row["link_status"]),
+                    names.get(str(row["element_enterprise_entity_id"])),
+                    names.get(str(row["repository_enterprise_entity_id"])),
+                    row["repository_url"],
+                    str(row["basis"]),
+                    str(row["source_system"]),
+                )
+                for row in repositories
+            ),
+            [
+                (
+                    "example-org/shop-legacy",
+                    "Not found",
+                    "Shop Web",
+                    None,
+                    None,
+                    "declared",
+                    "ArchitectureAsCode",
+                ),
+                (
+                    "example-org/shop-tools",
+                    "Not declared",
+                    None,
+                    "shop-tools",
+                    None,
+                    "discovered",
+                    "GitHub",
+                ),
+                (
+                    "example-org/shop-web",
+                    "Linked",
+                    "Shop Web",
+                    "shop-web",
+                    build_records.REPOSITORY_URL,
+                    "declared",
+                    "ArchitectureAsCode",
+                ),
+            ],
+        )
+
+    def test_the_coverage_of_a_build_tells_found_from_not_reported_from_none_found(self) -> None:
+        applications = self.build_applications()
+        rows = self.gold(
+            application_build_views.VIEW_APPLICATION_BUILD_COVERAGE_CURRENT,
+            application_build_views.BUILD_COVERAGE_COLUMNS,
+            "application_enterprise_entity_id IN (:shop, :billing, :idle)",
+            shop=applications["Shop"],
+            billing=applications["Billing"],
+            idle=applications["Idle"],
+        )
+        named = {entity: name for name, entity in applications.items()}
+        coverage = {
+            (
+                named[str(row["application_enterprise_entity_id"])],
+                str(row["build_area"]),
+                str(row["source_system"]),
+            ): row
+            for row in rows
+        }
+        # Ten pairs of an area and a source, for each of three applications.
+        self.assertEqual(len(rows), 30)
+        self.assertEqual(len(coverage), 30)
+        # Every source of the estate is read in every run.
+        self.assertEqual({row["last_read_batch_id"] for row in rows}, {NEWEST})
+        self.assertEqual(
+            {row["build_status"] for key, row in coverage.items() if key[0] == "Idle"},
+            {"None found"},
+        )
+        expected = {
+            ("Shop", "components", "ArchitectureAsCode"): ("Found", 4),
+            ("Shop", "declared", "ArchitectureAsCode"): ("Found", 5),
+            ("Shop", "repository", "GitHub"): ("Found", 3),
+            ("Shop", "container image", "Kubernetes"): ("Found", 4),
+            ("Shop", "installed software", "VMware"): ("Found", 2),
+            ("Shop", "installed software", "ServiceNow"): ("Found", 3),
+            ("Shop", "cloud service", "Azure"): ("Found", 2),
+            ("Shop", "cloud service", "AWS"): ("None found", 0),
+            ("Shop", "cloud service", "Kubernetes"): ("Found", 1),
+            ("Shop", "interfaces", "ArchitectureAsCode"): ("Found", 2),
+            ("Billing", "interfaces", "ArchitectureAsCode"): ("Not reported", 0),
+            ("Billing", "repository", "GitHub"): ("None found", 0),
+            ("Billing", "cloud service", "AWS"): ("Found", 2),
+        }
+        for key, (status, facts) in expected.items():
+            with self.subTest(key=key):
+                self.assertEqual(coverage[key]["build_status"], status)
+                self.assert_number(coverage[key]["facts_found"], facts)
+        self.assert_number(
+            coverage[("Billing", "interfaces", "ArchitectureAsCode")]["things_read"], 2
+        )
+        self.assertEqual(
+            coverage[("Shop", "declared", "ArchitectureAsCode")]["application_key"],
+            build_records.SHOP,
+        )
+
     def test_a_record_set_aside_is_counted_by_run_source_and_reason(self) -> None:
         rows = self.gold(
             VIEW_DQ_QUARANTINE,
@@ -1242,11 +1916,13 @@ class GoldViewCases(PublishedCases):
                 answered.update({f"{metric.name}.{name}": value for name, value in found.items()})
         expected = {
             "mv_enterprise_risk_posture.exploited_entities": 1,
-            "mv_pattern_and_resiliency_conformance.bound_elements": len(CONFORMANCE),
-            "mv_pattern_and_resiliency_conformance.compliant_elements": 1,
+            # With the web container of the application whose build is read,
+            # which is bound to a pattern and conforms (ADR 0075).
+            "mv_pattern_and_resiliency_conformance.bound_elements": len(CONFORMANCE) + 1,
+            "mv_pattern_and_resiliency_conformance.compliant_elements": 2,
             "mv_pattern_and_resiliency_conformance.non_compliant_elements": 1,
             "mv_pattern_and_resiliency_conformance.exempt_elements": 1,
-            "mv_pattern_and_resiliency_conformance.conformance_rate": 1 / len(CONFORMANCE),
+            "mv_pattern_and_resiliency_conformance.conformance_rate": 2 / (len(CONFORMANCE) + 1),
             "mv_estate_and_provenance_health.stale_entities": 1,
             "mv_finops_tbm_posture.cost_records": 3,
             "mv_finops_tbm_posture.actual_spend": 1007.25,
@@ -1266,9 +1942,9 @@ class GoldViewCases(PublishedCases):
             "mv_vr_exposure_posture.unpatchable_exposures": 1,
             "mv_app_site_rotation_posture.applications": 3,
             "mv_app_site_rotation_posture.never_rotated_applications": 2,
-            # AWS, ArchitectureAsCode, Azure, Collibra, EntraID, GCP, Lucidchart,
-            # OCI, ServiceNow and VMware.
-            "mv_data_quality_six_dimensions.sources": 10,
+            # AWS, ArchitectureAsCode, Azure, Collibra, EntraID, GCP, GitHub,
+            # Kubernetes, Lucidchart, OCI, ServiceNow and VMware.
+            "mv_data_quality_six_dimensions.sources": 12,
             "mv_data_quality_six_dimensions.accuracy_score": 100,
             "mv_data_quality_six_dimensions.quarantined_records": 1,
         }
@@ -1867,7 +2543,7 @@ class ApiAndMcpReadCases(PublishedCases):
             {"view": backend.relation(backend.schemas.gold, earlier)},
         )
         read_side, gold = relation_names(self.estate)
-        first = Query(filters=(), sort=(SortKey("id"),), limit=200)
+        first = Query(filters=(), sort=(SortKey("id"),), limit=500)
         asked = [s for s in backend.executed if s == uc_semantics.COLUMNS_READ]
 
         async def read() -> Tuple[List[Dict[str, Any]], ...]:
@@ -2271,6 +2947,7 @@ VIEWS_WITH_ENTITY_IDS = frozenset(
         "vw_it_asset_lifecycle_current",
         "vw_vr_exposure_current",
         *DATA_FLOW_VIEWS,
+        *APPLICATION_BUILD_VIEWS,
         "v_evidence_site_rotations",
         "v_evidence",
     }

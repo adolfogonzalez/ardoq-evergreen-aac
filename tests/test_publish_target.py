@@ -32,6 +32,7 @@ import functools
 import io
 import json
 import logging
+import re
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -89,6 +90,22 @@ EVERY_SOURCE = ["ArchitectureAsCode", "Azure", "Collibra", "GitHub", "Kubernetes
 # What differs between two runs of the same records: the identifiers and the
 # times of the run itself.
 RUN_COLUMNS = frozenset({"run_id", "first_seen_at", "last_seen_batch_id"})
+# A batch is named by the time of its run and eight digits of its own.
+BATCH_ID = re.compile(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}")
+
+
+def names_a_batch(column: str) -> bool:
+    """Whether a column holds the identifier of a batch, which every view names
+    ``batch_id`` or ends in ``_batch_id``."""
+    return column == "batch_id" or column.endswith("_batch_id")
+
+
+def names_the_run(column: str) -> bool:
+    """Whether a column says which run a row is of: one of ``RUN_COLUMNS``, or
+    the identifier of a batch."""
+    return column in RUN_COLUMNS or names_a_batch(column)
+
+
 GITHUB_KEY = f"{unpublished_workspace('GITHUB_ARDOQ_WORKSPACE_ID')}|GitHub"
 OLD = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
 WS = "ws-main-architecture"
@@ -187,7 +204,7 @@ def apart_from_the_run(run: ReviewRun) -> Dict[str, List[str]]:
     return {
         view: sorted(
             json.dumps(
-                {column: value for column, value in row.items() if column not in RUN_COLUMNS},
+                {column: value for column, value in row.items() if not names_the_run(column)},
                 sort_keys=True,
                 default=str,
             )
@@ -369,6 +386,26 @@ class NothingReachesArdoqTest(unittest.TestCase):
         for view in ours:
             with self.subTest(view=view):
                 self.assertEqual(ours[view], theirs[view])
+
+    def test_a_column_left_out_as_a_batch_holds_the_identifier_of_one_and_nothing_else(
+        self,
+    ) -> None:
+        # A column is left out of the comparison by its name; what it holds is
+        # checked here, so that no other value is passed over under such a name.
+        run, _ = the_unpublished_run()
+        published, _ = the_ardoq_run()
+        held = 0
+        for each in (run, published):
+            for view in each.gold_views():
+                for row in each.gold(view):
+                    for column, value in row.items():
+                        if not names_a_batch(column) or value is None:
+                            continue
+                        held += 1
+                        with self.subTest(view=view, column=column):
+                            self.assertIsInstance(value, str)
+                            self.assertIsNotNone(BATCH_ID.fullmatch(str(value)), value)
+        self.assertGreater(held, 100)
 
     def test_the_review_answers_the_same_and_names_no_stand_in(self) -> None:
         run, _ = the_unpublished_run()

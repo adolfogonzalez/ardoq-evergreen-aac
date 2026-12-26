@@ -143,3 +143,12 @@ current relationships. The product owners' space did.
   relationship to carry. The gap of the protocols of the declared flow is
   closed by it: the review answers 21 facts, 2 partly and 5 missing of 28,
   with seven known gaps. The recorded requests are unchanged.
+- **2026-12-26.** ADR 0075 publishes how an application is built. The gaps
+  of the declared version of the database and of the images the cluster runs
+  are closed by it, the names of the libraries are answered and their
+  versions stay a gap, and the interfaces of the gateway and the API are a
+  new fact. The Azure database of the records reports another version than
+  the one declared, and the review asserts both rows say so. The review
+  answers 26 facts, 2 partly and 3 missing of 31, with five known gaps. The
+  recorded requests are unchanged, with the records as they are and as they
+  were.

@@ -949,7 +949,7 @@ Terraform provisions the canonical job and pipeline when
 | `read_model_masking_removed` | Tells a canonical job that finds its Gold views masked and holds no masking secret that the masking was taken away on purpose (`READ_MODEL_MASKING_REMOVED`); without it the job refuses to publish them unmasked. Never set with the secret | `false` |
 | `masking_public_domains` | Domains whose hosts free text keeps in a masked deployment, beside the built-in list (`ARDOQ_MASKING_PUBLIC_DOMAINS` on the sync's and the canonical job's tasks; ADR 0061): each of two labels or more and no public suffix such as `co.uk`, at most 200; nothing is set where the list is empty | `[]` |
 | `canonical_consumer_groups` | Groups that read `vw_canonical_entity_current` and `vw_fact_entity_relationships_current` | `[]` |
-| `canonical_exposure_reader_groups` | Groups that read `vw_fact_entity_exposures_current`, and with it the vulnerability response view, the two cloud security findings views and the three VMware views (`vw_vmware_machines_current`, `vw_vmware_installed_software_current`, `vw_vmware_dependencies_current`); product owner Genie groups read them too | `[]` |
+| `canonical_exposure_reader_groups` | Groups that read `vw_fact_entity_exposures_current`, and with it the vulnerability response view, the two cloud security findings views and the three VMware views (`vw_vmware_machines_current`, `vw_vmware_installed_software_current`, `vw_vmware_dependencies_current`), and `vw_application_installed_software_current`; product owner Genie groups read them too | `[]` |
 | `genie_arb_groups`, `genie_product_owner_groups`, `genie_business_owner_groups`, `genie_c_suite_groups` | Groups of each persona's Genie space, each granted `SELECT` on exactly what its space reads (`python -m ardoq_sync.canonical.genie_ontology`), in Gold and the read schema. Product owner groups are exposure readers | `[]` |
 | `canonical_steward_groups` | Groups that write `entity_match_exclusions` (Runbook 19, B) and read the tables they review: `quarantine_items`, `entity_match_candidates`, `entity_merge_history` and `canonical_entity_survivorship_quarantine` | `[]` |
 
@@ -1048,6 +1048,14 @@ elsewhere gives it away, and with it every other figure of that deployment.
 Where that matters, keep cost fields out of DEV and QA by leaving their
 attributes out of the published `ATTRIBUTE_REGISTRY` there, which only a
 separate deployment can do.
+
+**The views of how an application is built** (ADR 0075). A repository's
+address and a container image are masked whole, as the repository's name is,
+so that nothing one column hides is readable in the one beside it; an
+image's tag and digest stay readable in columns of their own. A technology's
+name and its version stay readable. For a container image the technology is
+the last part of the image path, so an image named after the organisation's
+own build shows that name there: a stated limit.
 
 **Free text.** A description, a finding's summary or a failure reason keeps
 its wording, and loses the addresses and identifiers in it. What is pushed to

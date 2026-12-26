@@ -127,6 +127,7 @@ where = ["src"]
 ardoq_sync = [
     "py.typed",
     "api/*.json",
+    "application_build/*.json",
     "connectors/*.json",
     "declared_sources/*.json",
     "cmdb_first/*.json",

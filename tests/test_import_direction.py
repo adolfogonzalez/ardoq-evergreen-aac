@@ -37,6 +37,7 @@ LAYERS: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
         "nothing of the package but each other",
         (
             "utils",
+            "application_build",
             "aws_iam_attributes",
             "azure_migrate_fields",
             "catalog_identity",

@@ -2,6 +2,7 @@ import hashlib
 import logging
 from typing import Any, Collection, Dict, FrozenSet, List, Optional, Sequence, Set
 
+from ardoq_sync.application_build.rules import SERVICE_VERSION_FIELD, kept_version
 from ardoq_sync.architecture.product_capabilities import (
     CAPABILITIES_FIELD,
     EMPTY_LIBRARY,
@@ -331,6 +332,9 @@ class AzureConnector(CloudEstateReads, CapabilityReads, FindingsReader):
         platform = resource.get(PLATFORM_FIELD)
         if is_json_object(platform) and platform:
             extra[PLATFORM_FIELD] = platform
+        version = resource.get(SERVICE_VERSION_FIELD)
+        if isinstance(version, str) and version:
+            extra[SERVICE_VERSION_FIELD] = version
         said = resource.get(MESSAGING_RECORD)
         if is_json_object(said):
             extra.update(said)
@@ -591,6 +595,11 @@ def _pruned(
     )
     if capabilities is not None:
         pruned[CAPABILITIES_FIELD] = capabilities
+    # The version of the engine or platform a service runs, kept before the
+    # properties are dropped (ADR 0075).
+    version = kept_version("Azure", resource.get("type"), properties)
+    if version is not None:
+        pruned[SERVICE_VERSION_FIELD] = version
     if placement:
         pruned[active_placement.LEAVES] = active_placement.azure_leaves(properties)
     if clusters and str(resource.get("type") or "").lower() == AZURE_CLUSTER_TYPE:

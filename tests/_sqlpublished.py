@@ -42,6 +42,7 @@ from typing import (
     Tuple,
 )
 
+import _build_records as build_records
 import _flow_records as flow_records
 import test_canonical_ai_governance as ai_fixtures
 import test_canonical_cloud_network_views as network_fixtures
@@ -452,6 +453,11 @@ def estate(step: int) -> Dict[str, List[object]]:
                 # Three applications with a recorded flow and a dependency
                 # between them, and the servers an address may name (ADR 0074).
                 *flow_records.cmdb(),
+                # Three applications, and the servers the software of one is
+                # installed on (ADR 0075).
+                *build_records.cmdb(),
+                # And one whose versions are written every way (ADR 0075).
+                *build_records.lab()["ServiceNow"],
             ]
         ),
         # The messaging services of one region, as the source stages them with
@@ -464,9 +470,13 @@ def estate(step: int) -> Dict[str, List[object]]:
             settled[0],
             *networked(),
             *messaging_fixtures.staged(),
+            # A database, a function and a cluster that report what they run (ADR 0075).
+            *build_records.clouds()["AWS"],
+            *build_records.lab()["AWS"],
         ],
         "Azure": [
             *ai["Azure"],
+            *build_records.clouds()["Azure"],
             unnamed,
             *other_cloud(
                 "azure",
@@ -496,18 +506,31 @@ def estate(step: int) -> Dict[str, List[object]]:
             )
         ],
         # With two elements of a design and the flow a file declares between
-        # them, so the declared protocol is published beside a value (ADR 0074).
+        # them (ADR 0074), and an application declared from its system down to a
+        # component, with the technologies and interfaces of each element and a
+        # catalogue (ADR 0075).
         "ArchitectureAsCode": [
             *ai["ArchitectureAsCode"],
             *patterned(),
             *flow_records.designed(),
+            *build_records.architecture(),
+            *build_records.lab()["ArchitectureAsCode"],
         ],
         "Collibra": ai["Collibra"],
         # Three machines Azure Migrate discovered, with what is installed on
         # them and whom they call, as the VMware source hands them to the run.
         # With two machines of the applications whose flows the CMDB records,
         # one seen to call the other (ADR 0074).
-        "VMware": [*vmware_with_a_kept_call(), hosted_machine(step), *flow_records.machines()],
+        # And a machine of an application whose build is read (ADR 0075).
+        "VMware": [
+            *vmware_with_a_kept_call(),
+            hosted_machine(step),
+            *flow_records.machines(),
+            *build_records.machines(),
+        ],
+        # The repositories of that application and the workload that runs its images.
+        "GitHub": build_records.code(),
+        "Kubernetes": build_records.cluster(),
         # An identity and the API it is granted: a permission, and no flow.
         "EntraID": [*flow_records.identities()],
         # The architects' designs with the record of their comparison and two
