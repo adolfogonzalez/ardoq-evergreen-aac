@@ -119,6 +119,12 @@ ROTATIONS = "vw_fact_app_site_rotations_current"
 COMPLIANCE = "vw_app_site_rotation_compliance"
 EXCEPTIONS = "vw_data_quality_exceptions"
 EVIDENCE_ROTATIONS = "v_evidence_site_rotations"
+_FLOW_ENDS = (
+    "from_enterprise_entity_id",
+    "to_enterprise_entity_id",
+    "from_application_enterprise_entity_id",
+    "to_application_enterprise_entity_id",
+)
 # Every column of a published view that holds an enterprise entity ID. Written
 # by hand: add a view's column here when the view gains one.
 ENTITY_ID_COLUMNS: Mapping[str, Tuple[str, ...]] = {
@@ -140,6 +146,15 @@ ENTITY_ID_COLUMNS: Mapping[str, Tuple[str, ...]] = {
     "vw_it_asset_lifecycle_current": ("enterprise_entity_id",),
     "vw_vr_exposure_current": ("enterprise_entity_id",),
     EVIDENCE_ROTATIONS: ("app_enterprise_entity_id",),
+    # The views of data flows (ADR 0074): the two ends of a row and the
+    # applications they were lifted to, or an application and its counterpart.
+    "vw_data_flows_current": _FLOW_ENDS,
+    "vw_application_data_flows_current": (
+        "application_enterprise_entity_id",
+        "counterpart_enterprise_entity_id",
+    ),
+    "vw_application_flow_coverage_current": ("application_enterprise_entity_id",),
+    "vw_permitted_access_current": _FLOW_ENDS,
 }
 # Names the classification holds for an entity ID that no published view has
 # as a column today: a table's column, and the name the MCP tools answer by.

@@ -132,6 +132,10 @@ FF_FEATURE_SERVICENOW_VR = "feature.servicenow_vr.enabled"
 # their stages (ADR 0046). Off, no request differs; a table the instance lacks is
 # reported and not read.
 FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE = "feature.servicenow_business_architecture.enabled"
+# The CMDB relationship types that say data moves between two items or that one
+# connects to another (ADR 0074). Off, no request differs; on, the types are added
+# to the one relationship read and never become a reference in Ardoq.
+FF_FEATURE_SERVICENOW_FLOW_RELATIONSHIPS = "feature.servicenow_flow_relationships.enabled"
 # Where each workload is active, and the placement and rotation ledgers built from it
 # (ADR 0033). Off, no connector reads a state and no tree changes.
 FF_FEATURE_SITE_ROTATION_ATTESTATION = "feature.site_rotation_attestation.enabled"

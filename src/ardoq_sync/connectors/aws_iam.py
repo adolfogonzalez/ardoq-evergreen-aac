@@ -42,6 +42,7 @@ from ardoq_sync.connectors.identity_values import (
     text_of,
     texts_of,
 )
+from ardoq_sync.data_flows.rules import state_grants
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.identity_attributes import NOT_APPLICABLE
 from ardoq_sync.models import ResourceNode
@@ -543,3 +544,5 @@ class AwsIamConnector(SourceConnector):
                     trusted.connections.append(role_id)
         for node in nodes:
             node.connections = sorted(set(node.connections))
+            # Every connection made here is a role the node may assume.
+            state_grants(node.extra_fields, node.connections)

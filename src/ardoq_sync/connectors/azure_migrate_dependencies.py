@@ -36,7 +36,6 @@ discovered.
 
 import csv
 import io
-import ipaddress
 import json
 import logging
 import re
@@ -67,6 +66,7 @@ from ardoq_sync.models import CarriedFacet, FacetJoiner, ResourceNode
 from ardoq_sync.setting_parsers import ReferenceType
 from ardoq_sync.utils.bounded_lists import ended, left_out, without_more
 from ardoq_sync.utils.exceptions import ConfigurationError
+from ardoq_sync.utils.ip_addresses import MAX_ADDRESS_LENGTH, canonical_ip
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.numbers import ascii_int, is_ascii_digits
 from ardoq_sync.utils.security import sanitize_for_log, send_repeated, validate_url
@@ -205,11 +205,7 @@ def _clean(value: object, limit: int) -> str:
 
 def _address(value: object) -> str:
     """``value`` as an IP address in its canonical writing, or nothing."""
-    text = _clean(value, 64)
-    try:
-        return str(ipaddress.ip_address(text)) if text else ""
-    except ValueError:
-        return ""
+    return canonical_ip(_clean(value, MAX_ADDRESS_LENGTH))
 
 
 def _port(value: object) -> str:

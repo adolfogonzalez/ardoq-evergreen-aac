@@ -41,6 +41,7 @@ LAYERS: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
             "azure_migrate_fields",
             "catalog_identity",
             "csdm",
+            "data_flows",
             "entra_attributes",
             "entrio_attributes",
             "field_model",

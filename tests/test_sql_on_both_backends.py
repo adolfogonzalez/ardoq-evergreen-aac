@@ -31,6 +31,7 @@ from typing import (
 )
 from unittest.mock import patch
 
+import _flow_records as flow_records
 import _sqlbackends
 import duckdb
 from _live import have
@@ -92,6 +93,7 @@ from ardoq_sync.canonical import (
     ai_governance,
     bronze_silver,
     classification,
+    data_flow_views,
     dog_tags,
     gold_reconciliation,
     identity_resolution,
@@ -107,6 +109,7 @@ from ardoq_sync.canonical import name_normalisation as name_views
 from ardoq_sync.canonical import security_findings_views as findings_views
 from ardoq_sync.canonical.ai_governance import VIEW_AI_GOVERNANCE_CURRENT
 from ardoq_sync.canonical.csdm import CSDM_DOMAIN_SQL, csdm_class_sql
+from ardoq_sync.canonical.data_flow_views import DATA_FLOW_VIEWS
 from ardoq_sync.canonical.data_quality import DATA_QUALITY_VIEWS, VIEW_DQ_QUARANTINE
 from ardoq_sync.canonical.design_consistency_views import DESIGN_CONSISTENCY_VIEWS
 from ardoq_sync.canonical.dq_exceptions import VIEW_DQ_EXCEPTIONS
@@ -177,6 +180,7 @@ JOB_VIEWS: Tuple[str, ...] = (
     *MESSAGING_VIEWS,
     *vmware_guest_views.VMWARE_GUEST_VIEWS,
     *DESIGN_CONSISTENCY_VIEWS,
+    *DATA_FLOW_VIEWS,
     *DATA_QUALITY_VIEWS,
 )
 READ_MODEL_VIEWS: Tuple[str, ...] = (
@@ -947,7 +951,10 @@ class GoldViewCases(PublishedCases):
                 ),
             )
         }
-        self.assertEqual(sorted(machines), ["app-01", "db-01", "vm-hosted", "web-01"])
+        self.assertEqual(
+            sorted(machines),
+            ["app-01", "db-01", "ord-db-01", "pay-web-01", "vm-hosted", "web-01"],
+        )
         self.assertEqual({row["batch_id"] for row in machines.values()}, {NEWEST})
         self.assertEqual(machines["web-01"]["vmware_dependency_status"], "Reported")
         self.assertEqual(machines["app-01"]["vmware_dependency_status"], "Not reported")
@@ -979,6 +986,212 @@ class GoldViewCases(PublishedCases):
             [("db-01", None), ("old-01", KEPT_CALL_DAY)],
         )
         self.assert_number(machines["web-01"]["vmware_dependency_outbound_count"], len(calls))
+
+    def test_a_flow_is_graded_lifted_to_its_applications_compared_and_covered(self) -> None:
+        """The four views of flows over one estate (ADR 0074): what the CMDB
+        records, what a machine was seen to call and what an identity may reach."""
+        entities = {
+            str(row["canonical_name"]): str(row["enterprise_entity_id"])
+            for row in self.gold(
+                VIEW_ENTITY_CURRENT,
+                ("canonical_name", "enterprise_entity_id"),
+                # Another record of the estate is named Orders too, and is no application.
+                "canonical_name IN ('Payments', 'Orders', 'Ledger') "
+                "AND csdm_class = 'Business Application' OR canonical_name = 'edge-gateway'",
+            )
+        }
+        self.assertEqual(sorted(entities), ["Ledger", "Orders", "Payments", "edge-gateway"])
+        payments, orders, ledger = (entities[name] for name in ("Payments", "Orders", "Ledger"))
+        flows = self.gold(
+            data_flow_views.VIEW_DATA_FLOWS_CURRENT,
+            (
+                "evidence_grade",
+                "basis",
+                "relationship_type",
+                "from_application_enterprise_entity_id",
+                "to_application_enterprise_entity_id",
+                "to_enterprise_entity_id",
+                "application_attribution",
+                "to_identified_by",
+                "data_direction",
+                "destination_address",
+                "destination_ports",
+                "shared_service",
+                "observed_window_days",
+                "last_seen_batch_id",
+            ),
+            "from_application_enterprise_entity_id IN (:payments, :orders)",
+            payments=payments,
+            orders=orders,
+        )
+        self.assertEqual({row["last_seen_batch_id"] for row in flows}, {NEWEST})
+        graded = sorted(
+            (
+                str(row["evidence_grade"]),
+                str(row["relationship_type"]),
+                row["destination_address"],
+                row["to_identified_by"],
+                row["shared_service"],
+            )
+            for row in flows
+        )
+        observed, typed = "OBSERVED CONNECTION", "OBSERVED_CONNECTION"
+        self.assertEqual(
+            graded,
+            [
+                ("DEPENDENCY", "DEPENDS_ON", None, "Source record", None),
+                (observed, typed, "10.0.0.9", "Source record", None),
+                (observed, typed, flow_records.SHARED_ADDRESS, "Unidentified address", None),
+                (observed, typed, flow_records.UNKNOWN_ADDRESS, "Unidentified address", None),
+                (observed, typed, flow_records.NAME_SERVER_ADDRESS, "Unidentified address", "DNS"),
+                (observed, typed, flow_records.GATEWAY_ADDRESS, "Address", None),
+                ("RECORDED", "RECEIVES_DATA_FROM", None, "Source record", None),
+            ],
+        )
+        recorded = next(row for row in flows if row["evidence_grade"] == "RECORDED")
+        # Payments receives: the row runs from Orders, the sender.
+        self.assertEqual(recorded["from_application_enterprise_entity_id"], orders)
+        self.assertEqual(recorded["to_application_enterprise_entity_id"], payments)
+        self.assertEqual(recorded["data_direction"], "From to")
+        self.assertEqual(recorded["basis"], "declared")
+        self.assertIsNone(recorded["observed_window_days"])
+        seen = next(row for row in flows if row["destination_address"] == "10.0.0.9")
+        self.assertEqual(seen["to_application_enterprise_entity_id"], orders)
+        self.assertEqual(seen["application_attribution"], "Attributed")
+        self.assertEqual(seen["data_direction"], "Not reported")
+        self.assertEqual(seen["basis"], "observed")
+        self.assert_number(seen["observed_window_days"], 30)
+        by_address = next(
+            row for row in flows if row["destination_address"] == flow_records.GATEWAY_ADDRESS
+        )
+        self.assertEqual(by_address["to_enterprise_entity_id"], entities["edge-gateway"])
+
+        # What a file declares on a relationship is a recorded flow whatever the
+        # type of the relationship, runs the way the file says, and keeps the
+        # protocol as it was written beside the closed list's word for it.
+        declared = self.gold(
+            data_flow_views.VIEW_DATA_FLOWS_CURRENT,
+            (
+                "evidence_grade",
+                "relationship_type",
+                "data_direction",
+                "flow_protocol",
+                "flow_protocol_declared",
+                "flow_style",
+                "application_attribution",
+            ),
+            "flow_protocol_declared IS NOT NULL",
+        )
+        self.assertEqual(
+            [
+                (
+                    row["evidence_grade"],
+                    row["relationship_type"],
+                    row["data_direction"],
+                    row["flow_protocol"],
+                    row["flow_protocol_declared"],
+                    row["flow_style"],
+                    row["application_attribution"],
+                )
+                for row in declared
+            ],
+            [
+                (
+                    "RECORDED",
+                    "DEPENDS_ON",
+                    "Both ways",
+                    "Other",
+                    flow_records.DESIGNED_PROTOCOL,
+                    "file",
+                    "Not attributed",
+                )
+            ],
+        )
+
+        pairs = {
+            str(row["counterpart_enterprise_entity_id"]): row
+            for row in self.gold(
+                data_flow_views.VIEW_APPLICATION_DATA_FLOWS_CURRENT,
+                data_flow_views.APPLICATION_DATA_FLOWS_COLUMNS,
+                "application_enterprise_entity_id = :payments",
+                payments=payments,
+            )
+        }
+        self.assertEqual(sorted(pairs), sorted([orders, ledger]))
+        self.assertEqual(pairs[orders]["comparison"], "RECORDED AND OBSERVED")
+        self.assert_number(pairs[orders]["recorded_flows"], 1)
+        self.assert_number(pairs[orders]["observed_connections"], 1)
+        self.assert_number(pairs[orders]["inbound_flows"], 1)
+        self.assert_number(pairs[orders]["outbound_flows"], 0)
+        self.assertEqual(pairs[orders]["ambiguous_attribution"], "No")
+        self.assertEqual(pairs[orders]["inherited_attribution"], "No")
+        self.assert_number(pairs[orders]["shared_service_connections"], 0)
+        self.assertEqual(pairs[orders]["data_exchanged"], "Not reported")
+        self.assertEqual(
+            json.loads(str(pairs[orders]["contributing_sources"])), ["ServiceNow", "VMware"]
+        )
+        self.assertEqual(pairs[ledger]["comparison"], "DEPENDENCY ONLY")
+        self.assert_number(pairs[ledger]["recorded_dependencies"], 1)
+
+        coverage = {
+            str(row["application_enterprise_entity_id"]): row
+            for row in self.gold(
+                data_flow_views.VIEW_APPLICATION_FLOW_COVERAGE_CURRENT,
+                data_flow_views.APPLICATION_FLOW_COVERAGE_COLUMNS,
+                "application_enterprise_entity_id IN (:payments, :orders, :ledger)",
+                payments=payments,
+                orders=orders,
+                ledger=ledger,
+            )
+        }
+        self.assertEqual(
+            {
+                name: coverage[entity]["observation_status"]
+                for name, entity in entities.items()
+                if entity in coverage
+            },
+            {"Payments": "Reported", "Orders": "Not reported", "Ledger": "Not read"},
+        )
+        self.assertEqual(coverage[ledger]["recorded_status"], "None found")
+        self.assertEqual(coverage[payments]["recorded_status"], "Found")
+        # The newest batch read the CMDB's flows, and the view says which
+        # sources were looked in; no host of these applications goes unwatched.
+        for entity in (payments, orders, ledger):
+            self.assertIn("ServiceNow", str(coverage[entity]["flow_sources_read"]))
+        self.assert_number(coverage[payments]["hosts_not_observed"], 0)
+        self.assert_number(coverage[payments]["observed_connections"], 4)
+        self.assert_number(coverage[payments]["shared_service_connections"], 1)
+        self.assert_number(coverage[payments]["unidentified_addresses"], 2)
+        self.assert_number(coverage[payments]["machines_reported"], 1)
+        self.assert_number(coverage[orders]["machines"], 1)
+        self.assert_number(coverage[orders]["machines_reported"], 0)
+
+        permitted = self.gold(
+            data_flow_views.VIEW_PERMITTED_ACCESS_CURRENT,
+            data_flow_views.PERMITTED_ACCESS_COLUMNS,
+        )
+        self.assertEqual(
+            [(row["evidence_grade"], row["relationship_type"]) for row in permitted],
+            [("PERMITTED", "CONNECTS")],
+        )
+        self.assertEqual(json.loads(str(permitted[0]["contributing_sources"])), ["EntraID"])
+        self.assertEqual(
+            (
+                permitted[0]["from_application_enterprise_entity_id"],
+                permitted[0]["to_application_enterprise_entity_id"],
+                permitted[0]["application_attribution"],
+            ),
+            (payments, ledger, "Attributed"),
+        )
+        # A permission is in no view of flows.
+        reached = self.gold(
+            data_flow_views.VIEW_DATA_FLOWS_CURRENT,
+            ("evidence_grade",),
+            "from_enterprise_entity_id = :identity OR to_enterprise_entity_id = :api",
+            identity=str(permitted[0]["from_enterprise_entity_id"]),
+            api=str(permitted[0]["to_enterprise_entity_id"]),
+        )
+        self.assertEqual(reached, [])
 
     def test_a_record_set_aside_is_counted_by_run_source_and_reason(self) -> None:
         rows = self.gold(
@@ -1053,9 +1266,9 @@ class GoldViewCases(PublishedCases):
             "mv_vr_exposure_posture.unpatchable_exposures": 1,
             "mv_app_site_rotation_posture.applications": 3,
             "mv_app_site_rotation_posture.never_rotated_applications": 2,
-            # AWS, ArchitectureAsCode, Azure, Collibra, GCP, Lucidchart, OCI,
-            # ServiceNow and VMware.
-            "mv_data_quality_six_dimensions.sources": 9,
+            # AWS, ArchitectureAsCode, Azure, Collibra, EntraID, GCP, Lucidchart,
+            # OCI, ServiceNow and VMware.
+            "mv_data_quality_six_dimensions.sources": 10,
             "mv_data_quality_six_dimensions.accuracy_score": 100,
             "mv_data_quality_six_dimensions.quarantined_records": 1,
         }
@@ -2057,6 +2270,7 @@ VIEWS_WITH_ENTITY_IDS = frozenset(
         "vw_ai_governance_current",
         "vw_it_asset_lifecycle_current",
         "vw_vr_exposure_current",
+        *DATA_FLOW_VIEWS,
         "v_evidence_site_rotations",
         "v_evidence",
     }

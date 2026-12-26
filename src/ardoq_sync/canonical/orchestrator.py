@@ -50,6 +50,7 @@ from ardoq_sync.canonical.bronze_silver import (
     validate_run_id,
 )
 from ardoq_sync.canonical.cloud_network_views import CloudNetworkViews
+from ardoq_sync.canonical.data_flow_views import DataFlowViews
 from ardoq_sync.canonical.data_quality import GoldDataQuality
 from ardoq_sync.canonical.design_consistency_views import DesignConsistencyViews
 from ardoq_sync.canonical.finops import (
@@ -624,6 +625,7 @@ def canonical_orchestrator(
                 CloudNetworkViews(catalog, schemas),
                 MessagingViews(catalog, schemas),
                 VMwareGuestViews(catalog, schemas),
+                DataFlowViews(catalog, schemas),
                 DesignConsistencyViews(catalog, schemas),
                 quality,
             ),

@@ -140,7 +140,10 @@ COMPONENT_KEYS_V2_ONLY = (
     "rotation",
 )
 ALLOWED_COMPONENT_KEYS = COMPONENT_KEYS_V1 | frozenset(COMPONENT_KEYS_V2_ONLY)
-RELATIONSHIP_KEYS = frozenset({"target", "typeId"})
+# "flow" says what a relationship carries: the data, how sensitive it is, the
+# style, the protocol, how the ends authenticate and what it is for (ADR 0074).
+FLOW_KEY = "flow"
+RELATIONSHIP_KEYS = frozenset({"target", "typeId", FLOW_KEY})
 
 ReferenceType = Union[int, str]
 

@@ -104,6 +104,60 @@
         },
         "typeId": {
           "$ref": "#/$defs/referenceType"
+        },
+        "flow": {
+          "$ref": "#/$defs/flow"
+        }
+      }
+    },
+    "flowText": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "\\S"
+    },
+    "flow": {
+      "type": "object",
+      "description": "What the relationship carries. A relationship with a flow is a recorded data flow whatever its type; nothing of the block is sent to Ardoq.",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/flowText"
+        },
+        "sensitivity": {
+          "enum": [
+            "PUBLIC",
+            "INTERNAL",
+            "CONFIDENTIAL",
+            "RESTRICTED",
+            "SECRET"
+          ]
+        },
+        "style": {
+          "enum": [
+            "synchronous",
+            "event",
+            "batch",
+            "file"
+          ]
+        },
+        "protocol": {
+          "$ref": "#/$defs/flowText"
+        },
+        "authentication": {
+          "$ref": "#/$defs/flowText"
+        },
+        "purpose": {
+          "$ref": "#/$defs/flowText"
+        },
+        "direction": {
+          "description": "Which way the data moves between the element and the target: from_to, to_from or both. Left out, the relationship's type decides, and a type that states no direction runs from the element to the target.",
+          "enum": [
+            "from_to",
+            "to_from",
+            "both"
+          ]
         }
       }
     },

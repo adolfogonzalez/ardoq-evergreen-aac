@@ -73,6 +73,7 @@ FLAG_KEYS = frozenset(
         "feature.openshift_cluster_manager.enabled",
         "feature.servicenow_ai_control_tower.enabled",
         "feature.servicenow_business_architecture.enabled",
+        "feature.servicenow_flow_relationships.enabled",
         "feature.servicenow_ham.enabled",
         "feature.servicenow_name_write_back.enabled",
         "feature.servicenow_runtime_links.enabled",

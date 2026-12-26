@@ -1083,9 +1083,32 @@ class TestLineage(unittest.TestCase):
         self.assertNotIn("data_lineage_upstream", bronze.extra_fields)
         for held in schemas.values():
             self.assertEqual(held.extra_fields["data_lineage_status"], "Read")
+        # Each connection is stated as lineage for the canonical model too, and
+        # a schema that feeds nothing states none (ADR 0074).
+        self.assertEqual(
+            bronze.extra_fields["flow_relationships"], [["schema-main.silver", "FEEDS"]]
+        )
+        self.assertEqual(silver.extra_fields["flow_relationships"], [["schema-main.gold", "FEEDS"]])
+        self.assertNotIn("flow_relationships", gold.extra_fields)
         # A second reading adds no connection twice.
         self.assertEqual(stamp_lineage(schemas, ["main"], source, LOG), 0)
         self.assertEqual(silver.connections, ["schema-main.gold"])
+        self.assertEqual(silver.extra_fields["flow_relationships"], [["schema-main.gold", "FEEDS"]])
+
+    def test_lineage_that_ended_states_no_flow_and_a_drawn_connection_states_one(self) -> None:
+        feeding = FakeLineage(
+            {"main": ["main.silver.clean"]},
+            {"main.silver.clean": {"downstreams": [table("main", "gold", "fact")]}},
+        )
+        schemas = schema_nodes("main.silver", "main.gold")
+        silver = schemas["main.silver"]
+        # The connection was there before the lineage was read: it is lineage still.
+        silver.connections.append("schema-main.gold")
+        self.assertEqual(stamp_lineage(schemas, ["main"], feeding, LOG), 0)
+        self.assertEqual(silver.extra_fields["flow_relationships"], [["schema-main.gold", "FEEDS"]])
+        ended = FakeLineage({"main": ["main.silver.clean"]}, {})
+        stamp_lineage(schemas, ["main"], ended, LOG)
+        self.assertNotIn("flow_relationships", silver.extra_fields)
 
     def test_an_unreadable_listing_is_not_reported(self) -> None:
         source = FakeLineage({"main": APIError("status 403")}, {})

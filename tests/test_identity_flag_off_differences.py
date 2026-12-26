@@ -27,6 +27,12 @@ tenant, tree and registry (``tests/data/entra_before_shared_identity_fields.json
 the record, with the fifteen fields that were renamed for every identity source
 renamed and the kind of each identity said in the shared list's words, is what
 this release gives, to the last value. Any other difference fails.
+
+One field is newer than that record and is no difference in what Ardoq is
+given: a record that holds a grant lists the IDs of what it may reach in
+``access_grants`` (ADR 0074), which is read by the curated model alone and is
+registered as no Ardoq field. It is held here to be exactly the connections
+the record had.
 """
 
 import dataclasses
@@ -47,6 +53,7 @@ from test_unread_kinds import Memory
 from ardoq_sync.connectors import entra_identity, oci_tags
 from ardoq_sync.connectors.entra_identity import MAX_LIST_LENGTH
 from ardoq_sync.connectors.oci import OCIConnector
+from ardoq_sync.data_flows.rules import ACCESS_GRANTS_FIELD
 from ardoq_sync.entra_attributes import (
     ENTRA_ATTRIBUTE_FIELDS,
     ENTRA_FIELD_TYPES,
@@ -100,6 +107,9 @@ KIND_ADDED: Dict[str, str] = {
     "EntraApplication": "App registration",
     "EntraServicePrincipal": "Service principal",
 }
+# The resource types of a principal, whose connections are grants it holds;
+# what a registration asks for and what a policy is scoped to are none.
+GRANTING_TYPES = ("EntraServicePrincipal", "EntraManagedIdentity")
 
 
 def label_of_field(name: str) -> str:
@@ -120,6 +130,9 @@ def as_now(record: Dict[str, Any]) -> Dict[str, Any]:
     added = KIND_ADDED.get(after["resource_type"])
     if added is not None:
         fields["identity_kind"] = added
+    if after["resource_type"] in GRANTING_TYPES and after["connections"]:
+        # Every connection of a service principal is a grant it holds.
+        fields[ACCESS_GRANTS_FIELD] = sorted(set(after["connections"]))
     after["extra_fields"] = fields
     return after
 

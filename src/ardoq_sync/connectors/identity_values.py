@@ -11,6 +11,7 @@ import unicodedata
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
+from ardoq_sync.data_flows.rules import ACCESS_GRANTS_FIELD
 from ardoq_sync.identity_attributes import (
     ACTIVE,
     NO_SIGN_IN,
@@ -176,9 +177,14 @@ def address_free_text(value: str, limit: int = MAX_TEXT_LENGTH) -> str:
 
 
 def clean_node(node: ResourceNode) -> None:
-    """Cleans the name and every text field of ``node``, lists of texts included."""
+    """Cleans the name and every text field of ``node``, lists of texts
+    included. The grants a record states are IDs of other records, as its
+    connections hold them, and stay as they are: a grant rewritten here would
+    name no record, and the connection beside it would be no permission."""
     node.name = address_free_text(node.name)
     for key, value in node.extra_fields.items():
+        if key == ACCESS_GRANTS_FIELD:
+            continue
         if isinstance(value, str):
             node.extra_fields[key] = address_free_text(value, MAX_IDENTIFIER_LENGTH)
         elif is_json_array(value):

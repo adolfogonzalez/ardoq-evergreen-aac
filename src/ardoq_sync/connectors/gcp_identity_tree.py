@@ -20,6 +20,7 @@ from ardoq_sync import identity_attributes as identity
 from ardoq_sync.connectors import gcp_identity_facts as facts
 from ardoq_sync.connectors import gcp_tags
 from ardoq_sync.connectors import identity_values as values
+from ardoq_sync.data_flows.rules import state_grants
 from ardoq_sync.gcp_identity_attributes import (
     ACCOUNT_TYPE,
     EXTERNAL_ACCOUNT_TYPE,
@@ -732,6 +733,8 @@ class Estate:
             record = self._accounts.get(email)
             extra = self._account_fields(email, high)
             targets = self._targets_of(email) & shown
+            # Each connection is an account this one is granted to act as.
+            state_grants(extra, [node_id("account", target) for target in targets])
             nodes.append(
                 ResourceNode(
                     id=node_id("account", email),

@@ -99,9 +99,21 @@ from ardoq_sync.csdm import (
     TECHNOLOGY_PRODUCT_TYPE,
     csdm_domain,
 )
+from ardoq_sync.data_flows.rules import (
+    CMDB_ADDRESS_FIELD,
+    CMDB_CANONICAL_ADDRESS_FIELD,
+    CMDB_FLOWS_FIELD,
+    STATE_FOUND,
+    STATE_NONE_FOUND,
+)
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
-from ardoq_sync.servicenow_vocabulary import RELATIONSHIP_TYPES, record_node_id
+from ardoq_sync.servicenow_vocabulary import (
+    FLOW_RELATIONSHIP_KINDS,
+    FLOW_RELATIONSHIP_TYPES,
+    RELATIONSHIP_TYPES,
+    record_node_id,
+)
 from ardoq_sync.setting_parsers import ServiceNowTables
 from ardoq_sync.utils.dog_tag import DOG_TAG_APM_FIELD, DOG_TAG_SOURCE_KEYS, DOG_TAG_TRMP_FIELD
 from ardoq_sync.utils.exceptions import APIError
@@ -111,11 +123,13 @@ from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_ENTRIO_NAME_NORMALISATION,
     FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
+    FF_FEATURE_SERVICENOW_FLOW_RELATIONSHIPS,
     FF_FEATURE_SERVICENOW_HAM,
     FF_FEATURE_SERVICENOW_NAME_WRITE_BACK,
     FF_FEATURE_SERVICENOW_SAM,
     FF_FEATURE_SERVICENOW_VR,
 )
+from ardoq_sync.utils.ip_addresses import canonical_ip
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.numbers import ascii_int
 from ardoq_sync.utils.security import (
@@ -481,11 +495,12 @@ class ServiceNowConnector(PlacementReads):
             ai_ids = {record["id"] for record in inventory.records}
             records = [record for record in records if record["id"] not in ai_ids]
             records.extend(inventory.records)
-        read_types = (
-            {**RELATIONSHIP_TYPES, **PLACEMENT_RELATIONSHIP_TYPES}
-            if placement
-            else RELATIONSHIP_TYPES
-        )
+        read_types: Dict[str, str] = dict(RELATIONSHIP_TYPES)
+        if placement:
+            read_types.update(PLACEMENT_RELATIONSHIP_TYPES)
+        if self._is_on(FF_FEATURE_SERVICENOW_FLOW_RELATIONSHIPS):
+            # Off, the one relationship read asks for what it always did (ADR 0074).
+            read_types.update(FLOW_RELATIONSHIP_TYPES)
         types = ",".join(read_types)
         self.last_relationships = [
             found
@@ -674,6 +689,7 @@ class ServiceNowConnector(PlacementReads):
         # A record's cost fields are its TBM costs; a derived row is not one.
         rollup = finops_rollup(row for row in self.last_finops_records if not is_derived_cost(row))
         links = self._relationships_by_parent()
+        flows_read = self._is_on(FF_FEATURE_SERVICENOW_FLOW_RELATIONSHIPS)
         for record in records:
             resource_type = str(record.get("type") or "")
             group = groups.get(resource_type)
@@ -691,7 +707,7 @@ class ServiceNowConnector(PlacementReads):
                         resource_type=GROUP_TYPE,
                     )
                 )
-            nodes.append(self._node(record, group, rollup, links))
+            nodes.append(self._node(record, group, rollup, links, flows_read))
         self._log.info("Built resource tree: %d nodes (%d groups).", len(nodes), len(groups))
         # The tree holds them now as references; the cost rows stay for staging.
         self.last_relationships = []
@@ -709,6 +725,7 @@ class ServiceNowConnector(PlacementReads):
         group: str,
         rollup: Mapping[str, Mapping[str, Any]],
         links: Mapping[str, List[Tuple[str, str]]],
+        flows_read: bool = False,
     ) -> ResourceNode:
         sys_id = str(record["id"])
         fields: Dict[str, Any] = dict(record.get("fields") or {})
@@ -725,10 +742,24 @@ class ServiceNowConnector(PlacementReads):
                 break
         related = links.get(sys_id, [])
         if related:
-            # Typed for the canonical model; Ardoq gets them as Connects references.
+            # Typed for the canonical model; Ardoq gets them as Connects references,
+            # except a flow or a connection, which is no reference there (ADR 0074).
             fields["cmdb_relationships"] = [
                 [record_node_id(child), kind] for child, kind in related
             ]
+        if flows_read:
+            # Said only when the flow types were asked for, so a record without
+            # the field is one whose flows were not read, not one that has none.
+            fields[CMDB_FLOWS_FIELD] = (
+                STATE_FOUND
+                if any(kind in FLOW_RELATIONSHIP_KINDS for _, kind in related)
+                else STATE_NONE_FOUND
+            )
+        address = canonical_ip(fields.get(CMDB_ADDRESS_FIELD))
+        if address:
+            # The address as every source writes it, for what joins on it. The
+            # field the CMDB holds is published as it was read.
+            fields[CMDB_CANONICAL_ADDRESS_FIELD] = address
         is_infrastructure = resource_type in INFRASTRUCTURE_CLASSES
         return ResourceNode(
             id=record_node_id(sys_id),
@@ -747,7 +778,13 @@ class ServiceNowConnector(PlacementReads):
             ),
             extra_fields=fields,
             # Two kinds of relationship to one record are still one connection.
-            connections=list(dict.fromkeys(record_node_id(child) for child, _ in related)),
+            connections=list(
+                dict.fromkeys(
+                    record_node_id(child)
+                    for child, kind in related
+                    if kind not in FLOW_RELATIONSHIP_KINDS
+                )
+            ),
             technologies=(
                 product_technologies(fields)
                 if resource_type == TECHNOLOGY_PRODUCT_TYPE

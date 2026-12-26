@@ -1,0 +1,50 @@
+{
+  "$comment": "How a flow or a connection between two things is known (ADR 0074). relationshipTypes: each canonical relationship type that states a flow, a connection or a dependency, with its grade, which end of the relationship a row starts from (from: source or target) and which way the data moves (data: from to, both ways, or not reported). declaredFlowGrade: the grade of a relationship of any other type that an architecture file declares a flow on. permittedSources and permittedTypes: a relationship of one of these types between two records that one of these identity sources lists as granted (the access_grants of its record) says what may reach what; such a pair is listed apart and is never a flow, and a connection the source does not list is no permission. applicationLinks: the relationship types that lead from an application to what it is made of or runs on. suggestFromClasses: the CSDM classes whose known classification may be suggested for a flow that reaches them. sharedServices: a connection is marked with the first category whose every listed port covers the ports seen, or whose applications (a name or an APMnnnnn key, case ignored) name either end; it is kept and left out of the application summary. protocols: the protocols a declared flow may be shown with, case ignored; any other is shown as Other and its text kept beside it. recordingSources: the sources that record a flow or lineage, each with the field of its records that says whether flows were read for that record (Reported, Found, None found or Read says they were, Partly read that a part was, Not reported alone or before a colon that the source had nothing to report; any other value counts as not read; empty, every record of the source counts as read). observingSources: the sources that observe connections, each with the field that says Reported or Not reported of a machine. hostClasses: the CSDM classes of what an application runs on, counted as not observed where no observing source holds a record of it. maxApplicationsPerEnd: above this many applications at one end a row is kept once and marked, not multiplied; the coverage still counts it for each of them. Edit this file; the views, their comments and the checks are built from it.",
+  "grades": ["RECORDED", "LINEAGE", "OBSERVED CONNECTION", "DEPENDENCY", "PERMITTED"],
+  "relationshipTypes": [
+    {"type": "Flows To", "grade": "RECORDED", "from": "source", "data": "from to"},
+    {"type": "RECEIVES_DATA_FROM", "grade": "RECORDED", "from": "target", "data": "from to"},
+    {"type": "EXCHANGES_DATA_WITH", "grade": "RECORDED", "from": "source", "data": "both ways"},
+    {"type": "FEEDS", "grade": "LINEAGE", "from": "source", "data": "from to"},
+    {"type": "DELIVERS_TO", "grade": "LINEAGE", "from": "source", "data": "from to"},
+    {"type": "DEPENDS_ON", "grade": "DEPENDENCY", "from": "source", "data": "not reported"},
+    {"type": "CONSUMES", "grade": "DEPENDENCY", "from": "source", "data": "not reported"},
+    {"type": "CONNECTS_TO", "grade": "DEPENDENCY", "from": "source", "data": "not reported"},
+    {"type": "CONNECTED_BY", "grade": "DEPENDENCY", "from": "target", "data": "not reported"}
+  ],
+  "declaredFlowGrade": "RECORDED",
+  "observedGrade": "OBSERVED CONNECTION",
+  "permittedGrade": "PERMITTED",
+  "permittedSources": ["AwsIam", "EntraID", "GCPIdentity", "OCIIdentity"],
+  "permittedTypes": ["CONNECTS"],
+  "applicationLinks": ["REALIZED_BY", "SUPPORTED_BY", "RUNS_ON", "CONTAINS"],
+  "styles": ["synchronous", "event", "batch", "file"],
+  "sensitivities": ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED", "SECRET"],
+  "suggestFromClasses": ["Information Object", "Infrastructure CI", "Application Service"],
+  "protocols": ["HTTPS", "HTTP", "REST", "SOAP", "GraphQL", "gRPC", "WebSocket", "mTLS", "TLS", "JDBC", "ODBC", "AMQP", "MQTT", "Kafka", "JMS", "SFTP", "FTPS", "SSH", "SMB", "NFS", "LDAPS", "LDAP", "SMTP", "TCP", "UDP"],
+  "recordingSources": [
+    {"source": "ArchitectureAsCode", "stateField": ""},
+    {"source": "Collibra", "stateField": "collibra_flows"},
+    {"source": "Databricks", "stateField": "data_lineage_status"},
+    {"source": "ServiceNow", "stateField": "cmdb_flows"},
+    {"source": "AWS", "stateField": "messaging_read_status"},
+    {"source": "Azure", "stateField": "messaging_read_status"},
+    {"source": "GCP", "stateField": "messaging_read_status"},
+    {"source": "OCI", "stateField": "messaging_read_status"}
+  ],
+  "observingSources": [
+    {"source": "VMware", "stateField": "vmware_dependency_status"}
+  ],
+  "hostClasses": ["Infrastructure CI"],
+  "maxApplicationsPerEnd": 5,
+  "sharedServices": [
+    {"category": "DNS", "ports": [53], "applications": []},
+    {"category": "Directory", "ports": [88, 389, 464, 636, 3268, 3269], "applications": []},
+    {"category": "Time", "ports": [123], "applications": []},
+    {"category": "Monitoring", "ports": [161, 162, 514, 6514], "applications": []},
+    {"category": "Backup", "ports": [], "applications": []},
+    {"category": "Patching", "ports": [8530, 8531], "applications": []},
+    {"category": "Proxy", "ports": [], "applications": []},
+    {"category": "Load balancer", "ports": [], "applications": []}
+  ]
+}

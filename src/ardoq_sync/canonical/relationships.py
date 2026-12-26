@@ -8,7 +8,9 @@ sources' present records assert:
   relationships keep their own types (``RUNS_ON``, ``DEPENDS_ON``, ``CONTAINS``,
   ``CONSUMES``, ``REALIZES``, and the AI Control Tower ``DEPLOYED_AS`` and
   ``INSTANCE_OF``) instead of plain connections, and so does a flow Collibra
-  records between two of its assets (``Flows To``, ADR 0073); an architecture
+  records between two of its assets (``Flows To``, ADR 0073), a lakehouse
+  schema whose tables feed another's (``FEEDS``) and a messaging channel that
+  delivers to what takes from it (``DELIVERS_TO``, ADR 0074); an architecture
   element is ``GROUNDED_ON`` the datasets its AI governance declaration names
   (ADR 0030);
 - across sources, by dog-tag: a ServiceNow Business Application is
@@ -38,6 +40,8 @@ from ardoq_sync.canonical.statements import (
     column_list,
     create_table,
 )
+from ardoq_sync.data_flows.rules import FLOW_RELATIONSHIPS_FIELD
+from ardoq_sync.source_descriptors import TRAIT_CLOUD, table_tokens_with
 
 CANONICAL_RELATIONSHIP_TABLE = "canonical_relationship"
 CANONICAL_RELATIONSHIP_COLUMNS: Columns = (
@@ -87,6 +91,14 @@ COLLIBRA_TOKEN = SOURCE_TABLE_TOKENS["Collibra"]
 # A Collibra asset's connections with the type of each, [target record ID,
 # type], where its connector wrote them: a recorded flow keeps its type.
 COLLIBRA_RELATIONSHIPS_PATH = "$.extra_fields.collibra_relationships"
+# A record's connections that state a flow, [target record ID, type], where its
+# source wrote them: lineage between lakehouse schemas, and what a messaging
+# channel delivers to. The record's other connections stay plain.
+FLOW_RELATIONSHIPS_PATH = f"$.extra_fields.{FLOW_RELATIONSHIPS_FIELD}"
+FLOW_RELATIONSHIP_TOKENS: Tuple[str, ...] = (
+    SOURCE_TABLE_TOKENS["Databricks"],
+    *table_tokens_with(TRAIT_CLOUD),
+)
 # The classes a Business Application is realized by; anything else tagged supports it.
 SOFTWARE_CLASSES: Tuple[str, ...] = (
     classes.SOFTWARE_SYSTEM,
@@ -125,7 +137,10 @@ def _links(token: str) -> str:
     (source_system, from_system, from_record_id, to_system, to_record_id,
     relationship_type, _ingest_batch_id)."""
     present = _present(token)
-    ends = "source_system AS from_system, source_record_id AS from_record_id, source_system"
+    ends = (
+        "source_system AS from_system, source_record_id AS from_record_id, "
+        "source_system AS to_system"
+    )
     connections = "from_json(get_json_object(attributes_json, '$.connections'), 'ARRAY<STRING>')"
     references = (
         "from_json(get_json_object(attributes_json, '$.relationships'), 'ARRAY<ARRAY<STRING>>')"
@@ -134,8 +149,9 @@ def _links(token: str) -> str:
     def typed(path: str) -> str:
         listed = f"from_json(get_json_object(attributes_json, '{path}'), 'ARRAY<ARRAY<STRING>>')"
         return (
-            f"SELECT source_system, {ends}, get(relationship, 0), "  # noqa: S608
-            f"coalesce(get(relationship, 1), '{CONNECTS}'), _ingest_batch_id FROM (SELECT "
+            f"SELECT source_system, {ends}, get(relationship, 0) AS to_record_id, "  # noqa: S608
+            f"coalesce(get(relationship, 1), '{CONNECTS}') AS relationship_type, "
+            "_ingest_batch_id FROM (SELECT "
             f"source_system, source_record_id, _ingest_batch_id, explode({listed}) "
             f"AS relationship {present})"
         )
@@ -162,11 +178,26 @@ def _links(token: str) -> str:
             untyped = (
                 f" AND get_json_object(attributes_json, '{COLLIBRA_RELATIONSHIPS_PATH}') IS NULL"
             )
-        selects.append(
-            f"SELECT source_system, {ends}, target, "  # noqa: S608
-            f"'{CONNECTS}', _ingest_batch_id FROM (SELECT source_system, source_record_id, "
-            f"_ingest_batch_id, explode({connections}) AS target {present}{untyped})"
+        plain = (
+            f"SELECT source_system, {ends}, target AS to_record_id, "  # noqa: S608
+            f"'{CONNECTS}' AS relationship_type, _ingest_batch_id FROM (SELECT source_system, "
+            f"source_record_id, _ingest_batch_id, explode({connections}) AS target "
+            f"{present}{untyped})"
         )
+        if token in FLOW_RELATIONSHIP_TOKENS:
+            # A connection the record also states as a flow is the flow alone:
+            # the pair is never both a flow and a plain connection.
+            flows = typed(FLOW_RELATIONSHIPS_PATH)
+            selects.append(flows)
+            plain = (
+                "SELECT c.source_system, c.from_system, c.from_record_id, c.to_system, "  # noqa: S608
+                f"c.to_record_id, c.relationship_type, c._ingest_batch_id FROM ({plain}) c "
+                "LEFT JOIN (SELECT from_record_id, to_record_id FROM ("
+                f"{flows}) GROUP BY from_record_id, to_record_id) f "
+                "ON f.from_record_id = c.from_record_id AND f.to_record_id = c.to_record_id "
+                "WHERE f.from_record_id IS NULL"
+            )
+        selects.append(plain)
     if token == ARCHITECTURE_TOKEN:
         grounding = (
             f"from_json(get_json_object(attributes_json, '{GROUNDED_ON_PATH}'), 'ARRAY<STRING>')"

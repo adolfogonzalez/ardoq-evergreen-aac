@@ -1013,6 +1013,10 @@ class TestTree(unittest.TestCase):
         admin = by_id[f"ociidentity-user-{ADMIN}"]
         self.assertEqual(admin.name, "ada")
         self.assertEqual(admin.connections, [f"ociidentity-group-{ADMINISTRATORS}"])
+        # A group she is a member of is no grant: nothing this source reads is
+        # one, and no record of it states any.
+        for node in nodes:
+            self.assertNotIn("access_grants", node.extra_fields, node.id)
         self.assertEqual(
             admin.extra_fields,
             {
@@ -1057,6 +1061,9 @@ class TestTree(unittest.TestCase):
         self.assertEqual(admin_policy.extra_fields["oci_identity_compartment"], "Tenancy root")
         self.assertEqual(admin_policy.extra_fields["identity_permissions"], [ADMIN_STATEMENT])
         self.assertEqual(admin_policy.connections, [f"ociidentity-group-{ADMINISTRATORS}"])
+        # The group a policy names is its subject, not something it may reach.
+        for node in nodes.values():
+            self.assertNotIn("access_grants", node.extra_fields, node.id)
 
     def test_every_key_a_node_carries_has_a_field_in_ardoq(self) -> None:
         identity = FakeIdentity()

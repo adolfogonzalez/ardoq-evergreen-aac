@@ -42,6 +42,7 @@ from typing import (
     Tuple,
 )
 
+import _flow_records as flow_records
 import test_canonical_ai_governance as ai_fixtures
 import test_canonical_cloud_network_views as network_fixtures
 import test_canonical_exposure_and_assets as asset_fixtures
@@ -448,6 +449,9 @@ def estate(step: int) -> Dict[str, List[object]]:
                 *settled[1:],
                 # Applications, products and a discovered title as the name exchange stamps them.
                 *noted(named_records()),
+                # Three applications with a recorded flow and a dependency
+                # between them, and the servers an address may name (ADR 0074).
+                *flow_records.cmdb(),
             ]
         ),
         # The messaging services of one region, as the source stages them with
@@ -491,11 +495,21 @@ def estate(step: int) -> Dict[str, List[object]]:
                 day,
             )
         ],
-        "ArchitectureAsCode": [*ai["ArchitectureAsCode"], *patterned()],
+        # With two elements of a design and the flow a file declares between
+        # them, so the declared protocol is published beside a value (ADR 0074).
+        "ArchitectureAsCode": [
+            *ai["ArchitectureAsCode"],
+            *patterned(),
+            *flow_records.designed(),
+        ],
         "Collibra": ai["Collibra"],
         # Three machines Azure Migrate discovered, with what is installed on
         # them and whom they call, as the VMware source hands them to the run.
-        "VMware": [*vmware_with_a_kept_call(), hosted_machine(step)],
+        # With two machines of the applications whose flows the CMDB records,
+        # one seen to call the other (ADR 0074).
+        "VMware": [*vmware_with_a_kept_call(), hosted_machine(step), *flow_records.machines()],
+        # An identity and the API it is granted: a permission, and no flow.
+        "EntraID": [*flow_records.identities()],
         # The architects' designs with the record of their comparison and two
         # differences, one of each side, so both design views hold rows.
         "Lucidchart": [*design_tree({RUNNING_UNDESIGNED: 2}, planned=DESIGNED_NOT_RUNNING)],

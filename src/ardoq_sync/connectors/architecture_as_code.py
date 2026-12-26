@@ -5,6 +5,7 @@ from typing import Any, Dict, List, NamedTuple, Optional, Tuple, Union
 
 from ardoq_sync.architecture import calm_loader
 from ardoq_sync.architecture.c4 import (
+    FLOW_KEY,
     CatalogEntry,
     DeploymentMapping,
     RuntimeBinding,
@@ -35,6 +36,12 @@ from ardoq_sync.architecture.policy_engine import pattern_library
 from ardoq_sync.architecture.risk import Risk
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.estate_reads import PlacementReads
+from ardoq_sync.data_flows.rules import (
+    DECLARED_FLOWS_FIELD,
+    FLOW_TARGET_KEY,
+    FLOW_TYPE_KEY,
+    flow_block,
+)
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import (
     PATTERN_BUILDING_BLOCK_TYPE,
@@ -437,6 +444,18 @@ class ArchitectureAsCodeConnector(PlacementReads):
                 (component_node_id(relationship["target"]), relationship["typeId"])
                 for relationship in record.get("relationships", [])
             ]
+            # What a relationship is declared to carry, for the canonical model
+            # alone (ADR 0074): no field of Ardoq holds it, and an element that
+            # declares none is the node it was.
+            flows: List[Dict[str, str]] = [
+                {
+                    FLOW_TARGET_KEY: component_node_id(relationship["target"]),
+                    FLOW_TYPE_KEY: str(relationship["typeId"]),
+                    **flow_block(relationship[FLOW_KEY], f"{component_id}.relationships"),
+                }
+                for relationship in record.get("relationships", [])
+                if FLOW_KEY in relationship
+            ]
             related = set(relationships)
             for mapping in deployed_on.get(component_id, []):
                 deployment: Tuple[str, Union[int, str]] = (
@@ -469,12 +488,15 @@ class ArchitectureAsCodeConnector(PlacementReads):
                     parent_id=(component_node_id(parent_id) if parent_id else None),
                     description=record.get("description", ""),
                     resource_type=record["type"],
-                    extra_fields=declared_fields(
-                        record.get("fields", {}),
-                        parsed.ai_governance.get(component_id),
-                        component_id in parsed.external,
-                        rotation.get(component_id),
-                    ),
+                    extra_fields={
+                        **declared_fields(
+                            record.get("fields", {}),
+                            parsed.ai_governance.get(component_id),
+                            component_id in parsed.external,
+                            rotation.get(component_id),
+                        ),
+                        **({DECLARED_FLOWS_FIELD: flows} if flows else {}),
+                    },
                     relationships=relationships,
                     technologies=[t.to_dict() for t in parsed.technologies.get(component_id, [])],
                     known_vulnerabilities=list(parsed.known_vulnerabilities.get(component_id, [])),

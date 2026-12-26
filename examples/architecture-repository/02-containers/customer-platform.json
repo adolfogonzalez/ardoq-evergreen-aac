@@ -16,7 +16,16 @@
       "relationships": [
         {
           "target": "customer-api",
-          "typeId": "Uses"
+          "typeId": "Uses",
+          "flow": {
+            "data": "Customer profile requests",
+            "sensitivity": "CONFIDENTIAL",
+            "style": "synchronous",
+            "protocol": "HTTPS",
+            "authentication": "OAuth2",
+            "purpose": "Show and change a customer's profile",
+            "direction": "both"
+          }
         }
       ]
     },

@@ -218,6 +218,7 @@ LaunchDarkly cannot be reached at start-up, or any single flag evaluation fails.
 | `feature.servicenow_sam.enabled` | off | The ServiceNow connector also reads Software Asset Management, and the readiness check adds UC-15's licence fields (ADR 0032) |
 | `feature.servicenow_vr.enabled` | off | The ServiceNow connector also reads Vulnerability Response's active vulnerable items, and the readiness check adds UC-16 (ADR 0032) |
 | `feature.servicenow_business_architecture.enabled` | off | The ServiceNow connector also reads the capability hierarchy with how each capability is delivered, value streams and their stages, and the readiness check adds UC-18 (ADR 0046) |
+| `feature.servicenow_flow_relationships.enabled` | off | The ServiceNow connector also reads the relationship types `Receives data from::Sends data to`, `Exchanges data with::Exchanges data with`, `Connects to::Connected by` and `Connected by::Connects` in its one relationship read, for the curated model only: each is typed (`RECEIVES_DATA_FROM`, `EXCHANGES_DATA_WITH`, `CONNECTS_TO`, `CONNECTED_BY`) and none is a connection of the node, so no reference is added in Ardoq; every record then says in `cmdb_flows` whether a flow of it was found (ADR 0074) |
 | `feature.site_rotation_attestation.enabled` | off | Connectors read each resource's active state, site and unit from the responses they already fetch, the canonical job keeps the placement and rotation ledgers, the sync stamps the rotation fields and the readiness check adds UC-17 (ADR 0033) |
 | `feature.gcp_resource_manager_tags.enabled` | off | The GCP source reads each resource's Resource Manager tags, inherited ones included, from the search it already makes; nodes carry them, and a resource that states no dog-tag itself takes the one it inherits (ADR 0038) |
 | `feature.data_architecture.enabled` | off | The sync stamps each data store with its kind, classification, owner status, residency and what needs attention, the Databricks source reads Unity Catalog's table lineage and connects schema to schema, and the readiness check adds the nineteen fields and six reports of the stamps (ADR 0051) |
@@ -2235,6 +2236,46 @@ real-world element ([ADR 0015](adr/0015-canonical-data-model-and-provenance.md),
   `mv_it_asset_lifecycle_posture` (four Genie spaces) and `mv_vr_exposure_posture`
   (product owner and C-suite only); Unity Catalog grants `vw_vr_exposure_current`
   to the exposure groups only. To be verified on a Databricks SQL warehouse.
+- **Data flows, recorded and observed** (`src/ardoq_sync/canonical/data_flow_views.py`,
+  ADR 0074). Four Gold views over what the model already holds, with no table
+  of their own. `vw_data_flows_current` holds every flow, lineage, dependency
+  and observed connection between two entities, once for each pair of
+  applications its two ends belong to, with one grade (`RECORDED`, `LINEAGE`,
+  `OBSERVED CONNECTION`, `DEPENDENCY`), its basis, its direction, what is
+  declared of the data, its sources and its batch.
+  `vw_application_data_flows_current` compares, for each pair of Business
+  Applications, what is recorded with what was observed: `RECORDED AND
+  OBSERVED`, `RECORDED AND SHARED SERVICE OBSERVED`, `RECORDED ONLY`,
+  `OBSERVED ONLY` or `DEPENDENCY ONLY`.
+  `vw_application_flow_coverage_current` says for each application whether a
+  flow is recorded (`Found`, `None found`, `Partly read`, `Not reported`,
+  `Not read`, with the sources that read its flows named), whether its machines were analysed
+  (`Reported`, `Partly reported`, `Not reported`, `Not read`) and how many of
+  its hosts no observing source holds; its counts are of distinct
+  connections, those of an end over the rules' limit included, for each of
+  its applications. `vw_permitted_access_current` lists what an identity source
+  states as a grant, as `PERMITTED`, and nothing in it is a flow: what a
+  registration asks for, what a policy is scoped to and a membership are no
+  grant and are not listed. An observed connection is read from
+  `vw_vmware_dependencies_current` alone; it starts at the end that called,
+  says `Not reported` for the direction of the data and shows the 30 days it
+  was observed over. An address is compared in one writing
+  (`src/ardoq_sync/utils/ip_addresses.py`). An end tied to several
+  applications gives a row for each, marked `Ambiguous`; one tied to more
+  than the rules' limit gives one row marked `Many applications (N)`; one
+  that has its application only through its parent is marked
+  `Inherited from parent`. A connection to a shared service is marked and is
+  no observation of a flow: the summary and the coverage count it apart. A
+  sensitivity is suggested from the stated classification of the store a row
+  reaches, with its basis, and never held as the flow's own.
+  `src/ardoq_sync/data_flows/rules.json` holds the grades, the directions,
+  the permission sources, the shared services, the protocols, the sources
+  that record and that observe, and the limit. Unity Catalog grants
+  `vw_data_flows_current`, which holds addresses, ports and process names, to
+  the exposure groups only; the other three are in the review board's Genie
+  space. Lineage between lakehouse schemas is the relationship type `FEEDS`
+  and message delivery `DELIVERS_TO`. Ardoq is sent nothing of it. To be
+  verified on a Databricks SQL warehouse.
 
 ## 13. Logging, audit and Cribl
 

@@ -934,9 +934,13 @@ class TestWhoMayActAsWhom(IdentityCase):
             [f"May act as {BATCH}, which is high privilege"],
         )
         self.assertEqual(app.connections, [node_id("account", BATCH)])
+        # An account it may act as is a grant, and its record says which.
+        self.assertEqual(app.extra_fields["access_grants"], app.connections)
+        self.assertNotIn("access_grants", tree[BATCH].extra_fields)
         outside = tree[OUTSIDE]
         self.assertEqual(outside.resource_type, EXTERNAL_ACCOUNT_TYPE)
         self.assertEqual(outside.connections, [node_id("account", APP)])
+        self.assertEqual(outside.extra_fields["access_grants"], outside.connections)
         self.assertEqual(
             outside.extra_fields["identity_high_privilege"],
             [f"May act as {APP}, which is high privilege"],

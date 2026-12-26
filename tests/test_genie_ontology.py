@@ -18,6 +18,16 @@ from ardoq_sync.canonical.classification import (
     SOFTWARE_SYSTEM,
     TECHNOLOGY_STANDARD,
 )
+from ardoq_sync.canonical.data_flow_views import (
+    DATA_FLOW_SHARED_VIEWS,
+    DATA_FLOW_VIEWS,
+    VIEW_APPLICATION_DATA_FLOWS_CURRENT,
+    VIEW_APPLICATION_FLOW_COVERAGE_CURRENT,
+    VIEW_DATA_FLOWS_CURRENT,
+    VIEW_PERMITTED_ACCESS_CURRENT,
+)
+from ardoq_sync.canonical.data_flow_views import VIEW_COLUMNS as DATA_FLOW_VIEW_COLUMNS
+from ardoq_sync.canonical.data_flow_views import VIEW_SEMANTICS as DATA_FLOW_VIEW_SEMANTICS
 from ardoq_sync.canonical.data_quality import VIEW_DQ_DIMENSIONS
 from ardoq_sync.canonical.dq_dimensions import DIMENSION_COLUMNS
 from ardoq_sync.canonical.exposure_and_assets import (
@@ -159,6 +169,8 @@ CERTIFIED_VIEWS = frozenset(
         "v_evidence_threat_exposures",
         "v_sync_run_results",
         "vw_app_site_rotation_compliance",
+        "vw_application_data_flows_current",
+        "vw_application_flow_coverage_current",
         "vw_canonical_entity_current",
         "vw_data_quality_dimension_scores",
         "vw_data_quality_entity_scorecard",
@@ -169,6 +181,7 @@ CERTIFIED_VIEWS = frozenset(
         "vw_fact_entity_exposures_current",
         "vw_fact_entity_finops_current",
         "vw_fact_entity_relationships_current",
+        "vw_permitted_access_current",
     }
 )
 
@@ -431,26 +444,36 @@ class TestGenieSpaces(unittest.TestCase):
         product = space("product_owner")["instructions"]["join_specs"]
         # Exposures, both ends of a relationship, and the cost records.
         self.assertEqual(len(product), 4)
-        # The board follows a relationship to both of its ends too (ADR 0071).
+        # The board follows a relationship to both of its ends too (ADR 0071),
+        # and each view of flows to the entities it names (ADR 0074).
         board = space("arb")["instructions"]["join_specs"]
+        followed = [
+            (VIEW_RELATIONSHIPS_CURRENT, "source", "source_entity"),
+            (VIEW_RELATIONSHIPS_CURRENT, "target", "target_entity"),
+            (VIEW_APPLICATION_DATA_FLOWS_CURRENT, "application", "flow_application"),
+            (VIEW_APPLICATION_DATA_FLOWS_CURRENT, "counterpart", "flow_counterpart"),
+            (VIEW_APPLICATION_FLOW_COVERAGE_CURRENT, "application", "coverage_application"),
+            (VIEW_PERMITTED_ACCESS_CURRENT, "from", "permitted_from"),
+            (VIEW_PERMITTED_ACCESS_CURRENT, "to", "permitted_to"),
+        ]
         self.assertEqual(
-            sorted((join["right"]["alias"], join["sql"][0]) for join in board),
-            [
+            sorted(
+                (join["right"]["alias"], join["left"]["alias"], join["sql"][0]) for join in board
+            ),
+            sorted(
                 (
-                    f"{end}_entity",
-                    f"`{VIEW_RELATIONSHIPS_CURRENT}`.`{end}_enterprise_entity_id` = "
-                    f"`{end}_entity`.`enterprise_entity_id`",
+                    alias,
+                    view,
+                    f"`{view}`.`{end}_enterprise_entity_id` = `{alias}`.`enterprise_entity_id`",
                 )
-                for end in ("source", "target")
-            ],
+                for view, end, alias in followed
+            ),
         )
+        # An alias names one end of one view: no two joins share one.
+        self.assertEqual(len({join["right"]["alias"] for join in board}), len(followed))
         for join in board:
             self.assertEqual(
-                join["left"],
-                {
-                    "identifier": f"{CATALOG}.{SCHEMAS.gold}.{VIEW_RELATIONSHIPS_CURRENT}",
-                    "alias": VIEW_RELATIONSHIPS_CURRENT,
-                },
+                join["left"]["identifier"], f"{CATALOG}.{SCHEMAS.gold}.{join['left']['alias']}"
             )
             self.assertEqual(
                 join["right"]["identifier"], f"{CATALOG}.{SCHEMAS.gold}.{VIEW_ENTITY_CURRENT}"
@@ -503,10 +526,69 @@ class TestGenieSpaces(unittest.TestCase):
             "Which relationships of an application are recorded only as connected?",
         ):
             self.assertIn(question, asked)
-        self.assertEqual(len(asked), 9)
+        self.assertEqual(len(asked), 12)
         grants = build_genie_ontology_spec(CATALOG, SCHEMAS, READ_SCHEMA)["spaces"]["arb"]["grants"]
         self.assertIn(f"{CATALOG}.{SCHEMAS.gold}.{VIEW_RELATIONSHIPS_CURRENT}", grants["select"])
         self.assertEqual(grants["restricted"], [])
+
+    def test_the_board_reads_the_flows_without_an_address_and_how_to_read_them(self) -> None:
+        def held(persona: str) -> List[str]:
+            return [
+                name
+                for name in DATA_FLOW_VIEWS
+                if any(
+                    table["identifier"].endswith(f".{name}")
+                    for table in space(persona)["data_sources"]["tables"]
+                )
+            ]
+
+        # The board alone, and never the view that holds addresses, ports and
+        # processes: that one is for the exposure readers.
+        self.assertEqual(
+            {persona: held(persona) for persona in PERSONAS},
+            {
+                persona: list(DATA_FLOW_SHARED_VIEWS) if persona == "arb" else []
+                for persona in PERSONAS
+            },
+        )
+        self.assertNotIn(VIEW_DATA_FLOWS_CURRENT, DATA_FLOW_SHARED_VIEWS)
+        board = space("arb")
+        for name in DATA_FLOW_SHARED_VIEWS:
+            table = next(
+                t for t in board["data_sources"]["tables"] if t["identifier"].endswith(f".{name}")
+            )
+            self.assertEqual(table["description"], [DATA_FLOW_VIEW_SEMANTICS[name].comment])
+            columns = [config["column_name"] for config in table["column_configs"]]
+            self.assertEqual(columns, sorted(DATA_FLOW_VIEW_COLUMNS[name]))
+            # A count of addresses is no address.
+            self.assertFalse(
+                {"destination_address", "destination_ports", "source_processes"} & set(columns)
+            )
+            self.assertFalse([c for c in columns if c.endswith("_processes")])
+        text = board["instructions"]["text_instructions"][0]["content"][0]
+        for words in (
+            "An observed connection never says what data moved or which way",
+            "suggested_sensitivity is a suggestion",
+            "No row is no answer: read vw_application_flow_coverage_current",
+            "vw_permitted_access_current lists grants, never data flows",
+            "RECORDED AND SHARED SERVICE OBSERVED neither confirms nor denies a flow",
+        ):
+            self.assertIn(words, text)
+        for persona in PERSONAS:
+            if persona != "arb":
+                other = space(persona)["instructions"]["text_instructions"][0]["content"][0]
+                self.assertNotIn("vw_application_data_flows_current", other)
+        asked = [q["question"][0] for q in board["config"]["sample_questions"]]
+        for question in (
+            "Which applications exchange data with a given application, and how is each known?",
+            "Which connections between applications were observed and are recorded nowhere?",
+            "For which applications were connections never looked for?",
+        ):
+            self.assertIn(question, asked)
+        grants = build_genie_ontology_spec(CATALOG, SCHEMAS, READ_SCHEMA)["spaces"]["arb"]["grants"]
+        for name in DATA_FLOW_SHARED_VIEWS:
+            self.assertIn(f"{CATALOG}.{SCHEMAS.gold}.{name}", grants["select"])
+        self.assertNotIn(f"{CATALOG}.{SCHEMAS.gold}.{VIEW_DATA_FLOWS_CURRENT}", grants["select"])
 
     def test_snippets_qualify_columns_with_tables_in_the_space(self) -> None:
         for persona in PERSONAS:

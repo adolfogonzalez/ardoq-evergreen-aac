@@ -25,6 +25,7 @@ from ardoq_sync.data_architecture.model import (
     READ,
     UPSTREAM_FIELD,
 )
+from ardoq_sync.data_flows.rules import FEEDS, FLOW_RELATIONSHIPS_FIELD, state_flow
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
@@ -131,6 +132,7 @@ def stamp_lineage(
     for name, node in schemas.items():
         for field in LINEAGE_FIELDS:
             node.extra_fields.pop(field, None)
+        node.extra_fields.pop(FLOW_RELATIONSHIPS_FIELD, None)
         node.extra_fields[LINEAGE_STATUS_FIELD] = status
         if name in upstream:
             node.extra_fields[UPSTREAM_FIELD] = sorted(upstream[name])[:MAX_LIST_LENGTH]
@@ -138,9 +140,15 @@ def stamp_lineage(
             node.extra_fields[DOWNSTREAM_FIELD] = sorted(downstream[name])[:MAX_LIST_LENGTH]
         for target in sorted(downstream.get(name, ())):
             fed = schemas.get(target)
-            if fed is not None and fed.id not in node.connections:
+            if fed is None:
+                continue
+            if fed.id not in node.connections:
                 node.connections.append(fed.id)
                 connections += 1
+            if fed.id != node.id:
+                # The connection is lineage, and the canonical model keeps it as
+                # that (ADR 0074); in Ardoq it is the reference it was.
+                state_flow(node.extra_fields, fed.id, FEEDS)
     log.info(
         "Databricks: table lineage %s; %d schema connections from %d flows.",
         status.lower(),

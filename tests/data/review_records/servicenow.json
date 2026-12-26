@@ -57,6 +57,12 @@
         "parent": "0a42payments0000000000000000app1",
         "child": "0d01settlement00000000000000srv1",
         "type": {"value": "0f02type", "display_value": "Runs on::Runs"}
+      },
+      {
+        "sys_id": "0e03rel0000000000000000000000003",
+        "parent": "0a42payments0000000000000000app1",
+        "child": "0a77orders000000000000000000app2",
+        "type": {"value": "0f03type", "display_value": "Receives data from::Sends data to"}
       }
     ]
   }

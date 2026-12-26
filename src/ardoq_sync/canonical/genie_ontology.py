@@ -26,6 +26,13 @@ import sys
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ardoq_sync.canonical.classification import CLASS_RULES
+from ardoq_sync.canonical.data_flow_views import (
+    DATA_FLOW_SHARED_VIEWS,
+    VIEW_APPLICATION_DATA_FLOWS_CURRENT,
+    VIEW_APPLICATION_FLOW_COVERAGE_CURRENT,
+    VIEW_PERMITTED_ACCESS_CURRENT,
+)
+from ardoq_sync.canonical.data_flow_views import VIEW_SEMANTICS as DATA_FLOW_VIEW_SEMANTICS
 from ardoq_sync.canonical.data_quality import (
     DATA_QUALITY_VIEW_SEMANTICS,
     DATA_QUALITY_VIEWS,
@@ -260,6 +267,10 @@ class _Objects:
         for name in DATA_QUALITY_VIEWS:
             semantics = DATA_QUALITY_VIEW_SEMANTICS[name]
             found[name] = (self.gold(name), semantics.comment, semantics.columns)
+        # The views of flows that hold no address, port or process (ADR 0074).
+        for name in DATA_FLOW_SHARED_VIEWS:
+            semantics = DATA_FLOW_VIEW_SEMANTICS[name]
+            found[name] = (self.gold(name), semantics.comment, semantics.columns)
         for name in ROTATION_VIEWS:
             semantics = ROTATION_VIEW_SEMANTICS[name]
             found[name] = (self.gold(name), semantics.comment, semantics.columns)
@@ -329,6 +340,8 @@ _PERSONA_OBJECTS: Mapping[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
             VIEW_ENTITY_CURRENT,
             # What a reviewed application is made of, runs on and depends on (ADR 0071).
             VIEW_RELATIONSHIPS_CURRENT,
+            # What an application exchanges with which, and how that is known (ADR 0074).
+            *DATA_FLOW_SHARED_VIEWS,
             VIEW_DRIFT_FINDINGS,
             VIEW_POLICY_VIOLATIONS,
             VIEW_DQ_SCORECARD,
@@ -431,7 +444,13 @@ _PERSONA_FOCUS: Mapping[str, str] = {
         "- What an application is made of, runs on and depends on is in "
         "vw_fact_entity_relationships_current; name the contributing_sources of each answer. "
         "A relationship_type of CONNECTS, in any letter case, means connected, nature not "
-        "recorded: never report it as a data flow, a dependency or a deployment."
+        "recorded: never report it as a data flow, a dependency or a deployment.\n"
+        "- Flows between applications are in vw_application_data_flows_current: give the "
+        "comparison and contributing_sources. An observed connection never says what data "
+        "moved or which way; suggested_sensitivity is a suggestion. No row is no answer: "
+        "read vw_application_flow_coverage_current. RECORDED AND SHARED SERVICE OBSERVED "
+        "neither confirms nor denies a flow. vw_permitted_access_current lists grants, "
+        "never data flows."
     ),
     PERSONA_PRODUCT_OWNER: (
         "- A product is a software system or ServiceNow Business Application (dog_tag_apm) or "
@@ -475,6 +494,9 @@ _SAMPLE_QUESTIONS: Mapping[str, Tuple[str, ...]] = {
         "What is an application made of, and which repositories and resources realise it?",
         "Which applications depend on a given application, and which source says so?",
         "Which relationships of an application are recorded only as connected?",
+        "Which applications exchange data with a given application, and how is each known?",
+        "Which connections between applications were observed and are recorded nowhere?",
+        "For which applications were connections never looked for?",
     ),
     PERSONA_PRODUCT_OWNER: (
         "Which components of my system are exposed to actively exploited vulnerabilities?",
@@ -562,6 +584,18 @@ _EXAMPLES: Mapping[str, Tuple[Tuple[str, str, str, str], ...]] = {
 }
 
 
+# Each view of flows with the columns of it that name an entity, less their
+# suffix, and the alias the entity is joined under: one of its own for each.
+_DATA_FLOW_ENDS: Mapping[str, Tuple[Tuple[str, str], ...]] = {
+    VIEW_APPLICATION_DATA_FLOWS_CURRENT: (
+        ("application", "flow_application"),
+        ("counterpart", "flow_counterpart"),
+    ),
+    VIEW_APPLICATION_FLOW_COVERAGE_CURRENT: (("application", "coverage_application"),),
+    VIEW_PERMITTED_ACCESS_CURRENT: (("from", "permitted_from"), ("to", "permitted_to")),
+}
+
+
 def _joins(objects: "_Objects", included: Sequence[str]) -> List[Dict[str, Any]]:
     entity = objects.gold(VIEW_ENTITY_CURRENT)
     specs: List[Dict[str, Any]] = []
@@ -591,6 +625,22 @@ def _joins(objects: "_Objects", included: Sequence[str]) -> List[Dict[str, Any]]
                     "right": {"identifier": _identifier(entity), "alias": alias},
                     "sql": [
                         f"`{relationships.name}`.`{end}_enterprise_entity_id` = "
+                        f"`{alias}`.`enterprise_entity_id`",
+                        "--rt=FROM_RELATIONSHIP_TYPE_MANY_TO_ONE--",
+                    ],
+                }
+            )
+    for name, ends in _DATA_FLOW_ENDS.items():
+        if name not in included:
+            continue
+        flows = objects.gold(name)
+        for end, alias in ends:
+            specs.append(
+                {
+                    "left": {"identifier": _identifier(flows), "alias": flows.name},
+                    "right": {"identifier": _identifier(entity), "alias": alias},
+                    "sql": [
+                        f"`{flows.name}`.`{end}_enterprise_entity_id` = "
                         f"`{alias}`.`enterprise_entity_id`",
                         "--rt=FROM_RELATIONSHIP_TYPE_MANY_TO_ONE--",
                     ],

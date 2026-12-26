@@ -20,6 +20,11 @@ from ardoq_sync.architecture.ardoq_judgement import READINESS_VIEW
 from ardoq_sync.canonical import data_quality, finops, gold_reconciliation
 from ardoq_sync.canonical.bronze_silver import QUARANTINE_TABLE as BRONZE_SILVER_QUARANTINE
 from ardoq_sync.canonical.cloud_network_views import CLOUD_NETWORK_VIEWS
+from ardoq_sync.canonical.data_flow_views import (
+    DATA_FLOW_DETAIL_VIEWS,
+    DATA_FLOW_SHARED_VIEWS,
+    DATA_FLOW_VIEWS,
+)
 from ardoq_sync.canonical.data_quality import DATA_QUALITY_VIEWS
 from ardoq_sync.canonical.design_consistency_views import DESIGN_CONSISTENCY_VIEWS
 from ardoq_sync.canonical.dlt_pipeline import CATALOG_KEY, SCHEMA_KEYS, SURVIVORSHIP_KEY
@@ -520,10 +525,16 @@ class CanonicalTerraformTest(unittest.TestCase):
                 VIEW_DEPENDENCIES_CURRENT,
                 # Each machine's IP addresses, host name and vCenter.
                 VIEW_MACHINES_CURRENT,
+                # Each flow and connection, an observed one with its address,
+                # ports and processes (ADR 0074).
+                *DATA_FLOW_DETAIL_VIEWS,
             },
         )
         open_to_consumers = set(re.findall(r'"(\w+)"', shared.group(1))) | set(ROTATION_VIEWS)
         self.assertFalse(open_to_consumers & restricted)
+        # The summary, the coverage and the permissions hold no address, port
+        # or process, and are for every consumer (ADR 0074).
+        self.assertLessEqual(set(DATA_FLOW_SHARED_VIEWS), open_to_consumers)
         self.assertEqual(
             open_to_consumers | restricted,
             set(GOLD_VIEWS)
@@ -534,7 +545,8 @@ class CanonicalTerraformTest(unittest.TestCase):
             | set(CLOUD_NETWORK_VIEWS)
             | set(MESSAGING_VIEWS)
             | set(VMWARE_GUEST_VIEWS)
-            | set(DESIGN_CONSISTENCY_VIEWS),
+            | set(DESIGN_CONSISTENCY_VIEWS)
+            | set(DATA_FLOW_VIEWS),
         )
         # The sync reads the portfolio view, and only that one, of the name views.
         self.assertIn(f"{{local.canonical_schemas.gold}}.{VIEW_PORTFOLIO}", databricks)

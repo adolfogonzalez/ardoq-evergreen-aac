@@ -25,6 +25,7 @@ from ardoq_sync.architecture.c4 import (
     ALLOWED_COMPONENT_KEYS,
     COMPONENT_KEYS_V2_ONLY,
     ELEMENT_ID_PATTERN,
+    FLOW_KEY,
     MAX_REFERENCE_TYPE_LENGTH,
     RELATIONSHIP_KEYS,
     ArchitectureRepository,
@@ -66,6 +67,7 @@ from ardoq_sync.architecture.technology import (
     parse_cve_ids,
     parse_technologies,
 )
+from ardoq_sync.data_flows.rules import FlowRulesError, flow_block
 from ardoq_sync.default_registries import POSTURE_ATTRIBUTES, UNSETTLED_POSTURE_FIELDS
 from ardoq_sync.models import (
     ELEMENT_NODE_ID_PREFIX,
@@ -361,6 +363,7 @@ def validate_manifest_structure(manifest: Any) -> ParsedManifest:
             raise ArchitectureManifestError(
                 f"Component {record['id']!r} has unknown parentId {parent_id!r}."
             )
+        declared: Set[Tuple[str, str]] = set()
         for relationship in record.get("relationships", []):
             if not is_json_object(relationship):
                 raise ArchitectureManifestError(
@@ -382,6 +385,23 @@ def validate_manifest_structure(manifest: Any) -> ParsedManifest:
                     f"Relationship from {record['id']!r} needs an Ardoq reference type "
                     f"of at most {MAX_REFERENCE_TYPE_LENGTH} characters."
                 )
+            if FLOW_KEY in relationship:
+                try:
+                    flow_block(
+                        relationship[FLOW_KEY],
+                        f"The flow of the relationship from {record['id']!r} to {target!r}",
+                    )
+                except FlowRulesError as error:
+                    raise ArchitectureManifestError(str(error)) from error
+                # Two blocks for one reference would be two statements of what it
+                # carries, and nothing says which of them holds.
+                reference = (target, str(relationship.get("typeId")))
+                if reference in declared:
+                    raise ArchitectureManifestError(
+                        f"The relationship from {record['id']!r} to {target!r} of type "
+                        f"{reference[1]!r} declares more than one flow; declare one."
+                    )
+                declared.add(reference)
 
     component_depths(records)
     return ParsedManifest(schema_version=schema_version, records=records)

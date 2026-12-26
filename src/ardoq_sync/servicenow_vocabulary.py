@@ -24,6 +24,19 @@ RELATIONSHIP_TYPES: Mapping[str, str] = {
     "Realizes::Realized by": "REALIZES",
 }
 
+# The types that say data moves or that one item connects to another, read only
+# when asked for (ADR 0074). The first item of a row is the parent, so the parent
+# of "Receives data from" is the receiver and the parent of "Connected by" the one
+# that is connected to: ardoq_sync/data_flows/rules.json says which end of each
+# the data leaves. They are never a reference in Ardoq.
+FLOW_RELATIONSHIP_TYPES: Mapping[str, str] = {
+    "Receives data from::Sends data to": "RECEIVES_DATA_FROM",
+    "Exchanges data with::Exchanges data with": "EXCHANGES_DATA_WITH",
+    "Connects to::Connected by": "CONNECTS_TO",
+    "Connected by::Connects": "CONNECTED_BY",
+}
+FLOW_RELATIONSHIP_KINDS = frozenset(FLOW_RELATIONSHIP_TYPES.values())
+
 # A record's node ID in the ServiceNow tree, and so its ID in the canonical model.
 NODE_PREFIX = "servicenow-"
 

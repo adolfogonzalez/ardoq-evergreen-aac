@@ -17,6 +17,7 @@ from test_canonical_servicenow import cloud, snow
 from ardoq_sync.canonical import security_findings_views as views
 from ardoq_sync.canonical.bronze_silver import BronzeSilverIngestor
 from ardoq_sync.canonical.cloud_network_views import CloudNetworkViews
+from ardoq_sync.canonical.data_flow_views import DataFlowViews
 from ardoq_sync.canonical.data_quality import (
     DATA_QUALITY_VIEWS,
     VIEW_DQ_QUARANTINE,
@@ -157,6 +158,7 @@ def gold_tasks(
                 CloudNetworkViews(catalog, schemas),
                 MessagingViews(catalog, schemas),
                 VMwareGuestViews(catalog, schemas),
+                DataFlowViews(catalog, schemas),
                 DesignConsistencyViews(catalog, schemas),
                 GoldDataQuality(client, catalog, schemas, evidence, signing_key, rotation=True),
             ),

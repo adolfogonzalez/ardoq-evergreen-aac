@@ -139,3 +139,7 @@ current relationships. The product owners' space did.
   the Collibra batch gained. The requests as they were on the day of this
   record are kept in
   `tests/data/review_ardoq_requests_before_collibra_relations.json`.
+- **2026-12-26.** ADR 0074 reads what an architecture file declares a
+  relationship to carry. The gap of the protocols of the declared flow is
+  closed by it: the review answers 21 facts, 2 partly and 5 missing of 28,
+  with seven known gaps. The recorded requests are unchanged.

@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, Sequence, Set, Tuple
 
 from ardoq_sync.architecture.ai_governance import AI_GOVERNANCE_KEYS, COMPONENT_KEY
-from ardoq_sync.architecture.c4 import MAX_DECLARATIONS, C4Error, is_reference_type
+from ardoq_sync.architecture.c4 import FLOW_KEY, MAX_DECLARATIONS, C4Error, is_reference_type
 from ardoq_sync.architecture.c4 import closed_object as closed
 from ardoq_sync.architecture.calm_model import (
     CALM_1_3,
@@ -45,6 +45,7 @@ from ardoq_sync.architecture.calm_model import (
     unique_id,
 )
 from ardoq_sync.architecture.rotation_policy import COMPONENT_KEY as ROTATION_KEY
+from ardoq_sync.data_flows.rules import FlowRulesError, flow_block
 from ardoq_sync.models import (
     CALM_UNIQUE_ID_FIELD,
     CRITICALITY_KEYS,
@@ -109,7 +110,9 @@ _GOVERNANCE_RECORD: Mapping[str, str] = {
     ROTATION_KEY: ROTATION_KEY,
 }
 GOVERNANCE_NODE_KEYS = frozenset({*_GOVERNANCE_FIELDS, *_GOVERNANCE_RECORD, "fields"})
-GOVERNANCE_RELATIONSHIP_KEYS = frozenset({"referenceType"})
+# On a relationship or a flow: the Ardoq reference type it is published as, and
+# what it carries, as a relationship of a manifest says it (ADR 0074).
+GOVERNANCE_RELATIONSHIP_KEYS = frozenset({"referenceType", FLOW_KEY})
 RUNTIME_KEYS = frozenset({"provider", "resourceId", "resourceType", "properties"})
 _SECURITY_RECORD_KEYS = ("technologies", "knownVulnerabilities", "threatModelComponents")
 SECURITY_KEYS = frozenset({*_SECURITY_RECORD_KEYS, "risks", "policyExceptions", "interfaces"})
@@ -130,6 +133,8 @@ class DecoratorEffects:
     fields: Dict[str, Dict[str, Any]] = field(default_factory=dict[str, Dict[str, Any]])
     # Relationship unique-id -> the Ardoq reference type it is published as.
     reference_types: Dict[str, Any] = field(default_factory=dict[str, Any])
+    # Relationship or flow unique-id -> what it is declared to carry.
+    flows: Dict[str, Dict[str, str]] = field(default_factory=dict[str, Dict[str, str]])
     risks: List[Dict[str, Any]] = field(default_factory=list[Dict[str, Any]])
     policy_exceptions: List[Dict[str, Any]] = field(default_factory=list[Dict[str, Any]])
     # Interface unique-id -> the declaration keys a security decorator sets.
@@ -318,11 +323,18 @@ def _governance_relationships(
     kinds: Mapping[str, str],
 ) -> None:
     data = _closed_data(decorator, GOVERNANCE_RELATIONSHIP_KEYS)
+    where = _where(decorator)
     reference_type = data.get("referenceType")
-    if not is_reference_type(reference_type):
-        raise C4Error(f"{_where(decorator)}.data.referenceType must be an Ardoq reference type.")
+    if "referenceType" in data and not is_reference_type(reference_type):
+        raise C4Error(f"{where}.data.referenceType must be an Ardoq reference type.")
+    flow: Dict[str, str] = {}
+    if FLOW_KEY in data:
+        try:
+            flow = flow_block(data[FLOW_KEY], f"{where}.data.{FLOW_KEY}")
+        except FlowRulesError as error:
+            raise C4Error(str(error)) from error
     # composed-of and deployed-in become parents and deployments, never references, so
-    # a reference type on one would be dropped without a word.
+    # a reference type or a flow on one would be dropped without a word.
     structural = sorted(
         r for r in decorator.applies_to if r in kinds and kinds[r] not in (CONNECTS, INTERACTS)
     )
@@ -332,8 +344,12 @@ def _governance_relationships(
             f"to {CONNECTS} and {INTERACTS} relationships or flows."
         )
     for relationship_id in decorator.applies_to:
-        claims.claim(relationship_id, "referenceType", decorator)
-        effects.reference_types[relationship_id] = reference_type
+        if "referenceType" in data:
+            claims.claim(relationship_id, "referenceType", decorator)
+            effects.reference_types[relationship_id] = reference_type
+        if flow:
+            claims.claim(relationship_id, FLOW_KEY, decorator)
+            effects.flows[relationship_id] = dict(flow)
 
 
 def _single(decorator: CalmDecorator) -> str:

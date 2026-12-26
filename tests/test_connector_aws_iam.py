@@ -1181,10 +1181,54 @@ class TestTree(unittest.TestCase):
     def test_an_identity_connects_to_the_roles_it_may_assume(self) -> None:
         nodes = tree()
         self.assertEqual(nodes["ada"].connections, [f"{ROOT}#role/deployer"])
+        # A role she may assume is a grant, and her record says which.
+        self.assertEqual(nodes["ada"].extra_fields["access_grants"], [f"{ROOT}#role/deployer"])
         # The account's root ARN names the account, never its root user.
         for name, node in nodes.items():
             if name != "ada":
                 self.assertEqual(node.connections, [], name)
+                self.assertNotIn("access_grants", node.extra_fields, name)
+
+    def test_a_grant_holds_the_id_its_connection_holds(self) -> None:
+        page = estate()
+        page["RoleDetailList"] = [
+            *page["RoleDetailList"],
+            # A role named for a mailbox is keyed by its unique ID, never its
+            # name, so no ID of the tree is a text the cleaning rewrites.
+            role("svc@example.com", trust({"AWS": arn("user/ada")})),
+        ]
+        nodes = {node.id: node for node in connector(FakeIam(pages=[page])).fetch_resource_tree()}
+        ada = next(node for node in nodes.values() if node.name == "ada")
+        self.assertEqual(
+            ada.connections,
+            [f"{ROOT}#id/{unique_id('AROA', 'svc@example.com')}", f"{ROOT}#role/deployer"],
+        )
+        # Each grant is the ID of a node of the tree, as the connection holds it.
+        self.assertEqual(ada.extra_fields["access_grants"], ada.connections)
+        self.assertLessEqual(set(ada.extra_fields["access_grants"]), set(nodes))
+
+    def test_cleaning_a_node_leaves_the_grants_it_states_as_they_are(self) -> None:
+        # Whatever an ID holds, the grant that names it stays the ID: a grant
+        # rewritten would name no record, and its connection would permit nothing.
+        ids = [
+            f"{ROOT}#role/svc@example.com",
+            f"{ROOT}#role/" + "r" * values_of.MAX_IDENTIFIER_LENGTH,
+            f"{ROOT}#role/ok ",
+        ]
+        node = ResourceNode(
+            id=f"{ROOT}#id/AIDAEXAMPLE",
+            name="ada",
+            depth=2,
+            source="AwsIam",
+            resource_type="AWS-IAM-User",
+            extra_fields={"access_grants": list(ids), "aws_iam_trusted": ["svc@example.com"]},
+            connections=list(ids),
+        )
+        values_of.clean_node(node)
+        self.assertEqual(node.extra_fields["access_grants"], node.connections)
+        self.assertEqual(node.extra_fields["access_grants"], ids)
+        # Every other list of texts is still cleaned.
+        self.assertEqual(node.extra_fields["aws_iam_trusted"], [values_of.ADDRESS_REMOVED])
 
     def test_users_carry_their_credentials_their_groups_and_their_console(self) -> None:
         nodes = tree()

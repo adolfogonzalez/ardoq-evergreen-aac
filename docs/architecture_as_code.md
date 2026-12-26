@@ -158,6 +158,54 @@ Interfaces are attached to their element's `ResourceNode.security_interfaces`
 and NFRs to `nfr_requirements`. Neither is published as an Ardoq field; they are
 inputs to the governance gates.
 
+### Declared flows
+
+A relationship may say what it carries, in an optional `flow` block (ADR
+0074):
+
+```json
+{
+  "target": "customer-api",
+  "typeId": "<Ardoq reference type>",
+  "flow": {
+    "data": "Customer profile",
+    "sensitivity": "CONFIDENTIAL",
+    "style": "synchronous",
+    "protocol": "HTTPS",
+    "authentication": "OAuth2",
+    "purpose": "Show a customer their profile",
+    "direction": "both"
+  }
+}
+```
+
+| Key | Contract |
+|---|---|
+| `data`? | What moves, in one line of at most 200 characters. |
+| `sensitivity`? | `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` or `SECRET`. |
+| `style`? | `synchronous`, `event`, `batch` or `file`. |
+| `protocol`?, `authentication`?, `purpose`? | One line each, of at most 200 characters. |
+| `direction`? | Which way the data moves, read from the element that declares the relationship: `from_to` (to its target), `to_from` (from its target) or `both`. |
+
+Every key is optional, an unknown key is refused and so is an empty block. The
+block is not published as an Ardoq field and changes no reference. The
+curated model reads it: the relationship is a `RECORDED` flow in
+`vw_data_flows_current` whatever its type, with what the block says. Without
+`direction` the flow runs as its relationship type runs, and from the element
+to its target where the type states no direction, as it did before the key
+existed; a portal that asks an interface and is answered says `both`. The
+protocol is shown as one of the closed list of
+`src/ardoq_sync/data_flows/rules.json`, case ignored, or as `Other`, with the
+text as it was written beside it in `flow_protocol_declared`. One target and
+type of one component takes one block: a second fails the source, because
+nothing says which of two statements of what a relationship carries holds. A
+relationship without the block is the relationship it was. In a CALM
+bundle the same block is the `flow` of a governance decorator, on a
+`connects` or `interacts` relationship or on a CALM flow; a flow declared on
+a CALM flow takes the protocol of the relationship it crosses unless the
+decorator states one, and two decorators that declare different flows for
+one relationship fail the source.
+
 ### YAML and the published schema
 
 A YAML file is read by `ardoq_sync.architecture.yaml_loader`, which accepts only
@@ -176,8 +224,8 @@ must be `2`. JSON files and single-file manifests keep stating it.
 
 Every object has a closed key list in both formats. A component may carry only
 `id`, `name`, `type`, `description`, `parentId`, `fields` and `relationships`,
-plus in version 2 the keys in the table above; a relationship only `target` and
-`typeId`; a manifest only `schemaVersion`, `components` and the version 2 lists.
+plus in version 2 the keys in the table above; a relationship only `target`,
+`typeId` and `flow`; a manifest only `schemaVersion`, `components` and the version 2 lists.
 Anything else, such as a misspelt `parentID`, fails with the file, the element
 index and the allowed keys. Attributes for Ardoq belong in `fields`.
 
@@ -523,14 +571,15 @@ per type: only its `unique-id`, its `type` and any `$schema` (under
 source only when its `unique-id` is malformed or names another element, or its
 `$schema` lies outside the pinned CALM releases. A governance decorator's
 `fields` and `nfr`
-hold at most 100 keys each, its `referenceType` applies only to `connects` and
-`interacts` relationships, and the decorators of a source set at most 1,000,000
+hold at most 100 keys each, its `referenceType` and its `flow` apply only to
+`connects` and `interacts` relationships, its `flow` to a CALM flow as well, and the decorators of a source set at most 1,000,000
 element keys in all.
 
 | `type` | Applies to | `data` keys |
 |---|---|---|
 | `ardoq-sync/governance` | nodes | `dogTag`, `owner`, `criticality`, `sensitivity`, `fields`, `c4Level`, `componentType`, `external`, `exposure`, `nfr`, `repositories` |
-| `ardoq-sync/governance` | relationships | `referenceType` |
+| `ardoq-sync/governance` | relationships | `referenceType`, `flow` |
+| `ardoq-sync/governance` | flows | `flow` |
 | `ardoq-sync/runtime` | one deployment or infrastructure node | `provider`, `resourceId`, `resourceType`, `properties` |
 | `ardoq-sync/security` | nodes | `technologies`, `knownVulnerabilities`, `threatModelComponents`, `risks`, `policyExceptions`, `interfaces` (per interface: `kind`, `exposure`, `authentication`, `protocol`, `tlp`) |
 | `ardoq-sync/pattern-binding` | one solution | `id`, `roleBindings` keyed by `unique-id` |

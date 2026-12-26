@@ -1347,6 +1347,8 @@ class TestTree(unittest.TestCase):
         )
         self.assertNotIn("dog_tag_apm", legacy.extra_fields)
         self.assertEqual(legacy.connections, ["entraid-principal-sp-graph"])
+        # What a registration asks for is not what it was granted: it states no grant.
+        self.assertNotIn("access_grants", legacy.extra_fields)
 
     def test_a_service_principal_carries_its_permissions_roles_cover_and_use(self) -> None:
         nodes = tree()
@@ -1374,6 +1376,8 @@ class TestTree(unittest.TestCase):
         self.assertIs(payments.extra_fields["identity_enabled"], True)
         self.assertEqual(payments.extra_fields["identity_kind"], "Service principal")
         self.assertEqual(payments.connections, ["entraid-principal-sp-graph"])
+        # What was consented to is a grant, and the principal says which.
+        self.assertEqual(payments.extra_fields["access_grants"], ["entraid-principal-sp-graph"])
         # It names no application itself, so it takes its registration's tag.
         self.assertEqual(payments.extra_fields["dog_tag_apm"], "APM10001")
         legacy = nodes["entraid-principal-sp-old"].extra_fields
@@ -1427,6 +1431,8 @@ class TestTree(unittest.TestCase):
             },
         )
         self.assertEqual(policy.connections, ["entraid-principal-sp-pay"])
+        # A policy is scoped to a principal; it is granted nothing of it.
+        self.assertNotIn("access_grants", policy.extra_fields)
         held = estate()
         held["/v1.0/identity/conditionalAccess/policies"] = [
             {
@@ -1487,6 +1493,7 @@ class TestTree(unittest.TestCase):
         one = nodes["entraid-policy-pol-one"]
         self.assertEqual(one.extra_fields["entra_policy_scope"], "Selected service principals")
         self.assertEqual(one.connections, ["entraid-principal-sp-pay"])
+        self.assertNotIn("access_grants", one.extra_fields)
         every = nodes["entraid-policy-pol-all"]
         self.assertEqual(
             every.extra_fields["entra_policy_scope"], "All service principals of this tenant"

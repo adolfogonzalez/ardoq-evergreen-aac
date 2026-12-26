@@ -136,6 +136,7 @@ ardoq_sync = [
     "architecture/scorecard_rules.json",
     "architecture/design_kit.json",
     "data_architecture/*.json",
+    "data_flows/*.json",
     "masking/*.json",
     "messaging/*.json",
 ]

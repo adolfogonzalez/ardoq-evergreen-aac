@@ -67,11 +67,13 @@ from _review_run import (
     run_review,
 )
 
+from ardoq_sync.canonical.data_flow_views import VIEW_DATA_FLOWS_CURRENT
 from ardoq_sync.canonical.gold_reconciliation import (
     VIEW_ENTITY_CURRENT,
     VIEW_RELATIONSHIPS_CURRENT,
 )
 from ardoq_sync.config import Config
+from ardoq_sync.utils.flag_keys import FF_FEATURE_SERVICENOW_FLOW_RELATIONSHIPS
 
 RECORDED = Path(__file__).parent / "data" / "review_ardoq_requests.json"
 # The runs whose requests are recorded: the flags each switches on.
@@ -86,7 +88,6 @@ KNOWN_GAPS = (
     "deployed-in",
     "cluster-is-the-cloud-resource",
     "internet-exposure",
-    "flow-protocols",
     "recovery-objectives",
 )
 
@@ -281,7 +282,7 @@ class OfflineReviewTest(unittest.TestCase):
             {
                 "composition": [4, 1, 2],
                 "runtime": [5, 1, 2],
-                "data-flows": [7, 0, 1],
+                "data-flows": [8, 0, 0],
                 "impact": [4, 0, 1],
             },
         )
@@ -457,11 +458,11 @@ class OfflineReviewTest(unittest.TestCase):
                 "2. Where does it run, and what is exposed to the internet?  "
                 "[5 answered, 1 partly, 2 missing]",
                 "3. What sends it data, what does it send out, how, and is any of it sensitive?  "
-                "[7 answered, 0 partly, 1 missing]",
+                "[8 answered, 0 partly, 0 missing]",
                 "4. What is affected if it goes down?  [4 answered, 0 partly, 1 missing]",
             ],
         )
-        self.assertIn("Known gaps (8): facts the curated data does not answer yet", lines)
+        self.assertIn("Known gaps (7): facts the curated data does not answer yet", lines)
         for identifier in KNOWN_GAPS:
             with self.subTest(gap=identifier):
                 listed = [line for line in lines if line.startswith(f"   {identifier} [")]
@@ -473,7 +474,7 @@ class OfflineReviewTest(unittest.TestCase):
         self.assertEqual(
             lines[-2:],
             [
-                "Total: 20 answered, 2 partly, 6 missing of 28 expected facts.",
+                "Total: 21 answered, 2 partly, 5 missing of 28 expected facts.",
                 "PASSED: every fact has the status the expected file gives it.",
             ],
         )
@@ -542,6 +543,27 @@ class OfflineReviewTest(unittest.TestCase):
                 if now != before
             ]
             self.assertEqual(changed, [], name)
+
+    def test_the_cmdb_flow_types_change_no_request_and_give_a_recorded_flow(self) -> None:
+        # ADR 0074: a flow the CMDB records is read only when asked for, reaches
+        # the curated data as a flow and is nothing Ardoq is sent.
+        asked = run_review(flags_on=(*FLAGS_ON, FF_FEATURE_SERVICENOW_FLOW_RELATIONSHIPS))
+        recorded: Dict[str, List[str]] = json.loads(RECORDED.read_text("ascii"))
+        self.assertEqual(sent(asked), recorded["canonical data model on"])
+        self.assertEqual(asked.request_digest(), the_run().request_digest())
+        flow = {"row": ["Order Management", "Payments Platform", "RECEIVES_DATA_FROM", "RECORDED"]}
+        with_flows, without = Curated(views(asked)), Curated(views(the_run()))
+        found = with_flows.find(flow)
+        self.assertTrue(found.held)
+        self.assertIn(VIEW_DATA_FLOWS_CURRENT, found.basis)
+        pair = {"row": ["Payments Platform", "Order Management", "RECORDED ONLY"]}
+        self.assertTrue(with_flows.find(pair).held)
+        # Not asked for, the same record is not read: there is no such flow.
+        self.assertFalse(without.find(flow).held)
+        self.assertFalse(without.find(pair).held)
+        self.assertTrue(
+            without.find({"row": ["Payments Platform", "Order Management", "DEPENDENCY ONLY"]}).held
+        )
 
     def test_the_recorded_requests_are_a_run_that_pushed_every_source(self) -> None:
         # A run that sent nothing would agree with its record and prove nothing.

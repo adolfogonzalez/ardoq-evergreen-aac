@@ -3215,6 +3215,55 @@ class TestTheStamp(unittest.TestCase):
         self.assertEqual(nodes[1].extra_fields["messaging_source"], "named only, topic")
         self.assertEqual(nodes[1].extra_fields["messaging_parent"], "topic")
 
+    def test_what_takes_from_a_channel_and_what_it_delivers_to_is_stated_as_a_flow(self) -> None:
+        # ADR 0074: the connection stays what Ardoq is sent, and the canonical
+        # model is told which connections are messages moving.
+        topic = channel("t", "topic")
+        queue = channel("q", "queue")
+        dead = channel("d", "dead")
+        schema = channel("c", "schema")
+        sub = consumer(
+            "s",
+            "sub",
+            ("consumes", "t", "topic"),
+            ("delivers", "q", "queue"),
+            ("dead_letter", "d", "dead"),
+            ("schema", "c", "schema"),
+            ("held_by", "t", "topic"),
+            ("delivers", "s", "sub"),
+            ("delivers", "gone", "not in the tree"),
+        )
+        sub.extra_fields["messaging_keys"] = ["s"]
+        stamp_messaging([topic, queue, dead, schema, sub], "AWS", RULES)
+        self.assertEqual(topic.connections, ["s"])
+        self.assertEqual(sorted(sub.connections), ["c", "d", "q"])
+        self.assertEqual(topic.extra_fields["flow_relationships"], [["s", "DELIVERS_TO"]])
+        # Its dead letters, its schema and the channel that holds it are no flow,
+        # and neither is a target the tree does not hold or the node itself.
+        self.assertEqual(sub.extra_fields["flow_relationships"], [["q", "DELIVERS_TO"]])
+        for node in (queue, dead, schema):
+            self.assertNotIn("flow_relationships", node.extra_fields)
+
+    def test_who_holds_a_channel_is_a_plain_connection_and_no_flow(self) -> None:
+        # A namespace holds its queue: nothing says a message moves between them.
+        namespace = channel("n", "namespace")
+        queue = consumer("q", "queue", ("held_by", "n", "namespace"))
+        stamp = stamp_messaging([namespace, queue], "AWS", RULES)
+        self.assertEqual(stamp.references, 1)
+        self.assertEqual(namespace.connections, ["q"])
+        self.assertEqual(queue.connections, [])
+        for node in (namespace, queue):
+            self.assertNotIn("flow_relationships", node.extra_fields)
+
+    def test_a_flow_is_stated_of_a_connection_that_was_there_before(self) -> None:
+        topic = channel("t", "topic")
+        topic.connections.append("s")
+        sub = consumer("s", "sub", ("source", "t", "topic"), ("source", "t", "topic"))
+        stamp = stamp_messaging([topic, sub], "AWS", RULES)
+        self.assertEqual(stamp.references, 0)
+        self.assertEqual(topic.connections, ["s"])
+        self.assertEqual(topic.extra_fields["flow_relationships"], [["s", "DELIVERS_TO"]])
+
     def test_links_and_keys_of_another_shape_are_passed_over(self) -> None:
         odd = channel("t", "topic", messaging_keys="t", messaging_links=["x", ["a", "b"], 7])
         other = make_node("o", "other", 2, "AWS", extra_fields={"properties": "text"})

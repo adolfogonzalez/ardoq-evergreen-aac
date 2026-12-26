@@ -1723,6 +1723,15 @@ entity per real-world element
   every match.
 - Every statement passes table names to `IDENTIFIER(:name)` and values as
   parameters.
+- `src/ardoq_sync/canonical/data_flow_views.py` builds the four Gold views of
+  data flows after the views they read, from the rules
+  `src/ardoq_sync/data_flows/rules.py` checks (ADR 0074): each flow, lineage,
+  dependency and observed connection with the grade that says how it is
+  known, the comparison of the recorded with the observed for each pair of
+  applications, the coverage of each application, and the grants an identity
+  source states, apart. A flow is at most the square of the rules' limit of
+  applications for one end in rows; an address is compared in the one writing
+  of `src/ardoq_sync/utils/ip_addresses.py`.
 - A task fails before it writes when a table it owns lost its change feed:
 
 ```python

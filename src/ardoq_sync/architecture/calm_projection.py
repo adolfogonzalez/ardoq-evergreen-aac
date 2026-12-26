@@ -16,7 +16,7 @@ rules, NFRs, runtime bindings, risks and exceptions are not checked twice.
 
 from typing import Any, Dict, List, Mapping, Optional, Set, Tuple, Union
 
-from ardoq_sync.architecture.c4 import C4Error
+from ardoq_sync.architecture.c4 import FLOW_KEY, C4Error
 from ardoq_sync.architecture.calm_controls import implied_nfr, merge_nfr
 from ardoq_sync.architecture.calm_decorators import DecoratorEffects
 from ardoq_sync.architecture.calm_model import (
@@ -157,15 +157,35 @@ def _references(
     default_uses: Union[int, str] = USES,
     default_flows_to: Union[int, str] = FLOWS_TO,
 ) -> Dict[str, List[Dict[str, Any]]]:
-    """Source element -> its references: one per (target, type)."""
+    """Source element -> its references: one per (target, type), with the flow
+    a decorator declares of the relationship or the flow it came from."""
     found: Set[Reference] = set()
+    carried: Dict[Reference, Tuple[str, Dict[str, str]]] = {}
+
+    def carry(reference: Reference, declared_on: str, protocol: Optional[str] = None) -> None:
+        block = effects.flows.get(declared_on)
+        if block is None:
+            return
+        if protocol and "protocol" not in block:
+            # The architecture says the protocol itself; a decorator need not repeat it.
+            block = {**block, "protocol": protocol}
+        held = carried.get(reference)
+        if held is not None and held[1] != block:
+            raise C4Error(
+                f"{held[0]!r} and {declared_on!r} are one reference from {reference[0]!r} to "
+                f"{reference[1]!r} and are declared to carry different flows; keep one."
+            )
+        carried.setdefault(reference, (declared_on, block))
+
     for relationship_id in sorted(model.relationships):
         relationship = model.relationships[relationship_id]
         if relationship.kind not in (CONNECTS, INTERACTS):
             continue
         reference_type = effects.reference_types.get(relationship_id, default_uses)
         for target in relationship.targets:
-            found.add((relationship.source, target, reference_type))
+            reference = (relationship.source, target, reference_type)
+            found.add(reference)
+            carry(reference, relationship_id, relationship.protocol)
 
     nearest: Dict[str, Dict[str, Optional[str]]] = {_CONTAINER: {}, _CONTEXT: {}}
 
@@ -197,9 +217,19 @@ def _references(
             source, target = lift(message.source), lift(message.target)
             if source != target:
                 found.add((source, target, flow_type))
+                crossed = model.relationships.get(message.relationship_id)
+                carry(
+                    (source, target, flow_type),
+                    flow.unique_id,
+                    crossed.protocol if crossed is not None else None,
+                )
     by_source: Dict[str, List[Dict[str, Any]]] = {}
-    for source, target, reference_type in sorted(found, key=lambda r: (r[0], r[1], str(r[2]))):
-        by_source.setdefault(source, []).append({"target": target, "typeId": reference_type})
+    for reference in sorted(found, key=lambda r: (r[0], r[1], str(r[2]))):
+        source, target, reference_type = reference
+        entry: Dict[str, Any] = {"target": target, "typeId": reference_type}
+        if reference in carried:
+            entry[FLOW_KEY] = dict(carried[reference][1])
+        by_source.setdefault(source, []).append(entry)
     return by_source
 
 

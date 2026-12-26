@@ -20,6 +20,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, 
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import entra_identity as identity
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.data_flows.rules import state_grants
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields, topic_dog_tags
@@ -789,11 +790,14 @@ class _TreeBuilder:
                 continue
             node = self._application_node(application, requested[object_id])
             node.connections = links(requested[object_id], "")
+            # What a registration asks for is no grant, and is not stated as
+            # one: its service principal holds what was consented to.
             nodes.append(node)
         for principal in kept:
             object_id = identity.text_of(principal.get("id"))
             node = self._principal_node(principal, granted[object_id])
             node.connections = links(granted[object_id], object_id)
+            state_grants(node.extra_fields, node.connections)
             nodes.append(node)
         for object_id in sorted(used - shown):
             nodes.append(self._api_node(self.resources.by_id[object_id]))

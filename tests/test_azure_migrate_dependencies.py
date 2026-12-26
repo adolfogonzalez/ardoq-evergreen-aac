@@ -356,6 +356,8 @@ class TestTheExportedFile(unittest.TestCase):
                 "t,,999.1.1.1,,,db-01,10.0.0.9,,,80",
                 # A port that is none, a process with control characters.
                 "t,web-01,10.0.0.5,,=cmd|' /C calc'!A0\x07\x1b[31m,db-01,10.0.0.9,,,99999",
+                # An octet a tool padded is the address it pads: one writing for
+                # every source that holds it.
                 f"t,{long_name},,,,db-01,010.0.0.9,,,0",
                 # A short row has no destination.
                 "t,web-01",
@@ -363,7 +365,7 @@ class TestTheExportedFile(unittest.TestCase):
         )
         self.assertEqual(
             sorted(found.flows),
-            [("n" * 200, "", "db-01", ""), ("web-01", "10.0.0.5", "db-01", "10.0.0.9")],
+            [("n" * 200, "", "db-01", "10.0.0.9"), ("web-01", "10.0.0.5", "db-01", "10.0.0.9")],
         )
         flow = found.flows[("web-01", "10.0.0.5", "db-01", "10.0.0.9")]
         self.assertEqual(flow.ports, set())

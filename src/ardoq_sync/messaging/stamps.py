@@ -15,6 +15,7 @@ time: the working fields are removed once they are read.
 from dataclasses import dataclass, replace
 from typing import Any, Collection, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple
 
+from ardoq_sync.data_flows.rules import DELIVERS_TO, state_flow
 from ardoq_sync.messaging.model import (
     ATTENTION_FIELD,
     CONSUMER_COUNT_FIELD,
@@ -193,6 +194,14 @@ def _gather(
                 found.references += _connect(target, node)
             elif role in (LINK_DELIVERS, LINK_DEAD_LETTER, LINK_SCHEMA):
                 found.references += _connect(node, target)
+            # What a channel takes from and what it delivers to is messages
+            # moving, and the canonical model keeps the connection as that
+            # (ADR 0074). Who holds a channel, where its dead letters go and
+            # the schema it names stay plain connections.
+            if role in _TAKES_FROM and target.id != node.id:
+                state_flow(target.extra_fields, node.id, DELIVERS_TO)
+            elif role == LINK_DELIVERS and target.id != node.id:
+                state_flow(node.extra_fields, target.id, DELIVERS_TO)
             if role in _TAKES_FROM and not default:
                 found.consumers.setdefault(target.id, set()).add(node.id)
             if role == LINK_DEAD_LETTER:
