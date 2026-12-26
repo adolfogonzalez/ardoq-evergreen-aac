@@ -717,3 +717,55 @@ still a decision of its own. Of the ten places that wrote `.strip()[:n]`,
 eight are left: the two of `connectors/servicenow_records.py` now strip and
 cut in two steps, with the same answer, so that a column of sentences can be
 read whole and cut between words.
+
+## Note, 2026-12-25: what "Left as it is, and why" still leaves
+
+A reading of that table against the code, row by row. What is not named here
+stands as written.
+
+- **The cuts that leave part of a word are decided.** ADR 0067 decided a
+  field's text and ADR 0068 a name: both are cut between two words, and a
+  component whose name the new cut changes is renamed in place, one source at
+  a time, as the notes of ADR 0068 record. Of the last row, the identifier
+  columns in masked views and the retirement of further flags are still
+  decisions of their own.
+- **The places outside `utils/text.py` that write `.strip()[:n]` are eight**,
+  not ten, as the note above says: three cut a date to its first ten
+  characters (`connectors/servicenow_records.py`, `architecture/drift.py`,
+  `sync/posture.py`) and five are in the readers that row names
+  (`connectors/ansible.py`, `connectors/azure.py`,
+  `connectors/oci_identity_facts.py`, `connectors/terraform_governance.py`,
+  `utils/identity_names.py`).
+- **The three functions named `clean_text` are renamed**, which the row said
+  was all that was left to do: `log_safe_text` in `intel/models.py`,
+  `address_free_text` in `connectors/identity_values.py` and
+  `single_spaced_line` in `security_findings/model.py`. No answer changes.
+- **`EMITTERS` and `CLOSED` cover every source.** The five sources neither
+  named (Databricks, the product reference, the architecture scorecard, AWS
+  IAM and Jira) are rows of `CLOSED`, built from the constants their modules
+  write; a test fails for a described source in neither list, and another for
+  a literal type one of those five modules writes that is no row.
+- **A feature's row may name a source that carries an attribute only with
+  the flag on.** The blueprint's row for `Location` left AWS out, though the
+  AWS connector writes a location while
+  `feature.site_rotation_attestation.enabled` is on. AWS is in the row now,
+  and `carriers` of the feature's row (`src/ardoq_sync/feature_manifest.py`)
+  says that it carries the attribute only with that flag:
+  `withheld_carriers` of `src/ardoq_sync/sync/gated_defaults.py` keeps the
+  field none of the sync's on an AWS component while the flag is off, and
+  the blueprint asks an AWS workspace for it only while the product is on.
+  With the flag off nothing a run sends or a readiness check asks changes;
+  with it on, a `Location` on an AWS component is emptied when the resource
+  states none, as on an Azure one.
+- **A reference type setting is read as ASCII digits too.**
+  `parse_reference_type` of `src/ardoq_sync/setting_parsers.py`, and the two
+  readers that judge a workspace as it does
+  (`src/ardoq_sync/architecture/ardoq_judgement.py` and the bootstrap's
+  `scripts/_bootstrap_artefacts.py`), still used `int` in a `try`, which
+  this record rejected. They read `ascii_int` now. One to eighteen ASCII
+  digits, with or without space about them and with leading zeros, are a
+  type's ID as before, and a name is a name as before. A setting written with
+  a sign (`+7`, `-7`), with an underscore (`1_0`), in digits of another
+  script or in nineteen to 4,300 digits was a number and is now a name, as
+  the same text already was of a type's key in Ardoq's model. No deployment
+  is known to write one so.

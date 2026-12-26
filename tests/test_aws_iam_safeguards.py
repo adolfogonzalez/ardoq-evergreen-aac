@@ -966,7 +966,7 @@ class TestTextANodeCarries(unittest.TestCase):
         )
         for held, cleaned in cases:
             with self.subTest(held=ascii(held)):
-                self.assertEqual(values_of.clean_text(held), cleaned)
+                self.assertEqual(values_of.address_free_text(held), cleaned)
 
     def test_an_address_is_redacted_in_any_alphabet(self) -> None:
         cases = (
@@ -977,12 +977,12 @@ class TestTextANodeCarries(unittest.TestCase):
         )
         for held in cases:
             with self.subTest(held=ascii(held)):
-                self.assertEqual(values_of.clean_text(held), "owner <address> here")
+                self.assertEqual(values_of.address_free_text(held), "owner <address> here")
 
     def test_text_is_bounded_before_it_is_read(self) -> None:
-        self.assertEqual(len(values_of.clean_text("a" * 5000)), values_of.MAX_TEXT_LENGTH)
+        self.assertEqual(len(values_of.address_free_text("a" * 5000)), values_of.MAX_TEXT_LENGTH)
         # The limit falls in an address: no part of the address is kept.
-        self.assertEqual(values_of.clean_text("x" * 300 + "@example.com"), "<address>")
+        self.assertEqual(values_of.address_free_text("x" * 300 + "@example.com"), "<address>")
 
 
 class TestClients(ConfigSandbox):

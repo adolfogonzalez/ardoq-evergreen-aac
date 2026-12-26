@@ -47,13 +47,13 @@ from ardoq_sync.security_findings.model import (
     Mappings,
     RegionsRead,
     arn_names,
-    clean_text,
     finding_keys,
     finding_of,
     load_mappings,
     mapped_part,
     parse_mappings,
     region_heard,
+    single_spaced_line,
     stamp_findings,
     stamp_not_reported,
     stamp_score,
@@ -507,7 +507,7 @@ class TestFindingOf(unittest.TestCase):
         )
         assert finding is not None
         self.assertEqual(finding.title, "Invoked Source: ServiceNow | Type: X now")
-        self.assertEqual(clean_text("  a \x1b[31m b\u0085c  "), "a b c")
+        self.assertEqual(single_spaced_line("  a \x1b[31m b\u0085c  "), "a b c")
 
     def test_an_oracle_problem(self):
         finding = finding_of(oci_problem(), self.providers["oci"])

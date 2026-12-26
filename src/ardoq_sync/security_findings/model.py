@@ -305,7 +305,7 @@ def _first_text(record: object, paths: Sequence[Path_]) -> str:
     return ""
 
 
-def clean_text(text: str) -> str:
+def single_spaced_line(text: str) -> str:
     """``text`` without control characters or terminal escapes, its whitespace
     collapsed: a finding's words come from outside and become a component's name."""
     return _SPACES.sub(" ", one_line(text, _CONTROL))
@@ -408,7 +408,10 @@ def finding_of(record: object, mapping: ProviderMapping) -> Optional[Finding]:
         return None
     if mapping.excluded and _first_text(record, mapping.excluded) in mapping.excluded_values:
         return None
-    shown, identifier = clean_text(_first_text(record, mapping.title)), clean_text(finding_id)
+    shown, identifier = (
+        single_spaced_line(_first_text(record, mapping.title)),
+        single_spaced_line(finding_id),
+    )
     # Between two words (ADR 0068). A title of one word longer than the limit
     # is no title: the finding is called by its ID, as one without a title.
     title = words_within(shown, MAX_TITLE_LENGTH) or identifier[:MAX_TITLE_LENGTH]
@@ -419,13 +422,15 @@ def finding_of(record: object, mapping: ProviderMapping) -> Optional[Finding]:
         title=title,
         severity=severity or catalog.UNKNOWN,
         standard=words_within(
-            clean_text(_first_text(record, mapping.standard) or mapping.standard_default),
+            single_spaced_line(_first_text(record, mapping.standard) or mapping.standard_default),
             MAX_TEXT_LENGTH,
         ),
-        control=words_within(clean_text(_first_text(record, mapping.control)), MAX_TEXT_LENGTH),
+        control=words_within(
+            single_spaced_line(_first_text(record, mapping.control)), MAX_TEXT_LENGTH
+        ),
         first_seen=_day(record, mapping.first_seen),
         last_seen=_day(record, mapping.last_seen),
-        unmapped="" if severity else clean_text(word)[:MAX_TEXT_LENGTH] or "(none)",
+        unmapped="" if severity else single_spaced_line(word)[:MAX_TEXT_LENGTH] or "(none)",
         changed=_changed(record, mapping.last_seen),
         former_title="" if former == title else former,
     )
@@ -456,10 +461,10 @@ def finding_names(
     cut between two words. One word longer than the limit is left out: the
     title is then told apart by a digest of the node's ID, as two nodes of
     one name are, so the name is never another finding's."""
-    shown = clean_text(resource)
+    shown = single_spaced_line(resource)
     on = words_within(shown, MAX_RESOURCE_NAME_IN_TITLE)
     name = with_digest(finding.title, node_id) if shown and not on else f"{finding.title} on {on}"
-    before = shown if resource_before is None else clean_text(resource_before)
+    before = shown if resource_before is None else single_spaced_line(resource_before)
     return name, f"{finding.former_title or finding.title} on {resource_cut_inside_a_word(before)}"
 
 

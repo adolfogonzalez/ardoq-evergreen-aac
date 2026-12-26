@@ -27,7 +27,7 @@ MAX_DESCRIPTION_LENGTH = 2000
 MAX_ATTRIBUTE_LENGTH = 200
 
 
-def clean_text(value: Any, max_len: int) -> str:
+def log_safe_text(value: Any, max_len: int) -> str:
     """Untrusted provider text, without control characters and without a truncation marker."""
     if value is None:
         return ""
@@ -35,7 +35,7 @@ def clean_text(value: Any, max_len: int) -> str:
 
 
 def clean_words(value: Any, max_len: int) -> str:
-    """``clean_text`` for a text of several words, such as a description: one
+    """``log_safe_text`` for a text of several words, such as a description: one
     longer than ``max_len`` is cut between two words, never inside one, and
     is empty when its first word is longer (ADR 0067)."""
     if value is None:
@@ -73,16 +73,17 @@ class IntelObject:
     ) -> "IntelObject":
         cleaned_attributes = tuple(
             sorted(
-                (clean_text(k, 64), clean_text(v, MAX_ATTRIBUTE_LENGTH))
+                (log_safe_text(k, 64), log_safe_text(v, MAX_ATTRIBUTE_LENGTH))
                 for k, v in (attributes or {}).items()
                 if v not in (None, "", [], {})
             )
         )
         return cls(
             provider=provider,
-            provider_id=clean_text(provider_id, MAX_NAME_LENGTH),
+            provider_id=log_safe_text(provider_id, MAX_NAME_LENGTH),
             kind=kind,
-            name=clean_text(name, MAX_NAME_LENGTH) or clean_text(provider_id, MAX_NAME_LENGTH),
+            name=log_safe_text(name, MAX_NAME_LENGTH)
+            or log_safe_text(provider_id, MAX_NAME_LENGTH),
             description=clean_words(description, MAX_DESCRIPTION_LENGTH),
             cve_id=cve_id,
             cpes=tuple(cpes),

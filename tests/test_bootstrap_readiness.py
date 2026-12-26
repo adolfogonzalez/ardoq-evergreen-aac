@@ -821,12 +821,23 @@ class TestConnectivityParity(BootstrapCase):
         self.assertEqual(len(lines), 32)
 
     def test_a_setting_is_an_id_or_a_name_as_the_engine_reads_it(self) -> None:
-        reference_types = [{"type": 7, "name": "Uses"}, {"type": 10, "name": "Flows To"}]
-        ids, names = {7, 10}, {"Uses", "Flows To"}
-        for value in ("7", " 7 ", "+7", "07", "1_0", "-7", "8", "Uses", " Uses ", "\u0667"):
+        reference_types = [
+            {"type": 7, "name": "Uses"},
+            {"type": 10, "name": "Flows To"},
+            {"type": 11, "name": "+8"},
+        ]
+        ids, names = {7, 10, 11}, {"Uses", "Flows To", "+8"}
+        # Found as an ID, found as a name, and neither: a sign, an underscore or
+        # a digit of another script is a name to all three readers, so `+8` is
+        # the type of that name and `+7` is not the type 7.
+        found = {"7": True, " 7 ": True, "07": True, "Uses": True, " Uses ": True, "+8": True}
+        absent = ("+7", "1_0", "-7", "8", "\u0667", "1" * 19, "")
+        for value, expected in (*found.items(), *((value, False) for value in absent)):
             engine = parse_reference_type(value, "unset", "KEY")
-            expected = engine in ids if isinstance(engine, int) else engine in names
             with self.subTest(value=value):
+                self.assertEqual(
+                    engine in ids if isinstance(engine, int) else engine in names, expected
+                )
                 self.assertEqual(artefacts._reference_type_found(value, ids, names), expected)
                 self.assertEqual(
                     ardoq_judgement._reference_type_found(

@@ -37,6 +37,7 @@ from ardoq_sync.canonical.layout import (
 from ardoq_sync.csdm import AI_APPLICATION_CLASS, AI_FUNCTION_CLASS, INFRASTRUCTURE_CLASSES
 from ardoq_sync.store.databricks_jobs import validate_pipeline_id
 from ardoq_sync.utils.exceptions import ConfigurationError
+from ardoq_sync.utils.numbers import ascii_int
 from ardoq_sync.utils.security import validate_id
 
 if TYPE_CHECKING:
@@ -663,17 +664,19 @@ def parse_report_names(raw: Optional[str], key: str) -> List[str]:
 def parse_reference_type(raw: Optional[str], default: ReferenceType, key: str) -> ReferenceType:
     """
     Ardoq reference types may be configured either as a numeric model id or as a
-    named type label. Numeric strings are coerced to int; anything else is passed
-    through verbatim so a label-based model keeps working.
+    named type label. A value of one to eighteen ASCII digits, with or without
+    space about it, is the id; anything else is passed through verbatim so a
+    label-based model keeps working. A sign, an underscore or a digit of another
+    script makes a label, as it does of a type's key in Ardoq's model (ADR 0066).
     """
     if raw is None or raw == "":
         return default
     stripped = raw.strip()
-    try:
-        return int(stripped)
-    except ValueError:
+    number = ascii_int(stripped)
+    if number is None:
         logger.info("%s is not numeric - using it as a reference type label.", key)
         return stripped
+    return number
 
 
 def load_workspace_routes(

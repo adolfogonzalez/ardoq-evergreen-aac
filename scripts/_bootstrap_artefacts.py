@@ -38,6 +38,7 @@ from _bootstrap_validators import (
     ParameterError,
     _is_list,
     _is_mapping,
+    ascii_int,
     compact_json,
     printable,
 )
@@ -753,16 +754,14 @@ def _effective_reference_types(parameters: PlatformParameters) -> Dict[str, obje
 
 def _reference_type_found(wanted: object, ids: Set[int], names: Set[str]) -> bool:
     """As the engine's parse_reference_type reads a setting: a number, or a string
-    int() reads, is a type's ID; any other string is its name."""
+    of one to eighteen ASCII digits, is a type's ID; any other string is its name."""
     if isinstance(wanted, bool):
         return False
     if isinstance(wanted, int):
         return wanted in ids
     text = str(wanted).strip()
-    try:
-        return int(text) in ids
-    except ValueError:
-        return text in names
+    number = ascii_int(text)
+    return text in names if number is None else number in ids
 
 
 def threat_intel_configured(parameters: PlatformParameters) -> bool:

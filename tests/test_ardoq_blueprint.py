@@ -954,6 +954,37 @@ class JudgeWorkspaceTest(unittest.TestCase):
         )
         self.assertEqual(checks["Dependabot_Open_Alerts"].status, STATUS_MISSING)
 
+    def test_an_aws_workspace_is_asked_for_a_location_only_while_placement_is_read(self) -> None:
+        # An AWS resource states a location only with the rotation product on.
+        without = requirement_for("aws")
+        self.assertNotIn("Location", {field.name for field in without.fields})
+        bare = full_context("aws")
+        checks = by_kind(judge_workspace("production", without, bare, {}), KIND_FIELD)
+        self.assertNotIn("Location", checks)
+        self.assertEqual(checks["Dog_Tag_APM"].status, STATUS_PRESENT)
+        # The roles whose sources always state one are asked either way.
+        for role, source in (("azure", "Azure"), ("gcp", "GCP"), ("servicenow", "ServiceNow")):
+            for products in ((), (PRODUCT_ROTATION,)):
+                with self.subTest(role=role, products=products):
+                    held = {f.name: f for f in requirement_for(role, products).fields}["Location"]
+                    self.assertEqual(
+                        set(held.component_types), set(source_component_types(source, products))
+                    )
+        self.assertEqual(field_sources()["Location"], ("ServiceNow", "Azure", "GCP", "AWS"))
+        requirement = requirement_for("aws", (PRODUCT_ROTATION,))
+        asked = {field.name: field for field in requirement.fields}["Location"]
+        self.assertEqual(
+            set(asked.component_types), set(source_component_types("AWS", (PRODUCT_ROTATION,)))
+        )
+        context = full_context("aws", (PRODUCT_ROTATION,))
+        checks = by_kind(judge_workspace("production", requirement, context, {}), KIND_FIELD)
+        self.assertEqual(checks["Location"].status, STATUS_PRESENT)
+        for entry in context["componentTypes"]:
+            entry["customFields"] = [key for key in entry["customFields"] if key != "Location"]
+        checks = by_kind(judge_workspace("production", requirement, context, {}), KIND_FIELD)
+        self.assertEqual(checks["Location"].status, STATUS_MISSING)
+        self.assertEqual(checks["Dog_Tag_APM"].status, STATUS_PRESENT)
+
     def test_a_field_is_looked_for_on_any_type_when_the_workspace_renamed_its_types(self) -> None:
         context = full_context("github")
         for entry in context["componentTypes"]:

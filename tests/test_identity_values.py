@@ -34,12 +34,12 @@ class TestAnAddressOfAnyLength(unittest.TestCase):
                     (f"owner {address} here", f"owner {PLACEHOLDER} here"),
                     (f"ends with {address}.", f"ends with {PLACEHOLDER}."),
                 ):
-                    self.assertEqual(values_of.clean_text(text, 20_000), cleaned)
+                    self.assertEqual(values_of.address_free_text(text, 20_000), cleaned)
         # At the usual limits too, straight and through the bounded read.
         long_local = "k" * 200 + " " + "L" * 100 + "@example.com" + "z" * 300
         for cleaned in (
-            values_of.clean_text(long_local),
-            values_of.clean_text(values_of.text_of(long_local)),
+            values_of.address_free_text(long_local),
+            values_of.address_free_text(values_of.text_of(long_local)),
         ):
             self.assertEqual(cleaned, "k" * 200 + " " + PLACEHOLDER)
         self.assertEqual(dog_tag.redact_addresses("L" * 100 + "@example.com"), PLACEHOLDER)
@@ -55,17 +55,17 @@ class TestAnAddressOfAnyLength(unittest.TestCase):
             "key=value; other",
         ):
             with self.subTest(text=text):
-                self.assertEqual(values_of.clean_text(text), text)
+                self.assertEqual(values_of.address_free_text(text), text)
                 self.assertEqual(values_of.cut(text), text)
         # Only the address goes: what stands beside it stays.
         self.assertEqual(
-            values_of.clean_text("arn:aws:iam::1:user/grace@example.com/x"),
+            values_of.address_free_text("arn:aws:iam::1:user/grace@example.com/x"),
             f"arn:aws:iam::1:user/{PLACEHOLDER}/x",
         )
-        self.assertEqual(values_of.clean_text("a@b c@d"), f"{PLACEHOLDER} {PLACEHOLDER}")
-        self.assertEqual(values_of.clean_text("a@b@c"), f"{PLACEHOLDER}@c")
+        self.assertEqual(values_of.address_free_text("a@b c@d"), f"{PLACEHOLDER} {PLACEHOLDER}")
+        self.assertEqual(values_of.address_free_text("a@b@c"), f"{PLACEHOLDER}@c")
         # Characters that hide in an address are removed before it is looked for.
-        self.assertEqual(values_of.clean_text("gra\u200bce@exa\u202emple.com"), PLACEHOLDER)
+        self.assertEqual(values_of.address_free_text("gra\u200bce@exa\u202emple.com"), PLACEHOLDER)
 
 
 class TestTheLimitAfterTheReplacement(unittest.TestCase):
@@ -75,12 +75,12 @@ class TestTheLimitAfterTheReplacement(unittest.TestCase):
         for limit in (LIMIT, values_of.MAX_IDENTIFIER_LENGTH, 40, 9, 5, 1):
             for text in ("a@b " * 2_000, "x" * (limit - 2) + " a@b", "a@b," * limit, "a@b"):
                 with self.subTest(limit=limit, text=text[:12]):
-                    cleaned = values_of.clean_text(text, limit)
+                    cleaned = values_of.address_free_text(text, limit)
                     self.assertLessEqual(len(cleaned), limit)
                     self.assertNotIn("@", cleaned)
                     for through in (values_of.cut(text, limit),):
                         self.assertLessEqual(len(through), limit)
-        self.assertLessEqual(len(values_of.clean_text("a@b " * 100)), LIMIT)
+        self.assertLessEqual(len(values_of.address_free_text("a@b " * 100)), LIMIT)
 
     def test_no_part_of_an_address_is_kept_wherever_the_limit_falls(self) -> None:
         addresses = (
@@ -95,12 +95,12 @@ class TestTheLimitAfterTheReplacement(unittest.TestCase):
             for lead in range(max(1, LIMIT - len(address) - 12), LIMIT + 3):
                 before = "k" * lead + " "
                 text = before + address + " tail" + "z" * 300
-                whole = values_of.clean_text(text, 10**6)
+                whole = values_of.address_free_text(text, 10**6)
                 self.assertEqual(whole, before + PLACEHOLDER + " tail" + "z" * 300)
                 for cleaned in (
-                    values_of.clean_text(text),
-                    values_of.clean_text(values_of.text_of(text)),
-                    values_of.clean_text(values_of.cut(text)),
+                    values_of.address_free_text(text),
+                    values_of.address_free_text(values_of.text_of(text)),
+                    values_of.address_free_text(values_of.cut(text)),
                 ):
                     with self.subTest(address=address[:12], lead=lead):
                         self.assertLessEqual(len(cleaned), LIMIT)
@@ -139,13 +139,13 @@ class TestEachCharacterIsReadABoundedNumberOfTimes(unittest.TestCase):
             patch.object(values_of, "_of_domain", domain),
         ):
             for value in long_values:
-                for read in (values_of.clean_text, values_of.cut):
+                for read in (values_of.address_free_text, values_of.cut):
                     looked[0] = 0
                     self.assertLessEqual(len(read(value)), LIMIT)
                     self.assertLessEqual(looked[0], 3 * len(value) + 3, value[:20])
         started = time.perf_counter()
-        self.assertEqual(len(values_of.clean_text("b" * 5_000_000)), LIMIT)
-        self.assertEqual(values_of.clean_text("b" * 5_000_000 + "@example.com"), PLACEHOLDER)
+        self.assertEqual(len(values_of.address_free_text("b" * 5_000_000)), LIMIT)
+        self.assertEqual(values_of.address_free_text("b" * 5_000_000 + "@example.com"), PLACEHOLDER)
         self.assertLess(time.perf_counter() - started, 5.0)
 
     def test_the_spans_are_those_of_the_characters_given(self) -> None:

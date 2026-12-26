@@ -155,7 +155,7 @@ def _printed(value: str) -> str:
     )
 
 
-def clean_text(value: str, limit: int = MAX_TEXT_LENGTH) -> str:
+def address_free_text(value: str, limit: int = MAX_TEXT_LENGTH) -> str:
     """Text from outside as a node may carry it: without control, format and
     separator characters, with each mail address replaced whole, however long,
     and then no longer than ``limit``. The addresses are replaced before the
@@ -177,13 +177,13 @@ def clean_text(value: str, limit: int = MAX_TEXT_LENGTH) -> str:
 
 def clean_node(node: ResourceNode) -> None:
     """Cleans the name and every text field of ``node``, lists of texts included."""
-    node.name = clean_text(node.name)
+    node.name = address_free_text(node.name)
     for key, value in node.extra_fields.items():
         if isinstance(value, str):
-            node.extra_fields[key] = clean_text(value, MAX_IDENTIFIER_LENGTH)
+            node.extra_fields[key] = address_free_text(value, MAX_IDENTIFIER_LENGTH)
         elif is_json_array(value):
             node.extra_fields[key] = [
-                clean_text(item, MAX_IDENTIFIER_LENGTH) if isinstance(item, str) else item
+                address_free_text(item, MAX_IDENTIFIER_LENGTH) if isinstance(item, str) else item
                 for item in value
             ]
 

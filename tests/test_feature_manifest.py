@@ -10,11 +10,14 @@ import subprocess
 import sys
 import unittest
 from typing import Any, Dict, Tuple
+from unittest.mock import MagicMock
 
-from _testsupport import FakeFlags
+from _testsupport import FakeFlags, every_gated_flag_on
 from test_bootstrap_platform import bootstrap
 
 from ardoq_sync import feature_manifest
+from ardoq_sync.architecture.ardoq_blueprint import field_sources
+from ardoq_sync.connectors.aws import AWSConnector
 from ardoq_sync.default_registries import DEFAULT_ATTRIBUTE_REGISTRY, DEFAULT_TYPE_REGISTRY
 from ardoq_sync.feature_manifest import (
     FEATURES,
@@ -139,6 +142,63 @@ class TestValidation(unittest.TestCase):
             "Source a product brings described more than once: One",
             changed(ROW, sources=("One", "One")),
         )
+
+
+class TestCarriers(unittest.TestCase):
+    def refused(self, message: str, *features: Feature) -> None:
+        with self.assertRaises(FeatureManifestError) as raised:
+            validate(features)
+        self.assertEqual(str(raised.exception), message)
+
+    def test_a_carrier_follows_a_product_and_names_known_attributes(self) -> None:
+        validate((changed(ROW, carriers=(("One", (ATTRIBUTE,)),)),))
+        self.refused(
+            f"Feature {FLAG} names carriers and no product they follow.",
+            Feature(FLAG, attributes=(ATTRIBUTE,), carriers=(("One", (ATTRIBUTE,)),)),
+        )
+        self.refused(
+            f"Feature {FLAG}: each carried attribute is a known one, named once; unknown: nope.",
+            changed(ROW, carriers=(("One", ("nope",)),)),
+        )
+
+    def test_the_one_carrier_is_aws_for_a_location_with_placement(self) -> None:
+        self.assertEqual(
+            feature_manifest.GATED_CARRIERS,
+            (
+                (
+                    flag_keys.FF_FEATURE_SITE_ROTATION_ATTESTATION,
+                    "rotation",
+                    "AWS",
+                    ("location",),
+                ),
+            ),
+        )
+
+    def test_every_carrier_is_a_source_the_blueprint_names_for_the_field(self) -> None:
+        carried = field_sources()
+        for _, product, source, attributes in feature_manifest.GATED_CARRIERS:
+            self.assertIn(product, feature_manifest.PRODUCTS)
+            for attribute in attributes:
+                with self.subTest(source=source, attribute=attribute):
+                    sources = carried[DEFAULT_ATTRIBUTE_REGISTRY[attribute]]
+                    self.assertIn(source, sources)
+                    # Another source states it always, or the attribute's own
+                    # row of the feature would do.
+                    self.assertGreater(len(sources), 1)
+
+    def test_a_carrier_s_connector_reads_placement_by_the_flag_of_its_row(self) -> None:
+        # The row decides what the sync owns and the connector decides what it
+        # states; the two agree only while both ask the same flag.
+        connectors = {"AWS": AWSConnector}
+        for flag, _, source, _ in feature_manifest.GATED_CARRIERS:
+            with self.subTest(source=source):
+                asked = FakeFlags(**{flag: True})
+                reader = connectors[source](MagicMock(), "eu-west-1", flags=asked)
+                self.assertTrue(reader.placement_on())
+                self.assertEqual(asked.calls, [flag])
+                others = {name: True for name in every_gated_flag_on() if name != flag}
+                unread = connectors[source](MagicMock(), "eu-west-1", flags=FakeFlags(**others))
+                self.assertFalse(unread.placement_on())
 
 
 class TestDerivedLists(unittest.TestCase):

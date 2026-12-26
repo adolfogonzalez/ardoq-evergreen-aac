@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass
 from typing import Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
-from ardoq_sync.connectors.identity_values import clean_text
+from ardoq_sync.connectors.identity_values import address_free_text
 from ardoq_sync.utils.bounded_lists import joined_within
 from ardoq_sync.utils.text import without_userinfo, words_within
 
@@ -113,7 +113,7 @@ def _readable(text: str) -> str:
     """``text`` on one line with no address, no user's name and no character
     that is not printed, not yet cut to what is kept."""
     spaced = without_userinfo(_SPACE.sub(" ", text[:MAX_PARSED_LENGTH]))
-    cleaned = clean_text(spaced, MAX_PARSED_LENGTH)
+    cleaned = address_free_text(spaced, MAX_PARSED_LENGTH)
     return _USER_NAME.sub(r"\1<name>", cleaned)
 
 

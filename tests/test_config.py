@@ -235,6 +235,56 @@ class TestReferenceTypeParsing(unittest.TestCase):
     def test_labels_are_preserved(self):
         self.assertEqual(parse_reference_type("Contains", "d", "KEY"), "Contains")
 
+    def test_only_ascii_digits_are_an_id(self):
+        # (the setting, what ``int`` in a ``try`` read it as, what is read now).
+        # The first rows are every form a model ID is written in and are read
+        # as before; the rest were numbers to ``int`` alone and are labels
+        # now, as the same text is of a type's key in Ardoq's model (ADR 0066).
+        nineteen = "1" * 19
+        table = [
+            ("7", 7, 7),
+            ("0", 0, 0),
+            ("07", 7, 7),
+            (" 7 ", 7, 7),
+            ("\t7\n", 7, 7),
+            ("9" * 18, int("9" * 18), int("9" * 18)),
+            ("Contains", "Contains", "Contains"),
+            (" Flows To ", "Flows To", "Flows To"),
+            ("7 7", "7 7", "7 7"),
+            ("7.0", "7.0", "7.0"),
+            ("1e3", "1e3", "1e3"),
+            ("0x7", "0x7", "0x7"),
+            ("_7", "_7", "_7"),
+            (" ", "", ""),
+            ("9" * 4301, "9" * 4301, "9" * 4301),
+            ("+7", 7, "+7"),
+            ("-7", -7, "-7"),
+            ("1_0", 10, "1_0"),
+            ("\u0667", 7, "\u0667"),
+            ("\uff17", 7, "\uff17"),
+            ("7\u0667", 77, "7\u0667"),
+            (nineteen, int(nineteen), nineteen),
+        ]
+        for raw, before, now in table:
+            with self.subTest(raw=raw[:24]):
+                try:
+                    was: object = int(raw.strip())
+                except ValueError:
+                    was = raw.strip()
+                self.assertEqual(was, before)
+                read = parse_reference_type(raw, "d", "KEY")
+                self.assertEqual((type(read), read), (type(now), now))
+
+    def test_a_label_is_said_once_and_an_id_is_not(self):
+        with self.assertLogs("ardoq_sync.setting_parsers", "INFO") as logs:
+            parse_reference_type("+7", "d", "KEY")
+        self.assertEqual(
+            [record.getMessage() for record in logs.records],
+            ["KEY is not numeric - using it as a reference type label."],
+        )
+        with self.assertNoLogs("ardoq_sync.setting_parsers", "INFO"):
+            parse_reference_type("7", "d", "KEY")
+
     def test_unset_values_use_the_default(self):
         # Regression: int() on the built-in label default aborted Config.load().
         self.assertEqual(parse_reference_type(None, DEFAULT_REF_TYPE_CONTAINS, "KEY"), "Contains")

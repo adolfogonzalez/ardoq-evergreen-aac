@@ -22,6 +22,7 @@ from ardoq_sync.architecture.ardoq_use_cases import (
 )
 from ardoq_sync.field_model import workspace_fields
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.utils.numbers import ascii_int
 
 # Where a readiness result is kept: the evidence category it is signed under, the
 # source it is filed as and the typed view that gives one row per check.
@@ -186,12 +187,10 @@ def _reference_type_found(wanted: object, context: Mapping[str, Any]) -> bool:
         return False
     if isinstance(wanted, int):
         return wanted in ids
-    # As the engine's parse_reference_type: a string int() reads is a type's ID.
+    # As the engine's parse_reference_type: a string of ASCII digits is a type's ID.
     text = str(wanted).strip()
-    try:
-        return int(text) in ids
-    except ValueError:
-        return text in names
+    number = ascii_int(text)
+    return text in names if number is None else number in ids
 
 
 def _field_check(

@@ -3,20 +3,33 @@ each component type of the workspace may carry, emptied when the source no longe
 supplies one the sync owns, and the default attribute mappings sit under a published
 registry, published only where a workspace model confirms them (ADR 0024)."""
 
-from typing import Any, Dict, List, Optional
+import ast
+import dataclasses
+import inspect
+import unittest
+from typing import Any, Dict, List, Optional, Tuple
 from unittest.mock import MagicMock, patch
 
 from _fake_ardoq import BASE_URL, FakeArdoq, fake_session
-from _testsupport import ConfigSandbox, FakeFlags, make_node
+from _testsupport import ConfigSandbox, FakeFlags, every_gated_flag_on, make_node
 
+from ardoq_sync import main
 from ardoq_sync.config import Config
+from ardoq_sync.connectors.iriusrisk import LIBRARY_SOURCE_NAME
+from ardoq_sync.default_registries import DEFAULT_ATTRIBUTE_REGISTRY
+from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.feature_manifest import GATED_CARRIERS
 from ardoq_sync.field_model import WorkspaceFields, workspace_fields
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.sync.client import ArdoqClient
+from ardoq_sync.sync.gated_defaults import GATED_DEFAULTS, ardoq_settings, withheld_carriers
 from ardoq_sync.sync.mapper import MAPPER_FIELDS, SURVEY_ANSWER_FIELDS, ArdoqModelMapper
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
-from ardoq_sync.utils.flag_keys import FF_FEATURE_CLEAR_UNSOURCED_FIELDS
+from ardoq_sync.utils.flag_keys import (
+    FF_FEATURE_CLEAR_UNSOURCED_FIELDS,
+    FF_FEATURE_SITE_ROTATION_ATTESTATION,
+)
 
 TYPE_ID = "ct-general"
 
@@ -231,6 +244,10 @@ class DefaultOwnershipTest(MapperFieldsCase):
         self.assertIsNone(azure["Department"])
         self.assertNotIn("Vendor", azure)
 
+    def test_a_source_no_row_names_for_a_field_leaves_it_alone(self) -> None:
+        self.assertNotIn("Location", ArdoqModelMapper.default_owned_fields("OCI"))
+        self.assertNotIn("Location", self.data(make_node(source="OCI"))["customFields"])
+
     def test_a_tag_that_is_removed_empties_its_field(self) -> None:
         Config.ATTRIBUTE_REGISTRY = {"cost_center": "Cost_Center", "vendor": "Vendor"}
         Config.ATTRIBUTE_REGISTRY_DEFAULTS = frozenset(Config.ATTRIBUTE_REGISTRY)
@@ -244,6 +261,190 @@ class DefaultOwnershipTest(MapperFieldsCase):
     def test_only_published_targets_are_owned_everywhere(self) -> None:
         self.assertEqual(ArdoqModelMapper.owned_fields(), {"Cost_Center", *MAPPER_FIELDS})
         self.assertEqual(ArdoqModelMapper.default_owned_fields("Azure"), {"Location", "Department"})
+
+
+ABSENT = "no key"
+
+
+class LocationOnAwsFollowsTheFlagTest(ConfigSandbox):
+    """An AWS resource states a location only while placement is read, so the
+    sync owns ``Location`` on an AWS component only in a run with that flag on;
+    with it off a value kept by hand there is left as it is. Azure, Google
+    Cloud and ServiceNow always state one, and own it either way."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        Config.TYPE_REGISTRY = {}
+        Config.ATTRIBUTE_REGISTRY = {"location": "Location"}
+        Config.ATTRIBUTE_REGISTRY_DEFAULTS = frozenset({"location"})
+        Config.ARDOQ_COMPONENT_TYPE_ID = TYPE_ID
+        Config.ARDOQ_FALLBACK_COMPONENT_TYPE_ID = TYPE_ID
+        Config.ARDOQ_REFERENCE_TYPE_CONTAINS = "Contains"
+        Config.ARDOQ_REFERENCE_TYPE_CONNECTS = "Connects"
+        # One type for every source, as `Infrastructure CI` is in a workspace
+        # the clouds share, and it holds the field for Azure's sake.
+        self.shared = context(["Location", *MAPPER_FIELDS])
+
+    def settings(self, placement: bool) -> EngineSettings:
+        flags = FakeFlags(**{FF_FEATURE_SITE_ROTATION_ATTESTATION: placement})
+        return ardoq_settings(flags, Config.current())
+
+    def sent(self, placement: bool, source: str, location: Optional[str], clear: bool) -> Any:
+        mapper = ArdoqModelMapper(self.settings(placement))
+        mapper.set_workspace_fields(workspace_fields(self.shared), clear)
+        extra = {} if location is None else {"location": location}
+        fields = mapper.build_ops([make_node(source=source, extra_fields=extra)], "ws-1")[0][
+            "data"
+        ]["customFields"]
+        return fields.get("Location", ABSENT)
+
+    def test_the_four_cases_with_the_flag_off_and_with_it_on(self) -> None:
+        # (placement read, a location on the node, clearing on) -> what is sent.
+        table = {
+            (False, None, True): ABSENT,
+            (False, "eu-west-1", True): "eu-west-1",
+            (False, None, False): ABSENT,
+            (False, "eu-west-1", False): "eu-west-1",
+            (True, None, True): None,
+            (True, "eu-west-1", True): "eu-west-1",
+            (True, None, False): ABSENT,
+            (True, "eu-west-1", False): "eu-west-1",
+        }
+        for (placement, location, clear), expected in table.items():
+            with self.subTest(placement=placement, location=location, clear=clear):
+                self.assertEqual(self.sent(placement, "AWS", location, clear), expected)
+
+    def test_the_sources_that_always_state_a_location_own_it_either_way(self) -> None:
+        for source in ("Azure", "GCP", "ServiceNow"):
+            for placement in (False, True):
+                with self.subTest(source=source, placement=placement):
+                    self.assertIsNone(self.sent(placement, source, None, True))
+                    self.assertEqual(self.sent(placement, source, "x", True), "x")
+                    self.assertEqual(self.sent(placement, source, None, False), ABSENT)
+                    self.assertIn(
+                        "Location",
+                        ArdoqModelMapper.default_owned_fields(source, self.settings(placement)),
+                    )
+
+    def test_ownership_follows_the_flag_for_aws_alone(self) -> None:
+        owned = ArdoqModelMapper.default_owned_fields
+        self.assertNotIn("Location", owned("AWS", self.settings(False)))
+        self.assertIn("Location", owned("AWS", self.settings(True)))
+        self.assertEqual(self.settings(False).attribute_carriers_withheld, {("AWS", "location")})
+        self.assertEqual(self.settings(True).attribute_carriers_withheld, frozenset())
+        # The registry itself is as it was: the attribute is still a default.
+        for placement in (False, True):
+            self.assertEqual(self.settings(placement).attribute_registry, {"location": "Location"})
+
+    def test_the_decision_the_run_made_is_followed_and_the_flag_not_read_again(self) -> None:
+        flag = FF_FEATURE_SITE_ROTATION_ATTESTATION
+        off = FakeFlags()
+        self.assertEqual(withheld_carriers(off, {flag: True}), frozenset())
+        self.assertNotIn(flag, off.calls)
+        on = FakeFlags(**{flag: True})
+        self.assertEqual(withheld_carriers(on, {flag: False}), {("AWS", "location")})
+        self.assertEqual(withheld_carriers(on), frozenset())
+        self.assertEqual(withheld_carriers(off), {("AWS", "location")})
+
+    def test_the_clients_settings_follow_the_run_s_decision_too(self) -> None:
+        flag = FF_FEATURE_SITE_ROTATION_ATTESTATION
+        decided = ardoq_settings(FakeFlags(), Config.current(), {flag: True})
+        self.assertEqual(decided.attribute_carriers_withheld, frozenset())
+        undecided = ardoq_settings(FakeFlags(**{flag: True}), Config.current(), {flag: False})
+        self.assertEqual(undecided.attribute_carriers_withheld, {("AWS", "location")})
+
+    def test_a_location_an_operator_published_is_theirs_on_every_source(self) -> None:
+        # The entry is in the registry and is no default: nothing is withheld,
+        # and the field is emptied on an AWS component as on any other.
+        Config.ATTRIBUTE_REGISTRY_DEFAULTS = frozenset()
+        self.assertEqual(self.settings(False).attribute_carriers_withheld, frozenset())
+        self.assertIsNone(self.sent(False, "AWS", None, True))
+
+    def test_settings_nothing_is_withheld_from_are_handed_back_as_they_came(self) -> None:
+        active = Config.current()
+        every = {flag: True for flag, _ in GATED_DEFAULTS}
+        self.assertIs(ardoq_settings(FakeFlags(**every), active), active)
+        once = self.settings(False)
+        flags = FakeFlags(**{flag: flag != FF_FEATURE_SITE_ROTATION_ATTESTATION for flag in every})
+        self.assertIs(ardoq_settings(flags, once), once)
+
+    def pushed(self, placement: bool) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        """What the stand-in holds of an AWS and an Azure component of the shared
+        type, each with a location a person set after the first push."""
+        server = FakeArdoq()
+        workspace = server.create_workspace("Estate")
+        server.contexts[workspace] = self.shared
+        trees = [
+            [make_node("aws-1", "Bucket", source="AWS")],
+            [make_node("azure-1", "Vault", source="Azure")],
+        ]
+        held: List[Dict[str, Any]] = []
+        with patch("ardoq_sync.sync.client.time.sleep"):
+            for run in range(2):
+                client = ArdoqClient(
+                    base_url_override=BASE_URL,
+                    token_override="t",
+                    session=fake_session(server),
+                    settings=self.settings(placement),
+                )
+                for tree in trees:
+                    client.push_model_tree(tree, workspace)
+                held = []
+                for name in ("Bucket", "Vault"):
+                    component = server.component_named(workspace, name)
+                    assert component is not None
+                    held.append(component.setdefault("customFields", {}))
+                    if run == 0:
+                        held[-1]["Location"] = "Kept by hand"
+        return held[0], held[1]
+
+    def test_a_location_kept_by_hand_on_an_aws_component_stays_with_the_flag_off(self) -> None:
+        aws, azure = self.pushed(placement=False)
+        self.assertEqual(aws["Location"], "Kept by hand")
+        # Azure states a location or none: the field is the sync's, as before.
+        self.assertIsNone(azure["Location"])
+
+    def test_with_the_flag_on_the_field_is_the_sync_s_on_both(self) -> None:
+        aws, azure = self.pushed(placement=True)
+        self.assertIsNone(aws["Location"])
+        self.assertIsNone(azure["Location"])
+
+
+class OperatorCommandsPushWhatTheGateLeavesTest(unittest.TestCase):
+    """The run's clients are built from gated settings; an operator command
+    builds its own from the settings as loaded. That is the same thing only
+    while no such command pushes a tree of a source the gate changes."""
+
+    PUSHED_BY_COMMANDS = {"migrate_iriusrisk": LIBRARY_SOURCE_NAME}
+
+    def test_one_command_pushes_a_tree_and_it_is_the_threat_library(self) -> None:
+        tree = ast.parse(inspect.getsource(main))
+        pushing = {
+            function.name
+            for function in ast.walk(tree)
+            if isinstance(function, ast.FunctionDef)
+            for call in ast.walk(function)
+            if isinstance(call, ast.Attribute) and call.attr == "push_model_tree"
+        }
+        self.assertEqual(pushing, set(self.PUSHED_BY_COMMANDS))
+
+    def test_no_source_a_command_pushes_is_a_carrier_the_gate_withholds(self) -> None:
+        self.assertFalse(
+            set(self.PUSHED_BY_COMMANDS.values()) & {source for _, _, source, _ in GATED_CARRIERS}
+        )
+
+    def test_what_a_command_s_source_owns_is_the_same_gated_or_as_loaded(self) -> None:
+        loaded = dataclasses.replace(
+            EngineSettings(),
+            attribute_registry=dict(DEFAULT_ATTRIBUTE_REGISTRY),
+            attribute_registry_defaults=frozenset(DEFAULT_ATTRIBUTE_REGISTRY),
+        )
+        for source in self.PUSHED_BY_COMMANDS.values():
+            owned = ArdoqModelMapper.default_owned_fields(source, loaded)
+            self.assertTrue(owned)
+            for flags in (FakeFlags(), FakeFlags(**every_gated_flag_on())):
+                gated = ardoq_settings(flags, loaded)
+                self.assertEqual(ArdoqModelMapper.default_owned_fields(source, gated), owned)
 
 
 class RegistryMergeTest(ConfigSandbox):

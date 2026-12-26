@@ -98,7 +98,7 @@ def text_of(value: object) -> str:
     """``value`` as a bounded text with nothing in it that is not printed;
     anything that is not a text is empty. An address is left in: a name is
     read through this, and what stands before the ``@`` is what a user is
-    called. A text a node carries whole goes through ``clean_text``."""
+    called. A text a node carries whole goes through ``address_free_text``."""
     if not isinstance(value, str):
         return ""
     held = value.strip()[:MAX_TEXT_LENGTH]

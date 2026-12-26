@@ -304,10 +304,10 @@ class EachReaderKeepsItsOwnBoundTest(unittest.TestCase):
 
     def test_a_finding_s_words_lose_escapes_and_runs_of_space(self) -> None:
         self.assertEqual(
-            findings.clean_text(" \x1b[31mopen\x1b[0m  port\x85\t22\u00a0 "), "open port 22"
+            findings.single_spaced_line(" \x1b[31mopen\x1b[0m  port\x85\t22\u00a0 "), "open port 22"
         )
         # Every caller passes a text; what is none is nothing, as for `one_line`.
-        self.assertEqual(findings.clean_text(cast(str, None)), "")
+        self.assertEqual(findings.single_spaced_line(cast(str, None)), "")
 
     def test_a_state_is_upper_case_words_joined_by_underscores(self) -> None:
         self.assertEqual(servicenow_records.upper_snake(" In  use "), "IN_USE")

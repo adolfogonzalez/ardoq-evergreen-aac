@@ -105,7 +105,7 @@ from ardoq_sync.default_registries import (
 )
 from ardoq_sync.entra_attributes import ENTRA_ATTRIBUTES, ENTRA_FIELD_TYPES
 from ardoq_sync.entrio_attributes import ENTRIO_FIELD_TYPES
-from ardoq_sync.feature_manifest import PRODUCT_SOURCES
+from ardoq_sync.feature_manifest import GATED_CARRIERS, PRODUCT_SOURCES
 from ardoq_sync.gcp_identity_attributes import (
     GCP_IDENTITY_ATTRIBUTE_FIELDS,
     GCP_IDENTITY_FIELD_TYPES,
@@ -467,7 +467,7 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
     (("IBM_ACE", "IBM_B2BI"), ("protocol_type",)),
     (("ServiceNow", "Lucidchart"), ("application_criticality",)),
     (("ServiceNow", "Collibra", "Lucidchart"), ("data_sensitivity",)),
-    (("ServiceNow", "Azure", "GCP"), ("location",)),
+    (("ServiceNow", "Azure", "GCP", "AWS"), ("location",)),
     (("ArchitectureAsCode", "Lucidchart"), ("c4_level",)),
     ((*_ARCHITECTURE, *_SERVICENOW), ("technologies",)),
     (
@@ -762,6 +762,21 @@ def field_sources() -> Dict[str, Tuple[str, ...]]:
     return {field: tuple(sources) for field, sources in by_field.items()}
 
 
+def _carried(products: Sequence[str]) -> Dict[str, Tuple[str, ...]]:
+    """``field_sources`` without a source that writes a field only while a
+    product that is not in ``products`` is on."""
+    idle = {
+        (source, DEFAULT_ATTRIBUTE_REGISTRY[attribute])
+        for _, product, source, attributes in GATED_CARRIERS
+        if product not in products
+        for attribute in attributes
+    }
+    return {
+        field: tuple(source for source in sources if (source, field) not in idle)
+        for field, sources in field_sources().items()
+    }
+
+
 def source_component_types(source: str, products: Sequence[str] = ()) -> Tuple[str, ...]:
     """The default component type names of one source's nodes, without those only
     a ServiceNow product that is not in ``products`` adds."""
@@ -911,7 +926,7 @@ def workspace_requirements(
     fields and the Affects, Targets and Uses reference types. ``products`` names
     the ServiceNow products that are switched on (ADR 0032): the types and fields
     only another product's records carry are not needed."""
-    by_field = field_sources()
+    by_field = _carried(products)
     gated = _gated_names(products)
     return tuple(_role_requirement(role, by_field, threat_intel, products, gated) for role in ROLES)
 

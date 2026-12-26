@@ -31,9 +31,9 @@ from ardoq_sync.connectors.aws_iam_reader import (
 )
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.identity_values import (
+    address_free_text,
     bounded,
     clean_node,
-    clean_text,
     moment_of,
     name_of,
     named,
@@ -352,7 +352,7 @@ class AwsIamConnector(SourceConnector):
             clean_node(node)
         for node in nodes:
             if node.id in before:
-                named(self._former_names, node.id, node.name, clean_text(before[node.id]))
+                named(self._former_names, node.id, node.name, address_free_text(before[node.id]))
         return nodes
 
     @staticmethod

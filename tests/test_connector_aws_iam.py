@@ -1513,13 +1513,13 @@ class TestSharedValues(unittest.TestCase):
     def test_text_is_bounded_before_it_is_cleaned_of_addresses_and_control_characters(
         self,
     ) -> None:
-        self.assertEqual(values_of.clean_text(" a\x00b\x1f\x7f\x85 "), "ab")
+        self.assertEqual(values_of.address_free_text(" a\x00b\x1f\x7f\x85 "), "ab")
         self.assertEqual(
-            values_of.clean_text("mail ada.l+x@mail.example.com now"), "mail <address> now"
+            values_of.address_free_text("mail ada.l+x@mail.example.com now"), "mail <address> now"
         )
         # The limit falls in an address: no part of the address is kept.
-        self.assertEqual(values_of.clean_text("x" * 300 + "@example.com"), "<address>")
-        self.assertEqual(len(values_of.clean_text("y" * 5000, 2048)), 2048)
+        self.assertEqual(values_of.address_free_text("x" * 300 + "@example.com"), "<address>")
+        self.assertEqual(len(values_of.address_free_text("y" * 5000, 2048)), 2048)
         node = ResourceNode(
             id="n",
             name="eve@example.com\n",

@@ -643,13 +643,16 @@ class ArdoqModelMapper:
         """The targets only a built-in default maps to that ``source``'s nodes carry.
         The sync owns them on that source's components only: on another source's, a
         field of the same common name (Location, Vendor) may be kept by hand, and
-        the sync never empties it there (ADR 0031)."""
+        the sync never empties it there (ADR 0031). Nor does it where the source
+        writes the attribute only with a flag that is off this run."""
         active = settings or Config.current()
         carried = field_sources()
         return {
             target
             for key, target in active.attribute_registry.items()
-            if key in active.attribute_registry_defaults and source in carried.get(target, ())
+            if key in active.attribute_registry_defaults
+            and source in carried.get(target, ())
+            and (source, key) not in active.attribute_carriers_withheld
         } - (SURVEY_ANSWER_FIELDS | RESERVED_PAYLOAD_KEYS)
 
     def _unsettled_fields(self, node: ResourceNode) -> FrozenSet[str]:

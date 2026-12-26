@@ -158,7 +158,9 @@ fields are sent unchecked, nothing is emptied, and the built-in default
 `ATTRIBUTE_REGISTRY` entries are held back until a workspace model confirms them.
 A field only a built-in default maps to is emptied only on the components of a
 source that carries it, so a `Location` or `Vendor` kept by hand on another
-component stays as it is. A cloud, VMware or Ansible resource carries its tags:
+component stays as it is. An AWS resource states a location only while
+`feature.site_rotation_attestation.enabled` is on, so with that flag off a
+`Location` kept by hand on an AWS component stays too. A cloud, VMware or Ansible resource carries its tags:
 a tag named for a portfolio or cost key (`business_unit`, `department`,
 `environment`, `application_criticality`, `data_sensitivity`, `cost_center`
 or a TBM placement) fills its field and empties it when the tag is removed; a

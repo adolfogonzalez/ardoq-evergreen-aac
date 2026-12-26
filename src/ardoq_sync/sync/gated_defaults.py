@@ -7,24 +7,26 @@ component that has no value for it. A feature that is off stamps nothing, so its
 defaults would only empty a field of the same name that a workspace keeps by
 hand. ``GATED_DEFAULTS`` names each such feature's flag and attributes; a feature
 behind a flag adds one row here for the attributes it writes; an attribute that
-several features write is listed in each of their rows.
+several features write is listed in each of their rows. ``GATED_CARRIERS`` does
+the same for one source of an attribute other sources always write.
 """
 
 import dataclasses
-from typing import Any, Dict, FrozenSet, Mapping, Optional
+from typing import Any, Dict, FrozenSet, Mapping, Optional, Tuple
 
 from ardoq_sync.default_registries import (
     DEFAULT_TYPE_REGISTRY,
 )
 from ardoq_sync.engine_settings import EngineSettings
-from ardoq_sync.feature_manifest import GATED_DEFAULTS as GATED_DEFAULTS
-from ardoq_sync.feature_manifest import GATED_TYPE_DEFAULTS as GATED_TYPE_DEFAULTS
 from ardoq_sync.feature_manifest import (
+    GATED_CARRIERS,
     OWNED_REFERENCES,
     OwnedReference,
     decided_or_read,
     in_effect,
 )
+from ardoq_sync.feature_manifest import GATED_DEFAULTS as GATED_DEFAULTS
+from ardoq_sync.feature_manifest import GATED_TYPE_DEFAULTS as GATED_TYPE_DEFAULTS
 from ardoq_sync.utils.exceptions import ConfigurationError
 from ardoq_sync.utils.feature_flags import FeatureFlags
 
@@ -42,6 +44,20 @@ def withheld_attributes(
     for flag, attributes in GATED_DEFAULTS:
         (on if decided_or_read(flags, flag, decided) else off).update(attributes)
     return frozenset(off - on)
+
+
+def withheld_carriers(
+    flags: FeatureFlags, decided: Optional[Mapping[str, bool]] = None
+) -> FrozenSet[Tuple[str, str]]:
+    """(source, attribute) for each source of ``GATED_CARRIERS`` whose flag is
+    off: it supplies no value this run, so its components keep the field as a
+    person left it. ``decided`` is as ``withheld_attributes`` takes it."""
+    return frozenset(
+        (source, attribute)
+        for flag, _, source, attributes in GATED_CARRIERS
+        if not decided_or_read(flags, flag, decided)
+        for attribute in attributes
+    )
 
 
 def ardoq_settings(
@@ -66,10 +82,17 @@ def ardoq_settings(
             settings = dataclasses.replace(settings, **without)
     gated = settings.attribute_registry_defaults & withheld_attributes(flags, decided)
     types = withheld_types(flags, settings)
-    if not gated and not types:
+    # A published entry is the operator's on every source, so only a default is withheld.
+    carriers = frozenset(
+        pair
+        for pair in withheld_carriers(flags, decided)
+        if pair[1] in settings.attribute_registry_defaults
+    )
+    if not gated and not types and carriers == settings.attribute_carriers_withheld:
         return settings
     return dataclasses.replace(
         settings,
+        attribute_carriers_withheld=carriers,
         attribute_registry={
             key: target for key, target in settings.attribute_registry.items() if key not in gated
         },

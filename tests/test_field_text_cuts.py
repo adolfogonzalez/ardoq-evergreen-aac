@@ -989,7 +989,7 @@ class OtherReadersTest(unittest.TestCase):
         none = intel_models.IntelObject.build("p", "id-1", "threat", "n", description=None)
         self.assertEqual(none.description, "")
         # A name and an attribute are cut where the limit falls, as before.
-        self.assertEqual(intel_models.clean_text("x" * 300, 200), "x" * 200)
+        self.assertEqual(intel_models.log_safe_text("x" * 300, 200), "x" * 200)
 
     def test_a_declared_source_s_text_is_stripped_and_left_out_when_one_long_word(self) -> None:
         limit = declared_reader.MAX_TEXT_LENGTH

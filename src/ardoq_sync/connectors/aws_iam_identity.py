@@ -39,8 +39,8 @@ from ardoq_sync.connectors.identity_values import (
     MAX_IDENTIFIER_LENGTH,
     MAX_TEXT_LENGTH,
     activity_fields,
+    address_free_text,
     bounded,
-    clean_text,
     cut,
     cut_words,
     moment_of,
@@ -1351,7 +1351,7 @@ def runs_as(resource_type: str, properties: Mapping[str, Any]) -> str:
     raw: object = properties.get(RUNS_AS_PROPERTIES.get(resource_type, ""))
     if isinstance(raw, str) and len(raw.strip()) >= MAX_IDENTIFIER_LENGTH:
         return NOT_REPORTED
-    held = clean_text(arn_of(raw), MAX_IDENTIFIER_LENGTH)
+    held = address_free_text(arn_of(raw), MAX_IDENTIFIER_LENGTH)
     if not held or held.startswith("arn:"):
         return held
     return f"instance-profile/{held}"

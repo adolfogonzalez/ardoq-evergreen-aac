@@ -473,6 +473,9 @@ class EngineSettings:
     # ATTRIBUTE_REGISTRY keys that are built-in defaults the published registry does
     # not restate; their fields are published only where a workspace model has them.
     attribute_registry_defaults: FrozenSet[str] = frozenset()
+    # (source, ATTRIBUTE_REGISTRY key) of a default a source writes only with a
+    # flag that is off this run: the sync does not own its field on that source.
+    attribute_carriers_withheld: FrozenSet[Tuple[str, str]] = frozenset()
     threat_registry: Mapping[str, str] = field(default_factory=_no_entries)
     ardoq_fallback_component_type_id: str = ""
 

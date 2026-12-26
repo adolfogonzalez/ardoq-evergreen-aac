@@ -570,9 +570,9 @@ class TestAnAddressTheLimitFallsIn(unittest.TestCase):
             with self.subTest(before=before):
                 long_name = "p" * before + " " + self.ADDRESS + " and more"
                 for cleaned in (
-                    values_of.clean_text(long_name),
-                    values_of.clean_text(values_of.text_of(long_name)),
-                    values_of.clean_text(values_of.cut(long_name)),
+                    values_of.address_free_text(long_name),
+                    values_of.address_free_text(values_of.text_of(long_name)),
+                    values_of.address_free_text(values_of.cut(long_name)),
                 ):
                     self.assertNotIn("@", cleaned)
                     self.assert_no_part(cleaned)
@@ -584,9 +584,9 @@ class TestAnAddressTheLimitFallsIn(unittest.TestCase):
         self.assertEqual(values_of.cut("a" * 300, 10), "a" * 10)
         whole = "x" * 200 + " " + self.ADDRESS
         self.assertEqual(values_of.cut(whole), whole)
-        self.assertEqual(values_of.clean_text(whole), "x" * 200 + " <address>")
+        self.assertEqual(values_of.address_free_text(whole), "x" * 200 + " <address>")
         # Only as much is read as an address within the limit can reach.
-        self.assertEqual(len(values_of.clean_text("b" * 5_000_000)), 256)
+        self.assertEqual(len(values_of.address_free_text("b" * 5_000_000)), 256)
 
     def test_a_policy_named_for_a_person_at_the_limit_names_nobody_on_a_node(self) -> None:
         held = estate()

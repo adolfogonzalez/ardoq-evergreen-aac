@@ -25,6 +25,7 @@ from typing import (
     Mapping,
     Optional,
     Sequence,
+    Tuple,
     Union,
     get_args,
     get_origin,
@@ -293,6 +294,7 @@ class Config(metaclass=_SettingsFacade):
     TYPE_REGISTRY: Mapping[str, Any]
     ATTRIBUTE_REGISTRY: Mapping[str, str]
     ATTRIBUTE_REGISTRY_DEFAULTS: FrozenSet[str]
+    ATTRIBUTE_CARRIERS_WITHHELD: FrozenSet[Tuple[str, str]]
     THREAT_REGISTRY: Mapping[str, str]
 
     @classmethod

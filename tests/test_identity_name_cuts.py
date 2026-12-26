@@ -160,7 +160,7 @@ class TestAwsIam(unittest.TestCase):
         # None is stated, not even an empty one, for the role without a name.
         self.assertEqual(
             dict(connector.read_report().former_names),
-            {nodes[cut(ROLE)]: identity_values.clean_text(marked[:LIMIT])},
+            {nodes[cut(ROLE)]: identity_values.address_free_text(marked[:LIMIT])},
         )
         self.assertNotIn("\u200b", str(former_names_of(connector)))
         self.assertIn("role/unnamed", nodes)

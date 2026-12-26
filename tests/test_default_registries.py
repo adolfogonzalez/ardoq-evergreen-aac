@@ -14,6 +14,7 @@ from _testsupport import ConfigSandbox, FakeFlags, make_node
 import ardoq_sync
 from ardoq_sync import default_registries, feature_manifest, oci_identity_attributes
 from ardoq_sync import gcp_identity_attributes as gcp_identity_names
+from ardoq_sync.architecture import product_reference, scorecard_fields
 from ardoq_sync.architecture.ai_products import AI_PRODUCTS
 from ardoq_sync.architecture.ardoq_blueprint import (
     TAG_CARRIED_KEYS,
@@ -44,9 +45,12 @@ from ardoq_sync.canonical.survivorship import COST_CENTER_KEYS, TBM_CARRIERS, TB
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import (
     aws,
+    aws_iam,
+    databricks,
     entra,
     github,
     iriusrisk,
+    jira,
     kubernetes,
     lucidchart,
     servicenow,
@@ -97,6 +101,7 @@ from ardoq_sync.openshift_attributes import (
     PLATFORM_FIELD,
 )
 from ardoq_sync.registries import RegistryManager
+from ardoq_sync.source_descriptors import SOURCE_NAMES
 from ardoq_sync.sync.gated_defaults import GATED_DEFAULTS, ardoq_settings, withheld_attributes
 from ardoq_sync.sync.mapper import RESERVED_PAYLOAD_KEYS, SURVEY_ANSWER_FIELDS, ArdoqModelMapper
 from ardoq_sync.sync.runtime_resources import PROVIDER_SOURCES
@@ -209,7 +214,59 @@ CLOSED: List[Tuple[str, str, int, Optional[str]]] = [
         for name in (lucidchart.SHAPE_TYPE, lucidchart.GROUP_TYPE)
         for depth in (2, 9)
     ),
+    (databricks.SOURCE_NAME, databricks.WORKSPACE_TYPE, databricks.DEPTH_WORKSPACE, None),
+    (databricks.SOURCE_NAME, databricks.CATALOG_TYPE, databricks.DEPTH_GROUP, None),
+    (databricks.SOURCE_NAME, databricks.GROUP_TYPE, databricks.DEPTH_GROUP, None),
+    *(
+        (databricks.SOURCE_NAME, name, databricks.DEPTH_RESOURCE, None)
+        for name in (
+            databricks.SCHEMA_TYPE,
+            # A warehouse and a cluster take the source's type at that depth.
+            databricks.WAREHOUSE_TYPE,
+            databricks.CLUSTER_TYPE,
+            databricks.JOB_TYPE,
+            databricks.PIPELINE_TYPE,
+            databricks.ENDPOINT_TYPE,
+        )
+    ),
+    (
+        product_reference.SOURCE_NAME,
+        product_reference.VENDOR_TYPE,
+        product_reference.DEPTH_VENDOR,
+        None,
+    ),
+    (
+        product_reference.SOURCE_NAME,
+        product_reference.PRODUCT_TYPE,
+        product_reference.DEPTH_PRODUCT,
+        None,
+    ),
+    (
+        product_reference.SOURCE_NAME,
+        product_reference.CAPABILITY_TYPE,
+        product_reference.DEPTH_CAPABILITY,
+        None,
+    ),
+    (scorecard_fields.SOURCE_NAME, scorecard_fields.ROOT_TYPE, 0, None),
+    (scorecard_fields.SOURCE_NAME, scorecard_fields.SCORECARD_TYPE, 1, None),
+    (scorecard_fields.SOURCE_NAME, scorecard_fields.FINDING_TYPE, 2, None),
+    (aws_iam.SOURCE, aws_iam.ACCOUNT_TYPE, 0, None),
+    (aws_iam.SOURCE, aws_iam.ROLE_TYPE, 1, None),
+    (aws_iam.SOURCE, aws_iam.USER_TYPE, 1, None),
+    (jira.SOURCE_NAME, jira.SITE_RESOURCE_TYPE, jira.DEPTH_SITE, None),
+    (jira.SOURCE_NAME, jira.PROJECT_RESOURCE_TYPE, jira.DEPTH_PROJECT, None),
+    (jira.SOURCE_NAME, jira.EPIC_RESOURCE_TYPE, jira.DEPTH_EPIC, None),
 ]
+
+# The modules that build the nodes of a source whose types CLOSED lists from
+# their constants: every type one of them writes as a literal is a row there.
+CLOSED_EMITTERS = {
+    "connectors/databricks.py": databricks.SOURCE_NAME,
+    "architecture/product_reference.py": product_reference.SOURCE_NAME,
+    "connectors/architecture_scorecard.py": scorecard_fields.SOURCE_NAME,
+    "connectors/aws_iam.py": aws_iam.SOURCE,
+    "connectors/jira.py": jira.SOURCE_NAME,
+}
 
 # The modules that build nodes, and the source each builds them for.
 EMITTERS = {
@@ -508,6 +565,21 @@ class DefaultTypeRegistryTest(unittest.TestCase):
                         )
                     )
 
+    def test_every_source_is_judged_by_one_of_the_two_lists(self) -> None:
+        # A source in neither has no test of its types: a new one of its own
+        # would take the fallback type at run time, with a warning alone.
+        judged = {source for source, _, _, _ in CLOSED} | set(EMITTERS.values())
+        self.assertEqual(set(SOURCE_NAMES) - judged, set())
+
+    def test_every_literal_type_of_a_closed_source_s_module_is_a_closed_row(self) -> None:
+        closed = {(source, resource_type) for source, resource_type, _, _ in CLOSED}
+        for module, own_source in CLOSED_EMITTERS.items():
+            emitted = emitted_types(module, own_source)
+            self.assertTrue(emitted, module)
+            for source, resource_type in sorted(emitted):
+                with self.subTest(source=source, resource_type=resource_type):
+                    self.assertIn((source, resource_type), closed)
+
     def test_the_scan_finds_types_passed_through_constants_helpers_and_tables(self) -> None:
         self.assertEqual(
             emitted_types("connectors/collibra.py", "Collibra"),
@@ -789,6 +861,129 @@ def connector_sources(writes: Callable[[ast.Module], bool], what: str) -> Set[st
         assert owners, f"connectors/{stem}.py writes {what} for no source"
         sources |= owners
     return sources
+
+
+# A connector module that names no source and that no connector module imports:
+# the source whose nodes it writes for, and why the scan cannot tell.
+FIELD_WRITERS_OF = {
+    # HCP Terraform is declared in a mapping file, and its two enrichments are
+    # called from the declared sources, outside this folder (ADR 0038).
+    "terraform_governance": "TerraformCloud",
+    "terraform_state": "TerraformCloud",
+}
+
+# (module, key) of a literal that is a default attribute's name and is written
+# into a record of the module's own, never onto a node: the scan reads the
+# key, and cannot tell what the mapping it is written into becomes.
+NOT_A_NODE_FIELD = {
+    # The state of a peering, a gateway or a circuit, in a network leaf (ADR 0060).
+    ("cloud_network_aws", "state"): "a network leaf",
+    ("cloud_network_azure", "state"): "a network leaf",
+    ("cloud_network_gcp", "state"): "a network leaf",
+    ("cloud_network_oci", "state"): "a network leaf",
+    # A route's priority, and the customer equipment a connection ends at.
+    ("cloud_network_gcp", "priority"): "a route of a network leaf",
+    ("cloud_network_oci", "cpe"): "the table of a network leaf's kinds",
+    # The flat record a search result becomes: placement reads its state from
+    # there and the node is built without it (ADR 0033).
+    ("gcp", "state"): "the flat record of a resource",
+    ("gcp_identity", "state"): "the flat record of a resource",
+    # A parameter of the request that lists open alerts.
+    ("github", "state"): "a request parameter",
+    # Leaves of the cluster's one field and of what OpenShift adds to it, sent
+    # under paths of their own (ADR 0052, ADR 0063).
+    ("kubernetes_nodes", "cloud_provider"): "a leaf of the cluster's field",
+    ("kubernetes_openshift", "version"): "a leaf of the platform's field",
+}
+
+
+def imported_connectors(tree: ast.Module) -> Set[str]:
+    """The stems of the connector modules a module imports."""
+    stems: Set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ImportFrom) or not node.module:
+            continue
+        if node.module == "ardoq_sync.connectors":
+            stems |= {alias.name for alias in node.names}
+        elif node.module.startswith("ardoq_sync.connectors."):
+            stems.add(node.module.rsplit(".", 1)[1])
+    return stems
+
+
+def literal_key(expr: Optional[ast.expr], module: object) -> Optional[str]:
+    """The text of a key written as a literal, as a name the module holds or as
+    a name of a module it imports; None for a key made at run time."""
+    value: object = None
+    if isinstance(expr, ast.Constant):
+        value = expr.value
+    elif isinstance(expr, ast.Name):
+        value = getattr(module, expr.id, None)
+    elif isinstance(expr, ast.Attribute) and isinstance(expr.value, ast.Name):
+        value = getattr(getattr(module, expr.value.id, None), expr.attr, None)
+    return value if isinstance(value, str) else None
+
+
+def written_keys(stem: str, tree: ast.Module) -> Set[str]:
+    """Every key a connector module assigns to in a mapping or gives a dict
+    display, where the scan can read it."""
+    module = importlib.import_module(f"ardoq_sync.connectors.{stem}")
+    keys: Set[Optional[str]] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store):
+            keys.add(literal_key(node.slice, module))
+        elif isinstance(node, ast.Dict):
+            keys |= {literal_key(key, module) for key in node.keys}
+    return {key for key in keys if key is not None}
+
+
+class FieldWriters:
+    """Each connector module with the sources it writes for: its own, or for a
+    helper that names none, those of the connector modules that import it,
+    through other helpers too."""
+
+    def __init__(self) -> None:
+        self.trees = {
+            path.stem: ast.parse(path.read_text(encoding="utf-8"))
+            for path in CONNECTORS.glob("*.py")
+            if path.stem != "__init__"
+        }
+        self.own = {stem: source_names(stem, tree) for stem, tree in self.trees.items()}
+        self._imports = {stem: imported_connectors(tree) for stem, tree in self.trees.items()}
+
+    def importers(self, stem: str, seen: Optional[Set[str]] = None) -> Set[str]:
+        """The sources of the connector modules that reach ``stem``."""
+        if self.own[stem]:
+            return set(self.own[stem])
+        seen = set() if seen is None else seen
+        if stem in seen:
+            return set()
+        seen.add(stem)
+        sources: Set[str] = set()
+        for other, imported in self._imports.items():
+            if stem in imported:
+                sources |= self.importers(other, seen)
+        return sources
+
+    def uncarried(self, carried: Dict[str, Tuple[str, ...]]) -> List[Tuple[str, str, List[str]]]:
+        """(module, key, sources) for each default attribute a module writes
+        whose field names none of them a carrier. A module with a source of its
+        own writes for each; of a helper's importers one is enough, the scan
+        cannot tell which of them takes the field."""
+        found: List[Tuple[str, str, List[str]]] = []
+        for stem, tree in sorted(self.trees.items()):
+            own = set(self.own[stem])
+            declared = FIELD_WRITERS_OF.get(stem)
+            if declared and not own:
+                own = {declared}
+            sources = own or self.importers(stem)
+            for key in sorted(written_keys(stem, tree) & set(DEFAULT_ATTRIBUTE_REGISTRY)):
+                if (stem, key) in NOT_A_NODE_FIELD:
+                    continue
+                carriers = set(carried[DEFAULT_ATTRIBUTE_REGISTRY[key]])
+                uncarried = bool(own - carriers) if own else not sources & carriers
+                if uncarried:
+                    found.append((stem, key, sorted(sources)))
+        return found
 
 
 def tag_writing_sources() -> Set[str]:
@@ -1133,6 +1328,41 @@ class FieldSourcesFollowTheEmittersTest(unittest.TestCase):
             with self.subTest(key=key):
                 field = DEFAULT_ATTRIBUTE_REGISTRY[key]
                 self.assertEqual(set(field_sources()[field]), classified | declared)
+
+    def test_every_literal_field_a_connector_writes_names_its_source_a_carrier(self) -> None:
+        # A source the field's row leaves out is asked for no such field by the
+        # readiness check, and the sync never empties the field on its components.
+        self.assertEqual(FieldWriters().uncarried(field_sources()), [])
+
+    def test_the_scan_finds_a_field_whose_row_leaves_its_writer_out(self) -> None:
+        carried = dict(field_sources())
+        carried["Location"] = tuple(source for source in carried["Location"] if source != "AWS")
+        self.assertEqual(FieldWriters().uncarried(carried), [("aws", "location", ["AWS"])])
+
+    def test_the_scan_reads_keys_through_names_and_helpers(self) -> None:
+        writers = FieldWriters()
+        # A key held in a name of the module, and one in a dict display.
+        self.assertIn("runs_as_identity", written_keys("aws", writers.trees["aws"]))
+        self.assertIn(
+            "identity_kind", written_keys("entra_identity", writers.trees["entra_identity"])
+        )
+        # A helper writes for the connectors that import it, by either form of import.
+        self.assertEqual(writers.importers("entra_identity"), {"EntraID"})
+        self.assertEqual(writers.importers("gcp_identity_facts"), {"GCP", "GCPIdentity"})
+        self.assertEqual(writers.importers("cloud_network_oci_api"), {"OCI"})
+
+    def test_every_excuse_of_the_scan_is_still_needed(self) -> None:
+        writers = FieldWriters()
+        for stem, source in FIELD_WRITERS_OF.items():
+            with self.subTest(module=stem):
+                self.assertEqual(writers.importers(stem), set())
+                self.assertIn(source, SOURCE_NAMES)
+        for stem, key in NOT_A_NODE_FIELD:
+            with self.subTest(module=stem, key=key):
+                self.assertIn(key, written_keys(stem, writers.trees[stem]))
+                sources = writers.own[stem] or writers.importers(stem)
+                carriers = set(field_sources()[DEFAULT_ATTRIBUTE_REGISTRY[key]])
+                self.assertFalse(sources & carriers)
 
 
 def context(type_name: str, type_id: str, names: List[str]) -> Dict[str, Any]:

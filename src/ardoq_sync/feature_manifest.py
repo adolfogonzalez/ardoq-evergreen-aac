@@ -162,7 +162,10 @@ class Feature:
     is off, and with it on no other setting may hold the same type.
     ``sources`` are the sources a workspace is asked for only while the
     feature's product is on: with the product off, the workspace's requirement
-    is what it was without them.
+    is what it was without them. ``carriers`` names a source that writes a
+    default attribute only while the flag is on, of an attribute other sources
+    always write: with the flag off the sync does not own the field on that
+    source's components, and no workspace is asked for it on their types.
     """
 
     flag: str
@@ -172,6 +175,7 @@ class Feature:
     types: Tuple[str, ...] = ()
     owned_reference: Optional[OwnedReference] = None
     sources: Tuple[str, ...] = ()
+    carriers: Tuple[Tuple[str, Tuple[str, ...]], ...] = ()
 
 
 # In the order the products are listed in. A feature without a product stands
@@ -188,6 +192,8 @@ FEATURES: Tuple[Feature, ...] = (
         FF_FEATURE_SITE_ROTATION_ATTESTATION,
         product=PRODUCT_ROTATION,
         attributes=(*PLACEMENT_ATTRIBUTES, *ROTATION_POSTURE),
+        # An AWS resource's region is its location only while placement is read.
+        carriers=(("AWS", ("location",)),),
     ),
     # The CMDB as the system of record (ADR 0045).
     Feature(FF_FEATURE_CMDB_FIRST, product=PRODUCT_CMDB, attributes=CMDB_FIRST_ATTRIBUTES),
@@ -343,6 +349,8 @@ def _check(feature: Feature, needing: Mapping[str, str]) -> None:
         )
     if feature.sources and not feature.product:
         raise FeatureManifestError(f"Feature {flag} names sources and no product that brings them.")
+    if feature.carriers and not feature.product:
+        raise FeatureManifestError(f"Feature {flag} names carriers and no product they follow.")
     if feature.needs:
         # ``in_effect`` reads one flag and the one it needs, and no further.
         if not _FLAG.fullmatch(feature.needs) or feature.needs == flag:
@@ -351,9 +359,11 @@ def _check(feature: Feature, needing: Mapping[str, str]) -> None:
             raise FeatureManifestError(
                 f"Feature {flag} needs {feature.needs}, which needs a flag itself."
             )
+    carried = tuple(name for _, names in feature.carriers for name in names)
     for group, known, what in (
         (feature.attributes, DEFAULT_ATTRIBUTE_REGISTRY, "attribute"),
         (feature.types, DEFAULT_TYPE_REGISTRY, "type registry key"),
+        (carried, DEFAULT_ATTRIBUTE_REGISTRY, "carried attribute"),
     ):
         unknown = sorted(set(group) - set(known))
         if unknown or len(set(group)) != len(group):
@@ -454,6 +464,11 @@ PRODUCTS: Tuple[str, ...] = tuple(f.product for f in FEATURES if f.product)
 PRODUCT_SOURCES: Mapping[str, str] = {
     source: f.product for f in FEATURES if f.product for source in f.sources
 }
+# Each source that writes an attribute only while a flag is on: the flag, the
+# product a deployment switches it on by, the source and its attributes.
+GATED_CARRIERS: Tuple[Tuple[str, str, str, Tuple[str, ...]], ...] = tuple(
+    (f.flag, f.product, source, names) for f in FEATURES for source, names in f.carriers
+)
 # Each reference type a feature's sources own, with the feature's flag.
 OWNED_REFERENCES: Tuple[Tuple[str, OwnedReference], ...] = tuple(
     (f.flag, f.owned_reference) for f in FEATURES if f.owned_reference is not None
