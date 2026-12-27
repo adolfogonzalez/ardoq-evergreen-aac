@@ -90,7 +90,7 @@ def _load_config() -> EngineSettings:
 
 
 def _load_publishing_config(what: str) -> EngineSettings:
-    """The settings of a command that works in Ardoq. A deployment that
+    """The settings of a command that needs Ardoq. A deployment that
     publishes to no Ardoq environment refuses ``what`` here, before a client,
     a store or a flag client is built (ADR 0072). The command then builds its
     store with ``_publishing_store``."""
@@ -108,7 +108,7 @@ def _new_store(settings: EngineSettings) -> DatabricksStore:
 
 
 def _publishing_store(settings: EngineSettings) -> DatabricksStore:
-    """The store of a command that works in Ardoq, once its sync state is
+    """The store of a command that needs Ardoq, once its sync state is
     known to be the Ardoq target's: one written with no target records
     nothing that was pushed, and is not this command's to read, add to or
     reset (ADR 0072). Raises ``PublishingOffError`` for such a state, before

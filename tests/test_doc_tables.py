@@ -150,7 +150,8 @@ class TestTables(unittest.TestCase):
         lines = doc_tables.source_names(())
         self.assertTrue(all(len(line) <= 79 for line in lines))
         names = [s.display_name for s in SOURCES if s.listed and s.display_name]
-        self.assertEqual(" ".join(lines), "The sources: " + ", ".join(names) + ".")
+        expected = f"The {len(names)} sources: " + ", ".join(names) + "."
+        self.assertEqual(" ".join(lines), expected)
         unlisted = [s for s in SOURCES if not s.listed]
         self.assertTrue(unlisted)
         hidden = Source(name="hidden", workspace="default", display_name="Hidden", listed=False)
@@ -158,7 +159,7 @@ class TestTables(unittest.TestCase):
             self.assertEqual(doc_tables.source_names(()), lines)
 
     def test_no_cell_of_a_table_holds_a_bar_but_what_a_person_wrote(self) -> None:
-        for name in ("sources", "workspaces"):
+        for name in ("sources", "workspaces", "source-evidence", "feature-evidence"):
             for row in doc_tables.TABLES[name](()):
                 with self.subTest(table=name, row=row):
                     self.assertEqual(row.count("|"), len(cells(row)) + 1)
@@ -295,6 +296,7 @@ class TestThePages(unittest.TestCase):
             "README.md": ["source-names"],
             SOURCE_PAGE: ["sources", "workspaces"],
             FLAG_PAGE: ["flags"],
+            "docs/evidence.md": ["source-evidence", "feature-evidence", "tenant-checks"],
         }
         self.assertEqual(sorted(held), sorted(doc_tables.PAGES))
         for name, parts in held.items():

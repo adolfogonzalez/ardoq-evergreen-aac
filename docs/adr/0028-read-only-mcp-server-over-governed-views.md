@@ -125,3 +125,9 @@ operations only as jobs behind scopes and idempotency keys.
   an instruction. The list of attributes only a caller with `intel.read` is
   shown now lives with the pack's builder, so one rule hides them in an entity
   and in a pack.
+- **2026-12-27.** The entry of 2026-12-02 calls manual tests a confirmation.
+  Their result was not kept, so they are not evidence as this repository now
+  uses the word ([ADR 0081](0081-say-what-is-proven-and-on-which-record.md)).
+  What is recorded is the run of 2026-12-20 in `docs/testing.md`, in which the
+  server's tools read published views on a SQL warehouse. The server deployed
+  behind the gateway is still to be shown.

@@ -920,7 +920,7 @@ def _role_requirement(
 def workspace_requirements(
     threat_intel: bool = True, products: Sequence[str] = ()
 ) -> Tuple[WorkspaceRequirement, ...]:
-    """What each of the nineteen workspace roles needs, in the roles' order. With no
+    """What each workspace role needs, in the roles' order. With no
     threat intelligence provider configured (``threat_intel`` false), no role needs
     what only the threat intelligence enrichment sends: its component types, its
     fields and the Affects, Targets and Uses reference types. ``products`` names

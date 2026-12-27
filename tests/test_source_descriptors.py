@@ -1048,6 +1048,10 @@ _REPORT_NAMES = (
 LITERALS_PASSED_BY: Dict[Literal, Tuple[Optional[int], str]] = {
     (f"{_PACKAGE}/source_descriptors.py", "SOURCES"): (1, "the description itself"),
     (f"{_PACKAGE}/source_descriptors.py", "WORKSPACES"): (1, "the description itself"),
+    (f"{_PACKAGE}/evidence_records.py", "SOURCE_EVIDENCE"): (
+        1,
+        "one row for every source, held equal to the description above",
+    ),
     ("scripts/_bootstrap_fields.py", "WORKSPACES"): (
         1,
         "the bootstrap's copy of the workspaces, held equal to the description above",

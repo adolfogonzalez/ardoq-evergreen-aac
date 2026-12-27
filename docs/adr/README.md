@@ -20,7 +20,7 @@ decision supersedes an earlier one rather than editing it.
 | [0012](0012-reference-architecture-patterns.md) | Govern solutions against a reference pattern library | Accepted; note 2026-11-16 |
 | [0013](0013-bootstrap-environments-from-a-parameter-file.md) | Bootstrap environments from a parameter file with Key Vault references | Accepted; note 2026-11-08 |
 | [0014](0014-destructive-operations-cover-every-environment.md) | Keep archives and apply destructive operations to every environment | Accepted; note 2026-11-16 |
-| [0015](0015-canonical-data-model-and-provenance.md) | Model canonical entities with provenance in a five-schema medallion layout | Accepted; notes 2026-11-20, 2026-11-22 (0022, 0023), 2026-12-01 (0026) |
+| [0015](0015-canonical-data-model-and-provenance.md) | Model canonical entities with provenance in a five-schema medallion layout | Accepted; notes 2026-11-20, 2026-11-22 (0022, 0023), 2026-12-01 (0026), 2026-12-27 (0081) |
 | [0016](0016-fail-a-source-on-a-truncated-read.md) | Fail a source on a truncated read | Accepted; note 2026-11-20 |
 | [0017](0017-yaml-architecture-and-ardoq-c4-enrichment.md) | Accept strict YAML architecture files and enrich Ardoq with C4 and runtime data | Accepted |
 | [0018](0018-ardoq-environments-own-workspace-ids-and-published-governance-data.md) | Let each Ardoq environment use its own workspace IDs, and publish the governance data Ardoq dashboards need | Accepted |
@@ -31,10 +31,10 @@ decision supersedes an earlier one rather than editing it.
 | [0023](0023-apptio-cloudability-tbm-finops-and-dq-exceptions.md) | Bring Apptio and Cloudability TBM costs into the canonical model, and report bad data as exceptions | Accepted; note 2026-11-23 |
 | [0024](0024-ardoq-custom-fields-checked-against-the-workspace-model.md) | Send Ardoq custom fields in customFields, check them against the workspace model, and empty the ones a source stops supplying | Accepted; note 2026-11-22 (contract confirmed) |
 | [0025](0025-pull-requests-on-ephemeral-runners-and-pinned-actions.md) | Run pull requests on ephemeral GitHub-hosted runners, pin every action to a commit, and fail on an exploited exposure | Accepted |
-| [0026](0026-lucidchart-connector-and-standard-import-diagrams.md) | Read Lucidchart with a static API key, and write the C4 views as Lucid Standard Import packages | Accepted; notes 2026-12-01, 2026-12-02 |
+| [0026](0026-lucidchart-connector-and-standard-import-diagrams.md) | Read Lucidchart with a static API key, and write the C4 views as Lucid Standard Import packages | Accepted; notes 2026-12-01, 2026-12-02, 2026-12-20, 2026-12-22, 2026-12-27 (0081) |
 | [0027](0027-immutable-engine-settings-and-composed-sync-manager.md) | Pass the sync engine its settings as one immutable value and compose the sync manager | Accepted; note 2026-12-02 |
-| [0028](0028-read-only-mcp-server-over-governed-views.md) | Serve a read-only Model Context Protocol server over the read model and the Gold views | Accepted; notes 2026-12-02, 2026-12-26 (0078) |
-| [0029](0029-finos-calm-decorators-and-ccc-alignment.md) | Read FINOS CALM through the manifest validator, carry enterprise data in decorators, and map controls to the CCC catalogue | Accepted |
+| [0028](0028-read-only-mcp-server-over-governed-views.md) | Serve a read-only Model Context Protocol server over the read model and the Gold views | Accepted; notes 2026-12-02, 2026-12-26 (0078), 2026-12-27 (0081) |
+| [0029](0029-finos-calm-decorators-and-ccc-alignment.md) | Read FINOS CALM through the manifest validator, carry enterprise data in decorators, and map controls to the CCC catalogue | Accepted; note 2026-12-27 (0081) |
 | [0030](0030-servicenow-ai-control-tower-and-finos-aigf-governance.md) | Read ServiceNow AI Control Tower behind a flag, recognise cloud AI services, and govern declared AI against a pinned FINOS AIGF catalogue | Accepted |
 | [0031](0031-automated-ardoq-use-case-enablement-and-readiness-governance.md) | Fill the default registries, stamp posture on components, and govern Ardoq readiness by blueprint, audit and signed evidence | Accepted |
 | [0032](0032-servicenow-ham-sam-and-vulnerability-response.md) | Read ServiceNow HAM, SAM and Vulnerability Response as facts folded onto the records the estate already has | Accepted |
@@ -86,6 +86,7 @@ decision supersedes an earlier one rather than editing it.
 | [0078](0078-give-a-reviewer-one-pack-for-an-application.md) | Give a reviewer one pack for an application, and add nothing to what the views say | Accepted; notes 2026-12-26 (0079), 2026-12-27 |
 | [0079](0079-tie-policy-and-drift-findings-to-an-application.md) | Tie policy and drift findings to an application by identifiers, and say when an engine was not read | Accepted |
 | [0080](0080-read-observed-connections-from-logs-already-collected.md) | Read the connections of cloud workloads from logs already collected, as totals, and say what was not read | Accepted |
+| [0081](0081-say-what-is-proven-and-on-which-record.md) | Say what is proven of each source and feature, and on which record | Accepted |
 
 New records copy the structure of 0001 and take the next number. A correction
 that does not change a decision is added as a dated note at the end of the

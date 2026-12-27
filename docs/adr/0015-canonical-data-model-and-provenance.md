@@ -259,3 +259,11 @@ subquery in the condition of a `MERGE` it still refuses, with
 `DELTA_UNSUPPORTED_SUBQUERY`. The product's statements stay as they are, since
 they run on a warehouse that refuses the older forms and on one that takes
 them, and the tests' DuckDB model keeps refusing the older forms (ADR 0058).
+
+## Note, 2026-12-27: the run of 2026-11-20 is not counted
+
+The entry "2026-11-20, later" above states a run of the sync and of the canonical
+job in a workspace, and its output was not kept. It is therefore not counted as
+evidence ([ADR 0081](0081-say-what-is-proven-and-on-which-record.md)). The first
+recorded run of the canonical job's tasks is that of 2026-12-15, in the table of
+live runs of [the test guide](../testing.md#live-runs).

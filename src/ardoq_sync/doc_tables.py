@@ -3,8 +3,9 @@
 A guide that lists every flag or every source by hand goes stale with the next
 flag or source. The lists are written here instead, from the flag keys
 (``ardoq_sync.utils.flag_keys``), the feature rows
-(``ardoq_sync.feature_manifest``) and the description of the sources
-(``ardoq_sync.source_descriptors``), into the part of a page between two
+(``ardoq_sync.feature_manifest``), the description of the sources
+(``ardoq_sync.source_descriptors``) and the evidence of each
+(``ardoq_sync.evidence_records``), into the part of a page between two
 marker lines::
 
     <!-- generated:sources by python -m ardoq_sync.doc_tables -->
@@ -37,6 +38,13 @@ import textwrap
 from pathlib import Path
 from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from ardoq_sync.evidence_records import (
+    FEATURE_EVIDENCE,
+    SOURCE_EVIDENCE,
+    TENANT_CHECKS,
+    Evidence,
+    Record,
+)
 from ardoq_sync.feature_manifest import FLAG_NEEDS
 from ardoq_sync.source_descriptors import SOURCES, WORKSPACES
 from ardoq_sync.utils import flag_keys
@@ -46,12 +54,15 @@ PAGES: Tuple[str, ...] = (
     "README.md",
     "docs/adding_a_source.md",
     "docs/ardoq_sync_config_management.md",
+    "docs/evidence.md",
 )
 COMMAND = "python -m ardoq_sync.doc_tables"
 _BEGIN = re.compile(r"^<!-- generated:([a-z][a-z-]*) by [^>]*-->$")
 _FLAG_ROW = re.compile(r"^\| `([^`|]+)` \|")
 _WIDTH = 79
 DASH = "-"
+NO_RECORD = "None recorded"
+HELD_NO_RECORD = " (held no record)"
 
 
 class PageError(ValueError):
@@ -168,9 +179,64 @@ def workspace_table(current: Sequence[str]) -> List[str]:
 
 
 def source_names(current: Sequence[str]) -> List[str]:
-    """The sources an operator can switch on, by the name each is shown under."""
+    """The sources an operator can switch on, counted, by the name each is shown under."""
     names = [source.display_name for source in SOURCES if source.listed and source.display_name]
-    return textwrap.wrap("The sources: " + ", ".join(names) + ".", _WIDTH)
+    return textwrap.wrap(f"The {len(names)} sources: " + ", ".join(names) + ".", _WIDTH)
+
+
+def _records(records: Sequence[Record]) -> str:
+    said = (
+        f'{record.date}{HELD_NO_RECORD if record.held_no_record else ""}: "{record.quote}"'
+        for record in records
+    )
+    return "; ".join(said) or NO_RECORD
+
+
+def _evidence_table(subject: str, rows: Sequence[Tuple[str, Evidence]]) -> List[str]:
+    header = (
+        subject,
+        "Offline",
+        "Warehouse",
+        "Live source",
+        "Still to be proven",
+        "Needs an Ardoq tenant",
+    )
+    return _table(
+        header,
+        [
+            (
+                f"{title} ({row.adr})" if row.adr else title,
+                ", ".join(_code(module) for module in row.tests),
+                _records(row.warehouse),
+                _records(row.live),
+                row.unproven,
+                row.tenant,
+            )
+            for title, row in rows
+        ],
+    )
+
+
+def source_evidence(current: Sequence[str]) -> List[str]:
+    """What is shown of each source an operator can switch on. Raises
+    ``PageError`` for a source whose evidence nobody has written down."""
+    by_name = {row.name: row for row in SOURCE_EVIDENCE}
+    listed = [source for source in SOURCES if source.listed]
+    missing = [source.name for source in listed if source.name not in by_name]
+    if missing:
+        raise PageError(f"no evidence is written down for {', '.join(missing)}")
+    return _evidence_table(
+        "Source", [(source.display_name, by_name[source.name]) for source in listed]
+    )
+
+
+def feature_evidence(current: Sequence[str]) -> List[str]:
+    return _evidence_table("Feature", [(row.name, row) for row in FEATURE_EVIDENCE])
+
+
+def tenant_checks(current: Sequence[str]) -> List[str]:
+    rows = [(check.date, check.shown, _code(check.page)) for check in TENANT_CHECKS]
+    return _table(("Date", "What it showed", "Recorded in"), rows)
 
 
 # What may stand between two markers, by the name the markers give it. Each
@@ -180,6 +246,9 @@ TABLES: Mapping[str, Callable[[Sequence[str]], List[str]]] = {
     "sources": source_table,
     "workspaces": workspace_table,
     "source-names": source_names,
+    "source-evidence": source_evidence,
+    "feature-evidence": feature_evidence,
+    "tenant-checks": tenant_checks,
 }
 
 

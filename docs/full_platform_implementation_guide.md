@@ -765,7 +765,7 @@ the same identity, after checking that the reference is one secret of a vault:
 ## Module 3: Ingestion layer and the source connectors
 
 Each source is a `SourceConnector` subclass that extracts its inventory and,
-where the source has a hierarchy, returns a `ResourceNode` tree. Thirteen
+where the source has a hierarchy, returns a `ResourceNode` tree. The
 connector modules sit beside the abstract base in `src/ardoq_sync/connectors/`.
 
 | File | Source and method |
@@ -3634,7 +3634,7 @@ ardoq-sync-api
 
 ```python
 # --- IN FILE: src/ardoq_sync/architecture/ardoq_judgement.py :: EVIDENCE_CATEGORY, EVIDENCE_SOURCE, READINESS_VIEW ---
-# Why: The route and the tool read the signed result through its typed view and the catalogue alone, so neither needs an Ardoq token or the engine. Every check is kept: the nineteen workspaces and the reports give about 400 per environment.
+# Why: The route and the tool read the signed result through its typed view and the catalogue alone, so neither needs an Ardoq token or the engine. Every check is kept: the workspaces and the reports give about 400 per environment.
 # Where a readiness result is kept: the evidence category it is signed under, the
 # source it is filed as and the typed view that gives one row per check.
 EVIDENCE_CATEGORY = "ardoq_readiness"

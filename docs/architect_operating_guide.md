@@ -1,7 +1,7 @@
 # Architect Operating and Modeling Guide
 
 How Enterprise, Solution, Infrastructure and Data Architects model in Ardoq,
-Git and the source systems so that the twenty-one synced Ardoq workspaces stay
+Git and the source systems so that the 22 synced Ardoq workspaces stay
 evergreen, and how the same estate becomes governed answers for the
 Architecture Review Board (ARB) and the C-suite.
 
@@ -16,7 +16,7 @@ Architecture Review Board (ARB) and the C-suite.
 
 1. [Purpose, operating system overview and role-based navigation](#1-purpose-operating-system-overview-and-role-based-navigation)
 2. [Keeping Ardoq mainline evergreen as sources change](#2-keeping-ardoq-mainline-evergreen-as-sources-change)
-3. [The 17-workspace ownership, CSDM 5.0, survivorship and metamodel matrix](#3-the-17-workspace-ownership-csdm-50-survivorship-and-metamodel-matrix)
+3. [Workspace ownership, CSDM 5.0, survivorship and metamodel matrix](#3-workspace-ownership-csdm-50-survivorship-and-metamodel-matrix)
 4. [Discipline-by-discipline architect playbooks](#4-discipline-by-discipline-architect-playbooks)
 5. [C-suite architectural insights playbook](#5-c-suite-architectural-insights-playbook)
 6. [Architecture Review Board operating model and pre-flight checklist](#6-architecture-review-board-operating-model-and-pre-flight-checklist)
@@ -111,7 +111,7 @@ result rather than a copy someone maintains.
 
 ## 2. Keeping Ardoq Mainline Evergreen as Sources Change
 
-This is the section every architect must know. The sync owns the twenty-one
+This is the section every architect must know. The sync owns the 22
 workspaces it writes; knowing exactly what it overwrites, preserves, re-creates
 and deletes is what keeps your work from being lost and the model from rotting.
 
@@ -654,13 +654,13 @@ sequenceDiagram
 
 ---
 
-## 3. The 17-Workspace Ownership, CSDM 5.0, Survivorship and Metamodel Matrix
+## 3. Workspace Ownership, CSDM 5.0, Survivorship and Metamodel Matrix
 
 ### 3.1 Ownership and source of truth
 
 Each workspace's configured ID is the named value below; an environment whose
 Ardoq organisation uses a different ID sets `<named value>_4` (PROD), `_3`
-(UAT), `_2` (QA) or `_1` (DEV). All 19 come from `WORKSPACES` in
+(UAT), `_2` (QA) or `_1` (DEV). All of them come from `WORKSPACES` in
 `scripts/_bootstrap_fields.py`. IriusRisk, Lucidchart and Architecture-as-Code
 fall back to `default` when their own ID is blank; the other connectors are not
 created without their own workspace ID.
@@ -743,7 +743,7 @@ of [case 4](#case-4-deleting-a-synced-component-or-a-managed-reference-and-mergi
 live in the workspace their links start from: `architecture`, `iriusrisk` and
 `servicenow`.
 
-The fields a workspace may hold come with built-in defaults for all twenty-one
+The fields a workspace may hold come with built-in defaults for all 22
 workspaces (`DEFAULT_ATTRIBUTE_REGISTRY` in `src/ardoq_sync/default_registries.py`,
 ADR 0031), so a published `ATTRIBUTE_REGISTRY` names only what a tenant changes.
 A default field is still published only where the workspace context confirms the

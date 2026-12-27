@@ -2067,9 +2067,10 @@ Since ADR 0024 every field the sync publishes travels in the component body's
 `customFields`, is checked against the fields the workspace context gives the
 component's type, and is emptied when its source stops supplying it.
 
-1. **Confirm the contract on each Ardoq organisation.** The checks passed against
-   a sandbox tenant on 2026-11-22 (ADR 0024); repeat them before the first sync to
-   another organisation and after an Ardoq upgrade. In a scratch workspace whose
+1. **Confirm the contract on each Ardoq organisation.** The checks of custom
+   fields, of the null that empties one and of the workspace context passed
+   against a sandbox tenant on 2026-11-22 (ADR 0024); repeat them before the first
+   sync to another organisation and after an Ardoq upgrade. In a scratch workspace whose
    component type carries two Text fields, run:
    ```bash
    export ARDOQ_CONTRACT_URL=https://<tenant>.ardoq.com ARDOQ_CONTRACT_TOKEN=...
@@ -2297,10 +2298,10 @@ No named value has to change. Three defaults did, and one audit event is new.
    it sent 100 a second apart. If `ARDOQ_BATCH_SIZE` or `ARDOQ_BATCH_DELAY_MS`
    is set in APIM, that value still applies; `ARDOQ_BATCH_SIZE` now accepts up
    to 5000. To keep the old pace, set `ARDOQ_BATCH_SIZE=100` and
-   `ARDOQ_BATCH_DELAY_MS=1000`. The new defaults were confirmed against a live
-   Ardoq tenant by manual test on 2026-12-02. A tenant with a lower rate limit
-   may still answer `429`: watch the first run's log, and raise the delay or
-   lower the size if it appears.
+   `ARDOQ_BATCH_DELAY_MS=1000`. No result kept in this repository shows the new
+   defaults on an Ardoq tenant ([What is proven](evidence.md)). A tenant with a
+   lower rate limit may answer `429`: watch the first run's log, and raise the
+   delay or lower the size if it appears.
 2. **Evidence.** Envelopes are written as compact JSON and published up to
    16 MiB. Anything that reads evidence files must parse JSON, not rely on its
    layout. Digests and signatures are computed over the content as before, so

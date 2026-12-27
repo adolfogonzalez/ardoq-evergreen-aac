@@ -13,13 +13,13 @@
 
 **Keep [Ardoq](https://www.ardoq.com/) continuously evergreen from live cloud, CMDB, engineering, security and Git-authored C4 / FINOS CALM Architecture-as-Code.**
 
-Enterprise architecture repositories decay when diagrams are drawn by hand and never reconciled against production. `ardoq-evergreen-aac` closes the loop between **declared target architecture in Git** and **discovered operational reality** across fifteen enterprise sources -- enforcing offline policy-as-code gates on pull requests, detecting cloud and virtualisation resiliency drift, enriching models with active-exploit STIX threat intelligence, reconciling cross-source identity and TBM FinOps costs in a five-schema Unity Catalog medallion pipeline, and promoting validated graph updates safely across Ardoq environments (`PROD -> UAT / QA / DEV`).
+Enterprise architecture repositories decay when diagrams are drawn by hand and never reconciled against production. `ardoq-evergreen-aac` closes the loop between **declared target architecture in Git** and **discovered operational reality** across an enterprise's sources -- enforcing offline policy-as-code gates on pull requests, detecting cloud and virtualisation resiliency drift, enriching models with active-exploit STIX threat intelligence, reconciling cross-source identity and TBM FinOps costs in a five-schema Unity Catalog medallion pipeline, and promoting validated graph updates safely across Ardoq environments (`PROD -> UAT / QA / DEV`).
 
 ### Platform Highlights
 
 | Pillar | What Ships Out of the Box |
 |---|---|
-| **19 Feature-Flagged Connectors** | Azure Resource Graph, AWS Cloud Control (+ Bedrock/SageMaker), GCP Cloud Asset Inventory (+ Vertex AI), OCI Resource Search, VMware vSphere, ServiceNow CMDB (CSDM 5.0 + AI Control Tower + opt-in HAM, SAM & Vulnerability Response), GitHub (+ Dependabot), Collibra, IBM App Connect Enterprise, IBM Sterling B2Bi, Ansible AWX, IriusRisk (projects + threat library), Entrio, Lucidchart, Jira (projects + epics), Databricks (Unity Catalog + compute, on any cloud), Kubernetes (namespaces, workloads, Services + Ingresses of AKS, EKS, GKE, OKE or any cluster), a product reference built from the inventory (each technology product's instances, applications, neighbours + capabilities in use), and Git-authored Architecture-as-Code |
+| **Feature-Flagged Connectors** | Azure Resource Graph, AWS Cloud Control (+ Bedrock/SageMaker), GCP Cloud Asset Inventory (+ Vertex AI), OCI Resource Search, VMware vSphere, ServiceNow CMDB (CSDM 5.0 + AI Control Tower + opt-in HAM, SAM & Vulnerability Response), GitHub (+ Dependabot), Collibra, IBM App Connect Enterprise, IBM Sterling B2Bi, Ansible AWX, IriusRisk (projects + threat library), Entrio, Lucidchart, Jira (projects + epics), Databricks (Unity Catalog + compute, on any cloud), Kubernetes (namespaces, workloads, Services + Ingresses of AKS, EKS, GKE, OKE or any cluster), a product reference built from the inventory (each technology product's instances, applications, neighbours + capabilities in use), and Git-authored Architecture-as-Code |
 | **Executable C4 & FINOS CALM 1.2/1.3** | Strict JSON/YAML C4 repositories (`01-context/` to `10-standards/`, `policies/`) and offline FINOS CALM 1.2 & 1.3 bundles with enterprise `ardoq-sync/*` decorators, rename-safe `CALM_Unique_ID` Ardoq identity, and reproducible Mermaid, Structurizr DSL and Lucid Standard Import (`.lucid`) diagram generation |
 | **Policy-as-Code & Resiliency Drift** | Offline deterministic policy engine (reference-architecture conformance, NIST RTO/RPO/multi-zone/backup resiliency, approved technology catalogue, interface authentication, ADR completeness, workload rotation, pinned FINOS Common Cloud Controls `v2025.10` and FINOS AI Governance Framework `v3` `MI-01`..`MI-25`) plus verified provider drift detection |
 | **Fail-Safe Ardoq Promotion & Recovery** | Priority-ordered multi-environment sync (`PROD` first and alone, then concurrent `UAT`/`QA`/`DEV`), workspace `/context` `customFields` validation, human Survey-field write protection, 20% deletion circuit breakers with 7-day orphan grace windows, HTML-ledger workspace archives, atomic restores up to 5,000 operations and resumable topological phased restores above 5,000 |
@@ -31,7 +31,7 @@ one flag a source; the product reference and the architecture scorecards are
 built from what the others read.
 
 <!-- generated:source-names by python -m ardoq_sync.doc_tables -->
-The sources: Azure Resource Graph, AWS Cloud Control, GCP Cloud Asset, OCI
+The 25 sources: Azure Resource Graph, AWS Cloud Control, GCP Cloud Asset, OCI
 Resource Search, VMware vSphere, GitHub, Entrio, Collibra, IriusRisk, Ansible
 AWX, IBM App Connect Enterprise, IBM Sterling B2Bi, ServiceNow CMDB,
 Lucidchart, Databricks, Kubernetes, Product Reference Architectures,
@@ -90,8 +90,9 @@ hosting type; three findings report shadow AI, unapproved AI that runs and
 restricted data reaching externally hosted AI; and `mv_ai_governance_posture`
 answers how much AI the estate runs, at what risk and cost
 ([ADR 0030](docs/adr/0030-servicenow-ai-control-tower-and-finos-aigf-governance.md)).
-The AI Control Tower table and field names are not confirmed against a live
-instance: confirm each before turning the flag on.
+Its default tables were read on a developer instance on 2026-12-16; AI Control
+Tower's own governance fields were not there, so confirm those before turning the
+flag on.
 
 Ardoq's twenty-six Enterprise Architecture use cases (fourteen baseline plus opt-in HAM/SAM, Vulnerability Response, Workload Rotation, Business Architecture, Application Identity, Cloud Security Findings, Internet Exposure, Architecture Scorecards, Kubernetes Cloud Footing, Vendor and Name Normalisation, Cloud Network Topology, and Design and Running Consistency) come with what each needs.
 Built-in type and attribute registries cover all twenty-two workspaces, so the
@@ -229,7 +230,7 @@ python -m ardoq_sync.architecture.diagrams examples/calm-architecture \
 python -m ardoq_sync.intel.exposure_check examples/calm-architecture \
   --snapshot examples/threat-intel/example-snapshot.json --fail-on exploited --max-age-days 36500
 
-# 4. Export the 17-workspace, 17-use-case Ardoq metamodel & report setup blueprint
+# 4. Export the Ardoq metamodel & report setup blueprint of every workspace and use case
 python scripts/bootstrap_platform.py \
   --config scripts/platform_parameters.example.json --export-ardoq-blueprint
 
@@ -391,6 +392,7 @@ behind the gateway and the `sync.read` scope
 | [Decision records](docs/adr/README.md) | Architecture decisions and their consequences |
 | [Non-functional requirements](docs/non_functional_requirements.md) | Performance, reliability, security, data, observability and quality requirements, with where each is enforced |
 | [Testing](docs/testing.md) | Suite layout, security assertions, contract verification |
+| [What is proven, and how](docs/evidence.md) | For each source and major feature, whether it was tested offline, run on a warehouse or read live, on which date and record, and what still needs an Ardoq tenant |
 | [Adding a source](docs/adding_a_source.md) | The steps to add a source, the judgements to make, and every source and workspace there is, kept true by a test |
 | [Walkthrough](docs/ardoq_sync_walkthrough.md) | End-to-end tour of a sync run |
 | [CHANGELOG](CHANGELOG.md) | Fixes, additions and known limitations |
@@ -432,7 +434,8 @@ behind the gateway and the `sync.read` scope
 | `src/ardoq_sync/setting_parsers.py` | The names, defaults and parsers of the engine's settings |
 | `src/ardoq_sync/config.py` | The `Config` facade over the settings in force, for code that is not handed any |
 | `src/ardoq_sync/registries.py` | The JSON registries the sync and the canonical model map with, and their defaults |
-| `src/ardoq_sync/doc_tables.py` | The tables of the guides that restate the code, written from it between two marker lines: the flags, the sources, the workspaces and the names of the sources. `python -m ardoq_sync.doc_tables` rewrites them and `--check` fails with the difference when a page is stale (ADR 0066) |
+| `src/ardoq_sync/doc_tables.py` | The tables of the guides that restate the code, written from it between two marker lines: the flags, the sources, the workspaces, the names of the sources and the evidence. `python -m ardoq_sync.doc_tables` rewrites them and `--check` fails with the difference when a page is stale (ADR 0066) |
+| `src/ardoq_sync/evidence_records.py` | The evidence of each source and major feature, as pointers to the dated entries of the test guide, and the checks made on an Ardoq tenant; the tables of `docs/evidence.md` are written from it (ADR 0081) |
 | `src/ardoq_sync/default_registries.py` | The built-in type and attribute registries for all twenty-two workspaces, which a published registry overrides key by key (ADR 0031), and the ServiceNow product that owns each asset and exposure entry (ADR 0032) |
 | `src/ardoq_sync/kubernetes_attributes.py` | What a Kubernetes cluster says of itself and of the cloud it runs on, as data: the `kubernetes` product, the cluster's one structured field and the twelve Ardoq fields addressed by its paths, and the report, viewpoint and use case that show them (ADR 0052) |
 | `src/ardoq_sync/messaging/` | The internals of the clouds' messaging and streaming services: the rules file that says what is read of each kind and the parser that refuses a secret or an unguarded address, the Azure, AWS and Oracle Cloud readers, the stamp that links a channel to its consumers and dead-letter target and says what was not read, and the fields, types and Ardoq visuals built from them (ADR 0062) |

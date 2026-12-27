@@ -27,8 +27,9 @@ pytest tests/test_source_descriptors.py
 ```
 
 The tables of this page under "The sources today" and "The workspaces today",
-the names of the sources in `README.md` and the flag table of
-`docs/ardoq_sync_config_management.md` are written from the code, between two
+the names of the sources in `README.md`, the flag table of
+`docs/ardoq_sync_config_management.md` and the tables of `docs/evidence.md` are
+written from the code, between two
 marker lines. Never edit them by hand. One command rewrites them, and the same
 command with `--check` is a quality gate that fails while one is stale:
 
@@ -125,7 +126,11 @@ python -m ardoq_sync.doc_tables
    hold them to the package.
 7. **Test it.** Add `tests/test_connector_<name>.py` against a fake of the
    source's API, and list it in `docs/testing.md`. Say there whether the
-   connector has been run against a live system.
+   connector has been run against a live system. Add its row to
+   `SOURCE_EVIDENCE` in `src/ardoq_sync/evidence_records.py`: the tests that hold
+   it, the dated entry of the test log if it was read for real, and what is still
+   to be proven; then run `python -m ardoq_sync.doc_tables` (ADR 0081). A
+   feature flag needs a row in `FEATURE_EVIDENCE` the same way.
 8. **Document it.** Add its row to `docs/ardoq_sync_capabilities.md` and an
    entry to `CHANGELOG.md`.
 9. **Run the gates.** `CONTRIBUTING.md` lists them. The ones a new source
@@ -487,6 +492,7 @@ The literals passed by are not lists a new cloud belongs in:
 | `enrichedBy` in `src/ardoq_sync/cmdb_first/data_elements.json` | Which sources also read one data element is said element by element; the loader refuses a source that is not described |
 | `sources` of each of `reviewAreas` in `src/ardoq_sync/impact_coverage/rules.json` | Which sources can answer one area of a review is said area by area; the views refuse a source the tables do not know (ADR 0077) |
 | `taggedSources` in `src/ardoq_sync/impact_coverage/rules.json` | Whose records are things that run and can carry an application key, VMware and Kubernetes among them, is a judgement of the rules; the views refuse a name the tables do not know (ADR 0077) |
+| `SOURCE_EVIDENCE` in `src/ardoq_sync/evidence_records.py` | One row for every source, and a test holds it equal to the description (ADR 0081) |
 | `AI_PRODUCTS` in `src/ardoq_sync/architecture/ai_products.py` | One row for each resource type that is an AI product |
 | `_DEAD_LETTER_ROLES` in `src/ardoq_sync/messaging/model.py` | The clouds with a kind that can lack a dead-letter target; `tests/test_messaging.py` holds them to the rules file |
 | `RESILIENCY_SOURCE_FIELDS` and `observe` in `src/ardoq_sync/architecture/resiliency_evidence.py` | The fields two connectors copy and the reader behind `_RESILIENCY_PROVIDERS`, which is held above |

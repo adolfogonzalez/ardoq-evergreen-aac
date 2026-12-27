@@ -234,3 +234,12 @@ ADR 0068 uses the same rename for ServiceNow record names, through the same
 `former_names` field. `src/ardoq_sync/sync/cut_name_rename.py` is unchanged
 and names no source in its code. It can be removed only once no source
 states a former name.
+
+## Note, 2026-12-27: no read of a Lucid account is recorded
+
+The note of 2026-12-02 above calls manual tests a confirmation. Their result was
+not kept, so they are not evidence as this repository now uses the word
+([ADR 0081](0081-say-what-is-proven-and-on-which-record.md)). The connector's
+read of a Lucid account and Lucid's acceptance of a generated package are still
+to be shown, by `tests/test_contract_lucid.py`, and no document may call them
+proven before that.

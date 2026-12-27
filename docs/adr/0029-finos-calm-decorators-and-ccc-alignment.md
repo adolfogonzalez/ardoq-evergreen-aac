@@ -186,3 +186,13 @@ say is here.
   skipped without sandbox credentials, so the confirmation is still to be
   repeated where its result is kept. The Consequences' account of a refused
   rename stays as the behaviour if Ardoq ever refuses one.
+
+## Note, 2026-12-27: the rename is not proven
+
+The note of 2026-12-03 is not evidence as this repository now uses the word
+([ADR 0081](0081-say-what-is-proven-and-on-which-record.md)): it names a manual
+test whose result was not kept. A rename in place by `_id` and the round trip of
+`CALM_Unique_ID` are therefore still to be shown on an Ardoq tenant, by
+`TestCalmRenameContract` in `tests/test_contract_ardoq.py`, and no document may
+call them proven before that. The checks this repository does record are those
+of November 2026 ([the list](../evidence.md#the-checks-on-an-ardoq-tenant)).
