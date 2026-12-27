@@ -1031,10 +1031,11 @@ class TestSpilledRecords(unittest.TestCase):
             yield {"id": "a"}
             raise OSError("disk full")
 
-        before = set(Path(tempfile.gettempdir()).glob(f"{SPILL_PREFIX}*"))
-        with self.assertRaises(OSError):
-            SpilledRecords(records())
-        self.assertEqual(set(Path(tempfile.gettempdir()).glob(f"{SPILL_PREFIX}*")), before)
+        # A folder of its own: another run on the machine writes to the shared one.
+        with tempfile.TemporaryDirectory() as folder, patch("tempfile.tempdir", folder):
+            with self.assertRaisesRegex(OSError, "disk full"):
+                SpilledRecords(records())
+            self.assertEqual(list(Path(folder).iterdir()), [])
 
     def test_staging_streams_the_kept_records(self) -> None:
         store = FakeStore()

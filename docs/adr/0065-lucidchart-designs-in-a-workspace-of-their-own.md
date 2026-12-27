@@ -346,3 +346,15 @@ says neither, its integration page still says beta.
 - **Guess the C4 level from Lucid's C4 shape library.** Its class names are
   not published, and a guess that is wrong files a design under the wrong
   type without saying so.
+
+## Note, 2026-12-27: the kit was imported into a Lucid account
+
+The kit was imported, read with Get Document Contents and moved to the trash.
+Its 25 shapes and the marker of its three pages came back with the custom data
+they were sent with, 104 empty values among them, each pair as `key` and
+`value`. This settles what "imported" and "marker" are said above not to be
+confirmed about. The connector did not read `key` until that day (ADR 0026), so
+a kit shared with the integration user would have been read as a drawing. Two
+fields typed by hand in the editor came back in the same form; typed with no
+shape selected, they were the page's and marked no shape. Still not confirmed:
+a shape copied in the editor, and everything against an Ardoq tenant.

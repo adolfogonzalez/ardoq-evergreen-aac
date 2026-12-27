@@ -1159,9 +1159,17 @@ what runs. The sync reads every document the integration user's API key can
 see, so share a design with that user to have it compared, and keep sketches
 that are not designs out of its reach or leave their shapes unmarked.
 
-Mark each shape or group that is part of the design in its custom data (in
-Lucidchart: select the shape, open the Data panel, add a custom data field;
-a shape from [the kit](#start-here-the-c4-design-kit) has the fields already).
+Mark each shape or group that is part of the design in its custom data. A shape
+from [the kit](#start-here-the-c4-design-kit) has the fields already. On any
+other shape:
+
+1. Click the shape first. With nothing selected the Data panel shows the page,
+   and a field added there marks no shape.
+2. Write the element's name in the shape.
+3. In the Data panel add a field, with the key in the box for the name and the
+   value in the box for the value: `c4_level` in the first and `Context` in the
+   second, not `c4_level = Context` in one.
+
 Keys are read without regard to case, spaces, `_` or `-`.
 
 | Key | Value | Needed |
@@ -1368,10 +1376,12 @@ comparison.
 The direction a failure travels along each relationship type is one entry
 of `src/ardoq_sync/impact_coverage/rules.json`: change it there. A type an
 architecture file writes in its own words has no entry and is
-`Possibly affected`. So is a `CONTAINS` that the CMDB alone states in its
-typed relationships, a rack and what is in it or a cluster and its members:
-the connector writes it for types that read from opposite ends
-(`doubtedDirections` of the same file). A source the deployment does not use
+`Possibly affected`. Where a source states a type and its direction cannot
+be trusted, name the two in `doubtedDirections` of the same file: what that
+source alone states is then `Possibly affected` both ways. None is named as
+shipped. `Rack::Racked in` was on no ServiceNow instance read: where yours has
+it and its parent is not the rack, name `CONTAINS` of ServiceNow there.
+A source the deployment does not use
 reads `Not read` in every area that names it: take it out of `reviewAreas`
 and `dependencySources` there. Every consumer reads all seven views; the impact rows,
 the recovery objectives and the coverage are in the `arb` Genie space.

@@ -270,10 +270,8 @@ def _doubt(rules: ImpactRules) -> str:
     )
     return (
         f"Also {POSSIBLY_AFFECTED}, both ways: {named} that the source states in its "
-        "typed list in the newest run and no other source states. The CMDB writes "
-        "a rack and what is in it from either end under one type, so which "
-        "contains which is not known; a cluster and its members (Members, Member "
-        "of) share the type and are doubted too."
+        "typed list in the newest run and no other source states: which end is "
+        "which is not known from it."
     )
 
 

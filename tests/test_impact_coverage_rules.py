@@ -427,8 +427,7 @@ class TestRulesThatAreRefused(unittest.TestCase):
         good = {"type": "CONTAINS", "sources": ["ServiceNow"]}
         doubt = rules.DoubtedDirection("CONTAINS", ("ServiceNow",))
         self.assertEqual(parse_rules(changed(doubtedDirections=[good])).doubted, (doubt,))
-        # The CMDB writes one type for relationship types that read from either end.
-        self.assertEqual(load_rules().doubted, (doubt,))
+        self.assertEqual(load_rules().doubted, ())
         for bad in (
             {**good, "type": "NOT_IN_THE_TABLE"},
             {**good, "type": "IT'S"},

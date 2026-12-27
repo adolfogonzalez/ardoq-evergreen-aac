@@ -74,7 +74,7 @@ def shape(
         "id": shape_id,
         "class": shape_class,
         "textAreas": [{"label": "Text", "text": text}] if text else [],
-        "customData": [{"name": k, "value": v} for k, v in (data or {}).items()],
+        "customData": [{"key": k, "value": v} for k, v in (data or {}).items()],
         "linkedData": [],
     }
     if contains is not None:
@@ -784,6 +784,14 @@ class TestHelpers(unittest.TestCase):
         self.assertEqual(plain_text("lag < 5s -> worker"), "lag < 5s -> worker")
         self.assertEqual(plain_text("a <b>bold</b><br/> move"), "a bold move")
         self.assertEqual(plain_text("x <!-- note --> y"), "x y")
+
+    def test_the_name_lucid_answers_goes_before_the_one_it_documents(self) -> None:
+        both = {"key": "dog_tag", "name": "label", "value": "APM00042"}
+        self.assertEqual(custom_data([both]), {"dog_tag": "APM00042"})
+        for blank in ("", "  ", None, 7):
+            pair = {"key": blank, "name": "dog_tag", "value": "APM00042"}
+            self.assertEqual(custom_data([pair]), {"dog_tag": "APM00042"})
+        self.assertEqual(custom_data([{"value": "APM00042"}]), {})
 
     def test_a_later_pair_wins_even_past_the_bound(self) -> None:
         pairs = [{"name": f"k{n}", "value": "old"} for n in range(lucidchart.MAX_CUSTOM_DATA_PAIRS)]

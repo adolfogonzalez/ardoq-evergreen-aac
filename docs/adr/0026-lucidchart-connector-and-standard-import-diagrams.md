@@ -243,3 +243,15 @@ not kept, so they are not evidence as this repository now uses the word
 read of a Lucid account and Lucid's acceptance of a generated package are still
 to be shown, by `tests/test_contract_lucid.py`, and no document may call them
 proven before that.
+
+## Note, 2026-12-27: Lucid names a pair of custom data by `key`
+
+`tests/test_contract_lucid.py` ran whole against a Lucid account and failed
+once: Get Document Contents answered every pair of `customData` as `key` and
+`value`. Its reference documents `name` and `value`, which was all the
+connector read. No dog-tag, C4 level or other custom data of a drawing was
+read from that account until this was corrected. The connector now takes the
+name from `key` and, where there is none, from `name`. With it the thirteen
+tests of the module pass: a generated package imported, read back with its
+levels, dog-tags, containment and lines, and moved to the trash. No output of
+the manual tests of 2026-12-02 was kept, so what they read is not known.

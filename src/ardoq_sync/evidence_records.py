@@ -171,14 +171,18 @@ SOURCE_EVIDENCE: Tuple[Evidence, ...] = (
         "An instance that is not a developer instance",
         SOURCE_PUSH,
         warehouse=(_SIX_SOURCES,),
-        live=(Record("2026-12-15", "The ServiceNow source's core read"),),
+        live=(
+            Record("2026-12-15", "The ServiceNow source's core read"),
+            Record("2026-12-27", "The shipped ServiceNow source with every feature on"),
+        ),
         adr="ADR 0022",
     ),
     Evidence(
         "Lucidchart",
         ("test_connectors_common.py", "test_connector_lucidchart.py"),
-        "Any read of a real Lucid account whose result is kept",
+        "A real architecture an architect drew, and an account of many documents",
         SOURCE_PUSH,
+        live=(Record("2026-12-27", "Lucid answers custom data as `key` and"),),
         adr="ADR 0026",
     ),
     Evidence(
@@ -704,7 +708,7 @@ FEATURE_EVIDENCE: Tuple[Evidence, ...] = (
     Evidence(
         "Lucidchart designs in a workspace of their own",
         ("test_lucid_design_workspace.py", "test_lucid_design_kit.py"),
-        "Any design read from a real Lucid account",
+        "A run of the sync over designs of a real Lucid account, with the flag on",
         FEATURE_FIELDS,
         warehouse=(Record("2026-12-22", "the Lucidchart design workspace of ADR 0065 was merged"),),
         flags=(flags.FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE,),

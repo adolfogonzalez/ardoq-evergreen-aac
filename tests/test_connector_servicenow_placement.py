@@ -67,12 +67,13 @@ RACK = row(
 PLACED_APP = dict(
     APP, **row(operational_status=field("2", "Non-Operational"), location=field("l2", "Dublin"))
 )
+IN_RACK = "In Rack::Rack contains"
 ADDED_TYPES = (
     ("Virtualized by::Virtualizes", "RUNS_ON"),
     ("Registered on::Has registered", "REALIZES"),
     ("Instantiates::Instantiated by", "REALIZES"),
     ("Members::Member of", "CONTAINS"),
-    ("In Rack::Rack contains", "CONTAINS"),
+    (IN_RACK, "CONTAINS"),
     ("Rack::Racked in", "CONTAINS"),
 )
 
@@ -217,10 +218,30 @@ class TestOn(ConfigSandbox):
         esx = self.tree[record_node_id("e1")].extra_fields
         self.assertEqual(
             sorted(kind for _, kind in esx["cmdb_relationships"]),
-            sorted(kind for _, kind in ADDED_TYPES),
+            sorted(kind for name, kind in ADDED_TYPES if name != IN_RACK),
         )
         server = self.tree[record_node_id("c1")].extra_fields
-        self.assertEqual(server["cmdb_relationships"], [[record_node_id("a1"), "RUNS_ON"]])
+        self.assertEqual(
+            server["cmdb_relationships"],
+            [[record_node_id("a1"), "RUNS_ON"], [record_node_id("e1"), "CONTAINS"]],
+        )
+
+    def test_the_rack_contains_the_item_whichever_end_states_it(self) -> None:
+        for name, parent, child in (
+            (IN_RACK, "c1", "k9"),
+            ("Rack::Racked in", "k9", "c1"),
+        ):
+            with self.subTest(name=name):
+                rows = placed_rows()
+                rows["cmdb_rel_ci"] = [
+                    row(sys_id="r1", parent=parent, child=child, type=field("t", name))
+                ]
+                tree = read(FakeTableApi(rows), ON)
+                self.assertEqual(
+                    tree[record_node_id("k9")].extra_fields["cmdb_relationships"],
+                    [[record_node_id("c1"), "CONTAINS"]],
+                )
+                self.assertNotIn("cmdb_relationships", tree[record_node_id("c1")].extra_fields)
 
 
 class TestHardwareAssets(ConfigSandbox):

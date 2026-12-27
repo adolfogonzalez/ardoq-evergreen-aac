@@ -199,7 +199,7 @@ def _text_value(value: object) -> Optional[str]:
 
 
 def _named_values(pairs: object, join_lists: bool) -> Tuple[Dict[str, str], List[str]]:
-    """Lucid's ``[{"name", "value"}]`` pairs as one mapping of name to text, bounded,
+    """Lucid's pairs of a name and a value as one mapping of name to text, bounded,
     and the names whose value was cut to the bound. Pairs without a name, or with a
     name longer than ``MAX_CUSTOM_DATA_KEY_LENGTH``, are left out and a later pair of
     a name wins. Once the mapping holds MAX_CUSTOM_DATA_PAIRS names, no new name is
@@ -213,8 +213,11 @@ def _named_values(pairs: object, join_lists: bool) -> Tuple[Dict[str, str], List
     for pair in pairs[:MAX_CUSTOM_DATA_SCANNED]:
         if not is_json_object(pair):
             continue
-        name, value = pair.get("name"), pair.get("value")
-        if not isinstance(name, str) or not name.strip():
+        # Lucid's reference calls the name ``name``; its service answers ``key``.
+        named = (pair.get("key"), pair.get("name"))
+        name = next((text for text in named if isinstance(text, str) and text.strip()), None)
+        value = pair.get("value")
+        if name is None:
             continue
         key = name.strip()
         if len(key) > MAX_CUSTOM_DATA_KEY_LENGTH:

@@ -503,7 +503,7 @@ def lucidchart_design_tree() -> List[ResourceNode]:
     from ardoq_sync.lucid_design_attributes import C4_LEVELS
 
     shapes = [
-        {"id": f"s{n}", "class": "Block", "customData": [{"name": "c4_level", "value": level}]}
+        {"id": f"s{n}", "class": "Block", "customData": [{"key": "c4_level", "value": level}]}
         for n, level in enumerate(C4_LEVELS)
     ]
     reader = LucidchartConnector("key", session=MagicMock(), design_workspace=True)

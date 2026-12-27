@@ -65,12 +65,10 @@ def copied(filled: Dict[str, str]) -> Dict[str, Any]:
 
 
 def kit_pages() -> List[Dict[str, Any]]:
-    """The kit document as Get Document Contents is documented to return it: each
-    page with its shapes and its own ``customData``, pairs of ``name`` and
-    ``value``. The package is written in the import format, whose pairs are of
-    ``key`` and ``value``; that the ``key`` imported is the ``name`` returned is
-    the one step here that Lucid's documentation does not state and that no live
-    import has confirmed (docs/testing.md)."""
+    """The kit document as Get Document Contents returned it after an import on
+    2026-12-27: each page with its shapes and its own ``customData``, the pairs of
+    ``key`` and ``value`` it was imported with, empty values among them
+    (docs/testing.md)."""
     pages: List[Dict[str, Any]] = []
     built = lucid.document(design_kit.packaged_kit())["pages"]
     for index, kit_page in enumerate(built):
@@ -82,9 +80,7 @@ def kit_pages() -> List[Dict[str, Any]]:
                 shape(item["id"], item["text"], data=data_of(item)) for item in kit_page["shapes"]
             ],
         )
-        returned["customData"] = [
-            {"name": pair["key"], "value": pair["value"]} for pair in kit_page["customData"]
-        ]
+        returned["customData"] = [dict(pair) for pair in kit_page["customData"]]
         pages.append(returned)
     return pages
 
@@ -221,28 +217,27 @@ class TestTheKitDocumentIsNotADesign(unittest.TestCase):
         ):
             with self.subTest(name=name, value=value):
                 marked = page("p1", shapes=[shape("s1", "A", data={"c4_level": "Code"})])
-                marked["customData"] = [{"name": name, "value": value}]
+                marked["customData"] = [{"key": name, "value": value}]
                 reader = reader_of({DOC_A: [marked]})
                 self.assertEqual(bool(reader.fetch_resource_tree()), not kit)
                 self.assertEqual(reader.design_kits_skipped, 1 if kit else 0)
 
-    def test_the_reader_takes_only_the_pairs_the_contents_api_documents(self) -> None:
-        # A page as documented: these fields and no other.
-        marked = page("p1", shapes=[shape("s1", "A", data={"c4_level": "Code"})])
-        self.assertEqual(
-            sorted(marked), ["customData", "id", "index", "items", "linkedData", "title"]
-        )
-        # The import format's pair, of "key" and "value", is no pair of the
-        # contents API's and is read as none: neither as the marker nor as data.
-        marked["customData"] = [
-            {"key": design.DESIGN_KIT_MARKER_KEY, "value": design.DESIGN_KIT_MARKER_VALUE}
-        ]
-        marked["items"]["shapes"][0]["customData"] = [{"key": "c4_level", "value": "Code"}]
-        reader = reader_of({DOC_A: [marked]})
-        nodes = reader.fetch_resource_tree()
-        self.assertEqual(reader.design_kits_skipped, 0)
-        self.assertTrue(nodes)
-        self.assertEqual([node for node in nodes if is_design_element(node)], [])
+    def test_a_pair_is_read_as_lucid_answers_it_and_as_it_documents_it(self) -> None:
+        # The service answers "key" (seen 2026-12-27); its reference says "name".
+        for naming in ("key", "name"):
+            with self.subTest(naming=naming):
+                drawing = page("p1", shapes=[shape("s1", "A", data={})])
+                drawing["items"]["shapes"][0]["customData"] = [
+                    {naming: "c4_level", "value": "Code"}
+                ]
+                nodes = reader_of({DOC_A: [drawing]}).fetch_resource_tree()
+                self.assertEqual(len([node for node in nodes if is_design_element(node)]), 1)
+                drawing["customData"] = [
+                    {naming: design.DESIGN_KIT_MARKER_KEY, "value": design.DESIGN_KIT_MARKER_VALUE}
+                ]
+                reader = reader_of({DOC_A: [drawing]})
+                self.assertEqual(reader.fetch_resource_tree(), [])
+                self.assertEqual(reader.design_kits_skipped, 1)
 
     def test_with_the_design_workspace_off_the_kit_is_a_drawing_like_any_other(self) -> None:
         reader = reader_of({DOC_A: kit_pages()}, on=False)

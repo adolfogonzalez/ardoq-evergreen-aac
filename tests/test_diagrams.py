@@ -294,10 +294,7 @@ class TestLucidWorkspace(ConfigSandbox):
                         {"label": "Text", "text": shape.get("text", "")},
                         {"label": "Title", "text": shape.get("containerTitle", {}).get("text", "")},
                     ],
-                    "customData": [
-                        {"name": pair["key"], "value": pair["value"]}
-                        for pair in shape["customData"]
-                    ],
+                    "customData": [dict(pair) for pair in shape["customData"]],
                 }
                 if shape["type"] == "rectangleContainer":
                     held = [s["id"] for s in page["shapes"] if inside(s, shape)]

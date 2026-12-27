@@ -101,7 +101,7 @@ dev = [
     # Parses every generated statement and view with the Databricks dialect.
     "sqlglot>=30,<31",
     # Runs the data quality and evidence views, translated by sqlglot.
-    "duckdb>=1.4,<3",
+    "duckdb>=2.0.1,<3",
     "httpx>=0.27,<1",
     "openapi-spec-validator>=0.7,<1",
     # Typeshed's stubs, so the strict YAML loader type-checks against PyYAML.

@@ -3,20 +3,24 @@ shape their value has, and never the value."""
 
 import hashlib
 import hmac
+import math
 import re
 import time
 import unittest
 from typing import Any, List, Tuple
+from unittest.mock import patch
 
 from ardoq_sync.masking.classification import name_values
 from ardoq_sync.masking.names import PLACEHOLDERS
 from ardoq_sync.masking.pseudonyms import (
     EMAIL_DOMAIN,
+    KIND_COST,
     KINDS,
     NAME_PREFIX,
     Pseudonymizer,
     checked_key,
     split_values,
+    to_the_cent,
 )
 from ardoq_sync.utils.bounded_lists import more
 from ardoq_sync.utils.exceptions import ConfigurationError
@@ -191,6 +195,29 @@ class PseudonymTest(unittest.TestCase):
         self.assertIsInstance(masked[1], int)
         self.assertTrue(0.5 <= self.masker.cost_factor < 2.0)
         self.assertNotEqual(self.masker.cost_factor, Pseudonymizer(OTHER).cost_factor)
+
+    def test_a_half_cent_is_rounded_as_a_sql_warehouse_rounds_it(self) -> None:
+        # The answers of round(CAST(v AS DOUBLE), 2) on a SQL warehouse, 2026-12-27.
+        for value, expected in (
+            (1.005, 1.01),
+            (2.675, 2.68),
+            (-2.675, -2.68),
+            (0.285, 0.29),
+            (0.125, 0.13),
+            (0.375, 0.38),
+            # A figure keeps its cents up to a million billion, and no further.
+            (1234567890.005, 1234567890.01),
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(to_the_cent(value), expected)
+        for value in (1e15, 1.5e300, float("inf"), float("-inf")):
+            self.assertEqual(to_the_cent(value), value)
+        self.assertTrue(math.isnan(to_the_cent(float("nan"))))
+        masks = Pseudonymizer(KEY)
+        with patch.object(masks, "_cost_factor", 1.0):
+            self.assertEqual(masks.cost(1.005), 1.01)
+            self.assertEqual(masks.cost(3), 3)
+            self.assertEqual(masks.value(KIND_COST, "1.005"), "1.01")
 
     def test_a_cost_held_as_text_stays_a_figure(self) -> None:
         self.assertRegex(self.masker.value("cost", "1234.50"), r"^\d+\.\d{2}$")

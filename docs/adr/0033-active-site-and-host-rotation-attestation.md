@@ -740,3 +740,16 @@ the four clouds and of VMware are cut at the limit wherever it falls, as
 they always were. The ledgers tell a move by comparing those texts between
 two runs and make the IDs of their rows of them, so they are never cut
 otherwise: a place under another text would be a move no workload made.
+
+## Note, 2026-12-27: which end of a rack relationship is the rack
+
+The words of the relationship types were read from a ServiceNow developer
+instance. The parent of `In Rack::Rack contains` is the item and the child the
+rack, and the source read it as the item containing the rack. It now reads the
+rack as containing the item. The other types on that instance lead from the
+parent, as they were read; `Rack::Racked in` is not on it and is read as its
+words say. In Ardoq the reference the wrong way round stays beside the right
+one until somebody deletes it: no run removes a reference of that type.
+
+A rack that carries an application key of its own now passes it down to what
+is in it, as any container does, where a rack took the key of a server.

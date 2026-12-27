@@ -574,3 +574,29 @@ as where two applications share the key, and one a design declares by a link
 that was not read. The review area `composition` of such an application is `Not
 read`, or answered in part where something else was found, and `not_read` names
 `repository`. No word and no other area of this record changes.
+
+## Note, 2026-12-27: no direction is in doubt as shipped
+
+"A direction a source leaves in doubt" says the doubt over the CMDB's
+`CONTAINS` ends when the connector maps the two rack types apart. It now does
+(ADR 0033, its note of the same day): the words of the types were read from a
+ServiceNow instance, and `In Rack::Rack contains` is read with the rack as the
+source. `doubtedDirections` is therefore empty as shipped. A rack that fails
+has the servers in it `Affected` and no longer `Possibly affected`, and the
+walk goes on from them to what depends on them.
+
+The doubt covered everything the CMDB states as containing, so this changes
+answers with the placement flag off too: `Contains::Contained by`, a
+capability and what is below it, a value stream and its stages, and a cluster
+and its members. None of their directions was open.
+
+A ServiceNow batch staged before this release holds the rack relationship the
+wrong way round. Until the source is read again, the views state that the
+failure of a server reaches its rack as `Affected`, and go on from there.
+
+`Rack::Racked in` was on no instance read. It is taken by the rule its name
+follows, which the ten types that were read all follow, so the rack is the
+source of it too.
+
+The key stays in the rules, for a source whose statement of a type cannot be
+trusted. The text of the column `impact_certainty` names what it holds.

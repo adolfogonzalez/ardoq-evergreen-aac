@@ -2453,9 +2453,9 @@ real-world element ([ADR 0015](adr/0015-canonical-data-model-and-provenance.md),
   recursive query. The Gold task writes it last, as the stage `impact_walk`,
   and stamps it with its run and the time its pass began: where that step failed, also in a pass with nothing new loaded, the views read
   `Not read` and `Walk of an older run` with the run, or `No walk written`,
-  never `Complete`. A `CONTAINS` the CMDB alone states in its typed
-  relationships is `Possibly affected` both ways: the connector writes it for
-  two rack types that read from opposite ends.
+  never `Complete`. A type a source states in a direction that cannot be
+  trusted can be named in `doubtedDirections` of the rules, and is then
+  `Possibly affected` both ways; none is named as shipped.
   `vw_application_impact_current` holds each application once.
   `vw_application_review_coverage_current` gives each application one answer
   for each of ten areas (composition, technology, infrastructure, exposure,

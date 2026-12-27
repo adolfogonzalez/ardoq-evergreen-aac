@@ -245,7 +245,7 @@ class TestContractHarness(ConfigSandbox):
                         "id": "s1",
                         "class": "DefaultSquareBlock",
                         "textAreas": [{"label": "Text", "text": "Orders"}],
-                        "customData": [{"name": "elementId", "value": "orders"}],
+                        "customData": [{"key": "elementId", "value": "orders"}],
                     },
                     {"id": "s2", "class": "DefaultSquareBlock", "customData": []},
                 ],

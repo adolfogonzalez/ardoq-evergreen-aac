@@ -160,6 +160,9 @@ PLACEMENT_RELATIONSHIP_TYPES: Mapping[str, str] = {
     "In Rack::Rack contains": "CONTAINS",
     "Rack::Racked in": "CONTAINS",
 }
+# The types whose parent is the end the canonical type leads to: an item is
+# "In Rack" its child, so it is the rack that contains.
+CHILD_FIRST_RELATIONSHIP_TYPES = frozenset({"In Rack::Rack contains"})
 KEY_VALUE_FIELDS: Tuple[str, ...] = ("sys_id", "configuration_item", "key", "value")
 RELATIONSHIP_FIELDS: Tuple[str, ...] = ("sys_id", "parent", "child", "type")
 # The TBM cost table's columns. A custom table names its own columns u_<name>, so
@@ -592,12 +595,16 @@ def ci_fields(
 def relationship(
     row: Mapping[str, Any], types: Mapping[str, str] = RELATIONSHIP_TYPES
 ) -> Optional[Tuple[str, str, str]]:
-    """(parent sys_id, child sys_id, canonical type) of a CMDB relationship of a type
-    the model reads, or None."""
-    kind = types.get(display_of(row, "type") or "")
+    """(source sys_id, target sys_id, canonical type) of a CMDB relationship of a type
+    the model reads, or None. The source is the parent, but for a type that
+    states the relationship from its other end."""
+    name = display_of(row, "type") or ""
+    kind = types.get(name)
     parent, child = value_of(row, "parent"), value_of(row, "child")
     if kind is None or not parent or not child:
         return None
+    if name in CHILD_FIRST_RELATIONSHIP_TYPES:
+        return child, parent, kind
     return parent, child, kind
 
 

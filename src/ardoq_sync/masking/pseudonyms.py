@@ -66,6 +66,7 @@ pseudonyms for ``name``, ``email``, ``id`` and IPv4 values, and the same text.
 import hashlib
 import hmac
 import re
+from decimal import ROUND_HALF_UP, Decimal
 from typing import (
     AbstractSet,
     Any,
@@ -161,6 +162,10 @@ _IPV6 = re.compile(IPV6_PATTERN)
 _MAC = re.compile(MAC_PATTERN)
 _KEPT_IPV4 = re.compile(KEPT_IPV4_PATTERN)
 _SHOWN_LAST = tuple((kind, re.compile(pattern)) for kind, pattern in SHOWN_LAST_VALUES.items())
+_CENT = Decimal("0.01")
+# A figure this large holds no cent that can be told from its neighbour, and
+# ``Decimal`` would run out of digits to write one.
+_NO_CENTS_FROM = 1e15
 _DELIMITER = re.compile(r"\s*[,;]\s*")
 # A URL as a binding or a link writes it: a scheme, a user and an at sign if
 # any, a host bare or in brackets, a port if any, then a path, a query or a
@@ -365,7 +370,7 @@ class Pseudonymizer:
         small ones that are close may come out equal; any other is rounded to
         the cent."""
         scaled = value * self._cost_factor
-        return int(round(scaled)) if isinstance(value, int) else round(scaled, 2)
+        return int(round(scaled)) if isinstance(value, int) else to_the_cent(scaled)
 
     @property
     def cost_factor(self) -> float:
@@ -745,7 +750,16 @@ class Pseudonymizer:
         figure = ascii_number(value)
         if figure is None:
             return self.name(value)
-        return f"{round(figure * self._cost_factor, 2):.2f}"
+        return f"{to_the_cent(figure * self._cost_factor):.2f}"
+
+
+def to_the_cent(value: float) -> float:
+    """``value`` with two places, a half cent away from zero, as a SQL warehouse
+    rounds a DOUBLE: by the digits it is written with. ``round`` goes by the
+    binary value, which for 1.005 is a little less than a half."""
+    if abs(value) >= _NO_CENTS_FROM:
+        return value
+    return float(Decimal(repr(value)).quantize(_CENT, ROUND_HALF_UP))
 
 
 def split_values(value: str) -> Tuple[str, ...]:

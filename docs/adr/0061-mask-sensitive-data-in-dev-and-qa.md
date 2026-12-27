@@ -1950,3 +1950,8 @@ signing key signed other content.
   (ADR 0070). Earlier evidence is given its masked form up to 2,000
   envelopes and 6 MiB of them a publication, where the consequences above
   say 25.
+- **2026-12-27.** The engine rounds a masked cost that is no whole number as
+  `round` of a SQL warehouse does: by the digits it is written with, a half
+  cent away from zero. It rounded by the binary value, so a figure that ended
+  on half a cent could differ by one cent between Ardoq and a masked view.
+  Checked with 1,809 made-up figures on a warehouse.

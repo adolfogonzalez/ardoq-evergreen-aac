@@ -47,6 +47,10 @@ from ardoq_sync.canonical.orchestrator import (
 )
 from ardoq_sync.canonical.settings import CanonicalSettings
 from ardoq_sync.canonical.statements import quoted
+from ardoq_sync.connectors.servicenow_records import (
+    PLACEMENT_RELATIONSHIP_TYPES,
+    relationship,
+)
 from ardoq_sync.data_flows.rules import STATE_REPORTED
 from ardoq_sync.impact_coverage import rules as impact_rules
 from ardoq_sync.impact_coverage.rules import (
@@ -76,6 +80,7 @@ from ardoq_sync.masking.pseudonyms import (
     KIND_UNCLASSIFIED,
 )
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.servicenow_vocabulary import RELATIONSHIP_TYPES
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
 from ardoq_sync.utils.exceptions import IntegrationError, ValidationError
@@ -84,6 +89,10 @@ AFFECTED, POSSIBLY = sql.AFFECTED, sql.POSSIBLY_AFFECTED
 NOT_REPORTED, NOT_READ, NONE_FOUND = sql.NOT_REPORTED, sql.NOT_READ, sql.NONE_FOUND
 ANSWERED, PARTLY = sql.ANSWERED, sql.PARTLY_ANSWERED
 RULES = impact_rules.load_rules()
+# As a deployment whose CMDB leaves the direction of a type in doubt says it.
+DOUBTING = dataclasses.replace(
+    RULES, doubted=(impact_rules.DoubtedDirection("CONTAINS", ("ServiceNow",)),)
+)
 SOLO, BARE, PLAIN, DUAL = "APM00901", "APM00902", "APM00903", "APM00904"
 GHOST = "APM77777"
 
@@ -1280,8 +1289,7 @@ class TestEachDirectionThroughTheWalk(unittest.TestCase):
         self.assertEqual(sorted(RULES.direction_of), self.types)
 
     def test_a_failure_travels_as_the_type_says_and_no_other_way(self) -> None:
-        # Without the doubt the rules hold over what the CMDB states.
-        found = pairs(rebuilt(self.scenario, dataclasses.replace(RULES, doubted=())))
+        found = pairs(rebuilt(self.scenario, RULES))
         for place, kind in enumerate(self.types):
             with self.subTest(kind=kind):
                 source, target = f"s{place}", f"t{place}"
@@ -1289,20 +1297,15 @@ class TestEachDirectionThroughTheWalk(unittest.TestCase):
                     (found.get((source, target)), found.get((target, source))), EFFECTS[kind]
                 )
 
-    def test_what_the_cmdb_states_as_containing_is_possibly_affected_both_ways(self) -> None:
-        # The CMDB writes one type for relationship types that read from either
-        # end: which of the two contains the other is not known from it.
-        found = pairs(rebuilt(self.scenario, RULES))
+    def test_a_doubted_type_is_possibly_affected_both_ways_and_no_other_is(self) -> None:
+        found = pairs(rebuilt(self.scenario, DOUBTING))
         for place, kind in enumerate(self.types):
             with self.subTest(kind=kind):
                 source, target = f"s{place}", f"t{place}"
                 said = (found.get((source, target)), found.get((target, source)))
-                doubted = kind in {doubt.relationship_type for doubt in RULES.doubted}
-                self.assertEqual(said, (POSSIBLY, POSSIBLY) if doubted else EFFECTS[kind])
-        self.assertEqual(
-            [(doubt.relationship_type, doubt.sources) for doubt in RULES.doubted],
-            [("CONTAINS", ("ServiceNow",))],
-        )
+                self.assertEqual(
+                    said, (POSSIBLY, POSSIBLY) if kind == "CONTAINS" else EFFECTS[kind]
+                )
 
 
 def stated(scenario: ImpactScenario, rows: Sequence[Tuple[str, str, str, str, str]]) -> None:
@@ -1321,22 +1324,53 @@ def stated(scenario: ImpactScenario, rows: Sequence[Tuple[str, str, str, str, st
     scenario.view(VIEW_RELATIONSHIPS_CURRENT)
 
 
+class TestARackThatFails(unittest.TestCase):
+    def test_what_is_in_it_and_what_runs_on_that_are_affected(self) -> None:
+        # As ServiceNow states them: (type, parent, child).
+        for rack in (("In Rack::Rack contains", "web", "rack"), ("Rack::Racked in", "rack", "web")):
+            with self.subTest(rack=rack[0]):
+                listed: Dict[str, List[Tuple[str, str]]] = {"job": [], "rack": [], "web": []}
+                for name, parent, child in (rack, ("Runs on::Runs", "job", "web")):
+                    row = {"type": {"display_value": name}, "parent": parent, "child": child}
+                    read = relationship(row, {**RELATIONSHIP_TYPES, **PLACEMENT_RELATIONSHIP_TYPES})
+                    assert read is not None
+                    source, target, kind = read
+                    listed[source].append((target, kind))
+                scenario = ImpactScenario().load(
+                    {"ServiceNow": [item(name, *relations) for name, relations in listed.items()]}
+                )
+                reached = scenario.reached("rack")
+                self.assertEqual(
+                    {
+                        name: (row["impact_certainty"], row["steps"])
+                        for name, row in reached.items()
+                    },
+                    {"web": (AFFECTED, 1), "job": (AFFECTED, 2)},
+                )
+                # The rack is not known to need what is in it.
+                self.assertEqual(scenario.reached("web")["rack"]["impact_certainty"], POSSIBLY)
+
+
 class TestADirectionASourceLeavesInDoubt(unittest.TestCase):
+    def test_no_direction_is_in_doubt_as_shipped(self) -> None:
+        self.assertEqual(RULES.doubted, ())
+
     def test_a_relationship_another_source_states_too_is_not_in_doubt(self) -> None:
         # The CMDB lists the pair twice, as two of its types that are mapped
         # to one: it is one source still, and no more in doubt for that.
         twice = item("r1", ("r2", "CONTAINS"), ("r2", "CONTAINS"))
         scenario = ImpactScenario().load({"ServiceNow": [twice, item("r2"), item("r3")]})
+        rebuilt(scenario, DOUBTING)
         self.assertEqual(scenario.reached("r1")["r2"]["impact_certainty"], POSSIBLY)
         self.assertEqual(scenario.reached("r2")["r1"]["impact_certainty"], POSSIBLY)
         # The virtual estate states the same containment: its direction is known.
         stated(scenario, [("CONTAINS", "r1", "r2", "'ServiceNow', 'VMware'", "b")])
-        rebuilt(scenario, RULES)
+        rebuilt(scenario, DOUBTING)
         self.assertEqual(scenario.reached("r1")["r2"]["impact_certainty"], AFFECTED)
         self.assertEqual(scenario.reached("r2")["r1"]["impact_certainty"], POSSIBLY)
         # Stated by the CMDB alone, it is in doubt again.
         stated(scenario, [("CONTAINS", "r1", "r2", "'ServiceNow'", "b")])
-        rebuilt(scenario, RULES)
+        rebuilt(scenario, DOUBTING)
         self.assertEqual(scenario.reached("r1")["r2"]["impact_certainty"], POSSIBLY)
         # The doubt is of the pair the typed list states, and of its type.
         stated(
@@ -1346,7 +1380,7 @@ class TestADirectionASourceLeavesInDoubt(unittest.TestCase):
                 ("DEPENDS_ON", "r1", "r2", "'ServiceNow'", "b"),
             ],
         )
-        rebuilt(scenario, RULES)
+        rebuilt(scenario, DOUBTING)
         self.assertEqual(scenario.reached("r1")["r3"]["impact_certainty"], AFFECTED)
         self.assertEqual(scenario.reached("r2")["r1"]["impact_certainty"], AFFECTED)
         self.assertNotIn("r2", scenario.reached("r1"))
@@ -1355,6 +1389,7 @@ class TestADirectionASourceLeavesInDoubt(unittest.TestCase):
         below = snow("c2", "cmdb_ci_service", "c2")
         below.parent_id = "servicenow-c1"
         scenario = ImpactScenario().load({"ServiceNow": [item("c1"), below]})
+        rebuilt(scenario, DOUBTING)
         self.assertEqual(scenario.reached("c1")["c2"]["impact_certainty"], AFFECTED)
         self.assertEqual(scenario.reached("c2")["c1"]["impact_certainty"], POSSIBLY)
 
@@ -1366,6 +1401,7 @@ class TestADirectionASourceLeavesInDoubt(unittest.TestCase):
         below = snow("c2", "cmdb_ci_service", "c2")
         below.parent_id = "servicenow-c1"
         scenario = ImpactScenario().load({"ServiceNow": [item("c1", ("c2", "CONNECTS_TO")), below]})
+        rebuilt(scenario, DOUBTING)
         held = {row["relationship_type"] for row in scenario.view(VIEW_RELATIONSHIPS_CURRENT)}
         self.assertLessEqual({"CONTAINS", "CONNECTS_TO"}, held)
         self.assertEqual(scenario.reached("c1")["c2"]["impact_certainty"], AFFECTED)
@@ -1374,6 +1410,7 @@ class TestADirectionASourceLeavesInDoubt(unittest.TestCase):
         scenario = ImpactScenario().load(
             {"ServiceNow": [item("r1", ("r2", "CONTAINS")), item("r2")]}
         )
+        rebuilt(scenario, DOUBTING)
         self.assertEqual(scenario.reached("r1")["r2"]["impact_certainty"], POSSIBLY)
         # The record that listed it is in the CMDB's batch no more, and its
         # cleansed row, of the batch before, still holds the list. The record
@@ -1381,7 +1418,7 @@ class TestADirectionASourceLeavesInDoubt(unittest.TestCase):
         # states it, so nothing of today leaves it in doubt.
         below = item("r2")
         below.parent_id = "servicenow-r1"
-        scenario.load({"ServiceNow": [below]}, 1)
+        rebuilt(scenario.load({"ServiceNow": [below]}, 1), DOUBTING)
         held = {
             str(row["source_record_id"]): row["_ingest_batch_id"]
             for row in scenario.warehouse.rows(
@@ -1393,8 +1430,6 @@ class TestADirectionASourceLeavesInDoubt(unittest.TestCase):
 
     def test_a_source_is_doubted_only_over_a_typed_list_it_has(self) -> None:
         self.assertEqual(sorted(walk.TYPED_RELATIONSHIP_PATHS), ["Collibra", "ServiceNow"])
-        for doubt in RULES.doubted:
-            self.assertLessEqual(set(doubt.sources), set(walk.TYPED_RELATIONSHIP_PATHS))
         cloud = dataclasses.replace(
             RULES, doubted=(impact_rules.DoubtedDirection("CONTAINS", ("Azure",)),)
         )
@@ -1411,7 +1446,7 @@ class TestADirectionASourceLeavesInDoubt(unittest.TestCase):
         rebuilt(scenario, both)
         self.assertEqual(scenario.reached("r1")["r2"]["impact_certainty"], POSSIBLY)
         # No doubt at all: the type is read as the table says.
-        rebuilt(scenario, dataclasses.replace(RULES, doubted=()))
+        rebuilt(scenario, RULES)
         self.assertEqual(scenario.reached("r1")["r2"]["impact_certainty"], AFFECTED)
 
 
@@ -1930,12 +1965,13 @@ class TestAWalkSaysWhereItStopped(unittest.TestCase):
             for word in (sql.WALK_OLDER, sql.WALK_MISSING, sql.WALK_UNREAD):
                 self.assertIn(word, said)
             self.assertNotIn("the newest run of the canonical model wrote", said)
-        # Where a reader of the view sees it: what the CMDB leaves in doubt.
-        certainty = dict(views.VIEW_SEMANTICS[views.VIEW_IMPACT_CURRENT].columns)[
-            "impact_certainty"
-        ]
-        for words in ("CONTAINS of ServiceNow", "a rack", "Members, Member of", "both ways"):
-            self.assertIn(words, certainty)
+        # Where a reader of the view sees it: a direction a source leaves in doubt.
+        for rules, named in ((RULES, False), (DOUBTING, True)):
+            certainty = dict(views.view_semantics(rules)[views.VIEW_IMPACT_CURRENT].columns)[
+                "impact_certainty"
+            ]
+            for words in ("CONTAINS of ServiceNow", "both ways"):
+                self.assertEqual(words in certainty, named)
 
 
 class TestNothingIsAbsentWhileASourceIsNotRead(unittest.TestCase):
