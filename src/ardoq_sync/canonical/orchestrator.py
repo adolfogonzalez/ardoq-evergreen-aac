@@ -65,9 +65,11 @@ from ardoq_sync.canonical.gold_reconciliation import (
     DerivedViews,
     EvolvedTables,
     GoldReconciler,
+    LateTables,
 )
 from ardoq_sync.canonical.hosting_exposure_views import HostingExposureViews
 from ardoq_sync.canonical.identity_resolution import IdentityResolver
+from ardoq_sync.canonical.impact_coverage_views import ImpactCoverageViews
 from ardoq_sync.canonical.layout import (
     CANONICAL_EXECUTIONS,
     EXECUTION_JOB,
@@ -569,6 +571,10 @@ class DerivedChain:
         for part in self._parts:
             part.evaluate(run_id)
 
+    def late(self) -> Tuple[LateTables, ...]:
+        """The parts that write a table once everything else of Task 5 is done."""
+        return tuple(part for part in self._parts if isinstance(part, LateTables))
+
 
 def canonical_orchestrator(
     settings: CanonicalSettings,
@@ -630,6 +636,7 @@ def canonical_orchestrator(
                 DataFlowViews(catalog, schemas),
                 ApplicationBuildViews(catalog, schemas),
                 HostingExposureViews(catalog, schemas),
+                ImpactCoverageViews(client, catalog, schemas, settings.publishes_to_ardoq),
                 DesignConsistencyViews(catalog, schemas),
                 quality,
             ),

@@ -903,6 +903,7 @@ for it.
 | `DATABRICKS_HOST`, `DATABRICKS_SQL_WAREHOUSE_ID`, `UNITY_CATALOG_CATALOG`, `DBFS_BASE_PATH` | As the named values; the warehouse is the canonical identity's own. Required |
 | `DATABRICKS_CLIENT_ID`, `DATABRICKS_CLIENT_SECRET` | The service principal the job signs in to the warehouse as. Read by the job and not set by the Terraform module, which deploys an Azure workspace; required for a workspace outside Azure (ADR 0035) |
 | `UNITY_CATALOG_SCHEMA` | The sync's schema, which no canonical layer may be |
+| `PUBLISH_TARGET` | Where the deployment publishes, `ardoq` or `none`, as the named value (ADR 0072); the Terraform module sets it from `publish_target`. The job repeats it in `ardoq_publishing` of `vw_application_review_coverage_current` (ADR 0077) and does nothing else by it: it builds no Ardoq client and reads no Ardoq setting. Left out, the column says `Not reported`; any other word stops the job |
 | `CANONICAL_SCHEMA_*`, `CANONICAL_EXECUTION`, `CANONICAL_STALE_DISCOVERY_DAYS`, `CANONICAL_ROTATION_RETENTION_DAYS`, `CANONICAL_ROTATION_SLA_DAYS`, `CANONICAL_ROTATION_TIER1_SLA_DAYS`, `CANONICAL_ROTATION_MIN_SOAK_HOURS`, `DATABRICKS_DLT_PIPELINE_ID` | As the named values above, checked the same way |
 | `CANONICAL_SURVIVORSHIP_REGISTRY`, `CANONICAL_MATCH_REGISTRY` | Overrides as JSON, merged with the defaults as the named values are (sections 3.4 and 3.5) |
 | `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` | The canonical service principal, for the warehouse's Entra ID token; the secret is a reference into its own scope |

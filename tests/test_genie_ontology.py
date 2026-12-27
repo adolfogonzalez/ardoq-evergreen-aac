@@ -95,6 +95,19 @@ from ardoq_sync.canonical.hosting_exposure_views import (
 from ardoq_sync.canonical.hosting_exposure_views import (
     VIEW_SEMANTICS as HOSTING_EXPOSURE_VIEW_SEMANTICS,
 )
+from ardoq_sync.canonical.impact_coverage_views import (
+    IMPACT_COVERAGE_BOARD_VIEWS,
+    IMPACT_COVERAGE_VIEWS,
+    VIEW_IMPACT_CURRENT,
+    VIEW_RECOVERY_OBJECTIVES_CURRENT,
+    VIEW_REVIEW_COVERAGE_CURRENT,
+)
+from ardoq_sync.canonical.impact_coverage_views import (
+    VIEW_COLUMNS as IMPACT_COVERAGE_VIEW_COLUMNS,
+)
+from ardoq_sync.canonical.impact_coverage_views import (
+    VIEW_SEMANTICS as IMPACT_COVERAGE_VIEW_SEMANTICS,
+)
 from ardoq_sync.canonical.layout import CanonicalSchemas
 from ardoq_sync.canonical.site_rotation import VIEW_SEMANTICS as ROTATION_VIEW_SEMANTICS
 from ardoq_sync.canonical.site_rotation_views import VIEW_COMPLIANCE
@@ -204,7 +217,9 @@ CERTIFIED_VIEWS = frozenset(
         "vw_application_hosting_exposure_current",
         "vw_application_flow_coverage_current",
         "vw_application_interfaces_current",
+        "vw_application_recovery_objectives_current",
         "vw_application_repositories_current",
+        "vw_application_review_coverage_current",
         "vw_application_technologies_current",
         "vw_canonical_entity_current",
         "vw_data_quality_dimension_scores",
@@ -217,6 +232,7 @@ CERTIFIED_VIEWS = frozenset(
         "vw_fact_entity_finops_current",
         "vw_fact_entity_relationships_current",
         "vw_hosting_links_current",
+        "vw_impact_current",
         "vw_permitted_access_current",
     }
 )
@@ -507,6 +523,12 @@ class TestGenieSpaces(unittest.TestCase):
             (VIEW_HOSTING_LINKS_CURRENT, "from", "link_from"),
             (VIEW_HOSTING_LINKS_CURRENT, "to", "link_to"),
             (VIEW_APPLICATION_HOSTING_EXPOSURE_CURRENT, "application", "hosting_application"),
+            # And each view of impact and review coverage (ADR 0077).
+            (VIEW_IMPACT_CURRENT, "failed", "impact_failed"),
+            (VIEW_IMPACT_CURRENT, "affected", "impact_affected"),
+            (VIEW_RECOVERY_OBJECTIVES_CURRENT, "application", "recovery_application"),
+            (VIEW_RECOVERY_OBJECTIVES_CURRENT, "element", "recovery_element"),
+            (VIEW_REVIEW_COVERAGE_CURRENT, "application", "review_application"),
         ]
         self.assertEqual(
             sorted(
@@ -578,7 +600,7 @@ class TestGenieSpaces(unittest.TestCase):
             "Which relationships of an application are recorded only as connected?",
         ):
             self.assertIn(question, asked)
-        self.assertEqual(len(asked), 18)
+        self.assertEqual(len(asked), 20)
         grants = build_genie_ontology_spec(CATALOG, SCHEMAS, READ_SCHEMA)["spaces"]["arb"]["grants"]
         self.assertIn(f"{CATALOG}.{SCHEMAS.gold}.{VIEW_RELATIONSHIPS_CURRENT}", grants["select"])
         self.assertEqual(grants["restricted"], [])
@@ -794,6 +816,80 @@ class TestGenieSpaces(unittest.TestCase):
             self.assertIn(f"{CATALOG}.{SCHEMAS.gold}.{name}", grants["select"])
         for name in HOSTING_EXPOSURE_DETAIL_VIEWS:
             self.assertNotIn(f"{CATALOG}.{SCHEMAS.gold}.{name}", grants["select"])
+
+    def test_the_board_reads_impact_and_what_the_data_answers_of_a_review(self) -> None:
+        def held(persona: str) -> List[str]:
+            return [
+                name
+                for name in IMPACT_COVERAGE_VIEWS
+                if any(
+                    table["identifier"].endswith(f".{name}")
+                    for table in space(persona)["data_sources"]["tables"]
+                )
+            ]
+
+        # The board alone, and the three a question is asked of: a space holds
+        # thirty objects and the board's is then full.
+        self.assertEqual(
+            {persona: held(persona) for persona in PERSONAS},
+            {
+                persona: list(IMPACT_COVERAGE_BOARD_VIEWS) if persona == "arb" else []
+                for persona in PERSONAS
+            },
+        )
+        self.assertEqual(
+            IMPACT_COVERAGE_BOARD_VIEWS,
+            (VIEW_IMPACT_CURRENT, VIEW_RECOVERY_OBJECTIVES_CURRENT, VIEW_REVIEW_COVERAGE_CURRENT),
+        )
+        board = space("arb")
+        sources = board["data_sources"]
+        self.assertEqual(len(sources["tables"]) + len(sources["metric_views"]), MAX_SPACE_TABLES)
+        for name in IMPACT_COVERAGE_BOARD_VIEWS:
+            table = next(t for t in sources["tables"] if t["identifier"].endswith(f".{name}"))
+            self.assertEqual(table["description"], [IMPACT_COVERAGE_VIEW_SEMANTICS[name].comment])
+            columns = [config["column_name"] for config in table["column_configs"]]
+            self.assertEqual(columns, sorted(IMPACT_COVERAGE_VIEW_COLUMNS[name]))
+        instruction = board["instructions"]["text_instructions"][0]["content"][0]
+        sentence = (
+            "- Impact and review coverage: Not read and Not reported are never None found; "
+            "Possibly affected is never Affected."
+        )
+        self.assertIn(sentence, instruction)
+        for persona in PERSONAS:
+            if persona != "arb":
+                other = space(persona)["instructions"]["text_instructions"][0]["content"][0]
+                self.assertNotIn(sentence, other)
+        impact = next(
+            t for t in sources["tables"] if t["identifier"].endswith(f".{VIEW_IMPACT_CURRENT}")
+        )
+        certainty = next(
+            config["description"][0]
+            for config in impact["column_configs"]
+            if config["column_name"] == "impact_certainty"
+        )
+        self.assertIn("Possibly affected", certainty)
+        coverage = next(
+            t
+            for t in sources["tables"]
+            if t["identifier"].endswith(f".{VIEW_REVIEW_COVERAGE_CURRENT}")
+        )
+        status = next(
+            config["description"][0]
+            for config in coverage["column_configs"]
+            if config["column_name"] == "coverage_status"
+        )
+        for word in ("Answered", "Partly answered", "None found", "Not reported", "Not read"):
+            self.assertIn(word, status)
+        asked = [q["question"][0] for q in board["config"]["sample_questions"]]
+        for question in (
+            "What is affected if a given application fails, and how sure is each answer?",
+            "Which areas of a review does the data answer for a given application?",
+        ):
+            self.assertIn(question, asked)
+        grants = build_genie_ontology_spec(CATALOG, SCHEMAS, READ_SCHEMA)["spaces"]["arb"]["grants"]
+        for name in IMPACT_COVERAGE_BOARD_VIEWS:
+            self.assertIn(f"{CATALOG}.{SCHEMAS.gold}.{name}", grants["select"])
+        self.assertEqual(grants["restricted"], [])
 
     def test_snippets_qualify_columns_with_tables_in_the_space(self) -> None:
         for persona in PERSONAS:

@@ -1058,6 +1058,17 @@ LITERALS_PASSED_BY: Dict[Literal, Tuple[Optional[int], str]] = {
         "which sources also read one data element is said element by element, and "
         "the loader refuses a source that is not described",
     ),
+    (f"{_PACKAGE}/impact_coverage/rules.json", "/reviewAreas/*/sources"): (
+        None,
+        "which sources can answer one area of a review is said area by area, and "
+        "the views refuse a source the tables do not know",
+    ),
+    (f"{_PACKAGE}/impact_coverage/rules.json", "/taggedSources"): (
+        None,
+        "the sources whose records are running resources that can carry an "
+        "application key, VMware and Kubernetes among them: a judgement of the "
+        "rules, and the views refuse a source the tables do not know",
+    ),
     (f"{_PACKAGE}/architecture/ai_products.py", "AI_PRODUCTS"): (
         1,
         "one row for each resource type that is an AI product, not for each cloud",

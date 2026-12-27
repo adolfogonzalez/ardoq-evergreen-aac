@@ -80,6 +80,15 @@ from ardoq_sync.canonical.hosting_exposure_views import (
 from ardoq_sync.canonical.hosting_exposure_views import (
     VIEW_SEMANTICS as HOSTING_EXPOSURE_VIEW_SEMANTICS,
 )
+from ardoq_sync.canonical.impact_coverage_views import (
+    IMPACT_COVERAGE_BOARD_VIEWS,
+    VIEW_IMPACT_CURRENT,
+    VIEW_RECOVERY_OBJECTIVES_CURRENT,
+    VIEW_REVIEW_COVERAGE_CURRENT,
+)
+from ardoq_sync.canonical.impact_coverage_views import (
+    VIEW_SEMANTICS as IMPACT_COVERAGE_VIEW_SEMANTICS,
+)
 from ardoq_sync.canonical.layout import ACTIVE, CanonicalSchemas
 from ardoq_sync.canonical.site_rotation import VIEW_SEMANTICS as ROTATION_VIEW_SEMANTICS
 from ardoq_sync.canonical.site_rotation_views import (
@@ -304,6 +313,10 @@ class _Objects:
         for name in HOSTING_EXPOSURE_SHARED_VIEWS:
             semantics = HOSTING_EXPOSURE_VIEW_SEMANTICS[name]
             found[name] = (self.gold(name), semantics.comment, semantics.columns)
+        # What a failure reaches and what the data answers of a review (ADR 0077).
+        for name in IMPACT_COVERAGE_BOARD_VIEWS:
+            semantics = IMPACT_COVERAGE_VIEW_SEMANTICS[name]
+            found[name] = (self.gold(name), semantics.comment, semantics.columns)
         for name in ROTATION_VIEWS:
             semantics = ROTATION_VIEW_SEMANTICS[name]
             found[name] = (self.gold(name), semantics.comment, semantics.columns)
@@ -379,6 +392,9 @@ _PERSONA_OBJECTS: Mapping[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
             *APPLICATION_BUILD_SHARED_VIEWS,
             # Where an application runs and whether the internet reaches it (ADR 0076).
             *HOSTING_EXPOSURE_SHARED_VIEWS,
+            # What a failure reaches, the recovery objectives declared and what
+            # the data answers of each area of a review (ADR 0077).
+            *IMPACT_COVERAGE_BOARD_VIEWS,
             VIEW_DRIFT_FINDINGS,
             VIEW_POLICY_VIOLATIONS,
             VIEW_DQ_SCORECARD,
@@ -476,13 +492,13 @@ _PERSONA_TITLES: Mapping[str, Tuple[str, str]] = {
 }
 _PERSONA_FOCUS: Mapping[str, str] = {
     PERSONA_ARB: (
-        "- Conformance questions use mv_pattern_and_resiliency_conformance; drift and policy "
-        "findings use the v_evidence_ views, the newest envelope per category.\n"
+        "- Conformance: mv_pattern_and_resiliency_conformance. Drift and policy findings: "
+        "the v_evidence_ views, the newest envelope per category.\n"
         "- What an application is made of, runs on and depends on is in "
         "vw_fact_entity_relationships_current; name the contributing_sources of each answer. "
         "A relationship_type of CONNECTS, in any letter case, means connected, nature not "
         "recorded: never report it as a data flow, a dependency or a deployment.\n"
-        "- Flows between applications are in vw_application_data_flows_current: give the "
+        "- Flows between applications: vw_application_data_flows_current; give the "
         "comparison and contributing_sources. An observed connection never says what data "
         "moved or which way; suggested_sensitivity is a suggestion. No row is no answer: "
         "read vw_application_flow_coverage_current. RECORDED AND SHARED SERVICE OBSERVED "
@@ -491,10 +507,12 @@ _PERSONA_FOCUS: Mapping[str, str] = {
         "- What an application is built from is in vw_application_technologies_current. "
         "Where a declared and a discovered version differ, report both: neither is taken "
         "for the right one.\n"
-        "- Where an application runs and whether the internet reaches it is in "
+        "- Where an application runs and whether the internet reaches it: "
         "vw_application_hosting_exposure_current. None found says every resource was "
         "assessed and found closed; Not reported and Not read say nothing was assessed: "
-        "never call an application closed on either."
+        "never call an application closed on either.\n"
+        "- Impact and review coverage: Not read and Not reported are never None found; "
+        "Possibly affected is never Affected."
     ),
     PERSONA_PRODUCT_OWNER: (
         "- A product is a software system or ServiceNow Business Application (dog_tag_apm) or "
@@ -517,15 +535,14 @@ _SHARED_RULES = (
     "repeats its survivor. Count an entity once, by its current enterprise ID, and only "
     "active ones unless asked about stale or merged ones.",
     "- UNSPECIFIED criticality and UNCLASSIFIED sensitivity are defaults no source gave; "
-    "_attr_provenance names DEFAULT_POLICY for them. Say so rather than treating them as "
-    "answers.",
-    "- The v_evidence_ views hold one row per finding of each evidence envelope; for the "
-    "current state, read the envelope with the newest created_at.",
+    "_attr_provenance names DEFAULT_POLICY for them. Say so: neither is an answer.",
+    "- The v_evidence_ views hold one row per finding of each evidence envelope; the "
+    "current state is the envelope with the newest created_at.",
     "- Prefer a metric view measure over a hand-written count or rate.",
     "- Cost amounts are in their row's currency_code: sum them per currency, never across "
-    "currencies. Unallocated spend (is_unallocated) is a finding to report, not to drop. "
-    "csdm_class and csdm_domain follow ServiceNow CSDM 5.0; TBM towers and cost pools are "
-    "named as the TBM taxonomy in use names them.",
+    "currencies. Report unallocated spend (is_unallocated); never drop it. "
+    "csdm_class and csdm_domain follow ServiceNow CSDM 5.0; TBM towers and cost pools "
+    "follow the TBM taxonomy in use.",
 )
 _SAMPLE_QUESTIONS: Mapping[str, Tuple[str, ...]] = {
     PERSONA_ARB: (
@@ -549,6 +566,8 @@ _SAMPLE_QUESTIONS: Mapping[str, Tuple[str, ...]] = {
         "vw_application_build_coverage_current say were not read?",
         "Where does a given application run, and is any of it reachable from the internet?",
         "For which applications was the exposure of a resource never read?",
+        "What is affected if a given application fails, and how sure is each answer?",
+        "Which areas of a review does the data answer for a given application?",
     ),
     PERSONA_PRODUCT_OWNER: (
         "Which components of my system are exposed to actively exploited vulnerabilities?",
@@ -677,6 +696,16 @@ _HOSTING_ENDS: Mapping[str, Tuple[Tuple[str, str], ...]] = {
     VIEW_APPLICATION_HOSTING_EXPOSURE_CURRENT: (("application", "hosting_application"),),
 }
 
+# The same for the views of impact and review coverage a board reads (ADR 0077).
+_IMPACT_ENDS: Mapping[str, Tuple[Tuple[str, str], ...]] = {
+    VIEW_IMPACT_CURRENT: (("failed", "impact_failed"), ("affected", "impact_affected")),
+    VIEW_RECOVERY_OBJECTIVES_CURRENT: (
+        ("application", "recovery_application"),
+        ("element", "recovery_element"),
+    ),
+    VIEW_REVIEW_COVERAGE_CURRENT: (("application", "review_application"),),
+}
+
 
 def _joins(objects: "_Objects", included: Sequence[str]) -> List[Dict[str, Any]]:
     entity = objects.gold(VIEW_ENTITY_CURRENT)
@@ -712,7 +741,8 @@ def _joins(objects: "_Objects", included: Sequence[str]) -> List[Dict[str, Any]]
                     ],
                 }
             )
-    for name, ends in {**_DATA_FLOW_ENDS, **_APPLICATION_BUILD_ENDS, **_HOSTING_ENDS}.items():
+    ends_of = {**_DATA_FLOW_ENDS, **_APPLICATION_BUILD_ENDS, **_HOSTING_ENDS, **_IMPACT_ENDS}
+    for name, ends in ends_of.items():
         if name not in included:
             continue
         flows = objects.gold(name)

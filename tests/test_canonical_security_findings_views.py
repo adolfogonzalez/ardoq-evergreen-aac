@@ -26,6 +26,7 @@ from ardoq_sync.canonical.data_quality import (
 )
 from ardoq_sync.canonical.design_consistency_views import DesignConsistencyViews
 from ardoq_sync.canonical.dq_exceptions import VIEW_DQ_EXCEPTIONS
+from ardoq_sync.canonical.finops import FinOpsIngestor
 from ardoq_sync.canonical.genie_metric_views import canonical_metric_views
 from ardoq_sync.canonical.gold_reconciliation import (
     GOLD_VIEWS,
@@ -36,12 +37,13 @@ from ardoq_sync.canonical.gold_reconciliation import (
 from ardoq_sync.canonical.hosting_exposure_views import HostingExposureViews
 from ardoq_sync.canonical.identity_resolution import IdentityResolver
 from ardoq_sync.canonical.identity_tables import CANONICAL_ENTITY_TABLE
+from ardoq_sync.canonical.impact_coverage_views import ImpactCoverageViews
 from ardoq_sync.canonical.layout import EXECUTION_SYNC, CanonicalSchemas
 from ardoq_sync.canonical.messaging_views import MessagingViews
 from ardoq_sync.canonical.name_normalisation import NameNormalisationViews
 from ardoq_sync.canonical.orchestrator import CanonicalPipelineOrchestrator, DerivedChain
 from ardoq_sync.canonical.site_rotation import EvidenceStore, SiteRotationLedger
-from ardoq_sync.canonical.statements import quoted
+from ardoq_sync.canonical.statements import CreatedTables, quoted
 from ardoq_sync.canonical.survivorship import CanonicalSurvivorship
 from ardoq_sync.canonical.tombstone import CanonicalTombstoneSynchronizer
 from ardoq_sync.canonical.vmware_guest_views import VMwareGuestViews
@@ -130,6 +132,10 @@ def gold_tasks(
     stays empty unless
     ``evidence`` and ``signing_key`` are given."""
     ledger = SiteRotationLedger(client, catalog, schemas, evidence, signing_key)
+    # One record of the tables created, shared as the orchestrator shares its
+    # own; and the cost rows read by the clock of the estate like every other
+    # reading, so that two back ends that hold one estate date it alike.
+    created = CreatedTables()
     return CanonicalPipelineOrchestrator(
         client,
         store,
@@ -163,12 +169,15 @@ def gold_tasks(
                 DataFlowViews(catalog, schemas),
                 ApplicationBuildViews(catalog, schemas),
                 HostingExposureViews(catalog, schemas),
+                ImpactCoverageViews(client, catalog, schemas),
                 DesignConsistencyViews(catalog, schemas),
                 GoldDataQuality(client, catalog, schemas, evidence, signing_key, rotation=True),
             ),
             ledger=ledger,
         ),
         execution=EXECUTION_SYNC,
+        finops=FinOpsIngestor(client, store, catalog, schemas, clock=clock, created=created),
+        created=created,
     )
 
 

@@ -331,6 +331,14 @@ locals {
     # links between sources the run stated, with no address, host name,
     # account or identity (ADR 0076).
     "vw_application_hosting_exposure_current", "vw_hosting_links_current",
+    # What the failure of a thing reaches and how sure that is, the recovery
+    # objectives a design declares, the running resources no application is
+    # named on, and of each area of a review whether the data answers it, with
+    # no account, address or host name (ADR 0077).
+    "vw_impact_current", "vw_application_impact_current",
+    "vw_application_recovery_objectives_current",
+    "vw_unattributed_resources_current", "vw_review_sources_current",
+    "vw_application_review_coverage_current", "vw_cross_source_links_current",
   ], local.canonical_rotation_views)
   canonical_exposure_views = [
     "vw_fact_entity_exposures_current", "vw_vr_exposure_current",
@@ -364,6 +372,8 @@ locals {
         "vw_application_interfaces_current", "vw_application_repositories_current",
         "vw_application_build_coverage_current",
         "vw_application_hosting_exposure_current", "vw_hosting_links_current",
+        "vw_impact_current", "vw_application_recovery_objectives_current",
+        "vw_application_review_coverage_current",
         "vw_data_quality_entity_scorecard",
         "vw_data_quality_quarantine_summary", "vw_data_quality_dimension_scores",
         "vw_data_quality_exceptions", "mv_pattern_and_resiliency_conformance",
@@ -539,7 +549,10 @@ locals {
       CANONICAL_ROTATION_TIER1_SLA_DAYS = tostring(var.canonical_rotation_tier1_sla_days)
       CANONICAL_ROTATION_MIN_SOAK_HOURS = tostring(var.canonical_rotation_min_soak_hours)
       DBFS_BASE_PATH                    = local.canonical_stage_base
-      CANONICAL_EVIDENCE_SIGNING_KEY    = "{{secrets/${var.canonical_secret_scope}/${var.canonical_signing_key_key}}}"
+      # Where the deployment publishes (ADR 0072): the job repeats it in the
+      # view of review coverage and does nothing else by it.
+      PUBLISH_TARGET                 = var.publish_target
+      CANONICAL_EVIDENCE_SIGNING_KEY = "{{secrets/${var.canonical_secret_scope}/${var.canonical_signing_key_key}}}"
     },
     local.canonical_pipeline ? { DATABRICKS_DLT_PIPELINE_ID = one(databricks_pipeline.canonical_dlt[*].id) } : {},
     var.canonical_survivorship_registry == "" ? {} : { CANONICAL_SURVIVORSHIP_REGISTRY = var.canonical_survivorship_registry },

@@ -1331,6 +1331,49 @@ WHERE h.exposure_status <> 'None found'
 ORDER BY h.exposed_resources DESC
 ```
 
+What is affected if an application fails, and how far each answer of a
+review can be trusted, is read from seven Gold views (ADR 0077). Read the
+coverage first: it says which of the other answers the data can give.
+
+| Question | View | Read it this way |
+|---|---|---|
+| Which areas does the data answer? | `vw_application_review_coverage_current` | One row for each application and area. `Answered` and `Partly answered` hold a finding; `None found` says every source the rules name for the area was read in the newest run and holds nothing; `Not reported` says a source that holds the application is silent; `Not read` says nobody looked, in the newest run or ever, and `sources_not_read` names who. `answered_by`, `not_reported` and `not_read` say why. It is a status, never a score |
+| What is affected if it fails? | `vw_impact_current` | Filter on `failed_enterprise_entity_id`. `Affected` is what the relationship types along `impact_path` say; `Possibly affected` is a connection of no known direction and is never a finding. Read `walk_status`: only `Complete` is the whole answer. `Stopped at possibly affected things: N` means nothing was followed from N things, so ask of each by itself; a walk that says `Cut off` did not reach everything. The rows are the walk of the newest run of the canonical model, or say `Walk of an older run` with the run they are of: such a row is no answer of today |
+| One line for the board | `vw_application_impact_current` | The counts at one step and beyond, how many are applications, and their criticalities. Nothing past a possibly affected thing is in a count. `None found` is said only where every dependency source the rules name was read in the newest run |
+| What must it recover to? | `vw_application_recovery_objectives_current` | `Required` is what the design asks of the application or a part; `Provided` is what a thing the application runs on says it gives, a part of another application among them, and is no target of the application. `Declared and not read` marks a value that is no whole number of minutes, shown as written. The view does not compare them |
+| What runs with no application named? | `vw_unattributed_resources_current` | Running resources whose entity carries no application key, or a key no application holds (`Key of no known application`). `Linked without a key` has an application by another route |
+| How old is the data? | `vw_review_sources_current` | Each source the rules name, with whether the newest run read it and the age of its last reading in days of UTC. One that never gave a batch says `Not read` with no reading |
+| Which links of the sync are in the data? | `vw_cross_source_links_current` | Eleven kinds of link, `Carried`, `Partly carried` or `Not carried`, with the view that holds each and the gap |
+
+The direction a failure travels along each relationship type is one entry
+of `src/ardoq_sync/impact_coverage/rules.json`: change it there. A type an
+architecture file writes in its own words has no entry and is
+`Possibly affected`. So is a `CONTAINS` that the CMDB alone states in its
+typed relationships, a rack and what is in it or a cluster and its members:
+the connector writes it for types that read from opposite ends
+(`doubtedDirections` of the same file). A source the deployment does not use
+reads `Not read` in every area that names it: take it out of `reviewAreas`
+and `dependencySources` there. Every consumer reads all seven views; the impact rows,
+the recovery objectives and the coverage are in the `arb` Genie space.
+`ardoq_publishing` is the deployment's publishing target (`PUBLISH_TARGET`,
+ADR 0072): `Publishes to Ardoq`, `Publishes to no Ardoq environment`, or
+`Not reported` where the job that builds the views is given none.
+
+```text
+What is affected if a given application fails, and how sure is each answer?
+Which areas of a review does the data answer for a given application?
+```
+
+```sql
+SELECT e.canonical_name, i.impact_certainty, i.steps, i.path_relationships,
+       i.application_criticality, i.owner_email, i.walk_status
+FROM `<catalog>`.`04_gold_architecture`.vw_impact_current i
+JOIN `<catalog>`.`04_gold_architecture`.vw_canonical_entity_current e
+  ON e.enterprise_entity_id = i.affected_enterprise_entity_id
+WHERE i.failed_enterprise_entity_id = '<the application>'
+ORDER BY i.impact_certainty, i.steps
+```
+
 **5. ARB duties and executive deliverables.** Certifies the deployment layer of
 every Track 2 design, owns the drift and resiliency findings of Tier 1 systems,
 and reports rightsizing savings, commitment coverage and environment parity to
@@ -1453,7 +1496,7 @@ Print any of them with
 
 | Space | For | Certified views | Metric views |
 |---|---|---|---|
-| `arb` | Architecture Review Board | `vw_canonical_entity_current`, `vw_fact_entity_relationships_current`, `v_evidence_drift_findings`, `v_evidence_policy_violations`, `vw_data_quality_entity_scorecard`, `vw_data_quality_quarantine_summary`, `vw_data_quality_dimension_scores`, `vw_data_quality_exceptions`, `vw_app_site_rotation_compliance`, `vw_fact_app_site_rotations_current`, `vw_application_data_flows_current`, `vw_application_flow_coverage_current`, `vw_permitted_access_current`, `vw_application_components_current`, `vw_application_technologies_current`, `vw_application_interfaces_current`, `vw_application_repositories_current`, `vw_application_build_coverage_current`, `vw_application_hosting_exposure_current`, `vw_hosting_links_current` | `mv_pattern_and_resiliency_conformance`, `mv_estate_and_provenance_health`, `mv_data_quality_six_dimensions`, `mv_finops_tbm_posture`, `mv_ai_governance_posture`, `mv_it_asset_lifecycle_posture`, `mv_app_site_rotation_posture` |
+| `arb` | Architecture Review Board | `vw_canonical_entity_current`, `vw_fact_entity_relationships_current`, `v_evidence_drift_findings`, `v_evidence_policy_violations`, `vw_data_quality_entity_scorecard`, `vw_data_quality_quarantine_summary`, `vw_data_quality_dimension_scores`, `vw_data_quality_exceptions`, `vw_app_site_rotation_compliance`, `vw_fact_app_site_rotations_current`, `vw_application_data_flows_current`, `vw_application_flow_coverage_current`, `vw_permitted_access_current`, `vw_application_components_current`, `vw_application_technologies_current`, `vw_application_interfaces_current`, `vw_application_repositories_current`, `vw_application_build_coverage_current`, `vw_application_hosting_exposure_current`, `vw_hosting_links_current`, `vw_impact_current`, `vw_application_recovery_objectives_current`, `vw_application_review_coverage_current` | `mv_pattern_and_resiliency_conformance`, `mv_estate_and_provenance_health`, `mv_data_quality_six_dimensions`, `mv_finops_tbm_posture`, `mv_ai_governance_posture`, `mv_it_asset_lifecycle_posture`, `mv_app_site_rotation_posture` |
 | `product_owner` | Product owners | `vw_canonical_entity_current`, `vw_fact_entity_exposures_current`, `vw_fact_entity_relationships_current`, `v_evidence_threat_exposures`, `v_evidence_drift_findings`, `v_evidence_policy_violations`, `vw_data_quality_exceptions`, `vw_fact_entity_finops_current`, `vw_app_site_rotation_compliance`, `vw_fact_app_site_rotations_current` | `mv_enterprise_risk_posture`, `mv_pattern_and_resiliency_conformance`, `mv_finops_tbm_posture`, `mv_ai_governance_posture`, `mv_it_asset_lifecycle_posture`, `mv_vr_exposure_posture`, `mv_app_site_rotation_posture` |
 | `business_owner` | Business owners | `vw_canonical_entity_current`, `v_evidence_policy_violations`, `vw_data_quality_entity_scorecard`, `vw_fact_entity_finops_current`, `vw_app_site_rotation_compliance` | `mv_enterprise_risk_posture`, `mv_estate_and_provenance_health`, `mv_data_quality_six_dimensions`, `mv_finops_tbm_posture`, `mv_ai_governance_posture`, `mv_it_asset_lifecycle_posture`, `mv_app_site_rotation_posture` |
 | `c_suite` | CIO, CTO, CISO, CDO, CFO | `vw_canonical_entity_current`, `v_environments`, `v_sync_run_results`, `v_evidence_drift_findings`, `v_evidence_policy_violations`, `vw_fact_entity_finops_current` | All ten: `mv_enterprise_risk_posture`, `mv_pattern_and_resiliency_conformance`, `mv_estate_and_provenance_health`, `mv_data_quality_six_dimensions`, `mv_finops_tbm_posture`, `mv_ai_governance_posture`, `mv_it_asset_lifecycle_posture`, `mv_vr_exposure_posture`, `mv_app_site_rotation_posture`, `mv_platform_sync_slo` |

@@ -36,6 +36,7 @@ from datetime import datetime, timedelta
 from typing import (
     Any,
     Callable,
+    Collection,
     Dict,
     List,
     Mapping,
@@ -714,6 +715,34 @@ class EvolvedTables(Protocol):
     def evolve(self) -> None: ...
 
 
+@runtime_checkable
+class LateTables(Protocol):
+    """Derived tables Task 5 writes last of all, once the run is logged: a table
+    that is costly to write and that nothing else of the task reads, so its
+    failure stops nothing but itself. ``late_stage`` is the stage the task
+    names when the write fails; ``late_views`` are the views that read the
+    table, which ``write_late`` returns and whose masked rows are then written
+    again, also when the write failed: the run is logged by then, and a view
+    that compares the table with the log answers otherwise than before it.
+    ``write_late`` is handed the time the pass began as the log holds it,
+    which tells two passes as of one batch apart."""
+
+    @property
+    def late_stage(self) -> str: ...
+
+    @property
+    def late_views(self) -> Collection[str]: ...
+
+    def write_late(self, run_id: str, reconciled_at: str) -> Collection[str]: ...
+
+
+@runtime_checkable
+class LateChain(Protocol):
+    """Several sets of derived views, of which some write a table last."""
+
+    def late(self) -> Sequence[LateTables]: ...
+
+
 class Ledger(Protocol):
     """What Task 5 records of a batch once its facts are reconciled (ADR 0033)."""
 
@@ -813,12 +842,22 @@ class GoldReconciler:
                 stage = "data_quality"
                 self._derived.materialise()
                 self._derived.evaluate(run_id)
-            # Last: the masked rows are of the tables as this run leaves them.
+            # The masked rows are of the tables as this run leaves them; those of
+            # a view that reads a table written last are written again with it.
             stage = "masked_rows"
             self._semantics.materialise_masked()
             stage = "log"
             self._execute(LOG_MERGE, {**values, "high_watermark": high})
             result.history_watermark = high
+            # Last of all, each under a stage of its own: a table that fails
+            # here leaves the run logged and every other view as this run made
+            # it, and the task still says that it failed.
+            for late in self._late():
+                stage = late.late_stage
+                try:
+                    late.write_late(run_id, values["reconciled_at"])
+                finally:
+                    self._semantics.materialise_masked(late.late_views)
         except IntegrationError as error:
             self._log.error(
                 "Gold reconciliation for run %s failed at %s: %s",
@@ -836,6 +875,12 @@ class GoldReconciler:
         )
         self._log.info("Gold reconciliation for run %s complete.", run_id)
         return result
+
+    def _late(self) -> Sequence[LateTables]:
+        derived = self._derived
+        if isinstance(derived, LateChain):
+            return derived.late()
+        return (derived,) if isinstance(derived, LateTables) else ()
 
     def _execute(self, statement: str, values: Mapping[str, str]) -> List[List[Any]]:
         return self._client.execute(statement, bind(statement, values))

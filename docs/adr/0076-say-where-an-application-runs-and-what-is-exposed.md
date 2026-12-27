@@ -296,3 +296,16 @@ bytes of a run that keeps none.
   recorded requests for a fact about views. Rejected for a second run.
 - **A flag on the views.** The board's space would name objects that do not
   exist (ADR 0074). Rejected.
+
+## Note, 2026-12-26: the statements of the five views ran on a SQL warehouse
+
+`tests/test_sql_on_both_backends.py` ran whole on a Databricks SQL warehouse
+on 2026-12-26, at commit `ad409cc8`: 177 passed with 111,508 subtests in
+1 hour 59 minutes 31 seconds, on DuckDB and on the warehouse alike. Only
+documents changed after that commit. The views, with the judging of a host
+name and of an account, are therefore verified there, where "Verified, and
+not" above lists them as not verified. That is evidence for the SQL only:
+the address a real Azure or Google Cloud inventory gives, the links of a
+real cluster, the internal host suffixes against a real estate and the
+answers of the Genie space stay unverified. No decision of this record
+changes.

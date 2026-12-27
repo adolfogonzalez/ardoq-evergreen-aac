@@ -18,6 +18,7 @@ from ardoq_sync.canonical.layout import CanonicalSchemas
 from ardoq_sync.config import Config
 from ardoq_sync.engine_settings import EngineSettings, thawed
 from ardoq_sync.masking.views import MASKING_REMOVED_SETTING, ViewMasking, view_masking_from
+from ardoq_sync.publish_target import PUBLISH_TARGET_SETTING, TARGET_NONE, parse_publish_target
 from ardoq_sync.registries import RegistryManager, parse_registry
 from ardoq_sync.registry_validator import MATCH_REGISTRY, SURVIVORSHIP_REGISTRY
 from ardoq_sync.setting_parsers import (
@@ -48,6 +49,20 @@ REQUIRED_SETTINGS = (
     "UNITY_CATALOG_CATALOG",
     "DBFS_BASE_PATH",
 )
+
+
+def stated_publishing(settings: object) -> Optional[bool]:
+    """Whether the deployment publishes to Ardoq, as ``settings`` say it (ADR
+    0072). The sync's settings hold the answer. A job that runs on its own is
+    given the publishing target in its environment, under the name of the
+    sync's named value: None where it is not, since nothing is assumed of a
+    deployment that does not state its target. A value that is neither target
+    raises, as it does for the sync."""
+    if isinstance(settings, EnvironmentSettings):
+        named = (settings.get_secret(PUBLISH_TARGET_SETTING) or "").strip()
+        return parse_publish_target(named) != TARGET_NONE if named else None
+    stated: object = getattr(settings, "publishes_to_ardoq", None)
+    return stated if isinstance(stated, bool) else None
 
 
 @dataclass(frozen=True)
@@ -83,6 +98,10 @@ class CanonicalSettings:
     # (ADR 0035). Kept out of repr with the secret.
     client_id: Optional[str] = None
     client_secret: Optional[str] = field(default=None, repr=False)
+    # Whether the deployment publishes to Ardoq (ADR 0072), where the settings
+    # the tasks were given say so: the coverage views repeat it, and no task
+    # builds an Ardoq client or reads an Ardoq setting by it.
+    publishes_to_ardoq: Optional[bool] = None
 
     @classmethod
     def from_config(
@@ -119,6 +138,7 @@ class CanonicalSettings:
             view_masking=active.read_model_masking,
             client_id=active.databricks_client_id or None,
             client_secret=active.databricks_client_secret or None,
+            publishes_to_ardoq=stated_publishing(active),
         )
 
     @classmethod
@@ -163,6 +183,7 @@ class CanonicalSettings:
             masking_removed=removed == "true",
             client_id=source.get_secret(CLIENT_ID_SETTING) or None,
             client_secret=source.get_secret(CLIENT_SECRET_SETTING) or None,
+            publishes_to_ardoq=stated_publishing(source),
         )
 
     def warehouse_client(self, credential: Optional[Any] = None) -> SqlWarehouseClient:

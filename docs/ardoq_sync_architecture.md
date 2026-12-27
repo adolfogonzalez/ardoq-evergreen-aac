@@ -449,7 +449,23 @@ facts the connectors and the run already stage and call no source. The
 relations, the reasons and the internal host suffixes are the rules of
 `hosting_exposure/rules.json`. The exposure readers alone are granted the
 first, the third and the fourth, which hold accounts, addresses, host names
-and identities. A hardware serial number (`utils/serial_numbers.py`, the
+and identities.
+`canonical/impact_coverage_views.py` holds the seven Gold views of what a
+failure reaches and what the data answers of a review (ADR 0077), built from
+the statements of `canonical/impact_coverage_sql.py`: `vw_impact_current`,
+each thing the failure of a thing reaches, to five steps, by the direction
+each relationship type is given in `impact_coverage/rules.json`, read from
+the Gold table `fact_impact_walk` that Task 5 writes a statement a step from
+`canonical/impact_walk.py`, last of all and stamped with its run, so that a
+walk of an older run reads `Not read` and names that run;
+`vw_application_impact_current`, each application once;
+`vw_application_recovery_objectives_current`;
+`vw_unattributed_resources_current`; `vw_review_sources_current`;
+`vw_application_review_coverage_current`, each application and review area
+with one of five answers; and `vw_cross_source_links_current`. A type of no
+known direction is `Possibly affected`, a walk that stopped short says so, and
+an area a source of which was not read, in the newest run or ever, is
+`Not read`. Every consumer reads them. A hardware serial number (`utils/serial_numbers.py`, the
 same rule in SQL through `identity_keys.py`) is a natural key, so the CMDB's
 record of a server and the Ansible record of the same machine resolve to one
 entity. The five `vr_*` columns are left out of `dim_entity`'s row hash, so a
@@ -549,7 +565,7 @@ graph TD
 
 | Layer, bottom first | What is in it | May import |
 | --- | --- | --- |
-| Leaves | `utils/`, `read_surface.py`, `publish_target.py`, `catalog_identity.py`, `quality_bands.py`, `field_model.py`, `csdm.py`, `data_flows/`, `hosting_exposure/`, `servicenow_vocabulary.py`, `application_build/` (the rules of how an application is built, ADR 0075), and the attribute modules (`identity_attributes.py`, `aws_iam_attributes.py`, `azure_migrate_fields.py`, `entra_attributes.py`, `entrio_attributes.py`, `gcp_identity_attributes.py`, `kubernetes_attributes.py`, `lucid_design_attributes.py`, `oci_identity_attributes.py`, `openshift_attributes.py`, `vmware_property_fields.py`) | Each other only |
+| Leaves | `utils/`, `read_surface.py`, `publish_target.py`, `catalog_identity.py`, `quality_bands.py`, `field_model.py`, `csdm.py`, `data_flows/`, `servicenow_vocabulary.py`, `application_build/` (the rules of how an application is built, ADR 0075), `hosting_exposure/` (the rules the hosting and exposure views are built from), `impact_coverage/` (the rules the impact and review coverage views are built from), and the attribute modules (`identity_attributes.py`, `aws_iam_attributes.py`, `azure_migrate_fields.py`, `entra_attributes.py`, `entrio_attributes.py`, `gcp_identity_attributes.py`, `kubernetes_attributes.py`, `lucid_design_attributes.py`, `oci_identity_attributes.py`, `openshift_attributes.py`, `vmware_property_fields.py`) | Each other only |
 | Models | `models.py` | Leaves |
 | Descriptions | `source_descriptors.py`, `feature_manifest.py`, `default_registries.py`, `doc_tables.py` (which writes the guides' tables from them), `collibra_relation_rules.py` (the rules of one setting and the states its read gives, ADR 0073), and the field catalogues they are built from: `architecture/cloud_network_catalogue.py`, `architecture/network_exposure_catalogue.py`, `architecture/scorecard_fields.py`, `cmdb_first/attributes.py`, `data_architecture/model.py`, `declared_sources/definition.py`, `messaging/model.py`, `security_findings/catalog.py` | Models and leaves |
 | Engine parts | `connectors/`, `store/`, `masking/`, `canonical/`, `architecture/`, `intel/`, `entrio/`, `cmdb_first/`, `declared_sources/`, `messaging/`, `security_findings/`, `data_architecture/`, and `settings_sources.py`, `setting_parsers.py`, `engine_settings.py`, `config.py`, `registries.py`, `registry_validator.py` | Each other and everything below |

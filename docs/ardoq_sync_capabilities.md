@@ -2355,6 +2355,48 @@ real-world element ([ADR 0015](adr/0015-canonical-data-model-and-provenance.md),
   accounts, addresses, host names and identities, to the exposure groups
   only; the summary and the links are in the review board's Genie space.
   Ardoq is sent nothing of it. To be verified on a Databricks SQL warehouse.
+- **What a failure reaches, and how far to trust the answer**
+  (`src/ardoq_sync/canonical/impact_coverage_views.py`, ADR 0077). Seven Gold
+  views with no flag and no call to a source, and one Gold table,
+  `fact_impact_walk`, that the Gold task writes and the first view reads.
+  `vw_impact_current` holds, for a thing that fails, each thing its failure
+  reaches: `Affected` where the relationship types along the path say so,
+  with the steps, the path, and the kind, owner and criticality of what is
+  reached. `src/ardoq_sync/impact_coverage/rules.json` gives every
+  relationship type the code writes a direction, and a test fails when one
+  has none. A type of no known direction, or one an author wrote in their own
+  words, gives `Possibly affected`, which is never `Affected` and from which
+  the walk does not go on. A thing is listed once, so a cycle does not loop.
+  The walk takes five steps and keeps 2,000 things a step, and every row says
+  `Complete`, `Stopped at possibly affected things` with how many,
+  `Cut off at 5 steps` or `Cut off at 2000 things a step`. It is written one
+  statement a step (`src/ardoq_sync/canonical/impact_walk.py`), and is no
+  recursive query. The Gold task writes it last, as the stage `impact_walk`,
+  and stamps it with its run and the time its pass began: where that step failed, also in a pass with nothing new loaded, the views read
+  `Not read` and `Walk of an older run` with the run, or `No walk written`,
+  never `Complete`. A `CONTAINS` the CMDB alone states in its typed
+  relationships is `Possibly affected` both ways: the connector writes it for
+  two rack types that read from opposite ends.
+  `vw_application_impact_current` holds each application once.
+  `vw_application_review_coverage_current` gives each application one answer
+  for each of eight areas (composition, technology, infrastructure, exposure,
+  data flows, ownership, recovery targets, cost): `Answered`,
+  `Partly answered`, `None found`, `Not reported` or `Not read`, with what
+  answered, what was not reported, what was not read and the age of the data.
+  A source the rules name that the newest run did not read, whether it was
+  read before or never, gives `Not read`, so a deployment that reads the CMDB
+  alone never says `None found` of running resources. It is a status and no
+  score. `vw_application_recovery_objectives_current` reads the recovery time
+  and point an architecture file declares, as required of an application or
+  provided by what it runs on, and shows a value that is no whole number of
+  minutes as written; `vw_unattributed_resources_current` lists the running
+  resources with no application key or with a key no application holds;
+  `vw_review_sources_current` lists each source the rules name with whether
+  it was read and how old its data is; and
+  `vw_cross_source_links_current` lists the eleven kinds of link the sync
+  makes between sources with whether the curated data holds each. Every
+  consumer is granted all seven; three are in the review board's Genie space.
+  Ardoq is sent nothing of it. To be verified on a Databricks SQL warehouse.
 
 ## 13. Logging, audit and Cribl
 

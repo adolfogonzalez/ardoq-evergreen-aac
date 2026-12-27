@@ -50,6 +50,11 @@ from ardoq_sync import main as cli
 from ardoq_sync import publish_target
 from ardoq_sync.api.service.data import ServiceData
 from ardoq_sync.api.settings import ApiSettings
+from ardoq_sync.canonical import impact_coverage_sql as impact_sql
+from ardoq_sync.canonical import impact_coverage_views as impact_views
+from ardoq_sync.canonical.application_build_views import (
+    VIEW_APPLICATION_INSTALLED_SOFTWARE_CURRENT,
+)
 from ardoq_sync.canonical.gold_reconciliation import VIEW_ENTITY_CURRENT
 from ardoq_sync.config import Config
 from ardoq_sync.engine_settings import EngineSettings
@@ -90,6 +95,15 @@ EVERY_SOURCE = ["ArchitectureAsCode", "Azure", "Collibra", "GitHub", "Kubernetes
 # What differs between two runs of the same records: the identifiers and the
 # times of the run itself.
 RUN_COLUMNS = frozenset({"run_id", "first_seen_at", "last_seen_batch_id"})
+# When a batch of the run was read: a time of the run itself, as the batch's
+# identifier is. The views of what the data answers of a review name it so.
+READ_AT_COLUMNS = frozenset({"last_read_at", "oldest_read_at"})
+# The one column that says where the deployment publishes. It differs between
+# the two runs because that is what it is for, and is held to its two words in
+# a test of its own rather than passed over.
+PUBLISHING_COLUMN = "ardoq_publishing"
+# A time as a view gives it: a day, a time of day and its fraction.
+READ_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?")
 # A batch is named by the time of its run and eight digits of its own.
 BATCH_ID = re.compile(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}")
 
@@ -101,9 +115,36 @@ def names_a_batch(column: str) -> bool:
 
 
 def names_the_run(column: str) -> bool:
-    """Whether a column says which run a row is of: one of ``RUN_COLUMNS``, or
-    the identifier of a batch."""
-    return column in RUN_COLUMNS or names_a_batch(column)
+    """Whether a column says which run a row is of: one of ``RUN_COLUMNS``,
+    the identifier of a batch, or the time one was read.
+
+    The walk of what a failure reaches is stamped with its run in its tables
+    and in no column of a view: a view names that run only in ``walk_status``,
+    and only of a walk older than the run, so the stamp is compared with
+    everything else and left out by no rule here."""
+    return column in RUN_COLUMNS or column in READ_AT_COLUMNS or names_a_batch(column)
+
+
+def software_on_a_machine(manager: SyncManager) -> None:
+    """Has the CMDB state what is installed on the one server it holds, as its
+    software asset records would: the estate of the review holds none."""
+    connector = connector_named(manager, "ServiceNow")
+    fetch = connector.fetch_data
+
+    def with_an_install(*args: Any, **kwargs: Any) -> List[Dict[str, Any]]:
+        items = [dict(item) for item in fetch(*args, **kwargs)]
+        for item in items:
+            if item.get("name") == "pay-settlement-01":
+                item["technologies"] = [
+                    {
+                        "name": "PostgreSQL",
+                        "cpe": "cpe:2.3:a:postgresql:postgresql:16.2:*:*:*:*:*:*:*",
+                        "version": "16.2",
+                    }
+                ]
+        return items
+
+    setattr(connector, "fetch_data", with_an_install)  # noqa: B010
 
 
 GITHUB_KEY = f"{unpublished_workspace('GITHUB_ARDOQ_WORKSPACE_ID')}|GitHub"
@@ -204,7 +245,11 @@ def apart_from_the_run(run: ReviewRun) -> Dict[str, List[str]]:
     return {
         view: sorted(
             json.dumps(
-                {column: value for column, value in row.items() if not names_the_run(column)},
+                {
+                    column: value
+                    for column, value in row.items()
+                    if not names_the_run(column) and column != PUBLISHING_COLUMN
+                },
                 sort_keys=True,
                 default=str,
             )
@@ -406,6 +451,67 @@ class NothingReachesArdoqTest(unittest.TestCase):
                             self.assertIsInstance(value, str)
                             self.assertIsNotNone(BATCH_ID.fullmatch(str(value)), value)
         self.assertGreater(held, 100)
+
+    def test_a_column_left_out_as_a_time_of_reading_holds_a_time_and_nothing_else(self) -> None:
+        run, _ = the_unpublished_run()
+        published, _ = the_ardoq_run()
+        held = 0
+        for each in (run, published):
+            for view in each.gold_views():
+                for row in each.gold(view):
+                    for column in READ_AT_COLUMNS & set(row):
+                        if row[column] is None:
+                            continue
+                        held += 1
+                        with self.subTest(view=view, column=column):
+                            self.assertIsNotNone(READ_AT.fullmatch(str(row[column])), row[column])
+        self.assertGreater(held, 10)
+
+    def test_the_one_column_that_differs_says_where_each_run_publishes(self) -> None:
+        said: Dict[str, List[str]] = {}
+        for name, (each, _) in (("none", the_unpublished_run()), ("ardoq", the_ardoq_run())):
+            for view in each.gold_views():
+                rows = each.gold(view)
+                if view != impact_views.VIEW_REVIEW_COVERAGE_CURRENT:
+                    # No other view carries the column, so nothing else is
+                    # passed over under its name.
+                    self.assertFalse([row for row in rows if PUBLISHING_COLUMN in row], view)
+                    continue
+                self.assertTrue(rows)
+                said[name] = sorted({str(row[PUBLISHING_COLUMN]) for row in rows})
+        self.assertEqual(
+            said, {"none": [impact_sql.PUBLISHES_NOWHERE], "ardoq": [impact_sql.PUBLISHES]}
+        )
+
+    def test_the_walk_each_run_serves_is_its_own(self) -> None:
+        # The run of a walk is in no column: were a walk of another run
+        # served, walk_status would name that run and the rows would differ.
+        for each, _ in (the_unpublished_run(), the_ardoq_run()):
+            reached_rows = each.gold(impact_views.VIEW_IMPACT_CURRENT)
+            summed = each.gold(impact_views.VIEW_APPLICATION_IMPACT_CURRENT)
+            self.assertTrue(reached_rows)
+            self.assertTrue(summed)
+            for row in (*reached_rows, *summed):
+                status = str(row["walk_status"])
+                self.assertFalse(status.startswith(impact_sql.WALK_OLDER), status)
+                self.assertNotEqual(status, impact_sql.WALK_MISSING)
+                self.assertIsNone(BATCH_ID.search(status), status)
+
+    def test_software_installed_on_a_machine_reads_the_same_with_no_target(self) -> None:
+        # The estate of the review states no installed software, so the view
+        # of it is empty in the two runs above and equal for that reason
+        # alone. Here the CMDB states one install, in both.
+        run, _ = unpublished(software_on_a_machine)
+        published = run_review(before_run=software_on_a_machine)
+        view = VIEW_APPLICATION_INSTALLED_SOFTWARE_CURRENT
+        ours, theirs = apart_from_the_run(run), apart_from_the_run(published)
+        self.assertEqual(len(ours[view]), 1)
+        self.assertIn('"technology": "PostgreSQL"', ours[view][0])
+        self.assertIn('"source_system": "ServiceNow"', ours[view][0])
+        self.assertEqual(list(run.requests), [])
+        for name in ours:
+            with self.subTest(view=name):
+                self.assertEqual(ours[name], theirs[name])
 
     def test_the_review_answers_the_same_and_names_no_stand_in(self) -> None:
         run, _ = the_unpublished_run()

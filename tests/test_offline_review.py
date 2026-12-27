@@ -79,6 +79,11 @@ from ardoq_sync.canonical.hosting_exposure_views import (
     VIEW_HOSTING_LINKS_CURRENT,
     VIEW_INTERNET_EXPOSURE_CURRENT,
 )
+from ardoq_sync.canonical.impact_coverage_views import (
+    IMPACT_COVERAGE_VIEWS,
+    VIEW_IMPACT_CURRENT,
+    VIEW_REVIEW_COVERAGE_CURRENT,
+)
 from ardoq_sync.config import Config
 from ardoq_sync.utils.flag_keys import FF_FEATURE_SERVICENOW_FLOW_RELATIONSHIPS
 
@@ -92,7 +97,6 @@ KNOWN_GAPS = (
     "libraries",
     "cluster-is-the-cloud-resource",
     "internet-exposure",
-    "recovery-objectives",
 )
 
 
@@ -292,7 +296,7 @@ class OfflineReviewTest(unittest.TestCase):
                 "composition": [9, 1, 0],
                 "runtime": [6, 1, 1],
                 "data-flows": [8, 0, 0],
-                "impact": [4, 0, 1],
+                "impact": [8, 0, 0],
             },
         )
 
@@ -343,21 +347,27 @@ class OfflineReviewTest(unittest.TestCase):
 
     def test_a_known_gap_that_closed_fails_until_its_line_is_changed(self) -> None:
         held = views(the_run())
-        held["vw_recovery_objectives"] = [
-            {"enterprise_entity_id": "Payments Platform", "rto_minutes": 30, "rpo_minutes": 5}
+        held["vw_hosting_links_current"] = [
+            *held["vw_hosting_links_current"],
+            {
+                "from_enterprise_entity_id": "aks-payments-prod",
+                "to_enterprise_entity_id": "AKS Payments Production",
+            },
         ]
         expected = load_expected()
         found = problems(evaluate(expected, Curated(held)))
         self.assertEqual(len(found), 1)
         self.assertTrue(
-            found[0].startswith("GAINED recovery-objectives: listed as missing, is now answered.")
+            found[0].startswith(
+                "GAINED cluster-is-the-cloud-resource: listed as missing, is now answered."
+            )
         )
         # The line changed as the message says: the two agree again.
         closed = dataclasses.replace(
             expected,
             facts=tuple(
                 dataclasses.replace(held_fact, today=ANSWERED, gap="")
-                if held_fact.id == "recovery-objectives"
+                if held_fact.id == "cluster-is-the-cloud-resource"
                 else held_fact
                 for held_fact in expected.facts
             ),
@@ -468,10 +478,10 @@ class OfflineReviewTest(unittest.TestCase):
                 "[6 answered, 1 partly, 1 missing]",
                 "3. What sends it data, what does it send out, how, and is any of it sensitive?  "
                 "[8 answered, 0 partly, 0 missing]",
-                "4. What is affected if it goes down?  [4 answered, 0 partly, 1 missing]",
+                "4. What is affected if it goes down?  [8 answered, 0 partly, 0 missing]",
             ],
         )
-        self.assertIn("Known gaps (4): facts the curated data does not answer yet", lines)
+        self.assertIn("Known gaps (3): facts the curated data does not answer yet", lines)
         for identifier in KNOWN_GAPS:
             with self.subTest(gap=identifier):
                 listed = [line for line in lines if line.startswith(f"   {identifier} [")]
@@ -483,7 +493,7 @@ class OfflineReviewTest(unittest.TestCase):
         self.assertEqual(
             lines[-2:],
             [
-                "Total: 27 answered, 2 partly, 2 missing of 31 expected facts.",
+                "Total: 31 answered, 2 partly, 1 missing of 34 expected facts.",
                 "PASSED: every fact has the status the expected file gives it.",
             ],
         )
@@ -626,7 +636,12 @@ class OfflineReviewTest(unittest.TestCase):
             for item in fact.find:
                 with self.subTest(fact=fact.id, find=item):
                     self.assertTrue(asked.find(item).held)
-        cluster = {"row": ["aks-payments-prod", "AKS Payments Production"]}
+        # The link is looked for where the fact names it: the two clusters also
+        # stand on one row of what a failure reaches (ADR 0077), which is no link.
+        cluster: Dict[str, Any] = {
+            "row": ["aks-payments-prod", "AKS Payments Production"],
+            "in": VIEW_HOSTING_LINKS_CURRENT,
+        }
         link = asked.find({**cluster, "row": [*cluster["row"], "CLUSTER_IS_CLOUD_RESOURCE"]})
         self.assertEqual(link.basis, VIEW_HOSTING_LINKS_CURRENT)
         address = {"row": ["pip-payments-gateway", PUBLIC_ADDRESS, "Internet exposed", "Stated"]}
@@ -648,6 +663,30 @@ class OfflineReviewTest(unittest.TestCase):
         for row in kept.gold(VIEW_APPLICATION_HOSTING_EXPOSURE_CURRENT):
             self.assertNotIn(PUBLIC_ADDRESS, json.dumps(row, default=str))
             self.assertNotIn("example.com", json.dumps(row, default=str))
+
+    def test_impact_and_coverage_are_read_from_the_curated_data_and_sent_nowhere(self) -> None:
+        # ADR 0077: what a failure reaches and what the data answers of a review
+        # are views with no flag of their own, built wherever the curated data
+        # is, and nothing Ardoq is sent.
+        run = the_run()
+        self.assertLessEqual(set(IMPACT_COVERAGE_VIEWS), set(run.gold_views()))
+        curated = Curated(views(run))
+        impact = [fact for fact in load_expected().facts if fact.question == "impact"]
+        self.assertEqual(len(impact), 8)
+        for fact in impact:
+            self.assertEqual((fact.today, fact.gap), (ANSWERED, ""), fact.id)
+            for item in fact.find:
+                with self.subTest(fact=fact.id, find=item):
+                    self.assertTrue(curated.find(item).held)
+        # A connection of no direction is never an affected thing.
+        sure = ["Payments Platform", "Payments data", "Affected"]
+        self.assertFalse(curated.find({"row": sure, "in": VIEW_IMPACT_CURRENT}).held)
+        # The run publishes to the stand-in, and hands the views its own target.
+        said = {str(row["ardoq_publishing"]) for row in run.gold(VIEW_REVIEW_COVERAGE_CURRENT)}
+        self.assertEqual(said, {"Publishes to Ardoq"})
+        for _, _, body in run.requests:
+            for word in (b"Possibly affected", b"review_area", b"vw_impact", b"recovery targets"):
+                self.assertNotIn(word, body)
 
     def test_the_recorded_requests_are_a_run_that_pushed_every_source(self) -> None:
         # A run that sent nothing would agree with its record and prove nothing.
@@ -848,7 +887,7 @@ class ExpectedFileTest(unittest.TestCase):
         lines = EXPECTED.read_text("ascii").splitlines()
         facts = [line for line in lines if line.startswith('    {"id": ') and '"fact": ' in line]
         expected = load_expected()
-        self.assertEqual(len(facts), 31)
+        self.assertEqual(len(facts), 34)
         self.assertEqual(
             [json.loads(line.rstrip(","))["id"] for line in facts],
             [held.id for held in expected.facts],
@@ -951,7 +990,7 @@ class OfflineAndInventedTest(unittest.TestCase):
             )
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(done.stdout, offline_review.expected_facts(load_expected()))
-        self.assertIn("   recovery-objectives [missing]: ", done.stdout)
+        self.assertIn("   cluster-is-the-cloud-resource [missing]: ", done.stdout)
         self.assertTrue(
             done.stdout.startswith("1. What is it made of, in which technologies and versions?\n")
         )

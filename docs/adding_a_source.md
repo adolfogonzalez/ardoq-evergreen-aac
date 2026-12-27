@@ -485,6 +485,8 @@ The literals passed by are not lists a new cloud belongs in:
 | `_LABELS` in `src/ardoq_sync/architecture/cloud_network_catalogue.py` and `src/ardoq_sync/architecture/network_exposure_catalogue.py` | The name a report says each cloud by, paired strictly with the roles built from the trait: the module refuses to load with one too few |
 | The other rows of `_ATTRIBUTE_SOURCES` in `src/ardoq_sync/architecture/ardoq_blueprint.py` | Which sources write one field is said field by field |
 | `enrichedBy` in `src/ardoq_sync/cmdb_first/data_elements.json` | Which sources also read one data element is said element by element; the loader refuses a source that is not described |
+| `sources` of each of `reviewAreas` in `src/ardoq_sync/impact_coverage/rules.json` | Which sources can answer one area of a review is said area by area; the views refuse a source the tables do not know (ADR 0077) |
+| `taggedSources` in `src/ardoq_sync/impact_coverage/rules.json` | Whose records are things that run and can carry an application key, VMware and Kubernetes among them, is a judgement of the rules; the views refuse a name the tables do not know (ADR 0077) |
 | `AI_PRODUCTS` in `src/ardoq_sync/architecture/ai_products.py` | One row for each resource type that is an AI product |
 | `_DEAD_LETTER_ROLES` in `src/ardoq_sync/messaging/model.py` | The clouds with a kind that can lack a dead-letter target; `tests/test_messaging.py` holds them to the rules file |
 | `RESILIENCY_SOURCE_FIELDS` and `observe` in `src/ardoq_sync/architecture/resiliency_evidence.py` | The fields two connectors copy and the reader behind `_RESILIENCY_PROVIDERS`, which is held above |

@@ -4,7 +4,7 @@ import re
 import sqlite3
 import unittest
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Sequence, Tuple, cast
+from typing import Any, Collection, Dict, List, Optional, Sequence, Tuple, cast
 from unittest.mock import MagicMock
 
 from _testsupport import as_mock
@@ -587,6 +587,37 @@ class RememberingWarehouse(FakeWarehouse):
         return rows
 
 
+class LateDerived:
+    """Derived views with a table that is written last of all."""
+
+    late_stage = "late_table"
+    late_views = ("vw_reads_the_late_table",)
+
+    def __init__(self, error: Optional[Exception] = None) -> None:
+        self.calls: List[str] = []
+        self.began: List[str] = []
+        self._error = error
+
+    def tables(self) -> Tuple[Any, ...]:
+        return ()
+
+    def views(self) -> Tuple[Any, ...]:
+        return ()
+
+    def materialise(self) -> None:
+        self.calls.append("materialise")
+
+    def evaluate(self, run_id: str) -> None:
+        self.calls.append(f"evaluate {run_id}")
+
+    def write_late(self, run_id: str, reconciled_at: str) -> Tuple[str, ...]:
+        self.calls.append(f"late {run_id}")
+        self.began.append(reconciled_at)
+        if self._error is not None:
+            raise self._error
+        return ("vw_reads_the_late_table",)
+
+
 class TestGoldReconciler(unittest.TestCase):
     def make(self, warehouse: FakeWarehouse, metric_views: bool = False) -> GoldReconciler:
         reconciler = GoldReconciler(
@@ -778,6 +809,72 @@ class TestGoldReconciler(unittest.TestCase):
                 as_mock(reconciler._audit).log.assert_called_once_with(
                     "canonical.gold.failure", run_id=RUN, stage=stage, reason="IntegrationError"
                 )
+
+    def late(self, derived: LateDerived) -> Tuple[GoldReconciler, FakeWarehouse, List[Any]]:
+        warehouse = FakeWarehouse()
+        reconciler = GoldReconciler(
+            cast(SqlWarehouseClient, warehouse), "arch", SCHEMAS, clock=lambda: NOW, derived=derived
+        )
+        reconciler._audit = MagicMock()
+        masked: List[Any] = []
+
+        def written(views: Optional[Collection[str]] = None) -> int:
+            # What was done when the masked rows were written, and of which views.
+            masked.append((views, LOG_MERGE in warehouse.statements(), list(derived.calls)))
+            return 0
+
+        reconciler._semantics.materialise_masked = written  # type: ignore[method-assign]
+        return reconciler, warehouse, masked
+
+    def test_a_table_written_last_is_written_after_the_run_is_logged(self):
+        derived = LateDerived()
+        reconciler, _, masked = self.late(derived)
+        result = reconciler.reconcile(RUN)
+        self.assertTrue(result.ok)
+        self.assertEqual(derived.calls, ["materialise", f"evaluate {RUN}", f"late {RUN}"])
+        # It is handed when the pass began, as the log was.
+        self.assertEqual(derived.began, [NOW.isoformat()])
+        # Every masked view before the log and the late table; then the views
+        # that read the table, again.
+        self.assertEqual(
+            masked,
+            [
+                (None, False, ["materialise", f"evaluate {RUN}"]),
+                (
+                    ("vw_reads_the_late_table",),
+                    True,
+                    ["materialise", f"evaluate {RUN}", f"late {RUN}"],
+                ),
+            ],
+        )
+
+    def test_a_table_written_last_that_fails_stops_nothing_else_and_is_named(self):
+        derived = LateDerived(IntegrationError("The warehouse stopped."))
+        reconciler, warehouse, masked = self.late(derived)
+        result = reconciler.reconcile(RUN)
+        # The run says that it failed, and where: at no stage of another name.
+        self.assertFalse(result.ok)
+        self.assertEqual(result.failed_stage, "late_table")
+        as_mock(reconciler._audit).log.assert_called_once_with(
+            "canonical.gold.failure", run_id=RUN, stage="late_table", reason="IntegrationError"
+        )
+        # Data quality was read, the masked rows of every view were written
+        # and the run was logged, all before the table was tried.
+        self.assertEqual(derived.calls, ["materialise", f"evaluate {RUN}", f"late {RUN}"])
+        # The masked rows of the views that read the table are written again
+        # all the same: the run is logged now, and they are read against it.
+        self.assertEqual(
+            masked,
+            [
+                (None, False, ["materialise", f"evaluate {RUN}"]),
+                (
+                    ("vw_reads_the_late_table",),
+                    True,
+                    ["materialise", f"evaluate {RUN}", f"late {RUN}"],
+                ),
+            ],
+        )
+        self.assertIn(LOG_MERGE, warehouse.statements())
 
     def test_an_invalid_run_id_writes_nothing(self):
         warehouse = FakeWarehouse()

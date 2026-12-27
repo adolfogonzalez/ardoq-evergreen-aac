@@ -158,3 +158,10 @@ current relationships. The product owners' space did.
   missing of 31, with four known gaps. The cluster's cloud resource and the
   public address stay gaps of this run, which reads neither; a second run
   with the two readings on holds both. The recorded requests are unchanged.
+- **2026-12-26.** ADR 0077 reads what a failure reaches and what the data
+  answers of a review into views. The gap of the recovery objectives is closed
+  by it, and three facts are added to the fourth question: what is affected at
+  one and at two steps, what is possibly affected, and which areas are
+  answered. The review answers 31 facts, 2 partly and 1 missing of 34, with
+  three known gaps. The fact of the cluster's cloud resource is looked for in
+  the view it names. The recorded requests are unchanged.

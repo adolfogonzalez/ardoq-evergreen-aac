@@ -40,6 +40,7 @@ from typing import (
     Sequence,
     Set,
     Tuple,
+    cast,
 )
 
 import _build_records as build_records
@@ -184,6 +185,29 @@ def other_cloud(
     ]
     today = FINDINGS_DAY + timedelta(days=step)
     return with_findings(provider, tree, ON, LOG, lambda mapping: [record], today=today)
+
+
+def with_objectives(design: List[object]) -> List[object]:
+    """The design with the recovery objectives its application requires, the
+    one a part of it requires, and what the node says it provides: a time or
+    a point that is no whole number of minutes is no objective, and is shown
+    as it was written."""
+    stated: Dict[str, Dict[str, Any]] = {
+        "aac-pay": {"rtoMinutes": 30, "rpoMinutes": 5, "tier": "1"},
+        "aac-api": {"rtoMinutes": 60},
+        "aac-node": {"rtoMinutes": 15, "rpoMinutes": "soon"},
+        "aac-lone": {"rtoMinutes": "an hour"},
+    }
+    held: List[object] = []
+    for item in design:
+        if isinstance(item, ResourceNode):
+            item.nfr_requirements = dict(stated.get(item.id, {}))
+            held.append(item)
+        else:
+            record: Dict[str, Any] = dict(cast(Dict[str, Any], item))
+            record["nfr_requirements"] = dict(stated.get(str(record.get("id")), {}))
+            held.append(record)
+    return held
 
 
 def patterned() -> List[ResourceNode]:
@@ -510,17 +534,18 @@ def estate(step: int) -> Dict[str, List[object]]:
             )
         ],
         # With two elements of a design and the flow a file declares between
-        # them (ADR 0074), and an application declared from its system down to a
-        # component, with the technologies and interfaces of each element and a
-        # catalogue (ADR 0075), and a part of an application deployed on a node
-        # (ADR 0076).
+        # them, so the declared protocol is published beside a value (ADR 0074),
+        # an application declared from its system down to a component, the
+        # technologies and interfaces of each element and a catalogue (ADR 0075),
+        # and a part of an application deployed on a node (ADR 0076), with the
+        # recovery objectives the application and the node declare (ADR 0077).
         "ArchitectureAsCode": [
             *ai["ArchitectureAsCode"],
             *patterned(),
             *flow_records.designed(),
             *build_records.architecture(),
             *build_records.lab()["ArchitectureAsCode"],
-            *hosting_records.design("Payments"),
+            *with_objectives(hosting_records.design("Payments")),
         ],
         "Collibra": ai["Collibra"],
         # Three machines Azure Migrate discovered, with what is installed on

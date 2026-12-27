@@ -47,6 +47,7 @@ from ardoq_sync.canonical.identity_resolution import (
     EXCLUSIONS_TABLE,
     HISTORY_TABLE,
 )
+from ardoq_sync.canonical.impact_coverage_views import IMPACT_COVERAGE_VIEWS
 from ardoq_sync.canonical.layout import EXECUTION_JOB, CanonicalSchemas
 from ardoq_sync.canonical.messaging_views import MESSAGING_VIEWS
 from ardoq_sync.canonical.name_normalisation import NAME_NORMALISATION_VIEWS, VIEW_PORTFOLIO
@@ -558,6 +559,9 @@ class CanonicalTerraformTest(unittest.TestCase):
         # no address, host name, account or identity (ADR 0076).
         self.assertLessEqual(set(HOSTING_EXPOSURE_SHARED_VIEWS), open_to_consumers)
         self.assertFalse(set(HOSTING_EXPOSURE_DETAIL_VIEWS) & open_to_consumers)
+        # What a failure reaches and what the data answers of a review name no
+        # account, address or host name: every one is for every consumer (ADR 0077).
+        self.assertLessEqual(set(IMPACT_COVERAGE_VIEWS), open_to_consumers)
         self.assertEqual(
             open_to_consumers | restricted,
             set(GOLD_VIEWS)
@@ -571,7 +575,8 @@ class CanonicalTerraformTest(unittest.TestCase):
             | set(DESIGN_CONSISTENCY_VIEWS)
             | set(DATA_FLOW_VIEWS)
             | set(APPLICATION_BUILD_VIEWS)
-            | set(HOSTING_EXPOSURE_VIEWS),
+            | set(HOSTING_EXPOSURE_VIEWS)
+            | set(IMPACT_COVERAGE_VIEWS),
         )
         # The sync reads the portfolio view, and only that one, of the name views.
         self.assertIn(f"{{local.canonical_schemas.gold}}.{VIEW_PORTFOLIO}", databricks)
@@ -930,6 +935,16 @@ class MaskingKeyTerraformTest(unittest.TestCase):
         self.assertIn(
             "for_each   = local.canonical_steward_groups",
             self.resources["databricks_grant.canonical_steward_exclusions"],
+        )
+
+    def test_the_job_is_told_the_publishing_target_and_given_nothing_of_ardoq(self) -> None:
+        given = canonical_job_environment()
+        # The view of review coverage repeats it (ADR 0077); the job holds no
+        # Ardoq address, organisation or token to act on it with.
+        self.assertEqual(given["PUBLISH_TARGET"], "var.publish_target")
+        self.assertEqual(
+            sorted(name for name in given if name.startswith("ARDOQ_")),
+            ["ARDOQ_MASKING_PUBLIC_DOMAINS", "ARDOQ_SYNC_CANONICAL_SETTINGS"],
         )
 
     def test_the_job_is_told_that_masking_was_taken_away_and_never_while_it_masks(self) -> None:

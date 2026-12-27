@@ -139,6 +139,7 @@ ardoq_sync = [
     "data_architecture/*.json",
     "data_flows/*.json",
     "hosting_exposure/*.json",
+    "impact_coverage/*.json",
     "masking/*.json",
     "messaging/*.json",
 ]

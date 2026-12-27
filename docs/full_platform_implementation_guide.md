@@ -1754,6 +1754,20 @@ entity per real-world element
   `vw_permitted_access_current` lists (ADR 0074); an account is read only
   from an ID of its provider's form; and an application is said to run
   nowhere only when every running source in use was read in the newest run.
+- `src/ardoq_sync/canonical/impact_coverage_views.py` builds the seven Gold
+  views of what a failure reaches and what the data answers of a review, from
+  the statements of `src/ardoq_sync/canonical/impact_coverage_sql.py` and the
+  rules `src/ardoq_sync/impact_coverage/rules.py` checks (ADR 0077). The walk
+  is written to the Gold table `fact_impact_walk` by the statements of
+  `src/ardoq_sync/canonical/impact_walk.py`, one for each step to the depth
+  the rules give and three more, and is no recursive query; a relationship
+  type of no known direction gives `Possibly affected`, never `Affected`, and
+  a walk that stopped short says so. The walk is written last, under the
+  stage `impact_walk`, and carries the run it was built from: a walk of an
+  older run is `Not read` and names that run. Each application has one of five answers
+  for each of eight review areas, and a source the rules name that the newest
+  run did not read, whether it was read before or never, gives `Not read`,
+  never `None found`.
 - A task fails before it writes when a table it owns lost its change feed:
 
 ```python

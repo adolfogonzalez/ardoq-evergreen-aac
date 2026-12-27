@@ -187,6 +187,18 @@ ENTITY_ID_COLUMNS: Mapping[str, Tuple[str, ...]] = {
         "resource_enterprise_entity_id",
     ),
     "vw_application_hosting_exposure_current": ("application_enterprise_entity_id",),
+    "vw_impact_current": (
+        "failed_enterprise_entity_id",
+        "affected_enterprise_entity_id",
+        "via_enterprise_entity_id",
+    ),
+    "vw_application_impact_current": ("application_enterprise_entity_id",),
+    "vw_application_recovery_objectives_current": (
+        "application_enterprise_entity_id",
+        "element_enterprise_entity_id",
+    ),
+    "vw_unattributed_resources_current": ("resource_enterprise_entity_id",),
+    "vw_application_review_coverage_current": ("application_enterprise_entity_id",),
 }
 # Names the classification holds for an entity ID that no published view has
 # as a column today: a table's column, and the name the MCP tools answer by.

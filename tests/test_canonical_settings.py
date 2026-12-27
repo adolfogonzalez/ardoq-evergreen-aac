@@ -23,6 +23,7 @@ from ardoq_sync.canonical.settings import (
     reads_environment,
 )
 from ardoq_sync.config import Config
+from ardoq_sync.publish_target import TARGET_NONE
 from ardoq_sync.registries import RegistryManager, parse_registry
 from ardoq_sync.registry_validator import (
     MATCH_REGISTRY,
@@ -238,9 +239,7 @@ class TestFromConfig(ConfigSandbox):
         Config.CANONICAL_SURVIVORSHIP_REGISTRY = RegistryManager.merged_survivorship({})
         Config.DBFS_BASE_PATH = VOLUME
         expected = CanonicalSettings.from_environment(
-            environment(
-                DATABRICKS_DLT_PIPELINE_ID=PIPELINE,
-            )
+            environment(DATABRICKS_DLT_PIPELINE_ID=PIPELINE, PUBLISH_TARGET="ardoq")
         )
         # But for what only a job on its own holds: it checks its masking
         # against the sync's, which the sync has no need to (ADR 0061).
@@ -248,6 +247,33 @@ class TestFromConfig(ConfigSandbox):
         self.assertEqual(expected.read_schema, "ardoq_sync")
         expected = dataclasses.replace(expected, standalone=False, read_schema=None)
         self.assertEqual(CanonicalSettings.from_config(), expected)
+
+    def test_a_job_on_its_own_says_where_the_deployment_publishes_only_when_told(self) -> None:
+        # Not stated: nothing is assumed of the deployment.
+        self.assertIsNone(CanonicalSettings.from_environment(environment()).publishes_to_ardoq)
+        self.assertIsNone(
+            CanonicalSettings.from_environment(environment(PUBLISH_TARGET=" ")).publishes_to_ardoq
+        )
+        for stated, publishes in (("ardoq", True), ("none", False), (" None ", False)):
+            with self.subTest(stated=stated):
+                settings = CanonicalSettings.from_environment(environment(PUBLISH_TARGET=stated))
+                self.assertIs(settings.publishes_to_ardoq, publishes)
+        # A word that is neither target is never read as one of them.
+        with self.assertRaises(ConfigurationError):
+            CanonicalSettings.from_environment(environment(PUBLISH_TARGET="nowhere"))
+
+    def test_the_sync_s_own_target_reaches_the_tasks_it_runs(self) -> None:
+        Config.DATABRICKS_HOST = HOST
+        Config.DATABRICKS_SQL_WAREHOUSE_ID = "abcdef0123456789"
+        Config.UNITY_CATALOG_CATALOG = "arch"
+        Config.DBFS_BASE_PATH = VOLUME
+        settings = CanonicalSettings.from_config()
+        assert settings is not None
+        self.assertIs(settings.publishes_to_ardoq, True)
+        nowhere = dataclasses.replace(Config.current(), publish_target=TARGET_NONE)
+        settings = CanonicalSettings.from_config(nowhere)
+        assert settings is not None
+        self.assertIs(settings.publishes_to_ardoq, False)
 
     def test_a_job_is_told_that_masking_was_taken_away_or_masks_never_both(self) -> None:
         self.assertFalse(CanonicalSettings.from_environment(environment()).masking_removed)

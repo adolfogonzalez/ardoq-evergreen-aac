@@ -17,6 +17,7 @@ import logging
 import re
 import unittest
 from dataclasses import replace
+from datetime import timedelta
 from typing import (
     Any,
     Callable,
@@ -70,6 +71,7 @@ from _sqlpublished import (
     MASKING_KEY,
     REQUESTS,
     ROTATING_APPLICATION,
+    RUN_DAYS,
     SCORED_APPLICATION,
     SETTLED_APPLICATION,
     SITES,
@@ -81,6 +83,7 @@ from _sqlpublished import (
 )
 from starlette.datastructures import QueryParams
 from test_api_unity_catalog_data import CATALOG_SPEC, CODEC, QUERIES
+from test_canonical_resolution_scenarios import START
 from test_placement_name_cuts import LINE_ENDS, LONGER, WITHIN
 from test_sql_databricks_dialect import module_statements, problems
 
@@ -110,6 +113,7 @@ from ardoq_sync.canonical import (
 from ardoq_sync.canonical import cloud_network_views as network_views
 from ardoq_sync.canonical import hosting_exposure_sql as hosting_sql
 from ardoq_sync.canonical import hosting_exposure_views as hosting_views
+from ardoq_sync.canonical import impact_coverage_views as impact_views
 from ardoq_sync.canonical import name_normalisation as name_views
 from ardoq_sync.canonical import security_findings_views as findings_views
 from ardoq_sync.canonical.ai_governance import VIEW_AI_GOVERNANCE_CURRENT
@@ -133,6 +137,7 @@ from ardoq_sync.canonical.gold_reconciliation import (
 )
 from ardoq_sync.canonical.hosting_exposure_views import HOSTING_EXPOSURE_VIEWS
 from ardoq_sync.canonical.identity_tables import CANONICAL_ENTITY_TABLE, HISTORY_TABLE
+from ardoq_sync.canonical.impact_coverage_views import IMPACT_COVERAGE_VIEWS
 from ardoq_sync.canonical.messaging_views import MESSAGING_VIEWS
 from ardoq_sync.canonical.site_rotation_views import (
     MAX_TEXT_LENGTH,
@@ -191,6 +196,7 @@ JOB_VIEWS: Tuple[str, ...] = (
     *DATA_FLOW_VIEWS,
     *APPLICATION_BUILD_VIEWS,
     *HOSTING_EXPOSURE_VIEWS,
+    *IMPACT_COVERAGE_VIEWS,
     *DATA_QUALITY_VIEWS,
 )
 READ_MODEL_VIEWS: Tuple[str, ...] = (
@@ -2160,6 +2166,528 @@ class GoldViewCases(PublishedCases):
             {("None found", "Not read", "Not reported")},
         )
 
+    def test_impact_and_review_coverage_say_what_is_known_and_what_is_not(self) -> None:
+        """What the failure of an application or of a cluster reaches and how
+        sure that is, the recovery objectives a design declares, and of each
+        area of a review one of five answers, over the same statements on
+        either back end."""
+        names = {
+            str(row["enterprise_entity_id"]): str(row["canonical_name"])
+            for row in self.gold(VIEW_ENTITY_CURRENT, ("canonical_name", "enterprise_entity_id"))
+            if row["canonical_name"] is not None
+        }
+        entities = {
+            str(row["canonical_name"]): str(row["enterprise_entity_id"])
+            for row in self.gold(
+                VIEW_ENTITY_CURRENT,
+                ("canonical_name", "enterprise_entity_id"),
+                "canonical_name IN ('Payments', 'Orders', 'Ledger') "
+                "AND csdm_class = 'Business Application'",
+            )
+        }
+        payments, orders, ledger = (entities[name] for name in ("Payments", "Orders", "Ledger"))
+
+        impact = self.gold(
+            impact_views.VIEW_IMPACT_CURRENT,
+            impact_views.IMPACT_COLUMNS,
+            "failed_enterprise_entity_id IN (:payments, :orders, :ledger)",
+            payments=payments,
+            orders=orders,
+            ledger=ledger,
+        )
+        self.assertEqual(
+            sorted(
+                (
+                    names[str(row["failed_enterprise_entity_id"])],
+                    names[str(row["affected_enterprise_entity_id"])],
+                    str(row["impact_certainty"]),
+                    int(float(str(row["steps"]))),
+                    str(row["path_relationships"]),
+                    str(row["basis"]),
+                )
+                for row in impact
+            ),
+            [
+                # Ledger needs nothing of the others; Payments needs Ledger.
+                (
+                    "Ledger",
+                    "Orders",
+                    "Possibly affected",
+                    2,
+                    "DEPENDS_ON > RECEIVES_DATA_FROM",
+                    "declared",
+                ),
+                ("Ledger", "Payments", "Affected", 1, "DEPENDS_ON", "declared"),
+                ("Ledger", "Payments API", "Affected", 2, "DEPENDS_ON > CONTAINS", "declared"),
+                # Payments takes data from Orders: it is affected when Orders
+                # fails, and Orders only possibly when Payments does.
+                ("Orders", "Payments", "Affected", 1, "RECEIVES_DATA_FROM", "declared"),
+                (
+                    "Orders",
+                    "Payments API",
+                    "Affected",
+                    2,
+                    "RECEIVES_DATA_FROM > CONTAINS",
+                    "declared",
+                ),
+                ("Payments", "Orders", "Possibly affected", 1, "RECEIVES_DATA_FROM", "declared"),
+                ("Payments", "Payments API", "Affected", 1, "CONTAINS", "declared"),
+            ],
+        )
+        # Only the walk of Orders followed everything to its end: the other
+        # two met Orders, possibly affected, and followed nothing from it.
+        self.assertEqual(
+            {
+                (names[str(row["failed_enterprise_entity_id"])], str(row["walk_status"]))
+                for row in impact
+            },
+            {
+                ("Ledger", "Stopped at possibly affected things: 1"),
+                ("Orders", "Complete"),
+                ("Payments", "Stopped at possibly affected things: 1"),
+            },
+        )
+        self.assertEqual({row["last_seen_batch_id"] for row in impact}, {NEWEST})
+        reached = next(
+            row
+            for row in impact
+            if row["failed_enterprise_entity_id"] == ledger
+            and row["affected_enterprise_entity_id"] == payments
+        )
+        self.assertEqual(
+            (
+                reached["csdm_class"],
+                reached["owner_email"],
+                reached["application_criticality"],
+                reached["via_enterprise_entity_id"],
+                reached["impact_path"],
+                reached["relationship_type"],
+                json.loads(str(reached["contributing_sources"])),
+            ),
+            (
+                "Business Application",
+                "owner@example.com",
+                "TIER_1",
+                ledger,
+                f"{ledger} > {payments}",
+                "DEPENDS_ON",
+                ["ServiceNow"],
+            ),
+        )
+        # A cluster two sources hold: its failure reaches, through the link
+        # the run stated between them, the workloads and the application.
+        clusters = [
+            str(row["to_enterprise_entity_id"])
+            for row in self.gold(
+                hosting_views.VIEW_HOSTING_LINKS_CURRENT,
+                ("to_enterprise_entity_id",),
+                "link_type = 'CLUSTER_IS_CLOUD_RESOURCE' AND to_enterprise_entity_id IS NOT NULL",
+            )
+        ]
+        self.assertEqual(len(clusters), 1)
+        through = self.gold(
+            impact_views.VIEW_IMPACT_CURRENT,
+            ("impact_certainty", "steps", "path_relationships", "basis"),
+            "failed_enterprise_entity_id = :cluster AND affected_enterprise_entity_id = :payments",
+            cluster=clusters[0],
+            payments=payments,
+        )
+        self.assertEqual(
+            [
+                (
+                    row["impact_certainty"],
+                    int(float(str(row["steps"]))),
+                    row["path_relationships"],
+                    row["basis"],
+                )
+                for row in through
+            ],
+            [
+                (
+                    "Affected",
+                    4,
+                    "CLUSTER_IS_CLOUD_RESOURCE > CONTAINS > CONTAINS > SUPPORTED_BY",
+                    "observed",
+                )
+            ],
+        )
+        pairs = self.gold(
+            impact_views.VIEW_IMPACT_CURRENT,
+            ("failed_enterprise_entity_id", "affected_enterprise_entity_id", "impact_certainty"),
+        )
+        self.assertEqual(
+            len(pairs),
+            len(
+                {
+                    (row["failed_enterprise_entity_id"], row["affected_enterprise_entity_id"])
+                    for row in pairs
+                }
+            ),
+        )
+        self.assertEqual(
+            {row["impact_certainty"] for row in pairs}, {"Affected", "Possibly affected"}
+        )
+        self.assertFalse(
+            [
+                row
+                for row in pairs
+                if row["failed_enterprise_entity_id"] == row["affected_enterprise_entity_id"]
+            ]
+        )
+
+        summed = {
+            names[str(row["application_enterprise_entity_id"])]: row
+            for row in self.gold(
+                impact_views.VIEW_APPLICATION_IMPACT_CURRENT,
+                impact_views.APPLICATION_IMPACT_COLUMNS,
+                "application_enterprise_entity_id IN (:payments, :orders, :ledger)",
+                payments=payments,
+                orders=orders,
+                ledger=ledger,
+            )
+        }
+        counted = {
+            name: tuple(
+                int(float(str(row[column])))
+                for column in (
+                    "directly_affected",
+                    "indirectly_affected",
+                    "possibly_affected",
+                    "applications_affected",
+                    "applications_possibly_affected",
+                )
+            )
+            for name, row in summed.items()
+        }
+        self.assertEqual(
+            counted,
+            {"Ledger": (1, 1, 1, 1, 1), "Orders": (1, 1, 0, 1, 0), "Payments": (1, 0, 1, 0, 1)},
+        )
+        self.assertEqual({row["impact_status"] for row in summed.values()}, {"Found"})
+        # The ratings of the applications that are affected for sure.
+        self.assertEqual(json.loads(str(summed["Ledger"]["criticalities_affected"])), ["TIER_1"])
+        self.assertEqual(json.loads(str(summed["Payments"]["criticalities_affected"])), [])
+        self.assertEqual(
+            json.loads(str(summed["Ledger"]["sources_read"])),
+            ["ArchitectureAsCode", "Collibra", "ServiceNow", "VMware"],
+        )
+        # The rules name the lakehouse as a source of dependencies, and the
+        # estate never read it: it is named, and taken for nothing.
+        self.assertEqual(json.loads(str(summed["Ledger"]["sources_not_read"])), ["Databricks"])
+        self.assertEqual(summed["Ledger"]["application_key"], hosting_records.LEDGER)
+        nothing = self.gold(
+            impact_views.VIEW_APPLICATION_IMPACT_CURRENT,
+            ("impact_status", "walk_status", "basis", "last_seen_batch_id"),
+            "directly_affected = 0 AND possibly_affected = 0",
+        )
+        self.assertTrue(nothing)
+        self.assertEqual(
+            {tuple(row.values()) for row in nothing},
+            # Nothing is said to be absent while a source that could state a
+            # dependency was never read; nor is such a walk called complete.
+            # The walk is of this run, or the status would name an older one.
+            {("Not read", "Walked without a source of dependencies", "Not reported", None)},
+        )
+
+        # Every reading an area rests on is dated by the clock of the run that
+        # made it, the cost rows among them: one dated by the clock of the
+        # machine is another on each back end that holds this estate.
+        read = self.gold(
+            impact_views.VIEW_REVIEW_COVERAGE_CURRENT, ("review_area", "oldest_read_at")
+        )
+        days = {(START + timedelta(days=day)).date().isoformat() for day in RUN_DAYS}
+        self.assertEqual(
+            {str(row["review_area"]) for row in read if str(row["oldest_read_at"])[:10] in days},
+            {
+                "composition",
+                "technology",
+                "infrastructure",
+                "exposure",
+                "data flows",
+                "ownership",
+                "recovery targets",
+                "cost",
+            },
+        )
+
+        objectives = self.gold(
+            impact_views.VIEW_RECOVERY_OBJECTIVES_CURRENT,
+            impact_views.RECOVERY_OBJECTIVES_COLUMNS,
+        )
+
+        def minutes(value: object) -> Optional[int]:
+            return None if value is None else int(float(str(value)))
+
+        self.assertEqual(
+            sorted(
+                (
+                    names[str(row["element_enterprise_entity_id"])],
+                    names.get(str(row["application_enterprise_entity_id"])),
+                    str(row["declared_on"]),
+                    str(row["recovery_statement"]),
+                    minutes(row["recovery_time_minutes"]),
+                    minutes(row["recovery_point_minutes"]),
+                    minutes(row["service_tier"]),
+                    str(row["objective_reading"]),
+                    row["recovery_time_declared"],
+                    row["recovery_point_declared"],
+                )
+                for row in objectives
+            ),
+            [
+                # A part of no application, and a time that is no number of
+                # minutes: shown as written, and no objective.
+                (
+                    "Lone Worker",
+                    None,
+                    "None",
+                    "Required",
+                    None,
+                    None,
+                    None,
+                    "Declared and not read",
+                    "an hour",
+                    None,
+                ),
+                ("Payments", "Payments", "Application", "Required", 30, 5, 1, "Read", None, None),
+                (
+                    "Payments API",
+                    "Payments",
+                    "Part",
+                    "Required",
+                    60,
+                    None,
+                    None,
+                    "Read",
+                    None,
+                    None,
+                ),
+                # What the node gives, and a point that is no number is none.
+                (
+                    "Payments Cluster",
+                    "Payments",
+                    "What the application runs on",
+                    "Provided",
+                    15,
+                    None,
+                    None,
+                    "Declared and not read",
+                    None,
+                    "soon",
+                ),
+            ],
+        )
+        self.assertEqual(
+            {(row["basis"], row["source_system"], row["batch_id"]) for row in objectives},
+            {("declared", "ArchitectureAsCode", NEWEST)},
+        )
+
+        coverage = {
+            (names[str(row["application_enterprise_entity_id"])], str(row["review_area"])): row
+            for row in self.gold(
+                impact_views.VIEW_REVIEW_COVERAGE_CURRENT,
+                impact_views.REVIEW_COVERAGE_COLUMNS,
+                "application_enterprise_entity_id IN (:payments, :orders, :ledger)",
+                payments=payments,
+                orders=orders,
+                ledger=ledger,
+            )
+        }
+        self.assertEqual(len(coverage), 24)
+        self.assertEqual(
+            {key: row["coverage_status"] for key, row in coverage.items()},
+            {
+                ("Payments", "composition"): "Partly answered",
+                ("Payments", "technology"): "Partly answered",
+                ("Payments", "infrastructure"): "Answered",
+                ("Payments", "exposure"): "Partly answered",
+                # Flows are recorded; two hosts of it are in no source that observes.
+                ("Payments", "data flows"): "Partly answered",
+                ("Payments", "ownership"): "Answered",
+                ("Payments", "recovery targets"): "Answered",
+                ("Payments", "cost"): "None found",
+                # No design holds Orders or Ledger, and the designs were read.
+                ("Orders", "composition"): "None found",
+                ("Orders", "technology"): "Not reported",
+                ("Orders", "infrastructure"): "Answered",
+                # Nothing assessed two of its resources and one was not said of.
+                ("Orders", "exposure"): "Not read",
+                ("Orders", "data flows"): "Partly answered",
+                ("Orders", "ownership"): "Answered",
+                ("Orders", "recovery targets"): "None found",
+                ("Orders", "cost"): "None found",
+                ("Ledger", "composition"): "None found",
+                ("Ledger", "technology"): "Not reported",
+                ("Ledger", "infrastructure"): "Answered",
+                ("Ledger", "exposure"): "Answered",
+                # No source that observes connections saw its machines.
+                ("Ledger", "data flows"): "Not read",
+                ("Ledger", "ownership"): "Answered",
+                ("Ledger", "recovery targets"): "None found",
+                ("Ledger", "cost"): "None found",
+            },
+        )
+
+        def listed(key: Tuple[str, str], column: str) -> List[str]:
+            held: List[str] = json.loads(str(coverage[key][column]))
+            return held
+
+        self.assertEqual(listed(("Payments", "composition"), "answered_by"), ["components"])
+        self.assertEqual(listed(("Payments", "composition"), "not_reported"), ["interfaces"])
+        self.assertEqual(
+            listed(("Payments", "recovery targets"), "answered_by"),
+            ["recovery point objective", "recovery time objective"],
+        )
+        self.assertEqual(listed(("Payments", "exposure"), "not_read"), ["resources not assessed"])
+        self.assertEqual(
+            (
+                listed(("Orders", "exposure"), "not_reported"),
+                listed(("Orders", "exposure"), "not_read"),
+            ),
+            (["resources the source did not say of"], ["resources not assessed"]),
+        )
+        self.assertEqual(
+            listed(("Ledger", "data flows"), "not_read"), ["Databricks", "observed connections"]
+        )
+        self.assertEqual(listed(("Ledger", "data flows"), "sources_not_read"), ["Databricks"])
+        self.assertEqual(
+            (
+                listed(("Payments", "data flows"), "answered_by"),
+                listed(("Payments", "data flows"), "not_reported"),
+            ),
+            (["recorded flows"], ["observed connections"]),
+        )
+        self.assertEqual(
+            listed(("Ledger", "infrastructure"), "sources_read"),
+            ["AWS", "Azure", "GCP", "Kubernetes", "OCI", "VMware"],
+        )
+        self.assertEqual(listed(("Ledger", "cost"), "sources_read"), ["ServiceNow"])
+        self.assertEqual(listed(("Ledger", "cost"), "not_read"), [])
+        every = self.gold(
+            impact_views.VIEW_REVIEW_COVERAGE_CURRENT,
+            ("coverage_status", "ardoq_publishing", "sources_not_read", "data_age_days"),
+        )
+        self.assertLessEqual(
+            {row["coverage_status"] for row in every},
+            {"Answered", "Partly answered", "None found", "Not reported", "Not read"},
+        )
+        # The job that built the views was not told where it publishes.
+        self.assertEqual({row["ardoq_publishing"] for row in every}, {"Not reported"})
+        # One source the rules name was never read, and every area that names it says so.
+        self.assertEqual({str(row["sources_not_read"]) for row in every}, {"[]", '["Databricks"]'})
+        for row in every:
+            if row["coverage_status"] in ("Answered", "None found"):
+                self.assertEqual(str(row["sources_not_read"]), "[]")
+        self.assertTrue(all(int(float(str(row["data_age_days"]))) >= 0 for row in every))
+
+        sources = {
+            str(row["source_system"]): row
+            for row in self.gold(
+                impact_views.VIEW_REVIEW_SOURCES_CURRENT, impact_views.REVIEW_SOURCES_COLUMNS
+            )
+        }
+        self.assertEqual(len(sources), 14)
+        # A source the rules name that never gave a batch has a row that says so.
+        never = sources.pop("Databricks")
+        self.assertEqual(
+            (
+                never["read_status"],
+                never["last_read_batch_id"],
+                never["last_read_at"],
+                never["data_age_days"],
+                never["records_read"],
+            ),
+            ("Not read", None, None, None, None),
+        )
+        self.assertEqual({row["read_status"] for row in sources.values()}, {"Read"})
+        self.assertEqual({row["last_read_batch_id"] for row in sources.values()}, {NEWEST})
+        self.assertEqual(
+            {
+                name: (
+                    minutes(row["records_read"]),
+                    minutes(row["running_resources"]),
+                    minutes(row["resources_without_application_key"]),
+                )
+                for name, row in sources.items()
+                if name in ("GCP", "OCI", "Collibra", "GitHub")
+            },
+            {
+                "GCP": (3, 2, 0),
+                "OCI": (3, 2, 0),
+                # A source that holds no running resource counts none.
+                "Collibra": (2, None, None),
+                "GitHub": (5, None, None),
+            },
+        )
+        unattributed = self.gold(
+            impact_views.VIEW_UNATTRIBUTED_RESOURCES_CURRENT,
+            impact_views.UNATTRIBUTED_RESOURCES_COLUMNS,
+        )
+        # A resource with the key of no application the model holds is listed
+        # with that word, and is not one without a key.
+        strangers = [
+            row for row in unattributed if row["application_link"] == "Key of no known application"
+        ]
+        self.assertTrue(strangers)
+        by_source: Dict[str, int] = {}
+        for row in unattributed:
+            if row["application_link"] != "Key of no known application":
+                source = str(row["source_system"])
+                by_source[source] = by_source.get(source, 0) + 1
+        self.assertEqual(
+            by_source,
+            {
+                name: minutes(row["resources_without_application_key"])
+                for name, row in sources.items()
+                if minutes(row["resources_without_application_key"])
+            },
+        )
+        self.assertEqual({row["basis"] for row in unattributed}, {"observed"})
+        self.assertEqual({row["batch_id"] for row in unattributed}, {NEWEST})
+        self.assertLessEqual(
+            {row["application_link"] for row in unattributed},
+            {"No application", "Linked without a key", "Key of no known application"},
+        )
+        hosted = {
+            str(row["resource_enterprise_entity_id"])
+            for row in self.gold(
+                hosting_views.VIEW_HOSTING_CURRENT,
+                ("resource_enterprise_entity_id",),
+                "hosting_relation = 'SUPPORTED_BY'",
+            )
+        }
+        self.assertFalse(
+            hosted & {str(row["resource_enterprise_entity_id"]) for row in unattributed}
+        )
+
+        links = self.gold(
+            impact_views.VIEW_CROSS_SOURCE_LINKS_CURRENT, impact_views.CROSS_SOURCE_LINKS_COLUMNS
+        )
+        self.assertEqual(
+            [
+                (minutes(row["link_order"]), row["link_kind"], row["curated_status"])
+                for row in sorted(links, key=lambda row: int(float(str(row["link_order"]))))
+            ],
+            [
+                (1, "repository", "Carried"),
+                (2, "threat_model", "Not carried"),
+                (3, "runtime", "Carried"),
+                (4, "threat_engine", "Not carried"),
+                (5, "servicenow", "Partly carried"),
+                (6, "terraform", "Carried"),
+                (7, "kubernetes", "Carried"),
+                (8, "aws_iam", "Partly carried"),
+                (9, "gcp_identity", "Partly carried"),
+                (10, "oci_identity", "Partly carried"),
+                (11, "design", "Partly carried"),
+            ],
+        )
+        for row in links:
+            self.assertEqual(row["held_in"] is None, row["curated_status"] == "Not carried")
+            self.assertEqual(row["gap"] is None, row["curated_status"] == "Carried")
+            if row["held_in"] is not None:
+                self.assertIn(row["held_in"], JOB_VIEWS)
+
     def test_a_record_set_aside_is_counted_by_run_source_and_reason(self) -> None:
         rows = self.gold(
             VIEW_DQ_QUARANTINE,
@@ -3388,6 +3916,12 @@ VIEWS_WITH_ENTITY_IDS = frozenset(
         *DATA_FLOW_VIEWS,
         *APPLICATION_BUILD_VIEWS,
         *HOSTING_EXPOSURE_VIEWS,
+        # Every view of impact and review coverage that names a thing (ADR 0077).
+        impact_views.VIEW_IMPACT_CURRENT,
+        impact_views.VIEW_APPLICATION_IMPACT_CURRENT,
+        impact_views.VIEW_RECOVERY_OBJECTIVES_CURRENT,
+        impact_views.VIEW_UNATTRIBUTED_RESOURCES_CURRENT,
+        impact_views.VIEW_REVIEW_COVERAGE_CURRENT,
         "v_evidence_site_rotations",
         "v_evidence",
     }
@@ -3556,7 +4090,9 @@ class MaskedViewCases(PublishedCases):
         # masked among the entry points is not read in the path beside it.
         gold = self.backend.schemas.gold
         looked = 0
-        for view in HOSTING_EXPOSURE_VIEWS:
+        # The same holds of the views of impact, where a path names the things
+        # the columns beside it mask (ADR 0077).
+        for view in (*HOSTING_EXPOSURE_VIEWS, *IMPACT_COVERAGE_VIEWS):
             columns, rows = self.masked_beside_real(gold, view)
             kinds = [KNOWN.column_kind(column) for column, _ in columns]
             for row in rows:
@@ -3566,7 +4102,11 @@ class MaskedViewCases(PublishedCases):
                     if kind == KIND_PLAIN or not real[index] or served[index] == real[index]:
                         continue
                     whole = str(real[index])
-                    for part in {whole, *whole.split(", ")}:
+                    parts = {whole, *whole.split(", ")}
+                    if view in IMPACT_COVERAGE_VIEWS:
+                        # A path of impact is made of identifiers alone.
+                        parts.update(whole.split(" > "))
+                    for part in parts:
                         looked += 1
                         for at, cell in enumerate(served):
                             with self.subTest(view=view, masked=columns[index][0], part=part):
