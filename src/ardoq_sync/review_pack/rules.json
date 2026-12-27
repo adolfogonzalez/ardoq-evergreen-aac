@@ -121,9 +121,9 @@
       "match": {"by": "entity", "column": "application_enterprise_entity_id"},
       "columns": [
         "application_enterprise_entity_id", "application_key", "build_area", "source_system",
-        "build_status", "facts_found", "things_read", "last_read_batch_id"
+        "build_status", "facts_found", "things_read", "things_not_read", "last_read_batch_id"
       ],
-      "numbers": ["facts_found", "things_read"],
+      "numbers": ["facts_found", "things_read", "things_not_read"],
       "sort": ["application_enterprise_entity_id", "build_area", "source_system"],
       "basis": null,
       "source": "source_system",
@@ -159,12 +159,13 @@
         "application_enterprise_entity_id", "application_key", "application_attribution",
         "element_enterprise_entity_id", "technology", "technology_kind", "technology_version",
         "where_found", "basis", "source_system", "image", "image_tag", "image_digest",
-        "version_comparison", "differs_from", "catalogue_status", "catalogue_replacement",
-        "batch_id"
+        "library_ecosystem", "library_relationship", "version_comparison", "differs_from",
+        "catalogue_status", "catalogue_replacement", "batch_id"
       ],
       "sort": [
-        "application_enterprise_entity_id", "element_enterprise_entity_id", "where_found",
-        "technology", "source_system", "technology_version", "image"
+        "application_enterprise_entity_id", "where_found", "technology_kind",
+        "library_relationship", "element_enterprise_entity_id", "technology", "source_system",
+        "technology_version", "image", "library_ecosystem"
       ],
       "basis": "basis",
       "source": "source_system",
@@ -224,8 +225,10 @@
         "application_enterprise_entity_id", "application_key", "application_attribution",
         "element_enterprise_entity_id", "repository", "repository_enterprise_entity_id",
         "repository_url", "link_status", "basis", "source_system", "batch_id",
-        "code_host_batch_id"
+        "code_host_batch_id", "dependency_status", "dependency_status_reason",
+        "dependencies_reported", "dependencies_listed"
       ],
+      "numbers": ["dependencies_reported", "dependencies_listed"],
       "sort": [
         "application_enterprise_entity_id", "element_enterprise_entity_id", "repository",
         "source_system"
@@ -1031,7 +1034,7 @@
     {
       "section": "review_coverage",
       "match": "equals",
-      "ask": "The sources that answer the {subject} of this application were not read in the newest run, so the data says nothing of it. What is it, and can the sources named in not_read be read?",
+      "ask": "What answers the {subject} of this application was not read in the newest run, or was read and cannot be told to be of this application, so the data says nothing of it. What is it, and can what not_read names be read or be tied to the application?",
       "column": "coverage_status",
       "word": "Not read",
       "subject": "review_area",
@@ -1102,6 +1105,7 @@
       "ask": "Of the technology rows returned, {count} were found by a source and are declared by no design (version_comparison DISCOVERED ONLY). Should the design declare them, or should they not be there?",
       "column": "version_comparison",
       "word": "DISCOVERED ONLY",
+      "unless": {"column": "library_relationship", "word": "Transitive"},
       "counted": true
     },
     {
@@ -1110,6 +1114,7 @@
       "ask": "Of the technology rows returned, {count} name a technology that the technology catalogue does not hold (catalogue_status uncatalogued). Is each one approved for use, and will the catalogue be given an entry for it?",
       "column": "catalogue_status",
       "word": "uncatalogued",
+      "unless": {"column": "library_relationship", "word": "Transitive"},
       "counted": true
     },
     {
@@ -1122,9 +1127,30 @@
     {
       "section": "repositories",
       "match": "equals",
-      "ask": "Of the repository rows returned, {count} are of a repository that a source found for the application and that no design declares (link_status Not declared). Does each belong to the application, and will the design declare it?",
+      "ask": "Of the repository rows returned, {count} are of a repository that a source found for the application and that its design does not declare (link_status Not declared). Does each belong to the application, and will the design declare it?",
       "column": "link_status",
       "word": "Not declared",
+      "counted": true
+    },
+    {
+      "section": "repositories",
+      "ask": "Of the repository rows returned, {count} are of a repository whose dependencies were read in part (dependency_status Partly read): dependency_status_reason of the row says what is missing, so the libraries listed for it are not all it has. Does it depend on anything a reviewer must know of that is not listed?",
+      "column": "dependency_status",
+      "word": "Partly read",
+      "counted": true
+    },
+    {
+      "section": "repositories",
+      "ask": "Of the repository rows returned, {count} are of a repository whose dependencies could not be read (dependency_status Not available): dependency_status_reason of the row says why, and no library listed is no finding of none. Which libraries does it depend on, and can its dependency graph be switched on?",
+      "column": "dependency_status",
+      "word": "Not available",
+      "counted": true
+    },
+    {
+      "section": "repositories",
+      "ask": "Of the repository rows returned, {count} are of a repository whose dependencies the reader is not permitted to read (dependency_status Not permitted), and no library listed is no finding of none. Which libraries does it depend on, and can the reader be permitted?",
+      "column": "dependency_status",
+      "word": "Not permitted",
       "counted": true
     },
     {

@@ -1,0 +1,28 @@
+{
+ "spdxVersion": "SPDX-2.3",
+ "dataLicense": "CC0-1.0",
+ "SPDXID": "SPDXRef-DOCUMENT",
+ "name": "com.github.example-org/router-service",
+ "documentNamespace": "https://spdx.org/spdxdocs/protobom/00000000-0000-4000-8000-000000000000",
+ "creationInfo": {"creators": ["Tool: GitHub.com-Dependency-Graph"], "created": "2026-12-27T00:00:00Z"},
+ "packages": [
+  {"name": "github.com/quic-go/quic-go", "SPDXID": "SPDXRef-golang-github.comquic-go-quic-go-v0.60.0-9bbf11", "versionInfo": "v0.60.0", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:golang/github.com/quic-go/quic-go@v0.60.0"}]},
+  {"name": "golang.org/x/net", "SPDXID": "SPDXRef-golang-golang.orgx-net-v0.64.0-0c13a7", "versionInfo": "v0.64.0", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:golang/golang.org/x/net@v0.64.0"}]},
+  {"name": "golang.org/x/crypto", "SPDXID": "SPDXRef-golang-golang.orgx-crypto-v0.60.0-a80e66", "versionInfo": "v0.60.0", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:golang/golang.org/x/crypto@v0.60.0"}]},
+  {"name": "github.com/quic-go/qpack", "SPDXID": "SPDXRef-golang-github.comquic-go-qpack-v0.6.0-33d8a5", "versionInfo": "v0.6.0", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:golang/github.com/quic-go/qpack@v0.6.0"}]},
+  {"name": "actions/cache", "SPDXID": "SPDXRef-githubactions-actions-cache-6..-88c644", "versionInfo": "6.*.*", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:githubactions/actions/cache@6.%2A.%2A"}]},
+  {"name": "com.github.example-org/router-service", "SPDXID": "SPDXRef-github-example-org-router-service-main-000000", "versionInfo": "main", "downloadLocation": "git+https://github.com/example-org/router-service", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:github/example-org/router-service@main"}]}
+ ],
+ "relationships": [
+  {"spdxElementId": "SPDXRef-golang-github.comquic-go-quic-go-v0.60.0-9bbf11", "relatedSpdxElement": "SPDXRef-golang-github.comquic-go-qpack-v0.6.0-33d8a5", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-golang-github.comquic-go-quic-go-v0.60.0-9bbf11", "relatedSpdxElement": "SPDXRef-golang-golang.orgx-crypto-v0.60.0-a80e66", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-golang-github.comquic-go-quic-go-v0.60.0-9bbf11", "relatedSpdxElement": "SPDXRef-golang-golang.orgx-net-v0.64.0-0c13a7", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-golang-golang.orgx-net-v0.64.0-0c13a7", "relatedSpdxElement": "SPDXRef-golang-golang.orgx-crypto-v0.60.0-a80e66", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-golang-golang.orgx-crypto-v0.60.0-a80e66", "relatedSpdxElement": "SPDXRef-golang-golang.orgx-net-v0.64.0-0c13a7", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-golang-github.comquic-go-qpack-v0.6.0-33d8a5", "relatedSpdxElement": "SPDXRef-golang-golang.orgx-net-v0.64.0-0c13a7", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-github-example-org-router-service-main-000000", "relatedSpdxElement": "SPDXRef-golang-github.comquic-go-quic-go-v0.60.0-9bbf11", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-github-example-org-router-service-main-000000", "relatedSpdxElement": "SPDXRef-golang-golang.orgx-net-v0.64.0-0c13a7", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-github-example-org-router-service-main-000000", "relatedSpdxElement": "SPDXRef-githubactions-actions-cache-6..-88c644", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-DOCUMENT", "relatedSpdxElement": "SPDXRef-github-example-org-router-service-main-000000", "relationshipType": "DESCRIBES"}
+ ]
+}

@@ -1,0 +1,22 @@
+{
+ "spdxVersion": "SPDX-2.3",
+ "dataLicense": "CC0-1.0",
+ "SPDXID": "SPDXRef-DOCUMENT",
+ "name": "com.github.example-org/claims-service",
+ "documentNamespace": "https://spdx.org/spdxdocs/protobom/00000000-0000-4000-8000-000000000000",
+ "creationInfo": {"creators": ["Tool: GitHub.com-Dependency-Graph"], "created": "2026-12-27T00:00:00Z"},
+ "packages": [
+  {"name": "actions/checkout", "SPDXID": "SPDXRef-githubactions-actions-checkout-7.0.1-53fd8d", "versionInfo": "7.0.1", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:githubactions/actions/checkout@7.0.1"}]},
+  {"name": "org.postgresql:postgresql", "SPDXID": "SPDXRef-maven-org.postgresql-postgresql-d2f635", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:maven/org.postgresql/postgresql"}]},
+  {"name": "com.puppycrawl.tools:checkstyle", "SPDXID": "SPDXRef-maven-com.puppycrawl.tools-checkstyle-12.3.1-5892f4", "versionInfo": "12.3.1", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:maven/com.puppycrawl.tools/checkstyle@12.3.1"}]},
+  {"name": "org.webjars.npm:bootstrap", "SPDXID": "SPDXRef-maven-org.webjars.npm-bootstrap-5.3.9-c00966", "versionInfo": "5.3.9", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:maven/org.webjars.npm/bootstrap@5.3.9"}]},
+  {"name": "com.github.example-org/claims-service", "SPDXID": "SPDXRef-github-example-org-claims-service-main-000000", "versionInfo": "main", "downloadLocation": "git+https://github.com/example-org/claims-service", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:github/example-org/claims-service@main"}]}
+ ],
+ "relationships": [
+  {"spdxElementId": "SPDXRef-github-example-org-claims-service-main-000000", "relatedSpdxElement": "SPDXRef-maven-com.puppycrawl.tools-checkstyle-12.3.1-5892f4", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-github-example-org-claims-service-main-000000", "relatedSpdxElement": "SPDXRef-maven-org.postgresql-postgresql-d2f635", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-github-example-org-claims-service-main-000000", "relatedSpdxElement": "SPDXRef-githubactions-actions-checkout-7.0.1-53fd8d", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-github-example-org-claims-service-main-000000", "relatedSpdxElement": "SPDXRef-maven-org.webjars.npm-bootstrap-5.3.9-c00966", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-DOCUMENT", "relatedSpdxElement": "SPDXRef-github-example-org-claims-service-main-000000", "relationshipType": "DESCRIBES"}
+ ]
+}

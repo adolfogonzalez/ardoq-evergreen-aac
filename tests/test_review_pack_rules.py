@@ -10,6 +10,7 @@ from typing import Any, Callable, Dict, List, Sequence, Tuple
 
 from ardoq_sync import architecture_findings
 from ardoq_sync.api.service.review_pack import INTEL_ATTRIBUTES
+from ardoq_sync.application_build import libraries
 from ardoq_sync.application_build.rules import BASIS_DECLARED
 from ardoq_sync.canonical import (
     application_build_sql,
@@ -436,7 +437,8 @@ class TestQuestionWords(unittest.TestCase):
         }
         self.assertEqual(len(set(asks.values())), 3)
         self.assertIn("No source that was read reports", asks[impact_coverage_sql.NOT_REPORTED])
-        self.assertIn("were not read", asks[impact_coverage_sql.NOT_READ])
+        self.assertIn("was not read in the newest run", asks[impact_coverage_sql.NOT_READ])
+        self.assertIn("cannot be told to be of this", asks[impact_coverage_sql.NOT_READ])
         self.assertIn("only a part", asks[impact_coverage_sql.PARTLY_ANSWERED])
 
     def test_a_question_names_only_the_review_areas(self) -> None:
@@ -577,6 +579,9 @@ class TestQuestionWords(unittest.TestCase):
                 ("technologies", application_build_sql.DISCOVERED_ONLY),
                 ("technologies", application_build_sql.UNCATALOGUED),
                 ("repositories", application_build_sql.NOT_DECLARED),
+                ("repositories", libraries.PARTLY_READ),
+                ("repositories", libraries.NOT_AVAILABLE),
+                ("repositories", libraries.NOT_PERMITTED),
                 ("security_findings", security_catalog.PARTLY_REPORTED),
                 ("security_findings", security_catalog.NOT_ENABLED),
                 ("policy_findings", architecture_findings.OPEN),
@@ -603,6 +608,17 @@ class TestQuestionWords(unittest.TestCase):
                 if rule.counted:
                     # It can count only the rows a pack returned, and says so.
                     self.assertIn("rows returned", rule.ask)
+
+    def test_a_library_of_a_library_is_left_out_of_what_no_design_declares(self) -> None:
+        """A repository has hundreds of them, and no design declares one."""
+        for status in (application_build_sql.DISCOVERED_ONLY, application_build_sql.UNCATALOGUED):
+            with self.subTest(status=status):
+                rule = self.rule("technologies", status)
+                self.assertEqual(rule.unless, ("library_relationship", libraries.TRANSITIVE))
+                row = {str(rule.column): status}
+                self.assertFalse(rule.fits({**row, "library_relationship": "Transitive"}))
+                for asked in ("Direct", "Direct or not placed", None):
+                    self.assertTrue(rule.fits({**row, "library_relationship": asked}))
 
     def test_sources_not_read_are_asked_of_an_impact_that_was_found(self) -> None:
         rule = self.rule("impact_summary", LIST_NOT_EMPTY)
@@ -885,6 +901,7 @@ class TestRefusals(unittest.TestCase):
         self.refused(first(when={"column": "nothing", "word": "x"}), "no column the section reads")
         self.refused(first(when={"word": "x"}), "names a column")
         self.refused(first(when={"column": "review_area", "is": "x"}), "unknown key(s) is")
+        self.refused(first(unless={"column": "nothing", "word": "x"}), "The unless column")
         self.refused(first(verdict="approve"), "unknown key(s) verdict")
 
     def test_a_question_of_a_list_or_of_no_row_holds_together_or_is_refused(self) -> None:
@@ -917,7 +934,15 @@ class TestRefusals(unittest.TestCase):
                 NO_ROW,
                 when={"column": "design_comparison_status", "word": "x"},
             ),
-            "has no when",
+            "has no condition",
+        )
+        self.refused(
+            question(
+                "design_comparison",
+                NO_ROW,
+                unless={"column": "design_comparison_status", "word": "x"},
+            ),
+            "has no condition",
         )
         counted = "is counted and holds {count}"
         self.refused(question("impact_summary", "Not read", counted=True), counted)

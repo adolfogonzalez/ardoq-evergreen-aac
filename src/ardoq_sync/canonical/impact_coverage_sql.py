@@ -742,7 +742,8 @@ def _parts(catalog: str, schemas: CanonicalSchemas) -> str:
         "(SELECT application_enterprise_entity_id AS application_id, "  # noqa: S608
         f"CASE WHEN {among('build_area', COMPOSITION_BUILD_AREAS)} THEN '{AREA_COMPOSITION}' "
         f"ELSE '{AREA_TECHNOLOGY}' END AS build_review_area, build_area, "
-        f"{said(FOUND)} AS has_found, {said(NOT_READ)} AS has_unread, "
+        f"{said(FOUND)} AS has_found, max(CASE WHEN build_status = '{NOT_READ}' "
+        "OR things_not_read > 0 THEN 1 ELSE 0 END) AS has_unread, "
         f"{said(NOT_REPORTED)} AS has_unreported FROM {build} "
         "GROUP BY application_enterprise_entity_id, build_area)"
     )

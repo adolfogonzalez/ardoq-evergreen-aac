@@ -1,22 +1,34 @@
 import base64
 import binascii
 import concurrent.futures
+import dataclasses
 import json
 import logging
 import re
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple
 from urllib.parse import urlparse
 
 import requests
 
+from ardoq_sync.application_build.libraries import (
+    NOT_AVAILABLE,
+    DependencyReading,
+    fields_of,
+)
 from ardoq_sync.architecture.technology import is_cve_id
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.github_dependencies import DependencyReader, Repository, api_session
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.read_surface import MAX_PAYLOAD_BYTES
 from ardoq_sync.utils.dog_tag import stamp_dog_tag_fields, topic_dog_tags
 from ardoq_sync.utils.exceptions import APIError
-from ardoq_sync.utils.flag_keys import FF_CONNECTOR_GITHUB, FF_FEATURE_GITHUB_DEPENDABOT_ALERTS
+from ardoq_sync.utils.flag_keys import (
+    FF_CONNECTOR_GITHUB,
+    FF_FEATURE_GITHUB_DEPENDABOT_ALERTS,
+    FF_FEATURE_GITHUB_DEPENDENCY_REPORTS,
+)
 from ardoq_sync.utils.json_types import EMPTY_OBJECT, is_json_array, is_json_object
 from ardoq_sync.utils.security import (
     PerThreadSession,
@@ -39,6 +51,11 @@ MAX_CONTRIBUTOR_PAGES = 10
 MAX_REPO_WORKERS = 8
 # Matches the manifest contract's knownVulnerabilities cap.
 MAX_CVES_PER_REPO = 200
+# What the libraries of a run may take in all, as JSON. A record that is larger
+# than MAX_PAYLOAD_BYTES is set aside whole, so a repository's libraries get what
+# the rest of its record leaves, less a margin for what the sync adds to it.
+MAX_LIBRARY_BYTES = 64 * 1024 * 1024
+RECORD_MARGIN_BYTES = 8 * 1024
 # An "owner/name" repository name, as it goes into a contents URL.
 _REPO_FULL_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
@@ -101,6 +118,7 @@ class GitHubConnector(SourceConnector):
         # The connector's session is the calling thread's; each pooled worker reads
         # through one configured like it (TLS, proxy, headers), never through it.
         self._sessions = PerThreadSession(session, PostRetry.NEVER)
+        self.dependency_reader = DependencyReader(self.base_url, lambda: api_session(session))
 
     def _http_session(self) -> Any:
         return self._sessions.get()
@@ -542,8 +560,48 @@ class GitHubConnector(SourceConnector):
             nodes.extend(contributor_nodes)
 
         unique_nodes = self._deduplicate(nodes)
+        if self._flags is not None and self._flags.is_enabled(
+            FF_FEATURE_GITHUB_DEPENDENCY_REPORTS, default=False
+        ):
+            self._add_dependencies(
+                unique_nodes,
+                {
+                    str(repo["full_name"]): frozenset(dependency_names)
+                    for repo, (dependency_names, _) in zip(usable_repos, enrichments, strict=True)
+                },
+            )
         self._log.info("Built resource tree: %d unique nodes.", len(unique_nodes))
         return unique_nodes
+
+    def _add_dependencies(
+        self, nodes: List[ResourceNode], named: Dict[str, FrozenSet[str]]
+    ) -> None:
+        """Tells each repository's node what its dependencies were read as. Asked
+        after everything else is read, so that it can take nothing from it.
+        ``named`` gives what the package.json of each repository names."""
+        readings = {
+            full_name: DependencyReading(NOT_AVAILABLE, "its name cannot be written in a request")
+            for full_name in named
+            if not _is_valid_full_name(full_name)
+        }
+        readings.update(
+            self.dependency_reader.read(
+                [
+                    Repository(full_name, names)
+                    for full_name, names in named.items()
+                    if full_name not in readings
+                ]
+            )
+        )
+        left = MAX_LIBRARY_BYTES
+        by_id = {node.id: node for node in nodes}
+        for full_name, reading in readings.items():
+            node = by_id[f"github-repo-{full_name}"]
+            record = len(json.dumps(dataclasses.asdict(node), default=str))
+            room = MAX_PAYLOAD_BYTES - RECORD_MARGIN_BYTES - record
+            fields, used = fields_of(reading, min(room, left))
+            node.extra_fields.update(fields)
+            left -= used
 
     @staticmethod
     def _deduplicate(nodes: List[ResourceNode]) -> List[ResourceNode]:

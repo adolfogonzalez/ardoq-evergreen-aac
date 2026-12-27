@@ -121,9 +121,20 @@ _ALSO_KEYS = frozenset({"column", "of"})
 _WHERE_KEYS = frozenset({"column", "op", "values"})
 _ABSENCE_KEYS = frozenset({"section", "column"})
 _QUESTION_KEYS = frozenset(
-    {"section", "column", "match", "word", "ask", "subject", "subjects", "when", "counted"}
+    {
+        "section",
+        "column",
+        "match",
+        "word",
+        "ask",
+        "subject",
+        "subjects",
+        "when",
+        "unless",
+        "counted",
+    }
 )
-_WHEN_KEYS = frozenset({"column", "word"})
+_CONDITION_KEYS = frozenset({"column", "word"})
 _NOT_IN_PACK_KEYS = frozenset({"what", "readWith"})
 # A column, a section or a view as it stands in a statement.
 _NAME = re.compile(r"_?[a-z][a-z0-9_]{0,79}")
@@ -233,6 +244,8 @@ class QuestionRule:
     # A column and the word it must hold for the question to be asked: where
     # two rows state one gap, the row it is asked of.
     when: Optional[Tuple[str, str]] = None
+    # A column and the word of it the question is not asked of.
+    unless: Optional[Tuple[str, str]] = None
     # Asked once of all the rows that fit, with their number, and not of each.
     counted: bool = False
 
@@ -249,6 +262,8 @@ class QuestionRule:
         if self.column is None:
             return False
         if self.when is not None and row.get(self.when[0]) != self.when[1]:
+            return False
+        if self.unless is not None and row.get(self.unless[0]) == self.unless[1]:
             return False
         held: object = row.get(self.column)
         if self.match == LIST_NOT_EMPTY:
@@ -646,24 +661,25 @@ def _question(item: Mapping[str, Any], sections: Mapping[str, Section]) -> Quest
     bare = ask.replace(SUBJECT, "").replace(COUNT, "")
     if bare.count("{") or bare.count("}"):
         raise ReviewPackRulesError(f"{where} holds a brace that is not {SUBJECT} or {COUNT}.")
-    when = _when(item.get("when"), section, where)
-    if when is not None and match == NO_ROW:
-        raise ReviewPackRulesError(f"{where} is of a section with no row and has no when.")
+    when = _condition("when", item.get("when"), section, where)
+    unless = _condition("unless", item.get("unless"), section, where)
+    if (when is not None or unless is not None) and match == NO_ROW:
+        raise ReviewPackRulesError(f"{where} is of a section with no row and has no condition.")
     return QuestionRule(
-        section.section, column, str(match), word, ask, subject, subjects, when, counted
+        section.section, column, str(match), word, ask, subject, subjects, when, unless, counted
     )
 
 
-def _when(raw: object, section: Section, where: str) -> Optional[Tuple[str, str]]:
+def _condition(key: str, raw: object, section: Section, where: str) -> Optional[Tuple[str, str]]:
     if raw is None:
         return None
     if not is_json_object(raw):
-        raise ReviewPackRulesError(f"when of {where.lower()} is an object.")
-    _closed(raw, _WHEN_KEYS, f"when of {where.lower()}")
-    column = _column_of(raw.get("column"), section.columns, f"The when column of {where.lower()}")
+        raise ReviewPackRulesError(f"{key} of {where.lower()} is an object.")
+    _closed(raw, _CONDITION_KEYS, f"{key} of {where.lower()}")
+    column = _column_of(raw.get("column"), section.columns, f"The {key} column of {where.lower()}")
     if column is None:
-        raise ReviewPackRulesError(f"when of {where.lower()} names a column.")
-    return column, _text(raw.get("word"), _WORD, f"The when word of {where.lower()}")
+        raise ReviewPackRulesError(f"{key} of {where.lower()} names a column.")
+    return column, _text(raw.get("word"), _WORD, f"The {key} word of {where.lower()}")
 
 
 def _questions(raw: object, sections: Sequence[Section]) -> Tuple[QuestionRule, ...]:

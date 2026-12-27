@@ -435,11 +435,15 @@ def _coverage_comments() -> Dict[str, str]:
             f"connected gives this and never {NONE_FOUND}. For composition, "
             "technology, infrastructure, exposure and data flows the views of the "
             "build, of hosting and of flows are read, and what they say was not read "
-            "is carried here."
+            "is carried here, a repository that carries the key of the application and "
+            "cannot be told to be its own among it."
         ),
         "answered_by": "What of the area was found, in order.",
         "not_reported": "What of the area was read and not said, in order.",
-        "not_read": "What of the area was not read, in order.",
+        "not_read": (
+            "What of the area was not read, or was read and cannot be told to be of the "
+            "application, in order."
+        ),
         "sources_read": (
             "The sources that can answer and were read in the newest run, in order. "
             f"{_read_today()}"

@@ -4859,3 +4859,67 @@ The number of observations is no volume.
 fields are gone from the newest batch and so from the views, and the coverage
 says `Not read` again. Remove the grants afterwards. Nothing in Ardoq changes
 either way.
+
+## Runbook 38: Read the Libraries of GitHub Repositories
+
+**When to use:** to show the libraries of an application's repositories with
+their versions, in any language GitHub's dependency graph supports, among them
+Python, Java, .NET, Go and JavaScript
+([ADR 0082](adr/0082-read-the-libraries-of-a-repository-from-the-report-github-makes.md)).
+Off, the views list what a `package.json` names, without a version.
+
+**Prerequisites:**
+
+1. The token of the GitHub source may read the contents of the repositories
+   ("Contents: read" of a fine-grained token). Reading `package.json` needs the
+   same.
+2. The dependency graph is on for the repositories. It is a setting of the
+   repository or the organisation on GitHub; its owner decides. The platform
+   switches nothing on.
+3. The network of the engine lets HTTPS out to `api.github.com` and to
+   `dgpproduction.blob.core.windows.net`, where GitHub keeps the files. GitHub
+   documents no name for that host; this is the one its answers led to on
+   2026-12-27. If GitHub moves the files, no run fails: every repository says
+   `Not available` with the reason in the table below, and the log has one
+   warning with their number.
+
+**Turning it on:**
+
+1. Turn on `feature.github_dependency_reports.enabled` and run the sync and the
+   canonical job. The reports are read last, four repositories at once. After 30
+   minutes none is asked for any more; an answer that is slow to arrive then may
+   take longer. 100 reports a minute were allowed when this was written.
+2. Read how each repository stands:
+
+   ```sql
+   SELECT dependency_status, dependency_status_reason, count(DISTINCT repository) AS repositories
+   FROM vw_application_repositories_current
+   GROUP BY dependency_status, dependency_status_reason;
+   ```
+
+**What a repository says, and what to do:**
+
+| It says | Do |
+|---|---|
+| `Read` | Nothing. The report was read whole; what GitHub's graph does not support is not in it, and the reason beside the word says so. For a language without a library, such as Java built with Gradle, look whether the build submits its dependencies to GitHub |
+| `Read`: GitHub could not resolve the exact version of some libraries | Nothing is wrong: the repository pins none, and the range it asks for is shown or no version |
+| `Partly read`: a number of libraries are listed | Nothing is wrong: a record holds about 1,400, the nearest to the repository first. Open the repository's dependency graph on GitHub for the rest |
+| `Partly read`: packages or versions could not be read | Compare with the repository's dependency graph on GitHub |
+| `Not available`: GitHub holds no dependency graph for the repository, or does not show the token its contents | Switch the graph on, or give the token the repository. GitHub gives one answer for both |
+| `Not permitted` | The token is refused: check its permission and the organisation's approval of it |
+| `Not available`: GitHub answers for the repository at another address | It was renamed while the run went on; the next run reads it by its new name |
+| `Not available`: GitHub allows no more requests, the requests the token has left are kept for its other readers, or the time ran out | Give the source a token of its own, or run it when nothing else uses it |
+| `Not available`: GitHub names a host for the report that is not the known one | GitHub moved the files. Look at the new host, and change `REPORT_HOST` in `src/ardoq_sync/connectors/github_dependencies.py` by a reviewed change. Do not widen it to a pattern |
+| `Not available`: the file could not be fetched, or GitHub gave no answer | The network of the engine, or an outage. Run again |
+| `Not read` | The flag is off, the code host was not read in the newest run, or the organisation that was read shows no such repository. With the flag off the build coverage has no area `libraries` |
+
+A repository that cannot be read fails nothing and changes nothing of another.
+
+**What is not a mistake.** `Direct or not placed` is what GitHub's report says
+of a library it hangs on the repository, a line of a pinned list among them. A
+version such as `>= 2.5` is what a repository asks for where it pins none. No
+vulnerability is shown here: they come from Dependabot.
+
+**Rollback:** turn the flag off. No report is asked for from the next run on, the
+fields are gone from the newest batch and so from the views, and each repository
+says `Not read` again. Nothing in Ardoq changes either way.

@@ -37,6 +37,7 @@ import _cloud_flow_records as cloud_flow_records
 import _findings_records as findings_records
 import _flow_records as flow_records
 import _hosting_records as hosting_records
+import _library_records as library_records
 import _sqlbackends
 import duckdb
 from _live import have
@@ -1913,6 +1914,16 @@ class GoldViewCases(PublishedCases):
                 for row in repositories
             ),
             [
+                # It carries the key of Shop, and only another design declares it.
+                (
+                    "example-org/reading-annex",
+                    "Not declared",
+                    None,
+                    "reading-annex",
+                    None,
+                    "discovered",
+                    "GitHub",
+                ),
                 (
                     "example-org/shop-legacy",
                     "Not found",
@@ -1943,6 +1954,132 @@ class GoldViewCases(PublishedCases):
             ],
         )
 
+    def test_the_libraries_of_a_repository_and_what_was_not_read_of_another(self) -> None:
+        """What the dependency reports of the repositories of one application gave
+        (ADR 0082): one read, one cut, one refused, one that only its design
+        leads to, one that carries the key of another application, which is told
+        why it was not read too, and one its design declares and GitHub does not
+        show."""
+        (application,) = [
+            str(row["enterprise_entity_id"])
+            for row in self.gold(
+                VIEW_ENTITY_CURRENT,
+                ("enterprise_entity_id",),
+                "dog_tag_apm = :room AND csdm_class = 'Business Application'",
+                room=library_records.READING_ROOM,
+            )
+        ]
+        names = self.build_names()
+        rows = self.gold(
+            application_build_views.VIEW_APPLICATION_TECHNOLOGIES_CURRENT,
+            application_build_views.TECHNOLOGIES_COLUMNS,
+            "application_enterprise_entity_id = :room",
+            room=application,
+        )
+        self.assertEqual({row["technology_kind"] for row in rows}, {"library"})
+        self.assertEqual({row["version_comparison"] for row in rows}, {"DISCOVERED ONLY"})
+        self.assertEqual(
+            sorted(
+                (
+                    names[str(row["element_enterprise_entity_id"])],
+                    str(row["library_ecosystem"]),
+                    str(row["technology"]),
+                    str(row["technology_version"]),
+                    str(row["library_relationship"]),
+                )
+                for row in rows
+            ),
+            [
+                (
+                    "reading-router",
+                    "golang",
+                    "github.com/quic-go/quic-go",
+                    "v0.60.0",
+                    "Direct or not placed",
+                ),
+                ("reading-shelf", "pypi", "anyio", "4.16.0", "Direct or not placed"),
+                ("reading-shelf", "pypi", "pydantic", "2.14.4", "Direct or not placed"),
+                ("reading-shelf", "pypi", "pydantic-core", "2.50.5", "Transitive"),
+                ("reading-shelf", "pypi", "starlette", "1.7.0", "Direct or not placed"),
+                ("reading-web", "npm", "asynckit", "0.4.0", "Transitive"),
+                ("reading-web", "npm", "axios", "1.16.0", "Direct"),
+                ("reading-web", "npm", "follow-redirects", "1.16.2", "Transitive"),
+                ("reading-web", "npm", "follow-redirects", "1.16.3", "Direct or not placed"),
+                ("reading-web", "npm", "form-data", "4.0.6", "Transitive"),
+                ("reading-web", "npm", "form-data", "4.0.7", "Direct or not placed"),
+                ("reading-web", "npm", "left-pad", "Not reported", "Direct"),
+                ("reading-web", "npm", "mime-types", "2.1.35", "Transitive"),
+                ("reading-web", "npm", "typescript", "4.9.5", "Direct or not placed"),
+                ("reading-web", "npm", "typescript", "5.9.3", "Direct or not placed"),
+                ("reading-web", "npm", "typescript", "7.0.2", "Direct or not placed"),
+            ],
+        )
+        repositories = {
+            str(row["repository"]): row
+            for row in self.gold(
+                application_build_views.VIEW_APPLICATION_REPOSITORIES_CURRENT,
+                application_build_views.REPOSITORIES_COLUMNS,
+                "application_enterprise_entity_id = :room",
+                room=application,
+            )
+        }
+        self.assertEqual(len(repositories), 6)
+        (owned,) = self.gold(
+            application_build_views.VIEW_APPLICATION_REPOSITORIES_CURRENT,
+            application_build_views.REPOSITORIES_COLUMNS,
+            "application_key = :shop AND repository = 'example-org/reading-annex'",
+            shop=build_records.SHOP,
+        )
+        annex = repositories["example-org/reading-annex"]
+        self.assertEqual((annex["link_status"], owned["link_status"]), ("Linked", "Not declared"))
+        for row in (annex, owned):
+            self.assertEqual(
+                (row["dependency_status"], row["dependency_status_reason"]),
+                ("Not permitted", library_records.REFUSED),
+            )
+        for name, status, reported, listed in (
+            ("example-org/reading-web", "Read", 10, 10),
+            ("example-org/reading-router", "Partly read", 4, 1),
+            ("example-org/reading-shelf", "Read", 4, 4),
+        ):
+            self.assertEqual(repositories[name]["dependency_status"], status)
+            self.assert_number(repositories[name]["dependencies_reported"], reported)
+            self.assert_number(repositories[name]["dependencies_listed"], listed)
+        closed = repositories["example-org/reading-closed"]
+        self.assertEqual(
+            (
+                closed["dependency_status"],
+                closed["dependency_status_reason"],
+                closed["dependencies_reported"],
+                closed["dependencies_listed"],
+            ),
+            ("Not permitted", library_records.REFUSED, None, None),
+        )
+        (area,) = self.gold(
+            application_build_views.VIEW_APPLICATION_BUILD_COVERAGE_CURRENT,
+            application_build_views.BUILD_COVERAGE_COLUMNS,
+            "application_enterprise_entity_id = :room AND build_area = 'libraries'",
+            room=application,
+        )
+        self.assertEqual(area["build_status"], "Found")
+        self.assert_number(area["facts_found"], len(rows))
+        self.assert_number(area["things_read"], 5)
+        self.assert_number(area["things_not_read"], 4)
+        # Two applications share a key a repository carries: it was read, whose it
+        # is cannot be told, and neither is told that there is none.
+        shared = self.gold(
+            application_build_views.VIEW_APPLICATION_BUILD_COVERAGE_CURRENT,
+            application_build_views.BUILD_COVERAGE_COLUMNS,
+            "application_key = :shared AND build_area IN ('libraries', 'repository')",
+            shared=library_records.SHARED_KEY,
+        )
+        self.assertEqual(len(shared), 4)
+        self.assertEqual(len({row["application_enterprise_entity_id"] for row in shared}), 2)
+        for row in shared:
+            self.assertEqual(row["build_status"], "Not read")
+            self.assert_number(row["facts_found"], 0)
+            self.assert_number(row["things_not_read"], 1)
+
     def test_the_coverage_of_a_build_tells_found_from_not_reported_from_none_found(self) -> None:
         applications = self.build_applications()
         rows = self.gold(
@@ -1962,9 +2099,9 @@ class GoldViewCases(PublishedCases):
             ): row
             for row in rows
         }
-        # Ten pairs of an area and a source, for each of three applications.
-        self.assertEqual(len(rows), 30)
-        self.assertEqual(len(coverage), 30)
+        # Eleven pairs of an area and a source, for each of three applications.
+        self.assertEqual(len(rows), 33)
+        self.assertEqual(len(coverage), 33)
         # Every source of the estate is read in every run.
         self.assertEqual({row["last_read_batch_id"] for row in rows}, {NEWEST})
         self.assertEqual(
@@ -1975,6 +2112,8 @@ class GoldViewCases(PublishedCases):
             ("Shop", "components", "ArchitectureAsCode"): ("Found", 4),
             ("Shop", "declared", "ArchitectureAsCode"): ("Found", 5),
             ("Shop", "repository", "GitHub"): ("Found", 3),
+            # The one its package.json names: its repositories say nothing more.
+            ("Shop", "libraries", "GitHub"): ("Found", 1),
             ("Shop", "container image", "Kubernetes"): ("Found", 4),
             ("Shop", "installed software", "VMware"): ("Found", 2),
             ("Shop", "installed software", "ServiceNow"): ("Found", 3),
@@ -2754,7 +2893,8 @@ class GoldViewCases(PublishedCases):
                 "OCI": (3, 2, 0),
                 # A source that holds no running resource counts none.
                 "Collibra": (2, None, None),
-                "GitHub": (5, None, None),
+                # Five of the build cases and five of the libraries.
+                "GitHub": (13, None, None),
             },
         )
         unattributed = self.gold(

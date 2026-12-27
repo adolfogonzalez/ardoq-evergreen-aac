@@ -48,6 +48,7 @@ import _cloud_flow_records as cloud_flow_records
 import _findings_records as findings_records
 import _flow_records as flow_records
 import _hosting_records as hosting_records
+import _library_records as library_records
 import test_canonical_ai_governance as ai_fixtures
 import test_canonical_cloud_network_views as network_fixtures
 import test_canonical_exposure_and_assets as asset_fixtures
@@ -488,6 +489,7 @@ def estate(step: int) -> Dict[str, List[object]]:
                 *build_records.cmdb(),
                 # And one whose versions are written every way (ADR 0075).
                 *build_records.lab()["ServiceNow"],
+                *library_records.cmdb(),
             ]
         ),
         # The messaging services of one region, as the source stages them with
@@ -555,6 +557,7 @@ def estate(step: int) -> Dict[str, List[object]]:
             *patterned(),
             *flow_records.designed(),
             *build_records.architecture(),
+            *library_records.design(),
             *build_records.lab()["ArchitectureAsCode"],
             *with_objectives(hosting_records.design("Payments")),
             # One more part of that application, and what the policy engine
@@ -574,7 +577,7 @@ def estate(step: int) -> Dict[str, List[object]]:
             *build_records.machines(),
         ],
         # The repositories of that application and the workload that runs its images.
-        "GitHub": build_records.code(),
+        "GitHub": [*build_records.code(), *library_records.code()],
         # An identity and the API it is granted: a permission, and no flow.
         # With three identities and the privilege each holds (ADR 0076).
         "EntraID": [*flow_records.identities(), *hosting_records.entra_estate()],

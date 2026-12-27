@@ -1590,7 +1590,7 @@ hand-written answers to them too:
 The `arb` space also reads how an application is built (ADR 0075):
 `vw_application_components_current`, `vw_application_technologies_current`,
 `vw_application_interfaces_current`, `vw_application_repositories_current`
-and `vw_application_build_coverage_current`. Read them with three rules:
+and `vw_application_build_coverage_current`. Read them with four rules:
 
 - **A version is one source's statement.** `where_found` says which:
   `declared` is what an architecture file says should run, the others what a
@@ -1611,6 +1611,12 @@ and `vw_application_build_coverage_current`. Read them with three rules:
   names the technology, not that every source was read; a row, a repository
   link or a catalogue status that rests on an older reading says `NOT READ`
   or `Not read`.
+- **A list of libraries is as whole as its repository says.** Read
+  `dependency_status` in `vw_application_repositories_current` before the
+  libraries: only `Read` says that the report GitHub makes was read whole, and
+  even that report leaves out what GitHub's dependency graph does not support.
+  `Direct or not placed` is not a word for direct. The version of a library is
+  not compared with a declared one (ADR 0082).
 
 What is installed on which machine is in
 `vw_application_installed_software_current`, which only the exposure readers
@@ -1997,6 +2003,7 @@ Lakebase Postgres and the warehouse whenever the copy cannot be vouched for.
 | `feature.servicenow_business_architecture.enabled` | Off | Reading the capability hierarchy with each capability's delivery model, value streams and their stages through the ServiceNow connector, and UC-18's checks (ADR 0046); confirm the table and column names on the instance first (`SERVICENOW_BA_*`) |
 | `feature.servicenow_flow_relationships.enabled` | Off | Reading the CMDB's flow relationship types (`Receives data from::Sends data to`, `Exchanges data with::Exchanges data with`, `Connects to::Connected by`, `Connected by::Connects`) for the curated views of data flows (ADR 0074); nothing is added in Ardoq. Confirm the names in `cmdb_rel_type` of the instance first |
 | `feature.cloud_observed_connections.enabled` | Off | Which Azure application or virtual machine and which EC2 instance was seen to call what, read from Log Analytics and from VPC flow logs in CloudWatch Logs, for the curated views of data flows (ADR 0080); nothing is added in Ardoq and no log is switched on. Name the workspaces and the log groups first |
+| `feature.github_dependency_reports.enabled` | Off | The libraries of each GitHub repository with their versions, in any language, from the report GitHub makes of its dependencies, for the curated views of how an application is built (ADR 0082); nothing is added in Ardoq |
 | `feature.aws_ai_discovery.enabled` | Off | Listing the three Bedrock resource types in the AWS connector |
 | `feature.ardoq_readiness_audit.enabled` | Off | The readiness check after every sync's pushes (ADR 0031); a failure is logged and the sync goes on |
 | `feature.canonical_data_model.enabled` | Off | The canonical model, metric views and exceptions |

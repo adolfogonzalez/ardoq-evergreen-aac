@@ -1,0 +1,38 @@
+{
+ "spdxVersion": "SPDX-2.3",
+ "dataLicense": "CC0-1.0",
+ "SPDXID": "SPDXRef-DOCUMENT",
+ "name": "com.github.example-org/shop-web",
+ "documentNamespace": "https://spdx.org/spdxdocs/protobom/00000000-0000-4000-8000-000000000000",
+ "creationInfo": {"creators": ["Tool: GitHub.com-Dependency-Graph"], "created": "2026-12-27T00:00:00Z"},
+ "packages": [
+  {"name": "axios", "SPDXID": "SPDXRef-npm-axios-1.16.0-0b1f42", "versionInfo": "1.16.0", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:npm/axios@1.16.0"}]},
+  {"name": "typescript", "SPDXID": "SPDXRef-npm-typescript-4.9.5-262a75", "versionInfo": "4.9.5", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:npm/typescript@4.9.5"}]},
+  {"name": "typescript", "SPDXID": "SPDXRef-npm-typescript-7.0.2-55bfbe", "versionInfo": "7.0.2", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:npm/typescript@7.0.2"}]},
+  {"name": "asynckit", "SPDXID": "SPDXRef-npm-asynckit-0.4.0-2da27a", "versionInfo": "0.4.0", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:npm/asynckit@0.4.0"}]},
+  {"name": "form-data", "SPDXID": "SPDXRef-npm-form-data-4.0.7-9e8392", "versionInfo": "4.0.7", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:npm/form-data@4.0.7"}]},
+  {"name": "mime-types", "SPDXID": "SPDXRef-npm-mime-types-2.1.35-33b304", "versionInfo": "2.1.35", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:npm/mime-types@2.1.35"}]},
+  {"name": "follow-redirects", "SPDXID": "SPDXRef-npm-follow-redirects-1.16.3-68519a", "versionInfo": "1.16.3", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:npm/follow-redirects@1.16.3"}]},
+  {"name": "asynckit", "SPDXID": "SPDXRef-npm-asynckit-0.4.0-345de0", "versionInfo": "0.4.0", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:npm/asynckit@0.4.0"}]},
+  {"name": "mime-types", "SPDXID": "SPDXRef-npm-mime-types-2.1.35-b601e2", "versionInfo": "2.1.35", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:npm/mime-types@2.1.35"}]},
+  {"name": "form-data", "SPDXID": "SPDXRef-npm-form-data-4.0.6-6604be", "versionInfo": "4.0.6", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:npm/form-data@4.0.6"}]},
+  {"name": "follow-redirects", "SPDXID": "SPDXRef-npm-follow-redirects-1.16.2-c2b68a", "versionInfo": "1.16.2", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:npm/follow-redirects@1.16.2"}]},
+  {"name": "typescript", "SPDXID": "SPDXRef-npm-typescript-5.9.3-74289b", "versionInfo": "5.9.3", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:npm/typescript@5.9.3"}]},
+  {"name": "com.github.example-org/shop-web", "SPDXID": "SPDXRef-github-example-org-shop-web-main-000000", "versionInfo": "main", "downloadLocation": "git+https://github.com/example-org/shop-web", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:github/example-org/shop-web@main"}]}
+ ],
+ "relationships": [
+  {"spdxElementId": "SPDXRef-github-example-org-shop-web-main-000000", "relatedSpdxElement": "SPDXRef-npm-axios-1.16.0-0b1f42", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-npm-axios-1.16.0-0b1f42", "relatedSpdxElement": "SPDXRef-npm-follow-redirects-1.16.2-c2b68a", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-npm-axios-1.16.0-0b1f42", "relatedSpdxElement": "SPDXRef-npm-form-data-4.0.6-6604be", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-npm-form-data-4.0.7-9e8392", "relatedSpdxElement": "SPDXRef-npm-asynckit-0.4.0-2da27a", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-npm-form-data-4.0.7-9e8392", "relatedSpdxElement": "SPDXRef-npm-mime-types-2.1.35-33b304", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-npm-form-data-4.0.6-6604be", "relatedSpdxElement": "SPDXRef-npm-asynckit-0.4.0-345de0", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-npm-form-data-4.0.6-6604be", "relatedSpdxElement": "SPDXRef-npm-mime-types-2.1.35-b601e2", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-github-example-org-shop-web-main-000000", "relatedSpdxElement": "SPDXRef-npm-typescript-4.9.5-262a75", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-github-example-org-shop-web-main-000000", "relatedSpdxElement": "SPDXRef-npm-typescript-7.0.2-55bfbe", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-github-example-org-shop-web-main-000000", "relatedSpdxElement": "SPDXRef-npm-form-data-4.0.7-9e8392", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-github-example-org-shop-web-main-000000", "relatedSpdxElement": "SPDXRef-npm-follow-redirects-1.16.3-68519a", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-github-example-org-shop-web-main-000000", "relatedSpdxElement": "SPDXRef-npm-typescript-5.9.3-74289b", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-DOCUMENT", "relatedSpdxElement": "SPDXRef-github-example-org-shop-web-main-000000", "relationshipType": "DESCRIBES"}
+ ]
+}

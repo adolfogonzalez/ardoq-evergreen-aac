@@ -319,3 +319,35 @@ digits the double is written with, so the overall score of one source was
 90.5 on the stand-in and 90.6 on the warehouse. The stand-in was corrected
 (the table of ADR 0058); no statement of the product changed. That is
 evidence for the SQL only. No decision of this record changes.
+
+## Note, 2026-12-27: libraries now have versions (ADR 0082)
+
+This record set aside reading the versions of libraries as a new read of a
+source. ADR 0082 decides on that read: behind
+`feature.github_dependency_reports.enabled`, off by default, the report GitHub
+makes of a repository's dependencies gives its libraries with their versions,
+in any language. The technologies view gains `library_ecosystem` and
+`library_relationship`, the repositories view what was read of each
+repository's dependencies, and the coverage the area `libraries` and
+`things_not_read`, where the reports are asked for. A library's version is
+compared with none.
+
+One answer of this record is corrected with it, whether the reports are asked for
+or not. What a repository holds was given to the application whose key the
+repository carries, so a repository only a design declares was `Linked` in one
+view and `None found` in the coverage. It is now also of the application whose
+design declares it, in the technologies view and the coverage. A technology such
+a repository holds and the design declares goes from `DECLARED ONLY` to a
+comparison, and the area `repository` from `None found` to `Not read` where that
+design was not read in the newest run. The application whose key a repository
+carries has a row for it in the repositories view also where only the design of
+another application declares it: `Not declared` is said of the application's own
+design. `Not found` says that the organisation that was read shows no repository
+of that name.
+
+The area `repository` also said `None found` of two applications that share the
+key of a repository. A shared key ties nothing, and whose the repository is
+cannot be told, so for each of them the area is now `Not read` when nothing else
+was found, and `things_not_read` counts the repository. The rows of the
+repositories view are as they were. The meaning of the other columns is
+unchanged, and so are the decisions.

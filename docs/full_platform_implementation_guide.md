@@ -784,6 +784,7 @@ connector modules sit beside the abstract base in `src/ardoq_sync/connectors/`.
 | `connectors/ace.py` | IBM App Connect Enterprise servers and flows |
 | `connectors/b2bi.py` | IBM Sterling B2B Integrator metadata, read-only SQL |
 | `connectors/github.py` | GitHub repositories, alerts, contributors |
+| `connectors/github_dependencies.py`, `connectors/github_sbom.py` | The dependency report GitHub makes of each repository: the three requests with the one redirect that is followed, and the libraries of the document (ADR 0082) |
 | `connectors/architecture_as_code.py` | Manifests and modular C4 repositories (Module 6) |
 
 ```python
@@ -1742,7 +1743,10 @@ entity per real-world element
   installed software apart, the interfaces, the repositories and the
   coverage. A declared version is compared with a discovered one, as dotted
   numbers only and between readings of the newest run only, and neither is
-  changed.
+  changed. The libraries a repository's record carries, in the shape of
+  `src/ardoq_sync/application_build/libraries.py`, are rows with their
+  versions, and each repository says whether its dependencies were read
+  (ADR 0082).
 - `src/ardoq_sync/canonical/hosting_exposure_views.py` builds the five Gold
   views of where an application runs and what is exposed, from the statements
   of `src/ardoq_sync/canonical/hosting_exposure_sql.py` and the rules

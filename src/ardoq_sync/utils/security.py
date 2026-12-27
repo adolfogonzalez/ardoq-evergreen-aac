@@ -807,12 +807,13 @@ def send_repeated(
     attempts: int = MAX_SEND_ATTEMPTS,
     sleep: Optional[Callable[[float], None]] = None,
     backoff_factor: float = DEFAULT_BACKOFF_FACTOR,
+    statuses: Tuple[int, ...] = REPEATED_STATUSES,
 ) -> requests.Response:
     """What ``send`` answers, sent again, at most ``attempts`` times in all, after
-    a connection that failed or timed out and after a status of
-    REPEATED_STATUSES, with a growing wait between two sends that honours a
-    ``Retry-After`` up to RETRY_AFTER_MAX_SECONDS. The last answer or failure is
-    the caller's.
+    a connection that failed or timed out and after a status of ``statuses``,
+    with a growing wait between two sends that honours a ``Retry-After`` up to
+    RETRY_AFTER_MAX_SECONDS. The last answer or failure is the caller's. A caller
+    that waits out a 429 in its own way leaves it out of ``statuses``.
 
     For a request that is safe to send again and whose address must reach no log
     line. Before each retry of its own urllib3 logs a warning that names the
@@ -831,7 +832,7 @@ def send_repeated(
             if attempt == attempts:
                 raise
         else:
-            if response.status_code not in REPEATED_STATUSES or attempt == attempts:
+            if response.status_code not in statuses or attempt == attempts:
                 return response
             header = str(response.headers.get("Retry-After") or "")
             # A header that is no plain number of seconds asks for nothing.
@@ -849,6 +850,17 @@ def is_session(candidate: object) -> bool:
     return issubclass(type(candidate), requests.Session)
 
 
+def copy_settings(source: requests.Session, session: requests.Session) -> None:
+    """Gives ``session`` the headers, credentials, TLS and proxy settings of
+    ``source``, and nothing of its transport or its state."""
+    session.headers.update(source.headers)
+    session.auth = source.auth
+    session.verify = source.verify
+    session.cert = source.cert
+    session.proxies = dict(source.proxies)
+    session.trust_env = source.trust_env
+
+
 def session_like(source: requests.Session) -> requests.Session:
     """A session with ``source``'s headers, credentials, TLS and proxy settings and
     its transport adapters, which are safe to share between threads; the cookies
@@ -859,13 +871,8 @@ def session_like(source: requests.Session) -> requests.Session:
         if isinstance(source, BoundedSession)
         else requests.Session()
     )
-    session.headers.update(source.headers)
-    session.auth = source.auth
-    session.verify = source.verify
-    session.cert = source.cert
-    session.proxies = dict(source.proxies)
+    copy_settings(source, session)
     session.max_redirects = source.max_redirects
-    session.trust_env = source.trust_env
     session.adapters.clear()
     for prefix, adapter in source.adapters.items():
         session.mount(prefix, adapter)

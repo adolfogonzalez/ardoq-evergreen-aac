@@ -1,0 +1,23 @@
+{
+ "spdxVersion": "SPDX-2.3",
+ "dataLicense": "CC0-1.0",
+ "SPDXID": "SPDXRef-DOCUMENT",
+ "name": "com.github.example-org/orders-service",
+ "documentNamespace": "https://spdx.org/spdxdocs/protobom/00000000-0000-4000-8000-000000000000",
+ "creationInfo": {"creators": ["Tool: GitHub.com-Dependency-Graph"], "created": "2026-12-27T00:00:00Z"},
+ "packages": [
+  {"name": "pydantic", "SPDXID": "SPDXRef-pypi-pydantic-2.14.4-c50107", "versionInfo": "2.14.4", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:pypi/pydantic@2.14.4"}]},
+  {"name": "pydantic-core", "SPDXID": "SPDXRef-pypi-pydantic-core-2.50.5-589cf6", "versionInfo": "2.50.5", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:pypi/pydantic-core@2.50.5"}]},
+  {"name": "starlette", "SPDXID": "SPDXRef-pypi-starlette-1.7.0-f7d791", "versionInfo": "1.7.0", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:pypi/starlette@1.7.0"}]},
+  {"name": "anyio", "SPDXID": "SPDXRef-pypi-anyio-4.16.0-f114b1", "versionInfo": "4.16.0", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:pypi/anyio@4.16.0"}]},
+  {"name": "com.github.example-org/orders-service", "SPDXID": "SPDXRef-github-example-org-orders-service-main-000000", "versionInfo": "main", "downloadLocation": "git+https://github.com/example-org/orders-service", "filesAnalyzed": false, "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:github/example-org/orders-service@main"}]}
+ ],
+ "relationships": [
+  {"spdxElementId": "SPDXRef-pypi-pydantic-2.14.4-c50107", "relatedSpdxElement": "SPDXRef-pypi-pydantic-core-2.50.5-589cf6", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-pypi-starlette-1.7.0-f7d791", "relatedSpdxElement": "SPDXRef-pypi-anyio-4.16.0-f114b1", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-github-example-org-orders-service-main-000000", "relatedSpdxElement": "SPDXRef-pypi-pydantic-2.14.4-c50107", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-github-example-org-orders-service-main-000000", "relatedSpdxElement": "SPDXRef-pypi-starlette-1.7.0-f7d791", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-github-example-org-orders-service-main-000000", "relatedSpdxElement": "SPDXRef-pypi-anyio-4.16.0-f114b1", "relationshipType": "DEPENDS_ON"},
+  {"spdxElementId": "SPDXRef-DOCUMENT", "relatedSpdxElement": "SPDXRef-github-example-org-orders-service-main-000000", "relationshipType": "DESCRIBES"}
+ ]
+}

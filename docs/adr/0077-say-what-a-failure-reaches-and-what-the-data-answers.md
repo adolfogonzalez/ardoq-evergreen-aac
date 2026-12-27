@@ -559,3 +559,18 @@ the first still runs; a walk cancelled part way and repaired by the next run;
 the cost of the walk on a full estate, of which the 342 seconds of a test
 estate say little; the bounds against a real estate; and the answers of the
 Genie space. No decision of this record changes.
+
+## Note, 2026-12-27: repositories whose libraries were not read (ADR 0082)
+
+Where the reports of repositories are asked for, the review area `technology`
+counts the build area `libraries` too. An application with a repository whose
+dependencies were not read whole is answered in part there, also where the
+libraries of another of its repositories were found. Where the reading is
+switched off there is no such area, and this coverage answers as it did.
+
+Either way the build area `repository` now counts what cannot be told: a
+repository that carries the key of an application and is tied to it by nothing,
+as where two applications share the key, and one a design declares by a link
+that was not read. The review area `composition` of such an application is `Not
+read`, or answered in part where something else was found, and `not_read` names
+`repository`. No word and no other area of this record changes.

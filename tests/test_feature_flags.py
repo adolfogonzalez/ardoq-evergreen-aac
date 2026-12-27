@@ -63,6 +63,7 @@ FLAG_KEYS = frozenset(
         "feature.gcp_identity_activity.enabled",
         "feature.gcp_resource_manager_tags.enabled",
         "feature.github_dependabot_alerts.enabled",
+        "feature.github_dependency_reports.enabled",
         "feature.gke_cluster_contents_excluded.enabled",
         "feature.identity_hide_names.enabled",
         "feature.kubernetes_cloud_links.enabled",

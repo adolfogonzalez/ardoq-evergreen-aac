@@ -7,6 +7,7 @@ Six views, built from the rules of ``ardoq_sync.application_build.rules``:
 - the technologies: one row for each technology found on an entity, by where
   it was found: declared in an architecture file, read from a repository, the
   image a workload runs, or what a cloud service reports that it runs. A
+  library has the version and the place its repository's report gives. A
   declared version and a discovered one stand side by side, and where they
   disagree both rows say so; neither is taken for the right one. The tag of a
   container image is shown as a tag and is no version;
@@ -15,8 +16,9 @@ Six views, built from the rules of ``ardoq_sync.application_build.rules``:
   for the readers of the exposure views alone;
 - the interfaces: each declared interface with its protocol and how a caller
   authenticates;
-- the repositories: the link from an element to its repository, and the
-  repositories of an application no element declares;
+- the repositories: the link from an element to its repository, the
+  repositories of an application no element of it declares, and whether the
+  dependencies of each were read (ADR 0082);
 - the coverage: each application once for each area of its build and each
   source the area is read from, saying whether anything was found and, if
   not, whether the source was read at all, so that nothing found is told from
@@ -32,6 +34,16 @@ score and no date of end of support.
 from typing import Dict, Mapping, Sequence, Tuple
 
 from ardoq_sync.application_build import rules as build_rules
+from ardoq_sync.application_build.libraries import (
+    DIRECT,
+    NOT_AVAILABLE,
+    NOT_PERMITTED,
+    NPM,
+    PARTLY_READ,
+    READ,
+    TRANSITIVE,
+    UNPLACED,
+)
 from ardoq_sync.application_build.rules import (
     BASIS_DECLARED,
     BASIS_DISCOVERED,
@@ -48,6 +60,7 @@ from ardoq_sync.application_build.rules import (
 from ardoq_sync.canonical import application_build_sql as sql
 from ardoq_sync.canonical.application_build_sql import (
     AGREES,
+    AREA_LIBRARIES,
     DECLARED_ONLY,
     DIFFERS,
     DISCOVERED_ONLY,
@@ -94,6 +107,7 @@ _APPLICATION: Tuple[str, ...] = (
 _ELEMENT = "element_enterprise_entity_id"
 _READ: Tuple[str, ...] = ("basis", "source_system", "batch_id")
 _IMAGE: Tuple[str, ...] = ("image", "image_tag", "image_digest")
+_LIBRARY: Tuple[str, ...] = ("library_ecosystem", "library_relationship")
 COMPONENTS_COLUMNS: Tuple[str, ...] = (
     *_APPLICATION,
     _ELEMENT,
@@ -119,15 +133,16 @@ TECHNOLOGIES_COLUMNS: Tuple[str, ...] = (
     "basis",
     "source_system",
     *_IMAGE,
+    *_LIBRARY,
     "version_comparison",
     "differs_from",
     "catalogue_status",
     "catalogue_replacement",
     "batch_id",
 )
-# Nothing installed is an image.
+# Nothing installed is an image or a library of a repository.
 INSTALLED_SOFTWARE_COLUMNS: Tuple[str, ...] = tuple(
-    name for name in TECHNOLOGIES_COLUMNS if name not in _IMAGE
+    name for name in TECHNOLOGIES_COLUMNS if name not in (*_IMAGE, *_LIBRARY)
 )
 INTERFACES_COLUMNS: Tuple[str, ...] = (
     *_APPLICATION,
@@ -148,6 +163,10 @@ REPOSITORIES_COLUMNS: Tuple[str, ...] = (
     "link_status",
     *_READ,
     "code_host_batch_id",
+    "dependency_status",
+    "dependency_status_reason",
+    "dependencies_reported",
+    "dependencies_listed",
 )
 BUILD_COVERAGE_COLUMNS: Tuple[str, ...] = (
     "application_enterprise_entity_id",
@@ -157,6 +176,7 @@ BUILD_COVERAGE_COLUMNS: Tuple[str, ...] = (
     "build_status",
     "facts_found",
     "things_read",
+    "things_not_read",
     "last_read_batch_id",
 )
 VIEW_COLUMNS: Mapping[str, Tuple[str, ...]] = {
@@ -194,7 +214,7 @@ def _comments(rules: BuildRules) -> Dict[str, str]:
         _ELEMENT: (
             "The entity the row is about: the system, container or component, or the "
             "repository, workload, machine or cloud resource a technology was found on. "
-            "Null in the view of repositories for a repository no element declares. Join "
+            "Null in the view of repositories for one no element of the application declares. Join "
             "to vw_canonical_entity_current on enterprise_entity_id."
         ),
         "parent_enterprise_entity_id": (
@@ -241,7 +261,9 @@ def _comments(rules: BuildRules) -> Dict[str, str]:
             f"The version, as its source states it, whole: a suffix, a range or a word "
             f"is shown as read and nothing is cut from it; {NOT_REPORTED} where the "
             "source states none. Never a container tag, which is in image_tag: a tag is "
-            "a label its publisher may move and is no version."
+            "a label its publisher may move and is no version. The version of a library is "
+            "the one its repository resolved, or the range it asks for where it pins none; it "
+            "is compared with none, since that of a client is not that of its product."
         ),
         "where_found": (
             f"Where the technology was found, one of {_listed(WHERE_FOUND)}: {DECLARED} in "
@@ -254,6 +276,17 @@ def _comments(rules: BuildRules) -> Dict[str, str]:
         "batch_id": (
             "The run the row was read in: the newest batch of its source, which is "
             "older than the newest run where the source was not read in it."
+        ),
+        "library_ecosystem": (
+            f"For a library, the kind of package it is, as its package URL names it: {NPM}, "
+            "pypi, maven, nuget, golang and others. Null for anything else."
+        ),
+        "library_relationship": (
+            f"For a library, how it stands to the repository. {TRANSITIVE}: only another "
+            f"library depends on it. {DIRECT}: the package.json of the repository names it. "
+            f"{UNPLACED}: the report hangs it on the repository itself, which GitHub does "
+            "for a direct dependency and for one it cannot place, such as a line of a "
+            "pinned list; it is not told which. Null for anything else."
         ),
         "image": "The image as the workload names it, with its registry, path and tag.",
         "image_tag": (
@@ -299,7 +332,7 @@ def _comments(rules: BuildRules) -> Dict[str, str]:
         ),
         "repository": "The full name of the repository, as its code host gives it.",
         "repository_enterprise_entity_id": (
-            "The entity of the repository, where the code host was read and holds it. "
+            "The entity of the repository, where the code host was read and shows it. "
             "Where identity resolution joins a declared repository and its element into one "
             "entity, on a linked row this is the ID of the element itself. Null otherwise."
         ),
@@ -308,9 +341,11 @@ def _comments(rules: BuildRules) -> Dict[str, str]:
             "Stated only where the architecture files and the code host were both read "
             f"in the newest run: {LINKED} when an element declares the repository and "
             f"the code host holds it, the name compared without regard to case or to a "
-            f"trailing .git; {NOT_FOUND} when the code host holds no repository of that "
-            f"name; {NOT_DECLARED} for a repository of the application that no element "
-            f"declares. {NOT_READ} when either was not read in the newest run or never: "
+            f"trailing .git; {NOT_FOUND} when the organisation that was read on the code "
+            "host shows no repository of that name, which may be in another organisation; "
+            f"{NOT_DECLARED} for a repository of the application that no element of it "
+            "declares, though the design of another application may. "
+            f"{NOT_READ} when either was not read in the newest run or never: "
             "the row then shows what the older reading held, with its batch, and is no "
             "answer about today."
         ),
@@ -318,23 +353,66 @@ def _comments(rules: BuildRules) -> Dict[str, str]:
             "The newest batch of the code host, the reading the link was looked for in; "
             "null where the code host was never read."
         ),
-        "build_area": f"The area of the build the row is about, one of {areas}.",
+        "dependency_status": (
+            "What the dependencies of the repository were read as in the newest run. "
+            f"{READ}: the whole of the report GitHub makes of them; GitHub itself "
+            "leaves out what its dependency graph does not support, and a repository read "
+            f"with no library is not one without any. {PARTLY_READ}: more were reported "
+            f"than are listed. {NOT_AVAILABLE}: no report could be had. {NOT_PERMITTED}: "
+            f"GitHub refused it to the reader. {NOT_READ}: it was not asked for, as where "
+            "the reading is switched off, or the code host was not read in the newest run "
+            "or shows no such repository. The last three say nothing of what it depends on."
+        ),
+        "dependency_status_reason": (
+            f"Why, for {PARTLY_READ}, {NOT_AVAILABLE} and {NOT_PERMITTED}, in the words of "
+            f"the sync. For {READ} and {PARTLY_READ} also what a report may leave out without "
+            f"saying so, and whether versions could not be resolved. Null for {NOT_READ}."
+        ),
+        "dependencies_reported": (
+            "How many libraries the report of the repository names, each version counted; "
+            "null where no report was read, which is not 0."
+        ),
+        "dependencies_listed": (
+            "How many of those the view of technologies lists; null where no report was read."
+        ),
+        "build_area": (
+            f"The area of the build the row is about, one of {areas}. The area "
+            f"{AREA_LIBRARIES} has a row only where the newest reading of the code host asked "
+            "for the reports of the repositories; the libraries a package.json names are "
+            f"counted under {REPOSITORY} whether it did or not."
+        ),
         "build_status": (
             f"{NOT_READ} when the source gave no batch in the newest run of any source: "
-            "it is switched off, failed or was never read, and what an older reading "
-            f"found is counted beside it and is no answer about today; {FOUND} when "
-            f"the source holds something of the area for the application; {NOT_REPORTED} "
-            "when it was read and holds the application or a part of it, and says "
-            f"nothing of this; {NONE_FOUND} when it was read and holds nothing of the "
-            "application."
+            "what an older reading found is counted beside it and is no answer about "
+            f"today; {FOUND} when the source holds something of the area for the "
+            f"application; {NOT_REPORTED} when it was read and holds the application or a "
+            f"part of it, and says nothing of this; {NONE_FOUND} when it was read and "
+            f"holds nothing of the application. The areas {REPOSITORY} and "
+            f"{AREA_LIBRARIES} are {NOT_READ} too when nothing was found and "
+            "things_not_read is above 0. A repository is of the application whose key it "
+            "carries and of the one whose design declares it. A key that several "
+            "applications share ties a repository to none of them, or only to the one a "
+            "design or the CMDB tells it is of: for each other that carries the key it "
+            "counts as not read, since nothing tells whether it is of that one too."
         ),
         "facts_found": (
             "How many things of the area the source holds of the application: components "
-            "below it, technologies by where they were found, or interfaces."
+            "below it, technologies by where they were found, interfaces, or the libraries "
+            "of its repositories, each version counted, as the view of technologies lists them."
         ),
         "things_read": (
             "How many entities of the application the source holds a record of. For "
             "installed software the record of the application itself is not one."
+        ),
+        "things_not_read": (
+            f"For the area {AREA_LIBRARIES}, how many repositories of the application whose "
+            "dependencies were not read whole, one its design declares and the code host "
+            f"does not show among them. For the area {REPOSITORY}, how many its design "
+            "declares by a link that was not read. For both also each repository that "
+            "carries the key of the application and is tied to it by nothing, as where "
+            "another application has the same key: it was read, and whose it is cannot be "
+            f"told. Above 0 beside {FOUND}, what was found is not all there is. Null for "
+            "every other area, and where the source was not read in the newest run."
         ),
         "last_read_batch_id": (
             "The newest run the source was read in; null when it never was. Older than "
@@ -364,8 +442,12 @@ def view_semantics(rules: BuildRules) -> Mapping[str, Semantics]:
             "service reports that it runs. Declared and discovered values stand side by "
             "side; version_comparison says whether they agree and never which is right, "
             "and compares only versions that are dotted numbers. "
-            "A container tag is in image_tag and is no version. Libraries carry no "
-            "version: none is read. What is installed on a machine is in "
+            "A container tag is in image_tag and is no version. A library carries the "
+            "version the dependency report of its repository gives, and none where that is "
+            "not read: dependency_status in vw_application_repositories_current says which. "
+            "What a repository holds is of the application whose key it carries and of the "
+            "one whose design declares it. "
+            "What is installed on a machine is in "
             "vw_application_installed_software_current. An application without a row is "
             "not one without technology: read vw_application_build_coverage_current.",
             TECHNOLOGIES_COLUMNS,
@@ -392,10 +474,11 @@ def view_semantics(rules: BuildRules) -> Mapping[str, Semantics]:
         VIEW_APPLICATION_REPOSITORIES_CURRENT: semantics_for(
             "The link from an element to its repository, as the architecture files "
             "declare it, with whether the code host holds that repository; and the "
-            "repositories of an application that no element declares. Where the match "
+            "repositories of an application that no element of it declares. Where the match "
             "rules of a site merge an element and its repository into one entity, the "
             "link reads the same, so this view is where the link itself is read. A "
-            "link is stated between two readings of the newest run only.",
+            "link is stated between two readings of the newest run only. Each row says "
+            "whether the dependencies of the repository were read.",
             REPOSITORIES_COLUMNS,
             comments,
         ),

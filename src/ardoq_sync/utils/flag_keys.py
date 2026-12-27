@@ -42,6 +42,9 @@ FF_FEATURE_THREAT_INTEL_GTI = "feature.threat_intel_gti.enabled"
 FF_FEATURE_THREAT_INTEL_SENTINEL = "feature.threat_intel_sentinel.enabled"
 FF_FEATURE_UNITY_CATALOG_PUBLISH = "feature.unity_catalog_publish.enabled"
 FF_FEATURE_GITHUB_DEPENDABOT_ALERTS = "feature.github_dependabot_alerts.enabled"
+# The libraries of every repository, from the report GitHub makes of its
+# dependency graph, for the curated data alone (ADR 0082). Off by default.
+FF_FEATURE_GITHUB_DEPENDENCY_REPORTS = "feature.github_dependency_reports.enabled"
 FF_FEATURE_ARCHITECTURE_REPOSITORY_LINKS = "feature.architecture_repository_links.enabled"
 FF_FEATURE_ARCHITECTURE_THREAT_MODEL_LINKS = "feature.architecture_threat_model_links.enabled"
 FF_FEATURE_ARCHITECTURE_RUNTIME_LINKS = "feature.architecture_runtime_links.enabled"

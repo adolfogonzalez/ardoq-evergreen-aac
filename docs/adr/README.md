@@ -80,13 +80,14 @@ decision supersedes an earlier one rather than editing it.
 | [0072](0072-publish-to-no-ardoq-environment.md) | Let a deployment publish to no Ardoq environment | Accepted |
 | [0073](0073-match-a-collibra-relation-by-the-id-of-its-type.md) | Match a Collibra relation by the ID of its type, and read the types an operator names | Accepted |
 | [0074](0074-grade-a-data-flow-by-how-it-is-known.md) | Grade a data flow by how it is known, and compare the recorded with the observed | Accepted; notes 2026-12-26 (warehouse run, 0080) |
-| [0075](0075-publish-how-an-application-is-built.md) | Publish how an application is built, with what is declared beside what was discovered | Accepted |
+| [0075](0075-publish-how-an-application-is-built.md) | Publish how an application is built, with what is declared beside what was discovered | Accepted; notes 2026-12-26, 2026-12-27 (0082) |
 | [0076](0076-say-where-an-application-runs-and-what-is-exposed.md) | Say where an application runs and what is exposed, and never call unread closed | Accepted |
-| [0077](0077-say-what-a-failure-reaches-and-what-the-data-answers.md) | Say what a failure reaches and what the data answers, and never call a guess a finding | Accepted; notes 2026-12-26 (0079), 2026-12-27 |
-| [0078](0078-give-a-reviewer-one-pack-for-an-application.md) | Give a reviewer one pack for an application, and add nothing to what the views say | Accepted; notes 2026-12-26 (0079), 2026-12-27 |
+| [0077](0077-say-what-a-failure-reaches-and-what-the-data-answers.md) | Say what a failure reaches and what the data answers, and never call a guess a finding | Accepted; notes 2026-12-26 (0079), 2026-12-27 (warehouse run, 0082) |
+| [0078](0078-give-a-reviewer-one-pack-for-an-application.md) | Give a reviewer one pack for an application, and add nothing to what the views say | Accepted; notes 2026-12-26 (0079), 2026-12-27 (warehouse run, 0082) |
 | [0079](0079-tie-policy-and-drift-findings-to-an-application.md) | Tie policy and drift findings to an application by identifiers, and say when an engine was not read | Accepted |
 | [0080](0080-read-observed-connections-from-logs-already-collected.md) | Read the connections of cloud workloads from logs already collected, as totals, and say what was not read | Accepted |
 | [0081](0081-say-what-is-proven-and-on-which-record.md) | Say what is proven of each source and feature, and on which record | Accepted |
+| [0082](0082-read-the-libraries-of-a-repository-from-the-report-github-makes.md) | Read the libraries of a repository from the report GitHub makes, and follow its one redirect | Accepted |
 
 New records copy the structure of 0001 and take the next number. A correction
 that does not change a decision is added as a dated note at the end of the

@@ -514,6 +514,20 @@ FEATURE_EVIDENCE: Tuple[Evidence, ...] = (
         flags=(flags.FF_FEATURE_GITHUB_DEPENDABOT_ALERTS,),
     ),
     Evidence(
+        "The libraries of GitHub repositories, with their versions",
+        (
+            "test_github_dependencies.py",
+            "test_canonical_repository_libraries.py",
+            "test_dependency_report_run.py",
+        ),
+        "A token that is refused, and an organisation of hundreds of repositories",
+        NOT_SENT,
+        warehouse=(Record("2026-12-27", "with the libraries of an application's repositories"),),
+        live=(Record("2026-12-27", "the reader of dependency reports as shipped (ADR 0082)"),),
+        flags=(flags.FF_FEATURE_GITHUB_DEPENDENCY_REPORTS,),
+        adr="ADR 0082",
+    ),
+    Evidence(
         "Threat intelligence from Google and Microsoft Sentinel",
         ("test_intel_enricher.py", "test_intel_gti.py", "test_intel_sentinel.py"),
         "Any answer of either service: the log records none",

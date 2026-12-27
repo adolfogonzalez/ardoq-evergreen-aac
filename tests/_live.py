@@ -53,6 +53,10 @@ AWS_FLOW_LOG_REGION = "ARDOQ_LIVE_AWS_FLOW_LOG_REGION"
 AWS_FLOW_LOG_GROUP = "ARDOQ_LIVE_AWS_FLOW_LOG_GROUP"
 AWS_INSTANCE = "ARDOQ_LIVE_AWS_INSTANCE"
 AWS_INSTANCE_CALLED = "ARDOQ_LIVE_AWS_INSTANCE_CALLED"
+# GitHub's dependency reports (ADR 0082): a token that may read, and the public
+# repositories to ask about, as owner/name with a comma between two.
+GITHUB_TOKEN = "ARDOQ_LIVE_GITHUB_TOKEN"  # noqa: S105 - a variable's name
+GITHUB_REPOSITORIES = "ARDOQ_LIVE_GITHUB_REPOSITORIES"
 # What the engine finds its settings by (the vault behind the gateway).
 ENGINE_SETTINGS = ("AZURE_SUBSCRIPTION_ID", "RESOURCE_GROUP_NAME", "APIM_SERVICE_NAME")
 

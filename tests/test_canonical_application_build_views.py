@@ -42,6 +42,7 @@ from ardoq_sync.canonical.application_build_sql import (
     AGREES,
     AREA_COMPONENTS,
     AREA_INTERFACES,
+    AREA_LIBRARIES,
     DECLARED_ONLY,
     DIFFERS,
     DISCOVERED_ONLY,
@@ -553,6 +554,11 @@ class TestTheEstate(unittest.TestCase):
                 "link_status": LINKED,
                 "basis": BASIS_DECLARED,
                 "source_system": "ArchitectureAsCode",
+                # The record says nothing of its dependencies.
+                "dependency_status": NOT_READ,
+                "dependency_status_reason": None,
+                "dependencies_reported": None,
+                "dependencies_listed": None,
             },
         )
         # The reading of the code host the link was looked for in is on the row.
@@ -583,6 +589,8 @@ class TestTheEstate(unittest.TestCase):
             (area, source)
             for area, sources in sql.area_sources(build_rules.load_rules()).items()
             for source in sources
+            # Nobody asked for the reports of the repositories.
+            if area != AREA_LIBRARIES
         ]
         self.assertEqual(
             pairs,
@@ -1742,7 +1750,9 @@ class TestTheStatements(unittest.TestCase):
         self.assertEqual(
             views.INSTALLED_SOFTWARE_COLUMNS,
             tuple(
-                column for column in views.TECHNOLOGIES_COLUMNS if not column.startswith("image")
+                column
+                for column in views.TECHNOLOGIES_COLUMNS
+                if not column.startswith(("image", "library"))
             ),
         )
 

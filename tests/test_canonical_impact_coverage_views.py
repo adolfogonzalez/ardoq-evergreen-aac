@@ -2334,7 +2334,10 @@ class TestWhatSeveralSourcesSayOfOnePartOfTheBuild(unittest.TestCase):
             COMPONENTS: (("ArchitectureAsCode", sql.FOUND), ("GitHub", NOT_READ)),
             "technologies": (("ArchitectureAsCode", NOT_REPORTED), ("GitHub", sql.FOUND)),
             "installed software": (("VMware", NOT_REPORTED), ("Azure", NOT_READ)),
+            "libraries": (("GitHub", sql.FOUND),),
         }
+        # Two repositories of the application were not read beside the ones that were.
+        unread = {"libraries": "2"}
         name = quoted(
             "arch", SCHEMAS.gold, application_build_views.VIEW_APPLICATION_BUILD_COVERAGE_CURRENT
         )
@@ -2342,13 +2345,14 @@ class TestWhatSeveralSourcesSayOfOnePartOfTheBuild(unittest.TestCase):
             f"SELECT '{ids['Bare']}' AS application_enterprise_entity_id, "  # noqa: S608
             f"'{BARE}' AS application_key, '{area}' AS build_area, "
             f"'{source}' AS source_system, '{status}' AS build_status, 0 AS facts_found, "
-            "0 AS things_read, 'b' AS last_read_batch_id"
+            f"0 AS things_read, CAST({unread.get(area, 'NULL')} AS INT) AS things_not_read, "
+            "'b' AS last_read_batch_id"
             for area, rows in said.items()
             for source, status in rows
         )
         # The stand-in rebuilds a view when it is read.
         stub = scenario.view(application_build_views.VIEW_APPLICATION_BUILD_COVERAGE_CURRENT)
-        self.assertEqual(len(stub), 6)
+        self.assertEqual(len(stub), 7)
         composition = scenario.answers()[("Bare", AREA_COMPOSITION)]
         self.assertEqual(
             (composition["coverage_status"], composition["answered_by"], composition["not_read"]),
@@ -2363,7 +2367,12 @@ class TestWhatSeveralSourcesSayOfOnePartOfTheBuild(unittest.TestCase):
                 technology["not_read"],
                 technology["not_reported"],
             ),
-            (PARTLY, ["technologies"], ["installed software"], ["installed software"]),
+            (
+                PARTLY,
+                ["libraries", "technologies"],
+                ["installed software", "libraries"],
+                ["installed software"],
+            ),
         )
 
 

@@ -12,6 +12,11 @@ the application itself, what it contains down to the depth the rules give, and
 what it is linked to by the relationship types the rules name. An entity of
 several applications gives a row for each, marked ambiguous.
 
+The libraries of a repository come from the report of its code host where that
+was read (ADR 0082), and from its package.json, by name alone, where it was not.
+A repository is an application's through its own key, and through the link an
+element of the application declares: ``reach`` holds both.
+
 A declared version and a discovered one are compared and never reconciled:
 ``_compared`` counts, for each technology of an application, the rows of the
 other basis and those whose version is another one. Two versions agree when
@@ -23,6 +28,17 @@ names.
 
 from typing import Dict, List, Mapping, Sequence, Tuple
 
+from ardoq_sync.application_build.libraries import (
+    DEPENDENCY_STATUSES,
+    DIRECT,
+    LIBRARIES_FIELD,
+    NPM,
+    READ,
+    REASON_FIELD,
+    RELATIONSHIPS,
+    REPORTED_FIELD,
+    STATUS_FIELD,
+)
 from ardoq_sync.application_build.rules import (
     BASIS_DECLARED,
     BASIS_DISCOVERED,
@@ -46,6 +62,7 @@ from ardoq_sync.canonical.cleanse_tables import (
     latest_source_batch_sql,
 )
 from ardoq_sync.canonical.data_flow_views import AMBIGUOUS, ATTRIBUTED, NOT_ATTRIBUTED
+from ardoq_sync.canonical.dog_tags import APM, all_sql
 from ardoq_sync.canonical.gold_reconciliation import (
     VIEW_ENTITY_CURRENT,
     VIEW_RELATIONSHIPS_CURRENT,
@@ -71,6 +88,7 @@ INSTALLED_SOURCES: Tuple[str, ...] = (VMWARE_SOURCE, SERVICENOW_SOURCE)
 
 AREA_COMPONENTS = "components"
 AREA_INTERFACES = "interfaces"
+AREA_LIBRARIES = "libraries"
 
 AGREES = "AGREES"
 DIFFERS = "DIFFERS"
@@ -103,9 +121,10 @@ _CATALOGUE_STATUSES: Tuple[str, ...] = ("approved", "deprecated", "prohibited")
 
 # The records of a repository that name what it is written in and depends on,
 # by the type the model holds, with what each is.
+_LIBRARY_TYPE = "softwarelibrary"
 _REPOSITORY_KINDS: Mapping[str, str] = {
     "programminglanguage": KIND_LANGUAGE,
-    "softwarelibrary": KIND_LIBRARY,
+    _LIBRARY_TYPE: KIND_LIBRARY,
 }
 # A record of the CMDB that is a product itself, and installed on nothing.
 _PRODUCT_TYPE = "technologyproduct"
@@ -122,7 +141,33 @@ _FOUND_COLUMNS: Tuple[str, ...] = (
     "image",
     "image_tag",
     "image_digest",
+    "library_ecosystem",
+    "library_relationship",
     "batch_id",
+)
+# The columns only one place of the five fills.
+_OF_ONE_PLACE: Tuple[str, ...] = (
+    "image",
+    "image_tag",
+    "image_digest",
+    "library_ecosystem",
+    "library_relationship",
+)
+# One library of a repository's record, as ``libraries.Library.entry`` writes it:
+# each part, and the version after the third space where there is one.
+_LIBRARY_PARTS: Mapping[str, str] = {
+    "library_ecosystem": "^([^ ]+) ",
+    "relationship": "^[^ ]+ ([^ ]+) ",
+    "technology": "^[^ ]+ [^ ]+ ([^ ]+)",
+    "technology_version": "^[^ ]+ [^ ]+ [^ ]+ (.+)$",
+}
+
+# What was read of the dependencies of a repository.
+_READ_OF_A_REPOSITORY: Tuple[str, ...] = (
+    "dependency_status",
+    "dependency_status_reason",
+    "dependencies_reported",
+    "dependencies_listed",
 )
 
 
@@ -301,7 +346,7 @@ def attribution(alias: str) -> str:
 
 def _row(values: Mapping[str, str], table: str) -> str:
     """One SELECT of the technologies found, with every column of the set."""
-    given = {"image": _NO_TEXT, "image_tag": _NO_TEXT, "image_digest": _NO_TEXT, **values}
+    given = {name: _NO_TEXT for name in _OF_ONE_PLACE} | dict(values)
     columns = ", ".join(f"{given[name]} AS {name}" for name in _FOUND_COLUMNS)
     return f"SELECT {columns} FROM {table}"  # noqa: S608
 
@@ -332,11 +377,35 @@ def _stated(catalog: str, schemas: CanonicalSchemas, source: str, where: str, ki
     )
 
 
-def _in_repositories(catalog: str, schemas: CanonicalSchemas) -> str:
-    """The language and the libraries of each repository: the records its own
-    record is connected to that are one or the other. No version is read."""
+def _reported_libraries(catalog: str, schemas: CanonicalSchemas) -> str:
+    """The libraries each repository's own record carries, from the report of
+    its code host (ADR 0082): each once for each version."""
+    table, latest = _latest(catalog, schemas, GITHUB_SOURCE)
+
+    def part(name: str) -> str:
+        return f"nullif(regexp_extract(entry, '{_LIBRARY_PARTS[name]}', 1), '')"
+
+    words = " ".join(f"WHEN '{letter}' THEN '{word}'" for letter, word in RELATIONSHIPS)
+    return (
+        f"SELECT source_system, source_record_id, batch_id, {part('library_ecosystem')} "  # noqa: S608
+        f"AS library_ecosystem, CASE {part('relationship')} {words} END AS library_relationship, "
+        f"{part('technology')} AS technology, {part('technology_version')} AS technology_version "
+        "FROM (SELECT source_system, source_record_id, _ingest_batch_id AS batch_id, "
+        f"explode({_listed(f'extra_fields.{LIBRARIES_FIELD}')}) AS entry FROM {table} "
+        f"WHERE _ingest_batch_id = {latest} "
+        f"AND source_record_id LIKE '{GITHUB_REPOSITORY_PREFIX}%') _e"
+    )
+
+
+def _in_repositories(catalog: str, schemas: CanonicalSchemas) -> Tuple[str, str]:
+    """The language and the libraries of each repository. The report of the code
+    host gives the libraries with their versions. The records a repository's own
+    record is connected to give its language, and the libraries its package.json
+    names, without a version: such a library is left to the report where the
+    report names it, and is direct, since the repository itself names it."""
     table, latest = _latest(catalog, schemas, GITHUB_SOURCE)
     kinds = " ".join(f"WHEN '{held}' THEN '{kind}'" for held, kind in _REPOSITORY_KINDS.items())
+    is_library = f"lower(g.entity_type) = '{_LIBRARY_TYPE}'"
     joined = (
         "(SELECT source_system, source_record_id, _ingest_batch_id, "  # noqa: S608
         f"explode({_listed('connections')}) AS connected FROM {table} "
@@ -344,20 +413,35 @@ def _in_repositories(catalog: str, schemas: CanonicalSchemas) -> str:
         f"AND source_record_id LIKE '{GITHUB_REPOSITORY_PREFIX}%') r "
         f"JOIN {table} g ON g.source_record_id = r.connected "
         f"AND g._ingest_batch_id = {latest} "
-        f"AND lower(coalesce(g.entity_type, '')) IN ({_quoted_list(list(_REPOSITORY_KINDS))})"
+        f"AND lower(coalesce(g.entity_type, '')) IN ({_quoted_list(list(_REPOSITORY_KINDS))}) "
+        "LEFT JOIN (SELECT DISTINCT source_record_id, technology FROM reported_libraries "
+        f"WHERE library_ecosystem = '{NPM}') k ON {is_library} "
+        "AND k.source_record_id = r.source_record_id AND k.technology = g.natural_name "
+        "WHERE k.technology IS NULL"
     )
-    return _row(
-        {
-            "source_system": "r.source_system",
-            "source_record_id": "r.source_record_id",
-            "technology": "g.natural_name",
-            "technology_kind": f"CASE lower(g.entity_type) {kinds} END",
-            "technology_version": _NO_TEXT,
-            "where_found": f"'{REPOSITORY}'",
-            "batch_id": "r._ingest_batch_id",
-        },
-        joined,
-    )
+    reported = {
+        "source_system": "b.source_system",
+        "source_record_id": "b.source_record_id",
+        "technology": "b.technology",
+        "technology_kind": f"'{KIND_LIBRARY}'",
+        "technology_version": "b.technology_version",
+        "where_found": f"'{REPOSITORY}'",
+        "library_ecosystem": "b.library_ecosystem",
+        "library_relationship": "b.library_relationship",
+        "batch_id": "b.batch_id",
+    }
+    connected = {
+        "source_system": "r.source_system",
+        "source_record_id": "r.source_record_id",
+        "technology": "g.natural_name",
+        "technology_kind": f"CASE lower(g.entity_type) {kinds} END",
+        "technology_version": _NO_TEXT,
+        "where_found": f"'{REPOSITORY}'",
+        "library_ecosystem": f"CASE WHEN {is_library} THEN '{NPM}' END",
+        "library_relationship": f"CASE WHEN {is_library} THEN '{DIRECT}' END",
+        "batch_id": "r._ingest_batch_id",
+    }
+    return _row(connected, joined), _row(reported, "reported_libraries b")
 
 
 def _in_images(catalog: str, schemas: CanonicalSchemas, source: str) -> str:
@@ -444,7 +528,7 @@ def _found(catalog: str, schemas: CanonicalSchemas, rules: BuildRules) -> str:
     """Every technology found, in the five places, as one set of rows."""
     selects = [
         _stated(catalog, schemas, ARCHITECTURE_SOURCE, DECLARED, KIND_TECHNOLOGY),
-        _in_repositories(catalog, schemas),
+        *_in_repositories(catalog, schemas),
         *(_in_images(catalog, schemas, source) for source in IMAGE_SOURCES),
         _on_machines(catalog, schemas),
         _stated(catalog, schemas, SERVICENOW_SOURCE, INSTALLED_SOFTWARE, INSTALLED_SOFTWARE),
@@ -453,28 +537,124 @@ def _found(catalog: str, schemas: CanonicalSchemas, rules: BuildRules) -> str:
     return " UNION ALL ".join(selects)
 
 
+def _dependency_status(document: str, current: str) -> str:
+    """What the newest run read a repository's dependencies as. One that was not
+    asked about, or was in an older run alone, was not read."""
+    status = _text(document, f"extra_fields.{STATUS_FIELD}")
+    return (
+        f"CASE WHEN {current} AND {status} IN ({_quoted_list(DEPENDENCY_STATUSES)}) "
+        f"THEN {status} ELSE '{NOT_READ}' END"
+    )
+
+
+def _repository_rows(catalog: str, schemas: CanonicalSchemas) -> str:
+    """The libraries the reports name, and the repositories: those the
+    architecture files declare for an element and those the code host holds,
+    each with what was read of its dependencies. The two are joined as identity
+    resolution joins them: by the full name, without regard to case, and
+    without the .git some write after it. A link is stated only between two
+    readings of the newest run: with either source read earlier or never, the
+    row says that it was not read, beside what the older reading held."""
+    architecture, declared_in = _latest(catalog, schemas, ARCHITECTURE_SOURCE)
+    github, read_in = _latest(catalog, schemas, GITHUB_SOURCE)
+    xref = quoted(catalog, schemas.silver_canonical, XREF_TABLE)
+    name = f"substr(g.source_record_id, {len(GITHUB_REPOSITORY_PREFIX) + 1})"
+    document = "g.attributes_json"
+    current = f"coalesce({read_in} >= n.batch_id, false)"
+    counted = f"try_cast({_text(document, f'extra_fields.{REPORTED_FIELD}')} AS INT)"
+    declared = (
+        "SELECT x.enterprise_entity_id AS element_id, "  # noqa: S608
+        "regexp_replace(lower(trim(d.listed)), '[.]git$', '') AS repository_key, "
+        "trim(d.listed) AS repository, d._ingest_batch_id AS batch_id FROM ("
+        "SELECT source_system, source_record_id, _ingest_batch_id, "
+        f"explode({_listed('repositories')}) AS listed FROM {architecture} "
+        f"WHERE _ingest_batch_id = {declared_in}) d "
+        f"JOIN {xref} x ON x.source_system = d.source_system "
+        "AND x.source_record_id = d.source_record_id "
+        "WHERE nullif(trim(d.listed), '') IS NOT NULL"
+    )
+    read = (
+        f"SELECT lower({name}) AS repository_key, {name} AS repository, "  # noqa: S608
+        "x.enterprise_entity_id AS repository_id, "
+        f"{_text(document, 'extra_fields.html_url')} AS repository_url, "
+        f"g._ingest_batch_id AS batch_id, {_dependency_status(document, current)} "
+        f"AS dependency_status, CASE WHEN {current} "
+        f"THEN {_text(document, f'extra_fields.{REASON_FIELD}')} END AS dependency_status_reason, "
+        f"CASE WHEN {current} THEN {counted} END AS dependencies_reported, "
+        f"CASE WHEN {current} AND {counted} IS NOT NULL THEN coalesce(c.listed, 0) END "
+        f"AS dependencies_listed FROM {github} g CROSS JOIN newest n "
+        f"JOIN {xref} x ON x.source_system = g.source_system "
+        "AND x.source_record_id = g.source_record_id "
+        "LEFT JOIN (SELECT source_record_id, count(1) AS listed FROM reported_libraries "
+        "GROUP BY source_record_id) c ON c.source_record_id = g.source_record_id "
+        f"WHERE g._ingest_batch_id = {read_in} "
+        f"AND g.source_record_id LIKE '{GITHUB_REPOSITORY_PREFIX}%'"
+    )
+    # Both sources of a link, read in the newest run.
+    both = (
+        f"coalesce({declared_in} >= n.batch_id, false) AND coalesce({read_in} >= n.batch_id, false)"
+    )
+    read_of = ", ".join(f"r.{column}" for column in _READ_OF_A_REPOSITORY)
+    return (
+        f"reported_libraries AS ({_reported_libraries(catalog, schemas)}), "  # noqa: S608
+        f"declared_repositories AS ({declared}), read_repositories AS ({read}), "
+        "repository_rows AS ("
+        "SELECT d.element_id, d.repository_key, "
+        "coalesce(r.repository, d.repository) AS repository, "
+        f"r.repository_id, r.repository_url, {read_of}, "
+        f"CASE WHEN NOT ({both}) THEN '{NOT_READ}' "
+        f"WHEN r.repository_key IS NOT NULL THEN '{LINKED}' ELSE '{NOT_FOUND}' END AS link_status, "
+        f"'{BASIS_DECLARED}' AS basis, '{ARCHITECTURE_SOURCE}' AS source_system, d.batch_id, "
+        f"{read_in} AS code_host_batch_id "
+        "FROM declared_repositories d CROSS JOIN newest n "
+        "LEFT JOIN read_repositories r ON r.repository_key = d.repository_key "
+        f"UNION ALL SELECT {_NO_TEXT}, r.repository_key, r.repository, r.repository_id, "
+        f"r.repository_url, {read_of}, "
+        f"CASE WHEN NOT ({both}) THEN '{NOT_READ}' ELSE '{NOT_DECLARED}' END, "
+        f"'{BASIS_DISCOVERED}', '{GITHUB_SOURCE}', r.batch_id, r.batch_id "
+        "FROM read_repositories r CROSS JOIN newest n "
+        "LEFT JOIN declared_repositories d ON d.repository_key = r.repository_key "
+        "WHERE d.repository_key IS NULL)"
+    )
+
+
 def technology_rows(catalog: str, schemas: CanonicalSchemas, rules: BuildRules) -> str:
-    """The common table expressions of the technologies: each one found, on
-    the entity of its record, under the name and the version it is compared
-    by, once for each application of the entity."""
+    """The common table expressions of the repositories and the technologies:
+    each technology found, on the entity of its record, under the name and the
+    version it is compared by, once for each application of the entity."""
     xref = quoted(catalog, schemas.silver_canonical, XREF_TABLE)
     carried = ", ".join(f"f.{name}" for name in _FOUND_COLUMNS)
+    # The version of a library is that of a client of a product at most: redis
+    # 4.6 in a repository is not the Redis 7.2 a design declares. So no version
+    # of a library is compared, and it is counted by its name as it always was.
+    found = (
+        f"SELECT *, CASE WHEN technology_kind <> '{KIND_LIBRARY}' THEN technology_version END "  # noqa: S608
+        f"AS compared_version FROM ({_found(catalog, schemas, rules)}) _t"
+    )
     return (
-        f"found AS ({_found(catalog, schemas, rules)}), "  # noqa: S608
+        f"{_repository_rows(catalog, schemas)}, found AS ({found}), "  # noqa: S608
+        # A repository a declared link of today leads to is the application's of
+        # that link too, whether or not it carries a key of its own.
+        "reach AS (SELECT entity_id, application_id, application_key, "
+        "count(1) OVER (PARTITION BY entity_id) AS applications FROM ("
+        "SELECT entity_id, application_id, application_key FROM lift "
+        "UNION SELECT m.repository_id, l.application_id, l.application_key "
+        "FROM repository_rows m JOIN lift l ON l.entity_id = m.element_id "
+        f"WHERE m.link_status = '{LINKED}') _r), "
         f"placed AS (SELECT x.enterprise_entity_id AS element_id, {carried}, "
         f"CASE f.where_found WHEN '{DECLARED}' THEN '{BASIS_DECLARED}' "
         f"ELSE '{BASIS_DISCOVERED}' END AS basis, "
         f"{_key('f.technology', rules)} AS technology_key, "
-        f"{_version_key('f.technology_version')} AS version_key, "
-        f"{_version_epoch('f.technology_version')} AS version_epoch, "
-        f"{_version_stage('f.technology_version')} AS version_stage "
+        f"{_version_key('f.compared_version')} AS version_key, "
+        f"{_version_epoch('f.compared_version')} AS version_epoch, "
+        f"{_version_stage('f.compared_version')} AS version_stage "
         f"FROM found f JOIN {xref} x ON x.source_system = f.source_system "
         "AND x.source_record_id = f.source_record_id WHERE f.technology IS NOT NULL), "
         "scoped AS (SELECT p.*, l.application_id, l.application_key, l.applications, "
         # A technology of no application is compared on its own entity.
         "coalesce(l.application_id, p.element_id) AS scope_id, "
         "coalesce(p.batch_id >= n.batch_id, false) AS read_now "
-        "FROM placed p CROSS JOIN newest n LEFT JOIN lift l ON l.entity_id = p.element_id)"
+        "FROM placed p CROSS JOIN newest n LEFT JOIN reach l ON l.entity_id = p.element_id)"
     )
 
 
@@ -614,6 +794,8 @@ def technologies(
         "image": "s.image",
         "image_tag": "s.image_tag",
         "image_digest": "s.image_digest",
+        "library_ecosystem": "s.library_ecosystem",
+        "library_relationship": "s.library_relationship",
         "version_comparison": comparison,
         # A row of an older run is compared with nothing, so it differs from none.
         "differs_from": "CASE WHEN s.read_now AND c.differing > 0 THEN c.differs_from END",
@@ -771,75 +953,45 @@ def interfaces(
     )
 
 
-def _repository_rows(catalog: str, schemas: CanonicalSchemas) -> str:
-    """The repositories the architecture files declare for an element and
-    those the code host holds, joined as identity resolution joins them: by
-    the full name, without regard to case, and without the .git some write
-    after it. A link is stated only between two readings of the newest run:
-    with either source read earlier or never, the row says that it was not
-    read, beside what the older reading held."""
-    architecture, declared_in = _latest(catalog, schemas, ARCHITECTURE_SOURCE)
-    github, read_in = _latest(catalog, schemas, GITHUB_SOURCE)
-    xref = quoted(catalog, schemas.silver_canonical, XREF_TABLE)
-    name = f"substr(g.source_record_id, {len(GITHUB_REPOSITORY_PREFIX) + 1})"
-    declared = (
-        "SELECT x.enterprise_entity_id AS element_id, "  # noqa: S608
-        "regexp_replace(lower(trim(d.listed)), '[.]git$', '') AS repository_key, "
-        "trim(d.listed) AS repository, d._ingest_batch_id AS batch_id FROM ("
-        "SELECT source_system, source_record_id, _ingest_batch_id, "
-        f"explode({_listed('repositories')}) AS listed FROM {architecture} "
-        f"WHERE _ingest_batch_id = {declared_in}) d "
-        f"JOIN {xref} x ON x.source_system = d.source_system "
-        "AND x.source_record_id = d.source_record_id "
-        "WHERE nullif(trim(d.listed), '') IS NOT NULL"
-    )
-    read = (
-        f"SELECT lower({name}) AS repository_key, {name} AS repository, "  # noqa: S608
-        "x.enterprise_entity_id AS repository_id, "
-        f"{_text('g.attributes_json', 'extra_fields.html_url')} AS repository_url, "
-        f"g._ingest_batch_id AS batch_id FROM {github} g "
-        f"JOIN {xref} x ON x.source_system = g.source_system "
-        "AND x.source_record_id = g.source_record_id "
-        f"WHERE g._ingest_batch_id = {read_in} "
-        f"AND g.source_record_id LIKE '{GITHUB_REPOSITORY_PREFIX}%'"
-    )
-    # Both sources of a link, read in the newest run.
-    both = (
-        f"coalesce({declared_in} >= n.batch_id, false) AND coalesce({read_in} >= n.batch_id, false)"
-    )
-    return (
-        f"declared_repositories AS ({declared}), read_repositories AS ({read}), "  # noqa: S608
-        "repository_rows AS ("
-        "SELECT d.element_id, coalesce(r.repository, d.repository) AS repository, "
-        "r.repository_id, r.repository_url, "
-        f"CASE WHEN NOT ({both}) THEN '{NOT_READ}' "
-        f"WHEN r.repository_key IS NOT NULL THEN '{LINKED}' ELSE '{NOT_FOUND}' END AS link_status, "
-        f"'{BASIS_DECLARED}' AS basis, '{ARCHITECTURE_SOURCE}' AS source_system, d.batch_id, "
-        f"{read_in} AS code_host_batch_id "
-        "FROM declared_repositories d CROSS JOIN newest n "
-        "LEFT JOIN read_repositories r ON r.repository_key = d.repository_key "
-        f"UNION ALL SELECT {_NO_TEXT}, r.repository, r.repository_id, r.repository_url, "
-        f"CASE WHEN NOT ({both}) THEN '{NOT_READ}' ELSE '{NOT_DECLARED}' END, "
-        f"'{BASIS_DISCOVERED}', '{GITHUB_SOURCE}', r.batch_id, r.batch_id "
-        "FROM read_repositories r CROSS JOIN newest n "
-        "LEFT JOIN declared_repositories d ON d.repository_key = r.repository_key "
-        "WHERE d.repository_key IS NULL)"
-    )
-
-
 def repositories(
     catalog: str, schemas: CanonicalSchemas, rules: BuildRules, columns: Sequence[str]
 ) -> str:
     """The link from an element to its repository, and the repositories of an
-    application no element declares. A row is the application's through its
+    application no element of it declares. A row is the application's through its
     element, or through the repository where the element has none."""
+    carried = ", ".join(
+        f"m.{name}"
+        for name in ("repository", "repository_id", "repository_url", *_READ_OF_A_REPOSITORY)
+    )
+    placed = (
+        "SELECT m.*, coalesce(le.application_id, lr.application_id) AS application_id, "  # noqa: S608
+        "coalesce(le.application_key, lr.application_key) AS application_key, "
+        "coalesce(le.applications, lr.applications, 0) AS applications "
+        "FROM repository_rows m LEFT JOIN lift le ON le.entity_id = m.element_id "
+        "LEFT JOIN lift lr ON lr.entity_id = m.repository_id AND le.entity_id IS NULL"
+    )
+    # A repository the design of another application declares is still of the one
+    # whose key it carries, and that one is told what was read of it.
+    keyed = (
+        f"SELECT DISTINCT {_NO_TEXT} AS element_id, {carried}, "  # noqa: S608
+        f"CASE m.link_status WHEN '{LINKED}' THEN '{NOT_DECLARED}' ELSE m.link_status END "
+        f"AS link_status, '{BASIS_DISCOVERED}' AS basis, '{GITHUB_SOURCE}' AS source_system, "
+        "m.code_host_batch_id AS batch_id, m.code_host_batch_id, "
+        "l.application_id, l.application_key, l.applications "
+        "FROM placed m JOIN lift l ON l.entity_id = m.repository_id "
+        "LEFT JOIN placed o ON o.repository_key = m.repository_key "
+        "AND o.application_id = l.application_id WHERE o.repository_key IS NULL"
+    )
+    listed = (
+        f"element_id, {carried.replace('m.', '')}, link_status, basis, source_system, "
+        "batch_id, code_host_batch_id, application_id, application_key, applications"
+    )
     select: Mapping[str, str] = {
-        "application_enterprise_entity_id": "coalesce(le.application_id, lr.application_id)",
-        "application_key": "coalesce(le.application_key, lr.application_key)",
+        "application_enterprise_entity_id": "m.application_id",
+        "application_key": "m.application_key",
         "application_attribution": (
-            f"CASE WHEN coalesce(le.applications, lr.applications, 0) > 1 THEN '{AMBIGUOUS}' "
-            "WHEN coalesce(le.application_id, lr.application_id) IS NOT NULL "
-            f"THEN '{ATTRIBUTED}' ELSE '{NOT_ATTRIBUTED}' END"
+            f"CASE WHEN m.applications > 1 THEN '{AMBIGUOUS}' "
+            f"WHEN m.application_id IS NOT NULL THEN '{ATTRIBUTED}' ELSE '{NOT_ATTRIBUTED}' END"
         ),
         "element_enterprise_entity_id": "m.element_id",
         "repository": "m.repository",
@@ -850,12 +1002,16 @@ def repositories(
         "source_system": "m.source_system",
         "batch_id": "m.batch_id",
         "code_host_batch_id": "m.code_host_batch_id",
+        "dependency_status": f"coalesce(m.dependency_status, '{NOT_READ}')",
+        "dependency_status_reason": "m.dependency_status_reason",
+        "dependencies_reported": "m.dependencies_reported",
+        "dependencies_listed": "m.dependencies_listed",
     }
     return (
-        f"{common(catalog, schemas, rules)}, {_repository_rows(catalog, schemas)} "  # noqa: S608
+        f"{common(catalog, schemas, rules)}, {_repository_rows(catalog, schemas)}, "  # noqa: S608
+        f"placed AS ({placed}), keyed AS ({keyed}) "
         f"SELECT {', '.join(f'{select[name]} AS {name}' for name in columns)} "
-        "FROM repository_rows m LEFT JOIN lift le ON le.entity_id = m.element_id "
-        "LEFT JOIN lift lr ON lr.entity_id = m.repository_id AND le.entity_id IS NULL"
+        f"FROM (SELECT {listed} FROM placed UNION ALL SELECT {listed} FROM keyed) m"
     )
 
 
@@ -866,6 +1022,7 @@ def area_sources(rules: BuildRules) -> Dict[str, Tuple[str, ...]]:
         AREA_COMPONENTS: architecture,
         DECLARED: architecture,
         REPOSITORY: (GITHUB_SOURCE,),
+        AREA_LIBRARIES: (GITHUB_SOURCE,),
         CONTAINER_IMAGE: IMAGE_SOURCES,
         INSTALLED_SOFTWARE: INSTALLED_SOURCES,
         CLOUD_SERVICE: rules.cloud_sources,
@@ -879,15 +1036,67 @@ def coverage(
     """Each application once for each area of its build and each source the
     area is read from: whether the source was read in the newest run, and if
     it was, whether anything was found, and if nothing was, whether the source
-    holds the application at all."""
+    holds the application at all. The area of the libraries is there only
+    where the reports of the repositories were asked for."""
     xref = quoted(catalog, schemas.silver_canonical, XREF_TABLE)
     listed = " UNION ALL ".join(
         f"SELECT '{area}' AS area, '{source}' AS source_system, "  # noqa: S608
         f"{_latest(catalog, schemas, source)[1]} AS batch_id"
         for area, sources in area_sources(rules).items()
+        if area != AREA_LIBRARIES
         for source in sources
     )
     levels = _quoted_list(rules.component_levels)
+    github, read_in = _latest(catalog, schemas, GITHUB_SOURCE)
+    # The area of the libraries is there once the newest reading of the code host
+    # asked for the reports. Where the switch is off nobody asked, and an area
+    # that says Not read would take an answer away that was whole before.
+    asked = (
+        f"SELECT '{AREA_LIBRARIES}', '{GITHUB_SOURCE}', max(_ingest_batch_id) FROM {github} "  # noqa: S608
+        f"WHERE _ingest_batch_id = {read_in} AND "
+        f"{_text('attributes_json', f'extra_fields.{STATUS_FIELD}')} "
+        f"IN ({_quoted_list(DEPENDENCY_STATUSES)}) HAVING count(1) > 0"
+    )
+    # The repositories an element of an application declares and no link of today
+    # leads to: the code host showed none of that name, or one side was not read.
+    astray = (
+        "SELECT l.application_id, m.repository_key, m.link_status FROM repository_rows m "  # noqa: S608
+        "JOIN lift l ON l.entity_id = m.element_id "
+        "LEFT JOIN reach k ON k.entity_id = m.repository_id "
+        "AND k.application_id = l.application_id WHERE k.entity_id IS NULL"
+    )
+    # The repositories that carry the key of an application and are tied to it by
+    # nothing, as where two applications share the key: a shared key links none.
+    # The code host was read, and whose they are cannot be told.
+    untied = (
+        "SELECT a.application_id, g.repository_key FROM ("  # noqa: S608
+        f"SELECT source_system, source_record_id, "
+        f"lower(substr(source_record_id, {len(GITHUB_REPOSITORY_PREFIX) + 1})) AS repository_key, "
+        f"explode({all_sql(_token(GITHUB_SOURCE), APM)}) AS application_key FROM {github} "
+        f"WHERE _ingest_batch_id = {read_in} "
+        f"AND source_record_id LIKE '{GITHUB_REPOSITORY_PREFIX}%') g "
+        "JOIN applications a ON a.application_key = g.application_key "
+        f"JOIN {xref} x ON x.source_system = g.source_system "
+        "AND x.source_record_id = g.source_record_id "
+        "LEFT JOIN reach k ON k.entity_id = x.enterprise_entity_id "
+        "AND k.application_id = a.application_id WHERE k.entity_id IS NULL"
+    )
+    # The repositories of each application that may hold more than was found.
+    # Of the libraries: each one not read whole, and each astray. Of what a
+    # repository is written in: each one whose link was not read, since of one
+    # that is not found the code host has answered. Of both: each one untied.
+    unread = (
+        "SELECT application_id, area, count(DISTINCT repository_key) AS things FROM ("  # noqa: S608
+        f"SELECT l.application_id, '{AREA_LIBRARIES}' AS area, r.repository_key "
+        "FROM read_repositories r JOIN reach l ON l.entity_id = r.repository_id "
+        f"WHERE r.dependency_status <> '{READ}' "
+        f"UNION ALL SELECT application_id, '{AREA_LIBRARIES}', repository_key FROM astray "
+        f"UNION ALL SELECT application_id, '{REPOSITORY}', repository_key FROM astray "
+        f"WHERE link_status = '{NOT_READ}' "
+        f"UNION ALL SELECT application_id, '{AREA_LIBRARIES}', repository_key FROM untied "
+        f"UNION ALL SELECT application_id, '{REPOSITORY}', repository_key FROM untied"
+        ") _u GROUP BY application_id, area"
+    )
     facts = (
         "SELECT application_id, where_found AS area, source_system, count(1) AS facts FROM ("  # noqa: S608
         "SELECT DISTINCT application_id, element_id, where_found, source_system, "
@@ -899,6 +1108,10 @@ def coverage(
         f"UNION ALL SELECT l.application_id, '{AREA_INTERFACES}', i.source_system, count(1) "
         "FROM stated i JOIN lift l ON l.entity_id = i.element_id "
         "GROUP BY l.application_id, i.source_system "
+        # As many as the view of technologies lists, from a report or package.json.
+        f"UNION ALL SELECT application_id, '{AREA_LIBRARIES}', source_system, count(1) "
+        f"FROM scoped WHERE technology_kind = '{KIND_LIBRARY}' "
+        "GROUP BY application_id, source_system "
         # The application is a system itself; its parts are what is below it.
         f"UNION ALL SELECT l.application_id, '{AREA_COMPONENTS}', '{ARCHITECTURE_SOURCE}', "
         "count(1) FROM lift l JOIN entities e ON e.enterprise_entity_id = l.entity_id "
@@ -906,7 +1119,7 @@ def coverage(
     )
     things = (
         "SELECT l.application_id, r.area, r.source_system, "  # noqa: S608
-        "count(DISTINCT l.entity_id) AS things FROM lift l "
+        "count(DISTINCT l.entity_id) AS things FROM reach l "
         f"JOIN {xref} x ON x.enterprise_entity_id = l.entity_id "
         "JOIN areas r ON r.source_system = x.source_system "
         # The record the CMDB holds of the application is no machine of it.
@@ -922,20 +1135,30 @@ def coverage(
             # A reading older than the newest run is no answer about today.
             f"CASE WHEN r.batch_id IS NULL OR r.batch_id < n.batch_id THEN '{NOT_READ}' "
             f"WHEN coalesce(f.facts, 0) > 0 THEN '{FOUND}' "
+            # A repository that was not read may hold what no other does.
+            f"WHEN u.things > 0 THEN '{NOT_READ}' "
             f"WHEN coalesce(t.things, 0) > 0 THEN '{NOT_REPORTED}' ELSE '{NONE_FOUND}' END"
         ),
         "facts_found": "coalesce(f.facts, 0)",
         "things_read": "coalesce(t.things, 0)",
+        "things_not_read": (
+            f"CASE WHEN r.area IN ('{AREA_LIBRARIES}', '{REPOSITORY}') "
+            "AND r.batch_id >= n.batch_id "
+            "THEN coalesce(u.things, 0) END"
+        ),
         "last_read_batch_id": "r.batch_id",
     }
     return (
         f"{common(catalog, schemas, rules)}, {technology_rows(catalog, schemas, rules)}, "  # noqa: S608
-        f"stated AS ({_interface_rows(catalog, schemas)}), areas AS ({listed}), "
-        f"facts AS ({facts}), things AS ({things}) "
+        f"stated AS ({_interface_rows(catalog, schemas)}), "
+        f"areas AS ({listed} UNION ALL {asked}), "
+        f"facts AS ({facts}), things AS ({things}), "
+        f"astray AS ({astray}), untied AS ({untied}), unread AS ({unread}) "
         f"SELECT {', '.join(f'{select[name]} AS {name}' for name in columns)} "
         "FROM applications a CROSS JOIN areas r CROSS JOIN newest n "
         "LEFT JOIN facts f ON f.application_id = a.application_id AND f.area = r.area "
         "AND f.source_system = r.source_system "
         "LEFT JOIN things t ON t.application_id = a.application_id AND t.area = r.area "
-        "AND t.source_system = r.source_system"
+        "AND t.source_system = r.source_system "
+        "LEFT JOIN unread u ON u.application_id = a.application_id AND u.area = r.area"
     )

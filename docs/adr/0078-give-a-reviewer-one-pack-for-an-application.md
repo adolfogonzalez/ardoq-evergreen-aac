@@ -542,3 +542,16 @@ several statements, put together in the order Python gives text, are in the
 order of the warehouse's collation; `to_json` of a map in a row of the pack;
 how long a pack takes; and that a read that is cancelled stops its statement.
 No decision of this record changes.
+
+## Note, 2026-12-27: the libraries of repositories are in the pack (ADR 0082)
+
+The sections `technologies`, `repositories` and `build_coverage` show the
+columns ADR 0082 adds to their views; there is no new section, set or
+statement. Three question rules are added, of repositories whose dependencies
+were read in part, are not available or are not permitted: 29 in all. A rule may
+now name, under `unless`, a word of a column it is not asked of. The two
+questions about technologies that no design declares and no catalogue holds use
+it to leave out a library only another library needs, of which a repository has
+hundreds. The technologies are ordered by where they were found, their kind and
+then how a library stands to its repository, so that the bound of a section cuts
+those libraries first. The other decisions of this record are unchanged.

@@ -325,6 +325,20 @@ def estate() -> Dict[str, List[object]]:
     }
 
 
+KIOSK = "APM00891"
+
+
+def estate_with_code_alone() -> Dict[str, List[object]]:
+    """The whole estate, and Kiosk beside it: an application of which every source
+    is silent but the code host, which holds one repository of it in JavaScript."""
+    held = estate()
+    held["ServiceNow"].append(application("kiosk", KIOSK, "Kiosk"))
+    held["GitHub"].append(
+        repository("example-org/kiosk", KIOSK, "github-tech-typescript", "github-tech-dep-express")
+    )
+    return held
+
+
 LAB = "APM00890"
 # A technology, the version declared for it, the versions a service reports,
 # what the declared row says and what each discovered row says, in order.
