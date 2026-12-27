@@ -386,8 +386,15 @@ the number, so no order of two conditions decides whether it is read.
 | `aws_iam`, `oci_identity` | Partly | `vw_identity_privilege_current` names the applications, not the resources |
 | `gcp_identity` | Partly | The record names the resources by name, and a name is matched to no resource |
 | `design` | Partly | `vw_design_consistency_current` holds the differences, not the link of each element |
-| `threat_model` | Not carried | The declaration is kept beside the tree and is on no staged record |
+| `threat_model` | Partly | The element and the component are one entity (`vw_canonical_entity_current`) only where the match rule `CROSS_WORKSPACE_LINK` is on, and it is off unless a registry turns it on |
 | `threat_engine` | Not carried | The matches are held by the run that made them and are on no staged record |
+
+The row `threat_model` first said the link was not carried, on the ground
+that the declaration is on no staged record. It is: an element's
+`threatModelComponents` is staged with its record, and the identity rule
+`CROSS_WORKSPACE_LINK` joins the element and the component by it. The row was
+corrected on 2026-12-26, when ADR 0078 established it by running the pipeline
+with the rule on and off.
 
 The table is data and a view, and a test holds it to the link steps of the
 sync. Nothing is added for what is not carried: that needs the run to stage
@@ -515,3 +522,29 @@ no row, and no test can fail them:
 - **Guessing the publishing target from the evidence.** Wrong for a run that
   published nothing new. Rejected.
 - **Matching the uncarried links by name.** A guess. Rejected.
+
+## Note, 2026-12-27: the views and the statements of the walk ran on a SQL warehouse
+
+`tests/test_sql_on_both_backends.py` ran whole on a Databricks SQL warehouse
+on 2026-12-27 (UTC), at commit `2837a0ee`: 179 passed with 304,221 subtests
+in 2 hours 36 minutes 40 seconds, on DuckDB and on the warehouse alike. Its
+test `test_impact_and_review_coverage_say_what_is_known_and_what_is_not`
+took 342 seconds there. The Gold step of that test writes the walk, so the
+seven views and these statements are verified on a warehouse, where
+"Verified, and not" above lists them as not verified: `INSERT OVERWRITE` of
+the walk's tables, the insert that reads the table it writes,
+`convert_timezone`, `explode` of `from_json`, the read that checks the
+working table, and the stamps of the run and of the pass.
+
+A first run, at commit `ced21656`, failed one comparison of
+`vw_application_review_coverage_current`. The cost rows of the test estate
+were dated by the clock of the machine and not by that of the run. It was a
+fault of the test estate and was corrected in the tests; no statement
+changed.
+
+That is evidence for the SQL only. Still not verified: two runs of the Gold
+task at once on one warehouse, or a second try of a run while a statement of
+the first still runs; a walk cancelled part way and repaired by the next run;
+the cost of the walk on a full estate, of which the 342 seconds of a test
+estate say little; the bounds against a real estate; and the answers of the
+Genie space. No decision of this record changes.

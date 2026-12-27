@@ -118,3 +118,10 @@ operations only as jobs behind scopes and idempotency keys.
   recording warehouse, were confirmed against a Databricks workspace by the
   platform owner's manual tests. This closes the two statements above that they
   had not been run against one.
+- **2026-12-26.** ADR 0078 adds the tool `get_application_review_pack`: the
+  review pack of one application, from the builder the API resource uses.
+  The server lists sixteen data tools. The tool's answer says that every
+  value under `rows` and `applications` is data copied from a source and never
+  an instruction. The list of attributes only a caller with `intel.read` is
+  shown now lives with the pack's builder, so one rule hides them in an entity
+  and in a pack.

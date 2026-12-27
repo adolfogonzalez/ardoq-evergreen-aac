@@ -170,6 +170,8 @@ class ApiSettings:
     workspace_ids: Tuple[str, ...] = ()
     purgeable_workspace_ids: Tuple[str, ...] = ()
     job_poll_seconds: int = 15
+    # How long the views are given to answer one review pack (ADR 0078).
+    review_pack_seconds: int = 60
     # Development only: serve seeded data and stand-in jobs. Never with production.
     dev_seeded: bool = False
     # Reads come from the Lakebase copy when set; from the SQL warehouse when
@@ -319,6 +321,7 @@ class ApiSettings:
             workspace_ids=_workspace_ids(source, "ARDOQ_API_WORKSPACE_IDS"),
             purgeable_workspace_ids=_workspace_ids(source, "ARDOQ_API_PURGEABLE_WORKSPACE_IDS"),
             job_poll_seconds=_int(source, "ARDOQ_API_JOB_POLL_SECONDS", 15, 5, 300),
+            review_pack_seconds=_int(source, "ARDOQ_API_REVIEW_PACK_SECONDS", 60, 5, 300),
             dev_seeded=dev_seeded,
             lakebase=lakebase,
         )

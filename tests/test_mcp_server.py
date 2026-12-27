@@ -83,6 +83,7 @@ DATA_TOOLS = {
     "get_data_quality_summary",
     "list_data_quality_exceptions",
     "list_identity_review_queue",
+    "get_application_review_pack",
     "get_ardoq_use_case_readiness",
     "list_app_site_rotations",
     "get_app_site_rotation_compliance",

@@ -283,8 +283,9 @@ class TestTheShippedRules(unittest.TestCase):
             by_status,
             {
                 rules.LINK_CARRIED: ["repository", "runtime", "terraform", "kubernetes"],
-                rules.LINK_NOT_CARRIED: ["threat_model", "threat_engine"],
+                rules.LINK_NOT_CARRIED: ["threat_engine"],
                 rules.LINK_PARTLY: [
+                    "threat_model",
                     "servicenow",
                     "aws_iam",
                     "gcp_identity",

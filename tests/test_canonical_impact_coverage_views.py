@@ -864,9 +864,17 @@ class TestTheCoverage(unittest.TestCase):
             (kubernetes["curated_status"], kubernetes["held_in"], kubernetes["gap"]),
             ("Carried", hosting_exposure_views.VIEW_HOSTING_LINKS_CURRENT, None),
         )
+        # The element and the component it declares are one entity where the
+        # match rule that joins them is on, so the link is carried in part.
         threat = one(rows, link_kind="threat_model")
-        self.assertEqual((threat["curated_status"], threat["held_in"]), ("Not carried", None))
-        self.assertTrue(threat["gap"])
+        self.assertEqual(
+            (threat["curated_status"], threat["held_in"]),
+            ("Partly carried", "vw_canonical_entity_current"),
+        )
+        self.assertIn("CROSS_WORKSPACE_LINK", threat["gap"])
+        engine = one(rows, link_kind="threat_engine")
+        self.assertEqual((engine["curated_status"], engine["held_in"]), ("Not carried", None))
+        self.assertTrue(engine["gap"])
         self.assertEqual(one(rows, link_kind="aws_iam")["curated_status"], "Partly carried")
 
 

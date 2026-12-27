@@ -50,7 +50,7 @@ from ardoq_sync.api.core.querying import (
     Repository,
 )
 from ardoq_sync.api.core.sql_dialect import DATABRICKS, READINESS_ID, Dialect
-from ardoq_sync.api.service import site_rotations, source_catalog
+from ardoq_sync.api.service import review_pack, site_rotations, source_catalog
 from ardoq_sync.api.service.data import (
     READINESS_CATEGORY,
     as_published,
@@ -68,6 +68,7 @@ from ardoq_sync.read_surface import (
     VIEW_RUN_RESULTS,
     VIEW_SOURCES,
 )
+from ardoq_sync.review_pack.rules import load_rules
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.sql_warehouse import validate_schema_name
 from ardoq_sync.utils.exceptions import APIError
@@ -962,6 +963,10 @@ class UnityCatalogData:
     def site_rotation_compliance(self) -> Repository:
         rows = self._gold_view(site_rotations.VIEW_COMPLIANCE, site_rotations.COMPLIANCE_COLUMNS)
         return site_rotations.WithHours(rows) if rows else InMemoryRepository([])
+
+    def review_section(self, section: str) -> Optional[Repository]:
+        held = load_rules().section(section)
+        return self._gold_view(held.view, review_pack.column_map(held))
 
 
 def _select(columns: ColumnMap, dialect: Dialect = DATABRICKS) -> str:

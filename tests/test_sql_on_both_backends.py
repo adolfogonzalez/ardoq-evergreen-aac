@@ -2670,7 +2670,7 @@ class GoldViewCases(PublishedCases):
             ],
             [
                 (1, "repository", "Carried"),
-                (2, "threat_model", "Not carried"),
+                (2, "threat_model", "Partly carried"),
                 (3, "runtime", "Carried"),
                 (4, "threat_engine", "Not carried"),
                 (5, "servicenow", "Partly carried"),

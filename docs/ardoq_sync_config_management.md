@@ -1281,6 +1281,18 @@ needs them (ADR 0035).
 `ARDOQ_API_CANONICAL_GOLD_SCHEMA` (`<catalog>.<schema>`, optional) names the canonical
 Gold schema `GET /api/v1/data-quality-exceptions` reads; Terraform sets it when the
 canonical job is provisioned, and without it the collection is empty (ADR 0023).
+The review pack of an application reads twenty-five views of the same schema
+(ADR 0078) and answers 404 `review-pack-not-configured` without it. Its
+sections, bounds and questions are no settings: they are
+`src/ardoq_sync/review_pack/rules.json`, which ships with the package, and it
+is read from the SQL warehouse whatever `ARDOQ_API_SERVING_STORE` says. Its one
+setting is `ARDOQ_API_REVIEW_PACK_SECONDS` (60 by default, 5 to 300; the
+Terraform variable `review_pack_seconds`): how long the views are given to
+answer one pack before its reads are stopped and the caller is answered 504
+`review-pack-timed-out`.
+Terraform grants the API's identity the views
+(`databricks_grant.api_review_pack_views`); the grant fails until the canonical
+job has built them, so apply again after its first run.
 `ARDOQ_API_SERVING_STORE` (`warehouse` by default, or `lakebase`) names the store
 the reads come from (ADR 0057, Runbook 32). It is a setting of the API's
 environment and not a feature flag: the engine does nothing differently. With

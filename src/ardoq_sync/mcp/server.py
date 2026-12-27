@@ -28,6 +28,7 @@ import json
 import logging
 import os
 import sys
+from dataclasses import replace
 from importlib import metadata
 from typing import (
     TYPE_CHECKING,
@@ -105,16 +106,23 @@ def build_server(
     gold_schema: Optional[str] = None,
     read_schema: Optional[str] = None,
     publishing_off: bool = False,
+    review_pack_seconds: Optional[float] = None,
 ) -> McpServer:
     """The server over ``data`` and ``gold``; either transport serves it.
     ``publishing_off`` is true where the deployment publishes to no Ardoq
-    environment: the readiness tool then says so instead of answering."""
+    environment: the readiness tool then says so instead of answering.
+    ``review_pack_seconds`` is how long one review pack may take, the tools'
+    own bound when None; a ``ValueError`` where it is no time above zero."""
     if data is None and gold is None:
         tools = [architecture_model.tool(architecture_path)] if architecture_path else []
     else:
+        from ardoq_sync.api.service.review_pack import checked_seconds
         from ardoq_sync.mcp.tools import ToolData, build_tools
 
-        tools = build_tools(ToolData(data, gold, architecture_path, publishing_off=publishing_off))
+        held = ToolData(data, gold, architecture_path, publishing_off=publishing_off)
+        if review_pack_seconds is not None:
+            held = replace(held, review_pack_seconds=checked_seconds(review_pack_seconds))
+        tools = build_tools(held)
     return McpServer(
         tools,
         build_resources(gold_schema, read_schema),

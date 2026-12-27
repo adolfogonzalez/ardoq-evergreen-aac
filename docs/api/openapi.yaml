@@ -1198,6 +1198,138 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '500': {$ref: '#/components/responses/InternalError'}
+  /api/v1/applications/{application_key}/review-pack:
+    get:
+      tags: [governance]
+      operationId: getApplicationReviewPack
+      summary: Get the review pack of one application
+      description: |
+        Everything the curated views hold of one application, as one answer
+        for an architecture review (ADR 0078). `application_key` is the
+        application's key, the number of its ServiceNow business application
+        (`APM` and five to twenty digits); another form is a 422. The pack has
+        six parts in this order: `summary` (what the data answers of each area
+        of a review, the application's own record and the sources read),
+        `composition` (its parts, technologies, interfaces and repositories),
+        `infrastructure` (where it runs and whether the internet reaches it),
+        `data_flows`, `impact` (what its failure reaches and its recovery
+        objectives) and `findings` (data quality findings by the key and on
+        the application, its design elements and the resources it runs on,
+        the differences between the designs and what runs, open security
+        findings, the risks a design declares against the application or an
+        element of it with their relationships, the risk scores, the threats
+        and countermeasures of a threat model whose component is one entity
+        with a design element, and the threat intelligence exposures). After
+        them come `questions`, the questions for the application team.
+
+        A part is made of sections. A section names the Gold view it reads and
+        holds that view's rows for the application, each row with the view's
+        own columns and values: a null stays a null, and the words `None
+        found`, `Not reported` and `Not read` are the view's own and are never
+        merged. `basis_column`, `source_column` and `read_in_column` name the
+        columns of a row that say what it rests on (declared, observed or
+        lineage), which source said it and the batch, run or time it was read
+        in; one is null where the view holds no such column.
+
+        Rows are found by the key, by the enterprise entity IDs that carry it
+        or by the IDs an earlier section returned, and never by a name.
+        `searched_by` lists the sets of IDs a section was found by: the
+        application's own, its design elements (the section `components`), the
+        resources it runs on (`hosting`), the risks tied to it
+        (`declared_risks`), the threats of its threat model (`threat_model`),
+        or a set the pack reads for its IDs alone and shows in no section
+        (the risks of the estate, what a design element contains). Each says how many IDs it held and whether it was
+        `complete`, `cut` (more IDs may belong to the set than the pack read)
+        or `withheld` (the section it came from needs a scope the caller
+        lacks, so nothing was searched by it), and `whole_in` says where
+        every ID of the set can be read. In a section found by more than one
+        set each row carries `found_on`, the one field the pack adds to a
+        row: which set the row was found by. A risk is tied by a relationship
+        of whichever type the engine writes. The risks of the estate are read
+        first and their ties after, so a set that was cut is cut on risks
+        and never on the other things tied to an element.
+
+        A section with no row is not by itself a finding of none.
+        `empty_means` says, for every section, what no row means there, and
+        `absence_read_from`, where it is not null, names the section and the
+        column whose status says whether nothing was found, nothing was
+        reported or the sources were not read.
+
+        `questions` holds the questions of the pack's rules: one for each row
+        whose status column holds a word the rules name as a gap or whose
+        list holds something the rules ask about; one, with their number in
+        `rows`, for all the rows of a section that state the same gap where
+        the rules count them; and one for a section that has no row where the
+        rules ask of that. The text of a question is the rules' own and
+        repeats no text of a source.
+
+        The pack approves nothing, rejects nothing and gives no score. It adds
+        nothing to what the views say but `found_on`.
+
+        `section_limit` bounds the rows of each section (default 50, at most
+        200). A section with more rows says `has_more`, and `cut` lists each
+        such section, and each section searched by a set of IDs that was cut,
+        with what was left out: how many IDs of which set the section was
+        searched by, that nothing was searched for on the rest, where every
+        ID of the set can be read, and a higher limit only where one would
+        read more. A key carried by more applications than the pack reads at
+        once is listed there too, with `applications_read`; the sections
+        found by the key itself then hold the rows of every application that
+        carries it. The number of statements the pack runs is bounded,
+        whatever the application: one for a section found by the key, and for
+        a section found by IDs one for each hundred of them, so that no
+        statement binds more values to a column than a `[in]` filter of this
+        API takes; the rows of those statements are put in the section's
+        order before the limit is applied. That is at most 63 statements, 39
+        without `intel.read`, and as many as there are sections read while no
+        set holds more than a hundred IDs; four run at a time. The whole pack
+        is given a number of seconds (`ARDOQ_API_REVIEW_PACK_SECONDS`, 60 by
+        default); when the views do not answer in time the reads still
+        running are stopped and the answer is a 504 `review-pack-timed-out`
+        with no part of a pack.
+
+        A section that says what may be vulnerable where and how it is reached
+        (installed software, each resource it runs on with its account,
+        addresses and host names, the identities tied to it, each flow with
+        its addresses and ports, the vulnerability findings, the open
+        security findings, the risk scores and the threat exposures) is read
+        only with `intel.read`. Without it the section says `withheld` and the
+        scope it needs, holds no row and no count, and is listed under
+        `withheld`; nothing is read for it, nothing is searched by the IDs it
+        would have given, and the record of which source supplied each
+        attribute of an entity leaves out the attributes only that scope
+        reads. A section every caller reads is the same with and without the
+        scope: the counts it holds, such as the number of exposed resources
+        of the application, are those of a view every reader of the curated
+        data is granted.
+
+        The views are read through the SQL warehouse with the API's own
+        identity, also where the Lakebase copy serves the other reads (ADR
+        0057): the copy holds no view of the pack. In a deployment whose views
+        are masked (ADR 0061) a reader outside the unmasked group is served
+        the masked rows. The API holds no Ardoq token and calls no source, and
+        the pack is the same in a deployment that publishes to no Ardoq
+        environment (ADR 0072). An unknown key is a 404 `application-not-found`;
+        a deployment with no canonical Gold schema configured answers 404
+        `review-pack-not-configured`.
+      x-implementation-status: implemented
+      security: [{entraId: [sync.read]}]
+      parameters:
+        - $ref: '#/components/parameters/ApplicationKey'
+        - $ref: '#/components/parameters/SectionLimit'
+      responses:
+        '200':
+          description: The review pack of the application.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReviewPackEnvelope'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/ReviewPackNotFound'}
+        '422': {$ref: '#/components/responses/UnprocessableContent'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '504': {$ref: '#/components/responses/ReviewPackTimedOut'}
   /api/v1/iriusrisk-library-migrations:
     post:
       tags: [governance]
@@ -1407,6 +1539,18 @@ components:
       in: path
       required: true
       schema: {type: string, pattern: '^[0-9]{8}T[0-9]{12}Z_[0-9a-f]{12}$'}
+    ApplicationKey:
+      name: application_key
+      in: path
+      required: true
+      description: The application's key, the number of its ServiceNow business application.
+      schema: {type: string, pattern: '^APM[0-9]{5,20}$'}
+    SectionLimit:
+      name: section_limit
+      in: query
+      required: false
+      description: The most rows one section of a review pack holds.
+      schema: {type: integer, minimum: 1, maximum: 200, default: 50}
     FilterStatus:
       name: status
       in: query
@@ -1790,6 +1934,23 @@ components:
         newest first (ADR 0070), and is then answered; one that could not be
         read or verified to be masked stays unavailable. Neither is listed by
         `GET /api/v1/evidence`. `detail` says which of the two it is.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    ReviewPackNotFound:
+      description: |
+        `application-not-found`: no Business Application of the curated data
+        carries this key. `review-pack-not-configured`: the deployment names
+        no canonical Gold schema, so there is no view to read a pack from.
+        `detail` says which of the two it is.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    ReviewPackTimedOut:
+      description: |
+        `review-pack-timed-out`: the curated views did not answer within the
+        seconds one pack is given. The reads still running were stopped and no
+        part of a pack is returned. Ask again, or with a lower `section_limit`.
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
@@ -2471,6 +2632,119 @@ components:
             - {type: 'null'}
         meta: {$ref: '#/components/schemas/Meta'}
         pagination: {$ref: '#/components/schemas/CursorPagination'}
+    ReviewPackEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: {$ref: '#/components/schemas/ReviewPack'}
+        meta: {$ref: '#/components/schemas/Meta'}
+    ReviewPack:
+      type: object
+      description: |
+        What the curated views hold of one application (ADR 0078). It approves
+        nothing, rejects nothing and gives no score.
+      required: [application_key, applications, statement, section_limit, parts, questions, cut, withheld, not_in_pack]
+      properties:
+        application_key: {type: string, pattern: '^APM[0-9]{5,20}$'}
+        applications:
+          type: array
+          description: The enterprise entity ID of each Business Application of the key that the pack read, as the reader is served it, sorted. At most five; `cut` says when more carry the key.
+          items: {type: string}
+        statement: {type: string, description: What the pack is and is not.}
+        section_limit: {type: integer, minimum: 1, maximum: 200}
+        parts: {type: array, items: {$ref: '#/components/schemas/ReviewPackPart'}}
+        questions: {type: array, items: {$ref: '#/components/schemas/ReviewPackQuestion'}}
+        cut: {type: array, items: {$ref: '#/components/schemas/ReviewPackCut'}}
+        withheld:
+          type: array
+          description: The sections the caller's scopes do not read. Nothing says whether one would hold a row.
+          items:
+            type: object
+            required: [part, section, requires]
+            properties:
+              part: {type: string}
+              section: {type: string}
+              requires: {type: string, enum: [intel.read]}
+        not_in_pack:
+          type: array
+          description: What a reviewer may look for that the pack does not hold, and where it is read.
+          items:
+            type: object
+            required: [what, read_with]
+            properties:
+              what: {type: string}
+              read_with: {type: string}
+    ReviewPackPart:
+      type: object
+      required: [part, title, sections]
+      properties:
+        part: {type: string, enum: [summary, composition, infrastructure, data_flows, impact, findings]}
+        title: {type: string}
+        sections: {type: array, items: {$ref: '#/components/schemas/ReviewPackSection'}}
+    ReviewPackSection:
+      type: object
+      required: [section, view, state]
+      properties:
+        section: {type: string}
+        view: {type: string, description: The Gold view the section reads.}
+        state: {type: string, enum: [read, withheld]}
+        requires: {type: string, enum: [intel.read], description: 'Only on a withheld section: the scope that reads it.'}
+        basis_column: {type: [string, 'null'], description: The column of a row that says what it rests on.}
+        source_column: {type: [string, 'null'], description: The column of a row that names its source or sources.}
+        read_in_column: {type: [string, 'null'], description: 'The column of a row that names the batch, run or time it was read in.'}
+        searched_by:
+          type: array
+          description: The sets of enterprise entity IDs the section was found by; empty for a section found by the key or read whole.
+          items:
+            type: object
+            required: [ids, found_on, from_section, whole_in, state, count, requires]
+            properties:
+              ids: {type: string, description: The name of the set.}
+              found_on: {type: string, description: What a row found by an ID of the set is found on.}
+              from_section: {type: [string, 'null'], description: "The section whose returned rows gave the IDs; null for the application's own and for a set the pack reads for its IDs alone and shows in no section."}
+              whole_in: {type: [string, 'null'], description: "Where every ID of the set can be read, as a column of a view and the rows it is read from; null for the application's own."}
+              state: {type: string, enum: [complete, cut, withheld], description: '`cut`: more IDs may belong to the set than the pack read, and nothing was searched for on the rest.'}
+              count: {type: integer, minimum: 0, description: How many IDs the section was searched by; 0 for a withheld set.}
+              requires: {type: [string, 'null'], description: The scope that reads a withheld set.}
+        rows:
+          type: array
+          description: The rows of the view for the application, each with every column the section reads; a column the view leaves empty is null. In a section found by more than one set of IDs each row also carries `found_on`.
+          items: {type: object, additionalProperties: true}
+        returned: {type: integer, minimum: 0}
+        has_more: {type: boolean}
+        empty_means: {type: string, description: What it means that the section has no row.}
+        absence_read_from:
+          description: The status that says whether no row means none found, not reported or not read; null where `empty_means` alone says it.
+          oneOf:
+            - type: object
+              required: [section, column]
+              properties:
+                section: {type: string}
+                column: {type: string}
+            - {type: 'null'}
+    ReviewPackQuestion:
+      type: object
+      required: [number, part, section, view, column, status, row, rows, question]
+      properties:
+        number: {type: integer, minimum: 1}
+        part: {type: string}
+        section: {type: string}
+        view: {type: string}
+        column: {type: [string, 'null'], description: The status column or the list the question was asked of; null for a question of a section with no row.}
+        status: {type: string, description: 'The word of the rules the status was held to, or `list not empty` or `no row`. Never a value of a row.'}
+        row: {type: [integer, 'null'], minimum: 1, description: 'The place of the row in the section, from 1: the first of them where the question is asked of several, null where the section has no row.'}
+        rows: {type: integer, minimum: 0, description: How many returned rows the question is asked of.}
+        question: {type: string}
+    ReviewPackCut:
+      type: object
+      required: [part, section, view, returned, applications_read, rest]
+      properties:
+        part: {type: string}
+        section: {type: string}
+        view: {type: string}
+        returned: {type: [integer, 'null'], minimum: 0, description: The rows the section returned; null on the entry of a key more applications carry than the pack reads.}
+        applications_read: {type: [integer, 'null'], minimum: 1, description: 'Only on that entry: how many applications of the key the pack read.'}
+        rest: {type: string, description: 'What was left out and where it can be read: the rows past the limit, and for each set of IDs that was cut how many the section was searched by. A higher limit is advised only where one would read more.'}
     EvidencePage:
       type: object
       required: [data, meta, pagination]

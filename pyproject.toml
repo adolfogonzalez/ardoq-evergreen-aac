@@ -142,6 +142,7 @@ ardoq_sync = [
     "impact_coverage/*.json",
     "masking/*.json",
     "messaging/*.json",
+    "review_pack/*.json",
 ]
 
 [tool.pytest.ini_options]

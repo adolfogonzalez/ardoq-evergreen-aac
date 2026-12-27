@@ -49,6 +49,7 @@ resource "kubernetes_config_map_v1" "api" {
       ARDOQ_API_WORKSPACE_IDS           = join(",", var.workspace_ids)
       ARDOQ_API_PURGEABLE_WORKSPACE_IDS = join(",", var.purgeable_workspace_ids)
       ARDOQ_API_JOB_POLL_SECONDS        = tostring(var.job_poll_seconds)
+      ARDOQ_API_REVIEW_PACK_SECONDS     = tostring(var.review_pack_seconds)
     },
     # The canonical Gold schema, for the data quality exceptions (ADR 0023).
     local.canonical_enabled ? {

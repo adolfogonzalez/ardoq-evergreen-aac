@@ -204,7 +204,8 @@ class TerraformTest(unittest.TestCase):
         ]
         self.assertEqual(
             privileges,
-            ['"USE_CATALOG"', '"USE_SCHEMA"', '"SELECT"', '"USE_SCHEMA"'] + ['"SELECT"'] * 3,
+            # The last is the views of a review pack (ADR 0078).
+            ['"USE_CATALOG"', '"USE_SCHEMA"', '"SELECT"', '"USE_SCHEMA"'] + ['"SELECT"'] * 4,
         )
         level = r'\n\s+permission_level\s+= "(\w+)"'
         api_levels = re.findall(

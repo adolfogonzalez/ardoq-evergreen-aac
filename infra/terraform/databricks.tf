@@ -1077,6 +1077,55 @@ resource "databricks_grant" "api_mcp_gold_views" {
   depends_on = [databricks_grant.api_gold_schema]
 }
 
+# The Gold views the API and its MCP tool read the review pack of an
+# application from (ADR 0078), each section of a pack by one statement. Six of
+# them are views only the exposure readers are granted among people (flows
+# with their addresses, installed software, hosting with its accounts,
+# internet exposure, identity privilege and open security findings): the API
+# reads those only for a caller whose token carries intel.read, and withholds
+# the section from any other. Four more views of a pack are granted above and
+# are not named again, for one resource holds one principal's grant on one
+# view: vw_data_quality_exceptions always, and vw_canonical_entity_current,
+# vw_fact_entity_relationships_current (the risks a design ties to the
+# application) and vw_fact_entity_exposures_current (its threat exposures,
+# read only with intel.read) by api_mcp_gold_views while the MCP endpoint is
+# on and here while it is off.
+# The canonical job creates the views on its first run, so these grants fail
+# until then; apply again.
+resource "databricks_grant" "api_review_pack_views" {
+  for_each = local.canonical_enabled ? toset(concat([
+    "vw_application_review_coverage_current",
+    "vw_review_sources_current",
+    "vw_application_build_coverage_current",
+    "vw_application_components_current",
+    "vw_application_technologies_current",
+    "vw_application_installed_software_current",
+    "vw_application_interfaces_current",
+    "vw_application_repositories_current",
+    "vw_application_hosting_exposure_current",
+    "vw_hosting_current",
+    "vw_internet_exposure_current",
+    "vw_identity_privilege_current",
+    "vw_application_flow_coverage_current",
+    "vw_application_data_flows_current",
+    "vw_data_flows_current",
+    "vw_application_impact_current",
+    "vw_impact_current",
+    "vw_application_recovery_objectives_current",
+    "vw_design_comparison_current",
+    "vw_design_consistency_current",
+    "vw_security_findings_current",
+    ], var.api_expose_mcp ? [] : [
+    "vw_canonical_entity_current",
+    "vw_fact_entity_relationships_current",
+    "vw_fact_entity_exposures_current",
+  ])) : toset([])
+  table      = "${var.unity_catalog_catalog}.${local.canonical_schemas.gold}.${each.value}"
+  principal  = databricks_service_principal.api.application_id
+  privileges = ["SELECT"]
+  depends_on = [databricks_grant.api_gold_schema]
+}
+
 # What the Genie spaces read in the read schema. The read model publisher creates
 # these views on its first publish, and the metric view needs Databricks Runtime
 # 17.3, so these grants fail until both hold; apply again afterwards.

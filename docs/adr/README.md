@@ -33,7 +33,7 @@ decision supersedes an earlier one rather than editing it.
 | [0025](0025-pull-requests-on-ephemeral-runners-and-pinned-actions.md) | Run pull requests on ephemeral GitHub-hosted runners, pin every action to a commit, and fail on an exploited exposure | Accepted |
 | [0026](0026-lucidchart-connector-and-standard-import-diagrams.md) | Read Lucidchart with a static API key, and write the C4 views as Lucid Standard Import packages | Accepted; notes 2026-12-01, 2026-12-02 |
 | [0027](0027-immutable-engine-settings-and-composed-sync-manager.md) | Pass the sync engine its settings as one immutable value and compose the sync manager | Accepted; note 2026-12-02 |
-| [0028](0028-read-only-mcp-server-over-governed-views.md) | Serve a read-only Model Context Protocol server over the read model and the Gold views | Accepted; note 2026-12-02 |
+| [0028](0028-read-only-mcp-server-over-governed-views.md) | Serve a read-only Model Context Protocol server over the read model and the Gold views | Accepted; notes 2026-12-02, 2026-12-26 (0078) |
 | [0029](0029-finos-calm-decorators-and-ccc-alignment.md) | Read FINOS CALM through the manifest validator, carry enterprise data in decorators, and map controls to the CCC catalogue | Accepted |
 | [0030](0030-servicenow-ai-control-tower-and-finos-aigf-governance.md) | Read ServiceNow AI Control Tower behind a flag, recognise cloud AI services, and govern declared AI against a pinned FINOS AIGF catalogue | Accepted |
 | [0031](0031-automated-ardoq-use-case-enablement-and-readiness-governance.md) | Fill the default registries, stamp posture on components, and govern Ardoq readiness by blueprint, audit and signed evidence | Accepted |
@@ -62,7 +62,7 @@ decision supersedes an earlier one rather than editing it.
 | [0054](0054-aws-iam-identities-beside-entra-id.md) | Read AWS IAM identities beside Microsoft Entra ID, in fields every identity source shares: roles, users, credentials, privilege and trust | Accepted |
 | [0055](0055-google-cloud-identity-from-cloud-asset-inventory.md) | Read Google Cloud identity from Cloud Asset Inventory: service accounts, their keys, what each may do, who may act as it and what runs as it, in the fields every identity source shares | Accepted |
 | [0056](0056-oracle-cloud-identity-as-metadata.md) | Read Oracle Cloud identity and access as metadata | Accepted |
-| [0057](0057-serve-the-api-from-a-lakebase-copy.md) | Serve the API from a copy of its views in Lakebase Postgres | Accepted |
+| [0057](0057-serve-the-api-from-a-lakebase-copy.md) | Serve the API from a copy of its views in Lakebase Postgres | Accepted; note 2026-12-26 (0078) |
 | [0058](0058-sql-tests-on-duckdb-and-on-databricks.md) | Run the SQL tests on the embedded DuckDB model in CI and on a real SQL warehouse on request, from one test body, and retire DuckDB only under stated conditions | Accepted |
 | [0059](0059-entrio-name-normalisation-and-vendor-enrichment.md) | Send the portfolio in Gold to Entrio, store its answers, and write them to ServiceNow only on request | Accepted |
 | [0060](0060-one-network-model-for-every-cloud.md) | Build one network model for every cloud from what the connectors read | Accepted |
@@ -83,6 +83,7 @@ decision supersedes an earlier one rather than editing it.
 | [0075](0075-publish-how-an-application-is-built.md) | Publish how an application is built, with what is declared beside what was discovered | Accepted |
 | [0076](0076-say-where-an-application-runs-and-what-is-exposed.md) | Say where an application runs and what is exposed, and never call unread closed | Accepted |
 | [0077](0077-say-what-a-failure-reaches-and-what-the-data-answers.md) | Say what a failure reaches and what the data answers, and never call a guess a finding | Accepted |
+| [0078](0078-give-a-reviewer-one-pack-for-an-application.md) | Give a reviewer one pack for an application, and add nothing to what the views say | Accepted |
 
 New records copy the structure of 0001 and take the next number. A correction
 that does not change a decision is added as a dated note at the end of the

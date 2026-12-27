@@ -372,3 +372,13 @@ fresher than that.
   the API has no flag client. Rejected for a setting.
 - **Build the copy's state from Postgres alone.** Postgres does not know when
   a table last read its source. Rejected: the workspace is asked.
+
+## Notes
+
+- **2026-12-26.** ADR 0078 adds the review pack of one application, which
+  reads twenty-five Gold views. Four of them are among the copied tables;
+  none of the other twenty-one states a non-null unique key of plain columns,
+  which a synced table needs, though several have a candidate for one. A pack
+  must be answered by one store, so it is read from the SQL warehouse whatever
+  the serving store, also for the four. The tables of
+  the copy are the same seventeen.

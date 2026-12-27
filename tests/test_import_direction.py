@@ -57,6 +57,7 @@ LAYERS: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
             "publish_target",
             "quality_bands",
             "read_surface",
+            "review_pack",
             "servicenow_vocabulary",
             "vmware_property_fields",
         ),

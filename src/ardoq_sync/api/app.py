@@ -56,6 +56,7 @@ from ardoq_sync.api.service import (
     operations,
     quality,
     records,
+    review_pack_router,
     serving_status,
     site_rotations,
     sources,
@@ -93,6 +94,7 @@ ROUTERS: Sequence[APIRouter] = (
     quality.router,
     site_rotations.router,
     ardoq_readiness.router,
+    review_pack_router.router,
     assessments.router,
     bff.router,
 )
@@ -350,6 +352,7 @@ def create_app(
             gold_schema=settings.canonical_gold_schema,
             read_schema=settings.unity_catalog_schema,
             publishing_off=publishing_off(settings),
+            review_pack_seconds=settings.review_pack_seconds,
         )
         for router in OPTIONAL_ROUTERS:
             app.include_router(router)

@@ -174,6 +174,8 @@ TERRAFORM_ONLY_VARIABLES = {
     "read_model_masking_removed": "set by hand, once, when the masking is taken away from a "
     "platform whose views are masked (Runbook 34): a new platform has no masked view to unmask, "
     "and Terraform refuses it beside a masking secret scope, which is what the bootstrap writes",
+    "review_pack_seconds": "how long a review pack may take before it is stopped, tuned by hand "
+    "to what the warehouse needs once packs are asked for on a real estate",
 }
 
 

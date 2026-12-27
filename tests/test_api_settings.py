@@ -41,11 +41,20 @@ class TestApiSettings(unittest.TestCase):
             "port not a number": {**BASE, "ARDOQ_API_PORT": "http"},
             "port out of range": {**BASE, "ARDOQ_API_PORT": "70000"},
             "non-numeric": {**BASE, "ARDOQ_API_RATE_LIMIT_PER_MINUTE": "lots"},
+            "pack deadline too short": {**BASE, "ARDOQ_API_REVIEW_PACK_SECONDS": "4"},
+            "pack deadline too long": {**BASE, "ARDOQ_API_REVIEW_PACK_SECONDS": "301"},
+            "pack deadline not whole": {**BASE, "ARDOQ_API_REVIEW_PACK_SECONDS": "7.5"},
         }
         for name, env in cases.items():
             with self.subTest(name):
                 with self.assertRaises(ConfigurationError):
                     ApiSettings.from_env(env)
+
+    def test_a_review_pack_is_given_a_minute_unless_the_deployment_says_otherwise(self):
+        self.assertEqual(ApiSettings.from_env(BASE).review_pack_seconds, 60)
+        for seconds in (5, 300):
+            env = {**BASE, "ARDOQ_API_REVIEW_PACK_SECONDS": str(seconds)}
+            self.assertEqual(ApiSettings.from_env(env).review_pack_seconds, seconds)
 
     def test_tls_redis_is_accepted(self):
         url = "rediss://:key@cache:6380/0"

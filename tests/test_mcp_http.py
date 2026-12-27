@@ -457,7 +457,7 @@ class TestStdioProcess(unittest.TestCase):
         # The local caller was not allowed exposures.
         self.assertTrue(answers[3]["result"]["isError"])
         self.assertEqual(answers[4]["error"]["code"], -32700)
-        self.assertIn("Serving 15 tool(s)", completed.stderr)
+        self.assertIn("Serving 16 tool(s)", completed.stderr)
 
     def test_the_process_refuses_to_start_with_nothing_to_serve(self) -> None:
         completed = subprocess.run(  # noqa: S603

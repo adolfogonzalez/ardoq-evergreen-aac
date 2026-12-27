@@ -3037,7 +3037,16 @@ read a copy of their views in Lakebase Postgres, and the SQL warehouse only
 when the copy cannot be vouched for
 ([ADR 0057](adr/0057-serve-the-api-from-a-lakebase-copy.md)). With
 `lakebase_serving_enabled` and `api_serving_store` left at their defaults
-nothing is provisioned, connected to or loaded.
+nothing is provisioned, connected to or loaded. The review pack of an
+application ([ADR 0078](adr/0078-give-a-reviewer-one-pack-for-an-application.md))
+is the one read the copy never answers: a pack is read from the SQL warehouse
+whatever the serving store. A pack the views do not answer within
+`ARDOQ_API_REVIEW_PACK_SECONDS` (60 by default) is a 504
+`review-pack-timed-out`; with a warehouse that was stopped, ask again once it
+has started, or raise the Terraform variable `review_pack_seconds`. A pack
+is one statement for each section it reads while the application has at most
+a hundred design elements, resources and risks, and up to 63 for a larger
+one, four at a time.
 
 **Not confirmed by the platform.** The reads were compared with the warehouse
 on an Azure test workspace as a signed-in user. Minting the credential as a

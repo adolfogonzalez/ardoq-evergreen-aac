@@ -465,7 +465,18 @@ walk of an older run reads `Not read` and names that run;
 with one of five answers; and `vw_cross_source_links_current`. A type of no
 known direction is `Possibly affected`, a walk that stopped short says so, and
 an area a source of which was not read, in the newest run or ever, is
-`Not read`. Every consumer reads them. A hardware serial number (`utils/serial_numbers.py`, the
+`Not read`. Every consumer reads them. The API and the MCP server read the
+views of the four records above, and those of the findings, for one
+application at a time as its review pack (ADR 0078):
+`api/service/review_pack.py` reads each section of `review_pack/rules.json`
+through the SQL warehouse, in one bounded statement or, for a section found
+by more than a hundred IDs, one for each hundred, and repeats the rows, with a
+question for each gap the rules name. A section is found by the
+application's key, by its ID, or by the IDs an earlier section returned (its
+design elements, running resources, declared risks and the threats of a
+threat model whose component is one entity with an element), which is how the
+findings and risks of what an application is made of reach its pack. It writes
+nothing and adds no status of its own. A hardware serial number (`utils/serial_numbers.py`, the
 same rule in SQL through `identity_keys.py`) is a natural key, so the CMDB's
 record of a server and the Ansible record of the same machine resolve to one
 entity. The five `vr_*` columns are left out of `dim_entity`'s row hash, so a
@@ -565,7 +576,7 @@ graph TD
 
 | Layer, bottom first | What is in it | May import |
 | --- | --- | --- |
-| Leaves | `utils/`, `read_surface.py`, `publish_target.py`, `catalog_identity.py`, `quality_bands.py`, `field_model.py`, `csdm.py`, `data_flows/`, `servicenow_vocabulary.py`, `application_build/` (the rules of how an application is built, ADR 0075), `hosting_exposure/` (the rules the hosting and exposure views are built from), `impact_coverage/` (the rules the impact and review coverage views are built from), and the attribute modules (`identity_attributes.py`, `aws_iam_attributes.py`, `azure_migrate_fields.py`, `entra_attributes.py`, `entrio_attributes.py`, `gcp_identity_attributes.py`, `kubernetes_attributes.py`, `lucid_design_attributes.py`, `oci_identity_attributes.py`, `openshift_attributes.py`, `vmware_property_fields.py`) | Each other only |
+| Leaves | `utils/`, `read_surface.py`, `publish_target.py`, `catalog_identity.py`, `quality_bands.py`, `field_model.py`, `csdm.py`, `data_flows/`, `servicenow_vocabulary.py`, `application_build/` (the rules of how an application is built, ADR 0075), `hosting_exposure/` (the rules the hosting and exposure views are built from), `impact_coverage/` (the rules the impact and review coverage views are built from), `review_pack/` (the rules of the review pack of one application, ADR 0078), and the attribute modules (`identity_attributes.py`, `aws_iam_attributes.py`, `azure_migrate_fields.py`, `entra_attributes.py`, `entrio_attributes.py`, `gcp_identity_attributes.py`, `kubernetes_attributes.py`, `lucid_design_attributes.py`, `oci_identity_attributes.py`, `openshift_attributes.py`, `vmware_property_fields.py`) | Each other only |
 | Models | `models.py` | Leaves |
 | Descriptions | `source_descriptors.py`, `feature_manifest.py`, `default_registries.py`, `doc_tables.py` (which writes the guides' tables from them), `collibra_relation_rules.py` (the rules of one setting and the states its read gives, ADR 0073), and the field catalogues they are built from: `architecture/cloud_network_catalogue.py`, `architecture/network_exposure_catalogue.py`, `architecture/scorecard_fields.py`, `cmdb_first/attributes.py`, `data_architecture/model.py`, `declared_sources/definition.py`, `messaging/model.py`, `security_findings/catalog.py` | Models and leaves |
 | Engine parts | `connectors/`, `store/`, `masking/`, `canonical/`, `architecture/`, `intel/`, `entrio/`, `cmdb_first/`, `declared_sources/`, `messaging/`, `security_findings/`, `data_architecture/`, and `settings_sources.py`, `setting_parsers.py`, `engine_settings.py`, `config.py`, `registries.py`, `registry_validator.py` | Each other and everything below |

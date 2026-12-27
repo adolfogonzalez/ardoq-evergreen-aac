@@ -71,6 +71,7 @@ from ardoq_sync.api import SCOPE_INTEL, SCOPE_READ
 from ardoq_sync.api.app import Backends, create_app
 from ardoq_sync.api.core.querying import Filter, Op, Query, Repository, SortKey
 from ardoq_sync.api.service import unity_catalog_data
+from ardoq_sync.api.service.review_pack import APPLICATION_KEY_PATTERN
 from ardoq_sync.api.service.unity_catalog_data import UnityCatalogData
 from ardoq_sync.api.settings import ApiSettings
 from ardoq_sync.architecture.ardoq_judgement import EVIDENCE_CATEGORY as READINESS_CATEGORY
@@ -209,12 +210,16 @@ NAMED_ONLY = ("original_workload_enterprise_entity_id", "surviving_enterprise_id
 READERS_OF_THE_ID = {
     "api/service/data.py",
     "api/service/quality.py",
+    # The rows the in-memory source answers a review pack from; the builder
+    # itself names no ID and reads the columns the rules name.
+    "api/service/review_pack_seed.py",
     "api/service/site_rotations.py",
     "api/service/unity_catalog_data.py",
     "mcp/gold_queries.py",
     "mcp/tools.py",
 }
 
+REVIEW_COVERAGE = "vw_application_review_coverage_current"
 SEEDED = "entity_ids"
 # The collections and the tools that answer findings and rotations, by the
 # path and the name a caller asks them by.
@@ -604,6 +609,12 @@ class MaskedEntityIds(unittest.TestCase):
             answers[name] = asyncio.run(data.evidence_record(name))
         return answers
 
+    def application_keys(self) -> List[str]:
+        """The keys the review pack may be asked by, as a member reads them."""
+        coverage = self.records(quoted(SCHEMAS.gold, REVIEW_COVERAGE), member=True)
+        keys = {str(row["application_key"]) for row in coverage if row["application_key"]}
+        return sorted(key for key in keys if re.fullmatch(APPLICATION_KEY_PATTERN, key))
+
     def mcp_answers(self, member: bool) -> Dict[str, Any]:
         """What every tool of the MCP server answers ``member`` or another:
         each with the arguments it defaults to, the lookup once for each
@@ -624,6 +635,15 @@ class MaskedEntityIds(unittest.TestCase):
                 for item in found["items"]:
                     answers[f"{tool.name}:{item['id']}"] = self.called(
                         tool.handler, tool.arguments(entity_id=item["id"]), member
+                    )
+            elif tool.name == "get_application_review_pack":
+                # It takes an application key, which no reader is masked: the
+                # pack of every application the coverage view names.
+                keys = self.application_keys()
+                self.assertGreater(len(keys), 0)
+                for key in keys:
+                    answers[f"{tool.name}:{key}"] = self.called(
+                        tool.handler, tool.arguments(application_key=key), member
                     )
             else:
                 answers[tool.name] = self.called(tool.handler, tool.arguments(), member)

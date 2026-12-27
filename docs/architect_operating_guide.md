@@ -1374,6 +1374,46 @@ WHERE i.failed_enterprise_entity_id = '<the application>'
 ORDER BY i.impact_certainty, i.steps
 ```
 
+All of the above for one application is one answer, the review pack
+(ADR 0078): `GET /api/v1/applications/{application_key}/review-pack`, or
+the MCP tool `get_application_review_pack`, with the number of the
+application's ServiceNow business application as the key. Read it in this
+order:
+
+1. `summary`: the eight areas of `review_coverage` say which of the parts
+   below the data answers. An area that is `Not read` or `Not reported` is
+   a gap in the data and never a finding of none.
+2. `composition`, `infrastructure`, `data_flows`, `impact` and `findings`:
+   each section is the rows of one view, with the view's own columns. The
+   section names the columns that say a row's basis, its source and the
+   batch it was read in. A section with no row says in `empty_means` what
+   that does and does not show, and names, in `absence_read_from`, the
+   column that says whether nothing was found, nothing was reported or
+   nothing was read. In `findings`, read `entity_findings` beside
+   `data_quality_findings`: a finding is written on an entity, so most are
+   found by the IDs of the application, of its design elements and of its
+   running resources, and `found_on` says which. A finding on a running
+   resource is of something that may host other applications too.
+   `declared_risks` and `risk_links` are the risks a design declares for
+   the application and what each is tied to, whichever reference type the
+   engine writes the tie with. `threat_model` and `threat_model_links` are
+   the threats and countermeasures of an IriusRisk component that a design
+   declares for an element (`threatModelComponents`); they are there only
+   where the match rule `CROSS_WORKSPACE_LINK` is on, and with it off the
+   section is empty and says that this is no finding of no threat.
+3. `questions`: the questions for the application team, one for each gap,
+   by the rules `src/ardoq_sync/review_pack/rules.json` names. A question
+   over many rows is asked once and says how many. Change what
+   is asked there.
+4. `cut`, `withheld` and `not_in_pack`: what the answer left out. A section
+   holds 50 rows unless `section_limit` asks for up to 200; the ten
+   sections that say what may be vulnerable where need `intel.read`; the
+   policy violations and drift findings are read with their own tools,
+   because nothing ties one to an application by IDs, and an empty
+   findings part says nothing of them.
+
+The pack approves nothing and scores nothing: the decision is the board's.
+
 **5. ARB duties and executive deliverables.** Certifies the deployment layer of
 every Track 2 design, owns the drift and resiliency findings of Tier 1 systems,
 and reports rightsizing savings, commitment coverage and environment parity to

@@ -1,0 +1,990 @@
+{
+  "$comment": "The review pack of one application (ADR 0078): the rows each section may hold, the parts in order, the views each section reads with its columns, how its rows are found for an application and where each row says its basis, its source and when it was read, and the questions for the application team, one for each row whose status word names a gap. A section is found by the key, by the enterprise entity IDs that carry it, or by sets of IDs an earlier section returned (idSets), never by a name. A section marked restricted is read only for a caller who may read what the exposure views hold; a hidden section is read only for the IDs it returns. emptyMeans says what a section with no row means. wholeIn of a set says where every ID of it can be read, for a set the pack cut. The pack adds nothing to what the views say but found_on, which names the set of IDs a row was found by.",
+  "defaultRows": 50,
+  "maxRows": 200,
+  "maxApplications": 5,
+  "parts": [
+    {"part": "summary", "title": "Summary and coverage"},
+    {"part": "composition", "title": "Composition and technology"},
+    {"part": "infrastructure", "title": "Infrastructure and internet exposure"},
+    {"part": "data_flows", "title": "Data flows"},
+    {"part": "impact", "title": "Impact"},
+    {"part": "findings", "title": "Policy findings, drift and risks"}
+  ],
+  "idSets": [
+    {
+      "set": "elements",
+      "section": "components",
+      "column": "element_enterprise_entity_id",
+      "word": "design element",
+      "wholeIn": "the column element_enterprise_entity_id of the view vw_application_components_current, in the rows of the application"
+    },
+    {
+      "set": "resources",
+      "section": "hosting",
+      "column": "resource_enterprise_entity_id",
+      "word": "running resource",
+      "wholeIn": "the column resource_enterprise_entity_id of the view vw_hosting_current, in the rows of the application"
+    },
+    {
+      "set": "estate_risks",
+      "section": "risks_of_estate",
+      "column": "enterprise_entity_id",
+      "word": "risk of the estate",
+      "wholeIn": "the column enterprise_entity_id of the view vw_canonical_entity_current, in the rows of the entity_type risk"
+    },
+    {
+      "set": "risks",
+      "section": "risk_links",
+      "column": "source_enterprise_entity_id",
+      "word": "declared risk",
+      "wholeIn": "the column source_enterprise_entity_id of the view vw_fact_entity_relationships_current, in the rows whose source is an entity of the type risk and whose target_enterprise_entity_id is the application or one of its design elements"
+    },
+    {
+      "set": "contained",
+      "section": "contained_by_elements",
+      "column": "target_enterprise_entity_id",
+      "word": "thing a design element contains",
+      "wholeIn": "the column target_enterprise_entity_id of the view vw_fact_entity_relationships_current, in the rows of the relationship_type CONTAINS whose source_enterprise_entity_id is a design element of the application"
+    },
+    {
+      "set": "threats",
+      "section": "threat_model",
+      "column": "enterprise_entity_id",
+      "word": "threat model entry",
+      "wholeIn": "the column enterprise_entity_id of the view vw_canonical_entity_current, in the rows of the entity_type iriusriskthreat or iriusriskcountermeasure that a design element of the application contains"
+    }
+  ],
+  "sections": [
+    {
+      "section": "review_coverage",
+      "part": "summary",
+      "view": "vw_application_review_coverage_current",
+      "match": {"by": "key", "column": "application_key"},
+      "columns": [
+        "application_enterprise_entity_id", "application_key", "review_area", "coverage_status",
+        "answered_by", "not_reported", "not_read", "sources_read", "sources_not_read",
+        "oldest_read_at", "data_age_days", "ardoq_publishing"
+      ],
+      "lists": ["answered_by", "not_reported", "not_read", "sources_read", "sources_not_read"],
+      "numbers": ["data_age_days"],
+      "times": ["oldest_read_at"],
+      "sort": ["application_enterprise_entity_id", "review_area"],
+      "basis": null,
+      "source": "sources_read",
+      "readIn": "oldest_read_at",
+      "emptyMeans": "A pack is built only for a key that has a row here, so this section is never without one."
+    },
+    {
+      "section": "application",
+      "part": "summary",
+      "view": "vw_canonical_entity_current",
+      "match": {"by": "entity", "column": "enterprise_entity_id"},
+      "columns": [
+        "enterprise_entity_id", "current_record_status", "canonical_name", "entity_type",
+        "owner_email", "application_criticality", "data_sensitivity", "dog_tag_apm",
+        "csdm_class", "csdm_lifecycle_stage", "csdm_lifecycle_status", "cost_center",
+        "contributing_sources", "_attr_provenance"
+      ],
+      "lists": ["contributing_sources"],
+      "maps": ["_attr_provenance"],
+      "sort": ["enterprise_entity_id"],
+      "basis": null,
+      "source": "_attr_provenance",
+      "readIn": null,
+      "emptyMeans": "No row means the entity view holds no current record under the ID the coverage view names for the application. It says nothing of the application itself."
+    },
+    {
+      "section": "sources",
+      "part": "summary",
+      "view": "vw_review_sources_current",
+      "match": {"by": "all"},
+      "columns": [
+        "source_system", "read_status", "last_read_batch_id", "last_read_at", "data_age_days",
+        "records_read", "running_resources", "resources_without_application_key"
+      ],
+      "numbers": [
+        "data_age_days", "records_read", "running_resources",
+        "resources_without_application_key"
+      ],
+      "times": ["last_read_at"],
+      "sort": ["source_system"],
+      "basis": null,
+      "source": "source_system",
+      "readIn": "last_read_batch_id",
+      "emptyMeans": "No row means the view of the sources has not been filled by a run. Nothing can then be said of which source was read, and no other section may be read as complete."
+    },
+    {
+      "section": "build_coverage",
+      "part": "composition",
+      "view": "vw_application_build_coverage_current",
+      "match": {"by": "entity", "column": "application_enterprise_entity_id"},
+      "columns": [
+        "application_enterprise_entity_id", "application_key", "build_area", "source_system",
+        "build_status", "facts_found", "things_read", "last_read_batch_id"
+      ],
+      "numbers": ["facts_found", "things_read"],
+      "sort": ["application_enterprise_entity_id", "build_area", "source_system"],
+      "basis": null,
+      "source": "source_system",
+      "readIn": "last_read_batch_id",
+      "emptyMeans": "No row means the view holds no statement of this application. It is not a finding of none: coverage_status of the section review_coverage says what the data answers of it."
+    },
+    {
+      "section": "components",
+      "part": "composition",
+      "view": "vw_application_components_current",
+      "match": {"by": "entity", "column": "application_enterprise_entity_id"},
+      "columns": [
+        "application_enterprise_entity_id", "application_key", "application_attribution",
+        "element_enterprise_entity_id", "parent_enterprise_entity_id", "c4_level", "entity_type",
+        "containment_depth", "pattern_id", "pattern_role", "pattern_conformance",
+        "technology_catalog_status", "basis", "contributing_sources", "last_seen_batch_id"
+      ],
+      "lists": ["contributing_sources"],
+      "numbers": ["containment_depth"],
+      "sort": ["application_enterprise_entity_id", "containment_depth", "element_enterprise_entity_id"],
+      "basis": "basis",
+      "source": "contributing_sources",
+      "readIn": "last_seen_batch_id",
+      "absence": {"section": "build_coverage", "column": "build_status"},
+      "emptyMeans": "No row here is not by itself a finding of none: the column build_status of the section build_coverage says whether nothing was found, nothing was reported or the sources were not read."
+    },
+    {
+      "section": "technologies",
+      "part": "composition",
+      "view": "vw_application_technologies_current",
+      "match": {"by": "entity", "column": "application_enterprise_entity_id"},
+      "columns": [
+        "application_enterprise_entity_id", "application_key", "application_attribution",
+        "element_enterprise_entity_id", "technology", "technology_kind", "technology_version",
+        "where_found", "basis", "source_system", "image", "image_tag", "image_digest",
+        "version_comparison", "differs_from", "catalogue_status", "catalogue_replacement",
+        "batch_id"
+      ],
+      "sort": [
+        "application_enterprise_entity_id", "element_enterprise_entity_id", "where_found",
+        "technology", "source_system", "technology_version", "image"
+      ],
+      "basis": "basis",
+      "source": "source_system",
+      "readIn": "batch_id",
+      "absence": {"section": "build_coverage", "column": "build_status"},
+      "emptyMeans": "No row here is not by itself a finding of none: the column build_status of the section build_coverage says whether nothing was found, nothing was reported or the sources were not read."
+    },
+    {
+      "section": "installed_software",
+      "part": "composition",
+      "view": "vw_application_installed_software_current",
+      "match": {"by": "entity", "column": "application_enterprise_entity_id"},
+      "columns": [
+        "application_enterprise_entity_id", "application_key", "application_attribution",
+        "element_enterprise_entity_id", "technology", "technology_kind", "technology_version",
+        "where_found", "basis", "source_system", "version_comparison", "differs_from",
+        "catalogue_status", "catalogue_replacement", "batch_id"
+      ],
+      "sort": [
+        "application_enterprise_entity_id", "element_enterprise_entity_id", "technology",
+        "source_system", "technology_version"
+      ],
+      "basis": "basis",
+      "source": "source_system",
+      "readIn": "batch_id",
+      "restricted": true,
+      "absence": {"section": "build_coverage", "column": "build_status"},
+      "emptyMeans": "No row here is not by itself a finding of none: the column build_status of the section build_coverage says whether nothing was found, nothing was reported or the sources were not read."
+    },
+    {
+      "section": "interfaces",
+      "part": "composition",
+      "view": "vw_application_interfaces_current",
+      "match": {"by": "entity", "column": "application_enterprise_entity_id"},
+      "columns": [
+        "application_enterprise_entity_id", "application_key", "application_attribution",
+        "element_enterprise_entity_id", "interface_id", "interface_kind", "interface_protocol",
+        "interface_authentication", "interface_specification", "basis", "source_system",
+        "batch_id"
+      ],
+      "sort": [
+        "application_enterprise_entity_id", "element_enterprise_entity_id", "interface_id",
+        "source_system"
+      ],
+      "basis": "basis",
+      "source": "source_system",
+      "readIn": "batch_id",
+      "absence": {"section": "build_coverage", "column": "build_status"},
+      "emptyMeans": "No row here is not by itself a finding of none: the column build_status of the section build_coverage says whether nothing was found, nothing was reported or the sources were not read."
+    },
+    {
+      "section": "repositories",
+      "part": "composition",
+      "view": "vw_application_repositories_current",
+      "match": {"by": "entity", "column": "application_enterprise_entity_id"},
+      "columns": [
+        "application_enterprise_entity_id", "application_key", "application_attribution",
+        "element_enterprise_entity_id", "repository", "repository_enterprise_entity_id",
+        "repository_url", "link_status", "basis", "source_system", "batch_id",
+        "code_host_batch_id"
+      ],
+      "sort": [
+        "application_enterprise_entity_id", "element_enterprise_entity_id", "repository",
+        "source_system"
+      ],
+      "basis": "basis",
+      "source": "source_system",
+      "readIn": "batch_id",
+      "absence": {"section": "build_coverage", "column": "build_status"},
+      "emptyMeans": "No row here is not by itself a finding of none: the column build_status of the section build_coverage says whether nothing was found, nothing was reported or the sources were not read."
+    },
+    {
+      "section": "hosting_and_exposure",
+      "part": "infrastructure",
+      "view": "vw_application_hosting_exposure_current",
+      "match": {"by": "entity", "column": "application_enterprise_entity_id"},
+      "columns": [
+        "application_enterprise_entity_id", "hosting_status", "hosting_sources_read",
+        "running_resources", "declared_resources", "providers", "regions", "exposure_status",
+        "exposed_resources", "none_found_resources", "not_reported_resources",
+        "not_read_resources", "exposure_reasons", "evidence_words", "basis",
+        "contributing_sources", "last_seen_batch_id"
+      ],
+      "lists": [
+        "hosting_sources_read", "providers", "regions", "exposure_reasons", "evidence_words",
+        "contributing_sources"
+      ],
+      "numbers": [
+        "running_resources", "declared_resources", "exposed_resources", "none_found_resources",
+        "not_reported_resources", "not_read_resources"
+      ],
+      "sort": ["application_enterprise_entity_id"],
+      "basis": "basis",
+      "source": "contributing_sources",
+      "readIn": "last_seen_batch_id",
+      "emptyMeans": "No row means the view holds no statement of this application. It is not a finding of none: coverage_status of the section review_coverage says what the data answers of it."
+    },
+    {
+      "section": "hosting",
+      "part": "infrastructure",
+      "view": "vw_hosting_current",
+      "match": {"by": "entity", "column": "application_enterprise_entity_id"},
+      "columns": [
+        "application_enterprise_entity_id", "hosted_enterprise_entity_id",
+        "resource_enterprise_entity_id", "hosting_relation", "basis", "resource_type",
+        "provider", "account_scope_kind", "account_scope", "region", "hosting_site",
+        "hosting_unit", "active_state", "cluster_name", "namespace", "managed_by_code",
+        "contributing_sources", "last_seen_batch_id"
+      ],
+      "lists": ["contributing_sources"],
+      "sort": [
+        "application_enterprise_entity_id", "resource_enterprise_entity_id",
+        "hosted_enterprise_entity_id", "hosting_relation"
+      ],
+      "basis": "basis",
+      "source": "contributing_sources",
+      "readIn": "last_seen_batch_id",
+      "restricted": true,
+      "absence": {"section": "hosting_and_exposure", "column": "hosting_status"},
+      "emptyMeans": "No row here is not by itself a finding of none: the column hosting_status of the section hosting_and_exposure says whether nothing was found, nothing was reported or the sources were not read."
+    },
+    {
+      "section": "internet_exposure",
+      "part": "infrastructure",
+      "view": "vw_internet_exposure_current",
+      "match": {"by": "entity", "column": "application_enterprise_entity_id"},
+      "columns": [
+        "application_enterprise_entity_id", "resource_enterprise_entity_id", "provider",
+        "resource_type", "exposure_role", "exposure_status", "exposure_reason", "evidence_word",
+        "public_address", "host_names", "open_ports", "source_range", "exposure_path",
+        "entry_points", "basis", "source_system", "batch_id"
+      ],
+      "sort": [
+        "application_enterprise_entity_id", "resource_enterprise_entity_id", "exposure_role",
+        "exposure_reason"
+      ],
+      "basis": "basis",
+      "source": "source_system",
+      "readIn": "batch_id",
+      "restricted": true,
+      "absence": {"section": "hosting_and_exposure", "column": "exposure_status"},
+      "emptyMeans": "No row here is not by itself a finding of none: the column exposure_status of the section hosting_and_exposure says whether nothing was found, nothing was reported or the sources were not read."
+    },
+    {
+      "section": "identity_privilege",
+      "part": "infrastructure",
+      "view": "vw_identity_privilege_current",
+      "match": {"by": "entity", "column": "application_enterprise_entity_id"},
+      "columns": [
+        "application_enterprise_entity_id", "identity_enterprise_entity_id", "identity_link",
+        "resource_enterprise_entity_id", "identity_kind", "identity_privilege", "high_privilege",
+        "privilege_reason", "basis", "source_system", "batch_id"
+      ],
+      "sort": [
+        "application_enterprise_entity_id", "identity_enterprise_entity_id", "identity_link",
+        "resource_enterprise_entity_id"
+      ],
+      "basis": "basis",
+      "source": "source_system",
+      "readIn": "batch_id",
+      "restricted": true,
+      "absence": {"section": "hosting_and_exposure", "column": "exposure_status"},
+      "emptyMeans": "No row here is not by itself a finding of none: the column exposure_status of the section hosting_and_exposure says whether nothing was found, nothing was reported or the sources were not read."
+    },
+    {
+      "section": "flow_coverage",
+      "part": "data_flows",
+      "view": "vw_application_flow_coverage_current",
+      "match": {"by": "entity", "column": "application_enterprise_entity_id"},
+      "columns": [
+        "application_enterprise_entity_id", "recorded_status", "flow_sources_read",
+        "observation_status", "recorded_flows", "lineage_flows", "observed_connections",
+        "recorded_dependencies", "shared_service_connections", "unidentified_addresses",
+        "machines", "machines_reported", "hosts_not_observed", "observed_window_days"
+      ],
+      "numbers": [
+        "recorded_flows", "lineage_flows", "observed_connections", "recorded_dependencies",
+        "shared_service_connections", "unidentified_addresses", "machines", "machines_reported",
+        "hosts_not_observed", "observed_window_days"
+      ],
+      "sort": ["application_enterprise_entity_id"],
+      "basis": null,
+      "source": "flow_sources_read",
+      "readIn": null,
+      "emptyMeans": "No row means the view holds no statement of this application. It is not a finding of none: coverage_status of the section review_coverage says what the data answers of it."
+    },
+    {
+      "section": "application_flows",
+      "part": "data_flows",
+      "view": "vw_application_data_flows_current",
+      "match": {"by": "entity", "column": "application_enterprise_entity_id"},
+      "columns": [
+        "application_enterprise_entity_id", "counterpart_enterprise_entity_id", "comparison",
+        "recorded_flows", "lineage_flows", "observed_connections", "recorded_dependencies",
+        "shared_service_connections", "outbound_flows", "inbound_flows", "data_exchanged",
+        "flow_sensitivity", "suggested_sensitivity", "ambiguous_attribution",
+        "inherited_attribution", "contributing_sources", "first_seen_at", "last_seen_batch_id",
+        "observed_window_days"
+      ],
+      "lists": ["contributing_sources"],
+      "numbers": [
+        "recorded_flows", "lineage_flows", "observed_connections", "recorded_dependencies",
+        "shared_service_connections", "outbound_flows", "inbound_flows", "observed_window_days"
+      ],
+      "times": ["first_seen_at"],
+      "sort": ["application_enterprise_entity_id", "counterpart_enterprise_entity_id", "comparison"],
+      "basis": null,
+      "source": "contributing_sources",
+      "readIn": "last_seen_batch_id",
+      "absence": {"section": "flow_coverage", "column": "recorded_status"},
+      "emptyMeans": "No row here is not by itself a finding of none: the column recorded_status of the section flow_coverage says whether nothing was found, nothing was reported or the sources were not read."
+    },
+    {
+      "section": "flows_out",
+      "part": "data_flows",
+      "view": "vw_data_flows_current",
+      "match": {"by": "entity", "column": "from_application_enterprise_entity_id"},
+      "columns": [
+        "evidence_grade", "basis", "relationship_type", "from_enterprise_entity_id",
+        "to_enterprise_entity_id", "from_application_enterprise_entity_id",
+        "to_application_enterprise_entity_id", "application_attribution", "to_identified_by",
+        "data_direction", "data_exchanged", "flow_sensitivity", "suggested_sensitivity",
+        "suggestion_basis", "flow_style", "flow_protocol", "flow_protocol_declared",
+        "flow_authentication", "flow_purpose", "destination_address", "destination_ports",
+        "source_processes", "destination_processes", "observations", "shared_service",
+        "contributing_sources", "first_seen_at", "last_seen_batch_id", "observed_window_days"
+      ],
+      "lists": ["contributing_sources"],
+      "numbers": ["observations", "observed_window_days"],
+      "times": ["first_seen_at"],
+      "sort": [
+        "from_enterprise_entity_id", "to_enterprise_entity_id", "relationship_type",
+        "evidence_grade", "to_application_enterprise_entity_id", "destination_address",
+        "destination_ports", "flow_protocol_declared", "data_exchanged"
+      ],
+      "basis": "basis",
+      "source": "contributing_sources",
+      "readIn": "last_seen_batch_id",
+      "restricted": true,
+      "absence": {"section": "flow_coverage", "column": "recorded_status"},
+      "emptyMeans": "No row here is not by itself a finding of none: the column recorded_status of the section flow_coverage says whether nothing was found, nothing was reported or the sources were not read."
+    },
+    {
+      "section": "flows_in",
+      "part": "data_flows",
+      "view": "vw_data_flows_current",
+      "match": {"by": "entity", "column": "to_application_enterprise_entity_id"},
+      "columns": [
+        "evidence_grade", "basis", "relationship_type", "from_enterprise_entity_id",
+        "to_enterprise_entity_id", "from_application_enterprise_entity_id",
+        "to_application_enterprise_entity_id", "application_attribution", "to_identified_by",
+        "data_direction", "data_exchanged", "flow_sensitivity", "suggested_sensitivity",
+        "suggestion_basis", "flow_style", "flow_protocol", "flow_protocol_declared",
+        "flow_authentication", "flow_purpose", "destination_address", "destination_ports",
+        "source_processes", "destination_processes", "observations", "shared_service",
+        "contributing_sources", "first_seen_at", "last_seen_batch_id", "observed_window_days"
+      ],
+      "lists": ["contributing_sources"],
+      "numbers": ["observations", "observed_window_days"],
+      "times": ["first_seen_at"],
+      "sort": [
+        "from_enterprise_entity_id", "to_enterprise_entity_id", "relationship_type",
+        "evidence_grade", "from_application_enterprise_entity_id", "destination_address",
+        "destination_ports", "flow_protocol_declared", "data_exchanged"
+      ],
+      "basis": "basis",
+      "source": "contributing_sources",
+      "readIn": "last_seen_batch_id",
+      "restricted": true,
+      "absence": {"section": "flow_coverage", "column": "recorded_status"},
+      "emptyMeans": "No row here is not by itself a finding of none: the column recorded_status of the section flow_coverage says whether nothing was found, nothing was reported or the sources were not read."
+    },
+    {
+      "section": "impact_summary",
+      "part": "impact",
+      "view": "vw_application_impact_current",
+      "match": {"by": "entity", "column": "application_enterprise_entity_id"},
+      "columns": [
+        "application_enterprise_entity_id", "application_key", "impact_status",
+        "directly_affected", "indirectly_affected", "possibly_affected", "applications_affected",
+        "applications_possibly_affected", "criticalities_affected", "walk_status",
+        "sources_read", "sources_not_read", "basis", "last_seen_batch_id"
+      ],
+      "lists": ["criticalities_affected", "sources_read", "sources_not_read"],
+      "numbers": [
+        "directly_affected", "indirectly_affected", "possibly_affected", "applications_affected",
+        "applications_possibly_affected"
+      ],
+      "sort": ["application_enterprise_entity_id"],
+      "basis": "basis",
+      "source": "sources_read",
+      "readIn": "last_seen_batch_id",
+      "emptyMeans": "No row means the view holds no statement of this application. It is not a finding of none: coverage_status of the section review_coverage says what the data answers of it."
+    },
+    {
+      "section": "impact",
+      "part": "impact",
+      "view": "vw_impact_current",
+      "match": {"by": "entity", "column": "failed_enterprise_entity_id"},
+      "columns": [
+        "failed_enterprise_entity_id", "affected_enterprise_entity_id", "impact_certainty",
+        "steps", "via_enterprise_entity_id", "impact_path", "path_relationships",
+        "relationship_type", "entity_type", "csdm_class", "owner_email",
+        "application_criticality", "walk_status", "basis", "contributing_sources",
+        "last_seen_batch_id"
+      ],
+      "lists": ["contributing_sources"],
+      "numbers": ["steps"],
+      "sort": [
+        "failed_enterprise_entity_id", "steps", "impact_certainty",
+        "affected_enterprise_entity_id"
+      ],
+      "basis": "basis",
+      "source": "contributing_sources",
+      "readIn": "last_seen_batch_id",
+      "absence": {"section": "impact_summary", "column": "impact_status"},
+      "emptyMeans": "No row here is not by itself a finding of none: the column impact_status of the section impact_summary says whether nothing was found, nothing was reported or the sources were not read."
+    },
+    {
+      "section": "recovery_objectives",
+      "part": "impact",
+      "view": "vw_application_recovery_objectives_current",
+      "match": {"by": "entity", "column": "application_enterprise_entity_id"},
+      "columns": [
+        "application_enterprise_entity_id", "element_enterprise_entity_id", "declared_on",
+        "recovery_statement", "recovery_time_minutes", "recovery_point_minutes",
+        "objective_reading", "recovery_time_declared", "recovery_point_declared", "service_tier",
+        "basis", "source_system", "batch_id"
+      ],
+      "numbers": ["recovery_time_minutes", "recovery_point_minutes", "service_tier"],
+      "sort": [
+        "application_enterprise_entity_id", "recovery_statement", "declared_on",
+        "element_enterprise_entity_id"
+      ],
+      "basis": "basis",
+      "source": "source_system",
+      "readIn": "batch_id",
+      "absence": {"section": "review_coverage", "column": "coverage_status"},
+      "emptyMeans": "No row here is not by itself a finding of none: the column coverage_status of the section review_coverage says whether nothing was found, nothing was reported or the sources were not read."
+    },
+    {
+      "section": "data_quality_findings",
+      "part": "findings",
+      "view": "vw_data_quality_exceptions",
+      "match": {"by": "key", "column": "dog_tag"},
+      "columns": [
+        "exception_id", "run_id", "dama_dimension", "severity", "anomaly_code", "source_system",
+        "source_record_id", "enterprise_entity_id", "canonical_name", "dog_tag", "field_name",
+        "issue_summary", "remediation_action"
+      ],
+      "sort": ["anomaly_code", "exception_id"],
+      "basis": null,
+      "source": "source_system",
+      "readIn": "run_id",
+      "where": {
+        "column": "anomaly_code",
+        "op": "nin",
+        "values": ["OVERDUE_CRITICAL_VULNERABILITY", "EXPIRED_VULNERABILITY_DEFERRAL"]
+      },
+      "absence": {"section": "sources", "column": "read_status"},
+      "emptyMeans": "No row means no data quality finding carries the key of the application in its dog_tag. Few checks write that column, so read the section entity_findings as well. A check reads only the records of a source that was read: read_status of the section sources says which were."
+    },
+    {
+      "section": "entity_findings",
+      "part": "findings",
+      "view": "vw_data_quality_exceptions",
+      "match": {
+        "by": "ids",
+        "column": "enterprise_entity_id",
+        "of": ["application", "elements", "resources"]
+      },
+      "columns": [
+        "exception_id", "run_id", "dama_dimension", "severity", "anomaly_code", "source_system",
+        "source_record_id", "enterprise_entity_id", "canonical_name", "dog_tag", "field_name",
+        "issue_summary", "remediation_action"
+      ],
+      "sort": ["anomaly_code", "exception_id"],
+      "basis": null,
+      "source": "source_system",
+      "readIn": "run_id",
+      "where": {
+        "column": "anomaly_code",
+        "op": "nin",
+        "values": ["OVERDUE_CRITICAL_VULNERABILITY", "EXPIRED_VULNERABILITY_DEFERRAL"]
+      },
+      "absence": {"section": "sources", "column": "read_status"},
+      "foundOn": true,
+      "emptyMeans": "No row means no data quality finding is on an ID the section was searched by: searched_by names them, and says which were withheld or cut. A check reads only the records of a source that was read: read_status of the section sources says which were. A finding that also carries the key is in data_quality_findings too, under the same exception_id."
+    },
+    {
+      "section": "vulnerability_findings",
+      "part": "findings",
+      "view": "vw_data_quality_exceptions",
+      "match": {
+        "by": "ids",
+        "column": "enterprise_entity_id",
+        "of": ["application", "elements", "resources"]
+      },
+      "columns": [
+        "exception_id", "run_id", "dama_dimension", "severity", "anomaly_code", "source_system",
+        "source_record_id", "enterprise_entity_id", "canonical_name", "dog_tag", "field_name",
+        "issue_summary", "remediation_action"
+      ],
+      "sort": ["anomaly_code", "exception_id"],
+      "basis": null,
+      "source": "source_system",
+      "readIn": "run_id",
+      "restricted": true,
+      "where": {
+        "column": "anomaly_code",
+        "op": "in",
+        "values": ["OVERDUE_CRITICAL_VULNERABILITY", "EXPIRED_VULNERABILITY_DEFERRAL"]
+      },
+      "absence": {"section": "sources", "column": "read_status"},
+      "foundOn": true,
+      "emptyMeans": "No row means neither vulnerability check raised a finding on an ID the section was searched by. It is no finding of no vulnerability: the checks read the vulnerability counts of an entity, which the section risk_scores shows for the same IDs, and a count that is null was not reported. read_status of the section sources says which sources were read."
+    },
+    {
+      "section": "design_comparison",
+      "part": "findings",
+      "view": "vw_design_comparison_current",
+      "match": {"by": "all"},
+      "columns": [
+        "comparison_source_record_id", "design_comparison_status", "comparison_summary",
+        "design_elements_compared", "design_total_designed_not_running",
+        "design_total_running_not_designed", "design_total_relationships_not_running",
+        "design_total_relationships_not_designed", "batch_id"
+      ],
+      "numbers": [
+        "design_elements_compared", "design_total_designed_not_running",
+        "design_total_running_not_designed", "design_total_relationships_not_running",
+        "design_total_relationships_not_designed"
+      ],
+      "sort": ["comparison_source_record_id"],
+      "basis": null,
+      "source": null,
+      "readIn": "batch_id",
+      "emptyMeans": "No row means the designs have not been compared with what runs. No difference is listed then, and that is no agreement."
+    },
+    {
+      "section": "design_differences",
+      "part": "findings",
+      "view": "vw_design_consistency_current",
+      "match": {"by": "key", "column": "dog_tag_apm"},
+      "columns": [
+        "finding_source_record_id", "finding_name", "design_finding_kind",
+        "design_finding_subject", "design_finding_counterpart", "design_finding_detail",
+        "design_comparison_status", "dog_tag_apm", "dog_tag_trmp", "batch_id"
+      ],
+      "sort": ["design_finding_kind", "finding_source_record_id"],
+      "basis": null,
+      "source": null,
+      "readIn": "batch_id",
+      "absence": {"section": "design_comparison", "column": "design_comparison_status"},
+      "emptyMeans": "No row means no difference between a design and what runs carries the key of the application. Read it with design_comparison_status of the section design_comparison, which is of the whole estate: with no row there nothing was compared, and with Compared in part or Comparison failed no difference is no agreement."
+    },
+    {
+      "section": "security_findings",
+      "part": "findings",
+      "view": "vw_security_findings_current",
+      "match": {"by": "key", "column": "dog_tag_apm"},
+      "columns": [
+        "finding_source_record_id", "finding_name", "finding_severity", "finding_status",
+        "finding_standard", "finding_control", "finding_first_seen", "finding_last_seen",
+        "finding_age_days", "security_findings_service", "provider", "resource_source_record_id",
+        "resource_name", "resource_type", "dog_tag_apm", "dog_tag_trmp",
+        "security_findings_status", "batch_id"
+      ],
+      "numbers": ["finding_age_days"],
+      "dates": ["finding_first_seen", "finding_last_seen"],
+      "sort": ["finding_severity", "finding_source_record_id"],
+      "basis": null,
+      "source": "provider",
+      "readIn": "batch_id",
+      "restricted": true,
+      "absence": {"section": "sources", "column": "read_status"},
+      "emptyMeans": "No row means no open finding that is published as a record, by default the critical and high ones, is on a resource that carries the key of the application in the newest batch of a cloud. The view is empty too while the findings are switched off and for a cloud that was not read: read_status of the section sources says which clouds were read, and the view vw_security_finding_counts_current says for each resource whether its findings were reported."
+    },
+    {
+      "section": "risks_of_estate",
+      "part": "findings",
+      "view": "vw_canonical_entity_current",
+      "match": {"by": "all"},
+      "columns": [
+        "enterprise_entity_id", "current_record_status", "canonical_name", "entity_type",
+        "owner_email", "contributing_sources", "_attr_provenance"
+      ],
+      "lists": ["contributing_sources"],
+      "maps": ["_attr_provenance"],
+      "sort": ["enterprise_entity_id"],
+      "basis": null,
+      "source": "_attr_provenance",
+      "readIn": null,
+      "where": {"column": "entity_type", "op": "in", "values": ["risk"]},
+      "hidden": true
+    },
+    {
+      "section": "risk_links",
+      "part": "findings",
+      "view": "vw_fact_entity_relationships_current",
+      "match": {
+        "by": "ids",
+        "column": "target_enterprise_entity_id",
+        "of": ["application", "elements"],
+        "and": {"column": "source_enterprise_entity_id", "of": ["estate_risks"]}
+      },
+      "columns": [
+        "relationship_id", "relationship_type", "source_enterprise_entity_id",
+        "target_enterprise_entity_id", "contributing_sources", "first_seen_at",
+        "last_seen_batch_id"
+      ],
+      "lists": ["contributing_sources"],
+      "times": ["first_seen_at"],
+      "sort": ["source_enterprise_entity_id", "target_enterprise_entity_id", "relationship_id"],
+      "basis": null,
+      "source": "contributing_sources",
+      "readIn": "last_seen_batch_id",
+      "foundOn": true,
+      "emptyMeans": "No row means no risk the pack read is the source of a relationship, of any type, onto an ID the section was searched by: searched_by names the sets, how many IDs each held and whether it was cut, and a set that was cut says nothing of the IDs past its cut. Risks are declared in the architecture repository: read_status of the row ArchitectureAsCode in the section sources says whether it was read, and a risk tied to nothing the design names is not here."
+    },
+    {
+      "section": "declared_risks",
+      "part": "findings",
+      "view": "vw_canonical_entity_current",
+      "match": {"by": "ids", "column": "enterprise_entity_id", "of": ["risks"]},
+      "columns": [
+        "enterprise_entity_id", "current_record_status", "canonical_name", "entity_type",
+        "owner_email", "contributing_sources", "_attr_provenance"
+      ],
+      "lists": ["contributing_sources"],
+      "maps": ["_attr_provenance"],
+      "sort": ["enterprise_entity_id"],
+      "basis": null,
+      "source": "_attr_provenance",
+      "readIn": null,
+      "emptyMeans": "No row means the section risk_links returned no relationship of a risk, so there is no risk to show: searched_by names the set of risks and says whether it was cut. Read risk_links for what that means."
+    },
+    {
+      "section": "risk_scores",
+      "part": "findings",
+      "view": "vw_canonical_entity_current",
+      "match": {
+        "by": "ids",
+        "column": "enterprise_entity_id",
+        "of": ["application", "elements", "resources", "risks"]
+      },
+      "columns": [
+        "enterprise_entity_id", "canonical_name", "entity_type", "inherent_risk_score",
+        "exploitation_state", "vr_remediation_status", "vr_open_vit_count",
+        "vr_critical_vit_count", "vr_overdue_sla_count", "vr_max_risk_score"
+      ],
+      "numbers": [
+        "inherent_risk_score", "vr_open_vit_count", "vr_critical_vit_count",
+        "vr_overdue_sla_count", "vr_max_risk_score"
+      ],
+      "sort": ["enterprise_entity_id"],
+      "basis": null,
+      "source": null,
+      "readIn": null,
+      "restricted": true,
+      "foundOn": true,
+      "emptyMeans": "No row means the entity view holds no current record under any ID the section was searched by. A row whose score, exploitation state or vulnerability count is null says that none was reported for it, and not that it is zero."
+    },
+    {
+      "section": "contained_by_elements",
+      "part": "findings",
+      "view": "vw_fact_entity_relationships_current",
+      "match": {"by": "ids", "column": "source_enterprise_entity_id", "of": ["elements"]},
+      "columns": [
+        "relationship_id", "relationship_type", "source_enterprise_entity_id",
+        "target_enterprise_entity_id", "contributing_sources", "first_seen_at",
+        "last_seen_batch_id"
+      ],
+      "lists": ["contributing_sources"],
+      "times": ["first_seen_at"],
+      "sort": ["target_enterprise_entity_id", "relationship_id"],
+      "basis": null,
+      "source": "contributing_sources",
+      "readIn": "last_seen_batch_id",
+      "where": {"column": "relationship_type", "op": "in", "values": ["CONTAINS"]},
+      "hidden": true
+    },
+    {
+      "section": "threat_model",
+      "part": "findings",
+      "view": "vw_canonical_entity_current",
+      "match": {"by": "ids", "column": "enterprise_entity_id", "of": ["contained"]},
+      "columns": [
+        "enterprise_entity_id", "current_record_status", "canonical_name", "entity_type",
+        "contributing_sources", "_attr_provenance"
+      ],
+      "lists": ["contributing_sources"],
+      "maps": ["_attr_provenance"],
+      "sort": ["enterprise_entity_id"],
+      "basis": null,
+      "source": "_attr_provenance",
+      "readIn": null,
+      "where": {
+        "column": "entity_type",
+        "op": "in",
+        "values": ["iriusriskthreat", "iriusriskcountermeasure"]
+      },
+      "emptyMeans": "No row means no threat and no countermeasure of an IriusRisk threat model is contained by a design element the pack searched by: searched_by names the set and says whether it was cut. It is no finding of no threat. A threat model component is one entity with a design element only where the design declares the component and the match rule CROSS_WORKSPACE_LINK is on, and the rule is off unless a registry turns it on: with the rule off the threat model is tied to no application. read_status of the row IriusRisk in the section sources says whether the threat models were read."
+    },
+    {
+      "section": "threat_model_links",
+      "part": "findings",
+      "view": "vw_fact_entity_relationships_current",
+      "match": {
+        "by": "ids",
+        "column": "source_enterprise_entity_id",
+        "of": ["elements"],
+        "and": {"column": "target_enterprise_entity_id", "of": ["threats"]}
+      },
+      "columns": [
+        "relationship_id", "relationship_type", "source_enterprise_entity_id",
+        "target_enterprise_entity_id", "contributing_sources", "first_seen_at",
+        "last_seen_batch_id"
+      ],
+      "lists": ["contributing_sources"],
+      "times": ["first_seen_at"],
+      "sort": ["source_enterprise_entity_id", "target_enterprise_entity_id", "relationship_id"],
+      "basis": null,
+      "source": "contributing_sources",
+      "readIn": "last_seen_batch_id",
+      "where": {"column": "relationship_type", "op": "in", "values": ["CONTAINS"]},
+      "emptyMeans": "No row means the section threat_model returned no threat and no countermeasure, so there is no relationship of one to show. Read threat_model for what that means."
+    },
+    {
+      "section": "threat_exposures",
+      "part": "findings",
+      "view": "vw_fact_entity_exposures_current",
+      "match": {
+        "by": "ids",
+        "column": "enterprise_entity_id",
+        "of": ["application", "elements", "resources"]
+      },
+      "columns": [
+        "exposure_fact_id", "batch_id", "observed_at", "enterprise_entity_id",
+        "original_enterprise_entity_id", "source_system", "source_record_id", "provider",
+        "intel_key", "intel_kind", "cve_id", "exploitation_state", "match_method", "matched_on"
+      ],
+      "times": ["observed_at"],
+      "sort": ["enterprise_entity_id", "intel_kind", "exposure_fact_id"],
+      "basis": null,
+      "source": "source_system",
+      "readIn": "batch_id",
+      "restricted": true,
+      "absence": {"section": "sources", "column": "read_status"},
+      "foundOn": true,
+      "emptyMeans": "No row means no threat intelligence exposure is recorded for an ID the section was searched by: searched_by names them. It is no finding of no exposure: an advisory is matched only to what the sources that were read report, and nothing is recorded where threat intelligence does not run. read_status of the section sources says which sources were read."
+    }
+  ],
+  "questions": [
+    {
+      "section": "review_coverage",
+      "match": "equals",
+      "ask": "No source that was read reports the {subject} of this application. Who can state it, and in which source will it be recorded?",
+      "column": "coverage_status",
+      "word": "Not reported",
+      "subject": "review_area",
+      "subjects": [
+        "composition", "technology", "infrastructure", "exposure", "data flows", "ownership",
+        "recovery targets", "cost"
+      ]
+    },
+    {
+      "section": "review_coverage",
+      "match": "equals",
+      "ask": "The sources that answer the {subject} of this application were not read in the newest run, so the data says nothing of it. What is it, and can the sources named in not_read be read?",
+      "column": "coverage_status",
+      "word": "Not read",
+      "subject": "review_area",
+      "subjects": [
+        "composition", "technology", "infrastructure", "exposure", "data flows", "ownership",
+        "recovery targets", "cost"
+      ]
+    },
+    {
+      "section": "review_coverage",
+      "match": "equals",
+      "ask": "The data answers only a part of the {subject} of this application: not_reported and not_read of the row name the rest. What are they?",
+      "column": "coverage_status",
+      "word": "Partly answered",
+      "subject": "review_area",
+      "subjects": [
+        "composition", "technology", "infrastructure", "exposure", "data flows", "ownership",
+        "recovery targets", "cost"
+      ]
+    },
+    {
+      "section": "impact_summary",
+      "match": "equals",
+      "ask": "What a failure of this application reaches could not be read: walk_status and sources_not_read of the row say why. Which applications and services depend on it?",
+      "column": "impact_status",
+      "word": "Not read"
+    },
+    {
+      "section": "impact_summary",
+      "match": "list not empty",
+      "ask": "What a failure of this application reaches was found from the sources that were read, and sources_not_read of the row names sources that were not. More may be affected than the rows list. Which applications and services depend on it that those sources would have named?",
+      "column": "sources_not_read",
+      "when": {"column": "impact_status", "word": "Found"}
+    },
+    {
+      "section": "impact_summary",
+      "match": "starts with",
+      "ask": "The walk from this application was cut off at a bound, so more may be affected than the rows list. Is anything missing from what its failure reaches?",
+      "column": "walk_status",
+      "word": "Cut off at"
+    },
+    {
+      "section": "impact_summary",
+      "match": "starts with",
+      "ask": "The walk from this application stopped at things that are only possibly affected. For each row marked Possibly affected, does a failure of the application reach it?",
+      "column": "walk_status",
+      "word": "Stopped at possibly affected things"
+    },
+    {
+      "section": "technologies",
+      "match": "equals",
+      "ask": "A declared version and a discovered version of one technology differ: the row and its differs_from name both. Which one is right, and which record will be corrected?",
+      "column": "version_comparison",
+      "word": "DIFFERS",
+      "when": {"column": "basis", "word": "declared"}
+    },
+    {
+      "section": "technologies",
+      "match": "equals",
+      "ask": "Of the technology rows returned, {count} are declared by the design and were found by no source that was read (version_comparison DECLARED ONLY). Is each still in use, and where does it run?",
+      "column": "version_comparison",
+      "word": "DECLARED ONLY",
+      "counted": true
+    },
+    {
+      "section": "technologies",
+      "match": "equals",
+      "ask": "Of the technology rows returned, {count} were found by a source and are declared by no design (version_comparison DISCOVERED ONLY). Should the design declare them, or should they not be there?",
+      "column": "version_comparison",
+      "word": "DISCOVERED ONLY",
+      "counted": true
+    },
+    {
+      "section": "technologies",
+      "match": "equals",
+      "ask": "Of the technology rows returned, {count} name a technology that the technology catalogue does not hold (catalogue_status uncatalogued). Is each one approved for use, and will the catalogue be given an entry for it?",
+      "column": "catalogue_status",
+      "word": "uncatalogued",
+      "counted": true
+    },
+    {
+      "section": "repositories",
+      "match": "equals",
+      "ask": "A repository the design declares was not found in the code host that was read. Does it exist under another name, or has it moved?",
+      "column": "link_status",
+      "word": "Not found"
+    },
+    {
+      "section": "repositories",
+      "match": "equals",
+      "ask": "Of the repository rows returned, {count} are of a repository that a source found for the application and that no design declares (link_status Not declared). Does each belong to the application, and will the design declare it?",
+      "column": "link_status",
+      "word": "Not declared",
+      "counted": true
+    },
+    {
+      "section": "recovery_objectives",
+      "match": "equals",
+      "ask": "A recovery objective is declared in a form that is no whole number of minutes, so it is shown as written and not read. What are the recovery time and recovery point objectives, in minutes?",
+      "column": "objective_reading",
+      "word": "Declared and not read"
+    },
+    {
+      "section": "security_findings",
+      "match": "equals",
+      "ask": "Of the security finding rows returned, {count} are on a resource whose findings were reported in part (security_findings_status Partly reported): an AWS region was read with no hub, so the findings are those of the regions read. Which regions does the application run in that were not read, and what is open there?",
+      "column": "security_findings_status",
+      "word": "Partly reported",
+      "counted": true
+    },
+    {
+      "section": "security_findings",
+      "match": "equals",
+      "ask": "Of the security finding rows returned, {count} are on a resource whose cloud said the security service is not enabled or not permitted (security_findings_status Service not enabled), so the findings listed are no full count. Will the service be enabled or the reader be permitted, and what is open on those resources?",
+      "column": "security_findings_status",
+      "word": "Service not enabled",
+      "counted": true
+    },
+    {
+      "section": "design_comparison",
+      "match": "no row",
+      "ask": "The designs have not been compared with what runs, so no difference of a design is listed for any application. Is the design of this application current, and when will the comparison run?"
+    },
+    {
+      "section": "design_comparison",
+      "match": "equals",
+      "ask": "The designs of the estate were compared with only a part of what runs: comparison_summary says what was left out. This is true of every application, and no difference listed is not agreement there. Is the design of this application current?",
+      "column": "design_comparison_status",
+      "word": "Compared in part"
+    },
+    {
+      "section": "design_comparison",
+      "match": "equals",
+      "ask": "The comparison of the designs of the estate with what runs failed, so no difference is listed for any application. Is the design of this application current?",
+      "column": "design_comparison_status",
+      "word": "Comparison failed"
+    }
+  ],
+  "notInPack": [
+    {
+      "what": "The policy violations and the drift findings of the signed evidence. Each names a design element by its ID in the design, or a resource by its ID at its provider, and no view the API reads holds either ID beside an enterprise entity ID, so none is tied to an application without matching a name. The design comparison of the sections design_comparison and design_differences is of the same designs and is tied by key.",
+      "readWith": "The tools list_policy_violations and list_drift_findings, or the views v_evidence_policy_violations and v_evidence_drift_findings, by element_id."
+    },
+    {
+      "what": "The threat models of IriusRisk that no design element of the application is one entity with. A project, its components and their threats carry no application key. The section threat_model holds the threats and the countermeasures of a component only where a design declares the component and the match rule CROSS_WORKSPACE_LINK is on; the row threat_model of the view vw_cross_source_links_current says the link is carried in part.",
+      "readWith": "The view vw_canonical_entity_current by entity_type (iriusriskproject, iriusriskcomponent, iriusriskthreat, iriusriskcountermeasure), and the view vw_fact_entity_relationships_current by the enterprise entity IDs of those rows."
+    },
+    {
+      "what": "The allocated cost of the application is in the cost facts; the pack says only whether cost was read.",
+      "readWith": "The tool get_finops_allocation, or the view vw_fact_entity_finops_current."
+    }
+  ]
+}

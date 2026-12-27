@@ -244,6 +244,11 @@ class SwitchedData:
     def site_rotation_compliance(self) -> Repository:
         return self._both(lambda data: data.site_rotation_compliance())
 
+    def review_section(self, section: str) -> Optional[Repository]:
+        # The copy holds no view of a review pack: every read of one goes to
+        # the warehouse, so a pack is still answered by one store (ADR 0078).
+        return self._warehouse.review_section(section)
+
     async def ardoq_readiness(self) -> Optional[Dict[str, Any]]:
         return await self._either(lambda data: data.ardoq_readiness())
 

@@ -58,7 +58,7 @@
   "taggedSources": ["Azure", "AWS", "GCP", "OCI", "VMware", "Kubernetes"],
   "crossSourceLinks": [
     {"link": "repository", "links": "An architecture element to the repository it declares", "status": "carried", "in": "vw_application_repositories_current", "gap": ""},
-    {"link": "threat_model", "links": "An architecture element to the threat model component that models it", "status": "not carried", "in": "", "gap": "The declaration is kept beside the tree and is on no staged record"},
+    {"link": "threat_model", "links": "An architecture element to the threat model component that models it", "status": "partly", "in": "vw_canonical_entity_current", "gap": "The element and the component are one entity only where the match rule CROSS_WORKSPACE_LINK is on, and the rule is off unless a registry turns it on"},
     {"link": "runtime", "links": "A declared deployment node to the running resource it names", "status": "carried", "in": "vw_canonical_entity_current", "gap": ""},
     {"link": "threat_engine", "links": "A threat of the threat model to the cloud resource it was matched to", "status": "not carried", "in": "", "gap": "The matches are held by the run that made them and are on no staged record"},
     {"link": "servicenow", "links": "A CMDB item, application or product to what it names", "status": "partly", "in": "vw_fact_entity_relationships_current", "gap": "The links by application and product key are relationships; the link of a discovered item to the cloud resource it is rests on a comparison the run keeps to itself"},

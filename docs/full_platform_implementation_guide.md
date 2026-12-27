@@ -1768,6 +1768,26 @@ entity per real-world element
   for each of eight review areas, and a source the rules name that the newest
   run did not read, whether it was read before or never, gives `Not read`,
   never `None found`.
+- `src/ardoq_sync/api/service/review_pack.py` builds the review pack of one
+  application (ADR 0078) for `GET
+  /api/v1/applications/{application_key}/review-pack`
+  (`src/ardoq_sync/api/service/review_pack_router.py`) and for the MCP tool
+  `get_application_review_pack` (`src/ardoq_sync/mcp/tools.py`). It adds no
+  view: it reads twenty-five Gold views by the sections of
+  `src/ardoq_sync/review_pack/rules.json`, which
+  `src/ardoq_sync/review_pack/rules.py` checks, through the data source's
+  `review_section`, always on the SQL warehouse: one bounded statement a
+  section, or one for each hundred IDs of a section found by more than a
+  hundred (`section_queries`), whose rows are put back in the section's
+  order before its limit is applied; `most_statements` says how many a pack
+  can make. A section is found by the application's key, by its ID, or by
+  a set of IDs an earlier section returned, so the sections are read in
+  that order. A section is the view's rows with the view's columns; the
+  builder adds the questions the rules ask of each gap, and no status,
+  score or verdict. A failed read stops the others, and the whole pack has
+  a deadline. A section the rules mark restricted
+  is not read for a caller without `intel.read`. Build it after the four
+  groups of views it reads.
 - A task fails before it writes when a table it owns lost its change feed:
 
 ```python

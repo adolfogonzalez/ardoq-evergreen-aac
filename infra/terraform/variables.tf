@@ -242,6 +242,17 @@ variable "job_poll_seconds" {
   default     = 15
 }
 
+variable "review_pack_seconds" {
+  description = "ARDOQ_API_REVIEW_PACK_SECONDS: how long the views are given to answer one review pack of an application before its reads are stopped and the caller is told so (5-300, ADR 0078)."
+  type        = number
+  default     = 60
+
+  validation {
+    condition     = var.review_pack_seconds >= 5 && var.review_pack_seconds <= 300 && floor(var.review_pack_seconds) == var.review_pack_seconds
+    error_message = "review_pack_seconds must be a whole number of seconds from 5 to 300."
+  }
+}
+
 variable "publish_target" {
   description = "ARDOQ_API_PUBLISH_TARGET: where the deployment publishes its model (ADR 0072). \"ardoq\", the default, changes nothing. \"none\" is a deployment with no Ardoq environment: the API then refuses workspace backups, restores, purges, deletions and archives, the IriusRisk library migration and the Ardoq readiness result. Give it the value the sync's PUBLISH_TARGET named value holds; the bootstrap writes both from ardoq.publishTarget."
   type        = string

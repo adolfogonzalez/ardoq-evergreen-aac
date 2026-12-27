@@ -18,6 +18,7 @@ from ardoq_sync.api.service.evidence_summary import (
     ARCHITECTURE_POLICY_CATEGORY,
     THREAT_INTEL_CATEGORY,
 )
+from ardoq_sync.api.service.review_pack_seed import seeded_sections
 from ardoq_sync.architecture.ardoq_blueprint import requirement_for
 from ardoq_sync.architecture.ardoq_judgement import (
     EVIDENCE_CATEGORY,
@@ -152,6 +153,13 @@ class DataSource(Protocol):
 
     def site_rotation_compliance(self) -> Repository:
         """Each application with where it is active and its rotation status."""
+        ...
+
+    def review_section(self, section: str) -> Optional[Repository]:
+        """The rows of the view one section of a review pack reads (ADR 0078),
+        by the section's name in ``ardoq_sync.review_pack.rules``; None where
+        the deployment has no canonical Gold schema to read them from. Always
+        read from the SQL warehouse: the Lakebase copy holds none of them."""
         ...
 
     async def ardoq_readiness(self) -> Optional[Dict[str, Any]]:
@@ -602,6 +610,10 @@ class ServiceData:
     exception_rows: List[Dict[str, Any]] = field(default_factory=list[Dict[str, Any]])
     rotation_rows: List[Dict[str, Any]] = field(default_factory=list[Dict[str, Any]])
     rotation_compliance_rows: List[Dict[str, Any]] = field(default_factory=list[Dict[str, Any]])
+    # The rows of each section of a review pack, by the section's name (ADR 0078).
+    review_rows: Dict[str, List[Dict[str, Any]]] = field(
+        default_factory=dict[str, List[Dict[str, Any]]]
+    )
 
     @property
     def sources(self) -> InMemoryRepository:
@@ -672,6 +684,9 @@ class ServiceData:
 
     def site_rotation_compliance(self) -> Repository:
         return InMemoryRepository([dict(row) for row in self.rotation_compliance_rows])
+
+    def review_section(self, section: str) -> Optional[Repository]:
+        return InMemoryRepository(self.review_rows.get(section, []))
 
     def _latest_readiness(self) -> Optional[Tuple[Dict[str, Any], List[Dict[str, Any]]]]:
         """The newest readiness evidence and its checks, flattened as the view
@@ -756,6 +771,7 @@ class ServiceData:
             exception_rows=_seed_exceptions(),
             rotation_rows=rotations,
             rotation_compliance_rows=seed_rotation_compliance(now),
+            review_rows=seeded_sections(),
             environment_rows=[
                 {
                     "id": 4,
