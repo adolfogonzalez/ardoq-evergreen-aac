@@ -16,14 +16,16 @@ Four views, built from the rules of ``ardoq_sync.data_flows.rules``:
 - the permitted access: what an identity may reach. A permission is never a
   flow and is in no other view.
 
-The rows of an observed connection come from the VMware dependencies view, and
-those of everything else from the current relationships, so nothing is read a
-second time. A connection is lifted to the applications of its two ends: an
+The rows of an observed connection come from the VMware dependencies view and
+from what the logs of a cloud showed of its records (ADR 0080), and those of
+everything else from the current relationships, so nothing is read a second
+time. A connection is lifted to the applications of its two ends: an
 entity that is a Business Application, or one such an application is linked to
 by the relationship types the rules name, at most one containment further. An
 entity several applications are linked to gives a row for each, marked
-ambiguous. An address outside the VMware tree is the ServiceNow record that
-holds it when exactly one does, and an unidentified address otherwise.
+ambiguous. An address the source that saw it ties to no record of its own is
+the ServiceNow record that holds it when exactly one does, and an unidentified
+address otherwise; a host name is tied to nothing.
 
 The caller of a connection is not taken for the sender of data: an observed
 connection says which end opened it and nothing of the data or its direction.
@@ -35,13 +37,6 @@ validated names.
 
 from typing import Dict, List, Mapping, Sequence, Tuple
 
-from ardoq_sync.canonical.cleanse_tables import (
-    KIND_RECORDS,
-    TOKEN_SOURCES,
-    batch_log_table,
-    clean_table,
-    latest_source_batch_sql,
-)
 from ardoq_sync.canonical.gold_reconciliation import (
     VIEW_ENTITY_CURRENT,
     VIEW_RELATIONSHIPS_CURRENT,
@@ -51,13 +46,19 @@ from ardoq_sync.canonical.layout import (
     ACTIVE,
     DEFAULT_POLICY,
     NONE,
-    SOURCE_TABLE_TOKENS,
     CanonicalSchemas,
+)
+from ardoq_sync.canonical.observed_connection_sql import (
+    OBSERVED_COLUMNS,
+    connections_sql,
+    field_text,
+    newest_batch,
+    token_of,
+    watched_sql,
 )
 from ardoq_sync.canonical.relationships import CONTAINS
 from ardoq_sync.canonical.statements import quoted, validated_names
 from ardoq_sync.canonical.survivorship import ROLLED_UP_RANK_PATH, ROLLED_UP_SOURCE
-from ardoq_sync.canonical.vmware_guest_views import VIEW_DEPENDENCIES_CURRENT
 from ardoq_sync.csdm import BUSINESS_APPLICATION
 from ardoq_sync.data_flows import rules as flow_rules
 from ardoq_sync.data_flows.rules import (
@@ -91,7 +92,6 @@ from ardoq_sync.data_flows.rules import (
     StatedSource,
 )
 from ardoq_sync.store.uc_semantics import Relation, Semantics, semantics_for
-from ardoq_sync.utils.exceptions import ValidationError
 
 VIEW_DATA_FLOWS_CURRENT = "vw_data_flows_current"
 VIEW_APPLICATION_DATA_FLOWS_CURRENT = "vw_application_data_flows_current"
@@ -113,11 +113,7 @@ DATA_FLOW_SHARED_VIEWS: Tuple[str, ...] = tuple(
 _ARCHITECTURE = "architectureascode"
 _SERVICENOW = "servicenow"
 _COLLIBRA = "collibra"
-VMWARE_SOURCE = "VMware"
 SERVICENOW_SOURCE = "ServiceNow"
-# The days of traffic the dependency analysis exports: the window an observed
-# connection was seen in, and outside which nothing is known.
-OBSERVED_WINDOW_DAYS = 30
 _OTHER = f"'{OTHER_PROTOCOL}'"
 
 DIRECTION_FROM_TO = "From to"
@@ -139,6 +135,9 @@ _LIFT_OWN, _LIFT_LINKED, _LIFT_INHERITED = 0, 1, 2
 BY_RECORD = "Source record"
 BY_ADDRESS = "Address"
 UNIDENTIFIED = "Unidentified address"
+# Application telemetry names what was called by a host name or by its kind
+# alone, and a name ties it to nothing.
+UNIDENTIFIED_TARGET = "Unidentified target"
 
 RECORDED_AND_OBSERVED = "RECORDED AND OBSERVED"
 RECORDED_SHARED_ONLY = "RECORDED AND SHARED SERVICE OBSERVED"
@@ -176,13 +175,6 @@ _DECLARED_COLUMNS: Mapping[str, str] = {
 }
 # The direction a declaration states, read beside its columns and shown in none.
 _DECLARED_DIRECTION = "declared_direction"
-# What an observed connection was seen with: columns of the dependencies view.
-_OBSERVED_COLUMNS: Tuple[str, ...] = (
-    "destination_address",
-    "destination_ports",
-    "source_processes",
-    "destination_processes",
-)
 _LIFTED_COLUMNS: Tuple[str, ...] = (
     "from_application_enterprise_entity_id",
     "to_application_enterprise_entity_id",
@@ -206,7 +198,7 @@ DATA_FLOWS_COLUMNS: Tuple[str, ...] = (
     "flow_protocol_declared",
     "flow_authentication",
     "flow_purpose",
-    *_OBSERVED_COLUMNS,
+    *OBSERVED_COLUMNS,
     "observations",
     "shared_service",
     *_SEEN,
@@ -278,7 +270,9 @@ def _comments(rules: FlowRules) -> Dict[str, str]:
         "evidence_grade": (
             f"How the row is known: {grades}; {rules.declared_flow_grade} too for a "
             "relationship of any type an architecture file declares a flow on; "
-            f"{rules.observed_grade} where traffic was seen between two machines; "
+            f"{rules.observed_grade} where a machine or a monitored application was seen to "
+            "call another, which for a flow log says that the call was allowed on its way "
+            "and not that the other end took it; "
             f"{rules.permitted_grade} in the view of permitted access only. A dependency "
             "claims no data, and an observed connection says nothing of the data. A flow "
             "an architecture file declares on a relationship of a type graded otherwise is "
@@ -327,8 +321,14 @@ def _comments(rules: FlowRules) -> Dict[str, str]:
         ),
         "to_identified_by": (
             f"How the end was found: {BY_RECORD} for a record a source names; {BY_ADDRESS} "
-            "for an address outside the VMware tree that exactly one ServiceNow record "
-            f"holds; {UNIDENTIFIED} for an address no record, or more than one, holds. "
+            "for an address the source that saw it ties to no record, and that exactly one "
+            "ServiceNow record holds; "
+            f"{UNIDENTIFIED} for an address no record, or more than one, holds, and for one "
+            "whose cloud names or knows a holder the platform could not settle; "
+            f"{UNIDENTIFIED_TARGET} where the source gives no address, only a host name or "
+            "the kind of the call: a name ties a call to nothing. A NAT gateway, a load "
+            "balancer or another shared address is never looked behind: the row ends at "
+            "its record where a log names it by ID and at the address otherwise. "
             "Addresses are compared in one writing: an IPv4 address without padding, an "
             "IPv6 address compressed and in lower case. A record that holds a list of "
             "addresses is matched by none of them."
@@ -381,14 +381,35 @@ def _comments(rules: FlowRules) -> Dict[str, str]:
         ),
         "flow_purpose": f"What the flow is for, as declared; {NOT_REPORTED} otherwise.",
         "destination_address": (
-            "The IP address an observed connection reached, when reported; null on any "
+            "The IP address an observed connection went to, when reported; null on any "
             "other row. Network metadata of the estate."
         ),
-        "destination_ports": "The destination ports an observed connection was seen on.",
+        "destination_name": (
+            "The host name a monitored application called, as its telemetry gives it, "
+            "without path, parameter or user; null on any other row. Never used to tie "
+            "the row to a record. Network metadata of the estate."
+        ),
+        "destination_ports": (
+            "The destination ports an observed connection was seen on. The flow logs of AWS "
+            "do not say who opened a connection, so a service on a port of 32768 or above "
+            "that was reached from one lower port, or several such services that one address "
+            "reached from at most 20, can be read the wrong way round: the row then runs "
+            "from the service to the port of its caller. So can a connection opened from a port "
+            "below 512, as a server of FTP in active mode opens one from port 20: the end it "
+            "called is then shown as the caller, on port 20."
+        ),
+        "observed_protocols": (
+            "What the logs of a cloud say the connection was: TCP or UDP from a flow log, or the "
+            "kind of call from application telemetry, of a closed list and Other for the "
+            "rest; null on any other row."
+        ),
         "source_processes": "The processes on the calling machine seen to open the connection.",
         "destination_processes": "The processes on the machine called seen to answer.",
         "observations": (
-            "How many rows of the export the connection was seen in; null unless observed."
+            "How many rows of the export or the log the connection was seen in; null unless "
+            "observed. It says that the connection was seen and how firmly, never how much "
+            "was sent: telemetry is sampled and a flow log row stands for many packets. A row "
+            "is an attempt that the side of the caller allowed: a call that failed counts too."
         ),
         "shared_service": (
             f"The shared service the row is a connection to, one of {services}, by the "
@@ -403,8 +424,15 @@ def _comments(rules: FlowRules) -> Dict[str, str]:
         ),
         "last_seen_batch_id": "The newest run a source asserted the row in.",
         "observed_window_days": (
-            "The days of traffic the observation covers, counted back from its reading; "
-            "null where nothing was observed. A job that runs less often may not be in it."
+            "The days of traffic the observation covers, counted back from its reading, and "
+            "no more than the log is known to hold. A connection that the log of the other end, "
+            "or another log, shows for longer than that of its caller has the longer time, and so "
+            "has one whose oldest record is a part of a day older than the whole days stated of "
+            "its caller; "
+            "null where nothing was observed. For a pair of applications the longest of its "
+            "connections, and in the coverage the shortest of what was analysed, since only "
+            "within it does no connection mean that none was seen. A job that runs less "
+            "often may not be in it."
         ),
         "application_enterprise_entity_id": (
             "The Business Application the row is about. Join to "
@@ -471,26 +499,28 @@ def _comments(rules: FlowRules) -> Dict[str, str]:
         ),
         "observation_status": (
             f"Whether connections of the application were looked for: {STATE_REPORTED} "
-            "when every machine of it in a source that observes connections "
-            f"({observing}) was analysed and hosts_not_observed is 0, and only then does "
-            "no observed connection mean none was seen in the window; "
-            f"{PARTLY_REPORTED} when some machines were analysed and others, or hosts no "
-            f"such source holds, were not; {NOT_REPORTED} when none was; {NOT_READ} when "
-            "no machine of it is in such a source, or dependencies were not read."
+            "when every machine or monitored application of it in a source that observes "
+            f"connections ({observing}) was analysed whole and hosts_not_observed is 0, and "
+            "only then does no observed connection mean none was seen in the window; "
+            f"{PARTLY_REPORTED} when some were analysed, or were in part (one seen only "
+            "from the other end of a call among them), and others, or "
+            f"hosts no such source holds, were not; {NOT_REPORTED} when none was: a log "
+            f"shows only what logging is on for; {NOT_READ} when none of it is in such a "
+            "source, or what was asked did not answer."
         ),
         "shared_service_connections": (
             "Observed connections that are to a shared service, each once; they are in "
             "no other count and are no observation of a flow."
         ),
         "unidentified_addresses": (
-            "Distinct addresses the machines of the application were seen to call that no "
-            "record, or more than one, holds."
+            "Distinct addresses the application was seen to call that are tied to no "
+            "record, and host names it was seen to call, which are tied to none."
         ),
         "machines": (
-            f"Machines of the application in a source that observes connections "
-            f"({observing}) whose record says whether it was analysed."
+            "Machines and monitored applications of the application in a source that "
+            f"observes connections ({observing}) whose record says whether it was analysed."
         ),
-        "machines_reported": "Those of them the analysis reported on.",
+        "machines_reported": "Those of them the analysis reported on whole.",
     }
 
 
@@ -580,29 +610,6 @@ _LIFT_JOINS = (
 )
 
 
-def _token(source: str) -> str:
-    """The table token of a source the rules name, which must be one the model reads."""
-    token = SOURCE_TABLE_TOKENS.get(source)
-    if token is None:
-        raise ValidationError(f"The flow rules name a source the model does not read: {source}.")
-    return token
-
-
-def _latest(catalog: str, schemas: CanonicalSchemas, token: str) -> Tuple[str, str]:
-    """A source's cleansed table and the condition that keeps its newest batch."""
-    table = clean_table(catalog, schemas, token)
-    latest = latest_source_batch_sql(
-        KIND_RECORDS, table, batch_log_table(catalog, schemas), TOKEN_SOURCES[token]
-    )
-    return table, f"_ingest_batch_id = {latest}"
-
-
-def _field(name: str, alias: str = "") -> str:
-    """A field of a cleansed record as text, or null where it holds nothing."""
-    column = f"{alias}.attributes_json" if alias else "attributes_json"
-    return f"nullif(trim(get_json_object({column}, '$.extra_fields.{name}')), '')"
-
-
 def _protocol(text: str, rules: FlowRules) -> str:
     """The declared protocol as the closed list writes it, case ignored, or
     that it is another; null where none is declared."""
@@ -616,7 +623,7 @@ def _declared(catalog: str, schemas: CanonicalSchemas, rules: FlowRules, xref: s
     two ends, by relationship type: a row for each distinct declaration. Two
     declarations of one relationship are two rows, and no field of one is ever
     shown beside a field of the other."""
-    table, newest = _latest(catalog, schemas, _ARCHITECTURE)
+    table, newest = newest_batch(catalog, schemas, _ARCHITECTURE)
     closed: Mapping[str, Sequence[str]] = {
         "sensitivity": rules.sensitivities,
         "style": rules.styles,
@@ -703,7 +710,7 @@ def _recorded(rules: FlowRules) -> str:
         f"WHEN {is_declared} THEN {of_declared} ELSE {of_type} END"
     )
     declared = ", ".join(f"d.{column}" for column in _DECLARED_COLUMNS)
-    unseen = ", ".join(f"CAST(NULL AS STRING) AS {column}" for column in _OBSERVED_COLUMNS)
+    unseen = ", ".join(f"CAST(NULL AS STRING) AS {column}" for column in OBSERVED_COLUMNS)
     return (
         f"SELECT CASE WHEN {starts_at_target} THEN r.target_id ELSE r.source_id END AS from_id, "  # noqa: S608
         f"CASE WHEN {starts_at_target} THEN r.source_id ELSE r.target_id END AS to_id, "
@@ -719,15 +726,16 @@ def _recorded(rules: FlowRules) -> str:
 
 
 def _observed(catalog: str, schemas: CanonicalSchemas, rules: FlowRules, xref: str) -> str:
-    """Each connection a VMware machine was seen to make, between the entities
-    of the two machines, or to the ServiceNow record that alone holds the
-    address called, or to nothing that is known."""
-    dependencies = quoted(catalog, schemas.gold, VIEW_DEPENDENCIES_CURRENT)
-    table, newest = _latest(catalog, schemas, _SERVICENOW)
+    """Each connection a source saw a record make, between the entities of the
+    two records, or to the ServiceNow record that alone holds the address
+    called, or to nothing that is known. An address the reader could not settle
+    is not looked up: that one record holds it does not say it was called."""
+    table, newest = newest_batch(catalog, schemas, _SERVICENOW)
     # The one writing the connector gives an address; a record staged before it
     # did is compared in lower case, as the address called is.
     address = (
-        f"coalesce({_field(CMDB_CANONICAL_ADDRESS_FIELD)}, lower({_field(CMDB_ADDRESS_FIELD)}))"
+        f"coalesce({field_text(CMDB_CANONICAL_ADDRESS_FIELD)}, "
+        f"lower({field_text(CMDB_ADDRESS_FIELD)}))"
     )
     # An address two records hold names neither of them.
     holders = (
@@ -736,23 +744,25 @@ def _observed(catalog: str, schemas: CanonicalSchemas, rules: FlowRules, xref: s
         "WHERE ip_address IS NOT NULL GROUP BY ip_address HAVING count(1) = 1"
     )
     undeclared = ", ".join(f"CAST(NULL AS STRING) AS {column}" for column in _DECLARED_COLUMNS)
-    seen = ", ".join(f"v.{column}" for column in _OBSERVED_COLUMNS)
+    seen = ", ".join(f"v.{column}" for column in OBSERVED_COLUMNS)
     return (
         "SELECT m.enterprise_entity_id AS from_id, "  # noqa: S608
         "coalesce(dm.enterprise_entity_id, sx.enterprise_entity_id) AS to_id, "
         f"CASE WHEN dm.enterprise_entity_id IS NOT NULL THEN '{BY_RECORD}' "
-        f"WHEN sx.enterprise_entity_id IS NOT NULL THEN '{BY_ADDRESS}' "
+        "WHEN coalesce(dm.enterprise_entity_id, sx.enterprise_entity_id) IS NOT NULL "
+        f"THEN '{BY_ADDRESS}' WHEN v.destination_address IS NULL THEN '{UNIDENTIFIED_TARGET}' "
         f"ELSE '{UNIDENTIFIED}' END AS to_identified_by, "
         f"'{OBSERVED_TYPE}' AS relationship_type, '{rules.observed_grade}' AS evidence_grade, "
         f"'{NOT_REPORTED}' AS data_direction, {undeclared}, {seen}, v.observations, "
-        f"array('{VMWARE_SOURCE}') AS contributing_sources, "
+        "array(v.source_system) AS contributing_sources, "
         "CAST(NULL AS TIMESTAMP) AS first_seen_at, v.batch_id AS last_seen_batch_id, "
-        f"{OBSERVED_WINDOW_DAYS} AS observed_window_days FROM {dependencies} v "
-        f"JOIN {xref} m ON m.source_system = '{VMWARE_SOURCE}' "
-        "AND m.source_record_id = v.machine_source_record_id "
-        f"LEFT JOIN {xref} dm ON dm.source_system = '{VMWARE_SOURCE}' "
+        "v.window_days AS observed_window_days "
+        f"FROM ({connections_sql(catalog, schemas, rules)}) v "
+        f"JOIN {xref} m ON m.source_system = v.source_system "
+        "AND m.source_record_id = v.caller_record_id "
+        f"LEFT JOIN {xref} dm ON dm.source_system = v.source_system "
         "AND dm.source_record_id = v.destination_record_id "
-        f"LEFT JOIN ({holders}) s ON v.destination_record_id IS NULL "
+        f"LEFT JOIN ({holders}) s ON v.destination_record_id IS NULL AND NOT v.unsettled "
         "AND s.ip_address = lower(trim(v.destination_address)) "
         f"LEFT JOIN {xref} sx ON sx.source_system = '{SERVICENOW_SOURCE}' "
         "AND sx.source_record_id = s.source_record_id"
@@ -762,7 +772,7 @@ def _observed(catalog: str, schemas: CanonicalSchemas, rules: FlowRules, xref: s
 def _rolled_up(catalog: str, schemas: CanonicalSchemas, xref: str) -> str:
     """The entities with a record whose sensitivity its source took from the
     data the record holds, and did not state of the record."""
-    table, newest = _latest(catalog, schemas, _COLLIBRA)
+    table, newest = newest_batch(catalog, schemas, _COLLIBRA)
     return (
         "SELECT DISTINCT x.enterprise_entity_id AS entity_id "  # noqa: S608
         f"FROM {table} c JOIN {xref} x ON x.source_system = c.source_system "
@@ -837,7 +847,7 @@ def _detail(catalog: str, schemas: CanonicalSchemas, rules: FlowRules) -> str:
         ),
         # The text as it was declared, beside the protocol of the closed list.
         "flow_protocol_declared": "f.flow_protocol_declared",
-        **{column: f"f.{column}" for column in (*_OBSERVED_COLUMNS, "observations")},
+        **{column: f"f.{column}" for column in (*OBSERVED_COLUMNS, "observations")},
         "shared_service": _shared_service(rules.shared_services),
         **{column: f"f.{column}" for column in (*_SEEN, "observed_window_days")},
     }
@@ -967,8 +977,8 @@ def _states(
     was read where the source has none."""
     selects: List[str] = []
     for stated in sources:
-        table, newest = _latest(catalog, schemas, _token(stated.source))
-        value = _field(stated.state_field, "c") if stated.state_field else f"'{STATE_REPORTED}'"
+        table, newest = newest_batch(catalog, schemas, token_of(stated.source))
+        value = field_text(stated.state_field, "c") if stated.state_field else f"'{STATE_REPORTED}'"
         selects.append(
             f"SELECT x.enterprise_entity_id AS entity_id, '{stated.source}' AS source, "  # noqa: S608
             f"{value} AS state FROM {table} c JOIN {xref} x "
@@ -1020,7 +1030,8 @@ def _coverage(catalog: str, schemas: CanonicalSchemas, rules: FlowRules) -> str:
     application = f"coalesce({_APPLICATION_OF_SIDE}, b.application_id)"
     ends = (
         f"SELECT {application} AS application_id, side.starts_here, "  # noqa: S608
-        "d.evidence_grade, d.shared_service, d.to_enterprise_entity_id, d.destination_address, "
+        "d.evidence_grade, d.shared_service, d.to_enterprise_entity_id, "
+        "coalesce(d.destination_address, d.destination_name) AS called_at, "
         f"sha2(concat_ws('|', {parts}), 256) AS connection FROM {detail} d CROSS JOIN {_SIDES} "
         f"LEFT JOIN beyond b ON {_APPLICATION_OF_SIDE} IS NULL AND b.entity_id = {_ENTITY_OF_SIDE} "
         f"WHERE {application} IS NOT NULL"
@@ -1041,7 +1052,7 @@ def _coverage(catalog: str, schemas: CanonicalSchemas, rules: FlowRules) -> str:
         f"{distinct(observed, _SHARED)} AS shared_service_connections, "
         # An address a shared service explains is not one that is unexplained.
         "count(DISTINCT CASE WHEN starts_here AND to_enterprise_entity_id IS NULL "
-        "AND shared_service IS NULL THEN destination_address END) "
+        "AND shared_service IS NULL THEN called_at END) "
         "AS unidentified_addresses FROM ends "
         "GROUP BY application_id"
     )
@@ -1053,17 +1064,17 @@ def _coverage(catalog: str, schemas: CanonicalSchemas, rules: FlowRules) -> str:
         f"FROM ({_states(catalog, schemas, rules.recording_sources, xref)}) s "
         "JOIN lifted l ON l.entity_id = s.entity_id GROUP BY l.application_id"
     )
-    watched = (
-        "SELECT DISTINCT s.entity_id, s.state "  # noqa: S608
-        f"FROM ({_states(catalog, schemas, rules.observing_sources, xref)}) s "
-        "WHERE s.state IS NOT NULL"
-    )
+    reported = f"w.state = '{STATE_REPORTED}'"
+    partly = f"(w.state = '{STATE_PARTLY_READ}' OR w.state LIKE '{STATE_PARTLY_READ}:%')"
     analysed = (
         "SELECT l.application_id, count(DISTINCT w.entity_id) AS machines, "  # noqa: S608
-        f"count(DISTINCT CASE WHEN w.state = '{STATE_REPORTED}' THEN w.entity_id END) "
-        "AS reported, "
+        f"count(DISTINCT CASE WHEN {reported} THEN w.entity_id END) AS reported, "
+        f"count(DISTINCT CASE WHEN {partly} THEN w.entity_id END) AS partly, "
         f"count(DISTINCT CASE WHEN w.state = '{NOT_REPORTED}' THEN w.entity_id END) "
-        "AS not_reported FROM watched w JOIN lifted l ON l.entity_id = w.entity_id "
+        "AS not_reported, "
+        # What nobody saw is not there only as far back as every reading goes.
+        f"min(CASE WHEN {reported} OR {partly} THEN w.days END) AS days "
+        "FROM watched w JOIN lifted l ON l.entity_id = w.entity_id "
         "GROUP BY l.application_id"
     )
     unwatched = (
@@ -1085,7 +1096,7 @@ def _coverage(catalog: str, schemas: CanonicalSchemas, rules: FlowRules) -> str:
         "observation_status": (
             f"CASE WHEN m.machines IS NULL THEN '{NOT_READ}' "
             f"WHEN m.reported = m.machines AND coalesce(h.hosts, 0) = 0 THEN '{STATE_REPORTED}' "
-            f"WHEN m.reported > 0 THEN '{PARTLY_REPORTED}' "
+            f"WHEN m.reported > 0 OR m.partly > 0 THEN '{PARTLY_REPORTED}' "
             f"WHEN m.not_reported > 0 THEN '{NOT_REPORTED}' ELSE '{NOT_READ}' END"
         ),
         **{name: f"coalesce(c.{name}, 0)" for name in _COUNTS},
@@ -1094,13 +1105,14 @@ def _coverage(catalog: str, schemas: CanonicalSchemas, rules: FlowRules) -> str:
         "machines": "coalesce(m.machines, 0)",
         "machines_reported": "coalesce(m.reported, 0)",
         "hosts_not_observed": "coalesce(h.hosts, 0)",
-        "observed_window_days": f"CASE WHEN m.reported > 0 THEN {OBSERVED_WINDOW_DAYS} END",
+        "observed_window_days": "m.days",
     }
     columns = ", ".join(f"{select[name]} AS {name}" for name in APPLICATION_FLOW_COVERAGE_COLUMNS)
     return (
         f"{_common(catalog, schemas, rules)}, beyond AS ({beyond}), "  # noqa: S608
         f"ends AS ({ends}), counted AS ({counted}), "
-        f"recording AS ({recording}), watched AS ({watched}), analysed AS ({analysed}), "
+        f"recording AS ({recording}), "
+        f"watched AS ({watched_sql(catalog, schemas, rules, xref)}), analysed AS ({analysed}), "
         f"unwatched AS ({unwatched}) SELECT {columns} FROM applications a "
         "LEFT JOIN counted c ON c.application_id = a.application_id "
         "LEFT JOIN recording r ON r.application_id = a.application_id "
@@ -1115,7 +1127,7 @@ def _grants(catalog: str, schemas: CanonicalSchemas, rules: FlowRules, xref: str
     record does not list is none."""
     selects: List[str] = []
     for source in rules.permitted_sources:
-        table, newest = _latest(catalog, schemas, _token(source))
+        table, newest = newest_batch(catalog, schemas, token_of(source))
         listed = (
             "from_json(get_json_object(attributes_json, "
             f"'$.extra_fields.{ACCESS_GRANTS_FIELD}'), 'ARRAY<STRING>')"
@@ -1171,9 +1183,9 @@ def view_semantics(rules: FlowRules) -> Mapping[str, Semantics]:
             "pair of applications its ends belong to (an end of more applications than "
             "the limit of the rules is not multiplied), with how it is known: recorded by a "
             "person or a catalogue, recorded as lineage by a platform, observed as traffic "
-            "between two machines, or stated as a dependency. An observed connection says "
-            "which end called and on which ports, never what data moved or which way. A "
-            "pair without a row is not a pair without a flow: "
+            "between two machines or applications, or stated as a dependency. An observed "
+            "connection says which end called and on which ports, never what data moved or "
+            "which way. A pair without a row is not a pair without a flow: "
             "vw_application_flow_coverage_current says what was looked for. A permission "
             "is no flow and is in vw_permitted_access_current. Addresses, ports and "
             "processes are network metadata of the estate, so the view is for the "

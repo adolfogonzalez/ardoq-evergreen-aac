@@ -35,8 +35,14 @@ from ardoq_sync.canonical.layout import (
     CanonicalSchemas,
 )
 from ardoq_sync.csdm import AI_APPLICATION_CLASS, AI_FUNCTION_CLASS, INFRASTRUCTURE_CLASSES
+from ardoq_sync.data_flows.observed import (
+    DEFAULT_WINDOW_HOURS,
+    HOURS_OF_A_DAY,
+    MAX_WINDOW_HOURS,
+)
 from ardoq_sync.store.databricks_jobs import validate_pipeline_id
 from ardoq_sync.utils.exceptions import ConfigurationError
+from ardoq_sync.utils.log_analytics import is_workspace_id
 from ardoq_sync.utils.numbers import ascii_int
 from ardoq_sync.utils.security import validate_id
 
@@ -526,6 +532,58 @@ def parse_aws_regions(raw: Optional[str], key: str) -> Tuple[str, ...]:
     if not all(_AWS_REGION_NAME.fullmatch(name) for name in names):
         raise ConfigurationError(f"{key} must be a comma-separated list of AWS region names.")
     return tuple(names)
+
+
+MAX_CONNECTION_WORKSPACES = 5
+MAX_FLOW_LOG_GROUPS = 10
+# A log group's name as CloudWatch Logs allows it, after the region it is in.
+FLOW_LOG_GROUP = re.compile(r"(?:([a-z]{2}(?:-[a-z]+)+-[0-9]):)?([.\-_/#A-Za-z0-9]{1,512})")
+
+
+def parse_workspace_ids(raw: Optional[str], key: str) -> Tuple[str, ...]:
+    """The Log Analytics workspaces a kind of connection is read from: distinct
+    GUIDs in lower case, in the order given."""
+    ids = list(dict.fromkeys(p.strip().lower() for p in (raw or "").split(",") if p.strip()))
+    if len(ids) > MAX_CONNECTION_WORKSPACES:
+        raise ConfigurationError(f"{key} holds at most {MAX_CONNECTION_WORKSPACES} workspaces.")
+    if not all(is_workspace_id(workspace) for workspace in ids):
+        raise ConfigurationError(f"{key} must be a comma-separated list of workspace GUIDs.")
+    return tuple(ids)
+
+
+class FlowLogGroup(NamedTuple):
+    """A log group that holds VPC flow logs, and the region it is in: empty for
+    the primary region."""
+
+    region: str
+    name: str
+
+
+def parse_flow_log_groups(raw: Optional[str], key: str) -> Tuple[FlowLogGroup, ...]:
+    """The log groups AWS connections are read from: ``name`` in the primary
+    region or ``region:name``, distinct, in the order given."""
+    parts = list(dict.fromkeys(p.strip() for p in (raw or "").split(",") if p.strip()))
+    if len(parts) > MAX_FLOW_LOG_GROUPS:
+        raise ConfigurationError(f"{key} holds at most {MAX_FLOW_LOG_GROUPS} log groups.")
+    groups: List[FlowLogGroup] = []
+    for part in parts:
+        named = FLOW_LOG_GROUP.fullmatch(part)
+        if named is None:
+            raise ConfigurationError(
+                f"{key} must be a comma-separated list of log group names, each alone or after "
+                "its region and a colon."
+            )
+        groups.append(FlowLogGroup(named.group(1) or "", named.group(2)))
+    return tuple(groups)
+
+
+def parse_window_hours(raw: Optional[str], key: str) -> int:
+    """The window the logs are read over: whole days, so that the views can say
+    the days it covers."""
+    hours = parse_bounded_int(raw, DEFAULT_WINDOW_HOURS, key, HOURS_OF_A_DAY, MAX_WINDOW_HOURS)
+    if hours % HOURS_OF_A_DAY:
+        raise ConfigurationError(f"{key} must be a whole number of days, a multiple of 24.")
+    return hours
 
 
 class CanonicalLayout(NamedTuple):

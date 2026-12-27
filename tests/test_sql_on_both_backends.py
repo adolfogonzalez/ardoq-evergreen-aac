@@ -33,6 +33,7 @@ from typing import (
 from unittest.mock import patch
 
 import _build_records as build_records
+import _cloud_flow_records as cloud_flow_records
 import _findings_records as findings_records
 import _flow_records as flow_records
 import _hosting_records as hosting_records
@@ -1275,6 +1276,110 @@ class GoldViewCases(PublishedCases):
             api=str(permitted[0]["to_enterprise_entity_id"]),
         )
         self.assertEqual(reached, [])
+
+    def test_a_connection_a_cloud_s_logs_show_is_graded_tied_and_covered(self) -> None:
+        """What the flow logs and the telemetry of two clouds showed (ADR 0080),
+        read from the fields their records carry."""
+        applications = {
+            str(row["dog_tag_apm"]): str(row["enterprise_entity_id"])
+            for row in self.gold(
+                VIEW_ENTITY_CURRENT,
+                ("dog_tag_apm", "enterprise_entity_id"),
+                "dog_tag_apm IN (:checkout, :stock) AND csdm_class = 'Business Application'",
+                checkout=cloud_flow_records.CHECKOUT,
+                stock=cloud_flow_records.STOCK,
+            )
+        }
+        checkout = applications[cloud_flow_records.CHECKOUT]
+        stock = applications[cloud_flow_records.STOCK]
+        flows = self.gold(
+            data_flow_views.VIEW_DATA_FLOWS_CURRENT,
+            (
+                "to_application_enterprise_entity_id",
+                "to_identified_by",
+                "destination_address",
+                "destination_name",
+                "destination_ports",
+                "observed_protocols",
+                "observations",
+                "observed_window_days",
+            ),
+            "from_application_enterprise_entity_id = :checkout "
+            "AND evidence_grade = 'OBSERVED CONNECTION'",
+            checkout=checkout,
+        )
+        stated = {
+            (
+                row["destination_address"] or row["destination_name"],
+                row["destination_ports"],
+                row["observed_protocols"],
+                row["to_identified_by"],
+                row["to_application_enterprise_entity_id"],
+                int(str(row["observations"])),
+                int(str(row["observed_window_days"])),
+            )
+            for row in flows
+        }
+        self.assertEqual(len(flows), len(stated))
+        self.assertEqual(
+            stated,
+            {
+                (cloud_flow_records.STOCK_ADDRESS, "5432", "TCP", "Source record", stock, 9, 2),
+                (flow_records.GATEWAY_ADDRESS, "443", "TCP", "Address", None, 4, 2),
+                (
+                    cloud_flow_records.PARTNER_ADDRESS,
+                    "443",
+                    "TCP",
+                    "Unidentified address",
+                    None,
+                    2,
+                    2,
+                ),
+                (cloud_flow_records.STOCK_HOST, "443", "HTTP", "Source record", stock, 30, 1),
+                (cloud_flow_records.PARTNER_HOST, "443", "HTTP", "Unidentified target", None, 6, 1),
+                (None, None, "Azure Service Bus", "Unidentified target", None, 3, 1),
+            },
+        )
+        (pair,) = self.gold(
+            data_flow_views.VIEW_APPLICATION_DATA_FLOWS_CURRENT,
+            ("counterpart_enterprise_entity_id", "comparison", "contributing_sources"),
+            "application_enterprise_entity_id = :checkout",
+            checkout=checkout,
+        )
+        self.assertEqual(pair["counterpart_enterprise_entity_id"], stock)
+        self.assertEqual(pair["comparison"], "OBSERVED ONLY")
+        self.assertEqual(json.loads(str(pair["contributing_sources"])), ["AWS", "Azure"])
+        coverage = {
+            str(row["application_enterprise_entity_id"]): row
+            for row in self.gold(
+                data_flow_views.VIEW_APPLICATION_FLOW_COVERAGE_CURRENT,
+                data_flow_views.APPLICATION_FLOW_COVERAGE_COLUMNS,
+                "application_enterprise_entity_id IN (:checkout, :stock)",
+                checkout=checkout,
+                stock=stock,
+            )
+        }
+        # One instance of Checkout is of a region no flow log group is named for.
+        self.assertEqual(coverage[checkout]["observation_status"], "Partly reported")
+        self.assert_number(coverage[checkout]["machines"], 3)
+        self.assert_number(coverage[checkout]["machines_reported"], 2)
+        self.assert_number(coverage[checkout]["unidentified_addresses"], 2)
+        self.assertEqual(coverage[stock]["observation_status"], "Reported")
+        # The reader of its log knows a holder of the address, and could not
+        # settle that it was the one called: the CMDB is not asked.
+        self.assert_number(coverage[stock]["unidentified_addresses"], 1)
+        for row in coverage.values():
+            self.assert_number(row["observed_window_days"], 1)
+        # A call another log shows for longer than its caller's own says so.
+        (older,) = self.gold(
+            data_flow_views.VIEW_DATA_FLOWS_CURRENT,
+            ("destination_address", "observed_window_days"),
+            "from_application_enterprise_entity_id = :stock "
+            "AND evidence_grade = 'OBSERVED CONNECTION'",
+            stock=stock,
+        )
+        self.assertEqual(older["destination_address"], flow_records.GATEWAY_ADDRESS)
+        self.assert_number(older["observed_window_days"], 2)
 
     def build_names(self) -> Dict[str, str]:
         """The name of each entity of the estate whose build is read, by its ID."""

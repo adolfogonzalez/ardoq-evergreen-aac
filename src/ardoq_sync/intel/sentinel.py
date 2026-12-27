@@ -26,20 +26,11 @@ from ardoq_sync.intel.models import (
     IntelLink,
     IntelObject,
 )
-from ardoq_sync.utils.azure_auth import EntraTokenCache, TokenCredential
+from ardoq_sync.utils.azure_auth import TokenCredential
 from ardoq_sync.utils.exceptions import APIError, ValidationError
-from ardoq_sync.utils.json_types import is_json_array, is_json_object
+from ardoq_sync.utils.log_analytics import LogAnalyticsClient, is_workspace_id
 from ardoq_sync.utils.logging import AuditLogger
-from ardoq_sync.utils.security import (
-    PostRetry,
-    create_session_with_retries,
-    http_status,
-    sanitize_for_log,
-)
 
-LOG_ANALYTICS_API = "https://api.loganalytics.io/v1"
-LOG_ANALYTICS_SCOPE = "https://api.loganalytics.io/.default"
-HTTP_TIMEOUT = 60
 DEFAULT_LOOKBACK_DAYS = 90
 MAX_LOOKBACK_DAYS = 3650
 DEFAULT_MAX_ROWS = 500
@@ -57,9 +48,6 @@ TLP_RED_MARKING_IDS = (
     "marking-definition--e828b379-4e03-4974-9ac4-e53a884c97c1",
 )
 
-_WORKSPACE_ID_PATTERN = re.compile(
-    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-)
 _STIX_ID_PATTERN = re.compile(
     r"^[a-z][a-z0-9-]{0,40}--[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}"
     r"-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
@@ -136,76 +124,30 @@ class SentinelClient:
         max_rows: int = DEFAULT_MAX_ROWS,
         excluded_tlp: Iterable[str] = DEFAULT_EXCLUDED_TLP,
     ) -> None:
-        if type(workspace_id) is not str or not _WORKSPACE_ID_PATTERN.fullmatch(workspace_id):
+        if not is_workspace_id(workspace_id):
             raise ValidationError("Sentinel workspace ID must be a Log Analytics workspace GUID.")
         if not 1 <= lookback_days <= MAX_LOOKBACK_DAYS:
             raise ValidationError(f"Lookback must be between 1 and {MAX_LOOKBACK_DAYS} days.")
         self._log = logging.getLogger(f"{__name__}.SentinelClient")
         self._audit = AuditLogger("SentinelClient")
         self.workspace_id = workspace_id
-        self._tokens = EntraTokenCache(credential, LOG_ANALYTICS_SCOPE, "Log Analytics")
-        # A KQL query only reads, so its POST is retried as a read is.
-        self._owns_session = session is None
-        self.session = session or create_session_with_retries(post_retry=PostRetry.IDEMPOTENT)
+        self._client = LogAnalyticsClient(workspace_id, credential, session, self._log)
         self.lookback_days = lookback_days
         self.max_rows = max_rows
         self.excluded_tlp = frozenset(_normalise_tlp(t) for t in excluded_tlp if _normalise_tlp(t))
 
     def close(self) -> None:
-        """Releases the connections of the session this client created; a session it
-        was given is the caller's to close."""
-        try:
-            if self._owns_session:
-                self.session.close()
-        finally:
-            self._tokens.close()
+        """Releases what the workspace is asked through: a session this client was
+        given is the caller's to close."""
+        self._client.close()
 
     def query(self, kql: str) -> List[Dict[str, Any]]:
         """Runs a KQL query and returns the primary table as a list of row dicts."""
-        url = f"{LOG_ANALYTICS_API}/workspaces/{self.workspace_id}/query"
-        try:
-            response = self.session.post(
-                url,
-                json={"query": kql, "timespan": f"P{self.lookback_days}D"},
-                headers={"Authorization": f"Bearer {self._tokens.bearer_token()}"},
-                timeout=HTTP_TIMEOUT,
-            )
-            response.raise_for_status()
-            payload = response.json()
-        except requests.RequestException as error:
-            status = http_status(error)
-            self._log.error(
-                "Log Analytics query failed (status %s): %s", status, sanitize_for_log(error)
-            )
-            raise APIError(f"Log Analytics query failed with status {status}.") from error
-        except ValueError as error:
-            raise APIError("Log Analytics returned a malformed response.") from error
-
-        if not is_json_object(payload):
-            raise APIError("Log Analytics returned a malformed response.")
-        if payload.get("error"):
+        answer = self._client.query(kql, f"P{self.lookback_days}D")
+        if answer.partial:
             # Partial results would under-report; treat them as failures.
             raise APIError("Log Analytics reported a query error or partial result.")
-        tables = payload.get("tables")
-        if not is_json_array(tables) or not tables or not is_json_object(tables[0]):
-            raise APIError("Log Analytics response has no result table.")
-        table = tables[0]
-        raw_columns = table.get("columns", [])
-        columns = [
-            str(c["name"])
-            for c in raw_columns
-            if is_json_object(c) and isinstance(c.get("name"), str)
-        ]
-        if not is_json_array(raw_columns) or len(columns) != len(raw_columns):
-            raise APIError("Log Analytics result table has malformed columns.")
-        rows = table.get("rows", [])
-        if not is_json_array(rows):
-            raise APIError("Log Analytics result table has no rows list.")
-        return [
-            dict(zip(columns, row, strict=True))
-            for row in rows
-            if is_json_array(row) and len(row) == len(columns)
-        ]
+        return list(answer.rows)
 
     def _shareable(self, rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         kept = [row for row in rows if _normalise_tlp(row.get("Tlp")) not in self.excluded_tlp]

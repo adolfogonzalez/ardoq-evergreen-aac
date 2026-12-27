@@ -44,6 +44,7 @@ from typing import (
 )
 
 import _build_records as build_records
+import _cloud_flow_records as cloud_flow_records
 import _findings_records as findings_records
 import _flow_records as flow_records
 import _hosting_records as hosting_records
@@ -479,6 +480,9 @@ def estate(step: int) -> Dict[str, List[object]]:
                 # Three applications with a recorded flow and a dependency
                 # between them, and the servers an address may name (ADR 0074).
                 *flow_records.cmdb(),
+                # Two applications whose cloud workloads were seen to call each
+                # other (ADR 0080).
+                *cloud_flow_records.cmdb(),
                 # Three applications, and the servers the software of one is
                 # installed on (ADR 0075).
                 *build_records.cmdb(),
@@ -499,6 +503,8 @@ def estate(step: int) -> Dict[str, List[object]]:
             # A database, a function and a cluster that report what they run (ADR 0075).
             *build_records.clouds()["AWS"],
             *build_records.lab()["AWS"],
+            # Three instances, two with what the flow logs showed (ADR 0080).
+            *cloud_flow_records.instances(),
         ],
         "Azure": [
             *ai["Azure"],
@@ -515,6 +521,8 @@ def estate(step: int) -> Dict[str, List[object]]:
             # What three applications run on, with what the exposure assessment
             # stamped on each, a managed cluster and its nodes (ADR 0076).
             *hosting_records.azure_estate(),
+            # Two monitored applications and what their telemetry showed (ADR 0080).
+            *cloud_flow_records.components(),
             # What two applications a design alone declares run on (ADR 0079).
             *findings_records.published_resources(),
         ],

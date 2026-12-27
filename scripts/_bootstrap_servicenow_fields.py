@@ -4,7 +4,8 @@ its credentials and every table the connector reads, the AI Control Tower's
 Vulnerability Response tables (ADR 0032). Then what placement and rotation
 attestation adds (ADR 0033): the AWS regions read beside the primary one and the
 four limits of the ledgers. Last, the credentials the AWS, GCP and OCI sources
-read. Standard library only, like the script.
+read, and the logs the connections of cloud workloads are read from (ADR 0080).
+Standard library only, like the script.
 """
 
 # One script split by responsibility: underscore names are private to the
@@ -17,13 +18,19 @@ from typing import Tuple
 from _bootstrap_fields import _SOURCES, Field, secret_field
 from _bootstrap_validators import (
     _CURRENCY_CODE,
+    _GUID,
     _SAFE_ID,
     _SERVICENOW_AI_KEYWORD,
     _SERVICENOW_RELATIONSHIP_NAME,
     _SERVICENOW_TABLE,
     _USER_NAME,
     AWS_REGION_NAME,
+    CONNECTION_WINDOW_HOURS,
+    DEFAULT_CONNECTION_WINDOW_HOURS,
+    FLOW_LOG_GROUP,
     MAX_AWS_ADDITIONAL_REGIONS,
+    MAX_CONNECTION_WORKSPACES,
+    MAX_FLOW_LOG_GROUPS,
     MAX_SERVICENOW_AI_KEYWORDS,
     MAX_SERVICENOW_AI_TABLES,
     ROTATION_BOUNDS,
@@ -32,6 +39,7 @@ from _bootstrap_validators import (
     integer,
     pattern,
     servicenow_ba_columns,
+    whole_days,
 )
 
 _WRITE_BACK_MODE = re.compile(r"dry_run|apply")
@@ -415,5 +423,49 @@ CLOUD_FIELDS: Tuple[Field, ...] = (
     ),
     secret_field(
         "oci", (*_SOURCES, "oci", "keyContent"), "OCI API private key", "OCI_CONFIG_KEY_CONTENT"
+    ),
+)
+
+_WORKSPACES = id_list(_GUID, "a workspace GUID", MAX_CONNECTION_WORKSPACES)
+
+# The logs the organisation already collects that say which cloud workload
+# called which (ADR 0080). Each kind left out is not read.
+CONNECTION_FIELDS: Tuple[Field, ...] = (
+    Field(
+        "cloud_connections",
+        (*_SOURCES, "cloudConnections", "azureTelemetryWorkspaceIds"),
+        "Log Analytics workspaces of Application Insights (comma-separated GUIDs, blank: none)",
+        _WORKSPACES,
+        False,
+        kind="list",
+        named_value="AZURE_TELEMETRY_WORKSPACE_IDS",
+    ),
+    Field(
+        "cloud_connections",
+        (*_SOURCES, "cloudConnections", "azureTrafficWorkspaceIds"),
+        "Log Analytics workspaces of traffic analytics (comma-separated GUIDs, blank: none)",
+        _WORKSPACES,
+        False,
+        kind="list",
+        named_value="AZURE_TRAFFIC_WORKSPACE_IDS",
+    ),
+    Field(
+        "aws",
+        (*_SOURCES, "aws", "flowLogGroups"),
+        "CloudWatch log groups of VPC flow logs (name or region:name, blank: none)",
+        id_list(FLOW_LOG_GROUP, "a log group name", MAX_FLOW_LOG_GROUPS),
+        False,
+        kind="list",
+        named_value="AWS_FLOW_LOG_GROUPS",
+    ),
+    Field(
+        "cloud_connections",
+        (*_SOURCES, "cloudConnections", "windowHours"),
+        "Hours of the logs each run reads, in whole days",
+        whole_days(*CONNECTION_WINDOW_HOURS),
+        False,
+        default=DEFAULT_CONNECTION_WINDOW_HOURS,
+        kind="int",
+        named_value="CLOUD_CONNECTIONS_WINDOW_HOURS",
     ),
 )

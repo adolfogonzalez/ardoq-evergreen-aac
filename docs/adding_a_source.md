@@ -496,6 +496,14 @@ The literals passed by are not lists a new cloud belongs in:
 | `WORKSPACE_CLOUDS` in `src/ardoq_sync/utils/databricks_auth.py` | The clouds a Databricks workspace runs on, by its host name |
 | `SEEDED_SOURCE_IDS` in `src/ardoq_sync/api/service/data.py` | The sample sources the API serves without a warehouse |
 
+Reading the connections a cloud's own logs show is optional and is in neither
+table, because only Azure and AWS have a reader (ADR 0080). Another cloud needs
+a reader that fills an `ObservedReading`
+(`src/ardoq_sync/data_flows/observed.py`) and writes its fields on the records
+it could show, and its name under `observingSources` in
+`src/ardoq_sync/data_flows/rules.json` with the `stateField`
+`observed_connection_status`. The data flow views need no change.
+
 ## The decisions that stay written by hand
 
 These are judgements about a source, not lists of sources, so nothing builds

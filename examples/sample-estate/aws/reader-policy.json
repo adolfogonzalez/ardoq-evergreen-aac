@@ -162,6 +162,24 @@
         "kafka-cluster:DescribeTopicDynamicConfiguration"
       ],
       "Resource": "*"
+    },
+    {
+      "Sid": "FlowLogQuery",
+      "Effect": "Allow",
+      "Action": [
+        "logs:GetQueryResults",
+        "logs:StartQuery"
+      ],
+      "Resource": "arn:aws:logs:*:*:log-group:*"
+    },
+    {
+      "Sid": "FlowLogInterfaces",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:DescribeNetworkInterfaces",
+        "logs:StopQuery"
+      ],
+      "Resource": "*"
     }
   ]
 }

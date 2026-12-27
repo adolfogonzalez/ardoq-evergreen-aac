@@ -14,6 +14,7 @@ from ardoq_sync.connectors import (
     cloud_network_aws,
     network_exposure,
 )
+from ardoq_sync.connectors.aws_connections import CLIENT_SETTINGS, FlowLogReader
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.estate_reads import CapabilityReads, CloudEstateReads
 from ardoq_sync.connectors.managed_clusters import CONTROL_PLANE_FIELD, aws_control_plane
@@ -22,6 +23,7 @@ from ardoq_sync.connectors.network_exposure_sources import (
     AWS_EXPOSURE_TYPES,
     aws_leaves,
 )
+from ardoq_sync.data_flows.observed import not_read
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.identity_attributes import NOT_REPORTED
 from ardoq_sync.messaging.aws_types import (
@@ -312,6 +314,9 @@ class AWSConnector(CloudEstateReads, CapabilityReads, FindingsReader):
         # fetch could not read of each region's network, for its tree.
         self.network_clients: Dict[str, Dict[str, Any]] = {}
         self._network_gaps: Dict[str, cloud_network_aws.Gaps] = {}
+        # What asks each region's flow logs for connections, built only with its
+        # flag on and a log group named (ADR 0080).
+        self.flow_log_readers: Dict[str, FlowLogReader] = {}
         # The types listed for the messaging internals, with their flag on (ADR 0062).
         self._messaging: Optional[AwsMessagingTypes] = None
         # By messaging type, the regions it could not be listed in this run.
@@ -324,6 +329,7 @@ class AWSConnector(CloudEstateReads, CapabilityReads, FindingsReader):
                 *self._additional_clients.values(),
                 *self.instance_clients.values(),
                 *(c for held in self.network_clients.values() for c in held.values()),
+                *self.flow_log_readers.values(),
             ):
                 close_client = getattr(client, "close", None)
                 if callable(close_client):
@@ -375,6 +381,8 @@ class AWSConnector(CloudEstateReads, CapabilityReads, FindingsReader):
                 }
                 for name in dict.fromkeys((region, *active.aws_additional_regions))
             }
+        if connector.connections_on():
+            connector._name_flow_logs(boto_session, active)
         if findings_on(flags):
             # Security Hub answers for one region, as Cloud Control does (ADR 0048).
             connector.security_findings_client = {
@@ -382,6 +390,65 @@ class AWSConnector(CloudEstateReads, CapabilityReads, FindingsReader):
                 for name in dict.fromkeys((region, *active.aws_additional_regions))
             }
         return connector
+
+    def _name_flow_logs(self, boto_session: Any, active: EngineSettings) -> None:
+        """Builds the reader of each region a log group is named in (ADR 0080). A
+        group of a region this source does not read has no instance to say
+        anything of, and is left out with a warning."""
+        groups: Dict[str, List[str]] = {}
+        read = {self.region, *self._additional_clients}
+        for group in active.aws_flow_log_groups:
+            region = group.region or self.region
+            if region in read:
+                groups.setdefault(region, []).append(group.name)
+            else:
+                self._log.warning(
+                    "A flow log group of %s is not read: the AWS source does not read the region.",
+                    sanitize_for_log(region),
+                )
+        if not groups:
+            self._log.warning(
+                "Observed connections are on and no flow log group is named in a region the AWS "
+                "source reads: none is read for AWS."
+            )
+            return
+        config = boto3.session.Config(**CLIENT_SETTINGS)
+        self.flow_log_readers = {
+            region: FlowLogReader(
+                boto_session.client("logs", region_name=region, config=config),
+                boto_session.client("ec2", region_name=region, config=config),
+                names,
+                active.cloud_connections_window_hours,
+            )
+            for region, names in groups.items()
+        }
+
+    def _stamp_connections(self, nodes: List[ResourceNode]) -> None:
+        """Gives each EC2 instance what the flow logs of its region show it
+        called (ADR 0080). One of a region no log group is named for says so."""
+        if not self.flow_log_readers:
+            return
+        by_region: Dict[str, Dict[str, ResourceNode]] = {}
+        for node in nodes:
+            instance: object = node.extra_fields.get("identifier")
+            # The group of the instances of an account has their type and no ID.
+            if node.resource_type == INSTANCE_RESOURCE_TYPE and isinstance(instance, str):
+                region = str(node.extra_fields.get("region") or "")
+                by_region.setdefault(region, {})[instance] = node
+        for region, instances in by_region.items():
+            reader = self.flow_log_readers.get(region)
+            if reader is None:
+                for node in instances.values():
+                    node.extra_fields.update(
+                        not_read(
+                            self.settings.cloud_connections_window_hours,
+                            "no flow log group is named for the region",
+                        )
+                    )
+                continue
+            fields = reader.fields({instance: node.id for instance, node in instances.items()})
+            for node in instances.values():
+                node.extra_fields.update(fields.get(node.id, {}))
 
     def get_ardoq_workspace_id(self) -> str:
         # Never empty: create() builds no connector without it.
@@ -853,6 +920,7 @@ class AWSConnector(CloudEstateReads, CapabilityReads, FindingsReader):
             nodes.extend(self._region_tree(region, resources, placement, former))
         self._state_more_former_names(former)
         self.own_network_references()
+        self._stamp_connections(nodes)
         # Every region's hub is asked; one without a hub leaves the read partial
         # (ADR 0048, second note).
         hubs = findings_readers.AwsHubs(self.security_findings_client)

@@ -538,3 +538,15 @@ the application out of its join fails a test.
   more to go wrong.
 - **A severity scale of the platform's own.** Set aside: the two engines use
   different words, and mapping them would state a judgement neither made.
+
+## Note, 2026-12-27: the three views ran on a SQL warehouse
+
+`tests/test_sql_on_both_backends.py` ran whole on a Databricks SQL warehouse
+on 2026-12-27 (UTC), at commit `bcebb84c`: 181 passed with 321,938 subtests in
+3 hours 39 minutes 16 seconds, on DuckDB and on the warehouse alike. It runs
+the three views and reads their masked rows there, which this record lists
+above as not done.
+
+That is evidence for the SQL only. Still not verified: the grants by a real
+apply, and a comparison that the drift command writes into a deployed store
+and a deployed run stages. No decision of this record changes.

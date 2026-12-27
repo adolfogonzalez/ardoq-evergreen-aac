@@ -371,3 +371,17 @@ on 2026-12-26, at commit `e3df4fd8`, the last that changed a statement of
 the four views: 159 passed with 37,491 subtests in 1 hour 36 minutes 43
 seconds, on DuckDB and on the warehouse alike. That is evidence for the SQL
 only. No decision of this record changes.
+
+## Note, 2026-12-26: cloud workloads are observed too (ADR 0080)
+
+This record left flow logs out. ADR 0080 reads them for AWS, and application
+telemetry and traffic analytics for Azure, where the organisation already
+collects them. The grade, the rules of lifting, the comparison and the shared
+services are unchanged. What the detail view gains: the columns
+`destination_name` and `observed_protocols`, and the value `Unidentified
+target` of `to_identified_by`, where a source gives a host name or only the
+kind of a call. An address a cloud knows a holder of, and could not settle, is
+not looked up in the CMDB. The observing sources are
+VMware, AWS and Azure, and the window is no longer always thirty days: a pair
+of applications shows the longest of its connections and the coverage the
+shortest of what was analysed.

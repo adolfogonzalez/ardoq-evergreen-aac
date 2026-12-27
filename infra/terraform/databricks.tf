@@ -351,8 +351,8 @@ locals {
     "vw_cloud_network_current",
     "vw_vmware_machines_current",
     "vw_vmware_installed_software_current", "vw_vmware_dependencies_current",
-    # Each flow and connection with the addresses, ports and processes an
-    # observed one was seen with (ADR 0074).
+    # Each flow and connection with the addresses, host names, ports and
+    # processes an observed one was seen with (ADR 0074, ADR 0080).
     "vw_data_flows_current",
     # The software installed on the machines of each application (ADR 0075).
     "vw_application_installed_software_current",

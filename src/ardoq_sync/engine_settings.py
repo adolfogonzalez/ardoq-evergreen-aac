@@ -34,6 +34,7 @@ from ardoq_sync.collibra_relation_rules import (
     RelationRule,
     parse_relation_rules,
 )
+from ardoq_sync.data_flows.observed import DEFAULT_WINDOW_HOURS
 from ardoq_sync.entrio.settings import EntrioEnrichmentSettings, entrio_enrichment_settings
 from ardoq_sync.intel.gti import DEFAULT_REQUEST_BUDGET as DEFAULT_GTI_REQUEST_BUDGET
 from ardoq_sync.intel.sentinel import DEFAULT_LOOKBACK_DAYS as DEFAULT_SENTINEL_LOOKBACK_DAYS
@@ -71,6 +72,7 @@ from ardoq_sync.setting_parsers import (
     WORKSPACE_ID_PATTERN,
     WORKSPACE_ID_SETTINGS,
     WORKSPACE_SETTING_SOURCES,
+    FlowLogGroup,
     ReferenceType,
     RotationBounds,
     ServiceNowTables,
@@ -79,10 +81,13 @@ from ardoq_sync.setting_parsers import (
     parse_attribute_type_ids,
     parse_aws_regions,
     parse_bounded_int,
+    parse_flow_log_groups,
     parse_link_reference_type,
     parse_reference_ids,
     parse_reference_type,
     parse_report_names,
+    parse_window_hours,
+    parse_workspace_ids,
     servicenow_tables,
     signing_key,
 )
@@ -304,6 +309,14 @@ class EngineSettings:
     azure_ardoq_workspace_id: Optional[str] = None
     aws_ardoq_workspace_id: Optional[str] = None
     aws_additional_regions: Tuple[str, ...] = ()
+    # Where the connections of cloud workloads are read from (ADR 0080): the
+    # Log Analytics workspaces that hold application telemetry and those that
+    # hold traffic analytics, and the log groups that hold VPC flow logs. A kind
+    # with none is not read.
+    azure_telemetry_workspace_ids: Tuple[str, ...] = ()
+    azure_traffic_workspace_ids: Tuple[str, ...] = ()
+    aws_flow_log_groups: Tuple[FlowLogGroup, ...] = ()
+    cloud_connections_window_hours: int = DEFAULT_WINDOW_HOURS
     gcp_ardoq_workspace_id: Optional[str] = None
     oci_ardoq_workspace_id: Optional[str] = None
     github_ardoq_workspace_id: Optional[str] = None
@@ -814,6 +827,14 @@ def _source_settings(s: SecretsManager) -> Dict[str, Any]:
     values["entrio_enrichment"] = entrio_enrichment_settings(s)
     values["aws_additional_regions"] = parse_aws_regions(
         s.get_secret("AWS_ADDITIONAL_REGIONS"), "AWS_ADDITIONAL_REGIONS"
+    )
+    for key in ("AZURE_TELEMETRY_WORKSPACE_IDS", "AZURE_TRAFFIC_WORKSPACE_IDS"):
+        values[key.lower()] = parse_workspace_ids(s.get_secret(key), key)
+    values["aws_flow_log_groups"] = parse_flow_log_groups(
+        s.get_secret("AWS_FLOW_LOG_GROUPS"), "AWS_FLOW_LOG_GROUPS"
+    )
+    values["cloud_connections_window_hours"] = parse_window_hours(
+        s.get_secret("CLOUD_CONNECTIONS_WINDOW_HOURS"), "CLOUD_CONNECTIONS_WINDOW_HOURS"
     )
     values["lucidchart_base_url"] = validate_url(
         s.get_secret("LUCIDCHART_BASE_URL") or DEFAULT_LUCIDCHART_BASE_URL,

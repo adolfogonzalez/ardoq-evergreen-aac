@@ -25,6 +25,7 @@ from ardoq_sync.connectors.aro_clusters import (
     node_pool_facts,
     with_node_pools,
 )
+from ardoq_sync.connectors.azure_connections import AzureConnectionReader
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.cloud_network_azure import azure_network_leaves
 from ardoq_sync.connectors.estate_reads import CapabilityReads, CloudEstateReads
@@ -137,10 +138,13 @@ class AzureConnector(CloudEstateReads, CapabilityReads, FindingsReader):
         # By the ID of a resource inside a namespace, the name a release that
         # cut inside a word gave it (ADR 0068), until a tree says it by node.
         self._messaging_names_before: Dict[str, str] = {}
+        # What asks the logs for connections, built only with its flag on and
+        # a workspace named (ADR 0080).
+        self.connection_reader: Optional[AzureConnectionReader] = None
 
     def close(self) -> None:
         first_error: Optional[BaseException] = None
-        for resource in (self.client, self._credential):
+        for resource in (self.connection_reader, self.client, self._credential):
             close_fn = getattr(resource, "close", None)
             if callable(close_fn):
                 try:
@@ -170,13 +174,26 @@ class AzureConnector(CloudEstateReads, CapabilityReads, FindingsReader):
 
         credential = DefaultAzureCredential()
         client = ResourceGraphClient(credential)
-        return cls(
+        connector = cls(
             client,
             active.get("AZURE_SUBSCRIPTION_ID"),
             flags=flags,
             settings=settings,
             credential=credential,
         )
+        if connector.connections_on():
+            telemetry = active.azure_telemetry_workspace_ids
+            traffic = active.azure_traffic_workspace_ids
+            if telemetry or traffic:
+                connector.connection_reader = AzureConnectionReader.create(
+                    credential, telemetry, traffic, active.cloud_connections_window_hours
+                )
+            else:
+                log.warning(
+                    "Observed connections are on and no Log Analytics workspace is named: "
+                    "none is read for Azure."
+                )
+        return connector
 
     def get_ardoq_workspace_id(self) -> str:
         # Never empty: create() builds no connector without it.
@@ -399,6 +416,24 @@ class AzureConnector(CloudEstateReads, CapabilityReads, FindingsReader):
                 typeless,
             )
 
+    def _stamp_connections(self, nodes: Sequence[ResourceNode]) -> None:
+        """Gives each monitored application and virtual machine what the logs
+        show it called (ADR 0080). Resource IDs are compared in lower case: no
+        Azure service promises the case it writes one in."""
+        if self.connection_reader is None:
+            return
+        held: Dict[str, ResourceNode] = {}
+        for node in nodes:
+            resource_id: object = node.extra_fields.get("azure_id")
+            if isinstance(resource_id, str) and resource_id:
+                held[resource_id.lower()] = node
+        fields = self.connection_reader.fields(
+            {resource: (node.resource_type or "").lower() for resource, node in held.items()},
+            {resource: node.id for resource, node in held.items()},
+        )
+        for node in held.values():
+            node.extra_fields.update(fields.get(node.id, {}))
+
     def resource_tree_from(self, data: List[Dict[str, Any]]) -> List[ResourceNode]:
         """
         Builds a three-tier tree from Resource Graph data:
@@ -526,6 +561,7 @@ class AzureConnector(CloudEstateReads, CapabilityReads, FindingsReader):
         if self._subnets:
             # Each network's subnets are nodes of the tree now: the read lets them go.
             self._subnets, self._subnets_spent = {}, True
+        self._stamp_connections(nodes)
         self._log.info("Built resource tree: %d nodes (%d regions).", len(nodes), len(seen_regions))
         return with_findings(
             "azure",

@@ -1731,7 +1731,9 @@ entity per real-world element
   applications, the coverage of each application, and the grants an identity
   source states, apart. A flow is at most the square of the rules' limit of
   applications for one end in rows; an address is compared in the one writing
-  of `src/ardoq_sync/utils/ip_addresses.py`.
+  of `src/ardoq_sync/utils/ip_addresses.py`. What a source saw is read through
+  `src/ardoq_sync/canonical/observed_connection_sql.py`, which gives the VMware
+  dependencies and the connections of cloud workloads one shape (ADR 0080).
 - `src/ardoq_sync/canonical/application_build_views.py` builds the six Gold
   views of how an application is built after the views they read, from the
   statements of `src/ardoq_sync/canonical/application_build_sql.py` and the
@@ -3469,6 +3471,7 @@ affected technology ([ADR 0002](adr/0002-threat-intel-in-the-architecture-worksp
 | `src/ardoq_sync/intel/models.py` | Provider-neutral STIX-named records |
 | `src/ardoq_sync/intel/gti.py` | Read-only GTI (VirusTotal v3) client with a per-run request budget |
 | `src/ardoq_sync/intel/sentinel.py` | Sentinel `ThreatIntelObjects` through the Log Analytics query API ([ADR 0003](adr/0003-read-sentinel-stix-through-log-analytics.md)) |
+| `src/ardoq_sync/utils/log_analytics.py` | The one client of the Log Analytics query API, shared with the observed connections of Azure (ADR 0080) |
 | `src/ardoq_sync/intel/enricher.py` | Deduplicates providers by CVE or actor name and builds the Threat Intelligence branch |
 | `src/ardoq_sync/intel/exposure_check.py` | Offline pull-request check against the latest evidence snapshot |
 
@@ -3509,7 +3512,7 @@ def merge_identity(obj: IntelObject) -> str:
 python -m ardoq_sync.intel.exposure_check --help
 ```
 
-**Verify:** `pytest tests/test_intel_gti.py tests/test_intel_sentinel.py tests/test_intel_enricher.py tests/test_exposure_check.py`.
+**Verify:** `pytest tests/test_intel_gti.py tests/test_log_analytics.py tests/test_intel_sentinel.py tests/test_intel_enricher.py tests/test_exposure_check.py`.
 
 ---
 

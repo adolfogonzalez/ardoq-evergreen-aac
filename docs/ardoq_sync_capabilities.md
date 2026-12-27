@@ -133,6 +133,7 @@ needs no Ardoq environment, workspace or component type (ADR 0072).
 | Connectors | `GITHUB_*`, `COLLIBRA_*`, `ACE_*`, `B2BI_*`, `ANSIBLE_*`, `IRIUSRISK_*`, `AWS_*`, `GCP_SERVICE_ACCOUNT_JSON`, `OCI_CONFIG_*`, `VMWARE_*`, `SERVICENOW_*`, `LUCIDCHART_*`, `JIRA_*`, `DATABRICKS_SOURCE_*`, `AZURE_SUBSCRIPTION_ID` | See section 5. Base URLs pass the SSRF check; `LUCIDCHART_BASE_URL` defaults to `https://api.lucid.co`. |
 | Architecture as Code | `ARCHITECTURE_AS_CODE_MANIFEST_PATH`, `REFERENCE_PATTERNS_PATH`, `ARCHITECTURE_AS_CODE_ARDOQ_WORKSPACE_ID` | |
 | Cross-workspace links | `ARCHITECTURE_REPOSITORY_REFERENCE_TYPE`, `ARCHITECTURE_THREAT_MODEL_REFERENCE_TYPE`, `ARCHITECTURE_RUNTIME_REFERENCE_TYPE` | Numeric only; anything else leaves those links off. |
+| Observed connections | `AZURE_TELEMETRY_WORKSPACE_IDS`, `AZURE_TRAFFIC_WORKSPACE_IDS` (at most 5 GUIDs each), `AWS_FLOW_LOG_GROUPS` (at most 10), `CLOUD_CONNECTIONS_WINDOW_HOURS` (24-720 in whole days, default 24) | Used only with `feature.cloud_observed_connections.enabled` on (ADR 0080). Any other form stops the load. |
 | Threat intel | `GTI_API_KEY`, `GTI_THREAT_PROFILE_ID`, `GTI_REQUEST_BUDGET` (1-5000, default 300), `SENTINEL_LOG_ANALYTICS_WORKSPACE_ID`, `SENTINEL_LOOKBACK_DAYS` (1-3650, default 90), `THREAT_INTEL_REFERENCE_TYPE_AFFECTS`, `_TARGETS`, `_USES` | The three reference types default to the Connects type. |
 | Unity Catalog | `DATABRICKS_HOST`, `DATABRICKS_SQL_WAREHOUSE_ID`, `UNITY_CATALOG_CATALOG`, `UNITY_CATALOG_SCHEMA` | `DATABRICKS_HOST` must be the `https://` URL of a workspace on `*.azuredatabricks.net`, `*.cloud.databricks.com` or `*.gcp.databricks.com`, with no path. Outside Azure the sync signs in with `DATABRICKS_CLIENT_ID` and `DATABRICKS_CLIENT_SECRET` (ADR 0035). |
 | Logs | `CRIBL_INGEST_URL`, `CRIBL_AUTH_TOKEN`, `CRIBL_LOG_LEVEL` | Forwarding needs both URL and token. Level is `DEBUG`, `INFO`, `WARNING` or `ERROR`. |
@@ -219,6 +220,7 @@ LaunchDarkly cannot be reached at start-up, or any single flag evaluation fails.
 | `feature.servicenow_vr.enabled` | off | The ServiceNow connector also reads Vulnerability Response's active vulnerable items, and the readiness check adds UC-16 (ADR 0032) |
 | `feature.servicenow_business_architecture.enabled` | off | The ServiceNow connector also reads the capability hierarchy with how each capability is delivered, value streams and their stages, and the readiness check adds UC-18 (ADR 0046) |
 | `feature.servicenow_flow_relationships.enabled` | off | The ServiceNow connector also reads the relationship types `Receives data from::Sends data to`, `Exchanges data with::Exchanges data with`, `Connects to::Connected by` and `Connected by::Connects` in its one relationship read, for the curated model only: each is typed (`RECEIVES_DATA_FROM`, `EXCHANGES_DATA_WITH`, `CONNECTS_TO`, `CONNECTED_BY`) and none is a connection of the node, so no reference is added in Ardoq; every record then says in `cmdb_flows` whether a flow of it was found (ADR 0074) |
+| `feature.cloud_observed_connections.enabled` | off | The Azure and AWS sources also read which workload was seen to call which, from logs the organisation already collects: application telemetry and traffic analytics in the Log Analytics workspaces named, VPC flow logs in the CloudWatch log groups named. Totals by pair over a window of whole days, for the curated model only: nothing is added in Ardoq, no log is switched on and no line of one is kept. A log that did not answer makes its workloads say `Not read` with the reason and fails nothing (ADR 0080) |
 | `feature.site_rotation_attestation.enabled` | off | Connectors read each resource's active state, site and unit from the responses they already fetch, the canonical job keeps the placement and rotation ledgers, the sync stamps the rotation fields and the readiness check adds UC-17 (ADR 0033) |
 | `feature.gcp_resource_manager_tags.enabled` | off | The GCP source reads each resource's Resource Manager tags, inherited ones included, from the search it already makes; nodes carry them, and a resource that states no dog-tag itself takes the one it inherits (ADR 0038) |
 | `feature.data_architecture.enabled` | off | The sync stamps each data store with its kind, classification, owner status, residency and what needs attention, the Databricks source reads Unity Catalog's table lineage and connects schema to schema, and the readiness check adds the nineteen fields and six reports of the stamps (ADR 0051) |
@@ -624,6 +626,13 @@ more than they hold. The shipped least-privilege policy of the AWS source
 (`examples/sample-estate/aws/reader-policy.json`) holds the twenty in a
 statement of their own, `NetworkMetadataRead`; a reader made from an earlier
 copy of it needs them added before the flag is switched on.
+
+The observed connections (ADR 0080) need, on AWS, `logs:StartQuery` and
+`logs:GetQueryResults` on the log groups named, and `logs:StopQuery` and
+`ec2:DescribeNetworkInterfaces`, which take no resource: the statements
+`FlowLogQuery` and `FlowLogInterfaces` of the same policy. On Azure they need
+Log Analytics Data Reader on each workspace named, which a condition can narrow
+to `AppDependencies`, `AppRequests` and `NTANetAnalytics`.
 
 OCI's resource search returns no detail of a local peering gateway and no
 scope of a DNS zone. For local peering gateways, remote peering connections and
@@ -2257,9 +2266,11 @@ real-world element ([ADR 0015](adr/0015-canonical-data-model-and-provenance.md),
   states as a grant, as `PERMITTED`, and nothing in it is a flow: what a
   registration asks for, what a policy is scoped to and a membership are no
   grant and are not listed. An observed connection is read from
-  `vw_vmware_dependencies_current` alone; it starts at the end that called,
-  says `Not reported` for the direction of the data and shows the 30 days it
-  was observed over. An address is compared in one writing
+  `vw_vmware_dependencies_current` and, with
+  `feature.cloud_observed_connections.enabled` on, from what the logs of Azure
+  and AWS showed of their workloads; it starts at the end that called, says
+  `Not reported` for the direction of the data and shows the days it was
+  observed over. An address is compared in one writing
   (`src/ardoq_sync/utils/ip_addresses.py`). An end tied to several
   applications gives a row for each, marked `Ambiguous`; one tied to more
   than the rules' limit gives one row marked `Many applications (N)`; one
@@ -2276,6 +2287,40 @@ real-world element ([ADR 0015](adr/0015-canonical-data-model-and-provenance.md),
   space. Lineage between lakehouse schemas is the relationship type `FEEDS`
   and message delivery `DELIVERS_TO`. Ardoq is sent nothing of it. To be
   verified on a Databricks SQL warehouse.
+- **Observed connections of cloud workloads** (`src/ardoq_sync/data_flows/observed.py`,
+  ADR 0080), behind `feature.cloud_observed_connections.enabled`, off by
+  default. `src/ardoq_sync/connectors/azure_connections.py` asks Log Analytics
+  for the calls of each Application Insights component (`AppDependencies`,
+  with the component that answered from `AppRequests`) and for the allowed
+  flows of each virtual machine (`NTANetAnalytics`);
+  `src/ardoq_sync/connectors/aws_connections.py` asks CloudWatch Logs Insights
+  for the accepted flows of each EC2 instance. Each query totals by pair over
+  `CLOUD_CONNECTIONS_WINDOW_HOURS`, answers at most 5,000 pairs and has 120
+  seconds (Azure) or 180 (AWS); all of them have 900 seconds for a cloud or an
+  AWS region, and a record keeps at most 200 destinations. No query names the
+  command or the properties of a call, a user or the address of a caller
+  outside the private ranges.
+  An end is tied by an identifier alone: the component whose request answers
+  the call, the resource ID a flow log gives, or the network interface that
+  held the address through the window in the same VPC; else by the one
+  ServiceNow record that holds an address no cloud knows a holder of.
+  A host name ties nothing and is shown as `Unidentified target`. A NAT
+  gateway and a load balancer are never looked behind.
+  Each record says `Reported`, `Partly read`, `Not reported` or `Not read`,
+  the second and the last with the reason, and the coverage of its application
+  counts it so; one that was only called is `Partly read`, since the log is its
+  caller's. The window is what the log holds, where that is less than was
+  asked; a connection another log shows for longer states its own. A row is an attempt that the caller's side allowed, a failed call
+  included, and a count of observations is no volume: telemetry is sampled and
+  a flow record stands for many packets. In a flow log of AWS only a record
+  from a port of 32768 or above to a lower one, or from 1024 or above to one
+  below 512, is a call; what that does not
+  decide is counted without its address, and the instance says so. IPv6
+  callers, callers with a public address inside a VPC, interfaces of another
+  account, flow logs of a custom format or in Amazon S3, and Google Cloud and
+  Oracle Cloud are not read. The two Azure readers have run against real
+  tables, and the views on a Databricks SQL warehouse; the AWS reader has not
+  run against a real flow log (`docs/testing.md`).
 - **How an application is built** (`src/ardoq_sync/canonical/application_build_views.py`,
   ADR 0075). Six Gold views over what the model already holds, with no table
   of their own and no column on the entity, each row keyed to the
@@ -2436,7 +2481,8 @@ real-world element ([ADR 0015](adr/0015-canonical-data-model-and-provenance.md),
   application. The review pack shows them in five sections; the
   one that names resources needs `intel.read`. There is no flag and no
   setting, and Ardoq is sent nothing of it: the records are never pushed.
-  To be verified on a Databricks SQL warehouse.
+  The three views ran on a Databricks SQL warehouse on 2026-12-27
+  (`docs/testing.md`).
 
 ## 13. Logging, audit and Cribl
 

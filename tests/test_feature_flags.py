@@ -48,6 +48,7 @@ FLAG_KEYS = frozenset(
         "feature.canonical_data_model.enabled",
         "feature.clear_unsourced_fields.enabled",
         "feature.cloud_network_model.enabled",
+        "feature.cloud_observed_connections.enabled",
         "feature.cloud_security_findings.enabled",
         "feature.cmdb_first.enabled",
         "feature.data_architecture.enabled",

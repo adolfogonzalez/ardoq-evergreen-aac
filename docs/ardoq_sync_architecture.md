@@ -427,7 +427,18 @@ one end of a row are the rules of `data_flows/rules.json`. The summary and
 the coverage read the first view once each, and a flow is at most the limit
 squared rows of it. `utils/ip_addresses.py` gives the one writing an address
 is compared in. Only the exposure readers are granted the first,
-which holds addresses, ports and process names.
+which holds addresses, host names, ports and process names.
+`canonical/observed_connection_sql.py` gives the connections every source saw
+one shape: the VMware dependencies from their view, and those of a cloud from
+three fields of the calling record, defined once in `data_flows/observed.py`
+(ADR 0080). Behind `feature.cloud_observed_connections.enabled`
+`connectors/azure_connections.py` fills them from Log Analytics and
+`connectors/aws_connections.py` from VPC flow logs in CloudWatch Logs, each by
+a query that totals by pair; no line of a log reaches the engine. A workload is
+shown by its own traffic, never by being called, and what a log does not
+settle is left out and said in its state. A source is
+read from the fields because its `stateField` in the rules is theirs, so
+another cloud needs a reader and its name in the rules and changes no view.
 `canonical/application_build_views.py` holds the six Gold views of how an
 application is built (ADR 0075), from the statements of
 `canonical/application_build_sql.py` and the rules of
@@ -587,7 +598,7 @@ graph TD
 
 | Layer, bottom first | What is in it | May import |
 | --- | --- | --- |
-| Leaves | `utils/`, `read_surface.py`, `publish_target.py`, `catalog_identity.py`, `quality_bands.py`, `field_model.py`, `csdm.py`, `data_flows/`, `servicenow_vocabulary.py`, `architecture_findings.py` (the policy and drift findings as records of the canonical model, ADR 0079), `application_build/` (the rules of how an application is built, ADR 0075), `hosting_exposure/` (the rules the hosting and exposure views are built from), `impact_coverage/` (the rules the impact and review coverage views are built from), `review_pack/` (the rules of the review pack of one application, ADR 0078), and the attribute modules (`identity_attributes.py`, `aws_iam_attributes.py`, `azure_migrate_fields.py`, `entra_attributes.py`, `entrio_attributes.py`, `gcp_identity_attributes.py`, `kubernetes_attributes.py`, `lucid_design_attributes.py`, `oci_identity_attributes.py`, `openshift_attributes.py`, `vmware_property_fields.py`) | Each other only |
+| Leaves | `utils/`, `read_surface.py`, `publish_target.py`, `catalog_identity.py`, `quality_bands.py`, `field_model.py`, `csdm.py`, `data_flows/` (the rules of flows and the contract of observed connections), `servicenow_vocabulary.py`, `architecture_findings.py` (the policy and drift findings as records of the canonical model, ADR 0079), `application_build/` (the rules of how an application is built, ADR 0075), `hosting_exposure/` (the rules the hosting and exposure views are built from), `impact_coverage/` (the rules the impact and review coverage views are built from), `review_pack/` (the rules of the review pack of one application, ADR 0078), and the attribute modules (`identity_attributes.py`, `aws_iam_attributes.py`, `azure_migrate_fields.py`, `entra_attributes.py`, `entrio_attributes.py`, `gcp_identity_attributes.py`, `kubernetes_attributes.py`, `lucid_design_attributes.py`, `oci_identity_attributes.py`, `openshift_attributes.py`, `vmware_property_fields.py`) | Each other only |
 | Models | `models.py` | Leaves |
 | Descriptions | `source_descriptors.py`, `feature_manifest.py`, `default_registries.py`, `doc_tables.py` (which writes the guides' tables from them), `collibra_relation_rules.py` (the rules of one setting and the states its read gives, ADR 0073), and the field catalogues they are built from: `architecture/cloud_network_catalogue.py`, `architecture/network_exposure_catalogue.py`, `architecture/scorecard_fields.py`, `cmdb_first/attributes.py`, `data_architecture/model.py`, `declared_sources/definition.py`, `messaging/model.py`, `security_findings/catalog.py` | Models and leaves |
 | Engine parts | `connectors/`, `store/`, `masking/`, `canonical/`, `architecture/`, `intel/`, `entrio/`, `cmdb_first/`, `declared_sources/`, `messaging/`, `security_findings/`, `data_architecture/`, and `settings_sources.py`, `setting_parsers.py`, `engine_settings.py`, `config.py`, `registries.py`, `registry_validator.py` | Each other and everything below |
@@ -664,7 +675,7 @@ The HTTP session built by `create_session_with_retries` hardens the outbound tra
 - **POST is retried only where that is safe** (`PostRetry`). By default it is not:
   retrying an Ardoq batch that contains delete operations could apply them twice against a
   response that in fact succeeded server-side. POSTs that only read or carry an idempotency
-  key (Sentinel queries, IriusRisk query endpoints, Databricks `run-now`) are retried as GET
+  key (Log Analytics queries, IriusRisk query endpoints, Databricks `run-now`) are retried as GET
   is (`IDEMPOTENT`). SQL statements are retried only on `429` and `503` and never after a
   read error, when the warehouse may have run them (`UNPROCESSED`). The VMware session
   request is not retried.
@@ -678,6 +689,7 @@ The HTTP session built by `create_session_with_retries` hardens the outbound tra
 Threat-intel lookups embed values in provider queries, so only constrained values are embedded:
 - **GTI search filters** contain only technology names matching a restricted character set (no quotes, colons, parentheses) or exact CVE IDs; both are re-validated in the client immediately before use. GTI collection and profile IDs pass `validate_id` and are URL-quoted before they enter a path.
 - **Sentinel KQL** interpolates only validated CVE IDs, STIX IDs and integers, rendered as JSON string literals inside `dynamic([...])`. Feed content and configuration cannot alter the query.
+- **Observed connections** (ADR 0080) interpolate nothing: the KQL and the CloudWatch Logs Insights queries are constants. A workspace is a GUID in the path of the request, and a log group and the window are parameters of `StartQuery`.
 - **Databricks SQL** binds every value, including source IDs and file paths, as a named parameter, and every table or view name through `IDENTIFIER(:name)`. View bodies cannot hold parameters, so the catalog and schema names they embed must match `^[a-z_][a-z0-9_]{0,254}$` and are backtick-quoted. The workspace URL must be HTTPS on `*.azuredatabricks.net`, and the warehouse and statement IDs are checked against strict patterns before they enter a URL.
 - **GitHub workflow commands** emitted by the exposure check escape `%`, `\r` and `\n`, so feed text cannot inject a second annotation or command. The pull-request description reaches the risk-link policy through an environment variable, never through shell interpolation.
 

@@ -40,7 +40,12 @@ aws cloudformation delete-stack --stack-name sample-estate
 Control's list and read, the read actions the resource types' handlers name,
 the two cluster reads of EKS, and, in a statement of their own, the three IAM
 actions the identity source reads with (the account's authorization details
-and its credential report). It was read whole with that policy alone.
+and its credential report). It was read whole with that policy alone. Two more
+statements, `FlowLogQuery` and `FlowLogInterfaces`, are for a reader that is to
+read observed connections from VPC flow logs
+(`feature.cloud_observed_connections.enabled`, ADR 0080) and have not been read
+with: narrow the log group of the first to the ones named in the settings, and
+leave both out while the flag is off. The estate turns no flow log on.
 
 ### Azure
 

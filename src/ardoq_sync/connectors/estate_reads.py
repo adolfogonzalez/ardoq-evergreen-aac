@@ -6,8 +6,9 @@ A connector that reads one of these lists the class beside or in place of
 - ``PlacementReads``: where each resource is active (ADR 0033);
 - ``CapabilityReads``: the product reference library (ADR 0037);
 - ``CloudEstateReads``: a cloud's exposure to the internet (ADR 0049), its
-  network model (ADR 0060), the internals of its messaging services (ADR 0062)
-  and the client of its findings service (ADR 0048).
+  network model (ADR 0060), the internals of its messaging services (ADR 0062),
+  the connections its logs show (ADR 0080) and the client of its findings
+  service (ADR 0048).
 
 None of them is a connector: each leaves the reads of ``SourceConnector``
 abstract, so discovery builds none.
@@ -19,6 +20,7 @@ from ardoq_sync.connectors import cloud_network
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_CLOUD_NETWORK_MODEL,
+    FF_FEATURE_CLOUD_OBSERVED_CONNECTIONS,
     FF_FEATURE_MESSAGING_INTERNALS,
     FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_SITE_ROTATION_ATTESTATION,
@@ -102,6 +104,12 @@ class CloudEstateReads(PlacementReads):
         """Whether this run reads the internals of messaging services (ADR 0062)."""
         return self._flags is not None and bool(
             self._flags.is_enabled(FF_FEATURE_MESSAGING_INTERNALS, default=False)
+        )
+
+    def connections_on(self) -> bool:
+        """Whether this run reads the connections the cloud's logs show (ADR 0080)."""
+        return self._flags is not None and bool(
+            self._flags.is_enabled(FF_FEATURE_CLOUD_OBSERVED_CONNECTIONS, default=False)
         )
 
     def close(self) -> None:

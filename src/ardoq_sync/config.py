@@ -37,7 +37,12 @@ from ardoq_sync.collibra_relation_rules import RelationRule
 from ardoq_sync.engine_settings import SETTING_NAMES, EngineSettings
 from ardoq_sync.entrio.settings import EntrioEnrichmentSettings
 from ardoq_sync.masking.views import ViewMasking
-from ardoq_sync.setting_parsers import ReferenceType, RotationBounds, ServiceNowTables
+from ardoq_sync.setting_parsers import (
+    FlowLogGroup,
+    ReferenceType,
+    RotationBounds,
+    ServiceNowTables,
+)
 from ardoq_sync.settings_sources import SecretsManager
 
 _COLLECTIONS = (tuple, frozenset, set, list, abc.Sequence, abc.Set, abc.Collection)
@@ -165,6 +170,10 @@ class Config(metaclass=_SettingsFacade):
     AZURE_ARDOQ_WORKSPACE_ID: Optional[str]
     AWS_ARDOQ_WORKSPACE_ID: Optional[str]
     AWS_ADDITIONAL_REGIONS: Sequence[str]
+    AZURE_TELEMETRY_WORKSPACE_IDS: Sequence[str]
+    AZURE_TRAFFIC_WORKSPACE_IDS: Sequence[str]
+    AWS_FLOW_LOG_GROUPS: Sequence[FlowLogGroup]
+    CLOUD_CONNECTIONS_WINDOW_HOURS: int
     GCP_ARDOQ_WORKSPACE_ID: Optional[str]
     OCI_ARDOQ_WORKSPACE_ID: Optional[str]
     GITHUB_ARDOQ_WORKSPACE_ID: Optional[str]

@@ -136,6 +136,11 @@ FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE = "feature.servicenow_business_archi
 # connects to another (ADR 0074). Off, no request differs; on, the types are added
 # to the one relationship read and never become a reference in Ardoq.
 FF_FEATURE_SERVICENOW_FLOW_RELATIONSHIPS = "feature.servicenow_flow_relationships.enabled"
+# Reads which cloud workloads and applications call which others from the logs
+# the organisation already collects: Application Insights and traffic analytics
+# in Log Analytics, and VPC flow logs in CloudWatch Logs (ADR 0080). Off, no
+# request differs; on, no logging is turned on and nothing goes to Ardoq.
+FF_FEATURE_CLOUD_OBSERVED_CONNECTIONS = "feature.cloud_observed_connections.enabled"
 # Where each workload is active, and the placement and rotation ledgers built from it
 # (ADR 0033). Off, no connector reads a state and no tree changes.
 FF_FEATURE_SITE_ROTATION_ATTESTATION = "feature.site_rotation_attestation.enabled"

@@ -4752,3 +4752,109 @@ To check, compare the line `Publish target:` of `--verify-secrets` with
 
 **Rollback:** the setting is the whole switch. A deployment returned to
 `ardoq` follows C; one returned to `none` follows D.
+
+---
+
+## Runbook 37: Read the Observed Connections of Cloud Workloads
+
+**When to use:** to show which Azure application, Azure virtual machine or EC2
+instance was seen to call what, beside the flows that are recorded, from logs
+the organisation already collects
+([ADR 0080](adr/0080-read-observed-connections-from-logs-already-collected.md)).
+Off, nothing is asked. The platform never switches a log on: where a log does
+not exist yet, its owner decides, with its cost, and this runbook waits.
+
+**What each log must be:**
+
+| Cloud | Log | It must be |
+|---|---|---|
+| Azure | Application telemetry | A workspace-based Application Insights resource; its workspace holds `AppDependencies` and `AppRequests` |
+| Azure | Network traffic | Virtual network flow logs with traffic analytics; its workspace holds `NTANetAnalytics` |
+| AWS | VPC flow logs | Of the default format, to CloudWatch Logs, in a log group of the Standard class. A custom format, Amazon S3 and the Infrequent Access class are not read |
+
+**Prerequisites, by the owner of each log:**
+
+1. Azure: assign the engine's identity **Log Analytics Data Reader** on each
+   workspace, and on nothing wider. A condition can narrow it to the tables
+   `AppDependencies`, `AppRequests` and `NTANetAnalytics`.
+2. AWS: add the statements `FlowLogQuery` and `FlowLogInterfaces` of
+   `examples/sample-estate/aws/reader-policy.json` to the reader's policy, with
+   the resource of the first narrowed to the log groups named. They hold
+   `logs:StartQuery`, `logs:GetQueryResults`, `logs:StopQuery` and
+   `ec2:DescribeNetworkInterfaces`: each reads, or ends a query of the reader's
+   own.
+
+**Turning it on:**
+
+1. Name the logs: `AZURE_TELEMETRY_WORKSPACE_IDS` and
+   `AZURE_TRAFFIC_WORKSPACE_IDS` with the workspace GUIDs, and
+   `AWS_FLOW_LOG_GROUPS` with `name` or `region:name`
+   (`sources.cloudConnections` and `sources.aws.flowLogGroups` of the bootstrap
+   parameters). Name a workspace in the list of a table it holds only: one that
+   does not hold it is reported as a gap.
+2. Leave `CLOUD_CONNECTIONS_WINDOW_HOURS` at 24, or set whole days up to 720. A
+   longer window finds what runs weekly; CloudWatch Logs Insights is billed by
+   the data each run scans.
+3. Turn on `feature.cloud_observed_connections.enabled` and run the sync and
+   the canonical job.
+4. Read how each workload stands:
+
+   ```sql
+   SELECT comparison, count(*) FROM vw_application_data_flows_current GROUP BY comparison;
+   SELECT observation_status, count(*) FROM vw_application_flow_coverage_current
+   GROUP BY observation_status;
+   ```
+
+**What a workload says, and what to do:**
+
+| It says | Do |
+|---|---|
+| `Reported` | Nothing. Only now does no connection mean that none was seen, within the window |
+| `Partly read: ...` | Read the reason: other connections may be missing, and in AWS a row can in rare cases run the wrong way (below). A cut at 200 destinations keeps the most seen |
+| `... more than 5000 pairs ...` | The most seen are kept. In AWS one busy service on a port of 32768 or above behind a load balancer can use up the pairs of its log group, so that other instances lose theirs. Give each VPC a log group of its own, or shorten the window |
+| `... the log holds no accepted traffic of it` | AWS: the flow log may record refused traffic alone. Set it to all or accepted traffic, or name the group that holds the accepted. An instance without any TCP or UDP traffic says this too |
+| `... it was seen from the other end alone ...` | Something called it. Switch on, or name, the log of its own traffic |
+| `... does not say which end called` | AWS: usual where something is called on a port of 512 or above, such as 8080 or 5432, by a load balancer, through a NAT gateway, by a function or from the internet, whose own ports begin at 1024; also a service above 32768, and time kept from port 123 to 123. Nothing to repair; ask the application's owner about it |
+| `... not known to hold a whole day of it` | The log is new or keeps less than a day, or the workload has had no traffic but lately |
+| `... the flow log skipped some of its records` | AWS could not capture some traffic in the window |
+| `... over IPv6 ...`, `... outside the private ranges ...` | AWS: calls the reader leaves out. They are in the log itself |
+| `... of addresses it does not hold now`, `... attached to it within the window` | AWS: an address or an interface moved. It settles once the window is past the change |
+| `... one of its network interfaces has no record ...` | AWS: switch the flow log on for the subnet or VPC of that interface |
+| `Not reported` | The logs do not show it. Ask whether logging is on for it; it is no finding that it calls nothing |
+| `Not read: permission ... is refused` | The grant above is missing on that workspace or log group |
+| `Not read: a workspace holds no ... table or refused the query` | The workspace is in the wrong list, or the log was never on |
+| `Not read: a workspace holds no allowed flow ...`, `... no call of a server ...` | The table is there and empty for the window: the log is new or its workloads are quiet |
+| `Not read: a log group was not found` | The name or its region is wrong |
+| `Not read: a log group holds no flow log record of the default format ...` | A custom format, the Infrequent Access class, or a window with no traffic |
+| `Not read: no flow log group is named for the region` | Name the group of that region, or accept the gap |
+| `Not read: no answer came ...`, `the time to read the logs ran out` | Shorten the window or name fewer logs |
+
+A log that fails never fails the source: its inventory is read and pushed as
+before.
+
+**What is not a mistake.** A row that ends at `Unidentified target` shows a host
+name, which is tied to nothing on purpose; one that ends at `Unidentified
+address` went to an address no record, or more than one, holds, or whose holder
+in the cloud could not be settled, as behind a NAT gateway or a load balancer.
+The default format of an AWS flow log does not say who opened a connection, so
+only a record from a port of 32768 or above to a lower one, or from a port of
+1024 or above to one below 512, is read as a call;
+a public address is kept only where it was called on a port below 1024. A
+service on a port of 32768 or above that was reached from one lower port alone,
+or several of one instance that one address reached from at most 20, can be read
+as the caller of those ports: a row to an odd port of a load balancer or another
+caller is that. A connection opened from a port below 512 is read the wrong way
+round too: the data connection of FTP in active mode, which the server opens
+from port 20, shows as the client calling the server on port 20. An
+instance started within the window is not tied to its address in that window.
+Application services that share one Application Insights component are one
+caller.
+
+A row is an attempt that the caller's side allowed. It does not say that the
+other end took the call, and a call of an application that failed is a row too.
+The number of observations is no volume.
+
+**Rollback:** turn the flag off. No log is asked from the next run on, the three
+fields are gone from the newest batch and so from the views, and the coverage
+says `Not read` again. Remove the grants afterwards. Nothing in Ardoq changes
+either way.

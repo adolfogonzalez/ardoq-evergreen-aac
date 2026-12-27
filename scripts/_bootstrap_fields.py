@@ -123,6 +123,12 @@ SECTIONS: Tuple[Section, ...] = (
     Section("ansible", "Ansible AWX source", ("sources", "ansible"), True),
     Section("aws", "AWS source", ("sources", "aws"), True),
     Section("gcp", "GCP source", ("sources", "gcp"), True),
+    Section(
+        "cloud_connections",
+        "Observed connections of cloud workloads",
+        ("sources", "cloudConnections"),
+        True,
+    ),
     Section("oci", "OCI source", ("sources", "oci"), True),
     Section("vmware", "VMware vSphere source", ("sources", "vmware"), True),
     Section("servicenow", "ServiceNow CMDB source", ("sources", "servicenow"), True),

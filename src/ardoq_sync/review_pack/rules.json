@@ -388,8 +388,9 @@
         "to_application_enterprise_entity_id", "application_attribution", "to_identified_by",
         "data_direction", "data_exchanged", "flow_sensitivity", "suggested_sensitivity",
         "suggestion_basis", "flow_style", "flow_protocol", "flow_protocol_declared",
-        "flow_authentication", "flow_purpose", "destination_address", "destination_ports",
-        "source_processes", "destination_processes", "observations", "shared_service",
+        "flow_authentication", "flow_purpose", "destination_address", "destination_name",
+        "destination_ports", "observed_protocols", "source_processes", "destination_processes",
+        "observations", "shared_service",
         "contributing_sources", "first_seen_at", "last_seen_batch_id", "observed_window_days"
       ],
       "lists": ["contributing_sources"],
@@ -398,7 +399,7 @@
       "sort": [
         "from_enterprise_entity_id", "to_enterprise_entity_id", "relationship_type",
         "evidence_grade", "to_application_enterprise_entity_id", "destination_address",
-        "destination_ports", "flow_protocol_declared", "data_exchanged"
+        "destination_name", "destination_ports", "flow_protocol_declared", "data_exchanged"
       ],
       "basis": "basis",
       "source": "contributing_sources",
@@ -418,8 +419,9 @@
         "to_application_enterprise_entity_id", "application_attribution", "to_identified_by",
         "data_direction", "data_exchanged", "flow_sensitivity", "suggested_sensitivity",
         "suggestion_basis", "flow_style", "flow_protocol", "flow_protocol_declared",
-        "flow_authentication", "flow_purpose", "destination_address", "destination_ports",
-        "source_processes", "destination_processes", "observations", "shared_service",
+        "flow_authentication", "flow_purpose", "destination_address", "destination_name",
+        "destination_ports", "observed_protocols", "source_processes", "destination_processes",
+        "observations", "shared_service",
         "contributing_sources", "first_seen_at", "last_seen_batch_id", "observed_window_days"
       ],
       "lists": ["contributing_sources"],
@@ -428,7 +430,7 @@
       "sort": [
         "from_enterprise_entity_id", "to_enterprise_entity_id", "relationship_type",
         "evidence_grade", "from_application_enterprise_entity_id", "destination_address",
-        "destination_ports", "flow_protocol_declared", "data_exchanged"
+        "destination_name", "destination_ports", "flow_protocol_declared", "data_exchanged"
       ],
       "basis": "basis",
       "source": "contributing_sources",

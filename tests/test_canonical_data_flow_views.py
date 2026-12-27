@@ -21,6 +21,7 @@ from ardoq_sync.canonical.gold_reconciliation import (
     VIEW_RELATIONSHIPS_CURRENT,
 )
 from ardoq_sync.canonical.layout import ACTIVE, STALE, CanonicalSchemas
+from ardoq_sync.canonical.observed_connection_sql import VMWARE_SOURCE, VMWARE_WINDOW_DAYS
 from ardoq_sync.canonical.relationships import CANONICAL_RELATIONSHIP_TABLE, CONNECTS
 from ardoq_sync.canonical.statements import quoted
 from ardoq_sync.connectors.azure_migrate_dependencies import WINDOW_DAYS
@@ -40,6 +41,7 @@ from ardoq_sync.masking.classification import load_classification
 from ardoq_sync.masking.pseudonyms import (
     KIND_ID,
     KIND_IP,
+    KIND_NAME,
     KIND_PLAIN,
     KIND_TEXT,
     KIND_UNCLASSIFIED,
@@ -163,7 +165,7 @@ class TestTheEstate(unittest.TestCase):
         self.assertEqual(row["source_processes"], "w3wp.exe")
         self.assertEqual(row["destination_processes"], "sqlservr.exe")
         self.assertEqual(row["observations"], 3)
-        self.assertEqual(row["contributing_sources"], [views.VMWARE_SOURCE])
+        self.assertEqual(row["contributing_sources"], [VMWARE_SOURCE])
         self.assertEqual(row["observed_window_days"], WINDOW_DAYS)
         self.assertEqual(row["last_seen_batch_id"], run_id(0))
         self.assertIsNone(row["first_seen_at"])
@@ -219,7 +221,7 @@ class TestTheEstate(unittest.TestCase):
         other = pairs[("Orders", "Payments")]
         self.assertEqual((other["outbound_flows"], other["inbound_flows"]), (1, 0))
         self.assertEqual(other["comparison"], views.RECORDED_AND_OBSERVED)
-        self.assertEqual(seen["contributing_sources"], ["ServiceNow", views.VMWARE_SOURCE])
+        self.assertEqual(seen["contributing_sources"], ["ServiceNow", VMWARE_SOURCE])
         self.assertEqual(seen["observed_window_days"], WINDOW_DAYS)
         self.assertEqual(seen["ambiguous_attribution"], views.NO)
         self.assertEqual(seen["last_seen_batch_id"], run_id(0))
@@ -2008,22 +2010,22 @@ class TestWhatWasLookedFor(unittest.TestCase):
     def test_another_source_that_observes_is_a_row_of_the_rules(self) -> None:
         def instance(state: str) -> ResourceNode:
             return ResourceNode(
-                id="aws-i-1",
+                id="gcp-i-1",
                 name="pay-cloud-01",
                 depth=2,
-                source="AWS",
-                resource_type="AWS::EC2::Instance",
+                source="GCP",
+                resource_type="compute.googleapis.com/Instance",
                 extra_fields={"dog_tag_apm": records.PAYMENTS, "flow_log_status": state},
             )
 
         def loaded(state: str) -> Dict[str, List[object]]:
             return {
                 "ServiceNow": [records.application("pay", records.PAYMENTS, "Payments")],
-                "AWS": [instance(state)],
+                "GCP": [instance(state)],
             }
 
         shipped = flow_rules.load_rules()
-        # As shipped nothing observes a cloud instance: its application was not read.
+        # As shipped nothing observes an instance there: its application was not read.
         payments = FlowScenario().load(loaded("Reported")).coverage()["Payments"]
         self.assertEqual(payments["observation_status"], views.NOT_READ)
         self.assertEqual(payments["machines"], 0)
@@ -2031,7 +2033,7 @@ class TestWhatWasLookedFor(unittest.TestCase):
             shipped,
             observing_sources=(
                 *shipped.observing_sources,
-                flow_rules.StatedSource("AWS", "flow_log_status"),
+                flow_rules.StatedSource("GCP", "flow_log_status"),
             ),
         )
         for state, status, reported in (
@@ -2126,6 +2128,7 @@ MASKED_COLUMNS: Mapping[str, str] = {
     "flow_authentication": KIND_TEXT,
     "flow_purpose": KIND_TEXT,
     "destination_address": KIND_IP,
+    "destination_name": KIND_NAME,
     "source_processes": KIND_TEXT,
     "destination_processes": KIND_TEXT,
 }
@@ -2182,7 +2185,7 @@ class TestTheStatements(unittest.TestCase):
             self.assertIn(source, permitted)
 
     def test_the_window_is_the_one_the_dependency_analysis_exports(self) -> None:
-        self.assertEqual(views.OBSERVED_WINDOW_DAYS, WINDOW_DAYS)
+        self.assertEqual(VMWARE_WINDOW_DAYS, WINDOW_DAYS)
 
     def test_a_name_that_is_not_one_is_refused(self) -> None:
         with self.assertRaises(ValidationError):

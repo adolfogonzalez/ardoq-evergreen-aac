@@ -14,13 +14,9 @@ from ardoq_sync.intel.models import (
     RELATION_TARGETS,
     RELATION_USES,
 )
-from ardoq_sync.intel.sentinel import (
-    LOG_ANALYTICS_API,
-    LOG_ANALYTICS_SCOPE,
-    TLP_RED_MARKING_IDS,
-    SentinelClient,
-)
+from ardoq_sync.intel.sentinel import TLP_RED_MARKING_IDS, SentinelClient
 from ardoq_sync.utils.exceptions import APIError, ValidationError
+from ardoq_sync.utils.log_analytics import LOG_ANALYTICS_API, LOG_ANALYTICS_SCOPE
 
 WORKSPACE = "11111111-2222-3333-4444-555555555555"
 VULN_ID = "vulnerability--aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"

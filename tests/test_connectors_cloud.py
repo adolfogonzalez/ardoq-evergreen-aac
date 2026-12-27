@@ -780,7 +780,10 @@ class TestAWSReaderPolicy(unittest.TestCase):
         # own API, which answers no identity that may not connect to it: the
         # action lets the reader ask for topic metadata and, without a read or a
         # write action on a topic, reads and writes no message (ADR 0062).
-        prepared = {"iam:GenerateCredentialReport", "kafka-cluster:Connect"}
+        # CloudWatch Logs starts and ends a query of a log group: it reads what
+        # the group holds and changes none of it (ADR 0080).
+        queried = {"logs:StartQuery", "logs:StopQuery"}
+        prepared = {"iam:GenerateCredentialReport", "kafka-cluster:Connect", *queried}
         reads = ("Get", "List", "Describe")
         self.assertEqual(
             [
@@ -810,6 +813,12 @@ class TestAWSReaderPolicy(unittest.TestCase):
                 "kafka-cluster:DescribeTopic",
                 "kafka-cluster:DescribeTopicDynamicConfiguration",
             ],
+        )
+        # Of the logs, a query and its totals: nothing that lists the groups or
+        # reads an event of one.
+        self.assertEqual(
+            sorted(a for a in actions if a.startswith("logs:")),
+            ["logs:GetQueryResults", *sorted(queried)],
         )
         # And nothing that takes a message from a stream, a queue or a topic.
         taking = ("kinesis:GetRecords", "kinesis:GetShardIterator", "sqs:ReceiveMessage")

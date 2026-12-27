@@ -1273,6 +1273,7 @@
       "observations",
       "observed_at",
       "observed_connections",
+      "observed_protocols",
       "observed_window_days",
       "oldest_read_at",
       "open_ports",

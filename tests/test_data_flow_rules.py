@@ -5,7 +5,7 @@ import unittest
 from importlib import resources
 from typing import Any, Dict, Sequence, Tuple
 
-from ardoq_sync.data_flows import rules
+from ardoq_sync.data_flows import observed, rules
 from ardoq_sync.data_flows.rules import FlowRulesError, flow_block, load_rules, parse_rules
 
 
@@ -182,7 +182,12 @@ class TestWhatWasLookedForAndWhatIsBounded(unittest.TestCase):
         )
         self.assertEqual(
             [(source.source, source.state_field) for source in held.observing_sources],
-            [("VMware", "vmware_dependency_status")],
+            [
+                ("VMware", "vmware_dependency_status"),
+                # The state every reader of a cloud's logs writes (ADR 0080).
+                ("AWS", observed.STATUS_FIELD),
+                ("Azure", observed.STATUS_FIELD),
+            ],
         )
         self.assertEqual(held.host_classes, ("Infrastructure CI",))
         # Another source that observes is one more row, and it is read.

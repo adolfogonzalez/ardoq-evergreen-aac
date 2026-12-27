@@ -28,12 +28,19 @@ from ardoq_sync.collibra_relation_rules import (
     parse_relation_rules,
 )
 from ardoq_sync.connectors.architecture_as_code import ArchitectureAsCodeConnector
+from ardoq_sync.data_flows.observed import DEFAULT_WINDOW_HOURS, MAX_WINDOW_HOURS
 from ardoq_sync.setting_parsers import (
+    FLOW_LOG_GROUP,
     MAX_AWS_ADDITIONAL_REGIONS,
+    MAX_CONNECTION_WORKSPACES,
+    MAX_FLOW_LOG_GROUPS,
     ROTATION_BOUND_SETTINGS,
     SERVICENOW_BUSINESS_COLUMNS,
     RotationBounds,
     parse_aws_regions,
+    parse_flow_log_groups,
+    parse_window_hours,
+    parse_workspace_ids,
     servicenow_tables,
 )
 from ardoq_sync.settings_sources import EnvironmentSettings
@@ -614,6 +621,48 @@ class TestParameterFile(BootstrapCase):
         names = {name for name, _, _ in bootstrap.named_values(parameters)}
         self.assertFalse({n for n in names if "ROTATION" in n or n == "AWS_ADDITIONAL_REGIONS"})
         self.assertNotIn("canonical_rotation", bootstrap.tfvars(parameters))
+
+    def test_the_connection_logs_are_refused_where_the_engine_refuses_them(self) -> None:
+        # ADR 0080: the bootstrap's own copy of the limits is the engine's.
+        self.assertEqual(validators.MAX_CONNECTION_WORKSPACES, MAX_CONNECTION_WORKSPACES)
+        self.assertEqual(validators.MAX_FLOW_LOG_GROUPS, MAX_FLOW_LOG_GROUPS)
+        self.assertEqual(validators.FLOW_LOG_GROUP.pattern, FLOW_LOG_GROUP.pattern)
+        self.assertEqual(validators.DEFAULT_CONNECTION_WINDOW_HOURS, DEFAULT_WINDOW_HOURS)
+        self.assertEqual(
+            validators.CONNECTION_WINDOW_HOURS, (DEFAULT_WINDOW_HOURS, MAX_WINDOW_HOURS)
+        )
+        values = {name: value for name, value, _ in bootstrap.named_values(self.validated())}
+        for key in ("AZURE_TELEMETRY_WORKSPACE_IDS", "AZURE_TRAFFIC_WORKSPACE_IDS"):
+            self.assertEqual(len(parse_workspace_ids(values[key], key)), 1)
+        self.assertEqual(
+            parse_flow_log_groups(values["AWS_FLOW_LOG_GROUPS"], "AWS_FLOW_LOG_GROUPS"),
+            (("", "/vpc/flow-logs"), ("eu-west-2", "/vpc/flow-logs")),
+        )
+        window = "CLOUD_CONNECTIONS_WINDOW_HOURS"
+        self.assertEqual(parse_window_hours(values[window], window), 24)
+        workspace = "1b2c3d4e-5f6a-7b8c-9d0e-1f2a3b4c5d6e"
+        for source, key, refused in (
+            ("cloudConnections", "azureTelemetryWorkspaceIds", ["law-prod"]),
+            (
+                "cloudConnections",
+                "azureTrafficWorkspaceIds",
+                [f"{workspace[:-1]}{n}" for n in range(6)],
+            ),
+            ("aws", "flowLogGroups", ["vpc flow"]),
+            ("aws", "flowLogGroups", [f"group-{n}" for n in range(11)]),
+            ("cloudConnections", "windowHours", 23),
+            ("cloudConnections", "windowHours", 25),
+            ("cloudConnections", "windowHours", 744),
+            ("cloudConnections", "windowHours", "24"),
+        ):
+            with self.subTest(key=key, refused=refused):
+                document = example()
+                document["sources"][source][key] = refused
+                self.assertIn(f"sources.{source}.{key}", self.problems_of(document))
+        document = example()
+        del document["sources"]["cloudConnections"]
+        named = {name for name, _, _ in bootstrap.named_values(self.validated(document))}
+        self.assertFalse(named & {"AZURE_TELEMETRY_WORKSPACE_IDS", window})
 
     def test_the_additional_aws_regions_are_region_names_and_at_most_ten(self) -> None:
         self.assertEqual(validators.MAX_AWS_ADDITIONAL_REGIONS, MAX_AWS_ADDITIONAL_REGIONS)

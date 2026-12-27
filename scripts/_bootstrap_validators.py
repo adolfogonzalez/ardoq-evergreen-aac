@@ -513,6 +513,14 @@ def databricks_source_host(value: Any, where: str) -> str:
 # (parameter key, named value, Terraform variable, lowest, highest, what it is).
 AWS_REGION_NAME = re.compile(r"^[a-z]{2}(-[a-z]+)+-[0-9]$")
 MAX_AWS_ADDITIONAL_REGIONS = 10
+# The logs observed connections are read from (ADR 0080): how many workspaces
+# and log groups may be named, a log group alone or after its region, and the
+# window in whole days.
+MAX_CONNECTION_WORKSPACES = 5
+MAX_FLOW_LOG_GROUPS = 10
+FLOW_LOG_GROUP = re.compile(r"(?:([a-z]{2}(?:-[a-z]+)+-[0-9]):)?([.\-_/#A-Za-z0-9]{1,512})")
+CONNECTION_WINDOW_HOURS = (24, 720)
+DEFAULT_CONNECTION_WINDOW_HOURS = 24
 ROTATION_BOUNDS: Tuple[Tuple[str, str, str, int, int, str], ...] = (
     (
         "retentionDays",
@@ -556,6 +564,18 @@ def integer(low: int, high: int) -> Check:
         if not low <= value <= high:
             raise ParameterError(f"{where} must be between {low} and {high}.")
         return value
+
+    return check
+
+
+def whole_days(low: int, high: int) -> Check:
+    """Hours between two bounds that make whole days."""
+
+    def check(value: Any, where: str) -> int:
+        hours: int = integer(low, high)(value, where)
+        if hours % 24:
+            raise ParameterError(f"{where} must be a whole number of days, a multiple of 24.")
+        return hours
 
     return check
 

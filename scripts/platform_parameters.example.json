@@ -277,7 +277,7 @@
       "projects": ["customer-platform", "payments"]
     },
     "aws": {
-      "$comment": "The access key of an IAM user that may list and read resources through Cloud Control (the AWS managed policy ReadOnlyAccess is enough). region is the primary region (AWS_REGION; us-east-1 when left out). additionalRegions (ADR 0033) are the regions read beside it, at most ten; each becomes a tree root of its own, so a workload that moves between regions is seen in both. Omit it to read the primary region alone.",
+      "$comment": "The access key of an IAM user that may list and read resources through Cloud Control (the AWS managed policy ReadOnlyAccess is enough). region is the primary region (AWS_REGION; us-east-1 when left out). additionalRegions (ADR 0033) are the regions read beside it, at most ten; each becomes a tree root of its own, so a workload that moves between regions is seen in both. Omit it to read the primary region alone. flowLogGroups (ADR 0080) are the CloudWatch log groups, at most ten, that hold VPC flow logs of the default format, each alone for the primary region or as region:name; they are read only with feature.cloud_observed_connections.enabled on.",
       "accessKeyId": {
         "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/aws-access-key-id"
       },
@@ -285,13 +285,20 @@
         "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/aws-secret-access-key"
       },
       "region": "eu-west-1",
-      "additionalRegions": ["eu-west-2"]
+      "additionalRegions": ["eu-west-2"],
+      "flowLogGroups": ["/vpc/flow-logs", "eu-west-2:/vpc/flow-logs"]
     },
     "gcp": {
       "$comment": "The JSON key of a service account that holds roles/cloudasset.viewer and roles/serviceusage.serviceUsageConsumer on the project; the source reads the project the key names. The Google Cloud identity source (ADR 0055) reads the same project with the same key and has no setting of its own; it needs roles/cloudasset.viewer on each folder and the organisation above the project to see the roles held there.",
       "serviceAccountJson": {
         "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/gcp-service-account-json"
       }
+    },
+    "cloudConnections": {
+      "$comment": "The logs the organisation already collects that say which cloud workload called which (ADR 0080); read only with feature.cloud_observed_connections.enabled on, and nothing here turns a log on. azureTelemetryWorkspaceIds: the Log Analytics workspaces (GUID, at most five) behind workspace-based Application Insights. azureTrafficWorkspaceIds: those traffic analytics writes to. The log groups of AWS are sources.aws.flowLogGroups. windowHours: how far back each run reads, 24 to 720 in whole days (default 24). Leave a kind out to read none of it.",
+      "azureTelemetryWorkspaceIds": ["1b2c3d4e-5f6a-7b8c-9d0e-1f2a3b4c5d6e"],
+      "azureTrafficWorkspaceIds": ["2c3d4e5f-6a7b-8c9d-0e1f-2a3b4c5d6e7f"],
+      "windowHours": 24
     },
     "oci": {
       "$comment": "An API signing key of a user that may search resources in the tenancy: the tenancy and user OCIDs, the key's fingerprint, the region and the private key (PEM).",
