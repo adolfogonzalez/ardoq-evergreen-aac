@@ -253,13 +253,19 @@ class TestTheShippedRules(unittest.TestCase):
                 rules.AREA_OWNERSHIP: ("ServiceNow", "ArchitectureAsCode"),
                 rules.AREA_RECOVERY: ("ArchitectureAsCode",),
                 rules.AREA_COST: (),
+                # What the two engines found of a design is staged with the design.
+                rules.AREA_POLICY: ("ArchitectureAsCode",),
+                rules.AREA_DRIFT: ("ArchitectureAsCode",),
             },
         )
 
-    def test_the_areas_are_the_eight_of_a_review_in_order(self) -> None:
+    def test_the_areas_are_the_ten_of_a_review_in_order(self) -> None:
         held = load_rules()
         self.assertEqual(tuple(area.area for area in held.areas), rules.REVIEW_AREAS)
-        self.assertEqual(len(rules.REVIEW_AREAS), 8)
+        self.assertEqual(len(rules.REVIEW_AREAS), 10)
+        # The two areas of findings are the last: the eight before them keep their order.
+        self.assertEqual(rules.REVIEW_AREAS[8:], (rules.AREA_POLICY, rules.AREA_DRIFT))
+        self.assertEqual(rules.REVIEW_AREAS[7], rules.AREA_COST)
         kinds = {area.area: area.kind for area in held.areas}
         self.assertEqual(kinds.pop(rules.AREA_COST), rules.KIND_FINOPS)
         self.assertEqual(set(kinds.values()), {rules.KIND_RECORDS})
@@ -408,8 +414,11 @@ class TestRulesThatAreRefused(unittest.TestCase):
         self.assertEqual(areas[0]["kind"], rules.KIND_RECORDS)
         self.refused(changed(reviewAreas=[{**areas[0], "sources": []}, *areas[1:]]))
         # Costs come from whichever source gave any: the area names none.
-        self.assertEqual((areas[-1]["kind"], areas[-1]["sources"]), (rules.KIND_FINOPS, []))
-        self.refused(changed(reviewAreas=[*areas[:-1], {**areas[-1], "sources": ["ServiceNow"]}]))
+        place = [area["area"] for area in areas].index(rules.AREA_COST)
+        cost = areas[place]
+        self.assertEqual((cost["kind"], cost["sources"]), (rules.KIND_FINOPS, []))
+        named = {**cost, "sources": ["ServiceNow"]}
+        self.refused(changed(reviewAreas=[*areas[:place], named, *areas[place + 1 :]]))
         # These three may name nothing: no lineage, every source observed, no doubt.
         held = parse_rules(changed(lineageTypes=[], declaredSources=[], doubtedDirections=[]))
         self.assertEqual((held.lineage_types, held.declared_sources, held.doubted), ((), (), ()))

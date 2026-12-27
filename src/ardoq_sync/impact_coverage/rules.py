@@ -53,6 +53,10 @@ AREA_DATA_FLOWS = "data flows"
 AREA_OWNERSHIP = "ownership"
 AREA_RECOVERY = "recovery targets"
 AREA_COST = "cost"
+# What the policy engine and the drift comparison found of an application's
+# design (ADR 0079): two areas, since one engine may have run without the other.
+AREA_POLICY = "policy findings"
+AREA_DRIFT = "drift findings"
 REVIEW_AREAS: Tuple[str, ...] = (
     AREA_COMPOSITION,
     AREA_TECHNOLOGY,
@@ -62,6 +66,8 @@ REVIEW_AREAS: Tuple[str, ...] = (
     AREA_OWNERSHIP,
     AREA_RECOVERY,
     AREA_COST,
+    AREA_POLICY,
+    AREA_DRIFT,
 )
 
 # Whether the curated data holds a link the sync makes between two sources.

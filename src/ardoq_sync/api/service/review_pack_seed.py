@@ -14,6 +14,9 @@ _RISK = "ENT-risk-0301"
 _THREAT = "ENT-threat-0401"
 _BATCH = "20261201T000000Z-0123abcd"
 _READ_AT = datetime(2026, 12, 1, tzinfo=timezone.utc)
+# The envelope of the policy results: its ID and the hash of its content.
+_DIGEST = "5f2d" * 16
+_EVIDENCE = f"20261201T000000000000Z_{_DIGEST[:12]}"
 # Each area of a review with the status the seeded data gives it.
 _AREAS: Mapping[str, str] = {
     "composition": "Answered",
@@ -24,6 +27,8 @@ _AREAS: Mapping[str, str] = {
     "ownership": "Answered",
     "recovery targets": "Not reported",
     "cost": "Not read",
+    "policy findings": "Answered",
+    "drift findings": "Not read",
 }
 
 
@@ -105,6 +110,67 @@ def _threat_link() -> Dict[str, Any]:
     }
 
 
+def _evaluation(engine: str, status: str, reason: Any, found: Any) -> Dict[str, Any]:
+    evaluated = status == "Evaluated"
+    return {
+        "evaluation_engine": engine,
+        "evaluation_status": status,
+        "evaluation_reason": reason,
+        "evaluation_scope": "9 of 9 rules applied" if evaluated else None,
+        "rules_applied": 9 if evaluated else None,
+        "evaluated_at": _READ_AT if evaluated else None,
+        "findings_in_evidence": found,
+        "findings_listed": found,
+        "findings_tied": found,
+        "findings_untied": 0 if evaluated else None,
+        "evidence_id": _EVIDENCE if evaluated else None,
+        "evidence_sha256": _DIGEST if evaluated else None,
+        "evidence_signed": "Yes" if evaluated else None,
+        "source_system": "ArchitectureAsCode",
+        "batch_id": _BATCH,
+    }
+
+
+def _architecture_findings() -> Dict[str, List[Dict[str, Any]]]:
+    """A violation of a policy on a design element, the results of the policy
+    engine, and a drift comparison that was not read (ADR 0079)."""
+    return {
+        "architecture_evaluations": [
+            _evaluation(
+                "drift", "Not read", "No evidence of a drift comparison has been written", None
+            ),
+            _evaluation("policy", "Evaluated", None, 1),
+        ],
+        "policy_findings": [
+            {
+                "application_enterprise_entity_id": SEEDED_APPLICATION,
+                "application_key": SEEDED_KEY,
+                "finding_tie": "Tied",
+                "untied_reason": None,
+                "finding_id": "architecture-as-code-_finding-0123456789abcdef",
+                "finding_engine": "policy",
+                "finding_kind": "encryption-at-rest",
+                "finding_on": "design element",
+                "subject_enterprise_entity_id": _PART,
+                "element_id": "customer-api",
+                "risk_id": None,
+                "provider": None,
+                "resource_type": None,
+                "severity": "high",
+                "finding_status": "Open",
+                "waived_until": None,
+                "basis": "declared",
+                "finding_detail": "The element stores data and declares no encryption at rest.",
+                "source_system": "ArchitectureAsCode",
+                "batch_id": _BATCH,
+                "evaluated_at": _READ_AT,
+                "evidence_id": _EVIDENCE,
+                "evidence_sha256": _DIGEST,
+            }
+        ],
+    }
+
+
 def _findings() -> Dict[str, List[Dict[str, Any]]]:
     """The rows of the sections found by IDs: a finding on a design element,
     a risk tied to it, a threat of the threat model of the element, and the
@@ -175,6 +241,7 @@ def seeded_sections() -> Dict[str, List[Dict[str, Any]]]:
     """The rows of each seeded section, by the section's name."""
     return {
         **_findings(),
+        **_architecture_findings(),
         "review_coverage": _coverage(),
         "application": [
             {

@@ -114,6 +114,18 @@ class KeptFiles:
                 found.append((created_at, path))
         return [path for _, path in sorted(found)]
 
+    def latest_evidence(self, category: str) -> Optional[str]:
+        """The newest evidence file of ``category``, or None when it has none.
+        An evidence file's name starts with the time it was written, so the
+        greatest name is the newest."""
+        directory = os.path.join(self._folder.base_path, EVIDENCE_DIRNAME, safe_name(category))
+        found = [
+            path
+            for path in glob.glob(os.path.join(glob.escape(directory), "*.json"))
+            if _EVIDENCE_ID.fullmatch(os.path.splitext(os.path.basename(path))[0])
+        ]
+        return max(found, key=os.path.basename) if found else None
+
     def read_evidence(self, path: str) -> str:
         """An evidence file's text exactly as written; refuses files over the publish limit."""
         resolved = self._folder.resolve(path)

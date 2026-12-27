@@ -622,6 +622,201 @@
       "emptyMeans": "No row means no difference between a design and what runs carries the key of the application. Read it with design_comparison_status of the section design_comparison, which is of the whole estate: with no row there nothing was compared, and with Compared in part or Comparison failed no difference is no agreement."
     },
     {
+      "section": "architecture_evaluations",
+      "part": "findings",
+      "view": "vw_architecture_evaluations_current",
+      "match": {"by": "all"},
+      "columns": [
+        "evaluation_engine",
+        "evaluation_status",
+        "evaluation_reason",
+        "evaluation_scope",
+        "rules_applied",
+        "evaluated_at",
+        "findings_in_evidence",
+        "findings_listed",
+        "findings_tied",
+        "findings_untied",
+        "evidence_id",
+        "evidence_sha256",
+        "evidence_signed",
+        "source_system",
+        "batch_id"
+      ],
+      "numbers": [
+        "rules_applied",
+        "findings_in_evidence",
+        "findings_listed",
+        "findings_tied",
+        "findings_untied"
+      ],
+      "sort": [
+        "evaluation_engine"
+      ],
+      "basis": null,
+      "source": "source_system",
+      "readIn": "batch_id",
+      "emptyMeans": "The view holds a row for the policy engine and a row for the drift comparison whatever was read, so this section is never without one. The rows are of the whole estate: evaluation_status says whether the results of an engine are in the newest batch of the designs, and with Not read nothing may be concluded of any application: no finding of it is listed, or those listed are of the older batch their batch_id names. evaluation_scope names the rules that were not applied and says how many bindings of the design were compared."
+    },
+    {
+      "section": "policy_findings",
+      "part": "findings",
+      "view": "vw_architecture_findings_current",
+      "match": {"by": "entity", "column": "application_enterprise_entity_id"},
+      "columns": [
+        "application_enterprise_entity_id",
+        "application_key",
+        "finding_tie",
+        "untied_reason",
+        "finding_id",
+        "finding_engine",
+        "finding_kind",
+        "finding_on",
+        "subject_enterprise_entity_id",
+        "element_id",
+        "risk_id",
+        "provider",
+        "resource_type",
+        "severity",
+        "finding_status",
+        "waived_until",
+        "basis",
+        "finding_detail",
+        "source_system",
+        "batch_id",
+        "evaluated_at",
+        "evidence_id",
+        "evidence_sha256"
+      ],
+      "sort": [
+        "finding_kind",
+        "finding_id"
+      ],
+      "basis": "basis",
+      "source": "source_system",
+      "readIn": "batch_id",
+      "where": {"column": "finding_engine", "op": "in", "values": ["policy"]},
+      "absence": {"section": "architecture_evaluations", "column": "evaluation_status"},
+      "emptyMeans": "No row is not by itself a finding of none. Read it with the row policy findings of the section review_coverage, which says of this application whether nothing was found, no design is declared, no rule was applied or the engine was not read, and with evaluation_status of the section architecture_evaluations. A violation that is tied to no application is in the section untied_findings."
+    },
+    {
+      "section": "drift_findings",
+      "part": "findings",
+      "view": "vw_architecture_findings_current",
+      "match": {"by": "entity", "column": "application_enterprise_entity_id"},
+      "columns": [
+        "application_enterprise_entity_id",
+        "application_key",
+        "finding_tie",
+        "untied_reason",
+        "finding_id",
+        "finding_engine",
+        "finding_kind",
+        "finding_on",
+        "subject_enterprise_entity_id",
+        "element_id",
+        "risk_id",
+        "provider",
+        "resource_type",
+        "severity",
+        "finding_status",
+        "waived_until",
+        "basis",
+        "finding_detail",
+        "source_system",
+        "batch_id",
+        "evaluated_at",
+        "evidence_id",
+        "evidence_sha256"
+      ],
+      "sort": [
+        "finding_kind",
+        "finding_id"
+      ],
+      "basis": "basis",
+      "source": "source_system",
+      "readIn": "batch_id",
+      "where": {"column": "finding_engine", "op": "in", "values": ["drift"]},
+      "absence": {"section": "architecture_evaluations", "column": "evaluation_status"},
+      "emptyMeans": "No row is not by itself a finding of none. Read it with the row drift findings of the section review_coverage, which says whether nothing was found, nothing of its design is bound to a running resource, a node or a part of it is not, a binding was not compared or it was not read, and with evaluation_status of the section architecture_evaluations. The comparison is made apart from the run that stages it: evaluated_at says when. A change to a bound element since (its type, properties or nfr) is not seen until the next one. A finding tied to no application is in the section untied_findings."
+    },
+    {
+      "section": "finding_resources",
+      "part": "findings",
+      "view": "vw_architecture_finding_resources_current",
+      "match": {"by": "entity", "column": "application_enterprise_entity_id"},
+      "columns": [
+        "application_enterprise_entity_id",
+        "application_key",
+        "finding_tie",
+        "finding_id",
+        "finding_engine",
+        "finding_kind",
+        "element_id",
+        "provider",
+        "resource_id",
+        "resource_name",
+        "resource_type",
+        "resource_enterprise_entity_id",
+        "declared_value",
+        "observed_value",
+        "source_system",
+        "batch_id"
+      ],
+      "sort": [
+        "finding_kind",
+        "finding_id"
+      ],
+      "basis": null,
+      "source": "source_system",
+      "readIn": "batch_id",
+      "restricted": true,
+      "absence": {"section": "architecture_evaluations", "column": "evaluation_status"},
+      "emptyMeans": "No row means no finding tied to this application names a running resource or holds a value of one. The rows are the resources of the findings of the sections policy_findings and drift_findings, joined on finding_id, with the ID the provider knows each by and, where the two differ, the declared and the observed value. With evaluation_status Not read in the section architecture_evaluations, no row here says nothing."
+    },
+    {
+      "section": "untied_findings",
+      "part": "findings",
+      "view": "vw_architecture_findings_current",
+      "match": {"by": "all"},
+      "columns": [
+        "application_enterprise_entity_id",
+        "application_key",
+        "finding_tie",
+        "untied_reason",
+        "finding_id",
+        "finding_engine",
+        "finding_kind",
+        "finding_on",
+        "subject_enterprise_entity_id",
+        "element_id",
+        "risk_id",
+        "provider",
+        "resource_type",
+        "severity",
+        "finding_status",
+        "waived_until",
+        "basis",
+        "finding_detail",
+        "source_system",
+        "batch_id",
+        "evaluated_at",
+        "evidence_id",
+        "evidence_sha256"
+      ],
+      "sort": [
+        "finding_engine",
+        "finding_kind",
+        "finding_id"
+      ],
+      "basis": "basis",
+      "source": "source_system",
+      "readIn": "batch_id",
+      "where": {"column": "finding_tie", "op": "in", "values": ["Untied"]},
+      "absence": {"section": "architecture_evaluations", "column": "evaluation_status"},
+      "emptyMeans": "No row means every finding that is listed is tied to an application. The rows are of the whole estate and of no application: each is a finding that no identifier ties to one, and untied_reason says which step of the tie failed. findings_untied of the section architecture_evaluations counts them all, and with evaluation_status Not read there no row here says nothing."
+    },
+    {
       "section": "security_findings",
       "part": "findings",
       "view": "vw_security_findings_current",
@@ -828,7 +1023,7 @@
       "subject": "review_area",
       "subjects": [
         "composition", "technology", "infrastructure", "exposure", "data flows", "ownership",
-        "recovery targets", "cost"
+        "recovery targets", "cost", "policy findings", "drift findings"
       ]
     },
     {
@@ -840,7 +1035,7 @@
       "subject": "review_area",
       "subjects": [
         "composition", "technology", "infrastructure", "exposure", "data flows", "ownership",
-        "recovery targets", "cost"
+        "recovery targets", "cost", "policy findings", "drift findings"
       ]
     },
     {
@@ -852,7 +1047,7 @@
       "subject": "review_area",
       "subjects": [
         "composition", "technology", "infrastructure", "exposure", "data flows", "ownership",
-        "recovery targets", "cost"
+        "recovery targets", "cost", "policy findings", "drift findings"
       ]
     },
     {
@@ -971,12 +1166,67 @@
       "ask": "The comparison of the designs of the estate with what runs failed, so no difference is listed for any application. Is the design of this application current?",
       "column": "design_comparison_status",
       "word": "Comparison failed"
+    },
+    {
+      "section": "architecture_evaluations",
+      "match": "equals",
+      "ask": "The results of the policy engine or of the drift comparison are not in the newest batch of the designs: evaluation_engine of the row says which, and evaluation_reason why. No finding of it is listed for any application, and that is no finding of none. Can it be run and the designs be read again?",
+      "column": "evaluation_status",
+      "word": "Not read"
+    },
+    {
+      "section": "policy_findings",
+      "match": "equals",
+      "ask": "Of the policy finding rows returned, {count} are violations that are open (finding_status Open). Which will be corrected in the design, which will an exception of the policy waive, and by when?",
+      "column": "finding_status",
+      "word": "Open",
+      "counted": true
+    },
+    {
+      "section": "policy_findings",
+      "match": "equals",
+      "ask": "Of the policy finding rows returned, {count} are violations that an exception of the policy waives (finding_status Waived): waived_until says until when. Is each exception still wanted?",
+      "column": "finding_status",
+      "word": "Waived",
+      "counted": true
+    },
+    {
+      "section": "drift_findings",
+      "match": "equals",
+      "ask": "Of the drift finding rows returned, {count} are differences between the design and what runs that are open (finding_status Open). For each, is the design right or the running resource, and which will be corrected?",
+      "column": "finding_status",
+      "word": "Open",
+      "counted": true
+    },
+    {
+      "section": "drift_findings",
+      "match": "equals",
+      "ask": "Of the drift finding rows returned, {count} are of an element that was not compared with what runs (finding_status Not compared): finding_detail says why. Can the inventory of its provider be given to the comparison?",
+      "column": "finding_status",
+      "word": "Not compared",
+      "counted": true
+    },
+    {
+      "section": "drift_findings",
+      "match": "equals",
+      "ask": "Of the drift finding rows returned, {count} are of a property the inventory does not show (finding_status Not observable), so the design could not be checked on it. Who can confirm each one?",
+      "column": "finding_status",
+      "word": "Not observable",
+      "counted": true
+    },
+    {
+      "section": "untied_findings",
+      "match": "equals",
+      "ask": "Of the untied finding rows returned, {count} are of the whole estate and tied to no application (finding_tie Untied): untied_reason says why for each. Is any of them on a part of this application?",
+      "column": "finding_tie",
+      "word": "Untied",
+      "counted": true
     }
   ],
   "notInPack": [
     {
-      "what": "The policy violations and the drift findings of the signed evidence. Each names a design element by its ID in the design, or a resource by its ID at its provider, and no view the API reads holds either ID beside an enterprise entity ID, so none is tied to an application without matching a name. The design comparison of the sections design_comparison and design_differences is of the same designs and is tied by key.",
-      "readWith": "The tools list_policy_violations and list_drift_findings, or the views v_evidence_policy_violations and v_evidence_drift_findings, by element_id."
+      "what": "What the signed evidence of the policy engine and of the drift comparison holds beyond a finding: the control IDs a violation cites, the reason and the approver of an exception, the rules that were evaluated, and the findings past the 500 of a kind a batch lists. The sections policy_findings and drift_findings name the evidence of each row by evidence_id and evidence_sha256.",
+      "readWith": "The tools list_policy_violations and list_drift_findings, or the views v_evidence_policy_violations and v_evidence_drift_findings, by evidence_id or element_id."
     },
     {
       "what": "The threat models of IriusRisk that no design element of the application is one entity with. A project, its components and their threats carry no application key. The section threat_model holds the threats and the countermeasures of a component only where a design declares the component and the match rule CROSS_WORKSPACE_LINK is on; the row threat_model of the view vw_cross_source_links_current says the link is carried in part.",

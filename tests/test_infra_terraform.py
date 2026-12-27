@@ -23,6 +23,11 @@ from ardoq_sync.canonical.application_build_views import (
     APPLICATION_BUILD_SHARED_VIEWS,
     APPLICATION_BUILD_VIEWS,
 )
+from ardoq_sync.canonical.architecture_findings_views import (
+    ARCHITECTURE_FINDINGS_DETAIL_VIEWS,
+    ARCHITECTURE_FINDINGS_SHARED_VIEWS,
+    ARCHITECTURE_FINDINGS_VIEWS,
+)
 from ardoq_sync.canonical.bronze_silver import QUARANTINE_TABLE as BRONZE_SILVER_QUARANTINE
 from ardoq_sync.canonical.cloud_network_views import CLOUD_NETWORK_VIEWS
 from ardoq_sync.canonical.data_flow_views import (
@@ -546,6 +551,9 @@ class CanonicalTerraformTest(unittest.TestCase):
                 # and rule that expose it, and the privilege of the identities
                 # tied to an application (ADR 0076).
                 *HOSTING_EXPOSURE_DETAIL_VIEWS,
+                # The ID its provider knows a running resource by, its name and
+                # the values that differ, for each finding of one (ADR 0079).
+                *ARCHITECTURE_FINDINGS_DETAIL_VIEWS,
             },
         )
         open_to_consumers = set(re.findall(r'"(\w+)"', shared.group(1))) | set(ROTATION_VIEWS)
@@ -563,6 +571,10 @@ class CanonicalTerraformTest(unittest.TestCase):
         # What a failure reaches and what the data answers of a review name no
         # account, address or host name: every one is for every consumer (ADR 0077).
         self.assertLessEqual(set(IMPACT_COVERAGE_VIEWS), open_to_consumers)
+        # Each finding with the application it is tied to, and the evaluations,
+        # hold no ID, no name and no value of a running resource (ADR 0079).
+        self.assertLessEqual(set(ARCHITECTURE_FINDINGS_SHARED_VIEWS), open_to_consumers)
+        self.assertFalse(set(ARCHITECTURE_FINDINGS_DETAIL_VIEWS) & open_to_consumers)
         self.assertEqual(
             open_to_consumers | restricted,
             set(GOLD_VIEWS)
@@ -577,7 +589,8 @@ class CanonicalTerraformTest(unittest.TestCase):
             | set(DATA_FLOW_VIEWS)
             | set(APPLICATION_BUILD_VIEWS)
             | set(HOSTING_EXPOSURE_VIEWS)
-            | set(IMPACT_COVERAGE_VIEWS),
+            | set(IMPACT_COVERAGE_VIEWS)
+            | set(ARCHITECTURE_FINDINGS_VIEWS),
         )
         # The sync reads the portfolio view, and only that one, of the name views.
         self.assertIn(f"{{local.canonical_schemas.gold}}.{VIEW_PORTFOLIO}", databricks)

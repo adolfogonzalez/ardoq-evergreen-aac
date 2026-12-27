@@ -523,6 +523,17 @@ no row, and no test can fail them:
   published nothing new. Rejected.
 - **Matching the uncarried links by name.** A guess. Rejected.
 
+## Note, 2026-12-26: two more review areas (ADR 0079)
+
+The coverage view names ten areas, not eight. ADR 0079 adds `policy findings`
+and `drift findings`, which are answered from the evaluations the sync stages
+of the policy engine and of the drift comparison, and not from a status word of
+an application view. An application with no staged evaluation of an engine says
+`Not read` for that area, one with no declared design says `Not reported`, and
+`None found` is said only where the engine was evaluated in the newest run over
+a design the application declares. The eight areas of this record, their words
+and their order are unchanged.
+
 ## Note, 2026-12-27: the views and the statements of the walk ran on a SQL warehouse
 
 `tests/test_sql_on_both_backends.py` ran whole on a Databricks SQL warehouse

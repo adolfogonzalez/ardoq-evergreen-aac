@@ -339,6 +339,11 @@ locals {
     "vw_application_recovery_objectives_current",
     "vw_unattributed_resources_current", "vw_review_sources_current",
     "vw_application_review_coverage_current", "vw_cross_source_links_current",
+    # Each policy violation and drift finding with the application it is tied
+    # to by identifiers, and of each engine whether its results were read,
+    # with no ID, no name and no text of the configuration of a running
+    # resource (ADR 0079).
+    "vw_architecture_findings_current", "vw_architecture_evaluations_current",
   ], local.canonical_rotation_views)
   canonical_exposure_views = [
     "vw_fact_entity_exposures_current", "vw_vr_exposure_current",
@@ -356,6 +361,10 @@ locals {
     # of the identities tied to an application (ADR 0076).
     "vw_hosting_current", "vw_internet_exposure_current",
     "vw_identity_privilege_current",
+    # The ID its provider knows a running resource by, which holds its
+    # account, its name and the values that differ from the design, for each
+    # finding that names one (ADR 0079).
+    "vw_architecture_finding_resources_current",
   ]
   # Product owners' Genie space reads exposures, so its groups are exposure readers.
   canonical_exposure_groups = distinct(concat(var.canonical_exposure_reader_groups, var.genie_product_owner_groups))
@@ -1114,6 +1123,9 @@ resource "databricks_grant" "api_review_pack_views" {
     "vw_application_recovery_objectives_current",
     "vw_design_comparison_current",
     "vw_design_consistency_current",
+    "vw_architecture_evaluations_current",
+    "vw_architecture_findings_current",
+    "vw_architecture_finding_resources_current",
     "vw_security_findings_current",
     ], var.api_expose_mcp ? [] : [
     "vw_canonical_entity_current",

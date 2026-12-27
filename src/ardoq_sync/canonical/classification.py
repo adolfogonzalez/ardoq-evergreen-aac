@@ -28,6 +28,7 @@ class, as declared architecture is, and any other shape or group a
 from dataclasses import dataclass
 from typing import FrozenSet, List, Mapping, Optional, Tuple
 
+from ardoq_sync.architecture_findings import EVALUATION_TYPE, FINDING_TYPE, RECORD_ID_PREFIX
 from ardoq_sync.canonical.layout import SOURCE_TABLE_TOKENS
 from ardoq_sync.csdm import (
     AI_APPLICATION_CLASS,
@@ -107,6 +108,10 @@ DELIVERY_EPIC = "DELIVERY_EPIC"
 # What a cloud's own security service says is wrong with a resource (ADR 0048):
 # a record under the resource, never a resource of the estate itself.
 SECURITY_FINDING = "SECURITY_FINDING"
+# What the policy engine and the drift comparison say of an architecture
+# (ADR 0079): a record of the architecture source's batch, never an element of
+# a design and never a resource of the estate.
+ARCHITECTURE_FINDING = "ARCHITECTURE_FINDING"
 OTHER = "OTHER"
 
 # Classes whose records identity resolution never matches.
@@ -116,6 +121,7 @@ UNMATCHED_CLASSES: Tuple[str, ...] = (
     REFERENCE_PATTERN,
     TECHNOLOGY_STANDARD,
     SECURITY_FINDING,
+    ARCHITECTURE_FINDING,
 )
 # The type the cloud connectors give a finding's record
 # (ardoq_sync.security_findings.catalog.FINDING_TYPE), cleansed.
@@ -126,6 +132,16 @@ SECURITY_FINDING_TYPE = "securityfinding"
 DESIGN_CONSISTENCY_TYPE = "luciddesignconsistency"
 DESIGN_FINDING_TYPE = "luciddesignfinding"
 DESIGN_CONSISTENCY_TYPES: Tuple[str, ...] = (DESIGN_CONSISTENCY_TYPE, DESIGN_FINDING_TYPE)
+# The types the sync gives the record of a policy or drift evaluation and each
+# finding of one (ardoq_sync.architecture_findings), cleansed.
+ARCHITECTURE_EVALUATION_TYPE = EVALUATION_TYPE.lower()
+ARCHITECTURE_FINDING_TYPE = FINDING_TYPE.lower()
+ARCHITECTURE_FINDING_TYPES: Tuple[str, ...] = (
+    ARCHITECTURE_EVALUATION_TYPE,
+    ARCHITECTURE_FINDING_TYPE,
+)
+# Every type of a record that says something of the estate and is no part of it.
+FINDING_TYPES: Tuple[str, ...] = (SECURITY_FINDING_TYPE, *ARCHITECTURE_FINDING_TYPES)
 
 # Record ID prefixes and types as the connectors write them: architecture_as_code
 # (NODE_ID_PREFIX, RISK_REGISTER_TYPE, RISK_TYPE, PATTERN_TYPE,
@@ -134,6 +150,8 @@ DESIGN_CONSISTENCY_TYPES: Tuple[str, ...] = (DESIGN_CONSISTENCY_TYPE, DESIGN_FIN
 # collibra and ansible. Types are compared cleansed: case-folded, single-spaced.
 ARCHITECTURE_RISK_PREFIX = "architecture-as-code-risk"
 ARCHITECTURE_PATTERN_PREFIX = "architecture-as-code-pattern-"
+# What starts the ID of an evaluation's record and of a finding's.
+ARCHITECTURE_FINDING_PREFIX = f"{RECORD_ID_PREFIX}_"
 ARCHITECTURE_TECHNOLOGY_PREFIX = "architecture-as-code-technology-"
 GITHUB_REPOSITORY_PREFIX = "github-repo-"
 IRIUSRISK_PROJECT_PREFIX = "iriusrisk-project-"
@@ -226,6 +244,12 @@ CLASS_RULES: Mapping[str, Tuple[ClassRule, ...]] = {
     # Datacenter, then cluster or standalone group, then the virtual infrastructure.
     "vmware": _cloud(),
     "architectureascode": (
+        # No element's ID starts as these do, so the prefix and the type agree.
+        ClassRule(
+            ARCHITECTURE_FINDING,
+            id_prefix=ARCHITECTURE_FINDING_PREFIX,
+            types=ARCHITECTURE_FINDING_TYPES,
+        ),
         ClassRule(RISK, id_prefix=ARCHITECTURE_RISK_PREFIX, types=("risk register", "risk")),
         ClassRule(
             REFERENCE_PATTERN,
@@ -312,10 +336,12 @@ def not_a_drawing_sql(sources: str = "contributing_sources") -> str:
 
 
 def not_a_finding_sql(entity_type: str = "entity_type") -> str:
-    """A predicate true of an entity that is no security finding. A finding is an
-    entity of its own under its resource, many to a resource: counted with the
-    estate it would outnumber it."""
-    return f"lower(coalesce({entity_type}, '')) <> {_text(SECURITY_FINDING_TYPE)}"
+    """A predicate true of an entity that is no finding: no security finding
+    (ADR 0048), and no policy or drift finding or evaluation of an architecture
+    (ADR 0079). A finding is an entity of its own, many to a resource or to a
+    design: counted with the estate it would outnumber it."""
+    types = ", ".join(_text(name) for name in FINDING_TYPES)
+    return f"lower(coalesce({entity_type}, '')) NOT IN ({types})"
 
 
 def estate_entity_sql(

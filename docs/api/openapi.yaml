@@ -1219,8 +1219,15 @@ paths:
         findings, the risks a design declares against the application or an
         element of it with their relationships, the risk scores, the threats
         and countermeasures of a threat model whose component is one entity
-        with a design element, and the threat intelligence exposures). After
-        them come `questions`, the questions for the application team.
+        with a design element, and the threat intelligence exposures; and,
+        from ADR 0079, what the policy engine and the drift comparison found:
+        whether the results of each are in the newest batch of the designs,
+        the policy violations and the drift findings tied to the application
+        by identifiers, the running resources those findings name, and the
+        findings of the estate that no identifier ties to any application,
+        each with the ID and the hash of the signed evidence it was read
+        from). After them come `questions`, the questions for the application
+        team.
 
         A part is made of sections. A section names the Gold view it reads and
         holds that view's rows for the application, each row with the view's
@@ -1280,7 +1287,7 @@ paths:
         a section found by IDs one for each hundred of them, so that no
         statement binds more values to a column than a `[in]` filter of this
         API takes; the rows of those statements are put in the section's
-        order before the limit is applied. That is at most 63 statements, 39
+        order before the limit is applied. That is at most 68 statements, 43
         without `intel.read`, and as many as there are sections read while no
         set holds more than a hundred IDs; four run at a time. The whole pack
         is given a number of seconds (`ARDOQ_API_REVIEW_PACK_SECONDS`, 60 by

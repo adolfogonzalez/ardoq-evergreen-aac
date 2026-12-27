@@ -58,6 +58,11 @@ from ardoq_sync.api.service.review_pack import (
     most_statements,
 )
 from ardoq_sync.api.service.unity_catalog_data import UnityCatalogData
+from ardoq_sync.architecture_findings import ENGINES
+from ardoq_sync.canonical.architecture_findings_sql import (
+    UNTIED,
+    VIEW_ARCHITECTURE_FINDINGS_CURRENT,
+)
 from ardoq_sync.canonical.impact_coverage_sql import PUBLISHES_NOWHERE
 from ardoq_sync.canonical.relationships import CONTAINS
 from ardoq_sync.engine_settings import EngineSettings
@@ -94,6 +99,11 @@ RUN_COLUMNS = frozenset(
         "first_seen_at",
         "last_read_at",
         "oldest_read_at",
+        # A run writes and signs its own evidence of the policies: the
+        # envelope of each holds when, so its ID and its hash are the run's.
+        "evaluated_at",
+        "evidence_id",
+        "evidence_sha256",
     }
 )
 SEEDED_APPLICATION = "ENT-0123456789abcdef"
@@ -101,6 +111,7 @@ ENTITIES = "vw_canonical_entity_current"
 RELATIONSHIPS = "vw_fact_entity_relationships_current"
 FINDINGS = "vw_data_quality_exceptions"
 EXPOSURES = "vw_fact_entity_exposures_current"
+ARCHITECTURE_FINDINGS = VIEW_ARCHITECTURE_FINDINGS_CURRENT
 # The two findings of vulnerable items; every other finding is of the data.
 VULNERABILITY = frozenset({"OVERDUE_CRITICAL_VULNERABILITY", "EXPIRED_VULNERABILITY_DEFERRAL"})
 # The types the IriusRisk connector gives a threat and a countermeasure, as the model folds them.
@@ -483,7 +494,7 @@ class TestThePackEqualsTheViews(unittest.TestCase):
             for row in sections["review_coverage"]["rows"]
         }
         self.assertEqual(served, of_view)
-        self.assertEqual(len(served), 8)
+        self.assertEqual(len(served), 10)
         # The estate holds an area in each of three states, and the pack keeps them apart.
         self.assertGreaterEqual(len(set(served.values())), 3)
         self.assertIn("Not read", served.values())
@@ -527,17 +538,19 @@ class TestThePackEqualsTheViews(unittest.TestCase):
                 self.assertEqual(question["rows"], len(fitting))
                 self.assertIn(f", {len(fitting)} ", question["question"])
         self.assertEqual(kinds, {"no row", "list", "counted", "word"})
-        # The designs of the reference estate were never compared, the impact
-        # was found with a source unread, and its technologies and
+        # The designs of the reference estate were never compared, by the
+        # comparison of ADR 0065 or by the drift comparison of ADR 0079, the
+        # impact was found with a source unread, and its technologies and
         # repositories hold what only one side states.
         self.assertEqual(
             collections.Counter(question["section"] for question in pack["questions"]),
             {
-                "review_coverage": 5,
+                "review_coverage": 6,
                 "technologies": 4,
                 "repositories": 2,
                 "impact_summary": 2,
                 "design_comparison": 1,
+                "architecture_evaluations": 1,
             },
         )
         self.assertEqual(
@@ -572,7 +585,7 @@ class TestThePackEqualsTheViews(unittest.TestCase):
 
 class TestWhatBuildingAPackDoes(unittest.TestCase):
     def test_it_runs_one_statement_a_section_and_sends_ardoq_nothing(self) -> None:
-        self.assertEqual(len(RULES.sections), 34)
+        self.assertEqual(len(RULES.sections), 39)
         run = the_run()
         # No set of the reference application holds more IDs than one
         # statement binds, so each section that is read is one statement; a
@@ -698,6 +711,10 @@ class TestAMaskedReader(unittest.TestCase):
         fixed = {
             (RELATIONSHIPS, "relationship_type"): ("Connects", CONTAINS),
             (ENTITIES, "entity_type"): ("risk", "iriusriskthreat"),
+            # One finding of each engine, and both tied to no application, so
+            # the sections of violations, of drift and of the untied hold a row.
+            (ARCHITECTURE_FINDINGS, "finding_engine"): ENGINES,
+            (ARCHITECTURE_FINDINGS, "finding_tie"): (UNTIED, UNTIED),
         }
         cls.secrets = {}
         for view in RULES.views():
@@ -756,10 +773,10 @@ class TestAMaskedReader(unittest.TestCase):
         pack = set(RULES.views())
         self.assertLessEqual(pack, gold)
         # Of the Gold views of the platform the API and the MCP tools served
-        # nine; a pack reads four of those and twenty-one that only SQL reached.
-        self.assertEqual((len(gold), len(served)), (49, 9))
+        # nine; a pack reads four of those and twenty-four that only SQL reached.
+        self.assertEqual((len(gold), len(served)), (52, 9))
         self.assertEqual(pack & served, {ENTITIES, FINDINGS, RELATIONSHIPS, EXPOSURES})
-        self.assertEqual(len(pack - served), 21)
+        self.assertEqual(len(pack - served), 24)
         self.assertEqual(len(gold - served - pack), 19)
 
     def test_a_member_of_the_group_is_served_the_values_as_they_are(self) -> None:
@@ -799,7 +816,7 @@ class TestAMaskedReader(unittest.TestCase):
         # of an earlier section included: the masked ID of one view is the
         # masked ID of every other.
         self.assertEqual({name for name, count in returned.items() if not count}, set())
-        self.assertEqual(len(returned), 32)
+        self.assertEqual(len(returned), 37)
         for name, section in sections_of(masked).items():
             for stated in section.get("searched_by") or ():
                 with self.subTest(section=name, ids=stated["ids"]):
@@ -818,7 +835,7 @@ class TestAMaskedReader(unittest.TestCase):
 
     def test_the_scope_and_the_masking_are_two_checks(self) -> None:
         pack = self.pack(member=False, restricted=False)
-        self.assertEqual(len(pack["withheld"]), 10)
+        self.assertEqual(len(pack["withheld"]), 11)
         text = json.dumps(pack, default=str)
         for secrets in self.secrets.values():
             for secret in secrets:

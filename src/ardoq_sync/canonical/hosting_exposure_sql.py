@@ -442,7 +442,7 @@ def _cluster_field(name: str) -> str:
     )
 
 
-def _cloud_ids(catalog: str, schemas: CanonicalSchemas) -> str:
+def cloud_ids(catalog: str, schemas: CanonicalSchemas) -> str:
     """Every record of a cloud's newest batch that carries the ID its provider
     knows it by, lower-cased as the run compares them, with the name the run
     knows a managed cluster by: the last part of its ID, and at AWS the ID."""
@@ -528,7 +528,7 @@ def links(
     }
     listed = ", ".join(f"{select[name]} AS {name}" for name in columns)
     return (
-        f"WITH cloud AS ({_cloud_ids(catalog, schemas)}), clusters AS ({clusters}), "  # noqa: S608
+        f"WITH cloud AS ({cloud_ids(catalog, schemas)}), clusters AS ({clusters}), "  # noqa: S608
         f"confirmed AS ({confirmed}), "
         f"stated AS ({is_resource} UNION ALL {runs_on} UNION ALL {managed}) "
         f"SELECT {listed} FROM stated s "

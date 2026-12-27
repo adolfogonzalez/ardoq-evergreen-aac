@@ -9,6 +9,13 @@ from typing import Any, Dict, List, Optional, Tuple, cast
 from _fakewarehouse import connect, eval_cleansed_sql, for_duckdb
 
 from ardoq_sync import registries
+from ardoq_sync.architecture.c4 import ELEMENT_ID_PATTERN
+from ardoq_sync.architecture_findings import (
+    EVALUATION_TYPE,
+    FINDING_ID_PREFIX,
+    evaluation_id,
+)
+from ardoq_sync.architecture_findings import FINDING_TYPE as ARCHITECTURE_FINDING_TYPE
 from ardoq_sync.canonical import classification as classes
 from ardoq_sync.canonical import identity_resolution
 from ardoq_sync.canonical.bronze_silver import prepare_batch
@@ -460,6 +467,9 @@ class TestDiagramClasses(unittest.TestCase):
                 ("merged-std", ["ArchitectureAsCode", "ServiceNow"], None, "technologyproduct"),
                 # A cloud's finding is no asset of the estate (ADR 0048).
                 ("finding", ["AWS"], None, "securityfinding"),
+                # Nor is what the policy engine or the drift comparison found (ADR 0079).
+                ("evaluation", ["ArchitectureAsCode"], None, "architecture evaluation"),
+                ("drift", ["ArchitectureAsCode"], None, "architecture finding"),
                 ("bucket", ["AWS"], None, "aws-s3-bucket"),
             ],
         )
@@ -525,8 +535,42 @@ class TestUnmatchedClasses(unittest.TestCase):
         self.assertEqual(KEYS_REFRESH.count(f"{dog_tag} IN ('TECHNOLOGY_STANDARD')"), 1)
         self.assertIn(
             "NOT IN ('KNOWLEDGE_BASE', 'RISK', 'REFERENCE_PATTERN', 'TECHNOLOGY_STANDARD', "
-            "'SECURITY_FINDING')",
+            "'SECURITY_FINDING', 'ARCHITECTURE_FINDING')",
             filter_sql,
+        )
+
+    def test_a_policy_or_drift_finding_is_never_matched_and_is_no_element(self) -> None:
+        # The findings travel in the architecture source's batch (ADR 0079). Left
+        # an element of a design, a finding would be matched to the estate by its
+        # name and counted as a component of an application.
+        self.assertEqual(classes.ARCHITECTURE_EVALUATION_TYPE, EVALUATION_TYPE.lower())
+        self.assertEqual(classes.ARCHITECTURE_FINDING_TYPE, ARCHITECTURE_FINDING_TYPE.lower())
+        self.assertIn(classes.ARCHITECTURE_FINDING, classes.UNMATCHED_CLASSES)
+        self.assertNotIn(classes.ARCHITECTURE_FINDING, ENTITY_CLASS_CSDM)
+        self.assertTrue(evaluation_id("policy").startswith(classes.ARCHITECTURE_FINDING_PREFIX))
+        self.assertTrue(FINDING_ID_PREFIX.startswith(classes.ARCHITECTURE_FINDING_PREFIX))
+        # No element can take such an ID: an element's starts with a letter or a digit.
+        self.assertIsNone(ELEMENT_ID_PATTERN.match("_finding-0123456789abcdef"))
+        filter_sql = classes.matchable_sql("architectureascode")
+        assert filter_sql is not None
+        source = "ArchitectureAsCode"
+        rows = cleansed(
+            source,
+            node(source, "architecture-as-code-orders", 1, "Service"),
+            node(source, evaluation_id("drift"), 0, EVALUATION_TYPE),
+            node(source, f"{FINDING_ID_PREFIX}0123456789abcdef", 0, ARCHITECTURE_FINDING_TYPE),
+            # An element an architect gave the type of a finding is still an element.
+            node(source, "architecture-as-code-odd", 1, ARCHITECTURE_FINDING_TYPE),
+        )
+        kept = eval_cleansed_sql(filter_sql, rows)
+        self.assertEqual(
+            {row["source_record_id"]: bool(keep) for row, keep in zip(rows, kept, strict=True)},
+            {
+                "architecture-as-code-orders": True,
+                evaluation_id("drift"): False,
+                f"{FINDING_ID_PREFIX}0123456789abcdef": False,
+                "architecture-as-code-odd": True,
+            },
         )
 
 

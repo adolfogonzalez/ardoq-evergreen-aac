@@ -21,6 +21,8 @@ names: a value of a record is never part of it.
 
 from typing import List, Mapping, Sequence, Tuple
 
+from ardoq_sync.architecture_findings import ENGINE_DRIFT, ENGINE_POLICY
+from ardoq_sync.canonical import architecture_findings_sql as findings_sql
 from ardoq_sync.canonical.application_build_sql import AREA_COMPONENTS, AREA_INTERFACES
 from ardoq_sync.canonical.application_build_views import (
     VIEW_APPLICATION_BUILD_COVERAGE_CURRENT,
@@ -61,9 +63,11 @@ from ardoq_sync.impact_coverage.rules import (
     AREA_COMPOSITION,
     AREA_COST,
     AREA_DATA_FLOWS,
+    AREA_DRIFT,
     AREA_EXPOSURE,
     AREA_INFRASTRUCTURE,
     AREA_OWNERSHIP,
+    AREA_POLICY,
     AREA_RECOVERY,
     AREA_TECHNOLOGY,
     BASIS_DECLARED,
@@ -174,6 +178,18 @@ PART_RECOVERY_POINT = "recovery point objective"
 PART_RECOVERY_TIME_UNREAD = "recovery time objective (declared, no whole number of minutes)"
 PART_RECOVERY_POINT_UNREAD = "recovery point objective (declared, no whole number of minutes)"
 PART_COST = "allocated cost"
+# The parts of the two areas of findings (ADR 0079).
+PART_VIOLATIONS = "policy violations"
+PART_DRIFT = "drift findings"
+PART_EVALUATION = "the evaluation of the engine"
+PART_BEYOND_LIST = "findings beyond those listed"
+PART_NOT_COMPARED = "elements not compared"
+PART_NOT_OBSERVABLE = "properties not observable"
+PART_NO_DESIGN = "a declared design"
+PART_NO_RULE = "a rule of the policy that was applied"
+PART_NO_BINDING = "an element bound to a running resource"
+PART_UNBOUND_NODE = "the running resource of a node it is deployed on"
+PART_UNBOUND_PART = "the running resource of a part of it that is deployed nowhere"
 # What an area names as not read when no source that can answer it was read.
 NO_SOURCE_READ = "every source of the area"
 # The areas of the build that say what an application is made of; the others
@@ -865,8 +881,46 @@ def _parts(catalog: str, schemas: CanonicalSchemas) -> str:
         ),
         silent,
         costed,
+        _findings(catalog, schemas),
     ]
     return " UNION ALL ".join(selects)
+
+
+# What each word the findings views answer of an application is, in an area's
+# terms: the part it names and whether it is found, not read or not reported.
+_FINDING_WORDS: Mapping[str, Tuple[str, str]] = {
+    findings_sql.FOUND_FINDINGS: ("", _FOUND),
+    findings_sql.UNREAD_EVALUATION: (PART_EVALUATION, _UNREAD),
+    findings_sql.UNREAD_BEYOND_LIST: (PART_BEYOND_LIST, _UNREAD),
+    findings_sql.UNREAD_NOT_COMPARED: (PART_NOT_COMPARED, _UNREAD),
+    findings_sql.UNREPORTED_NOT_OBSERVABLE: (PART_NOT_OBSERVABLE, _UNREPORTED),
+    findings_sql.UNREPORTED_NO_DESIGN: (PART_NO_DESIGN, _UNREPORTED),
+    findings_sql.UNREPORTED_NO_RULE: (PART_NO_RULE, _UNREPORTED),
+    findings_sql.UNREPORTED_NO_BINDING: (PART_NO_BINDING, _UNREPORTED),
+    findings_sql.UNREPORTED_UNBOUND_NODE: (PART_UNBOUND_NODE, _UNREPORTED),
+    findings_sql.UNREPORTED_UNBOUND_PART: (PART_UNBOUND_PART, _UNREPORTED),
+}
+_FINDING_AREAS: Mapping[str, Tuple[str, str]] = {
+    ENGINE_POLICY: (AREA_POLICY, PART_VIOLATIONS),
+    ENGINE_DRIFT: (AREA_DRIFT, PART_DRIFT),
+}
+
+
+def _findings(catalog: str, schemas: CanonicalSchemas) -> str:
+    """What the policy engine and the drift comparison answer of each
+    application: an engine whose results are not in the batch is not read, and
+    one that evaluated a design and found nothing gives no row."""
+    rows = ", ".join(
+        f"('{engine}', '{word}', '{area}', '{part or found}', '{answer}')"
+        for engine, (area, found) in _FINDING_AREAS.items()
+        for word, (part, answer) in _FINDING_WORDS.items()
+    )
+    return (
+        "SELECT f.application_id, w.area, w.part, w.word "  # noqa: S608
+        f"FROM ({findings_sql.asked_of_applications(catalog, schemas)}) f "
+        f"JOIN (SELECT * FROM VALUES {rows} AS _f(engine, said, area, part, word)) w "
+        "ON w.engine = f.engine AND w.said = f.word"
+    )
 
 
 def _publishing(publishes: object) -> str:

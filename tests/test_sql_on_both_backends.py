@@ -33,6 +33,7 @@ from typing import (
 from unittest.mock import patch
 
 import _build_records as build_records
+import _findings_records as findings_records
 import _flow_records as flow_records
 import _hosting_records as hosting_records
 import _sqlbackends
@@ -87,6 +88,7 @@ from test_canonical_resolution_scenarios import START
 from test_placement_name_cuts import LINE_ENDS, LONGER, WITHIN
 from test_sql_databricks_dialect import module_statements, problems
 
+from ardoq_sync import architecture_findings as findings
 from ardoq_sync import read_surface
 from ardoq_sync.api import SCOPE_INTEL, SCOPE_READ
 from ardoq_sync.api.core import sql_dialect
@@ -110,6 +112,8 @@ from ardoq_sync.canonical import (
     tombstone,
     vmware_guest_views,
 )
+from ardoq_sync.canonical import architecture_findings_sql as architecture_sql
+from ardoq_sync.canonical import architecture_findings_views as architecture_views
 from ardoq_sync.canonical import cloud_network_views as network_views
 from ardoq_sync.canonical import hosting_exposure_sql as hosting_sql
 from ardoq_sync.canonical import hosting_exposure_views as hosting_views
@@ -118,6 +122,7 @@ from ardoq_sync.canonical import name_normalisation as name_views
 from ardoq_sync.canonical import security_findings_views as findings_views
 from ardoq_sync.canonical.ai_governance import VIEW_AI_GOVERNANCE_CURRENT
 from ardoq_sync.canonical.application_build_views import APPLICATION_BUILD_VIEWS
+from ardoq_sync.canonical.architecture_findings_views import ARCHITECTURE_FINDINGS_VIEWS
 from ardoq_sync.canonical.csdm import CSDM_DOMAIN_SQL, csdm_class_sql
 from ardoq_sync.canonical.data_flow_views import DATA_FLOW_VIEWS
 from ardoq_sync.canonical.data_quality import DATA_QUALITY_VIEWS, VIEW_DQ_QUARANTINE
@@ -151,6 +156,7 @@ from ardoq_sync.canonical.survivorship import SurvivorshipPlan, sql_literal
 from ardoq_sync.connectors import active_placement
 from ardoq_sync.entrio.portfolio import rows_from_view
 from ardoq_sync.hosting_exposure import rules as hosting_rules
+from ardoq_sync.impact_coverage.rules import AREA_DRIFT, AREA_POLICY
 from ardoq_sync.masking.classification import load_classification
 from ardoq_sync.masking.pseudonyms import (
     KIND_COST,
@@ -197,6 +203,7 @@ JOB_VIEWS: Tuple[str, ...] = (
     *APPLICATION_BUILD_VIEWS,
     *HOSTING_EXPOSURE_VIEWS,
     *IMPACT_COVERAGE_VIEWS,
+    *ARCHITECTURE_FINDINGS_VIEWS,
     *DATA_QUALITY_VIEWS,
 )
 READ_MODEL_VIEWS: Tuple[str, ...] = (
@@ -1955,7 +1962,9 @@ class GoldViewCases(PublishedCases):
             "application_enterprise_entity_id IS NULL AND hosting_relation = 'DEPLOYED_IN'",
         )
         self.assertEqual(
-            [names[str(row["hosted_enterprise_entity_id"])] for row in lone], ["Lone Worker"]
+            sorted(names[str(row["hosted_enterprise_entity_id"])] for row in lone),
+            # The second states the key of an application that only a design declares.
+            ["Lone Worker", "Returns Far"],
         )
 
         links = self.gold(
@@ -2219,6 +2228,8 @@ class GoldViewCases(PublishedCases):
                 ),
                 ("Ledger", "Payments", "Affected", 1, "DEPENDS_ON", "declared"),
                 ("Ledger", "Payments API", "Affected", 2, "DEPENDS_ON > CONTAINS", "declared"),
+                # The part of Payments the findings of ADR 0079 are on.
+                ("Ledger", "Payments Gate", "Affected", 2, "DEPENDS_ON > CONTAINS", "declared"),
                 # Payments takes data from Orders: it is affected when Orders
                 # fails, and Orders only possibly when Payments does.
                 ("Orders", "Payments", "Affected", 1, "RECEIVES_DATA_FROM", "declared"),
@@ -2230,8 +2241,17 @@ class GoldViewCases(PublishedCases):
                     "RECEIVES_DATA_FROM > CONTAINS",
                     "declared",
                 ),
+                (
+                    "Orders",
+                    "Payments Gate",
+                    "Affected",
+                    2,
+                    "RECEIVES_DATA_FROM > CONTAINS",
+                    "declared",
+                ),
                 ("Payments", "Orders", "Possibly affected", 1, "RECEIVES_DATA_FROM", "declared"),
                 ("Payments", "Payments API", "Affected", 1, "CONTAINS", "declared"),
+                ("Payments", "Payments Gate", "Affected", 1, "CONTAINS", "declared"),
             ],
         )
         # Only the walk of Orders followed everything to its end: the other
@@ -2361,7 +2381,8 @@ class GoldViewCases(PublishedCases):
         }
         self.assertEqual(
             counted,
-            {"Ledger": (1, 1, 1, 1, 1), "Orders": (1, 1, 0, 1, 0), "Payments": (1, 0, 1, 0, 1)},
+            # Payments holds two parts, each reached a step beyond it.
+            {"Ledger": (1, 2, 1, 1, 1), "Orders": (1, 2, 0, 1, 0), "Payments": (2, 0, 1, 0, 1)},
         )
         self.assertEqual({row["impact_status"] for row in summed.values()}, {"Found"})
         # The ratings of the applications that are affected for sure.
@@ -2407,6 +2428,9 @@ class GoldViewCases(PublishedCases):
                 "ownership",
                 "recovery targets",
                 "cost",
+                # The two engines of ADR 0079, read in the batch of the designs.
+                AREA_POLICY,
+                AREA_DRIFT,
             },
         )
 
@@ -2493,7 +2517,7 @@ class GoldViewCases(PublishedCases):
                 ledger=ledger,
             )
         }
-        self.assertEqual(len(coverage), 24)
+        self.assertEqual(len(coverage), 30)
         self.assertEqual(
             {key: row["coverage_status"] for key, row in coverage.items()},
             {
@@ -2506,6 +2530,10 @@ class GoldViewCases(PublishedCases):
                 ("Payments", "ownership"): "Answered",
                 ("Payments", "recovery targets"): "Answered",
                 ("Payments", "cost"): "None found",
+                # What the two engines found of it, and what the comparison
+                # left out; the case of the findings holds the parts (ADR 0079).
+                ("Payments", AREA_POLICY): "Answered",
+                ("Payments", AREA_DRIFT): "Partly answered",
                 # No design holds Orders or Ledger, and the designs were read.
                 ("Orders", "composition"): "None found",
                 ("Orders", "technology"): "Not reported",
@@ -2516,6 +2544,9 @@ class GoldViewCases(PublishedCases):
                 ("Orders", "ownership"): "Answered",
                 ("Orders", "recovery targets"): "None found",
                 ("Orders", "cost"): "None found",
+                # No engine was given a design of it: never a finding of none.
+                ("Orders", AREA_POLICY): "Not reported",
+                ("Orders", AREA_DRIFT): "Partly answered",
                 ("Ledger", "composition"): "None found",
                 ("Ledger", "technology"): "Not reported",
                 ("Ledger", "infrastructure"): "Answered",
@@ -2525,6 +2556,8 @@ class GoldViewCases(PublishedCases):
                 ("Ledger", "ownership"): "Answered",
                 ("Ledger", "recovery targets"): "None found",
                 ("Ledger", "cost"): "None found",
+                ("Ledger", AREA_POLICY): "Not reported",
+                ("Ledger", AREA_DRIFT): "Not reported",
             },
         )
 
@@ -2687,6 +2720,350 @@ class GoldViewCases(PublishedCases):
             self.assertEqual(row["gap"] is None, row["curated_status"] == "Carried")
             if row["held_in"] is not None:
                 self.assertIn(row["held_in"], JOB_VIEWS)
+
+    def test_a_finding_is_tied_by_identifiers_or_kept_untied_and_an_absence_is_said(self) -> None:
+        """What the policy engine and the drift comparison found, tied to an
+        application through an element or a running resource, kept where no
+        identifier ties it, with its resources in a view of their own and
+        the two engines' rows whatever was read (ADR 0079), over the same
+        statements on either back end."""
+        names = {
+            str(row["enterprise_entity_id"]): str(row["canonical_name"])
+            for row in self.gold(VIEW_ENTITY_CURRENT, ("canonical_name", "enterprise_entity_id"))
+            if row["canonical_name"] is not None
+        }
+
+        def named(value: object) -> Optional[str]:
+            return None if value is None else names[str(value)]
+
+        def whole(value: object) -> int:
+            return int(float(str(value)))
+
+        found = self.gold(
+            architecture_views.VIEW_ARCHITECTURE_FINDINGS_CURRENT,
+            architecture_views.FINDINGS_COLUMNS,
+        )
+        self.assertEqual({row["batch_id"] for row in found}, {NEWEST})
+        self.assertEqual({row["source_system"] for row in found}, {findings.SOURCE})
+        self.assertEqual(
+            sorted(
+                (
+                    str(row["finding_engine"]),
+                    str(row["finding_kind"]),
+                    str(row["finding_tie"]),
+                    named(row["application_enterprise_entity_id"]),
+                    row["application_key"],
+                    str(row["finding_on"]),
+                    named(row["subject_enterprise_entity_id"]),
+                    str(row["severity"]),
+                    str(row["finding_status"]),
+                    str(row["basis"]),
+                )
+                for row in found
+            ),
+            [
+                # What the comparison could not compare is a row, not a finding of none.
+                (
+                    "drift",
+                    "not_compared",
+                    "Tied",
+                    "Payments",
+                    "APM00771",
+                    "application",
+                    "Payments",
+                    "Not reported",
+                    "Not compared",
+                    "derived",
+                ),
+                # One of a binding the element no longer has is tied to nothing.
+                (
+                    "drift",
+                    "not_compared",
+                    "Untied",
+                    None,
+                    None,
+                    "design element",
+                    None,
+                    "Not reported",
+                    "Not compared",
+                    "derived",
+                ),
+                (
+                    "drift",
+                    "resiliency",
+                    "Tied",
+                    "Payments",
+                    "APM00771",
+                    "design element",
+                    "Payments Gate",
+                    "high",
+                    "Open",
+                    "derived",
+                ),
+                # A resource no element is bound to, written in another case
+                # than Azure's record of it: tied to the application it hosts.
+                (
+                    "drift",
+                    "shadow",
+                    "Tied",
+                    "Orders",
+                    "APM00772",
+                    "running resource",
+                    "ord-store",
+                    "Not reported",
+                    "Open",
+                    "observed",
+                ),
+                # And one no source read: kept, and tied to nothing.
+                (
+                    "drift",
+                    "shadow",
+                    "Untied",
+                    None,
+                    None,
+                    "running resource",
+                    None,
+                    "Not reported",
+                    "Open",
+                    "observed",
+                ),
+                (
+                    "policy",
+                    "encryption-at-rest",
+                    "Tied",
+                    "Payments",
+                    "APM00771",
+                    "design element",
+                    "Payments Gate",
+                    "high",
+                    "Open",
+                    "declared",
+                ),
+                # An element the design no longer holds.
+                (
+                    "policy",
+                    "naming",
+                    "Untied",
+                    None,
+                    None,
+                    "design element",
+                    None,
+                    "low",
+                    "Open",
+                    "declared",
+                ),
+                # A rule broken by the repository, which names nothing.
+                (
+                    "policy",
+                    "repository-layout",
+                    "Untied",
+                    None,
+                    None,
+                    "design",
+                    None,
+                    "low",
+                    "Open",
+                    "declared",
+                ),
+                (
+                    "policy",
+                    "tls-everywhere",
+                    "Tied",
+                    "Payments",
+                    "APM00771",
+                    "design element",
+                    "Payments Gate",
+                    "high",
+                    "Waived",
+                    "declared",
+                ),
+            ],
+        )
+        self.assertEqual(
+            {
+                str(row["finding_kind"]): row["untied_reason"]
+                for row in found
+                if row["finding_tie"] == architecture_sql.UNTIED
+            },
+            {
+                "not_compared": architecture_sql.UNTIED_OTHER_BINDING,
+                "shadow": architecture_sql.UNTIED_NO_RESOURCE,
+                "naming": architecture_sql.UNTIED_NO_RECORD,
+                "repository-layout": architecture_sql.UNTIED_NAMES_NOTHING,
+            },
+        )
+        (waived,) = [row for row in found if row["finding_status"] == findings.WAIVED]
+        self.assertEqual(str(waived["waived_until"]), "2027-03-31")
+        self.assertEqual(
+            {
+                (str(row["finding_engine"]), str(row["evidence_id"]), str(row["evidence_sha256"]))
+                for row in found
+            },
+            {
+                ("policy", findings_records.POLICY_EVIDENCE, findings_records.POLICY_DIGEST),
+                ("drift", findings_records.DRIFT_EVIDENCE, findings_records.DRIFT_DIGEST),
+            },
+        )
+
+        resources = self.gold(
+            architecture_views.VIEW_ARCHITECTURE_FINDING_RESOURCES_CURRENT,
+            architecture_views.FINDING_RESOURCES_COLUMNS,
+        )
+        by_id = {str(row["finding_id"]): row for row in found}
+        self.assertEqual(
+            sorted(
+                (
+                    str(row["finding_kind"]),
+                    str(row["finding_tie"]),
+                    named(row["application_enterprise_entity_id"]),
+                    str(row["resource_id"]),
+                    named(row["resource_enterprise_entity_id"]),
+                )
+                for row in resources
+            ),
+            [
+                ("not_compared", "Tied", "Payments", findings_records.CLUSTER_ARN, None),
+                ("not_compared", "Untied", None, findings_records.CLUSTER_ARN, None),
+                ("resiliency", "Tied", "Payments", findings_records.WEB, "pay-web"),
+                # The ID as the comparison wrote it.
+                ("shadow", "Tied", "Orders", findings_records.STORE.upper(), "ord-store"),
+                ("shadow", "Untied", None, findings_records.UNREAD_ARN, None),
+            ],
+        )
+        self.assertEqual(
+            {
+                (str(row["finding_kind"]), row["declared_value"], row["observed_value"])
+                for row in resources
+            },
+            {
+                ("not_compared", None, None),
+                ("resiliency", "true", "false"),
+                ("shadow", None, None),
+            },
+        )
+        for row in resources:
+            finding = by_id[str(row["finding_id"])]
+            self.assertEqual(
+                (row["finding_tie"], row["application_key"], row["finding_engine"]),
+                (finding["finding_tie"], finding["application_key"], finding["finding_engine"]),
+            )
+
+        evaluated = {
+            str(row["evaluation_engine"]): row
+            for row in self.gold(
+                architecture_views.VIEW_ARCHITECTURE_EVALUATIONS_CURRENT,
+                architecture_views.EVALUATIONS_COLUMNS,
+            )
+        }
+        self.assertEqual(
+            {
+                engine: (
+                    str(row["evaluation_status"]),
+                    str(row["evaluation_scope"]),
+                    None if row["rules_applied"] is None else whole(row["rules_applied"]),
+                    whole(row["findings_in_evidence"]),
+                    whole(row["findings_listed"]),
+                    whole(row["findings_tied"]),
+                    whole(row["findings_untied"]),
+                    str(row["evidence_signed"]),
+                )
+                for engine, row in evaluated.items()
+            },
+            {
+                "policy": (
+                    "Evaluated",
+                    "1 of 2 rules applied; not applied: ai-controls",
+                    1,
+                    4,
+                    4,
+                    2,
+                    2,
+                    "Yes",
+                ),
+                "drift": (
+                    "Evaluated",
+                    "Providers compared: azure; 1 of 2 bindings of the design compared",
+                    None,
+                    4,
+                    4,
+                    3,
+                    2,
+                    "Yes",
+                ),
+            },
+        )
+        self.assertEqual({row["batch_id"] for row in evaluated.values()}, {NEWEST})
+
+        coverage = {
+            (named(row["application_enterprise_entity_id"]), str(row["review_area"])): row
+            for row in self.gold(
+                impact_views.VIEW_REVIEW_COVERAGE_CURRENT,
+                impact_views.REVIEW_COVERAGE_COLUMNS,
+                "review_area IN (:policy, :drift) "
+                "AND application_key IN (:payments, :orders, :ledger, :refunds, :returns)",
+                policy=AREA_POLICY,
+                drift=AREA_DRIFT,
+                payments="APM00771",
+                orders="APM00772",
+                ledger="APM00773",
+                refunds="APM00775",
+                returns="APM00776",
+            )
+        }
+        self.assertEqual(
+            {
+                key: (
+                    str(row["coverage_status"]),
+                    json.loads(str(row["answered_by"])),
+                    json.loads(str(row["not_reported"])),
+                    json.loads(str(row["not_read"])),
+                )
+                for key, row in coverage.items()
+            },
+            {
+                ("Payments", AREA_POLICY): ("Answered", ["policy violations"], [], []),
+                # A finding, an element the comparison left out, and a design
+                # that binds none of its elements to a resource: a part.
+                ("Payments", AREA_DRIFT): (
+                    "Partly answered",
+                    ["drift findings"],
+                    ["an element bound to a running resource"],
+                    ["elements not compared"],
+                ),
+                # No design declares Orders: a resource of it is found
+                # running all the same, and nothing else could be.
+                ("Orders", AREA_POLICY): ("Not reported", [], ["a declared design"], []),
+                ("Orders", AREA_DRIFT): (
+                    "Partly answered",
+                    ["drift findings"],
+                    ["a declared design"],
+                    [],
+                ),
+                ("Ledger", AREA_POLICY): ("Not reported", [], ["a declared design"], []),
+                ("Ledger", AREA_DRIFT): ("Not reported", [], ["a declared design"], []),
+                # Another design binds a node to the store of Refunds, whose
+                # own design binds nothing. One part of Returns is bound, another
+                # is bound to nothing and deployed nowhere, and one outside its
+                # system states its key and is deployed on a node bound to nothing.
+                ("Refunds", AREA_POLICY): ("None found", [], [], []),
+                ("Refunds", AREA_DRIFT): (
+                    "Not reported",
+                    [],
+                    ["an element bound to a running resource"],
+                    [],
+                ),
+                ("Returns", AREA_POLICY): ("None found", [], [], []),
+                ("Returns", AREA_DRIFT): (
+                    "Not reported",
+                    [],
+                    [
+                        "the running resource of a node it is deployed on",
+                        "the running resource of a part of it that is deployed nowhere",
+                    ],
+                    [],
+                ),
+            },
+        )
 
     def test_a_record_set_aside_is_counted_by_run_source_and_reason(self) -> None:
         rows = self.gold(
@@ -3922,6 +4299,9 @@ VIEWS_WITH_ENTITY_IDS = frozenset(
         impact_views.VIEW_RECOVERY_OBJECTIVES_CURRENT,
         impact_views.VIEW_UNATTRIBUTED_RESOURCES_CURRENT,
         impact_views.VIEW_REVIEW_COVERAGE_CURRENT,
+        # The findings and their resources; the evaluations name no entity (ADR 0079).
+        architecture_views.VIEW_ARCHITECTURE_FINDINGS_CURRENT,
+        architecture_views.VIEW_ARCHITECTURE_FINDING_RESOURCES_CURRENT,
         "v_evidence_site_rotations",
         "v_evidence",
     }

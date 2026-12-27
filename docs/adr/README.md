@@ -82,8 +82,9 @@ decision supersedes an earlier one rather than editing it.
 | [0074](0074-grade-a-data-flow-by-how-it-is-known.md) | Grade a data flow by how it is known, and compare the recorded with the observed | Accepted; note 2026-12-26 |
 | [0075](0075-publish-how-an-application-is-built.md) | Publish how an application is built, with what is declared beside what was discovered | Accepted |
 | [0076](0076-say-where-an-application-runs-and-what-is-exposed.md) | Say where an application runs and what is exposed, and never call unread closed | Accepted |
-| [0077](0077-say-what-a-failure-reaches-and-what-the-data-answers.md) | Say what a failure reaches and what the data answers, and never call a guess a finding | Accepted |
-| [0078](0078-give-a-reviewer-one-pack-for-an-application.md) | Give a reviewer one pack for an application, and add nothing to what the views say | Accepted |
+| [0077](0077-say-what-a-failure-reaches-and-what-the-data-answers.md) | Say what a failure reaches and what the data answers, and never call a guess a finding | Accepted; notes 2026-12-26 (0079), 2026-12-27 |
+| [0078](0078-give-a-reviewer-one-pack-for-an-application.md) | Give a reviewer one pack for an application, and add nothing to what the views say | Accepted; notes 2026-12-26 (0079), 2026-12-27 |
+| [0079](0079-tie-policy-and-drift-findings-to-an-application.md) | Tie policy and drift findings to an application by identifiers, and say when an engine was not read | Accepted |
 
 New records copy the structure of 0001 and take the next number. A correction
 that does not change a decision is added as a dated note at the end of the

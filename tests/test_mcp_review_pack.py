@@ -38,6 +38,11 @@ KEPT = frozenset(
         "impact_status",
         "version_comparison",
         "basis",
+        # The words of the two engines' rows (ADR 0079).
+        "evaluation_status",
+        "finding_status",
+        "finding_engine",
+        "finding_tie",
         "enterprise_entity_id",
         # The IDs later sections are found by, and the fixed conditions.
         "element_enterprise_entity_id",
@@ -230,7 +235,7 @@ class TestSourceTextIsData(McpCase):
 
     async def test_no_question_repeats_it_and_none_is_lost_to_it(self) -> None:
         pack = await self.pack()
-        self.assertEqual(len(pack["questions"]), 7)
+        self.assertEqual(len(pack["questions"]), 10)
         asks = {rule.ask.split("{subject}")[0].split("{count}")[0] for rule in RULES.questions}
         for question in pack["questions"]:
             self.assertNotIn("SYSTEM", question["question"])

@@ -132,6 +132,36 @@ def accepted(
     }
 
 
+class Appended(Collection[Any]):
+    """Two collections of records read as one, the first before the second,
+    with neither copied: the first may be a file of a whole estate."""
+
+    def __init__(self, first: Collection[Any], second: Collection[Any]) -> None:
+        self._first, self._second = first, second
+
+    def __len__(self) -> int:
+        return len(self._first) + len(self._second)
+
+    def __iter__(self) -> Iterator[Any]:
+        yield from self._first
+        yield from self._second
+
+    def __contains__(self, item: object) -> bool:
+        return item in self._first or item in self._second
+
+
+def with_findings(
+    batches: Mapping[str, Collection[Any]], findings: Mapping[str, Collection[Any]]
+) -> Dict[str, Collection[Any]]:
+    """``batches`` with each source's ``findings`` after its own records
+    (ADR 0079). The findings of a source that stages no batch are left out:
+    they are records of that batch and of no other."""
+    return {
+        source: Appended(rows, findings[source]) if findings.get(source) else rows
+        for source, rows in batches.items()
+    }
+
+
 def staged_records(
     extracted: Mapping[str, Collection[Any]],
     canonical: Mapping[str, Collection[Any]],

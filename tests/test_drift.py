@@ -182,10 +182,32 @@ class TestDriftDetection(DriftTestCase):
             [
                 {
                     "elementId": "bucket",
+                    "provider": "aws",
+                    "resourceId": "logs-bucket",
                     "reason": "no aws inventory was supplied",
                 }
             ],
         )
+
+    def test_each_binding_that_was_compared_is_stated_whatever_was_found_of_it(self):
+        report = self.drift(
+            manifest(
+                ("db", {"provider": "azure", "resourceId": ARM_DB.upper()}),
+                ("gone", {"provider": "azure", "resourceId": f"{ARM_DB}-gone"}),
+                ("bucket", {"provider": "aws", "resourceId": "logs-bucket"}),
+            ),
+            {"azure": [GROUPING_NODE, azure_node(ARM_DB)]},
+        )
+        # As the design writes each, and none of a provider without inventory.
+        self.assertEqual(
+            report.to_dict()["bindingsCompared"],
+            [
+                {"elementId": "db", "provider": "azure", "resourceId": ARM_DB.upper()},
+                {"elementId": "gone", "provider": "azure", "resourceId": f"{ARM_DB}-gone"},
+            ],
+        )
+        self.assertEqual([p["elementId"] for p in report.phantom], ["gone"])
+        self.assertEqual(self.drift(manifest(), {}).to_dict()["bindingsCompared"], [])
 
     def test_unclaimed_resources_can_be_left_unlisted(self):
         parsed = self.connector.parse_manifest(

@@ -53,7 +53,9 @@
     {"area": "data flows", "kind": "records", "sources": ["ArchitectureAsCode", "ServiceNow", "Collibra", "Databricks"]},
     {"area": "ownership", "kind": "records", "sources": ["ServiceNow", "ArchitectureAsCode"]},
     {"area": "recovery targets", "kind": "records", "sources": ["ArchitectureAsCode"]},
-    {"area": "cost", "kind": "finops", "sources": []}
+    {"area": "cost", "kind": "finops", "sources": []},
+    {"area": "policy findings", "kind": "records", "sources": ["ArchitectureAsCode"]},
+    {"area": "drift findings", "kind": "records", "sources": ["ArchitectureAsCode"]}
   ],
   "taggedSources": ["Azure", "AWS", "GCP", "OCI", "VMware", "Kubernetes"],
   "crossSourceLinks": [

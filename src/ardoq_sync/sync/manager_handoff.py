@@ -20,9 +20,11 @@ from typing import (
 )
 
 from ardoq_sync.architecture.scorecard_fields import SOURCE_NAME as SCORECARD_SOURCE
+from ardoq_sync.architecture_findings import SOURCE as FINDINGS_SOURCE
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.architecture_scorecard import ScorecardRows, read_model_rows
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.contract import DeclaresArchitecture
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.intel.enricher import ThreatIntelEnricher
 from ardoq_sync.models import ResourceNode
@@ -41,6 +43,7 @@ from ardoq_sync.sync.canonical_handoff import (
     release,
     spilled,
     staged_records,
+    with_findings,
 )
 from ardoq_sync.sync.catalog_contract import CatalogLifecycle
 from ardoq_sync.sync.entrio_enrichment import EntrioEnrichment
@@ -61,6 +64,7 @@ from ardoq_sync.sync.runtime_resources import (
     RuntimeLink,
     RuntimeResourceIndex,
 )
+from ardoq_sync.sync.staged_findings import FindingsStager
 from ardoq_sync.sync.threat_engine import ThreatEngine, ThreatMatch
 from ardoq_sync.sync.unity_catalog import (
     UnityCatalogPublisher,
@@ -219,6 +223,9 @@ class SyncRunState:
         self.treeless_sources: Set[str] = set()
         # Each tree source's threat-intelligence exposures, as exposures_clean rows.
         self.canonical_exposures: Dict[str, List[Dict[str, Optional[str]]]] = {}
+        # The policy and drift findings read back from their signed evidence, as
+        # records staged after the architecture source's own (ADR 0079).
+        self.canonical_findings: Dict[str, List[Any]] = {}
 
     @property
     def settings(self) -> EngineSettings:
@@ -396,7 +403,9 @@ class SyncHandoffPublisher:
             extracted = dict(self._state.extracted_records)
             canonical = dict(self._state.canonical_records)
             treeless = set(self._state.treeless_sources)
-        return self._accepted(staged_records(extracted, canonical, treeless, self._builds_tree))
+            findings = dict(self._state.canonical_findings)
+        batches = self._accepted(staged_records(extracted, canonical, treeless, self._builds_tree))
+        return with_findings(batches, findings)
 
     def _canonical_finops(self) -> Dict[str, Collection[Any]]:
         """The TBM cost rows each accepted source's connector read this run (ADR 0023)."""
@@ -483,12 +492,13 @@ class SyncHandoffPublisher:
             self._state.decided_flags,
         )
 
-    def _sign(self, category: str, source: str, content: Dict[str, Any], what: str) -> None:
-        """Writes ``content`` as signed evidence; a failure never fails the run.
-        Where nothing is published the evidence says so (ADR 0072)."""
+    def _sign(self, category: str, source: str, content: Dict[str, Any], what: str) -> object:
+        """Writes ``content`` as signed evidence and returns where; a failure
+        never fails the run, and returns nothing. Where nothing is published
+        the evidence says so (ADR 0072)."""
         try:
             # Audited by the store as evidence.written.
-            self._state.store.write_evidence(
+            return self._state.store.write_evidence(
                 category,
                 source,
                 self._state.said_of_ardoq(content),
@@ -498,11 +508,33 @@ class SyncHandoffPublisher:
             self._state.log.error(
                 "[%s] Could not record %s evidence: %s", source, what, sanitize_for_log(e)
             )
+            return None
 
     def record_policy_evidence(self, connector: SourceConnector) -> None:
-        """Signs an architecture source's policy results."""
+        """Signs an architecture source's policy results, and keeps them and
+        the newest drift comparison's for the canonical model (ADR 0079)."""
         content = policy_evidence(connector, self._state.run_id)
+        written: object = None
         if content is not None:
-            self._sign(
+            written = self._sign(
                 ARCHITECTURE_POLICY_EVIDENCE_CATEGORY, connector.source_name, content, "policy"
             )
+        if connector.source_name == FINDINGS_SOURCE and self._state.canonical is not None:
+            self._keep_findings(connector, content is not None, written)
+
+    def _keep_findings(self, connector: SourceConnector, evaluated: bool, written: object) -> None:
+        """Keeps the findings of the two engines' signed evidence as records of
+        the connector's batch, the comparison's held against the bindings the
+        connector has just read. A failure never fails the run: the stager
+        gives, of the engine it failed for, the record that says so."""
+        stager = FindingsStager(
+            self._state.store,
+            self._state.settings.hmac_salt_key,
+            self._state.log,
+            self._state.audit,
+        )
+        links = connector.last_runtime_links if isinstance(connector, DeclaresArchitecture) else ()
+        bound = {node.id: (binding.provider, binding.resource_id) for node, binding in links}
+        records = stager.records(evaluated, written, self._state.run_id, bound)
+        with self._state.results_lock:
+            self._state.canonical_findings[connector.source_name] = records

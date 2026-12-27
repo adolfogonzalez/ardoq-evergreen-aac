@@ -8,10 +8,10 @@ resources an application runs on."""
 import asyncio
 import json
 import math
-import time
 import unittest
 from importlib import resources
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from unittest.mock import patch
 
 from test_review_pack import (
     OTHER_APPLICATION,
@@ -197,8 +197,8 @@ class TestStatementsOfManyIds(unittest.TestCase):
                 "threat_exposures": 5,
             },
         )
-        self.assertEqual(most_statements(RULES, True), 63)
-        self.assertEqual(most_statements(RULES, False), 39)
+        self.assertEqual(most_statements(RULES, True), 68)
+        self.assertEqual(most_statements(RULES, False), 43)
         self.assertEqual(
             most_statements(RULES, True) - most_statements(RULES, False),
             sum(most_statements_of(s, RULES) for s in RULES.sections if s.restricted),
@@ -487,22 +487,50 @@ class TestTheSecondsOfAPack(PackCase):
         self.assertEqual(checked_seconds(300), 300)
 
     async def test_the_seconds_given_are_the_bound(self) -> None:
-        class Slow:
-            def __init__(self, section: str) -> None:
+        # No clock is waited on: the bound is the value the pack hands the
+        # event loop, and the first read that never answers brings its end.
+        given: List[Optional[float]] = []
+        deadlines: List[asyncio.Timeout] = []
+        started: List[str] = []
+        cancelled: List[str] = []
+
+        def kept(seconds: Optional[float]) -> asyncio.Timeout:
+            given.append(seconds)
+            deadlines.append(asyncio.Timeout(None))
+            return deadlines[-1]
+
+        class Reads:
+            def __init__(self, section: str, answers: bool) -> None:
                 self.section = section
+                self.answers = answers
 
             async def fetch(self, query: Query) -> List[Dict[str, Any]]:
                 if self.section == "review_coverage":
                     return [coverage(SEEDED_APPLICATION, SEEDED_KEY, "cost", "Answered")]
-                await asyncio.sleep(0.4)
+                if self.answers:
+                    return []
+                started.append(self.section)
+                deadlines[-1].reschedule(asyncio.get_running_loop().time())
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    cancelled.append(self.section)
+                    raise
                 return []
 
-        started = time.monotonic()
-        with self.assertRaises(ReviewPackTimedOut):
-            await build_pack(lambda section: Slow(section), SEEDED_KEY, False, seconds=0.02)
-        self.assertLess(time.monotonic() - started, 0.4)
-        # Given the time, the same reads give a pack.
-        pack = await build_pack(lambda section: Slow(section), SEEDED_KEY, False, seconds=30)
+        with patch.object(asyncio, "timeout", kept):
+            with self.assertRaises(ReviewPackTimedOut):
+                await build_pack(
+                    lambda section: Reads(section, False), SEEDED_KEY, False, seconds=0.02
+                )
+            self.assertEqual(given, [0.02])
+            self.assertTrue(started)
+            self.assertEqual(sorted(cancelled), sorted(started))
+            # Reads that answer give a pack, whatever the bound.
+            pack = await build_pack(
+                lambda section: Reads(section, True), SEEDED_KEY, False, seconds=30
+            )
+        self.assertEqual(given, [0.02, 30])
         self.assertEqual(pack["applications"], [SEEDED_APPLICATION])
 
 

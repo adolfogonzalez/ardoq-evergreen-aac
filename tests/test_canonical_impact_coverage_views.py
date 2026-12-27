@@ -53,9 +53,11 @@ from ardoq_sync.impact_coverage.rules import (
     AREA_COMPOSITION,
     AREA_COST,
     AREA_DATA_FLOWS,
+    AREA_DRIFT,
     AREA_EXPOSURE,
     AREA_INFRASTRUCTURE,
     AREA_OWNERSHIP,
+    AREA_POLICY,
     AREA_RECOVERY,
     AREA_TECHNOLOGY,
     BASIS_DECLARED,
@@ -1055,6 +1057,8 @@ SWITCHED_OFF: Mapping[str, Tuple[str, ...]] = {
     AREA_OWNERSHIP: ("ServiceNow",),
     AREA_RECOVERY: ("ArchitectureAsCode",),
     AREA_COST: (),
+    AREA_POLICY: ("ArchitectureAsCode",),
+    AREA_DRIFT: ("ArchitectureAsCode",),
 }
 
 

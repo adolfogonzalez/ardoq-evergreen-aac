@@ -1344,6 +1344,26 @@ coverage first: it says which of the other answers the data can give.
 | What runs with no application named? | `vw_unattributed_resources_current` | Running resources whose entity carries no application key, or a key no application holds (`Key of no known application`). `Linked without a key` has an application by another route |
 | How old is the data? | `vw_review_sources_current` | Each source the rules name, with whether the newest run read it and the age of its last reading in days of UTC. One that never gave a batch says `Not read` with no reading |
 | Which links of the sync are in the data? | `vw_cross_source_links_current` | Eleven kinds of link, `Carried`, `Partly carried` or `Not carried`, with the view that holds each and the gap |
+| Which policy violations and drift findings does it have? | `vw_architecture_findings_current` | Filter on `application_key`. `finding_status` is `Open`, `Waived` (with `waived_until`), `Not observable` or `Not compared`; the last two are no finding of a difference. `severity` is the word of the source, or `Not reported`. `finding_tie` says `Untied` with `untied_reason` for a finding no identifier ties to an application: it belongs to none and is never dropped. A `Not compared` finding names an element whose binding the comparison did not look at, one bound since it was made among them. The detail says what differs and not the two values. `evidence_id` and `evidence_sha256` point to the signed envelope (ADR 0079) |
+| Was the policy engine or the drift comparison run at all? | `vw_architecture_evaluations_current` | Two rows, always. `Not read` with `evaluation_reason` means nothing can be said of any application for that engine: it is never a clean result. `findings_in_evidence` above `findings_listed` means the list was cut. `evaluation_scope` names the rules that were not applied and says how many bindings of the design were compared; `rules_applied` of zero is a policy that asked nothing |
+| Which running resource does a finding name? | `vw_architecture_finding_resources_current` | The resource as the evidence names it and, where a cloud record carries its ID, that entity, with `declared_value` and `observed_value` where a value differs. A resource no design declares has `finding_kind` `shadow` |
+
+The policy and drift findings have no flag and no setting (ADR 0079): a run
+with the canonical data model on stages what its policy evaluation signed and
+the newest drift comparison in its store, where that is no older than seven
+days before the run. When `vw_architecture_evaluations_current` says
+`Not read`, read `evaluation_reason`: no policy was evaluated in the run, no
+comparison has been written, the newest is too old, is dated in the future or
+does not state which bindings it compared, the evidence could not be verified,
+or the run did not read the designs. A comparison made before the platform
+stated the bindings is made again with the drift command. The run's audit
+event `canonical.findings.failure` marks an engine whose staging failed, and
+`canonical.findings.unverified` evidence that did not verify; the run itself
+goes on. A finding that is `Untied` is fixed at its source: give the element a
+record the design declares, bind it to the resource by the provider's ID, or
+tie the element to its application. One whose binding changed since the
+comparison, and an element that is `Not compared`, are settled by the next
+comparison.
 
 The direction a failure travels along each relationship type is one entry
 of `src/ardoq_sync/impact_coverage/rules.json`: change it there. A type an
@@ -1380,9 +1400,18 @@ the MCP tool `get_application_review_pack`, with the number of the
 application's ServiceNow business application as the key. Read it in this
 order:
 
-1. `summary`: the eight areas of `review_coverage` say which of the parts
+1. `summary`: the ten areas of `review_coverage` say which of the parts
    below the data answers. An area that is `Not read` or `Not reported` is
-   a gap in the data and never a finding of none.
+   a gap in the data and never a finding of none. The areas `policy findings`
+   and `drift findings` (ADR 0079) say `Not read` when the policy engine or
+   the drift comparison was not evaluated in the newest run, and
+   `None found` only when it was, over a design that declares the application.
+   A policy with no rule applied is `Not reported`. So is drift where the
+   design binds nothing of its own, where a node is bound to no resource and
+   where a container or component is deployed nowhere; what another design
+   binds does not count. A binding the comparison did not look at is
+   `Not read`. A change to a bound element since the comparison is not seen
+   until the next one.
 2. `composition`, `infrastructure`, `data_flows`, `impact` and `findings`:
    each section is the rows of one view, with the view's own columns. The
    section names the columns that say a row's basis, its source and the

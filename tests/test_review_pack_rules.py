@@ -8,11 +8,14 @@ import unittest
 from importlib import resources
 from typing import Any, Callable, Dict, List, Sequence, Tuple
 
+from ardoq_sync import architecture_findings
 from ardoq_sync.api.service.review_pack import INTEL_ATTRIBUTES
 from ardoq_sync.application_build.rules import BASIS_DECLARED
 from ardoq_sync.canonical import (
     application_build_sql,
     application_build_views,
+    architecture_findings_sql,
+    architecture_findings_views,
     data_flow_views,
     design_consistency_views,
     dq_exceptions,
@@ -66,6 +69,7 @@ EXPOSURE_ONLY_VIEWS = frozenset(
         *data_flow_views.DATA_FLOW_DETAIL_VIEWS,
         *application_build_views.APPLICATION_BUILD_DETAIL_VIEWS,
         *hosting_exposure_views.HOSTING_EXPOSURE_DETAIL_VIEWS,
+        *architecture_findings_views.ARCHITECTURE_FINDINGS_DETAIL_VIEWS,
         SECURITY_FINDINGS_VIEW,
         EXPOSURES_VIEW,
     }
@@ -86,6 +90,7 @@ def declared_columns() -> Dict[str, Tuple[str, ...]]:
         hosting_exposure_views,
         application_build_views,
         data_flow_views,
+        architecture_findings_views,
     ):
         for view, columns in module.VIEW_COLUMNS.items():
             declared[view] = _names(columns)
@@ -233,7 +238,15 @@ class TestShippedRules(unittest.TestCase):
         self.assertEqual(
             {section.section for section in self.rules.sections if section.match == MATCH_ALL},
             # The risks are read of the whole estate first, and their ties after.
-            {"sources", "design_comparison", "risks_of_estate"},
+            # The evaluations of the two engines are of the whole estate, and
+            # so is a finding that is tied to no application.
+            {
+                "sources",
+                "design_comparison",
+                "risks_of_estate",
+                "architecture_evaluations",
+                "untied_findings",
+            },
         )
 
     def test_every_section_says_when_its_rows_were_read_or_is_dated_by_another(self) -> None:
@@ -435,6 +448,73 @@ class TestQuestionWords(unittest.TestCase):
                     self.assertEqual(rule.subject, "review_area")
                     self.assertEqual(rule.subjects, tuple(REVIEW_AREAS))
 
+    def test_the_words_of_the_policy_and_drift_findings_are_the_views(self) -> None:
+        # Every status a finding can have is asked of, each engine by its own.
+        self.assertEqual(
+            self.words("policy_findings", "finding_status"),
+            [architecture_findings.OPEN, architecture_findings.WAIVED],
+        )
+        self.assertEqual(
+            self.words("drift_findings", "finding_status"),
+            [
+                architecture_findings.OPEN,
+                architecture_findings.NOT_COMPARED,
+                architecture_findings.NOT_OBSERVABLE,
+            ],
+        )
+        asked = {*self.words("policy_findings", "finding_status")}
+        asked |= {*self.words("drift_findings", "finding_status")}
+        self.assertEqual(asked, set(architecture_findings.FINDING_STATUSES))
+        self.assertEqual(
+            self.words("architecture_evaluations", "evaluation_status"),
+            [architecture_findings_sql.NOT_READ],
+        )
+        self.assertIn(
+            architecture_findings_sql.NOT_READ, architecture_findings_sql.EVALUATION_WORDS
+        )
+        self.assertEqual(
+            self.words("untied_findings", "finding_tie"), [architecture_findings_sql.UNTIED]
+        )
+        self.assertIn(architecture_findings_sql.UNTIED, architecture_findings_sql.TIES)
+
+    def test_a_section_of_findings_reads_one_engine_or_the_untied_of_both(self) -> None:
+        split = {
+            name: (found.where.column, found.where.op, found.where.values)
+            for name in ("policy_findings", "drift_findings", "untied_findings")
+            if (found := self.rules.section(name)).where is not None
+        }
+        self.assertEqual(
+            split,
+            {
+                "policy_findings": (
+                    "finding_engine",
+                    pack_rules.WHERE_IN,
+                    (architecture_findings.ENGINE_POLICY,),
+                ),
+                "drift_findings": (
+                    "finding_engine",
+                    pack_rules.WHERE_IN,
+                    (architecture_findings.ENGINE_DRIFT,),
+                ),
+                "untied_findings": (
+                    "finding_tie",
+                    pack_rules.WHERE_IN,
+                    (architecture_findings_sql.UNTIED,),
+                ),
+            },
+        )
+        # The two that are of one application are found by its own entity IDs,
+        # in the column the view ties a finding by; no section finds one by a name.
+        for name in ("policy_findings", "drift_findings", "finding_resources"):
+            found = self.rules.section(name)
+            self.assertEqual(
+                (found.match, found.match_column), (MATCH_ENTITY, APPLICATION_ID_COLUMN), name
+            )
+        self.assertEqual(
+            set(architecture_findings.ENGINES),
+            {architecture_findings.ENGINE_POLICY, architecture_findings.ENGINE_DRIFT},
+        )
+
     def test_the_impact_words_are_the_views(self) -> None:
         self.assertEqual(
             self.words("impact_summary", "impact_status"), [impact_coverage_sql.NOT_READ]
@@ -499,6 +579,12 @@ class TestQuestionWords(unittest.TestCase):
                 ("repositories", application_build_sql.NOT_DECLARED),
                 ("security_findings", security_catalog.PARTLY_REPORTED),
                 ("security_findings", security_catalog.NOT_ENABLED),
+                ("policy_findings", architecture_findings.OPEN),
+                ("policy_findings", architecture_findings.WAIVED),
+                ("drift_findings", architecture_findings.OPEN),
+                ("drift_findings", architecture_findings.NOT_COMPARED),
+                ("drift_findings", architecture_findings.NOT_OBSERVABLE),
+                ("untied_findings", architecture_findings_sql.UNTIED),
             },
         )
         # Every word the findings view writes that is no full count is asked

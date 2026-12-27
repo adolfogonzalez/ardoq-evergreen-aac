@@ -865,7 +865,10 @@ inventory the sync already wrote to Bronze (`aws_tree_raw.json`,
 Which provider fields resiliency is read from, and how findings are graded, is
 in [Live resiliency audits](#live-resiliency-audits).
 
-A provider with no inventory file is listed as not evaluated. Open ports are not
+A provider with no inventory file is listed as not evaluated, with each binding
+it leaves out. The report also states every binding it did compare
+(`bindingsCompared`), whatever was found of it, so that a reader can tell an
+element that agrees from one the comparison never saw. Open ports are not
 checked, because no connector collects network rules. Each run audits a
 `drift.report` event with the counts, which reaches Cribl when forwarding is on.
 

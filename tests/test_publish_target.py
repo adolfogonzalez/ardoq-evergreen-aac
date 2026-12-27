@@ -45,6 +45,7 @@ import offline_review
 from _api_support import ADMIN, OPERATE, READ, ApiTestCase, auth
 from _review_run import NOT_PUBLISHED_NOTICE, STAND_IN_NOTICE, ReviewRun, run_review
 from _testsupport import FakeFlags
+from test_architecture_findings_run import with_a_comparison
 
 from ardoq_sync import main as cli
 from ardoq_sync import publish_target
@@ -55,6 +56,7 @@ from ardoq_sync.canonical import impact_coverage_views as impact_views
 from ardoq_sync.canonical.application_build_views import (
     VIEW_APPLICATION_INSTALLED_SOFTWARE_CURRENT,
 )
+from ardoq_sync.canonical.architecture_findings_views import ARCHITECTURE_FINDINGS_VIEWS
 from ardoq_sync.canonical.gold_reconciliation import VIEW_ENTITY_CURRENT
 from ardoq_sync.config import Config
 from ardoq_sync.engine_settings import EngineSettings
@@ -78,6 +80,7 @@ from ardoq_sync.publish_target import (
     require_publishing,
     unpublished_workspace,
 )
+from ardoq_sync.read_surface import DRIFT_CATEGORY
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.sync.manager import SyncManager
 from ardoq_sync.sync.run_records import run_problem
@@ -102,6 +105,18 @@ READ_AT_COLUMNS = frozenset({"last_read_at", "oldest_read_at"})
 # the two runs because that is what it is for, and is held to its two words in
 # a test of its own rather than passed over.
 PUBLISHING_COLUMN = "ardoq_publishing"
+# The envelope a run signs is that run's own: its ID is the time it was
+# written, its digest covers the run's ID, and the engine evaluated when the run
+# did. The views of ADR 0079 name it in these columns, which are left out for
+# those views alone and held to their forms in a test of their own.
+ENVELOPE_COLUMNS = frozenset({"evaluated_at", "evidence_id", "evidence_sha256"})
+ENVELOPE_FORMS = {
+    "evaluated_at": re.compile(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?\+00:00"
+    ),
+    "evidence_id": re.compile(r"[0-9]{8}T[0-9]{12}Z_[0-9a-f]{12}"),
+    "evidence_sha256": re.compile(r"[0-9a-f]{64}"),
+}
 # A time as a view gives it: a day, a time of day and its fraction.
 READ_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?")
 # A batch is named by the time of its run and eight digits of its own.
@@ -222,14 +237,16 @@ def unpublished(before: Optional[Hook] = None) -> Tuple[ReviewRun, Kept]:
 
 @functools.cache
 def the_unpublished_run() -> Tuple[ReviewRun, Kept]:
-    return unpublished()
+    """Both runs compared find a drift comparison in the store, so that the
+    views of findings hold rows to compare."""
+    return unpublished(with_a_comparison)
 
 
 @functools.cache
 def the_ardoq_run() -> Tuple[ReviewRun, Kept]:
     kept = Kept()
     with audit_events(kept.audited):
-        run = run_review(before_run=kept.watching())
+        run = run_review(before_run=kept.watching(with_a_comparison))
     return run, kept
 
 
@@ -237,6 +254,11 @@ def reached(run: ReviewRun) -> List[str]:
     """The sources whose records reached the curated entities."""
     rows = run.gold(VIEW_ENTITY_CURRENT)
     return sorted({source for row in rows for source in row["contributing_sources"]})
+
+
+def names_the_envelope(view: str, column: str) -> bool:
+    """Whether a column of a view names the envelope a run signed."""
+    return view in ARCHITECTURE_FINDINGS_VIEWS and column in ENVELOPE_COLUMNS
 
 
 def apart_from_the_run(run: ReviewRun) -> Dict[str, List[str]]:
@@ -248,7 +270,9 @@ def apart_from_the_run(run: ReviewRun) -> Dict[str, List[str]]:
                 {
                     column: value
                     for column, value in row.items()
-                    if not names_the_run(column) and column != PUBLISHING_COLUMN
+                    if not names_the_run(column)
+                    and not names_the_envelope(view, column)
+                    and column != PUBLISHING_COLUMN
                 },
                 sort_keys=True,
                 default=str,
@@ -431,6 +455,9 @@ class NothingReachesArdoqTest(unittest.TestCase):
         for view in ours:
             with self.subTest(view=view):
                 self.assertEqual(ours[view], theirs[view])
+        # Two views that are empty agree whatever they would say of a finding.
+        for view in ARCHITECTURE_FINDINGS_VIEWS:
+            self.assertTrue(ours[view], view)
 
     def test_a_column_left_out_as_a_batch_holds_the_identifier_of_one_and_nothing_else(
         self,
@@ -466,6 +493,23 @@ class NothingReachesArdoqTest(unittest.TestCase):
                         with self.subTest(view=view, column=column):
                             self.assertIsNotNone(READ_AT.fullmatch(str(row[column])), row[column])
         self.assertGreater(held, 10)
+
+    def test_a_column_left_out_as_an_envelope_s_holds_its_form_and_nothing_else(self) -> None:
+        run, _ = the_unpublished_run()
+        published, _ = the_ardoq_run()
+        held = 0
+        for each in (run, published):
+            for view in ARCHITECTURE_FINDINGS_VIEWS:
+                for row in each.gold(view):
+                    for column in ENVELOPE_COLUMNS & set(row):
+                        if row[column] is None:
+                            continue
+                        held += 1
+                        with self.subTest(view=view, column=column):
+                            form = ENVELOPE_FORMS[column]
+                            self.assertIsNotNone(form.fullmatch(str(row[column])), row[column])
+        # Of each run the two evaluations and every finding, in three columns.
+        self.assertGreaterEqual(held, 2 * 3 * (2 + 5))
 
     def test_the_one_column_that_differs_says_where_each_run_publishes(self) -> None:
         said: Dict[str, List[str]] = {}
@@ -538,11 +582,14 @@ class NothingReachesArdoqTest(unittest.TestCase):
 
     def test_the_evidence_the_run_signs_says_ardoq_was_not_updated(self) -> None:
         _, kept = the_unpublished_run()
+        # The comparison is signed before the run, as the drift command does.
+        signed = [held for held in kept.evidence if held[0] != DRIFT_CATEGORY]
+        self.assertEqual(len(signed), len(kept.evidence) - 1)
         self.assertEqual(
-            sorted(category for category, _, _ in kept.evidence),
+            sorted(category for category, _, _ in signed),
             ["architecture_policy", "data_quality"],
         )
-        for category, _, content in kept.evidence:
+        for category, _, content in signed:
             with self.subTest(category=category):
                 self.assertEqual(content["publishTarget"], TARGET_NONE)
                 self.assertEqual(content["ardoq"], NOT_UPDATED)

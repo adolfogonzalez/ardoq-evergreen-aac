@@ -1281,7 +1281,12 @@ needs them (ADR 0035).
 `ARDOQ_API_CANONICAL_GOLD_SCHEMA` (`<catalog>.<schema>`, optional) names the canonical
 Gold schema `GET /api/v1/data-quality-exceptions` reads; Terraform sets it when the
 canonical job is provisioned, and without it the collection is empty (ADR 0023).
-The review pack of an application reads twenty-five views of the same schema
+The policy and drift findings of ADR 0079 have no setting and no flag: a run
+with the canonical data model on stages them, and the bounds (500 findings of
+a kind, a drift comparison no older than seven days before the run and dated no
+more than five minutes after its clock) are
+constants of `src/ardoq_sync/architecture_findings.py`.
+The review pack of an application reads twenty-eight views of the same schema
 (ADR 0078) and answers 404 `review-pack-not-configured` without it. Its
 sections, bounds and questions are no settings: they are
 `src/ardoq_sync/review_pack/rules.json`, which ships with the package, and it

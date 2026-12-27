@@ -44,6 +44,7 @@ from typing import (
 )
 
 import _build_records as build_records
+import _findings_records as findings_records
 import _flow_records as flow_records
 import _hosting_records as hosting_records
 import test_canonical_ai_governance as ai_fixtures
@@ -514,6 +515,8 @@ def estate(step: int) -> Dict[str, List[object]]:
             # What three applications run on, with what the exposure assessment
             # stamped on each, a managed cluster and its nodes (ADR 0076).
             *hosting_records.azure_estate(),
+            # What two applications a design alone declares run on (ADR 0079).
+            *findings_records.published_resources(),
         ],
         "GCP": [
             *other_cloud(
@@ -546,6 +549,9 @@ def estate(step: int) -> Dict[str, List[object]]:
             *build_records.architecture(),
             *build_records.lab()["ArchitectureAsCode"],
             *with_objectives(hosting_records.design("Payments")),
+            # One more part of that application, and what the policy engine
+            # and the drift comparison found of it and of what runs (ADR 0079).
+            *findings_records.published(),
         ],
         "Collibra": ai["Collibra"],
         # Three machines Azure Migrate discovered, with what is installed on

@@ -820,6 +820,12 @@ VMware binding names the vCenter identifier (`vm-101`, `host-10`, `domain-c8`).
 
      Runbook 16, part C, covers investigating both.
    - **notEvaluated**: no inventory for that provider; enable its connector.
+     Each entry names the binding that was not compared.
+   - **bindingsCompared**: every binding the comparison looked at, whatever it
+     found. The sync holds it against the design it reads (ADR 0079): an element
+     bound since says `Not compared` in the curated data until the next
+     comparison, and a comparison made before this list was written is not
+     staged at all.
 3. Schedule it after each regional sync and alert in Cribl when
    `drift.report` phantom or shadow counts grow, or `resiliency_high` is above
    zero (EA-205).

@@ -263,6 +263,9 @@ class DatabricksStore:
     def list_evidence(self, since: Optional[datetime] = None) -> List[str]:
         return self._kept.list_evidence(since)
 
+    def latest_evidence(self, category: str) -> Optional[str]:
+        return self._kept.latest_evidence(category)
+
     def read_evidence(self, path: str) -> str:
         return self._kept.read_evidence(path)
 

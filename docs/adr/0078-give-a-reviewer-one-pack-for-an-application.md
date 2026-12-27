@@ -514,3 +514,31 @@ with its own groups and grants, which is a change of its own.
   a gap is a rule a reviewer must be able to read in one place.
 - **Ask a question of `None found`.** Set aside: it would treat an answer as a
   gap, and bury the gaps that are real.
+
+## Note, 2026-12-26: policy and drift findings are in the pack (ADR 0079)
+
+This record listed the findings of the policy engine and of the drift
+comparison among what the pack does not hold, because nothing tied them to an
+application. ADR 0079 stages them and ties them by identifiers, so that entry
+of `not_in_pack` is replaced by one that says what is still outside: the signed
+evidence itself, which the pack points to and does not copy. The pack has 39
+sections (37 shown, two read for their IDs alone) over 28 views, 11 of them
+restricted, and 26 question rules; a pack is built with at most 68 statements,
+43 for a caller without `intel.read`. The decisions of this record are
+unchanged.
+
+## Note, 2026-12-27: the views under the pack ran on a SQL warehouse, the pack did not
+
+`tests/test_sql_on_both_backends.py` ran whole on a Databricks SQL warehouse
+on 2026-12-27 (UTC), at commit `55690baf`: 179 passed with 304,221 subtests
+in 2 hours 35 minutes 3 seconds, on DuckDB and on the warehouse alike. Only
+documents and one test file changed after that commit. The run verifies the
+SQL of the views the pack read then, the changed row of
+`vw_cross_source_links_current` among them.
+
+It sent none of the statements the pack makes itself. Still not verified on a
+warehouse: a statement that binds a hundred IDs to a column; that the rows of
+several statements, put together in the order Python gives text, are in the
+order of the warehouse's collation; `to_json` of a map in a row of the pack;
+how long a pack takes; and that a read that is cancelled stops its statement.
+No decision of this record changes.

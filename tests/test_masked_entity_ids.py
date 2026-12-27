@@ -200,6 +200,16 @@ ENTITY_ID_COLUMNS: Mapping[str, Tuple[str, ...]] = {
     ),
     "vw_unattributed_resources_current": ("resource_enterprise_entity_id",),
     "vw_application_review_coverage_current": ("application_enterprise_entity_id",),
+    # The policy and drift findings (ADR 0079): the application a finding is
+    # tied to, what it is on, and the running resource it names.
+    "vw_architecture_findings_current": (
+        "application_enterprise_entity_id",
+        "subject_enterprise_entity_id",
+    ),
+    "vw_architecture_finding_resources_current": (
+        "application_enterprise_entity_id",
+        "resource_enterprise_entity_id",
+    ),
 }
 # Names the classification holds for an entity ID that no published view has
 # as a column today: a table's column, and the name the MCP tools answer by.

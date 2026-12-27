@@ -848,6 +848,7 @@ class SyncManager:
             release(records)
         self.state.lifecycle.discard_staged_catalogs()
         self.state.canonical_exposures = {}
+        self.state.canonical_findings = {}
         self._release_trees()
         release_finops(self.state.connectors)
         for connector in self.state.connectors:

@@ -28,6 +28,10 @@ element named by a critical-impact risk, or a pattern role whose profile is tier
 
 Providers without inventory are listed as not evaluated rather than reported as
 phantoms. Open ports are not checked: no connector collects network rules.
+
+The report also states each binding it compared, whatever it found of it: a
+report that lists differences alone cannot tell a binding that was compared and
+agrees from one the comparison never saw (ADR 0079).
 """
 
 import argparse
@@ -160,6 +164,9 @@ class DriftReport:
     generated_at: str
     providers_evaluated: List[str]
     not_evaluated: List[Dict[str, str]] = field(default_factory=list[Dict[str, str]])
+    # Each binding that was held against its provider's inventory, as the design
+    # declares it, phantoms among them.
+    bindings_compared: List[Dict[str, str]] = field(default_factory=list[Dict[str, str]])
     phantom: List[Dict[str, Any]] = field(default_factory=list[Dict[str, Any]])
     shadow: List[Dict[str, Any]] = field(default_factory=list[Dict[str, Any]])
     shadow_total: int = 0
@@ -182,6 +189,7 @@ class DriftReport:
             "generatedAt": self.generated_at,
             "providersEvaluated": self.providers_evaluated,
             "notEvaluated": self.not_evaluated,
+            "bindingsCompared": self.bindings_compared,
             "summary": {
                 "phantom": len(self.phantom),
                 "shadow": self.shadow_total,
@@ -471,24 +479,24 @@ def detect_drift(
     for element_id in sorted(parsed.runtime):
         binding = parsed.runtime[element_id]
         resources = discovered.get(binding.provider)
+        stated = {
+            "elementId": element_id,
+            "provider": binding.provider,
+            "resourceId": binding.resource_id,
+        }
         if resources is None:
             report.not_evaluated.append(
                 {
-                    "elementId": element_id,
+                    **stated,
                     "reason": f"no {binding.provider} inventory was supplied",
                 }
             )
             continue
+        report.bindings_compared.append(stated)
         canonical_key = aliases[binding.provider].get(binding.key[1])
         resource = resources.get(canonical_key) if canonical_key is not None else None
         if resource is None or canonical_key is None:
-            report.phantom.append(
-                {
-                    "elementId": element_id,
-                    "provider": binding.provider,
-                    "resourceId": binding.resource_id,
-                }
-            )
+            report.phantom.append(dict(stated))
             continue
         claimed[binding.provider].add(canonical_key)
         report.configuration.extend(_configuration_drift(element_id, binding, resource))

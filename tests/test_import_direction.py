@@ -38,6 +38,7 @@ LAYERS: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
         (
             "utils",
             "application_build",
+            "architecture_findings",
             "aws_iam_attributes",
             "azure_migrate_fields",
             "catalog_identity",
