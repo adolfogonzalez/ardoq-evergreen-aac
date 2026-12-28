@@ -283,9 +283,14 @@ def _exposure_comments(rules: HostingRules) -> Dict[str, str]:
         ),
         "exposure_status": f"{EXPOSED} when the internet reaches the resource; {_absence()}",
         "exposure_reason": (
-            f"Why the row is {EXPOSED}, one of: {reasons}. A load balancer service names "
-            "its reason whatever its status, since whether its address is public is not "
-            "read. Null otherwise."
+            f"Why the row is {EXPOSED}, one of: {reasons}. A cluster names a load balancer "
+            "service for this only when the status of the service states an address the "
+            "internet routes to and the service names no sources of its own: a rule its cloud "
+            f"puts before the address is not judged. It is {NONE_FOUND} when every address is "
+            f"internal and {NOT_REPORTED} when none is stated yet, when only named sources are "
+            "let in or when the status gives a host name, as AWS does, which does not say "
+            "whether it is public; the exposure of the load balancer itself is then a row of "
+            "its cloud. Null otherwise."
         ),
         "evidence_word": (
             f"{STATED} when a setting of the provider says so; {INFERRED} when it is "

@@ -2,7 +2,8 @@
 
 One data file says where the technologies of an application are looked for:
 which C4 levels are its parts, how far below it they are looked for, which
-relationships lead to what runs it, which names are one technology, and which
+relationships lead to what runs it, which names are one technology, which
+libraries are a technology and no client of one, and which
 resource types of a cloud report the engine, runtime or platform they run. The
 Gold views, their comments and the one field a cloud source keeps for them are
 built from it, so a change of the file changes all of them together.
@@ -68,6 +69,7 @@ MAX_VERSION_LENGTH = 50
 
 MAX_RULES_BYTES = 256 * 1024
 MAX_ALIASES = 500
+MAX_LIBRARIES = 500
 MAX_CLOUD_SERVICES = 200
 MAX_FIELDS = 5
 MAX_CONTAINMENT_DEPTH = 5
@@ -79,6 +81,7 @@ _KEYS = frozenset(
         "containmentDepth",
         "applicationLinks",
         "aliases",
+        "libraries",
         "cloudServices",
     }
 )
@@ -90,6 +93,7 @@ _SERVICE_OPTIONAL_KEYS = frozenset({"keep"})
 _WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _-]{0,79}")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._+#/-]{0,79}")
 _KEY = re.compile(r"[a-z0-9][a-z0-9 ._+#/-]{0,79}")
+_LIBRARY = re.compile(r"[a-z][a-z0-9.+-]{0,29}/[a-z0-9@][a-z0-9@._:/-]{0,119}")
 _RESOURCE_TYPE = re.compile(r"[a-z0-9][a-z0-9._/-]{0,119}")
 _FIELD = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}(\.[A-Za-z][A-Za-z0-9_]{0,63}){0,3}")
 _PROPERTY = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
@@ -122,6 +126,7 @@ class BuildRules:
     containment_depth: int
     application_links: Tuple[str, ...]
     aliases: Tuple[Tuple[str, str], ...]
+    libraries: Tuple[Tuple[str, str], ...]
     cloud_services: Tuple[CloudService, ...]
 
     @property
@@ -175,6 +180,23 @@ def _aliases(raw: object) -> Tuple[Tuple[str, str], ...]:
     if chained:
         # An alias of an alias would be read once and compared under the wrong name.
         raise BuildRulesError(f"aliases names {', '.join(chained)} as a name and as an alias.")
+    return tuple(sorted(found))
+
+
+def _libraries(raw: object, aliases: Sequence[Tuple[str, str]]) -> Tuple[Tuple[str, str], ...]:
+    """The libraries that are a technology themselves, each with the name the
+    technology is compared under."""
+    if not is_json_object(raw) or not raw or len(raw) > MAX_LIBRARIES:
+        raise BuildRulesError(f"libraries must be an object of 1 to {MAX_LIBRARIES} names.")
+    renamed = {written for written, _ in aliases}
+    found: List[Tuple[str, str]] = []
+    for library, technology in raw.items():
+        where = f"libraries[{library!r}]"
+        _matched(library, _LIBRARY, where, "an ecosystem, a slash and a name, in lower case")
+        _matched(technology, _KEY, where, "the lower-case name of a technology, at most 80")
+        if technology in renamed:
+            raise BuildRulesError(f"{where} is an alias; name what it is compared under.")
+        found.append((library, technology))
     return tuple(sorted(found))
 
 
@@ -252,11 +274,13 @@ def parse_rules(text: str) -> BuildRules:
     types = [(service.source, service.resource_type) for service in services]
     if len(set(types)) != len(types):
         raise BuildRulesError("cloudServices names a resource type of a source twice.")
+    aliases = _aliases(held["aliases"])
     return BuildRules(
         component_levels=_words(held["componentLevels"], "componentLevels"),
         containment_depth=depth,
         application_links=_words(held["applicationLinks"], "applicationLinks"),
-        aliases=_aliases(held["aliases"]),
+        aliases=aliases,
+        libraries=_libraries(held["libraries"], aliases),
         cloud_services=services,
     )
 

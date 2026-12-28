@@ -4,7 +4,7 @@ review pack of one application, read through the API's own identity.
 The pack itself is built by ``ardoq_sync.api.service.review_pack``, which the
 MCP tool calls too. Here the key is held to its form before anything is read,
 the caller's scopes decide whether the restricted sections are read, and the
-three ways a pack cannot be had are answered as problems.
+four ways a pack cannot be had are answered as problems.
 """
 
 from typing import Annotated
@@ -22,6 +22,7 @@ from ardoq_sync.api.service.review_pack import (
     APPLICATION_KEY_PATTERN,
     RESTRICTED_SCOPE,
     ApplicationNotFound,
+    ReviewNotWritten,
     ReviewPackNotConfigured,
     ReviewPackTimedOut,
     build_pack,
@@ -58,6 +59,10 @@ async def get_application_review_pack(
     except ApplicationNotFound as error:
         raise ApiProblem(
             404, "application-not-found", "Application not found", detail=str(error)
+        ) from error
+    except ReviewNotWritten as error:
+        raise ApiProblem(
+            404, "review-not-written", "The review is not written yet", detail=str(error)
         ) from error
     except ReviewPackNotConfigured as error:
         raise ApiProblem(

@@ -38,6 +38,8 @@ THREAT_INTEL = THREAT_INTEL_PROVIDERS
 
 _RELATION = re.compile(r"`(\w+)`\.`(\w+)`\.`(\w+)`")
 _IDENTIFIER_CLAUSE = re.compile(r"IDENTIFIER\(:(\w+)\)")
+# A table written whole by the query it holds the rows of.
+REPLACED_TABLE = re.compile(r"CREATE OR REPLACE TABLE (`\w+`\.`\w+`\.`\w+`) COMMENT '[^']*' AS ")
 _READ_FILES = re.compile(r"read_files\(:(\w+),\s*format\s*=>\s*'json',\s*schema\s*=>\s*'([^']*)'\)")
 _DUCKDB_PARAM = re.compile(r"\$([a-z_][a-z0-9_]*)")
 # A relation named ``catalog.schema.name`` without backticks, as the read model
@@ -814,6 +816,9 @@ class StatefulWarehouse(WarehouseState):
             return self._create_table(statement, values)
         if statement.startswith(ADD_COLUMNS_PREFIX):
             return self._add_columns(statement, values)
+        replaced = REPLACED_TABLE.match(statement)
+        if replaced is not None:
+            return self._replace_table(replaced.group(1), statement[replaced.end() :])
         semantic = self._semantic(statement, values)
         if semantic is not None:
             return semantic
@@ -926,6 +931,14 @@ class StatefulWarehouse(WarehouseState):
             if self.tables[table]:
                 self._flush_table_to_db(table)
             self._dirty_from_python.discard(table)
+        return []
+
+    def _replace_table(self, table: str, select: str) -> List[List[Any]]:
+        """A table and its rows replaced by those of ``select``, in one step."""
+        self._sync_dirty_to_db()
+        self._refuse_alias_in_where(_cached_for_duckdb(select, ())[1], {})
+        flat = flat_relation_name(table)
+        self._db.execute(f'CREATE OR REPLACE TABLE "{flat}" AS {for_duckdb(select)}')
         return []
 
     def _add_columns(self, statement: str, p: Mapping[str, str]) -> List[List[Any]]:
@@ -1126,7 +1139,8 @@ class StatefulWarehouse(WarehouseState):
         keys_prop = uc_semantics.KEYS_PROPERTY
         if statement == uc_semantics.PROPERTY_READ:
             value = self.semantics.get(p["relation"], f"Table does not have property: {prop}")
-            return [[prop, value]]
+            # A SQL warehouse answers a view's property without its name.
+            return [[value]] if p["relation"] in self.views else [[prop, value]]
         if statement == uc_semantics.KEYS_PROPERTY_READ:
             value = self.semantics.get(
                 f"{p['relation']}#keys", f"Table does not have property: {keys_prop}"

@@ -412,7 +412,8 @@ def _source_comments() -> Dict[str, str]:
             f"{KEY_OF_NO_APPLICATION} when the resource carries an application key that "
             f"no Business Application holds; {LINKED_WITHOUT_KEY} when it carries no "
             "key and a record or an architecture file states the application it runs "
-            f"for; {NO_APPLICATION} when nothing ties it to one."
+            f"for; {NO_APPLICATION} when nothing ties it to one; {NOT_READ} when the rows "
+            "are of an older run."
         ),
     }
 

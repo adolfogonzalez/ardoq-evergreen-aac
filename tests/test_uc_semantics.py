@@ -74,7 +74,9 @@ class ScriptedClient:
         constraints: Tuple[str, ...] = (),
         comments: Optional[Mapping[str, str]] = None,
         stored_keys: Optional[str] = None,
+        of_a_view: bool = False,
     ) -> None:
+        self.of_a_view = of_a_view
         self.calls: List[Call] = []
         self.stored = stored
         self.stored_keys = stored_keys
@@ -91,7 +93,8 @@ class ScriptedClient:
             raise APIError("warehouse refused")
         if statement == PROPERTY_READ:
             value = self.stored or f"Table does not have property {SEMANTICS_PROPERTY}"
-            return [[SEMANTICS_PROPERTY, value]]
+            # A SQL warehouse answers the value alone for a view.
+            return [[value]] if self.of_a_view else [[SEMANTICS_PROPERTY, value]]
         if statement == KEYS_PROPERTY_READ:
             value = self.stored_keys or f"Table does not have property {KEYS_PROPERTY}"
             return [[KEYS_PROPERTY, value]]
@@ -203,6 +206,23 @@ class TestRefreshView(unittest.TestCase):
         client = ScriptedClient(stored=self.expected())
         self.assertFalse(semantics(client).refresh_view(RELATION, self.BODY, SEMANTICS))
         self.assertEqual(client.statements(), [PROPERTY_READ])
+
+    def test_an_unchanged_view_is_known_by_the_one_cell_a_warehouse_answers(self) -> None:
+        client = ScriptedClient(stored=self.expected(), of_a_view=True)
+        self.assertFalse(semantics(client).refresh_view(RELATION, self.BODY, SEMANTICS))
+        self.assertEqual(client.statements(), [PROPERTY_READ])
+        # Without the property the one cell is a sentence, and the view is refreshed.
+        self.assertTrue(
+            semantics(ScriptedClient(of_a_view=True)).refresh_view(RELATION, self.BODY, SEMANTICS)
+        )
+
+    def test_what_a_view_is_served_through_is_part_of_what_it_is(self) -> None:
+        def served(query: str) -> str:
+            return f"SELECT a, b FROM ({query}) r"  # noqa: S608
+
+        client = ScriptedClient(stored=self.expected())
+        self.assertTrue(semantics(client).refresh_view(RELATION, self.BODY, SEMANTICS, served))
+        self.assertIn(f"ALTER VIEW IDENTIFIER(:view) AS {served(self.BODY)}", client.statements())
 
     def test_a_view_is_changed_in_place_and_never_replaced(self) -> None:
         # CREATE OR REPLACE VIEW drops the view's grants on a warehouse without COPY *.

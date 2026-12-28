@@ -249,6 +249,23 @@ def cluster_estate(status: Optional[str] = "Linked") -> List[ResourceNode]:
             "KubernetesService",
             namespace="payments",
             service_type="LoadBalancer",
+            load_balancer_address="Not reported",
+        ),
+        workload(
+            "k8s-lb-out",
+            "pay-lb-public",
+            "KubernetesService",
+            namespace="payments",
+            service_type="LoadBalancer",
+            load_balancer_address="Public",
+        ),
+        workload(
+            "k8s-lb-in",
+            "pay-lb-internal",
+            "KubernetesService",
+            namespace="payments",
+            service_type="LoadBalancer",
+            load_balancer_address="Internal",
         ),
         workload(
             "k8s-svc",

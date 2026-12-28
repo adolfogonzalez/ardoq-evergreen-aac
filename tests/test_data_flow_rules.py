@@ -23,7 +23,14 @@ class TestTheShippedRules(unittest.TestCase):
     def test_the_grades_are_the_closed_vocabulary_in_order(self) -> None:
         self.assertEqual(
             rules.GRADES,
-            ("RECORDED", "LINEAGE", "OBSERVED CONNECTION", "DEPENDENCY", "PERMITTED"),
+            (
+                "RECORDED",
+                "LINEAGE",
+                "OBSERVED CONNECTION",
+                "DECLARED CONNECTION",
+                "DEPENDENCY",
+                "PERMITTED",
+            ),
         )
         self.assertEqual(tuple(shipped()["grades"]), rules.GRADES)
         self.assertEqual(set(rules.GRADE_BASIS), set(rules.GRADES))

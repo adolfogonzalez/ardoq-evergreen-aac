@@ -36,6 +36,7 @@ from ardoq_sync.application_build.rules import (
 )
 from ardoq_sync.canonical import application_build_views as views
 from ardoq_sync.canonical.application_build_sql import (
+    AGREES,
     AREA_LIBRARIES,
     DISCOVERED_ONLY,
     FOUND,
@@ -44,6 +45,8 @@ from ardoq_sync.canonical.application_build_sql import (
     NOT_COMPARED,
     NOT_DECLARED,
     NOT_READ,
+    NOT_TOLD,
+    UNCATALOGUED,
 )
 from ardoq_sync.canonical.data_flow_views import AMBIGUOUS, ATTRIBUTED, NOT_ATTRIBUTED
 from ardoq_sync.canonical.impact_coverage_views import VIEW_REVIEW_COVERAGE_CURRENT
@@ -675,6 +678,10 @@ class TestTheSwitchOff(unittest.TestCase):
             for row in now:
                 left = row.pop("things_not_read", None)
                 self.assertEqual(left, 0 if row.get("build_area") == REPOSITORY else None)
+                if "data_age_days" in row:
+                    # Counted from today, so the answer kept holds none.
+                    aged = row.pop("data_age_days") is not None
+                    self.assertEqual(aged, row["oldest_read_at"] is not None)
             with self.subTest(view=name):
                 self.assertGreater(len(rows), 30)
                 self.assertCountEqual(now, rows)
@@ -732,25 +739,118 @@ class TestALanguageWithTheNameOfALibrary(unittest.TestCase):
         )
 
 
-class TestAVersionOfALibrary(unittest.TestCase):
-    def test_it_is_compared_with_no_version_of_a_product(self) -> None:
-        # The files declare Redis 7.4, and a repository holds a client of that name.
+class TestALibraryAndAProductOfOneName(unittest.TestCase):
+    """The files declare Redis 7.4 and FastAPI 0.115 and catalogue both."""
+
+    rows: ClassVar[List[Row]]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        design = [
+            *records.architecture(),
+            records.element(
+                "arch-api",
+                "Shop API",
+                parent="arch-shop",
+                technologies=[
+                    records.technology("FastAPI", "0.115"),
+                    records.technology("Spring Boot", "3.4"),
+                ],
+            ),
+            records.standard("Spring Boot", "approved"),
+            records.standard("Redis", "approved"),
+            records.standard("FastAPI", "approved"),
+            records.standard("Express", "prohibited", "FastAPI"),
+            records.standard("Kafka", "prohibited", "Redis"),
+        ]
+        libraries = [
+            "npm d redis 4.6.7",
+            "npm t express 4.21.0",
+            "npm d only-here 1.2.3",
+            "npm d postgres 3.4.5",
+            "npm d kafka 1.0.0",
+            "npm d fastapi 9.9.9",
+            "pypi u fastapi 0.115.2",
+            "maven d org.springframework.boot:spring-boot 3.4.1",
+        ]
+        fields = {
+            "dependency_status": READ,
+            "dependencies_reported": len(libraries),
+            "dependency_libraries": libraries,
+        }
+        cls.rows = estate(repository("shop-web", fields), design=design).technologies()
+
+    def said(self, technology: str, ecosystem: Optional[str] = "npm") -> Tuple[Any, ...]:
+        row = one(self.rows, technology=technology, library_ecosystem=ecosystem)
+        return tuple(
+            row[column]
+            for column in (
+                "catalogue_status",
+                "catalogue_replacement",
+                "version_comparison",
+                "differs_from",
+            )
+        )
+
+    def test_a_client_takes_no_approval_and_no_version_from_the_product(self) -> None:
+        self.assertEqual(self.said("redis"), (NOT_TOLD, None, NOT_COMPARED, None))
+        self.assertEqual(self.said("Redis", None), ("approved", None, NOT_COMPARED, None))
+        # postgres is another name of PostgreSQL, and of a client of it.
+        self.assertEqual(self.said("postgres")[0], NOT_TOLD)
+        # Nor is a client told to be replaced because the product is. No design
+        # declares a thing of that name, so there is nothing to compare it with.
+        self.assertEqual(self.said("kafka"), (NOT_TOLD, None, DISCOVERED_ONLY, None))
+
+    def test_a_library_the_rules_list_is_the_technology(self) -> None:
+        self.assertEqual(self.said("fastapi", "pypi"), ("approved", None, AGREES, None))
+        self.assertEqual(self.said("FastAPI", None)[2], AGREES)
+
+    def test_a_listed_library_is_the_technology_whatever_its_own_name(self) -> None:
+        library = "org.springframework.boot:spring-boot"
+        self.assertEqual(self.said(library, "maven"), ("approved", None, AGREES, None))
+        self.assertEqual(self.said("Spring Boot", None)[2], AGREES)
+
+    def test_a_package_of_another_ecosystem_is_not_the_one_listed(self) -> None:
+        self.assertEqual(self.said("fastapi")[0], NOT_TOLD)
+        self.assertEqual(self.said("fastapi")[2], NOT_COMPARED)
+
+    def test_what_another_library_brings_has_the_status_and_no_comparison(self) -> None:
+        row = one(self.rows, technology="express")
+        self.assertEqual(
+            (row["catalogue_status"], row["catalogue_replacement"]), ("prohibited", "FastAPI")
+        )
+        self.assertEqual(row["version_comparison"], DISCOVERED_ONLY)
+
+    def test_a_library_no_entry_is_named_like_is_uncatalogued(self) -> None:
+        self.assertEqual(self.said("only-here"), (UNCATALOGUED, None, DISCOVERED_ONLY, None))
+
+
+class TestALibraryOfAnother(unittest.TestCase):
+    def test_a_copy_another_library_brings_differs_from_nothing_declared(self) -> None:
         fields = {
             "dependency_status": READ,
             "dependencies_reported": 2,
-            "dependency_libraries": ["npm d redis 4.6.7", "npm d only-here 1.2.3"],
+            "dependency_libraries": ["npm d react 19.2.0", "npm t react 17.0.2"],
         }
-        rows = estate(repository("shop-web", fields)).technologies()
-        library = one(rows, technology="redis")
+        design = [
+            *records.architecture(),
+            records.element(
+                "arch-ui",
+                "Shop UI",
+                parent="arch-shop",
+                technologies=[records.technology("React", "19")],
+            ),
+        ]
+        rows = estate(repository("shop-web", fields), design=design).technologies()
         self.assertEqual(
-            (library["technology_version"], library["version_comparison"], library["differs_from"]),
-            ("4.6.7", NOT_COMPARED, None),
+            {
+                row["library_relationship"]: row["version_comparison"]
+                for row in rows
+                if row["technology"] == "react"
+            },
+            {DIRECT: AGREES, TRANSITIVE: NOT_COMPARED},
         )
-        declared = one(rows, technology="Redis")
-        self.assertEqual(
-            (declared["version_comparison"], declared["differs_from"]), (NOT_COMPARED, None)
-        )
-        self.assertEqual(one(rows, technology="only-here")["version_comparison"], DISCOVERED_ONLY)
+        self.assertEqual(one(rows, technology="React")["version_comparison"], AGREES)
 
 
 if __name__ == "__main__":

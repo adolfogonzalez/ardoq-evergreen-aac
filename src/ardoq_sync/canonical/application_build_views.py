@@ -71,6 +71,7 @@ from ardoq_sync.canonical.application_build_sql import (
     NOT_DECLARED,
     NOT_FOUND,
     NOT_READ,
+    NOT_TOLD,
     SIDE_NOT_READ,
     UNCATALOGUED,
 )
@@ -262,8 +263,7 @@ def _comments(rules: BuildRules) -> Dict[str, str]:
             f"is shown as read and nothing is cut from it; {NOT_REPORTED} where the "
             "source states none. Never a container tag, which is in image_tag: a tag is "
             "a label its publisher may move and is no version. The version of a library is "
-            "the one its repository resolved, or the range it asks for where it pins none; it "
-            "is compared with none, since that of a client is not that of its product."
+            "the one its repository resolved, or the range it asks for where it pins none."
         ),
         "where_found": (
             f"Where the technology was found, one of {_listed(WHERE_FOUND)}: {DECLARED} in "
@@ -298,15 +298,15 @@ def _comments(rules: BuildRules) -> Dict[str, str]:
             "How the version stands to those of the other basis for the technology in the "
             "application, among rows of the newest run. Compared are the dotted numbers "
             "(16.04 is 16.4, a leading v dropped), an epoch such as 1: and the text after a "
-            f"hyphen; what follows a plus is not. {AGREES}: every comparable version of the "
-            "other basis has the same numbers or the first of them, as 16 and 16.4, the "
-            f"same epoch and the same text after a hyphen. {DIFFERS}: a number or an epoch "
-            f"is another; neither row is taken for right. {NOT_COMPARED}: a side has no "
-            "version or no dotted number, as a range, a word or an image, or the numbers "
-            "fit and one alone has an epoch or the texts after a hyphen are not the same, "
-            f"as 16.4 and 16.4-beta. {DECLARED_ONLY}: no discovering source read in the "
-            "newest run names it; see vw_application_build_coverage_current for a source "
-            f"not read. {DISCOVERED_ONLY}: the files were read and declare none. "
+            f"hyphen, and not what follows a plus. {AGREES}: every comparable version of the "
+            "other basis has the same numbers or the first of them, as 16 and 16.4, and the "
+            f"same epoch and text after a hyphen. {DIFFERS}: a number or an epoch is another; "
+            f"neither row is taken for right. {NOT_COMPARED}: a side has no version or no "
+            "dotted number, as a range or an image; the numbers fit and one alone has an "
+            "epoch or another text after a hyphen; or a side is a library another one brings "
+            f"or that may be a client of what it is named after. {DECLARED_ONLY}: no source "
+            "read in the newest run names it; vw_application_build_coverage_current says "
+            f"which was not read. {DISCOVERED_ONLY}: the files were read and declare none. "
             f"{SIDE_NOT_READ}: the row or all it would stand beside is of an older run."
         ),
         "differs_from": (
@@ -316,7 +316,9 @@ def _comments(rules: BuildRules) -> Dict[str, str]:
         "catalogue_status": (
             "The status of the technology in the catalogue of the architecture files: "
             f"approved, deprecated or prohibited; {UNCATALOGUED} when the catalogue does "
-            f"not list it; {NOT_REPORTED} when the files hold no catalogue; {NOT_READ} "
+            f"not list it; {NOT_TOLD} for a library with the name of an entry that may be of "
+            "the product it is a client of, as redis of PyPI is of the server Redis: it is "
+            f"not approved by it; {NOT_REPORTED} when the files hold no catalogue; {NOT_READ} "
             "when the architecture files were not read in the newest run."
         ),
         "catalogue_replacement": "What the catalogue says to use instead, or null.",

@@ -31,6 +31,7 @@ from ardoq_sync.canonical.application_build_views import (
 )
 from ardoq_sync.canonical.classification import (
     CLASS_RULES,
+    PERSON,
     SOFTWARE_SYSTEM,
     TECHNOLOGY_STANDARD,
 )
@@ -111,6 +112,7 @@ from ardoq_sync.canonical.impact_coverage_views import (
 from ardoq_sync.canonical.layout import CanonicalSchemas
 from ardoq_sync.canonical.site_rotation import VIEW_SEMANTICS as ROTATION_VIEW_SEMANTICS
 from ardoq_sync.canonical.site_rotation_views import VIEW_COMPLIANCE
+from ardoq_sync.csdm import BUSINESS_APPLICATION
 from ardoq_sync.intel.gti import EXPLOITATION_SEVERITY
 from ardoq_sync.models import C4Level
 from ardoq_sync.read_surface import VIEW_RUN_RESULTS
@@ -397,7 +399,8 @@ class TestVocabulary(unittest.TestCase):
         # A declared Context element, or a system Collibra registers.
         self.assertEqual(
             filters[SOFTWARE_SYSTEM],
-            f"({VIEW_ENTITY_CURRENT}.c4_level = 'Context') OR "
+            f"({VIEW_ENTITY_CURRENT}.c4_level = 'Context' "
+            f"AND {VIEW_ENTITY_CURRENT}.csdm_class IS NOT NULL) OR "
             f"({VIEW_ENTITY_CURRENT}.entity_type IN ('collibrasystem'))",
         )
         self.assertIn("'technology standard'", filters[TECHNOLOGY_STANDARD])
@@ -409,8 +412,10 @@ class TestVocabulary(unittest.TestCase):
         columns = ", ".join(VIEW_COLUMNS[VIEW_ENTITY_CURRENT])
         db.execute(f"CREATE TABLE {VIEW_ENTITY_CURRENT} ({columns})")
         db.execute(
-            f"INSERT INTO {VIEW_ENTITY_CURRENT} (c4_level, entity_type) "  # noqa: S608
-            "VALUES ('Context', 'system'), (NULL, 'technology standard')"
+            f"INSERT INTO {VIEW_ENTITY_CURRENT} (c4_level, entity_type, csdm_class) "  # noqa: S608
+            f"VALUES ('Context', 'system', '{BUSINESS_APPLICATION}'), ('Context', 'person', NULL), "
+            # A drawing states the kind of a shape, and its type is the shape's.
+            "('Context', 'processblock', NULL), (NULL, 'technology standard', NULL)"
         )
         counts = {
             name: db.execute(
@@ -419,6 +424,7 @@ class TestVocabulary(unittest.TestCase):
             for name, condition in entity_class_filters().items()
         }
         self.assertEqual(counts[SOFTWARE_SYSTEM], 1)
+        self.assertEqual(counts[PERSON], 2)
         self.assertEqual(counts[TECHNOLOGY_STANDARD], 1)
 
 

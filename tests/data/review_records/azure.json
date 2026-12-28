@@ -20,7 +20,7 @@
       "resourceGroup": "rg-payments-prod",
       "subscriptionId": "00000000-0000-0000-0000-000000000000",
       "tags": {"dog-tag": "APM00042", "Environment": "prod"},
-      "properties": {"version": "15", "state": "Ready", "network": {"publicNetworkAccess": "Disabled"}}
+      "properties": {"version": "15", "state": "Ready", "fullyQualifiedDomainName": "psql-payments-prod.postgres.database.azure.com", "network": {"publicNetworkAccess": "Disabled"}}
     },
     {
       "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-payments-prod/providers/Microsoft.Network/virtualNetworks/vnet-payments-prod",

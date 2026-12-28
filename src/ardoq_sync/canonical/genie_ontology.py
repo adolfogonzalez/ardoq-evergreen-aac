@@ -36,7 +36,7 @@ from ardoq_sync.canonical.application_build_views import (
 from ardoq_sync.canonical.application_build_views import (
     VIEW_SEMANTICS as APPLICATION_BUILD_VIEW_SEMANTICS,
 )
-from ardoq_sync.canonical.classification import CLASS_RULES
+from ardoq_sync.canonical.classification import CLASS_RULES, PERSON, SOFTWARE_SYSTEM
 from ardoq_sync.canonical.data_flow_views import (
     DATA_FLOW_SHARED_VIEWS,
     VIEW_APPLICATION_DATA_FLOWS_CURRENT,
@@ -224,12 +224,18 @@ def entity_class_filters() -> Dict[str, str]:
     """Each entity class the Gold views can tell apart, as a filter over
     ``vw_canonical_entity_current``: by C4 level or by cleansed type, as the
     classification rules decide it. Classes that only a tree depth or a record ID
-    tells apart (cloud accounts and groupings) are left out."""
+    tells apart (cloud accounts and groupings) are left out. A person of a design
+    stands at the C4 level of the systems and has no CSDM class, which every system
+    has: that tells the two apart, whichever source draws them."""
     terms: Dict[str, List[str]] = {}
     view = VIEW_ENTITY_CURRENT
     for rules in CLASS_RULES.values():
         for rule in rules:
-            if rule.c4_level:
+            if rule.entity_class == PERSON:
+                term = f"{view}.c4_level IS NOT NULL AND {view}.csdm_class IS NULL"
+            elif rule.entity_class == SOFTWARE_SYSTEM and rule.c4_level:
+                term = f"{view}.c4_level = '{rule.c4_level}' AND {view}.csdm_class IS NOT NULL"
+            elif rule.c4_level:
                 term = f"{view}.c4_level = '{rule.c4_level}'"
             elif rule.types:
                 term = f"{view}.entity_type IN ({_in(rule.types)})"
@@ -493,7 +499,7 @@ _PERSONA_TITLES: Mapping[str, Tuple[str, str]] = {
 _PERSONA_FOCUS: Mapping[str, str] = {
     PERSONA_ARB: (
         "- Conformance: mv_pattern_and_resiliency_conformance. Drift and policy findings: "
-        "the v_evidence_ views, the newest envelope per category.\n"
+        "the newest v_evidence_ envelope per category.\n"
         "- What an application is made of, runs on and depends on is in "
         "vw_fact_entity_relationships_current; name the contributing_sources of each answer. "
         "A relationship_type of CONNECTS, in any letter case, means connected, nature not "
@@ -502,8 +508,8 @@ _PERSONA_FOCUS: Mapping[str, str] = {
         "comparison and contributing_sources. An observed connection never says what data "
         "moved or which way; suggested_sensitivity is a suggestion. No row is no answer: "
         "read vw_application_flow_coverage_current. RECORDED AND SHARED SERVICE OBSERVED "
-        "neither confirms nor denies a flow. vw_permitted_access_current lists grants, "
-        "never data flows.\n"
+        "neither confirms nor denies a flow; DECLARED CONNECTION is none. "
+        "vw_permitted_access_current lists grants, never data flows.\n"
         "- What an application is built from is in vw_application_technologies_current. "
         "Where a declared and a discovered version differ, report both: neither is taken "
         "for the right one.\n"
@@ -794,8 +800,8 @@ _DATA_QUALITY_FILTERS: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
 
 
 class _Filters:
-    """Genie filters, one per condition. A condition declared twice (C4 Context is
-    also the SOFTWARE_SYSTEM class) is one filter with both sets of synonyms, and a
+    """Genie filters, one per condition. A condition declared twice (C4 Container is
+    also the CONTAINER class) is one filter with both sets of synonyms, and a
     synonym that already names one condition is not given a second meaning."""
 
     def __init__(self) -> None:

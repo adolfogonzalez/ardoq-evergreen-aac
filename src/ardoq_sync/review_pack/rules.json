@@ -341,12 +341,13 @@
         "application_enterprise_entity_id", "recorded_status", "flow_sources_read",
         "observation_status", "recorded_flows", "lineage_flows", "observed_connections",
         "recorded_dependencies", "shared_service_connections", "unidentified_addresses",
-        "machines", "machines_reported", "hosts_not_observed", "observed_window_days"
+        "machines", "machines_reported", "hosts_not_observed", "observed_window_days",
+        "declared_connections"
       ],
       "numbers": [
         "recorded_flows", "lineage_flows", "observed_connections", "recorded_dependencies",
         "shared_service_connections", "unidentified_addresses", "machines", "machines_reported",
-        "hosts_not_observed", "observed_window_days"
+        "hosts_not_observed", "observed_window_days", "declared_connections"
       ],
       "sort": ["application_enterprise_entity_id"],
       "basis": null,
@@ -365,12 +366,13 @@
         "shared_service_connections", "outbound_flows", "inbound_flows", "data_exchanged",
         "flow_sensitivity", "suggested_sensitivity", "ambiguous_attribution",
         "inherited_attribution", "contributing_sources", "first_seen_at", "last_seen_batch_id",
-        "observed_window_days"
+        "observed_window_days", "declared_connections"
       ],
       "lists": ["contributing_sources"],
       "numbers": [
         "recorded_flows", "lineage_flows", "observed_connections", "recorded_dependencies",
-        "shared_service_connections", "outbound_flows", "inbound_flows", "observed_window_days"
+        "shared_service_connections", "outbound_flows", "inbound_flows", "observed_window_days",
+        "declared_connections"
       ],
       "times": ["first_seen_at"],
       "sort": ["application_enterprise_entity_id", "counterpart_enterprise_entity_id", "comparison"],
@@ -1115,6 +1117,23 @@
       "column": "catalogue_status",
       "word": "uncatalogued",
       "unless": {"column": "library_relationship", "word": "Transitive"},
+      "counted": true
+    },
+    {
+      "section": "technologies",
+      "match": "equals",
+      "ask": "Of the technology rows returned, {count} are libraries that bear the name of an entry of the technology catalogue, and nothing says that the entry means the library and not the product it is a client of (catalogue_status Cannot be told). Is each library approved for use?",
+      "column": "catalogue_status",
+      "word": "Cannot be told",
+      "unless": {"column": "library_relationship", "word": "Transitive"},
+      "counted": true
+    },
+    {
+      "section": "flows_out",
+      "match": "equals",
+      "ask": "Of the outgoing flow rows returned, {count} are connections the design declares and none of its flows covers (evidence_grade DECLARED CONNECTION). What data does each carry, which way, and how sensitive is it?",
+      "column": "evidence_grade",
+      "word": "DECLARED CONNECTION",
       "counted": true
     },
     {

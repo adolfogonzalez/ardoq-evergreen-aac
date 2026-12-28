@@ -25,6 +25,7 @@ from ardoq_sync.architecture.calm_model import (
     DEPLOYED_IN,
     INTERACTS,
     CalmModel,
+    DeclaredConnection,
 )
 from ardoq_sync.models import (
     CALM_UNIQUE_ID_FIELD,
@@ -231,6 +232,31 @@ def _references(
             entry[FLOW_KEY] = dict(carried[reference][1])
         by_source.setdefault(source, []).append(entry)
     return by_source
+
+
+def connections_without_flow(
+    model: CalmModel, effects: DecoratorEffects, default_uses: Union[int, str] = USES
+) -> Tuple[DeclaredConnection, ...]:
+    """What the architecture declares to connect or interact and no flow covers:
+    no transition of a flow crosses the relationship, and no decorator says what
+    it carries. A list of flows alone would leave it out without a word (ADR 0083)."""
+    crossed = {message.relationship_id for flow in model.flows for message in flow.messages}
+    found = {
+        DeclaredConnection(
+            relationship.source,
+            target,
+            effects.reference_types.get(relationship_id, default_uses),
+            relationship.protocol,
+        )
+        for relationship_id, relationship in model.relationships.items()
+        if relationship.kind in (CONNECTS, INTERACTS)
+        and relationship_id not in crossed
+        and relationship_id not in effects.flows
+        for target in relationship.targets
+    }
+    return tuple(
+        sorted(found, key=lambda c: (c.source, c.target, str(c.reference_type), c.protocol or ""))
+    )
 
 
 def _interfaces(model: CalmModel, effects: DecoratorEffects) -> List[Dict[str, Any]]:

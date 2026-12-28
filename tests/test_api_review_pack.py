@@ -15,7 +15,7 @@ import yaml
 from _api_support import ADMIN, INTEL, OPERATE, READ, ApiTestCase, auth
 from jsonschema import Draft202012Validator
 
-from ardoq_sync.api.core.querying import Query, SortKey
+from ardoq_sync.api.core.querying import InMemoryRepository, Query, SortKey
 from ardoq_sync.api.service.review_pack import (
     IDS_WITHHELD,
     INTEL_ATTRIBUTES,
@@ -244,6 +244,26 @@ class TestRefusals(PackApiCase):
             body = await self.problem(answer, 404, "application-not-found")
             self.assertIn("APM99999", body["detail"])
             self.assertNotIn("parts", body)
+
+    async def test_an_application_whose_review_is_not_written_yet_is_not_unknown(self) -> None:
+        known = {
+            "enterprise_entity_id": "ENT-new",
+            "dog_tag_apm": "APM99999",
+            "csdm_class": "Business Application",
+            "current_record_status": "ACTIVE",
+        }
+        self.container.data = Mock()
+
+        def section(name: str) -> InMemoryRepository:
+            return InMemoryRepository([known] if name == "application" else [])
+
+        self.container.data.review_section = section
+        body = await self.problem(await self.get("APM99999"), 404, "review-not-written")
+        self.assertIn("Task 5 of the canonical job", body["detail"])
+        self.assertIn("APM99999", body["detail"])
+        described = SPEC["components"]["responses"]["ReviewPackNotFound"]["description"]
+        for code in ("application-not-found", "review-not-written", "review-pack-not-configured"):
+            self.assertIn(f"`{code}`", described)
 
     async def test_a_key_of_another_form_is_refused_before_anything_is_read(self) -> None:
         self.container.data = Mock(side_effect=AssertionError("read"))

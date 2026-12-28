@@ -295,7 +295,7 @@ class OfflineReviewTest(unittest.TestCase):
             {
                 "composition": [9, 1, 0],
                 "runtime": [6, 1, 1],
-                "data-flows": [8, 0, 0],
+                "data-flows": [9, 0, 0],
                 "impact": [8, 0, 0],
             },
         )
@@ -477,7 +477,7 @@ class OfflineReviewTest(unittest.TestCase):
                 "2. Where does it run, and what is exposed to the internet?  "
                 "[6 answered, 1 partly, 1 missing]",
                 "3. What sends it data, what does it send out, how, and is any of it sensitive?  "
-                "[8 answered, 0 partly, 0 missing]",
+                "[9 answered, 0 partly, 0 missing]",
                 "4. What is affected if it goes down?  [8 answered, 0 partly, 0 missing]",
             ],
         )
@@ -493,7 +493,7 @@ class OfflineReviewTest(unittest.TestCase):
         self.assertEqual(
             lines[-2:],
             [
-                "Total: 31 answered, 2 partly, 1 missing of 34 expected facts.",
+                "Total: 32 answered, 2 partly, 1 missing of 35 expected facts.",
                 "PASSED: every fact has the status the expected file gives it.",
             ],
         )
@@ -887,7 +887,7 @@ class ExpectedFileTest(unittest.TestCase):
         lines = EXPECTED.read_text("ascii").splitlines()
         facts = [line for line in lines if line.startswith('    {"id": ') and '"fact": ' in line]
         expected = load_expected()
-        self.assertEqual(len(facts), 34)
+        self.assertEqual(len(facts), 35)
         self.assertEqual(
             [json.loads(line.rstrip(","))["id"] for line in facts],
             [held.id for held in expected.facts],

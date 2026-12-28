@@ -1316,7 +1316,12 @@ paths:
         are masked (ADR 0061) a reader outside the unmasked group is served
         the masked rows. The API holds no Ardoq token and calls no source, and
         the pack is the same in a deployment that publishes to no Ardoq
-        environment (ADR 0072). An unknown key is a 404 `application-not-found`;
+        environment (ADR 0072). An unknown key is a 404 `application-not-found`.
+        The coverage the pack begins with is stored by the canonical job (ADR
+        0083): an application the newest load added, whose coverage the job has
+        not written yet, is a 404 `review-not-written` and not an unknown key,
+        but for a reader outside the unmasked group of a masked deployment,
+        who is answered `application-not-found` until the job has written it;
         a deployment with no canonical Gold schema configured answers 404
         `review-pack-not-configured`.
       x-implementation-status: implemented
@@ -1947,9 +1952,13 @@ components:
     ReviewPackNotFound:
       description: |
         `application-not-found`: no Business Application of the curated data
-        carries this key. `review-pack-not-configured`: the deployment names
-        no canonical Gold schema, so there is no view to read a pack from.
-        `detail` says which of the two it is.
+        carries this key, or, for a reader outside the unmasked group of a
+        masked deployment, none did when the canonical job last wrote the
+        model. `review-not-written`: one does, and the canonical
+        job has not written its review yet; ask again once Task 5 of that job
+        has succeeded. `review-pack-not-configured`: the deployment names no
+        canonical Gold schema, so there is no view to read a pack from.
+        `detail` says which of the three it is.
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}

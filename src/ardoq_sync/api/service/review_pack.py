@@ -70,6 +70,7 @@ from ardoq_sync.api.core.querying import (
     Repository,
     SortKey,
 )
+from ardoq_sync.csdm import BUSINESS_APPLICATION
 from ardoq_sync.review_pack.rules import (
     APPLICATION_ID_COLUMN,
     APPLICATION_SET,
@@ -131,6 +132,11 @@ IDS_A_STATEMENT = MAX_IN_VALUES
 STATEMENTS_A_SECTION = 8
 # How long one pack may take, where the caller sets no other bound.
 DEFAULT_PACK_SECONDS = 60.0
+# The section that reads the application's own record.
+RECORD_SECTION = "application"
+# The status of a live record. The canonical model's word, said again here
+# because the API imports nothing of that model; a test holds the two equal.
+LIVE_RECORD = "ACTIVE"
 # What a question says in place of a subject the rules do not list.
 UNNAMED_SUBJECT = "part the row names"
 
@@ -146,6 +152,10 @@ class ReviewPackError(Exception):
 
 class ApplicationNotFound(ReviewPackError):
     """No Business Application of the curated data carries the key."""
+
+
+class ReviewNotWritten(ReviewPackError):
+    """A Business Application carries the key, and no run wrote its review yet."""
 
 
 class ReviewPackNotConfigured(ReviewPackError):
@@ -348,15 +358,21 @@ class _Pack:
     places: asyncio.Semaphore
 
 
-async def _fetch(pack: _Pack, section: Section, ids: _Ids, limit: int) -> List[Dict[str, Any]]:
-    """The rows of ``section`` in its order: at most ``limit`` and one more of
-    each statement it is read in, so more than ``limit`` where more match."""
+def _reads(pack: _Pack, section: Section) -> Repository:
+    """The rows of the view of ``section``."""
     repository = pack.reader(section.section)
     if repository is None:
         raise ReviewPackNotConfigured(
             "The canonical model's Gold schema is not configured, so there is no view to "
             "read a review pack from."
         )
+    return repository
+
+
+async def _fetch(pack: _Pack, section: Section, ids: _Ids, limit: int) -> List[Dict[str, Any]]:
+    """The rows of ``section`` in its order: at most ``limit`` and one more of
+    each statement it is read in, so more than ``limit`` where more match."""
+    repository = _reads(pack, section)
 
     async def one(query: Query) -> List[Mapping[str, Any]]:
         async with pack.places:
@@ -678,6 +694,23 @@ def _take_ids(rules: ReviewPackRules, read: _Read, ids: _Ids, rows: int) -> None
         )
 
 
+async def _is_known(pack: _Pack) -> bool:
+    """Whether a live Business Application carries the key. The coverage view
+    holds what the last run stored; the view of the entities answers as the
+    model is now. The columns read are shown to every reader as they are."""
+    repository = _reads(pack, pack.rules.section(RECORD_SECTION))
+    query = Query(
+        filters=(
+            Filter("dog_tag_apm", Op.EQ, pack.key),
+            Filter("csdm_class", Op.EQ, BUSINESS_APPLICATION),
+            Filter("current_record_status", Op.EQ, LIVE_RECORD),
+        ),
+        sort=(SortKey("dog_tag_apm"),),
+        limit=1,
+    )
+    return bool(await repository.fetch(query))
+
+
 async def _built(pack: _Pack, rows: int) -> Dict[str, Any]:
     held = pack.rules
     first = held.sections[0]
@@ -686,6 +719,13 @@ async def _built(pack: _Pack, rows: int) -> Dict[str, Any]:
     # application that carries the key must be seen before any other read.
     found = await _fetch(pack, first, ids, held.max_rows)
     every = _entities(found)
+    if not found and await _is_known(pack):
+        raise ReviewNotWritten(
+            f"The curated data holds a Business Application with the key {pack.key}, and its "
+            "review is not written yet. Task 5 of the canonical job (canonical_gold_reconcile) "
+            "writes the coverage a pack begins with, for every application the newest load "
+            "holds. Ask again once it has succeeded."
+        )
     if not every:
         raise ApplicationNotFound(
             f"No Business Application of the curated data carries the key {pack.key}."
@@ -760,6 +800,7 @@ async def build_pack(
     ``ValueError`` where either is no bound, and where the rules could need
     more statements for a section than one is read in.
     ``ApplicationNotFound`` when no application carries the key,
+    ``ReviewNotWritten`` when one does and no run wrote its coverage yet,
     ``ReviewPackNotConfigured`` when there is no view to read,
     ``ReviewPackTimedOut`` when the views did not answer in time: the reads
     still running are stopped and no part of a pack is given.

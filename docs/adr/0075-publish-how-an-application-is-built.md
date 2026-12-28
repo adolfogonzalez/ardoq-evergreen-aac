@@ -351,3 +351,13 @@ cannot be told, so for each of them the area is now `Not read` when nothing else
 was found, and `things_not_read` counts the repository. The rows of the
 repositories view are as they were. The meaning of the other columns is
 unchanged, and so are the decisions.
+
+## Note, 2026-12-27: a library is a technology only where that is listed (ADR 0083)
+
+A library took the catalogue status of an entry of its name, so the Python client
+`redis` was `approved` with the server Redis. Now `libraries` in the rules lists
+the packages that are the technology themselves. Any other library that bears an
+entry's name or alias has the new catalogue status `Cannot be told` and no
+replacement. A person of a design is no part of an application and is in no
+list of its components. The other statuses, and the rule for every technology
+that is no library, are unchanged.

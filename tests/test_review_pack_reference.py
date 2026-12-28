@@ -30,12 +30,15 @@ import unittest
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple, cast
+from unittest.mock import patch
 
 from _fakewarehouse_state import Row
+from _flow_records import application
 from _masked_warehouse import MaskedWarehouse
 from _review_answers import Curated, load_expected
 from _review_run import CATALOG, ReviewRun, run_review
 from test_canonical_exposure_and_assets import AssetScenario, estate
+from test_canonical_impact_coverage_views import ImpactScenario
 from test_canonical_resolution_scenarios import CROSS_WORKSPACE_LINK
 from test_canonical_resolution_scenarios import SCHEMAS as ASSET_SCHEMAS
 from test_masked_view_rows import (
@@ -54,6 +57,7 @@ from ardoq_sync.api.core.querying import InMemoryRepository, Repository
 from ardoq_sync.api.core.serving_tables import LAYER_GOLD, served_tables
 from ardoq_sync.api.service.review_pack import (
     ApplicationNotFound,
+    ReviewNotWritten,
     build_pack,
     most_statements,
 )
@@ -65,7 +69,10 @@ from ardoq_sync.canonical.architecture_findings_sql import (
 )
 from ardoq_sync.canonical.impact_coverage_sql import PUBLISHES_NOWHERE
 from ardoq_sync.canonical.relationships import CONTAINS
+from ardoq_sync.canonical.stored_rows import StoredRows
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.masking.classification import load_classification
+from ardoq_sync.masking.pseudonyms import KIND_PLAIN
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.publish_target import TARGET_NONE
 from ardoq_sync.registries import RegistryManager
@@ -79,6 +86,7 @@ from ardoq_sync.review_pack.rules import (
 )
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
 from ardoq_sync.store.uc_semantics import Relation, Semantics, UnityCatalogSemantics
+from ardoq_sync.utils.exceptions import APIError
 
 RULES = load_rules()
 EXPECTED = load_expected()
@@ -540,8 +548,9 @@ class TestThePackEqualsTheViews(unittest.TestCase):
         self.assertEqual(kinds, {"no row", "list", "counted", "word"})
         # The designs of the reference estate were never compared, by the
         # comparison of ADR 0065 or by the drift comparison of ADR 0079, the
-        # impact was found with a source unread, and its technologies and
-        # repositories hold what only one side states.
+        # impact was found with a source unread, its technologies and
+        # repositories hold what only one side states, and no flow of its design
+        # crosses one connection the design declares (ADR 0083).
         self.assertEqual(
             collections.Counter(question["section"] for question in pack["questions"]),
             {
@@ -549,6 +558,7 @@ class TestThePackEqualsTheViews(unittest.TestCase):
                 "technologies": 4,
                 "repositories": 2,
                 "impact_summary": 2,
+                "flows_out": 1,
                 "design_comparison": 1,
                 "architecture_evaluations": 1,
             },
@@ -633,7 +643,8 @@ class TestWhatBuildingAPackDoes(unittest.TestCase):
         before = len(run.warehouse.executed)
         with self.assertRaises(ApplicationNotFound):
             pack_of(run, key="APM99999")
-        self.assertEqual(len(run.warehouse.executed) - before, 1)
+        # The coverage, and the view of the entities where it holds no row.
+        self.assertEqual(len(run.warehouse.executed) - before, 2)
 
     def test_no_module_of_the_engine_names_the_pack(self) -> None:
         # The engine sends what it sent before: nothing on its side of the
@@ -840,6 +851,62 @@ class TestAMaskedReader(unittest.TestCase):
         for secrets in self.secrets.values():
             for secret in secrets:
                 self.assertNotIn(secret, text)
+
+
+class TestAnApplicationTheNewestLoadAdded(unittest.TestCase):
+    """Its record is in the model before the pass that stores its coverage."""
+
+    NEW = "APM55555"
+
+    def test_it_is_known_and_its_review_is_said_to_be_unwritten(self) -> None:
+        scenario = ImpactScenario()
+        old, new = (application(name, key, name) for name, key in (("Old", KEY), ("New", self.NEW)))
+        scenario.load({"ServiceNow": [old]})
+        client = cast(SqlWarehouseClient, scenario.warehouse)
+        data = UnityCatalogData(client, "arch.read_model", f"arch.{ASSET_SCHEMAS.gold}")
+
+        def pack(key: str) -> Dict[str, Any]:
+            return asyncio.run(build_pack(data.review_section, key, True))
+
+        with self.assertRaises(ApplicationNotFound):
+            pack(self.NEW)
+        with (
+            patch.object(StoredRows, "begin", side_effect=APIError("refused")),
+            self.assertLogs(level="ERROR"),
+            self.assertRaises(AssertionError),
+        ):
+            scenario.load({"ServiceNow": [old, new]}, run=1)
+        with self.assertRaises(ReviewNotWritten):
+            pack(self.NEW)
+        with self.assertRaises(ApplicationNotFound):
+            pack("APM66666")
+        # The one that was there has the rows of the run before, which say so.
+        rows = sections_of(pack(KEY))["review_coverage"]["rows"]
+        self.assertEqual({row["coverage_status"] for row in rows}, {"Not read"})
+        scenario.pass_again(run=1)
+        self.assertEqual(len(pack(self.NEW)["applications"]), 1)
+
+    def test_a_masked_reader_is_answered_from_the_masked_rows_of_the_last_pass(self) -> None:
+        warehouse = published()
+        self.addCleanup(warehouse.close)
+        client = cast(SqlWarehouseClient, warehouse)
+        data = UnityCatalogData(
+            client, f"{MASKED_CATALOG}.read_model", f"{MASKED_CATALOG}.{SCHEMAS.gold}"
+        )
+        table = f"`{MASKED_CATALOG}`.`{SCHEMAS.silver_canonical}`.`canonical_entity`"
+        warehouse.execute(
+            f"UPDATE {table} SET dog_tag_apm = :key, "  # noqa: S608
+            "csdm_class = 'Business Application' WHERE canonical_name = 'Order Hub'",
+            {"key": self.NEW},
+        )
+        # As in the coverage, the key is compared as it is on both sides. What
+        # is not in the masked rows yet is unknown to who reads only those.
+        for member, raised in ((True, ReviewNotWritten), (False, ApplicationNotFound)):
+            warehouse.read_as(member)
+            with self.subTest(member=member), self.assertRaises(raised):
+                asyncio.run(build_pack(data.review_section, self.NEW, True))
+        for column in ("application_key", "dog_tag_apm", "csdm_class", "current_record_status"):
+            self.assertEqual(load_classification().column_kind(column), KIND_PLAIN, column)
 
 
 def _in_memory(

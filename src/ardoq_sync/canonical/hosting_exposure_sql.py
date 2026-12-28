@@ -32,6 +32,8 @@ from ardoq_sync.canonical.relationships import CONTAINS, REALIZED_BY
 from ardoq_sync.canonical.statements import quoted
 from ardoq_sync.csdm import BUSINESS_APPLICATION
 from ardoq_sync.hosting_exposure.rules import (
+    ADDRESS_INTERNAL,
+    ADDRESS_PUBLIC,
     BASIS_DECLARED,
     BASIS_OBSERVED,
     REQUIRES_ENTRY_POINTS,
@@ -39,6 +41,7 @@ from ardoq_sync.hosting_exposure.rules import (
     ROLE_ENTRY_POINT,
     ROLE_PUBLIC_ADDRESS,
     ROLE_RESOURCE,
+    SERVICE_ADDRESS_FIELD,
     STATED,
     ExposureReason,
     HostingRules,
@@ -598,7 +601,9 @@ def _cluster_exposure(
 ) -> Tuple[str, str]:
     """What a cluster's ingresses and load balancer services publish, and the
     host names of each ingress it reads. An ingress with a public host name is
-    taken for reachable; of anything else the cluster's own answer does not say."""
+    taken for reachable, and a service whose status states a public address is;
+    one whose every address is internal is not, and of anything else the
+    cluster's own answer does not say."""
     table, newest = _newest(catalog, schemas, KUBERNETES_SOURCE)
     public = public_host(rules, "h.host")
     hosts = (
@@ -612,10 +617,13 @@ def _cluster_exposure(
         f"CAST(NULL AS STRING) AS {name}"
         for name in ("open_ports", "source_range", "exposure_path", "entry_points")
     )
+    address = f"get_json_object(k.attributes_json, '$.extra_fields.{SERVICE_ADDRESS_FIELD}')"
     return (
         "SELECT k.source_system, k.source_record_id, k.entity_type AS resource_type, "  # noqa: S608
         f"'{ROLE_ENTRY_POINT}' AS exposure_role, "
-        f"CASE WHEN coalesce(h.public_hosts, 0) > 0 THEN '{EXPOSED}' ELSE '{NOT_REPORTED}' END "
+        f"CASE WHEN coalesce(h.public_hosts, 0) > 0 OR {address} = '{ADDRESS_PUBLIC}' "
+        f"THEN '{EXPOSED}' WHEN {address} = '{ADDRESS_INTERNAL}' THEN '{NONE_FOUND}' "
+        f"ELSE '{NOT_REPORTED}' END "
         "AS exposure_status, CAST(NULL AS STRING) AS public_address, h.host_names, "
         f"{unseen}, k._ingest_batch_id AS batch_id FROM {table} k "
         "LEFT JOIN hosts h ON h.source_record_id = k.source_record_id "
@@ -636,14 +644,14 @@ def exposure(
     ingress, service = rules.ingress, rules.load_balancer_reason
     of_cluster = f"x.source_system = '{KUBERNETES_SOURCE}'"
     reason = (
-        f"CASE WHEN {of_cluster} AND x.resource_type = '{SERVICE_TYPE}' THEN '{service}' "
-        f"WHEN {of_cluster} AND x.exposure_status = '{EXPOSED}' THEN '{ingress.reason}' "
-        f"WHEN {of_cluster} THEN NULL ELSE {_reasoned(rules, 'reason')} END"
+        f"CASE WHEN {of_cluster} AND x.exposure_status <> '{EXPOSED}' THEN NULL "
+        f"WHEN {of_cluster} AND x.resource_type = '{SERVICE_TYPE}' THEN '{service}' "
+        f"WHEN {of_cluster} THEN '{ingress.reason}' ELSE {_reasoned(rules, 'reason')} END"
     )
     known_by = (
-        f"CASE WHEN {of_cluster} AND x.resource_type = '{SERVICE_TYPE}' THEN '{STATED}' "
-        f"WHEN {of_cluster} AND x.exposure_status = '{EXPOSED}' THEN '{ingress.evidence_word}' "
-        f"WHEN {of_cluster} THEN NULL ELSE {_reasoned(rules, 'word')} END"
+        f"CASE WHEN {of_cluster} AND x.exposure_status <> '{EXPOSED}' THEN NULL "
+        f"WHEN {of_cluster} AND x.resource_type = '{SERVICE_TYPE}' THEN '{STATED}' "
+        f"WHEN {of_cluster} THEN '{ingress.evidence_word}' ELSE {_reasoned(rules, 'word')} END"
     )
     select: Mapping[str, str] = {
         "application_enterprise_entity_id": "h.application_id",

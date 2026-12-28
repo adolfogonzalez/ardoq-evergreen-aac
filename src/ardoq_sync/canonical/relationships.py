@@ -213,12 +213,14 @@ def _links(token: str) -> str:
 
 def _tagged(kind: str) -> str:
     """Every present record of every source with each well-formed key of ``kind`` its
-    dog-tag names, and its entity class; ServiceNow's owners of the kind excepted."""
+    dog-tag names, and its entity class; ServiceNow's owners of the kind excepted, and
+    the persons of a design, who neither realise nor support what they use (ADR 0083)."""
     selects: List[str] = []
     for token in SOURCE_TABLE_TOKENS.values():
+        untagged = _OWNER_CLASSES[kind] if token == SERVICENOW_TOKEN else (classes.PERSON,)
         excluded = (
-            f" AND {classes.class_sql(token)} NOT IN ({_literals(_OWNER_CLASSES[kind])})"
-            if token == SERVICENOW_TOKEN
+            f" AND {classes.class_sql(token)} NOT IN ({_literals(untagged)})"
+            if classes.classes_of(token) & set(untagged)
             else ""
         )
         selects.append(

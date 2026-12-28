@@ -38,6 +38,7 @@ from ardoq_sync.application_build.libraries import (
     RELATIONSHIPS,
     REPORTED_FIELD,
     STATUS_FIELD,
+    TRANSITIVE,
 )
 from ardoq_sync.application_build.rules import (
     BASIS_DECLARED,
@@ -116,6 +117,8 @@ NONE_FOUND = "None found"
 STATUSES: Tuple[str, ...] = (FOUND, NONE_FOUND, NOT_REPORTED, NOT_READ)
 
 UNCATALOGUED = "uncatalogued"
+# Of a library that bears the name of an entry and that no rule says is it.
+NOT_TOLD = "Cannot be told"
 # A catalogue's statuses, least to most severe: the text order is that order.
 _CATALOGUE_STATUSES: Tuple[str, ...] = ("approved", "deprecated", "prohibited")
 
@@ -131,6 +134,9 @@ _PRODUCT_TYPE = "technologyproduct"
 
 _SOURCE_TOKENS: Mapping[str, str] = {source: token for token, source in TOKEN_SOURCES.items()}
 _NO_TEXT = "CAST(NULL AS STRING)"
+# Every system, container and component has a CSDM class. A person of a design
+# stands at the level of a system and has none (ADR 0083): it is no part.
+_NO_PERSON = "e.csdm_class IS NOT NULL"
 _FOUND_COLUMNS: Tuple[str, ...] = (
     "source_system",
     "source_record_id",
@@ -214,6 +220,14 @@ def _key(name: str, rules: BuildRules) -> str:
         return written
     whens = " ".join(f"WHEN '{alias}' THEN '{known}'" for alias, known in rules.aliases)
     return f"CASE {written} {whens} ELSE {written} END"
+
+
+def _library_technology(rules: BuildRules) -> str:
+    """The technology a library is, by the rules, under the name it is compared
+    by, or NULL: for one that is not listed, and for what is no library."""
+    # A scope and a group are part of the name, so the whole of it is compared.
+    whens = " ".join(f"WHEN '{library}' THEN '{name}'" for library, name in rules.libraries)
+    return f"CASE lower(concat(library_ecosystem, '/', trim(technology))) {whens} END"
 
 
 # A version that can be compared: dotted numbers, after a v some write first
@@ -624,12 +638,16 @@ def technology_rows(catalog: str, schemas: CanonicalSchemas, rules: BuildRules) 
     version it is compared by, once for each application of the entity."""
     xref = quoted(catalog, schemas.silver_canonical, XREF_TABLE)
     carried = ", ".join(f"f.{name}" for name in _FOUND_COLUMNS)
-    # The version of a library is that of a client of a product at most: redis
-    # 4.6 in a repository is not the Redis 7.2 a design declares. So no version
-    # of a library is compared, and it is counted by its name as it always was.
+    # A name does not tell a product from a client of it: redis 4.6 in a
+    # repository is not the Redis 7.2 a design declares, and fastapi is FastAPI.
+    # So a library is a technology only where the rules list it. The copy
+    # another library brings is not the one a design speaks of.
     found = (
-        f"SELECT *, CASE WHEN technology_kind <> '{KIND_LIBRARY}' THEN technology_version END "  # noqa: S608
-        f"AS compared_version FROM ({_found(catalog, schemas, rules)}) _t"
+        "SELECT *, CASE WHEN technology_kind <> "  # noqa: S608
+        f"'{KIND_LIBRARY}' OR (library_technology IS NOT NULL "
+        f"AND library_relationship <> '{TRANSITIVE}') THEN technology_version END "
+        f"AS compared_version FROM (SELECT *, {_library_technology(rules)} AS library_technology "
+        f"FROM ({_found(catalog, schemas, rules)}) _t) _k"
     )
     return (
         f"{_repository_rows(catalog, schemas)}, found AS ({found}), "  # noqa: S608
@@ -644,7 +662,9 @@ def technology_rows(catalog: str, schemas: CanonicalSchemas, rules: BuildRules) 
         f"placed AS (SELECT x.enterprise_entity_id AS element_id, {carried}, "
         f"CASE f.where_found WHEN '{DECLARED}' THEN '{BASIS_DECLARED}' "
         f"ELSE '{BASIS_DISCOVERED}' END AS basis, "
-        f"{_key('f.technology', rules)} AS technology_key, "
+        f"coalesce(f.library_technology, {_key('f.technology', rules)}) AS technology_key, "
+        f"f.technology_kind <> '{KIND_LIBRARY}' OR f.library_technology IS NOT NULL "
+        "AS is_the_technology, "
         f"{_version_key('f.compared_version')} AS version_key, "
         f"{_version_epoch('f.compared_version')} AS version_epoch, "
         f"{_version_stage('f.compared_version')} AS version_stage "
@@ -800,10 +820,12 @@ def technologies(
         # A row of an older run is compared with nothing, so it differs from none.
         "differs_from": "CASE WHEN s.read_now AND c.differing > 0 THEN c.differs_from END",
         "catalogue_status": (
-            f"coalesce(k.catalogue_status, CASE WHEN m.entries > 0 THEN '{UNCATALOGUED}' "
-            f"WHEN coalesce(d.sources, 0) = 0 THEN '{NOT_READ}' ELSE '{NOT_REPORTED}' END)"
+            f"CASE WHEN k.technology_key IS NOT NULL AND NOT s.is_the_technology "
+            f"THEN '{NOT_TOLD}' ELSE coalesce(k.catalogue_status, "
+            f"CASE WHEN m.entries > 0 THEN '{UNCATALOGUED}' "
+            f"WHEN coalesce(d.sources, 0) = 0 THEN '{NOT_READ}' ELSE '{NOT_REPORTED}' END) END"
         ),
-        "catalogue_replacement": "k.catalogue_replacement",
+        "catalogue_replacement": "CASE WHEN s.is_the_technology THEN k.catalogue_replacement END",
         "batch_id": "s.batch_id",
     }
     return (
@@ -902,7 +924,7 @@ def components(
         "LEFT JOIN parents p ON p.entity_id = e.enterprise_entity_id "
         "AND p.application_id = l.application_id "
         "LEFT JOIN levelled q ON q.entity_id = e.enterprise_entity_id "
-        f"WHERE e.c4_level IN ({levels})"
+        f"WHERE e.c4_level IN ({levels}) AND {_NO_PERSON}"
     )
 
 
@@ -1115,7 +1137,8 @@ def coverage(
         # The application is a system itself; its parts are what is below it.
         f"UNION ALL SELECT l.application_id, '{AREA_COMPONENTS}', '{ARCHITECTURE_SOURCE}', "
         "count(1) FROM lift l JOIN entities e ON e.enterprise_entity_id = l.entity_id "
-        f"WHERE l.depth >= 1 AND e.c4_level IN ({levels}) GROUP BY l.application_id"
+        f"WHERE l.depth >= 1 AND e.c4_level IN ({levels}) AND {_NO_PERSON} "
+        "GROUP BY l.application_id"
     )
     things = (
         "SELECT l.application_id, r.area, r.source_system, "  # noqa: S608

@@ -33,6 +33,8 @@ from ardoq_sync.connectors.architecture_as_code import (
     RISK_REGISTER_NODE_ID,
     component_node_id,
 )
+from ardoq_sync.csdm import BUSINESS_APPLICATION
+from ardoq_sync.lucid_design_attributes import KIND_FIELD
 from ardoq_sync.models import (
     PATTERN_BUILDING_BLOCK_TYPE,
     PATTERN_NODE_ID_PREFIX,
@@ -136,6 +138,7 @@ CASES: List[Tuple[str, List[object], List[str]]] = [
             node("ArchitectureAsCode", technology_node_id(), 0, TECHNOLOGY_CATALOGUE_TYPE),
             node("ArchitectureAsCode", technology_node_id("Redis"), 1, TECHNOLOGY_STANDARD_TYPE),
             node("ArchitectureAsCode", component_node_id("shop"), 0, "System", "Context"),
+            node("ArchitectureAsCode", component_node_id("shopper"), 0, "Person", "Context"),
             node("ArchitectureAsCode", component_node_id("api"), 1, "Service", "Container"),
             node("ArchitectureAsCode", component_node_id("prod"), 0, "Env", "DeploymentNode"),
             # An element whose own ID starts like a risk is still an element.
@@ -150,6 +153,7 @@ CASES: List[Tuple[str, List[object], List[str]]] = [
             classes.TECHNOLOGY_STANDARD,
             classes.TECHNOLOGY_STANDARD,
             classes.SOFTWARE_SYSTEM,
+            classes.PERSON,
             classes.CONTAINER,
             classes.DEPLOYMENT_NODE,
             classes.COMPONENT,
@@ -401,6 +405,22 @@ class TestDiagramClasses(unittest.TestCase):
                 "lucidchart-shape-d-p-a": ENTITY_CLASS_CSDM[classes.CONTAINER],
                 "lucidchart-shape-d-p-b": None,
             },
+        )
+
+    def test_a_person_drawn_at_the_level_of_the_systems_is_no_system(self) -> None:
+        shapes = [
+            node("Lucidchart", f"lucidchart-shape-d-p-{name}", 2, "LucidDesignContext", "Context")
+            for name in ("person", "system")
+        ]
+        for shape, kind in zip(shapes, ("person", "system"), strict=True):
+            shape.extra_fields[KIND_FIELD] = kind
+        rows = cleansed("Lucidchart", *shapes)
+        self.assertEqual(
+            eval_cleansed_sql(classes.class_sql("lucidchart"), rows),
+            [classes.PERSON, classes.SOFTWARE_SYSTEM],
+        )
+        self.assertEqual(
+            eval_cleansed_sql(csdm_class_sql("lucidchart"), rows), [None, BUSINESS_APPLICATION]
         )
 
     def test_a_drawing_is_never_matched_to_the_estate(self) -> None:

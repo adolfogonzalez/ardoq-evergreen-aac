@@ -383,7 +383,13 @@ class UnityCatalogSemantics:
         self._log = logging.getLogger(f"{__name__}.UnityCatalogSemantics")
         self._audit = AuditLogger("UnityCatalogSemantics")
 
-    def refresh_view(self, relation: Relation, body: str, semantics: Semantics) -> bool:
+    def refresh_view(
+        self,
+        relation: Relation,
+        body: str,
+        semantics: Semantics,
+        served: Optional[Callable[[str], str]] = None,
+    ) -> bool:
         """Creates the view when missing and refreshes it when its body or comments
         changed; True when it was refreshed. A failed refresh raises; failed comments do
         not, and leave the fingerprint unset so the next run refreshes the view again.
@@ -391,11 +397,15 @@ class UnityCatalogSemantics:
         The fingerprint is read first: an unchanged view, which holds it, costs that
         one read. The view is changed with ALTER VIEW and never replaced, because
         CREATE OR REPLACE VIEW drops its grants on a warehouse without COPY * and
-        makes the caller its owner."""
+        makes the caller its owner.
+
+        ``served`` is put around the query once it is masked: what it adds holds
+        for a masked reader as for any other, and has nothing to mask."""
         identifier = relation.quoted
         params = {"view": identifier}
         masking = self._masking.fingerprint() if self._masking is not None else ()
-        expected = fingerprint("view", body, semantics.key(), *masking)
+        whole = served(body) if served is not None else body
+        expected = fingerprint("view", whole, semantics.key(), *masking)
         if self._masking is not None:
             self._masked_views[relation] = body
             expected = MASKED_MARK + expected
@@ -406,6 +416,8 @@ class UnityCatalogSemantics:
             self._confirm_unmasking()
         if self._masking is not None:
             body = self._masked(self._masking, relation, body)
+        if served is not None:
+            body = served(body)
         self._client.execute(f"CREATE VIEW IF NOT EXISTS IDENTIFIER(:view) AS {body}", params)
         self._client.execute(f"ALTER VIEW IDENTIFIER(:view) AS {body}", params)
         if not self._describe(relation, "VIEW", semantics, (), expected) and self._masking:
@@ -578,16 +590,17 @@ class UnityCatalogSemantics:
         return True
 
     def _current(self, identifier: str, query: str = PROPERTY_READ) -> Optional[str]:
-        """The fingerprint the relation holds; a table without it reports a message
-        in the value column instead, which never equals a fingerprint."""
+        """The fingerprint the relation holds; one without it reports a message in
+        its place, which never equals a fingerprint. A SQL warehouse answers the
+        key and the value for a table and the value alone for a view."""
         try:
             rows = self._client.execute(query, {"relation": identifier})
         except IntegrationError:
             # A view or table this warehouse cannot report on is described again.
             return None
-        if not rows or len(rows[0]) < 2 or rows[0][1] is None:
+        if not rows or not rows[0] or rows[0][-1] is None:
             return None
-        return str(rows[0][1])
+        return str(rows[0][-1])
 
     def _describe(
         self,

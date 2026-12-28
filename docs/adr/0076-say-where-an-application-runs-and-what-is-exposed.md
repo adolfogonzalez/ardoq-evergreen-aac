@@ -309,3 +309,13 @@ the address a real Azure or Google Cloud inventory gives, the links of a
 real cluster, the internal host suffixes against a real estate and the
 answers of the Genie space stay unverified. No decision of this record
 changes.
+
+## Note, 2026-12-27: the address of a load balancer service is read (ADR 0083)
+
+The table of gaps above says that it is not read whether the address of a load
+balancer service is public. ADR 0083 reads it from the status of the service: a
+public address makes the service `Internet exposed` and `Stated`, internal ones
+alone `None found`, and no address, a host name or a public address open to named
+ranges alone `Not reported`. The address itself is not kept. The reason and the
+word of evidence of a service that is not exposed are now empty, as they are for
+every other resource. The other decisions of this record are unchanged.

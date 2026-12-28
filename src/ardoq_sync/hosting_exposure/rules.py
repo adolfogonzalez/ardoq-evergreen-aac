@@ -41,6 +41,17 @@ ROLE_ENTRY_POINT = "Entry point"
 ROLE_PUBLIC_ADDRESS = "Public address"
 ROLES: Tuple[str, ...] = (ROLE_RESOURCE, ROLE_ENTRY_POINT, ROLE_PUBLIC_ADDRESS)
 
+# On a cluster's service of the type LoadBalancer: what its own status states
+# of the address it is reached at, never the address (ADR 0083). A host name,
+# as AWS gives one, does not say whether what answers it is public, and a
+# service that names the only sources it accepts is not open to any.
+SERVICE_ADDRESS_FIELD = "load_balancer_address"
+ADDRESS_PUBLIC = "Public"
+ADDRESS_LIMITED = "Public, for named sources"
+ADDRESS_INTERNAL = "Internal"
+ADDRESS_HOST_NAME = "Host name only"
+ADDRESS_NOT_STATED = "Not reported"
+
 # What a reason may ask of a reachable resource beyond its role.
 REQUIRES_PORTS = "ports"
 REQUIRES_ENTRY_POINTS = "entry points"

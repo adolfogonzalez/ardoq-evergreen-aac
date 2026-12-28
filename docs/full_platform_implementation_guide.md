@@ -1658,7 +1658,13 @@ fingerprint:
 ```python
 # --- IN FILE: src/ardoq_sync/store/uc_semantics.py :: UnityCatalogSemantics.refresh_view ---
 # Why: An unchanged view costs one CREATE VIEW IF NOT EXISTS and one property read; the fingerprint is set last, so failed comments are retried.
-    def refresh_view(self, relation: Relation, body: str, semantics: Semantics) -> bool:
+    def refresh_view(
+        self,
+        relation: Relation,
+        body: str,
+        semantics: Semantics,
+        served: Optional[Callable[[str], str]] = None,
+    ) -> bool:
         """Creates the view when missing and refreshes it when its body or comments
         changed; True when it was refreshed. A failed refresh raises; failed comments do
         not, and leave the fingerprint unset so the next run refreshes the view again.
@@ -1666,11 +1672,15 @@ fingerprint:
         The fingerprint is read first: an unchanged view, which holds it, costs that
         one read. The view is changed with ALTER VIEW and never replaced, because
         CREATE OR REPLACE VIEW drops its grants on a warehouse without COPY * and
-        makes the caller its owner."""
+        makes the caller its owner.
+
+        ``served`` is put around the query once it is masked: what it adds holds
+        for a masked reader as for any other, and has nothing to mask."""
         identifier = relation.quoted
         params = {"view": identifier}
         masking = self._masking.fingerprint() if self._masking is not None else ()
-        expected = fingerprint("view", body, semantics.key(), *masking)
+        whole = served(body) if served is not None else body
+        expected = fingerprint("view", whole, semantics.key(), *masking)
         if self._masking is not None:
             self._masked_views[relation] = body
             expected = MASKED_MARK + expected
@@ -1681,6 +1691,8 @@ fingerprint:
             self._confirm_unmasking()
         if self._masking is not None:
             body = self._masked(self._masking, relation, body)
+        if served is not None:
+            body = served(body)
         self._client.execute(f"CREATE VIEW IF NOT EXISTS IDENTIFIER(:view) AS {body}", params)
         self._client.execute(f"ALTER VIEW IDENTIFIER(:view) AS {body}", params)
         if not self._describe(relation, "VIEW", semantics, (), expected) and self._masking:

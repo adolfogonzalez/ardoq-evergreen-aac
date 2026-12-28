@@ -64,6 +64,14 @@ class TestTheShippedRules(unittest.TestCase):
         self.assertEqual(list(aliases), sorted(aliases))
         self.assertFalse(set(aliases) & set(aliases.values()))
 
+    def test_a_library_is_a_technology_only_where_the_file_lists_it(self) -> None:
+        libraries = dict(load_rules().libraries)
+        self.assertEqual(libraries["pypi/fastapi"], "fastapi")
+        # Clients of a server, whatever they are called.
+        for client in ("pypi/redis", "npm/redis", "npm/postgres", "maven/redis.clients:jedis"):
+            with self.subTest(client=client):
+                self.assertNotIn(client, libraries)
+
     def test_each_cloud_service_is_of_a_source_the_model_holds(self) -> None:
         held = load_rules()
         self.assertEqual(held.cloud_sources, ("Azure", "AWS", "Kubernetes"))
@@ -126,6 +134,16 @@ REFUSED = [
     (
         changed(aliases={"pg": "postgres", "postgres": "postgresql"}),
         "aliases names postgres as a name and as an alias.",
+    ),
+    (changed(libraries=[]), "libraries must be an object of 1 to 500 names."),
+    (changed(libraries={}), "libraries must be an object of 1 to 500 names."),
+    (changed(libraries={"PyPI/fastapi": "fastapi"}), "libraries['PyPI/fastapi'] must be an "),
+    (changed(libraries={"fastapi": "fastapi"}), "libraries['fastapi'] must be an ecosystem, "),
+    (changed(libraries={"pypi/fast'api": "fastapi"}), 'libraries["pypi/fast\'api"] must be an '),
+    (changed(libraries={"pypi/fastapi": "FastAPI"}), "libraries['pypi/fastapi'] must be the "),
+    (
+        changed(libraries={"npm/node": "node"}),
+        "libraries['npm/node'] is an alias; name what it is compared under.",
     ),
     (changed(cloudServices={}), "cloudServices must be a list of at most 200."),
     (changed(cloudServices=["Azure"]), "cloudServices[0] must be an object."),

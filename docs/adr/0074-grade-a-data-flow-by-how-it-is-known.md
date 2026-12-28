@@ -385,3 +385,17 @@ not looked up in the CMDB. The observing sources are
 VMware, AWS and Azure, and the window is no longer always thirty days: a pair
 of applications shows the longest of its connections and the coverage the
 shortest of what was analysed.
+
+## Note, 2026-12-27: stated host names and declared connections (ADR 0083)
+
+Two things change by ADR 0083. A called host name leads to a record where
+exactly one record's provider states that very name, and `to_identified_by`
+says `Stated host name`. A name is still compared with nothing else, and the
+guess this record ruled out stays ruled out.
+
+A connection a CALM file declares and no flow of the file crosses is a row under
+the new grade `DECLARED CONNECTION`, with its protocol and nothing of its data. The
+summary has two new values of `comparison` for it, and the summary and the
+coverage the column `declared_connections`. It is counted as no flow. The five
+grades of this record and their meaning are unchanged. The rows of the detail and
+of the coverage are now stored once a run.

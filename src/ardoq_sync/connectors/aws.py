@@ -24,6 +24,7 @@ from ardoq_sync.connectors.network_exposure_sources import (
     aws_leaves,
 )
 from ardoq_sync.data_flows.observed import not_read
+from ardoq_sync.data_flows.stated_hosts import STATED_HOSTS_FIELD, stated_hosts
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.identity_attributes import NOT_REPORTED
 from ardoq_sync.messaging.aws_types import (
@@ -1032,6 +1033,10 @@ class AWSConnector(CloudEstateReads, CapabilityReads, FindingsReader):
             capabilities = library.observe(self.source_name, rtype, props)
             if capabilities is not None:
                 extra[CAPABILITIES_FIELD] = capabilities
+            # So is the host name AWS gives the resource (ADR 0083).
+            hosts = stated_hosts(self.source_name, resource.get("TypeName"), props)
+            if hosts:
+                extra[STATED_HOSTS_FIELD] = hosts
             named = named_before = ""
             if messaging is not None:
                 # Read here, before the nested properties are dropped (ADR 0062).

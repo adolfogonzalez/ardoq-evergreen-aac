@@ -413,3 +413,13 @@ on 2026-12-27 (UTC), at commit `8a2a00f9`: 183 passed with 327,942
 subtests in 3 hours 39 minutes 7 seconds, on DuckDB and on the
 warehouse alike, the connections a cloud's logs show among them. That is
 evidence for the SQL only, and no decision of this record changes.
+
+## Note, 2026-12-27: a host name the provider states ties a call (ADR 0083)
+
+This record rejected tying a host name by the resource's own host name, because a
+name moves and is shared. ADR 0083 does so within those two limits: only a
+property the provider documents as the whole host name of one resource is read,
+from the newest reading, and only a name that exactly one record states ties a
+call. Calls to a managed database, a storage account or a web app by its own name
+therefore end at its record. DNS is still not asked, a short name still ties
+nothing, and `Unidentified target` stays for every other name.

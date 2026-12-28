@@ -22,6 +22,7 @@ from ardoq_sync.connectors.managed_clusters import (
     links_on,
 )
 from ardoq_sync.connectors.network_exposure_sources import GCP_FIELDS, gcp_key, gcp_leaves
+from ardoq_sync.data_flows.stated_hosts import STATED_HOSTS_FIELD, stated_hosts, states_hosts
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.messaging.rules import default_rules as messaging_rules
 from ardoq_sync.models import ResourceNode
@@ -35,7 +36,7 @@ from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_GCP_RESOURCE_MANAGER_TAGS,
     FF_FEATURE_GKE_CLUSTER_CONTENTS_EXCLUDED,
 )
-from ardoq_sync.utils.json_types import is_json_object, is_mapping, is_sequence
+from ardoq_sync.utils.json_types import is_json_array, is_json_object, is_mapping, is_sequence
 from ardoq_sync.utils.optional_imports import optional
 from ardoq_sync.utils.security import sanitize_for_log
 
@@ -257,6 +258,10 @@ class GCPConnector(CloudEstateReads, FindingsReader):
                     result[CONTROL_PLANE_FIELD] = self._document_fields(
                         resource, (), lambda document, _: gcp_control_plane(document)
                     )
+                # From the document the page already holds: no request (ADR 0083).
+                hosts = self._stated_hosts(resource)
+                if hosts:
+                    result[STATED_HOSTS_FIELD] = hosts
                 if tags:
                     result[TAGS_RECORD] = gcp_tags.as_record(gcp_tags.resource_tags(resource))
                 if runs_as:
@@ -333,6 +338,14 @@ class GCPConnector(CloudEstateReads, FindingsReader):
             lambda document, _: gcp_identity_facts.runs_as(asset_type, document, number),
         )
 
+    def _stated_hosts(self, resource: Any) -> List[str]:
+        """The host names its provider gives ``resource``, where it states one."""
+        kind = resource.asset_type
+        if not states_hosts(self.source_name, kind):
+            return []
+        document = self._document_fields(resource, (), lambda held, _: dict(held))
+        return stated_hosts(self.source_name, kind, document)
+
     @classmethod
     def _resiliency_fields(cls, resource: Any) -> Dict[str, Any]:
         return cls._document_fields(resource, RESILIENCY_SOURCE_FIELDS["gcp"], select_fields)
@@ -360,6 +373,9 @@ class GCPConnector(CloudEstateReads, FindingsReader):
         held = asset.get(CONTROL_PLANE_FIELD)
         if is_json_object(held) and held:
             extra[CONTROL_PLANE_FIELD] = held
+        hosts = asset.get(STATED_HOSTS_FIELD)
+        if is_json_array(hosts) and hosts:
+            extra[STATED_HOSTS_FIELD] = list(hosts)
         said = asset.get(MESSAGING_RECORD)
         if is_json_object(said):
             extra.update(said)

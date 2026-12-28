@@ -1,5 +1,5 @@
 {
-  "$comment": "How an application is built (ADR 0075). whereFound: the five places a technology is found in, in the order the views list them. componentLevels: the C4 levels of a system, a container and a component; an element of another level is no part of the build. containmentDepth: how many CONTAINS steps below an application its parts are looked for. applicationLinks: the relationship types that lead from an application to a repository, a workload, a machine or a cloud resource of its own. aliases: a technology name as a source writes it, lower-cased, and the name it is compared under, so that postgres and PostgreSQL are one technology; a name that is not listed is compared under itself. cloudServices: a resource type of a source, lower-cased as the model holds it, that reports the engine, runtime or platform it runs; technology is its name, or technologyField the field of the record that holds it; versionFields are the fields of the record that hold its version, the first that has one; keep, for Azure alone, names the properties of the resource whose first value the source keeps as service_version, since it keeps no other property. A field is a path under the record's extra fields. Edit this file; the views, their comments and the checks are built from it.",
+  "$comment": "How an application is built (ADR 0075). whereFound: the five places a technology is found in, in the order the views list them. componentLevels: the C4 levels of a system, a container and a component; an element of another level is no part of the build. containmentDepth: how many CONTAINS steps below an application its parts are looked for. applicationLinks: the relationship types that lead from an application to a repository, a workload, a machine or a cloud resource of its own. aliases: a technology name as a source writes it, lower-cased, and the name it is compared under, so that postgres and PostgreSQL are one technology; a name that is not listed is compared under itself. libraries: a library, as its ecosystem, a slash and its name, all lower-cased, and the name of the technology it is, as the technology is compared, so that the package fastapi of PyPI is FastAPI; list one only where the publisher of the package says that the package is the technology and not a client of it. A library that is not listed is never approved by an entry of its name. cloudServices: a resource type of a source, lower-cased as the model holds it, that reports the engine, runtime or platform it runs; technology is its name, or technologyField the field of the record that holds it; versionFields are the fields of the record that hold its version, the first that has one; keep, for Azure alone, names the properties of the resource whose first value the source keeps as service_version, since it keeps no other property. A field is a path under the record's extra fields. Edit this file; the views, their comments and the checks are built from it.",
   "whereFound": ["declared", "repository", "container image", "installed software", "cloud service"],
   "componentLevels": ["Context", "Container", "Component"],
   "containmentDepth": 3,
@@ -12,6 +12,18 @@
     "k8s": "kubernetes",
     "node": "node.js",
     "nodejs": "node.js"
+  },
+  "libraries": {
+    "maven/org.apache.struts:struts2-core": "apache struts",
+    "maven/org.springframework.boot:spring-boot": "spring boot",
+    "npm/@angular/core": "angular",
+    "npm/express": "express",
+    "npm/next": "next.js",
+    "npm/react": "react",
+    "npm/typescript": "typescript",
+    "pypi/django": "django",
+    "pypi/fastapi": "fastapi",
+    "pypi/flask": "flask"
   },
   "cloudServices": [
     {"source": "Azure", "resourceType": "microsoft.dbforpostgresql/flexibleservers", "technology": "PostgreSQL", "kind": "database engine", "versionFields": ["service_version"], "keep": ["version"]},

@@ -45,6 +45,8 @@ from ardoq_sync.canonical.name_normalisation import NameNormalisationViews
 from ardoq_sync.canonical.orchestrator import CanonicalPipelineOrchestrator, DerivedChain
 from ardoq_sync.canonical.site_rotation import EvidenceStore, SiteRotationLedger
 from ardoq_sync.canonical.statements import CreatedTables, quoted
+from ardoq_sync.canonical.stored_rows import StoredRows
+from ardoq_sync.canonical.stored_views import STORED_VIEWS
 from ardoq_sync.canonical.survivorship import CanonicalSurvivorship
 from ardoq_sync.canonical.tombstone import CanonicalTombstoneSynchronizer
 from ardoq_sync.canonical.vmware_guest_views import VMwareGuestViews
@@ -175,6 +177,7 @@ def gold_tasks(
                 DesignConsistencyViews(catalog, schemas),
                 GoldDataQuality(client, catalog, schemas, evidence, signing_key, rotation=True),
             ),
+            stored=StoredRows(client, catalog, schemas, STORED_VIEWS),
             ledger=ledger,
         ),
         execution=EXECUTION_SYNC,

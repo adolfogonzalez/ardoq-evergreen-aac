@@ -206,6 +206,13 @@ a CALM flow takes the protocol of the relationship it crosses unless the
 decorator states one, and two decorators that declare different flows for
 one relationship fail the source.
 
+A `connects` or `interacts` relationship of a CALM bundle that no flow crosses
+and no decorator says a flow of is not lost: `vw_data_flows_current` shows it as
+`DECLARED CONNECTION`, with its protocol and with its data `Not reported` (ADR
+0083), and the coverage of the application counts it. Say what it carries, in a
+flow or a decorator, and it becomes a flow. A relationship of the platform's own
+manifest is not shown this way, because its type is all it states.
+
 ### YAML and the published schema
 
 A YAML file is read by `ardoq_sync.architecture.yaml_loader`, which accepts only

@@ -342,7 +342,7 @@ class GoldWarehouse(Warehouse):
             return [["name", "string", None]]
         if statement == PROPERTY_READ and self.views_masked:
             self.statements.append((statement, dict(parameters or {})))
-            return [["ardoq_sync.semantics", MASKED_MARK + "ab" * 32]]
+            return [[MASKED_MARK + "ab" * 32]]
         return super().execute(statement, parameters, cancel_event)
 
 

@@ -9,7 +9,7 @@ source did not say or nothing read it.
 
 import dataclasses
 import unittest
-from typing import Any, ClassVar, Dict, List, Mapping, Sequence
+from typing import Any, ClassVar, Dict, List, Mapping, Sequence, Tuple
 
 import _hosting_records as records
 from test_canonical_data_flow_views import FlowScenario, Row, one
@@ -23,9 +23,14 @@ from ardoq_sync.canonical.layout import CanonicalSchemas
 from ardoq_sync.canonical.statements import quoted
 from ardoq_sync.hosting_exposure import rules as hosting_rules
 from ardoq_sync.hosting_exposure.rules import (
+    ADDRESS_HOST_NAME,
+    ADDRESS_INTERNAL,
+    ADDRESS_LIMITED,
+    ADDRESS_NOT_STATED,
     BASIS_DECLARED,
     BASIS_OBSERVED,
     INFERRED,
+    SERVICE_ADDRESS_FIELD,
     STATED,
     HostingRules,
     HostingRulesError,
@@ -273,6 +278,7 @@ class TestTheEstate(unittest.TestCase):
                 "led-app": ("Resource", "Behind a public entry point", INFERRED),
                 "led-public": ("Resource", "Public network access", STATED),
                 "pay-ing": ("Entry point", "Ingress with a public host name", INFERRED),
+                "pay-lb-public": ("Entry point", "Load balancer service", STATED),
             },
         )
 
@@ -337,12 +343,23 @@ class TestTheEstate(unittest.TestCase):
         self.assertIsNone(internal["exposure_reason"])
         self.assertIsNone(internal["evidence_word"])
 
-    def test_a_load_balancer_service_is_named_and_never_called_reachable(self) -> None:
-        row = self.exposure["pay-lb"]
-        self.assertEqual(row["exposure_status"], NOT_REPORTED)
+    def test_a_load_balancer_service_is_judged_by_the_address_its_status_states(self) -> None:
         self.assertEqual(
-            (row["exposure_reason"], row["evidence_word"]), ("Load balancer service", STATED)
+            {
+                name: tuple(
+                    self.exposure[name][column]
+                    for column in ("exposure_status", "exposure_reason", "evidence_word")
+                )
+                for name in ("pay-lb", "pay-lb-public", "pay-lb-internal")
+            },
+            {
+                "pay-lb": (NOT_REPORTED, None, None),
+                "pay-lb-public": (EXPOSED, "Load balancer service", STATED),
+                "pay-lb-internal": (NONE_FOUND, None, None),
+            },
         )
+        # Whether it is public is kept of the address, and not the address.
+        self.assertIsNone(self.exposure["pay-lb-public"]["public_address"])
         self.assertNotIn("pay-svc", self.exposure)
         self.assertNotIn("pay-api", self.exposure)
 
@@ -443,27 +460,36 @@ class TestTheEstate(unittest.TestCase):
         self.assertEqual(ledger["evidence_words"], [INFERRED, STATED])
         self.assertEqual((ledger["exposed_resources"], ledger["not_read_resources"]), (5, 1))
 
-    def test_a_reason_of_what_is_not_known_reachable_is_no_reason_of_the_application(
-        self,
-    ) -> None:
-        service = records.workload(
-            "k8s-lb",
-            "pay-lb",
-            "KubernetesService",
-            namespace="payments",
-            service_type="LoadBalancer",
-            dog_tag_apm=records.ORDERS,
+    def test_a_service_says_nothing_known_until_its_status_states_a_public_address(self) -> None:
+        states: Sequence[Tuple[Dict[str, Any], str]] = (
+            # A record staged before the field was read, and each word that settles nothing.
+            ({}, NOT_REPORTED),
+            ({SERVICE_ADDRESS_FIELD: ADDRESS_NOT_STATED}, NOT_REPORTED),
+            ({SERVICE_ADDRESS_FIELD: ADDRESS_HOST_NAME}, NOT_REPORTED),
+            ({SERVICE_ADDRESS_FIELD: ADDRESS_LIMITED}, NOT_REPORTED),
+            ({SERVICE_ADDRESS_FIELD: ADDRESS_INTERNAL}, NONE_FOUND),
         )
-        scenario = HostingScenario().load(
-            {
-                "ServiceNow": [*records.cmdb()],
-                "Kubernetes": [*records.cluster_estate()[:2], service],
-            }
-        )
-        self.assertEqual(scenario.exposure()["pay-lb"]["exposure_reason"], "Load balancer service")
-        row = scenario.summary()["Orders"]
-        self.assertEqual(row["exposure_status"], NOT_REPORTED)
-        self.assertEqual((row["exposure_reasons"], row["evidence_words"]), ([], []))
+        for said, status in states:
+            with self.subTest(said=said):
+                service = records.workload(
+                    "k8s-lb",
+                    "pay-lb",
+                    "KubernetesService",
+                    namespace="payments",
+                    service_type="LoadBalancer",
+                    dog_tag_apm=records.ORDERS,
+                    **said,
+                )
+                scenario = HostingScenario().load(
+                    {
+                        "ServiceNow": [*records.cmdb()],
+                        "Kubernetes": [*records.cluster_estate()[:2], service],
+                    }
+                )
+                self.assertEqual(scenario.exposure()["pay-lb"]["exposure_status"], status)
+                row = scenario.summary()["Orders"]
+                self.assertEqual(row["exposure_status"], status)
+                self.assertEqual((row["exposure_reasons"], row["evidence_words"]), ([], []))
 
     def test_one_unread_resource_keeps_an_application_from_none_found(self) -> None:
         orders = self.summary["Orders"]

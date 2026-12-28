@@ -7,6 +7,7 @@ import asyncio
 import json
 from dataclasses import fields, replace
 from typing import Any, Dict, List, Optional
+from unittest.mock import patch
 
 from test_mcp_server import ANALYST, READER, McpCase
 
@@ -128,6 +129,14 @@ class TestTheTool(McpCase):
         self.assertTrue(failed)
         self.assertIn("No Business Application", json.dumps(answer))
         self.assertIn("APM99999", json.dumps(answer))
+
+    async def test_an_application_whose_review_is_not_written_yet_is_said_to_be_known(self) -> None:
+        with patch.object(review_pack, "_is_known", autospec=True, return_value=True) as looked_up:
+            answer, failed = await self.call(TOOL, {"application_key": "APM99999"})
+        looked_up.assert_called_once()
+        self.assertTrue(failed)
+        self.assertIn("review is not written yet", json.dumps(answer))
+        self.assertNotIn("No Business Application", json.dumps(answer))
 
     async def test_a_key_or_a_limit_of_another_form_is_invalid_params(self) -> None:
         for arguments in (

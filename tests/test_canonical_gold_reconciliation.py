@@ -581,7 +581,10 @@ class RememberingWarehouse(FakeWarehouse):
         rows = super().execute(statement, params)
         relation = (params or {}).get("relation", "")
         if statement == PROPERTY_READ:
-            return [[SEMANTICS_PROPERTY, self.properties.get(relation, "missing")]]
+            value = self.properties.get(relation, "missing")
+            # A SQL warehouse answers a view's property without its name.
+            view = relation.rsplit("`", 2)[1].startswith(("vw_", "mv_"))
+            return [[value]] if view else [[SEMANTICS_PROPERTY, value]]
         if "SET TBLPROPERTIES" in statement:
             self.properties[relation] = statement.rsplit("'", 2)[1]
         return rows

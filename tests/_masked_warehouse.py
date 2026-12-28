@@ -30,7 +30,7 @@ from ardoq_sync.masking.text_patterns import (
     SHOWN_LAST,
     SHOWN_LAST_VALUES,
 )
-from ardoq_sync.masking.views import FUNCTION_PREFIX, SQL_EMBEDDED
+from ardoq_sync.masking.views import FUNCTION_PREFIX, MASKED_TABLE_SUFFIX, SQL_EMBEDDED
 
 KEY = bytes(range(32))
 _FUNCTION = re.compile(rf"`\w+`\.`\w+`\.`({FUNCTION_PREFIX}\w+)`")
@@ -154,7 +154,9 @@ class MaskedWarehouse(StatefulWarehouse):
         query = for_duckdb(_FUNCTION.sub(r"\1", select))
         self._learn(select)
         self._db.execute(f'CREATE OR REPLACE TABLE "{flat_relation_name(table)}" AS {query}')
-        if table not in self.masked_tables:
+        # The stored rows of a view are written by a statement of the same form
+        # and are not masked.
+        if table.endswith(f"{MASKED_TABLE_SUFFIX}`") and table not in self.masked_tables:
             self.masked_tables.append(table)
         return []
 

@@ -17,7 +17,7 @@ import logging
 import re
 import unittest
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import (
     Any,
     Callable,
@@ -141,6 +141,8 @@ from ardoq_sync.canonical.gold_reconciliation import (
     VIEW_ENTITY_CURRENT,
     VIEW_EXPOSURES_CURRENT,
     VIEW_RELATIONSHIPS_CURRENT,
+    VIEW_SEMANTICS,
+    view_definitions,
 )
 from ardoq_sync.canonical.hosting_exposure_views import HOSTING_EXPOSURE_VIEWS
 from ardoq_sync.canonical.identity_tables import CANONICAL_ENTITY_TABLE, HISTORY_TABLE
@@ -154,6 +156,8 @@ from ardoq_sync.canonical.site_rotation_views import (
     VIEW_ROTATIONS_CURRENT,
 )
 from ardoq_sync.canonical.statements import TABLE_COMMENT, affected_rows
+from ardoq_sync.canonical.stored_rows import ROWS_OLDER, StoredRows
+from ardoq_sync.canonical.stored_views import STORED_VIEWS
 from ardoq_sync.canonical.survivorship import SurvivorshipPlan, sql_literal
 from ardoq_sync.connectors import active_placement
 from ardoq_sync.entrio.portfolio import rows_from_view
@@ -186,7 +190,14 @@ from ardoq_sync.mcp.tools import (
 from ardoq_sync.registries import RegistryManager
 from ardoq_sync.store import read_model_tables, uc_semantics
 from ardoq_sync.store.evidence_views import EVIDENCE_VIEWS
-from ardoq_sync.store.uc_semantics import MetricView
+from ardoq_sync.store.uc_semantics import (
+    MASKED_MARK,
+    SEMANTICS_PROPERTY,
+    MetricView,
+    Relation,
+    UnityCatalogSemantics,
+    semantics_for,
+)
 from ardoq_sync.sync import kubernetes_links, read_model, rotation_posture, unity_catalog
 from ardoq_sync.utils.exceptions import StatementRefusedError
 from ardoq_sync.utils.text import words_within
@@ -1158,7 +1169,7 @@ class GoldViewCases(PublishedCases):
                 "flow_style",
                 "application_attribution",
             ),
-            "flow_protocol_declared IS NOT NULL",
+            "flow_protocol_declared IS NOT NULL AND evidence_grade <> 'DECLARED CONNECTION'",
         )
         self.assertEqual(
             [
@@ -1381,6 +1392,47 @@ class GoldViewCases(PublishedCases):
         )
         self.assertEqual(older["destination_address"], flow_records.GATEWAY_ADDRESS)
         self.assert_number(older["observed_window_days"], 2)
+
+    def test_a_stated_host_name_and_a_declared_connection_are_shown_as_that(self) -> None:
+        """A call to the name one record's provider states ends there, and one two
+        records state does not; a connection of a design is no flow (ADR 0083)."""
+        names = self.build_names()
+        called = {
+            str(row["destination_name"]): (
+                names.get(str(row["to_enterprise_entity_id"])),
+                row["to_identified_by"],
+            )
+            for row in self.gold(
+                data_flow_views.VIEW_DATA_FLOWS_CURRENT,
+                ("destination_name", "to_enterprise_entity_id", "to_identified_by"),
+                "destination_name IN (:once, :twice)",
+                once=cloud_flow_records.STATED_HOST,
+                twice=cloud_flow_records.TWICE_STATED_HOST,
+            )
+        }
+        self.assertEqual(
+            called,
+            {
+                cloud_flow_records.STATED_HOST: ("depot-db", "Stated host name"),
+                cloud_flow_records.TWICE_STATED_HOST: (None, "Unidentified target"),
+            },
+        )
+        (row,) = self.gold(
+            data_flow_views.VIEW_DATA_FLOWS_CURRENT,
+            (
+                "from_enterprise_entity_id",
+                "to_enterprise_entity_id",
+                "data_direction",
+                "data_exchanged",
+                "flow_protocol",
+                "flow_protocol_declared",
+            ),
+            "evidence_grade = 'DECLARED CONNECTION'",
+        )
+        self.assertEqual(names[str(row["from_enterprise_entity_id"])], "Session API")
+        self.assertEqual(names[str(row["to_enterprise_entity_id"])], "Session cache")
+        self.assertEqual((row["flow_protocol"], row["flow_protocol_declared"]), ("TCP", "tcp"))
+        self.assertEqual({row["data_direction"], row["data_exchanged"]}, {"Not reported"})
 
     def build_names(self) -> Dict[str, str]:
         """The name of each entity of the estate whose build is read, by its ID."""
@@ -2266,7 +2318,9 @@ class GoldViewCases(PublishedCases):
                 "led-public": ("Internet exposed", "Public network access", "Stated"),
                 "pay-ing": ("Internet exposed", "Ingress with a public host name", "Inferred"),
                 "pay-internal": ("Not reported", None, None),
-                "pay-lb": ("Not reported", "Load balancer service", "Stated"),
+                "pay-lb": ("Not reported", None, None),
+                "pay-lb-public": ("Internet exposed", "Load balancer service", "Stated"),
+                "pay-lb-internal": ("None found", None, None),
                 # The three absences: found closed, not said, not assessed.
                 "pay-db": ("None found", None, None),
                 "ord-store": ("Not reported", None, None),
@@ -3402,6 +3456,94 @@ class GoldViewCases(PublishedCases):
         zero = {name for name, value in answered.items() if float(str(value)) == 0}
         self.assertLessEqual(zero, COUNTED_FROM_TODAY)
         self.assertEqual(len(zero), 1, zero)
+
+
+class StoredRowsCases(PublishedCases):
+    """The heavy views, whose rows each pass writes down (ADR 0083)."""
+
+    def stored_rows(self) -> StoredRows:
+        backend = self.backend
+        return StoredRows(backend.client, backend.catalog, backend.schemas, STORED_VIEWS)
+
+    def test_a_stored_view_answers_as_its_query_does(self) -> None:
+        """Each query is asked beside its view. It reads the views before it,
+        each of which was compared the same way, so what is equal here is equal
+        to the whole stack of queries as it was before any row was stored."""
+        gold = self.estate.tasks()._gold
+        assert gold._derived is not None
+        queries = {
+            **{
+                name: (body, VIEW_SEMANTICS[name])
+                for name, body in view_definitions(
+                    self.backend.catalog, self.backend.schemas
+                ).items()
+            },
+            **{relation.name: (body, said) for relation, body, said in gold._derived.views()},
+        }
+        for stored in STORED_VIEWS:
+            with self.subTest(view=stored.name):
+                query, said = queries[stored.name]
+                columns = [name for name, _ in said.columns]
+                schema = self.backend.schemas.gold
+                self.assertEqual(
+                    [name for name, _ in self.backend.described(schema, stored.name)], columns
+                )
+                asked = self.backend.execute(
+                    f"SELECT {', '.join(columns)} FROM ({query}) q"  # noqa: S608
+                )
+                answered = self.gold(stored.name, columns)
+                self.assertTrue(answered)
+                self.assertEqual(
+                    differing_rows(
+                        answered, [dict(zip(columns, row, strict=True)) for row in asked]
+                    ),
+                    "",
+                )
+
+    def test_rows_of_an_older_pass_are_not_shown_as_today_s(self) -> None:
+        stored = self.stored_rows()
+        coverage = impact_views.VIEW_REVIEW_COVERAGE_CURRENT
+        areas = self.gold(coverage, ("coverage_status",))
+        self.assertGreater(len({row["coverage_status"] for row in areas}), 1)
+        later = datetime(2027, 1, 1, tzinfo=timezone.utc).isoformat()
+        try:
+            # A pass that began and has written nothing yet.
+            stored.begin(NEWEST, later)
+            older = self.gold(coverage, ("coverage_status", "not_read"))
+            self.assertEqual({row["coverage_status"] for row in older}, {"Not read"})
+            self.assertEqual(
+                {str(row["not_read"]) for row in older}, {f'["{ROWS_OLDER}: {NEWEST}"]'}
+            )
+        finally:
+            stored.begin(NEWEST, self.estate.now.isoformat())
+        self.assertEqual(self.gold(coverage, ("coverage_status",)), areas)
+
+    def test_a_view_that_did_not_change_is_not_refreshed_again(self) -> None:
+        """The fingerprint of a view is read back: a warehouse answers a view's
+        property in another shape than a table's."""
+        backend = self.backend
+        view = Relation(backend.catalog, backend.schemas.silver_cleansed, "vw_described_once")
+        said = semantics_for("One row.", ("batch_id",), {"batch_id": "A batch."})
+        for changed in (True, False):
+            with self.subTest(changed=changed):
+                self.assertEqual(
+                    UnityCatalogSemantics(backend.client).refresh_view(
+                        view, "SELECT 'a' AS batch_id", said
+                    ),
+                    changed,
+                )
+        # The mark a masked view holds is read back too: the publisher that
+        # would take its masking away is asked first.
+        backend.client.execute(
+            f"ALTER VIEW IDENTIFIER(:relation) SET TBLPROPERTIES ('{SEMANTICS_PROPERTY}' = "
+            f"'{MASKED_MARK}{'0' * 64}')",
+            {"relation": view.quoted},
+        )
+        asked: List[str] = []
+        UnityCatalogSemantics(backend.client, None, lambda: asked.append("asked")).refresh_view(
+            view, "SELECT 'a' AS batch_id", said
+        )
+        self.assertEqual(asked, ["asked"])
 
 
 class EngineStatementCases(PublishedCases):
@@ -5360,6 +5502,7 @@ class TestTheWarehouseAnswersAsTheModelDoes(unittest.TestCase):
 
 TestDeltaRefusalOnDuckDb, TestDeltaRefusalOnDatabricks = on_both_backends(DeltaRefusalCases)
 TestGoldViewOnDuckDb, TestGoldViewOnDatabricks = on_both_backends(GoldViewCases)
+TestStoredRowsOnDuckDb, TestStoredRowsOnDatabricks = on_both_backends(StoredRowsCases)
 TestEngineStatementOnDuckDb, TestEngineStatementOnDatabricks = on_both_backends(
     EngineStatementCases
 )

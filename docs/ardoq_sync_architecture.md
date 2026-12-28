@@ -439,6 +439,17 @@ shown by its own traffic, never by being called, and what a log does not
 settle is left out and said in its state. A source is
 read from the fields because its `stateField` in the rules is theirs, so
 another cloud needs a reader and its name in the rules and changes no view.
+The connectors of Azure, AWS and Google Cloud keep the host names a provider
+states of a resource, by the properties `data_flows/stated_hosts.json` lists,
+and a called name leads to the one record that states it (ADR 0083). The
+connections a CALM file declares and none of its flows crosses are a field of
+the record, too, and rows of a grade of their own.
+Most of these views are read from stored rows. `canonical/stored_views.py` lists
+them, and Task 5 writes each to a table beside it through
+`canonical/stored_rows.py` before it refreshes the view over it (ADR 0083). The
+table `stored_rows_newest` holds the pass that began last, by which a row of an
+older one says so, where its view has a column for it, or names its run. The tables are granted to nobody: a view reads its own as its
+owner, masked where the deployment is.
 `canonical/application_build_views.py` holds the six Gold views of how an
 application is built (ADR 0075), from the statements of
 `canonical/application_build_sql.py` and the rules of
@@ -449,7 +460,8 @@ repositories and what each source was read for. Only the exposure readers
 are granted `vw_application_installed_software_current`. The libraries of a
 repository are lines of its own record in the shape
 `application_build/libraries.py` defines, and the views take them apart
-(ADR 0082).
+(ADR 0082). Which library is a technology itself, and no client of one, is a
+list of the same rules (ADR 0083).
 `canonical/hosting_exposure_views.py` holds the five Gold views of where an
 application runs and what is exposed (ADR 0076), built from the statements of
 `canonical/hosting_exposure_sql.py`: `vw_hosting_current`, each resource an
@@ -601,7 +613,7 @@ graph TD
 
 | Layer, bottom first | What is in it | May import |
 | --- | --- | --- |
-| Leaves | `utils/`, `read_surface.py`, `publish_target.py`, `catalog_identity.py`, `quality_bands.py`, `field_model.py`, `csdm.py`, `data_flows/` (the rules of flows and the contract of observed connections), `servicenow_vocabulary.py`, `architecture_findings.py` (the policy and drift findings as records of the canonical model, ADR 0079), `application_build/` (the rules of how an application is built, ADR 0075, and the shape of a repository's libraries, ADR 0082), `hosting_exposure/` (the rules the hosting and exposure views are built from), `impact_coverage/` (the rules the impact and review coverage views are built from), `review_pack/` (the rules of the review pack of one application, ADR 0078), and the attribute modules (`identity_attributes.py`, `aws_iam_attributes.py`, `azure_migrate_fields.py`, `entra_attributes.py`, `entrio_attributes.py`, `gcp_identity_attributes.py`, `kubernetes_attributes.py`, `lucid_design_attributes.py`, `oci_identity_attributes.py`, `openshift_attributes.py`, `vmware_property_fields.py`) | Each other only |
+| Leaves | `utils/`, `read_surface.py`, `publish_target.py`, `catalog_identity.py`, `quality_bands.py`, `field_model.py`, `csdm.py`, `data_flows/` (the rules of flows, the contract of observed connections and the host names a provider states), `servicenow_vocabulary.py`, `architecture_findings.py` (the policy and drift findings as records of the canonical model, ADR 0079), `application_build/` (the rules of how an application is built, ADR 0075, and the shape of a repository's libraries, ADR 0082), `hosting_exposure/` (the rules the hosting and exposure views are built from), `impact_coverage/` (the rules the impact and review coverage views are built from), `review_pack/` (the rules of the review pack of one application, ADR 0078), and the attribute modules (`identity_attributes.py`, `aws_iam_attributes.py`, `azure_migrate_fields.py`, `entra_attributes.py`, `entrio_attributes.py`, `gcp_identity_attributes.py`, `kubernetes_attributes.py`, `lucid_design_attributes.py`, `oci_identity_attributes.py`, `openshift_attributes.py`, `vmware_property_fields.py`) | Each other only |
 | Models | `models.py` | Leaves |
 | Descriptions | `source_descriptors.py`, `feature_manifest.py`, `default_registries.py`, `evidence_records.py` (what is proven of each source and feature, ADR 0081), `doc_tables.py` (which writes the guides' tables from them), `collibra_relation_rules.py` (the rules of one setting and the states its read gives, ADR 0073), and the field catalogues they are built from: `architecture/cloud_network_catalogue.py`, `architecture/network_exposure_catalogue.py`, `architecture/scorecard_fields.py`, `cmdb_first/attributes.py`, `data_architecture/model.py`, `declared_sources/definition.py`, `messaging/model.py`, `security_findings/catalog.py` | Models and leaves |
 | Engine parts | `connectors/`, `store/`, `masking/`, `canonical/`, `architecture/`, `intel/`, `entrio/`, `cmdb_first/`, `declared_sources/`, `messaging/`, `security_findings/`, `data_architecture/`, and `settings_sources.py`, `setting_parsers.py`, `engine_settings.py`, `config.py`, `registries.py`, `registry_validator.py` | Each other and everything below |
@@ -809,7 +821,8 @@ Threat-intel lookups embed values in provider queries, so only constrained value
   | `canonical.identity.bound_exceeded`, `canonical.identity.block_skipped`, `canonical.identity.id_collision` | `canonical/identity_resolution.py` | More candidates, exclusions or records than the bound (the run fails); match keys shared by too many records to join anything, per rule; minted IDs already held by another record, which were minted again |
   | `canonical.tombstone.success`, `canonical.tombstone.failure` | `canonical/tombstone.py` | Canonical statuses and collapsed redirects written, with the merged IDs and chains collapsed; or the sync failed, with its `stage`, before writing anything |
   | `canonical.survivorship.success`, `canonical.survivorship.failure` | `canonical/survivorship.py` | Survived attributes and `_attr_provenance` applied to `canonical_entity` and the canonical relationships refreshed, with the `mode` (`warehouse` or `pipeline`); or the publish failed, with the `stage` (`validate`, `setup`, `snapshot`, `quarantine`, `entities`, `relationships`) and the error type |
-  | `canonical.gold.success`, `canonical.gold.failure` | `canonical/gold_reconciliation.py` | Task 5 kept `dim_entity` and the Gold facts in step with the canonical layer, reconciled their current enterprise IDs through the recent merge history and refreshed the three redirect views, with the history watermark it reached; or it failed, with the `stage` (`validate`, `setup`, `watermark`, `dimension`, `exposures`, `relationships`, `reconcile`, `retention`, `views`, `log`) and the error type |
+  | `canonical.gold.success`, `canonical.gold.failure` | `canonical/gold_reconciliation.py` | Task 5 kept `dim_entity` and the Gold facts in step with the canonical layer, reconciled their current enterprise IDs through the recent merge history and refreshed the three redirect views, with the history watermark it reached; or it failed, with the `stage` (`validate`, `setup`, `watermark`, `dimension`, `exposures`, `relationships`, `reconcile`, `retention`, `views`, `log`, `stored_rows`) and the error type |
+  | `canonical.stored_rows.failure` | `canonical/stored_rows.py` | Task 5 could not write the rows of a heavy view, with the `relation` and the kind of the error. That view and the stored views after it keep the rows of an older pass, which say so; the rest of the task goes on, and the task then fails at the stage `stored_rows`; on a first install it stops at the first view that reads the missing one, at the same stage (ADR 0083) |
   | `canonical.survivorship.evolved`, `canonical.gold.evolved` | `canonical/survivorship.py`, `canonical/gold_reconciliation.py` | A table created by an earlier release lacked attributes added since, such as the dog-tag, CSDM and TBM columns, and `ALTER TABLE ... ADD COLUMNS` added them; with the `table` and the `columns` added (ADR 0022) |
   | `canonical.rotation.recorded`, `canonical.rotation.skipped` | `canonical/site_rotation.py` | Task 5 recorded a batch in the placement and rotation ledgers, or finished an earlier batch the reconciliation log does not hold before it (then logged under that batch's `run_id`): `run_id`, the `applications` placed, the `rotations` written, the `envelopes` signed, the soaks `frozen` and the rotations `confirmed`; or it left the ledgers as they were, with the `reason`: `unsigned` (no canonical signing key or evidence store is set, so no rotation could be proved) or `late` (a later batch was already placed, and placement is read from the entities as they are now) (ADR 0033) |
   | `data_quality.evaluated` | `canonical/data_quality.py` | Task 5 read its data quality views: `sources`, `overall_dq_score` and each of `completeness_pct`, `validity_pct`, `uniqueness_pct`, `consistency_pct`, `accuracy_pct` and `timeliness_pct` averaged over sources, the `active_entities`, `missing_owner_entities`, `unclassified_entities` and `incomplete_entities`, and the run's `quarantined` records with their `reasons`. A failed read is logged and never fails Task 5 |

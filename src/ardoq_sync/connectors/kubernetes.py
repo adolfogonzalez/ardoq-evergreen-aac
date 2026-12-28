@@ -44,6 +44,7 @@ holds of the clusters that stand alone.
 """
 
 import contextlib
+import ipaddress
 import logging
 import os
 import re
@@ -77,6 +78,14 @@ from ardoq_sync.csdm import ACTIVE, STOPPED, UNKNOWN
 from ardoq_sync.default_registries import ACTIVE_STATE
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.feature_manifest import in_effect
+from ardoq_sync.hosting_exposure.rules import (
+    ADDRESS_HOST_NAME,
+    ADDRESS_INTERNAL,
+    ADDRESS_LIMITED,
+    ADDRESS_NOT_STATED,
+    ADDRESS_PUBLIC,
+    SERVICE_ADDRESS_FIELD,
+)
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.openshift_attributes import (
     CLUSTER_MANAGER_RECORD_LEAF,
@@ -108,6 +117,10 @@ MAX_PAGES = 1000
 MAX_TAGS = 100
 MAX_IMAGES = 50
 MAX_LINKS = 200
+# The type of a service that a load balancer outside the cluster stands before,
+# and the ranges by which it says that it accepts any source.
+LOAD_BALANCER = "LoadBalancer"
+ANY_SOURCE = frozenset({"0.0.0.0/0", "::/0"})
 ACCEPT_JSON = "application/json"
 # The listing as the table the server prints, with each row's metadata and
 # nothing else of the object (Kubernetes API concepts, "Receiving resources as
@@ -290,7 +303,39 @@ def _service_fields(row: Mapping[str, Any], _resource_type: str) -> Row:
             if (port := _number(item.get("port"))) is not None
         }
     )
-    return {"service_type": _text(spec.get("type")) or "ClusterIP", "ports": ports or None}
+    kind = _text(spec.get("type")) or "ClusterIP"
+    fields: Row = {"service_type": kind, "ports": ports or None}
+    if kind == LOAD_BALANCER:
+        fields[SERVICE_ADDRESS_FIELD] = _service_address(row)
+    return fields
+
+
+def _service_address(row: Mapping[str, Any]) -> str:
+    """What the status of a load balancer service states of its address: whether
+    the internet can route to it. Neither an address nor a host name is kept."""
+    stated = _rows(_object(_object(row, "status"), "loadBalancer"), "ingress")
+    if not stated:
+        return ADDRESS_NOT_STATED
+    routed = [_routed_from_the_internet(item.get("ip")) for item in stated]
+    if True in routed:
+        accepted = _object(row, "spec").get("loadBalancerSourceRanges")
+        named = {_text(item) for item in accepted} if is_json_array(accepted) else set[str]()
+        return ADDRESS_LIMITED if named and not named & ANY_SOURCE else ADDRESS_PUBLIC
+    if any(_text(item.get("hostname")) for item in stated):
+        return ADDRESS_HOST_NAME
+    return ADDRESS_INTERNAL if None not in routed else ADDRESS_NOT_STATED
+
+
+def _routed_from_the_internet(value: object) -> Optional[bool]:
+    """Whether an address is one the internet routes to, by the registries of
+    addresses set apart; None where ``value`` is no address."""
+    try:
+        address = ipaddress.ip_address(_text(value))
+    except ValueError:
+        return None
+    # Not every release of Python looks at the IPv4 address inside an IPv6 one.
+    mapped = address.ipv4_mapped if isinstance(address, ipaddress.IPv6Address) else None
+    return (mapped or address).is_global
 
 
 def _ingress_backends(row: Mapping[str, Any]) -> List[str]:

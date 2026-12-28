@@ -24,6 +24,14 @@ from ardoq_sync.connectors import kubernetes
 from ardoq_sync.connectors.kubernetes import KubernetesConnector, cluster_facts
 from ardoq_sync.connectors.kubernetes_clusters import Cluster, parse_clusters
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.hosting_exposure.rules import (
+    ADDRESS_HOST_NAME,
+    ADDRESS_INTERNAL,
+    ADDRESS_LIMITED,
+    ADDRESS_NOT_STATED,
+    ADDRESS_PUBLIC,
+    SERVICE_ADDRESS_FIELD,
+)
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.utils.exceptions import APIError, ConfigurationError
 from ardoq_sync.utils.flag_keys import (
@@ -777,6 +785,49 @@ class TestTree(unittest.TestCase):
         )
         self.assertEqual(nodes[f"{ROOT}-service-shop/external"].connections, [])
         self.assertNotIn(f"{ROOT}-service-default/kubernetes", nodes)
+
+    def test_a_load_balancer_service_says_whether_its_address_is_public(self) -> None:
+        public, private, documented = "20.30.40.5", "10.0.0.7", "192.0.2.1"
+        cases: List[Tuple[object, object, str]] = [
+            (None, None, ADDRESS_NOT_STATED),
+            ({"loadBalancer": {}}, None, ADDRESS_NOT_STATED),
+            ([{"ip": public, "ipMode": "VIP"}], None, ADDRESS_PUBLIC),
+            ([{"ip": "2a01:111::1"}], None, ADDRESS_PUBLIC),
+            ([{"ip": private}, {"ip": public}], None, ADDRESS_PUBLIC),
+            ([{"ip": private}, {"ip": "fd00::1"}, {"ip": "100.64.0.1"}], None, ADDRESS_INTERNAL),
+            ([{"ip": documented}, {"ip": f"::ffff:{private}"}], None, ADDRESS_INTERNAL),
+            ([{"ip": f"::ffff:{public}"}], None, ADDRESS_PUBLIC),
+            # A host name does not say what it leads to, and an address beside
+            # it does not say it of the host.
+            ([{"hostname": "internal-a-1.elb.amazonaws.com"}], None, ADDRESS_HOST_NAME),
+            ([{"ip": private}, {"hostname": "a-1.elb.amazonaws.com"}], None, ADDRESS_HOST_NAME),
+            ([{"ip": "gone"}], None, ADDRESS_NOT_STATED),
+            ([{"ip": private}, {"ip": "gone"}], None, ADDRESS_NOT_STATED),
+            ([{"ip": public}], [], ADDRESS_PUBLIC),
+            ([{"ip": public}], ["198.51.100.0/24"], ADDRESS_LIMITED),
+            ([{"ip": public}], ["198.51.100.0/24", "0.0.0.0/0"], ADDRESS_PUBLIC),
+            ([{"ip": private}], ["198.51.100.0/24"], ADDRESS_INTERNAL),
+        ]
+        for number, (stated, accepted, expected) in enumerate(cases):
+            with self.subTest(number=number, stated=stated, accepted=accepted):
+                item = service("web")
+                item["status"] = (
+                    {"loadBalancer": {"ingress": stated}} if isinstance(stated, list) else stated
+                )
+                item["spec"]["loadBalancerSourceRanges"] = accepted
+                self.fake.serve(SERVICES, items(item))
+                fields = self.read()[f"{ROOT}-service-shop/web"].extra_fields
+                self.assertEqual(fields[SERVICE_ADDRESS_FIELD], expected)
+                # Neither the address nor the host name is on the record.
+                for kept in (public, private, documented, "amazonaws"):
+                    self.assertNotIn(kept, repr(fields))
+
+    def test_a_service_inside_the_cluster_says_nothing_of_an_address(self) -> None:
+        item = service("web")
+        item["spec"]["type"] = "ClusterIP"
+        self.fake.serve(SERVICES, items(item))
+        fields = self.read()[f"{ROOT}-service-shop/web"].extra_fields
+        self.assertNotIn(SERVICE_ADDRESS_FIELD, fields)
 
     def test_an_ingress_is_connected_to_the_services_it_routes_to(self) -> None:
         self.fake.serve(

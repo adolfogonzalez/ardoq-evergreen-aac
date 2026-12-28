@@ -1306,7 +1306,8 @@ a kind, a drift comparison no older than seven days before the run and dated no
 more than five minutes after its clock) are
 constants of `src/ardoq_sync/architecture_findings.py`.
 The review pack of an application reads twenty-eight views of the same schema
-(ADR 0078) and answers 404 `review-pack-not-configured` without it. Its
+(ADR 0078) and answers 404 `review-pack-not-configured` without it. An application the newest
+load added answers 404 `review-not-written` until Task 5 has run (ADR 0083). Its
 sections, bounds and questions are no settings: they are
 `src/ardoq_sync/review_pack/rules.json`, which ships with the package, and it
 is read from the SQL warehouse whatever `ARDOQ_API_SERVING_STORE` says. Its one

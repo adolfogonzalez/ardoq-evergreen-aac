@@ -66,7 +66,7 @@ decision supersedes an earlier one rather than editing it.
 | [0058](0058-sql-tests-on-duckdb-and-on-databricks.md) | Run the SQL tests on the embedded DuckDB model in CI and on a real SQL warehouse on request, from one test body, and retire DuckDB only under stated conditions | Accepted |
 | [0059](0059-entrio-name-normalisation-and-vendor-enrichment.md) | Send the portfolio in Gold to Entrio, store its answers, and write them to ServiceNow only on request | Accepted |
 | [0060](0060-one-network-model-for-every-cloud.md) | Build one network model for every cloud from what the connectors read | Accepted |
-| [0061](0061-mask-sensitive-data-in-dev-and-qa.md) | Mask sensitive data in the DEV and QA Ardoq environments | Accepted |
+| [0061](0061-mask-sensitive-data-in-dev-and-qa.md) | Mask sensitive data in the DEV and QA Ardoq environments | Accepted; note 2026-12-27 (0083) |
 | [0062](0062-messaging-internals-from-each-clouds-control-plane.md) | Read the internals of messaging services from each cloud's control plane | Accepted |
 | [0063](0063-openshift-platforms-through-the-kubernetes-source.md) | Read OpenShift through the Kubernetes source, from documentation, and never a route's key | Accepted |
 | [0064](0064-azure-migrate-as-the-recommended-vmware-reading.md) | Read the VMware estate from Azure Migrate's discovery, beside vCenter | Accepted |
@@ -79,15 +79,16 @@ decision supersedes an earlier one rather than editing it.
 | [0071](0071-ask-the-curated-data-the-review-questions-offline.md) | Ask the curated data the four review questions, offline, and list what it cannot answer | Accepted; notes 2026-12-26 (0073, 0074, 0075, 0076, 0077) |
 | [0072](0072-publish-to-no-ardoq-environment.md) | Let a deployment publish to no Ardoq environment | Accepted |
 | [0073](0073-match-a-collibra-relation-by-the-id-of-its-type.md) | Match a Collibra relation by the ID of its type, and read the types an operator names | Accepted |
-| [0074](0074-grade-a-data-flow-by-how-it-is-known.md) | Grade a data flow by how it is known, and compare the recorded with the observed | Accepted; notes 2026-12-26 (warehouse run, 0080) |
-| [0075](0075-publish-how-an-application-is-built.md) | Publish how an application is built, with what is declared beside what was discovered | Accepted; notes 2026-12-26, 2026-12-27 (0082) |
-| [0076](0076-say-where-an-application-runs-and-what-is-exposed.md) | Say where an application runs and what is exposed, and never call unread closed | Accepted |
+| [0074](0074-grade-a-data-flow-by-how-it-is-known.md) | Grade a data flow by how it is known, and compare the recorded with the observed | Accepted; notes 2026-12-26 (warehouse run, 0080), 2026-12-27 (0083) |
+| [0075](0075-publish-how-an-application-is-built.md) | Publish how an application is built, with what is declared beside what was discovered | Accepted; notes 2026-12-26, 2026-12-27 (0082, 0083) |
+| [0076](0076-say-where-an-application-runs-and-what-is-exposed.md) | Say where an application runs and what is exposed, and never call unread closed | Accepted; notes 2026-12-26 (warehouse run), 2026-12-27 (0083) |
 | [0077](0077-say-what-a-failure-reaches-and-what-the-data-answers.md) | Say what a failure reaches and what the data answers, and never call a guess a finding | Accepted; notes 2026-12-26 (0079), 2026-12-27 (warehouse run, 0082) |
-| [0078](0078-give-a-reviewer-one-pack-for-an-application.md) | Give a reviewer one pack for an application, and add nothing to what the views say | Accepted; notes 2026-12-26 (0079), 2026-12-27 (warehouse run, 0082) |
+| [0078](0078-give-a-reviewer-one-pack-for-an-application.md) | Give a reviewer one pack for an application, and add nothing to what the views say | Accepted; notes 2026-12-26 (0079), 2026-12-27 (warehouse run, 0082, 0083) |
 | [0079](0079-tie-policy-and-drift-findings-to-an-application.md) | Tie policy and drift findings to an application by identifiers, and say when an engine was not read | Accepted |
-| [0080](0080-read-observed-connections-from-logs-already-collected.md) | Read the connections of cloud workloads from logs already collected, as totals, and say what was not read | Accepted |
+| [0080](0080-read-observed-connections-from-logs-already-collected.md) | Read the connections of cloud workloads from logs already collected, as totals, and say what was not read | Accepted; notes 2026-12-27 (warehouse run, 0083) |
 | [0081](0081-say-what-is-proven-and-on-which-record.md) | Say what is proven of each source and feature, and on which record | Accepted |
-| [0082](0082-read-the-libraries-of-a-repository-from-the-report-github-makes.md) | Read the libraries of a repository from the report GitHub makes, and follow its one redirect | Accepted |
+| [0082](0082-read-the-libraries-of-a-repository-from-the-report-github-makes.md) | Read the libraries of a repository from the report GitHub makes, and follow its one redirect | Accepted; note 2026-12-27 (0083) |
+| [0083](0083-store-the-rows-of-the-heavy-gold-views-once-a-run.md) | Store the rows of the heavy Gold views once a run, and state only what a source states | Accepted |
 
 New records copy the structure of 0001 and take the next number. A correction
 that does not change a decision is added as a dated note at the end of the

@@ -85,6 +85,8 @@ from ardoq_sync.canonical.security_findings_views import SecurityFindingsViews
 from ardoq_sync.canonical.settings import CanonicalSettings
 from ardoq_sync.canonical.site_rotation import SiteRotationLedger
 from ardoq_sync.canonical.statements import CreatedTables, bind, validated_location
+from ardoq_sync.canonical.stored_rows import StoredRows
+from ardoq_sync.canonical.stored_views import STORED_VIEWS
 from ardoq_sync.canonical.survivorship import CanonicalSurvivorship
 from ardoq_sync.canonical.tombstone import CanonicalTombstoneSynchronizer
 from ardoq_sync.canonical.vmware_guest_views import VMwareGuestViews
@@ -647,6 +649,7 @@ def canonical_orchestrator(
             ledger=ledger,
             masking=settings.view_masking,
             sync_masking=_sync_masking(client, catalog, settings),
+            stored=StoredRows(client, catalog, schemas, STORED_VIEWS),
         ),
         execution=settings.execution,
         created=created,

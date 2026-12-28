@@ -1955,3 +1955,10 @@ signing key signed other content.
   cent away from zero. It rounded by the binary value, so a figure that ended
   on half a cent could differ by one cent between Ardoq and a masked view.
   Checked with 1,809 made-up figures on a warehouse.
+- **2026-12-27.** The property that says how a view was published, unmasked or
+  not, was not read on a real SQL warehouse: `SHOW TBLPROPERTIES` of a view and
+  one key answers one column there, and the code took it for two. So a view was
+  published again on every run, and the check that confirms before a masked view
+  is published unmasked never found one. Both are corrected (ADR 0083). The Gold
+  views whose rows are now stored are masked over the stored rows, and no reader
+  is granted those rows.

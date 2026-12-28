@@ -562,7 +562,8 @@ class Warehouse:
             raise IntegrationError("warehouse unavailable")
         if statement == PROPERTY_READ:
             value = self.stored or f"Table does not have property {SEMANTICS_PROPERTY}"
-            return [[SEMANTICS_PROPERTY, value]]
+            # The value alone: what a SQL warehouse answers of a view.
+            return [[value]]
         if statement.startswith("SELECT is_account_group_member("):
             return [[self.member]]
         if statement.startswith("SELECT substr("):

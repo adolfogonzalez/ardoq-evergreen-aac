@@ -507,6 +507,8 @@ def estate(step: int) -> Dict[str, List[object]]:
             *build_records.lab()["AWS"],
             # Three instances, two with what the flow logs showed (ADR 0080).
             *cloud_flow_records.instances(),
+            # A database whose host name AWS states (ADR 0083).
+            *cloud_flow_records.stated_host()["AWS"],
         ],
         "Azure": [
             *ai["Azure"],
@@ -525,6 +527,7 @@ def estate(step: int) -> Dict[str, List[object]]:
             *hosting_records.azure_estate(),
             # Two monitored applications and what their telemetry showed (ADR 0080).
             *cloud_flow_records.components(),
+            *cloud_flow_records.stated_host()["Azure"],
             # What two applications a design alone declares run on (ADR 0079).
             *findings_records.published_resources(),
         ],
@@ -556,6 +559,8 @@ def estate(step: int) -> Dict[str, List[object]]:
             *ai["ArchitectureAsCode"],
             *patterned(),
             *flow_records.designed(),
+            # A connection of a design that no flow of it crosses (ADR 0083).
+            *flow_records.connected(),
             *build_records.architecture(),
             *library_records.design(),
             *build_records.lab()["ArchitectureAsCode"],

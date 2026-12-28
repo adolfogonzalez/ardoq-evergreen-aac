@@ -492,6 +492,7 @@ The literals passed by are not lists a new cloud belongs in:
 | `enrichedBy` in `src/ardoq_sync/cmdb_first/data_elements.json` | Which sources also read one data element is said element by element; the loader refuses a source that is not described |
 | `sources` of each of `reviewAreas` in `src/ardoq_sync/impact_coverage/rules.json` | Which sources can answer one area of a review is said area by area; the views refuse a source the tables do not know (ADR 0077) |
 | `taggedSources` in `src/ardoq_sync/impact_coverage/rules.json` | Whose records are things that run and can carry an application key, VMware and Kubernetes among them, is a judgement of the rules; the views refuse a name the tables do not know (ADR 0077) |
+| `sources` in `src/ardoq_sync/data_flows/stated_hosts.json` | The properties in which a cloud states the host name of a resource are said cloud by cloud. The search the OCI source asks answers none, so OCI is absent (ADR 0083) |
 | `SOURCE_EVIDENCE` in `src/ardoq_sync/evidence_records.py` | One row for every source, and a test holds it equal to the description (ADR 0081) |
 | `AI_PRODUCTS` in `src/ardoq_sync/architecture/ai_products.py` | One row for each resource type that is an AI product |
 | `_DEAD_LETTER_ROLES` in `src/ardoq_sync/messaging/model.py` | The clouds with a kind that can lack a dead-letter target; `tests/test_messaging.py` holds them to the rules file |
@@ -508,7 +509,11 @@ a reader that fills an `ObservedReading`
 (`src/ardoq_sync/data_flows/observed.py`) and writes its fields on the records
 it could show, and its name under `observingSources` in
 `src/ardoq_sync/data_flows/rules.json` with the `stateField`
-`observed_connection_status`. The data flow views need no change.
+`observed_connection_status`. The data flow views need no change. A cloud whose
+inventory states the host name of its resources gets those properties in
+`src/ardoq_sync/data_flows/stated_hosts.json`, and its connector keeps the names
+through `src/ardoq_sync/data_flows/stated_hosts.py`; a call to one then ends at
+its record.
 
 ## The decisions that stay written by hand
 

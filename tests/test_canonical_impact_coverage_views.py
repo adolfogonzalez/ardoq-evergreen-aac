@@ -11,7 +11,19 @@ import dataclasses
 import unittest
 from dataclasses import asdict
 from datetime import timedelta
-from typing import Any, ClassVar, Dict, List, Mapping, Optional, Sequence, Set, Tuple, cast
+from typing import (
+    Any,
+    Callable,
+    ClassVar,
+    Dict,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+    cast,
+)
 from unittest.mock import MagicMock, patch
 
 import _hosting_records as records
@@ -38,6 +50,7 @@ from ardoq_sync.canonical.gold_reconciliation import (
     VIEW_ENTITY_CURRENT,
     VIEW_RELATIONSHIPS_CURRENT,
 )
+from ardoq_sync.canonical.hosting_exposure_views import VIEW_HOSTING_CURRENT
 from ardoq_sync.canonical.identity_tables import CANONICAL_ENTITY_TABLE
 from ardoq_sync.canonical.layout import DEFAULT_POLICY, SOURCE_TABLE_TOKENS
 from ardoq_sync.canonical.orchestrator import (
@@ -47,6 +60,7 @@ from ardoq_sync.canonical.orchestrator import (
 )
 from ardoq_sync.canonical.settings import CanonicalSettings
 from ardoq_sync.canonical.statements import quoted
+from ardoq_sync.canonical.stored_rows import STORED_ROWS_NEWEST_BEGIN, STORED_ROWS_SUFFIX
 from ardoq_sync.connectors.servicenow_records import (
     PLACEMENT_RELATIONSHIP_TYPES,
     relationship,
@@ -83,7 +97,7 @@ from ardoq_sync.models import ResourceNode
 from ardoq_sync.servicenow_vocabulary import RELATIONSHIP_TYPES
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.sql_warehouse import SqlWarehouseClient
-from ardoq_sync.utils.exceptions import IntegrationError, ValidationError
+from ardoq_sync.utils.exceptions import APIError, IntegrationError, ValidationError
 
 AFFECTED, POSSIBLY = sql.AFFECTED, sql.POSSIBLY_AFFECTED
 NOT_REPORTED, NOT_READ, NONE_FOUND = sql.NOT_REPORTED, sql.NOT_READ, sql.NONE_FOUND
@@ -889,6 +903,68 @@ class TestTheCoverage(unittest.TestCase):
         self.assertEqual(one(rows, link_kind="aws_iam")["curated_status"], "Partly carried")
 
 
+class TestTheUnattributedWhenTheirRowsAreOlder(unittest.TestCase):
+    """What an application runs on is read from stored rows, and the resources
+    from the newest batch: the two are never of two runs in one row."""
+
+    ARN = "arn:aws:rds:eu-west-1:000000000000:db:solo-db"
+
+    def estate(self, tied: bool) -> Dict[str, List[object]]:
+        node = records.element("aac-node", "Solo Node", "DeploymentNode")
+        api = records.element("aac-api", "Solo API", "Container", parent="aac-solo")
+        return {
+            "ServiceNow": [application("solo", SOLO, "Solo")],
+            "AWS": [
+                *records.aws_estate()[:2],
+                records.cloud(
+                    "AWS", "aws-tied", "solo-db", "AWS-RDS-DBInstance", properties={"Arn": self.ARN}
+                ),
+            ],
+            "ArchitectureAsCode": [
+                records.element("aac-solo", "Solo", "Context", dog_tag_apm=SOLO),
+                records.deployed(api, ["aac-node"]) if tied else api,
+                {**asdict(node), "runtime": {"provider": "aws", "resourceId": self.ARN}},
+            ],
+        }
+
+    def links(self, scenario: ImpactScenario) -> List[Tuple[object, object]]:
+        return [
+            (row["application_link"], row["batch_id"])
+            for row in scenario.view(views.VIEW_UNATTRIBUTED_RESOURCES_CURRENT)
+        ]
+
+    def test_a_linked_resource_is_never_said_to_have_no_application(self) -> None:
+        hosting = f"{quoted('arch', SCHEMAS.gold, VIEW_HOSTING_CURRENT)[:-1]}{STORED_ROWS_SUFFIX}`"
+        for case, refused in (
+            ("the hosting rows were refused", f"CREATE OR REPLACE TABLE {hosting} "),
+            ("a batch was loaded and no pass began", STORED_ROWS_NEWEST_BEGIN),
+        ):
+            with self.subTest(case=case):
+                scenario = ImpactScenario().load(self.estate(tied=False))
+                self.assertEqual(self.links(scenario), [(sql.NO_APPLICATION, run_id(0))])
+                real = scenario.warehouse.execute
+
+                def execute(
+                    statement: str,
+                    params: Optional[Mapping[str, str]] = None,
+                    refused: str = refused,
+                    real: Callable[..., List[List[Any]]] = real,
+                ) -> List[List[Any]]:
+                    if statement.startswith(refused):
+                        raise APIError("warehouse refused")
+                    return real(statement, params)
+
+                with (
+                    patch.object(scenario.warehouse, "execute", execute),
+                    self.assertLogs(level="ERROR"),
+                    self.assertRaises(AssertionError),
+                ):
+                    scenario.load(self.estate(tied=True), run=1)
+                self.assertEqual(self.links(scenario), [(NOT_READ, run_id(0))])
+                scenario.pass_again(run=1)
+                self.assertEqual(self.links(scenario), [(sql.LINKED_WITHOUT_KEY, run_id(1))])
+
+
 class TestAResourceTiedToAnApplicationWithoutAKey(unittest.TestCase):
     def test_a_resource_a_design_deploys_an_application_on_is_linked_without_a_key(self) -> None:
         # A design binds its node to a database the cloud reports with no key,
@@ -1046,7 +1122,7 @@ class TestTheAreasOfFlowsAndExposure(unittest.TestCase):
             )
             for row in scenario.view(views.VIEW_REVIEW_SOURCES_CURRENT)
         }
-        self.assertEqual((counted["Kubernetes"], counted["Azure"]), ((5, 3), (12, 3)))
+        self.assertEqual((counted["Kubernetes"], counted["Azure"]), ((7, 5), (12, 3)))
         self.assertEqual(counted["ServiceNow"], (None, None))
         self.assertEqual(exposure["Archive"]["coverage_status"], NOT_READ)
         self.assertEqual(exposure["Archive"]["not_reported"], [])
@@ -2389,6 +2465,7 @@ class TestWhatSeveralSourcesSayOfOnePartOfTheBuild(unittest.TestCase):
         # The stand-in rebuilds a view when it is read.
         stub = scenario.view(application_build_views.VIEW_APPLICATION_BUILD_COVERAGE_CURRENT)
         self.assertEqual(len(stub), 7)
+        rebuilt(scenario, RULES)
         composition = scenario.answers()[("Bare", AREA_COMPOSITION)]
         self.assertEqual(
             (composition["coverage_status"], composition["answered_by"], composition["not_read"]),
@@ -2432,6 +2509,7 @@ class TestFlowsThatWerePartlyRead(unittest.TestCase):
         # The stand-in rebuilds a view when it is read.
         stub = scenario.view(data_flow_views.VIEW_APPLICATION_FLOW_COVERAGE_CURRENT)
         self.assertEqual({row["recorded_status"] for row in stub}, {data_flow_views.PARTLY_READ})
+        rebuilt(scenario, RULES)
         after = scenario.answers()[("Plain", AREA_DATA_FLOWS)]
         self.assertIn(sql.PART_RECORDED, after["not_read"])
         self.assertIn(after["coverage_status"], (NOT_READ, PARTLY))

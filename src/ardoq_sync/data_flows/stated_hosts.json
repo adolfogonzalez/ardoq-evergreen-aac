@@ -1,0 +1,33 @@
+{
+  "$comment": "Where a cloud's own record of a resource states the host name the resource is reached at (ADR 0083). sources: by identity source and by the type its provider gives, the case of the type ignored, the paths of the properties that hold the name, a path of keys joined by dots. A value may be a host name or an address of a web service, of which only the host is kept. A call to a host name is tied to a record only where exactly one record states that very name, so list a property only where the provider documents that it holds the whole host name of that one resource: never one that holds a short name, a name a person adds (a custom domain can point at anything) or a name several resources share. Edit this file; the connectors and the data flow views are built from it.",
+  "sources": {
+    "Azure": {
+      "Microsoft.App/containerApps": ["configuration.ingress.fqdn"],
+      "Microsoft.Cache/redis": ["hostName"],
+      "Microsoft.Cache/redisEnterprise": ["hostName"],
+      "Microsoft.DBforMySQL/flexibleServers": ["fullyQualifiedDomainName"],
+      "Microsoft.DBforPostgreSQL/flexibleServers": ["fullyQualifiedDomainName"],
+      "Microsoft.DocumentDB/databaseAccounts": ["documentEndpoint"],
+      "Microsoft.EventHub/namespaces": ["serviceBusEndpoint"],
+      "Microsoft.KeyVault/vaults": ["vaultUri"],
+      "Microsoft.ServiceBus/namespaces": ["serviceBusEndpoint"],
+      "Microsoft.Sql/managedInstances": ["fullyQualifiedDomainName"],
+      "Microsoft.Sql/servers": ["fullyQualifiedDomainName"],
+      "Microsoft.Storage/storageAccounts": [
+        "primaryEndpoints.blob", "primaryEndpoints.dfs", "primaryEndpoints.file",
+        "primaryEndpoints.queue", "primaryEndpoints.table", "primaryEndpoints.web"
+      ],
+      "Microsoft.Web/sites": ["defaultHostName"]
+    },
+    "AWS": {
+      "AWS::ElastiCache::ReplicationGroup": ["PrimaryEndPoint.Address", "ConfigurationEndPoint.Address"],
+      "AWS::ElasticLoadBalancingV2::LoadBalancer": ["DNSName"],
+      "AWS::RDS::DBCluster": ["Endpoint.Address", "ReadEndpoint.Address"],
+      "AWS::RDS::DBInstance": ["Endpoint.Address"]
+    },
+    "GCP": {
+      "run.googleapis.com/Service": ["status.url", "uri"],
+      "sqladmin.googleapis.com/Instance": ["dnsName"]
+    }
+  }
+}

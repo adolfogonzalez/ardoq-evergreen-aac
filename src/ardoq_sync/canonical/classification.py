@@ -23,6 +23,11 @@ Lucidchart records are drawings of the estate (ADR 0026): a document is a
 ``DIAGRAM``, a page a ``DIAGRAM_PAGE``, a shape declared at a C4 level that level's
 class, as declared architecture is, and any other shape or group a
 ``DIAGRAM_ELEMENT``.
+
+A person of a design stands at the C4 level of the systems and is none: a
+``PERSON`` is told by its type, or on a drawing by the kind its shape states,
+before its level is looked at (ADR 0083). It stands for nothing in CSDM, so no
+view that counts applications counts it.
 """
 
 from dataclasses import dataclass
@@ -46,12 +51,14 @@ from ardoq_sync.csdm import (
     VALUE_STREAM_STAGE_TYPE,
     VALUE_STREAM_TYPE,
 )
+from ardoq_sync.lucid_design_attributes import KIND_FIELD as DESIGN_KIND_FIELD
 from ardoq_sync.models import ARCHITECTURE_METADATA_TYPES
 from ardoq_sync.source_descriptors import TRAIT_DRAWING, TRAIT_WORK, sources_with, table_tokens_with
 
 CLOUD_ACCOUNT = "CLOUD_ACCOUNT"
 CLOUD_GROUPING = "CLOUD_GROUPING"
 CLOUD_RESOURCE = "CLOUD_RESOURCE"
+PERSON = "PERSON"
 SOFTWARE_SYSTEM = "SOFTWARE_SYSTEM"
 CONTAINER = "CONTAINER"
 COMPONENT = "COMPONENT"
@@ -210,6 +217,7 @@ class ClassRule:
     id_prefix: Optional[str] = None
     types: Tuple[str, ...] = ()
     c4_level: Optional[str] = None
+    design_kind: Optional[str] = None
 
 
 def _cloud() -> Tuple[ClassRule, ...]:
@@ -219,6 +227,11 @@ def _cloud() -> Tuple[ClassRule, ...]:
         ClassRule(CLOUD_RESOURCE, min_depth=2),
     )
 
+
+# What a design calls a person: the type of an element, which a CALM actor gets
+# too, and the kind of a shape. Both as a cleansed record holds them.
+_PERSON_TYPE = "person"
+_PERSON_KIND = "person"
 
 _C4_CLASSES = (
     ("Context", SOFTWARE_SYSTEM),
@@ -261,6 +274,7 @@ CLASS_RULES: Mapping[str, Tuple[ClassRule, ...]] = {
             id_prefix=ARCHITECTURE_TECHNOLOGY_PREFIX,
             types=("technology catalogue", "technology standard"),
         ),
+        ClassRule(PERSON, types=(_PERSON_TYPE,)),
         *(ClassRule(entity_class, c4_level=level) for level, entity_class in _C4_CLASSES),
     ),
     "github": (ClassRule(REPOSITORY, id_prefix=GITHUB_REPOSITORY_PREFIX),),
@@ -297,6 +311,7 @@ CLASS_RULES: Mapping[str, Tuple[ClassRule, ...]] = {
         ClassRule(DIAGRAM_ELEMENT, types=DESIGN_CONSISTENCY_TYPES),
         ClassRule(DIAGRAM, 0, 0),
         ClassRule(DIAGRAM_PAGE, 1, 1),
+        ClassRule(PERSON, min_depth=2, design_kind=_PERSON_KIND),
         *(
             ClassRule(entity_class, min_depth=2, c4_level=level)
             for level, entity_class in _C4_CLASSES
@@ -401,6 +416,7 @@ def has_unmatched_classes(token: str) -> bool:
 
 # try_cast: a record's JSON is the source's, and ANSI mode fails the statement on text.
 _DEPTH_SQL = "try_cast(get_json_object(attributes_json, '$.depth') AS INT)"
+_DESIGN_KIND_SQL = f"trim(get_json_object(attributes_json, '$.extra_fields.{DESIGN_KIND_FIELD}'))"
 
 
 def _text(value: str) -> str:
@@ -422,6 +438,8 @@ def _condition_sql(rule: ClassRule) -> str:
         parts.append(f"entity_type IN ({', '.join(_text(t) for t in rule.types)})")
     if rule.c4_level is not None:
         parts.append(f"c4_level = {_text(rule.c4_level)}")
+    if rule.design_kind is not None:
+        parts.append(f"{_DESIGN_KIND_SQL} = {_text(rule.design_kind)}")
     return " AND ".join(parts) if parts else "true"
 
 

@@ -68,6 +68,9 @@ from ardoq_sync.utils.exceptions import ValidationError
 class GuestScenario(Scenario):
     """The five tasks, with the guest views among the Gold task's derived views."""
 
+    # The newest run loaded.
+    newest = 0
+
     def sync(self, run: int, batches: Records, finops: Optional[Records] = None) -> None:
         self.now = START + timedelta(days=run)
         client = cast(SqlWarehouseClient, self.warehouse)
@@ -78,6 +81,16 @@ class GuestScenario(Scenario):
         orchestrator = gold_tasks(client, store, "arch", SCHEMAS, self.clock, self.resolver)
         outcome = orchestrator.publish(run_id(run), batches, finops=finops)
         assert outcome.ok, outcome
+        self.newest = max(self.newest, run)
+
+    def pass_again(self, run: Optional[int] = None) -> None:
+        """The Gold task of a run, the newest unless one is given, repeated: a view whose rows are
+        stored shows what a test wrote into a table by hand only after one."""
+        client = cast(SqlWarehouseClient, self.warehouse)
+        store = cast(DatabricksStore, self.volume)
+        tasks = gold_tasks(client, store, "arch", SCHEMAS, self.clock, self.resolver)
+        result = tasks._gold.reconcile(run_id(self.newest if run is None else run))
+        assert result.ok, result
 
     def machines(self) -> Dict[str, Dict[str, Any]]:
         name = quoted("arch", SCHEMAS.gold, views.VIEW_MACHINES_CURRENT)

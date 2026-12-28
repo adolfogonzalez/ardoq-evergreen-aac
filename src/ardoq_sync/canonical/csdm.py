@@ -8,7 +8,8 @@ container an Application Service, a repository or a component of code an SDLC
 Component, discovered estate an Infrastructure CI, a data domain or asset an
 Information Object, and a technology standard a Technology Product Model; each CSDM
 class of a ServiceNow record stands for itself. Accounts, groupings, risks, patterns, threat
-models and organisations have no counterpart and get none, and neither do Lucidchart
+models and organisations have no counterpart and get none, nor does a person of a
+design, who is no application (``PERSON``, ADR 0083), and neither do Lucidchart
 diagrams, pages and undeclared shapes (``DIAGRAM_CLASSES``): a drawing describes the
 estate and is not part of it. A Lucidchart shape declared at a C4 level takes that
 level's class, and so the CSDM class declared architecture of that level has.

@@ -26,10 +26,18 @@ RULES_FILE = "rules.json"
 RECORDED = "RECORDED"
 LINEAGE = "LINEAGE"
 OBSERVED_CONNECTION = "OBSERVED CONNECTION"
+DECLARED_CONNECTION = "DECLARED CONNECTION"
 DEPENDENCY = "DEPENDENCY"
 PERMITTED = "PERMITTED"
 # The closed vocabulary of evidence, strongest statement of a flow first.
-GRADES: Tuple[str, ...] = (RECORDED, LINEAGE, OBSERVED_CONNECTION, DEPENDENCY, PERMITTED)
+GRADES: Tuple[str, ...] = (
+    RECORDED,
+    LINEAGE,
+    OBSERVED_CONNECTION,
+    DECLARED_CONNECTION,
+    DEPENDENCY,
+    PERMITTED,
+)
 
 # What a row rests on: a person or a catalogue said so, a platform recorded data
 # moving, or traffic was seen.
@@ -41,6 +49,7 @@ GRADE_BASIS: Mapping[str, str] = {
     RECORDED: BASIS_DECLARED,
     LINEAGE: BASIS_LINEAGE,
     OBSERVED_CONNECTION: BASIS_OBSERVED,
+    DECLARED_CONNECTION: BASIS_DECLARED,
     DEPENDENCY: BASIS_DECLARED,
     PERMITTED: BASIS_PERMISSION,
 }
@@ -69,6 +78,11 @@ FLOW_RELATIONSHIPS_FIELD = "flow_relationships"
 # On an architecture element: the flows declared on its relationships, an
 # object each (FLOW_KEYS, with the target record ID and the relationship type).
 DECLARED_FLOWS_FIELD = "declared_flows"
+# On an element of a CALM file: the connections it declares that no flow of the
+# file crosses, an object each: the target record ID, the relationship type and
+# the protocol where it is stated (ADR 0083). What they carry is not known.
+DECLARED_CONNECTIONS_FIELD = "declared_connections"
+FLOW_PROTOCOL_KEY = "protocol"
 FLOW_TARGET_KEY = "target"
 FLOW_TYPE_KEY = "type"
 # The keys of a flow block, as an architecture file writes them.
@@ -76,7 +90,7 @@ FLOW_KEYS: Tuple[str, ...] = (
     "data",
     "sensitivity",
     "style",
-    "protocol",
+    FLOW_PROTOCOL_KEY,
     "authentication",
     "purpose",
     "direction",

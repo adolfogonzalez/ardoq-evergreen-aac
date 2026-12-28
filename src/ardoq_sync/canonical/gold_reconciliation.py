@@ -692,6 +692,22 @@ def _first_value(rows: Sequence[Sequence[Any]]) -> Optional[str]:
     return str(rows[0][0])
 
 
+class StoredRowsOfViews(Protocol):
+    """The rows of the heavy views, written by each pass
+    (``ardoq_sync.canonical.stored_rows``)."""
+
+    @property
+    def failure(self) -> Optional[IntegrationError]: ...
+
+    def tables(self) -> Sequence[Tuple[Relation, str, Semantics]]: ...
+
+    def begin(self, run_id: str, reconciled_at: str) -> None: ...
+
+    def refresh(
+        self, views: UnityCatalogSemantics, relation: Relation, body: str, semantics: Semantics
+    ) -> None: ...
+
+
 class DerivedViews(Protocol):
     """Views over the redirect views (``ardoq_sync.canonical.data_quality``), refreshed
     after them in order, the tables they read, written once the views are refreshed,
@@ -766,13 +782,16 @@ class GoldReconciler:
         ledger: Optional[Ledger] = None,
         masking: Optional[ViewMasking] = None,
         sync_masking: Optional[SyncMasking] = None,
+        stored: Optional[StoredRowsOfViews] = None,
     ) -> None:
         """``sync_masking`` is given by a job that runs on its own, which checks
         its masking against the sync's (ADR 0061).
         ``metric_views`` gives the governed metric views over the Gold views
         (``ardoq_sync.canonical.genie_ontology``); they are refreshed after the views
         and never fail the task. ``derived`` views are refreshed after the redirect
-        views and evaluated after the metric views; evaluating never fails the task."""
+        views and evaluated after the metric views; evaluating never fails the task.
+        ``stored`` writes the rows of the views it names as they are refreshed; a
+        view whose rows it cannot write fails the task once the run is logged."""
         self._log = logging.getLogger(f"{__name__}.GoldReconciler")
         self._audit = AuditLogger("GoldReconciler")
         self.catalog, self.schemas = validated_names(catalog, schemas)
@@ -786,6 +805,7 @@ class GoldReconciler:
         )
         self._metric_views = metric_views
         self._derived = derived
+        self._stored = stored
         self._ledger = ledger
         self._clock = clock
         self._ready = False
@@ -805,9 +825,12 @@ class GoldReconciler:
     def reconcile(self, run_id: str) -> GoldResult:
         """Task 5 as of ``run_id``. Never raises for warehouse or validation errors:
         they are logged, audited and returned. Each stage is one or two statements,
-        and a stage that failed is safe to run again."""
+        and a stage that failed is safe to run again. Once the rows of a stored view
+        could not be written, that is the stage a failure is reported at: a view after
+        it may read one that was never made."""
         result = GoldResult(run_id=run_id)
         stage = "validate"
+        begun: Optional[StoredRowsOfViews] = None
         try:
             validate_run_id(run_id)
             now = self._clock()
@@ -826,6 +849,10 @@ class GoldReconciler:
             stage = "watermark"
             values["watermark"] = _first_value(self._execute(WATERMARK_READ, values)) or ""
             high = _first_value(self._execute(HISTORY_HIGH, values)) or values["watermark"]
+            if self._stored is not None:
+                stage = "stored_rows"
+                self._stored.begin(run_id, values["reconciled_at"])
+                begun = self._stored
             for name, statements in STAGES:
                 stage = name
                 for statement in statements:
@@ -852,13 +879,27 @@ class GoldReconciler:
             # Last of all, each under a stage of its own: a table that fails
             # here leaves the run logged and every other view as this run made
             # it, and the task still says that it failed.
+            unwritten = begun.failure if begun is not None else None
             for late in self._late():
                 stage = late.late_stage
                 try:
-                    late.write_late(run_id, values["reconciled_at"])
+                    # A late table is made of stored rows, and would pass older
+                    # ones on as this run's.
+                    if unwritten is None:
+                        late.write_late(run_id, values["reconciled_at"])
                 finally:
                     self._semantics.materialise_masked(late.late_views)
+            stage = "stored_rows"
+            if unwritten is not None:
+                raise unwritten
         except IntegrationError as error:
+            if begun is not None and begun.failure is not None and stage != "stored_rows":
+                self._log.error(
+                    "Gold reconciliation for run %s went on without stored rows and stopped at %s.",
+                    sanitize_for_log(run_id, 64),
+                    stage,
+                )
+                stage = "stored_rows"
             self._log.error(
                 "Gold reconciliation for run %s failed at %s: %s",
                 sanitize_for_log(run_id, 64),
@@ -914,7 +955,7 @@ class GoldReconciler:
             ),
         ):
             self._created.create(self._client, statement, table)
-        for relation, statement, _ in self._derived.tables() if self._derived else ():
+        for relation, statement, _ in self._own_tables():
             self._created.create(self._client, statement, relation.quoted)
         if isinstance(self._derived, EvolvedTables):
             self._derived.evolve()
@@ -964,10 +1005,22 @@ class GoldReconciler:
         the grants on the view; CREATE OR REPLACE would drop them."""
         for view, body in view_definitions(self.catalog, self.schemas).items():
             relation = Relation(self.catalog, self.schemas.gold, view)
-            self._semantics.refresh_view(relation, body, VIEW_SEMANTICS[view])
+            self._refresh_view(relation, body, VIEW_SEMANTICS[view])
         if self._derived is not None:
             for relation, body, semantics in self._derived.views():
-                self._semantics.refresh_view(relation, body, semantics)
+                self._refresh_view(relation, body, semantics)
+
+    def _refresh_view(self, relation: Relation, body: str, semantics: Semantics) -> None:
+        if self._stored is not None:
+            self._stored.refresh(self._semantics, relation, body, semantics)
+        else:
+            self._semantics.refresh_view(relation, body, semantics)
+
+    def _own_tables(self) -> Tuple[Tuple[Relation, str, Semantics], ...]:
+        """The tables of the derived views and of the stored rows."""
+        derived = self._derived.tables() if self._derived is not None else ()
+        stored = self._stored.tables() if self._stored is not None else ()
+        return (*derived, *stored)
 
     def _refresh_metric_views(self) -> None:
         if self._metric_views is None:
@@ -986,5 +1039,5 @@ class GoldReconciler:
         for table, semantics in TABLE_SEMANTICS.items():
             relation = Relation(self.catalog, self.schemas.gold, table)
             self._semantics.describe_table(relation, semantics, keys.get(table, ()))
-        for relation, _, semantics in self._derived.tables() if self._derived else ():
+        for relation, _, semantics in self._own_tables():
             self._semantics.describe_table(relation, semantics)

@@ -37,7 +37,9 @@ from ardoq_sync.architecture.risk import Risk
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.estate_reads import PlacementReads
 from ardoq_sync.data_flows.rules import (
+    DECLARED_CONNECTIONS_FIELD,
     DECLARED_FLOWS_FIELD,
+    FLOW_PROTOCOL_KEY,
     FLOW_TARGET_KEY,
     FLOW_TYPE_KEY,
     flow_block,
@@ -435,9 +437,22 @@ class ArchitectureAsCodeConnector(PlacementReads):
         deployed_on: Dict[str, List[DeploymentMapping]] = {}
         for mapping in parsed.deployments:
             deployed_on.setdefault(mapping.element_id, []).append(mapping)
+        # The connections a CALM file declares and none of its flows crosses, for
+        # the canonical model alone too (ADR 0083). A manifest's relationship has
+        # only a type, which hosting and technologies share, and is not one.
+        unflowed: Dict[str, List[Dict[str, str]]] = {}
+        for connection in parsed.calm.connections_without_flow if parsed.calm else ():
+            unflowed.setdefault(connection.source, []).append(
+                {
+                    FLOW_TARGET_KEY: component_node_id(connection.target),
+                    FLOW_TYPE_KEY: str(connection.reference_type),
+                    **({FLOW_PROTOCOL_KEY: connection.protocol} if connection.protocol else {}),
+                }
+            )
         nodes: List[ResourceNode] = []
         for record in parsed.records:
             component_id = record["id"]
+            connected = unflowed.get(component_id)
             parent_id = record.get("parentId")
             assignment = (assignments or {}).get(component_id)
             relationships: List[Tuple[str, Union[int, str]]] = [
@@ -496,6 +511,7 @@ class ArchitectureAsCodeConnector(PlacementReads):
                             rotation.get(component_id),
                         ),
                         **({DECLARED_FLOWS_FIELD: flows} if flows else {}),
+                        **({DECLARED_CONNECTIONS_FIELD: connected} if connected else {}),
                     },
                     relationships=relationships,
                     technologies=[t.to_dict() for t in parsed.technologies.get(component_id, [])],

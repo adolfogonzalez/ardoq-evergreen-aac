@@ -505,6 +505,7 @@ class TestAbsence(unittest.TestCase):
             f":kind AS kind) FROM {log} LIMIT 1",
             {"run": run_id(1), "kind": KIND_FINOPS},
         )
+        scenario.pass_again(run=1)
         for engine, row in scenario.evaluations().items():
             self.assertEqual(row["evaluation_status"], staged.EVALUATED, engine)
 
@@ -757,6 +758,7 @@ class TestWhatWasNotLookedAt(unittest.TestCase):
             "WHERE source_record_id = :host",
             {"host": records.record("host")},
         )
+        scenario.pass_again()
         self.assertEqual(
             self.said(scenario.coverage()[(PAYMENTS, AREA_DRIFT)]),
             (coverage_sql.NOT_REPORTED, [coverage_sql.PART_NO_BINDING], []),
@@ -843,6 +845,7 @@ class TestWhatWasNotLookedAt(unittest.TestCase):
             "WHERE source_record_id = :part",
             {"part": records.record("pay-new")},
         )
+        scenario.pass_again()
         coverage = scenario.coverage()
         self.assertEqual(
             self.said(coverage[(ORDERS, AREA_DRIFT)]), (coverage_sql.NONE_FOUND, [], [])
@@ -1055,6 +1058,7 @@ class TestWhatWasNotLookedAt(unittest.TestCase):
             f"UPDATE {entity} SET dog_tag_apm = :key WHERE dog_tag_apm = :other",  # noqa: S608
             {"key": records.REFUNDS, "other": records.ORDERS},
         )
+        scenario.pass_again()
         coverage = scenario.coverage()
         for application in ("Refunds", ORDERS):
             with self.subTest(application=application):
@@ -1094,6 +1098,7 @@ class TestWhatWasNotLookedAt(unittest.TestCase):
                     "WHERE source_record_id = :spare",
                     {"spare": records.record("spare")},
                 )
+                scenario.pass_again()
                 coverage = scenario.coverage()
                 for area in (AREA_POLICY, AREA_DRIFT):
                     self.assertEqual(
@@ -1207,6 +1212,7 @@ class TestAnEntityThatIsNoLongerCurrent(unittest.TestCase):
             "WHERE enterprise_entity_id = :entity",
             {"entity": self.ids[name]},
         )
+        self.scenario.pass_again()
 
     def test_an_application_that_is_gone_is_given_no_finding(self) -> None:
         self.retire(PAYMENTS)
@@ -1251,6 +1257,7 @@ class TestARecordOfAnotherSourceWithTheSameId(unittest.TestCase):
             {"given": record_id},
         )
         self.assertEqual(int(str(held[0][0])), 2, record_id)
+        scenario.pass_again()
 
     def test_it_ties_nothing(self) -> None:
         scenario = FindingsScenario().load(records.estate())

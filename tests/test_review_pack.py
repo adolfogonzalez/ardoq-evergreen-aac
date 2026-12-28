@@ -18,9 +18,11 @@ from ardoq_sync.api.service.review_pack import (
     IDS_CUT,
     IDS_WITHHELD,
     INTEL_ATTRIBUTES,
+    RECORD_SECTION,
     STATE_READ,
     STATE_WITHHELD,
     ApplicationNotFound,
+    ReviewNotWritten,
     ReviewPackNotConfigured,
     ReviewPackTimedOut,
     build_pack,
@@ -1147,7 +1149,36 @@ class TestNoPack(PackCase):
             await self.pack(rows, key=OTHER_KEY)
         self.assertIn(OTHER_KEY, str(raised.exception))
         # Nothing else is read for an application that is not there.
-        self.assertEqual(rows.sections_read(), ["review_coverage"])
+        self.assertEqual(rows.sections_read(), ["review_coverage", RECORD_SECTION])
+
+    async def test_an_application_without_a_coverage_yet_is_known_and_said_so(self) -> None:
+        known = {
+            "enterprise_entity_id": "ENT-new",
+            "dog_tag_apm": OTHER_KEY,
+            "csdm_class": "Business Application",
+            "current_record_status": "ACTIVE",
+        }
+        rows = Rows({RECORD_SECTION: [known]})
+        with self.assertRaises(ReviewNotWritten) as raised:
+            await self.pack(rows, key=OTHER_KEY)
+        self.assertNotIsInstance(raised.exception, ApplicationNotFound)
+        for said in (OTHER_KEY, "not written yet", "Task 5 of the canonical job"):
+            self.assertIn(said, str(raised.exception))
+        self.assertEqual(rows.sections_read(), ["review_coverage", RECORD_SECTION])
+        # The key of something else, or of an application that is gone.
+        for other in (
+            {"dog_tag_apm": SEEDED_KEY},
+            {"csdm_class": "Infrastructure CI"},
+            {"csdm_class": None},
+            {"current_record_status": "STALE"},
+        ):
+            with self.subTest(other=other), self.assertRaises(ApplicationNotFound):
+                await self.pack(Rows({RECORD_SECTION: [{**known, **other}]}), key=OTHER_KEY)
+
+    async def test_an_application_with_a_coverage_is_not_looked_up_again(self) -> None:
+        rows = Rows()
+        await self.pack(rows)
+        self.assertEqual(rows.sections_read().count(RECORD_SECTION), 1)
 
     async def test_a_row_with_the_key_and_no_application_is_not_found(self) -> None:
         rows = Rows({"review_coverage": [{"application_key": SEEDED_KEY, "review_area": "cost"}]})

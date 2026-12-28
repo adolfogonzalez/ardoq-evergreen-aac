@@ -35,6 +35,7 @@ from ardoq_sync.connectors.managed_clusters import (
     azure_control_plane,
     links_on,
 )
+from ardoq_sync.data_flows.stated_hosts import STATED_HOSTS_FIELD, stated_hosts
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.messaging.azure_reader import (
     MESSAGING_RECORD,
@@ -352,6 +353,9 @@ class AzureConnector(CloudEstateReads, CapabilityReads, FindingsReader):
         version = resource.get(SERVICE_VERSION_FIELD)
         if isinstance(version, str) and version:
             extra[SERVICE_VERSION_FIELD] = version
+        hosts = resource.get(STATED_HOSTS_FIELD)
+        if is_json_array(hosts) and hosts:
+            extra[STATED_HOSTS_FIELD] = list(hosts)
         said = resource.get(MESSAGING_RECORD)
         if is_json_object(said):
             extra.update(said)
@@ -636,6 +640,11 @@ def _pruned(
     version = kept_version("Azure", resource.get("type"), properties)
     if version is not None:
         pruned[SERVICE_VERSION_FIELD] = version
+    # The host name Azure itself gives the resource, for the calls telemetry
+    # names by host (ADR 0083).
+    hosts = stated_hosts("Azure", resource.get("type"), properties)
+    if hosts:
+        pruned[STATED_HOSTS_FIELD] = hosts
     if placement:
         pruned[active_placement.LEAVES] = active_placement.azure_leaves(properties)
     if clusters and str(resource.get("type") or "").lower() == AZURE_CLUSTER_TYPE:

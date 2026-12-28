@@ -1067,6 +1067,11 @@ LITERALS_PASSED_BY: Dict[Literal, Tuple[Optional[int], str]] = {
         "which sources can answer one area of a review is said area by area, and "
         "the views refuse a source the tables do not know",
     ),
+    (f"{_PACKAGE}/data_flows/stated_hosts.json", "/sources"): (
+        1,
+        "the properties in which a cloud states a resource's host name are said cloud by "
+        "cloud; the search the OCI source asks answers none",
+    ),
     (f"{_PACKAGE}/impact_coverage/rules.json", "/taggedSources"): (
         None,
         "the sources whose records are running resources that can carry an "

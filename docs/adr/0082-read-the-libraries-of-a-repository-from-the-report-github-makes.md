@@ -279,3 +279,11 @@ A report holds none, and none is derived from a version here.
   each line of a pinned list.
 - **Compare the version with a declared technology.** It reported Redis 7.2 as
   differing from the client redis 4.6 in the first test. Removed.
+
+## Note, 2026-12-27: a library is compared where it is the technology (ADR 0083)
+
+"The version of a library is compared with none" holds for a library that is not
+listed as a technology itself. One that is, such as FastAPI, is compared with the
+version a design declares, and only such a library takes the status of the
+catalogue entry of its name. The Python client redis is neither compared nor
+approved: its status is `Cannot be told`.

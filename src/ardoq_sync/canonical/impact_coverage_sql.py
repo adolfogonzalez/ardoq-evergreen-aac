@@ -197,7 +197,7 @@ NO_SOURCE_READ = "every source of the area"
 COMPOSITION_BUILD_AREAS: Tuple[str, ...] = (AREA_COMPONENTS, AREA_INTERFACES, "repository")
 
 _FOUND, _UNREPORTED, _UNREAD = "found", "unreported", "unread"
-_EMPTY = "CAST(array() AS ARRAY<STRING>)"
+EMPTY_LIST = "CAST(array() AS ARRAY<STRING>)"
 # One part of an area as it is asked of a view: the area, the part, the word
 # and the condition under which the view says that word of it.
 Asked = Tuple[str, str, str, str]
@@ -263,7 +263,7 @@ def _batches(catalog: str, schemas: CanonicalSchemas) -> str:
     )
 
 
-def _age(read_at: str) -> str:
+def age_in_days(read_at: str) -> str:
     """How many days ago ``read_at`` was, both days taken in UTC: the session of
     a reader has a time zone of its own, and the day of a reading must not move
     with it. ``convert_timezone`` with two arguments reads its timestamp in the
@@ -341,9 +341,9 @@ def _sources_read(names: Sequence[str]) -> str:
     read = "b.batch_id = n.batch_id"
     return (
         f"SELECT coalesce(array_sort(collect_set(CASE WHEN {read} "  # noqa: S608
-        f"THEN v.source_system END)), {_EMPTY}) AS sources_read, "
+        f"THEN v.source_system END)), {EMPTY_LIST}) AS sources_read, "
         f"coalesce(array_sort(collect_set(CASE WHEN {read} THEN NULL "
-        f"ELSE v.source_system END)), {_EMPTY}) AS sources_not_read "
+        f"ELSE v.source_system END)), {EMPTY_LIST}) AS sources_not_read "
         f"FROM ({_named_sources(names)}) v LEFT JOIN batches b "
         f"ON b.kind = '{KIND_RECORDS}' AND b.source_system = v.log_name "
         f"LEFT JOIN newest n ON n.kind = '{KIND_RECORDS}'"
@@ -391,7 +391,7 @@ def application_impact(
         "possibly_affected": "coalesce(i.possible, 0)",
         "applications_affected": "coalesce(i.applications, 0)",
         "applications_possibly_affected": "coalesce(i.possible_applications, 0)",
-        "criticalities_affected": f"coalesce(i.criticalities, {_EMPTY})",
+        "criticalities_affected": f"coalesce(i.criticalities, {EMPTY_LIST})",
         # Never complete beside an impact that is not read: the walk is of an
         # older run, or it went without a source that can state a dependency.
         "walk_status": (
@@ -647,7 +647,7 @@ def sources(
         ),
         "last_read_batch_id": "s.batch_id",
         "last_read_at": "s.read_at",
-        "data_age_days": _age("s.read_at"),
+        "data_age_days": age_in_days("s.read_at"),
         "records_read": "l.row_count",
         "running_resources": "c.running",
         "resources_without_application_key": "c.unkeyed",
@@ -694,9 +694,9 @@ def _guard() -> str:
     return (
         "SELECT s.area, "  # noqa: S608
         f"coalesce(array_sort(collect_set(CASE WHEN {read} THEN {source} END)), "
-        f"{_EMPTY}) AS sources_read, "
+        f"{EMPTY_LIST}) AS sources_read, "
         f"coalesce(array_sort(collect_set(CASE WHEN {read} THEN NULL ELSE {source} END)), "
-        f"{_EMPTY}) AS sources_not_read, min(b.read_at) AS oldest_read_at "
+        f"{EMPTY_LIST}) AS sources_not_read, min(b.read_at) AS oldest_read_at "
         "FROM area_sources s LEFT JOIN batches b ON b.kind = s.kind "
         "AND (s.log_name IS NULL OR b.source_system = s.log_name) "
         "LEFT JOIN newest n ON n.kind = s.kind GROUP BY s.area"
@@ -945,9 +945,8 @@ def coverage(
     components = quoted(catalog, schemas.gold, VIEW_APPLICATION_COMPONENTS_CURRENT)
 
     def listed(word: str) -> str:
-        return (
-            f"coalesce(array_sort(collect_set(CASE WHEN word = '{word}' THEN part END)), {_EMPTY})"
-        )
+        parts = f"array_sort(collect_set(CASE WHEN word = '{word}' THEN part END))"
+        return f"coalesce({parts}, {EMPTY_LIST})"
 
     def any_of(word: str) -> str:
         return f"max(CASE WHEN word = '{word}' THEN 1 ELSE 0 END)"
@@ -968,19 +967,19 @@ def coverage(
             f"WHEN {unread} THEN '{NOT_READ}' WHEN {unreported} THEN '{NOT_REPORTED}' "
             f"ELSE '{NONE_FOUND}' END"
         ),
-        "answered_by": f"coalesce(p.answered_by, {_EMPTY})",
-        "not_reported": f"coalesce(p.not_reported, {_EMPTY})",
+        "answered_by": f"coalesce(p.answered_by, {EMPTY_LIST})",
+        "not_reported": f"coalesce(p.not_reported, {EMPTY_LIST})",
         # What was not read: the parts that say so, the sources the newest run
         # did not read, and the whole area where it read no source of it.
         "not_read": (
-            f"array_sort(array_distinct(concat(coalesce(p.not_read, {_EMPTY}), "
+            f"array_sort(array_distinct(concat(coalesce(p.not_read, {EMPTY_LIST}), "
             "g.sources_not_read, CASE WHEN size(g.sources_read) = 0 "
-            f"THEN array('{NO_SOURCE_READ}') ELSE {_EMPTY} END)))"
+            f"THEN array('{NO_SOURCE_READ}') ELSE {EMPTY_LIST} END)))"
         ),
         "sources_read": "g.sources_read",
         "sources_not_read": "g.sources_not_read",
         "oldest_read_at": "g.oldest_read_at",
-        "data_age_days": _age("g.oldest_read_at"),
+        "data_age_days": age_in_days("g.oldest_read_at"),
         "ardoq_publishing": f"'{_publishing(publishes)}'",
     }
     return (

@@ -25,6 +25,7 @@ from ardoq_sync.canonical.statements import quoted
 from ardoq_sync.canonical.vmware_guest_views import VIEW_DEPENDENCIES_CURRENT
 from ardoq_sync.data_flows import observed as contract
 from ardoq_sync.data_flows.rules import STATE_REPORTED, FlowRules, StatedSource
+from ardoq_sync.data_flows.stated_hosts import STATED_HOSTS_FIELD, stating_sources
 from ardoq_sync.utils.exceptions import ValidationError
 
 VMWARE_SOURCE = "VMware"
@@ -132,6 +133,27 @@ def connections_sql(catalog: str, schemas: CanonicalSchemas, rules: FlowRules) -
         if _reads_logs(source)
     )
     return " UNION ALL ".join(selects)
+
+
+def stated_hosts_sql(catalog: str, schemas: CanonicalSchemas) -> str:
+    """The host names the providers state, each with the one record of any cloud
+    that has it (ADR 0083). A name two records state names neither of them."""
+    listed = (
+        "from_json(get_json_object(attributes_json, "
+        f"'$.extra_fields.{STATED_HOSTS_FIELD}'), 'ARRAY<STRING>')"
+    )
+    selects: List[str] = []
+    for source in stating_sources():
+        table, newest = newest_batch(catalog, schemas, token_of(source))
+        selects.append(
+            f"SELECT '{source}' AS source_system, source_record_id, "  # noqa: S608
+            f"explode({listed}) AS host FROM {table} WHERE {newest}"
+        )
+    return (
+        "SELECT lower(host) AS host_name, min(source_system) AS source_system, "  # noqa: S608
+        f"min(source_record_id) AS source_record_id FROM ({' UNION ALL '.join(selects)}) "
+        "WHERE host IS NOT NULL GROUP BY lower(host) HAVING count(1) = 1"
+    )
 
 
 def watched_sql(catalog: str, schemas: CanonicalSchemas, rules: FlowRules, xref: str) -> str:

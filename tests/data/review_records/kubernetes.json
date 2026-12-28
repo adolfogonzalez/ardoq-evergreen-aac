@@ -73,7 +73,8 @@
       "items": [
         {
           "metadata": {"name": "payments-gateway", "namespace": "payments"},
-          "spec": {"type": "LoadBalancer", "selector": {"app": "payments-gateway"}, "ports": [{"port": 443, "protocol": "TCP"}]}
+          "spec": {"type": "LoadBalancer", "selector": {"app": "payments-gateway"}, "ports": [{"port": 443, "protocol": "TCP"}]},
+          "status": {"loadBalancer": {"ingress": [{"ip": "20.30.40.5", "ipMode": "VIP"}]}}
         },
         {
           "metadata": {"name": "payments-api", "namespace": "payments"},

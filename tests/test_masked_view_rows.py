@@ -32,6 +32,7 @@ from ardoq_sync.canonical.identity_clustering import mint_enterprise_id
 from ardoq_sync.canonical.layout import EXECUTION_SYNC
 from ardoq_sync.canonical.orchestrator import canonical_orchestrator
 from ardoq_sync.canonical.settings import CanonicalSettings
+from ardoq_sync.canonical.stored_rows import BEGAN_COLUMN, RUN_COLUMN
 from ardoq_sync.canonical.survivorship import SurvivorshipPlan
 from ardoq_sync.masking.classification import load_classification
 from ardoq_sync.masking.pseudonyms import (
@@ -288,7 +289,11 @@ class MaskedViewRowsTest(unittest.TestCase):
             real = self.rows(view, member=True)
             served = self.rows(view, member=False)
             self.assertEqual(len(served), len(real), view)
-            copied = self.rows(masked_table(view), member=True)
+            # The table of a stored view also says which pass each row is of.
+            held = [name for name, _ in self.columns(masked_table(view))]
+            self.assertEqual(held[: len(columns)], [name for name, _ in columns], view)
+            self.assertIn(held[len(columns) :], ([], [RUN_COLUMN, BEGAN_COLUMN]), view)
+            copied = [row[: len(columns)] for row in self.rows(masked_table(view), member=True)]
             self.assertEqual(sorted(map(repr, copied)), sorted(map(repr, served)), view)
             shown = readable(served)
             for index, (name, duck_type) in enumerate(columns):

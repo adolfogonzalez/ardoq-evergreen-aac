@@ -817,21 +817,23 @@ FEATURE_EVIDENCE: Tuple[Evidence, ...] = (
     Evidence(
         "How an application is built",
         ("test_application_build_rules.py", "test_canonical_application_build_views.py"),
-        "A version read from a real estate",
+        "The versions of an estate in use",
         NOT_SENT,
         warehouse=(
             Record("2026-12-26", "with the views of how an application is built (ADR 0075)"),
         ),
+        live=(Record("2026-12-28", "One test application on real sources, read into Databricks"),),
         adr="ADR 0075",
     ),
     Evidence(
         "Where an application runs and what is exposed",
         ("test_hosting_exposure_rules.py", "test_canonical_hosting_exposure_views.py"),
-        "The addresses and hosts of a real estate",
+        "The addresses and hosts of an estate in use",
         NOT_SENT,
         warehouse=(
             Record("2026-12-26", "with the views of where an application runs and what is"),
         ),
+        live=(Record("2026-12-28", "One test application on real sources, read into Databricks"),),
         adr="ADR 0076",
     ),
     Evidence(
@@ -847,9 +849,10 @@ FEATURE_EVIDENCE: Tuple[Evidence, ...] = (
     Evidence(
         "One review pack for an application",
         ("test_review_pack.py", "test_api_review_pack.py", "test_mcp_review_pack.py"),
-        "On a warehouse, the statements the pack makes itself; and the pack of a deployed API",
+        "The pack of a deployed API, and one over an estate of thousands of records",
         NOT_SENT,
         warehouse=(Record("2026-12-27", "with the views the review pack reads (ADR 0078)"),),
+        live=(Record("2026-12-28", "One test application on real sources, read into Databricks"),),
         adr="ADR 0078",
     ),
     Evidence(

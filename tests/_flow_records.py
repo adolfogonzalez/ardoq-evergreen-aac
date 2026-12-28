@@ -16,6 +16,7 @@ from ardoq_sync.data_flows.rules import (
     CMDB_ADDRESS_FIELD,
     CMDB_CANONICAL_ADDRESS_FIELD,
     CMDB_FLOWS_FIELD,
+    DECLARED_CONNECTIONS_FIELD,
     DECLARED_FLOWS_FIELD,
     FEEDS,
     FLOW_RELATIONSHIPS_FIELD,
@@ -242,6 +243,26 @@ def designed() -> List[ResourceNode]:
             ],
         ),
         element("aac-flow-store", "Settlement store", kind="Database"),
+    ]
+
+
+def connected() -> List[ResourceNode]:
+    """A connection a design declares and none of its flows crosses, and a risk
+    tied by a relationship of the same type, which is none (ADR 0083)."""
+    declared: Dict[str, Any] = {
+        DECLARED_CONNECTIONS_FIELD: [
+            {"target": "aac-connect-cache", "type": "Uses", "protocol": "tcp"}
+        ]
+    }
+    return [
+        element(
+            "aac-connect-api",
+            "Session API",
+            relationships=[("aac-connect-cache", "Uses")],
+            **declared,
+        ),
+        element("aac-connect-cache", "Session cache"),
+        element("aac-connect-risk", "R-77", "Risk", relationships=[("aac-connect-api", "Uses")]),
     ]
 
 

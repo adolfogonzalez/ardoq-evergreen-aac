@@ -9,7 +9,7 @@ from importlib import resources
 from typing import Any, Callable, Dict, List, Sequence, Tuple
 
 from ardoq_sync import architecture_findings
-from ardoq_sync.api.service.review_pack import INTEL_ATTRIBUTES
+from ardoq_sync.api.service.review_pack import INTEL_ATTRIBUTES, LIVE_RECORD, RECORD_SECTION
 from ardoq_sync.application_build import libraries
 from ardoq_sync.application_build.rules import BASIS_DECLARED
 from ardoq_sync.canonical import (
@@ -27,7 +27,9 @@ from ardoq_sync.canonical import (
     security_findings_views,
 )
 from ardoq_sync.canonical.exposure_and_assets import VR_ANOMALY_CODES
+from ardoq_sync.canonical.layout import ACTIVE
 from ardoq_sync.canonical.relationships import CONTAINS
+from ardoq_sync.data_flows import rules as flow_rules
 from ardoq_sync.impact_coverage.rules import REVIEW_AREAS
 from ardoq_sync.impact_coverage.rules import load_rules as load_impact_rules
 from ardoq_sync.lucid_design_attributes import (
@@ -150,6 +152,15 @@ class TestShippedRules(unittest.TestCase):
         self.assertEqual(
             [part.part for part in self.rules.parts],
             ["summary", "composition", "infrastructure", "data_flows", "impact", "findings"],
+        )
+
+    def test_a_live_record_is_looked_for_in_the_words_of_the_canonical_model(self) -> None:
+        """The pack looks for a live record of the key where no review is stored."""
+        section = pack_rules.load_rules().section(RECORD_SECTION)
+        self.assertEqual((section.view, LIVE_RECORD), (ENTITY_VIEW, ACTIVE))
+        self.assertLessEqual(
+            {"dog_tag_apm", "csdm_class", "current_record_status"},
+            set(section.columns),
         )
 
     def test_every_view_is_one_the_canonical_model_declares(self) -> None:
@@ -547,7 +558,11 @@ class TestQuestionWords(unittest.TestCase):
             ],
         )
         self.assertEqual(
-            self.words("technologies", "catalogue_status"), [application_build_sql.UNCATALOGUED]
+            self.words("technologies", "catalogue_status"),
+            [application_build_sql.UNCATALOGUED, application_build_sql.NOT_TOLD],
+        )
+        self.assertEqual(
+            self.words("flows_out", "evidence_grade"), [flow_rules.DECLARED_CONNECTION]
         )
         self.assertEqual(
             self.words("repositories", "link_status"),
@@ -578,6 +593,8 @@ class TestQuestionWords(unittest.TestCase):
                 ("technologies", application_build_sql.DECLARED_ONLY),
                 ("technologies", application_build_sql.DISCOVERED_ONLY),
                 ("technologies", application_build_sql.UNCATALOGUED),
+                ("technologies", application_build_sql.NOT_TOLD),
+                ("flows_out", flow_rules.DECLARED_CONNECTION),
                 ("repositories", application_build_sql.NOT_DECLARED),
                 ("repositories", libraries.PARTLY_READ),
                 ("repositories", libraries.NOT_AVAILABLE),
@@ -611,7 +628,11 @@ class TestQuestionWords(unittest.TestCase):
 
     def test_a_library_of_a_library_is_left_out_of_what_no_design_declares(self) -> None:
         """A repository has hundreds of them, and no design declares one."""
-        for status in (application_build_sql.DISCOVERED_ONLY, application_build_sql.UNCATALOGUED):
+        for status in (
+            application_build_sql.DISCOVERED_ONLY,
+            application_build_sql.UNCATALOGUED,
+            application_build_sql.NOT_TOLD,
+        ):
             with self.subTest(status=status):
                 rule = self.rule("technologies", status)
                 self.assertEqual(rule.unless, ("library_relationship", libraries.TRANSITIVE))

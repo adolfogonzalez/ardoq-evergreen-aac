@@ -34,7 +34,11 @@ from ardoq_sync.connectors.architecture_as_code import (
     component_node_id,
 )
 from ardoq_sync.data_flows import rules as flow_rules
-from ardoq_sync.data_flows.rules import DECLARED_FLOWS_FIELD, FLOW_KEYS
+from ardoq_sync.data_flows.rules import (
+    DECLARED_CONNECTIONS_FIELD,
+    DECLARED_FLOWS_FIELD,
+    FLOW_KEYS,
+)
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.models import ResourceNode
 
@@ -116,6 +120,8 @@ class TestAManifestRelationship(ManifestCase):
         self.assertEqual(set(plain), set(declared))
         for node in plain.values():
             self.assertNotIn(DECLARED_FLOWS_FIELD, node.extra_fields)
+            # A type alone does not say that the two connect.
+            self.assertNotIn(DECLARED_CONNECTIONS_FIELD, node.extra_fields)
         orders = component_node_id("orders")
         stripped = copy.deepcopy(declared[orders])
         del stripped.extra_fields[DECLARED_FLOWS_FIELD]
@@ -377,7 +383,69 @@ class TestACalmDecorator(CalmCase):
         self.assertEqual(shop_nodes(), written["nodes"])
 
 
+def connected(node: ResourceNode) -> List[Dict[str, str]]:
+    declared: List[Dict[str, str]] = node.extra_fields.get(DECLARED_CONNECTIONS_FIELD, [])
+    return declared
+
+
+class TestAConnectionNoFlowCovers(CalmCase):
+    """A CALM file's connects and interacts, less those a flow crosses or a
+    decorator says a flow of (ADR 0083)."""
+
+    def declared(self, document: Optional[Json], *decorators: Json) -> Dict[str, List[Json]]:
+        self.bundle(document, *decorators)
+        return {
+            node.name: found
+            for node in tree(self.root).values()
+            if (found := [dict(item) for item in connected(node)])
+        }
+
+    def test_a_connection_is_declared_with_the_protocol_it_states(self) -> None:
+        # The parts of a system are no connection of it.
+        self.assertEqual(
+            self.declared(None),
+            {
+                "Customer": [{"target": component_node_id("api"), "type": "Uses"}],
+                "Api": [{"target": component_node_id("db"), "type": "Uses", "protocol": "JDBC"}],
+            },
+        )
+
+    def test_a_relationship_a_flow_crosses_is_a_flow_and_no_connection(self) -> None:
+        crossing = [flow("order", transition("api-to-db", 1))]
+        self.assertEqual(set(self.declared(architecture(flows=crossing))), {"Customer"})
+        # A decorator that says what it carries declares the flow of it.
+        block = decorator("edge", "governance", ["api-to-db"], {"flow": {"data": "Orders"}})
+        self.assertEqual(set(self.declared(None, block)), {"Customer"})
+
+    def test_a_second_connection_of_two_nodes_is_not_covered_by_the_flow_of_the_first(
+        self,
+    ) -> None:
+        document = architecture(
+            relationships=[*shop_relationships(), connects("files", "api", "db", protocol="SFTP")],
+            flows=[flow("order", transition("customer-uses-api", 1), transition("api-to-db", 2))],
+        )
+        self.assertEqual(
+            self.declared(document),
+            {"Api": [{"target": component_node_id("db"), "type": "Uses", "protocol": "SFTP"}]},
+        )
+
+    def test_a_decorated_type_is_the_type_of_the_connection(self) -> None:
+        typed = decorator("edge", "governance", ["api-to-db"], {"referenceType": "Reads"})
+        self.assertEqual(self.declared(None, typed)["Api"][0]["type"], "Reads")
+
+
 class TestTheExamples(unittest.TestCase):
+    def test_the_calm_example_declares_one_connection_no_flow_covers(self) -> None:
+        nodes = tree(str(EXAMPLES / "calm-architecture"))
+        self.assertEqual(
+            [
+                (node.name, nodes[item["target"]].name, item.get("protocol"))
+                for node in nodes.values()
+                for item in connected(node)
+            ],
+            [("Payments API", "Payments Cache", "TCP")],
+        )
+
     def test_the_calm_example_without_its_flow_decorator_is_the_tree_it_was(self) -> None:
         example = EXAMPLES / "calm-architecture"
         with tempfile.TemporaryDirectory() as folder:

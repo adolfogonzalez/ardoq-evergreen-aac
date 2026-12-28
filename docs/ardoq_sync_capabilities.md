@@ -2251,12 +2251,17 @@ real-world element ([ADR 0015](adr/0015-canonical-data-model-and-provenance.md),
   of their own. `vw_data_flows_current` holds every flow, lineage, dependency
   and observed connection between two entities, once for each pair of
   applications its two ends belong to, with one grade (`RECORDED`, `LINEAGE`,
-  `OBSERVED CONNECTION`, `DEPENDENCY`), its basis, its direction, what is
-  declared of the data, its sources and its batch.
+  `OBSERVED CONNECTION`, `DECLARED CONNECTION`, `DEPENDENCY`), its basis, its
+  direction, what is declared of the data, its sources and its batch. A
+  `DECLARED CONNECTION` is a connection a CALM file declares and none of its
+  flows crosses (ADR 0083): its protocol is shown, its data is `Not reported`
+  and it is counted as no flow. A relationship of a manifest of the platform's
+  own has a type and no more, so it is shown once it is given a `flow`.
   `vw_application_data_flows_current` compares, for each pair of Business
   Applications, what is recorded with what was observed: `RECORDED AND
   OBSERVED`, `RECORDED AND SHARED SERVICE OBSERVED`, `RECORDED ONLY`,
-  `OBSERVED ONLY` or `DEPENDENCY ONLY`.
+  `DECLARED CONNECTION OBSERVED`, `DECLARED CONNECTION ONLY`, `OBSERVED ONLY` or
+  `DEPENDENCY ONLY`.
   `vw_application_flow_coverage_current` says for each application whether a
   flow is recorded (`Found`, `None found`, `Partly read`, `Not reported`,
   `Not read`, with the sources that read its flows named), whether its machines were analysed
@@ -2305,7 +2310,11 @@ real-world element ([ADR 0015](adr/0015-canonical-data-model-and-provenance.md),
   the call, the resource ID a flow log gives, or the network interface that
   held the address through the window in the same VPC; else by the one
   ServiceNow record that holds an address no cloud knows a holder of.
-  A host name ties nothing and is shown as `Unidentified target`. A NAT
+  A host name is tied to the record whose provider states that very name of it,
+  when exactly one record does (`Stated host name`, ADR 0083); any other name
+  is shown as `Unidentified target`.
+  `src/ardoq_sync/data_flows/stated_hosts.json` lists the properties of Azure,
+  AWS and Google Cloud that are read for it. A NAT
   gateway and a load balancer are never looked behind.
   Each record says `Reported`, `Partly read`, `Not reported` or `Not read`,
   the second and the last with the reason, and the coverage of its application
@@ -2375,8 +2384,11 @@ real-world element ([ADR 0015](adr/0015-canonical-data-model-and-provenance.md),
   others) and `library_relationship`: `Transitive` where only another library
   needs it, `Direct` where the repository's `package.json` names it, and
   `Direct or not placed` where the report hangs it on the repository, which
-  GitHub also does with what it cannot place. The version of a library is
-  compared with no other. `vw_application_repositories_current` says for each
+  GitHub also does with what it cannot place. A library is taken for a
+  technology of its name only where `src/ardoq_sync/application_build/rules.json`
+  lists it (ADR 0083): `fastapi` of PyPI is FastAPI, while `redis` of PyPI is a
+  client of Redis, has `Cannot be told` as its `catalogue_status` and is compared
+  with no declared version. `vw_application_repositories_current` says for each
   repository whether its dependencies were `Read`, `Partly read`,
   `Not available`, `Not permitted` or `Not read`, why, how many the report
   names and how many are listed, and the area `libraries` of
@@ -2415,7 +2427,12 @@ real-world element ([ADR 0015](adr/0015-canonical-data-model-and-provenance.md),
   with the reason and one word for how it is known (`Stated` by the provider,
   `Inferred` from a rule, a path or a host name); `None found`, assessed and
   nothing lets the internet in; `Not reported`, assessed and the source does
-  not say; or `Not read`, nothing assessed it.
+  not say; or `Not read`, nothing assessed it. A service of the type
+  LoadBalancer has the status its own `status.loadBalancer.ingress` states (ADR
+  0083): a public address is `Internet exposed` and `Stated`, internal
+  addresses alone are `None found`, and no address yet, a host name alone or a
+  public address open to named ranges alone is `Not reported`. The record keeps
+  that word and not the address.
   `vw_identity_privilege_current` lists the identities tied to an application
   by its key, by a grant their source lists (a row of
   `vw_permitted_access_current`) or by a resource that runs as them, with the
@@ -2434,6 +2451,20 @@ real-world element ([ADR 0015](adr/0015-canonical-data-model-and-provenance.md),
   accounts, addresses, host names and identities, to the exposure groups
   only; the summary and the links are in the review board's Genie space.
   Ardoq is sent nothing of it. Run on a Databricks SQL warehouse on 2026-12-26.
+- **Stored rows of the heavy views** (`src/ardoq_sync/canonical/stored_rows.py`,
+  ADR 0083). Task 5 writes the rows of the views named in
+  `src/ardoq_sync/canonical/stored_views.py` to a table beside each,
+  `<view>__rows`, with one statement that replaces the table whole, and the view
+  selects from it. The views keep their names, columns, comments and rows, so
+  the API, the MCP server and Genie read them as before. On a 2X-Small warehouse
+  on 2026-12-27 the review pack of one application took 364 seconds without them,
+  over an estate of about 800 records, and 6 to 14 seconds with them, over another
+  of 333 to 341 entities. A row of an older run says so in the status columns of
+  its view, as `Not read`; a view without such a column, such as the data flows,
+  names the run of each row and says no more. When a table cannot be written,
+  Task 5 finishes the rest and fails at the stage `stored_rows`; on a first
+  install it stops at the first view that reads the missing one. The tables hold unmasked rows and are granted to no reader.
+  Another view is stored by one entry in that list.
 - **What a failure reaches, and how far to trust the answer**
   (`src/ardoq_sync/canonical/impact_coverage_views.py`, ADR 0077). Seven Gold
   views with no flag and no call to a source, and one Gold table,
@@ -2697,7 +2728,7 @@ All routes are under `/api/v1` except the probes.
 | `GET /web/operations-overview` | `sync.read` | Environments, the last 10 runs, risk-policy summary and exposures by state |
 | `GET /data-quality-exceptions` | `sync.read` | Cursor pagination over `vw_data_quality_exceptions` in `ARDOQ_API_CANONICAL_GOLD_SCHEMA`, filterable by severity, anomaly code, dimension, source, run, entity and dog-tag; empty without the schema (ADR 0023). `OVERDUE_CRITICAL_VULNERABILITY` and `EXPIRED_VULNERABILITY_DEFERRAL` only with `intel.read` as well: left out otherwise, and a filter naming either is a 403 (ADR 0032) |
 | `GET /site-rotations`, `GET /site-rotation-compliance` | `sync.read` | Cursor pagination over `vw_fact_app_site_rotations_current` and `vw_app_site_rotation_compliance` in `ARDOQ_API_CANONICAL_GOLD_SCHEMA` (ADR 0033): each recorded rotation with its evidence ID and digest, filterable by dog-tag, rotation type, destination site and entity; and one status for each application, filterable by dog-tag, status, criticality and entity. An unknown type or status is a 400; empty without the schema |
-| `GET /applications/{application_key}/review-pack` | `sync.read`; `intel.read` for eleven sections | The review pack of one application (ADR 0078): the rows of twenty-eight Gold views of `ARDOQ_API_CANONICAL_GOLD_SCHEMA` in six parts and thirty-seven sections, each row with the view's own columns and values, then the questions `review_pack/rules.json` asks of each gap. A section is found by the application's key, by its ID, or by the IDs of its design elements, running resources, declared risks and the threats of its threat model, so the findings part holds the data quality findings on the application and on what it is made of, the risks a design declares for it (tied by a relationship of any type, and found from the risks of the estate), the threats and countermeasures of an IriusRisk component that is one entity with a design element (where the match rule `CROSS_WORKSPACE_LINK` is on) and, with `intel.read`, its vulnerability findings, risk scores and threat exposures; such a row says in `found_on` what it was found on, and every section says in `empty_means` how its absence is read. It approves nothing and scores nothing. One statement for a section found by the key and one for each hundred IDs of a section found by IDs, at most 68 a pack (43 without `intel.read`), each bounded by `section_limit` (50 by default, 200 at most); `cut` says what was left out, of a set of IDs that was cut how many were searched by and where the whole set is read, and advises a higher limit only where one would read more. Without `intel.read` the eleven sections that say what may be vulnerable where are not read and say `withheld`. Always read from the SQL warehouse, never from the Lakebase copy. 404 `application-not-found` for a key no application carries, 422 for a key that is not `APM` and five to twenty digits, 404 `review-pack-not-configured` without the schema, 504 `review-pack-timed-out` when the views do not answer within `ARDOQ_API_REVIEW_PACK_SECONDS` |
+| `GET /applications/{application_key}/review-pack` | `sync.read`; `intel.read` for eleven sections | The review pack of one application (ADR 0078): the rows of twenty-eight Gold views of `ARDOQ_API_CANONICAL_GOLD_SCHEMA` in six parts and thirty-seven sections, each row with the view's own columns and values, then the questions `review_pack/rules.json` asks of each gap. A section is found by the application's key, by its ID, or by the IDs of its design elements, running resources, declared risks and the threats of its threat model, so the findings part holds the data quality findings on the application and on what it is made of, the risks a design declares for it (tied by a relationship of any type, and found from the risks of the estate), the threats and countermeasures of an IriusRisk component that is one entity with a design element (where the match rule `CROSS_WORKSPACE_LINK` is on) and, with `intel.read`, its vulnerability findings, risk scores and threat exposures; such a row says in `found_on` what it was found on, and every section says in `empty_means` how its absence is read. It approves nothing and scores nothing. One statement for a section found by the key and one for each hundred IDs of a section found by IDs, at most 68 a pack (43 without `intel.read`), each bounded by `section_limit` (50 by default, 200 at most); `cut` says what was left out, of a set of IDs that was cut how many were searched by and where the whole set is read, and advises a higher limit only where one would read more. Without `intel.read` the eleven sections that say what may be vulnerable where are not read and say `withheld`. Always read from the SQL warehouse, never from the Lakebase copy. 404 `application-not-found` for a key no application carries, 404 `review-not-written` for an application the newest load added until Task 5 has written its review, 422 for a key that is not `APM` and five to twenty digits, 404 `review-pack-not-configured` without the schema, 504 `review-pack-timed-out` when the views do not answer within `ARDOQ_API_REVIEW_PACK_SECONDS` |
 | `GET /ardoq-readiness` | `sync.read` | The newest `ardoq_readiness` result's checks, read through `v_evidence_ardoq_readiness`, with the result's ID, time, whether its HMAC verified when it was published, and counts by status; filterable by environment (its parameter-file name or its `/environments` label, `PROD` to `DEV`), workspace role, kind, name and status, and by `use_case` (`UC-01` to `UC-26`); cursor pagination. A result whose envelope fails its digest is named with no checks; an empty page and a null result before the first check (ADR 0031) |
 
 Workspace routes answer 404 for a workspace that is not configured, so callers

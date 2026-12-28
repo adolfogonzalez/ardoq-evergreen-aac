@@ -1620,6 +1620,45 @@ warehouse they may use.
   `ALTER TABLE <table> SET TBLPROPERTIES ('delta.enableChangeDataFeed' = 'true')`,
   then rerun.
 
+A Task 5 failure at the stage `stored_rows` means the rows of a heavy Gold view
+could not be written (ADR 0083). Everything else of the task was done and the
+batch is logged. The log and the audit event `canonical.stored_rows.failure`
+name the view and the kind of the error. That view and the ones after it in
+`src/ardoq_sync/canonical/stored_views.py` serve the rows of the pass before.
+Where a view has a column that says how sure a row is, that column says `Not
+read` (`high_privilege` says `Not reported`), and the column with the reason,
+where there is one, names the run. Five views have no such column and say
+nothing of the age of a row: `vw_data_flows_current`, `vw_hosting_current`,
+`vw_architecture_findings_current`, `vw_architecture_finding_resources_current`
+and `vw_application_recovery_objectives_current`. Hold their `batch_id` or
+`last_seen_batch_id` against the newest batch. Fix the cause, most often a
+warehouse that stopped or a grant of the canonical identity on the Gold schema,
+and run Task 5 again: each table is replaced whole, so running it twice changes
+nothing.
+
+On a first install there is no pass before. The view whose write was refused is
+then not there, and Task 5 stops at the first view that reads it: the data quality
+tables are not written and the batch is not logged. The stage is `stored_rows` all
+the same, the log names the stage it stopped at, and the way out is the same.
+
+The first Task 5 after the upgrade to stored rows changes each of these views
+once and takes longer, by about 80 seconds in the run that was timed. That run
+stored one view fewer than the list holds now and sent no comments of the views.
+
+After a rollback to a release without stored rows, or when an entry is taken off
+the list, the table of that view stays. Nothing reads it and no reader is granted
+it, but it holds unmasked rows, and nothing refreshes or removes them. First let
+Task 5 of the release or the list that is to stay succeed, so that the view no
+longer reads the table. Then, as the canonical identity, drop it:
+
+```sql
+DROP TABLE IF EXISTS <catalog>.<gold schema>.<view>__rows;
+```
+
+After a rollback do so for each view of the list, and drop
+`<catalog>.<gold schema>.stored_rows_newest` as well. Do not drop a table while a
+view reads it: the view answers nothing until Task 5 has run again.
+
 ### D. Full refresh of the pipeline
 
 A full refresh is safe. The pipeline owns only
@@ -3039,21 +3078,24 @@ is removed whole.
 
 ## Runbook 32: Serve the API from Lakebase Postgres
 
-**When to use:** to have the control-plane API and the read-only MCP server
-read a copy of their views in Lakebase Postgres, and the SQL warehouse only
-when the copy cannot be vouched for
+**When to use:** to have the control-plane API and the read-only MCP server read
+a copy of their views in Lakebase Postgres, and the SQL warehouse only when the
+copy cannot be vouched for
 ([ADR 0057](adr/0057-serve-the-api-from-a-lakebase-copy.md)). With
 `lakebase_serving_enabled` and `api_serving_store` left at their defaults
 nothing is provisioned, connected to or loaded. The review pack of an
-application ([ADR 0078](adr/0078-give-a-reviewer-one-pack-for-an-application.md))
-is the one read the copy never answers: a pack is read from the SQL warehouse
-whatever the serving store. A pack the views do not answer within
-`ARDOQ_API_REVIEW_PACK_SECONDS` (60 by default) is a 504
+application
+([ADR 0078](adr/0078-give-a-reviewer-one-pack-for-an-application.md))
+is the one read the copy never answers: a pack is read from the SQL warehouse whatever the
+serving store. A 404 `review-not-written` means that the curated data holds the
+application and no Task 5 has written its review since it was loaded: let Task 5
+of the canonical job succeed (Runbook 19, C) and ask again. A pack the views do
+not answer within `ARDOQ_API_REVIEW_PACK_SECONDS` (60 by default) is a 504
 `review-pack-timed-out`; with a warehouse that was stopped, ask again once it
-has started, or raise the Terraform variable `review_pack_seconds`. A pack
-is one statement for each section it reads while the application has at most
-a hundred design elements, resources and risks, and up to 63 for a larger
-one, four at a time.
+has started, or raise the Terraform variable `review_pack_seconds`. A pack is
+one statement for each section it reads while the application has at most a
+hundred design elements, resources and risks, and up to 63 for a larger one,
+four at a time.
 
 **Not confirmed by the platform.** The reads were compared with the warehouse
 on an Azure test workspace as a signed-in user. Minting the credential as a
@@ -4834,7 +4876,10 @@ A log that fails never fails the source: its inventory is read and pushed as
 before.
 
 **What is not a mistake.** A row that ends at `Unidentified target` shows a host
-name, which is tied to nothing on purpose; one that ends at `Unidentified
+name that no provider states of exactly one record, or only the kind of the
+call. A database, a storage account or a web app that is called by the name its
+cloud gives it ends at its record, with `Stated host name` (ADR 0083); one called
+by a custom domain or a bare service name does not. One that ends at `Unidentified
 address` went to an address no record, or more than one, holds, or whose holder
 in the cloud could not be settled, as behind a NAT gateway or a load balancer.
 The default format of an AWS flow log does not say who opened a connection, so

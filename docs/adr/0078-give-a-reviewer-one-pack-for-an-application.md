@@ -555,3 +555,17 @@ it to leave out a library only another library needs, of which a repository has
 hundreds. The technologies are ordered by where they were found, their kind and
 then how a library stands to its repository, so that the bound of a section cuts
 those libraries first. The other decisions of this record are unchanged.
+
+## Note, 2026-12-27: a pack was timed on a SQL warehouse, and is quicker (ADR 0083)
+
+Two of the points above are now known. A whole pack ran on a 2X-Small
+warehouse, so its statements answer there. It took 364 seconds over about 800
+records, which its limit of 60 seconds ends. ADR 0083 stores the rows of the
+heavy views once a run, and a pack took 6 to 14 seconds after that, over another
+estate of 333 to 341 entities, and 7 to 14 on the first deployment on 2026-12-28. The limit is unchanged. Two question rules are added, 31 in all:
+libraries of which it cannot be told whether the catalogue covers them, and
+connections a design declares without a flow. A key the coverage does not hold is
+now looked for among the entities too, in a second statement: where a live
+Business Application carries it, the answer is a 404 `review-not-written` that
+says which task writes the review, and only otherwise `application-not-found`. That a cancelled read stops its
+statement is still not verified.

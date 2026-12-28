@@ -52,7 +52,12 @@ from ardoq_sync.architecture.calm_model import (
     parse_architecture,
     text,
 )
-from ardoq_sync.architecture.calm_projection import FLOWS_TO, USES, project
+from ardoq_sync.architecture.calm_projection import (
+    FLOWS_TO,
+    USES,
+    connections_without_flow,
+    project,
+)
 from ardoq_sync.architecture.repository import (
     RepositoryReader,
     load_governance_sections,
@@ -253,6 +258,7 @@ def _source(
 ) -> CalmSource:
     model = assemble(documents, decorators, references.referenced)
     effects = apply_decorators(decorators, documents) if decorators else DecoratorEffects()
+    model.connections_without_flow = connections_without_flow(model, effects, default_uses)
     return CalmSource(
         project(model, effects, default_uses=default_uses, default_flows_to=default_flows_to),
         model,
@@ -367,6 +373,9 @@ def project_calm_in_memory(
     """Validates and projects an in-memory CALM 1.2/1.3 document without filesystem access."""
     parsed = parse_architecture(document, where, _InMemoryReferences())
     model = assemble([parsed], ())
+    model.connections_without_flow = connections_without_flow(
+        model, DecoratorEffects(), default_uses
+    )
     manifest = project(
         model,
         DecoratorEffects(),

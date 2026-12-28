@@ -12,7 +12,19 @@ module reads no file and knows nothing of C4; calm_projection.py maps the model.
 import re
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Protocol, Sequence, Set, Tuple
+from typing import (
+    Any,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Protocol,
+    Sequence,
+    Set,
+    Tuple,
+    Union,
+)
 
 from ardoq_sync.architecture.c4 import (
     ELEMENT_ID_PATTERN,
@@ -267,6 +279,17 @@ class CalmDocument:
     flow_controls: List[CalmControl] = field(default_factory=list[CalmControl])
 
 
+@dataclass(frozen=True)
+class DeclaredConnection:
+    """A connection between two nodes that no flow of the architecture crosses:
+    the reference it is published as, and its protocol where it states one."""
+
+    source: str
+    target: str
+    reference_type: Union[int, str]
+    protocol: Optional[str] = None
+
+
 @dataclass
 class CalmModel:
     """What a CALM source holds beyond the schema version 2 manifest it becomes."""
@@ -276,6 +299,7 @@ class CalmModel:
     relationships: Dict[str, CalmRelationship]
     flows: List[CalmFlow] = field(default_factory=list[CalmFlow])
     controls: List[CalmControl] = field(default_factory=list[CalmControl])
+    connections_without_flow: Tuple[DeclaredConnection, ...] = ()
     # Real path of every file a URI resolved to -> its (size, modification time) as
     # read.
     referenced_files: Mapping[str, Tuple[int, int]] = field(
