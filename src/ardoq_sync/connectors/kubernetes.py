@@ -160,6 +160,9 @@ API_SERVER_SERVICE = ("default", "kubernetes")
 # leads to the same service.
 API_SERVER_ALIAS = ("default", "openshift")
 API_SERVER_HOST = "kubernetes.default.svc.cluster.local"
+# On what a hosted control plane keeps in the cluster it serves; those in the
+# namespace ``default`` lead to parts of its API server.
+HOSTED_CONTROL_PLANE_LABEL = "hypershift.openshift.io/managed"
 
 DISTRIBUTION_KUBERNETES = "Kubernetes"
 # A managed service or a distribution marks the version it reports.
@@ -426,9 +429,13 @@ class _Inherited:
 
 
 def _is_the_api_server(key: Tuple[str, str], row: Row) -> bool:
-    """Whether a resource is the service of the cluster's own API server or
-    OpenShift's alias of it. Another service of the alias's name is a team's."""
+    """Whether a resource is the service of the cluster's own API server,
+    OpenShift's alias of it, or one a hosted control plane keeps beside them.
+    Another service of the alias's name is a team's."""
     if key == API_SERVER_SERVICE:
+        return True
+    labels = _object(_object(row, "metadata"), "labels")
+    if key[0] == API_SERVER_SERVICE[0] and labels.get(HOSTED_CONTROL_PLANE_LABEL) == "true":
         return True
     spec: object = row.get("spec")
     host: object = spec.get("externalName") if is_json_object(spec) else None
@@ -718,7 +725,10 @@ class KubernetesConnector(PlacementReads):
         kept: Dict[str, Row] = {}
         for row in self._list(cluster, "/api/v1/namespaces", "namespace listing"):
             _, name = self._named(row, "namespaces", cluster)
-            if name not in skipped and not (platform and openshift.is_platform_namespace(name)):
+            labels = _object(_object(row, "metadata"), "labels")
+            if name not in skipped and not (
+                platform and openshift.is_platform_namespace(name, labels)
+            ):
                 kept.setdefault(name, row)
         return dict(sorted(kept.items()))
 

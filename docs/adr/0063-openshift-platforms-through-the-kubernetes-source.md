@@ -783,3 +783,30 @@ Not verified:
   would fill them with a request for each cluster, and is not done. No listed
   cluster of the service on AWS, and none with a hosted control plane, was
   read.
+- **2026-12-28.** A Red Hat OpenShift Service on AWS 4.22 cluster with a hosted
+  control plane was read live, in the cluster, through Red Hat's cluster
+  manager and through AWS; `docs/testing.md` says for each item what was seen.
+  Red Hat's record states the cluster's own ID and the address it is read from,
+  and every instance carries both reserved tags, so either of the two ways to
+  name the service holds. Three things changed. Such a cluster names the API
+  group of the machine config pools and answers their listing 404, which was a
+  warning on every run: a cluster with a hosted control plane is not asked for
+  them. The namespaces Red Hat keeps of its own on a cluster it manages
+  (`dedicated-admin`, `open-cluster-management-agent`,
+  `open-cluster-management-agent-addon` and any other that carries the label
+  `open-cluster-management.io/created-by-klusterlet`) are left out with
+  OpenShift's. So are the services a hosted control plane keeps in `default`,
+  told by the label `hypershift.openshift.io/managed`, with the flag off too.
+  What Ardoq holds of them is marked and removed as the note above says. The
+  API server's certificate there is signed by a public authority, and the
+  `ca.crt` of a service account's Secret does not verify it: `caCertificate`
+  is left out for such a cluster. No classic cluster of the service was read.
+- **2026-12-28.** A self-run OpenShift 5.0.3 cluster was read live, on one
+  machine: Red Hat OpenShift Local on a workstation. Every record agreed with
+  the cluster's own command line and nothing had to be changed, so the reading
+  holds on the next major version. The cluster was read by a DNS name that
+  resolves to a loopback address: the check of an address refuses a private or
+  loopback IP address and the names kept for a local network, not a full DNS
+  name, which is how a cluster on premises is given. This is not a cluster of
+  several machines on an organisation's own servers: its network, its hosts on
+  VMware and their match to VMware or ServiceNow records were not seen.

@@ -607,6 +607,16 @@ class TestNotReported(PlatformCase):
         self.assertEqual(found["machine_config_pools"], "Hosted control plane")
         self.assertEqual(found["machine_config_pools_degraded"], "Hosted control plane")
 
+    def test_a_hosted_control_plane_is_not_asked_for_the_pools_it_does_not_serve(self) -> None:
+        # It names their API group and answers the listing 404, as Red Hat
+        # OpenShift Service on AWS 4.22 did.
+        self.fake.serve(openshift.INFRASTRUCTURES, items(infrastructure("AWS", "External")))
+        self.fake.serve(openshift.MACHINE_CONFIG_POOLS, FakeResponse(404, {}))
+        with self.assertNoLogs(LOGGER, level="WARNING"):
+            found = self.cluster()
+        self.assertNotIn(openshift.MACHINE_CONFIG_POOLS, self.fake.paths())
+        self.assertEqual(found["machine_config_pools"], "Hosted control plane")
+
     def test_a_read_the_reader_is_refused_says_not_reported_and_is_logged(self) -> None:
         for path, leaves in (
             (openshift.CLUSTER_VERSIONS, ("version", "channel", "update_available", "cluster_id")),
@@ -682,13 +692,23 @@ class TestNamespaces(PlatformCase):
                 namespace("openshift-ingress"),
                 namespace("openshift-operators"),
                 namespace("openshifted"),
+                # What Red Hat keeps on a cluster it manages, and the hub of
+                # an estate's own fleet, which is the estate's.
+                namespace("dedicated-admin"),
+                namespace("open-cluster-management-agent"),
+                namespace("open-cluster-management-agent-addon"),
+                namespace(
+                    "open-cluster-management-2abc",
+                    labels={"open-cluster-management.io/created-by-klusterlet": "klusterlet-2abc"},
+                ),
+                namespace("open-cluster-management"),
             ),
         )
         nodes = self.read()
         kept = sorted(
             node.name for node in nodes.values() if node.resource_type == "KubernetesNamespace"
         )
-        self.assertEqual(kept, ["shop/openshifted", "shop/shop"])
+        self.assertEqual(kept, ["shop/open-cluster-management", "shop/openshifted", "shop/shop"])
 
     def test_a_project_adds_its_display_name_and_who_asked_for_it(self) -> None:
         self.fake.serve(
@@ -1113,8 +1133,10 @@ class TestGroups(unittest.TestCase):
             ("openshift-monitoring", True),
             ("openshifted", False),
             ("my-openshift-app", False),
+            ("dedicated-admin", True),
+            ("dedicated-admins", False),
         ):
-            self.assertEqual(openshift.is_platform_namespace(name), expected, name)
+            self.assertEqual(openshift.is_platform_namespace(name, {}), expected, name)
 
 
 class TestReaderManifest(unittest.TestCase):

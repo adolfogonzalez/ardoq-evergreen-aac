@@ -148,3 +148,9 @@ given are emptied for three runs, and each source's component is pushed again.
 - **ServiceNow as every home.** Machines would leave their networks.
 - **Let the canonical job push.** It would need an Ardoq token (ADR 0015).
 - **Fold on a model of any age.** A match that was taken back would come back.
+
+## Note, 2026-12-28
+
+The query that tells the engine which records are one thing, and their merged
+values, was run on a Databricks SQL warehouse over the test estate and answered
+as it does on DuckDB. Nothing was sent to Ardoq.

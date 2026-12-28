@@ -116,6 +116,13 @@ REQUESTER_ANNOTATION = "openshift.io/requester"
 # The projects OpenShift keeps its own components in.
 PLATFORM_NAMESPACE = "openshift"
 PLATFORM_NAMESPACE_PREFIX = "openshift-"
+# What Red Hat keeps of its own on a cluster it manages, by the names of its
+# documentation, and the label on the namespaces its fleet agent makes, one of
+# which is named after the cluster.
+MANAGED_NAMESPACES = frozenset(
+    {"dedicated-admin", "open-cluster-management-agent", "open-cluster-management-agent-addon"}
+)
+FLEET_AGENT_LABEL = "open-cluster-management.io/created-by-klusterlet"
 
 TOPOLOGY_EXTERNAL = "External"
 YES = "Yes"
@@ -283,9 +290,15 @@ def served_groups(payload: Optional[Mapping[str, Any]]) -> FrozenSet[str]:
     )
 
 
-def is_platform_namespace(name: str) -> bool:
-    """Whether a namespace is one OpenShift keeps its own components in."""
-    return name == PLATFORM_NAMESPACE or name.startswith(PLATFORM_NAMESPACE_PREFIX)
+def is_platform_namespace(name: str, labels: Mapping[str, object]) -> bool:
+    """Whether a namespace is one OpenShift, or Red Hat where it manages the
+    cluster, keeps its own components in."""
+    return (
+        name == PLATFORM_NAMESPACE
+        or name.startswith(PLATFORM_NAMESPACE_PREFIX)
+        or name in MANAGED_NAMESPACES
+        or FLEET_AGENT_LABEL in labels
+    )
 
 
 def project_fields(metadata: Mapping[str, Any]) -> Row:
@@ -769,12 +782,13 @@ def read_platform(
     cluster.update(
         machine_set_fields(listing(MACHINE_GROUP, MACHINE_SETS, "machine set listing"), hosted)
     )
-    cluster.update(
-        machine_config_pool_fields(
-            listing(MACHINE_CONFIG_GROUP, MACHINE_CONFIG_POOLS, "machine config pool listing"),
-            hosted,
-        )
+    # A hosted cluster serves the group and no pools, so they are not asked for.
+    pools = (
+        None
+        if hosted
+        else listing(MACHINE_CONFIG_GROUP, MACHINE_CONFIG_POOLS, "machine config pool listing")
     )
+    cluster.update(machine_config_pool_fields(pools, hosted))
     cluster["managed_service"] = MANAGED_NOT_CONFIRMED
     subscriptions = listing(OLM_GROUP, SUBSCRIPTIONS, "subscription listing")
     versions = table(

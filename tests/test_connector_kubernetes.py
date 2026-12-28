@@ -811,6 +811,21 @@ class TestTree(unittest.TestCase):
         self.fake.serve(SERVICES, items(alias("openshift", "shop")))
         self.assertIn(f"{ROOT}-service-shop/openshift", self.read())
 
+    def test_the_services_a_hosted_control_plane_keeps_are_left_out(self) -> None:
+        managed = {"hypershift.openshift.io/managed": "true"}
+        self.fake.serve(
+            SERVICES,
+            items(
+                service("openshift-apiserver", in_namespace="default", labels=managed),
+                service("packageserver", in_namespace="default"),
+                service("web", labels=managed),
+            ),
+        )
+        services = [name for name in self.read() if name.startswith(f"{ROOT}-service-")]
+        self.assertEqual(
+            sorted(services), [f"{ROOT}-service-default/packageserver", f"{ROOT}-service-shop/web"]
+        )
+
     def test_a_load_balancer_service_says_whether_its_address_is_public(self) -> None:
         public, private, documented = "20.30.40.5", "10.0.0.7", "192.0.2.1"
         cases: List[Tuple[object, object, str]] = [

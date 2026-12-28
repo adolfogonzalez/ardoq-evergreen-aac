@@ -674,8 +674,8 @@ FEATURE_EVIDENCE: Tuple[Evidence, ...] = (
     Evidence(
         "OpenShift platforms",
         ("test_kubernetes_openshift.py", "test_openshift_cluster_manager.py"),
-        "A cluster Red Hat's cluster manager lists, one with a hosted control plane, and one "
-        "outside Azure",
+        "A classic cluster on AWS, one with a hosted control plane on Azure, "
+        "and one of several machines on an organisation's own servers",
         FEATURE_FIELDS,
         warehouse=(
             Record("2026-12-22", "so with the views of the OpenShift platforms and of Azure"),
@@ -683,6 +683,8 @@ FEATURE_EVIDENCE: Tuple[Evidence, ...] = (
         live=(
             Record("2026-12-27", "An Azure Red Hat OpenShift 4.20 cluster made for this read"),
             Record("2026-12-27", "a service account of an organisation with no cluster"),
+            Record("2026-12-28", "A Red Hat OpenShift Service on AWS 4.22 cluster"),
+            Record("2026-12-28", "A self-run OpenShift 5.0.3 cluster on one machine"),
         ),
         flags=(
             flags.FF_FEATURE_KUBERNETES_OPENSHIFT,
@@ -898,6 +900,7 @@ FEATURE_EVIDENCE: Tuple[Evidence, ...] = (
         ("test_merged_records_run.py", "test_merged_records.py", "test_fold_plan.py"),
         "The matches of an estate that is in use",
         "That a component keeps its links, views and reports while its duplicates go",
+        warehouse=(Record("2026-12-28", "with what the engine reads of the curated data to fold"),),
         flags=(flags.FF_FEATURE_MERGED_RECORD,),
         adr="ADR 0086",
     ),
