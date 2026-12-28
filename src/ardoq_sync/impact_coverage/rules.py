@@ -57,6 +57,8 @@ AREA_COST = "cost"
 # design (ADR 0079): two areas, since one engine may have run without the other.
 AREA_POLICY = "policy findings"
 AREA_DRIFT = "drift findings"
+# The architecture decisions that govern an application (ADR 0084).
+AREA_DECISIONS = "decisions"
 REVIEW_AREAS: Tuple[str, ...] = (
     AREA_COMPOSITION,
     AREA_TECHNOLOGY,
@@ -68,6 +70,7 @@ REVIEW_AREAS: Tuple[str, ...] = (
     AREA_COST,
     AREA_POLICY,
     AREA_DRIFT,
+    AREA_DECISIONS,
 )
 
 # Whether the curated data holds a link the sync makes between two sources.

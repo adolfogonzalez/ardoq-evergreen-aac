@@ -16,7 +16,7 @@ import json
 import logging
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple, Union
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple, TypeVar, Union
 from unittest.mock import MagicMock, patch
 
 from _catalog_doubles import doubled, scripted
@@ -61,6 +61,7 @@ from ardoq_sync.catalog_identity import GC_STALE_DAYS_LIMIT
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import azure_migrate_dependencies as dependencies
 from ardoq_sync.connectors.azure_migrate_dependencies import SiteDependencies, parse_export
+from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.vmware import UNREAD_ELSEWHERE, VMwareConnector
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.store.state_file import redact_state
@@ -72,6 +73,7 @@ from ardoq_sync.sync.unread_kinds import UNREAD_STATE_KEY
 
 DAY = datetime(2026, 12, 1, 8, tzinfo=timezone.utc)
 SOURCE = "VMware"
+Source = TypeVar("Source", bound=SourceConnector)
 MARKERS = (names.DEPENDENCIES_UNREAD_FIELD, names.DEPENDENCIES_UNNAMED_FIELD)
 DEPENDS_ON = names.DEPENDENCY_REFERENCE_NAME
 HEADER = (
@@ -109,7 +111,7 @@ def servers(app_analysis: str = "Enabled", app_address: str = "10.0.1.7") -> Dic
 
 
 class Runs(MigrateTestCase):
-    """One VMware source pushed run after run into one workspace."""
+    """One source pushed run after run into one workspace."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -132,7 +134,7 @@ class Runs(MigrateTestCase):
         self.disk: Dict[str, Any] = {}
         self.audit = MagicMock()
 
-    def run_once(self, source: VMwareConnector, day: int, tripped: bool = False) -> VMwareConnector:
+    def run_once(self, source: Source, day: int, tripped: bool = False) -> Source:
         """One run on ``day``; the next starts from the state this one saved.
         ``tripped``: the deletion breaker holds the source's read back."""
         workspace = self.workspace

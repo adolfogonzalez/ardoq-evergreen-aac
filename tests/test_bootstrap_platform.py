@@ -102,6 +102,85 @@ EVERY_TYPE = [
 ]
 
 
+# What marks a decision, and the path that opens one, with whether it is taken.
+MARKERS: Dict[str, bool] = {
+    "artifact:architectural_category.name=Architecture Decision": True,
+    "version:template=abc123": True,
+    "artifact:u_kind=a=b": True,
+    "architectural_category=ADR": False,
+    "document:u_kind=ADR": False,
+    "artifact:u_kind,description=ADR": False,
+    # A column that holds what a decision says is never asked for.
+    **{
+        f"{of}:{column}=ADR": False
+        for of, column in (
+            ("artifact", "description"),
+            ("artifact", "short_description"),
+            ("artifact", "comments"),
+            ("artifact", "work_notes"),
+            ("artifact", "comments_and_work_notes"),
+            ("artifact", "external_file_url"),
+            ("artifact", "attachment"),
+            ("artifact", "content"),
+            ("artifact", "architectural_category.description"),
+            ("artifact", "description.name"),
+            ("version", "body"),
+            ("version", "notes"),
+            ("version", "approval_notes"),
+            ("version", "discussion"),
+            ("version", "url"),
+            # What a customer adds, by a name that ends like one of these.
+            ("artifact", "u_description"),
+            ("artifact", "u_work_notes"),
+            ("artifact", "x_app_comment"),
+            ("version", "document_body"),
+            ("version", "body_html"),
+            ("version", "body_text"),
+            ("artifact", "u__description"),
+            ("artifact", "u_descriptions"),
+            ("artifact", "u_urls"),
+        )
+    },
+    # A kind of a body, or of a content, is no text of one.
+    "version:body_type=ADR": True,
+    "artifact:u_description_kind=ADR": True,
+    "artifact:u_content_type=ADR": True,
+    "artifact:footnotes=ADR": True,
+    "artifact:u_kind.notes_kind=ADR": True,
+    "artifact:u_kind=description=ADR": True,
+    "artifact:a.b.c=ADR": False,
+    "artifact:U_Kind=ADR": False,
+    "artifact:u_kind=": False,
+    "artifact:u_kind=\u0001": False,
+    f"artifact:u_kind={'x' * 101}": False,
+}
+PATHS: Dict[str, bool] = {
+    "/now/nav/ui/classic/params/target/a.do?sys_id={sys_id}": True,
+    "/now/nav/ui/classic/params/target/a.do%3Fsys_id%3D{sys_id}%26view%3dmain": True,
+    "/now/nav/ui/classic/params/target%2Fa.do%3fsys_id={sys_id}": True,
+    # Another host, or a folder above, in an encoded form.
+    "/nav_to.do?uri=%2F%2Ffiles.example.com%2F{sys_id}": False,
+    "/nav_to.do?uri=/%2ffiles.example.com/{sys_id}": False,
+    "/nav_to.do?uri=https%3A%2F%2Ffiles.example.com%2F{sys_id}": False,
+    "/nav_to.do?uri=https%3A/files.example.com/{sys_id}": False,
+    "/a/%2e%2e/{sys_id}": False,
+    "/a/%252F%252Ffiles.example.com/{sys_id}": False,
+    "/a/%5Cfiles.example.com/{sys_id}": False,
+    "/a/%/{sys_id}": False,
+    "/{sys_id}%2F%2Ffiles.example.com": False,
+    "/now/apm..home/{sys_id}": False,
+    "/now/../{sys_id}": False,
+    "/{sys_id}/..": False,
+    "/now//files.example.com/{sys_id}": False,
+    "/{sys_id}//files.example.com": False,
+    "//files.example.com/{sys_id}": False,
+    "https://files.example.com/{sys_id}": False,
+    "/a.do": False,
+    "/{sys_id}/{sys_id}": False,
+    "/a b/{sys_id}": False,
+}
+
+
 class FakeOpener:
     """Records requests and answers each with ``body`` (or raises ``error``)."""
 
@@ -850,6 +929,30 @@ class TestParameterFile(BootstrapCase):
         document["sources"]["lucidchart"]["baseUrl"] = "http://api.lucid.co"
         self.assertIn("sources.lucidchart.baseUrl", self.problems_of(document))
 
+    def test_the_marker_and_path_of_a_decision_are_what_the_engine_takes(self) -> None:
+        """What one of the two refuses, the other refuses (ADR 0084): a value
+        the bootstrap wrote and the engine refuses would stop every source."""
+        held = {"decisionMarker": MARKERS, "decisionPath": PATHS}
+        for name, cases in held.items():
+            key = {"decisionMarker": "SERVICENOW_DECISION_MARKER"}.get(
+                name, "SERVICENOW_DECISION_PATH"
+            )
+            for value, taken in cases.items():
+                with self.subTest(name=name, value=value):
+                    document = example()
+                    document["sources"]["servicenow"][name] = value
+                    source = EnvironmentSettings({key: value})
+                    if taken:
+                        named = {
+                            n: v for n, v, _ in bootstrap.named_values(self.validated(document))
+                        }
+                        self.assertEqual(named[key], value)
+                        servicenow_tables(source)
+                    else:
+                        self.assertIn(f"sources.servicenow.{name}", self.problems_of(document))
+                        with self.assertRaises(ConfigurationError):
+                            servicenow_tables(source)
+
     def test_lucidchart_needs_its_api_key_and_is_optional(self) -> None:
         document = example()
         del document["sources"]["lucidchart"]["apiKey"]
@@ -1398,6 +1501,7 @@ CATALOGUE_MODULES = (
     "ardoq_sync.architecture.scorecard_fields",
     # What the scorecards add to the use-case catalogue (ADR 0050).
     "ardoq_sync.architecture.scorecard_use_cases",
+    "ardoq_sync.architecture_decisions",
     "ardoq_sync.default_registries",
     "ardoq_sync.csdm",
     # The fields and visuals of the CMDB first, held as constants (ADR 0045).

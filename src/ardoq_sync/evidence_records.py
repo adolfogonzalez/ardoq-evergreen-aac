@@ -869,6 +869,17 @@ FEATURE_EVIDENCE: Tuple[Evidence, ...] = (
         adr="ADR 0079",
     ),
     Evidence(
+        "The architecture decisions that govern an application",
+        ("test_servicenow_decisions.py", "test_canonical_architecture_decisions.py"),
+        "How an instance in use marks a decision, and the address of its Enterprise "
+        "Architecture Workspace",
+        "The component type, its fields and the reference to what a decision governs",
+        warehouse=(Record("2026-12-27", "with the view of architecture decisions and the area"),),
+        live=(Record("2026-12-28", "holding five sample documents made for this read"),),
+        flags=(flags.FF_FEATURE_SERVICENOW_ARCHITECTURE_DECISIONS,),
+        adr="ADR 0084",
+    ),
+    Evidence(
         "Data quality in six dimensions",
         ("test_data_quality.py", "test_dq_exceptions.py"),
         "The scores of an estate that is in use",

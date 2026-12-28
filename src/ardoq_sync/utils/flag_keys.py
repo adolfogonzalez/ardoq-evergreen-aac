@@ -139,6 +139,9 @@ FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE = "feature.servicenow_business_archi
 # connects to another (ADR 0074). Off, no request differs; on, the types are added
 # to the one relationship read and never become a reference in Ardoq.
 FF_FEATURE_SERVICENOW_FLOW_RELATIONSHIPS = "feature.servicenow_flow_relationships.enabled"
+# Reads the architecture decisions of ServiceNow Enterprise Architecture and what
+# each governs (ADR 0084). Off, no request is made and no record differs.
+FF_FEATURE_SERVICENOW_ARCHITECTURE_DECISIONS = "feature.servicenow_architecture_decisions.enabled"
 # Reads which cloud workloads and applications call which others from the logs
 # the organisation already collects: Application Insights and traffic analytics
 # in Log Analytics, and VPC flow logs in CloudWatch Logs (ADR 0080). Off, no

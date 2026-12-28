@@ -17,6 +17,7 @@ statement each pass and shows what that pass read.
 from typing import Tuple
 
 from ardoq_sync.canonical import application_build_sql as build
+from ardoq_sync.canonical import architecture_decisions_sql as decisions
 from ardoq_sync.canonical import architecture_findings_sql as findings
 from ardoq_sync.canonical import data_flow_views as flows
 from ardoq_sync.canonical import hosting_exposure_sql as exposure
@@ -99,6 +100,7 @@ STORED_VIEWS: Tuple[StoredView, ...] = (
             "evaluation_reason": older_rows(),
         },
     ),
+    StoredView(decisions.VIEW_APPLICATION_DECISIONS_CURRENT),
     StoredView(VIEW_RECOVERY_OBJECTIVES_CURRENT),
     # It holds the resources of the newest batch against the hosting view.
     StoredView(

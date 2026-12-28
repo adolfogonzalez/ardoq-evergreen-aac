@@ -690,10 +690,13 @@ _NETWORK_TYPES = (
 # The reference from a VMware server to each server it calls, in the VMware
 # workspace; the engine sends it only with Azure Migrate's dependencies on.
 _VMWARE_DEPENDENCY_TYPES = ("vmwareDependencyLink",)
+# What a ServiceNow architecture decision governs, in the ServiceNow workspace; the
+# engine sends it only with the decisions on, so it is looked for only when named.
+_DECISION_TYPES = ("servicenowDecisionLink",)
 # What the engine uses for a reference type the parameter file leaves unset: the
-# CALM links, the network model's, VMware's dependencies and the two every
-# workspace holds by their default names, and the
-# threat links the connection type (ardoq_blueprint.effective_reference_types).
+# CALM links, the network model's, VMware's dependencies, ServiceNow's decisions
+# and the two every workspace holds by their default names, and the threat links
+# the connection type (ardoq_blueprint.effective_reference_types).
 _DEFAULT_REFERENCE_NAMES: Mapping[str, str] = {
     "contains": "Contains",
     "connects": "Connects",
@@ -705,6 +708,7 @@ _DEFAULT_REFERENCE_NAMES: Mapping[str, str] = {
     "networkRouteLink": "Routes Through",
     "networkRuleLink": "Governed By",
     "vmwareDependencyLink": "Depends On",
+    "servicenowDecisionLink": "Governs",
 }
 _FALLBACK_REFERENCE_KEYS: Mapping[str, str] = {
     "affects": "connects",
@@ -739,6 +743,7 @@ def _effective_reference_types(parameters: PlatformParameters) -> Dict[str, obje
         + _DESIGN_TYPES
         + _NETWORK_TYPES
         + _VMWARE_DEPENDENCY_TYPES
+        + _DECISION_TYPES
     )
     resolved: Dict[str, object] = {}
     for key in keys:
@@ -855,6 +860,13 @@ def _workspace_checks(
             (
                 _workspace_of(parameters, "vmware"),
                 _EVERY_WORKSPACE_TYPES + _VMWARE_DEPENDENCY_TYPES,
+            )
+        )
+    if configured("servicenowDecisionLink"):
+        roles.append(
+            (
+                _workspace_of(parameters, "servicenow"),
+                _EVERY_WORKSPACE_TYPES + _DECISION_TYPES,
             )
         )
     if enriched("github"):

@@ -695,14 +695,15 @@ flag once its settings are in API Management ([Configuration](ardoq_sync_config_
 
 ### 3.2 CSDM 5.0 classes and workspace metamodels
 
-`src/ardoq_sync/csdm.py` defines the five CSDM 5.0 domains and nineteen classes, four of them the AI
-classes of ServiceNow AI Control Tower (ADR 0030) and four the hardware, entitlement
-and subscription classes of ServiceNow HAM and SAM (ADR 0032):
+`src/ardoq_sync/csdm.py` defines the five CSDM 5.0 domains and twenty-two classes, four of them the AI
+classes of ServiceNow AI Control Tower (ADR 0030), four the hardware, entitlement
+and subscription classes of ServiceNow HAM and SAM (ADR 0032) and one the
+architecture decisions of ServiceNow Enterprise Architecture (ADR 0084):
 
 | CSDM 5.0 domain | Classes |
 |---|---|
 | Foundation | Technology Product Model, AI Product Model, Hardware Product Model |
-| Design and Planning | Business Capability, Business Application, Information Object, Value Stream, Value Stream Stage |
+| Design and Planning | Business Capability, Business Application, Information Object, Value Stream, Value Stream Stage, Architecture Decision |
 | Build and Integration | SDLC Component, AI Digital Asset, Software Entitlement, SaaS Subscription |
 | Service Delivery | Application Service, Technical Service, Technical Service Offering, Infrastructure CI, AI Function, AI Application, Hardware Asset |
 | Service Consumption | Business Service, Business Service Offering |
@@ -790,6 +791,7 @@ write, for each workspace, the fields each component type should hold.
 | Vulnerability Response, VR (ADR 0032) | `VR_Open_VIT_Count`, `VR_Critical_VIT_Count`, `VR_High_VIT_Count`, `VR_Max_Risk_Score`, `VR_Overdue_SLA_Count`, `VR_Deferred_VIT_Count`, `VR_Expired_Deferral_Count`, `VR_Open_Task_Count`, `VR_Remediation_Status`, `VR_Scanner_Sources` |
 | Placement and rotation (ADR 0033) | `Active_State`, `Hosting_Site`, `Hosting_Unit` on a resource; `Active_Sites`, `Active_Hosts`, `Last_Rotation_At`, `Rotation_Compliance_Status`, `Days_Since_Last_Rotation` on a Business Application and a declared software system, from the compliance view as the last canonical run left it. What of this is still to be verified on a live system is listed in Runbook 31 and ADR 0033 |
 | Business architecture (ADR 0046) | On a Business Capability: `Business_Capability_ID`, `Capability_Level` (`L1`, `L2`, `L3`), `Capability_Parent`, `Capability_Delivery_Model`, `Capability_Executing_Entities`, `Capability_Application_Count`, `Capability_Stage_Count`, `Capability_Value_Streams`. On a Value Stream: `Value_Stream_ID`, `Value_Stream_Trigger`, `Value_Stream_Value_Delivered`, `Value_Stream_Client_Segment`, `Value_Stream_Stage_Count`. On a Value Stream and each of its stages: `Value_Stream_Type`. On a Value Stream Stage: `Value_Stream_Stage_ID`, `Value_Stream`, `Stage_Sequence`, `Stage_Execution_Type`, `Stage_Participating_Entities`, `Stage_Capability_Count`. On all three: `Business_Description` |
+| Architecture decisions (ADR 0084) | On a ServiceNow `Architecture Decision`, and only with `feature.servicenow_architecture_decisions.enabled` on: `Decision_State` (`Draft`, `Submitted`, `In process`, `Approved`, `Approved, not current`, `Rejected`, the instance's own word for any other, or `Not reported` where the version was not returned, which is never approved) and `Decision_Version`, both of the approved version, or of the newest where none is approved; `Decision_Newer_Version` and `Decision_Newer_State` where a later one is under way; `Decision_Document_State`, the state of the artifact itself; `Decision_Category`; and `Decision_Address`, which opens it in ServiceNow |
 | Posture the sync works out | `Drift_Status`, `Drift_Summary`, `Dog_Tag_Status`, `AI_Governance_Posture`; with HAM or SAM, `Lifecycle_Posture`; with VR, `VR_Exposure_Posture` |
 
 The four posture fields are set by the sync on each run, from what the run itself
@@ -1355,6 +1357,7 @@ coverage first: it says which of the other answers the data can give.
 | Which policy violations and drift findings does it have? | `vw_architecture_findings_current` | Filter on `application_key`. `finding_status` is `Open`, `Waived` (with `waived_until`), `Not observable` or `Not compared`; the last two are no finding of a difference. `severity` is the word of the source, or `Not reported`. `finding_tie` says `Untied` with `untied_reason` for a finding no identifier ties to an application: it belongs to none and is never dropped. A `Not compared` finding names an element whose binding the comparison did not look at, one bound since it was made among them. The detail says what differs and not the two values. `evidence_id` and `evidence_sha256` point to the signed envelope (ADR 0079) |
 | Was the policy engine or the drift comparison run at all? | `vw_architecture_evaluations_current` | Two rows, always. `Not read` with `evaluation_reason` means nothing can be said of any application for that engine: it is never a clean result. `findings_in_evidence` above `findings_listed` means the list was cut. `evaluation_scope` names the rules that were not applied and says how many bindings of the design were compared; `rules_applied` of zero is a policy that asked nothing |
 | Which running resource does a finding name? | `vw_architecture_finding_resources_current` | The resource as the evidence names it and, where a cloud record carries its ID, that entity, with `declared_value` and `observed_value` where a value differs. A resource no design declares has `finding_kind` `shadow` |
+| Which decisions govern it? | `vw_application_decisions_current` | Filter on `application_key`. `decision_tie` says whether a decision governs the application, a part of it, or a capability, product or other thing it is related to (`governed_name` names the first two kinds). `decision_state` is that of the approved version, or of the newest where none is approved; `newer_version` says that a change is under way. `Not reported` is never approved. A decision is opened in ServiceNow by `decision_address`, or read in the design's repository by `decision_file`. No row is no finding of none: read the area `decisions` first |
 
 The policy and drift findings have no flag and no setting (ADR 0079): a run
 with the canonical data model on stages what its policy evaluation signed and
@@ -1372,6 +1375,12 @@ record the design declares, bind it to the resource by the provider's ID, or
 tie the element to its application. One whose binding changed since the
 comparison, and an element that is `Not compared`, are settled by the next
 comparison.
+
+The decisions come from two places and are never joined, since only a title could
+join them (ADR 0084). Those of ServiceNow are written and approved there; the
+files of a design are what its repository holds. A decision the view ties to no
+application says why in `untied_reason`: relate it in ServiceNow to the
+application, or name the element it is about in the front matter of its file.
 
 The direction a failure travels along each relationship type is one entry
 of `src/ardoq_sync/impact_coverage/rules.json`: change it there. A type an
@@ -1410,7 +1419,7 @@ the MCP tool `get_application_review_pack`, with the number of the
 application's ServiceNow business application as the key. Read it in this
 order:
 
-1. `summary`: the ten areas of `review_coverage` say which of the parts
+1. `summary`: the eleven areas of `review_coverage` say which of the parts
    below the data answers. An area that is `Not read` or `Not reported` is
    a gap in the data and never a finding of none. The areas `policy findings`
    and `drift findings` (ADR 0079) say `Not read` when the policy engine or
@@ -1421,7 +1430,9 @@ order:
    where a container or component is deployed nowhere; what another design
    binds does not count. A binding the comparison did not look at is
    `Not read`. A change to a bound element since the comparison is not seen
-   until the next one.
+   until the next one. The area `decisions` (ADR 0084) is `Not read` until
+   ServiceNow's decisions are, and `Partly answered` where only the design holds
+   one.
 2. `composition`, `infrastructure`, `data_flows`, `impact` and `findings`:
    each section is the rows of one view, with the view's own columns. The
    section names the columns that say a row's basis, its source and the
@@ -2015,6 +2026,7 @@ Lakebase Postgres and the warehouse whenever the copy cannot be vouched for.
 | `feature.servicenow_vr.enabled` | Off | Reading Vulnerability Response's vulnerable items, and those named of remediation tasks, application items and deferrals, and UC-16's checks (ADR 0032); confirm the table names first |
 | `feature.servicenow_business_architecture.enabled` | Off | Reading the capability hierarchy with each capability's delivery model, value streams and their stages through the ServiceNow connector, and UC-18's checks (ADR 0046); confirm the table and column names on the instance first (`SERVICENOW_BA_*`) |
 | `feature.servicenow_flow_relationships.enabled` | Off | Reading the CMDB's flow relationship types (`Receives data from::Sends data to`, `Exchanges data with::Exchanges data with`, `Connects to::Connected by`, `Connected by::Connects`) for the curated views of data flows (ADR 0074); nothing is added in Ardoq. Confirm the names in `cmdb_rel_type` of the instance first |
+| `feature.servicenow_architecture_decisions.enabled` | Off | Reading the architecture decisions of ServiceNow, where each stands and what it governs, by references of the type `SERVICENOW_DECISION_REFERENCE_TYPE` (`Governs`); it also needs `SERVICENOW_DECISION_MARKER` (Runbook 39). What a decision says is never read |
 | `feature.cloud_observed_connections.enabled` | Off | Which Azure application or virtual machine and which EC2 instance was seen to call what, read from Log Analytics and from VPC flow logs in CloudWatch Logs, for the curated views of data flows (ADR 0080); nothing is added in Ardoq and no log is switched on. Name the workspaces and the log groups first |
 | `feature.github_dependency_reports.enabled` | Off | The libraries of each GitHub repository with their versions, in any language, from the report GitHub makes of its dependencies, for the curated views of how an application is built (ADR 0082); nothing is added in Ardoq |
 | `feature.aws_ai_discovery.enabled` | Off | Listing the three Bedrock resource types in the AWS connector |

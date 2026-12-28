@@ -197,8 +197,8 @@ class TestStatementsOfManyIds(unittest.TestCase):
                 "threat_exposures": 5,
             },
         )
-        self.assertEqual(most_statements(RULES, True), 68)
-        self.assertEqual(most_statements(RULES, False), 43)
+        self.assertEqual(most_statements(RULES, True), 70)
+        self.assertEqual(most_statements(RULES, False), 45)
         self.assertEqual(
             most_statements(RULES, True) - most_statements(RULES, False),
             sum(most_statements_of(s, RULES) for s in RULES.sections if s.restricted),

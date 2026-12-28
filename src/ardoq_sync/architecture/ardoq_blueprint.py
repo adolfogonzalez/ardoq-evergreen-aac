@@ -57,6 +57,11 @@ from ardoq_sync.architecture.network_exposure_catalogue import (
     NETWORK_EXPOSURE_FIELD_TYPES,
     NETWORK_EXPOSURE_SOURCES,
 )
+from ardoq_sync.architecture_decisions import (
+    GOVERNS_REFERENCE_KEY,
+    GOVERNS_REFERENCE_NAME,
+    PRODUCT_DECISIONS,
+)
 from ardoq_sync.aws_iam_attributes import (
     AWS_IAM_ATTRIBUTE_FIELDS,
     AWS_IAM_ATTRIBUTES,
@@ -281,6 +286,8 @@ REFERENCE_TYPES: Tuple[ReferenceType, ...] = (
     *(ReferenceType(key, False, NETWORK_ROLES, name) for key, name, _ in NETWORK_REFERENCE_TYPES),
     # A VMware server's calls to another, as Azure Migrate exports them (ADR 0064).
     ReferenceType(DEPENDENCY_REFERENCE_KEY, False, ("vmware",), DEPENDENCY_REFERENCE_NAME),
+    # What a ServiceNow architecture decision governs (ADR 0084).
+    ReferenceType(GOVERNS_REFERENCE_KEY, False, ("servicenow",), GOVERNS_REFERENCE_NAME),
 )
 # What the sync uses for a reference type no setting names: the threat links fall
 # back to the connection type, and the CALM links to their own default names.
@@ -296,6 +303,7 @@ _DEFAULT_NAMES: Mapping[str, str] = {
     "calmFlowsTo": "Flows To",
     **NETWORK_REFERENCE_NAMES,
     DEPENDENCY_REFERENCE_KEY: DEPENDENCY_REFERENCE_NAME,
+    GOVERNS_REFERENCE_KEY: GOVERNS_REFERENCE_NAME,
 }
 
 
@@ -847,6 +855,7 @@ PRODUCT_REFERENCE_TYPES: Mapping[str, str] = {
     DESIGN_LINK_KEY: PRODUCT_DESIGN,
     **dict.fromkeys(NETWORK_REFERENCE_NAMES, NETWORK_PRODUCT),
     DEPENDENCY_REFERENCE_KEY: PRODUCT_AZURE_MIGRATE_DEPENDENCIES,
+    GOVERNS_REFERENCE_KEY: PRODUCT_DECISIONS,
 }
 # A product a use case names only while it is on, for the same reason.
 _QUIET_PRODUCTS = frozenset({PRODUCT_AWS_IDENTITY, PRODUCT_GCP_IDENTITY, PRODUCT_OCI_IDENTITY})

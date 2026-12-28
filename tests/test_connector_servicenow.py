@@ -166,7 +166,8 @@ class FakeTableApi:
     query selects (``sys_id>`` and ``sys_class_nameNOT IN`` as well) in sys_id order,
     ``sysparm_limit`` of them from ``sysparm_offset``, less the rows at the table
     positions in ``hidden``, which an access rule filters after the limit; and of
-    each row only the fields ``sysparm_fields`` names."""
+    each row only the fields ``sysparm_fields`` names. Unless it is asked not to
+    count, it says how many rows the query selects, the hidden ones among them."""
 
     def __init__(self, tables: Dict[str, List[Dict[str, Any]]], hidden: Sequence[int] = ()) -> None:
         self.tables = tables
@@ -197,7 +198,10 @@ class FakeTableApi:
             for r in rows[offset : offset + limit]
             if _sys_id(r) not in self.hidden_ids
         ]
-        return FakeResponse(payload={"result": page})
+        answer = FakeResponse(payload={"result": page})
+        if params.get("sysparm_no_count") != "true":
+            answer.headers["X-Total-Count"] = str(len(rows))
+        return answer
 
 
 def session(api: Optional[FakeTableApi] = None) -> MagicMock:
@@ -441,6 +445,76 @@ class TestPaging(ServiceNowCase):
         rows = connector(session(api)).read_table("t", ("sys_id",))
         self.assertEqual(len(rows), 3)
         self.assertEqual(len(api.requests), 4)
+
+    def test_a_table_that_was_not_given_whole_says_so(self) -> None:
+        """ServiceNow counts the rows an access rule leaves out, and says nothing
+        else of them."""
+        log = "ardoq_sync.connectors.servicenow.ServiceNowConnector"
+        for hidden, given in (((1,), 3), ((0, 1), 2), ((3,), 3), ((0, 1, 2, 3), 0)):
+            snow = connector(session(FakeTableApi({"t": apps(4), "u": apps(4)}, hidden=hidden)))
+            small = patch.object(ServiceNowConnector, "PAGE_SIZE", 2)
+            with self.subTest(hidden=hidden), small, self.assertLogs(log, "WARNING") as logged:
+                self.assertEqual(len(snow.read_table("t", ("sys_id",))), given)
+                self.assertIn(f"counts 4 rows of t and gave {given}", logged.output[0])
+            self.assertTrue(snow.is_withheld("t"))
+            self.assertFalse(snow.is_withheld("u"))
+
+    def test_pages_of_hidden_rows_alone_are_gone_past(self) -> None:
+        """A page of them is empty and looks like the end."""
+        for hidden, offsets in (
+            ((2, 3, 4, 5), ["0", "0", "2", "4", "0"]),
+            ((6, 7), ["0", "0", "0", "0"]),
+        ):
+            api = FakeTableApi({"t": apps(8)}, hidden=hidden)
+            small = patch.object(ServiceNowConnector, "PAGE_SIZE", 2)
+            with self.subTest(hidden=hidden), small:
+                rows = connector(session(api)).read_table("t", ("sys_id",))
+                self.assertEqual(len(rows), 8 - len(hidden))
+                self.assertEqual([r["sysparm_offset"] for r in api.requests], offsets)
+
+    def test_a_table_read_whole_later_is_no_longer_withheld(self) -> None:
+        api = FakeTableApi({"t": apps(4)}, hidden=(1,))
+        snow = connector(session(api))
+        snow.read_table("t", ("sys_id",))
+        api.hidden_ids.clear()
+        snow.read_table("t", ("sys_id",))
+        self.assertFalse(snow.is_withheld("t"))
+
+    def test_a_row_added_while_the_table_is_read_is_no_row_held_back(self) -> None:
+        """The first page counts the rows, and one more is given after it."""
+        api = FakeTableApi({"t": apps(4)})
+        http = session(api)
+
+        def get(url: str, **kwargs: Any) -> FakeResponse:
+            answer = api.get(url, **kwargs)
+            api.tables["t"] = apps(5)
+            return answer
+
+        http.get.side_effect = get
+        snow = connector(http)
+        with patch.object(ServiceNowConnector, "PAGE_SIZE", 2):
+            self.assertEqual(len(snow.read_table("t", ("sys_id",))), 5)
+        self.assertFalse(snow.is_withheld("t"))
+
+    def test_an_answer_without_a_count_of_its_own_is_taken_as_it_is(self) -> None:
+        for said in (None, "", "many", "-1"):
+            api = FakeTableApi({"t": apps(4)}, hidden=(1,))
+            http = session(api)
+
+            def get(
+                url: str, api: FakeTableApi = api, said: Any = said, **kwargs: Any
+            ) -> FakeResponse:
+                answer = api.get(url, **kwargs)
+                answer.headers.pop("X-Total-Count")
+                if said is not None:
+                    answer.headers["X-Total-Count"] = said
+                return answer
+
+            http.get.side_effect = get
+            snow = connector(http)
+            with self.subTest(said=said):
+                self.assertEqual(len(snow.read_table("t", ("sys_id",))), 3)
+                self.assertFalse(snow.is_withheld("t"))
 
     def test_each_read_is_ordered_with_display_values_and_no_redirects(self) -> None:
         api = FakeTableApi({})

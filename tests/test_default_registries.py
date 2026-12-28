@@ -676,6 +676,8 @@ class DefaultTypeRegistryTest(unittest.TestCase):
             imported,
             {
                 "typing",
+                # The words of a decision, as plain data (ADR 0084).
+                "ardoq_sync.architecture_decisions",
                 "ardoq_sync.csdm",
                 # What a source is: the standard library only (ADR 0066).
                 "ardoq_sync.source_descriptors",
@@ -1126,6 +1128,7 @@ class ServiceNowProductsTest(unittest.TestCase):
                 "migrate",
                 "migrate_dependencies",
                 "design",
+                "decisions",
             },
         )
         shared: Set[str] = set()
@@ -1189,6 +1192,7 @@ class ServiceNowProductsTest(unittest.TestCase):
                     *AZURE_MIGRATE_TYPE_NAMES,
                     "Design Consistency",
                     "Design Finding",
+                    "Architecture Decision",
                 ]
             ),
         )

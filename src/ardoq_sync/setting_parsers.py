@@ -237,6 +237,47 @@ _SERVICENOW_RELATIONSHIP_NAME = re.compile(rf"^{_WORDS}::{_WORDS}$")
 MAX_SERVICENOW_RELATIONSHIP_NAME = 80
 
 
+class ServiceNowDecisionMarker(NamedTuple):
+    """What marks an architectural artifact as a decision (ADR 0084): a column of
+    the artifact, or of one of its versions, and the value it has."""
+
+    on_version: bool
+    column: str
+    value: str
+
+
+class ServiceNowDecisionRead(NamedTuple):
+    """How the architecture decisions of an instance are read (ADR 0084). Without
+    a marker none is: nothing else tells one from a diagram. ``path`` opens a
+    decision on the instance's own host."""
+
+    marker: Optional[ServiceNowDecisionMarker] = None
+    path: str = "/sn_apm_architectural_artifact.do?sys_id={sys_id}"
+
+
+# The columns that hold what a decision says, or lead to it, and those a customer
+# adds whose name ends like one of them. The column of the marker is asked for,
+# so none of them can be it.
+_SERVICENOW_DECISION_TEXT = (
+    r"(?:[a-z0-9_]*_)?(?:descriptions?|comments?|notes?|discussions?|contents?|urls?"
+    r"|attachments?|body(?:_(?:html|text|markdown|xml))?)"
+)
+# The column may follow one reference. It is asked for by name, so it can hold
+# nothing that ends a list of columns.
+_SERVICENOW_DECISION_MARKER = re.compile(
+    rf"^(artifact|version):(?!(?:[a-z0-9_]+\.)?{_SERVICENOW_DECISION_TEXT}[.=])"
+    r"([a-z][a-z0-9_]{0,79}(?:\.[a-z][a-z0-9_]{0,79})?)"
+    r"=([^\x00-\x1f\x7f]{1,100})$"
+)
+# A path on the instance and never another host: it starts with one slash, holds
+# no two together and steps to no folder above. Of the encoded characters it
+# takes those that carry a path in another one alone: / ? = and &.
+_SERVICENOW_DECISION_PATH = re.compile(
+    r"^(?!.*(?:(?:/|%2[Ff]){2}|\.\.))/(?:[A-Za-z0-9/_.?=&~-]|%(?:26|2[Ff]|3[DdFf])){0,200}"
+    r"\{sys_id\}(?:[A-Za-z0-9/_.?=&~-]|%(?:26|2[Ff]|3[DdFf])){0,90}$"
+)
+
+
 class ServiceNowTables(NamedTuple):
     """The ServiceNow tables the connector reads; the TBM cost table is optional,
     and so is the table linking an AI digital asset to its CIs. The currency is
@@ -257,6 +298,7 @@ class ServiceNowTables(NamedTuple):
     vr: ServiceNowVrTables = ServiceNowVrTables()
     asset_cost_currency: Optional[str] = None
     business: ServiceNowBusinessTables = ServiceNowBusinessTables()
+    decisions: ServiceNowDecisionRead = ServiceNowDecisionRead()
 
 
 def _servicenow_table(raw: Optional[str], key: str) -> Optional[str]:
@@ -425,6 +467,31 @@ def _servicenow_business_tables(source: SettingsSource) -> ServiceNowBusinessTab
     )
 
 
+def _servicenow_decision_read(source: SettingsSource) -> ServiceNowDecisionRead:
+    defaults = ServiceNowDecisionRead()
+    key = "SERVICENOW_DECISION_MARKER"
+    raw = (source.get_secret(key) or "").strip()
+    marker: Optional[ServiceNowDecisionMarker] = None
+    if raw:
+        found = _SERVICENOW_DECISION_MARKER.fullmatch(raw)
+        value = found.group(3).strip() if found else ""
+        if found is None or not value:
+            raise ConfigurationError(
+                f"{key} must be artifact:<column>=<value> or version:<column>=<value>, such as "
+                "artifact:architectural_category.name=Architecture Decision, and the column "
+                "none that holds what a decision says."
+            )
+        marker = ServiceNowDecisionMarker(found.group(1) == "version", found.group(2), value)
+    key = "SERVICENOW_DECISION_PATH"
+    path = (source.get_secret(key) or "").strip() or defaults.path
+    if not _SERVICENOW_DECISION_PATH.fullmatch(path):
+        raise ConfigurationError(
+            f"{key} must be a path on the instance that holds {{sys_id}} once, such as "
+            f"{defaults.path}."
+        )
+    return ServiceNowDecisionRead(marker, path)
+
+
 def servicenow_tables(source: SettingsSource) -> ServiceNowTables:
     """The ServiceNow tables ``source`` names, each defaulted when unset; an unsafe
     name raises ConfigurationError."""
@@ -478,6 +545,7 @@ def servicenow_tables(source: SettingsSource) -> ServiceNowTables:
         sam=_servicenow_sam_tables(source),
         vr=_servicenow_vr_tables(source),
         business=_servicenow_business_tables(source),
+        decisions=_servicenow_decision_read(source),
         asset_cost_currency=_asset_cost_currency(source),
         **named,
     )

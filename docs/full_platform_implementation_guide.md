@@ -1211,12 +1211,12 @@ def normalize_dog_tag(token: object) -> str:
 `src/ardoq_sync/connectors/servicenow.py` reads Business Applications,
 Technology Products, each CI class from its own table, `cmdb_key_value` and
 `cmdb_rel_ci`, and the optional TBM cost table, whole or not at all (ADR 0016).
-ServiceNow applies a page's limit before its access rules, so only an empty page
-ends a table:
+ServiceNow applies a page's limit before its access rules, so a short page is not
+the last one, and an empty one is only where ServiceNow counts no row after it:
 
 ```python
 # --- IN FILE: src/ardoq_sync/connectors/servicenow.py :: ServiceNowConnector._get, read_table, stream_table, _pages ---
-# Why: Pages follow the last sys_id read (no offset ServiceNow must skip again), a short page is not the last one, a redirect would send the credentials elsewhere, and a whole read can outlast its bearer token. A table with a row for each install or finding is yielded a page at a time under a higher page limit, and ServiceNow is asked not to count it on every page.
+# Why: Pages follow the last sys_id read (an offset, which ServiceNow must skip again, only past a page of hidden rows alone), a short page is not the last one, a redirect would send the credentials elsewhere, and a whole read can outlast its bearer token. A table with a row for each install or finding is yielded a page at a time under a higher page limit, and ServiceNow is asked not to count it on every page.
         if self._token_renew_at is not None and time.monotonic() >= self._token_renew_at:
             self._authenticate()
         response: requests.Response = self.session.get(
@@ -1231,7 +1231,11 @@ ends a table:
                 params["sysparm_no_count"] = "true"
                 response = self._get(url, params)
             if not result:
-                break
+                offset += self.PAGE_SIZE
+                if matching is None or offset >= matching:
+                    break
+                continue
+            offset = 0
             yield from result
             newest = max(str(sid) for sid in sys_ids if sid)
 ```
@@ -1783,7 +1787,7 @@ entity per real-world element
   a walk that stopped short says so. The walk is written last, under the
   stage `impact_walk`, and carries the run it was built from: a walk of an
   older run is `Not read` and names that run. Each application has one of five answers
-  for each of ten review areas, and a source the rules name that the newest
+  for each of eleven review areas, and a source the rules name that the newest
   run did not read, whether it was read before or never, gives `Not read`,
   never `None found`.
 - `src/ardoq_sync/canonical/architecture_findings_sql.py` builds the three
@@ -1800,7 +1804,7 @@ entity per real-world element
   /api/v1/applications/{application_key}/review-pack`
   (`src/ardoq_sync/api/service/review_pack_router.py`) and for the MCP tool
   `get_application_review_pack` (`src/ardoq_sync/mcp/tools.py`). It adds no
-  view: it reads twenty-eight Gold views by the sections of
+  view: it reads twenty-nine Gold views by the sections of
   `src/ardoq_sync/review_pack/rules.json`, which
   `src/ardoq_sync/review_pack/rules.py` checks, through the data source's
   `review_section`, always on the SQL warehouse: one bounded statement a

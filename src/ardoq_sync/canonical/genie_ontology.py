@@ -102,6 +102,7 @@ from ardoq_sync.csdm import (
     AI_FUNCTION,
     AI_PRODUCT_MODEL,
     APPLICATION_SERVICE,
+    ARCHITECTURE_DECISION,
     BUSINESS_APPLICATION,
     BUSINESS_CAPABILITY,
     BUSINESS_SERVICE,
@@ -204,6 +205,7 @@ CSDM_SYNONYMS: Mapping[str, Tuple[str, ...]] = {
     SAAS_SUBSCRIPTION: ("SaaS subscription", "software subscription"),
     VALUE_STREAM: ("value stream", "end-to-end value stream"),
     VALUE_STREAM_STAGE: ("value stream stage", "value stage"),
+    ARCHITECTURE_DECISION: ("architecture decision", "ADR", "decision record"),
 }
 CSDM_DOMAIN_SYNONYMS: Mapping[str, Tuple[str, ...]] = {
     "Foundation": ("foundation data",),

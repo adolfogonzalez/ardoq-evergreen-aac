@@ -244,7 +244,7 @@ class TestSourceTextIsData(McpCase):
 
     async def test_no_question_repeats_it_and_none_is_lost_to_it(self) -> None:
         pack = await self.pack()
-        self.assertEqual(len(pack["questions"]), 10)
+        self.assertEqual(len(pack["questions"]), 11)
         asks = {rule.ask.split("{subject}")[0].split("{count}")[0] for rule in RULES.questions}
         for question in pack["questions"]:
             self.assertNotIn("SYSTEM", question["question"])

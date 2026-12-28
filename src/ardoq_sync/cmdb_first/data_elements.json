@@ -1768,6 +1768,27 @@
       ]
     },
     {
+      "element": "Architecture decision",
+      "about": "A decision of ServiceNow Enterprise Architecture: the version that stands, a newer one beside it, and the address that opens it (ADR 0084).",
+      "home": "cmdb",
+      "cmdb": [
+        "sn_apm_architectural_artifact.state",
+        "sn_apm_architectural_artifact.architectural_category",
+        "sn_apm_architectural_artifact.approved_version",
+        "sn_apm_architectural_version.version",
+        "sn_apm_architectural_version.state"
+      ],
+      "fields": [
+        "decision_state",
+        "decision_version",
+        "decision_newer_version",
+        "decision_newer_state",
+        "decision_document_state",
+        "decision_category",
+        "decision_address"
+      ]
+    },
+    {
       "element": "Messaging flows",
       "about": "What the sync works out from one cloud's tree of messaging resources: what holds each, what it takes from, where it sends and where failed messages go, by name; how many consumers the control plane names for a channel; and what needs attention first (ADR 0062).",
       "home": "derived",

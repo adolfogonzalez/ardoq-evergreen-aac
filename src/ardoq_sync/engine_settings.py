@@ -24,6 +24,10 @@ from ardoq_sync.architecture.cloud_network_catalogue import (
     REFERENCE_PEERS_WITH,
     REFERENCE_ROUTES_THROUGH,
 )
+from ardoq_sync.architecture_decisions import (
+    GOVERNS_REFERENCE_NAME,
+    GOVERNS_REFERENCE_SETTING,
+)
 from ardoq_sync.azure_migrate_fields import (
     DEPENDENCY_REFERENCE_NAME,
     DEPENDENCY_REFERENCE_SETTING,
@@ -302,6 +306,10 @@ class EngineSettings:
     # label, Depends On unless set. None in the settings the Ardoq clients take
     # while the dependencies' flag is off: no type is then the source's own.
     vmware_dependency_reference_type: Optional[ReferenceType] = DEPENDENCY_REFERENCE_NAME
+    # The reference from a ServiceNow architecture decision to what it governs
+    # (ADR 0084), as the one above: Governs unless set, and None while the
+    # decisions' flag is off.
+    servicenow_decision_reference_type: Optional[ReferenceType] = GOVERNS_REFERENCE_NAME
 
     dbfs_base_path: str = ""
     state_file: str = ""
@@ -780,6 +788,7 @@ def _core_settings(s: SecretsManager) -> Dict[str, Any]:
     for name, setting in (
         *NETWORK_REFERENCE_SETTINGS.items(),
         (DEPENDENCY_REFERENCE_NAME, DEPENDENCY_REFERENCE_SETTING),
+        (GOVERNS_REFERENCE_NAME, GOVERNS_REFERENCE_SETTING),
     ):
         values[setting] = parse_reference_type(s.get_secret(setting.upper()), name, setting.upper())
     dbfs_base_path = s.require_secret("DBFS_BASE_PATH")
@@ -794,14 +803,16 @@ def _refuse_shared_reference_types(values: Mapping[str, Any]) -> None:
     references every tree is built from (parents, connections, conformance),
     not that of any other relationship or link the sync writes, and not that
     of another reference of the model, whose listing may have been refused
-    when its own was not. The type of a VMware server's dependencies is the
-    sync's own only with their flag on, and is checked then
-    (``sync/gated_defaults.py``)."""
+    when its own was not. The type of a VMware server's dependencies and that
+    of what a decision governs are the sync's own only with their flags on, and
+    are checked then (``sync/gated_defaults.py``)."""
     network = set(NETWORK_REFERENCE_SETTINGS.values())
     others = {
         name: held
         for name, held in values.items()
-        if "reference_type" in name and held is not None and name != DEPENDENCY_REFERENCE_SETTING
+        if "reference_type" in name
+        and held is not None
+        and name not in (DEPENDENCY_REFERENCE_SETTING, GOVERNS_REFERENCE_SETTING)
     }
     for setting in sorted(network):
         for other in sorted(others):

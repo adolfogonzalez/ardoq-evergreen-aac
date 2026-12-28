@@ -210,6 +210,13 @@ ENTITY_ID_COLUMNS: Mapping[str, Tuple[str, ...]] = {
         "application_enterprise_entity_id",
         "resource_enterprise_entity_id",
     ),
+    # The architecture decisions (ADR 0084): the application a decision is tied
+    # to, what it governs that ties it, and the decision itself.
+    "vw_application_decisions_current": (
+        "application_enterprise_entity_id",
+        "governed_enterprise_entity_id",
+        "decision_enterprise_entity_id",
+    ),
 }
 # Names the classification holds for an entity ID that no published view has
 # as a column today: a table's column, and the name the MCP tools answer by.

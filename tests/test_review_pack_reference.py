@@ -63,6 +63,8 @@ from ardoq_sync.api.service.review_pack import (
 )
 from ardoq_sync.api.service.unity_catalog_data import UnityCatalogData
 from ardoq_sync.architecture_findings import ENGINES
+from ardoq_sync.canonical.architecture_decisions_sql import UNTIED as TIED_TO_NONE
+from ardoq_sync.canonical.architecture_decisions_sql import VIEW_APPLICATION_DECISIONS_CURRENT
 from ardoq_sync.canonical.architecture_findings_sql import (
     UNTIED,
     VIEW_ARCHITECTURE_FINDINGS_CURRENT,
@@ -119,6 +121,7 @@ ENTITIES = "vw_canonical_entity_current"
 RELATIONSHIPS = "vw_fact_entity_relationships_current"
 FINDINGS = "vw_data_quality_exceptions"
 EXPOSURES = "vw_fact_entity_exposures_current"
+DECISIONS = VIEW_APPLICATION_DECISIONS_CURRENT
 ARCHITECTURE_FINDINGS = VIEW_ARCHITECTURE_FINDINGS_CURRENT
 # The two findings of vulnerable items; every other finding is of the data.
 VULNERABILITY = frozenset({"OVERDUE_CRITICAL_VULNERABILITY", "EXPIRED_VULNERABILITY_DEFERRAL"})
@@ -502,7 +505,7 @@ class TestThePackEqualsTheViews(unittest.TestCase):
             for row in sections["review_coverage"]["rows"]
         }
         self.assertEqual(served, of_view)
-        self.assertEqual(len(served), 10)
+        self.assertEqual(len(served), 11)
         # The estate holds an area in each of three states, and the pack keeps them apart.
         self.assertGreaterEqual(len(set(served.values())), 3)
         self.assertIn("Not read", served.values())
@@ -554,7 +557,7 @@ class TestThePackEqualsTheViews(unittest.TestCase):
         self.assertEqual(
             collections.Counter(question["section"] for question in pack["questions"]),
             {
-                "review_coverage": 6,
+                "review_coverage": 7,
                 "technologies": 4,
                 "repositories": 2,
                 "impact_summary": 2,
@@ -595,7 +598,7 @@ class TestThePackEqualsTheViews(unittest.TestCase):
 
 class TestWhatBuildingAPackDoes(unittest.TestCase):
     def test_it_runs_one_statement_a_section_and_sends_ardoq_nothing(self) -> None:
-        self.assertEqual(len(RULES.sections), 39)
+        self.assertEqual(len(RULES.sections), 41)
         run = the_run()
         # No set of the reference application holds more IDs than one
         # statement binds, so each section that is read is one statement; a
@@ -726,6 +729,7 @@ class TestAMaskedReader(unittest.TestCase):
             # the sections of violations, of drift and of the untied hold a row.
             (ARCHITECTURE_FINDINGS, "finding_engine"): ENGINES,
             (ARCHITECTURE_FINDINGS, "finding_tie"): (UNTIED, UNTIED),
+            (DECISIONS, "decision_tie"): (TIED_TO_NONE, TIED_TO_NONE),
         }
         cls.secrets = {}
         for view in RULES.views():
@@ -784,10 +788,10 @@ class TestAMaskedReader(unittest.TestCase):
         pack = set(RULES.views())
         self.assertLessEqual(pack, gold)
         # Of the Gold views of the platform the API and the MCP tools served
-        # nine; a pack reads four of those and twenty-four that only SQL reached.
-        self.assertEqual((len(gold), len(served)), (52, 9))
+        # nine; a pack reads four of those and twenty-five that only SQL reached.
+        self.assertEqual((len(gold), len(served)), (53, 9))
         self.assertEqual(pack & served, {ENTITIES, FINDINGS, RELATIONSHIPS, EXPOSURES})
-        self.assertEqual(len(pack - served), 24)
+        self.assertEqual(len(pack - served), 25)
         self.assertEqual(len(gold - served - pack), 19)
 
     def test_a_member_of_the_group_is_served_the_values_as_they_are(self) -> None:
@@ -827,7 +831,7 @@ class TestAMaskedReader(unittest.TestCase):
         # of an earlier section included: the masked ID of one view is the
         # masked ID of every other.
         self.assertEqual({name for name, count in returned.items() if not count}, set())
-        self.assertEqual(len(returned), 37)
+        self.assertEqual(len(returned), 39)
         for name, section in sections_of(masked).items():
             for stated in section.get("searched_by") or ():
                 with self.subTest(section=name, ids=stated["ids"]):

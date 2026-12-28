@@ -136,7 +136,7 @@ class TestWhatAPackHolds(PackCase):
         pack = await self.pack(rows)
         coverage_rows = sections_of(pack)["review_coverage"]["rows"]
         seeded = {row["review_area"]: row for row in rows.rows["review_coverage"]}
-        self.assertEqual(len(coverage_rows), 10)
+        self.assertEqual(len(coverage_rows), 11)
         for row in coverage_rows:
             source = seeded[row["review_area"]]
             read_at = source["oldest_read_at"]
@@ -258,10 +258,10 @@ class TestQuestions(PackCase):
             for place, row in enumerate(coverage_rows, start=1)
             if row["coverage_status"] in ("Not reported", "Not read", "Partly answered")
         ]
-        self.assertEqual(len(gaps), 5)
-        self.assertEqual(asked[:5], gaps)
+        self.assertEqual(len(gaps), 6)
+        self.assertEqual(asked[:6], gaps)
         self.assertEqual(
-            asked[5:],
+            asked[6:],
             [
                 ("technologies", "version_comparison", "DIFFERS", 2),
                 ("impact_summary", "impact_status", "Not read", 1),
@@ -269,10 +269,12 @@ class TestQuestions(PackCase):
                 # The drift comparison was not read, and a policy is broken (ADR 0079).
                 ("architecture_evaluations", "evaluation_status", "Not read", 1),
                 ("policy_findings", "finding_status", "Open", 1),
+                # A decision of the design that names nothing (ADR 0084).
+                ("untied_decisions", "decision_tie", "Tied to no application", 1),
             ],
         )
-        self.assertEqual([q["number"] for q in pack["questions"]], list(range(1, 11)))
-        self.assertEqual([q["rows"] for q in pack["questions"]], [1, 1, 1, 1, 1, 1, 1, 0, 1, 1])
+        self.assertEqual([q["number"] for q in pack["questions"]], list(range(1, 13)))
+        self.assertEqual([q["rows"] for q in pack["questions"]], [*[1] * 8, 0, 1, 1, 1])
 
     async def test_a_question_is_the_rules_text_with_the_area_of_its_row(self) -> None:
         pack = await self.pack()
@@ -448,7 +450,7 @@ class TestQuestions(PackCase):
                     ):
                         row[name] = planted
         pack = await self.pack(rows)
-        self.assertEqual(len(pack["questions"]), 10)
+        self.assertEqual(len(pack["questions"]), 11)
         for question in pack["questions"]:
             self.assertNotIn(planted, str(question))
             self.assertNotIn("approve", question["question"])
@@ -566,8 +568,8 @@ class TestTheBound(PackCase):
         await self.pack(large, limit=RULES.max_rows)
         self.assertGreater(len(large.asked), len(RULES.sections))
         self.assertLessEqual(len(large.asked), most_statements(RULES, True))
-        self.assertEqual(len(RULES.sections), 39)
-        self.assertEqual((most_statements(RULES, True), most_statements(RULES, False)), (68, 43))
+        self.assertEqual(len(RULES.sections), 41)
+        self.assertEqual((most_statements(RULES, True), most_statements(RULES, False)), (70, 45))
         # A section found only by IDs that no row gave is not read at all.
         without_risks = Rows()
         without_risks.rows["risks_of_estate"] = []

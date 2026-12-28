@@ -19,6 +19,7 @@ from typing import (
     Tuple,
 )
 
+from ardoq_sync.architecture.design_decisions import design_records
 from ardoq_sync.architecture.scorecard_fields import SOURCE_NAME as SCORECARD_SOURCE
 from ardoq_sync.architecture_findings import SOURCE as FINDINGS_SOURCE
 from ardoq_sync.config import Config
@@ -522,6 +523,14 @@ class SyncHandoffPublisher:
         if connector.source_name == FINDINGS_SOURCE and self._state.canonical is not None:
             self._keep_findings(connector, content is not None, written)
 
+    @staticmethod
+    def _decisions_of(connector: SourceConnector) -> List[Any]:
+        """The decisions of the design the connector parsed (ADR 0084), as
+        records of its batch and of nothing that is sent to Ardoq."""
+        parsed = connector.last_parsed if isinstance(connector, DeclaresArchitecture) else None
+        repository = parsed.repository if parsed is not None else None
+        return design_records(repository.decisions) if repository is not None else []
+
     def _keep_findings(self, connector: SourceConnector, evaluated: bool, written: object) -> None:
         """Keeps the findings of the two engines' signed evidence as records of
         the connector's batch, the comparison's held against the bindings the
@@ -535,6 +544,9 @@ class SyncHandoffPublisher:
         )
         links = connector.last_runtime_links if isinstance(connector, DeclaresArchitecture) else ()
         bound = {node.id: (binding.provider, binding.resource_id) for node, binding in links}
-        records = stager.records(evaluated, written, self._state.run_id, bound)
+        records = [
+            *stager.records(evaluated, written, self._state.run_id, bound),
+            *self._decisions_of(connector),
+        ]
         with self._state.results_lock:
             self._state.canonical_findings[connector.source_name] = records

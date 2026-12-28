@@ -37,7 +37,9 @@
     {"type": "MANAGED_AS_CODE", "sourceFails": "none", "targetFails": "none"},
     {"type": "ConformsTo", "sourceFails": "none", "targetFails": "none"},
     {"type": "Affects", "sourceFails": "none", "targetFails": "none"},
-    {"type": "Targets", "sourceFails": "none", "targetFails": "none"}
+    {"type": "Targets", "sourceFails": "none", "targetFails": "none"},
+    {"type": "GOVERNS", "sourceFails": "none", "targetFails": "none"},
+    {"type": "Governs", "sourceFails": "none", "targetFails": "none"}
   ],
   "doubtedDirections": [],
   "lineageTypes": ["FEEDS", "DELIVERS_TO"],
@@ -53,7 +55,8 @@
     {"area": "recovery targets", "kind": "records", "sources": ["ArchitectureAsCode"]},
     {"area": "cost", "kind": "finops", "sources": []},
     {"area": "policy findings", "kind": "records", "sources": ["ArchitectureAsCode"]},
-    {"area": "drift findings", "kind": "records", "sources": ["ArchitectureAsCode"]}
+    {"area": "drift findings", "kind": "records", "sources": ["ArchitectureAsCode"]},
+    {"area": "decisions", "kind": "records", "sources": ["ServiceNow", "ArchitectureAsCode"]}
   ],
   "taggedSources": ["Azure", "AWS", "GCP", "OCI", "VMware", "Kubernetes"],
   "crossSourceLinks": [

@@ -1627,10 +1627,11 @@ name the view and the kind of the error. That view and the ones after it in
 `src/ardoq_sync/canonical/stored_views.py` serve the rows of the pass before.
 Where a view has a column that says how sure a row is, that column says `Not
 read` (`high_privilege` says `Not reported`), and the column with the reason,
-where there is one, names the run. Five views have no such column and say
+where there is one, names the run. Six views have no such column and say
 nothing of the age of a row: `vw_data_flows_current`, `vw_hosting_current`,
-`vw_architecture_findings_current`, `vw_architecture_finding_resources_current`
-and `vw_application_recovery_objectives_current`. Hold their `batch_id` or
+`vw_architecture_findings_current`, `vw_architecture_finding_resources_current`,
+`vw_application_decisions_current` and
+`vw_application_recovery_objectives_current`. Hold their `batch_id` or
 `last_seen_batch_id` against the newest batch. Fix the cause, most often a
 warehouse that stopped or a grant of the canonical identity on the Gold schema,
 and run Task 5 again: each table is replaced whole, so running it twice changes
@@ -4968,3 +4969,95 @@ vulnerability is shown here: they come from Dependabot.
 **Rollback:** turn the flag off. No report is asked for from the next run on, the
 fields are gone from the newest batch and so from the views, and each repository
 says `Not read` again. Nothing in Ardoq changes either way.
+
+## Runbook 39: Read the Architecture Decisions of ServiceNow
+
+**When to use:** to show which architecture decisions govern an application, in
+its review pack and in Ardoq
+([ADR 0084](adr/0084-show-the-decisions-that-govern-an-application.md)). The
+decisions stay in ServiceNow Enterprise Architecture: the platform shows the
+title, the states and versions, the owner, what a decision governs and the
+address that opens it, never what it says, and it writes nothing there.
+
+**Prerequisites:**
+
+1. The account of the ServiceNow source holds the role `sn_apm.apm_read`, the
+   reader's role the access rules of the three tables name. The role is not
+   enough for every decision: ServiceNow also asks of each document who may read
+   it, by its owner, its reviewers and how it is shared. Share the decisions with
+   the account as they are shared with the architects who read them.
+2. You know how the instance marks a decision. ServiceNow keeps decisions,
+   diagrams, standards and reference models in one table, and the mark differs
+   from one instance to the next. Ask whoever administers Enterprise
+   Architecture, or open one artifact that is a decision and look for the column
+   that tells it from a diagram: its category, or the template or type of its
+   version.
+
+**Turning it on:**
+
+1. Set `SERVICENOW_DECISION_MARKER`, or `sources.servicenow.decisionMarker` in the
+   parameter file of the bootstrap, to that column and its value:
+
+   | The mark is | Set |
+   |---|---|
+   | The category of the artifact, by its name | `artifact:architectural_category.name=Architecture Decision` |
+   | A column of the version, such as one your instance added | `version:u_type=ADR` |
+
+   One column alone, by its value or by what ServiceNow displays, whatever its
+   case. A column that holds what a decision says, such as a description, a note,
+   a comment or an address of a file, is refused.
+2. If decisions are opened somewhere other than the record's form, set
+   `SERVICENOW_DECISION_PATH` to that path with `{sys_id}` in the place of the ID.
+3. In Ardoq, add the component type "Architecture Decision", its seven fields and
+   the reference type `Governs` to the ServiceNow workspace, as the readiness
+   audit lists them with the product `decisions` (Runbook 29).
+4. Turn on `feature.servicenow_architecture_decisions.enabled` and run the sync
+   and the canonical job.
+5. Read whether the decisions were read, and compare the number with ServiceNow:
+
+   ```sql
+   SELECT coverage_status, not_read, count(*) AS applications
+   FROM vw_application_review_coverage_current
+   WHERE review_area = 'decisions'
+   GROUP BY coverage_status, not_read;
+
+   SELECT count(DISTINCT decision_enterprise_entity_id) AS decisions
+   FROM vw_application_decisions_current
+   WHERE source_system = 'ServiceNow';
+   ```
+
+**The decisions are `Not read`. What to do:** the log of the source has a
+warning, and two where rows were held back from the account; each application of
+the source holds the reason in `architecture_decisions_reason`.
+
+| It says | Do |
+|---|---|
+| `SERVICENOW_DECISION_MARKER is not set` | Set it. Until then nothing is asked for |
+| `No row has the column ...` | The column is not one of that table, or the account may not read it. Check its name, and whether it is the artifact's or the version's |
+| `No artifact carries the value ...` | The value is misspelt, the category was renamed, or no decision is written yet. Nothing is taken out of Ardoq meanwhile. Open one decision in ServiceNow and copy the value from it |
+| `The instance has no table ...` | Enterprise Architecture is not installed, or is a release without these tables. Turn the flag off |
+| `The table ... answered no row: it is empty, or the account may not read it` | Give the account the role. Where the table is empty in ServiceNow too, nothing can be shown |
+| `The account may not read every row of the table ...` | ServiceNow counts more rows than it gave. The decisions it gave are shown, and an application with one says `Partly answered`. Any document held back counts, a diagram among them, since nothing says what it is. The log says how many are missing. Compare the list an administrator sees with the one the account sees, and share the missing documents with the account. Until all are shared no decision and no reference is taken out of Ardoq: a decision that was deleted stays there, and one that got a new title may be there twice. A decision whose standing the missing versions leave in doubt is `Not reported` in the views and keeps in Ardoq the state and version it had. One whose approved version was given is written as read, so a newer version that is held back is no longer shown beside it |
+
+Any other refusal, a 403 among them, fails the ServiceNow source as it does for
+every table.
+
+**What is not a mistake.** A decision `Not reported` is one whose approved version
+the instance did not return, or one that names no approved version while versions
+are held back from the account. `targets_not_found` counts what a decision is
+related to that the run did not read, such as a class of configuration item that
+is not in `SERVICENOW_CI_CLASSES`. In a masked deployment a reader outside the
+unmasked group reads that number and an empty `targets_not_found_list`, and the
+name of a design's decision file as it is written: put no host name in one. The
+decision files of a design are shown whatever the flag says.
+
+**Rollback:** turn the flag off. Nothing is asked for from the next run on, and
+the area `decisions` says `Not read`, or `Partly answered` where a design holds
+one. The components in Ardoq are marked and then deleted as every component a
+source no longer gives; to remove them at once, delete them in the workspace.
+
+**Not proven:** read as shipped from a ServiceNow developer instance with sample
+decisions made for the test ([the test guide](testing.md#live-runs)). Not proven
+are how your instance marks a decision, the address of the Enterprise
+Architecture Workspace, and the type, its fields and its reference in an Ardoq
+tenant.

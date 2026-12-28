@@ -22,6 +22,7 @@ names: a value of a record is never part of it.
 from typing import List, Mapping, Sequence, Tuple
 
 from ardoq_sync.architecture_findings import ENGINE_DRIFT, ENGINE_POLICY
+from ardoq_sync.canonical import architecture_decisions_sql as decisions_sql
 from ardoq_sync.canonical import architecture_findings_sql as findings_sql
 from ardoq_sync.canonical.application_build_sql import AREA_COMPONENTS, AREA_INTERFACES
 from ardoq_sync.canonical.application_build_views import (
@@ -63,6 +64,7 @@ from ardoq_sync.impact_coverage.rules import (
     AREA_COMPOSITION,
     AREA_COST,
     AREA_DATA_FLOWS,
+    AREA_DECISIONS,
     AREA_DRIFT,
     AREA_EXPOSURE,
     AREA_INFRASTRUCTURE,
@@ -190,6 +192,12 @@ PART_NO_RULE = "a rule of the policy that was applied"
 PART_NO_BINDING = "an element bound to a running resource"
 PART_UNBOUND_NODE = "the running resource of a node it is deployed on"
 PART_UNBOUND_PART = "the running resource of a part of it that is deployed nowhere"
+# The parts of the area of architecture decisions (ADR 0084). ServiceNow relates
+# a decision to its own record of an application, so where it holds none, what it
+# was asked has no answer.
+PART_DECISIONS = "decisions"
+PART_SERVICENOW_DECISIONS = "decisions in ServiceNow"
+PART_SERVICENOW_RECORD = "a record of the application in ServiceNow"
 # What an area names as not read when no source that can answer it was read.
 NO_SOURCE_READ = "every source of the area"
 # The areas of the build that say what an application is made of; the others
@@ -883,6 +891,19 @@ def _parts(catalog: str, schemas: CanonicalSchemas) -> str:
         silent,
         costed,
         _findings(catalog, schemas),
+        _asked(
+            f"({decisions_sql.asked_of_applications(catalog, schemas)})",
+            (
+                (AREA_DECISIONS, PART_DECISIONS, _FOUND, "has_decision = 1"),
+                (AREA_DECISIONS, PART_SERVICENOW_DECISIONS, _UNREAD, "was_read = 0"),
+                (
+                    AREA_DECISIONS,
+                    PART_SERVICENOW_RECORD,
+                    _UNREPORTED,
+                    "was_read = 1 AND is_recorded = 0",
+                ),
+            ),
+        ),
     ]
     return " UNION ALL ".join(selects)
 

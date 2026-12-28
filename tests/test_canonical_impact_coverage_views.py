@@ -71,6 +71,7 @@ from ardoq_sync.impact_coverage.rules import (
     AREA_COMPOSITION,
     AREA_COST,
     AREA_DATA_FLOWS,
+    AREA_DECISIONS,
     AREA_DRIFT,
     AREA_EXPOSURE,
     AREA_INFRASTRUCTURE,
@@ -1144,6 +1145,7 @@ SWITCHED_OFF: Mapping[str, Tuple[str, ...]] = {
     AREA_COST: (),
     AREA_POLICY: ("ArchitectureAsCode",),
     AREA_DRIFT: ("ArchitectureAsCode",),
+    AREA_DECISIONS: ("ServiceNow",),
 }
 
 
@@ -1328,6 +1330,8 @@ EFFECTS: Mapping[str, Tuple[Optional[str], Optional[str]]] = {
     "ConformsTo": (None, None),
     "Affects": (None, None),
     "Targets": (None, None),
+    "GOVERNS": (None, None),
+    "Governs": (None, None),
 }
 
 

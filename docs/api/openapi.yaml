@@ -1226,7 +1226,11 @@ paths:
         by identifiers, the running resources those findings name, and the
         findings of the estate that no identifier ties to any application,
         each with the ID and the hash of the signed evidence it was read
-        from). After them come `questions`, the questions for the application
+        from; and, from ADR 0084, the architecture decisions of ServiceNow
+        and of a design that govern the application, a part of it or a thing
+        it is related to, with where each stands, who owns it and where to
+        open it, never what it says, and those tied to no application).
+        After them come `questions`, the questions for the application
         team.
 
         A part is made of sections. A section names the Gold view it reads and
@@ -1287,7 +1291,7 @@ paths:
         a section found by IDs one for each hundred of them, so that no
         statement binds more values to a column than a `[in]` filter of this
         API takes; the rows of those statements are put in the section's
-        order before the limit is applied. That is at most 68 statements, 43
+        order before the limit is applied. That is at most 70 statements, 45
         without `intel.read`, and as many as there are sections read while no
         set holds more than a hundred IDs; four run at a time. The whole pack
         is given a number of seconds (`ARDOQ_API_REVIEW_PACK_SECONDS`, 60 by

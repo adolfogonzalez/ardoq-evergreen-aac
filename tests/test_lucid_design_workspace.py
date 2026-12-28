@@ -2236,13 +2236,15 @@ class TestRegistries(unittest.TestCase):
     def test_the_fields_are_the_syncs_only_while_the_flag_is_on(self) -> None:
         registry = {name: DEFAULT_ATTRIBUTE_REGISTRY[name] for name in design.DESIGN_ATTRIBUTES}
         self.assertEqual(registry, design.DESIGN_ATTRIBUTE_FIELDS)
-        # With the VMware dependencies off their reference type is none of the
-        # sync's either (ADR 0064): left unset, only these fields are at stake.
+        # With the VMware dependencies and the ServiceNow decisions off, their
+        # reference types are none of the sync's either (ADR 0064, ADR 0084):
+        # left unset, only these fields are at stake.
         full = dataclasses.replace(
             EngineSettings(),
             attribute_registry=registry,
             attribute_registry_defaults=frozenset(registry),
             vmware_dependency_reference_type=None,
+            servicenow_decision_reference_type=None,
         )
         on = ardoq_settings(FakeFlags(**ON), full)
         self.assertIs(on, full)

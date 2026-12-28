@@ -21,6 +21,8 @@ from _bootstrap_validators import (
     _GUID,
     _SAFE_ID,
     _SERVICENOW_AI_KEYWORD,
+    _SERVICENOW_DECISION_MARKER,
+    _SERVICENOW_DECISION_PATH,
     _SERVICENOW_RELATIONSHIP_NAME,
     _SERVICENOW_TABLE,
     _USER_NAME,
@@ -315,6 +317,24 @@ SERVICENOW_FIELDS: Tuple[Field, ...] = (
         pattern(_SERVICENOW_RELATIONSHIP_NAME, "a relationship type name"),
         False,
         named_value="SERVICENOW_BA_ENABLES_RELATIONSHIP",
+    ),
+    # Read only with its feature flag on, and nothing without a marker (ADR 0084).
+    Field(
+        "servicenow",
+        (*_SOURCES, "servicenow", "decisionMarker"),
+        "What marks an artifact as an architecture decision (artifact:<column>=<value> or "
+        "version:<column>=<value>; blank: none is read)",
+        pattern(_SERVICENOW_DECISION_MARKER, "artifact:<column>=<value> or version:..."),
+        False,
+        named_value="SERVICENOW_DECISION_MARKER",
+    ),
+    Field(
+        "servicenow",
+        (*_SOURCES, "servicenow", "decisionPath"),
+        "Path on the instance that opens a decision, with {sys_id} once (blank: its form)",
+        pattern(_SERVICENOW_DECISION_PATH, "a path that holds {sys_id} once"),
+        False,
+        named_value="SERVICENOW_DECISION_PATH",
     ),
     # Corrected names go back through an import set the instance owns (ADR 0059).
     Field(

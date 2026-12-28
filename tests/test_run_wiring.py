@@ -13,6 +13,11 @@ from _testsupport import FakeFlags, make_node
 from test_manager import StubConnector
 
 from ardoq_sync.architecture.cloud_network_catalogue import NETWORK_KIND, network_type_key
+from ardoq_sync.architecture_decisions import (
+    GOVERNS_REFERENCE_SETTING,
+    STANDING_FIELDS,
+    STANDING_UNREAD_FIELD,
+)
 from ardoq_sync.azure_migrate_fields import DEPENDENCY_REFERENCE_SETTING
 from ardoq_sync.connectors import iriusrisk
 from ardoq_sync.connectors.entrio import EntrioConnector
@@ -62,6 +67,7 @@ from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_CLEAR_UNSOURCED_FIELDS,
     FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE,
     FF_FEATURE_MODEL_ALIGNER,
+    FF_FEATURE_SERVICENOW_ARCHITECTURE_DECISIONS,
     FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES,
 )
 
@@ -211,7 +217,13 @@ class TestWhatTheMapperIsTold(unittest.TestCase):
     def test_the_tables_hold_the_fields_of_the_modules_that_define_them(self) -> None:
         self.assertEqual(STRUCTURED_PATH_PREFIXES, (STRUCTURED_PATH_PREFIX, PLATFORM_PATH_PREFIX))
         self.assertEqual(PATH_ONLY_FIELDS, {PLATFORM_FIELD})
-        self.assertEqual(KEPT_WHILE_UNREAD, {RECORD_UNREAD_FIELD: RECORD_KEPT_ATTRIBUTES})
+        self.assertEqual(
+            KEPT_WHILE_UNREAD,
+            {
+                RECORD_UNREAD_FIELD: RECORD_KEPT_ATTRIBUTES,
+                STANDING_UNREAD_FIELD: STANDING_FIELDS,
+            },
+        )
         self.assertEqual(KIND_TYPE_KEYS, ((NETWORK_KIND, network_type_key),))
 
     def test_a_mark_for_an_unread_record_is_no_field_of_the_component(self) -> None:
@@ -249,7 +261,7 @@ class TestWhatTheMapperIsTold(unittest.TestCase):
 
 
 class TestTheReferencesAFeatureOwns(unittest.TestCase):
-    def test_the_manifest_names_the_one_feature_that_owns_a_reference_type(self) -> None:
+    def test_the_manifest_names_the_features_that_own_a_reference_type(self) -> None:
         self.assertEqual(
             OWNED_REFERENCES,
             (
@@ -257,11 +269,18 @@ class TestTheReferencesAFeatureOwns(unittest.TestCase):
                     FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES,
                     OwnedReference(DEPENDENCY_REFERENCE_SETTING, ("VMware",)),
                 ),
+                (
+                    FF_FEATURE_SERVICENOW_ARCHITECTURE_DECISIONS,
+                    OwnedReference(GOVERNS_REFERENCE_SETTING, ("ServiceNow",)),
+                ),
             ),
         )
         self.assertEqual(
             [feature.flag for feature in FEATURES if feature.owned_reference is not None],
-            [FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES],
+            [
+                FF_FEATURE_VMWARE_AZURE_MIGRATE_DEPENDENCIES,
+                FF_FEATURE_SERVICENOW_ARCHITECTURE_DECISIONS,
+            ],
         )
 
     def test_a_shared_type_is_refused_in_these_words(self) -> None:
@@ -288,10 +307,11 @@ class TestTheReferencesAFeatureOwns(unittest.TestCase):
 
     def test_the_settings_a_source_may_own_are_the_network_s_and_the_manifest_s(self) -> None:
         self.assertEqual(OWNED_REFERENCE_SETTINGS[DEPENDENCY_REFERENCE_SETTING], ("VMware",))
+        self.assertEqual(OWNED_REFERENCE_SETTINGS[GOVERNS_REFERENCE_SETTING], ("ServiceNow",))
         others = {
             setting: sources
             for setting, sources in OWNED_REFERENCE_SETTINGS.items()
-            if setting != DEPENDENCY_REFERENCE_SETTING
+            if setting not in (DEPENDENCY_REFERENCE_SETTING, GOVERNS_REFERENCE_SETTING)
         }
         self.assertEqual(len(others), 5)
         self.assertEqual(set(others.values()), {NETWORK_SOURCES})

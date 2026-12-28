@@ -16,9 +16,10 @@ goes stale, a catalogue source that empties, the security findings of four
 clouds, ServiceNow records stamped with the names of the name exchange
 (ADR 0059), two AWS networks peered across environments, a subnet with its
 route table, rule set and private endpoint, a DNS zone and a workload as the
-network model stamps them (ADR 0060), and a VMware estate as Azure Migrate
+network model stamps them (ADR 0060), a VMware estate as Azure Migrate
 discovered it, with its guests, their software and the dependencies between
-its servers (ADR 0064).
+its servers (ADR 0064), and the architecture decisions of ServiceNow and of a
+design (ADR 0084).
 
 Nothing here is a credential: the signing key is a constant of the tests.
 """
@@ -45,6 +46,7 @@ from typing import (
 
 import _build_records as build_records
 import _cloud_flow_records as cloud_flow_records
+import _decision_records as decision_records
 import _findings_records as findings_records
 import _flow_records as flow_records
 import _hosting_records as hosting_records
@@ -346,12 +348,13 @@ HOST_OF_RUN = ("esx-01.corp (host-11)", "esx-02.corp (host-12)", "esx-02.corp (h
 
 
 def owned(records: Sequence[object]) -> List[object]:
-    """``records``, each node naming its owner."""
+    """``records``, each node naming its owner, and each application whether
+    the architecture decisions were read (ADR 0084)."""
     return [
         dataclasses.replace(record, extra_fields={**record.extra_fields, "owner_email": OWNER})
         if isinstance(record, ResourceNode)
         else record
-        for record in records
+        for record in decision_records.told(records)
     ]
 
 
@@ -490,6 +493,9 @@ def estate(step: int) -> Dict[str, List[object]]:
                 # And one whose versions are written every way (ADR 0075).
                 *build_records.lab()["ServiceNow"],
                 *library_records.cmdb(),
+                # The decisions that govern some of these, and one that governs
+                # nothing that was read (ADR 0084).
+                *decision_records.published(),
             ]
         ),
         # The messaging services of one region, as the source stages them with
@@ -568,6 +574,8 @@ def estate(step: int) -> Dict[str, List[object]]:
             # One more part of that application, and what the policy engine
             # and the drift comparison found of it and of what runs (ADR 0079).
             *findings_records.published(),
+            # And the decision files of the design (ADR 0084).
+            *decision_records.designed(),
         ],
         "Collibra": ai["Collibra"],
         # Three machines Azure Migrate discovered, with what is installed on

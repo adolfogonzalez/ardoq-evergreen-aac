@@ -33,6 +33,7 @@ view that counts applications counts it.
 from dataclasses import dataclass
 from typing import FrozenSet, List, Mapping, Optional, Tuple
 
+from ardoq_sync.architecture_decisions import DESIGN_DECISION_ID_PREFIX, DESIGN_DECISION_TYPE
 from ardoq_sync.architecture_findings import EVALUATION_TYPE, FINDING_TYPE, RECORD_ID_PREFIX
 from ardoq_sync.canonical.layout import SOURCE_TABLE_TOKENS
 from ardoq_sync.csdm import (
@@ -40,6 +41,7 @@ from ardoq_sync.csdm import (
     AI_DIGITAL_ASSET_TYPE,
     AI_FUNCTION_CLASS,
     AI_PRODUCT_MODEL_TYPE,
+    ARCHITECTURE_DECISION_TYPE,
     BUSINESS_APPLICATION_TYPE,
     BUSINESS_OFFERING_TYPE,
     HARDWARE_ASSET_TYPE,
@@ -119,6 +121,9 @@ SECURITY_FINDING = "SECURITY_FINDING"
 # (ADR 0079): a record of the architecture source's batch, never an element of
 # a design and never a resource of the estate.
 ARCHITECTURE_FINDING = "ARCHITECTURE_FINDING"
+# A decision of an architecture that ServiceNow or a design holds (ADR 0084): it
+# says something of what it governs and is no part of the estate.
+ARCHITECTURE_DECISION = "ARCHITECTURE_DECISION"
 OTHER = "OTHER"
 
 # Classes whose records identity resolution never matches.
@@ -129,6 +134,7 @@ UNMATCHED_CLASSES: Tuple[str, ...] = (
     TECHNOLOGY_STANDARD,
     SECURITY_FINDING,
     ARCHITECTURE_FINDING,
+    ARCHITECTURE_DECISION,
 )
 # The type the cloud connectors give a finding's record
 # (ardoq_sync.security_findings.catalog.FINDING_TYPE), cleansed.
@@ -147,8 +153,17 @@ ARCHITECTURE_FINDING_TYPES: Tuple[str, ...] = (
     ARCHITECTURE_EVALUATION_TYPE,
     ARCHITECTURE_FINDING_TYPE,
 )
+# The types of a decision of ServiceNow and of a design (ADR 0084), cleansed.
+ARCHITECTURE_DECISION_TYPES: Tuple[str, ...] = (
+    ARCHITECTURE_DECISION_TYPE.lower(),
+    DESIGN_DECISION_TYPE.lower(),
+)
 # Every type of a record that says something of the estate and is no part of it.
-FINDING_TYPES: Tuple[str, ...] = (SECURITY_FINDING_TYPE, *ARCHITECTURE_FINDING_TYPES)
+FINDING_TYPES: Tuple[str, ...] = (
+    SECURITY_FINDING_TYPE,
+    *ARCHITECTURE_FINDING_TYPES,
+    *ARCHITECTURE_DECISION_TYPES,
+)
 
 # Record ID prefixes and types as the connectors write them: architecture_as_code
 # (NODE_ID_PREFIX, RISK_REGISTER_TYPE, RISK_TYPE, PATTERN_TYPE,
@@ -172,6 +187,7 @@ IRIUSRISK_COMPONENT_PREFIX = "iriusrisk-component-"
 SERVICENOW_TYPE_CLASSES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     (BUSINESS_APPLICATION, (BUSINESS_APPLICATION_TYPE.lower(),)),
     (TECHNOLOGY_PRODUCT, (TECHNOLOGY_PRODUCT_TYPE.lower(),)),
+    (ARCHITECTURE_DECISION, (ARCHITECTURE_DECISION_TYPE.lower(),)),
     (AI_PRODUCT_MODEL, (AI_PRODUCT_MODEL_TYPE.lower(),)),
     (AI_DIGITAL_ASSET, (AI_DIGITAL_ASSET_TYPE.lower(),)),
     (AI_FUNCTION, (AI_FUNCTION_CLASS,)),
@@ -263,6 +279,11 @@ CLASS_RULES: Mapping[str, Tuple[ClassRule, ...]] = {
             id_prefix=ARCHITECTURE_FINDING_PREFIX,
             types=ARCHITECTURE_FINDING_TYPES,
         ),
+        ClassRule(
+            ARCHITECTURE_DECISION,
+            id_prefix=DESIGN_DECISION_ID_PREFIX,
+            types=(DESIGN_DECISION_TYPE.lower(),),
+        ),
         ClassRule(RISK, id_prefix=ARCHITECTURE_RISK_PREFIX, types=("risk register", "risk")),
         ClassRule(
             REFERENCE_PATTERN,
@@ -352,9 +373,10 @@ def not_a_drawing_sql(sources: str = "contributing_sources") -> str:
 
 def not_a_finding_sql(entity_type: str = "entity_type") -> str:
     """A predicate true of an entity that is no finding: no security finding
-    (ADR 0048), and no policy or drift finding or evaluation of an architecture
-    (ADR 0079). A finding is an entity of its own, many to a resource or to a
-    design: counted with the estate it would outnumber it."""
+    (ADR 0048), no policy or drift finding or evaluation of an architecture
+    (ADR 0079) and no decision of one (ADR 0084). Each is an entity of its own,
+    many to a resource or to a design: counted with the estate it would
+    outnumber it."""
     types = ", ".join(_text(name) for name in FINDING_TYPES)
     return f"lower(coalesce({entity_type}, '')) NOT IN ({types})"
 

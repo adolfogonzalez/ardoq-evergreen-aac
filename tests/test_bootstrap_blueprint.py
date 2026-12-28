@@ -249,6 +249,7 @@ class TestReadinessParameters(BootstrapCase):
                     "migrate",
                     "migrate_dependencies",
                     "design",
+                    "decisions",
                     "ham",
                 ]
             },

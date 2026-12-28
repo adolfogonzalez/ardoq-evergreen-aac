@@ -22,12 +22,20 @@ import logging
 import re
 import time
 from datetime import date, datetime, timezone
-from typing import Any, Collection, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Collection, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 from urllib.parse import quote, urlsplit
 
 import requests
 from requests.auth import HTTPBasicAuth
 
+from ardoq_sync.architecture_decisions import (
+    GOVERNS,
+    GOVERNS_REFERENCE_NAME,
+    NOT_READ,
+    READ,
+    READ_FIELD,
+    READ_REASON_FIELD,
+)
 from ardoq_sync.config import Config
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.estate_reads import PlacementReads
@@ -40,6 +48,10 @@ from ardoq_sync.connectors.servicenow_ai import (
     read_ai_control_tower,
 )
 from ardoq_sync.connectors.servicenow_business import read_business_architecture
+from ardoq_sync.connectors.servicenow_decisions import (
+    ArchitectureDecisions,
+    read_architecture_decisions,
+)
 from ardoq_sync.connectors.servicenow_ham import read_hardware_assets
 from ardoq_sync.connectors.servicenow_licensing import read_licence_position
 from ardoq_sync.connectors.servicenow_names import (
@@ -78,6 +90,7 @@ from ardoq_sync.connectors.servicenow_records import (
     ci_fields,
     ci_resource_type,
     cmdb_first_fields,
+    fields_of,
     finops_rollup,
     finops_row,
     is_derived_cost,
@@ -93,7 +106,9 @@ from ardoq_sync.connectors.servicenow_records import (
 from ardoq_sync.connectors.servicenow_sam import ai_identities, read_software_assets
 from ardoq_sync.connectors.servicenow_vr import read_vulnerability_response
 from ardoq_sync.csdm import (
+    ARCHITECTURE_DECISION_TYPE,
     BUSINESS_APPLICATION_TYPE,
+    BUSINESS_CAPABILITY_CLASS,
     INFRASTRUCTURE_CI,
     INFRASTRUCTURE_CLASSES,
     TECHNOLOGY_PRODUCT_TYPE,
@@ -114,7 +129,7 @@ from ardoq_sync.servicenow_vocabulary import (
     RELATIONSHIP_TYPES,
     record_node_id,
 )
-from ardoq_sync.setting_parsers import ServiceNowTables
+from ardoq_sync.setting_parsers import ReferenceType, ServiceNowTables
 from ardoq_sync.utils.dog_tag import DOG_TAG_APM_FIELD, DOG_TAG_SOURCE_KEYS, DOG_TAG_TRMP_FIELD
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.flag_keys import (
@@ -122,6 +137,7 @@ from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_CMDB_FIRST,
     FF_FEATURE_ENTRIO_NAME_NORMALISATION,
     FF_FEATURE_SERVICENOW_AI_CONTROL_TOWER,
+    FF_FEATURE_SERVICENOW_ARCHITECTURE_DECISIONS,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
     FF_FEATURE_SERVICENOW_FLOW_RELATIONSHIPS,
     FF_FEATURE_SERVICENOW_HAM,
@@ -141,6 +157,8 @@ from ardoq_sync.utils.security import (
 
 SOURCE_NAME = "ServiceNow"
 TABLE_PATH = "/api/now/table/"
+# How many rows match a query, those the account may not read among them.
+TOTAL_COUNT_HEADER = "X-Total-Count"
 OAUTH_ENDPOINT = "/oauth_token.do"
 # The Import Set API: one row into a staging table, which a transform map reads.
 IMPORT_SET_ENDPOINT = "/api/now/import"
@@ -154,6 +172,12 @@ ROOT_ID = "servicenow-instance"
 GROUP_PREFIX = "servicenow-group-"
 INSTANCE_TYPE = "ServiceNowInstance"
 GROUP_TYPE = "ServiceNowGroup"
+
+# What a decision gets a reference to in Ardoq; whatever else it governs is in
+# the canonical model alone (ADR 0084).
+GOVERNED_IN_ARDOQ = frozenset(
+    {BUSINESS_APPLICATION_TYPE, BUSINESS_CAPABILITY_CLASS, TECHNOLOGY_PRODUCT_TYPE}
+)
 
 _SAFE_SYS_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
@@ -187,6 +211,8 @@ class ServiceNowConnector(PlacementReads):
         self._client_credentials = client_credentials
         # Monotonic time after which the bearer token is renewed before a request.
         self._token_renew_at: Optional[float] = None
+        # The tables whose last whole read was given fewer rows than there are.
+        self._withheld: Set[str] = set()
         # Kept from the run's one read, for the tree and the canonical model.
         self.last_relationships: List[Tuple[str, str, str]] = []
         # The cost rows, for the tree and then for staging; the sync moves them to
@@ -360,17 +386,25 @@ class ServiceNowConnector(PlacementReads):
     ) -> List[Dict[str, Any]]:
         """Every row of ``table`` matching ``query``, page after page by sys_id. Each
         page starts after the last sys_id read, not at an offset, which ServiceNow
-        reads past again on every page. Raises APIError when the table cannot be read
+        reads past again on every page. An offset is used only to go past a page of
+        which every row was held back. Raises APIError when the table cannot be read
         whole."""
         return list(self._pages(table, fields, query, self.MAX_PAGES, False))
+
+    def is_withheld(self, table: str) -> bool:
+        """Whether the last ``read_table`` of ``table`` was given fewer rows than
+        ServiceNow counted for it. The count takes in the rows an access rule then
+        leaves out of the answer, one by one and without a word."""
+        return table in self._withheld
 
     def stream_table(
         self, table: str, fields: Sequence[str], query: str = ""
     ) -> Iterator[Dict[str, Any]]:
         """The rows of ``table`` as ``read_table`` reads them, a page at a time: the
         caller holds one page, so the table may be far longer. ServiceNow is asked
-        not to count the table's rows for each page. A table that cannot be read
-        whole raises APIError part way, and the caller's run fails with it."""
+        not to count the table's rows for each page, so that a page of which every
+        row was held back is taken for the end. A table that cannot be read whole
+        raises APIError part way, and the caller's run fails with it."""
         return self._pages(table, fields, query, self.LARGE_TABLE_MAX_PAGES, True)
 
     def _pages(
@@ -380,12 +414,14 @@ class ServiceNowConnector(PlacementReads):
         # The keyset needs every row's sys_id.
         requested = list(fields) if "sys_id" in fields else ["sys_id", *fields]
         count = 0
+        counted: Optional[int] = None
         last: Optional[str] = None
+        offset = 0
         for _ in range(max_pages):
             clauses = [c for c in (query, f"sys_id>{last}" if last else "") if c]
             params = {
                 "sysparm_limit": str(self.PAGE_SIZE),
-                "sysparm_offset": "0",
+                "sysparm_offset": str(offset),
                 "sysparm_display_value": "all",
                 "sysparm_exclude_reference_link": "true",
                 "sysparm_query": "^".join([*clauses, "ORDERBYsys_id"]),
@@ -402,6 +438,11 @@ class ServiceNowConnector(PlacementReads):
                         f"status {response.status_code}."
                     )
                 data: object = response.json()
+                matching: Optional[int] = None
+                if not no_count:
+                    matching = ascii_int(response.headers.get(TOTAL_COUNT_HEADER, ""), 12)
+                if last is None and not offset:
+                    counted = matching
             except requests.RequestException as e:
                 self._log.error(
                     "ServiceNow %s read failed: %s",
@@ -419,7 +460,13 @@ class ServiceNowConnector(PlacementReads):
                     f"ServiceNow returned a malformed {sanitize_for_log(table, 80)} page."
                 )
             if not result:
-                break
+                # The limit is applied before the access rules, so a page of
+                # rows held back is empty with others still to come.
+                offset += self.PAGE_SIZE
+                if matching is None or offset >= matching:
+                    break
+                continue
+            offset = 0
             sys_ids = [value_of(row, "sys_id") for row in result]
             if not all(isinstance(sid, str) and _SAFE_SYS_ID.fullmatch(sid) for sid in sys_ids):
                 raise APIError(
@@ -439,6 +486,15 @@ class ServiceNowConnector(PlacementReads):
                 f"{sanitize_for_log(table, 80)}."
             )
         self._log.info("Read %d rows of ServiceNow %s.", count, sanitize_for_log(table, 80))
+        self._withheld.discard(table)
+        if counted is not None and count < counted:
+            self._withheld.add(table)
+            self._log.warning(
+                "ServiceNow counts %d rows of %s and gave %d: the account may not read the rest.",
+                counted,
+                sanitize_for_log(table, 80),
+                count,
+            )
 
     def fetch_data(self) -> List[Dict[str, Any]]:
         """The run's one read: every table, as one record per application, product,
@@ -523,6 +579,13 @@ class ServiceNowConnector(PlacementReads):
             records.extend(business.records)
             self.last_relationships.extend(business.links)
         derived = self._read_products(records, inventory)
+        if self._is_on(FF_FEATURE_SERVICENOW_ARCHITECTURE_DECISIONS):
+            # Off, no request and no record differs (ADR 0084). After everything
+            # a decision can be about.
+            decisions = read_architecture_decisions(
+                self.read_table, self.is_withheld, self.tables.decisions, self.base_url, records
+            )
+            self._keep_decisions(decisions, records)
         if names:
             # The products Software Asset Management added have names too, and
             # with it on so do the titles discovery found (ADR 0059).
@@ -544,6 +607,34 @@ class ServiceNowConnector(PlacementReads):
         self._state(former_names={record_node_id(key): name for key, name in former.items()})
         self._log.info("Fetched %d ServiceNow records.", len(records))
         return records
+
+    def _decision_type(self) -> ReferenceType:
+        """The type of the reference from a decision to what it governs."""
+        held = self.settings.servicenow_decision_reference_type
+        return GOVERNS_REFERENCE_NAME if held is None else held
+
+    def _keep_decisions(
+        self, decisions: ArchitectureDecisions, records: List[Dict[str, Any]]
+    ) -> None:
+        """Adds the decisions to the run's ``records`` and says on each
+        application whether they were read, so that an application with none is
+        told from one nobody asked about. Those the account was given are
+        kept where it was not given them all. Decisions that were not read, or
+        not all, keep their components, and a reference to what one governs is
+        the source's own only after a read of them all."""
+        read = decisions.reason is None
+        said = {READ_FIELD: READ if read else NOT_READ, READ_REASON_FIELD: decisions.reason}
+        for record in records:
+            if record["kind"] == APPS:
+                fields_of(record).update(
+                    {name: value for name, value in said.items() if value is not None}
+                )
+        records.extend(decisions.records)
+        self.last_relationships.extend(decisions.links)
+        self._state(
+            unread_resource_types=frozenset(() if read else {ARCHITECTURE_DECISION_TYPE}),
+            owned_reference_types=(self._decision_type(),) if read else (),
+        )
 
     @staticmethod
     def _tags(row: Mapping[str, Any], tags: Mapping[str, List[str]]) -> List[str]:
@@ -689,6 +780,9 @@ class ServiceNowConnector(PlacementReads):
         # A record's cost fields are its TBM costs; a derived row is not one.
         rollup = finops_rollup(row for row in self.last_finops_records if not is_derived_cost(row))
         links = self._relationships_by_parent()
+        governed = {
+            str(record["id"]) for record in records if record.get("type") in GOVERNED_IN_ARDOQ
+        }
         flows_read = self._is_on(FF_FEATURE_SERVICENOW_FLOW_RELATIONSHIPS)
         for record in records:
             resource_type = str(record.get("type") or "")
@@ -707,7 +801,13 @@ class ServiceNowConnector(PlacementReads):
                         resource_type=GROUP_TYPE,
                     )
                 )
-            nodes.append(self._node(record, group, rollup, links, flows_read))
+            node = self._node(record, group, rollup, links, flows_read)
+            node.relationships = [
+                (record_node_id(target), self._decision_type())
+                for target, kind in links.get(str(record["id"]), [])
+                if kind == GOVERNS and target in governed
+            ]
+            nodes.append(node)
         self._log.info("Built resource tree: %d nodes (%d groups).", len(nodes), len(groups))
         # The tree holds them now as references; the cost rows stay for staging.
         self.last_relationships = []
@@ -743,7 +843,8 @@ class ServiceNowConnector(PlacementReads):
         related = links.get(sys_id, [])
         if related:
             # Typed for the canonical model; Ardoq gets them as Connects references,
-            # except a flow or a connection, which is no reference there (ADR 0074).
+            # except a flow or a connection, which is no reference there (ADR 0074),
+            # and what a decision governs, which has a type of its own (ADR 0084).
             fields["cmdb_relationships"] = [
                 [record_node_id(child), kind] for child, kind in related
             ]
@@ -782,7 +883,7 @@ class ServiceNowConnector(PlacementReads):
                 dict.fromkeys(
                     record_node_id(child)
                     for child, kind in related
-                    if kind not in FLOW_RELATIONSHIP_KINDS
+                    if kind not in FLOW_RELATIONSHIP_KINDS and kind != GOVERNS
                 )
             ),
             technologies=(

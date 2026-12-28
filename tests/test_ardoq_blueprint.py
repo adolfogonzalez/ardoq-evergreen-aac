@@ -75,6 +75,7 @@ from ardoq_sync.architecture.cloud_network_catalogue import (
     NETWORK_REPORTS,
     NETWORK_USE_CASE,
 )
+from ardoq_sync.architecture_decisions import PRODUCT_DECISIONS
 from ardoq_sync.aws_iam_attributes import (
     AWS_IAM_ATTRIBUTE_FIELDS,
     AWS_IAM_FIELD_TYPES,
@@ -298,6 +299,7 @@ REFERENCE_TYPE_KEYS = frozenset(
         "networkRuleLink",
         "ociIdentityResourceLink",
         "repositoryLink",
+        "servicenowDecisionLink",
         "servicenowDiscoveryRuntimeLink",
         "servicenowDogTagAppLink",
         "servicenowDogTagTechProductLink",
@@ -324,6 +326,7 @@ NAMED_REFERENCE_TYPE_KEYS = frozenset(
         "networkPeeringLink",
         "networkRouteLink",
         "networkRuleLink",
+        "servicenowDecisionLink",
         "targets",
         "uses",
         "vmwareDependencyLink",
@@ -507,6 +510,8 @@ class CatalogueTest(unittest.TestCase):
             "ardoq_sync.architecture.ardoq_business_architecture",
             "ardoq_sync.architecture.ardoq_blueprint",
             "ardoq_sync.cmdb_first.attributes",
+            # The words of a decision, which import nothing of it (ADR 0084).
+            "ardoq_sync.architecture_decisions",
             # Network exposure's fields, types and visuals (ADR 0049).
             "ardoq_sync.architecture.network_exposure_catalogue",
             "ardoq_sync.architecture.cloud_network_catalogue",
@@ -1118,7 +1123,9 @@ class ProductTest(unittest.TestCase):
         self.assertEqual(ardoq_use_cases.SERVICENOW_PRODUCTS, SERVICENOW_PRODUCTS)
         named = {p for entry in USE_CASES for p in entry.products}
         named |= {p for report in REPORTS for p in report.products}
-        self.assertEqual(named, set(SERVICENOW_PRODUCTS))
+        # The decisions add components and references, and no use case or report
+        # of their own (ADR 0084).
+        self.assertEqual(named, set(SERVICENOW_PRODUCTS) - {PRODUCT_DECISIONS})
         by_id = {use_case.id: use_case for use_case in USE_CASES}
         self.assertEqual(by_id["UC-15"].products, (PRODUCT_HAM, PRODUCT_SAM))
         self.assertEqual(by_id["UC-16"].products, (PRODUCT_VR,))
@@ -1223,6 +1230,8 @@ class ProductTest(unittest.TestCase):
             ],
             # The designs against what runs (ADR 0065).
             PRODUCT_DESIGN: [name for name, _, _ in DESIGN_REPORTS],
+            # Components and references, and no report (ADR 0084).
+            PRODUCT_DECISIONS: [],
         }
         added_use_case = {
             entrio_attributes.PRODUCT_NAMES: entrio_attributes.USE_CASE_ID,
@@ -1286,7 +1295,9 @@ class ProductTest(unittest.TestCase):
                     PRODUCT_AZURE_MIGRATE_DEPENDENCIES,
                     PRODUCT_OPENSHIFT,
                     PRODUCT_CLUSTER_MANAGER,
+                    PRODUCT_DECISIONS,
                 ):
+                    # The decisions add components and references alone.
                     # Either VMware reading adds fields, reports, a viewpoint,
                     # broadcasts and charts, and no use case; OpenShift's add theirs
                     # to the hybrid hosting use case every estate has.

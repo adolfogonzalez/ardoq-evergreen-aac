@@ -5,7 +5,12 @@ import unittest
 from importlib import resources
 from typing import Any, Dict, List, Set
 
-from ardoq_sync import collibra_relation_rules, models, servicenow_vocabulary
+from ardoq_sync import (
+    architecture_decisions,
+    collibra_relation_rules,
+    models,
+    servicenow_vocabulary,
+)
 from ardoq_sync.architecture import ardoq_blueprint, calm_projection
 from ardoq_sync.architecture.cloud_network_catalogue import NETWORK_REFERENCE_TYPES
 from ardoq_sync.azure_migrate_fields import DEPENDENCY_REFERENCE_NAME
@@ -48,6 +53,7 @@ def written_types() -> Set[str]:
         relationships.REALIZED_BY,
         relationships.STANDARDIZED_ON,
         ai_governance.GROUNDED_ON,
+        architecture_decisions.GOVERNS,
         *servicenow_vocabulary.RELATIONSHIP_TYPES.values(),
         *servicenow_vocabulary.FLOW_RELATIONSHIP_TYPES.values(),
         *servicenow_records.PLACEMENT_RELATIONSHIP_TYPES.values(),
@@ -164,7 +170,15 @@ class TestTheDirectionTable(unittest.TestCase):
 
     def test_a_rule_a_record_or_a_finding_carries_no_failure(self) -> None:
         held = load_rules()
-        silent = {"Governed By", "MANAGED_AS_CODE", "ConformsTo", "Affects", "Targets"}
+        silent = {
+            "Governed By",
+            "MANAGED_AS_CODE",
+            "ConformsTo",
+            "Affects",
+            "Targets",
+            "GOVERNS",
+            "Governs",
+        }
         self.assertEqual(
             set(held.types_with(EFFECT_NONE, True)) & set(held.types_with(EFFECT_NONE, False)),
             silent,
@@ -256,15 +270,19 @@ class TestTheShippedRules(unittest.TestCase):
                 # What the two engines found of a design is staged with the design.
                 rules.AREA_POLICY: ("ArchitectureAsCode",),
                 rules.AREA_DRIFT: ("ArchitectureAsCode",),
+                rules.AREA_DECISIONS: ("ServiceNow", "ArchitectureAsCode"),
             },
         )
 
-    def test_the_areas_are_the_ten_of_a_review_in_order(self) -> None:
+    def test_the_areas_are_the_eleven_of_a_review_in_order(self) -> None:
         held = load_rules()
         self.assertEqual(tuple(area.area for area in held.areas), rules.REVIEW_AREAS)
-        self.assertEqual(len(rules.REVIEW_AREAS), 10)
-        # The two areas of findings are the last: the eight before them keep their order.
-        self.assertEqual(rules.REVIEW_AREAS[8:], (rules.AREA_POLICY, rules.AREA_DRIFT))
+        self.assertEqual(len(rules.REVIEW_AREAS), 11)
+        # The areas added later are the last: the eight before them keep their order.
+        self.assertEqual(
+            rules.REVIEW_AREAS[8:],
+            (rules.AREA_POLICY, rules.AREA_DRIFT, rules.AREA_DECISIONS),
+        )
         self.assertEqual(rules.REVIEW_AREAS[7], rules.AREA_COST)
         kinds = {area.area: area.kind for area in held.areas}
         self.assertEqual(kinds.pop(rules.AREA_COST), rules.KIND_FINOPS)

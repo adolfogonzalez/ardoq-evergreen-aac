@@ -40,6 +40,7 @@ from test_masked_client import colliding_names
 from test_unread_kinds import Memory
 
 from ardoq_sync.architecture import cloud_network_catalogue as names
+from ardoq_sync.architecture_decisions import GOVERNS_REFERENCE_SETTING
 from ardoq_sync.azure_migrate_fields import DEPENDENCY_REFERENCE_SETTING
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import cloud_network_aws
@@ -124,6 +125,7 @@ OWNED_SETTING_NAMES = frozenset(
         "cloud_network_reference_type_peers_with",
         "cloud_network_reference_type_routes_through",
         "vmware_dependency_reference_type",
+        "servicenow_decision_reference_type",
     }
 )
 
@@ -1986,11 +1988,16 @@ class ReferenceTest(RunsTest):
         once = unstated_description(written, "AWS", "2026-12-01")
         self.assertTrue(once.startswith("Peers With\nNot stated since 2026-12-01"))
         self.assertTrue(is_owned(once, "AWS"))
-        # The network model's own, and VMware's dependencies (ADR 0064).
+        # The network model's own, VMware's dependencies (ADR 0064) and what a
+        # ServiceNow decision governs (ADR 0084).
         self.assertEqual(set(OWNED_REFERENCE_SETTINGS), OWNED_SETTING_NAMES)
         self.assertEqual(
             set(OWNED_REFERENCE_SETTINGS),
-            {*names.NETWORK_REFERENCE_SETTINGS.values(), DEPENDENCY_REFERENCE_SETTING},
+            {
+                *names.NETWORK_REFERENCE_SETTINGS.values(),
+                DEPENDENCY_REFERENCE_SETTING,
+                GOVERNS_REFERENCE_SETTING,
+            },
         )
 
     def test_no_more_than_the_run_s_bound_is_removed(self) -> None:

@@ -169,7 +169,7 @@ def _is(kind: str, prefix: str) -> str:
     )
 
 
-def _newest(catalog: str, schemas: CanonicalSchemas) -> Tuple[str, str]:
+def newest_design(catalog: str, schemas: CanonicalSchemas) -> Tuple[str, str]:
     """The architecture source's cleansed table and its newest batch."""
     table = clean_table(catalog, schemas, _TOKEN)
     latest = latest_source_batch_sql(
@@ -204,7 +204,7 @@ _STAGED_FIELDS: Mapping[str, str] = {
 
 def _staged(catalog: str, schemas: CanonicalSchemas) -> str:
     """The findings of the newest batch, each with what its record states."""
-    table, latest = _newest(catalog, schemas)
+    table, latest = newest_design(catalog, schemas)
     fields = ", ".join(f"{_field(name)} AS {column}" for column, name in _STAGED_FIELDS.items())
     return (
         "SELECT source_system, source_record_id AS finding_id, "  # noqa: S608
@@ -213,14 +213,14 @@ def _staged(catalog: str, schemas: CanonicalSchemas) -> str:
     )
 
 
-def _stated_parts(catalog: str, schemas: CanonicalSchemas) -> str:
+def stated_parts(catalog: str, schemas: CanonicalSchemas) -> str:
     """The expression ``stated_parts``: each element of the newest design that
     states the key of an application, with what it contains. The relationships
     hold the link of a key for the applications of the CMDB alone, so that an
     application only a design declares would never hear of such a part. A node that
     states a key is no part, and an application inside a part is its own. The
     statement expects the ``applications`` of its reader."""
-    table, latest = _newest(catalog, schemas)
+    table, latest = newest_design(catalog, schemas)
     xref = quoted(catalog, schemas.silver_canonical, XREF_TABLE)
     levels = ", ".join(f"'{level}'" for level in _NODE_LEVELS)
 
@@ -264,7 +264,7 @@ def _deployed_on(catalog: str, schemas: CanonicalSchemas) -> str:
     )
 
 
-def _members(catalog: str, schemas: CanonicalSchemas) -> str:
+def members(catalog: str, schemas: CanonicalSchemas) -> str:
     """Each application with every entity a finding of it can be on: itself,
     its components and what it runs on, as the views of both state them, and
     the parts that state its key with the nodes they are deployed on. The
@@ -294,7 +294,7 @@ def common(catalog: str, schemas: CanonicalSchemas) -> str:
     entity = quoted(catalog, schemas.gold, VIEW_ENTITY_CURRENT)
     relationship = quoted(catalog, schemas.gold, VIEW_RELATIONSHIPS_CURRENT)
     xref = quoted(catalog, schemas.silver_canonical, XREF_TABLE)
-    table, latest = _newest(catalog, schemas)
+    table, latest = newest_design(catalog, schemas)
     return (
         "WITH entities AS (SELECT enterprise_entity_id, csdm_class, dog_tag_apm "  # noqa: S608
         f"FROM {entity} WHERE current_record_status = '{ACTIVE}' "
@@ -303,8 +303,8 @@ def common(catalog: str, schemas: CanonicalSchemas) -> str:
         "dog_tag_apm AS application_key FROM entities "
         f"WHERE csdm_class = '{BUSINESS_APPLICATION}'), "
         f"staged AS ({_staged(catalog, schemas)}), "
-        f"{_stated_parts(catalog, schemas)}, "
-        f"members AS ({_members(catalog, schemas)}), "
+        f"{stated_parts(catalog, schemas)}, "
+        f"members AS ({members(catalog, schemas)}), "
         # What the designs hold today. The cross-reference keeps the record of an
         # element that was removed, with the entity it was of.
         f"recorded AS (SELECT source_record_id FROM {table} "
@@ -437,7 +437,7 @@ def evaluations(catalog: str, schemas: CanonicalSchemas, columns: Sequence[str])
     envelope holds and how many findings are tied to an application. A batch
     older than the newest run is not read: a run that did not read the designs
     has no evaluation of them."""
-    table, latest = _newest(catalog, schemas)
+    table, latest = newest_design(catalog, schemas)
     log = batch_log_table(catalog, schemas)
     listed = quoted(catalog, schemas.gold, VIEW_ARCHITECTURE_FINDINGS_CURRENT)
     engines = ", ".join(f"('{engine}')" for engine in ENGINES)
@@ -511,7 +511,7 @@ def _designed(catalog: str, schemas: CanonicalSchemas) -> str:
     does, and a container where a component of it does. The container has to be
     the application's own: the node of any other is asked of the application
     that container belongs to, and this one would never hear of it."""
-    table, latest = _newest(catalog, schemas)
+    table, latest = newest_design(catalog, schemas)
     xref = quoted(catalog, schemas.silver_canonical, XREF_TABLE)
     components = quoted(catalog, schemas.gold, VIEW_APPLICATION_COMPONENTS_CURRENT)
     hosting = quoted(catalog, schemas.gold, VIEW_HOSTING_CURRENT)
@@ -524,7 +524,7 @@ def _designed(catalog: str, schemas: CanonicalSchemas) -> str:
         f"AND c.c4_level NOT IN ({levels})))"
     )
     return (
-        f"WITH {_stated_parts(catalog, schemas)}, "  # noqa: S608
+        f"WITH {stated_parts(catalog, schemas)}, "  # noqa: S608
         "elements AS (SELECT c.source_record_id, c.parent_source_record_id, "
         f"c.c4_level, {key} AS stated_key, x.enterprise_entity_id AS entity_id, "
         f"CASE WHEN {resource} IS NOT NULL THEN 1 ELSE 0 END AS is_bound, "
@@ -552,7 +552,7 @@ def _designed(catalog: str, schemas: CanonicalSchemas) -> str:
         f"max(CASE WHEN {own} AND c.c4_level IN ({parts}) AND c.is_placed = 0 "
         "AND p.source_record_id IS NULL AND i.record_id IS NULL "
         "THEN 1 ELSE 0 END) AS unbound_part "
-        f"FROM elements c JOIN ({_members(catalog, schemas)}) m ON m.entity_id = c.entity_id "
+        f"FROM elements c JOIN ({members(catalog, schemas)}) m ON m.entity_id = c.entity_id "
         "JOIN applications a ON a.application_id = m.application_id "
         "LEFT JOIN contained o ON o.entity_id = m.entity_id "
         "AND o.application_id = m.application_id "

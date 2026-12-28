@@ -9,7 +9,7 @@
     {"part": "infrastructure", "title": "Infrastructure and internet exposure"},
     {"part": "data_flows", "title": "Data flows"},
     {"part": "impact", "title": "Impact"},
-    {"part": "findings", "title": "Policy findings, drift and risks"}
+    {"part": "findings", "title": "Policy findings, drift, decisions and risks"}
   ],
   "idSets": [
     {
@@ -824,6 +824,95 @@
       "emptyMeans": "No row means every finding that is listed is tied to an application. The rows are of the whole estate and of no application: each is a finding that no identifier ties to one, and untied_reason says which step of the tie failed. findings_untied of the section architecture_evaluations counts them all, and with evaluation_status Not read there no row here says nothing."
     },
     {
+      "section": "decisions",
+      "part": "findings",
+      "view": "vw_application_decisions_current",
+      "match": {"by": "entity", "column": "application_enterprise_entity_id"},
+      "columns": [
+        "application_enterprise_entity_id",
+        "application_key",
+        "decision_tie",
+        "governed_enterprise_entity_id",
+        "governed_class",
+        "governed_name",
+        "untied_reason",
+        "decision_enterprise_entity_id",
+        "decision_number",
+        "decision_title",
+        "decision_state",
+        "decision_version",
+        "newer_version",
+        "newer_version_state",
+        "document_state",
+        "decision_category",
+        "owner_email",
+        "decision_address",
+        "decision_file",
+        "changed_at",
+        "targets_not_found",
+        "targets_not_found_list",
+        "basis",
+        "source_system",
+        "batch_id"
+      ],
+      "numbers": ["targets_not_found"],
+      "lists": ["targets_not_found_list"],
+      "sort": [
+        "decision_title",
+        "decision_enterprise_entity_id"
+      ],
+      "basis": "basis",
+      "source": "source_system",
+      "readIn": "batch_id",
+      "absence": {"section": "review_coverage", "column": "coverage_status"},
+      "emptyMeans": "No row is not by itself a finding of none. Read it with coverage_status of the row decisions of the section review_coverage, which says of this application whether none was found, the decisions of ServiceNow were not read, ServiceNow holds no record of the application or the designs were not read. The rows say where a decision stands and where to open it, and never what it decides: open decision_address, or decision_file in the repository of the design. A decision tied to no application is in the section untied_decisions."
+    },
+    {
+      "section": "untied_decisions",
+      "part": "findings",
+      "view": "vw_application_decisions_current",
+      "match": {"by": "all"},
+      "columns": [
+        "application_enterprise_entity_id",
+        "application_key",
+        "decision_tie",
+        "governed_enterprise_entity_id",
+        "governed_class",
+        "governed_name",
+        "untied_reason",
+        "decision_enterprise_entity_id",
+        "decision_number",
+        "decision_title",
+        "decision_state",
+        "decision_version",
+        "newer_version",
+        "newer_version_state",
+        "document_state",
+        "decision_category",
+        "owner_email",
+        "decision_address",
+        "decision_file",
+        "changed_at",
+        "targets_not_found",
+        "targets_not_found_list",
+        "basis",
+        "source_system",
+        "batch_id"
+      ],
+      "numbers": ["targets_not_found"],
+      "lists": ["targets_not_found_list"],
+      "sort": [
+        "decision_title",
+        "decision_enterprise_entity_id"
+      ],
+      "basis": "basis",
+      "source": "source_system",
+      "readIn": "batch_id",
+      "where": {"column": "decision_tie", "op": "in", "values": ["Tied to no application"]},
+      "absence": {"section": "review_coverage", "column": "coverage_status"},
+      "emptyMeans": "No row means every decision that was read is tied to an application. The rows are of the whole estate and of no application: untied_reason says why no identifier ties a decision to one. The column coverage_status of the row decisions of the section review_coverage says whether the decisions were read, and with Not read there no row here says nothing."
+    },
+    {
       "section": "security_findings",
       "part": "findings",
       "view": "vw_security_findings_current",
@@ -1030,7 +1119,8 @@
       "subject": "review_area",
       "subjects": [
         "composition", "technology", "infrastructure", "exposure", "data flows", "ownership",
-        "recovery targets", "cost", "policy findings", "drift findings"
+        "recovery targets", "cost", "policy findings", "drift findings",
+        "decisions"
       ]
     },
     {
@@ -1042,7 +1132,8 @@
       "subject": "review_area",
       "subjects": [
         "composition", "technology", "infrastructure", "exposure", "data flows", "ownership",
-        "recovery targets", "cost", "policy findings", "drift findings"
+        "recovery targets", "cost", "policy findings", "drift findings",
+        "decisions"
       ]
     },
     {
@@ -1054,7 +1145,8 @@
       "subject": "review_area",
       "subjects": [
         "composition", "technology", "infrastructure", "exposure", "data flows", "ownership",
-        "recovery targets", "cost", "policy findings", "drift findings"
+        "recovery targets", "cost", "policy findings", "drift findings",
+        "decisions"
       ]
     },
     {
@@ -1267,6 +1359,22 @@
       "ask": "Of the untied finding rows returned, {count} are of the whole estate and tied to no application (finding_tie Untied): untied_reason says why for each. Is any of them on a part of this application?",
       "column": "finding_tie",
       "word": "Untied",
+      "counted": true
+    },
+    {
+      "section": "untied_decisions",
+      "match": "equals",
+      "ask": "Of the untied decision rows returned, {count} are of the whole estate and tied to no application (decision_tie Tied to no application): untied_reason says why for each. Does any of them govern this application?",
+      "column": "decision_tie",
+      "word": "Tied to no application",
+      "counted": true
+    },
+    {
+      "section": "decisions",
+      "match": "equals",
+      "ask": "Of the decision rows returned, {count} are of a decision whose state is not reported (decision_state Not reported), so none of them can be read as approved. Where does each stand, and who can state it in its source?",
+      "column": "decision_state",
+      "word": "Not reported",
       "counted": true
     }
   ],

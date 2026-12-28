@@ -90,6 +90,7 @@ REFERENCE_TYPES: List[Dict[str, Any]] = [
     {"type": 24, "name": "Governed By"},
     {"type": 25, "name": "Depends On"},
     {"type": 26, "name": "Designs"},
+    {"type": 27, "name": "Governs"},
 ]
 DISCOVERED_REFERENCE_TYPES = {
     "contains": "Contains",
@@ -118,6 +119,7 @@ DISCOVERED_REFERENCE_TYPES = {
     "networkRouteLink": "Routes Through",
     "networkRuleLink": "Governed By",
     "vmwareDependencyLink": "Depends On",
+    "servicenowDecisionLink": "Governs",
     "designRunningLink": 26,
 }
 
@@ -765,7 +767,9 @@ class TestConnectivityParity(BootstrapCase):
         intel_roles = ("architecture", "github", "servicenow")
         self.assertEqual(set(artefacts._THREAT_INTEL_TYPES), keys_of(intel_roles))
         self.assertEqual(set(artefacts._IRIUSRISK_TYPES), keys_of(("iriusrisk",)))
-        self.assertEqual(set(artefacts._SERVICENOW_TYPES), keys_of(("servicenow",)))
+        self.assertEqual(
+            set(artefacts._SERVICENOW_TYPES + artefacts._DECISION_TYPES), keys_of(("servicenow",))
+        )
         self.assertEqual(set(artefacts._TERRAFORM_TYPES), keys_of(("terraform_cloud",)))
         self.assertEqual(set(artefacts._KUBERNETES_TYPES), keys_of(("kubernetes",)))
         self.assertEqual(
@@ -791,6 +795,7 @@ class TestConnectivityParity(BootstrapCase):
             + artefacts._DESIGN_TYPES
             + artefacts._NETWORK_TYPES
             + artefacts._VMWARE_DEPENDENCY_TYPES
+            + artefacts._DECISION_TYPES
         )
         self.assertEqual(set(artefacts._NETWORK_TYPES), keys_of(artefacts._NETWORK_ROLES))
         self.assertEqual(set(artefacts._VMWARE_DEPENDENCY_TYPES), keys_of(("vmware",)))
@@ -819,6 +824,21 @@ class TestConnectivityParity(BootstrapCase):
         # Default, architecture, IriusRisk, HCP Terraform, Kubernetes, identity,
         # design and GitHub in each of the four environments.
         self.assertEqual(len(lines), 32)
+
+    def test_the_decisions_type_is_looked_for_only_when_it_is_named(self) -> None:
+        without = [t for t in EVERY_TYPE if t["name"] != "Governs"]
+        lines = bootstrap.verify_connectivity(
+            self.validated(example()), ENVIRON, FakeOpener(context_response(without))
+        )
+        self.assertTrue(lines)
+        named = example()
+        named["ardoq"]["referenceTypes"]["servicenowDecisionLink"] = "Governs"
+        with self.assertRaisesRegex(
+            bootstrap.ConnectivityError, "lacks reference types servicenowDecisionLink=Governs"
+        ):
+            bootstrap.verify_connectivity(
+                self.validated(named), ENVIRON, FakeOpener(context_response(without))
+            )
 
     def test_a_setting_is_an_id_or_a_name_as_the_engine_reads_it(self) -> None:
         reference_types = [

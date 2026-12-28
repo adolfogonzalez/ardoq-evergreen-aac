@@ -8,13 +8,15 @@ import unittest
 from importlib import resources
 from typing import Any, Callable, Dict, List, Sequence, Tuple
 
-from ardoq_sync import architecture_findings
+from ardoq_sync import architecture_decisions, architecture_findings
 from ardoq_sync.api.service.review_pack import INTEL_ATTRIBUTES, LIVE_RECORD, RECORD_SECTION
 from ardoq_sync.application_build import libraries
 from ardoq_sync.application_build.rules import BASIS_DECLARED
 from ardoq_sync.canonical import (
     application_build_sql,
     application_build_views,
+    architecture_decisions_sql,
+    architecture_decisions_views,
     architecture_findings_sql,
     architecture_findings_views,
     data_flow_views,
@@ -97,6 +99,9 @@ def declared_columns() -> Dict[str, Tuple[str, ...]]:
     ):
         for view, columns in module.VIEW_COLUMNS.items():
             declared[view] = _names(columns)
+    declared[architecture_decisions_sql.VIEW_APPLICATION_DECISIONS_CURRENT] = (
+        architecture_decisions_views.DECISIONS_COLUMNS
+    )
     for view in (ENTITY_VIEW, RELATIONSHIPS_VIEW, EXPOSURES_VIEW):
         declared[view] = _names(gold_reconciliation.VIEW_COLUMNS[view])
     declared[DATA_QUALITY_VIEW] = _names(dq_exceptions.EXCEPTION_COLUMNS)
@@ -251,13 +256,14 @@ class TestShippedRules(unittest.TestCase):
             {section.section for section in self.rules.sections if section.match == MATCH_ALL},
             # The risks are read of the whole estate first, and their ties after.
             # The evaluations of the two engines are of the whole estate, and
-            # so is a finding that is tied to no application.
+            # so is a finding or a decision that is tied to no application.
             {
                 "sources",
                 "design_comparison",
                 "risks_of_estate",
                 "architecture_evaluations",
                 "untied_findings",
+                "untied_decisions",
             },
         )
 
@@ -528,6 +534,23 @@ class TestQuestionWords(unittest.TestCase):
             {architecture_findings.ENGINE_POLICY, architecture_findings.ENGINE_DRIFT},
         )
 
+    def test_the_words_of_the_decisions_are_the_views(self) -> None:
+        self.assertEqual(
+            self.words("decisions", "decision_state"), [architecture_decisions.NOT_REPORTED]
+        )
+        untied = architecture_decisions_sql.UNTIED
+        self.assertEqual(self.words("untied_decisions", "decision_tie"), [untied])
+        self.assertIn(untied, architecture_decisions_sql.DECISION_TIES)
+        where = self.rules.section("untied_decisions").where
+        assert where is not None
+        self.assertEqual(
+            (where.column, where.op, where.values),
+            ("decision_tie", pack_rules.WHERE_IN, (untied,)),
+        )
+        found = self.rules.section("decisions")
+        self.assertIsNone(found.where)
+        self.assertEqual((found.match, found.match_column), (MATCH_ENTITY, APPLICATION_ID_COLUMN))
+
     def test_the_impact_words_are_the_views(self) -> None:
         self.assertEqual(
             self.words("impact_summary", "impact_status"), [impact_coverage_sql.NOT_READ]
@@ -607,6 +630,8 @@ class TestQuestionWords(unittest.TestCase):
                 ("drift_findings", architecture_findings.NOT_COMPARED),
                 ("drift_findings", architecture_findings.NOT_OBSERVABLE),
                 ("untied_findings", architecture_findings_sql.UNTIED),
+                ("decisions", architecture_decisions.NOT_REPORTED),
+                ("untied_decisions", architecture_decisions_sql.UNTIED),
             },
         )
         # Every word the findings view writes that is no full count is asked

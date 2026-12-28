@@ -23,6 +23,7 @@ from ardoq_sync.canonical.application_build_views import (
     APPLICATION_BUILD_SHARED_VIEWS,
     APPLICATION_BUILD_VIEWS,
 )
+from ardoq_sync.canonical.architecture_decisions_views import ARCHITECTURE_DECISIONS_VIEWS
 from ardoq_sync.canonical.architecture_findings_views import (
     ARCHITECTURE_FINDINGS_DETAIL_VIEWS,
     ARCHITECTURE_FINDINGS_SHARED_VIEWS,
@@ -575,6 +576,9 @@ class CanonicalTerraformTest(unittest.TestCase):
         # hold no ID, no name and no value of a running resource (ADR 0079).
         self.assertLessEqual(set(ARCHITECTURE_FINDINGS_SHARED_VIEWS), open_to_consumers)
         self.assertFalse(set(ARCHITECTURE_FINDINGS_DETAIL_VIEWS) & open_to_consumers)
+        # A decision names no running resource and never says what it decides
+        # (ADR 0084).
+        self.assertLessEqual(set(ARCHITECTURE_DECISIONS_VIEWS), open_to_consumers)
         self.assertEqual(
             open_to_consumers | restricted,
             set(GOLD_VIEWS)
@@ -590,7 +594,8 @@ class CanonicalTerraformTest(unittest.TestCase):
             | set(APPLICATION_BUILD_VIEWS)
             | set(HOSTING_EXPOSURE_VIEWS)
             | set(IMPACT_COVERAGE_VIEWS)
-            | set(ARCHITECTURE_FINDINGS_VIEWS),
+            | set(ARCHITECTURE_FINDINGS_VIEWS)
+            | set(ARCHITECTURE_DECISIONS_VIEWS),
         )
         # The sync reads the portfolio view, and only that one, of the name views.
         self.assertIn(f"{{local.canonical_schemas.gold}}.{VIEW_PORTFOLIO}", databricks)

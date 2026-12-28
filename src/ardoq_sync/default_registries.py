@@ -36,6 +36,12 @@ from ardoq_sync.architecture.network_exposure_catalogue import (
 from ardoq_sync.architecture.scorecard_fields import ATTRIBUTE_REGISTRY as SCORECARD_ATTRIBUTES
 from ardoq_sync.architecture.scorecard_fields import SOURCE_NAME as SCORECARD_SOURCE
 from ardoq_sync.architecture.scorecard_fields import TYPE_REGISTRY as SCORECARD_TYPES
+from ardoq_sync.architecture_decisions import (
+    DECISION_ATTRIBUTE_FIELDS,
+    PRODUCT_DECISIONS,
+    STANDING_FIELDS,
+    STANDING_UNREAD_FIELD,
+)
 from ardoq_sync.aws_iam_attributes import (
     AWS_IAM_ATTRIBUTE_FIELDS,
     AWS_IAM_TYPE_NAMES,
@@ -58,6 +64,7 @@ from ardoq_sync.cmdb_first.attributes import (
 )
 from ardoq_sync.csdm import (
     AI_PRODUCT_MODEL_TYPE,
+    ARCHITECTURE_DECISION,
     BUSINESS_APPLICATION_TYPE,
     HARDWARE_ASSET,
     HARDWARE_PRODUCT_MODEL,
@@ -732,6 +739,8 @@ _BUSINESS_ARCHITECTURE_ATTRIBUTES: Dict[str, str] = {
     "business_description": "Business_Description",
 }
 BUSINESS_ARCHITECTURE_ATTRIBUTES: Tuple[str, ...] = tuple(_BUSINESS_ARCHITECTURE_ATTRIBUTES)
+# Where an architecture decision stands and where to open it (ADR 0084).
+DECISION_ATTRIBUTES: Tuple[str, ...] = tuple(DECISION_ATTRIBUTE_FIELDS)
 # The products that need each attribute's field; one of them on is enough.
 PRODUCT_ATTRIBUTES: Mapping[str, Tuple[str, ...]] = {
     **{name: (PRODUCT_HAM,) for name in _HAM_ATTRIBUTES},
@@ -742,6 +751,7 @@ PRODUCT_ATTRIBUTES: Mapping[str, Tuple[str, ...]] = {
     **{name: (PRODUCT_DATA,) for name in DATA_ARCHITECTURE_REGISTRY},
     **{name: (PRODUCT_CMDB,) for name in CMDB_FIRST_FIELDS},
     **{name: (PRODUCT_BUSINESS,) for name in _BUSINESS_ARCHITECTURE_ATTRIBUTES},
+    **{name: (PRODUCT_DECISIONS,) for name in DECISION_ATTRIBUTE_FIELDS},
     **{name: (PRODUCT_IDENTITY,) for name in ENTRA_ATTRIBUTE_FIELDS},
     **{name: (PRODUCT_AWS_IDENTITY,) for name in (*AWS_IAM_ATTRIBUTE_FIELDS, *AWS_RUNS_AS_FIELDS)},
     **{name: (PRODUCT_GCP_IDENTITY,) for name in GCP_IDENTITY_ATTRIBUTE_FIELDS},
@@ -787,6 +797,7 @@ PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
     PRODUCT_DATA: (),
     PRODUCT_CMDB: (),
     PRODUCT_BUSINESS: (VALUE_STREAM, VALUE_STREAM_STAGE),
+    PRODUCT_DECISIONS: (ARCHITECTURE_DECISION,),
     PRODUCT_IDENTITY: ENTRA_TYPE_NAMES,
     PRODUCT_FINDINGS: (_security_findings.FINDING_COMPONENT_TYPE,),
     PRODUCT_EXPOSURE: (INTERNET_COMPONENT_TYPE,),
@@ -923,6 +934,7 @@ DEFAULT_ATTRIBUTE_REGISTRY: Dict[str, str] = {
     **_VR_ATTRIBUTES,
     **_ROTATION_ATTRIBUTES,
     **_BUSINESS_ARCHITECTURE_ATTRIBUTES,
+    **DECISION_ATTRIBUTE_FIELDS,
     **_PRODUCT_REFERENCE_ATTRIBUTES,
     **_TERRAFORM_ATTRIBUTES,
     **DATA_ARCHITECTURE_REGISTRY,
@@ -961,7 +973,10 @@ PATH_ONLY_FIELDS: FrozenSet[str] = frozenset({PLATFORM_FIELD})
 # A mark a source leaves on a node for a record it could not read, with the
 # attributes that record fills: they keep in Ardoq what the last reading said.
 # The mark is no field of the component and is never pushed.
-KEPT_WHILE_UNREAD: Mapping[str, Tuple[str, ...]] = {RECORD_UNREAD_FIELD: RECORD_KEPT_ATTRIBUTES}
+KEPT_WHILE_UNREAD: Mapping[str, Tuple[str, ...]] = {
+    RECORD_UNREAD_FIELD: RECORD_KEPT_ATTRIBUTES,
+    STANDING_UNREAD_FIELD: STANDING_FIELDS,
+}
 # A field in which a model says what kind of thing a node is, with the type
 # registry key of a source's node of that kind. That key comes before what the
 # source calls the node, so one type holds every source's nodes of the kind

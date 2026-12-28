@@ -446,7 +446,7 @@ class TestTheGrants(unittest.TestCase):
         self.assertIn("var.api_expose_mcp && local.canonical_enabled ? toset([", with_mcp)
         for view in self.WITH_MCP:
             self.assertIn(f'"{view}"', with_mcp)
-        self.assertEqual(len(RULES.views()), 28)
+        self.assertEqual(len(RULES.views()), 29)
 
     def test_a_section_is_restricted_where_people_need_the_exposure_grant(self) -> None:
         shared = self.listed(r"canonical_shared_views = concat\(\[([^\]]*)\]")

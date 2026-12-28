@@ -659,8 +659,8 @@ class ArdoqModelMapper:
         """The Ardoq fields of the posture attributes the node's posture step could
         not work out this run: the sync has no value for them, not an empty one. A
         name that is no posture attribute is ignored, so no mark keeps another field.
-        So are, on a cluster whose record Red Hat's cluster manager did not say
-        this run, the fields that record fills."""
+        So are the fields of a record the source marks as one it could not read
+        this run (``KEPT_WHILE_UNREAD``)."""
         held: object = node.extra_fields.get(UNSETTLED_POSTURE_FIELDS)
         named = [
             name

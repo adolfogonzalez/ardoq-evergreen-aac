@@ -265,19 +265,20 @@ MAX_EXPECTED_REPORTS = 100
 # normalisation of ADR 0059, the cloud network model of ADR 0060, the
 # messaging internals of ADR 0062, what OpenShift adds to a cluster (ADR
 # 0065), Azure Migrate's discovery of a VMware estate, and the dependencies
-# between its servers, of ADR 0064 and the architects' designs of ADR 0065,
-# as ardoq_sync.default_registries names them.
+# between its servers, of ADR 0064, the architects' designs of ADR 0065 and
+# the architecture decisions of ADR 0084, as ardoq_sync.default_registries
+# names them.
 _SERVICENOW_PRODUCT = re.compile(
     r"^(ham|sam|vr|rotation|cmdb|business|identity|findings|exposure|scorecard|data|kubernetes"
     r"|vmware|aws_identity|gcp_identity|oci_identity|names|network|messaging|openshift"
-    r"|openshift_cluster_manager|migrate|migrate_dependencies|design)$"
+    r"|openshift_cluster_manager|migrate|migrate_dependencies|design|decisions)$"
 )
-MAX_SERVICENOW_PRODUCTS = 24
+MAX_SERVICENOW_PRODUCTS = 25
 _PRODUCTS_TEXT = (
     "ham, sam, vr, rotation, cmdb, business, identity, findings, exposure, scorecard, "
     "data, kubernetes, vmware, aws_identity, gcp_identity, oci_identity, names, "
     "network, messaging, openshift, openshift_cluster_manager, migrate, "
-    "migrate_dependencies or design"
+    "migrate_dependencies, design or decisions"
 )
 # Red Hat's cluster manager is read only where OpenShift is (ADR 0063): the
 # engine reads it, and wants its fields, only with both flags on.
@@ -537,6 +538,17 @@ PLATFORM_FIELDS: Tuple[Field, ...] = (
         kind="reftype",
         named_value="VMWARE_DEPENDENCY_REFERENCE_TYPE",
     ),
+    # What a ServiceNow architecture decision governs (ADR 0084): its own type,
+    # which the sync removes when the instance no longer states the relation.
+    Field(
+        "referenceTypes",
+        ("ardoq", "referenceTypes", "servicenowDecisionLink"),
+        "ServiceNow decision reference type (blank: Governs)",
+        reference_type,
+        False,
+        kind="reftype",
+        named_value="SERVICENOW_DECISION_REFERENCE_TYPE",
+    ),
     Field(
         "referenceTypes",
         ("ardoq", "referenceTypes", "repositoryLink"),
@@ -661,7 +673,7 @@ PLATFORM_FIELDS: Tuple[Field, ...] = (
         "Products whose flags are on: ham, sam, vr, rotation, cmdb, business, identity, findings, "
         "exposure, scorecard, data, kubernetes, vmware, aws_identity, gcp_identity, "
         "oci_identity, names, network, messaging, openshift, openshift_cluster_manager, migrate, "
-        "migrate_dependencies, design (comma-separated; blank: none)",
+        "migrate_dependencies, design, decisions (comma-separated; blank: none)",
         readiness_products,
         False,
         kind="list",

@@ -52,6 +52,9 @@ SAAS_SUBSCRIPTION = "SaaS Subscription"
 # client, and the steps it does it in. Capabilities are a CSDM class already.
 VALUE_STREAM = "Value Stream"
 VALUE_STREAM_STAGE = "Value Stream Stage"
+# A decision ServiceNow Enterprise Architecture holds (ADR 0084). No CSDM class
+# either; it is named here as the others are, so that one place names them all.
+ARCHITECTURE_DECISION = "Architecture Decision"
 
 # What the asset and vulnerability records of ServiceNow say of an entity
 # (ADR 0032). Here, not with the readers: the canonical model and the read-only
@@ -93,6 +96,7 @@ CSDM_CLASS_DOMAINS: Mapping[str, str] = MappingProxyType(
         INFORMATION_OBJECT: DESIGN_AND_PLANNING,
         VALUE_STREAM: DESIGN_AND_PLANNING,
         VALUE_STREAM_STAGE: DESIGN_AND_PLANNING,
+        ARCHITECTURE_DECISION: DESIGN_AND_PLANNING,
         SDLC_COMPONENT: BUILD_AND_INTEGRATION,
         AI_DIGITAL_ASSET: BUILD_AND_INTEGRATION,
         SOFTWARE_ENTITLEMENT: BUILD_AND_INTEGRATION,
@@ -124,6 +128,7 @@ SOFTWARE_ENTITLEMENT_TYPE = "SoftwareEntitlement"
 SAAS_SUBSCRIPTION_TYPE = "SaaSSubscription"
 VALUE_STREAM_TYPE = "ValueStream"
 VALUE_STREAM_STAGE_TYPE = "ValueStreamStage"
+ARCHITECTURE_DECISION_TYPE = "ArchitectureDecision"
 BUSINESS_CAPABILITY_CLASS = "cmdb_ci_business_capability"
 # The records only the business architecture read adds to a tree.
 BUSINESS_ARCHITECTURE_RESOURCE_TYPES: Tuple[str, ...] = (
@@ -163,6 +168,7 @@ SERVICENOW_CLASS_CSDM: Mapping[str, str] = MappingProxyType(
         SAAS_SUBSCRIPTION_TYPE.lower(): SAAS_SUBSCRIPTION,
         VALUE_STREAM_TYPE.lower(): VALUE_STREAM,
         VALUE_STREAM_STAGE_TYPE.lower(): VALUE_STREAM_STAGE,
+        ARCHITECTURE_DECISION_TYPE.lower(): ARCHITECTURE_DECISION,
         AI_FUNCTION_CLASS: AI_FUNCTION,
         AI_APPLICATION_CLASS: AI_APPLICATION,
         BUSINESS_CAPABILITY_CLASS: BUSINESS_CAPABILITY,
@@ -187,6 +193,7 @@ SERVICENOW_RESOURCE_TYPES: Tuple[str, ...] = (
     AI_DIGITAL_ASSET_TYPE,
     *ASSET_RESOURCE_TYPES,
     *BUSINESS_ARCHITECTURE_RESOURCE_TYPES,
+    ARCHITECTURE_DECISION_TYPE,
     *(name for name in SERVICENOW_CLASS_CSDM if name.startswith("cmdb_ci_")),
 )
 

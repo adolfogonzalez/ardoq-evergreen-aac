@@ -293,7 +293,7 @@ class OfflineReviewTest(unittest.TestCase):
         self.assertEqual(
             counts,
             {
-                "composition": [9, 1, 0],
+                "composition": [10, 1, 0],
                 "runtime": [6, 1, 1],
                 "data-flows": [9, 0, 0],
                 "impact": [8, 0, 0],
@@ -473,7 +473,7 @@ class OfflineReviewTest(unittest.TestCase):
             [line for line in lines if line[:2] in ("1.", "2.", "3.", "4.")],
             [
                 "1. What is it made of, in which technologies and versions?  "
-                "[9 answered, 1 partly, 0 missing]",
+                "[10 answered, 1 partly, 0 missing]",
                 "2. Where does it run, and what is exposed to the internet?  "
                 "[6 answered, 1 partly, 1 missing]",
                 "3. What sends it data, what does it send out, how, and is any of it sensitive?  "
@@ -493,7 +493,7 @@ class OfflineReviewTest(unittest.TestCase):
         self.assertEqual(
             lines[-2:],
             [
-                "Total: 32 answered, 2 partly, 1 missing of 35 expected facts.",
+                "Total: 33 answered, 2 partly, 1 missing of 36 expected facts.",
                 "PASSED: every fact has the status the expected file gives it.",
             ],
         )
@@ -887,7 +887,7 @@ class ExpectedFileTest(unittest.TestCase):
         lines = EXPECTED.read_text("ascii").splitlines()
         facts = [line for line in lines if line.startswith('    {"id": ') and '"fact": ' in line]
         expected = load_expected()
-        self.assertEqual(len(facts), 35)
+        self.assertEqual(len(facts), 36)
         self.assertEqual(
             [json.loads(line.rstrip(","))["id"] for line in facts],
             [held.id for held in expected.facts],

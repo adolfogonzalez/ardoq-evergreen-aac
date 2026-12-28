@@ -16,6 +16,7 @@ from test_canonical_servicenow import cloud, snow
 
 from ardoq_sync.canonical import security_findings_views as views
 from ardoq_sync.canonical.application_build_views import ApplicationBuildViews
+from ardoq_sync.canonical.architecture_decisions_views import ArchitectureDecisionsViews
 from ardoq_sync.canonical.architecture_findings_views import ArchitectureFindingsViews
 from ardoq_sync.canonical.bronze_silver import BronzeSilverIngestor
 from ardoq_sync.canonical.cloud_network_views import CloudNetworkViews
@@ -173,6 +174,7 @@ def gold_tasks(
                 ApplicationBuildViews(catalog, schemas),
                 HostingExposureViews(catalog, schemas),
                 ArchitectureFindingsViews(catalog, schemas),
+                ArchitectureDecisionsViews(catalog, schemas),
                 ImpactCoverageViews(client, catalog, schemas),
                 DesignConsistencyViews(catalog, schemas),
                 GoldDataQuality(client, catalog, schemas, evidence, signing_key, rotation=True),

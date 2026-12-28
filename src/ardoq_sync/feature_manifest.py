@@ -33,6 +33,7 @@ from typing import Dict, Mapping, Optional, Protocol, Sequence, Tuple
 from ardoq_sync.architecture.cloud_network_catalogue import NETWORK_ATTRIBUTES
 from ardoq_sync.architecture.network_exposure_catalogue import NETWORK_EXPOSURE_ATTRIBUTES
 from ardoq_sync.architecture.scorecard_fields import ALL_ATTRIBUTES as SCORECARD_ATTRIBUTES
+from ardoq_sync.architecture_decisions import GOVERNS_REFERENCE_SETTING, PRODUCT_DECISIONS
 from ardoq_sync.aws_iam_attributes import (
     AWS_IAM_ATTRIBUTES,
     PRODUCT_AWS_IDENTITY,
@@ -49,6 +50,7 @@ from ardoq_sync.cmdb_first.attributes import CMDB_FIRST_ATTRIBUTES, PRODUCT_CMDB
 from ardoq_sync.data_architecture.model import DATA_ARCHITECTURE_REGISTRY
 from ardoq_sync.default_registries import (
     BUSINESS_ARCHITECTURE_ATTRIBUTES,
+    DECISION_ATTRIBUTES,
     DEFAULT_ATTRIBUTE_REGISTRY,
     DEFAULT_TYPE_REGISTRY,
     MANAGED_BY_CODE_ATTRIBUTES,
@@ -104,6 +106,7 @@ from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_MESSAGING_INTERNALS,
     FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER,
+    FF_FEATURE_SERVICENOW_ARCHITECTURE_DECISIONS,
     FF_FEATURE_SERVICENOW_BUSINESS_ARCHITECTURE,
     FF_FEATURE_SERVICENOW_HAM,
     FF_FEATURE_SERVICENOW_SAM,
@@ -328,6 +331,14 @@ FEATURES: Tuple[Feature, ...] = (
         attributes=(*MANAGED_BY_CODE_ATTRIBUTES, *TERRAFORM_LINK_ATTRIBUTES),
     ),
     Feature(FF_FEATURE_TERRAFORM_GOVERNANCE, attributes=TERRAFORM_GOVERNANCE_ATTRIBUTES),
+    # The architecture decisions of ServiceNow (ADR 0084). What one governs is
+    # a reference of the source's own.
+    Feature(
+        FF_FEATURE_SERVICENOW_ARCHITECTURE_DECISIONS,
+        product=PRODUCT_DECISIONS,
+        attributes=DECISION_ATTRIBUTES,
+        owned_reference=OwnedReference(GOVERNS_REFERENCE_SETTING, ("ServiceNow",)),
+    ),
 )
 
 

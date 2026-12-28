@@ -38,6 +38,7 @@ from typing import (
 )
 
 from ardoq_sync.canonical.application_build_views import ApplicationBuildViews
+from ardoq_sync.canonical.architecture_decisions_views import ArchitectureDecisionsViews
 from ardoq_sync.canonical.architecture_findings_views import ArchitectureFindingsViews
 from ardoq_sync.canonical.bronze_silver import (
     CREATE_BATCH_LOG,
@@ -642,6 +643,7 @@ def canonical_orchestrator(
                 # After the components and the hosting they are tied through,
                 # and before the review coverage, which reads them.
                 ArchitectureFindingsViews(catalog, schemas),
+                ArchitectureDecisionsViews(catalog, schemas),
                 ImpactCoverageViews(client, catalog, schemas, settings.publishes_to_ardoq),
                 DesignConsistencyViews(catalog, schemas),
                 quality,

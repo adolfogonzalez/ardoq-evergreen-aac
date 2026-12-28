@@ -101,6 +101,21 @@ _SERVICENOW_TABLE = re.compile(r"^[a-z][a-z0-9_]{0,79}$")
 # The words that mark a subscribed product as an AI product, and an ISO 4217 code.
 _SERVICENOW_AI_KEYWORD = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 -]{1,39}$")
 _CURRENCY_CODE = re.compile(r"^[A-Z]{3}$")
+# What marks an architectural artifact as a decision, and the path that opens
+# one on the instance, as the engine reads both (ADR 0084).
+_SERVICENOW_DECISION_TEXT = (
+    r"(?:[a-z0-9_]*_)?(?:descriptions?|comments?|notes?|discussions?|contents?|urls?"
+    r"|attachments?|body(?:_(?:html|text|markdown|xml))?)"
+)
+_SERVICENOW_DECISION_MARKER = re.compile(
+    rf"^(artifact|version):(?!(?:[a-z0-9_]+\.)?{_SERVICENOW_DECISION_TEXT}[.=])"
+    r"([a-z][a-z0-9_]{0,79}(?:\.[a-z][a-z0-9_]{0,79})?)"
+    r"=(?=.*\S)([^\x00-\x1f\x7f]{1,100})$"
+)
+_SERVICENOW_DECISION_PATH = re.compile(
+    r"^(?!.*(?:(?:/|%2[Ff]){2}|\.\.))/(?:[A-Za-z0-9/_.?=&~-]|%(?:26|2[Ff]|3[DdFf])){0,200}"
+    r"\{sys_id\}(?:[A-Za-z0-9/_.?=&~-]|%(?:26|2[Ff]|3[DdFf])){0,90}$"
+)
 # A business architecture column renamed as field=column, and the name of the
 # relationship type from a stage to a capability (ADR 0046), as the engine reads them.
 _SERVICENOW_BA_COLUMN = re.compile(r"^[a-z][a-z_]{0,39}=[a-z][a-z0-9_]{0,79}$")

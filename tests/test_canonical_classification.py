@@ -490,6 +490,9 @@ class TestDiagramClasses(unittest.TestCase):
                 # Nor is what the policy engine or the drift comparison found (ADR 0079).
                 ("evaluation", ["ArchitectureAsCode"], None, "architecture evaluation"),
                 ("drift", ["ArchitectureAsCode"], None, "architecture finding"),
+                # Nor is a decision about it (ADR 0084).
+                ("decision", ["ServiceNow"], None, "architecturedecision"),
+                ("design-decision", ["ArchitectureAsCode"], None, "architecture decision record"),
                 ("bucket", ["AWS"], None, "aws-s3-bucket"),
             ],
         )
@@ -508,7 +511,9 @@ class TestUnmatchedClasses(unittest.TestCase):
     def test_only_sources_that_publish_such_records_are_filtered(self) -> None:
         filtered = {t for t in SOURCE_TABLE_TOKENS.values() if classes.has_unmatched_classes(t)}
         clouds = {"aws", "azure", "gcp", "oci"}
-        self.assertEqual(filtered, {"architectureascode", "iriusrisklibrary", *clouds})
+        self.assertEqual(
+            filtered, {"architectureascode", "iriusrisklibrary", "servicenow", *clouds}
+        )
         self.assertIsNone(classes.matchable_sql("vmware"))
 
     def test_a_security_finding_is_never_matched_and_never_survives_into_an_asset(self) -> None:
@@ -555,7 +560,7 @@ class TestUnmatchedClasses(unittest.TestCase):
         self.assertEqual(KEYS_REFRESH.count(f"{dog_tag} IN ('TECHNOLOGY_STANDARD')"), 1)
         self.assertIn(
             "NOT IN ('KNOWLEDGE_BASE', 'RISK', 'REFERENCE_PATTERN', 'TECHNOLOGY_STANDARD', "
-            "'SECURITY_FINDING', 'ARCHITECTURE_FINDING')",
+            "'SECURITY_FINDING', 'ARCHITECTURE_FINDING', 'ARCHITECTURE_DECISION')",
             filter_sql,
         )
 

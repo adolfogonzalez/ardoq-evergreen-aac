@@ -72,6 +72,7 @@ from _sqlpublished import (
     LONG_RACK,
     MASKING,
     MASKING_KEY,
+    OWNER,
     REQUESTS,
     ROTATING_APPLICATION,
     RUN_DAYS,
@@ -114,6 +115,8 @@ from ardoq_sync.canonical import (
     tombstone,
     vmware_guest_views,
 )
+from ardoq_sync.canonical import architecture_decisions_sql as decisions_sql
+from ardoq_sync.canonical import architecture_decisions_views as decisions_views
 from ardoq_sync.canonical import architecture_findings_sql as architecture_sql
 from ardoq_sync.canonical import architecture_findings_views as architecture_views
 from ardoq_sync.canonical import cloud_network_views as network_views
@@ -124,6 +127,7 @@ from ardoq_sync.canonical import name_normalisation as name_views
 from ardoq_sync.canonical import security_findings_views as findings_views
 from ardoq_sync.canonical.ai_governance import VIEW_AI_GOVERNANCE_CURRENT
 from ardoq_sync.canonical.application_build_views import APPLICATION_BUILD_VIEWS
+from ardoq_sync.canonical.architecture_decisions_views import ARCHITECTURE_DECISIONS_VIEWS
 from ardoq_sync.canonical.architecture_findings_views import ARCHITECTURE_FINDINGS_VIEWS
 from ardoq_sync.canonical.csdm import CSDM_DOMAIN_SQL, csdm_class_sql
 from ardoq_sync.canonical.data_flow_views import DATA_FLOW_VIEWS
@@ -162,7 +166,7 @@ from ardoq_sync.canonical.survivorship import SurvivorshipPlan, sql_literal
 from ardoq_sync.connectors import active_placement
 from ardoq_sync.entrio.portfolio import rows_from_view
 from ardoq_sync.hosting_exposure import rules as hosting_rules
-from ardoq_sync.impact_coverage.rules import AREA_DRIFT, AREA_POLICY
+from ardoq_sync.impact_coverage.rules import AREA_DECISIONS, AREA_DRIFT, AREA_POLICY
 from ardoq_sync.masking.classification import load_classification
 from ardoq_sync.masking.pseudonyms import (
     KIND_COST,
@@ -217,6 +221,7 @@ JOB_VIEWS: Tuple[str, ...] = (
     *HOSTING_EXPOSURE_VIEWS,
     *IMPACT_COVERAGE_VIEWS,
     *ARCHITECTURE_FINDINGS_VIEWS,
+    *ARCHITECTURE_DECISIONS_VIEWS,
     *DATA_QUALITY_VIEWS,
 )
 READ_MODEL_VIEWS: Tuple[str, ...] = (
@@ -2729,6 +2734,8 @@ class GoldViewCases(PublishedCases):
                 # The two engines of ADR 0079, read in the batch of the designs.
                 AREA_POLICY,
                 AREA_DRIFT,
+                # And the decisions, of two sources (ADR 0084).
+                AREA_DECISIONS,
             },
         )
 
@@ -2815,7 +2822,7 @@ class GoldViewCases(PublishedCases):
                 ledger=ledger,
             )
         }
-        self.assertEqual(len(coverage), 30)
+        self.assertEqual(len(coverage), 33)
         self.assertEqual(
             {key: row["coverage_status"] for key, row in coverage.items()},
             {
@@ -2832,6 +2839,7 @@ class GoldViewCases(PublishedCases):
                 # left out; the case of the findings holds the parts (ADR 0079).
                 ("Payments", AREA_POLICY): "Answered",
                 ("Payments", AREA_DRIFT): "Partly answered",
+                ("Payments", AREA_DECISIONS): "Answered",
                 # No design holds Orders or Ledger, and the designs were read.
                 ("Orders", "composition"): "None found",
                 ("Orders", "technology"): "Not reported",
@@ -2845,6 +2853,7 @@ class GoldViewCases(PublishedCases):
                 # No engine was given a design of it: never a finding of none.
                 ("Orders", AREA_POLICY): "Not reported",
                 ("Orders", AREA_DRIFT): "Partly answered",
+                ("Orders", AREA_DECISIONS): "None found",
                 ("Ledger", "composition"): "None found",
                 ("Ledger", "technology"): "Not reported",
                 ("Ledger", "infrastructure"): "Answered",
@@ -2856,6 +2865,7 @@ class GoldViewCases(PublishedCases):
                 ("Ledger", "cost"): "None found",
                 ("Ledger", AREA_POLICY): "Not reported",
                 ("Ledger", AREA_DRIFT): "Not reported",
+                ("Ledger", AREA_DECISIONS): "None found",
             },
         )
 
@@ -3019,6 +3029,170 @@ class GoldViewCases(PublishedCases):
             self.assertEqual(row["gap"] is None, row["curated_status"] == "Carried")
             if row["held_in"] is not None:
                 self.assertIn(row["held_in"], JOB_VIEWS)
+
+    def test_a_decision_is_tied_to_each_application_it_governs_and_says_how(self) -> None:
+        """The decisions of ServiceNow and of a design with the applications each
+        is tied to by identifiers, the nearest tie alone, the ones tied to none
+        with the reason, and of an application ServiceNow does not hold never
+        that it has none (ADR 0084)."""
+        names = {
+            str(row["enterprise_entity_id"]): str(row["canonical_name"])
+            for row in self.gold(VIEW_ENTITY_CURRENT, ("canonical_name", "enterprise_entity_id"))
+            if row["canonical_name"] is not None
+        }
+        rows = self.gold(
+            decisions_sql.VIEW_APPLICATION_DECISIONS_CURRENT, decisions_views.DECISIONS_COLUMNS
+        )
+        self.assertEqual({(row["basis"], row["batch_id"]) for row in rows}, {("declared", NEWEST)})
+        self.assertEqual(
+            sorted(
+                (
+                    str(row["decision_title"]),
+                    names.get(str(row["application_enterprise_entity_id"])),
+                    str(row["decision_tie"]),
+                    names.get(str(row["governed_enterprise_entity_id"])),
+                    row["governed_name"],
+                    row["untied_reason"],
+                    str(row["source_system"]),
+                )
+                for row in rows
+            ),
+            [
+                (
+                    "Keep one ledger of payments",
+                    "Payments",
+                    decisions_sql.GOVERNS_APPLICATION,
+                    "Payments",
+                    None,
+                    None,
+                    "ServiceNow",
+                ),
+                # One host, two applications: a row for each.
+                *(
+                    (
+                        "Patch the shared host monthly",
+                        application,
+                        decisions_sql.GOVERNS_PART,
+                        "shared-host-01",
+                        None,
+                        None,
+                        "ServiceNow",
+                    )
+                    for application in ("Billing", "Shop")
+                ),
+                (
+                    "Put a gate before payments",
+                    "Payments",
+                    decisions_sql.GOVERNS_PART,
+                    "Payments Gate",
+                    None,
+                    None,
+                    "ArchitectureAsCode",
+                ),
+                (
+                    "Retire the old database",
+                    None,
+                    decisions_sql.UNTIED,
+                    None,
+                    None,
+                    decisions_sql.UNTIED_NOT_FOUND,
+                    "ServiceNow",
+                ),
+                (
+                    "Use one event bus",
+                    "Settlements",
+                    decisions_sql.GOVERNS_RELATED,
+                    "Event Bus",
+                    "Event Bus",
+                    None,
+                    "ServiceNow",
+                ),
+                (
+                    "Write short documents",
+                    None,
+                    decisions_sql.UNTIED,
+                    None,
+                    None,
+                    decisions_sql.UNTIED_NAMES_NOTHING,
+                    "ArchitectureAsCode",
+                ),
+            ],
+        )
+        by_title = {str(row["decision_title"]): row for row in rows}
+        stated = by_title["Keep one ledger of payments"]
+        self.assertEqual(
+            tuple(
+                stated[column]
+                for column in (
+                    "application_key",
+                    "decision_number",
+                    "decision_state",
+                    "decision_version",
+                    "newer_version",
+                    "newer_version_state",
+                    "document_state",
+                    "decision_category",
+                    "owner_email",
+                    "decision_address",
+                    "decision_file",
+                    "targets_not_found",
+                )
+            ),
+            (
+                "APM00771",
+                None,
+                "Approved",
+                "3.0",
+                "4.0",
+                "Draft",
+                "Active",
+                "Architecture Decision",
+                OWNER,
+                "https://cmdb.example.com/decision?id=d-ledger",
+                None,
+                None,
+            ),
+        )
+        self.assertEqual(str(stated["changed_at"])[:19].replace("T", " "), "2026-11-20 09:30:00")
+        lost = by_title["Retire the old database"]
+        self.assertEqual(
+            (
+                lost["decision_state"],
+                int(float(str(lost["targets_not_found"]))),
+                json.loads(str(lost["targets_not_found_list"])),
+            ),
+            ("Rejected", 1, ["cmdb_ci_db_instance gone1"]),
+        )
+        drawn = by_title["Put a gate before payments"]
+        self.assertEqual(
+            (drawn["decision_number"], drawn["decision_state"], drawn["decision_file"]),
+            ("0007", "accepted", "09-decisions/0001-a.md"),
+        )
+
+        coverage = {
+            str(row["application_key"]): tuple(
+                json.loads(str(row[column]))
+                for column in ("answered_by", "not_reported", "not_read")
+            )
+            for row in self.gold(
+                impact_views.VIEW_REVIEW_COVERAGE_CURRENT,
+                impact_views.REVIEW_COVERAGE_COLUMNS,
+                "review_area = :area AND application_key IN (:payments, :orders, :refunds)",
+                area=AREA_DECISIONS,
+                payments="APM00771",
+                orders="APM00772",
+                refunds="APM00775",
+            )
+        }
+        self.assertEqual(
+            coverage,
+            {
+                "APM00771": (["decisions"], [], []),
+                "APM00772": ([], [], []),
+                # A design alone holds it: ServiceNow can say nothing of it.
+                "APM00775": ([], ["a record of the application in ServiceNow"], []),
+            },
+        )
 
     def test_a_finding_is_tied_by_identifiers_or_kept_untied_and_an_absence_is_said(self) -> None:
         """What the policy engine and the drift comparison found, tied to an
@@ -4689,6 +4863,8 @@ VIEWS_WITH_ENTITY_IDS = frozenset(
         # The findings and their resources; the evaluations name no entity (ADR 0079).
         architecture_views.VIEW_ARCHITECTURE_FINDINGS_CURRENT,
         architecture_views.VIEW_ARCHITECTURE_FINDING_RESOURCES_CURRENT,
+        # The decisions and what each governs (ADR 0084).
+        decisions_sql.VIEW_APPLICATION_DECISIONS_CURRENT,
         "v_evidence_site_rotations",
         "v_evidence",
     }

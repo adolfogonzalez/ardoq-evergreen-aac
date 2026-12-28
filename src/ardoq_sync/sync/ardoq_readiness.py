@@ -45,6 +45,7 @@ from ardoq_sync.architecture.ardoq_judgement import (
     unreachable_workspace,
 )
 from ardoq_sync.architecture.cloud_network_catalogue import NETWORK_REFERENCE_KEY_SETTINGS
+from ardoq_sync.architecture_decisions import GOVERNS_REFERENCE_KEY, GOVERNS_REFERENCE_SETTING
 from ardoq_sync.aws_iam_attributes import RESOURCE_LINK_KEY as AWS_IAM_LINK_KEY
 from ardoq_sync.azure_migrate_fields import (
     DEPENDENCY_REFERENCE_KEY,
@@ -98,6 +99,7 @@ REFERENCE_TYPE_SETTINGS: Mapping[str, str] = {
     DESIGN_LINK_KEY: "lucidchart_design_reference_type",
     **NETWORK_REFERENCE_KEY_SETTINGS,
     DEPENDENCY_REFERENCE_KEY: DEPENDENCY_REFERENCE_SETTING,
+    GOVERNS_REFERENCE_KEY: GOVERNS_REFERENCE_SETTING,
 }
 
 

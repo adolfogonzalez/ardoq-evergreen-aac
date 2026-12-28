@@ -161,15 +161,19 @@ def _links(token: str) -> str:
         "parent_source_record_id AS from_record_id, source_system AS to_system, "
         f"source_record_id AS to_record_id, '{CONTAINS}' AS relationship_type, "
         f"_ingest_batch_id {present} AND parent_source_record_id IS NOT NULL",
-        # get() is null, not an error, past an array's end; a reference may lack a type.
-        f"SELECT source_system, {ends}, get(reference, 0), "  # noqa: S608
-        f"coalesce(get(reference, 1), '{REFERENCE}'), _ingest_batch_id FROM (SELECT "
-        f"source_system, source_record_id, _ingest_batch_id, explode({references}) "
-        f"AS reference {present})",
     ]
     if token == SERVICENOW_TOKEN:
+        # Its typed list states each of its links, those Ardoq gets as a
+        # reference of their own type among them (ADR 0084).
         selects.append(typed(CMDB_RELATIONSHIPS_PATH))
     else:
+        # get() is null, not an error, past an array's end; a reference may lack a type.
+        selects.append(
+            f"SELECT source_system, {ends}, get(reference, 0), "  # noqa: S608
+            f"coalesce(get(reference, 1), '{REFERENCE}'), _ingest_batch_id FROM (SELECT "
+            f"source_system, source_record_id, _ingest_batch_id, explode({references}) "
+            f"AS reference {present})"
+        )
         untyped = ""
         if token == COLLIBRA_TOKEN:
             # A record with the typed list states each connection once, there; one

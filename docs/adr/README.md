@@ -89,6 +89,7 @@ decision supersedes an earlier one rather than editing it.
 | [0081](0081-say-what-is-proven-and-on-which-record.md) | Say what is proven of each source and feature, and on which record | Accepted |
 | [0082](0082-read-the-libraries-of-a-repository-from-the-report-github-makes.md) | Read the libraries of a repository from the report GitHub makes, and follow its one redirect | Accepted; note 2026-12-27 (0083) |
 | [0083](0083-store-the-rows-of-the-heavy-gold-views-once-a-run.md) | Store the rows of the heavy Gold views once a run, and state only what a source states | Accepted |
+| [0084](0084-show-the-decisions-that-govern-an-application.md) | Show the decisions that govern an application, and never what they say | Accepted |
 
 New records copy the structure of 0001 and take the next number. A correction
 that does not change a decision is added as a dated note at the end of the

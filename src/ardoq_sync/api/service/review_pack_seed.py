@@ -29,6 +29,7 @@ _AREAS: Mapping[str, str] = {
     "cost": "Not read",
     "policy findings": "Answered",
     "drift findings": "Not read",
+    "decisions": "Partly answered",
 }
 
 
@@ -171,6 +172,52 @@ def _architecture_findings() -> Dict[str, List[Dict[str, Any]]]:
     }
 
 
+def _decisions() -> Dict[str, List[Dict[str, Any]]]:
+    """A decision file of the design that governs the application, and one that
+    names nothing (ADR 0084)."""
+    row: Dict[str, Any] = {
+        "application_enterprise_entity_id": SEEDED_APPLICATION,
+        "application_key": SEEDED_KEY,
+        "decision_tie": "Governs the application",
+        "governed_enterprise_entity_id": SEEDED_APPLICATION,
+        "governed_class": "Business Application",
+        "governed_name": None,
+        "untied_reason": None,
+        "decision_enterprise_entity_id": "ENT-decision-0001",
+        "decision_number": "0001",
+        "decision_title": "Keep customer data in one region",
+        "decision_state": "Accepted",
+        "decision_version": None,
+        "newer_version": None,
+        "newer_version_state": None,
+        "document_state": None,
+        "decision_category": None,
+        "owner_email": None,
+        "decision_address": None,
+        "decision_file": "09-decisions/adr-0001.md",
+        "changed_at": None,
+        "targets_not_found": None,
+        "targets_not_found_list": None,
+        "basis": "declared",
+        "source_system": "ArchitectureAsCode",
+        "batch_id": _BATCH,
+    }
+    untied: Dict[str, Any] = {
+        **row,
+        "application_enterprise_entity_id": None,
+        "application_key": None,
+        "decision_tie": "Tied to no application",
+        "governed_enterprise_entity_id": None,
+        "governed_class": None,
+        "untied_reason": "The decision names nothing it governs",
+        "decision_enterprise_entity_id": "ENT-decision-0002",
+        "decision_number": "0002",
+        "decision_title": "Record decisions beside the design",
+        "decision_file": "09-decisions/adr-0002.md",
+    }
+    return {"decisions": [row], "untied_decisions": [untied]}
+
+
 def _findings() -> Dict[str, List[Dict[str, Any]]]:
     """The rows of the sections found by IDs: a finding on a design element,
     a risk tied to it, a threat of the threat model of the element, and the
@@ -242,6 +289,7 @@ def seeded_sections() -> Dict[str, List[Dict[str, Any]]]:
     return {
         **_findings(),
         **_architecture_findings(),
+        **_decisions(),
         "review_coverage": _coverage(),
         "application": [
             {

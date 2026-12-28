@@ -163,6 +163,7 @@ class Config(metaclass=_SettingsFacade):
     CLOUD_NETWORK_REFERENCE_TYPE_ROUTES_THROUGH: ReferenceType
     CLOUD_NETWORK_REFERENCE_TYPE_GOVERNED_BY: ReferenceType
     VMWARE_DEPENDENCY_REFERENCE_TYPE: Optional[ReferenceType]
+    SERVICENOW_DECISION_REFERENCE_TYPE: Optional[ReferenceType]
 
     DBFS_BASE_PATH: str
     STATE_FILE: str

@@ -344,6 +344,10 @@ locals {
     # with no ID, no name and no text of the configuration of a running
     # resource (ADR 0079).
     "vw_architecture_findings_current", "vw_architecture_evaluations_current",
+    # Each architecture decision with the application it is tied to by
+    # identifiers: where it stands and where to open it, never what it says
+    # (ADR 0084).
+    "vw_application_decisions_current",
   ], local.canonical_rotation_views)
   canonical_exposure_views = [
     "vw_fact_entity_exposures_current", "vw_vr_exposure_current",
@@ -1126,6 +1130,7 @@ resource "databricks_grant" "api_review_pack_views" {
     "vw_architecture_evaluations_current",
     "vw_architecture_findings_current",
     "vw_architecture_finding_resources_current",
+    "vw_application_decisions_current",
     "vw_security_findings_current",
     ], var.api_expose_mcp ? [] : [
     "vw_canonical_entity_current",

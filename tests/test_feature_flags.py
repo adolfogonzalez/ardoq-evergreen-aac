@@ -74,6 +74,7 @@ FLAG_KEYS = frozenset(
         "feature.network_exposure.enabled",
         "feature.openshift_cluster_manager.enabled",
         "feature.servicenow_ai_control_tower.enabled",
+        "feature.servicenow_architecture_decisions.enabled",
         "feature.servicenow_business_architecture.enabled",
         "feature.servicenow_flow_relationships.enabled",
         "feature.servicenow_ham.enabled",

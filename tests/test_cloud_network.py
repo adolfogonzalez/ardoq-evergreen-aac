@@ -1011,7 +1011,7 @@ class ReferenceTypeTest(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertEqual(is_owned(said, source), owns)
                 self.assertEqual(said == "Peers With", not owns)
-                self.assertEqual(bool(owned_types(EngineSettings(), source)), owns)
+                self.assertEqual("Peers With" in owned_types(EngineSettings(), source), owns)
 
     def test_what_a_tree_states_is_every_reference_pushed_for_it(self) -> None:
         settings = EngineSettings(ardoq_reference_type_conforms_to="ConformsTo")
