@@ -589,6 +589,28 @@ class TestAroFields(unittest.TestCase):
             )
             self.assertEqual(found["aro_worker_count"], 5)
 
+    def test_a_cluster_as_resource_graph_answered_one(self) -> None:
+        # Read on 2026-12-27: the profiles are the machine sets, and neither the
+        # status nor three of the settings is there. The cluster's own record
+        # gave a set scaled to no machines without a count.
+        properties = aro_properties()
+        properties.pop("workerProfilesStatus", None)
+        properties["clusterProfile"].pop("fipsValidatedModules", None)
+        properties["networkProfile"].pop("outboundType", None)
+        properties["masterProfile"].pop("encryptionAtHost", None)
+        properties["workerProfiles"] = [
+            {"name": "shop-worker-eastus1", "vmSize": "Standard_D4s_v5", "count": 1},
+            {"name": "shop-worker-eastus2", "vmSize": "Standard_D4s_v5"},
+        ]
+        found = aro_fields(properties)
+        self.assertEqual(
+            found["aro_worker_profiles"],
+            "shop-worker-eastus1: 1 Standard_D4s_v5, shop-worker-eastus2: 0 Standard_D4s_v5",
+        )
+        self.assertEqual(found["aro_worker_count"], 1)
+        for name in ("aro_fips", "aro_outbound_type", "aro_encryption_at_host"):
+            self.assertEqual(found[name], NOT_REPORTED, name)
+
     def test_the_profiles_kept_beyond_the_bound_are_the_first_by_name(self) -> None:
         total = MAX_PROFILES + 20
         rows = [{"name": f"w{number:03}", "count": 1} for number in range(total)]

@@ -984,6 +984,27 @@ class TestOperators(PlatformCase):
         self.assertEqual((upgraded.id, upgraded.name), (node.id, node.name))
         self.assertEqual(fields(upgraded)["operator_version"], "2.1.0")
 
+    def test_the_lifecycle_manager_s_own_server_is_no_installed_operator(self) -> None:
+        # Every cluster holds it, with no subscription and no real version, in
+        # a table of the columns OpenShift 4.20 answered on 2026-12-27.
+        columns = ("Name", "Display", "Version", "Replaces", "Phase")
+        olm = "openshift-operator-lifecycle-manager"
+        own = ("Package Server", "0.0.1-snapshot", "", "Succeeded")
+        self.fake.serve(
+            openshift.CLUSTER_SERVICE_VERSIONS,
+            table(
+                columns,
+                row("packageserver", olm, *own),
+                row("packageserver", "tools", *own),
+                row("manual.v2.0.0", olm, "By Hand", "2.0.0", "", "Succeeded"),
+            ),
+        )
+        self.assertEqual(
+            sorted(self.operators()),
+            [f"{ROOT}-operator-{olm}/manual", f"{ROOT}-operator-tools/packageserver"],
+        )
+        self.assertEqual(fields(self.read()[ROOT])["installed_operators"], "2")
+
     def test_a_version_s_name_loses_only_the_version_it_ends_in(self) -> None:
         for name, version, known_as in (
             ("etcdoperator.v0.9.4", "0.9.4", "etcdoperator"),

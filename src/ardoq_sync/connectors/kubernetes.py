@@ -156,6 +156,10 @@ INGRESS_TYPE = "KubernetesIngress"
 # What Kubernetes runs for itself in every cluster, not what a team deployed.
 SYSTEM_NAMESPACES = frozenset({"kube-system", "kube-public", "kube-node-lease"})
 API_SERVER_SERVICE = ("default", "kubernetes")
+# The alias OpenShift keeps beside it in every cluster: a name of its own that
+# leads to the same service.
+API_SERVER_ALIAS = ("default", "openshift")
+API_SERVER_HOST = "kubernetes.default.svc.cluster.local"
 
 DISTRIBUTION_KUBERNETES = "Kubernetes"
 # A managed service or a distribution marks the version it reports.
@@ -419,6 +423,16 @@ class _Inherited:
 
     tag: DogTag
     owner: str
+
+
+def _is_the_api_server(key: Tuple[str, str], row: Row) -> bool:
+    """Whether a resource is the service of the cluster's own API server or
+    OpenShift's alias of it. Another service of the alias's name is a team's."""
+    if key == API_SERVER_SERVICE:
+        return True
+    spec: object = row.get("spec")
+    host: object = spec.get("externalName") if is_json_object(spec) else None
+    return key == API_SERVER_ALIAS and host == API_SERVER_HOST
 
 
 class KubernetesConnector(PlacementReads):
@@ -718,7 +732,7 @@ class KubernetesConnector(PlacementReads):
             held: Dict[Tuple[str, str], Row] = {}
             for row in self._list(cluster, kind.path, what):
                 key = self._named(row, f"{kind.word}s", cluster)
-                if key[0] in namespaces and key != API_SERVER_SERVICE:
+                if key[0] in namespaces and not _is_the_api_server(key, row):
                     held.setdefault(key, row)
             found[kind.slug] = dict(sorted(held.items()))
         return found

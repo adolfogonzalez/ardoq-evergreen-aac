@@ -11,17 +11,21 @@ The reading is the Kubernetes source's, behind
 ``feature.openshift_cluster_manager.enabled``. It signs in as a Red Hat service
 account: its client ID and client secret are exchanged at Red Hat's single
 sign-on for an access token (the client credentials grant, as Red Hat's own
-SDK sends it), and the token is sent on read-only ``GET`` requests to the
-clusters management API. Both hosts are fixed here and are no setting. Neither
+SDK sends it), and the token is sent on ``GET`` requests to Red Hat's API host
+alone. Both hosts are fixed here and are no setting. Neither
 the secret nor the token is logged, kept on the session or shown by ``repr``.
 
-Three requests are made, and for each cluster two more:
+These requests are made:
 
 - ``POST`` the token endpoint, and again wherever a request is answered 401,
   because a token lasts minutes and a long reading can outlast it more than
   once; the exchanges of one reading are bounded;
 - ``GET /api/clusters_mgmt/v1/clusters``, asked for the service's clusters
   alone (``search``), to its last page;
+- ``GET /api/accounts_mgmt/v1/current_account``, once and only where the first
+  page of that listing answers 422: Red Hat holds no record of an account that
+  was never used, and makes one when the account asks for it. The listing is
+  then asked for again;
 - for each cluster whose product is ``rosa``,
   ``GET .../clusters/{id}/node_pools`` where its control plane is hosted and
   ``.../machine_pools`` where it is not, and ``GET .../clusters/{id}/ingresses``.
@@ -73,6 +77,9 @@ from ardoq_sync.utils.text import entries_within
 TOKEN_URL = "https://sso.redhat.com/auth/realms/redhat-external/protocol/openid-connect/token"  # noqa: S105 - an address, not a credential
 API_BASE = "https://api.openshift.com"
 CLUSTERS_PATH = "/api/clusters_mgmt/v1/clusters"
+# What Red Hat holds of the account that asks. Its first request makes that
+# record; until there is one, the cluster listing answers UNKNOWN_ACCOUNT.
+ACCOUNT_PATH = "/api/accounts_mgmt/v1/current_account"
 TOKEN_SCOPE = "openid"  # noqa: S105 - an OpenID scope, not a credential
 CLIENT_ID_SETTING = "RED_HAT_CLUSTER_MANAGER_CLIENT_ID"
 CLIENT_SECRET_SETTING = "RED_HAT_CLUSTER_MANAGER_CLIENT_SECRET"  # noqa: S105 - a setting's name
@@ -89,6 +96,7 @@ MAX_UPGRADES = 20
 # The answers by which the token endpoint and the API refuse a service account.
 TOKEN_REFUSED = frozenset({400, 401, 403})
 REFUSED = frozenset({401, 403})
+UNKNOWN_ACCOUNT = 422
 # For a cluster's own listings a lapsed token that a renewal did not mend is
 # one more answer that leaves that cluster's fields unsaid.
 NOT_SERVED = frozenset({401, 403, 404})
@@ -610,6 +618,11 @@ class ClusterManager:
             # change between its pages.
             params["search"] = search
             params["order"] = ROSA_ORDER
+        return self._send(bearer, path, params, what)
+
+    def _send(
+        self, bearer: _Bearer, path: str, params: Dict[str, Any], what: str
+    ) -> requests.Response:
         try:
             response: requests.Response = self._session.get(
                 f"{self._api}{path}",
@@ -638,6 +651,11 @@ class ClusterManager:
         bearer.token = token
         return self._get(bearer, path, page, what, search)
 
+    def _account_status(self, bearer: _Bearer) -> int:
+        """What asking for the service account's own record answered. An
+        account that was never used has none, and asking once makes it."""
+        return self._send(bearer, ACCOUNT_PATH, {}, "account request").status_code
+
     def _listing(
         self,
         bearer: _Bearer,
@@ -653,6 +671,13 @@ class ClusterManager:
         seen = 0
         for page in range(1, max_pages + 1):
             response = self._page(bearer, path, page, what, search)
+            asked = ""
+            first = path == CLUSTERS_PATH and page == 1
+            if first and response.status_code == UNKNOWN_ACCOUNT:
+                account = self._account_status(bearer)
+                asked = f" The account request answered status {account}."
+                if account == 200:
+                    response = self._page(bearer, path, page, what, search)
             if response.status_code in unread:
                 self._log.warning(
                     "Cluster manager %s answered status %s; what it holds is not reported.",
@@ -661,7 +686,9 @@ class ClusterManager:
                 )
                 return None
             if response.status_code != 200:
-                raise APIError(f"Cluster manager {what} failed: status {response.status_code}.")
+                raise APIError(
+                    f"Cluster manager {what} failed: status {response.status_code}.{asked}"
+                )
             try:
                 payload: object = response.json()
             except ValueError as e:

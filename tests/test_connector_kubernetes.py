@@ -157,6 +157,17 @@ def service(
     }
 
 
+def alias(
+    name: str, in_namespace: str = "default", host: str = "kubernetes.default.svc.cluster.local"
+) -> Dict[str, Any]:
+    """A service that is another name of a host, as OpenShift 4.20 keeps one
+    of its API server in every cluster."""
+    return {
+        "metadata": meta(name, in_namespace),
+        "spec": {"type": "ExternalName", "externalName": host, "sessionAffinity": "None"},
+    }
+
+
 def ingress(name: str, *services: str, in_namespace: str = "shop") -> Dict[str, Any]:
     paths = [{"path": "/", "backend": {"service": {"name": target}}} for target in services[1:]]
     return {
@@ -769,6 +780,7 @@ class TestTree(unittest.TestCase):
                 service("front", {"app": "web", "tier": "front"}),
                 service("external"),
                 service("kubernetes", in_namespace="default"),
+                alias("openshift"),
             ),
         )
         nodes = self.read()
@@ -785,6 +797,19 @@ class TestTree(unittest.TestCase):
         )
         self.assertEqual(nodes[f"{ROOT}-service-shop/external"].connections, [])
         self.assertNotIn(f"{ROOT}-service-default/kubernetes", nodes)
+        self.assertNotIn(f"{ROOT}-service-default/openshift", nodes)
+
+    def test_only_openshift_s_own_alias_of_the_api_server_is_left_out(self) -> None:
+        for team in (
+            service("openshift", in_namespace="default"),
+            alias("openshift", host="openshift.example.com"),
+            alias("other"),
+        ):
+            self.fake.serve(SERVICES, items(team))
+            name = team["metadata"]["name"]
+            self.assertIn(f"{ROOT}-service-default/{name}", self.read())
+        self.fake.serve(SERVICES, items(alias("openshift", "shop")))
+        self.assertIn(f"{ROOT}-service-shop/openshift", self.read())
 
     def test_a_load_balancer_service_says_whether_its_address_is_public(self) -> None:
         public, private, documented = "20.30.40.5", "10.0.0.7", "192.0.2.1"

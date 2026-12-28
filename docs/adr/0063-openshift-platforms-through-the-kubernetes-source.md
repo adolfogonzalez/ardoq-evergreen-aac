@@ -758,3 +758,28 @@ Not verified:
   its component's name is masked, and so is the name inside the names of
   what it holds. The list is pinned to the constants the code writes, so a
   new word for no value must join it.
+- **2026-12-27.** An Azure Red Hat OpenShift 4.20 cluster and Red Hat's
+  cluster manager were read live, so "Nothing here has met a live cluster"
+  and "Anything against a live cluster" no longer hold; `docs/testing.md`
+  says for each item what was seen. The table with `includeObject=None` is
+  what keeps a route's key out: the same table with its metadata, or with
+  nothing asked, held it. The copies carry `olm.copiedFrom`. Four things
+  changed. The lifecycle manager's own package server, a cluster service
+  version on every cluster, is no installed operator. The service `openshift`
+  in the namespace `default`, where it is an alias of the API server, is left
+  out as `kubernetes` beside it is; with the flag off too, as it is a service
+  like any other. Both are marked at the next run and deleted from Ardoq
+  once they have been missing for seven days, as is every resource a source
+  stops returning, the platform namespaces of the Consequences among them:
+  "at the first run" there is when they are marked. A service account Red Hat
+  never saw is refused every listing with 422 until it has asked for its own
+  record; on that answer the reader asks for it once and lists again, one
+  request more to the same host. It is a `GET`, and Red Hat makes its record
+  of the account when it answers. These corrections ran against the stand-ins
+  only: by then Red Hat knew the account, and the cluster was read before
+  them. And Resource Graph returned neither the
+  outbound type, the FIPS setting nor encryption at host of the cluster, so
+  those three say `Not reported`; asking Azure for each cluster's own record
+  would fill them with a request for each cluster, and is not done. No listed
+  cluster of the service on AWS, and none with a hosted control plane, was
+  read.

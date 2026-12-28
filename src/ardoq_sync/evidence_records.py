@@ -667,10 +667,15 @@ FEATURE_EVIDENCE: Tuple[Evidence, ...] = (
     Evidence(
         "OpenShift platforms",
         ("test_kubernetes_openshift.py", "test_openshift_cluster_manager.py"),
-        "Any OpenShift cluster and any answer of Red Hat's cluster manager",
+        "A cluster Red Hat's cluster manager lists, one with a hosted control plane, and one "
+        "outside Azure",
         FEATURE_FIELDS,
         warehouse=(
             Record("2026-12-22", "so with the views of the OpenShift platforms and of Azure"),
+        ),
+        live=(
+            Record("2026-12-27", "An Azure Red Hat OpenShift 4.20 cluster made for this read"),
+            Record("2026-12-27", "a service account of an organisation with no cluster"),
         ),
         flags=(
             flags.FF_FEATURE_KUBERNETES_OPENSHIFT,

@@ -6,8 +6,8 @@ Kubernetes connector reads them with the token it already holds. A cluster is
 OpenShift when its API group listing names ``config.openshift.io``; no other
 cluster is asked anything more.
 
-Every shape here is the one Red Hat's API reference documents; none was read
-from a live cluster. What is read:
+Every shape here is the one Red Hat's API reference documents, and the one an
+Azure Red Hat OpenShift 4.20 cluster answered with. What is read:
 
 - the cluster's version, channel, available updates and the newest of its
   update history (``ClusterVersion``);
@@ -106,6 +106,9 @@ REGISTRY_OPERATOR = "image-registry"
 # namespace its operator watches and labels each copy with where it came from.
 COPIED_LABEL = "olm.copiedFrom"
 ORIGINALS_ONLY = "!" + COPIED_LABEL
+# The server the lifecycle manager lists packages with is a cluster service
+# version of its own on every cluster: a part of OpenShift, installed by nobody.
+OLM_ITSELF = ("openshift-operator-lifecycle-manager", "packageserver")
 
 # A project's own annotations on the namespace it is.
 DISPLAY_NAME_ANNOTATION = "openshift.io/display-name"
@@ -643,10 +646,10 @@ def operator_rows(
 ) -> Tuple[List[Row], int]:
     """Each installed operator: every subscription with the cluster service
     version it installed, then every cluster service version no subscription
-    names. In namespace and name order, and bounded; with how many there are
-    before the bound. An operator of a namespace of ``excluded`` is left out.
-    With the subscriptions not read (None) the operators are those of the
-    versions alone."""
+    names, but the lifecycle manager's own. In namespace and name order, and
+    bounded; with how many there are before the bound. An operator of a
+    namespace of ``excluded`` is left out. With the subscriptions not read
+    (None) the operators are those of the versions alone."""
     installed = _installed_versions(versions)
     unknown = _all(("operator_display_name", "operator_version", "operator_phase"), NOT_REPORTED)
     named: set[Tuple[str, str]] = set()
@@ -693,7 +696,7 @@ def operator_rows(
         else {}
     )
     for (namespace, name), version in (installed or {}).items():
-        if (namespace, name) in named or namespace in excluded:
+        if (namespace, name) in named or namespace in excluded or (namespace, name) == OLM_ITSELF:
             continue
         known_as = _unversioned(name, version.get("operator_version", ""))
         operators.setdefault(

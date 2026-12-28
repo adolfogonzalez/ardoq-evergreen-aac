@@ -4,8 +4,8 @@ The cluster is a ``Microsoft.RedHatOpenShift/openShiftClusters`` resource, or,
 with hosted control planes, a ``Microsoft.RedHatOpenShift/hcpOpenShiftClusters``
 one. Azure Resource Graph lists both with the rest of a subscription, so the
 Azure source reads them as it reads an AKS cluster and needs no further
-permission. The property names are those of Microsoft's resource reference;
-none was read from a live cluster.
+permission. The property names are those of Microsoft's resource reference; a
+classic cluster was read live, a hosted one never.
 
 Only the named properties are taken. The cluster profile's pull secret and the
 service principal profile's client secret are never read, kept or logged,
@@ -15,8 +15,11 @@ or the key that encrypts its etcd.
 A classic cluster's workers are read from ``workerProfilesStatus``, which
 Microsoft's reference (API version 2023-11-22) marks read-only and gives one
 entry for each machine set, where it holds a profile, and otherwise from
-``workerProfiles``, the profiles the cluster was created with. Beyond the
-bound, the profiles and pools kept are the first by name.
+``workerProfiles``, the profiles the cluster was created with. Resource Graph
+gave no status, and one profile for each machine set under ``workerProfiles``.
+It gave no outbound type, FIPS setting or encryption at host either, which the
+cluster's own record holds: those say ``Not reported``. Beyond the bound, the
+profiles and pools kept are the first by name.
 
 A cluster with hosted control planes says the same things under the same
 fields where the meaning is the same. It has no master machines of its own, so

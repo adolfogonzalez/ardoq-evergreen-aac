@@ -88,6 +88,12 @@ TRUST_BUNDLE = "trust-bundle-stand-in"
 ROLE_NAME = "Installer-Role-stand-in"
 ACCOUNT = "000000000000"
 CLUSTERS = f"{ocm.API_BASE}{ocm.CLUSTERS_PATH}"
+ACCOUNT_URL = f"{ocm.API_BASE}{ocm.ACCOUNT_PATH}"
+UNKNOWN = {
+    "kind": "Error",
+    "code": "CLUSTERS-MGMT-422",
+    "reason": "The specified username does not exist",
+}
 # The cluster ID the in-cluster stand-in reports (its ClusterVersion's).
 CLUSTER_ID = "5c4b2f0e-1d3a-4b6c-8e7f-9a0b1c2d3e4f"
 HOSTED_ALONE = f"{MANAGED_ID_PREFIX}2a3b4c5d6e7f8g9h0i1j"
@@ -221,11 +227,15 @@ class RedHat:
     by the page asked for, and records every call. It answers nothing else: an
     address or a page it was not given, a cluster listing asked for without
     the service's filter, or another listing asked for with one, fails the
-    test that asked."""
+    test that asked. A service account that is not ``known`` is told, as Red
+    Hat told one on 2026-12-27, that its username does not exist, until it has
+    asked for its own account."""
 
     def __init__(self, *clusters: Dict[str, Any]) -> None:
         self.pages: Dict[str, List[Any]] = {}
         self.first: Dict[str, List[Any]] = {}
+        self.known = True
+        self.account: Any = {"kind": "Account", "id": "a", "service_account": True}
         self.token: Any = {"access_token": ACCESS_TOKEN, "expires_in": 900, "token_type": "Bearer"}
         self.posts: List[Tuple[str, Dict[str, Any]]] = []
         self.gets: List[Tuple[str, Dict[str, Any]]] = []
@@ -275,6 +285,14 @@ class RedHat:
     def _get(self, url: str, **kwargs: Any) -> FakeResponse:
         self.gets.append((url, kwargs))
         params: Dict[str, Any] = kwargs["params"]
+        if url == ACCOUNT_URL:
+            if params:
+                raise AssertionError(f"the account was asked for with {params!r}")
+            answer = self._answer(self.account)
+            self.known = self.known or answer.status_code == 200
+            return answer
+        if not self.known:
+            return FakeResponse(422, UNKNOWN)
         if params.get("search") != (ocm.ROSA_SEARCH if url == CLUSTERS else None):
             raise AssertionError(f"{url} was asked for with the search {params.get('search')!r}")
         if params.get("order") != (ocm.ROSA_ORDER if url == CLUSTERS else None):
@@ -299,14 +317,15 @@ class RedHat:
         assert found is not None
         return found
 
-    def unread(self, case: unittest.TestCase) -> None:
-        """The reading is not made, and says so in one warning."""
+    def unread(self, case: unittest.TestCase) -> str:
+        """The reading is not made, and says so in the one warning returned."""
         with case.assertLogs("ardoq_sync", level="WARNING") as logged:
             case.assertIsNone(self.manager().read())
         case.assertEqual(len(logged.output), 1, logged.output)
         text = "\n".join(logged.output)
         for secret in (CLIENT_SECRET, ACCESS_TOKEN, CLIENT_ID):
             case.assertNotIn(secret, text)
+        return text
 
 
 class TestStandIn(unittest.TestCase):
@@ -525,6 +544,48 @@ class TestListing(unittest.TestCase):
         fake.serve(CLUSTERS, FakeResponse(401, {}))
         fake.unread(self)
         self.assertEqual((len(fake.posts), len(fake.gets)), (2, 2))
+
+    def test_an_account_red_hat_does_not_know_yet_asks_for_itself_once(self) -> None:
+        fake = RedHat(cluster())
+        fake.known = False
+        self.assertEqual(len(fake.read()), 1)
+        self.assertEqual(fake.urls()[:3], [CLUSTERS, ACCOUNT_URL, CLUSTERS])
+        _, sent = fake.gets[1]
+        self.assertEqual(sent["params"], {})
+        self.assertEqual(sent["headers"]["Authorization"], f"Bearer {ACCESS_TOKEN}")
+        self.assertIs(sent["allow_redirects"], False)
+
+    def test_an_account_red_hat_knows_does_not_ask_for_itself(self) -> None:
+        fake = RedHat(cluster())
+        fake.read()
+        self.assertNotIn(ACCOUNT_URL, fake.urls())
+
+    def test_an_account_red_hat_never_comes_to_know_leaves_the_reading_unmade(self) -> None:
+        fake = RedHat()
+        fake.serve(CLUSTERS, FakeResponse(422, UNKNOWN))
+        self.assertIn("status 422. The account request answered status 200.", fake.unread(self))
+        self.assertEqual(fake.urls(), [CLUSTERS, ACCOUNT_URL, CLUSTERS])
+        for held, said in (
+            (FakeResponse(403, {}), "status 422. The account request answered status 403."),
+            (FakeResponse(500, {}), "status 422. The account request answered status 500."),
+            (requests.Timeout("slow"), "account request failed"),
+        ):
+            fake = RedHat()
+            fake.known = False
+            fake.account = held
+            self.assertIn(said, fake.unread(self))
+            self.assertEqual(fake.urls(), [CLUSTERS, ACCOUNT_URL])
+
+    def test_only_the_first_request_for_clusters_makes_the_account_known(self) -> None:
+        fake = RedHat()
+        with patch.object(ocm, "PAGE_SIZE", 1):
+            fake.serve(CLUSTERS, page(cluster("a1"), total=2), FakeResponse(422, UNKNOWN))
+            fake.unread(self)
+        self.assertEqual(fake.urls(), [CLUSTERS, CLUSTERS])
+        fake = RedHat(cluster("a1"))
+        fake.children("a1", "node_pools", FakeResponse(422, UNKNOWN))
+        fake.unread(self)
+        self.assertNotIn(ACCOUNT_URL, fake.urls())
 
     def test_a_listing_longer_than_its_bound_leaves_the_reading_unmade(self) -> None:
         fake = RedHat()
