@@ -77,15 +77,22 @@ def policy_evidence(connector: SourceConnector, run_id: Optional[str]) -> Option
 
 
 def data_quality_evidence(
-    run_id: Optional[str], qualities: Mapping[str, SourceQuality], unresolved_links: int
+    run_id: Optional[str],
+    qualities: Mapping[str, SourceQuality],
+    unresolved_links: int,
+    merged_record: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """How complete each pushed source's nodes were, and the cross-workspace link
-    declarations the run could not resolve."""
-    return {
+    """How complete each pushed source's nodes were, the cross-workspace link
+    declarations the run could not resolve and, while records are merged
+    (ADR 0086), how many stand behind another source's component."""
+    content: Dict[str, Any] = {
         "runId": run_id,
         "sources": [qualities[source].to_dict() for source in sorted(qualities)],
         "unresolvedLinks": unresolved_links,
     }
+    if merged_record is not None:
+        content["mergedRecord"] = dict(merged_record)
+    return content
 
 
 def run_results(

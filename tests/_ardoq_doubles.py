@@ -18,6 +18,7 @@ from ardoq_sync.models import ResourceNode
 from ardoq_sync.sync.calm_identity import Rename
 from ardoq_sync.sync.client import ArdoqTarget
 from ardoq_sync.sync.cut_name_rename import RenameJournal
+from ardoq_sync.sync.link_authorship import StoodFor
 
 
 class OneEnvironment:
@@ -30,7 +31,11 @@ class OneEnvironment:
         def push_model_tree(self, nodes: List[ResourceNode], workspace_id: str) -> None: ...
 
         def delete_owned_components(
-            self, workspace_id: str, names: Sequence[str], sources: Sequence[str]
+            self,
+            workspace_id: str,
+            names: Sequence[str],
+            sources: Sequence[str],
+            stood_for: Optional[Mapping[str, StoodFor]] = None,
         ) -> Dict[str, List[str]]: ...
 
         def rename_calm_components(
@@ -55,6 +60,7 @@ class OneEnvironment:
             keep_names: Collection[str],
             sources: Sequence[str],
             dependants: Sequence[str] = (),
+            stood_for: Optional[Mapping[str, StoodFor]] = None,
         ) -> None: ...
 
     def __init__(self, calls: Optional[MagicMock] = None) -> None:

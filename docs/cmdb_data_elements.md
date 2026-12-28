@@ -13,7 +13,7 @@ fails when this page is not what the map gives. To change where an element
 lives, edit the map, then run
 `python -m ardoq_sync.cmdb_first.page docs/cmdb_data_elements.md`.
 
-The map describes 84 data elements: 41 at home in the CMDB, 27 that only a connector reads, and 16 the sync works out from what it read.
+The map describes 85 data elements: 41 at home in the CMDB, 27 that only a connector reads, and 17 the sync works out from what it read.
 
 ## How to read the table
 
@@ -113,6 +113,7 @@ The map describes 84 data elements: 41 at home in the CMDB, 27 that only a conne
 | Messaging service internals | Connector only | - | - | AWS, Azure, GCP, OCI |
 | Architecture decision | CMDB | `sn_apm_architectural_artifact.state`, `sn_apm_architectural_artifact.architectural_category`, `sn_apm_architectural_artifact.approved_version`, `sn_apm_architectural_version.version`, `sn_apm_architectural_version.state` | - | - |
 | Messaging flows | Worked out by the sync | - | - | - |
+| Merged record | Worked out by the sync | - | - | - |
 
 ## What each element is
 
@@ -200,6 +201,7 @@ The map describes 84 data elements: 41 at home in the CMDB, 27 that only a conne
 - **Messaging service internals:** What a cloud's control plane says of a messaging or streaming resource: what it is and of which service, its tier, capacity, partitions and retention, its zone redundancy, network access, Kafka surface, version, encryption and sign-in modes, the names and rights of its access rules, its geo-recovery pairing, its schema type, how a consumer is delivered to and whether a dead-letter target is set, and whether it was read. Metadata only: never a message, a key, a connection string or a schema's definition (ADR 0062).
 - **Architecture decision:** A decision of ServiceNow Enterprise Architecture: the version that stands, a newer one beside it, and the address that opens it (ADR 0084).
 - **Messaging flows:** What the sync works out from one cloud's tree of messaging resources: what holds each, what it takes from, where it sends and where failed messages go, by name; how many consumers the control plane names for a channel; and what needs attention first (ADR 0062).
+- **Merged record:** Which sources a component stands for, when the records several of them hold of one thing share it, and which of them supplied each value of the merged record (ADR 0086).
 
 ## What the sync does with the map
 

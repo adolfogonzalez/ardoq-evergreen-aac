@@ -6,6 +6,7 @@ from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Set
 
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.sync.mapper import ArdoqModelMapper
+from ardoq_sync.sync.tree_references import is_merged
 from ardoq_sync.sync.unread_kinds import (
     folded_kinds,
     kind_among,
@@ -86,7 +87,9 @@ class LinkSet:
     source could not list this run, and has it say so (``keep_unread``).
     ``kept_records`` is how many records the run keeps though their source did
     not give them, whose links cannot be told: while there is one, no reference
-    is stale, and none is unresolved for it."""
+    is stale, and none is unresolved for it. A set that is ``by_description``
+    speaks for the references with its own description alone: any other of the
+    type is neither stale nor made again."""
 
     links: List[CrossWorkspaceLink]
     reference_type: int
@@ -100,6 +103,13 @@ class LinkSet:
     case_folded_owners: Collection[str] = ()
     unread: Optional[UnreadKinds] = None
     kept_records: int = 0
+    by_description: bool = False
+
+    def speaks_for(self, description: object) -> bool:
+        """Whether a reference with ``description`` is one this set may remove."""
+        if self.by_description:
+            return description == self.description
+        return not is_merged(description)
 
 
 # A target workspace and the link sets that reach it.

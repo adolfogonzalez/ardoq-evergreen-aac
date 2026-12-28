@@ -11,6 +11,7 @@ from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.contract import UntoldTypes
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.sync.aligner import ModelAligner
+from ardoq_sync.sync.link_authorship import StoodFor
 from ardoq_sync.sync.manager_handoff import SyncRunState
 from ardoq_sync.sync.run_switches import orphan_deletion_on
 from ardoq_sync.utils.json_types import is_json_object
@@ -64,7 +65,8 @@ class TreePush:
     (``cut_name_rename``), and ``names_as_read`` the name its source gave a
     node the connector itself told apart from a namesake (``pushed_names``).
     ``untold_types`` says which types the records the source held back are
-    not of (``ReadReport.untold_types``)."""
+    not of (``ReadReport.untold_types``). ``stood_for`` names the components of
+    the source that another source's component now stands for (ADR 0086)."""
 
     now: datetime
     workspace_id: str
@@ -81,6 +83,7 @@ class TreePush:
     former_names: Optional[Mapping[str, str]] = None
     names_as_read: Optional[Mapping[str, str]] = None
     untold_types: Optional[UntoldTypes] = None
+    stood_for: Optional[Mapping[str, StoodFor]] = None
 
 
 def align_tree(state: SyncRunState, aligner: ModelAligner, push: TreePush) -> bool:
@@ -97,7 +100,28 @@ def align_tree(state: SyncRunState, aligner: ModelAligner, push: TreePush) -> bo
     if state.orphan_marks is not None and orphan_deletion_on(state.flags):
         stored = state.orphan_marks.get(key)
         marks = dict(stored) if is_json_object(stored) else {}
-    if push.untold_types is not None:
+    if push.stood_for:
+        updated = aligner.align_workspace(
+            workspace_id,
+            nodes,
+            source,
+            marks,
+            now,
+            also_owned,
+            replaced,
+            unread_types,
+            unread_lines,
+            listed_whole,
+            every_type_unread=every_type,
+            case_insensitive_types=fold,
+            rewritten=rewritten,
+            former_names=former_names,
+            names_as_read=push.names_as_read,
+            untold_types=push.untold_types,
+            stood_for=push.stood_for,
+        )
+        state.merged.run.kept_for_links[source] = list(aligner.last_kept_linked)
+    elif push.untold_types is not None:
         updated = aligner.align_workspace(
             workspace_id,
             nodes,

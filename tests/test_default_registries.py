@@ -678,6 +678,8 @@ class DefaultTypeRegistryTest(unittest.TestCase):
                 "typing",
                 # The words of a decision, as plain data (ADR 0084).
                 "ardoq_sync.architecture_decisions",
+                # What a merged component says of its sources, as plain data (ADR 0086).
+                "ardoq_sync.merged_attributes",
                 "ardoq_sync.csdm",
                 # What a source is: the standard library only (ADR 0066).
                 "ardoq_sync.source_descriptors",
@@ -1129,6 +1131,7 @@ class ServiceNowProductsTest(unittest.TestCase):
                 "migrate_dependencies",
                 "design",
                 "decisions",
+                "merged_record",
             },
         )
         shared: Set[str] = set()

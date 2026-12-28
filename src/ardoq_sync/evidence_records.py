@@ -894,6 +894,14 @@ FEATURE_EVIDENCE: Tuple[Evidence, ...] = (
         adr="ADR 0084",
     ),
     Evidence(
+        "One component for the records several sources hold of one thing",
+        ("test_merged_records_run.py", "test_merged_records.py", "test_fold_plan.py"),
+        "The matches of an estate that is in use",
+        "That a component keeps its links, views and reports while its duplicates go",
+        flags=(flags.FF_FEATURE_MERGED_RECORD,),
+        adr="ADR 0086",
+    ),
+    Evidence(
         "Data quality in six dimensions",
         ("test_data_quality.py", "test_dq_exceptions.py"),
         "The scores of an estate that is in use",

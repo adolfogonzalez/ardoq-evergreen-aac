@@ -47,8 +47,9 @@ class TestManagerReExports(unittest.TestCase):
         built = reconciler([])
         self.assertEqual(
             [f.name for f in dataclasses.fields(built)],
+            # ``merged`` keeps the links of folded records with the run's state, and
             # ``configured`` is the run's settings: read, never written.
-            ["ardoq", "flags", "connectors", "log", "pushed", "configured"],
+            ["ardoq", "flags", "connectors", "log", "pushed", "merged", "configured"],
         )
         with self.assertRaises(dataclasses.FrozenInstanceError):
             built.connectors = []  # type: ignore[misc]

@@ -49,6 +49,7 @@ from ardoq_sync.sync.canonical_handoff import (
 from ardoq_sync.sync.catalog_contract import CatalogLifecycle
 from ardoq_sync.sync.entrio_enrichment import EntrioEnrichment
 from ardoq_sync.sync.lifecycle import LifecycleOrchestrator
+from ardoq_sync.sync.merged_records import MergedRecords
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.sync.native_delta import (
     ENTRIO_CATALOG,
@@ -146,6 +147,8 @@ class SyncRunState:
         self.rotation_posture: Optional[RotationPosture] = None
         # The names and vendors Entrio and the overrides give; None while it is off.
         self.entrio_enrichment: Optional[EntrioEnrichment] = None
+        # The records that stand behind another source's component (ADR 0086).
+        self.merged = MergedRecords()
         self.run_id: Optional[str] = None
         self.request_id: Optional[str] = None
         # The aligner's orphan marks, "<workspace>|<source>" -> {name: first missing};
@@ -472,7 +475,10 @@ class SyncHandoffPublisher:
         """Signs how complete each pushed source's nodes were."""
         if self._state.node_quality:
             content = data_quality_evidence(
-                self._state.run_id, self._state.node_quality, self._state.unresolved_links
+                self._state.run_id,
+                self._state.node_quality,
+                self._state.unresolved_links,
+                self._state.merged.run.counts,
             )
             self._sign(
                 DATA_QUALITY_EVIDENCE_CATEGORY,

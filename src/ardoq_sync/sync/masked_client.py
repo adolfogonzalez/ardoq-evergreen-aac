@@ -120,6 +120,7 @@ from ardoq_sync.sync.cut_name_rename import (
     shown_former_names,
     under_former_names,
 )
+from ardoq_sync.sync.link_authorship import HomeComponent, StoodFor
 from ardoq_sync.sync.link_sets import CrossWorkspaceLink, LinkReconciliation, LinkTarget
 from ardoq_sync.sync.masked_departed import LeftNames, strings_of
 from ardoq_sync.sync.masked_forms import (
@@ -1214,20 +1215,46 @@ class MaskedEnvironmentClient:
     # --- The rest of what the fan-out calls ------------------------------------
 
     def delete_owned_components(
-        self, workspace_id: str, names: Sequence[str], sources: Sequence[str]
+        self,
+        workspace_id: str,
+        names: Sequence[str],
+        sources: Sequence[str],
+        stood_for: Optional[Mapping[str, StoodFor]] = None,
     ) -> Dict[str, List[str]]:
         """Returns, by each of ``names``, where a component held under one of its
         forms was left here (``ArdoqClient.delete_owned_components``): a name two
         share a form of is said of both, so neither loses its mark."""
         forms = self.stored_forms(names, workspace_id)
-        answer: object = self._client.delete_owned_components(
-            workspace_id, sorted(set[str]().union(*forms.values())), sources
-        )
+        asked: List[Any] = [workspace_id, sorted(set[str]().union(*forms.values())), sources]
+        if stood_for:
+            asked.append(self.stood_for_held(stood_for, workspace_id))
+        answer: object = self._client.delete_owned_components(*asked)
         left: Mapping[str, object] = answer if is_json_object(answer) else {}
         return {
             name: sorted({str(p) for f in held if is_json_array(w := left.get(f)) for p in w})
             for name, held in forms.items()
             if not held.isdisjoint(left)
+        }
+
+    def stood_for_held(
+        self, stood_for: Mapping[str, StoodFor], workspace_id: str
+    ) -> Dict[str, StoodFor]:
+        """``stood_for`` by every form this environment may hold its names under,
+        with each home's names in those forms too."""
+        homes: Dict[HomeComponent, HomeComponent] = {}
+        for entry in stood_for.values():
+            home = entry.home
+            if home is not None and home not in homes:
+                held = self.stored_forms(sorted(home.names), home.workspace_id)
+                names = frozenset(set[str]().union(*held.values()))
+                homes[home] = dataclasses.replace(home, names=names)
+        forms = self.stored_forms(sorted(stood_for), workspace_id)
+        return {
+            form: dataclasses.replace(
+                stood_for[name], home=homes[home] if (home := stood_for[name].home) else None
+            )
+            for name, held in forms.items()
+            for form in held
         }
 
     def mark_unread_components(

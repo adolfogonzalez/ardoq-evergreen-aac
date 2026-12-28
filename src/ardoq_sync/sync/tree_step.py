@@ -24,6 +24,7 @@ from typing import (
     Dict,
     List,
     Mapping,
+    Optional,
     Sequence,
     Set,
     Type,
@@ -32,6 +33,7 @@ from typing import (
 )
 
 from ardoq_sync.models import ResourceNode
+from ardoq_sync.utils.security import sanitize_for_log
 
 if TYPE_CHECKING:
     from ardoq_sync.connectors.base import SourceConnector
@@ -91,6 +93,8 @@ class TreeRun:
     # The sources whose read ahead of the push failed and was recorded then:
     # they are not read a second time in their turn.
     unread_ahead: Set[str] = field(default_factory=lambda: set())
+    # Each tree a step read ahead of the push, by source, until its own turn.
+    read_first: Dict[str, List[ResourceNode]] = field(default_factory=lambda: {})
     _notes: Dict[type, object] = field(default_factory=lambda: {})
 
     def note(self, kind: Type[_Note]) -> _Note:
@@ -103,6 +107,21 @@ class TreeRun:
         """Forgets the last run's notes."""
         self._notes.clear()
         self.unread_ahead = set()
+        self.read_first = {}
+
+    def read_ahead_of_push(self, connector: "SourceConnector") -> Optional[List[ResourceNode]]:
+        """The connector's tree, read before any is pushed; None when the read
+        fails, which is recorded once: it is not read again in its turn."""
+        source = connector.source_name
+        try:
+            return self.read_tree(connector)
+        except Exception as e:
+            self.unread_ahead.add(source)
+            self.state.record_read_failure(source, tree=True)
+            self.state.log.error(
+                "[%s] Model-tree read failed: %s", source, sanitize_for_log(e), exc_info=True
+            )
+            return None
 
 
 class TreeStep:

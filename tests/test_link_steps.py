@@ -32,6 +32,7 @@ ORDER = (
     "gcp_identity",
     "oci_identity",
     "design",
+    "merged_record",
 )
 
 

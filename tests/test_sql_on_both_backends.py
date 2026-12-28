@@ -16,8 +16,10 @@ import json
 import logging
 import re
 import unittest
+from collections import Counter
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import (
     Any,
     Callable,
@@ -134,6 +136,7 @@ from ardoq_sync.canonical.data_flow_views import DATA_FLOW_VIEWS
 from ardoq_sync.canonical.data_quality import DATA_QUALITY_VIEWS, VIEW_DQ_QUARANTINE
 from ardoq_sync.canonical.design_consistency_views import DESIGN_CONSISTENCY_VIEWS
 from ardoq_sync.canonical.dq_exceptions import VIEW_DQ_EXCEPTIONS
+from ardoq_sync.canonical.entity_records_views import ENTITY_RECORDS_VIEWS
 from ardoq_sync.canonical.exposure_and_assets import (
     VIEW_IT_ASSET_LIFECYCLE_CURRENT,
     VIEW_VR_EXPOSURE_CURRENT,
@@ -202,7 +205,16 @@ from ardoq_sync.store.uc_semantics import (
     UnityCatalogSemantics,
     semantics_for,
 )
-from ardoq_sync.sync import kubernetes_links, read_model, rotation_posture, unity_catalog
+from ardoq_sync.sync import (
+    kubernetes_links,
+    merged_model,
+    read_model,
+    rotation_posture,
+    unity_catalog,
+)
+from ardoq_sync.sync.fold_plan import FoldState, RunRecords, plan_folds
+from ardoq_sync.sync.merged_model import VIEW_ENTITIES
+from ardoq_sync.sync.merged_records import FOLDING_SOURCES
 from ardoq_sync.utils.exceptions import StatementRefusedError
 from ardoq_sync.utils.text import words_within
 
@@ -216,6 +228,7 @@ JOB_VIEWS: Tuple[str, ...] = (
     *MESSAGING_VIEWS,
     *vmware_guest_views.VMWARE_GUEST_VIEWS,
     *DESIGN_CONSISTENCY_VIEWS,
+    *ENTITY_RECORDS_VIEWS,
     *DATA_FLOW_VIEWS,
     *APPLICATION_BUILD_VIEWS,
     *HOSTING_EXPOSURE_VIEWS,
@@ -3022,6 +3035,7 @@ class GoldViewCases(PublishedCases):
                 (9, "gcp_identity", "Partly carried"),
                 (10, "oci_identity", "Partly carried"),
                 (11, "design", "Partly carried"),
+                (12, "merged_record", "Partly carried"),
             ],
         )
         for row in links:
@@ -3799,6 +3813,69 @@ class EngineStatementCases(PublishedCases):
         held = self.gold(name_views.VIEW_PORTFOLIO, name_views.VIEW_PORTFOLIO_COLUMNS)
         self.assertTrue(self.estate.portfolio)
         self.assertEqual(self.estate.portfolio, rows_from_view(held))
+
+    def test_the_engine_reads_which_records_are_one_thing_and_their_merged_values(self) -> None:
+        merged = self.estate.merged
+        self.assertIsNotNone(merged)
+        assert merged is not None
+        (view,) = ENTITY_RECORDS_VIEWS
+        rows = self.gold(view, ("source_system", "source_record_id", "enterprise_entity_id"))
+        self.assertEqual(
+            {(*record.key, record.entity_id) for record in merged.records},
+            {tuple(row.values()) for row in rows},
+        )
+        # In the order they were asked for, so no page repeats or skips one.
+        keys = [record.key for record in merged.records]
+        self.assertEqual(keys, sorted(set(keys)))
+        shared = Counter(record.entity_id for record in merged.records)
+        several = {entity for entity, records in shared.items() if records > 1}
+        self.assertTrue(several)
+        self.assertEqual(set(merged.values), several)
+        entities = {
+            row["enterprise_entity_id"]: row
+            for row in self.gold(
+                VIEW_ENTITIES, ("enterprise_entity_id", *merged_model.MERGED_ATTRIBUTES)
+            )
+        }
+        given: Set[str] = set()
+        for entity, values in merged.values.items():
+            for name, held in values.items():
+                given.add(name)
+                with self.subTest(entity=entity, attribute=name):
+                    self.assertNotIn(held.source, merged_model.NOT_SUPPLIED)
+                    said = entities[entity][name]
+                    if name in merged_model.MERGED_NUMBERS:
+                        self.assert_number(said, float(str(held.value)))
+                    else:
+                        self.assertEqual(held.value, said)
+        self.assertLessEqual({"owner_email", "hosting_site"}, given)
+
+    def test_the_runbook_s_preview_lists_what_a_first_run_would_fold(self) -> None:
+        text = (Path(__file__).resolve().parents[1] / "docs/ardoq_sync_runbooks.md").read_text(
+            encoding="utf-8"
+        )
+        _, _, runbook = text.partition("## Runbook 40:")
+        query = runbook.split("```sql\n", 1)[1].split("```", 1)[0]
+        for view in (*ENTITY_RECORDS_VIEWS, VIEW_ENTITIES):
+            self.assertIn(view, query)
+            query = query.replace(view, self.backend.relation(self.backend.schemas.gold, view))
+        shown = {
+            (folded_source, folded, home_source, home, rule)
+            for _, _, home_source, home, folded_source, folded, rule in self.backend.execute(query)
+        }
+        merged = self.estate.merged
+        assert merged is not None
+        keys = {record.key for record in merged.records if record.key[0] in FOLDING_SOURCES}
+        run = RunRecords(FOLDING_SOURCES, dict.fromkeys(keys, "x"), {*FOLDING_SOURCES}, keys, START)
+        folds = plan_folds(merged.records, run, FoldState()).folded
+        self.assertTrue(folds)
+        rules = {
+            (row["source_system"], row["source_record_id"]): row["match_rule"]
+            for row in self.gold(
+                ENTITY_RECORDS_VIEWS[0], ("source_system", "source_record_id", "match_rule")
+            )
+        }
+        self.assertEqual(shown, {(*key, *home, rules[key]) for key, home in folds.items()})
 
     def test_the_envelopes_to_mask_again_are_the_newest_the_two_bounds_allow(self) -> None:
         """The read that chooses them ranks IDs, dates and lengths and joins the
@@ -4851,6 +4928,7 @@ VIEWS_WITH_ENTITY_IDS = frozenset(
         "vw_ai_governance_current",
         "vw_it_asset_lifecycle_current",
         "vw_vr_exposure_current",
+        *ENTITY_RECORDS_VIEWS,
         *DATA_FLOW_VIEWS,
         *APPLICATION_BUILD_VIEWS,
         *HOSTING_EXPOSURE_VIEWS,

@@ -132,6 +132,7 @@ class TreeSyncRunner:
         if self._state.entrio_enrichment is not None:
             # Judged by the run's own start, so the same run stamps the same.
             self._state.entrio_enrichment.start_run(run_started_at(self._state.run_id or ""))
+        self._state.merged.start_run()
         self._state.runtime_index = RuntimeResourceIndex()
         self._state.runtime_bindings = None
         self.copy.start_run()
@@ -149,7 +150,7 @@ class TreeSyncRunner:
         # Each source's descriptor says when its tree is pushed, and why then.
         ordered = push_order(self._state.connectors, self._design.enabled)
         # What a step has to know of the trees before any is pushed.
-        read_first: Dict[str, List[ResourceNode]] = {}
+        read_first = self.run.read_first
         for step in TREE_STEPS:
             read_first.update(step.read_ahead(self.run, ordered))
         self._reference = next((c for c in ordered if isinstance(c, TakesTrees)), None)
@@ -339,6 +340,7 @@ class TreeSyncRunner:
                         untold_types=connector.read_report().untold_types,
                         fold=folds_case(connector),
                         rewritten=self._design.rewritten_owners(source),
+                        stood_for=self._state.merged.stood_for(f"{ws_id}|{source}", source),
                     ),
                 )
                 absent = aligner.last_source_absent
@@ -503,6 +505,7 @@ class TreeSyncRunner:
                             **self.run.note(AddedFormerNames).of(source),
                         },
                         names_as_read=names_as_read_of(connector),
+                        stood_for=self._state.merged.stood_for(f"{ws_id}|{source}", source),
                     ),
                 )
                 if pushed:
@@ -540,7 +543,10 @@ class TreeSyncRunner:
         self._gaps.remove_unstated_references(connector, ws_id, nodes, utc_now().date().isoformat())
         # Kept until the links are reconciled, as link views: the whole of every
         # pushed tree was held until the end of the run.
-        views = [link_view(node) for node in nodes]
+        # With the records another source's component stands for: they were read,
+        # and what is joined to one of them is joined to that component.
+        read = [*nodes, *self._state.merged.run.left_out.get(source, ())]
+        views = [link_view(node) for node in read]
         # A read of something of no type may lack any resource a threat is linked
         # to: the source's threat links stay as they are.
         if matches is not None and not self._gaps.holds_every_type(source):
@@ -554,7 +560,7 @@ class TreeSyncRunner:
                 self._state.threat_unread[source] = frozenset(unread_now)
         self._state.pushed_trees[source] = views
         self._state.runtime_index.add_tree(source, views)
-        run_steps(TREE_STEPS, Phase.AFTER_PUSH, self.run, connector, nodes)
+        run_steps(TREE_STEPS, Phase.AFTER_PUSH, self.run, connector, read)
         if declared is not None:
             self._state.runtime_bindings = list(declared.last_runtime_links)
 

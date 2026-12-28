@@ -28,6 +28,7 @@ from ardoq_sync.canonical.data_quality import (
 )
 from ardoq_sync.canonical.design_consistency_views import DesignConsistencyViews
 from ardoq_sync.canonical.dq_exceptions import VIEW_DQ_EXCEPTIONS
+from ardoq_sync.canonical.entity_records_views import EntityRecordsViews
 from ardoq_sync.canonical.finops import FinOpsIngestor
 from ardoq_sync.canonical.genie_metric_views import canonical_metric_views
 from ardoq_sync.canonical.gold_reconciliation import (
@@ -177,6 +178,7 @@ def gold_tasks(
                 ArchitectureDecisionsViews(catalog, schemas),
                 ImpactCoverageViews(client, catalog, schemas),
                 DesignConsistencyViews(catalog, schemas),
+                EntityRecordsViews(catalog, schemas),
                 GoldDataQuality(client, catalog, schemas, evidence, signing_key, rotation=True),
             ),
             stored=StoredRows(client, catalog, schemas, STORED_VIEWS),

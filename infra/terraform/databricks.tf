@@ -369,6 +369,9 @@ locals {
     # account, its name and the values that differ from the design, for each
     # finding that names one (ADR 0079).
     "vw_architecture_finding_resources_current",
+    # Each record by the ID its source gives it, which can hold an account or
+    # a host name, with the entity it is (ADR 0086).
+    "vw_entity_records_current",
   ]
   # Product owners' Genie space reads exposures, so its groups are exposure readers.
   canonical_exposure_groups = distinct(concat(var.canonical_exposure_reader_groups, var.genie_product_owner_groups))
@@ -1070,6 +1073,20 @@ resource "databricks_grant" "sync_rotation_compliance" {
 resource "databricks_grant" "sync_entrio_portfolio" {
   count      = local.canonical_enabled ? 1 : 0
   table      = "${var.unity_catalog_catalog}.${local.canonical_schemas.gold}.vw_entrio_portfolio"
+  principal  = data.databricks_service_principal.sync.application_id
+  privileges = ["SELECT"]
+  depends_on = [databricks_grant.sync_gold_schema]
+}
+
+# The sync publishes one component for each enterprise entity from these two, with
+# feature.merged_record.enabled on (ADR 0086). The canonical job creates them on
+# its first run, so these grants fail until then; apply again.
+resource "databricks_grant" "sync_merged_record" {
+  for_each = local.canonical_enabled ? toset([
+    "vw_canonical_entity_current",
+    "vw_entity_records_current",
+  ]) : toset([])
+  table      = "${var.unity_catalog_catalog}.${local.canonical_schemas.gold}.${each.value}"
   principal  = data.databricks_service_principal.sync.application_id
   privileges = ["SELECT"]
   depends_on = [databricks_grant.sync_gold_schema]

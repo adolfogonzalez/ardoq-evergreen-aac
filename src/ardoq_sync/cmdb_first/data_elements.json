@@ -1800,6 +1800,15 @@
         "messaging_consumer_count",
         "messaging_attention"
       ]
+    },
+    {
+      "element": "Merged record",
+      "about": "Which sources a component stands for, when the records several of them hold of one thing share it, and which of them supplied each value of the merged record (ADR 0086).",
+      "home": "derived",
+      "fields": [
+        "merged_from",
+        "merged_value_sources"
+      ]
     }
   ]
 }

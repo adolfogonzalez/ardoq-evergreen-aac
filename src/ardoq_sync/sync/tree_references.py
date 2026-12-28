@@ -61,6 +61,9 @@ OWNED_REFERENCE_SETTINGS: Mapping[str, Tuple[str, ...]] = {
 }
 
 _UNSTATED_START = "Not stated since "
+# Ends the description of a reference made for a component that stands for the
+# records of several sources, in place of one to a record behind it (ADR 0086).
+_MERGED_MARK = " | Merged record"
 
 
 def owned_types(settings: object, source: str) -> FrozenSet[ReferenceType]:
@@ -91,6 +94,18 @@ def is_owned(description: object, source: str) -> bool:
     if not isinstance(description, str):
         return False
     return description.rstrip().endswith(f"\n{_owner_line(source)}")
+
+
+def merged_description(text: str, source: str) -> str:
+    """The description of a reference that ``source`` stated of a record behind a
+    component, made for that component."""
+    return f"{text}\n\nSource: {source}{_MERGED_MARK}"
+
+
+def is_merged(description: object) -> bool:
+    """Whether a reference was made for a component in place of a record behind it:
+    only the step that makes those removes one."""
+    return isinstance(description, str) and description.endswith(_MERGED_MARK)
 
 
 def says_unstated(description: object) -> bool:
@@ -218,6 +233,8 @@ def plan_unstated(
         if key[0] not in stated or key[1] not in stated:
             continue
         description: object = reference.get("description")
+        if is_merged(description):
+            continue
         if key in desired:
             result.kept += 1
         elif not is_owned(description, source) or not isinstance(description, str):

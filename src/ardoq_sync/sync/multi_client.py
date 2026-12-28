@@ -52,6 +52,7 @@ from ardoq_sync.sync.cut_name_rename import (
     marked_where_not_renamed,
     without_namesake_names,
 )
+from ardoq_sync.sync.link_authorship import StoodFor
 from ardoq_sync.sync.link_sets import CrossWorkspaceLink, LinkReconciliation, LinkTarget
 from ardoq_sync.sync.masked_client import MaskedEnvironmentClient
 from ardoq_sync.sync.run_switches import clear_unsourced_on
@@ -731,7 +732,11 @@ class ArdoqMultiClient:
         )
 
     def delete_owned_components(
-        self, workspace_id: str, names: Sequence[str], sources: Sequence[str]
+        self,
+        workspace_id: str,
+        names: Sequence[str],
+        sources: Sequence[str],
+        stood_for: Optional[Mapping[str, StoodFor]] = None,
     ) -> Dict[str, List[str]]:
         """Deletes the named owned components in every environment, by each one's IDs,
         and returns the names of which any environment left a component, as each
@@ -739,7 +744,10 @@ class ArdoqMultiClient:
         A secondary that could not be reached says nothing: the catch-up of drift
         deletes what it missed."""
         where: Dict[str, Set[str]] = {}
-        calls = self._fan_out_each("delete_owned_components", workspace_id, names, sources)
+        asked: List[Any] = [workspace_id, names, sources]
+        if stood_for:
+            asked.append(stood_for)
+        calls = self._fan_out_each("delete_owned_components", *asked)
         for env_id, answer in calls:
             for name in _left_names(answer):
                 where.setdefault(name, set()).add(label_for(env_id))
@@ -759,11 +767,13 @@ class ArdoqMultiClient:
         keep_names: Collection[str],
         sources: Sequence[str],
         dependants: Sequence[str] = (),
+        stood_for: Optional[Mapping[str, StoodFor]] = None,
     ) -> None:
         """Deletes owned components on previously drifted secondaries that are absent
         from ``keep_names`` (active nodes plus still-marked orphans). A component of
         a ``dependants`` owner under one of those goes with it: left there, it would
-        keep its parent from being deleted."""
+        keep its parent from being deleted. One named in ``stood_for`` is judged as
+        ``delete_owned_components`` judges it."""
         with self._status_lock:
             drifted_ids = [
                 env_id
@@ -797,6 +807,10 @@ class ArdoqMultiClient:
                     and str(comp["name"]) not in keep
                 }
             )
+            boundary, guard = self._boundary(env_id), dict(stood_for or {})
+            if guard and boundary is not None:
+                guard = boundary.stood_for_held(guard, workspace_id)
+            guards = [guard] if guard else []
             under_missed = self._under(existing, missed, owners, set(dependants))
             if under_missed:
                 answer = self._sync_secondary(
@@ -805,11 +819,18 @@ class ArdoqMultiClient:
                     workspace_id,
                     sorted({*missed, *under_missed}),
                     sorted({*sources, *dependants}),
+                    *guards,
                     as_held=True,
                 )
             elif missed:
                 answer = self._sync_secondary(
-                    env_id, "delete_owned_components", workspace_id, missed, sources, as_held=True
+                    env_id,
+                    "delete_owned_components",
+                    workspace_id,
+                    missed,
+                    sources,
+                    *guards,
+                    as_held=True,
                 )
             else:
                 with self._status_lock:
@@ -826,7 +847,8 @@ class ArdoqMultiClient:
         self, env_id: int, workspace_id: str, names: Collection[str], *, hidden: bool
     ) -> None:
         """Keeps ``env_id`` drifted for the names its catch-up had to leave in
-        ``workspace_id``, each holding a component that stays there, so that the
+        ``workspace_id``, each holding a component that stays there or being a
+        duplicate that is kept (ADR 0086), so that the
         next run asks again; says so once a run for each name of a workspace, and
         counts them without naming them when ``hidden`` (ADR 0056)."""
         with self._status_lock:
@@ -839,7 +861,8 @@ class ArdoqMultiClient:
         more = len(new) - len(shown) if shown else 0
         self._log.warning(
             "DRIFT ALERT: %s keeps %d orphan(s) in workspace '%s' that its catch-up could "
-            "not delete, as each holds a component that stays there; it stays drifted and "
+            "not delete, as each holds a component that stays there or is a duplicate that "
+            "is kept; it stays drifted and "
             "is caught up again next run%s%s",
             label_for(env_id),
             len(new),

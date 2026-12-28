@@ -616,3 +616,12 @@ which the job makes by itself, began anew and served the same rows as before.
 
 Still not verified: two attempts of one run at once, and the bounds against an
 estate in use.
+
+## Note, 2026-12-28: a twelfth kind of link (ADR 0086)
+
+Where one component stands for the records of several sources, a last step ends
+on it the links that were asked for of a record behind it. That is a kind of
+link of its own, `merged_record`, and it is `Partly` carried:
+`vw_entity_records_current` holds the records behind each component, and a link
+another step keeps to itself is on no staged record, whichever component it
+ends on.

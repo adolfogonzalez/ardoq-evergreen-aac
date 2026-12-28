@@ -250,6 +250,7 @@ class TestReadinessParameters(BootstrapCase):
                     "migrate_dependencies",
                     "design",
                     "decisions",
+                    "merged_record",
                     "ham",
                 ]
             },

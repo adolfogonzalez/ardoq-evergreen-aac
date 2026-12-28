@@ -1309,7 +1309,8 @@ Components of other sources and components added by hand are never deleted.
   run's `deleted <n> <source> orphan(s)` counts only what Ardoq deleted in
   every environment, and only those are named among the types deleted. An
   environment that cannot be reached is caught up when it is reached again;
-  what that catch-up must leave, as it holds a component that stays there,
+  what that catch-up must leave, as it holds a component that stays there or
+  is a duplicate that is kept (Runbook 40),
   is logged once a run for each workspace as `DRIFT ALERT: <environment>
   keeps <n> orphan(s) in workspace '<workspace>' that its catch-up could not
   delete`, with their names, or with none when one of them carries a
@@ -5098,3 +5099,102 @@ decisions made for the test ([the test guide](testing.md#live-runs)). Not proven
 are how your instance marks a decision, the address of the Enterprise
 Architecture Workspace, and the type, its fields and its reference in an Ardoq
 tenant.
+
+## Runbook 40: Show One Component for Each Real Thing
+
+**When to use:** when a machine that a cloud, Ansible and ServiceNow all hold
+should be one component in Ardoq instead of three
+([ADR 0086](adr/0086-one-component-for-each-real-thing.md)). One of the
+components that exist stays and is given the values of the merged record; the
+others go after seven days.
+
+**Prerequisites:**
+
+1. `feature.canonical_data_model.enabled` is on, and the canonical tasks have
+   finished a batch in the last three days.
+2. The two text fields `Merged_From` and `Merged_Value_Sources` are in the models
+   of the Azure, AWS, Google Cloud, OCI, VMware, Ansible and ServiceNow workspaces
+   you use, on the component types of what they hold. The readiness audit lists
+   them with the product `merged_record` (Runbook 29).
+3. `feature.aligner_orphan_deletion.enabled` is on. Without it nothing is deleted
+   and the duplicates stay.
+4. You have a backup of the Ardoq environment (Runbook 3): the field values and
+   tags people added to a duplicate are deleted with it.
+
+**See first what would change.** Nothing is sent to Ardoq by this. In the Gold
+schema, list each record that would stand behind the component of another:
+
+```sql
+WITH placed AS (
+  SELECT enterprise_entity_id, source_system, source_record_id, match_rule,
+         CASE source_system
+           WHEN 'Azure' THEN 1 WHEN 'AWS' THEN 2 WHEN 'GCP' THEN 3 WHEN 'OCI' THEN 4
+           WHEN 'VMware' THEN 5 WHEN 'Ansible' THEN 6 WHEN 'ServiceNow' THEN 7
+         END AS place
+  FROM vw_entity_records_current
+), ranked AS (
+  SELECT enterprise_entity_id, source_system, source_record_id, match_rule,
+         row_number() OVER (
+           PARTITION BY enterprise_entity_id ORDER BY place, source_record_id
+         ) AS turn
+  FROM placed
+  WHERE place IS NOT NULL
+)
+SELECT e.canonical_name, e.entity_type,
+       home.source_system AS home_source, home.source_record_id AS home_record,
+       folded.source_system AS folded_source, folded.source_record_id AS folded_record,
+       folded.match_rule
+FROM ranked folded
+JOIN ranked home
+  ON home.enterprise_entity_id = folded.enterprise_entity_id AND home.turn = 1
+JOIN vw_canonical_entity_current e
+  ON e.enterprise_entity_id = folded.enterprise_entity_id
+WHERE folded.turn > 1
+ORDER BY e.canonical_name, folded_source, folded_record
+```
+
+Read the rows whose `match_rule` is `EXACT_CLEANSED_NAME_TYPE` with most care:
+two things with one name and one type are one thing to that rule. Take a wrong
+match apart with an exclusion (Runbook 19) before you go on. A record that holds
+others in its source's tree is in the list and stays a component all the same.
+
+**Turning it on:**
+
+1. Turn on `feature.merged_record.enabled` and run the sync.
+2. Read the line `Merged records:` of the log, or the audit event
+   `merged_records.applied`: how many records stand behind another source's
+   component, how many wait, how many stay components for now, how many homes
+   moved and how many duplicates are kept.
+3. Expect the deletion breaker to trip on that first run, for ServiceNow and
+   Ansible above all: it holds back every deletion when more than a fifth of a
+   source's components go missing at once. Check the list above again, then accept
+   them for each source the breaker names, with `--operation accept_orphans`
+   (Runbook 17). Do it the same day. Until you do, the breaker trips on every run,
+   that source's links to other workspaces are not brought up to date, and the
+   canonical model gets no new batch of it, so its merged values grow old. Its
+   components are still pushed.
+4. Wait seven days from the day you accepted. The duplicates carry the mark of
+   every orphan meanwhile.
+5. Move the links people drew to a duplicate. The log names each duplicate that is
+   due and is kept, with the environments that keep it. Once the link is on the
+   other component the duplicate goes with the next run. One is also kept where
+   the component that stands for it is not there: look for a push that failed in
+   that environment.
+
+**What it says, and what to do:**
+
+| It says | Do |
+|---|---|
+| `The merged record is not used in this run` | The reason follows: no batch is finished, the last one is older than three days, or one was finished while it was read. Run the canonical job. Until then what was folded stays so and nothing else is |
+| `What Ardoq holds of it could not be read` | Nothing. The components of that source take in no other record until it can be |
+| `has no reference type of the name` | Add the reference type to the named workspace. The reference is not made until then |
+| `cannot be read: each component that is due to be deleted is judged as a duplicate` | Nothing. A part of the sync state was damaged. The run takes it up again and keeps what a person linked |
+| `did not settle in time` | The canonical job is behind the sync by more than three runs. The records are pushed as components of their own and are folded once they are matched |
+
+**Rollback:** turn the flag off. Each source's component is pushed again from the
+next run on, and the fields the shared component was given are emptied. A
+duplicate that was deleted is a new component when it comes back: links, field
+values and tags people had added to it do not come with it.
+
+**Not proven:** nothing of this ran against an Ardoq tenant. Try it first in an
+environment that is not production.

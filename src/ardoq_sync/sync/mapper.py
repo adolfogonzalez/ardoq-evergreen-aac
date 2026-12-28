@@ -8,6 +8,7 @@ from typing import (
     FrozenSet,
     Iterable,
     List,
+    Mapping,
     NamedTuple,
     Optional,
     Sequence,
@@ -21,6 +22,8 @@ from ardoq_sync.default_registries import (
     DEFAULT_TYPE_REGISTRY,
     KEPT_WHILE_UNREAD,
     KIND_TYPE_KEYS,
+    MERGED_GIVEN,
+    MERGED_UNREAD,
     PATH_ONLY_FIELDS,
     POSTURE_STEP_ATTRIBUTES,
     STRUCTURED_PATH_PREFIXES,
@@ -158,7 +161,7 @@ class _NodeReference(NamedTuple):
 _REFERENCE_TYPE_ID_KEYS = ("id", "type")
 
 
-def _reference_type_ids(reference_types: object) -> Dict[str, int]:
+def reference_type_ids(reference_types: object) -> Dict[str, int]:
     """Name to ID for each reference type of a model: an object keyed by ID or a
     list, of entries that name themselves and state their ID as ``id`` or
     ``type``. A name two types answer to names neither."""
@@ -253,7 +256,7 @@ class ArdoqModelMapper:
             self._valid_component_types.add(type_id)
             if name:
                 self._name_to_id[name] = type_id
-        self._reference_type_ids = _reference_type_ids(self._metamodel.get("referenceTypes"))
+        self._reference_type_ids = reference_type_ids(self._metamodel.get("referenceTypes"))
 
     def set_workspace_fields(
         self, fields: Optional[WorkspaceFields], clear_unsourced: bool = True
@@ -508,7 +511,7 @@ class ArdoqModelMapper:
         flat_extras = cls._flatten_extra_fields(node.extra_fields) if node.extra_fields else {}
         # The posture step's note to the mapper, never a field of the component.
         flat_extras.pop(UNSETTLED_POSTURE_FIELDS, None)
-        for mark in KEPT_WHILE_UNREAD:
+        for mark in (*KEPT_WHILE_UNREAD, MERGED_GIVEN, MERGED_UNREAD):
             flat_extras.pop(mark, None)
         for name, value in {**cls._c4_fields(node), **cls._architecture_fields(node)}.items():
             flat_extras.setdefault(name, value)
@@ -517,6 +520,9 @@ class ArdoqModelMapper:
     @classmethod
     def node_quality(cls, node: ResourceNode) -> Optional[NodeQuality]:
         """How complete the node is, as its data quality registry sources say."""
+        if node.extra_fields.get(MERGED_UNREAD):
+            # Judged without the merged values it would be called incomplete.
+            return None
         flat_extras = cls._flat_extras(node)
         return node_quality(node, flat_extras, cls._resolve_owner_email(flat_extras))
 
@@ -533,8 +539,14 @@ class ArdoqModelMapper:
         """
         mapped_fields: Dict[str, Any] = {}
         flat_extras = self._flat_extras(node)
-        owner_email = self._resolve_owner_email(flat_extras)
-        quality = node_quality(node, flat_extras, owner_email)
+        # The home's own value of an attribute the merged record decides is not
+        # the merged one: while that is not known, neither it nor what is worked
+        # out from it is pushed, and Ardoq keeps what it holds (ADR 0086).
+        not_known = node.extra_fields.get(MERGED_UNREAD)
+        for name in not_known or ():
+            flat_extras.pop(name, None)
+        owner_email = None if not_known else self._resolve_owner_email(flat_extras)
+        quality = None if not_known else node_quality(node, flat_extras, owner_email)
         if quality is not None:
             for name, value in quality.fields().items():
                 flat_extras.setdefault(name, value)
@@ -564,6 +576,8 @@ class ArdoqModelMapper:
             if owner_email:
                 mapped_fields[OWNER_EMAIL_FIELD] = owner_email
 
+        if not_known:
+            return mapped_fields
         risk_score = self._inherent_risk_score(
             mapped_fields, flat_extras, node.nfr_requirements.get("tier")
         )
@@ -605,7 +619,12 @@ class ArdoqModelMapper:
             "description": description,
         }
         custom_fields = self._custom_fields(
-            mapped_fields, type_id, node.source, self._unsettled_fields(node)
+            mapped_fields,
+            type_id,
+            node.source,
+            # None: a part of what the component holds was not read this run.
+            None if MERGED_UNREAD in node.extra_fields else self._unsettled_fields(node),
+            node.extra_fields.get(MERGED_GIVEN, ()),
         )
         if custom_fields:
             data_payload["customFields"] = custom_fields
@@ -678,21 +697,23 @@ class ArdoqModelMapper:
         mapped_fields: Dict[str, Any],
         type_id: str,
         source: str,
-        unsettled: FrozenSet[str] = frozenset(),
+        unsettled: Optional[FrozenSet[str]] = frozenset(),
+        given: Sequence[str] = (),
     ) -> Dict[str, Any]:
         """The ``customFields`` of a component of ``type_id`` from ``source``: with
         the workspace's fields known, those its type holds, and the sync's own fields
         the node no longer supplies set to None so Ardoq empties them, except those
-        ``unsettled`` names, whose value is unknown this run; otherwise all of
-        them."""
+        ``unsettled`` names, whose value is unknown this run, and none where it is
+        None; otherwise all of them. ``given`` names fields the sync gave it of
+        another source's record, which are its own to empty too."""
         if self._fields is None:
             return dict(mapped_fields)
         allowed = self._fields.writable(type_id)
         published = {name: value for name, value in mapped_fields.items() if name in allowed}
         self._fields_outside_model.update(set(mapped_fields) - allowed)
-        if self._clear_unsourced:
-            for name in self._owned_in(type_id, source, self._fields):
-                if name not in mapped_fields and name not in unsettled:
+        if self._clear_unsourced and unsettled is not None:
+            for name in (*self._owned_in(type_id, source, self._fields), *given):
+                if name in allowed and name not in mapped_fields and name not in unsettled:
                     published[name] = None
         return published
 
@@ -825,6 +846,20 @@ class ArdoqModelMapper:
             sanitize_for_log(workspace_id, 64),
         )
         return ops
+
+    @classmethod
+    def fill_fields(
+        cls, into: Dict[str, Any], node: ResourceNode, registry: Mapping[str, str]
+    ) -> List[str]:
+        """Gives the extra fields ``into`` each attribute ``registry`` publishes that
+        they lack and ``node`` holds, and returns their names."""
+        held = cls._flatten_extra_fields(into)
+        given: List[str] = []
+        for name, value in cls._flat_extras(node).items():
+            if name in registry and held.get(name) in (None, "") and value not in (None, ""):
+                into[name] = value
+                given.append(name)
+        return given
 
     def stated_references(self, nodes: Sequence[ResourceNode]) -> Set[Tuple[str, str, str]]:
         """Every reference ``build_ops`` pushes for ``nodes``, as ``(source node

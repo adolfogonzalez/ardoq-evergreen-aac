@@ -53,6 +53,7 @@ from ardoq_sync.sync.manager_handoff import (
 )
 from ardoq_sync.sync.manager_tree_gaps import TREE_COPY_STATE_KEY, copies_taken_away
 from ardoq_sync.sync.manager_trees import TreeSyncRunner
+from ardoq_sync.sync.merged_records import build_merged_records
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.sync.pushed_names import drop_taken_away, keep_records, kept_records
 from ardoq_sync.sync.read_model import ReadModelPublisher, build_read_model_publisher
@@ -146,6 +147,7 @@ class SyncManager:
         self.state.rotation_posture = build_rotation_posture(
             flags, self._shared_warehouse, self.state.settings
         )
+        self.state.merged = build_merged_records(flags, self._shared_warehouse, self.state.settings)
         self.state.entrio_enrichment = build_entrio_enrichment(
             flags, self.state.store, self._shared_warehouse, self.state.settings
         )
@@ -385,6 +387,7 @@ class SyncManager:
                 self.state.names_hidden = _names_hidden(state.get(NAMES_HIDDEN_STATE_KEY))
                 self.state.pushed_names = kept_records(state)
                 self.state.pushed_names_known = set(self.state.pushed_names)
+                self.state.merged.recall(state)
                 unread = state.get(UNREAD_STATE_KEY)
                 self.state.unread_kinds = dict(unread) if is_json_object(unread) else {}
                 copies = state.get(TREE_COPY_STATE_KEY)
@@ -515,6 +518,7 @@ class SyncManager:
         self.state.names_hidden = _names_hidden(state.get(NAMES_HIDDEN_STATE_KEY))
         self.state.pushed_names = kept_records(state)
         self.state.pushed_names_known = set(self.state.pushed_names)
+        self.state.merged.recall(state)
         unread = state.get(UNREAD_STATE_KEY)
         self.state.unread_kinds = unread if is_json_object(unread) else {}
         copies = state.get(TREE_COPY_STATE_KEY)
@@ -770,6 +774,8 @@ class SyncManager:
             state.pop(TREE_COPY_STATE_KEY, None)
         # Beside them: what each push named its nodes (sync/pushed_names.py).
         keep_records(state, self.state.pushed_names)
+        # And which records stand behind another source's component (ADR 0086).
+        self.state.merged.keep(state)
 
     def _save_state(self, state: Dict[str, Any], loaded: Mapping[str, Any]) -> None:
         """Saves the run's state, joined with what an operator's command saved since

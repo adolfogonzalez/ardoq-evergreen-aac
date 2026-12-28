@@ -21,6 +21,7 @@ from ardoq_sync.sync.cmdb_steps import (
     SoftwareInventory,
     Vendors,
 )
+from ardoq_sync.sync.merged_steps import FoldedRecords, FoldedRecordsSettled
 from ardoq_sync.sync.tree_stamps import (
     AdmittedResources,
     CloudFooting,
@@ -59,8 +60,13 @@ TREE_STEPS: Tuple[TreeStep, ...] = (
     # keeps what Ardoq holds for them too.
     Vendors(),
     CmdbUnsettled(),
+    # Last before the push: what a step above wrote on a record that stands
+    # behind another source's component goes to that component. It is also the
+    # last to read ahead, and takes the trees the steps above have read.
+    FoldedRecords(),
     # Once the tree is in Ardoq.
     SoftwareInventory(),
+    FoldedRecordsSettled(),
 )
 
 

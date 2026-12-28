@@ -44,6 +44,7 @@ from ardoq_sync.canonical.architecture_findings_sql import (
     VIEW_ARCHITECTURE_FINDINGS_CURRENT,
 )
 from ardoq_sync.canonical.architecture_findings_views import ARCHITECTURE_FINDINGS_VIEWS
+from ardoq_sync.canonical.entity_records_views import VIEW_ENTITY_RECORDS_CURRENT
 from ardoq_sync.canonical.impact_coverage_views import VIEW_REVIEW_COVERAGE_CURRENT
 from ardoq_sync.impact_coverage.rules import AREA_DRIFT, AREA_POLICY
 from ardoq_sync.publish_target import TARGET_NONE
@@ -379,8 +380,9 @@ class TestArdoqSeesNoDifference(unittest.TestCase):
     def test_a_finding_is_an_entity_of_no_estate_and_changes_no_other_view(self) -> None:
         # As a security finding is (ADR 0048), a finding is a record of its
         # source and so an entity, of a class that is matched with nothing and
-        # counted in no estate. Beside the entity view and the three views of
-        # findings, every Gold view holds the rows it held without them.
+        # counted in no estate. Beside the entity view, the view of each entity's
+        # records and the three views of findings, every Gold view holds the
+        # rows it held without them.
         run, before = the_run_with_a_comparison(), the_run()
         kinds = {staged.FINDING_TYPE.lower(), staged.EVALUATION_TYPE.lower()}
         entities = run.gold(ENTITIES)
@@ -391,7 +393,7 @@ class TestArdoqSeesNoDifference(unittest.TestCase):
         }
         self.assertEqual(len(mine), 7)
         self.assertEqual(len(entities) - len(before.gold(ENTITIES)), 5)
-        own = {ENTITIES, *ARCHITECTURE_FINDINGS_VIEWS}
+        own = {ENTITIES, VIEW_ENTITY_RECORDS_CURRENT, *ARCHITECTURE_FINDINGS_VIEWS}
         others = [view for view in run.gold_views() if view not in own]
         self.assertGreater(len(others), 40)
         for view in others:

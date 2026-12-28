@@ -222,6 +222,7 @@ LaunchDarkly cannot be reached at start-up, or any single flag evaluation fails.
 | `feature.servicenow_business_architecture.enabled` | off | The ServiceNow connector also reads the capability hierarchy with how each capability is delivered, value streams and their stages, and the readiness check adds UC-18 (ADR 0046) |
 | `feature.servicenow_flow_relationships.enabled` | off | The ServiceNow connector also reads the relationship types `Receives data from::Sends data to`, `Exchanges data with::Exchanges data with`, `Connects to::Connected by` and `Connected by::Connects` in its one relationship read, for the curated model only: each is typed (`RECEIVES_DATA_FROM`, `EXCHANGES_DATA_WITH`, `CONNECTS_TO`, `CONNECTED_BY`) and none is a connection of the node, so no reference is added in Ardoq; every record then says in `cmdb_flows` whether a flow of it was found (ADR 0074) |
 | `feature.servicenow_architecture_decisions.enabled` | off | The ServiceNow connector also reads the architecture decisions of ServiceNow Enterprise Architecture, their versions and what each governs, as components of the type Architecture Decision with a `Governs` reference, and as the decisions of an application in the review pack; never what a decision says. Reads nothing until `SERVICENOW_DECISION_MARKER` says what marks a decision (ADR 0084) |
+| `feature.merged_record.enabled` | off | The records that the clouds, VMware, Ansible and ServiceNow hold of one thing share one Ardoq component, with the values of the merged record; needs `feature.canonical_data_model.enabled` (ADR 0086) |
 | `feature.cloud_observed_connections.enabled` | off | The Azure and AWS sources also read which workload was seen to call which, from logs the organisation already collects: application telemetry and traffic analytics in the Log Analytics workspaces named, VPC flow logs in the CloudWatch log groups named. Totals by pair over a window of whole days, for the curated model only: nothing is added in Ardoq, no log is switched on and no line of one is kept. A log that did not answer makes its workloads say `Not read` with the reason and fails nothing (ADR 0080) |
 | `feature.site_rotation_attestation.enabled` | off | Connectors read each resource's active state, site and unit from the responses they already fetch, the canonical job keeps the placement and rotation ledgers, the sync stamps the rotation fields and the readiness check adds UC-17 (ADR 0033) |
 | `feature.gcp_resource_manager_tags.enabled` | off | The GCP source reads each resource's Resource Manager tags, inherited ones included, from the search it already makes; nodes carry them, and a resource that states no dog-tag itself takes the one it inherits (ADR 0038) |
@@ -2515,7 +2516,7 @@ real-world element ([ADR 0015](adr/0015-canonical-data-model-and-provenance.md),
   resources with no application key or with a key no application holds;
   `vw_review_sources_current` lists each source the rules name with whether
   it was read and how old its data is; and
-  `vw_cross_source_links_current` lists the eleven kinds of link the sync
+  `vw_cross_source_links_current` lists the twelve kinds of link the sync
   makes between sources with whether the curated data holds each. Every
   consumer is granted all seven; three are in the review board's Genie space.
   Ardoq is sent nothing of it. Run on a Databricks SQL warehouse on 2026-12-27,
@@ -2585,6 +2586,24 @@ real-world element ([ADR 0015](adr/0015-canonical-data-model-and-provenance.md),
   not taken for all. The review pack shows them in the sections `decisions` and
   `untied_decisions`. The owner is masked outside production; the title, the
   states and the versions are readable.
+- **One component for each real thing (ADR 0086).** Behind
+  `feature.merged_record.enabled`, off by default, the records that Azure, AWS,
+  Google Cloud, OCI, VMware, Ansible and ServiceNow hold of one thing share one
+  component. Before the first push the sync reads from
+  `vw_entity_records_current` which records the canonical data model matched, and
+  from the merged entities the value of each shared attribute
+  (`src/ardoq_sync/sync/merged_model.py`). The component of the first source in
+  that order stays where it is, with its name, its links and its place in views
+  (`src/ardoq_sync/sync/fold_plan.py`). It takes the merged values, and
+  `Merged_Value_Sources` says which source supplied each; it takes what only the
+  other sources know; and `Merged_From` names every source it stands for, its own
+  included. References to and from the other records lead to it. Their components
+  go after seven days under the deletion breaker, but in no environment one that
+  carries a reference the sync did not make, or whose merged component is not
+  there: the run names it. A model that is missing, unfinished or older than three days
+  folds nothing new, and what was folded stays so. Designs, drawings and threat
+  models stay components of their own. Runbook 40 lists what would be folded
+  before the flag is turned on. Not tried on an Ardoq tenant.
 
 ## 13. Logging, audit and Cribl
 

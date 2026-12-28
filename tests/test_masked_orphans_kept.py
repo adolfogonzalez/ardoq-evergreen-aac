@@ -379,8 +379,8 @@ class TestWhatTheCatchUpOfDriftMustLeave(MaskedRuns):
             self.assertEqual(len(drift), 1, day)
             self.assertIn(
                 f"{label_for(DEV)} keeps 1 orphan(s) in workspace '{WS}' that its catch-up "
-                "could not delete, as each holds a component that stays there; it stays "
-                "drifted and is caught up again next run",
+                "could not delete, as each holds a component that stays there or is a "
+                "duplicate that is kept; it stays drifted and is caught up again next run",
                 drift[0],
             )
             self.assertNotIn(GONE, self.said)

@@ -58,6 +58,7 @@ from ardoq_sync.sync.identity_rename import (
     plan_identity_renames,
     rename_identities_in_place,
 )
+from ardoq_sync.sync.link_authorship import StoodFor, linked_by_others, maker_of, sync_texts
 from ardoq_sync.sync.link_sets import (
     CrossWorkspaceLink,
     LinkEnd,
@@ -203,7 +204,11 @@ class ArdoqTarget(Protocol):
     def push_model_tree(self, nodes: List[ResourceNode], workspace_id: str) -> None: ...
 
     def delete_owned_components(
-        self, workspace_id: str, names: Sequence[str], sources: Sequence[str]
+        self,
+        workspace_id: str,
+        names: Sequence[str],
+        sources: Sequence[str],
+        stood_for: Optional[Mapping[str, StoodFor]] = None,
     ) -> Dict[str, List[str]]: ...
 
     def rename_calm_components(
@@ -236,6 +241,7 @@ class ArdoqTarget(Protocol):
         keep_names: Collection[str],
         sources: Sequence[str],
         dependants: Sequence[str] = (),
+        stood_for: Optional[Mapping[str, StoodFor]] = None,
     ) -> None: ...
 
 
@@ -629,16 +635,17 @@ class ArdoqClient:
         return ops
 
     def _fetch_paginated(
-        self, endpoint: str, workspace_id: str, collection: str
+        self, endpoint: str, workspace_id: str, collection: str, scope: str = "rootWorkspace"
     ) -> List[Dict[str, Any]]:
-        """Reads every page of a workspace-scoped v2 collection endpoint."""
+        """Reads every page of a v2 collection endpoint, of the workspace that its
+        filter ``scope`` names."""
         workspace_id = self.resolve_workspace(workspace_id)
         url = f"{self.base_url}/api/v2/{endpoint}"
         results: List[Dict[str, Any]] = []
 
         for page in range(MAX_PAGES):
             params: Dict[str, Any] = {
-                "rootWorkspace": workspace_id,
+                scope: workspace_id,
                 "limit": PAGE_SIZE,
                 "offset": page * PAGE_SIZE,
             }
@@ -918,18 +925,30 @@ class ArdoqClient:
                     managed_type,
                     link_set.target_owners,
                 )
+                # What the set speaks for: another reference between the same two
+                # components is never the one that goes.
+                own = self._managed_references(
+                    [
+                        reference
+                        for reference in references.get(link_set.reference_type, ())
+                        if link_set.speaks_for(reference.get("description"))
+                    ],
+                    target_meta,
+                    managed_type,
+                    link_set.target_owners,
+                )
                 kept = kept_targets(
                     target_components, link_set.kept_target_types, link_set.case_folded_owners
                 )
                 stale = (
                     set[Tuple[str, str]]()
                     if result.unresolved or link_set.kept_records
-                    else {pair for pair in set(existing) - desired if pair[1] not in kept}
+                    else {pair for pair in set(own) - desired if pair[1] not in kept}
                 )
                 described: List[Tuple[str, str]] = []
                 if link_set.unread is not None:
                     stale, spared, described = keep_unread(
-                        existing,
+                        own,
                         desired,
                         stale,
                         {
@@ -944,7 +963,7 @@ class ArdoqClient:
                 operations.extend(
                     link_operations(
                         sorted(desired - set(existing)),
-                        [existing[pair] for pair in sorted(stale)],
+                        [own[pair] for pair in sorted(stale)],
                         link_set.reference_type,
                         link_set.description,
                     )
@@ -1127,14 +1146,20 @@ class ArdoqClient:
         return sorted(ids, key=lambda cid: (-depths[cid], cid))
 
     def delete_owned_components(
-        self, workspace_id: str, names: Sequence[str], sources: Sequence[str]
+        self,
+        workspace_id: str,
+        names: Sequence[str],
+        sources: Sequence[str],
+        stood_for: Optional[Mapping[str, StoodFor]] = None,
     ) -> Dict[str, List[str]]:
         """Deletes, by ID, this environment's components named in ``names`` whose
         provenance line names one of ``sources``; nothing else is touched. Returns
         the names of which such a component is left, as one that holds a component
         this call leaves, each with this environment's host: each component is
         judged by itself, so of two that share a name the one that holds nothing
-        that stays is deleted."""
+        that stays is deleted. One named in ``stood_for`` is left too while a
+        reference the sync did not make reaches or leaves it, and while this
+        environment lacks the component that stands for it."""
         wanted, owners = set(names), set(sources)
         components = self.fetch_components(workspace_id)
         matched_ids = {
@@ -1145,6 +1170,17 @@ class ArdoqClient:
             and owner_of(component.get("description")) in owners
         }
         asked = set(matched_ids)
+        guarded = [
+            component
+            for component in (components if stood_for else ())
+            if str(component.get("_id")) in matched_ids and component["name"] in (stood_for or {})
+        ]
+        if guarded and stood_for:
+            makers = {str(component["_id"]): maker_of(component) for component in guarded}
+            matched_ids -= linked_by_others(
+                makers, self._references_at(workspace_id), sync_texts(self.settings)
+            )
+            matched_ids -= self._without_home(guarded, stood_for)
         # A matched component that holds one this call leaves is left too, or the
         # delete would take that one with it. Deepest first, each component's own
         # answer is final before its parent's is settled: one pass, where settling
@@ -1173,6 +1209,34 @@ class ArdoqClient:
         }
         return {name: [self.host] for name in sorted(left)}
 
+    def _without_home(
+        self, guarded: Sequence[Dict[str, Any]], stood_for: Mapping[str, StoodFor]
+    ) -> Set[str]:
+        """The IDs of those ``guarded`` components whose home this environment lacks."""
+        held: Dict[str, Set[Tuple[object, Optional[str]]]] = {}
+        without: Set[str] = set()
+        for component in guarded:
+            home = stood_for[component["name"]].home
+            if home is None:
+                continue
+            if home.names and home.workspace_id not in held:
+                held[home.workspace_id] = {
+                    (other.get("name"), owner_of(other.get("description")))
+                    for other in self.fetch_components(home.workspace_id)
+                }
+            there = held.get(home.workspace_id, set[Tuple[object, Optional[str]]]())
+            if not any((name, home.source) in there for name in home.names):
+                without.add(str(component["_id"]))
+        return without
+
+    def _references_at(self, workspace_id: str) -> List[Dict[str, Any]]:
+        """Every reference that leaves or reaches a component of the workspace. One
+        inside it is read twice."""
+        return [
+            *self._fetch_paginated("references", workspace_id, "references"),
+            *self._fetch_paginated("references", workspace_id, "references", "targetWorkspace"),
+        ]
+
     def held_as_modelled(
         self, workspace_id: str, nodes: Sequence[ResourceNode]
     ) -> List[Dict[str, Any]]:
@@ -1194,6 +1258,7 @@ class ArdoqClient:
         keep_names: Collection[str],
         sources: Sequence[str],
         dependants: Sequence[str] = (),
+        stood_for: Optional[Mapping[str, StoodFor]] = None,
     ) -> None:
         """One environment has no other that missed a delete: nothing to do."""
 

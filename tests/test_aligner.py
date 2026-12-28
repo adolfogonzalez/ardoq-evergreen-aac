@@ -1217,7 +1217,8 @@ class TestDeletedInEveryEnvironment(ConfigSandbox):
             said.append(align(day))
             self.assertIn(
                 "UAT keeps 1 orphan(s) in workspace 'ws-1' that its catch-up could not delete, "
-                "as each holds a component that stays there; it stays drifted and is caught up "
+                "as each holds a component that stays there or is a duplicate that is kept; it "
+                "stays drifted and is caught up "
                 "again next run.",
                 said[-1],
             )

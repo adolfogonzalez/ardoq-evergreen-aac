@@ -198,6 +198,7 @@ fields ([ADR 0024](adr/0024-ardoq-custom-fields-checked-against-the-workspace-mo
 | Every `ATTRIBUTE_REGISTRY` field the source has a value for | Where the component's type holds the field in the workspace model | A field the type lacks, or holds calculated or read-only, is left out and named in a warning |
 | A sync-owned field the source no longer supplies | Sent empty (null) where the type holds it | Behind `feature.clear_unsourced_fields.enabled` (default on); only when the workspace context could be read |
 | `Survey_Owner_Email` | When `Owner`, `OwnerEmail` or `tags.Owner` is a valid e-mail address; emptied when none is | |
+| `Merged_From`, `Merged_Value_Sources` | Where the component stands for the records of several sources | Every source it stands for, its own included, and the source of each value the merged record gave; only with `feature.merged_record.enabled` on ([ADR 0086](adr/0086-one-component-for-each-real-thing.md)) |
 | `Inherent_Risk_Score`, `Residual_Risk_Score` | Always | 3, 2 or 1 from `Application_Criticality` and `Data_Sensitivity`; the residual score is a baseline an Ardoq calculated field may override |
 | `RESERVED_PAYLOAD_KEYS` (`rootWorkspace`, `typeId`, `name`, `description`, `parent`) | Never from a registry | A registry entry that names one is dropped with a warning |
 | `SURVEY_ANSWER_FIELDS` (`Business_Criticality`, `Data_Classification`, `DR_Plan_Verified`, `Architecture_Notes`) | Never | Stripped even when a registry maps onto them |
@@ -513,7 +514,9 @@ platform's own monitoring.
   `aligner.orphans.spared`, `aligner.replaced.removed` and `ardoq.component.deleted`; `breaker_trips` in `mv_platform_sync_slo` counts
   the source runs whose deletion breaker held back deletions.
   `aligner.orphans.left` names the due orphans an environment kept because
-  each holds a component that stays there; move or delete what holds one,
+  each holds a component that stays there, or is a duplicate that is kept
+  ([Runbook 40](ardoq_sync_runbooks.md#runbook-40-show-one-component-for-each-real-thing));
+  move or delete what holds one,
   in the environment it names, and it goes on the next run.
   `sync.tree_references.removed` says, once a source in a run that removed
   any, how many references a tree read whole no longer stated between its
@@ -883,6 +886,17 @@ Data stewards correct identity through `quarantine_items` and
 `entity_match_exclusions`, and every merge and split is kept in
 `entity_merge_history` ([ADR 0015](adr/0015-canonical-data-model-and-provenance.md),
 [Runbook 19](ardoq_sync_runbooks.md#runbook-19-the-canonical-data-model)).
+
+By default each source's record is a component of its own in Ardoq, however the
+model matched it. With `feature.merged_record.enabled` on, the records one machine
+has in its cloud, VMware, Ansible and ServiceNow share the component in the
+workspace of the source that discovers it
+([ADR 0086](adr/0086-one-component-for-each-real-thing.md)). Look for a server in
+its cloud's workspace then, and read in `Merged_Value_Sources` where to correct a
+value: `Survey_Owner_Email: ServiceNow` is corrected in ServiceNow. Draw links to
+that component. One you drew to a component that is about to go keeps it, and the
+run names it until you have moved the link; field values and tags you added to it
+do not move.
 
 ---
 
@@ -1353,7 +1367,7 @@ coverage first: it says which of the other answers the data can give.
 | What must it recover to? | `vw_application_recovery_objectives_current` | `Required` is what the design asks of the application or a part; `Provided` is what a thing the application runs on says it gives, a part of another application among them, and is no target of the application. `Declared and not read` marks a value that is no whole number of minutes, shown as written. The view does not compare them |
 | What runs with no application named? | `vw_unattributed_resources_current` | Running resources whose entity carries no application key, or a key no application holds (`Key of no known application`). `Linked without a key` has an application by another route; `Not read` says that the rows are of an older run |
 | How old is the data? | `vw_review_sources_current` | Each source the rules name, with whether the newest run read it and the age of its last reading in days of UTC. One that never gave a batch says `Not read` with no reading |
-| Which links of the sync are in the data? | `vw_cross_source_links_current` | Eleven kinds of link, `Carried`, `Partly carried` or `Not carried`, with the view that holds each and the gap |
+| Which links of the sync are in the data? | `vw_cross_source_links_current` | Twelve kinds of link, `Carried`, `Partly carried` or `Not carried`, with the view that holds each and the gap |
 | Which policy violations and drift findings does it have? | `vw_architecture_findings_current` | Filter on `application_key`. `finding_status` is `Open`, `Waived` (with `waived_until`), `Not observable` or `Not compared`; the last two are no finding of a difference. `severity` is the word of the source, or `Not reported`. `finding_tie` says `Untied` with `untied_reason` for a finding no identifier ties to an application: it belongs to none and is never dropped. A `Not compared` finding names an element whose binding the comparison did not look at, one bound since it was made among them. The detail says what differs and not the two values. `evidence_id` and `evidence_sha256` point to the signed envelope (ADR 0079) |
 | Was the policy engine or the drift comparison run at all? | `vw_architecture_evaluations_current` | Two rows, always. `Not read` with `evaluation_reason` means nothing can be said of any application for that engine: it is never a clean result. `findings_in_evidence` above `findings_listed` means the list was cut. `evaluation_scope` names the rules that were not applied and says how many bindings of the design were compared; `rules_applied` of zero is a policy that asked nothing |
 | Which running resource does a finding name? | `vw_architecture_finding_resources_current` | The resource as the evidence names it and, where a cloud record carries its ID, that entity, with `declared_value` and `observed_value` where a value differs. A resource no design declares has `finding_kind` `shadow` |
@@ -2032,6 +2046,7 @@ Lakebase Postgres and the warehouse whenever the copy cannot be vouched for.
 | `feature.aws_ai_discovery.enabled` | Off | Listing the three Bedrock resource types in the AWS connector |
 | `feature.ardoq_readiness_audit.enabled` | Off | The readiness check after every sync's pushes (ADR 0031); a failure is logged and the sync goes on |
 | `feature.canonical_data_model.enabled` | Off | The canonical model, metric views and exceptions |
+| `feature.merged_record.enabled` | Off | One component for the records the clouds, VMware, Ansible and ServiceNow hold of one thing, with the merged values and the source of each (ADR 0086); needs `feature.canonical_data_model.enabled`; list first what would be folded (Runbook 40) |
 | `feature.environment_masking.enabled` | Off | Pseudonyms for sensitive values in every Ardoq environment but UAT and production (ADR 0061); needs the deployment's masking key, which the bootstrap makes |
 | `feature.environment_masking_unmask_dev.enabled` | Off | Real values in DEV while it is on, for dashboard work that needs them; audited |
 | `feature.environment_masking_unmask_qa.enabled` | Off | Real values in QA while it is on; audited |

@@ -135,6 +135,7 @@ from ardoq_sync.lucid_design_attributes import RESOURCE_LINK_KEY as DESIGN_LINK_
 from ardoq_sync.lucid_design_attributes import RESOURCE_LINK_NAME as DESIGN_LINK_NAME
 from ardoq_sync.lucid_design_attributes import SOURCE as DESIGN_SOURCE
 from ardoq_sync.lucid_design_attributes import WORKSPACE_ROLE as DESIGN_WORKSPACE_ROLE
+from ardoq_sync.merged_attributes import MERGED_RECORD_ATTRIBUTES
 from ardoq_sync.messaging.model import (
     MESSAGING_ATTRIBUTE_SOURCES,
     MESSAGING_ATTRIBUTES,
@@ -526,6 +527,9 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
     ((*_SERVICENOW, *_DISCOVERED), CMDB_COVERAGE_ATTRIBUTES),
     (_SERVICENOW, (*CMDB_ITEM_ATTRIBUTES, *CMDB_READ_ATTRIBUTES)),
     (_DISCOVERED, CMDB_RESOURCE_ATTRIBUTES),
+    # What a component that stands for the records of several sources says of
+    # them (ADR 0086).
+    ((*_DISCOVERED, *_SERVICENOW), MERGED_RECORD_ATTRIBUTES),
     # What Entra ID says of an application's identity (ADR 0047).
     (("EntraID",), ENTRA_ATTRIBUTES),
     # What AWS IAM says of a role and a user, and on a resource of the AWS
@@ -595,6 +599,7 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
                 *OPENSHIFT_AZURE_ATTRIBUTES,
                 *AZURE_MIGRATE_OWN_ATTRIBUTES,
                 *AZURE_MIGRATE_DEPENDENCY_ATTRIBUTES,
+                *MERGED_RECORD_ATTRIBUTES,
             )
             and owners != (PRODUCT_DATA,)
         ),

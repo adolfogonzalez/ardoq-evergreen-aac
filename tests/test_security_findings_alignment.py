@@ -44,6 +44,7 @@ from ardoq_sync.sync.calm_identity import Rename
 from ardoq_sync.sync.client import ArdoqClient, node_owner, owner_of
 from ardoq_sync.sync.cut_name_rename import RenameJournal
 from ardoq_sync.sync.gated_defaults import GATED_DEFAULTS, ardoq_settings
+from ardoq_sync.sync.link_authorship import StoodFor
 from ardoq_sync.sync.manager import SyncManager
 from ardoq_sync.sync.mapper import ArdoqModelMapper
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
@@ -189,7 +190,11 @@ class Workspace:
             }
 
     def delete_owned_components(
-        self, workspace_id: str, names: Sequence[str], sources: Sequence[str]
+        self,
+        workspace_id: str,
+        names: Sequence[str],
+        sources: Sequence[str],
+        stood_for: Optional[Mapping[str, StoodFor]] = None,
     ) -> Dict[str, List[str]]:
         self._reach()
         if self.fail_deletes:
@@ -197,7 +202,9 @@ class Workspace:
         self.deletes.append(list(names))
         # The client's own rule: a component that holds one the call leaves is left.
         environment: Any = self
-        return ArdoqClient.delete_owned_components(environment, workspace_id, names, sources)
+        return ArdoqClient.delete_owned_components(
+            environment, workspace_id, names, sources, stood_for
+        )
 
     def rename_calm_components(
         self,
@@ -236,6 +243,7 @@ class Workspace:
         keep_names: Collection[str],
         sources: Sequence[str],
         dependants: Sequence[str] = (),
+        stood_for: Optional[Mapping[str, StoodFor]] = None,
     ) -> None:
         """One environment: none missed a delete."""
 

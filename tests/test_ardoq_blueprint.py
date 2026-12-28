@@ -140,6 +140,7 @@ from ardoq_sync.lucid_design_attributes import (
     DESIGN_USE_CASE,
     PRODUCT_DESIGN,
 )
+from ardoq_sync.merged_attributes import PRODUCT_MERGED
 from ardoq_sync.messaging.model import MESSAGING_PRODUCT
 from ardoq_sync.oci_identity_attributes import OCI_IDENTITY_REPORT_NAMES, PRODUCT_OCI_IDENTITY
 from ardoq_sync.openshift_attributes import (
@@ -518,6 +519,7 @@ class CatalogueTest(unittest.TestCase):
             "ardoq_sync.architecture.scorecard_fields",
             "ardoq_sync.architecture.scorecard_use_cases",
             "ardoq_sync.default_registries",
+            "ardoq_sync.merged_attributes",
             "ardoq_sync.csdm",
             "ardoq_sync.data_architecture.model",
             # The messaging internals, as plain data (ADR 0062).
@@ -1123,9 +1125,9 @@ class ProductTest(unittest.TestCase):
         self.assertEqual(ardoq_use_cases.SERVICENOW_PRODUCTS, SERVICENOW_PRODUCTS)
         named = {p for entry in USE_CASES for p in entry.products}
         named |= {p for report in REPORTS for p in report.products}
-        # The decisions add components and references, and no use case or report
-        # of their own (ADR 0084).
-        self.assertEqual(named, set(SERVICENOW_PRODUCTS) - {PRODUCT_DECISIONS})
+        # The decisions add components and references, and the merged record two
+        # fields; neither has a use case or a report of its own (ADR 0084, ADR 0086).
+        self.assertEqual(named, set(SERVICENOW_PRODUCTS) - {PRODUCT_DECISIONS, PRODUCT_MERGED})
         by_id = {use_case.id: use_case for use_case in USE_CASES}
         self.assertEqual(by_id["UC-15"].products, (PRODUCT_HAM, PRODUCT_SAM))
         self.assertEqual(by_id["UC-16"].products, (PRODUCT_VR,))
@@ -1232,6 +1234,8 @@ class ProductTest(unittest.TestCase):
             PRODUCT_DESIGN: [name for name, _, _ in DESIGN_REPORTS],
             # Components and references, and no report (ADR 0084).
             PRODUCT_DECISIONS: [],
+            # Two fields, and no report (ADR 0086).
+            PRODUCT_MERGED: [],
         }
         added_use_case = {
             entrio_attributes.PRODUCT_NAMES: entrio_attributes.USE_CASE_ID,
@@ -1296,8 +1300,10 @@ class ProductTest(unittest.TestCase):
                     PRODUCT_OPENSHIFT,
                     PRODUCT_CLUSTER_MANAGER,
                     PRODUCT_DECISIONS,
+                    PRODUCT_MERGED,
                 ):
-                    # The decisions add components and references alone.
+                    # The decisions add components and references alone, and the
+                    # merged record two fields.
                     # Either VMware reading adds fields, reports, a viewpoint,
                     # broadcasts and charts, and no use case; OpenShift's add theirs
                     # to the hybrid hosting use case every estate has.

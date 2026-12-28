@@ -167,6 +167,10 @@ FF_FEATURE_ALIGNER_ORPHAN_DELETION = "feature.aligner_orphan_deletion.enabled"
 # Empties the fields the sync owns that a source no longer supplies (ADR 0024).
 FF_FEATURE_CLEAR_UNSOURCED_FIELDS = "feature.clear_unsourced_fields.enabled"
 FF_FEATURE_CANONICAL_DATA_MODEL = "feature.canonical_data_model.enabled"
+# One Ardoq component for the records several sources hold of one thing, with the
+# values of the merged record (ADR 0086). Needs the canonical data model. Turned
+# off again, the next run gives each record its own component back.
+FF_FEATURE_MERGED_RECORD = "feature.merged_record.enabled"
 # Checks every Ardoq environment against the use-case blueprint after a sync's
 # pushes and signs the result (ADR 0031). Off by default: it adds read requests.
 FF_FEATURE_ARDOQ_READINESS_AUDIT = "feature.ardoq_readiness_audit.enabled"

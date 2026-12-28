@@ -99,8 +99,9 @@ EVERY_SOURCE = ["ArchitectureAsCode", "Azure", "Collibra", "GitHub", "Kubernetes
 # times of the run itself.
 RUN_COLUMNS = frozenset({"run_id", "first_seen_at", "last_seen_batch_id"})
 # When a batch of the run was read: a time of the run itself, as the batch's
-# identifier is. The views of what the data answers of a review name it so.
-READ_AT_COLUMNS = frozenset({"last_read_at", "oldest_read_at"})
+# identifier is. The views of what the data answers of a review name it so, and
+# the view of the records of each entity says when the batch was finished.
+READ_AT_COLUMNS = frozenset({"last_read_at", "oldest_read_at", "finished_at"})
 # The one column that says where the deployment publishes. It differs between
 # the two runs because that is what it is for, and is held to its two words in
 # a test of its own rather than passed over.

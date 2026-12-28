@@ -506,7 +506,7 @@ class BoundedSitesTest(unittest.TestCase):
         )
 
     def test_a_model_s_reference_types_are_keyed_by_ascii_numbers(self) -> None:
-        ids = mapper._reference_type_ids
+        ids = mapper.reference_type_ids
         self.assertEqual(
             ids({"2": {"name": "Flow"}, "007": {"name": "Bond"}}), {"Flow": 2, "Bond": 7}
         )

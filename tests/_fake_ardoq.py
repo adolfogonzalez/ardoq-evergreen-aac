@@ -78,6 +78,11 @@ real contract is confirmed; the tests will then show exactly what breaks.
       name) under two batchIds are refused. What a live Ardoq does with them is
       not documented and was not tried; the fake refuses, so the tests show the
       engine never sends two records to one component (ADR 0061).
+  A18. GET /api/v2/references also takes `targetWorkspace`, and gives then the
+      references whose target is in that workspace. A record says who made it in
+      `_meta.createdBy`. Both are from Ardoq's OpenAPI document (ADR 0086) and
+      not yet confirmed by the live contract test. The fake writes the second
+      only when a test names a `user`.
 """
 
 import copy
@@ -208,6 +213,8 @@ class FakeArdoq:
         # sent nothing but GET.
         self.request_log: List[Tuple[str, str]] = []
         self.read_only = False
+        # A18: who makes what is created from here on; None leaves it unsaid.
+        self.user: Optional[str] = None
         self._seq = 0
 
     def add_report(
@@ -296,6 +303,9 @@ class FakeArdoq:
             )
 
     # ---------------- state helpers ----------------
+
+    def _made(self) -> Dict[str, Any]:
+        return {} if self.user is None else {"_meta": {"createdBy": self.user}}
 
     def _next_id(self, prefix: str) -> str:
         self._seq += 1
@@ -473,7 +483,7 @@ class FakeArdoq:
         if body.get("parent") is not None:
             body["parent"] = self._resolve(body["parent"], batch.ids)
         comp_id = self._next_id("c")
-        body["_id"] = comp_id
+        body.update({"_id": comp_id, **self._made()})
         batch.components.keep(comp_id)
         self.components[comp_id] = body
         if entry.get("batchId"):
@@ -542,6 +552,7 @@ class FakeArdoq:
         body.update(
             {
                 "_id": ref_id,
+                **self._made(),
                 "source": source,
                 "target": target,
                 "rootWorkspace": self.components[source].get("rootWorkspace"),
@@ -622,7 +633,7 @@ class FakeArdoq:
         if body.get("parent") is not None:
             body["parent"] = self._resolve(body["parent"], batch.ids)
 
-        record = dict(existing or {})
+        record = dict(existing or self._made())
         self._apply_body(record, body)
         record["_id"] = comp_id
         batch.components.keep(comp_id)
@@ -684,7 +695,7 @@ class FakeArdoq:
             return source, target
 
         ref_id = self._next_id("r")
-        body["_id"] = ref_id
+        body.update({"_id": ref_id, **self._made()})
         batch.references.keep(ref_id)
         self.references[ref_id] = body
         if batch.by_ends is not None and _hashable(ends):
@@ -770,10 +781,18 @@ class FakeArdoq:
         params: Dict[str, List[str]],
         store: Dict[str, Dict[str, Any]],
     ) -> requests.Response:
-        workspace_id = params.get("rootWorkspace", [None])[0]
+        rows = list(store.values())
+        if "rootWorkspace" in params:
+            rows = [r for r in rows if r.get("rootWorkspace") == params["rootWorkspace"][0]]
+        if "targetWorkspace" in params:
+            inside = {
+                key
+                for key, held in self.components.items()
+                if held.get("rootWorkspace") == params["targetWorkspace"][0]
+            }
+            rows = [r for r in rows if r.get("target") in inside]
         limit = int(params.get("limit", ["1000"])[0])
         offset = int(params.get("offset", ["0"])[0])
-        rows = [r for r in store.values() if r.get("rootWorkspace") == workspace_id]
         return _response(request, 200, {"values": rows[offset : offset + limit]})
 
 

@@ -1528,6 +1528,8 @@ CATALOGUE_MODULES = (
     "ardoq_sync.data_architecture.model",
     # What the messaging internals need in Ardoq, as plain data (ADR 0062).
     "ardoq_sync.messaging.model",
+    # The two fields of a component that stands for several records (ADR 0086).
+    "ardoq_sync.merged_attributes",
     # The names of VMware's platform fields (ADR 0053).
     "ardoq_sync.vmware_property_fields",
     # The names of the name normalisation's fields (ADR 0059).

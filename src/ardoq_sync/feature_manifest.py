@@ -77,6 +77,7 @@ from ardoq_sync.gcp_identity_attributes import SOURCE as GCP_IDENTITY_SOURCE
 from ardoq_sync.identity_attributes import PRODUCT_IDENTITY
 from ardoq_sync.kubernetes_attributes import KUBERNETES_CLUSTER_ATTRIBUTES, PRODUCT_KUBERNETES
 from ardoq_sync.lucid_design_attributes import DESIGN_ATTRIBUTES, PRODUCT_DESIGN
+from ardoq_sync.merged_attributes import MERGED_RECORD_ATTRIBUTES, PRODUCT_MERGED
 from ardoq_sync.messaging.model import MESSAGING_ATTRIBUTES, MESSAGING_TYPES
 from ardoq_sync.oci_identity_attributes import OCI_IDENTITY_ATTRIBUTES, PRODUCT_OCI_IDENTITY
 from ardoq_sync.oci_identity_attributes import SOURCE as OCI_IDENTITY_SOURCE
@@ -94,6 +95,7 @@ from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_GCP_IDENTITY,
     FF_CONNECTOR_LUCIDCHART,
     FF_CONNECTOR_OCI_IDENTITY,
+    FF_FEATURE_CANONICAL_DATA_MODEL,
     FF_FEATURE_CLOUD_NETWORK_MODEL,
     FF_FEATURE_CLOUD_SECURITY_FINDINGS,
     FF_FEATURE_CMDB_FIRST,
@@ -103,6 +105,7 @@ from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_KUBERNETES_CLOUD_LINKS,
     FF_FEATURE_KUBERNETES_OPENSHIFT,
     FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE,
+    FF_FEATURE_MERGED_RECORD,
     FF_FEATURE_MESSAGING_INTERNALS,
     FF_FEATURE_NETWORK_EXPOSURE,
     FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER,
@@ -338,6 +341,14 @@ FEATURES: Tuple[Feature, ...] = (
         product=PRODUCT_DECISIONS,
         attributes=DECISION_ATTRIBUTES,
         owned_reference=OwnedReference(GOVERNS_REFERENCE_SETTING, ("ServiceNow",)),
+    ),
+    # One component for the records several sources hold of one thing (ADR 0086):
+    # what says so is in the curated data, which the canonical data model fills.
+    Feature(
+        FF_FEATURE_MERGED_RECORD,
+        needs=FF_FEATURE_CANONICAL_DATA_MODEL,
+        product=PRODUCT_MERGED,
+        attributes=MERGED_RECORD_ATTRIBUTES,
     ),
 )
 

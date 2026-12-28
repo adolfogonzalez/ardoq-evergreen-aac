@@ -19,6 +19,7 @@ from ardoq_sync.sync.gcp_identity_links import GcpIdentityLinks
 from ardoq_sync.sync.kubernetes_links import KubernetesLinks
 from ardoq_sync.sync.link_reconciler import CrossWorkspaceLinkReconciler
 from ardoq_sync.sync.manager_handoff import SyncRunState
+from ardoq_sync.sync.merged_links import MergedLinks
 from ardoq_sync.sync.oci_identity_links import OciIdentityLinks
 from ardoq_sync.sync.servicenow_links import ServiceNowLinks
 from ardoq_sync.sync.terraform_links import TerraformLinks
@@ -40,6 +41,7 @@ def link_reconciler(state: SyncRunState) -> CrossWorkspaceLinkReconciler:
         healthy,
         state.log,
         pushed,
+        MergedLinks(state) if state.merged.moves_links else None,
         state.configured,
     )
 
@@ -126,6 +128,16 @@ def _design(run: TreeRun) -> int:
     )
 
 
+def _merged_record(run: TreeRun) -> int:
+    """The components that stand for the records of several sources to what was
+    said of the records behind them."""
+    if not run.state.merged.active:
+        return 0
+    unresolved = MergedLinks(run.state).reconcile()
+    run.state.merged.close()
+    return unresolved
+
+
 # The order the links were always reconciled in: the run's log and audit trail
 # are read in it, and ``tests/test_link_steps.py`` pins it by name.
 LINK_STEPS: Tuple[LinkStep, ...] = (
@@ -140,6 +152,9 @@ LINK_STEPS: Tuple[LinkStep, ...] = (
     LinkStep("gcp_identity", _gcp_identity),
     LinkStep("oci_identity", _oci_identity),
     LinkStep("design", _design),
+    # Last: it makes the links the steps above asked for of a record that stands
+    # behind another source's component.
+    LinkStep("merged_record", _merged_record),
 )
 
 

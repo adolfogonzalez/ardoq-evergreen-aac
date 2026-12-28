@@ -349,6 +349,26 @@ def record_weight(record: object) -> int:
     return weight
 
 
+def last_pushed_names(record: object, nodes: Sequence[ResourceNode]) -> Dict[str, str]:
+    """By node ID, the name the last push gave each of ``nodes`` that it made or
+    kept a component for, as ``record``, their tree's, says. Without a record
+    any node may have been pushed, under the name it has."""
+    if not is_json_object(record):
+        return {node.id: node.name for node in nodes}
+    names: object = record.get(NAMES_KEY)
+    given = {**names} if is_json_object(names) else {}
+    seen: object = record.get(SEEN_KEY)
+    marks = _marks(seen) if isinstance(seen, str) else set[str]()
+    found: Dict[str, str] = {}
+    for node in nodes:
+        name: object = given.get(node.id)
+        if isinstance(name, str):
+            found[node.id] = name
+        elif seen_mark(node.id, node.name) in marks:
+            found[node.id] = node.name
+    return found
+
+
 def kept_records(state: Mapping[str, Any]) -> Dict[str, Any]:
     """The records a saved ``state`` holds, by workspace and source."""
     held = state.get(PUSHED_NAMES_STATE_KEY)

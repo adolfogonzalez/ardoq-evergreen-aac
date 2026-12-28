@@ -39,6 +39,7 @@ from ardoq_sync.canonical.data_flow_views import (
 from ardoq_sync.canonical.data_quality import DATA_QUALITY_VIEWS
 from ardoq_sync.canonical.design_consistency_views import DESIGN_CONSISTENCY_VIEWS
 from ardoq_sync.canonical.dlt_pipeline import CATALOG_KEY, SCHEMA_KEYS, SURVIVORSHIP_KEY
+from ardoq_sync.canonical.entity_records_views import ENTITY_RECORDS_VIEWS
 from ardoq_sync.canonical.exposure_and_assets import VIEW_VR_EXPOSURE_CURRENT
 from ardoq_sync.canonical.genie_metric_views import METRIC_VIEW_SITE_ROTATION
 from ardoq_sync.canonical.genie_ontology import PERSONAS, build_genie_ontology_spec
@@ -555,6 +556,9 @@ class CanonicalTerraformTest(unittest.TestCase):
                 # The ID its provider knows a running resource by, its name and
                 # the values that differ, for each finding of one (ADR 0079).
                 *ARCHITECTURE_FINDINGS_DETAIL_VIEWS,
+                # Each record by the ID of its source, which can hold an account
+                # or a host name, with the entity it is (ADR 0086).
+                *ENTITY_RECORDS_VIEWS,
             },
         )
         open_to_consumers = set(re.findall(r'"(\w+)"', shared.group(1))) | set(ROTATION_VIEWS)
@@ -590,6 +594,7 @@ class CanonicalTerraformTest(unittest.TestCase):
             | set(MESSAGING_VIEWS)
             | set(VMWARE_GUEST_VIEWS)
             | set(DESIGN_CONSISTENCY_VIEWS)
+            | set(ENTITY_RECORDS_VIEWS)
             | set(DATA_FLOW_VIEWS)
             | set(APPLICATION_BUILD_VIEWS)
             | set(HOSTING_EXPOSURE_VIEWS)
@@ -650,9 +655,17 @@ class CanonicalIdentityTerraformTest(unittest.TestCase):
         )
         # The sync identity holds nothing of the canonical model but the one view
         # its rotation posture step reads (ADR 0033), the one it hands to
-        # Entrio (ADR 0059) and the row that says what the job masks, with READ
-        # on the masking key's scope (ADR 0061).
-        self.assertEqual(canonical_section().count("databricks_service_principal.sync"), 5)
+        # Entrio (ADR 0059), the two it builds the merged components from (ADR
+        # 0088) and the row that says what the job masks, with READ on the
+        # masking key's scope (ADR 0061).
+        self.assertEqual(canonical_section().count("databricks_service_principal.sync"), 6)
+        merged = blocks["databricks_grant.sync_merged_record"]
+        self.assertEqual(
+            ["vw_canonical_entity_current", "vw_entity_records_current"],
+            re.findall(r'"(vw_\w+)"', merged),
+        )
+        self.assertIn(f"principal  = {SYNC_PRINCIPAL}", merged)
+        self.assertIn('privileges = ["SELECT"]', merged)
         portfolio = blocks["databricks_grant.sync_entrio_portfolio"]
         self.assertIn(".vw_entrio_portfolio", portfolio)
         self.assertIn(f"principal  = {SYNC_PRINCIPAL}", portfolio)

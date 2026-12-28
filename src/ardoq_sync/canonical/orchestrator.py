@@ -56,6 +56,7 @@ from ardoq_sync.canonical.cloud_network_views import CloudNetworkViews
 from ardoq_sync.canonical.data_flow_views import DataFlowViews
 from ardoq_sync.canonical.data_quality import GoldDataQuality
 from ardoq_sync.canonical.design_consistency_views import DesignConsistencyViews
+from ardoq_sync.canonical.entity_records_views import EntityRecordsViews
 from ardoq_sync.canonical.finops import (
     CREATE_FINOPS_CLEAN,
     FINOPS_SUFFIX,
@@ -646,6 +647,7 @@ def canonical_orchestrator(
                 ArchitectureDecisionsViews(catalog, schemas),
                 ImpactCoverageViews(client, catalog, schemas, settings.publishes_to_ardoq),
                 DesignConsistencyViews(catalog, schemas),
+                EntityRecordsViews(catalog, schemas),
                 quality,
             ),
             ledger=ledger,

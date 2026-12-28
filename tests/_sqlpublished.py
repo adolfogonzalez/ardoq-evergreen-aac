@@ -104,6 +104,12 @@ from ardoq_sync.store.uc_semantics import (
     evolve_table,
 )
 from ardoq_sync.sync.entrio_enrichment import EntrioEnrichment
+from ardoq_sync.sync.merged_model import (
+    VIEW_ENTITIES,
+    VIEW_ENTITY_RECORDS,
+    MergedModel,
+    ModelRead,
+)
 from ardoq_sync.sync.multi_client import EnvironmentStatus
 from ardoq_sync.sync.read_model import ReadModelPublisher
 from ardoq_sync.sync.rotation_posture import RotationPosture
@@ -794,6 +800,7 @@ class Published:
         self.keys_fingerprint: Optional[str] = None
         self.reanchored: List[str] = []
         self.portfolio: List[PortfolioRow] = []
+        self.merged: Optional[ModelRead] = None
         # The rules the masked publisher recorded beside each envelope it masked.
         self.masked_rules = ""
         # The statements building the estate sent, before any case sent its own.
@@ -888,6 +895,13 @@ class Published:
         self.portfolio = EntrioEnrichment(
             settings, backend.store, lambda: client, _no_entrio
         )._portfolio()
+        # What the sync takes from the merged model before it pushes a tree.
+        gold = backend.schemas.gold
+        self.merged = MergedModel(
+            lambda: backend.client,
+            Relation(backend.catalog, gold, VIEW_ENTITY_RECORDS),
+            Relation(backend.catalog, gold, VIEW_ENTITIES),
+        ).read(self.now)
 
     def publish_read_side(self) -> None:
         backend = self.backend

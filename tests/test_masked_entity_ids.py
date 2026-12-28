@@ -210,6 +210,8 @@ ENTITY_ID_COLUMNS: Mapping[str, Tuple[str, ...]] = {
         "application_enterprise_entity_id",
         "resource_enterprise_entity_id",
     ),
+    # The records of each entity, read by the sync alone (ADR 0086).
+    "vw_entity_records_current": ("enterprise_entity_id",),
     # The architecture decisions (ADR 0084): the application a decision is tied
     # to, what it governs that ties it, and the decision itself.
     "vw_application_decisions_current": (

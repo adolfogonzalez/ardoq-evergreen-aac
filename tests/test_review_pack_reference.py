@@ -789,10 +789,10 @@ class TestAMaskedReader(unittest.TestCase):
         self.assertLessEqual(pack, gold)
         # Of the Gold views of the platform the API and the MCP tools served
         # nine; a pack reads four of those and twenty-five that only SQL reached.
-        self.assertEqual((len(gold), len(served)), (53, 9))
+        self.assertEqual((len(gold), len(served)), (54, 9))
         self.assertEqual(pack & served, {ENTITIES, FINDINGS, RELATIONSHIPS, EXPOSURES})
         self.assertEqual(len(pack - served), 25)
-        self.assertEqual(len(gold - served - pack), 19)
+        self.assertEqual(len(gold - served - pack), 20)
 
     def test_a_member_of_the_group_is_served_the_values_as_they_are(self) -> None:
         pack = self.pack(member=True)

@@ -54,6 +54,7 @@ LAYERS: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
             "impact_coverage",
             "kubernetes_attributes",
             "lucid_design_attributes",
+            "merged_attributes",
             "oci_identity_attributes",
             "openshift_attributes",
             "publish_target",

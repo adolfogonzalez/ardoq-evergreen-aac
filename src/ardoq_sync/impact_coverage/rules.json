@@ -70,6 +70,7 @@
     {"link": "aws_iam", "links": "An AWS role to the resources that run as it", "status": "partly", "in": "vw_identity_privilege_current", "gap": "The record of a role names the applications of the resources that run as it, and not the resources"},
     {"link": "gcp_identity", "links": "A Google Cloud service account to the resources that run as it", "status": "partly", "in": "vw_identity_privilege_current", "gap": "The record of a service account names the resources that run as it by name, and a name is matched to no resource"},
     {"link": "oci_identity", "links": "An Oracle Cloud dynamic group to the resources it admits", "status": "partly", "in": "vw_identity_privilege_current", "gap": "The record of a group names the applications of the resources it admits, and not the resources"},
-    {"link": "design", "links": "A design element to what it designs", "status": "partly", "in": "vw_design_consistency_current", "gap": "The differences between a design and what runs are rows; the link of each element to what it designs is on no staged record"}
+    {"link": "design", "links": "A design element to what it designs", "status": "partly", "in": "vw_design_consistency_current", "gap": "The differences between a design and what runs are rows; the link of each element to what it designs is on no staged record"},
+    {"link": "merged_record", "links": "A component that stands for the records of several sources to what was said of the records behind it", "status": "partly", "in": "vw_entity_records_current", "gap": "The records behind each component are rows; a link another step keeps to itself is on no staged record, whichever component it ends on"}
   ]
 }

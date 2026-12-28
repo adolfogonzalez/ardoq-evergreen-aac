@@ -16,6 +16,7 @@ from ardoq_sync.connectors.contract import ReadReport
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.source_descriptors import SOURCE_NAMES
 from ardoq_sync.sync.cmdb_steps import CmdbNotes
+from ardoq_sync.sync.merged_records import MergedRecords
 from ardoq_sync.sync.tree_alignment import TreePush
 from ardoq_sync.sync.tree_stamps import CodeNotes
 from ardoq_sync.sync.tree_step import AddedFormerNames, Phase, TreeRun, TreeStep, run_steps
@@ -47,7 +48,9 @@ ORDER: Tuple[Tuple[str, Phase], ...] = (
     ("corrected_names", Phase.BEFORE_COPY),
     ("vendors", Phase.AFTER_COPY),
     ("cmdb_unsettled", Phase.AFTER_COPY),
+    ("folded_records", Phase.AFTER_COPY),
     ("software_inventory", Phase.AFTER_PUSH),
+    ("folded_records_settled", Phase.AFTER_PUSH),
 )
 
 CLOUDS = frozenset({"Azure", "AWS", "GCP", "OCI"})
@@ -71,6 +74,8 @@ APPLIES_TO: Mapping[str, frozenset[str]] = {
     "vendors": frozenset({"ServiceNow"}),
     "cmdb_unsettled": CMDB_NAMED | {"ServiceNow"},
     "software_inventory": frozenset({"ServiceNow"}),
+    "folded_records": CMDB_NAMED | {"ServiceNow"},
+    "folded_records_settled": CMDB_NAMED | {"ServiceNow"},
 }
 
 # What switches each step off for every source: a flag, or nothing read ahead.
@@ -131,6 +136,8 @@ def run_with(flags: Mapping[str, bool], read_ahead: bool = True) -> TreeRun:
     design = MagicMock()
     design.is_designs.side_effect = is_designs
     mgr = bare_manager([], FakeFlags(**flags))
+    if read_ahead:
+        mgr.state.merged = MergedRecords(MagicMock())
     run = TreeRun(mgr.state, mgr.trees.run.gaps, design, MagicMock())
     if read_ahead:
         run.note(CodeNotes).managed = MagicMock()
@@ -218,7 +225,13 @@ class TestWhenAStepApplies(ConfigSandbox):
 
     def test_a_step_that_reads_ahead_applies_to_nothing_before_it_has(self) -> None:
         run = run_with(ALL_ON, read_ahead=False)
-        for name in ("code_coverage", "cmdb_coverage", "cmdb_unsettled"):
+        for name in (
+            "code_coverage",
+            "cmdb_coverage",
+            "cmdb_unsettled",
+            "folded_records",
+            "folded_records_settled",
+        ):
             with self.subTest(step=name):
                 step = TREE_STEPS_BY_NAME[name]
                 self.assertEqual([s for s in SOURCE_NAMES if step.applies(s, run)], [])
@@ -664,6 +677,7 @@ class TestWhatTheRunnerTellsTheAligner(unittest.TestCase):
                 "former_names": self.FORMER,
                 "names_as_read": self.AS_READ,
                 "untold_types": None,
+                "stood_for": {},
             },
         )
 
@@ -702,6 +716,7 @@ class TestWhatTheRunnerTellsTheAligner(unittest.TestCase):
                 "former_names": None,
                 "names_as_read": None,
                 "untold_types": None,
+                "stood_for": {},
             },
         )
 
@@ -724,5 +739,6 @@ class TestWhatTheRunnerTellsTheAligner(unittest.TestCase):
                 "former_names": None,
                 "names_as_read": None,
                 "untold_types": None,
+                "stood_for": None,
             },
         )

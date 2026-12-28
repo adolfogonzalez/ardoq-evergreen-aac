@@ -69,6 +69,7 @@ FLAG_KEYS = frozenset(
         "feature.kubernetes_cloud_links.enabled",
         "feature.kubernetes_openshift.enabled",
         "feature.lucidchart_design_workspace.enabled",
+        "feature.merged_record.enabled",
         "feature.messaging_internals.enabled",
         "feature.model_aligner.enabled",
         "feature.network_exposure.enabled",

@@ -35,6 +35,7 @@ from ardoq_sync.sync.identity_rename import (
     unconfirmed,
 )
 from ardoq_sync.sync.lifecycle import GC_SAFETY_THRESHOLD_PERCENT
+from ardoq_sync.sync.link_authorship import StoodFor
 from ardoq_sync.sync.pushed_name_steps import PushedNameSteps
 from ardoq_sync.sync.pushed_names import PushedNames, WriteAhead
 from ardoq_sync.sync.unread_kinds import folded_kinds, kind_among, not_read_line
@@ -73,6 +74,14 @@ ORPHAN_STATE_KEY = "aligner_orphans"
 # State key for whether each source's last tree hid its names, per
 # "<workspace>|<source>". State saved before it was kept lacks it.
 NAMES_HIDDEN_STATE_KEY = "aligner_names_hidden"
+
+
+# Why an orphan that was due is left.
+LEFT_FOR_COMPONENT = "holds a component that stays"
+LEFT_FOR_LINK = (
+    "is a duplicate of another source's component and carries a link the sync did not make, "
+    "holds a component that stays, or has no such component to stand for it there"
+)
 
 
 class ModelAligner:
@@ -132,6 +141,8 @@ class ModelAligner:
         self._save_names_ahead = save_names_ahead
         self.last_names_hidden: Optional[bool] = None
         self.last_withheld: List[str] = []
+        self._stood_for: Mapping[str, StoodFor] = {}
+        self.last_kept_linked: List[str] = []
         self.last_spared: List[str] = []
         self.last_spared_kinds: Dict[str, int] = {}
         # By type, the components found gone from a tree that listed it whole.
@@ -165,6 +176,7 @@ class ModelAligner:
         former_names: Optional[Mapping[str, str]] = None,
         names_as_read: Optional[Mapping[str, str]] = None,
         untold_types: Optional[UntoldTypes] = None,
+        stood_for: Optional[Mapping[str, StoodFor]] = None,
     ) -> Optional[OrphanMarks]:
         """Pushes the tree and returns the updated marks; ``marks`` itself is not
         changed. Without marks, or when nothing can safely change, the marks given
@@ -232,7 +244,15 @@ class ModelAligner:
         which type, only of which they are not: a type Ardoq holds of the
         source that it does not rule out is unread as if ``unread_types``
         named it, though neither the tree nor its last copy holds one.
+
+        ``stood_for`` names the components another source's component now stands
+        for (ADR 0086): one that is due is left in an environment while a reference
+        the sync did not make reaches or leaves it there, and while the component
+        that stands for it is not there; ``last_kept_linked`` names those left. No
+        other record is pushed under such a name.
         """
+        self._stood_for = dict(stood_for or {})
+        self.last_kept_linked = []
         self.last_withheld = []
         self.last_spared = []
         self.last_spared_kinds = {}
@@ -840,6 +860,12 @@ class ModelAligner:
         left is counted; otherwise None, for what is left to decide."""
         return None if self._names_hidden.get(f"{workspace_id}|{source}") is False else True
 
+    def _is_anothers(self, name: str, node: ResourceNode) -> bool:
+        """Whether a component a home stands for has ``name`` and is of a record
+        that is not ``node``."""
+        kept = self._stood_for.get(name)
+        return kept is not None and kept.record_id not in {"", node.id}
+
     def _avoid_foreign_names(
         self,
         workspace_id: str,
@@ -849,7 +875,8 @@ class ModelAligner:
         hidden: bool = False,
     ) -> None:
         """Renames, in place, each node whose name a component of another source, or
-        one made by hand, already holds, to ``<name> (<source>)``. A tree read with
+        one made by hand, already holds, to ``<name> (<source>)``; and one whose name
+        a duplicate of another record still holds (ADR 0086). A tree read with
         names hidden has how many were renamed logged, and none of the names.
 
         An upsert matches on the name, so pushing the node under that name would take
@@ -869,13 +896,16 @@ class ModelAligner:
                 node_owner(node.source, node.resource_type),
                 *tree_owners,
             }
-            if node.name not in owners or owners[node.name] <= ours:
+            # A duplicate may be there in another environment alone.
+            another = self._is_anothers(node.name, node)
+            if not another and owners.get(node.name, set()) <= ours:
                 continue
             name, distinct = source_qualified_names(node)
             if (
                 len(name) > MAX_QUALIFIED_NAME_LENGTH
                 or name in tree_names
-                or (name in owners and not (owners[name] <= ours))
+                or not (owners.get(name, set()) <= ours)
+                or self._is_anothers(name, node)
             ):
                 name = distinct
             qualified.append(node.name)
@@ -1089,8 +1119,9 @@ class ModelAligner:
         if under_due:
             going, their_owners = [*due, *under_due], {*owners, findings}
         try:
+            guarded = {name: self._stood_for[name] for name in due if name in self._stood_for}
             answer: object = self.ardoq.delete_owned_components(
-                workspace_id, going, sorted(their_owners)
+                workspace_id, going, sorted(their_owners), *([guarded] if guarded else [])
             )
         except Exception as e:
             self._log.error(
@@ -1106,9 +1137,15 @@ class ModelAligner:
         # name keeps its mark and its day, and is not said to be deleted.
         left = _left(answer, due)
         deleted = [name for name in due if name not in left]
+        self.last_kept_linked = sorted(name for name in left if name in self._stood_for)
         if left:
             hidden = _may_hide(existing, owners, left) if names_hidden is None else names_hidden
-            self._log_left(workspace_id, source, left, hidden)
+            linked = {name: left[name] for name in self.last_kept_linked}
+            others = {name: where for name, where in left.items() if name not in linked}
+            if linked:
+                self._log_left(workspace_id, source, linked, hidden, LEFT_FOR_LINK)
+            if others:
+                self._log_left(workspace_id, source, others, hidden)
         # Another source's namesake was neither asked to go nor deleted: its
         # kind is not one of these.
         theirs = [c for c in existing if owner_of(c.get("description")) in {None, *their_owners}]
@@ -1131,7 +1168,12 @@ class ModelAligner:
         return remaining
 
     def _log_left(
-        self, workspace_id: str, source: str, left: Mapping[str, Sequence[str]], hidden: bool
+        self,
+        workspace_id: str,
+        source: str,
+        left: Mapping[str, Sequence[str]],
+        hidden: bool,
+        why: str = LEFT_FOR_COMPONENT,
     ) -> None:
         """Says which orphans that were due an environment left, and where: what
         holds one there may be a person's component or one of the source's own
@@ -1140,11 +1182,12 @@ class ModelAligner:
         environments = sorted({where for places in left.values() for where in places})
         named = "" if hidden else _shown([_placed(name, left[name]) for name in sorted(left)])
         self._log.info(
-            "Workspace '%s': %d %s orphan(s) due are left where each holds a component that "
-            "stays, in %s; they keep their mark until it goes%s",
+            "Workspace '%s': %d %s orphan(s) due are left where each %s, in %s; they keep "
+            "their mark until it goes%s",
             sanitize_for_log(workspace_id, 64),
             len(left),
             sanitize_for_log(source, 64),
+            why,
             ", ".join(sanitize_for_log(where, 64) for where in environments),
             f": {named}" if named else ".",
         )
@@ -1169,7 +1212,11 @@ class ModelAligner:
         security findings, which would otherwise keep it there for good."""
         if dependants:
             self.ardoq.reconcile_carried_orphans(
-                workspace_id, keep_names, sorted(owners), sorted(dependants)
+                workspace_id,
+                keep_names,
+                sorted(owners),
+                sorted(dependants),
+                *([self._stood_for] if self._stood_for else []),
             )
         else:
             self.ardoq.reconcile_carried_orphans(workspace_id, keep_names, sorted(owners))

@@ -98,14 +98,8 @@ class CmdbCoverage(TreeStep):
                 or source in tripped
             ):
                 continue
-            try:
-                nodes = run.read_tree(connector)
-            except Exception as e:
-                run.unread_ahead.add(source)
-                state.record_read_failure(source, tree=True)
-                state.log.error(
-                    "[%s] Model-tree read failed: %s", source, sanitize_for_log(e), exc_info=True
-                )
+            nodes = run.read_ahead_of_push(connector)
+            if nodes is None:
                 continue
             trees[source] = nodes
             if nodes:

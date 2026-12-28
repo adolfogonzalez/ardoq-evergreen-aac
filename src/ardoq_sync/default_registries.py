@@ -114,6 +114,7 @@ from ardoq_sync.lucid_design_attributes import (
     DESIGN_TYPES,
     PRODUCT_DESIGN,
 )
+from ardoq_sync.merged_attributes import MERGED_FIELDS, PRODUCT_MERGED
 from ardoq_sync.messaging.model import (
     MESSAGING_COMPONENT_TYPES,
     MESSAGING_PRODUCT,
@@ -752,6 +753,7 @@ PRODUCT_ATTRIBUTES: Mapping[str, Tuple[str, ...]] = {
     **{name: (PRODUCT_CMDB,) for name in CMDB_FIRST_FIELDS},
     **{name: (PRODUCT_BUSINESS,) for name in _BUSINESS_ARCHITECTURE_ATTRIBUTES},
     **{name: (PRODUCT_DECISIONS,) for name in DECISION_ATTRIBUTE_FIELDS},
+    **{name: (PRODUCT_MERGED,) for name in MERGED_FIELDS},
     **{name: (PRODUCT_IDENTITY,) for name in ENTRA_ATTRIBUTE_FIELDS},
     **{name: (PRODUCT_AWS_IDENTITY,) for name in (*AWS_IAM_ATTRIBUTE_FIELDS, *AWS_RUNS_AS_FIELDS)},
     **{name: (PRODUCT_GCP_IDENTITY,) for name in GCP_IDENTITY_ATTRIBUTE_FIELDS},
@@ -798,6 +800,7 @@ PRODUCT_TYPE_NAMES: Mapping[str, Tuple[str, ...]] = {
     PRODUCT_CMDB: (),
     PRODUCT_BUSINESS: (VALUE_STREAM, VALUE_STREAM_STAGE),
     PRODUCT_DECISIONS: (ARCHITECTURE_DECISION,),
+    PRODUCT_MERGED: (),
     PRODUCT_IDENTITY: ENTRA_TYPE_NAMES,
     PRODUCT_FINDINGS: (_security_findings.FINDING_COMPONENT_TYPE,),
     PRODUCT_EXPOSURE: (INTERNET_COMPONENT_TYPE,),
@@ -935,6 +938,7 @@ DEFAULT_ATTRIBUTE_REGISTRY: Dict[str, str] = {
     **_ROTATION_ATTRIBUTES,
     **_BUSINESS_ARCHITECTURE_ATTRIBUTES,
     **DECISION_ATTRIBUTE_FIELDS,
+    **MERGED_FIELDS,
     **_PRODUCT_REFERENCE_ATTRIBUTES,
     **_TERRAFORM_ATTRIBUTES,
     **DATA_ARCHITECTURE_REGISTRY,
@@ -977,6 +981,11 @@ KEPT_WHILE_UNREAD: Mapping[str, Tuple[str, ...]] = {
     RECORD_UNREAD_FIELD: RECORD_KEPT_ATTRIBUTES,
     STANDING_UNREAD_FIELD: STANDING_FIELDS,
 }
+# On a component that stands for the records of several sources (ADR 0086): the
+# Ardoq fields it was given of them, now or before, and, when a part of them is
+# not known this run, the attributes whose value is not. Neither is a field.
+MERGED_GIVEN = "_merged_given"
+MERGED_UNREAD = "_merged_unread"
 # A field in which a model says what kind of thing a node is, with the type
 # registry key of a source's node of that kind. That key comes before what the
 # source calls the node, so one type holds every source's nodes of the kind

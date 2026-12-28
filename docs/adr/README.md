@@ -91,6 +91,7 @@ decision supersedes an earlier one rather than editing it.
 | [0083](0083-store-the-rows-of-the-heavy-gold-views-once-a-run.md) | Store the rows of the heavy Gold views once a run, and state only what a source states | Accepted |
 | [0084](0084-show-the-decisions-that-govern-an-application.md) | Show the decisions that govern an application, and never what they say | Accepted |
 | [0085](0085-keep-what-servicenow-holds-back.md) | Keep what ServiceNow holds back | Accepted |
+| [0086](0086-one-component-for-each-real-thing.md) | One component for each real thing | Accepted |
 
 New records copy the structure of 0001 and take the next number. A correction
 that does not change a decision is added as a dated note at the end of the

@@ -20,6 +20,7 @@ from typing import (
     List,
     Mapping,
     Optional,
+    Protocol,
     Sequence,
     Set,
     Tuple,
@@ -51,6 +52,13 @@ from ardoq_sync.utils.security import sanitize_for_log
 ConnectorT = TypeVar("ConnectorT", bound=SourceConnector)
 # Links to push, and declarations that could not become links (they block deletion).
 LinkPlan = Tuple[List[CrossWorkspaceLink], List[str]]
+
+
+class LinkRouter(Protocol):
+    """Takes out of the link sets of one workspace what is not to be reconciled as
+    it was asked for."""
+
+    def route(self, source_workspace: str, targets: Sequence[LinkTarget]) -> List[LinkTarget]: ...
 
 
 @dataclass
@@ -116,6 +124,9 @@ class CrossWorkspaceLinkReconciler:
     pushed: Mapping[Tuple[str, str], ResourceNode] = field(
         default_factory=dict[Tuple[str, str], ResourceNode]
     )
+    # Moves each link of a record that stands behind another source's component to
+    # that component; None in a run that left no record out of its tree.
+    merged: Optional[LinkRouter] = None
     # The run's settings; the ones in force when the manager was handed none.
     configured: Optional[EngineSettings] = None
 
@@ -418,6 +429,10 @@ class CrossWorkspaceLinkReconciler:
             CrossWorkspaceLink(self._as_pushed(link.source), self._as_pushed(link.target))
             for link in links
         ]
+        if self.merged is not None:
+            asked = LinkSet(links, reference_type, description, known_unresolved=unresolved)
+            ((_, (routed,)),) = self.merged.route(source_workspace, [(target_workspace, [asked])])
+            links, unresolved = routed.links, list(routed.known_unresolved)
         try:
             result = self.ardoq.reconcile_cross_workspace_links(
                 links,
@@ -467,6 +482,8 @@ class CrossWorkspaceLinkReconciler:
             )
             for workspace, sets in targets
         ]
+        if self.merged is not None:
+            targets = self.merged.route(source_workspace, targets)
         return self._reconcile_targets(failure, source_workspace, targets)
 
     def _reconcile_targets(
