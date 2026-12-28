@@ -10,7 +10,7 @@ import dataclasses
 import json
 import unittest
 from pathlib import Path
-from typing import Any, ClassVar, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, ClassVar, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 from unittest.mock import MagicMock, patch
 
 import _build_records as records
@@ -57,6 +57,7 @@ from ardoq_sync.canonical.application_build_sql import (
     UNCATALOGUED,
 )
 from ardoq_sync.canonical.data_flow_views import AMBIGUOUS, ATTRIBUTED, NOT_ATTRIBUTED
+from ardoq_sync.canonical.genie_ontology import PERSONA_ARB, genie_space
 from ardoq_sync.canonical.gold_reconciliation import VIEW_ENTITY_CURRENT
 from ardoq_sync.canonical.layout import CanonicalSchemas
 from ardoq_sync.canonical.statements import quoted
@@ -994,6 +995,33 @@ class TestVersionsSideBySide(unittest.TestCase):
         self.assertEqual(mixed["differs_from"], "3.0 (cloud service, AWS)")
         both = one(self.rows, technology="Both", where_found=DECLARED)
         self.assertEqual(both["differs_from"], "4 (cloud service, AWS); 5 (cloud service, AWS)")
+
+    def test_the_boards_example_tells_every_version_that_was_or_could_not_be_compared(
+        self,
+    ) -> None:
+        (sql,) = (
+            example["sql"][0]
+            for example in genie_space(PERSONA_ARB, "arch", SCHEMAS, "inventory")["instructions"][
+                "example_question_sqls"
+            ]
+            if example["question"][0].startswith("Where does a declared version differ")
+        )
+        unread = BuildScenario().load(
+            {"ArchitectureAsCode": records.estate()["ArchitectureAsCode"]}
+        )
+        example = quoted("arch", SCHEMAS.gold, "an_example")
+        seen: Set[Any] = set()
+        for scenario in (BuildScenario().load(records.lab()), unread):
+            held = [
+                row["version_comparison"]
+                for row in scenario.technologies()
+                if row["version_comparison"] not in {DECLARED_ONLY, DISCOVERED_ONLY}
+            ]
+            scenario.warehouse.views[example] = sql
+            told = [row["version_comparison"] for row in scenario.warehouse.view_rows(example)]
+            self.assertEqual(sorted(told), sorted(held))
+            seen.update(told)
+        self.assertEqual(seen, {AGREES, DIFFERS, NOT_COMPARED, SIDE_NOT_READ})
 
     def test_no_version_is_changed_by_the_comparison(self) -> None:
         shown = sorted(

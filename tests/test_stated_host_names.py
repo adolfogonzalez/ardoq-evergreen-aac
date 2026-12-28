@@ -51,6 +51,8 @@ class TestTheList(unittest.TestCase):
 
         found = parse_paths(text({"Azure": {"Microsoft.X/y": ["a.b", "c"]}}))
         self.assertEqual(found, {("Azure", "microsoft.x/y"): (("a", "b"), ("c",))})
+        found = parse_paths(text({"GCP": {"t": ["a.'x.example/names'[]", "names[]"]}}))
+        self.assertEqual(found, {("GCP", "t"): (("a", "x.example/names", "[]"), ("names", "[]"))})
         for bad in (
             "{",
             "[]",
@@ -66,6 +68,10 @@ class TestTheList(unittest.TestCase):
             text({"Azure": {"t": [f"a{n}" for n in range(hosts.MAX_PATHS + 1)]}}),
             text({"Azure": {"t": [1]}}),
             text({"Azure": {"t": ["a[0]"]}}),
+            text({"Azure": {"t": ["a[].b"]}}),
+            text({"Azure": {"t": ["[]"]}}),
+            text({"Azure": {"t": ["a.'b"]}}),
+            text({"Azure": {"t": ["a.x/y"]}}),
             text({"Azure": {"t": ["a"]}}, **{"$comment": "x" * hosts.MAX_FILE_BYTES}),
         ):
             with self.subTest(text=bad[:80]), self.assertRaises(StatedHostsError):
@@ -133,6 +139,38 @@ class TestWhatAProviderStates(unittest.TestCase):
                 self.assertEqual(
                     stated_hosts("Azure", POSTGRES, {"fullyQualifiedDomainName": value}), []
                 )
+
+    def test_cloud_run_is_called_at_each_address_google_states(self) -> None:
+        """As Cloud Asset Inventory answered a real service: the older address in
+        its status, and the list as the JSON text of an annotation."""
+        kind = "run.googleapis.com/Service"
+        older, newer = "orders-4re7jp-uc.a.run.app", "orders-123456789.us-central1.run.app"
+
+        def annotated(value: Any) -> Dict[str, Any]:
+            return {
+                "metadata": {"annotations": {"run.googleapis.com/urls": value}},
+                "status": {"url": f"https://{older}"},
+            }
+
+        both = json.dumps([f"https://{newer}", f"https://{older}"])
+        self.assertEqual(stated_hosts("GCP", kind, annotated(both)), [newer, older])
+        document = {"uri": f"https://{older}", "urls": [f"https://{newer}", 7, "orders"]}
+        self.assertEqual(stated_hosts("GCP", kind, document), [newer, older])
+        too_many = [f"https://a{n}.run.app" for n in range(hosts.MAX_LISTED + 1)]
+        for odd in (
+            None,
+            7,
+            "",
+            newer,
+            "[",
+            "[" * hosts.MAX_LIST_CHARACTERS,
+            json.dumps({"url": newer}),
+            json.dumps(too_many),
+            too_many,
+            json.dumps([newer + " " * hosts.MAX_LIST_CHARACTERS]),
+        ):
+            with self.subTest(value=str(odd)[:40]):
+                self.assertEqual(stated_hosts("GCP", kind, annotated(odd)), [older])
 
     def test_a_type_or_a_property_that_is_not_listed_states_none(self) -> None:
         document = {"fullyQualifiedDomainName": SERVER_HOST}

@@ -34,7 +34,14 @@ MAX_PATHS = 10
 _KEYS: FrozenSet[str] = frozenset({"$comment", "sources"})
 _SOURCE = re.compile(r"[A-Za-z][A-Za-z0-9]{0,39}")
 _TYPE = re.compile(r"[A-Za-z][A-Za-z0-9.:/]{0,127}")
-_PATH = re.compile(r"[A-Za-z][A-Za-z0-9]{0,63}(?:\.[A-Za-z][A-Za-z0-9]{0,63}){0,4}")
+# A key, bare or, where it holds a dot or a slash itself, between quotes; and at
+# the end the mark of a property that lists several names.
+_KEY = r"(?:[A-Za-z][A-Za-z0-9]{0,63}|'[A-Za-z][A-Za-z0-9./-]{0,127}')"
+_PATH = re.compile(rf"{_KEY}(?:\.{_KEY}){{0,4}}(?:\[\])?")
+_KEYS_OF_PATH = re.compile(rf"{_KEY}|\[\]")
+LISTED = "[]"
+MAX_LISTED = 20
+MAX_LIST_CHARACTERS = 8 * 1024
 
 HostPaths = Mapping[Tuple[str, str], Tuple[Tuple[str, ...], ...]]
 
@@ -50,7 +57,7 @@ def _paths(raw: object, where: str) -> Tuple[Tuple[str, ...], ...]:
     for item in raw:
         if not isinstance(item, str) or not _PATH.fullmatch(item):
             raise StatedHostsError(f"{where} must hold keys of letters and digits joined by dots.")
-        path = tuple(item.split("."))
+        path = tuple(key.strip("'") for key in _KEYS_OF_PATH.findall(item))
         if path in found:
             raise StatedHostsError(f"{where} names a property twice.")
         found.append(path)
@@ -110,6 +117,17 @@ def _host_of(value: object) -> str:
     return name if "." in name and not canonical_ip(name) else ""
 
 
+def _listed(value: object) -> List[object]:
+    """The entries of a property that lists names: a list, or the JSON text of one
+    as an annotation holds it. Anything else, or a list too long to be one, is none."""
+    if isinstance(value, str) and len(value) <= MAX_LIST_CHARACTERS:
+        try:
+            value = json.loads(value)
+        except (ValueError, RecursionError):
+            return []
+    return list(value) if is_json_array(value) and len(value) <= MAX_LISTED else []
+
+
 def stated_hosts(source: str, resource_type: object, properties: object) -> List[str]:
     """The host names ``properties``, a resource's own document, states of a
     resource of this type, each once and in order; none for a type not listed."""
@@ -119,6 +137,10 @@ def stated_hosts(source: str, resource_type: object, properties: object) -> List
     for path in load_paths().get((source, resource_type.lower()), ()):
         held: Any = properties
         for key in path:
+            if key == LISTED:
+                found.update(_host_of(name) for name in _listed(held))
+                break
             held = held.get(key) if is_mapping(held) else None
-        found.add(_host_of(held))
+        else:
+            found.add(_host_of(held))
     return sorted(found - {""})

@@ -382,3 +382,12 @@ fresher than that.
   must be answered by one store, so it is read from the SQL warehouse whatever
   the serving store, also for the four. The tables of
   the copy are the same seventeen.
+- **2026-12-28.** The copy was made with `lakebase.tf` and read by the API's own
+  image on AKS, signed in as its workload identity. Two things the module left
+  out were found. The workspace answers the state of a synced table with 403 to
+  an identity that may not see the pipeline that fills it, so the API never read
+  the copy: the module now grants `CAN_VIEW` on the pipeline, which lets the API
+  see its state and not start it. And tables that join a pipeline at the same
+  moment are refused, so an apply that adds tables takes `-parallelism=1`; the
+  tables stay offline until the refresh job has run (Runbook 32). The API kept
+  answering from the warehouse throughout.

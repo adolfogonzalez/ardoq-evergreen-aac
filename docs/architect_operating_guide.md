@@ -1294,7 +1294,7 @@ TBM spend: rightsizing and commitment coverage. In Genie, the `arb`
 space and `mv_finops_tbm_posture`:
 
 ```text
-Which elements have phantom or shadow drift in the latest drift report?
+Which declared elements were not found (phantom drift), and which discovered resources does no element declare (shadow drift), in the newest drift report?
 What is our rightsizing savings opportunity by TBM tower?
 What is our average commitment coverage by FinOps platform?
 ```
@@ -1684,7 +1684,7 @@ How many active entities have no owner, by entity type?
 ```text
 What is our reference pattern conformance rate?
 Which reference patterns have the lowest conformance rate?
-Which elements have phantom or shadow drift in the latest drift report?
+Which declared elements were not found (phantom drift), and which discovered resources does no element declare (shadow drift), in the newest drift report?
 ```
 
 ### 5.5 CISO (SA, IA and DA)

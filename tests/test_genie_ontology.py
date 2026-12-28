@@ -8,9 +8,10 @@ import re
 import sqlite3
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from typing import Any, Dict, Iterable, List, Set, cast
+from typing import Any, Dict, Iterable, List, Set, Tuple, cast
 
 import yaml
+from _fakewarehouse import connect, flat_relation_name, for_duckdb
 
 from ardoq_sync.canonical.ai_governance import VIEW_AI_GOVERNANCE_CURRENT
 from ardoq_sync.canonical.application_build_views import (
@@ -661,7 +662,8 @@ class TestGenieSpaces(unittest.TestCase):
         asked = [q["question"][0] for q in board["config"]["sample_questions"]]
         for question in (
             "Which applications exchange data with a given application, and how is each known?",
-            "Which connections between applications were observed and are recorded nowhere?",
+            "Which connections between applications were observed and are recorded nowhere, and "
+            "for each application, were its connections looked for?",
             "For which applications were connections never looked for?",
         ):
             self.assertIn(question, asked)
@@ -703,8 +705,8 @@ class TestGenieSpaces(unittest.TestCase):
         instruction = board["instructions"]["text_instructions"][0]["content"][0]
         self.assertIn(
             "What an application is built from is in vw_application_technologies_current. "
-            "Where a declared and a discovered version differ, report both: neither is "
-            "taken for the right one.",
+            "version_comparison alone says whether a declared and a discovered version "
+            "differ: report both, neither is taken for the right one.",
             instruction,
         )
         described = {
@@ -937,6 +939,8 @@ class TestGenieSpaces(unittest.TestCase):
             in_space = {m["identifier"] for m in document["data_sources"]["metric_views"]}
             for example in document["instructions"]["example_question_sqls"]:
                 sql = example["sql"][0]
+                if "MEASURE(" not in sql:
+                    continue
                 with self.subTest(persona=persona, sql=sql):
                     source = re.search(r" FROM (`\w+`\.`\w+`\.`\w+`) ", sql)
                     assert source is not None
@@ -948,6 +952,102 @@ class TestGenieSpaces(unittest.TestCase):
                     self.assertIn(measure.group(1), {m.name for m in view.measures})
                     by = sql.split(" ", 2)[1].rstrip(",")
                     self.assertIn(by, {d.name for d in view.dimensions})
+
+    def test_the_other_examples_read_only_views_of_the_space(self) -> None:
+        counted = {}
+        for persona in PERSONAS:
+            document = space(persona)
+            in_space = {t["identifier"] for t in document["data_sources"]["tables"]}
+            queries = [
+                example["sql"][0]
+                for example in document["instructions"]["example_question_sqls"]
+                if "MEASURE(" not in example["sql"][0]
+            ]
+            counted[persona] = len(queries)
+            for sql in queries:
+                with self.subTest(persona=persona, sql=sql):
+                    read = re.findall(r"(?:FROM|JOIN) (`\w+`\.`\w+`\.`\w+`)", sql)
+                    self.assertTrue(read)
+                    self.assertLessEqual({name.replace("`", "") for name in read}, in_space)
+                    self.assertNotRegex(sql, r"[{}]")
+        self.assertEqual(
+            counted, {"arb": 12, "product_owner": 0, "business_owner": 0, "c_suite": 0}
+        )
+
+    def test_a_sample_question_with_an_example_is_asked_in_its_words(self) -> None:
+        board = space("arb")
+        asked = {q["question"][0] for q in board["config"]["sample_questions"]}
+        examples = {
+            e["question"][0]
+            for e in board["instructions"]["example_question_sqls"]
+            if "MEASURE(" not in e["sql"][0]
+        }
+        about_one = {question for question in examples if "APM00042" in question}
+        self.assertEqual(len(about_one), 6)
+        self.assertLessEqual(examples - about_one, asked)
+
+    def test_shadow_drift_is_told_without_an_element(self) -> None:
+        # A live space asked for the elements of shadow drift and answered that
+        # there was none, with 260 such findings in the report it had read.
+        board = space("arb")
+        (sql,) = (
+            e["sql"][0]
+            for e in board["instructions"]["example_question_sqls"]
+            if "shadow drift" in e["question"][0]
+        )
+        (table,) = (
+            t
+            for t in board["data_sources"]["tables"]
+            if t["identifier"].endswith(".v_evidence_drift_findings")
+        )
+        described = {c["column_name"]: c["description"][0] for c in table["column_configs"]}
+        self.assertIn("Null for a shadow finding", described["element_id"])
+        text = board["instructions"]["text_instructions"][0]["content"][0]
+        self.assertIn("A shadow finding has no element_id: name its resource.", text)
+
+        def envelope(evidence_id: str, **found: Any) -> Tuple[str, str, str, str, bool, str]:
+            content = json.dumps({"content": found})
+            return (evidence_id, "architecture_drift", evidence_id, "digest", True, content)
+
+        shadow = {"provider": "aws", "resourceId": "i-1", "name": "web", "resourceType": "vm"}
+        phantom = {"elementId": "db", "provider": "aws", "resourceId": "arn:1"}
+        connection = connect()
+        self.addCleanup(connection.close)
+        connection.execute(
+            "CREATE TABLE evidence (evidence_id VARCHAR, category VARCHAR, created_at VARCHAR, "
+            "sha256 VARCHAR, signed BOOLEAN, content VARCHAR)"
+        )
+        connection.executemany(
+            "INSERT INTO evidence VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                envelope("2026-12-01", shadow=[{**shadow, "resourceId": "i-old"}]),
+                envelope("2026-12-02", shadow=[shadow], phantom=[phantom]),
+            ],
+        )
+        view = f"`{CATALOG}`.`{READ_SCHEMA}`.`v_evidence_drift_findings`"
+        connection.execute(
+            f'CREATE VIEW "{flat_relation_name(view)}" AS '
+            f"{for_duckdb(DRIFT_FINDINGS_VIEW.body('evidence'))}"
+        )
+        rows = connection.execute(for_duckdb(sql)).fetchall()
+        self.assertEqual(
+            [row[:6] for row in rows],
+            [
+                ("phantom", "db", "aws", None, None, "arn:1"),
+                ("shadow", None, "aws", "vm", "web", "i-1"),
+            ],
+        )
+
+    def test_an_answer_without_rows_is_never_told_as_none(self) -> None:
+        for persona in PERSONAS:
+            text = space(persona)["instructions"]["text_instructions"][0]["content"][0]
+            with self.subTest(persona=persona):
+                self.assertIn(
+                    "- An answer without rows says that the data read holds none, never that "
+                    "there is none.",
+                    text,
+                )
+                self.assertIn("An envelope without a finding has no row", text)
 
     def test_the_drift_vocabulary_is_only_in_spaces_holding_drift_findings(self) -> None:
         for persona in PERSONAS:

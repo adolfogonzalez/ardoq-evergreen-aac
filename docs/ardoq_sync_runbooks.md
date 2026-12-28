@@ -671,7 +671,8 @@ membership, with no per-person grants ([ADR 0008](adr/0008-unity-catalog-read-su
    GRANT USE SCHEMA, CREATE TABLE, MODIFY, SELECT ON SCHEMA arch.inventory TO `ardoq-sync-sp`;
    GRANT READ VOLUME, WRITE VOLUME ON VOLUME arch.inventory.sync TO `ardoq-sync-sp`;
    ```
-   Also give it `CAN USE` on the SQL warehouse.
+   Also give it `CAN USE` on the SQL warehouse. In a deployment that masks its
+   views (Runbook 34) it needs `CREATE FUNCTION` on the schema as well.
 3. **Configure the sync.** Store `DATABRICKS_HOST`, `DATABRICKS_SQL_WAREHOUSE_ID`,
    `UNITY_CATALOG_CATALOG` and `UNITY_CATALOG_SCHEMA` in APIM, then turn on
    `feature.unity_catalog_publish.enabled`.
@@ -1539,7 +1540,8 @@ workspace. Read section F before the next Terraform apply with
    With the job, the sync only stages files and needs no warehouse of its own.
 2. To run the tasks inside the sync, leave `CANONICAL_EXECUTION` unset (`sync`).
    The five schemas must exist, and the sync identity needs `USE_SCHEMA`,
-   `CREATE_TABLE`, `MODIFY` and `SELECT` on them.
+   `CREATE_TABLE`, `MODIFY` and `SELECT` on them, and in a deployment that masks
+   its views `CREATE_FUNCTION` on the Gold schema.
 3. To run them in the canonical job instead, give the job an identity of its
    own first. It reads no API Management value, so it needs no access there.
    1. Create an Entra ID application and service principal for the job, apart
@@ -3122,12 +3124,11 @@ hundred design elements, resources and risks, and up to 63 for a larger one,
 four at a time.
 
 **Not confirmed by the platform.** The reads were compared with the warehouse
-on an Azure test workspace as a signed-in user. Minting the credential as a
-service principal or an AKS workload identity, the API principal reading a
-synced table's state with `USE_SCHEMA` on the schema and `SELECT` on each
-table, the connection from the API's own image, applying the Terraform (the
-egress port and the pod's `SSL_CERT_FILE` with it) and the refresh as the last
-task of the two jobs were not run
+on an Azure test workspace as a signed-in user, and again on 2026-12-28 through
+the API's own image on AKS, signed in as its workload identity, with the copy
+made by `lakebase.tf`. The Terraform of the API's deployment (the egress port
+and the pod's `SSL_CERT_FILE` with it) and the refresh as the last task of the
+two jobs were not run
 ([testing](testing.md#assumptions-and-how-to-settle-them)). Settle each in a
 non-production environment with step A, and record what you find as a dated
 note on ADR 0057.
@@ -3164,14 +3165,20 @@ note on ADR 0057.
 1. Deploy the API image built with the `api` extra, which now holds `psycopg`
    and `psycopg-pool` 3.3 or later. An older image set to `lakebase` refuses to
    start and names the missing driver.
-2. Set `lakebase_serving_enabled = true` and apply Terraform, leaving
-   `api_serving_store` at `warehouse`. It creates the project (password login
+2. Set `lakebase_serving_enabled = true` and apply Terraform with
+   `terraform apply -parallelism=1`, leaving `api_serving_store` at
+   `warehouse`. Without it the workspace refuses tables that join the pipeline
+   at the same moment (`Pipeline settings were modified concurrently.`); apply
+   again if that happens. It takes the same for any later apply that adds
+   tables. It creates the project (password login
    off) and its endpoint, the schema `lakebase_synced_schema` (default
    `ardoq_serving`), one snapshot synced table for each view on one shared
    pipeline, the refresh job, that job as the last task of the sync job and of
    the canonical job (it runs whether or not the tasks before it succeeded),
    the Postgres role of the API's service principal, and that principal's
-   `USE_SCHEMA` on the schema and `SELECT` on each copied table.
+   `USE_SCHEMA` on the schema, `SELECT` on each copied table and `CAN_VIEW` on
+   the pipeline. Then run the job `<name>-lakebase-refresh` once and wait for
+   it: a table that was added is offline until the pipeline has run.
 
    | Variable | Default | Controls |
    |---|---|---|
@@ -3225,7 +3232,7 @@ note on ADR 0057.
 
 | `reason` | Meaning | What to do |
 |---|---|---|
-| `copy-state-unavailable` | The state has not been read yet since the start; or the workspace gave no database credential or did not report the state of the synced tables; or Postgres could not be asked what the role may do; or the last reading is more than 90 seconds old and the new one did not come within three seconds | Wait a few seconds and ask again. Then read the API's log line `The Lakebase copy's state is unknown`. For the workspace: check the API principal holds `USE_SCHEMA` on the copy's schema and `SELECT` on each synced table in Unity Catalog (step A.2) and that the endpoint exists. For Postgres: check the role exists and the egress policy lets port 5432 through |
+| `copy-state-unavailable` | The state has not been read yet since the start; or the workspace gave no database credential or did not report the state of the synced tables; or Postgres could not be asked what the role may do; or the last reading is more than 90 seconds old and the new one did not come within three seconds | Wait a few seconds and ask again. Then read the API's log line `The Lakebase copy's state is unknown`. For the workspace: check the API principal holds `USE_SCHEMA` on the copy's schema and `SELECT` on each synced table in Unity Catalog, and `CAN_VIEW` on the pipeline that refreshes them, without which the workspace answers 403 (step A.2), and that the endpoint exists. For Postgres: check the role exists and the egress policy lets port 5432 through |
 | `table-not-online` | A synced table is being created, is failed or is offline, or is in a state this release does not know | Open the pipeline of the refresh job; run the job again. The workspace was seen to report a table offline for half a minute after a refresh; that clears by itself |
 | `table-updating` | A refresh is under way: its tables are replaced one after another, so until it ends they are of different moments | Nothing; it ends with the refresh, about two minutes |
 | `table-never-synced` | A synced table has no finished sync | Run the refresh job |
@@ -3587,6 +3594,13 @@ deployment are set by hand.
    that is not a member refuses to mask, because the platform reads its own
    views. Apply the Terraform: it gives the sync and the canonical job `READ`
    on the scope, and nobody else, and hands the job the same three settings.
+   It also gives the job `CREATE FUNCTION` on the Gold schema, where the
+   functions that mask are kept. The sync keeps its own beside its views, in a
+   schema Terraform does not grant: as its owner, run
+   ``GRANT CREATE FUNCTION ON SCHEMA arch.inventory TO `ardoq-sync-sp` ``.
+   Without it the first masked run fails when it makes the functions. It fails
+   there too in a schema made with `DEFAULT COLLATION UTF8_LCASE`: both schemas
+   need the default, `UTF8_BINARY`.
    Two grants, on the tables in which the sync and the job say what they mask,
    fail until those tables exist; they are applied in step 5.
    **Give no reader access to the scope**: a reader needs `SELECT` on the view
@@ -3633,9 +3647,8 @@ deployment are set by hand.
    sync's identity owns those tables, and owning the schema is not enough:
    Terraform's identity needs `SELECT` on them, from a grant on the schema
    (or the catalog), which covers every table made later, or on each table.
-   That the synced table's pipeline reads as that identity is from
-   Databricks' documentation of pipelines and was not tried on a live
-   workspace, so check it before the first apply. In this order:
+   The grants of the API's identity in Unity Catalog go with the old tables
+   too, and the same apply makes them again. In this order:
    1. Set `api_serving_store = "warehouse"` and apply, so the API reads the
       views while the copy is rebuilt.
    2. Finish step 5, so every `<view>__masked` table exists: a synced table
@@ -3645,9 +3658,10 @@ deployment are set by hand.
       and, with the canonical model, the Gold schema). Where it is refused,
       have a schema owner grant that identity `SELECT` on the schema, or on
       each `<view>__masked` table.
-   4. Apply the Terraform with the masking secret scope set, run the grants
-      of Runbook 32 step A.3 again for the new tables, and run the refresh
-      job.
+   4. Apply the Terraform with the masking secret scope set and
+      `-parallelism=1`, run the refresh job, and then run the grants of
+      Runbook 32 step A.3 again: a new table is not in Postgres before the
+      job has run.
    5. Check a name in Postgres: it is a pseudonym. Set `api_serving_store`
       back to `lakebase` and apply.
 

@@ -124,6 +124,23 @@ class LakebaseTerraformTest(unittest.TestCase):
         self.assertRegex(role, r"membership_roles\s+= \[\]")
         self.assertNotIn("DATABRICKS_SUPERUSER", read("lakebase.tf"))
 
+    def test_the_api_may_see_the_pipeline_and_not_run_it(self) -> None:
+        """The workspace answers the state of a synced table with 403 to an
+        identity that may not see its pipeline, and the API then never reads
+        the copy."""
+        body = resources("lakebase.tf")["databricks_permissions.lakebase_pipeline"]
+        self.assertRegex(body, r"pipeline_id\s+= local\.lakebase_pipeline_id")
+        granted = re.findall(
+            r"(group_name|service_principal_name)\s+= (\S+)\s+permission_level\s+= \"(\w+)\"", body
+        )
+        self.assertEqual(
+            granted,
+            [
+                ("group_name", "var.job_admin_group", "CAN_MANAGE"),
+                ("service_principal_name", API_PRINCIPAL, "CAN_VIEW"),
+            ],
+        )
+
     def test_the_tables_copied_are_the_ones_the_api_may_read(self) -> None:
         text = read("lakebase.tf")
         self.assertIn(
@@ -220,6 +237,16 @@ class LakebaseTerraformTest(unittest.TestCase):
             self.assertRegex(body, rf"principal\s+= {re.escape(API_PRINCIPAL)}")
             self.assertNotIn("ALL_PRIVILEGES", body)
             self.assertNotIn("MODIFY", body)
+
+    def test_a_table_that_is_replaced_is_granted_again_in_the_same_apply(self) -> None:
+        # Dropping a table drops its grant, and the state would still hold it.
+        tables = resources("lakebase.tf")["databricks_grant.api_lakebase_tables"]
+        triggers = re.search(r"replace_triggered_by = \[(.*?)\]", tables, re.DOTALL)
+        assert triggers is not None
+        self.assertEqual(
+            {name.strip() for name in triggers.group(1).split(",") if name.strip()},
+            {"databricks_postgres_synced_table.first", "databricks_postgres_synced_table.others"},
+        )
 
     def test_the_postgres_grants_name_each_copied_table_and_nothing_wider(self) -> None:
         output = re.search(

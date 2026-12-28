@@ -147,7 +147,7 @@ SERIALIZED_SPACE_VERSION = 2
 # far under that: the same documentation asks for instructions that are few and
 # concise, and counts their tokens against the space.
 MAX_SPACE_TABLES = 30
-MAX_TEXT_INSTRUCTIONS = 2500
+MAX_TEXT_INSTRUCTIONS = 3000
 
 PERSONA_ARB = "arb"
 PERSONA_PRODUCT_OWNER = "product_owner"
@@ -501,7 +501,8 @@ _PERSONA_TITLES: Mapping[str, Tuple[str, str]] = {
 _PERSONA_FOCUS: Mapping[str, str] = {
     PERSONA_ARB: (
         "- Conformance: mv_pattern_and_resiliency_conformance. Drift and policy findings: "
-        "the newest v_evidence_ envelope per category.\n"
+        "the newest v_evidence_ envelope per category. A shadow finding has no element_id: "
+        "name its resource.\n"
         "- What an application is made of, runs on and depends on is in "
         "vw_fact_entity_relationships_current; name the contributing_sources of each answer. "
         "A relationship_type of CONNECTS, in any letter case, means connected, nature not "
@@ -513,14 +514,15 @@ _PERSONA_FOCUS: Mapping[str, str] = {
         "neither confirms nor denies a flow; DECLARED CONNECTION is none. "
         "vw_permitted_access_current lists grants, never data flows.\n"
         "- What an application is built from is in vw_application_technologies_current. "
-        "Where a declared and a discovered version differ, report both: neither is taken "
-        "for the right one.\n"
+        "version_comparison alone says whether a declared and a discovered version differ: "
+        "report both, neither is taken for the right one.\n"
         "- Where an application runs and whether the internet reaches it: "
         "vw_application_hosting_exposure_current. None found says every resource was "
         "assessed and found closed; Not reported and Not read say nothing was assessed: "
         "never call an application closed on either.\n"
         "- Impact and review coverage: Not read and Not reported are never None found; "
-        "Possibly affected is never Affected."
+        "Possibly affected is never Affected. impact_certainty says how sure a row is; "
+        "basis does not."
     ),
     PERSONA_PRODUCT_OWNER: (
         "- A product is a software system or ServiceNow Business Application (dog_tag_apm) or "
@@ -545,35 +547,52 @@ _SHARED_RULES = (
     "- UNSPECIFIED criticality and UNCLASSIFIED sensitivity are defaults no source gave; "
     "_attr_provenance names DEFAULT_POLICY for them. Say so: neither is an answer.",
     "- The v_evidence_ views hold one row per finding of each evidence envelope; the "
-    "current state is the envelope with the newest created_at.",
+    "current state is the envelope with the newest created_at. An envelope without a "
+    "finding has no row, so give the created_at you read.",
+    "- An answer without rows says that the data read holds none, never that there is none.",
     "- Prefer a metric view measure over a hand-written count or rate.",
     "- Cost amounts are in their row's currency_code: sum them per currency, never across "
     "currencies. Report unallocated spend (is_unallocated); never drop it. "
     "csdm_class and csdm_domain follow ServiceNow CSDM 5.0; TBM towers and cost pools "
     "follow the TBM taxonomy in use.",
 )
+# A sample question that an example query answers is asked in the same words.
+_DRIFT_QUESTION = (
+    "Which declared elements were not found (phantom drift), and which discovered resources "
+    "does no element declare (shadow drift), in the newest drift report?"
+)
+_VERSION_QUESTION = "Where does a declared version differ from the one a source discovered?"
+_OBSERVED_QUESTION = (
+    "Which connections between applications were observed and are recorded nowhere, and "
+    "for each application, were its connections looked for?"
+)
+_UNREAD_EXPOSURE_QUESTION = "For which applications was the exposure of a resource never read?"
+_EXCEPTIONS_QUESTION = "Which high-severity data quality exceptions are open, by anomaly code?"
+_DECLARED_ONLY_QUESTION = (
+    "Which technologies are DECLARED ONLY, which means that no discovering source read in "
+    "the newest run names them, and which sources does "
+    "vw_application_build_coverage_current say were not read?"
+)
 _SAMPLE_QUESTIONS: Mapping[str, Tuple[str, ...]] = {
     PERSONA_ARB: (
         "Which reference patterns have the lowest conformance rate?",
-        "Which elements have phantom or shadow drift in the latest drift report?",
+        _DRIFT_QUESTION,
         "Which policy rules fail most often?",
         "Which sources have the lowest data quality, and on which dimension?",
         "Which TBM towers carry the most unallocated spend?",
-        "Which high-severity data quality exceptions are open, by anomaly code?",
+        _EXCEPTIONS_QUESTION,
         "What is an application made of, and which repositories and resources realise it?",
         "Which applications depend on a given application, and which source says so?",
         "Which relationships of an application are recorded only as connected?",
         "Which applications exchange data with a given application, and how is each known?",
-        "Which connections between applications were observed and are recorded nowhere?",
+        _OBSERVED_QUESTION,
         "For which applications were connections never looked for?",
         "Which technologies is an application built from, and where was each found?",
-        "Where does a declared version differ from the one a source discovered?",
+        _VERSION_QUESTION,
         "Which interfaces of an application do not report how a caller authenticates?",
-        "Which technologies are DECLARED ONLY, which means that no discovering source read in "
-        "the newest run names them, and which sources does "
-        "vw_application_build_coverage_current say were not read?",
+        _DECLARED_ONLY_QUESTION,
         "Where does a given application run, and is any of it reachable from the internet?",
-        "For which applications was the exposure of a resource never read?",
+        _UNREAD_EXPOSURE_QUESTION,
         "What is affected if a given application fails, and how sure is each answer?",
         "Which areas of a review does the data answer for a given application?",
     ),
@@ -658,6 +677,173 @@ _EXAMPLES: Mapping[str, Tuple[Tuple[str, str, str, str], ...]] = {
             METRIC_VIEW_RISK_POSTURE,
             "exploited_share",
             "application_criticality",
+        ),
+    ),
+}
+
+
+# Questions whose first answer from a live space was wrong or left out what the
+# view says beside its rows, each with the query that answers it: the views it
+# reads, in the order the query names them. The key is one of the reference
+# application; Genie puts the one asked about in its place.
+_QUERIES: Mapping[str, Tuple[Tuple[str, Tuple[str, ...], str], ...]] = {
+    PERSONA_ARB: (
+        (
+            _DRIFT_QUESTION,
+            (VIEW_DRIFT_FINDINGS,),
+            "SELECT drift_kind, element_id, provider, resource_type, resource_name, "
+            "resource_id, created_at FROM {0} WHERE drift_kind IN ('phantom', 'shadow') "
+            "AND created_at = (SELECT max(created_at) FROM {0}) "
+            "ORDER BY drift_kind, provider, resource_type, resource_name",
+        ),
+        (
+            _VERSION_QUESTION,
+            (VIEW_APPLICATION_TECHNOLOGIES_CURRENT,),
+            # The rows that agree come too: from no row the space went on to compare
+            # the versions itself.
+            "SELECT application_key, technology, technology_version, where_found, basis, "
+            "source_system, version_comparison, differs_from FROM {0} "
+            "WHERE version_comparison IN ('DIFFERS', 'AGREES', 'NOT COMPARED', 'NOT READ') "
+            "ORDER BY version_comparison = 'DIFFERS' DESC, application_key, "
+            "lower(technology), basis, where_found",
+        ),
+        (
+            _DECLARED_ONLY_QUESTION,
+            (
+                VIEW_APPLICATION_TECHNOLOGIES_CURRENT,
+                VIEW_APPLICATION_BUILD_COVERAGE_CURRENT,
+                VIEW_ENTITY_CURRENT,
+            ),
+            # An application with sources not read has a row without such a
+            # technology too: the question asks for both.
+            "SELECT a.canonical_name AS application, "
+            "coalesce(t.application_key, n.application_key) AS application_key, "
+            "t.technology, t.technology_version, t.source_system, t.version_comparison, "
+            "n.sources_not_read FROM (SELECT * FROM {0} WHERE basis = 'declared' "
+            "AND version_comparison IN ('DECLARED ONLY', 'NOT READ')) t "
+            "FULL OUTER JOIN (SELECT application_enterprise_entity_id, "
+            "max(application_key) AS application_key, "
+            "array_sort(collect_set(source_system)) AS sources_not_read FROM {1} "
+            "WHERE build_status = 'Not read' GROUP BY application_enterprise_entity_id) n "
+            "ON n.application_enterprise_entity_id = t.application_enterprise_entity_id "
+            "LEFT JOIN {2} a ON a.enterprise_entity_id = coalesce("
+            "t.application_enterprise_entity_id, n.application_enterprise_entity_id) "
+            "ORDER BY t.technology IS NULL, t.version_comparison, application_key, "
+            "application, t.technology",
+        ),
+        (
+            _OBSERVED_QUESTION,
+            (
+                VIEW_APPLICATION_FLOW_COVERAGE_CURRENT,
+                VIEW_APPLICATION_DATA_FLOWS_CURRENT,
+                VIEW_ENTITY_CURRENT,
+            ),
+            # In words of its own, as the space called a status of Not read looked for.
+            "SELECT a.canonical_name AS application, c.observation_status, "
+            "CASE c.observation_status WHEN 'Reported' THEN 'Yes' "
+            "WHEN 'Partly reported' THEN 'In part' "
+            "WHEN 'Not reported' THEN 'No: none was analysed' "
+            "ELSE 'No: nothing was read' END AS looked_for, "
+            "o.canonical_name AS connected_to, f.observed_connections, "
+            "coalesce(f.observed_window_days, c.observed_window_days) AS observed_window_days "
+            "FROM {0} c JOIN {2} a ON a.enterprise_entity_id = "
+            "c.application_enterprise_entity_id LEFT JOIN {1} f "
+            "ON f.application_enterprise_entity_id = c.application_enterprise_entity_id "
+            # The comparison is of flows: a dependency the CMDB holds is a record too.
+            "AND f.comparison = 'OBSERVED ONLY' AND f.recorded_dependencies = 0 "
+            "LEFT JOIN {2} o "
+            "ON o.enterprise_entity_id = f.counterpart_enterprise_entity_id "
+            "ORDER BY f.observed_connections DESC NULLS LAST, application, connected_to",
+        ),
+        (
+            _EXCEPTIONS_QUESTION,
+            (VIEW_DQ_EXCEPTIONS,),
+            "SELECT anomaly_code, count(*) AS open_exceptions FROM {0} "
+            "WHERE severity = 'HIGH' GROUP BY anomaly_code "
+            "ORDER BY open_exceptions DESC, anomaly_code",
+        ),
+        (
+            "Which areas of a review does the data answer for application APM00042?",
+            (VIEW_REVIEW_COVERAGE_CURRENT,),
+            "SELECT review_area, coverage_status, answered_by, not_reported, not_read, "
+            "data_age_days FROM {0} WHERE application_key = 'APM00042' ORDER BY review_area",
+        ),
+        (
+            "Where does application APM00042 run, and is any of it reachable from the internet?",
+            (VIEW_APPLICATION_HOSTING_EXPOSURE_CURRENT, VIEW_ENTITY_CURRENT),
+            "SELECT a.canonical_name AS application, h.exposure_status, h.exposed_resources, "
+            "h.exposure_reasons, h.none_found_resources, h.not_reported_resources, "
+            "h.not_read_resources, h.hosting_status, h.running_resources, "
+            "h.declared_resources, h.providers, h.regions, h.hosting_sources_read FROM {0} h "
+            "JOIN {1} a ON a.enterprise_entity_id = h.application_enterprise_entity_id "
+            "WHERE a.dog_tag_apm = 'APM00042' AND a.csdm_class = 'Business Application'",
+        ),
+        (
+            _UNREAD_EXPOSURE_QUESTION,
+            (VIEW_APPLICATION_HOSTING_EXPOSURE_CURRENT, VIEW_ENTITY_CURRENT),
+            # An application the internet reaches by one resource may have others
+            # nothing was read of: its status alone does not say so.
+            "SELECT a.canonical_name AS application, a.dog_tag_apm, h.exposure_status, "
+            "h.not_read_resources, h.running_resources, h.hosting_status FROM {0} h "
+            "JOIN {1} a ON a.enterprise_entity_id = h.application_enterprise_entity_id "
+            "WHERE h.not_read_resources > 0 OR h.exposure_status = 'Not read' "
+            "ORDER BY h.not_read_resources DESC, application, a.dog_tag_apm",
+        ),
+        (
+            "What is affected if application APM00042 fails, and how sure is each answer?",
+            (VIEW_IMPACT_CURRENT, VIEW_ENTITY_CURRENT),
+            "SELECT a.canonical_name AS affected, i.entity_type, i.application_criticality, "
+            "i.impact_certainty, i.steps, i.path_relationships, i.walk_status FROM {0} i "
+            "JOIN {1} f ON f.enterprise_entity_id = i.failed_enterprise_entity_id "
+            "JOIN {1} a ON a.enterprise_entity_id = i.affected_enterprise_entity_id "
+            "WHERE f.dog_tag_apm = 'APM00042' AND f.csdm_class = 'Business Application' "
+            "ORDER BY i.impact_certainty, i.steps, affected",
+        ),
+        (
+            "What is application APM00042 made of, and which repositories and resources "
+            "realise it?",
+            (
+                VIEW_APPLICATION_COMPONENTS_CURRENT,
+                VIEW_RELATIONSHIPS_CURRENT,
+                VIEW_ENTITY_CURRENT,
+            ),
+            "SELECT s.canonical_name AS element, c.c4_level, r.relationship_type, "
+            "t.canonical_name AS made_of, t.entity_type, r.contributing_sources FROM {0} c "
+            "JOIN {1} r ON r.source_enterprise_entity_id = c.element_enterprise_entity_id "
+            "JOIN {2} s ON s.enterprise_entity_id = r.source_enterprise_entity_id "
+            "JOIN {2} t ON t.enterprise_entity_id = r.target_enterprise_entity_id "
+            "WHERE c.application_key = 'APM00042' AND upper(r.relationship_type) IN "
+            "('CONTAINS', 'REALIZED_BY', 'SUPPORTED_BY', 'RUNS_ON') "
+            "ORDER BY element, r.relationship_type, made_of",
+        ),
+        (
+            "Which relationships of application APM00042 are recorded only as connected?",
+            (
+                VIEW_APPLICATION_COMPONENTS_CURRENT,
+                VIEW_RELATIONSHIPS_CURRENT,
+                VIEW_ENTITY_CURRENT,
+            ),
+            # What the application is made of, not what carries its tag: a tagged
+            # stack or repository is no element of it.
+            "SELECT DISTINCT s.canonical_name AS connected_from, r.relationship_type, "
+            "t.canonical_name AS connected_to, r.contributing_sources FROM {1} r "
+            "JOIN {0} c ON c.element_enterprise_entity_id IN "
+            "(r.source_enterprise_entity_id, r.target_enterprise_entity_id) "
+            "JOIN {2} s ON s.enterprise_entity_id = r.source_enterprise_entity_id "
+            "JOIN {2} t ON t.enterprise_entity_id = r.target_enterprise_entity_id "
+            "WHERE c.application_key = 'APM00042' "
+            "AND upper(r.relationship_type) = 'CONNECTS' "
+            "ORDER BY connected_from, connected_to",
+        ),
+        (
+            "Which interfaces of application APM00042 do not report how a caller authenticates?",
+            (VIEW_APPLICATION_INTERFACES_CURRENT, VIEW_ENTITY_CURRENT),
+            "SELECT e.canonical_name AS element, i.interface_id, i.interface_kind, "
+            "i.interface_protocol, i.interface_authentication, i.source_system FROM {0} i "
+            "JOIN {1} e ON e.enterprise_entity_id = i.element_enterprise_entity_id "
+            "WHERE i.application_key = 'APM00042' "
+            "AND i.interface_authentication = 'Not reported' "
+            "ORDER BY element, i.interface_id",
         ),
     ),
 }
@@ -893,7 +1079,8 @@ def genie_space(
     """The persona's Genie space as ``serialized_space`` version 2: its certified
     views and metric views, its column descriptions and synonyms, one text
     instruction, its join specs, the guardrail and vocabulary snippets, example
-    queries of the governed measures and sample questions."""
+    queries of the governed measures and of the questions that need one, and
+    sample questions."""
     if persona not in _PERSONA_OBJECTS:
         raise ValueError(f"Unknown persona {persona!r}; expected one of {list(PERSONAS)}.")
     objects = _Objects(catalog, schemas, read_schema)
@@ -921,6 +1108,13 @@ def genie_space(
             "sql": [_measure_sql(known_metrics[view][0], measure, by)],
         }
         for question, view, measure, by in _EXAMPLES[persona]
+    ] + [
+        {
+            "id": _id(persona, "example", question),
+            "question": [question],
+            "sql": [sql.format(*(known_views[name][0].quoted for name in read))],
+        }
+        for question, read, sql in _QUERIES.get(persona, ())
     ]
     samples = [
         {"id": _id(persona, "question", question), "question": [question]}

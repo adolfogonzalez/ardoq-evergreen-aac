@@ -744,6 +744,13 @@ class CanonicalIdentityTerraformTest(unittest.TestCase):
         self.assertIn(f"principal = {CANONICAL_PRINCIPAL}", schemas)
         self.assertIn('["USE_SCHEMA", "CREATE_TABLE", "MODIFY", "SELECT"]', schemas)
         self.assertIn('"CREATE_MATERIALIZED_VIEW"', schemas)
+        # Only a masked deployment's publisher makes functions, and in Gold alone.
+        self.assertIn(
+            'each.key == "gold" && var.read_model_masking_secret_scope != "" '
+            '? ["CREATE_FUNCTION"] : []',
+            schemas,
+        )
+        self.assertEqual(read("databricks.tf").count("CREATE_FUNCTION"), 1)
         databricks = read("databricks.tf")
         self.assertIn(
             '{ volume = local.canonical_stage_volume, privileges = ["READ_VOLUME", '

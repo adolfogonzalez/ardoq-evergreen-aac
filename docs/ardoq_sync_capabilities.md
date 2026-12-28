@@ -1218,9 +1218,8 @@ shared access policy or the definition of a schema.
   not listed once the reads are spent. A resource whose own read answers with
   nothing says `Not reported`, and what is listed under it (a stream's
   registered consumers, a cluster's topics) is named as not read in its
-  region, since it cannot be asked for without the resource's own read. Kinesis, Firehose and MSK were not read live:
-  an organisation policy of the test account denies them, and their shapes
-  are those of the CloudFormation registry (`docs/testing.md`). The
+  region, since it cannot be asked for without the resource's own read.
+  Kinesis, Firehose and MSK were read live on 2026-12-28 (`docs/testing.md`). The
   reader needs `kinesis:ListStreams`, `kinesis:DescribeStreamSummary`,
   `kinesis:ListTagsForStream`, `kinesis:ListTagsForResource`,
   `kinesis:ListStreamConsumers`, `kinesis:DescribeStreamConsumer`,

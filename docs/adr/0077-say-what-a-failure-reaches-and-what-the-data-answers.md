@@ -600,3 +600,19 @@ source of it too.
 
 The key stays in the rules, for a source whose statement of a type cannot be
 trusted. The text of the column `impact_certainty` names what it holds.
+
+## Note, 2026-12-28: a large estate, and a walk that was cut
+
+The test estate was multiplied to 7,818 entities and 9,681 relationships. The
+walk took 34 seconds on a 2X-Small warehouse and wrote 48,563 rows for the
+5,354 things whose failure reaches something. For 149 of them something lay
+past the fifth step, and their rows say so. The most one step found was 1,539
+things, below the bound of 2,000.
+
+A statement of the walk was then cancelled while it ran. Two of the seven
+statements that fill the working table had run. The attempt of the task failed,
+and the served table still held the walk of the run before. The second attempt,
+which the job makes by itself, began anew and served the same rows as before.
+
+Still not verified: two attempts of one run at once, and the bounds against an
+estate in use.

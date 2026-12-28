@@ -695,6 +695,9 @@ resource "databricks_grant" "canonical_identity_schemas" {
   privileges = concat(
     ["USE_SCHEMA", "CREATE_TABLE", "MODIFY", "SELECT"],
     each.key == "silver_canonical" ? ["CREATE_MATERIALIZED_VIEW"] : [],
+    # A masked deployment writes the functions its masked rows are worked out
+    # with beside the Gold views (ADR 0061).
+    each.key == "gold" && var.read_model_masking_secret_scope != "" ? ["CREATE_FUNCTION"] : [],
   )
 }
 

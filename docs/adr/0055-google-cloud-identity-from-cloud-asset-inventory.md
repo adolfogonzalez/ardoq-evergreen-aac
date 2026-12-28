@@ -441,3 +441,12 @@ a project are also built from the documentation.
 - Names of people and groups are shown by default, by a decision of
   2026-12-19, the same in every cloud's identity source; with the shared
   setting on they are counted by kind and none is named.
+
+## Note, 2026-12-28: a report of Policy Analyzer with entries
+
+Nine days after the API was enabled both reports held entries. An account and a
+key are named as documented, a key by its account's email and its own ID, and
+each entry states the day of the last sign-in and the period Google observed.
+The accounts and the key that had signed in said `Active` with that day. An
+account Google saw no sign-in of was not in the report, and said `Not reported`,
+as decided: a name that is missing is not an account that was never used.

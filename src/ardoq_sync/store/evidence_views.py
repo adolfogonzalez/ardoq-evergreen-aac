@@ -154,7 +154,10 @@ EVIDENCE_VIEW_COLUMN_COMMENTS: Mapping[str, str] = {
         "As the finding states it: high or medium for resiliency drift, error or warning for "
         "a policy finding."
     ),
-    "element_id": "The declared architecture element the finding is about.",
+    "element_id": (
+        "The declared architecture element the finding is about. Null for a shadow finding: "
+        "no element declares the resource, which resource_id and resource_name name."
+    ),
     "provider": "The cloud or VMware provider, or the threat intelligence provider.",
     "resource_id": "The provider ID of the resource.",
     "resource_name": "The name of a discovered resource no element declares.",

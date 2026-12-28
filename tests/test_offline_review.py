@@ -35,9 +35,10 @@ import subprocess  # noqa: S404 - runs this repository's own script
 import sys
 import tempfile
 import unittest
+from collections import Counter
 from contextlib import redirect_stdout
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Sequence, Set, Tuple
 from unittest.mock import patch
 
 import _review_sources as sources
@@ -59,6 +60,7 @@ from _review_answers import (
     problems,
 )
 from _review_run import (
+    CATALOG,
     FLAGS_ON,
     STAND_IN_NOTICE,
     WORKSPACE_ROLES,
@@ -68,8 +70,18 @@ from _review_run import (
 )
 from _review_runtime import PUBLIC_ADDRESS, run_with_runtime
 
-from ardoq_sync.canonical.application_build_views import VIEW_APPLICATION_TECHNOLOGIES_CURRENT
-from ardoq_sync.canonical.data_flow_views import VIEW_DATA_FLOWS_CURRENT
+from ardoq_sync.canonical.application_build_views import (
+    VIEW_APPLICATION_BUILD_COVERAGE_CURRENT,
+    VIEW_APPLICATION_COMPONENTS_CURRENT,
+    VIEW_APPLICATION_INTERFACES_CURRENT,
+    VIEW_APPLICATION_TECHNOLOGIES_CURRENT,
+)
+from ardoq_sync.canonical.data_flow_views import (
+    VIEW_APPLICATION_FLOW_COVERAGE_CURRENT,
+    VIEW_DATA_FLOWS_CURRENT,
+)
+from ardoq_sync.canonical.dq_exceptions import VIEW_DQ_EXCEPTIONS
+from ardoq_sync.canonical.genie_ontology import PERSONA_ARB, genie_space
 from ardoq_sync.canonical.gold_reconciliation import (
     VIEW_ENTITY_CURRENT,
     VIEW_RELATIONSHIPS_CURRENT,
@@ -84,6 +96,7 @@ from ardoq_sync.canonical.impact_coverage_views import (
     VIEW_IMPACT_CURRENT,
     VIEW_REVIEW_COVERAGE_CURRENT,
 )
+from ardoq_sync.canonical.statements import quoted
 from ardoq_sync.config import Config
 from ardoq_sync.utils.flag_keys import FF_FEATURE_SERVICENOW_FLOW_RELATIONSHIPS
 
@@ -268,6 +281,212 @@ REFUSED: Sequence[Tuple[object, str]] = (
     ),
     (document(facts=fact(gap="why")), GAP_RULE),
 )
+
+
+class BoardQueriesTest(unittest.TestCase):
+    """The example queries the board's Genie space is given, run on the Gold
+    views of a run: an example that does not run, or that answers something
+    else, teaches the space to do the same."""
+
+    def answered(self, opening: str) -> List[Row]:
+        run = the_run_with_runtime()
+        document = genie_space(PERSONA_ARB, CATALOG, run.schemas, "inventory")
+        (sql,) = (
+            example["sql"][0]
+            for example in document["instructions"]["example_question_sqls"]
+            if example["question"][0].startswith(opening)
+        )
+        view = quoted(CATALOG, run.schemas.gold, "an_example")
+        run.warehouse.views[view] = sql
+        try:
+            return run.warehouse.view_rows(view)
+        finally:
+            del run.warehouse.views[view]
+
+    def test_an_impact_is_as_sure_as_the_view_says(self) -> None:
+        run = the_run_with_runtime()
+        (failed,) = (
+            row["enterprise_entity_id"]
+            for row in run.gold(VIEW_ENTITY_CURRENT)
+            if row["dog_tag_apm"] == "APM00042" and row["csdm_class"] == "Business Application"
+        )
+        held = [
+            (row["impact_certainty"], row["steps"])
+            for row in run.gold(VIEW_IMPACT_CURRENT)
+            if row["failed_enterprise_entity_id"] == failed
+        ]
+        told = self.answered("What is affected if application APM00042 fails")
+        self.assertTrue(held)
+        self.assertEqual(sorted((r["impact_certainty"], r["steps"]) for r in told), sorted(held))
+        self.assertTrue(all(row["affected"] and row["walk_status"] for row in told))
+
+    def test_an_application_is_told_with_its_repository_and_its_resources(self) -> None:
+        told = self.answered("What is application APM00042 made of")
+        kinds = {str(row["relationship_type"]).upper() for row in told}
+        self.assertEqual({"CONTAINS", "REALIZED_BY", "SUPPORTED_BY", "RUNS_ON"} - kinds, set())
+        self.assertNotIn("CONNECTS", kinds)
+        self.assertFalse([row for row in told if row["element"] == row["made_of"]])
+
+    def test_only_the_connections_of_what_the_application_is_made_of_are_told(self) -> None:
+        # A live space took every entity that carries the application's tag, a
+        # stack and a repository's language among them.
+        run = the_run_with_runtime()
+        made_of = {
+            row["element_enterprise_entity_id"]
+            for row in run.gold(VIEW_APPLICATION_COMPONENTS_CURRENT)
+            if row["application_key"] == "APM00042"
+        }
+        held = {
+            (row["source_enterprise_entity_id"], row["target_enterprise_entity_id"])
+            for row in run.gold(VIEW_RELATIONSHIPS_CURRENT)
+            if str(row["relationship_type"]).upper() == "CONNECTS"
+            and made_of & {row["source_enterprise_entity_id"], row["target_enterprise_entity_id"]}
+        }
+        told = self.answered("Which relationships of application APM00042")
+        self.assertTrue(held)
+        self.assertEqual(len(told), len(held))
+        self.assertEqual({str(r["relationship_type"]).upper() for r in told}, {"CONNECTS"})
+
+    def test_an_interface_that_reports_its_authentication_is_not_told(self) -> None:
+        # A live space named every interface, one with OAuth2 among them.
+        interfaces = [
+            row
+            for row in the_run_with_runtime().gold(VIEW_APPLICATION_INTERFACES_CURRENT)
+            if row["application_key"] == "APM00042"
+        ]
+        silent = {
+            row["interface_id"]
+            for row in interfaces
+            if row["interface_authentication"] == "Not reported"
+        }
+        told = self.answered("Which interfaces of application APM00042")
+        self.assertEqual({row["interface_id"] for row in told}, silent)
+        self.assertTrue(silent)
+        self.assertGreater(len(interfaces), len(silent))
+
+    def test_every_application_has_a_row_where_no_connection_was_observed(self) -> None:
+        run = the_run_with_runtime()
+        told = self.answered("Which connections between applications were observed")
+        covered = run.gold(VIEW_APPLICATION_FLOW_COVERAGE_CURRENT)
+        self.assertTrue(covered)
+        self.assertGreaterEqual(len(told), len(covered))
+        # Told of a status alone, a live space called what was never read looked for.
+        words = {
+            "Reported": "Yes",
+            "Partly reported": "In part",
+            "Not reported": "No: none was analysed",
+            "Not read": "No: nothing was read",
+        }
+        for row in told:
+            self.assertEqual(row["looked_for"], words[row["observation_status"]])
+
+    def test_a_version_that_differs_is_told_first_with_what_it_differs_from(self) -> None:
+        technologies = the_run_with_runtime().gold(VIEW_APPLICATION_TECHNOLOGIES_CURRENT)
+        told = self.answered("Where does a declared version differ")
+        differs = [row["version_comparison"] == "DIFFERS" for row in told]
+        self.assertEqual(
+            sum(differs), sum(row["version_comparison"] == "DIFFERS" for row in technologies)
+        )
+        self.assertEqual(differs, sorted(differs, reverse=True))
+        self.assertTrue(differs[0])
+        self.assertEqual([bool(row["differs_from"]) for row in told], differs)
+        # From no row the live space went on to compare the versions itself.
+        compared = {"DIFFERS", "AGREES", "NOT COMPARED", "NOT READ"}
+        self.assertEqual(
+            Counter(row["version_comparison"] for row in told),
+            Counter(
+                row["version_comparison"]
+                for row in technologies
+                if row["version_comparison"] in compared
+            ),
+        )
+
+    def test_the_exceptions_are_counted_whole_and_not_from_a_part_of_them(self) -> None:
+        held = [
+            row["anomaly_code"]
+            for row in the_run_with_runtime().gold(VIEW_DQ_EXCEPTIONS)
+            if row["severity"] == "HIGH"
+        ]
+        told = self.answered("Which high-severity data quality exceptions")
+        self.assertTrue(held)
+        self.assertEqual(
+            {row["anomaly_code"]: row["open_exceptions"] for row in told}, Counter(held)
+        )
+
+    def test_each_area_of_a_review_is_told_with_its_status(self) -> None:
+        held = {
+            row["review_area"]: row["coverage_status"]
+            for row in the_run_with_runtime().gold(VIEW_REVIEW_COVERAGE_CURRENT)
+            if row["application_key"] == "APM00042"
+        }
+        told = self.answered("Which areas of a review")
+        self.assertEqual({r["review_area"]: r["coverage_status"] for r in told}, held)
+        self.assertEqual(len(told), 11)
+
+    def test_where_an_application_runs_is_told_with_what_is_exposed(self) -> None:
+        run = the_run_with_runtime()
+        (told,) = self.answered("Where does application APM00042 run")
+        (held,) = (
+            row
+            for row in run.gold(VIEW_APPLICATION_HOSTING_EXPOSURE_CURRENT)
+            if row["exposure_status"] == told["exposure_status"]
+            and row["running_resources"] == told["running_resources"]
+        )
+        shared = [name for name in told if name in held]
+        self.assertGreater(len(shared), 10)
+        self.assertEqual([told[name] for name in shared], [held[name] for name in shared])
+        self.assertTrue(told["exposure_status"] and told["hosting_status"])
+
+    def test_an_exposed_application_with_a_resource_not_read_is_told_too(self) -> None:
+        # A live space asked for the status alone, and left out the applications
+        # that are exposed by one resource while others were not read.
+        held = [
+            (row["exposure_status"], row["not_read_resources"], row["running_resources"])
+            for row in the_run_with_runtime().gold(VIEW_APPLICATION_HOSTING_EXPOSURE_CURRENT)
+            if row["not_read_resources"] or row["exposure_status"] == "Not read"
+        ]
+        told = self.answered("For which applications was the exposure")
+        self.assertEqual(
+            Counter(
+                (row["exposure_status"], row["not_read_resources"], row["running_resources"])
+                for row in told
+            ),
+            Counter(held),
+        )
+        self.assertTrue(any(row["exposure_status"] != "Not read" for row in told))
+
+    def test_a_technology_only_declared_is_told_with_the_sources_not_read(self) -> None:
+        run = the_run_with_runtime()
+        told = self.answered("Which technologies are DECLARED ONLY")
+        technologies = [row for row in told if row["technology"]]
+        self.assertTrue(technologies)
+        self.assertEqual(
+            Counter((row["application_key"], row["technology"]) for row in technologies),
+            Counter(
+                (row["application_key"], row["technology"])
+                for row in run.gold(VIEW_APPLICATION_TECHNOLOGIES_CURRENT)
+                if row["basis"] == "declared"
+                and row["version_comparison"] in {"DECLARED ONLY", "NOT READ"}
+            ),
+        )
+        # One without a key of its own is told by its name.
+        self.assertTrue(any(row["application_key"] is None for row in told))
+        self.assertTrue(all(row["application"] for row in told))
+        # Every application with a source not read is told, with those sources alone.
+        unread: Dict[Any, Set[Any]] = {}
+        areas = run.gold(VIEW_APPLICATION_BUILD_COVERAGE_CURRENT)
+        for row in areas:
+            if row["build_status"] == "Not read":
+                unread.setdefault(row["application_key"], set()).add(row["source_system"])
+        self.assertTrue(any(row["build_status"] != "Not read" for row in areas))
+        self.assertEqual(
+            {
+                row["application_key"]: set(row["sources_not_read"])
+                for row in told
+                if row["sources_not_read"]
+            },
+            unread,
+        )
 
 
 class OfflineReviewTest(unittest.TestCase):

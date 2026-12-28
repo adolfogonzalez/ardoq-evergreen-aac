@@ -6,10 +6,13 @@
 # fallback, and this file adds no credential: the API reads the copy as the
 # Databricks identity it already has.
 #
-# Two steps stay outside Terraform, both in Runbook 32. The views
-# must exist before their copies can be made, so on a first apply this fails
-# until the sync (and, with the canonical model, the canonical job) has run once;
-# apply again. And the API role's right to read the copy is a Postgres GRANT,
+# What stays outside Terraform is in Runbook 32. The views must exist before
+# their copies can be made, so on a first apply this fails until the sync (and,
+# with the canonical model, the canonical job) has run once; apply again. An
+# apply that adds tables takes -parallelism=1, since the workspace refuses two
+# tables that join the pipeline at once, and Terraform cannot order the
+# instances of one resource. The tables it added are offline until the refresh
+# job has run. And the API role's right to read the copy is a Postgres GRANT,
 # which the owner of the synced tables runs once.
 
 locals {
@@ -146,6 +149,25 @@ resource "databricks_postgres_synced_table" "others" {
   }
 }
 
+# The state of a synced table names its pipeline, and the workspace answers it
+# with 403 to an identity that may not see that pipeline: the API then knows
+# nothing of its copy and reads the warehouse for good. The identity that applies
+# this stays the owner.
+resource "databricks_permissions" "lakebase_pipeline" {
+  count       = local.lakebase_enabled ? 1 : 0
+  pipeline_id = local.lakebase_pipeline_id
+
+  access_control {
+    group_name       = var.job_admin_group
+    permission_level = "CAN_MANAGE"
+  }
+
+  access_control {
+    service_principal_name = databricks_service_principal.api.application_id
+    permission_level       = "CAN_VIEW"
+  }
+}
+
 # One refresh at a time, and one asked for during another waits for it: the sync
 # job and the canonical job both end by running this one.
 resource "databricks_job" "lakebase_refresh" {
@@ -225,7 +247,8 @@ resource "databricks_postgres_role" "api" {
 }
 
 # The API asks the workspace for the state of each synced table, which needs the
-# schema and the table to be visible to it. Which privilege that takes is not
+# schema, the table and the pipeline (databricks_permissions.lakebase_pipeline)
+# to be visible to it. Which privilege that takes on the first two is not
 # documented, so it is given what it holds on the views themselves and no more:
 # USE_SCHEMA, and SELECT on each table that is copied, never on the schema. Its
 # rows are read in Postgres, by the grants of the output lakebase_role_grants.
@@ -247,4 +270,14 @@ resource "databricks_grant" "api_lakebase_tables" {
     databricks_postgres_synced_table.first,
     databricks_postgres_synced_table.others,
   ]
+
+  # A table that is replaced, as each is when its deployment is masked, takes its
+  # grant with it, and the state would still hold it: the API would read the
+  # warehouse until a second apply.
+  lifecycle {
+    replace_triggered_by = [
+      databricks_postgres_synced_table.first,
+      databricks_postgres_synced_table.others,
+    ]
+  }
 }

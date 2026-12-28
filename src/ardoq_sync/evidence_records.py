@@ -345,10 +345,11 @@ FEATURE_EVIDENCE: Tuple[Evidence, ...] = (
     Evidence(
         "The API served from a Lakebase copy",
         ("test_api_lakebase.py", "test_api_serving_store.py", "test_infra_lakebase.py"),
-        "The copy made by Terraform, and the API's image signed in to it",
+        "The API's own deployment by Terraform",
         NOT_SENT,
         live=(
             Record("2026-12-20", "seventeen snapshot synced tables of the test catalogue's views"),
+            Record("2026-12-28", "first on the SQL warehouse and then on the Lakebase copy"),
         ),
         adr="ADR 0057",
     ),
@@ -368,21 +369,25 @@ FEATURE_EVIDENCE: Tuple[Evidence, ...] = (
     Evidence(
         "The canonical model and its Gold views",
         ("test_canonical_orchestrator.py", "test_canonical_resolution_scenarios.py"),
-        "Records staged by the sync itself, which stages a tree only once a tenant took it",
+        "An estate of production size, and records staged after a tenant took them",
         "The staging that follows an accepted push",
         warehouse=(
             _SIX_SOURCES,
             Record("2026-12-17", "The canonical job, started by hand as its service principal"),
         ),
+        live=(Record("2026-12-28", "the bootstrap's key, the sync, the canonical job"),),
         flags=(flags.FF_FEATURE_CANONICAL_DATA_MODEL,),
         adr="ADR 0015",
     ),
     Evidence(
         "Masked data in DEV and QA",
         ("test_masked_client.py", "test_masking_agreement.py", "test_masking_views.py"),
-        "A masked deployment run whole, from its settings to its views",
+        "A masked Ardoq environment",
         "Masked names and fields, and a rename of a masked component",
-        warehouse=(Record("2026-12-22", "with the masked views of ADR 0061: the masking"),),
+        warehouse=(
+            Record("2026-12-22", "with the masked views of ADR 0061: the masking"),
+            Record("2026-12-28", "A masked deployment run whole"),
+        ),
         flags=(
             flags.FF_FEATURE_ENVIRONMENT_MASKING,
             flags.FF_FEATURE_ENVIRONMENT_MASKING_UNMASK_DEV,
@@ -636,7 +641,7 @@ FEATURE_EVIDENCE: Tuple[Evidence, ...] = (
     Evidence(
         "Messaging and streaming services",
         ("test_messaging.py", "test_canonical_messaging_views.py"),
-        "Kinesis, Firehose and MSK",
+        "Google Cloud's Managed Service for Apache Kafka",
         FEATURE_FIELDS,
         warehouse=(Record("2026-12-21", "a region's messaging tree as ADR 0062 stamps it"),),
         live=(
@@ -644,6 +649,8 @@ FEATURE_EVIDENCE: Tuple[Evidence, ...] = (
             Record("2026-12-20", "two SQS queues, one the dead-letter queue of the other"),
             Record("2026-12-20", "The shipped GCP source and the messaging stamp"),
             Record("2026-12-20", "The shipped OCI source and the messaging stamp"),
+            Record("2026-12-28", "a Kinesis stream of one shard and its consumer"),
+            Record("2026-12-28", "an Amazon MSK provisioned cluster of two brokers"),
         ),
         flags=(flags.FF_FEATURE_MESSAGING_INTERNALS,),
         adr="ADR 0062",
@@ -722,8 +729,8 @@ FEATURE_EVIDENCE: Tuple[Evidence, ...] = (
     Evidence(
         "When an identity was last used",
         ("test_connector_entra.py", "test_connector_gcp_identity.py"),
-        "A date from either: both services answered, held no record. Entra ID gives "
-        "sign-ins only with a premium licence",
+        "A date from Entra ID, which gives sign-ins only with a premium licence: its "
+        "report held no record",
         FEATURE_FIELDS,
         live=(
             Record(
@@ -736,6 +743,7 @@ FEATURE_EVIDENCE: Tuple[Evidence, ...] = (
                 "Read once more with Policy Analyzer enabled and the role",
                 held_no_record=True,
             ),
+            Record("2026-12-28", "nine days after Policy Analyzer was enabled there"),
         ),
         flags=(
             flags.FF_FEATURE_ENTRA_SIGN_IN_ACTIVITY,
@@ -844,20 +852,25 @@ FEATURE_EVIDENCE: Tuple[Evidence, ...] = (
     Evidence(
         "What a failure reaches, and what the data answers of a review",
         ("test_impact_coverage_rules.py", "test_canonical_impact_coverage_views.py"),
-        "The cost of the walk on a full estate",
+        "Two attempts of one run at once, and the walk over an estate in use",
         NOT_SENT,
         warehouse=(
             Record("2026-12-27", "with the views of what a failure reaches and what the data"),
+            Record("2026-12-28", "one statement of the walk of what a failure reaches cancelled"),
         ),
         adr="ADR 0077",
     ),
     Evidence(
         "One review pack for an application",
         ("test_review_pack.py", "test_api_review_pack.py", "test_mcp_review_pack.py"),
-        "The pack of a deployed API, and one over an estate of thousands of records",
+        "One over an estate in use",
         NOT_SENT,
         warehouse=(Record("2026-12-27", "with the views the review pack reads (ADR 0078)"),),
-        live=(Record("2026-12-28", "One test application on real sources, read into Databricks"),),
+        live=(
+            Record("2026-12-28", "One test application on real sources, read into Databricks"),
+            Record("2026-12-28", "the source list and a whole review pack from each store"),
+            Record("2026-12-28", "multiplied to 7,933 records of 180 applications"),
+        ),
         adr="ADR 0078",
     ),
     Evidence(
@@ -866,6 +879,7 @@ FEATURE_EVIDENCE: Tuple[Evidence, ...] = (
         "Findings of a design other than the examples",
         NOT_SENT,
         warehouse=(Record("2026-12-27", "with the three views of policy and drift findings"),),
+        live=(Record("2026-12-28", "compared with an estate by the drift command itself"),),
         adr="ADR 0079",
     ),
     Evidence(
@@ -892,8 +906,9 @@ FEATURE_EVIDENCE: Tuple[Evidence, ...] = (
     Evidence(
         "Genie spaces over the governed views",
         ("test_genie_ontology.py", "test_uc_semantics.py"),
-        "The spaces created in a workspace, and their answers",
-        NOT_SENT,
+        "The spaces of the other personas",
+        "The space of the review board, asked its sample questions",
+        live=(Record("2026-12-28", "Its twenty sample questions asked six times"),),
         adr="ADR 0019",
     ),
     Evidence(
@@ -907,8 +922,9 @@ FEATURE_EVIDENCE: Tuple[Evidence, ...] = (
     Evidence(
         "A deployment that publishes to no Ardoq environment",
         ("test_publish_target.py", "test_publish_target_deployment.py"),
-        "A deployment on a real workspace",
+        "Its move to a tenant",
         "The first full push when such a deployment moves to a tenant",
+        live=(Record("2026-12-28", "workspace that publishes to no Ardoq environment"),),
         adr="ADR 0072",
     ),
     Evidence(

@@ -972,3 +972,14 @@ answers no unit; no connector writes such a record.
 
 The row "A hosting site and unit" of "Still to do" is done for the unit that
 is a name alone. A site, a zone and an ESXi host are a stated limitation.
+
+## Note, 2026-12-28: the queries to run before an upgrade ran on a warehouse
+
+The three queries of this record, and the first with the tables and limits the
+sections above name for it, ran on a Databricks SQL warehouse over a test
+estate of 1,074 entities. Each is valid as written, with the schema names of
+the deployment, and each found nothing to review. With the limit set to one
+character, the first counted 17 records of ServiceNow and 3 of AWS, so it finds
+what it looks for. The identity, IriusRisk and Ansible tables held no record
+matched to another, and the estate held no software name and no hosting unit:
+for those the queries are shown to run, not to count.

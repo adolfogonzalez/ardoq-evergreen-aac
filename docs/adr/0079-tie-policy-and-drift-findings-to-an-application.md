@@ -550,3 +550,13 @@ above as not done.
 That is evidence for the SQL only. Still not verified: the grants by a real
 apply, and a comparison that the drift command writes into a deployed store
 and a deployed run stages. No decision of this record changes.
+
+## Note, 2026-12-28: a deployed run staged what the drift command wrote
+
+The drift command ran as the sync's identity against AWS, Azure, Google Cloud
+and OCI, and signed a comparison with 266 findings into the deployed store.
+The next sync verified and staged it, and all of them reached the view: 66 tied
+to an application and 200 to none. 260 are resources that no element declares
+and 6 are things no source can observe. No declared resource was missing and no
+policy was violated, so neither has been seen live. No decision of this record
+changes.

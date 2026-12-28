@@ -301,3 +301,24 @@ three and a half minutes.**
   technology and host as one.
 - **Only count the gap in the coverage.** The list of flows would still be read as
   whole.
+
+## Note, 2026-12-28: host names read from real resources, and two for Cloud Run
+
+Real resources were read with the shipped connectors. A key vault, storage
+accounts and a PostgreSQL server of Azure and a load balancer of AWS each stated
+its host name in the property listed here. A Cloud Run service has two addresses:
+`status.url` held the older one, and the one Google's documentation gives as
+known beforehand was only in the annotation `run.googleapis.com/urls`, the JSON
+text of a list. A property may now be marked as a list, and that annotation and
+`urls`, the same list in the second version of Google's interface, are read.
+Google documents it as all addresses that serve traffic for the service. The rule
+is as decided: a name is kept because the provider states it, and none is built.
+
+## Note, 2026-12-28: a pack over thousands of records
+
+What the sources had answered was multiplied to 7,933 records of 180
+applications, each copy with IDs, names and keys of its own, and loaded by the
+canonical job as shipped. Over the 7,818 entities that made, a review pack took
+12.5 seconds, then 6.5 and 7.0, on a 2X-Small warehouse: as long as over the
+estate it was made from. The Gold task, which writes the stored rows, took 462
+seconds. The estate is test data. One in use has another shape, and none was read.

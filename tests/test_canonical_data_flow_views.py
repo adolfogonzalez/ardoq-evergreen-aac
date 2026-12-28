@@ -16,6 +16,7 @@ from test_canonical_vmware_guest_views import GuestScenario
 
 from ardoq_sync import collibra_relation_rules as collibra_rules
 from ardoq_sync.canonical import data_flow_views as views
+from ardoq_sync.canonical.genie_ontology import PERSONA_ARB, genie_space
 from ardoq_sync.canonical.gold_reconciliation import (
     VIEW_ENTITY_CURRENT,
     VIEW_RELATIONSHIPS_CURRENT,
@@ -1093,6 +1094,90 @@ class TestWhatWasSeenIsNotMoreThanItIs(unittest.TestCase):
         self.assertEqual((pair["recorded_dependencies"], pair["observed_connections"]), (1, 1))
         self.assertEqual(pair["ambiguous_attribution"], views.YES)
         self.assertEqual(pair["inherited_attribution"], views.NO)
+
+    def test_the_boards_example_tells_what_was_observed_and_is_recorded_nowhere(self) -> None:
+        def seen(name: str, key: str, *calls: str) -> ResourceNode:
+            hosts = [records.call("10.0.0.8", "5432", f"vm-{to}", f"{to}-01") for to in calls]
+            return records.machine(
+                f"vm-{name}", f"{name}-01", dog_tag_apm=key, **records.analysed(hosts)
+            )
+
+        def unseen(name: str, key: str) -> ResourceNode:
+            return records.machine(
+                f"vm-{name}", f"{name}-01", dog_tag_apm=key, **records.not_analysed()
+            )
+
+        scenario = FlowScenario().load(
+            {
+                "ServiceNow": [
+                    *pay_and_orders(cmdb_relationships=[["servicenow-ord", "DEPENDS_ON"]]),
+                    records.application("led", records.LEDGER, "Ledger"),
+                    records.application("quiet", "APM00904", "Quiet"),
+                    records.application("half", "APM00905", "Half"),
+                    records.application("away", "APM00906", "Away"),
+                    records.application("silent", "APM00907", "Silent"),
+                    records.application(
+                        "feed",
+                        "APM00908",
+                        "Feed",
+                        cmdb_relationships=[["servicenow-led", "RECEIVES_DATA_FROM"]],
+                    ),
+                ],
+                "VMware": [
+                    seen("web", records.PAYMENTS, "ord", "led"),
+                    unseen("ord", records.ORDERS),
+                    unseen("led", records.LEDGER),
+                    seen("quiet", "APM00904"),
+                    seen("feed", "APM00908", "led"),
+                    seen("half", "APM00905"),
+                    unseen("rest", "APM00905"),
+                    unseen("silent", "APM00907"),
+                ],
+            }
+        )
+        pairs = scenario.pairs()
+        self.assertEqual(
+            {pairs[("Payments", to)]["comparison"] for to in ("Orders", "Ledger")},
+            {views.OBSERVED_ONLY},
+        )
+        (sql,) = (
+            example["sql"][0]
+            for example in genie_space(PERSONA_ARB, "arch", SCHEMAS, "inventory")["instructions"][
+                "example_question_sqls"
+            ]
+            if example["question"][0].startswith("Which connections between applications")
+        )
+        example = quoted("arch", SCHEMAS.gold, "an_example")
+        scenario.warehouse.views[example] = sql
+        told = scenario.warehouse.view_rows(example)
+        self.assertEqual(pairs[("Feed", "Ledger")]["comparison"], views.RECORDED_AND_OBSERVED)
+        # The CMDB holds that Payments depends on Orders, and that Ledger feeds
+        # Feed: both are recorded.
+        self.assertEqual(
+            {
+                (row["application"], row["connected_to"], row["observed_connections"])
+                for row in told
+                if row["connected_to"]
+            },
+            {("Payments", "Ledger", 1), ("Ledger", "Payments", 1)},
+        )
+        self.assertEqual(
+            {row["application"]: row["looked_for"] for row in told},
+            {
+                "Payments": "Yes",
+                "Quiet": "Yes",
+                "Feed": "Yes",
+                "Half": "In part",
+                # Called by Payments, and not analysed themselves.
+                "Orders": "No: none was analysed",
+                "Ledger": "No: none was analysed",
+                "Silent": "No: none was analysed",
+                "Away": "No: nothing was read",
+            },
+        )
+        # Nothing seen is nothing seen in so many days.
+        (quiet,) = (row for row in told if row["application"] == "Quiet")
+        self.assertEqual(quiet["observed_window_days"], VMWARE_WINDOW_DAYS)
 
     def test_what_stays_inside_one_application_is_no_pair_and_is_counted_once(self) -> None:
         scenario = FlowScenario().load(

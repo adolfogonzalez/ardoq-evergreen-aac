@@ -569,3 +569,15 @@ now looked for among the entities too, in a second statement: where a live
 Business Application carries it, the answer is a 404 `review-not-written` that
 says which task writes the review, and only otherwise `application-not-found`. That a cancelled read stops its
 statement is still not verified.
+
+## Note, 2026-12-28: the pack's own statements ran on a SQL warehouse
+
+The pack was read on a live workspace from the deployed API and its MCP
+server, with a real token, and by a script that gave the sections found by
+sets of IDs more than three hundred of them. What the note of 2026-12-27 left
+open is settled: a statement binds a hundred IDs to a column; the rows of
+several statements are in the order one statement gives them; `to_json` of a
+list and of a map reads back as the view holds it; and a read that is
+cancelled stops its statement. How long a pack takes is in ADR 0083. A schema
+or a session with another collation than the default was not tried. No
+decision of this record changes.

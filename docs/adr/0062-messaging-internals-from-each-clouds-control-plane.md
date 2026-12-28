@@ -448,3 +448,12 @@ name shows one pseudonym in either column.
 - Which subscriptions Cloud Control lists for a topic another account
   subscribes to. `ListSubscriptions` answers with "the requester's
   subscriptions", which is why an SNS topic says `No consumer recorded`.
+
+## Notes
+
+- **2026-12-28.** Kinesis streams and consumers, Firehose delivery streams,
+  Lambda event source mappings and Amazon MSK's provisioned clusters, serverless
+  clusters and topics were read live, as the read-only identity, and agreed with
+  what AWS says of them. The two entries about them under "Not verified" no
+  longer hold; Google Cloud's Managed Service for Apache Kafka is still read from
+  its documentation alone.

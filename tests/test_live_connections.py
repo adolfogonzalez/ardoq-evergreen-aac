@@ -137,7 +137,14 @@ class LiveFlowLogs(ConnectionCase):
 
     def test_a_log_group_that_does_not_exist_is_not_read(self) -> None:
         fields = self.read(f"no-such-log-group-{uuid.uuid4().hex}")
-        self.assertEqual(fields[CALLER][STATUS_FIELD], "Not read: a log group was not found")
+        # A reader whose policy names its log groups is refused any other, there or not.
+        self.assertIn(
+            fields[CALLER][STATUS_FIELD],
+            (
+                "Not read: a log group was not found",
+                "Not read: permission to query a log group is refused",
+            ),
+        )
 
 
 if __name__ == "__main__":

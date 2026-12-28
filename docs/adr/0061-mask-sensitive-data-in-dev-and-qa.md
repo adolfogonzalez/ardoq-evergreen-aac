@@ -1962,3 +1962,20 @@ signing key signed other content.
   is published unmasked never found one. Both are corrected (ADR 0083). The Gold
   views whose rows are now stored are masked over the stored rows, and no reader
   is granted those rows.
+- **2026-12-28.** The first masked deployment run whole stopped at the functions
+  that mask: an identity that may create tables may not create functions, and
+  neither Terraform nor the runbook gave the right. Terraform now grants
+  `CREATE_FUNCTION` on the Gold schema to the canonical job of a masked
+  deployment, and the runbook says how to give the sync the same on its own.
+- **2026-12-28.** A masked deployment was then run whole on a live workspace,
+  with no Ardoq environment, and its Lakebase copy made from the masked rows
+  (`docs/testing.md`). The pipeline of the synced tables does read as the
+  identity that made them, with its `SELECT` on the schema of the masked rows.
+  A replaced table also loses the grant of the API's identity in Unity Catalog,
+  not in Postgres alone: the API read the warehouse until a second apply. The
+  module now ties those grants to the tables, so one apply makes both.
+- **2026-12-28.** What `translate` does in a schema whose default collation is
+  `UTF8_LCASE` no longer matters: the warehouse refuses to make the functions
+  there, since a pattern may not read a value of that collation. A masked
+  deployment stops at its first run and serves nothing. The read model's schema
+  and the Gold schema keep the default collation, `UTF8_BINARY`.
