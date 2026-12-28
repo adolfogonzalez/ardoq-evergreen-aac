@@ -62,7 +62,7 @@ import hashlib
 import json
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -80,6 +80,12 @@ from typing import (
 )
 
 from ardoq_sync.models import FOUND_GONE_FIELD, ResourceNode, is_found_gone
+from ardoq_sync.utils.dog_tag import (
+    DOG_TAG_APM_ALL_FIELD,
+    DOG_TAG_APM_FIELD,
+    DOG_TAG_TRMP_ALL_FIELD,
+    DOG_TAG_TRMP_FIELD,
+)
 from ardoq_sync.utils.exceptions import IntegrationError
 from ardoq_sync.utils.identity_names import label_of
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
@@ -99,6 +105,8 @@ KINDS = "kinds"
 FACETS = "facets"
 LAST_READ = "last_read"
 UNREAD_SINCE = "unread_since"
+# On a kind unread because its source held records of it back and counted them.
+HELD_BACK = "held_back"
 DIGEST = "digest"
 KEPT = "kept"
 STATE = "state"
@@ -111,7 +119,7 @@ ABSENT = "absent"
 # By name, the root of each component a run found gone under a root that
 # listed the kind whole, while it was unread under another.
 LISTED_GONE = "listed_gone"
-_RUN_KEYS = (UNREAD_SINCE, STATE, COUNT, LISTED_GONE)
+_RUN_KEYS = (UNREAD_SINCE, STATE, COUNT, LISTED_GONE, HELD_BACK)
 # On a source's entry while its reads hold something of no type: how many such
 # resources the last read held, since when a read has held one, the kinds held
 # unread for that alone, and how many components of those the read lacks are kept.
@@ -528,6 +536,22 @@ def _day(moment: object) -> str:
     return moment[:10] if isinstance(moment, str) else ""
 
 
+def _is_day(text: str) -> bool:
+    try:
+        date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
+def unread_day(state: Mapping[str, Any]) -> str:
+    """Since which day a kind was not read, by its entry in the run's state: the
+    day of its last read where one was kept, or that of the first run its source
+    held records of it back. Nothing for any other: when it was read is not known."""
+    since = state.get(UNREAD_SINCE) if state.get(HELD_BACK) is True else None
+    return _day(state.get(LAST_READ)) or _day(since)
+
+
 def not_read_line(last_read: str, cause: str = "") -> str:
     """The line the description of a component of an unread kind ends with.
     ``last_read`` is the day its kind was last read, or nothing when no state
@@ -677,6 +701,7 @@ def carry_forward(
     hidden: bool = False,
     gone: Optional[Mapping[str, Collection[str]]] = None,
     fold: bool = False,
+    held_back: bool = False,
 ) -> Carry:
     """The nodes last read of each kind in ``unread`` that the tree lacks, each
     saying since when it was not read, for the caller to add to the tree: a
@@ -691,15 +716,16 @@ def carry_forward(
 
     With ``fold`` (``folds_case``), kinds that differ in case alone are one
     kind: its state stays under the case it was first kept in, and ``lost``
-    names it as ``folded_kinds`` does."""
+    names it as ``folded_kinds`` does. ``held_back``: the kinds are unread
+    because the source held records back (``unread_day``)."""
     kinds = _kinds(entry)
     held: Set[str] = {node.id for node in nodes}
     result = Carry()
     waiting: List[Tuple[ResourceNode, str]] = []
     for kind in sorted(folded_kinds(unread, fold).values()):
         kept_as = _held_as(kinds, kind, fold)
-        state = _noted(kinds, kept_as, now)
-        last_read = _day(state.get(LAST_READ))
+        state = _noted(kinds, kept_as, now, held_back)
+        last_read = unread_day(state)
         restored = _load(state, file_name(key, kept_as), kept_as, store, hidden)
         if restored is None:
             state[STATE] = ABSENT
@@ -733,7 +759,11 @@ def carry_forward(
 
 
 def note_unread(
-    entry: Dict[str, Any], unread: Collection[str], now: datetime, fold: bool = False
+    entry: Dict[str, Any],
+    unread: Collection[str],
+    now: datetime,
+    fold: bool = False,
+    held_back: bool = False,
 ) -> Dict[str, str]:
     """For a source that returned no tree: records on ``entry`` since when each
     kind in ``unread`` is unread, as ``carry_forward`` does, with nothing carried,
@@ -744,13 +774,13 @@ def note_unread(
     kinds = _kinds(entry)
     lost: Dict[str, str] = {}
     for kind in sorted(folded_kinds(unread, fold).values()):
-        state = _noted(kinds, _held_as(kinds, kind, fold), now)
+        state = _noted(kinds, _held_as(kinds, kind, fold), now, held_back)
         state[STATE] = ABSENT
-        lost[kind] = _day(state.get(LAST_READ))
+        lost[kind] = unread_day(state)
     return lost
 
 
-def _noted(kinds: Dict[str, Any], kind: str, now: datetime) -> Dict[str, Any]:
+def _noted(kinds: Dict[str, Any], kind: str, now: datetime, held_back: bool) -> Dict[str, Any]:
     """``kind``'s state on ``kinds``, saying since when it is unread, with no
     node counted yet."""
     known: object = kinds.get(kind)
@@ -758,6 +788,8 @@ def _noted(kinds: Dict[str, Any], kind: str, now: datetime) -> Dict[str, Any]:
     kinds[kind] = state
     if not isinstance(state.get(UNREAD_SINCE), str):
         state[UNREAD_SINCE] = now.isoformat()
+        if held_back:
+            state[HELD_BACK] = True
     state[COUNT] = 0
     return state
 
@@ -823,6 +855,45 @@ def state_of(entry: object, kind: str, fold: bool = False) -> Optional[Dict[str,
     kinds: object = entry.get(KINDS) if is_json_object(entry) else None
     held: object = kinds.get(_held_as(kinds, kind, fold)) if is_json_object(kinds) else None
     return held if is_json_object(held) else None
+
+
+def held_back_kinds(entry: object) -> Set[str]:
+    """The kinds ``entry`` says its source held records of back at its last run,
+    of which something was kept."""
+    kinds: object = entry.get(KINDS) if is_json_object(entry) else None
+    return {
+        str(kind)
+        for kind, state in (kinds.items() if is_json_object(kinds) else ())
+        if is_json_object(state)
+        and state.get(HELD_BACK) is True
+        and isinstance(state.get(UNREAD_SINCE), str)
+        and type(state.get(COUNT)) is int
+        and state[COUNT] > 0
+    }
+
+
+def take_first_days(
+    entry: object, lost: Dict[str, str], previous: object, fold: bool = False
+) -> None:
+    """Takes the first day the records of the last Bronze copy, ``previous``, say a
+    kind of ``lost`` was not read, where the source held records of it back and
+    that day is before the one ``entry`` says: the run's state was lost since, and
+    Ardoq and Bronze are to say one day. Changes ``lost`` and ``entry``."""
+    folded = folded_kinds(lost, fold)
+    first: Dict[str, str] = {}
+    for record in previous if is_json_array(previous) else ():
+        extra: object = record.get("extra_fields") if is_json_object(record) else None
+        day = _day(extra.get(NOT_READ_SINCE_FIELD)) if is_json_object(extra) else ""
+        kind = kind_among(folded, record.get("resource_type"), fold) if day else None
+        if kind is not None and _is_day(day):
+            first[kind] = min(day, first.get(kind, day))
+    for kind, day in first.items():
+        state = state_of(entry, kind, fold)
+        if state is None or state.get(HELD_BACK) is not True or _day(state.get(LAST_READ)):
+            continue
+        if day < unread_day(state):
+            state[UNREAD_SINCE] = f"{day}T00:00:00+00:00"
+            lost[kind] = day
 
 
 def record_outcome(
@@ -909,6 +980,37 @@ def lost_records(
         )
         kept.append((stated, copy))
     return [record for stated, record in kept if stated not in altered], altered
+
+
+# The fields by which a record names a resource or an owner in another workspace.
+_NAMING_FIELDS = (
+    "runtime_bindings",
+    "serial_number",
+    DOG_TAG_APM_FIELD,
+    DOG_TAG_APM_ALL_FIELD,
+    DOG_TAG_TRMP_FIELD,
+    DOG_TAG_TRMP_ALL_FIELD,
+)
+
+
+def kept_nodes(records: Sequence[object]) -> List[ResourceNode]:
+    """Of ``records``, those a run keeps of kinds that were not read
+    (``lost_records``), the nodes that name software, a vulnerability, the
+    resource they are or a dog-tag. What is worked out from a tree takes them
+    into account, so that a component the run keeps does not lose what hangs on
+    it. One found gone is not among them."""
+    nodes: List[ResourceNode] = []
+    for record in records:
+        if not is_json_object(record) or is_found_gone(record):
+            continue
+        node = _restored(record)
+        if node is not None and (
+            node.technologies
+            or node.known_vulnerabilities
+            or any(node.extra_fields.get(name) for name in _NAMING_FIELDS)
+        ):
+            nodes.append(node)
+    return nodes
 
 
 def _as_found_gone(record: Mapping[str, Any], day: str) -> Dict[str, Any]:

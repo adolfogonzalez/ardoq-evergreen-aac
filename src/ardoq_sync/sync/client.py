@@ -923,7 +923,7 @@ class ArdoqClient:
                 )
                 stale = (
                     set[Tuple[str, str]]()
-                    if result.unresolved
+                    if result.unresolved or link_set.kept_records
                     else {pair for pair in set(existing) - desired if pair[1] not in kept}
                 )
                 described: List[Tuple[str, str]] = []
@@ -971,6 +971,14 @@ class ArdoqClient:
                 self._log.warning(
                     "Unresolved cross-workspace links (stale links were not deleted): %s",
                     [sanitize_for_log(u, 120) for u in result.unresolved[:10]],
+                )
+            if link_set.kept_records:
+                self._log.info(
+                    "Cross-workspace links of type %s in '%s': no stale link was deleted, for "
+                    "%d record(s) are kept that their source did not give this run.",
+                    link_set.reference_type,
+                    sanitize_for_log(source_workspace, 64),
+                    link_set.kept_records,
                 )
             if result.spared:
                 self._log.warning(

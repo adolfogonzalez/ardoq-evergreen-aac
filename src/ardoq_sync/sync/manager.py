@@ -848,6 +848,7 @@ class SyncManager:
             release(records)
         self.state.lifecycle.discard_staged_catalogs()
         self.state.canonical_exposures = {}
+        self.state.kept_nodes = {}
         self.state.canonical_findings = {}
         self._release_trees()
         release_finops(self.state.connectors)
@@ -945,7 +946,7 @@ class SyncManager:
         self.state.store.write_source_raw(source_name, current_data)
         self.state.record_extracted(source_name, len(current_data))
         diff = self.state.lifecycle.process_catalog_diff(
-            source_name, current_data, stale_items, now
+            source_name, current_data, stale_items, now, connector.read_report()
         )
         kept: Collection[Dict[str, Any]] = (
             spilled(current_data, f"{source_name} extracted", redact=False) if current_data else []

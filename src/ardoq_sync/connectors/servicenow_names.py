@@ -17,6 +17,7 @@ from typing import Any, Dict, FrozenSet, List, Mapping, NamedTuple, Optional, Se
 from ardoq_sync.connectors.servicenow_records import (
     FORMER_NAME_KEY,
     PRODUCTS,
+    MissingTableError,
     TableReader,
     display_of,
     fields_of,
@@ -372,7 +373,14 @@ class _Title:
         }
 
 
-def read_discovered_software(read_table: TableReader) -> List[Dict[str, Any]]:
+class DiscoveredSoftware(NamedTuple):
+    """The titles one read found, and the type of them where it was not whole."""
+
+    records: List[Dict[str, Any]]
+    unread: FrozenSet[str] = frozenset()
+
+
+def read_discovered_software(read_table: TableReader) -> DiscoveredSoftware:
     """Each software title discovery found, once: the discovery models of one
     publisher and product as one record, with how far Software Asset
     Management got with their names. Nothing is written and no install, device
@@ -381,11 +389,13 @@ def read_discovered_software(read_table: TableReader) -> List[Dict[str, Any]]:
     At most ``MAX_DISCOVERY_MODELS`` models are read, in ``sys_id`` order, and
     at most ``MAX_DISCOVERED_TITLES`` titles kept: those SAM has not normalised
     first, since they are the names that need an answer. An instance without
-    the table, or an account that may not read it, gives no title and a log
-    line; the rest of the read goes on."""
+    the table gives no title and a log line, and so does an account that may not
+    read it, whose titles are then not read, as they are past the bound; the
+    rest of the read goes on."""
     columns = load_discovery_columns()
     titles: Dict[Tuple[str, str], _Title] = {}
     read = 0
+    unread: FrozenSet[str] = frozenset()
     try:
         for row in stream_layer(read_table, (columns.table,), columns.fields):
             if read >= MAX_DISCOVERY_MODELS:
@@ -393,6 +403,7 @@ def read_discovered_software(read_table: TableReader) -> List[Dict[str, Any]]:
                     "ServiceNow holds more than %d discovery models; the rest are not read.",
                     MAX_DISCOVERY_MODELS,
                 )
+                unread = frozenset({DISCOVERED_SOFTWARE_TYPE})
                 break
             read += 1
             publisher = as_held(value_of(row, columns.publisher))
@@ -408,7 +419,8 @@ def read_discovered_software(read_table: TableReader) -> List[Dict[str, Any]]:
             "reported in this run: %s",
             sanitize_for_log(error),
         )
-        return []
+        absent = isinstance(error, MissingTableError)
+        return DiscoveredSoftware([], frozenset(() if absent else {DISCOVERED_SOFTWARE_TYPE}))
     ordered = sorted(
         titles.items(), key=lambda item: (item[1].normalised == item[1].models, item[0])
     )
@@ -418,4 +430,7 @@ def read_discovered_software(read_table: TableReader) -> List[Dict[str, Any]]:
             len(ordered),
             MAX_DISCOVERED_TITLES,
         )
-    return [title.record() for _, title in ordered[:MAX_DISCOVERED_TITLES]]
+        unread = frozenset({DISCOVERED_SOFTWARE_TYPE})
+    return DiscoveredSoftware(
+        [title.record() for _, title in ordered[:MAX_DISCOVERED_TITLES]], unread
+    )

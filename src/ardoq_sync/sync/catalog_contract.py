@@ -22,6 +22,8 @@ from typing import (
     Tuple,
 )
 
+from ardoq_sync.connectors.contract import ReadReport
+
 
 class CatalogStore(Protocol):
     """The catalogues of a store: read a line at a time, staged beside their
@@ -74,6 +76,7 @@ class CatalogLifecycle(CatalogStager, Protocol):
         current_data: Iterable[Dict[str, Any]],
         stale_items: Dict[str, Any],
         now: datetime,
+        report: Optional[ReadReport] = None,
     ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Dict[str, str]]: ...
 
     def has_staged_catalog(self, source_name: str) -> bool: ...

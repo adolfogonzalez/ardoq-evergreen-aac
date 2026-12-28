@@ -92,7 +92,7 @@ MAX_TEXT_LENGTH = 250
 REASON_NO_MARKER = "SERVICENOW_DECISION_MARKER is not set"
 REASON_NO_TABLE = "The instance has no table {table}"
 REASON_NO_ROW = "The table {table} answered no row: it is empty, or the account may not read it"
-REASON_WITHHELD = "The account may not read every row of the table {table}"
+REASON_WITHHELD = "Not every row of the table {table} is known to have been given"
 REASON_NO_COLUMN = "No row has the column {column} that SERVICENOW_DECISION_MARKER names"
 REASON_NO_VALUE = "No artifact carries the value that SERVICENOW_DECISION_MARKER names"
 
@@ -144,8 +144,8 @@ def _held_back(tables: Sequence[str], is_withheld: Callable[[str], bool]) -> Opt
     for table in tables:
         if is_withheld(table):
             logger.warning(
-                "ServiceNow architecture decisions: the account may not read every row of "
-                "%s. The decisions it was given are kept, and are not taken for all.",
+                "ServiceNow architecture decisions: not every row of %s is known to have "
+                "been given. The decisions that were are kept, and are not taken for all.",
                 table,
             )
             return REASON_WITHHELD.format(table=table)

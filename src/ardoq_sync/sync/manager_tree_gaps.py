@@ -76,6 +76,7 @@ from ardoq_sync.sync.unread_kinds import (
     folds_case,
     forget_gone,
     found_gone_names,
+    held_back_kinds,
     kind_among,
     kinds_by_root,
     kinds_of,
@@ -180,10 +181,12 @@ class TreeGaps:
         self._deleted: Dict[str, Dict[str, Sequence[str]]] = {}
         # By source that read something of no type, every type it holds this run.
         self._every: Dict[str, FrozenSet[str]] = {}
+        # By source that held records back, the types they may be of.
+        self._untold: Dict[str, FrozenSet[str]] = {}
 
     def start_run(self) -> None:
         self._listed, self._by_hand, self._written, self._deleted = {}, {}, {}, {}
-        self._every = {}
+        self._every, self._untold = {}, {}
         self._state.tree_references_removed = {}
 
     @staticmethod
@@ -205,11 +208,13 @@ class TreeGaps:
     def stated(self, connector: SourceConnector) -> Tuple[FrozenSet[str], Dict[str, Set[str]]]:
         """Every kind ``connector`` could not list this run, and for a kind it
         could not list under some of its trees alone, the ids of their roots.
-        Every kind a source holds (``hold_every_type``) is unread everywhere."""
+        Every kind a source holds (``hold_every_type``), or that what it held
+        back may be of (``hold_untold_types``), is unread everywhere."""
         report = connector.read_report()
         return stated_unread(
             kinds_of(report.unread_resource_types)
-            | self._every.get(connector.source_name, frozenset()),
+            | self._every.get(connector.source_name, frozenset())
+            | self.untold(connector.source_name),
             report.unread_resource_types_by_root,
         )
 
@@ -228,6 +233,40 @@ class TreeGaps:
             self._every.pop(source, None)
             self._forget_hold(connector)
             return
+        kinds, _ = self._kinds_held(source, nodes)
+        self._every[source] = frozenset(kinds)
+        fold = folds_case(connector)
+        own = folded_kinds(self._named(connector), fold)
+        entry: object = self._state.unread_kinds.setdefault(self._key(connector), {})
+        if is_json_object(entry):
+            alone = {kind for kind in kinds if kind_among(own, kind, fold) is None}
+            note_held(entry, untyped, alone, now, fold)
+
+    def hold_untold_types(self, connector: SourceConnector, nodes: Sequence[ResourceNode]) -> None:
+        """Notes every type the records ``connector`` held back may be of: those of
+        ``nodes``, its tree as read, and of its last Bronze copy, but for the
+        types its report rules out, and those the last run found in Ardoq alone and
+        kept (``held_back_kinds``). They are unread for the run (``stated``). With
+        a last copy that cannot be read, a type Ardoq alone holds could not be
+        named, so the source's every type is held (``holds_every_type``)."""
+        source = connector.source_name
+        untold = connector.read_report().untold_types
+        if untold is None or source in self._every:
+            return
+        kinds, copy_read = self._kinds_held(source, nodes)
+        kinds |= held_back_kinds(self._state.unread_kinds.get(self._key(connector)))
+        if copy_read:
+            self._untold[source] = frozenset(kinds - untold.but_for)
+        else:
+            self._every[source] = frozenset(kinds)
+
+    def untold(self, source: str) -> FrozenSet[str]:
+        """The types that what ``source`` held back this run may be of."""
+        return self._untold.get(source, frozenset())
+
+    def _kinds_held(self, source: str, nodes: Sequence[ResourceNode]) -> Tuple[Set[str], bool]:
+        """The types of ``nodes`` and of ``source``'s last Bronze copy, and whether
+        that copy could be read; why it could not is said."""
         kinds = {node.resource_type for node in nodes if node.resource_type}
         try:
             previous: object = self._state.store.read_source_raw(f"{source}_tree")
@@ -238,18 +277,12 @@ class TreeGaps:
                 sanitize_for_log(source, 64),
                 sanitize_for_log(e),
             )
-            previous = None
+            return kinds, False
         for record in previous if is_json_array(previous) else ():
             kind: object = record.get("resource_type") if is_json_object(record) else None
             if isinstance(kind, str) and kind:
                 kinds.add(kind)
-        self._every[source] = frozenset(kinds)
-        fold = folds_case(connector)
-        own = folded_kinds(self._named(connector), fold)
-        entry: object = self._state.unread_kinds.setdefault(self._key(connector), {})
-        if is_json_object(entry):
-            alone = {kind for kind in kinds if kind_among(own, kind, fold) is None}
-            note_held(entry, untyped, alone, now, fold)
+        return kinds, True
 
     @staticmethod
     def _named(connector: SourceConnector) -> FrozenSet[str]:

@@ -23,7 +23,6 @@ from ardoq_sync.sync.pushed_names import forget_retired
 from ardoq_sync.sync.run_records import canonical_records
 from ardoq_sync.sync.unread_kinds import (
     ABSENT,
-    LAST_READ,
     SPARED,
     WITHHELD,
     carry_forward,
@@ -32,6 +31,7 @@ from ardoq_sync.sync.unread_kinds import (
     folds_case,
     forget,
     held_only,
+    kept_nodes,
     kind_among,
     kinds_of,
     lost_records,
@@ -43,6 +43,8 @@ from ardoq_sync.sync.unread_kinds import (
     report_unread,
     settle,
     state_of,
+    take_first_days,
+    unread_day,
 )
 from ardoq_sync.utils.json_types import is_json_object
 from ardoq_sync.utils.security import sanitize_for_log
@@ -94,16 +96,27 @@ class TreeCopy:
         # By ``<workspace>|<source>``, why each kind it named unread this run
         # was not read, where that is not its own listing (``causes_of``).
         self._causes: Dict[str, Dict[str, str]] = {}
+        # By the same key, why a kind Ardoq alone names was not read whole.
+        self._untold_causes: Dict[str, str] = {}
 
     def start_run(self) -> None:
         """Forgets what the last run could not read."""
+        self._state.kept_nodes = {}
         self._lost, self._kept_of_lost, self._kinds_held_back = {}, {}, {}
-        self._causes = {}
+        self._causes, self._untold_causes = {}, {}
 
     def note_causes(self, workspace_id: str, connector: SourceConnector) -> None:
-        """Keeps why the source says each kind it named unread was not read."""
+        """Keeps why the source says each kind was not read: one it named unread,
+        and one that what it held back may be of."""
         key = f"{workspace_id}|{connector.source_name}"
-        self._causes[key] = causes_of(connector.read_report().unread_causes)
+        report = connector.read_report()
+        causes: Dict[str, str] = {}
+        self._untold_causes.pop(key, None)
+        if report.untold_types is not None:
+            self._untold_causes[key] = report.untold_types.cause
+            held = sorted(self._gaps.untold(connector.source_name))
+            causes = causes_of(dict.fromkeys(held, report.untold_types.cause))
+        self._causes[key] = {**causes, **causes_of(report.unread_causes)}
 
     def lose(self, source: str, lost: Dict[str, str], held_back: bool) -> None:
         """A source that returned no tree lost ``lost``, each kind with the day
@@ -211,7 +224,9 @@ class TreeCopy:
         hidden = bool(hides_names(nodes))
         gone = self._gaps.place(connector, nodes, entry)
         fold = folds_case(connector)
-        carry = carry_forward(entry, key, nodes, unread, now, store, hidden, gone, fold)
+        carry = carry_forward(
+            entry, key, nodes, unread, now, store, hidden, gone, fold, report.held_back
+        )
         folded = folded_kinds(unread, fold)
         listed = {kind for kind in optional if kind_among(folded, kind, fold) is None}
         unkept = remember(entry, key, nodes, listed, now, store)
@@ -248,7 +263,7 @@ class TreeCopy:
         entry: Dict[str, Any] = held if is_json_object(held) else {}
         self._state.unread_kinds[key] = entry
         fold = folds_case(connector)
-        lost = note_unread(entry, unread, self._now(), fold)
+        lost = note_unread(entry, unread, self._now(), fold, report.held_back)
         settle(entry, key, optional, unread, self._state.store, fold)
         return lost
 
@@ -268,14 +283,13 @@ class TreeCopy:
     def last_read(
         self, workspace_id: str, source: str, unread: Collection[str], fold: bool = False
     ) -> Dict[str, str]:
-        """By unread kind, the day it was last read, or nothing where the state
-        does not know it. ``fold`` as for ``unread_lines``."""
+        """By unread kind, the day since which it was not read (``unread_day``),
+        or nothing where the state does not know it. ``fold`` as for ``unread_lines``."""
         entry: object = self._state.unread_kinds.get(f"{workspace_id}|{source}")
         days: Dict[str, str] = {}
         for kind in sorted(unread):
             state = state_of(entry, kind, fold)
-            last_read: object = state.get(LAST_READ) if state is not None else None
-            days[kind] = last_read[:10] if isinstance(last_read, str) else ""
+            days[kind] = unread_day(state) if state is not None else ""
         return days
 
     def record_unread(
@@ -286,7 +300,9 @@ class TreeCopy:
         Bronze and the canonical model keep what they had; or absent, when
         nothing is held of it anywhere. ``fold``: the source names its types in
         no set case (``unread_kinds.folds_case``)."""
-        entry: object = self._state.unread_kinds.get(f"{workspace_id}|{source}")
+        key = f"{workspace_id}|{source}"
+        self._record_untold(key, spared, fold)
+        entry: object = self._state.unread_kinds.get(key)
         if not is_json_object(entry):
             return
         kept = self._kept_of_lost.get(source, {})
@@ -306,6 +322,23 @@ class TreeCopy:
             else:
                 record_outcome(entry, kind, SPARED if count else ABSENT, count, fold)
         record_held(entry, in_hold)
+
+    def _record_untold(self, key: str, spared: Mapping[str, Any], fold: bool) -> None:
+        """Keeps in the run's state each kind of ``spared`` that nothing but Ardoq
+        named, where the source held records back without saying of which type:
+        the summary then names it, and the next run holds it from the state."""
+        cause = self._untold_causes.get(key)
+        if cause is None:
+            return
+        for kind, count in sorted(spared.items()):
+            entry: object = self._state.unread_kinds.get(key)
+            if type(count) is not int or count <= 0 or state_of(entry, kind, fold) is not None:
+                continue
+            if not is_json_object(entry):
+                entry = self._state.unread_kinds[key] = {}
+            note_unread(entry, [kind], self._now(), fold, held_back=True)
+            record_outcome(entry, kind, SPARED, count, fold)
+            self._causes.setdefault(key, {}).update(causes_of({kind: cause}))
 
     def keep_as_read(self, connector: SourceConnector, nodes: List[ResourceNode]) -> bool:
         """Copies the tree as it was read, before Entrio cleansing may rename its nodes
@@ -330,6 +363,12 @@ class TreeCopy:
                 )
                 self._kinds_held_back[source] = set(lost)
                 return False
+            take_first_days(
+                self._state.unread_kinds.get(f"{connector.get_ardoq_workspace_id()}|{source}"),
+                lost,
+                previous,
+                folds_case(connector),
+            )
             # A component found gone keeps its record, marked, until Ardoq has
             # deleted it; nothing downstream reads that record.
             found = self._gaps.found_gone(
@@ -350,6 +389,7 @@ class TreeCopy:
                 if kind is not None and not is_found_gone(record):
                     counts[kind] = counts.get(kind, 0) + 1
             self._kept_of_lost[source] = counts
+            self._state.kept_nodes[source] = kept_nodes(kept)
         self._state.store.write_source_raw(f"{source}_tree", records)
         self._gaps.copy_written(connector, records)
         # A source the canonical model keeps no tables for

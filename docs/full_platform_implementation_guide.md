@@ -986,20 +986,12 @@ class SourceConnector(ABC):
         ]
         seen_regions: Dict[str, str] = {}
         skipped = 0
-        # The types of the resources listed without an ID, and how many had no
-        # type either: each is no node, and is not gone.
-        nameless: Set[str] = set()
-        typeless = 0
+        nameless, typeless = unnamed_resources(data)
 
         for resource in data:
             resource_id = resource.get("id")
             if not isinstance(resource_id, str) or not resource_id:
                 skipped += 1
-                kind: object = resource.get("type")
-                if isinstance(kind, str) and kind.strip():
-                    nameless.add(kind)
-                else:
-                    typeless += 1
                 continue
             location = str(resource.get("location") or "global").lower().replace(" ", "-")
             if location not in seen_regions:
@@ -1212,11 +1204,14 @@ def normalize_dog_tag(token: object) -> str:
 Technology Products, each CI class from its own table, `cmdb_key_value` and
 `cmdb_rel_ci`, and the optional TBM cost table, whole or not at all (ADR 0016).
 ServiceNow applies a page's limit before its access rules, so a short page is not
-the last one, and an empty one is only where ServiceNow counts no row after it:
+the last one, and an empty one is only where ServiceNow counts no row after it.
+A table that gave fewer rows than ServiceNow counts held some back from the
+account, and nothing of the types it gives is then taken for gone
+(`servicenow_withheld.py`, ADR 0085):
 
 ```python
 # --- IN FILE: src/ardoq_sync/connectors/servicenow.py :: ServiceNowConnector._get, read_table, stream_table, _pages ---
-# Why: Pages follow the last sys_id read (an offset, which ServiceNow must skip again, only past a page of hidden rows alone), a short page is not the last one, a redirect would send the credentials elsewhere, and a whole read can outlast its bearer token. A table with a row for each install or finding is yielded a page at a time under a higher page limit, and ServiceNow is asked not to count it on every page.
+# Why: Pages follow the last sys_id read (an offset, which ServiceNow must skip again, only past a page of hidden rows alone), a short page is not the last one, a redirect would send the credentials elsewhere, and a whole read can outlast its bearer token. A table with a row for each install or finding is yielded a page at a time under a higher page limit, and ServiceNow is asked to count it with the first page and again at a page that is not full. Each page is held against the count that came with it: one with fewer rows than the count leaves for it lacks rows the account may not read.
         if self._token_renew_at is not None and time.monotonic() >= self._token_renew_at:
             self._authenticate()
         response: requests.Response = self.session.get(
@@ -1225,19 +1220,47 @@ the last one, and an empty one is only where ServiceNow counts no row after it:
         if response.status_code == 401 and self._client_credentials is not None:
         return list(self._pages(table, fields, query, self.MAX_PAGES, False))
         return self._pages(table, fields, query, self.LARGE_TABLE_MAX_PAGES, True)
-        for _ in range(max_pages):
+        for number in range(max_pages):
             clauses = [c for c in (query, f"sys_id>{last}" if last else "") if c]
-            if no_count:
-                params["sysparm_no_count"] = "true"
-                response = self._get(url, params)
+            ask = not count_once or number == 0 or offset > 0
+            result, matching = self._page(table, clauses, requested, offset, counted=ask)
+            if number == 0:
+                first = matching
+            short = len(result) < self.PAGE_SIZE
+            if not ask and first is not None and short and not (left_out and result):
+                # Of a table known to lack rows, only the end is still asked for.
+                ask = True
+                result, matching = self._page(table, clauses, requested, offset, counted=True)
+            if len(result) < self.PAGE_SIZE:
+                # The limit is applied before the access rules, so a page lacks
+                # rows for no other reason than that the table ends or that
+                # rows were held back. A row added before the place the read
+                # has come to is in no page and in no count.
+                if matching is None:
+                    uncounted = uncounted or ask or first is None
+                else:
+                    # With those of the empty pages before it. Not added up over
+                    # the pages: a row held back at the end of one is counted in
+                    # the next again.
+                    left_out = max(left_out, min(offset + self.PAGE_SIZE, matching) - len(result))
+            ended = matching is not None and offset + self.PAGE_SIZE >= matching
             if not result:
-                offset += self.PAGE_SIZE
-                if matching is None or offset >= matching:
+                # A page of rows held back is empty with others still to come.
+                if matching is None or ended:
                     break
+                offset += self.PAGE_SIZE
                 continue
             offset = 0
+            sys_ids = [value_of(row, "sys_id") for row in result]
+            if not all(isinstance(sid, str) and _SAFE_SYS_ID.fullmatch(sid) for sid in sys_ids):
+                raise APIError(
+                    f"ServiceNow returned a {sanitize_for_log(table, 80)} row without sys_id."
+                )
+            count += len(result)
             yield from result
             newest = max(str(sid) for sid in sys_ids if sid)
+        if left_out or uncounted:
+            self._note_short(table, count, None if uncounted else first, left_out)
 ```
 
 `src/ardoq_sync/connectors/lucidchart.py` reads every Lucidchart document a

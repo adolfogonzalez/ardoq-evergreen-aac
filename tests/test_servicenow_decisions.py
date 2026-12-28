@@ -508,21 +508,21 @@ class TestNotRead(DecisionCase):
                 self.hold_back(hidden)
                 self.assertEqual(len(logged.output), 1)
                 self.assertEqual(sorted(self.decisions()), given)
-                self.not_all(f"The account may not read every row of the table {table}")
+                self.not_all(f"Not every row of the table {table} is known to have been given")
 
     def test_where_rows_were_held_back_that_is_the_reason_nothing_is_marked(self) -> None:
         no_such = BY_CATEGORY._replace(value="Principle")
         with self.assertLogs(LOG, "WARNING") as logged:
             self.hold_back("d1", how=ServiceNowDecisionRead(no_such))
         self.assertEqual(len(logged.output), 2)
-        self.unread(f"The account may not read every row of the table {ARTIFACT}")
+        self.unread(f"Not every row of the table {ARTIFACT} is known to have been given")
 
     def test_every_relation_held_back_leaves_the_decisions(self) -> None:
         every = [str(held["sys_id"]["value"]) for held in decision_rows()[RELATED]]
         with self.assertLogs(LOG, "WARNING"):
             self.hold_back(*every)
         self.assertEqual(sorted(self.decisions()), ["d1", "d2", "d3"])
-        self.not_all(f"The account may not read every row of the table {RELATED}")
+        self.not_all(f"Not every row of the table {RELATED} is known to have been given")
 
     def test_a_version_held_back_leaves_no_older_one_called_approved(self) -> None:
         """An artifact that names no version, whose newer approved one the

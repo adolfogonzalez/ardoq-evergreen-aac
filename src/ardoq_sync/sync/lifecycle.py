@@ -11,7 +11,9 @@ from ardoq_sync.catalog_identity import (
     HASH_HEX_LENGTH,
     IDENTITY_KEYS,
     catalog_content_hash,
+    catalog_item_kind,
 )
+from ardoq_sync.connectors.contract import ReadReport
 from ardoq_sync.store.volume_files import OVERSIZE_FIELD, oversize_marker
 from ardoq_sync.sync.catalog_contract import CatalogStore
 from ardoq_sync.utils.exceptions import IntegrationError
@@ -33,6 +35,10 @@ _ID_KEYS = (*IDENTITY_KEYS, "name")
 # In the catalogue's marker for an item too long for a line: the item's own hash, so
 # the next diff still sees whether it changed.
 _VALID_HASH = re.compile(rf"^[0-9a-f]{{{HASH_HEX_LENGTH}}}$")
+
+
+# What a fetch that is whole says: what it lacks is gone.
+_WHOLE = ReadReport()
 
 
 def stored_content_hash(item: Dict[str, Any]) -> str:
@@ -166,6 +172,7 @@ class LifecycleOrchestrator:
         current_data: Iterable[Dict[str, Any]],
         stale_items: Dict[str, Any],
         now: datetime,
+        report: Optional[ReadReport] = None,
     ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Dict[str, str]]:
         """
         Diffs the freshly fetched catalog against the stored one.
@@ -178,6 +185,15 @@ class LifecycleOrchestrator:
         dropping them on the run that marks them would lose them, so the hard
         delete would never come. The threshold counts only newly missing items,
         so items already stale do not count as a fresh drop on every run.
+
+        An item of a type the fetch may lack though the source still holds it
+        (``ReadReport.may_lack``) is not missing: it stays, without a mark, and is
+        no part of the drop the threshold is held against. It is marked by the
+        first fetch that lacks it and read its type whole. Where the type was
+        unread under some of the source's roots alone, the item counts in the
+        drop once and is marked, and each such fetch moves the mark to its own
+        day, so its days run from the last fetch that may have lacked it. A fetch
+        of nothing at all counts every item, whatever its type.
 
         The new catalog is staged, not written; see ``commit_catalogs``.
         """
@@ -224,12 +240,14 @@ class LifecycleOrchestrator:
 
         # An empty fetch is a 100% drop and trips the breaker like any other.
         previously_active = set(previous_hashes) - set(raw_source_stale)
-        if self._breaker_trips(source_name, previously_active, previously_active - current_ids):
+        kept, in_part = self._not_missing(source_name, current_ids, missing, report or _WHOLE)
+        newly_missing = previously_active - current_ids - (kept if current_ids else set())
+        if self._breaker_trips(source_name, previously_active, newly_missing):
             # Preserve the existing stale markers untouched: this run proved nothing.
             return [], [], dict(raw_source_stale)
 
         deletes, retained_stale, new_source_stale = self._age_missing_items(
-            source_name, current_ids, source_stale, now, missing
+            source_name, current_ids, source_stale, now, missing, kept, in_part
         )
         if updates or deletes or new_source_stale != raw_source_stale:
             stream = itertools.chain(
@@ -353,6 +371,35 @@ class LifecycleOrchestrator:
             self._withheld[source_name] = sorted(newly_missing)
         return True
 
+    def _not_missing(
+        self,
+        source_name: str,
+        current_ids: Set[str],
+        missing: Optional[List[Dict[str, Any]]],
+        report: ReadReport,
+    ) -> Tuple[Set[str], Set[str]]:
+        """The IDs of the stored items this fetch lacks and may lack though the
+        source still holds them, and apart those whose type some of the source's
+        roots listed whole. ``missing`` as for ``_age_missing_items``."""
+        kept: Set[str] = set()
+        in_part: Set[str] = set()
+        if not report.may_lack(None):
+            return kept, in_part
+        stored: Iterable[Dict[str, Any]] = (
+            self.store.stream_catalog(source_name) if missing is None else missing
+        )
+        for item in stored:
+            stored_id = catalog_item_id(item)
+            if not stored_id or stored_id in current_ids:
+                continue
+            # The marker of an item too long for a line does not say its type.
+            kind = None if OVERSIZE_FIELD in item else catalog_item_kind(item)
+            if report.may_lack_everywhere(kind):
+                kept.add(stored_id)
+            elif report.may_lack(kind):
+                in_part.add(stored_id)
+        return kept, in_part
+
     def _age_missing_items(
         self,
         source_name: str,
@@ -360,10 +407,14 @@ class LifecycleOrchestrator:
         source_stale: Dict[str, Any],
         now: datetime,
         missing: Optional[List[Dict[str, Any]]] = None,
+        kept: Collection[str] = (),
+        in_part: Collection[str] = (),
     ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Dict[str, str]]:
         """(deletes, retained stale items, stale markers) for the stored items this
         fetch lacks: a newly missing item is marked, and one stale for
-        GC_STALE_DAYS_LIMIT days or more is deleted. ``missing`` are those items
+        GC_STALE_DAYS_LIMIT days or more is deleted. One of ``kept`` is not missing
+        (``_not_missing``): it stays without a mark. One of ``in_part`` is marked
+        with ``now`` whatever its mark said. ``missing`` are those items
         when the diff's read of the catalogue kept them; otherwise it is read here."""
         deletes: List[Dict[str, Any]] = []
         retained_stale: List[Dict[str, Any]] = []
@@ -375,9 +426,16 @@ class LifecycleOrchestrator:
             stored_id = catalog_item_id(item)
             if not stored_id or stored_id in current_ids:
                 continue
+            if stored_id in kept:
+                retained_stale.append(item)
+                continue
             stale_since = self._parse_stale_since(
                 source_stale.get(stored_id), source_name, stored_id
             )
+            if stored_id in in_part and stale_since is not None:
+                markers[stored_id] = now.isoformat()
+                retained_stale.append(item)
+                continue
             if stale_since is None:
                 self._log.info(
                     "[%s] Marking item as stale: %s", source_name, sanitize_for_log(stored_id, 128)

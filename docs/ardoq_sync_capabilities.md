@@ -913,6 +913,12 @@ out to every environment, and `CrossWorkspaceLinkReconciler`
     unmarked.
   - If more than 20% of the source's own unmarked components go missing in one
     run, nothing is deleted and `aligner.deletion_breaker.tripped` is audited.
+  - A component of a type ServiceNow held rows back of is neither marked nor
+    deleted (ADR 0085). ServiceNow leaves out the rows the account may not read
+    and still counts them. A table with fewer rows than counted keeps every
+    component of the types it gives; a short table of a configuration item class
+    keeps every type but those known to have been read whole, since the class of
+    the missing row is not stated. It has no flag and no age limit.
   - Other sources' components in a shared workspace, and components people
     added, are never deleted.
   - Threat-intelligence components (`ThreatIntel`) the tree no longer carries
@@ -1315,10 +1321,15 @@ source that takes the full-fetch path.
 3. **Breaker.** If more than 20% of the items that were active last time are now
    missing (an empty fetch counts as 100%), the source's changes for this run are
    discarded, its stale markers are kept, and
-   `lifecycle.deletion_breaker.tripped` is audited.
+   `lifecycle.deletion_breaker.tripped` is audited. An item of a type the read
+   may lack records of is not counted as missing. One of a type that could not be
+   read under some of the source's roots alone is counted, once (ADR 0085).
 4. **Stale and delete.** A newly missing item is marked stale. It is
-   hard-deleted once it has been stale for 7 days. Stale items stay in the stored
-   catalog until they return or are deleted.
+   hard-deleted once it has been stale for 7 days, unless the read may lack
+   records of its type: a kind the source could not list, or one of a ServiceNow
+   table that held rows back (ADR 0085). Its 7 days then start at the first read
+   that lacks it and gave its type whole. Stale items stay in the stored catalog
+   until they return or are deleted.
 5. **Save.** A catalog that changed is staged, and written after the sync state
    has been saved (section 4, step 7).
 

@@ -99,6 +99,7 @@ class TestReconcilingTheLinks(unittest.TestCase):
     def test_the_cmdb_s_links_are_planned_over_the_trees_without_the_designs(self) -> None:
         mgr = bare_manager([], FakeFlags())
         mgr.state.pushed_trees = {"AWS": [], "Lucidchart": []}
+        mgr.state.kept_nodes = {"ServiceNow": []}
         design = MagicMock()
         design.without_designs.return_value = {"AWS": []}
         run = TreeRun(mgr.state, mgr.trees.run.gaps, design, MagicMock())
@@ -106,7 +107,9 @@ class TestReconcilingTheLinks(unittest.TestCase):
             links.return_value.reconcile.return_value = 4
             self.assertEqual(LINK_STEPS_BY_NAME["servicenow"].reconcile(run), 4)
         design.without_designs.assert_called_once_with(mgr.state.pushed_trees)
-        links.return_value.reconcile.assert_called_once_with({"AWS": []}, mgr.state.runtime_index)
+        links.return_value.reconcile.assert_called_once_with(
+            {"AWS": []}, mgr.state.runtime_index, mgr.state.kept_nodes
+        )
 
     def test_the_reconciler_leaves_out_every_source_that_failed_this_run(self) -> None:
         names = ["Read", "Tree", "Push", "Withheld", "Tripped", "Whole"]

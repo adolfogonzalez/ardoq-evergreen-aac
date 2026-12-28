@@ -224,6 +224,9 @@ class SyncRunState:
         self.treeless_sources: Set[str] = set()
         # Each tree source's threat-intelligence exposures, as exposures_clean rows.
         self.canonical_exposures: Dict[str, List[Dict[str, Optional[str]]]] = {}
+        # By source, the nodes last read of the kinds it could not list whole this
+        # run, for what is worked out from its records (``unread_kinds.kept_nodes``).
+        self.kept_nodes: Dict[str, List[ResourceNode]] = {}
         # The policy and drift findings read back from their signed evidence, as
         # records staged after the architecture source's own (ADR 0079).
         self.canonical_findings: Dict[str, List[Any]] = {}

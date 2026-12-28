@@ -181,6 +181,14 @@ class TestSerialNumberLinks(unittest.TestCase):
         (plan,) = discovery_link_plans([item], self.index, workspace_of).values()
         self.assertEqual(len(plan.links), 1)
 
+    def test_a_kept_item_with_the_serial_of_a_host_holds_the_links_to_ansible(self) -> None:
+        for serial, held in (("cz1234abcd", 1), ("ZZ99999999", 0), (None, 0)):
+            with self.subTest(serial=serial):
+                (plan,) = discovery_link_plans(
+                    [], self.index, workspace_of, [self.item("1", serial)]
+                ).values()
+                self.assertEqual((plan.links, len(plan.kept_records)), ([], held))
+
     def test_a_placeholder_or_unknown_serial_links_nothing_and_is_not_unresolved(self) -> None:
         items = [
             self.item("1", "to be filled by o.e.m."),
@@ -442,6 +450,38 @@ class TestServiceNowLinks(ConfigSandbox):
         self.assertTrue(all(link_set.target_template is None for link_set in cloud))
         self.assertEqual(cloud[0].target_owners, ["AWS"])
         self.assertEqual(len(cloud[0].links), 1)
+
+    def held_by(self, kept: Mapping[str, Sequence[ResourceNode]]) -> Dict[Tuple[str, int], int]:
+        """By workspace and type of link, for how many kept records its links are
+        held, where there is one."""
+        links = self.links(ALL_ON)
+        self.assertEqual(links.reconcile(self.pushed, self.index, kept), 0)
+        return {
+            (target, link_set.reference_type): link_set.kept_records
+            for _, target, link_set in self.calls(links)
+            if link_set.kept_records
+        }
+
+    def test_an_item_the_run_keeps_states_no_link_and_holds_those_of_its_workspace(self) -> None:
+        """ServiceNow held it back, so it is not in the tree, and the name it was last
+        read under may be another component's by now (ADR 0085)."""
+        held = self.pushed["ServiceNow"].pop(0)
+        links = self.links(ALL_ON)
+        links.reconcile(self.pushed, self.index, {"ServiceNow": [held]})
+        found = {(t, s.reference_type): s for _, t, s in self.calls(links)}
+        self.assertEqual(found["ws-cloud", 11].links, [])
+        self.assertEqual(self.held_by({}), {})
+        self.assertEqual(self.held_by({"ServiceNow": [held]}), {("ws-cloud", 11): 1})
+        # A resource of a provider that was not pushed holds nothing.
+        self.assertEqual(self.held_by({"ServiceNow": [ci("9", "oci|ocid1.instance")]}), {})
+
+    def test_a_kept_record_with_a_dog_tag_holds_the_links_to_it(self) -> None:
+        for source, workspace in (("ServiceNow", "ws-snow"), ("AWS", "ws-cloud")):
+            with self.subTest(source=source):
+                kept = {source: [tagged("k", source, "APM00001"), tagged("n", source)]}
+                self.assertEqual(self.held_by(kept), {(workspace, 12): 1})
+        # An application's own key is not a dog-tag.
+        self.assertEqual(self.held_by({"ServiceNow": [app("a2", "APM00002")]}), {})
 
     def test_the_product_links_reach_only_trmp_tags(self) -> None:
         links = self.links(ALL_ON)

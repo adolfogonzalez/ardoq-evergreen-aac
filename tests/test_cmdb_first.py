@@ -40,6 +40,7 @@ from ardoq_sync.cmdb_first.elements import (
 )
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import servicenow_records as records
+from ardoq_sync.connectors.contract import UntoldTypes
 from ardoq_sync.default_registries import (
     DEFAULT_ATTRIBUTE_REGISTRY,
     UNSETTLED_POSTURE_FIELDS,
@@ -820,6 +821,20 @@ class TestRunOrder(ConfigSandbox):
         self.assertEqual(mgr.state.failed_sources, set())
         for node in (ci, cloud):
             self.assertNotIn(UNSETTLED_POSTURE_FIELDS, node.extra_fields)
+
+    def test_a_resource_no_item_names_is_not_judged_while_items_are_held_back(self) -> None:
+        """One of those ServiceNow held back may be its item (ADR 0085)."""
+        other = make_node(
+            "aws-other", "other", depth=2, source="AWS", extra_fields={"identifier": "i-0other"}
+        )
+        named = instance()
+        mgr = self._manager(ON, [named, other], [bound()])
+        snow = mgr.state.connectors[1]
+        snow._state(untold_types=UntoldTypes(frozenset(), "why"))
+        mgr.trees.push_model_trees()
+        self.assertTrue(self._unsettled(other))
+        self.assertEqual(named.extra_fields["cmdb_status"], IN_CMDB)
+        self.assertNotIn(UNSETTLED_POSTURE_FIELDS, named.extra_fields)
 
     def test_the_bronze_copy_holds_the_stamps_and_every_field_as_it_was_read(self) -> None:
         ci = bound(environment="Production", dog_tag_apm="APM10001")

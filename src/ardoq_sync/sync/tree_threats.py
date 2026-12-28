@@ -80,7 +80,7 @@ class TreeThreats:
         if missing:
             self._state.log.warning(
                 "[%s] ServiceNow's installed software and open vulnerabilities were not "
-                "read this run; the tree's threat intelligence is partial and the "
+                "read, or not all, this run; the tree's threat intelligence is partial and the "
                 "exposures the canonical model holds for it are kept.",
                 source,
             )
@@ -90,10 +90,17 @@ class TreeThreats:
         """Whether this tree would have taken ServiceNow's technologies and CVE IDs
         and no ServiceNow tree of this run gave any: the source failed, was held
         back by a breaker or was left out of the run, while Software Asset
-        Management or Vulnerability Response is read (ADR 0032). The exposures of
-        such a tree are fewer than the estate's, so they replace nothing."""
+        Management or Vulnerability Response is read (ADR 0032). So too when
+        ServiceNow held back rows of either (ADR 0085), for its own tree as for
+        one that takes them. The exposures of such a tree are fewer than the
+        estate's, so they replace nothing."""
         flags = self._state.flags
         sources = self._state.connectors + self._state.excluded
+        if source == SERVICENOW_SOURCE or takes_software_inputs(source, links):
+            for connector in self._state.connectors:
+                if connector.source_name == SERVICENOW_SOURCE:
+                    if connector.read_report().software_held_back:
+                        return True
         return (
             not self._state.runtime_index.has_inventory
             # With no instance to read there is no connector, and nothing to miss.
@@ -118,13 +125,23 @@ class TreeThreats:
         Only then does a threat-intel component missing from the tree mean it is
         no longer needed. With ``inputs_missing`` the tree lacks what ServiceNow
         holds for its resources, and the enrichment is partial as it is when a
-        provider is left out.
+        provider is left out. So it is for a source the run holds back.
+
+        What the run keeps of kinds the source could not list whole is looked up
+        with the tree: a component that stays keeps its threat intelligence.
         """
         if self._state.intel_enricher is None:
             return nodes, False
-        partial = self._state.intel_limited or inputs_missing
+        held_back = source_name in self._state.withheld_this_run
+        partial = self._state.intel_limited or inputs_missing or held_back
+        kept = self._state.kept_nodes.get(source_name, [])
         try:
-            intel_nodes, report = self._state.intel_enricher.enrich(nodes)
+            intel_nodes, report = self._state.intel_enricher.enrich([*nodes, *kept])
+            # A kept component is not in the tree, so nothing can be tied to it
+            # there; what Ardoq holds between the two is left as it is.
+            absent = {node.id for node in kept}
+            for node in intel_nodes:
+                node.relationships = [r for r in node.relationships if r[0] not in absent]
             # Exposures from only some providers, or from a provider that failed part
             # of the way, would replace the complete ones the canonical model holds.
             if self._state.canonical is not None and not partial and not report.errors:

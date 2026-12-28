@@ -16,6 +16,7 @@ from ardoq_sync.config import Config
 from ardoq_sync.connectors.servicenow import ServiceNowConnector
 from ardoq_sync.intel.enricher import ThreatIntelEnricher
 from ardoq_sync.intel.gti import GTIClient
+from ardoq_sync.sync.cmdb_steps import SoftwareInventory
 from ardoq_sync.sync.link_steps import LINK_STEPS_BY_NAME, reconcile_links
 from ardoq_sync.sync.manager import SyncManager
 from ardoq_sync.utils.exceptions import ConfigurationError
@@ -614,6 +615,58 @@ class TestSoftwareInputsMissing(ConfigSandbox):
         staged, written = self._run(self.FLAGS, [self.cloud, servicenow], left_out=False)
         self.assertEqual(staged, ["AWS", "ServiceNow"])
         self.assertEqual(written["AWS"], "threat_intel")
+
+    def test_rows_of_installed_software_held_back_make_it_partial(self):
+        """For ServiceNow's own tree and for one that takes them (ADR 0085)."""
+        snow = TreeStub(
+            [make_node("sn-1", "web01", source="ServiceNow")], "ServiceNow", workspace="ws-snow"
+        )
+        for held in (True, False):
+            snow._state(software_held_back=held)
+            exposures, written = self._run(
+                self.FLAGS, [snow, self.cloud, self.github], left_out=False
+            )
+            with self.subTest(held=held):
+                kind = "threat_intel_partial" if held else "threat_intel"
+                self.assertEqual(
+                    written, {"ServiceNow": kind, "AWS": kind, "GitHub": "threat_intel"}
+                )
+                self.assertEqual(exposures, ["GitHub"] if held else ["AWS", "GitHub", "ServiceNow"])
+
+    def test_a_source_the_run_holds_back_is_enriched_in_part(self):
+        """What a breaker held back may lack components, and so their exposures."""
+        for withheld in (True, False):
+            mgr = bare_manager([self.github], FakeFlags(**self.FLAGS))
+            report = MagicMock(is_empty=False, errors=[])
+            mgr.state.intel_enricher = MagicMock()
+            mgr.state.intel_enricher.enrich.return_value = ([], report)
+            mgr.state.canonical = MagicMock()
+            if withheld:
+                mgr.state.withheld_this_run.add("GitHub")
+            with (
+                self.subTest(withheld=withheld),
+                patch.object(mgr.state, "exposure_rows", return_value=[]),
+                patch.object(mgr.state, "store"),
+            ):
+                _, complete = mgr.trees.threats.apply("GitHub", self.github.fetch_resource_tree())
+                self.assertIs(complete, not withheld)
+                self.assertEqual(
+                    list(mgr.state.canonical_exposures), [] if withheld else ["GitHub"]
+                )
+
+    def test_software_on_an_item_the_run_keeps_is_still_in_the_inventory(self):
+        """ServiceNow held the item back, and the resource it names still runs it."""
+        mgr = bare_manager([self.cloud], FakeFlags())
+        kept = make_node("sn-1", "web01", source="ServiceNow")
+        kept.technologies = [{"name": "nginx"}]
+        kept.extra_fields["runtime_bindings"] = ["aws|i-1"]
+        mgr.state.kept_nodes = {"ServiceNow": [kept]}
+        SoftwareInventory().stamp(
+            MagicMock(state=mgr.state), TreeStub([], "ServiceNow", workspace="ws-snow"), []
+        )
+        found = mgr.state.runtime_index.software_inputs("aws", ["i-1"])
+        assert found is not None
+        self.assertEqual(found.technologies, ({"name": "nginx"},))
 
     def test_an_estate_with_no_servicenow_source_misses_nothing(self):
         # The flags are on and the connector has no instance to read: no run

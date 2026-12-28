@@ -915,6 +915,26 @@ class TestAzureConnector(ConfigSandbox):
         self._tree(listed[:2])
         self.assertEqual(self.connector.read_report().unread_resource_types, frozenset())
 
+    def test_what_was_not_named_is_said_before_the_tree_is_built(self):
+        """The stored catalogue is compared with the records first (ADR 0085)."""
+        named = {"id": "/r/1", "name": "vm1", "type": "microsoft.compute/virtualmachines"}
+        for listed, lacked in (
+            ([named, {"name": "disk", "type": "Microsoft.Compute/Disks"}], ["disks"]),
+            ([named, {"name": "x"}], ["disks", "virtualmachines"]),
+            ([named], []),
+        ):
+            with self.subTest(listed=listed):
+                self.connector._state_unnamed(listed)
+                report = self.connector.read_report()
+                self.assertEqual(
+                    [
+                        kind
+                        for kind in ("disks", "virtualmachines")
+                        if report.may_lack(f"microsoft.compute/{kind}")
+                    ],
+                    lacked,
+                )
+
     def test_a_resource_listed_with_neither_an_id_nor_a_type_is_counted_apart(self):
         listed = [
             {"id": "/r/1", "name": "vm1", "type": "microsoft.compute/virtualmachines"},
@@ -1249,6 +1269,15 @@ class TestAzureResourceGraphPaging(ConfigSandbox):
         self.assertEqual(requests[0].options.top, 1000)
         self.assertEqual(requests[0].options.result_format, "objectArray")
         self.assertEqual(requests[0].subscriptions, ["sub"])
+
+    def test_the_read_itself_says_what_it_did_not_name(self):
+        """Not the tree alone: the stored catalogue is compared before it is built."""
+        named = {"id": "/r/1", "name": "vm1", "type": "microsoft.compute/virtualmachines"}
+        self._pages(([named, {"name": "disk", "type": "Microsoft.Compute/Disks"}], None))
+        connector = AzureConnector(self.client, "sub")
+        connector.fetch_data()
+        self.assertTrue(connector.read_report().may_lack("microsoft.compute/disks"))
+        self.assertFalse(connector.read_report().may_lack("microsoft.compute/virtualmachines"))
 
     def test_without_a_subscription_the_scope_is_left_to_the_identity(self):
         self._pages(([], None))

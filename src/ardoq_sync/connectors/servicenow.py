@@ -22,7 +22,20 @@ import logging
 import re
 import time
 from datetime import date, datetime, timezone
-from typing import Any, Collection, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import (
+    AbstractSet,
+    Any,
+    Collection,
+    Dict,
+    FrozenSet,
+    Iterator,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+)
 from urllib.parse import quote, urlsplit
 
 import requests
@@ -105,6 +118,7 @@ from ardoq_sync.connectors.servicenow_records import (
 )
 from ardoq_sync.connectors.servicenow_sam import ai_identities, read_software_assets
 from ardoq_sync.connectors.servicenow_vr import read_vulnerability_response
+from ardoq_sync.connectors.servicenow_withheld import held_back_types, software_tables
 from ardoq_sync.csdm import (
     ARCHITECTURE_DECISION_TYPE,
     BUSINESS_APPLICATION_TYPE,
@@ -211,7 +225,9 @@ class ServiceNowConnector(PlacementReads):
         self._client_credentials = client_credentials
         # Monotonic time after which the bearer token is renewed before a request.
         self._token_renew_at: Optional[float] = None
-        # The tables whose last whole read was given fewer rows than there are.
+        # The tables this run read to their end, and those of them that held rows
+        # back in any read of it.
+        self._read: Set[str] = set()
         self._withheld: Set[str] = set()
         # Kept from the run's one read, for the tree and the canonical model.
         self.last_relationships: List[Tuple[str, str, str]] = []
@@ -392,9 +408,10 @@ class ServiceNowConnector(PlacementReads):
         return list(self._pages(table, fields, query, self.MAX_PAGES, False))
 
     def is_withheld(self, table: str) -> bool:
-        """Whether the last ``read_table`` of ``table`` was given fewer rows than
-        ServiceNow counted for it. The count takes in the rows an access rule then
-        leaves out of the answer, one by one and without a word."""
+        """Whether a read of ``table`` in this run was given a page with fewer rows
+        than ServiceNow counts for it, or a short one without a count. The count
+        takes in the rows an access rule then leaves out of the answer, one by one
+        and without a word."""
         return table in self._withheld
 
     def stream_table(
@@ -402,69 +419,52 @@ class ServiceNowConnector(PlacementReads):
     ) -> Iterator[Dict[str, Any]]:
         """The rows of ``table`` as ``read_table`` reads them, a page at a time: the
         caller holds one page, so the table may be far longer. ServiceNow is asked
-        not to count the table's rows for each page, so that a page of which every
-        row was held back is taken for the end. A table that cannot be read whole
-        raises APIError part way, and the caller's run fails with it."""
+        to count the table's rows for the first page, and after it only for a page
+        that is not full: whether that one ends the table or lacks rows that were
+        held back, its count alone says. A table that cannot be read whole raises
+        APIError part way, and the caller's run fails with it."""
         return self._pages(table, fields, query, self.LARGE_TABLE_MAX_PAGES, True)
 
     def _pages(
-        self, table: str, fields: Sequence[str], query: str, max_pages: int, no_count: bool
+        self, table: str, fields: Sequence[str], query: str, max_pages: int, count_once: bool
     ) -> Iterator[Dict[str, Any]]:
-        url = f"{self.base_url}{TABLE_PATH}{quote(table, safe='')}"
         # The keyset needs every row's sys_id.
         requested = list(fields) if "sys_id" in fields else ["sys_id", *fields]
         count = 0
-        counted: Optional[int] = None
+        first: Optional[int] = None
         last: Optional[str] = None
         offset = 0
-        for _ in range(max_pages):
+        left_out = 0
+        uncounted = False
+        for number in range(max_pages):
             clauses = [c for c in (query, f"sys_id>{last}" if last else "") if c]
-            params = {
-                "sysparm_limit": str(self.PAGE_SIZE),
-                "sysparm_offset": str(offset),
-                "sysparm_display_value": "all",
-                "sysparm_exclude_reference_link": "true",
-                "sysparm_query": "^".join([*clauses, "ORDERBYsys_id"]),
-                "sysparm_fields": ",".join(requested),
-            }
-            if no_count:
-                params["sysparm_no_count"] = "true"
-            try:
-                response = self._get(url, params)
-                if response.status_code != 200:
-                    missing = names_missing_table(response.status_code, response.text)
-                    raise (MissingTableError if missing else APIError)(
-                        f"ServiceNow Fetch Failed: {sanitize_for_log(table, 80)} answered "
-                        f"status {response.status_code}."
-                    )
-                data: object = response.json()
-                matching: Optional[int] = None
-                if not no_count:
-                    matching = ascii_int(response.headers.get(TOTAL_COUNT_HEADER, ""), 12)
-                if last is None and not offset:
-                    counted = matching
-            except requests.RequestException as e:
-                self._log.error(
-                    "ServiceNow %s read failed: %s",
-                    sanitize_for_log(table, 80),
-                    sanitize_for_log(e),
-                )
-                raise APIError(f"ServiceNow Fetch Failed: {sanitize_for_log(e)}") from e
-            except ValueError as e:
-                raise APIError(
-                    f"ServiceNow returned a malformed {sanitize_for_log(table, 80)} page."
-                ) from e
-            result = data.get("result") if is_json_object(data) else None
-            if not is_json_array(result) or not all(is_json_object(row) for row in result):
-                raise APIError(
-                    f"ServiceNow returned a malformed {sanitize_for_log(table, 80)} page."
-                )
+            ask = not count_once or number == 0 or offset > 0
+            result, matching = self._page(table, clauses, requested, offset, counted=ask)
+            if number == 0:
+                first = matching
+            short = len(result) < self.PAGE_SIZE
+            if not ask and first is not None and short and not (left_out and result):
+                # Of a table known to lack rows, only the end is still asked for.
+                ask = True
+                result, matching = self._page(table, clauses, requested, offset, counted=True)
+            if len(result) < self.PAGE_SIZE:
+                # The limit is applied before the access rules, so a page lacks
+                # rows for no other reason than that the table ends or that
+                # rows were held back. A row added before the place the read
+                # has come to is in no page and in no count.
+                if matching is None:
+                    uncounted = uncounted or ask or first is None
+                else:
+                    # With those of the empty pages before it. Not added up over
+                    # the pages: a row held back at the end of one is counted in
+                    # the next again.
+                    left_out = max(left_out, min(offset + self.PAGE_SIZE, matching) - len(result))
+            ended = matching is not None and offset + self.PAGE_SIZE >= matching
             if not result:
-                # The limit is applied before the access rules, so a page of
-                # rows held back is empty with others still to come.
-                offset += self.PAGE_SIZE
-                if matching is None or offset >= matching:
+                # A page of rows held back is empty with others still to come.
+                if matching is None or ended:
                     break
+                offset += self.PAGE_SIZE
                 continue
             offset = 0
             sys_ids = [value_of(row, "sys_id") for row in result]
@@ -480,27 +480,94 @@ class ServiceNowConnector(PlacementReads):
                     f"ServiceNow returned a non-advancing {sanitize_for_log(table, 80)} page."
                 )
             last = newest
+            if count_once and ended:
+                break
         else:
             raise APIError(
                 f"ServiceNow Fetch Failed: more than {max_pages} pages of "
                 f"{sanitize_for_log(table, 80)}."
             )
         self._log.info("Read %d rows of ServiceNow %s.", count, sanitize_for_log(table, 80))
-        self._withheld.discard(table)
-        if counted is not None and count < counted:
-            self._withheld.add(table)
-            self._log.warning(
-                "ServiceNow counts %d rows of %s and gave %d: the account may not read the rest.",
-                counted,
-                sanitize_for_log(table, 80),
-                count,
+        self._read.add(table)
+        if left_out or uncounted:
+            self._note_short(table, count, None if uncounted else first, left_out)
+
+    def _page(
+        self,
+        table: str,
+        clauses: Sequence[str],
+        fields: Sequence[str],
+        offset: int,
+        counted: bool,
+    ) -> Tuple[List[Dict[str, Any]], Optional[int]]:
+        """One page of ``table``, and how many rows ServiceNow counts for its
+        query from the start; None when it was not asked to count them, or its
+        answer gives no number."""
+        params = {
+            "sysparm_limit": str(self.PAGE_SIZE),
+            "sysparm_offset": str(offset),
+            "sysparm_display_value": "all",
+            "sysparm_exclude_reference_link": "true",
+            "sysparm_query": "^".join([*clauses, "ORDERBYsys_id"]),
+            "sysparm_fields": ",".join(fields),
+        }
+        if not counted:
+            params["sysparm_no_count"] = "true"
+        try:
+            response = self._get(f"{self.base_url}{TABLE_PATH}{quote(table, safe='')}", params)
+            if response.status_code != 200:
+                missing = names_missing_table(response.status_code, response.text)
+                raise (MissingTableError if missing else APIError)(
+                    f"ServiceNow Fetch Failed: {sanitize_for_log(table, 80)} answered "
+                    f"status {response.status_code}."
+                )
+            data: object = response.json()
+        except requests.RequestException as e:
+            self._log.error(
+                "ServiceNow %s read failed: %s", sanitize_for_log(table, 80), sanitize_for_log(e)
             )
+            raise APIError(f"ServiceNow Fetch Failed: {sanitize_for_log(e)}") from e
+        except ValueError as e:
+            raise APIError(
+                f"ServiceNow returned a malformed {sanitize_for_log(table, 80)} page."
+            ) from e
+        result = data.get("result") if is_json_object(data) else None
+        if not is_json_array(result) or not all(is_json_object(row) for row in result):
+            raise APIError(f"ServiceNow returned a malformed {sanitize_for_log(table, 80)} page.")
+        header = response.headers.get(TOTAL_COUNT_HEADER, "") if counted else ""
+        return result, ascii_int(header, 12)
+
+    def _note_short(self, table: str, given: int, counted: Optional[int], left_out: int) -> None:
+        """Holds ``table`` for short: a page of it lacked rows ServiceNow counts, or
+        was not full and came without a count (``counted`` is None). A gateway that
+        drops the count would otherwise have rows held back taken for deleted ones.
+        ``left_out`` is the most rows one stretch of the table lacked, so the least
+        that are missing: the other two figures alone would also differ by the rows
+        added or deleted while the table was read."""
+        self._withheld.add(table)
+        if counted is None:
+            self._log.warning(
+                "ServiceNow gave no count of the rows of %s, so whether it gave them all "
+                "is not known (header %s).",
+                sanitize_for_log(table, 80),
+                TOTAL_COUNT_HEADER,
+            )
+            return
+        self._log.warning(
+            "ServiceNow counted %d rows of %s as the read began and gave %d; at least %d were "
+            "left out: the account may not read them.",
+            counted,
+            sanitize_for_log(table, 80),
+            given,
+            left_out,
+        )
 
     def fetch_data(self) -> List[Dict[str, Any]]:
         """The run's one read: every table, as one record per application, product,
         service or CI, each with its node fields. Relationships and cost rows are
         kept on the connector, not returned: they are not catalogue items."""
         self._authenticate()
+        self._read, self._withheld = set(), set()
         # Each read says its own former names; one that fails says none.
         self._state(former_names={})
         keys = ",".join(sorted(DOG_TAG_SOURCE_KEYS))
@@ -579,19 +646,22 @@ class ServiceNowConnector(PlacementReads):
             records.extend(business.records)
             self.last_relationships.extend(business.links)
         derived = self._read_products(records, inventory)
+        unread: Set[str] = set()
         if self._is_on(FF_FEATURE_SERVICENOW_ARCHITECTURE_DECISIONS):
             # Off, no request and no record differs (ADR 0084). After everything
             # a decision can be about.
             decisions = read_architecture_decisions(
                 self.read_table, self.is_withheld, self.tables.decisions, self.base_url, records
             )
-            self._keep_decisions(decisions, records)
+            unread |= self._keep_decisions(decisions, records)
         if names:
             # The products Software Asset Management added have names too, and
             # with it on so do the titles discovery found (ADR 0059).
             name_products(records)
             if self._is_on(FF_FEATURE_SERVICENOW_SAM):
-                records.extend(read_discovered_software(self.stream_table))
+                discovered = read_discovered_software(self.stream_table)
+                records.extend(discovered.records)
+                unread |= discovered.unread
         self.finops_read = bool(self.tables.tbm_costs) or derived is not None
         self.last_finops_records = [
             *(
@@ -605,8 +675,22 @@ class ServiceNowConnector(PlacementReads):
         # renames such a component in place (``sync/cut_name_rename.py``).
         former = take_former_names(records)
         self._state(former_names={record_node_id(key): name for key, name in former.items()})
+        self._state_unread(unread)
         self._log.info("Fetched %d ServiceNow records.", len(records))
         return records
+
+    def _state_unread(self, unread: AbstractSet[str]) -> None:
+        """States the types this read may lack records of, though ServiceNow still
+        holds them: ``unread``, and those of the tables it held rows back from
+        (ADR 0085)."""
+        held = held_back_types(self.tables, self._read, self._withheld, (INSTANCE_TYPE, GROUP_TYPE))
+        self._state(
+            unread_resource_types=held.unread | unread,
+            unread_causes=held.causes,
+            untold_types=held.untold,
+            held_back=bool(self._withheld),
+            software_held_back=bool(self._withheld & software_tables(self.tables, self._read)),
+        )
 
     def _decision_type(self) -> ReferenceType:
         """The type of the reference from a decision to what it governs."""
@@ -615,13 +699,14 @@ class ServiceNowConnector(PlacementReads):
 
     def _keep_decisions(
         self, decisions: ArchitectureDecisions, records: List[Dict[str, Any]]
-    ) -> None:
+    ) -> FrozenSet[str]:
         """Adds the decisions to the run's ``records`` and says on each
         application whether they were read, so that an application with none is
         told from one nobody asked about. Those the account was given are
         kept where it was not given them all. Decisions that were not read, or
-        not all, keep their components, and a reference to what one governs is
-        the source's own only after a read of them all."""
+        not all, keep their components, so their type is returned as unread, and
+        a reference to what one governs is the source's own only after a read
+        of them all."""
         read = decisions.reason is None
         said = {READ_FIELD: READ if read else NOT_READ, READ_REASON_FIELD: decisions.reason}
         for record in records:
@@ -631,10 +716,8 @@ class ServiceNowConnector(PlacementReads):
                 )
         records.extend(decisions.records)
         self.last_relationships.extend(decisions.links)
-        self._state(
-            unread_resource_types=frozenset(() if read else {ARCHITECTURE_DECISION_TYPE}),
-            owned_reference_types=(self._decision_type(),) if read else (),
-        )
+        self._state(owned_reference_types=(self._decision_type(),) if read else ())
+        return frozenset(() if read else {ARCHITECTURE_DECISION_TYPE})
 
     @staticmethod
     def _tags(row: Mapping[str, Any], tags: Mapping[str, List[str]]) -> List[str]:

@@ -83,7 +83,10 @@ class LinkSet:
     kept whatever the links say, as the component is. The type is matched in
     any case for an owner ``case_folded_owners`` names, as it is otherwise.
     ``unread``, when given, keeps each reference to a component of a kind its
-    source could not list this run, and has it say so (``keep_unread``)."""
+    source could not list this run, and has it say so (``keep_unread``).
+    ``kept_records`` is how many records the run keeps though their source did
+    not give them, whose links cannot be told: while there is one, no reference
+    is stale, and none is unresolved for it."""
 
     links: List[CrossWorkspaceLink]
     reference_type: int
@@ -96,6 +99,7 @@ class LinkSet:
     )
     case_folded_owners: Collection[str] = ()
     unread: Optional[UnreadKinds] = None
+    kept_records: int = 0
 
 
 # A target workspace and the link sets that reach it.

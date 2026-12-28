@@ -583,9 +583,15 @@ class AWSConnector(CloudEstateReads, CapabilityReads, FindingsReader):
         # region says nothing of what another region listed whole. Every
         # region read is named, one listed whole with no type, so the run
         # keeps the record of the Bronze copy that a later gap is judged by.
+        # What is not of a region and was refused was listed for none.
+        nowhere = cloud_network_aws.ACCOUNT_WIDE_TYPES.intersection(
+            self._network_gaps[primary].types
+        )
         self._state(
             unread_resource_types_by_root={
-                f"aws-{region}": frozenset(type_name.replace("::", "-") for type_name in gaps.types)
+                f"aws-{region}": frozenset(
+                    type_name.replace("::", "-") for type_name in nowhere.union(gaps.types)
+                )
                 for region, gaps in self._network_gaps.items()
             },
         )

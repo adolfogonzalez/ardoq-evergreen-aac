@@ -44,6 +44,8 @@ class CmdbNotes:
     discovered: Optional[Discovered] = None
     cmdb: Optional[CmdbRecords] = None
     compared: Set[str] = field(default_factory=lambda: set())
+    # Of the tree whose turn it is, the resources nothing can be said of.
+    unsettled: List[ResourceNode] = field(default_factory=lambda: [])
 
 
 class CmdbCoverage(TreeStep):
@@ -131,12 +133,21 @@ class CmdbCoverage(TreeStep):
                     return
                 # The index is needed for the items only and is let go here; each
                 # tree is let go at its turn.
-                notes.cmdb = stamp_cmdb_items(nodes, discovered, elements)
+                whole = connector.read_report().untold_types is None
+                notes.cmdb = stamp_cmdb_items(nodes, discovered, elements, whole)
             elif notes.cmdb is None:
                 return
             else:
                 held = stamp_discovered(source, nodes, notes.cmdb, elements)
                 run.state.log.info("[%s] The CMDB holds %d of its resources.", source, held)
+                notes.unsettled, notes.cmdb.unsettled = notes.cmdb.unsettled, []
+                if notes.unsettled:
+                    run.state.log.warning(
+                        "[%s] ServiceNow held configuration items back, so whether the CMDB "
+                        "holds %d of its resources is not said.",
+                        source,
+                        len(notes.unsettled),
+                    )
         except Exception as e:
             # A comparison that stops part way says nothing of this tree, and the
             # tree is still pushed: the run loses the comparison, not the source.
@@ -155,8 +166,9 @@ class CmdbCoverage(TreeStep):
 
 class CmdbUnsettled(TreeStep):
     """With the CMDB first, a tree this run could not compare has no value for
-    the comparison's fields, not an empty one: Ardoq keeps what it holds. After
-    the Bronze copy, which holds nothing of the comparison for such a tree."""
+    the comparison's fields, not an empty one: Ardoq keeps what it holds. So has
+    a resource no item names while ServiceNow held items back. After the Bronze
+    copy, which holds nothing of the comparison for either."""
 
     name = "cmdb_unsettled"
     phase = Phase.AFTER_COPY
@@ -165,12 +177,14 @@ class CmdbUnsettled(TreeStep):
         notes = run.note(CmdbNotes)
         return (
             notes.elements is not None
-            and source not in notes.compared
+            and (source not in notes.compared or bool(notes.unsettled))
             and source in COMPARED_SOURCES
         )
 
     def stamp(self, run: TreeRun, connector: "SourceConnector", nodes: List[ResourceNode]) -> None:
-        keep_unsettled(nodes)
+        notes = run.note(CmdbNotes)
+        unsettled, notes.unsettled = notes.unsettled, []
+        keep_unsettled(unsettled if connector.source_name in notes.compared else nodes)
 
 
 class CorrectedNames(TreeStep):
@@ -241,4 +255,5 @@ class SoftwareInventory(TreeStep):
         return source == SERVICENOW_SOURCE
 
     def stamp(self, run: TreeRun, connector: "SourceConnector", nodes: List[ResourceNode]) -> None:
-        run.state.runtime_index.add_inventory(nodes)
+        kept = run.state.kept_nodes.get(connector.source_name, [])
+        run.state.runtime_index.add_inventory([*nodes, *kept])

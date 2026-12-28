@@ -140,7 +140,7 @@ class Runs(MigrateTestCase):
         workspace = self.workspace
         source.get_ardoq_workspace_id = lambda: workspace  # type: ignore[method-assign]
         manager = bare_manager([source], FakeFlags())
-        manager.state.ardoq = self.client  # type: ignore[assignment]
+        self.manager = manager
         manager.state.ardoq = self.client  # type: ignore[assignment]
         manager.state.unread_kinds = self.unread
         manager.state.orphan_marks = self.marks

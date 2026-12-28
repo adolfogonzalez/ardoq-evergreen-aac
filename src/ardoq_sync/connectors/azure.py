@@ -1,6 +1,6 @@
 import hashlib
 import logging
-from typing import Any, Collection, Dict, FrozenSet, List, Optional, Sequence, Set
+from typing import Any, Collection, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 
 from ardoq_sync.application_build.rules import SERVICE_VERSION_FIELD, kept_version
 from ardoq_sync.architecture.product_capabilities import (
@@ -98,6 +98,25 @@ MAX_RESOURCE_GRAPH_PAGES = 1000
 RESOURCE_ID_HASH_LENGTH = 12
 # Where the listings under a messaging namespace are read from (ADR 0062).
 ARM_BASE_URL = "https://management.azure.com"
+
+
+def unnamed_resources(results: Sequence[object]) -> Tuple[FrozenSet[str], int]:
+    """The types of the resources Resource Graph listed without an ID, and how
+    many it listed with no type either: each is no node, and is not gone."""
+    nameless: Set[str] = set()
+    typeless = 0
+    for resource in results:
+        if not is_json_object(resource):
+            continue
+        resource_id: object = resource.get("id")
+        if isinstance(resource_id, str) and resource_id:
+            continue
+        kind: object = resource.get("type")
+        if isinstance(kind, str) and kind.strip():
+            nameless.add(kind)
+        else:
+            typeless += 1
+    return frozenset(nameless), typeless
 
 
 def nameless_types(listed: Collection[str], nodes: Sequence[ResourceNode]) -> FrozenSet[str]:
@@ -277,8 +296,17 @@ class AzureConnector(CloudEstateReads, CapabilityReads, FindingsReader):
             with_node_pools(results)
         if self.messaging_on():
             results.extend(self._messaging_children(results))
+        self._state_unnamed(results)
         self._log.info("Fetched %d Azure resources.", len(results))
         return results
+
+    def _state_unnamed(self, results: Sequence[object]) -> None:
+        """States what this read could not name, before the tree is built: the
+        stored catalogue is compared with the records first."""
+        nameless, typeless = unnamed_resources(results)
+        self._state(
+            unread_resource_types=self._messaging_unread | nameless, untyped_resources=typeless
+        )
 
     def _messaging_children(self, results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """What each Event Hubs and Service Bus namespace of ``results`` holds, as
@@ -450,8 +478,8 @@ class AzureConnector(CloudEstateReads, CapabilityReads, FindingsReader):
                 "Azure: the subnets held out of this read's records went with the tree "
                 "built from it; read again to build another."
             )
-        self._state(untyped_resources=0)
         if not data:
+            self._state(untyped_resources=0)
             # Nothing is asked of the findings service for an empty tree.
             self.findings_read_failed = False
             return []
@@ -472,21 +500,13 @@ class AzureConnector(CloudEstateReads, CapabilityReads, FindingsReader):
         ]
         seen_regions: Dict[str, str] = {}
         skipped = 0
-        # The types of the resources listed without an ID, and how many had no
-        # type either: each is no node, and is not gone.
-        nameless: Set[str] = set()
-        typeless = 0
+        nameless, typeless = unnamed_resources(data)
 
         former: Dict[str, str] = {}
         for resource in data:
             resource_id = resource.get("id")
             if not isinstance(resource_id, str) or not resource_id:
                 skipped += 1
-                kind: object = resource.get("type")
-                if isinstance(kind, str) and kind.strip():
-                    nameless.add(kind)
-                else:
-                    typeless += 1
                 continue
             location = str(resource.get("location") or "global").lower().replace(" ", "-")
             if location not in seen_regions:

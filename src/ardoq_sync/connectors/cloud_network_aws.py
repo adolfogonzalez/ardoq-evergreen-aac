@@ -533,6 +533,8 @@ LISTINGS: Tuple[Listing, ...] = (
         name="FirewallName",
     ),
 )
+# What is not of a region, which the primary region's reader lists for all.
+ACCOUNT_WIDE_TYPES = frozenset(listing.type_name for listing in LISTINGS if listing.account_wide)
 # The services a region's reader needs a client of, and the read-only actions
 # its role needs: one for each listing, and one for each of the two detail reads.
 SERVICES: Tuple[str, ...] = tuple(dict.fromkeys(listing.service for listing in LISTINGS))

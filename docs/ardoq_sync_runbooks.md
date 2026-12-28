@@ -1179,6 +1179,29 @@ Components of other sources and components added by hand are never deleted.
   permission the connector's warning names; the next run that lists the kind
   replaces what was kept and clears the entry. Switching the source off, or
   removing the kind from those it may go without, clears it too.
+- **Rows ServiceNow holds back.** ServiceNow leaves out the rows the account
+  may not read, without an error, and still counts them. Nothing of the types
+  such a table gives is marked or deleted (ADR 0085), so an application taken
+  away from the account stays in Ardoq, and so does one that was really deleted
+  while another is hidden. The kinds are said in the places listed above, with
+  the reason `not every row of <table> is known to have been given` and at most
+  three tables; the log of the source names every short table with the
+  least number of rows that are missing. `ServiceNow gave no count of the rows of` is another cause: something
+  between the sync and ServiceNow drops the header `X-Total-Count`, every table
+  counts as short, and it has to be let through. While configuration items are
+  held back no resource is newly said to be missing from the CMDB. To end
+  it, open the table's list in ServiceNow as an administrator and as the
+  account, compare the two, and give the account the missing records, or the
+  role that reads them. Classes that extend a class often have access rules of
+  their own: on a stock instance `cmdb_read` was given 44 of 56 rows of
+  `cmdb_ci_service`. If a record is meant to stay hidden, its table's
+  components are never deleted by the sync: delete by hand in Ardoq one you know
+  to be gone. While one is kept, its links to other workspaces stay, and so does
+  every other link of the same kind to those workspaces, stale ones among them.
+  Two things are not seen: a rule that filters rows before the
+  query takes them out of the count as well, so give the account a role instead
+  of filtering its rows; and a count or a status made from a short table, such as
+  a vulnerability status, covers only the rows that were given.
 - **A read held for something of no type.** When Azure Resource Graph lists
   a resource with neither an ID nor a type, the sync cannot tell what it is,
   so for that run it takes every type the Azure source holds for unread
@@ -5037,7 +5060,7 @@ the source holds the reason in `architecture_decisions_reason`.
 | `No artifact carries the value ...` | The value is misspelt, the category was renamed, or no decision is written yet. Nothing is taken out of Ardoq meanwhile. Open one decision in ServiceNow and copy the value from it |
 | `The instance has no table ...` | Enterprise Architecture is not installed, or is a release without these tables. Turn the flag off |
 | `The table ... answered no row: it is empty, or the account may not read it` | Give the account the role. Where the table is empty in ServiceNow too, nothing can be shown |
-| `The account may not read every row of the table ...` | ServiceNow counts more rows than it gave. The decisions it gave are shown, and an application with one says `Partly answered`. Any document held back counts, a diagram among them, since nothing says what it is. The log says how many are missing. Compare the list an administrator sees with the one the account sees, and share the missing documents with the account. Until all are shared no decision and no reference is taken out of Ardoq: a decision that was deleted stays there, and one that got a new title may be there twice. A decision whose standing the missing versions leave in doubt is `Not reported` in the views and keeps in Ardoq the state and version it had. One whose approved version was given is written as read, so a newer version that is held back is no longer shown beside it |
+| `Not every row of the table ... is known to have been given` | ServiceNow counts more rows than it gave, or gave no count: the log says which. The decisions it gave are shown, and an application with one says `Partly answered`. Any document held back counts, a diagram among them, since nothing says what it is. The log says at least how many are missing. Compare the list an administrator sees with the one the account sees, and share the missing documents with the account. Until all are shared no decision and no reference is taken out of Ardoq: a decision that was deleted stays there, and one that got a new title may be there twice. A decision whose standing the missing versions leave in doubt is `Not reported` in the views and keeps in Ardoq the state and version it had. One whose approved version was given is written as read, so a newer version that is held back is no longer shown beside it |
 
 Any other refusal, a 403 among them, fails the ServiceNow source as it does for
 every table.

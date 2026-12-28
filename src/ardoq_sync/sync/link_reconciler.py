@@ -68,6 +68,9 @@ class WorkspaceLinkPlan:
     # The owners that name their types in no set case, whose kept types are
     # matched whatever their case (unread_kinds.folds_case).
     folded_owners: Set[str] = field(default_factory=set[str])
+    # The records the run keeps though their source did not give them, whose
+    # links into the workspace cannot be told (``LinkSet.kept_records``).
+    kept_records: Set[str] = field(default_factory=set[str])
 
 
 def plan_targets(

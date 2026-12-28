@@ -139,10 +139,11 @@ class TestFlag(VrCase):
             # More items than a table held whole may have pages.
             fields = self.read(tables=OPTED_IN)[record_node_id("c1")].extra_fields
         self.assertEqual(fields["vr_open_vit_count"], 4)
-        streamed = {r["table"] for r in self.api.requests if "sysparm_no_count" in r}
+        # Counted for its first page and at its end: the other two tables hold no row.
+        items = [r for r in self.api.requests if r["table"] == "sn_vul_vulnerable_item"]
+        self.assertGreater(len(items), 4)
         self.assertEqual(
-            streamed,
-            {"sn_vul_vulnerable_item", "sn_vul_app_vulnerable_item", "sn_vul_vulnerability"},
+            [r.get("sysparm_no_count") for r in items], [None, *["true"] * (len(items) - 2), None]
         )
 
     def test_an_opt_in_table_is_read_only_when_it_is_set(self) -> None:

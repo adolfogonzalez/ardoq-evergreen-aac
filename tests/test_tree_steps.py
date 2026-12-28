@@ -663,6 +663,7 @@ class TestWhatTheRunnerTellsTheAligner(unittest.TestCase):
                 "rewritten": ("rewritten",),
                 "former_names": self.FORMER,
                 "names_as_read": self.AS_READ,
+                "untold_types": None,
             },
         )
 
@@ -700,6 +701,7 @@ class TestWhatTheRunnerTellsTheAligner(unittest.TestCase):
                 "rewritten": ("rewritten",),
                 "former_names": None,
                 "names_as_read": None,
+                "untold_types": None,
             },
         )
 
@@ -721,5 +723,6 @@ class TestWhatTheRunnerTellsTheAligner(unittest.TestCase):
                 "rewritten": ("rewritten",),
                 "former_names": None,
                 "names_as_read": None,
+                "untold_types": None,
             },
         )

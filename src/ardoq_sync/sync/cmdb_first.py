@@ -303,7 +303,15 @@ def _say_differences(fields: Dict[str, object], differences: Sequence[str]) -> N
 
 class CmdbRecords(_Index[CmdbItem]):
     """The configuration items of this run's ServiceNow tree, by the names their
-    runtime bindings give the resources they are, and by serial number."""
+    runtime bindings give the resources they are, and by serial number.
+    ``whole`` is False when ServiceNow held items back: a resource none of these
+    names may then be one of the others, so it is no item's only as far as this
+    run knows. Those are kept in ``unsettled``, for the run to say nothing of."""
+
+    def __init__(self, whole: bool = True) -> None:
+        super().__init__()
+        self.whole = whole
+        self.unsettled: List[ResourceNode] = []
 
     def shared(self, item: CmdbItem) -> bool:
         """Whether another item claims an identifier ``item`` names."""
@@ -343,7 +351,10 @@ def _resources_for(
 
 
 def stamp_cmdb_items(
-    nodes: Sequence[ResourceNode], discovered: Discovered, elements: DataElements
+    nodes: Sequence[ResourceNode],
+    discovered: Discovered,
+    elements: DataElements,
+    whole: bool = True,
 ) -> CmdbRecords:
     """Says on each configuration item that names a resource, or is of a class
     Discovery fills, whether this run discovered it and by which sources; lists
@@ -351,8 +362,8 @@ def stamp_cmdb_items(
     they disagree. No field the item was read with is changed. An item says
     ``CMDB only, not discovered`` only when every source it names was read
     whole. Returns the items, for the discovered resources to be judged against
-    in their turn."""
-    records = CmdbRecords()
+    in their turn; ``whole`` says whether ServiceNow gave every one it holds."""
+    records = CmdbRecords(whole)
     eligible: List[Tuple[ResourceNode, CmdbItem]] = []
     for node in nodes:
         item = CmdbItem.of(node, elements)
@@ -399,7 +410,8 @@ def stamp_discovered(
     it and which item does; lists what the item holds that the resource does
     not; and lists where the two disagree. No field the resource was read with
     is changed. Nothing is said on a node that is no resource, such as a region,
-    or of another source. Returns how many resources the CMDB holds."""
+    or of another source, nor on a resource no item names while ServiceNow held
+    items back. Returns how many resources the CMDB holds."""
     if source not in DISCOVERY_SOURCES:
         return 0
     tree: _Index[ResourceNode] = _Index()
@@ -414,7 +426,10 @@ def stamp_discovered(
         fields = node.extra_fields
         items = records.claimants(names, serial)
         if not items:
-            fields[STATUS_FIELD] = NOT_IN_CMDB
+            if records.whole:
+                fields[STATUS_FIELD] = NOT_IN_CMDB
+            else:
+                records.unsettled.append(node)
             continue
         item = items[0]
         if (

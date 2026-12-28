@@ -204,6 +204,7 @@ class TreeSyncRunner:
             try:
                 # Every type a read of something of no type may lack.
                 self._gaps.hold_every_type(connector, nodes, utc_now())
+                self._gaps.hold_untold_types(connector, nodes)
                 # The last read of a kind the source could not list this run, so
                 # the tree that is stamped, kept, pushed and linked is whole
                 # (unread_kinds.py). Not for a read a breaker holds back.
@@ -335,6 +336,7 @@ class TreeSyncRunner:
                         ),
                         listed_whole=self._gaps.listed_whole(connector),
                         every_type=self._gaps.holds_every_type(source),
+                        untold_types=connector.read_report().untold_types,
                         fold=folds_case(connector),
                         rewritten=self._design.rewritten_owners(source),
                     ),
@@ -351,7 +353,8 @@ class TreeSyncRunner:
                 # canonical model keep what they had of the whole source, unless it
                 # holds nothing anywhere and its empty read is taken as whole.
                 self.copy.lose(source, lost, held_back=not absent)
-                in_ardoq = kept_in_ardoq if is_json_object(kept_in_ardoq) else {}
+            in_ardoq = kept_in_ardoq if is_json_object(kept_in_ardoq) else {}
+            if lost or in_ardoq:
                 self.copy.record_unread(ws_id, source, in_ardoq, folds_case(connector))
             if source in self._state.withheld_this_run:
                 return
@@ -492,6 +495,7 @@ class TreeSyncRunner:
                         unread_lines=self.copy.unread_lines(ws_id, source, unread, fold),
                         listed_whole=self._gaps.listed_whole(connector),
                         every_type=self._gaps.holds_every_type(source),
+                        untold_types=connector.read_report().untold_types,
                         fold=fold,
                         rewritten=self._design.rewritten_owners(source),
                         former_names={
@@ -505,11 +509,12 @@ class TreeSyncRunner:
                     self._gaps.remember_gone(
                         ws_id, source, aligner.last_listed_gone, aligner.last_deleted
                     )
-                if pushed and unread:
-                    # Components of a kind that was not carried into the tree: Ardoq
-                    # keeps them, marked as not read, and the state says how many.
-                    spared: object = aligner.last_spared_kinds
-                    spared_kinds = spared if is_json_object(spared) else {}
+                spared: object = aligner.last_spared_kinds
+                spared_kinds = spared if is_json_object(spared) else {}
+                if pushed and (unread or spared_kinds):
+                    # Components of a kind that was not carried into the tree, or
+                    # that Ardoq alone names: Ardoq keeps them, marked as not
+                    # read, and the state says how many.
                     self.copy.record_unread(ws_id, source, spared_kinds, fold)
             else:
                 self._state.ardoq.push_model_tree(nodes, ws_id)

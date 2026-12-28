@@ -26,6 +26,21 @@ CONTENT_HASH_FIELD = "_content_hash"
 _HASH_EXCLUDED_KEYS = (*IDENTITY_KEYS, CONTENT_HASH_FIELD)
 
 
+# The keys a source's items name their type by. AWS writes one with colons where
+# its components are named with hyphens.
+_KIND_KEYS = ("type", "resource_type", "TypeName")
+
+
+def catalog_item_kind(item: Dict[str, Any]) -> str:
+    """The type an item names, as its source names it to the sync; "" for one that
+    names none."""
+    for key in _KIND_KEYS:
+        value = item.get(key)
+        if isinstance(value, str) and value:
+            return value.replace("::", "-")
+    return ""
+
+
 def catalog_content_hash(item: Dict[str, Any]) -> str:
     """Hashes an item's payload, excluding its identity keys, for change detection."""
     payload = {k: v for k, v in item.items() if k not in _HASH_EXCLUDED_KEYS}

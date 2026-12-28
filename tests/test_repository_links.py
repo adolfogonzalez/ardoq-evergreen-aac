@@ -530,6 +530,19 @@ class TestSeveralLinkTypesInOnePass(ReconciliationTestCase):
         self.assertEqual(self.typed(LINK_TYPE), ["orders-api"])
         self.assertEqual(self.typed(self.SECOND_TYPE), ["orders-api", "python"])
 
+    def test_a_kept_record_keeps_only_the_stale_links_of_its_set(self):
+        """Nothing is unresolved for it (ADR 0085)."""
+        self.client.reconcile_link_sets(
+            self.sets(["orders-api"], ["orders-api", "python"]), self.arch_ws, self.github_ws
+        )
+        held, whole = self.sets([], ["python"])
+        first, second = self.client.reconcile_link_sets(
+            [replace(held, kept_records=2), whole], self.arch_ws, self.github_ws
+        )
+        self.assertEqual(self.typed(LINK_TYPE), ["orders-api"])
+        self.assertEqual((first.deleted, first.unresolved), (0, []))
+        self.assertEqual(second.deleted, 1)
+
     def test_an_unresolved_link_of_one_set_keeps_only_that_sets_stale_links(self):
         self.client.reconcile_link_sets(
             self.sets(["orders-api"], ["orders-api", "python"]), self.arch_ws, self.github_ws

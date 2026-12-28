@@ -21,6 +21,7 @@ from typing import (
 )
 from unittest.mock import MagicMock
 
+from ardoq_sync.connectors.contract import ReadReport
 from ardoq_sync.sync.catalog_contract import CatalogLifecycle, CatalogStore
 from ardoq_sync.utils.exceptions import IntegrationError
 
@@ -119,6 +120,7 @@ class ScriptedLifecycle:
         current_data: Iterable[Dict[str, Any]],
         stale_items: Dict[str, Any],
         now: datetime,
+        report: Optional[ReadReport] = None,
     ) -> Diff:
         self.seen.process_catalog_diff(source_name, current_data, stale_items, now)
         if self.diff_by is not None:

@@ -13,7 +13,7 @@ import re
 import shutil
 import tempfile
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Set, cast
 from unittest.mock import MagicMock, patch
 
@@ -24,15 +24,16 @@ from _testsupport import ConfigSandbox, FakeFlags, as_mock
 from test_manager import TreeStub, bare_manager
 
 from ardoq_sync.config import Config
-from ardoq_sync.connectors.contract import ReadReport
+from ardoq_sync.connectors.contract import ReadReport, UntoldTypes
 from ardoq_sync.models import FOUND_GONE_FIELD, ResourceNode, is_found_gone
 from ardoq_sync.store import raw_files, state_file
 from ardoq_sync.store.databricks import DatabricksStore
 from ardoq_sync.store.state_file import StateFile, redact_state
-from ardoq_sync.sync.aligner import ModelAligner
+from ardoq_sync.sync.aligner import ModelAligner, with_untold
 from ardoq_sync.sync.client import ArdoqClient, owner_of, resource_type_of
 from ardoq_sync.sync.manager_tree_gaps import TREE_COPY_STATE_KEY, TreeGaps
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
+from ardoq_sync.sync.tree_alignment import align_tree
 from ardoq_sync.sync.tree_step import Phase, TreeRun, TreeStep
 from ardoq_sync.sync.tree_steps import TREE_STEPS
 from ardoq_sync.sync.unread_kinds import (
@@ -48,9 +49,11 @@ from ardoq_sync.sync.unread_kinds import (
     forget,
     forget_gone,
     found_gone_names,
+    held_back_kinds,
     held_only,
     in_scope,
     is_carried,
+    kept_nodes,
     kinds_by_root,
     kinds_of,
     listed_whole,
@@ -65,10 +68,18 @@ from ardoq_sync.sync.unread_kinds import (
     state_of,
     stated_roots,
     stated_unread,
+    take_first_days,
+    unread_day,
     unread_rows,
     unread_summary,
 )
 from ardoq_sync.utils import identity_names
+from ardoq_sync.utils.dog_tag import (
+    DOG_TAG_APM_ALL_FIELD,
+    DOG_TAG_APM_FIELD,
+    DOG_TAG_TRMP_ALL_FIELD,
+    DOG_TAG_TRMP_FIELD,
+)
 from ardoq_sync.utils.exceptions import APIError, IntegrationError
 from ardoq_sync.utils.flag_keys import FF_FEATURE_IDENTITY_HIDE_NAMES
 from ardoq_sync.utils.security import REDACTED, redact_sensitive_fields
@@ -1104,6 +1115,32 @@ class TestLostRecords(unittest.TestCase):
         self.assertIn("an unknown date", not_read_line("unknown"))
 
 
+class TestKeptNodes(unittest.TestCase):
+    """The kept records that something in another workspace, or a look-up, hangs on."""
+
+    def record(self, node_id: str, **changes: Any) -> Dict[str, Any]:
+        return {**dataclasses.asdict(node(node_id, APP)), **changes}
+
+    def test_what_names_software_a_weakness_a_resource_or_an_owner_is_kept(self) -> None:
+        naming: Dict[str, Dict[str, Any]] = {
+            "software": {"technologies": [{"name": "nginx"}]},
+            "weakness": {"known_vulnerabilities": ["CVE-2026-0001"]},
+            "resource": {"extra_fields": {"runtime_bindings": ["aws|i-1"]}},
+            "serial": {"extra_fields": {"serial_number": "S1"}},
+            "application": {"extra_fields": {DOG_TAG_APM_FIELD: "APM00001"}},
+            "applications": {"extra_fields": {DOG_TAG_APM_ALL_FIELD: ["APM00001"]}},
+            "product": {"extra_fields": {DOG_TAG_TRMP_FIELD: "TRMP00001"}},
+            "products": {"extra_fields": {DOG_TAG_TRMP_ALL_FIELD: ["TRMP00001"]}},
+        }
+        records = [self.record(name, **changes) for name, changes in naming.items()]
+        self.assertEqual([n.id for n in kept_nodes(records)], list(naming))
+        self.assertEqual(kept_nodes([self.record("none"), "no record"]), [])
+
+    def test_one_found_gone_is_not_kept(self) -> None:
+        fields = {"serial_number": "S1", FOUND_GONE_FIELD: "2026-12-01"}
+        self.assertEqual(kept_nodes([self.record("gone", extra_fields=fields)]), [])
+
+
 class OptionalStub(TreeStub):
     """A source with a kind it lists only where it is allowed to."""
 
@@ -1722,6 +1759,216 @@ class TestUnreadCause(RunnerCase):
                 self.assertIn("kind 'Cluster' could not be listed", logged)
         self.assertEqual(causes_of({"Cluster": self.CAUSE, 3: "x"}), {"Cluster": self.CAUSE})
         self.assertEqual(causes_of({"Cluster": "", "": self.CAUSE, POLICY: None}), {})
+
+
+class TestHeldBack(RunnerCase):
+    """A source that held records back and counted them (ADR 0085)."""
+
+    CAUSE = "not every row was given"
+
+    def held(self, tree: List[ResourceNode], unread: Sequence[str] = (POLICY,)) -> OptionalStub:
+        stub = OptionalStub(tree, unread, optional=())
+        stub._state(held_back=True)
+        return stub
+
+    def untold(self) -> TreeStub:
+        stub = self.held([root(), node("app", APP)], ())
+        stub._state(untold_types=UntoldTypes(frozenset({APP, "Tenant"}), self.CAUSE))
+        return stub
+
+    def line(self, mgr: Any, kind: str = POLICY) -> str:
+        return str(as_mock(mgr.state.ardoq.mark_unread_components).call_args.args[3][kind])
+
+    def run_on(self, day: datetime, stub: Any, held: Sequence[Dict[str, Any]] = ()) -> Any:
+        with (
+            patch("ardoq_sync.sync.manager_trees.utc_now", return_value=day),
+            patch("ardoq_sync.sync.unread_kinds.date", wraps=date),
+        ):
+            return self.run_with(stub, held)[0]
+
+    def test_the_first_such_day_is_said_until_a_whole_read_and_then_forgotten(self) -> None:
+        in_tree, held = [root(), node("app", APP)], in_ardoq("P1")
+        for day in (DAY1, DAY2):
+            mgr = self.run_on(day, self.held(in_tree), held)
+            self.assertIn("Not read since 2026-12-01", self.line(mgr))
+        self.run_on(DAY2, OptionalStub(in_tree, optional=(POLICY,)), held)
+        # A later refusal says the day of that read, not of the hold before it.
+        mgr = self.run_on(DAY9, OptionalStub(in_tree, [POLICY]), held)
+        self.assertIn("Not read since 2026-12-02", self.line(mgr))
+        (state,) = self.state.values()
+        self.assertNotIn("held_back", state["kinds"][POLICY])
+
+    def test_an_empty_tree_says_the_first_such_day_too(self) -> None:
+        for day in (DAY1, DAY2):
+            mgr = self.run_on(day, self.held([]), in_ardoq("P1"))
+            self.assertIn("Not read since 2026-12-01", self.line(mgr))
+
+    def test_with_the_state_lost_ardoq_and_bronze_say_the_day_bronze_kept(self) -> None:
+        self.run_on(DAY1, OptionalStub(whole(), optional=()))
+        self.run_on(DAY1, self.held([root(), node("app", APP)]))
+        self.assertEqual(
+            self.bronze()["p1"]["extra_fields"][NOT_READ_SINCE_FIELD], DAY1.date().isoformat()
+        )
+        self.state.clear()
+        for day in (DAY2, DAY9):
+            mgr = self.run_on(day, self.held([root(), node("app", APP)]), in_ardoq("P1", "P2"))
+            self.assertIn("Not read since 2026-12-01", self.line(mgr))
+            for name in ("p1", "p2"):
+                self.assertEqual(
+                    self.bronze()[name]["extra_fields"][NOT_READ_SINCE_FIELD], "2026-12-01"
+                )
+            (row,) = unread_rows(self.state)
+            self.assertEqual(row["since"][:10], "2026-12-01")
+
+    def test_a_day_bronze_says_badly_or_later_changes_nothing(self) -> None:
+        for said in ("unknown", "not a day", "1 day ago", 7, None, "2026-12-30"):
+            entry = {"unread_since": DAY2.isoformat(), "held_back": True}
+            lost = {POLICY: "2026-12-02"}
+            record = {"resource_type": POLICY, "extra_fields": {NOT_READ_SINCE_FIELD: said}}
+            with self.subTest(said=said):
+                take_first_days({"kinds": {POLICY: entry}}, lost, [record, "no record"])
+                self.assertEqual(lost, {POLICY: "2026-12-02"})
+        # A kind with a last read says that day, and one not held back says none.
+        early = {"resource_type": POLICY, "extra_fields": {NOT_READ_SINCE_FIELD: "2026-11-01"}}
+        others: List[Dict[str, Any]] = [
+            {"unread_since": DAY2.isoformat(), "held_back": True, "last_read": DAY1.isoformat()},
+            {"unread_since": DAY2.isoformat()},
+        ]
+        for entry in others:
+            lost = {POLICY: "2026-12-02"}
+            take_first_days({"kinds": {POLICY: entry}}, lost, [early])
+            self.assertEqual(lost, {POLICY: "2026-12-02"})
+
+    def test_of_several_days_bronze_says_the_first_is_taken(self) -> None:
+        entry = {"kinds": {POLICY: {"unread_since": DAY2.isoformat(), "held_back": True}}}
+        records = [
+            {"resource_type": POLICY, "extra_fields": {NOT_READ_SINCE_FIELD: day}}
+            for day in ("2026-11-20", "2026-11-10", "2026-11-15")
+        ]
+        lost = {POLICY: "2026-12-02"}
+        take_first_days(entry, lost, records)
+        self.assertEqual(lost, {POLICY: "2026-11-10"})
+        self.assertEqual(unread_day(entry["kinds"][POLICY]), "2026-11-10")
+
+    def test_the_day_of_a_last_read_goes_before_that_of_the_hold(self) -> None:
+        since = {"unread_since": "2026-12-05T06:00:00+00:00"}
+        read = {"last_read": "2026-12-01T06:00:00+00:00"}
+        for state, day in (
+            ({**since, **read, "held_back": True}, "2026-12-01"),
+            ({**since, "held_back": True}, "2026-12-05"),
+            (since, ""),
+            ({**since, **read}, "2026-12-01"),
+        ):
+            with self.subTest(state=state):
+                self.assertEqual(unread_day(state), day)
+
+    def test_an_optional_kind_that_is_listed_again_was_not_held_back(self) -> None:
+        held = {"unread_since": DAY1.isoformat(), "held_back": True, "count": 1}
+        entry = {"kinds": {POLICY: {**held, "last_read": DAY1.isoformat()}}}
+        self.assertEqual(held_back_kinds(entry), {POLICY})
+        settle(entry, KEY, {POLICY}, set(), Memory())
+        self.assertEqual(entry, {"kinds": {POLICY: {"last_read": DAY1.isoformat()}}})
+
+    def test_a_kind_is_held_back_only_while_something_of_it_is_kept(self) -> None:
+        held = {"unread_since": DAY1.isoformat(), "held_back": True, "count": 1}
+        for changed in (
+            {"count": 0},
+            {"count": "1"},
+            {"held_back": False},
+            {"held_back": "yes"},
+            {"unread_since": None},
+        ):
+            with self.subTest(changed=changed):
+                self.assertEqual(held_back_kinds({"kinds": {POLICY: {**held, **changed}}}), set())
+
+    def test_only_the_types_of_the_sources_own_components_are_added(self) -> None:
+        other = {"description": "x\n\nSource: Other | Type: Rack"}
+        untold = UntoldTypes(frozenset({APP}), self.CAUSE)
+        types, lines = with_untold(
+            [*in_ardoq("P1"), *in_ardoq("a", kind=APP), other], SOURCE, {"Seen"}, {}, untold
+        )
+        self.assertEqual((set(types), set(lines)), ({"Seen", POLICY}, {POLICY}))
+
+    def test_what_the_state_says_of_a_kind_is_not_replaced_by_what_ardoq_keeps(self) -> None:
+        mgr = bare_manager([], FakeFlags())
+        carried = {"state": "carried", "count": 3, "last_read": DAY1.isoformat()}
+        entry = {"kinds": {POLICY: dict(carried)}}
+        mgr.state.unread_kinds = {KEY: entry}
+        workspace = KEY.split("|")[0]
+        stub = self.untold()
+        stub.get_ardoq_workspace_id = lambda: workspace  # type: ignore[method-assign]
+        mgr.trees.copy.note_causes(workspace, stub)
+        spared: Dict[str, Any] = {POLICY: 1, "None": 0, "Text": "2"}
+        mgr.trees.copy._record_untold(KEY, spared, False)
+        self.assertEqual(entry, {"kinds": {POLICY: carried}})
+        mgr.trees.copy._record_untold(KEY, {"New": 2}, False)
+        self.assertEqual(set(entry["kinds"]), {POLICY, "New"})
+        # A read that tells every type it lacks leaves nothing untold.
+        stub._state(untold_types=None)
+        mgr.trees.copy.note_causes(workspace, stub)
+        mgr.trees.copy._record_untold(KEY, {"Newer": 2}, False)
+        self.assertEqual(set(entry["kinds"]), {POLICY, "New"})
+
+    def test_an_empty_tree_whose_kind_ardoq_lacks_says_the_copies_keep_what_they_had(self) -> None:
+        self.run_on(DAY1, self.held([]), in_ardoq("a", kind=APP))
+        (row,) = unread_rows(self.state)
+        self.assertEqual((row["kind"], row["state"], row["count"]), (POLICY, "withheld", 0))
+
+    def test_what_is_kept_for_a_run_is_not_kept_for_the_next(self) -> None:
+        kept = [node("p1", POLICY)]
+        mgr = self.run_on(DAY1, OptionalStub(whole(), optional=()))
+        mgr.state.kept_nodes = {SOURCE: kept}
+        mgr.trees.copy.start_run()
+        self.assertEqual(mgr.state.kept_nodes, {})
+        mgr.state.kept_nodes = {SOURCE: kept}
+        mgr._release_run_data()
+        self.assertEqual(mgr.state.kept_nodes, {})
+
+    def test_a_push_that_failed_says_nothing_of_what_ardoq_keeps(self) -> None:
+        for pushed, said in ((True, ("spared", 1)), (False, ("absent", 0))):
+            self.setUp()
+
+            def align(*args: Any, pushed: bool = pushed) -> bool:
+                align_tree(*args)
+                return pushed
+
+            with (
+                self.subTest(pushed=pushed),
+                patch("ardoq_sync.sync.manager_trees.align_tree", side_effect=align),
+            ):
+                self.run_on(DAY1, self.held([root(), node("app", APP)]), in_ardoq("P1"))
+                (state,) = self.state.values()
+                kind = state["kinds"][POLICY]
+                self.assertEqual((kind.get("state"), kind["count"]), said)
+
+    def test_a_kind_ardoq_alone_names_is_in_the_summary_and_stays_there(self) -> None:
+        for day in (DAY1, DAY2, DAY9):
+            mgr = self.run_on(day, self.untold(), in_ardoq("P1", "P2"))
+            (row,) = unread_rows(self.state)
+            self.assertEqual(
+                (row["kind"], row["since"], row["state"], row["count"]),
+                (POLICY, DAY1.isoformat(), "spared", 2),
+            )
+            self.assertEqual(self.events(mgr), [{**row, "cause": self.CAUSE}])
+        self.assertIn("Not read since 2026-12-01", self.line(mgr))
+        # With none left in Ardoq it is named no more.
+        self.run_on(DAY9, self.untold())
+        self.run_on(DAY9, self.untold())
+        self.assertEqual(unread_rows(self.state), [])
+
+    def test_an_empty_tree_says_so_of_a_kind_ardoq_alone_names_too(self) -> None:
+        stub = self.held([], ())
+        stub._state(untold_types=UntoldTypes(frozenset({APP, "Tenant"}), self.CAUSE))
+        self.run_on(DAY1, stub, in_ardoq("P1"))
+        (row,) = unread_rows(self.state)
+        self.assertEqual((row["kind"], row["count"]), (POLICY, 1))
+
+    def test_a_type_ruled_out_is_not_held_from_the_state(self) -> None:
+        self.run_on(DAY1, self.untold(), in_ardoq("P1"))
+        whole_now = self.untold()
+        whole_now._state(untold_types=UntoldTypes(frozenset({APP, "Tenant", POLICY}), self.CAUSE))
+        self.run_on(DAY2, whole_now, in_ardoq("P1"))
+        self.assertEqual(unread_rows(self.state), [])
 
 
 class TestStateLost(RunnerCase):

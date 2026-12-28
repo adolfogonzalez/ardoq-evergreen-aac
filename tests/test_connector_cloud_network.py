@@ -1742,6 +1742,26 @@ class AwsTest(FlagOffAndOn):
             },
         )
 
+    def test_what_is_of_no_region_and_was_refused_is_unread_everywhere(self) -> None:
+        connector = AWSConnector(
+            cloud_control(self.INVENTORY),
+            "us-east-2",
+            flags=flags(True),
+            additional_clients={"eu-west-1": cloud_control({})},
+        )
+        zones = _Service({}, {"list_hosted_zones": _ClientError("AccessDenied")})
+        subnets = {"describe_subnets": _ClientError("UnauthorizedOperation")}
+        connector.network_clients = {
+            "us-east-2": {**services(subnets), "route53": zones},
+            "eu-west-1": services(),
+        }
+        connector.fetch_resource_tree()
+        report = connector.read_report()
+        self.assertTrue(report.may_lack_everywhere("AWS-Route53-HostedZone"))
+        # One refused in a region alone was listed whole in the other.
+        self.assertTrue(report.may_lack("AWS-EC2-Subnet"))
+        self.assertFalse(report.may_lack_everywhere("AWS-EC2-Subnet"))
+
     def owned(self, clients: Dict[str, _Service], on: bool = True) -> Tuple[Any, ...]:
         connector = AWSConnector(cloud_control(self.INVENTORY), "us-east-2", flags=flags(on))
         connector.network_clients = {"us-east-2": dict(clients)}

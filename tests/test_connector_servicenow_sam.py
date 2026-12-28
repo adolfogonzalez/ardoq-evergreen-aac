@@ -472,6 +472,13 @@ class TestInstalls(SamCase):
             streamed,
             {"cmdb_sam_sw_install", "samp_sw_subscription", "samp_sw_reclamation_candidate"},
         )
+        counted = [
+            r["table"]
+            for r in self.api.requests
+            if r["table"] in streamed and "sysparm_no_count" not in r
+        ]
+        # Once with the first page, and once where the last is not full.
+        self.assertEqual(sorted(counted), sorted([*streamed, *streamed]))
         self.assertEqual(
             self.tree[record_node_id("c1")].extra_fields["installed_software_count"], 12
         )

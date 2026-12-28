@@ -1,9 +1,10 @@
 import logging
 import re
 from datetime import datetime
-from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Set
+from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from ardoq_sync.catalog_identity import GC_STALE_DAYS_LIMIT
+from ardoq_sync.connectors.contract import UntoldTypes
 from ardoq_sync.models import (
     MAX_QUALIFIED_NAME_LENGTH,
     ResourceNode,
@@ -163,6 +164,7 @@ class ModelAligner:
         rewritten: Collection[str] = (),
         former_names: Optional[Mapping[str, str]] = None,
         names_as_read: Optional[Mapping[str, str]] = None,
+        untold_types: Optional[UntoldTypes] = None,
     ) -> Optional[OrphanMarks]:
         """Pushes the tree and returns the updated marks; ``marks`` itself is not
         changed. Without marks, or when nothing can safely change, the marks given
@@ -225,6 +227,11 @@ class ModelAligner:
         the component of a node whose name changed because a namesake came or
         went (``pushed_names``); ``names_as_read`` gives, by node ID, the name
         its source gave a node the connector itself told apart from one.
+
+        ``untold_types`` says the source held records back without saying of
+        which type, only of which they are not: a type Ardoq holds of the
+        source that it does not rule out is unread as if ``unread_types``
+        named it, though neither the tree nor its last copy holds one.
         """
         self.last_withheld = []
         self.last_spared = []
@@ -249,6 +256,7 @@ class ModelAligner:
                 every_type_unread,
                 case_insensitive_types,
                 rewritten,
+                untold_types,
             )
         steps = PushedNameSteps(
             self._log,
@@ -300,6 +308,9 @@ class ModelAligner:
             target_nodes = [node for node in target_nodes if node.id not in held_back]
             if not target_nodes:
                 return marks
+        unread_types, unread_lines = with_untold(
+            existing, source, unread_types, unread_lines or {}, untold_types
+        )
         # What the reading would have said of such a root is not known: its
         # component keeps the key it has.
         carry_keys(target_nodes, existing, owner_of, resource_type_of)
@@ -731,6 +742,7 @@ class ModelAligner:
         every_type: bool = False,
         fold: bool = False,
         rewritten: Collection[str] = (),
+        untold_types: Optional[UntoldTypes] = None,
     ) -> Optional[OrphanMarks]:
         """A source that returned no tree: nothing is pushed, but the components it
         left in the workspace are its orphans like any others. All of them going at
@@ -758,6 +770,9 @@ class ModelAligner:
         if rewritten:
             # The run wrote nothing of theirs, so nothing of theirs is current.
             self._remove_rewritten(workspace_id, existing, set(), rewritten)
+        unread_types, unread_lines = with_untold(
+            existing, source, unread_types, unread_lines, untold_types
+        )
         owns_any = any(owner_of(c.get("description")) == source for c in existing)
         self.last_source_absent = not owns_any
         spared: Set[str] = set()
@@ -1199,6 +1214,28 @@ def deleted_by_kind(
         for kind in sorted(types):
             deleted.setdefault(kind, []).append(name)
     return deleted
+
+
+def with_untold(
+    existing: Sequence[Mapping[str, Any]],
+    source: Optional[str],
+    unread_types: Collection[str],
+    unread_lines: Mapping[str, str],
+    untold: Optional[UntoldTypes],
+) -> Tuple[Collection[str], Mapping[str, str]]:
+    """``unread_types`` and the line of each, with the types ``source``'s
+    components in Ardoq have that ``untold`` does not rule out."""
+    if untold is None:
+        return unread_types, unread_lines
+    held = {
+        kind
+        for component in existing
+        if owner_of(component.get("description")) == source
+        and (kind := resource_type_of(component.get("description")))
+    }
+    line = not_read_line("", untold.cause)
+    added = dict.fromkeys(held - untold.but_for - set(unread_types), line)
+    return {*unread_types, *added}, {**added, **unread_lines}
 
 
 def held_names(existing: Sequence[Dict[str, Any]]) -> Set[str]:

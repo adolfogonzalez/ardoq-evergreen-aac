@@ -15,6 +15,11 @@ run pushed, and only the links to their components, so a source left out of a ru
 keeps its links even in a workspace it shares. A binding or dog-tag that names
 nothing is unresolved: it stops stale links being deleted in that workspace, and
 counts in the run's data quality evidence.
+
+A record the run keeps though its source did not give it (ADR 0085) states no
+link: the name it was last read under may be another component's by now. While
+one that names a resource or a dog-tag is kept, no stale link of that kind is
+deleted in the workspace the link reaches.
 """
 
 from dataclasses import dataclass
@@ -50,12 +55,23 @@ PRODUCT_DESCRIPTION = "Standardized on"
 WorkspaceOf = Callable[[str], Optional[str]]
 
 
+def _bindings(node: ResourceNode) -> List[Tuple[str, str]]:
+    """The provider and the ID of each resource ``node`` says it is."""
+    held: object = node.extra_fields.get("runtime_bindings")
+    parts = [str(binding).partition("|") for binding in held] if is_json_array(held) else []
+    return [(provider, resource_id) for provider, _, resource_id in parts]
+
+
 def discovery_link_plans(
-    nodes: Sequence[ResourceNode], index: RuntimeResourceIndex, workspace_of: WorkspaceOf
+    nodes: Sequence[ResourceNode],
+    index: RuntimeResourceIndex,
+    workspace_of: WorkspaceOf,
+    kept: Sequence[ResourceNode] = (),
 ) -> Dict[str, WorkspaceLinkPlan]:
     """The Discovery links each target workspace should hold: one plan for every
     workspace a discovering source's pushed tree went to, even an empty one, so the
-    last links are removed once no CI names its components any more."""
+    last links are removed once no CI names its components any more. An item of
+    ``kept`` that names a resource of a workspace holds the links it has there."""
     plans: Dict[str, WorkspaceLinkPlan] = {}
     workspaces: Dict[str, str] = {}
     for provider in sorted(index.discovered_providers):
@@ -67,9 +83,7 @@ def discovery_link_plans(
         plans.setdefault(workspace, WorkspaceLinkPlan()).owners.add(source)
     linked: Set[Tuple[str, str]] = set()
     for node in nodes:
-        bindings: object = node.extra_fields.get("runtime_bindings")
-        for binding in bindings if is_json_array(bindings) else ():
-            provider, _, resource_id = str(binding).partition("|")
+        for provider, resource_id in _bindings(node):
             workspace = workspaces.get(provider)
             if workspace is None or not resource_id:
                 continue
@@ -88,6 +102,14 @@ def discovery_link_plans(
         if host is not None and workspace is not None and (node.id, host.id) not in linked:
             plans[workspace].links.append(CrossWorkspaceLink(node, host))
             linked.add((node.id, host.id))
+    for node in kept:
+        named = [provider for provider, _ in _bindings(node)]
+        if index.host_by_serial(node.extra_fields.get("serial_number")) is not None:
+            named.append(ANSIBLE_PROVIDER)
+        for provider in named:
+            workspace = workspaces.get(provider)
+            if workspace is not None:
+                plans[workspace].kept_records.add(node.id)
     return plans
 
 
@@ -103,11 +125,14 @@ def dog_tag_link_plans(
     pushed: Mapping[str, Sequence[ResourceNode]],
     workspace_of: WorkspaceOf,
     fields: Tuple[str, str],
+    kept: Mapping[str, Sequence[ResourceNode]] = {},
 ) -> Dict[str, WorkspaceLinkPlan]:
     """The dog-tag links each target workspace should hold, from the ServiceNow
     records in ``owners`` to every pushed node whose dog-tag names one of their keys.
     ``fields`` are the primary and the full key fields of the kind of key. A key two
-    owners hold links nothing: which of them is meant is for a steward to say."""
+    owners hold links nothing: which of them is meant is for a steward to say. A
+    record of ``kept``, by source, with a dog-tag holds the links its source's
+    workspace has."""
     primary, every = fields
     holders: Dict[str, List[ResourceNode]] = {}
     for owner in owners:
@@ -139,6 +164,9 @@ def dog_tag_link_plans(
                     )
                 else:
                     plan.links.append(CrossWorkspaceLink(held[0], node))
+        plan.kept_records.update(
+            node.id for node in kept.get(source, ()) if _keys(node, primary, every)
+        )
     return plans
 
 
@@ -153,10 +181,14 @@ class ServiceNowLinks:
         return connector.get_ardoq_workspace_id() if connector is not None else None
 
     def reconcile(
-        self, pushed: Mapping[str, Sequence[ResourceNode]], index: RuntimeResourceIndex
+        self,
+        pushed: Mapping[str, Sequence[ResourceNode]],
+        index: RuntimeResourceIndex,
+        kept: Mapping[str, Sequence[ResourceNode]] = {},
     ) -> int:
         """Every ServiceNow link, once the ServiceNow tree was pushed this run; returns
-        how many bindings and dog-tags did not resolve."""
+        how many bindings and dog-tags did not resolve. ``kept`` are, by source, the
+        records the run keeps though the source did not give them (ADR 0085)."""
         nodes = pushed.get(SERVICENOW_SOURCE)
         workspace = self._workspace_of(SERVICENOW_SOURCE)
         if nodes is None or workspace is None:
@@ -175,13 +207,16 @@ class ServiceNowLinks:
                         what,
                         known_unresolved=plan.unresolved,
                         target_owners=sorted(plan.owners),
+                        kept_records=len(plan.kept_records),
                     )
                 )
 
         if self._enabled(FF_FEATURE_SERVICENOW_RUNTIME_LINKS, "Discovery"):
             reference_type = self.links.settings.servicenow_discovery_runtime_reference_type
             if reference_type is not None:
-                plans = discovery_link_plans(nodes, index, self._workspace_of)
+                plans = discovery_link_plans(
+                    nodes, index, self._workspace_of, kept.get(SERVICENOW_SOURCE, ())
+                )
                 add(plans, reference_type, DISCOVERY_DESCRIPTION)
         if self._enabled(FF_FEATURE_DOG_TAG_LINKS, "dog-tag"):
             for owner_types, fields, reference_type, description in (
@@ -202,7 +237,16 @@ class ServiceNowLinks:
                 if reference_type is None:
                     continue
                 owners = [n for n in nodes if n.resource_type in owner_types]
-                plans = dog_tag_link_plans(owners, pushed, self._workspace_of, fields)
+                # An owner's own key is not a dog-tag, held back or not.
+                tagged = {
+                    source: [
+                        n
+                        for n in records
+                        if source != SERVICENOW_SOURCE or n.resource_type not in owner_types
+                    ]
+                    for source, records in kept.items()
+                }
+                plans = dog_tag_link_plans(owners, pushed, self._workspace_of, fields, tagged)
                 add(plans, reference_type, description)
         return self.links.push_link_targets(
             "ServiceNow link reconciliation failed", workspace, sorted(by_workspace.items())

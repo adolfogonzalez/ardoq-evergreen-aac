@@ -13,6 +13,8 @@ from ardoq_sync.catalog_identity import (
     IDENTITY_KEYS,
     catalog_content_hash,
 )
+from ardoq_sync.connectors.contract import ReadReport
+from ardoq_sync.store.volume_files import OVERSIZE_FIELD
 from ardoq_sync.sync.lifecycle import (
     GC_SAFETY_THRESHOLD_PERCENT,
     LifecycleOrchestrator,
@@ -20,6 +22,11 @@ from ardoq_sync.sync.lifecycle import (
     slim_catalog_item,
 )
 from ardoq_sync.utils.timeutils import utc_now
+
+SERVERS_UNREAD = ReadReport(unread_resource_types=frozenset({"Server"}))
+SERVERS_UNREAD_IN_PART = ReadReport(
+    unread_resource_types_by_root={"r1": frozenset({"Server"}), "r2": frozenset()}
+)
 
 
 class RecordingCatalogs(MemoryCatalogs):
@@ -399,6 +406,121 @@ class TestGarbageCollection(LifecycleTestCase):
         _, deletes, stale = self.diff(self.WITHOUT_ONE, {"src": {self.MISSING_ID: recent}})
         self.assertEqual(deletes, [])
         self.assertEqual(stale, {self.MISSING_ID: recent})
+
+    SERVERS = [{"id": str(n), "type": "Server"} for n in range(10)]
+
+    def lacking(
+        self,
+        current: Any,
+        report: ReadReport,
+        stale: Optional[Dict[str, Any]] = None,
+    ) -> Any:
+        return self.orchestrator.process_catalog_diff("src", current, stale or {}, self.now, report)
+
+    def test_an_item_the_fetch_may_lack_stays_past_the_limit(self):
+        """Its type is unread, so it is not known to be gone; one of another type
+        is deleted (ADR 0085). It loses its mark: the days start with the first
+        whole fetch that lacks it, as they do for its component."""
+        kept, gone = {"id": "9", "type": "Server"}, {"id": "8", "type": "Database"}
+        self.previous([*self.BASELINE[:8], gone, kept])
+        old = (self.now - timedelta(days=GC_STALE_DAYS_LIMIT + 30)).isoformat()
+        current = self.BASELINE[:8]
+        _, deletes, stale = self.lacking(current, SERVERS_UNREAD, {"src": {"9": old, "8": old}})
+        self.assertEqual([d["id"] for d in deletes], ["8"])
+        self.assertEqual(stale, {})
+        self.orchestrator.commit_catalogs()
+        self.assertIn("9", [catalog_item_id(item) for item in self.saved[-1]])
+        _, deletes, stale = self.diff(current, {"src": stale})
+        self.assertEqual((deletes, stale["9"]), ([], self.now.isoformat()))
+
+    def test_each_source_names_the_type_its_own_way(self):
+        for item, kind in (
+            ({"type": "Server"}, "Server"),
+            ({"resource_type": "StreamPool"}, "StreamPool"),
+            ({"TypeName": "AWS::MSK::Topic"}, "AWS-MSK-Topic"),
+            ({"kind": "x"}, ""),
+        ):
+            for unread, left in ((kind, []), ("Other", ["9"])):
+                self.previous([*self.BASELINE[:9], {"id": "9", **item}])
+                old = (self.now - timedelta(days=GC_STALE_DAYS_LIMIT + 1)).isoformat()
+                with self.subTest(item=item, unread=unread):
+                    _, deletes, _ = self.lacking(
+                        self.WITHOUT_ONE,
+                        ReadReport(unread_resource_types=frozenset({unread})),
+                        {"src": {"9": old}},
+                    )
+                    self.assertEqual([d["id"] for d in deletes], left)
+
+    def test_a_marker_that_does_not_say_its_type_may_be_of_any(self):
+        self.previous([*self.BASELINE[:9], {"id": "9", OVERSIZE_FIELD: 5_000_000}])
+        old = (self.now - timedelta(days=GC_STALE_DAYS_LIMIT + 1)).isoformat()
+        _, deletes, _ = self.lacking(self.WITHOUT_ONE, SERVERS_UNREAD, {"src": {"9": old}})
+        self.assertEqual(deletes, [])
+
+    def test_what_the_fetch_may_lack_is_no_part_of_the_drop(self):
+        """Half the items are held back: what was given is still taken."""
+        held = [{"id": str(n), "type": "Server"} for n in range(5)]
+        self.previous([*held, *({"id": str(n), "type": "Rack"} for n in range(5, 10))])
+        given = [{"id": str(n), "type": "Rack", "name": "new"} for n in range(5, 10)]
+        for bound in (10_000, 2):
+            with (
+                self.subTest(bound=bound),
+                patch("ardoq_sync.sync.lifecycle.MAX_MISSING_ITEMS_HELD", bound),
+            ):
+                updates, deletes, stale = self.lacking(given, SERVERS_UNREAD)
+                self.assertEqual((len(updates), deletes, stale), (5, [], {}))
+                self.assertEqual(self.orchestrator.tripped_sources, frozenset())
+
+    def test_a_type_unread_under_one_root_counts_in_the_drop_once(self):
+        """Another root listed it whole, so an item that is missing may be gone:
+        many of them stop the source, and a few are marked and never deleted
+        while the type is unread there."""
+        self.previous([{"id": str(n), "type": "Server"} for n in range(10)])
+        self.lacking([{"id": "0", "type": "Server"}], SERVERS_UNREAD_IN_PART)
+        self.assertEqual(self.orchestrator.tripped_sources, {"src"})
+
+        old = (self.now - timedelta(days=GC_STALE_DAYS_LIMIT + 1)).isoformat()
+        given = [{"id": str(n), "type": "Server"} for n in range(6)]
+        marks = {str(n): old for n in range(6, 9)}
+        self.orchestrator = LifecycleOrchestrator(self.orchestrator.store)
+        _, deletes, stale = self.lacking(given, SERVERS_UNREAD_IN_PART, {"src": marks})
+        # Three were counted when they were marked, and one is new: 1 of 7.
+        self.assertEqual(self.orchestrator.tripped_sources, frozenset())
+        self.assertEqual(deletes, [])
+        self.assertEqual(stale, dict.fromkeys(("6", "7", "8", "9"), self.now.isoformat()))
+
+    def test_a_type_unread_under_every_root_is_no_part_of_the_drop(self):
+        self.previous([{"id": str(n), "type": "Server" if n < 5 else "Rack"} for n in range(10)])
+        nowhere = ReadReport(
+            unread_resource_types_by_root=dict.fromkeys(("r1", "r2"), frozenset({"Server"}))
+        )
+        given = [{"id": str(n), "type": "Rack"} for n in range(5, 10)]
+        _, deletes, stale = self.lacking(given, nowhere)
+        self.assertEqual((deletes, stale), ([], {}))
+        self.assertEqual(self.orchestrator.tripped_sources, frozenset())
+
+    def test_the_days_of_such_an_item_run_from_the_last_fetch_that_may_have_lacked_it(self):
+        self.previous(self.SERVERS)
+        given = self.SERVERS[:9]
+        stale: Dict[str, Any] = {}
+        start = self.now
+        for day in range(GC_STALE_DAYS_LIMIT + 3):
+            self.now = start + timedelta(days=day)
+            _, deletes, stale = self.lacking(given, SERVERS_UNREAD_IN_PART, {"src": stale})
+            self.assertEqual((deletes, stale), ([], {"9": self.now.isoformat()}))
+        last = self.now
+        for day in range(1, GC_STALE_DAYS_LIMIT):
+            self.now = last + timedelta(days=day)
+            _, deletes, stale = self.diff(given, {"src": stale})
+            self.assertEqual((deletes, stale), ([], {"9": last.isoformat()}))
+        self.now = last + timedelta(days=GC_STALE_DAYS_LIMIT)
+        _, deletes, _ = self.diff(given, {"src": stale})
+        self.assertEqual([d["id"] for d in deletes], ["9"])
+
+    def test_a_fetch_of_nothing_trips_the_breaker_whatever_it_may_lack(self):
+        self.previous([{"id": str(n), "type": "Server"} for n in range(5)])
+        self.lacking([], ReadReport(untyped_resources=1))
+        self.assertEqual(self.orchestrator.tripped_sources, {"src"})
 
     def test_a_returning_item_loses_its_stale_marker(self):
         old = (self.now - timedelta(days=3)).isoformat()

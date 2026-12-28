@@ -22,6 +22,7 @@ from typing import (
     FrozenSet,
     List,
     Mapping,
+    NamedTuple,
     Optional,
     Protocol,
     Sequence,
@@ -47,6 +48,15 @@ def _no_kinds_by_root() -> Mapping[str, FrozenSet[str]]:
     return {}
 
 
+class UntoldTypes(NamedTuple):
+    """The records a source kept from the reader without saying their type: they
+    are of none of the types in ``but_for``, each of which was read whole or is
+    named unread. ``cause`` says why they were not read, as a clause."""
+
+    but_for: FrozenSet[str]
+    cause: str
+
+
 @dataclass(frozen=True)
 class ReadReport:
     """What a connector's latest read found and could not read.
@@ -65,6 +75,19 @@ class ReadReport:
     and nothing of the source is marked, deleted or removed
     (sync/manager_tree_gaps.py).
 
+    untold_types: set when the source held records back and did not say of
+    which type, only of which they are not. Every other type the source's tree
+    or its last Bronze copy holds is then unread (sync/manager_tree_gaps.py).
+
+    held_back: whether what is unread is unread because the source left records
+    out and counted them, so the first such run is the day since when
+    (sync/unread_kinds.py).
+
+    software_held_back: whether the source held back rows of what is installed on
+    its records, or of what is open against them. What it says of either then
+    covers a part, so nothing is taken for gone on the word of it
+    (sync/tree_threats.py).
+
     case_insensitive_types: whether the source names a resource type in no set
     case, so that two types that differ in case alone are one type wherever a
     type it could not list is matched (sync/unread_kinds.py). For any other,
@@ -77,8 +100,8 @@ class ReadReport:
     unread_resource_types_by_root: the same as ``unread_resource_types`` for a
     source that reads several trees: by the id of a tree's root node, the
     resource types it could not read under that root. A type named here is
-    unread under those roots alone; one named in ``unread_resource_types`` is
-    unread everywhere. A source that names any root, one read whole with no
+    unread under those roots alone; one named in ``unread_resource_types``, or
+    under every root, is unread everywhere. A source that names any root, one read whole with no
     type included, has the run keep a record of its Bronze copy
     (sync/manager_tree_gaps.py).
 
@@ -106,6 +129,9 @@ class ReadReport:
     unread_resource_types: FrozenSet[str] = frozenset()
     unread_causes: Mapping[str, str] = field(default_factory=_no_texts)
     untyped_resources: int = 0
+    untold_types: Optional[UntoldTypes] = None
+    held_back: bool = False
+    software_held_back: bool = False
     case_insensitive_types: bool = False
     optional_resource_types: FrozenSet[str] = frozenset()
     unread_resource_types_by_root: Mapping[str, FrozenSet[str]] = field(
@@ -116,6 +142,34 @@ class ReadReport:
     former_names: Mapping[str, str] = field(default_factory=_no_texts)
     names_as_read: Mapping[str, str] = field(default_factory=_no_texts)
 
+    def may_lack(self, kind: Optional[str]) -> bool:
+        """Whether a record of the type ``kind`` may still be in the source though
+        this read does not hold it: its type was not read whole, under one root at
+        least, or the read held something it named no type for. ``kind`` is None
+        for a record whose type is not known, which may be of any."""
+        everywhere = self.unread_resource_types
+        return self._lacks(kind, everywhere.union(*self.unread_resource_types_by_root.values()))
+
+    def may_lack_everywhere(self, kind: Optional[str]) -> bool:
+        """``may_lack``, but for a type some of the source's trees listed whole: an
+        item of it that the read lacks may well be gone, and how many of them are
+        missing says something of the read. A type no tree listed whole is lacked
+        everywhere, whichever way the source names it."""
+        by_root = self.unread_resource_types_by_root.values()
+        nowhere_listed = frozenset[str].intersection(*by_root) if by_root else frozenset[str]()
+        return self._lacks(kind, self.unread_resource_types | nowhere_listed)
+
+    def _lacks(self, kind: Optional[str], unread: FrozenSet[str]) -> bool:
+        if self.untyped_resources > 0:
+            return True
+        if kind is None:
+            return bool(unread) or self.untold_types is not None
+        if self.case_insensitive_types:
+            unread, kind = frozenset(name.casefold() for name in unread), kind.casefold()
+        return kind in unread or (
+            self.untold_types is not None and kind not in self.untold_types.but_for
+        )
+
 
 class StatedFields(TypedDict, total=False):
     """The fields of a ``ReadReport`` a connector states in one statement
@@ -125,6 +179,9 @@ class StatedFields(TypedDict, total=False):
     unread_resource_types: FrozenSet[str]
     unread_causes: Mapping[str, str]
     untyped_resources: int
+    untold_types: Optional[UntoldTypes]
+    held_back: bool
+    software_held_back: bool
     case_insensitive_types: bool
     optional_resource_types: FrozenSet[str]
     unread_resource_types_by_root: Mapping[str, FrozenSet[str]]

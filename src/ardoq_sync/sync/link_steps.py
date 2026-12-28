@@ -84,7 +84,9 @@ def _servicenow(run: TreeRun) -> int:
     """ServiceNow's CIs, applications and products to what they name."""
     # Not to the designs: a running workspace holds no reference into theirs.
     return ServiceNowLinks(link_reconciler(run.state)).reconcile(
-        run.design.without_designs(run.state.pushed_trees), run.state.runtime_index
+        run.design.without_designs(run.state.pushed_trees),
+        run.state.runtime_index,
+        run.state.kept_nodes,
     )
 
 
