@@ -187,7 +187,7 @@ source fails for the run.
 | `SERVICENOW_ARDOQ_WORKSPACE_ID` | Target workspace. Without it the connector stays off. | When enabled |
 | `SERVICENOW_CLIENT_ID`, `SERVICENOW_CLIENT_SECRET` | OAuth client credentials (the secret is secret); a token is requested from `/oauth_token.do` without following redirects. | These, a token, or the user and password |
 | `SERVICENOW_API_TOKEN` | A bearer token (secret), used when no client credentials are set. | As above |
-| `SERVICENOW_API_USER`, `SERVICENOW_API_PASSWORD` | Basic authentication (the password is secret). | As above |
+| `SERVICENOW_API_USER`, `SERVICENOW_API_PASSWORD` | Basic authentication (the password is secret). An instance that restricts it accepts only an account with **Web service access only** ticked or the role `snc_basic_auth_api_access` (Runbook 23). | As above |
 | `SERVICENOW_BUSINESS_APP_TABLE`, `SERVICENOW_TECH_PRODUCT_TABLE`, `SERVICENOW_KEY_VALUE_TABLE`, `SERVICENOW_RELATIONSHIP_TABLE` | Table names; default `cmdb_ci_business_app`, `sn_tech_product`, `cmdb_key_value` and `cmdb_rel_ci`. Lowercase letters, digits and underscores only. | No |
 | `SERVICENOW_CI_CLASSES` | Comma-separated CI classes, at most 50, each read from its own table; default the CSDM service classes and the infrastructure classes. | No |
 | `SERVICENOW_TBM_COST_TABLE` | The table of Apptio or Cloudability TBM cost rows (ADR 0023); unset, no cost is read. | No |

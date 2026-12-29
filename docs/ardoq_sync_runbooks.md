@@ -2109,7 +2109,11 @@ canonical model ([ADR 0022](adr/0022-servicenow-cmdb-dog-tag-and-csdm-alignment.
 1. In ServiceNow, create an OAuth application (client credentials) or a service
    account with read access to `cmdb_ci_business_app`, `sn_tech_product`, the CI
    class tables, `cmdb_key_value`, `cmdb_rel_ci` and, for FinOps, the TBM cost
-   table. Rows the ACLs hide are not read.
+   table. Rows the ACLs hide are not read. Prefer the OAuth application. A
+   service account that signs in with a user and password must have **Web service
+   access only** ticked (`web_service_access_only`) or hold the role
+   `snc_basic_auth_api_access`: an instance that restricts basic authentication
+   refuses the API requests of an ordinary account.
 2. Put `SERVICENOW_INSTANCE_URL`, `SERVICENOW_ARDOQ_WORKSPACE_ID` and the
    credentials in API Management (the bootstrap's `sources.servicenow` section
    writes them as Key Vault references). Set `SERVICENOW_TBM_COST_TABLE` for
@@ -2139,7 +2143,12 @@ canonical model ([ADR 0022](adr/0022-servicenow-cmdb-dog-tag-and-csdm-alignment.
 
 **If it fails:** a ServiceNow source that fails every run with a redirect means
 the instance URL or the OAuth endpoint sends to a login page: check the URL and
-the client's grant type. Unresolved dog-tag links mean a tag names an
+the client's grant type. A `401` with a user and password that are right means the
+instance restricts basic authentication
+(`glide.authenticate.basic_auth.restriction.enforce` is `true`) and the account is
+not allowed: its system log says `denied basic-auth API call for interactive-login
+user`. Tick **Web service access only** on the account or use OAuth; do not turn
+the restriction off. Unresolved dog-tag links mean a tag names an
 `APMnnnnn` no Business Application holds (`ORPHAN_APM_DOG_TAG`). A run log
 `Column ... already exists` after the upgrade means another process altered the
 table between the read of its columns and the `ALTER TABLE`; run the task again.
