@@ -27,7 +27,6 @@ from ardoq_sync.sync.rotation_posture import (
     IN_ROTATION_SCOPE,
     MAX_APPLICATIONS,
     VIEW_COMPLIANCE,
-    PinnedRotationFlag,
     RotationPosture,
     build_rotation_posture,
     stamp_rotation_posture,
@@ -364,19 +363,6 @@ class TestTheFlag(ConfigSandbox):
         app = application()
         stamp_rotation_posture([app], posture)
         self.assertEqual(app.extra_fields[UNSETTLED_POSTURE_FIELDS], sorted(ROTATION_POSTURE))
-
-    def test_a_run_reads_it_once_however_it_changes(self) -> None:
-        live = MagicMock()
-        live.is_enabled.side_effect = [True, False]
-        pinned = PinnedRotationFlag(live)
-        self.assertTrue(pinned.is_enabled(FF_FEATURE_SITE_ROTATION_ATTESTATION))
-        self.assertTrue(pinned.is_enabled(FF_FEATURE_SITE_ROTATION_ATTESTATION, default=False))
-        # Any other flag is read as it stands.
-        self.assertFalse(pinned.is_enabled(FF_FEATURE_MODEL_ALIGNER, default=True))
-        live.is_enabled.assert_called_with(FF_FEATURE_MODEL_ALIGNER, True)
-        self.assertEqual(live.is_enabled.call_count, 2)
-        pinned.close()
-        live.close.assert_called_once_with()
 
     def test_no_field_it_stamps_is_a_survey_answer(self) -> None:
         written = {DEFAULT_ATTRIBUTE_REGISTRY[name] for name in ROTATION_POSTURE}

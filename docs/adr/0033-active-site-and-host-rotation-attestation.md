@@ -753,3 +753,9 @@ one until somebody deletes it: no run removes a reference of that type.
 
 A rack that carries an application key of its own now passes it down to what
 is in it, as any container does, where a rack took the key of a server.
+
+## Note, 2026-12-28: one flag value a run, for three flags
+
+The class that reads the site rotation flag once a run is now `PinnedFlags`, in
+`src/ardoq_sync/sync/run_switches.py`. It reads the two switches of the model aligner
+once as well (ADR 0088).

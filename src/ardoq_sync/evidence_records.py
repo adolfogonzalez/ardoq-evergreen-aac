@@ -397,7 +397,7 @@ FEATURE_EVIDENCE: Tuple[Evidence, ...] = (
     ),
     Evidence(
         "Deleting orphans and emptying fields no source supplies",
-        ("test_manager.py", "test_aligner.py", "test_field_model.py"),
+        ("test_manager.py", "test_aligner.py", "test_aligner_switches.py", "test_field_model.py"),
         "Only a tenant can show the rest",
         "Every deletion; that a null empties a field was shown in November 2026",
         flags=(

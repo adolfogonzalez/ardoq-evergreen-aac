@@ -202,7 +202,7 @@ LaunchDarkly cannot be reached at start-up, or any single flag evaluation fails.
 | `connector.azure.enabled` | on | Azure connector |
 | `connector.aws.enabled`, `.gcp.`, `.oci.`, `.vmware.`, `.ansible.`, `.github.`, `.collibra.`, `.ibm_ace.`, `.b2bi.`, `.iriusrisk.`, `.architecture_as_code.`, `.servicenow.`, `.lucidchart.`, `.jira.`, `.databricks.` | off | The other connectors |
 | `feature.entrio_cleansing.enabled` | on | A tree root named as a vendor takes the vendor's normalised name from the names the name exchange holds; no name is sent to Entrio, and nothing is renamed with the name normalisation off (ADR 0059) |
-| `feature.model_aligner.enabled` | on | Push trees through the aligner |
+| `feature.model_aligner.enabled` | on | The push of a tree may remove components and links; off, nothing is removed and every other protection holds |
 | `feature.threat_intel_gti.enabled` | off | GTI enrichment |
 | `feature.threat_intel_sentinel.enabled` | off | Sentinel enrichment |
 | `feature.unity_catalog_publish.enabled` | off | Unity Catalog catalogs and the API read model |
@@ -933,7 +933,11 @@ out to every environment, and `CrossWorkspaceLinkReconciler`
     removal was deliberate, `--operation accept_orphans` with the workspace, the
     source and the confirmation marks them, audits `aligner.orphans.accepted`,
     and they are deleted 7 days later unless they return.
-  - `feature.aligner_orphan_deletion.enabled` (on) can turn deletion off.
+  - `feature.aligner_orphan_deletion.enabled` (on) can turn deletion off, and
+    `feature.model_aligner.enabled` (on) that of the design comparison's records
+    too. With either off, links no longer stated are kept as well, every other
+    protection holds, each run says so (`aligner.deletion.off`), and the seven
+    days start over (ADR 0088).
 
 ### Environment masking
 

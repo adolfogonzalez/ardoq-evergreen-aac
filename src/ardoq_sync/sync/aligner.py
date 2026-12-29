@@ -123,6 +123,10 @@ class ModelAligner:
     component is renamed because a namesake came or went. ``save_names_ahead``
     writes one tree's record where the next run reads it, before the run
     ends: the renames about to be made, and those made.
+
+    Without ``judges``, as when deletion is switched off, nothing the trees lack
+    is newly marked or deleted. The marks are still kept true: a component that
+    is back loses its mark, and a name renamed away gains one (ADR 0088).
     """
 
     def __init__(
@@ -131,7 +135,9 @@ class ModelAligner:
         names_hidden: Optional[Mapping[str, bool]] = None,
         pushed_names: Optional[Dict[str, Any]] = None,
         save_names_ahead: Optional[WriteAhead] = None,
+        judges: bool = True,
     ) -> None:
+        self._judges = judges
         self._log = logging.getLogger(f"{__name__}.ModelAligner")
         self._audit = AuditLogger("ModelAligner")
         self.ardoq = ardoq
@@ -453,6 +459,9 @@ class ModelAligner:
             # What the tree lacks may be anything of the source's: nothing is gone,
             # and a name the tree holds again is no longer missing.
             return {name: since for name, since in marks.items() if name not in present}
+        if not self._judges:
+            kept = marked_away(marks, renamed_away, target_names, now)
+            return {name: since for name, since in kept.items() if name not in present}
         updated = self._remove_own_orphans(
             workspace_id,
             source,
@@ -736,20 +745,6 @@ class ModelAligner:
             "aligner.replaced.removed", workspace_id=workspace_id, count=len(gone) - len(left)
         )
 
-    def source_is_absent(self, workspace_id: str, source: str) -> bool:
-        """Whether ``source`` owns no component in the workspace, read without
-        aligning anything. False when the workspace could not be read: nothing
-        then says the source is gone."""
-        try:
-            existing = self._held(workspace_id, ())
-        except APIError as e:
-            self._log.error(
-                "ModelAligner: cannot fetch existing components: %s",
-                sanitize_for_log(e),
-            )
-            return False
-        return not any(owner_of(c.get("description")) == source for c in existing)
-
     def _align_empty_tree(
         self,
         workspace_id: str,
@@ -800,15 +795,15 @@ class ModelAligner:
             spared = self._spared(
                 workspace_id, source, existing, set(), unread_types, unread_lines, every_type, fold
             )
-        if marks is None:
+        if marks is None or not self._judges:
             if owns_any:
-                # Orphan deletion is off, so nothing is marked; the caller is told
+                # Deletion is off, so nothing is marked; the caller is told
                 # the source still has components and must not take the read as whole.
                 self._log.warning(
                     "Workspace '%s': %s returned no tree and still has components there; "
-                    "none is marked or deleted. Orphan deletion is off, so the source stays held "
-                    "back until it returns records, its components are removed from the "
-                    "workspace, or orphan deletion is switched on.",
+                    "none is marked or deleted. Deletion is switched off, so the source stays "
+                    "held back until it returns records, its components are removed from the "
+                    "workspace, or deletion is switched on (Runbook 17).",
                     workspace_id,
                     source,
                 )

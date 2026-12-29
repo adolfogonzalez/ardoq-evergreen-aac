@@ -89,7 +89,6 @@ from ardoq_sync.store import read_model_tables
 from ardoq_sync.store.read_model_tables import TABLE_SCORECARD_FINDINGS, TABLE_SCORECARDS, TABLES
 from ardoq_sync.store.uc_semantics import Relation
 from ardoq_sync.sync import posture, terraform_links
-from ardoq_sync.sync.aligner import ModelAligner
 from ardoq_sync.sync.ardoq_readiness import products_switched_on
 from ardoq_sync.sync.gated_defaults import ardoq_settings
 from ardoq_sync.sync.mapper import ArdoqModelMapper
@@ -1797,18 +1796,22 @@ class TestTheRun(ConfigSandbox):
     def empty(self) -> TreeStub:
         return TreeStub([], name="Jira", workspace="ws-jira")
 
+    def holds_something_of_jira(self, mgr: Any) -> None:
+        as_mock(mgr.state.ardoq.fetch_components).return_value = [
+            {"_id": "c1", "name": "SYNC-1", "description": "Text\n\nSource: Jira | Type: Issue"}
+        ]
+
     def test_a_source_that_holds_nothing_does_not_keep_the_scorecards_from_being_built(
         self,
     ) -> None:
         mgr = bare_manager([self.scorecards, self.cloud(), self.empty()], self.flags)
         # It has nothing in Ardoq and nothing now: its empty read is whole.
-        with patch.object(ModelAligner, "source_is_absent", return_value=True):
-            mgr.trees.push_model_trees()
+        mgr.trees.push_model_trees()
         self.assertEqual(list(self.pushed(mgr)), ["ws-azure", "ws-scorecards"])
         self.assertEqual(mgr.state.withheld_this_run, set())
         # Forgotten with the run: the next one decides again.
-        with patch.object(ModelAligner, "source_is_absent", return_value=False):
-            mgr.trees.push_model_trees()
+        self.holds_something_of_jira(mgr)
+        mgr.trees.push_model_trees()
         self.assertIn("ArchitectureScorecard", mgr.state.withheld_this_run)
 
     def test_a_source_synced_as_a_flat_catalogue_does_not_either(self) -> None:
@@ -1825,10 +1828,8 @@ class TestTheRun(ConfigSandbox):
                 if tripped:
                     mgr.state.extracted_records = {"Jira": [{"id": "SYNC-1"}]}
                     scripted(mgr.state.lifecycle).tripped_sources = frozenset({"Jira"})
-                with (
-                    patch.object(ModelAligner, "source_is_absent", return_value=False),
-                    self.assertLogs("test.SyncManager", "WARNING"),
-                ):
+                self.holds_something_of_jira(mgr)
+                with self.assertLogs("test.SyncManager", "WARNING"):
                     mgr.trees.push_model_trees()
                 self.assertEqual(list(self.pushed(mgr)), ["ws-azure"])
                 self.assertEqual(mgr.state.withheld_this_run, {"Jira", "ArchitectureScorecard"})

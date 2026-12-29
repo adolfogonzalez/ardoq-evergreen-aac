@@ -463,3 +463,10 @@ A source that returns no tree records and reports
 each type it could not list as a source with a tree does, from the first
 such run, with nothing carried into the empty tree and no empty read kept as
 a type's last read.
+
+## Note, 2026-12-28: with the aligner switched off
+
+The aligner switched back on now finds what went while it was off, as orphan deletion
+switched back on does: with either off, what a region listed whole without is
+remembered with its type in the unread state, and the first run that may delete marks
+it (ADR 0088).

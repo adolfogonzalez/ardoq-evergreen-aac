@@ -137,6 +137,20 @@ class TestOrphanDeletion(unittest.TestCase):
         )
         self.assertEqual(marks, {})
 
+    def test_with_deletion_off_the_mark_of_an_unread_kind_is_kept(self):
+        self.aligner = ModelAligner(one_environment(self.ardoq), judges=False)
+        self.ardoq.fetch_components.return_value = [*self.existing, typed("Policy 0", "Policy")]
+        marks = self.aligner.align_workspace(
+            "ws1",
+            self.tree,
+            "AWS",
+            {"Policy 0": NOW.isoformat(), "Keep 0": NOW.isoformat()},
+            NOW,
+            unread_types=("Policy",),
+        )
+        self.assertEqual(marks, {"Policy 0": NOW.isoformat()})
+        self.ardoq.delete_owned_components.assert_not_called()
+
     def test_an_orphan_under_seven_days_is_kept(self):
         six_days = (NOW - timedelta(days=6)).isoformat()
         self.assertEqual(self.align({"Gone": six_days}, extra=[owned("Gone")]), {"Gone": six_days})

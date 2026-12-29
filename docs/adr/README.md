@@ -31,14 +31,14 @@ decision supersedes an earlier one rather than editing it.
 | [0023](0023-apptio-cloudability-tbm-finops-and-dq-exceptions.md) | Bring Apptio and Cloudability TBM costs into the canonical model, and report bad data as exceptions | Accepted; note 2026-11-23 |
 | [0024](0024-ardoq-custom-fields-checked-against-the-workspace-model.md) | Send Ardoq custom fields in customFields, check them against the workspace model, and empty the ones a source stops supplying | Accepted; note 2026-11-22 (contract confirmed) |
 | [0025](0025-pull-requests-on-ephemeral-runners-and-pinned-actions.md) | Run pull requests on ephemeral GitHub-hosted runners, pin every action to a commit, and fail on an exploited exposure | Accepted |
-| [0026](0026-lucidchart-connector-and-standard-import-diagrams.md) | Read Lucidchart with a static API key, and write the C4 views as Lucid Standard Import packages | Accepted; notes 2026-12-01, 2026-12-02, 2026-12-20, 2026-12-22, 2026-12-27 (0081) |
+| [0026](0026-lucidchart-connector-and-standard-import-diagrams.md) | Read Lucidchart with a static API key, and write the C4 views as Lucid Standard Import packages | Accepted; notes 2026-12-01, 2026-12-02, 2026-12-20, 2026-12-22, 2026-12-27 (0081), 2026-12-28 (0088) |
 | [0027](0027-immutable-engine-settings-and-composed-sync-manager.md) | Pass the sync engine its settings as one immutable value and compose the sync manager | Accepted; note 2026-12-02 |
 | [0028](0028-read-only-mcp-server-over-governed-views.md) | Serve a read-only Model Context Protocol server over the read model and the Gold views | Accepted; notes 2026-12-02, 2026-12-26 (0078), 2026-12-27 (0081) |
 | [0029](0029-finos-calm-decorators-and-ccc-alignment.md) | Read FINOS CALM through the manifest validator, carry enterprise data in decorators, and map controls to the CCC catalogue | Accepted; note 2026-12-27 (0081) |
 | [0030](0030-servicenow-ai-control-tower-and-finos-aigf-governance.md) | Read ServiceNow AI Control Tower behind a flag, recognise cloud AI services, and govern declared AI against a pinned FINOS AIGF catalogue | Accepted; note 2026-12-28 (0087) |
 | [0031](0031-automated-ardoq-use-case-enablement-and-readiness-governance.md) | Fill the default registries, stamp posture on components, and govern Ardoq readiness by blueprint, audit and signed evidence | Accepted |
 | [0032](0032-servicenow-ham-sam-and-vulnerability-response.md) | Read ServiceNow HAM, SAM and Vulnerability Response as facts folded onto the records the estate already has | Accepted |
-| [0033](0033-active-site-and-host-rotation-attestation.md) | Record where each application is active and keep signed proof that it rotated | Accepted; notes 2026-12-07, 2026-12-08 |
+| [0033](0033-active-site-and-host-rotation-attestation.md) | Record where each application is active and keep signed proof that it rotated | Accepted; notes 2026-12-07, 2026-12-08, 2026-12-28 (0088) |
 | [0034](0034-jira-connector.md) | Read Jira projects and epics as work on the estate, tied to an application by a label | Accepted |
 | [0035](0035-databricks-on-any-cloud.md) | Sign in to a Databricks workspace on any cloud, and read a workspace as a source | Accepted |
 | [0036](0036-kubernetes-applications-as-a-source.md) | Read the applications of a Kubernetes cluster of any flavour as a source | Accepted |
@@ -49,7 +49,7 @@ decision supersedes an earlier one rather than editing it.
 | [0041](0041-sources-declared-in-a-mapping-file.md) | Declare a source of paged listings in a mapping file read by one reader, HCP Terraform first | Accepted |
 | [0042](0042-read-only-resource-ids-from-terraform-state.md) | Read only resource IDs from Terraform state, and link managed resources to cloud resources | Accepted |
 | [0043](0043-terraform-workspace-health-from-the-explorer.md) | Read each Terraform workspace's health, module versions and dependencies from HCP Terraform's listings | Accepted |
-| [0044](0044-retire-a-flag-that-no-longer-protects.md) | Retire a flag that is on by default once turning it off protects nothing | Accepted |
+| [0044](0044-retire-a-flag-that-no-longer-protects.md) | Retire a flag that is on by default once turning it off protects nothing | Accepted; note 2026-12-28 (0088) |
 | [0045](0045-the-cmdb-is-the-system-of-record.md) | Treat the ServiceNow CMDB as the system of record, with the discovery sources as enrichment, from one map of data elements | Accepted |
 | [0046](0046-servicenow-business-architecture.md) | Read business capabilities, value streams and their stages from ServiceNow | Accepted |
 | [0047](0047-entra-id-identity-and-access-as-metadata.md) | Read Microsoft Entra ID identity and access as metadata: app registrations, service principals, credential dates, permissions and Conditional Access coverage | Accepted |
@@ -65,16 +65,16 @@ decision supersedes an earlier one rather than editing it.
 | [0057](0057-serve-the-api-from-a-lakebase-copy.md) | Serve the API from a copy of its views in Lakebase Postgres | Accepted; note 2026-12-26 (0078) |
 | [0058](0058-sql-tests-on-duckdb-and-on-databricks.md) | Run the SQL tests on the embedded DuckDB model in CI and on a real SQL warehouse on request, from one test body, and retire DuckDB only under stated conditions | Accepted |
 | [0059](0059-entrio-name-normalisation-and-vendor-enrichment.md) | Send the portfolio in Gold to Entrio, store its answers, and write them to ServiceNow only on request | Accepted |
-| [0060](0060-one-network-model-for-every-cloud.md) | Build one network model for every cloud from what the connectors read | Accepted |
+| [0060](0060-one-network-model-for-every-cloud.md) | Build one network model for every cloud from what the connectors read | Accepted; note 2026-12-28 (0088) |
 | [0061](0061-mask-sensitive-data-in-dev-and-qa.md) | Mask sensitive data in the DEV and QA Ardoq environments | Accepted; note 2026-12-27 (0083) |
 | [0062](0062-messaging-internals-from-each-clouds-control-plane.md) | Read the internals of messaging services from each cloud's control plane | Accepted |
 | [0063](0063-openshift-platforms-through-the-kubernetes-source.md) | Read OpenShift through the Kubernetes source, from documentation, and never a route's key | Accepted |
 | [0064](0064-azure-migrate-as-the-recommended-vmware-reading.md) | Read the VMware estate from Azure Migrate's discovery, beside vCenter | Accepted |
-| [0065](0065-lucidchart-designs-in-a-workspace-of-their-own.md) | Keep the architects' Lucidchart designs in an Ardoq workspace of their own, compare them with what runs, and leave Ardoq's native Lucidchart integration to the operator | Accepted |
+| [0065](0065-lucidchart-designs-in-a-workspace-of-their-own.md) | Keep the architects' Lucidchart designs in an Ardoq workspace of their own, compare them with what runs, and leave Ardoq's native Lucidchart integration to the operator | Accepted; note 2026-12-28 (0088) |
 | [0066](0066-simplify-without-changing-behaviour.md) | Simplify the pipeline's wiring without changing what it does, read a number in outside text as ASCII digits only, and name the design patterns in use | Accepted |
 | [0067](0067-cut-a-fields-text-between-words.md) | Cut a field's text between words, so that no part of a value masking replaces whole is written | Accepted |
-| [0068](0068-cut-a-name-between-words-and-rename-in-place.md) | Cut a name between words and rename the component in place, one source at a time, ServiceNow first | Accepted |
-| [0069](0069-rename-in-place-when-a-namesake-comes-or-goes.md) | Rename a component in place when a node of the same name comes or goes, from a record of what the last push named each node, and cut the digest that tells two apart between words | Accepted |
+| [0068](0068-cut-a-name-between-words-and-rename-in-place.md) | Cut a name between words and rename the component in place, one source at a time, ServiceNow first | Accepted; note 2026-12-28 (0088) |
+| [0069](0069-rename-in-place-when-a-namesake-comes-or-goes.md) | Rename a component in place when a node of the same name comes or goes, from a record of what the last push named each node, and cut the digest that tells two apart between words | Accepted; note 2026-12-28 (0088) |
 | [0070](0070-mask-the-enterprise-entity-id-in-dev-and-qa.md) | Mask the enterprise entity ID in DEV and QA with a keyed pseudonym, and leave the real IDs as they are | Accepted |
 | [0071](0071-ask-the-curated-data-the-review-questions-offline.md) | Ask the curated data the four review questions, offline, and list what it cannot answer | Accepted; notes 2026-12-26 (0073, 0074, 0075, 0076, 0077) |
 | [0072](0072-publish-to-no-ardoq-environment.md) | Let a deployment publish to no Ardoq environment | Accepted |
@@ -93,6 +93,7 @@ decision supersedes an earlier one rather than editing it.
 | [0085](0085-keep-what-servicenow-holds-back.md) | Keep what ServiceNow holds back | Accepted |
 | [0086](0086-one-component-for-each-real-thing.md) | One component for each real thing | Accepted |
 | [0087](0087-read-every-cloud-for-the-same-facts.md) | Read every cloud for the same facts | Accepted |
+| [0088](0088-keep-every-protection-while-deletion-is-off.md) | Keep every protection while deletion is off | Accepted |
 
 New records copy the structure of 0001 and take the next number. A correction
 that does not change a decision is added as a dated note at the end of the

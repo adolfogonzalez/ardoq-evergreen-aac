@@ -55,7 +55,7 @@ from ardoq_sync.sync.cut_name_rename import (
 from ardoq_sync.sync.link_authorship import StoodFor
 from ardoq_sync.sync.link_sets import CrossWorkspaceLink, LinkReconciliation, LinkTarget
 from ardoq_sync.sync.masked_client import MaskedEnvironmentClient
-from ardoq_sync.sync.run_switches import clear_unsourced_on
+from ardoq_sync.sync.run_switches import clear_unsourced_on, orphans_judged
 from ardoq_sync.sync.tree_references import TreeReferences
 from ardoq_sync.utils.exceptions import ConfigurationError, IntegrationError
 from ardoq_sync.utils.feature_flags import (
@@ -181,6 +181,7 @@ class ArdoqMultiClient:
         # environment stays drifted and is caught up again next run.
         self._left_on_catch_up: Dict[int, Set[Tuple[str, str]]] = {}
         clear_unsourced = clear_unsourced_on(flags)
+        delete_stale_links = orphans_judged(flags)
         for env_id in sorted(self.settings.ardoq_environments, reverse=True):
             env_config = self.settings.ardoq_environments[env_id]
             url = env_config["url"]
@@ -197,6 +198,7 @@ class ArdoqMultiClient:
                 session=env_session,
                 workspace_routes=routes,
                 clear_unsourced_fields=clear_unsourced,
+                delete_stale_links=delete_stale_links,
                 settings=settings,
                 cache_reads=True,
             )

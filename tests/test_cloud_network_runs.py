@@ -1108,12 +1108,18 @@ class FoundGoneTest(RunsTest):
         self.assertEqual({name for name in self.held() if name.startswith("dup")}, {firewall})
 
     def test_with_orphan_deletion_off_none_is_kept_and_it_goes_once_switched_on(self) -> None:
+        self.goes_once_switched_on(FF_FEATURE_ALIGNER_ORPHAN_DELETION)
+
+    def test_with_the_aligner_off_none_is_kept_and_it_goes_once_switched_on(self) -> None:
+        self.goes_once_switched_on(FF_FEATURE_MODEL_ALIGNER)
+
+    def goes_once_switched_on(self, switch: str) -> None:
         # A run that may delete nothing keeps no record as found gone, so
         # neither Bronze nor the state grows while the gap lasts. What the
         # west listed whole without is still remembered with its type, and
         # the first run that may delete marks it and deletes it after the
         # grace period.
-        off = {FF_FEATURE_ALIGNER_ORPHAN_DELETION: False}
+        off = {switch: False}
         self.run_once(self.gap(["w1", "w2"], ["e1"]), 0, **off)
         for day in (1, 2, 5):
             self.run_once(self.gap(["w1"]), day, **off)
@@ -1130,27 +1136,6 @@ class FoundGoneTest(RunsTest):
         self.run_once(self.gap(["w1"]), 13)
         self.assertNotIn("w2", self.held())
         self.assertLessEqual({"w1", "e1"}, set(self.held()))
-
-    def test_with_the_aligner_off_what_went_is_spared_until_the_type_is_read_whole(
-        self,
-    ) -> None:
-        # With the aligner off nothing is remembered of what the west listed
-        # whole without: once it is on, that component is spared, saying it
-        # was not read, until every region lists firewalls whole again.
-        off = {FF_FEATURE_MODEL_ALIGNER: False}
-        self.run_once(self.gap(["w1", "w2"], ["e1"]), 0, **off)
-        for day in (1, 5):
-            self.run_once(self.gap(["w1"]), day, **off)
-            self.assertNotIn("w2", self.bronze(), day)
-        for day in (6, 13, 30):
-            self.run_once(self.gap(["w1"]), day)
-            self.assertIn(NOT_READ, self.held()["w2"]["description"], day)
-            self.assertNotIn("w2", self.marked(), day)
-            self.assertEqual(self.found(), set(), day)
-        self.run_once(self.gap(["w1"], ["e1"]), 31)
-        self.assertIn("w2", self.marked())
-        self.run_once(self.gap(["w1"], ["e1"]), 38)
-        self.assertNotIn("w2", self.held())
 
     def test_a_record_found_gone_is_not_vouched_for_once_the_state_is_reset(self) -> None:
         self.first()
@@ -1391,8 +1376,7 @@ class SavedDigestTest(ConfigSandbox):
             scripted(manager.state.lifecycle).tripped_sources = frozenset({"Stub"})
         as_mock(manager.state.ardoq.push_model_tree).side_effect = push
         self.pushed = as_mock(manager.state.ardoq.push_model_tree)
-        with patch.object(ModelAligner, "source_is_absent", return_value=True):
-            manager.run()
+        manager.run()
         return self.saves
 
     def enrich(
@@ -1414,11 +1398,10 @@ class SavedDigestTest(ConfigSandbox):
         store.read_source_raw.return_value = None
         if tripped:
             scripted(manager.state.lifecycle).tripped_sources = frozenset({"Stub"})
-        with patch.object(ModelAligner, "source_is_absent", return_value=True):
-            try:
-                manager.enrich_model_trees()
-            except APIError:
-                pass
+        try:
+            manager.enrich_model_trees()
+        except APIError:
+            pass
 
     def tree(self, *names: str) -> List[ResourceNode]:
         root = ResourceNode(id="r", name="Root", depth=0, source="Stub", resource_type="Root")
@@ -1502,13 +1485,18 @@ class SavedDigestTest(ConfigSandbox):
         self.assertEqual(self.disk[TREE_COPY_STATE_KEY], self.held(False, "a", "b"))
 
     def test_a_run_and_an_enrichment_read_what_the_last_push_named_and_save_it(self) -> None:
-        # Beside the copies: the aligner, off here, would have read and written it.
+        # Beside the copies, and with deletion switched off: the record says what
+        # this push named, not what the last one did.
         named = {self.KEY: {"seen": "0a" * 6, "names": {"a": "a (Root)"}}}
         self.disk = {"pushed_names": copy.deepcopy(named)}
         self.run_sync(self.tree("a"))
-        self.assertEqual(self.disk["pushed_names"], named)
+        written = self.disk["pushed_names"]
+        self.assertEqual([*written], [self.KEY])
+        self.assertEqual([*written[self.KEY]], ["seen"])
+        self.assertNotEqual(written[self.KEY]["seen"], "0a" * 6)
+        self.disk["pushed_names"] = copy.deepcopy(named)
         self.enrich(self.tree("a"))
-        self.assertEqual(self.disk["pushed_names"], named)
+        self.assertEqual(self.disk["pushed_names"], written)
 
     def test_a_record_a_restore_took_away_while_the_run_was_going_is_not_written_back(
         self,
@@ -1527,7 +1515,7 @@ class SavedDigestTest(ConfigSandbox):
         # One that is still there is saved as ever.
         self.disk = {"pushed_names": copy.deepcopy(named)}
         self.run_sync(self.tree("a"))
-        self.assertEqual(self.disk["pushed_names"], named)
+        self.assertEqual([*self.disk["pushed_names"]], [self.KEY])
 
     def test_a_copy_record_a_restore_took_away_during_the_push_is_not_written_back(self) -> None:
         """A restore of the workspace resets its sources: no push is known to

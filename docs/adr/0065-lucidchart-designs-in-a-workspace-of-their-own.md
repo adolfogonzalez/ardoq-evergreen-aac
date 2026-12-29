@@ -358,3 +358,10 @@ a kit shared with the integration user would have been read as a drawing. Two
 fields typed by hand in the editor came back in the same form; typed with no
 shape selected, they were the page's and marked no shape. Still not confirmed:
 a shape copied in the editor, and everything against an Ardoq tenant.
+
+## Note, 2026-12-28: with the aligner off
+
+With `feature.model_aligner.enabled` off the records of the comparison are still
+written and none is deleted, as decided above. The tree is now pushed through the
+aligner all the same, so a component an architect drew under the name of a design
+element is not taken over (ADR 0088).

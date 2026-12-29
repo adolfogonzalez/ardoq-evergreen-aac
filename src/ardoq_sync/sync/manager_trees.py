@@ -38,14 +38,14 @@ from ardoq_sync.sync.run_records import (
     link_view,
     score_nodes,
 )
-from ardoq_sync.sync.run_switches import aligner_on
+from ardoq_sync.sync.run_switches import orphans_judged
 from ardoq_sync.sync.runtime_resources import (
     RuntimeLink,
     RuntimeResourceIndex,
     hydrate_runtime_nodes,
 )
 from ardoq_sync.sync.threat_engine import ThreatMatch
-from ardoq_sync.sync.tree_alignment import TreePush, align_tree
+from ardoq_sync.sync.tree_alignment import TreePush, align_tree, restart_marks_while_off
 from ardoq_sync.sync.tree_copy import TreeCopy, read_tree
 from ardoq_sync.sync.tree_step import AddedFormerNames, Phase, TreeRun, run_steps
 from ardoq_sync.sync.tree_steps import TREE_STEPS
@@ -120,7 +120,9 @@ class TreeSyncRunner:
                 self._state.names_hidden,
                 self._state.pushed_names,
                 self._save_names_ahead,
+                orphans_judged(self._state.flags),
             )
+        restart_marks_while_off(self._state, utc_now())
         self._state.threat_matches = {}
         self._state.threat_unread = {}
         self._state.node_quality = {}
@@ -290,7 +292,7 @@ class TreeSyncRunner:
                     self._state.withheld_this_run.add(source)
                 else:
                     self._whole_without_tree.add(source)
-                    if aligner is not None and aligner_on(self._state.flags):
+                    if aligner is not None:
                         align_tree(
                             self._state,
                             aligner,
@@ -318,7 +320,7 @@ class TreeSyncRunner:
                 # of a kind this run could not list is held still.
                 unread, _ = self._gaps.stated(connector)
                 absent = self._unpublished.empty_read_is_whole(connector, unread, utc_now())
-            elif aligner_on(self._state.flags):
+            else:
                 # Nothing to push: what the source left in Ardoq is now orphaned,
                 # save what is of a kind it could not list.
                 unread, _ = self._gaps.stated(connector)
@@ -345,11 +347,6 @@ class TreeSyncRunner:
                 )
                 absent = aligner.last_source_absent
                 kept_in_ardoq = aligner.last_spared_kinds
-            else:
-                # The aligner is off and changes nothing, but whether the source
-                # owns anything in the workspace still decides what its empty
-                # read means.
-                absent = aligner.source_is_absent(ws_id, source)
             if lost:
                 # Nothing is carried; Ardoq keeps what it spared, and Bronze and the
                 # canonical model keep what they had of the whole source, unless it
@@ -470,8 +467,9 @@ class TreeSyncRunner:
                 # this run read it, and what follows keeps it as it keeps a tree
                 # that was pushed. No name, mark or time of a push is recorded.
                 self.copy.record_unread(ws_id, source, {}, folds_case(connector))
-            elif aligner_on(self._state.flags):
-                # The aligner reports drift, pushes the tree and removes its orphans.
+            else:
+                # The aligner reports drift, pushes the tree and, unless a switch is
+                # off, removes its orphans (ADR 0088).
                 owns_intel = intel_complete and self.is_only_tree_source(connector, ws_id)
                 # A cloud's findings read whole this run replace those in Ardoq
                 # (ADR 0048); a read a breaker held back may lack their resources.
@@ -519,10 +517,6 @@ class TreeSyncRunner:
                     # that Ardoq alone names: Ardoq keeps them, marked as not
                     # read, and the state says how many.
                     self.copy.record_unread(ws_id, source, spared_kinds, fold)
-            else:
-                self._state.ardoq.push_model_tree(nodes, ws_id)
-                pushed = True
-                self.copy.record_unread(ws_id, source, {}, folds_case(connector))
         finally:
             # With no target the tree stands once it was kept: nothing was to be pushed.
             stands = pushed or aligner is None

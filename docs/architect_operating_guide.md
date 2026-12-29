@@ -510,7 +510,8 @@ platform's own monitoring.
   component (case 6). An Ardoq report over the 22 synced workspaces for
   components whose description lacks `| Type:` lists them.
 - **Deletions and breakers.** Alert on the audit events
-  `aligner.deletion_breaker.tripped`, `aligner.orphans.marked`,
+  `aligner.deletion_breaker.tripped`, `aligner.deletion.off` (a switch was left
+  off, and nothing is cleaned up), `aligner.orphans.marked`,
   `aligner.orphans.spared`, `aligner.replaced.removed` and `ardoq.component.deleted`; `breaker_trips` in `mv_platform_sync_slo` counts
   the source runs whose deletion breaker held back deletions.
   `aligner.orphans.left` names the due orphans an environment kept because
@@ -569,9 +570,8 @@ platform's own monitoring.
   qualified because of a namesake, `<name> (<parent's name>)`, which is kept
   until every region lists the type whole and then goes after the grace
   period. A run with the aligner or orphan deletion off keeps no such
-  record. Once orphan deletion is on again, the first run marks what a
-  region listed whole without; once the aligner is on again, what went
-  while it was off is kept until its type is listed in every region.
+  record. Once both are on again, the first run marks what a region listed
+  whole without.
 - **Kinds a source cannot list.** Alert on `sync.kind.unread`: it is audited
   once a kind at the end of every push, with one warning, for as long as a
   source is refused an optional listing, and says since when, the day of the
@@ -2005,7 +2005,7 @@ Lakebase Postgres and the warehouse whenever the copy cannot be vouched for.
 
 | Flag | Default | Controls |
 |---|---|---|
-| `feature.model_aligner.enabled` | On | Orphan detection and the aligned push |
+| `feature.model_aligner.enabled` | On | Everything a tree's push removes, links included; off, names are still protected and components renamed |
 | `feature.aligner_orphan_deletion.enabled` | On | Deleting a source's own orphans after 7 days |
 | `feature.clear_unsourced_fields.enabled` | On | Emptying the sync's own fields a source no longer supplies |
 | `feature.architecture_repository_links.enabled` | Off | `Implemented by repository` |

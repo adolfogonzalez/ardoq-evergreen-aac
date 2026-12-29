@@ -37,7 +37,7 @@ from ardoq_sync.sync.native_delta import (
     EntrioAlertReader,
     alert_id,
 )
-from ardoq_sync.sync.rotation_posture import PinnedRotationFlag
+from ardoq_sync.sync.run_switches import PinnedFlags
 from ardoq_sync.sync.tree_copy import read_tree
 from ardoq_sync.utils.exceptions import (
     APIError,
@@ -612,11 +612,15 @@ class TestModelTreePush(ConfigSandbox):
         mgr.trees.push_model_trees()
         as_mock(mgr.state.ardoq.push_model_tree).assert_called_once()
 
-    def test_aligner_is_skipped_when_the_flag_is_off(self):
-        self.mgr.state.flags = FakeFlags(**{"feature.model_aligner.enabled": False})
-        with patch("ardoq_sync.sync.manager_trees.ModelAligner") as aligner_cls:
-            self.mgr.trees.push_model_trees()
-        aligner_cls.return_value.align_workspace.assert_not_called()
+    def test_with_either_switch_off_the_aligner_pushes_and_judges_nothing(self):
+        for flag in ("feature.model_aligner.enabled", "feature.aligner_orphan_deletion.enabled"):
+            with self.subTest(flag):
+                self.mgr.state.flags = FakeFlags(**{flag: False})
+                self.mgr.state.orphan_marks = {"ws-tree|Tree": {"gone": "2026-01-01T00:00:00"}}
+                with patch("ardoq_sync.sync.manager_trees.ModelAligner") as aligner_cls:
+                    self.mgr.trees.push_model_trees()
+                aligner_cls.return_value.align_workspace.assert_called_once()
+                self.assertIs(aligner_cls.call_args.args[4], False)
 
 
 class EntrioStub(StubConnector):
@@ -670,9 +674,9 @@ class TestConstruction(ConfigSandbox):
         # The Ardoq clients take those in force, without the eight rotation fields
         # while the feature is off, so the sync neither writes nor empties them.
         handed = seams["ArdoqMultiClient"].call_args
-        # Every part reads the site rotation flag as the run first found it.
+        # Every part reads the flags a run reads once as it first found them.
         (pinned,) = handed.args
-        self.assertIsInstance(pinned, PinnedRotationFlag)
+        self.assertIsInstance(pinned, PinnedFlags)
         self.assertIs(seams["discover_connectors"].call_args.args[0], pinned)
         self.assertEqual(handed.kwargs["settings"], ardoq_settings(flags, Config.current()))
         self.assertNotIn("active_state", handed.kwargs["settings"].attribute_registry)

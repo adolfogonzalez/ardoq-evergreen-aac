@@ -27,7 +27,9 @@ from ardoq_sync.sync.gated_defaults import GATED_DEFAULTS, ardoq_settings, withh
 from ardoq_sync.sync.mapper import MAPPER_FIELDS, SURVEY_ANSWER_FIELDS, ArdoqModelMapper
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.utils.flag_keys import (
+    FF_FEATURE_ALIGNER_ORPHAN_DELETION,
     FF_FEATURE_CLEAR_UNSOURCED_FIELDS,
+    FF_FEATURE_MODEL_ALIGNER,
     FF_FEATURE_SITE_ROTATION_ATTESTATION,
 )
 
@@ -431,7 +433,8 @@ class OperatorCommandsPushWhatTheGateLeavesTest(unittest.TestCase):
             for function in ast.walk(tree)
             if isinstance(function, ast.FunctionDef)
             for call in ast.walk(function)
-            if isinstance(call, ast.Attribute) and call.attr == "push_model_tree"
+            if isinstance(call, ast.Attribute)
+            and call.attr in ("push_model_tree", "align_workspace")
         }
         self.assertEqual(pushing, set(self.PUSHED_BY_COMMANDS))
 
@@ -561,4 +564,23 @@ class MultiClientFlagTest(ConfigSandbox):
                 self.assertEqual(
                     {env.client._clear_unsourced_fields for env in multi.environments()},
                     {enabled},
+                )
+
+    def test_no_environment_client_removes_a_link_while_a_switch_of_the_aligner_is_off(
+        self,
+    ) -> None:
+        Config.ARDOQ_ENVIRONMENTS = {
+            4: {"url": BASE_URL, "token": "t", "org_label": None},
+            3: {"url": "https://uat.ardoq.test", "token": "t", "org_label": None},
+        }
+        for aligner, deletion in ((True, True), (True, False), (False, True)):
+            with self.subTest(aligner=aligner, deletion=deletion):
+                switches = {
+                    FF_FEATURE_MODEL_ALIGNER: aligner,
+                    FF_FEATURE_ALIGNER_ORPHAN_DELETION: deletion,
+                }
+                multi = ArdoqMultiClient(FakeFlags(**switches), session=MagicMock())
+                self.assertEqual(
+                    {env.client._delete_stale_links for env in multi.environments()},
+                    {aligner and deletion},
                 )

@@ -1460,7 +1460,28 @@ Components of other sources and components added by hand are never deleted.
 - **The IriusRisk knowledge base** belongs to the source `IriusRiskLibrary`,
   not to the IriusRisk threat-model tree, so the tree's sync never marks it.
 - **Stopping deletion.** Turn `feature.aligner_orphan_deletion.enabled` off.
-  Orphans are still logged; marks are kept and resume when the flag is on.
+  Nothing a model tree lacks is then newly marked or deleted, for any source or
+  cloud. Each run says so in a warning, `No component a model tree no longer
+  holds is deleted`, and in the audit event `aligner.deletion.off`: alert on it,
+  so that a switch is not left off by oversight.
+  1. Everything else goes on. Trees are pushed, names another owner holds are
+     qualified, and renamed components keep their place (ADR 0088). A run reads
+     the flags when it starts, so a change counts from the next run.
+  2. Links that are no longer stated are kept too, and so are closed security
+     findings. One thing is still replaced each run: the records of the
+     differences between the designs and what runs. To keep those as well, turn
+     `feature.model_aligner.enabled` off instead.
+  3. The seven days start over with each run made while a flag is off. What was
+     marked before is then deleted only after both flags have been on, and it
+     still missing, for seven days. A paused job starts nothing over: let one
+     run start with a flag off before the first with both on.
+  4. The first run with both on removes the links that are no longer stated, which
+     have no seven days, and catches up an environment that missed a deletion. While
+     a source is held back, by a breaker or for a read that may be partial, that
+     environment waits.
+  5. Neither flag stops a push or a rename. To leave a source's components as
+     they are, turn its own flag off. Neither governs the items of a flat
+     catalogue, whose clean-up has the same period and breaker.
 - **Restoring a deleted component.** Restore the workspace from the backup
   before the deletion (Runbook 3), in the environment concerned.
 - **Finding what was deleted.** Every deletion the platform makes, automatic or
@@ -4532,11 +4553,10 @@ never starts an import and never reads a scenario.
     answered that word since. This run's read may be whole; the comparison
     stays in part, as above, because the components the aligner held back
     may still be gone. With orphan deletion on, the next push that withholds
-    nothing answers it. With orphan deletion off
-    (`feature.aligner_orphan_deletion.enabled`) no push answers it: the
-    earlier word stands, run after run, until you accept it
-    (`accept_orphans`, Runbook 17) or turn orphan deletion back on. Fixing
-    the read alone does not clear it.
+    nothing answers it. With `feature.aligner_orphan_deletion.enabled` or
+    `feature.model_aligner.enabled` off no push answers it: the earlier word
+    stands, run after run, until you accept it (`accept_orphans`, Runbook 17)
+    or both are on again. Fixing the read alone does not clear it.
   - `<source> kinds not read this run: <kinds>`: the source could not list
     those kinds of resource (`sync.kind.unread`, Runbook 17, "A kind a source
     cannot list"). One kind left unread keeps every comparison `Compared in
@@ -5132,8 +5152,9 @@ others go after seven days.
    of the Azure, AWS, Google Cloud, OCI, VMware, Ansible and ServiceNow workspaces
    you use, on the component types of what they hold. The readiness audit lists
    them with the product `merged_record` (Runbook 29).
-3. `feature.aligner_orphan_deletion.enabled` is on. Without it nothing is deleted
-   and the duplicates stay.
+3. `feature.aligner_orphan_deletion.enabled` and `feature.model_aligner.enabled` are
+   on, as they are by default. With either off nothing is deleted and the duplicates
+   stay.
 4. You have a backup of the Ardoq environment (Runbook 3): the field values and
    tags people added to a duplicate are deleted with it.
 

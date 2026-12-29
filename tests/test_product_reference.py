@@ -572,7 +572,7 @@ class TestTheRun(ConfigSandbox):
     def test_a_source_that_holds_nothing_is_still_a_whole_read(self) -> None:
         mgr = bare_manager([self.reference, self.cloud([])], self.flags)
         with patch("ardoq_sync.sync.manager_trees.ModelAligner") as aligner_cls:
-            aligner_cls.return_value.source_is_absent.return_value = True
+            aligner_cls.return_value.last_source_absent = True
             aligner_cls.return_value.last_withheld = []
             aligner_cls.return_value.last_spared = []
             mgr.trees.push_model_trees()

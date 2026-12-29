@@ -10,12 +10,14 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from unittest.mock import MagicMock, patch
 
+from _ardoq_doubles import one_environment
 from _testsupport import ConfigValues, as_mock, same_workspace, setting
 
 from ardoq_sync import cli_arguments
 from ardoq_sync import main as cli
 from ardoq_sync.config import Config
 from ardoq_sync.engine_settings import EngineSettings
+from ardoq_sync.models import ResourceNode
 from ardoq_sync.store.evidence import verify_envelope
 from ardoq_sync.sync.multi_client import ArdoqEnvironment
 from ardoq_sync.utils.exceptions import APIError
@@ -894,6 +896,13 @@ class TestLogForwardingStartup(unittest.TestCase):
         attach.assert_called_once_with("https://cribl.example.com", "tok", Config.CRIBL_LOG_LEVEL)
 
 
+LIBRARY = [
+    ResourceNode(
+        id="t", name="Injection", depth=0, source="IriusRiskLibrary", resource_type="Threat"
+    )
+]
+
+
 class TestIriusRiskModes(unittest.TestCase):
     def test_missing_connector_exits_nonzero(self):
         with (
@@ -920,7 +929,7 @@ class TestIriusRiskModes(unittest.TestCase):
 
     def test_parsed_nodes_are_pushed_to_the_connector_workspace(self):
         connector = MagicMock()
-        connector.parse_libraries.return_value = ["node"]
+        connector.parse_libraries.return_value = LIBRARY
         connector.get_ardoq_workspace_id.return_value = "ws-irius"
         with (
             patch.object(Config, "load", side_effect=Config.current),
@@ -936,13 +945,14 @@ class TestIriusRiskModes(unittest.TestCase):
         self.assertEqual(multi.return_value.push_model_tree.call_args.args[1], "ws-irius")
         # Bronze holds the library's tree beside the sync's trees.
         store.return_value.write_source_raw.assert_called_once_with(
-            "IriusRiskLibrary_tree", ["node"]
+            "IriusRiskLibrary_tree", LIBRARY
         )
         connector.close.assert_called_once_with()
 
-    def migrate(self, multi: MagicMock, store: MagicMock) -> None:
+    def migrate(self, multi: Any, store: MagicMock) -> None:
         connector = MagicMock()
-        connector.parse_libraries.return_value = ["node"]
+        # Copies: the aligner may name a node of its tree otherwise.
+        connector.parse_libraries.return_value = [replace(node) for node in LIBRARY]
         with (
             patch.object(Config, "load", side_effect=Config.current),
             patch.object(cli, "_build_flags", return_value=MagicMock()),
@@ -955,14 +965,36 @@ class TestIriusRiskModes(unittest.TestCase):
         ):
             self.assertEqual(cli.migrate_iriusrisk(), cli.EXIT_OK)
 
+    def test_a_component_of_another_owner_is_not_taken_over(self):
+        for description, name in (
+            ("Drawn by an architect", "Injection (IriusRiskLibrary)"),
+            # The library's own, of an earlier migration, is written again.
+            ("Source: IriusRiskLibrary | Type: Threat", "Injection"),
+        ):
+            with self.subTest(description):
+                calls = MagicMock(may_mask=False)
+                own = "Source: IriusRiskLibrary | Type: Threat"
+                calls.fetch_components.return_value = [
+                    {"_id": "c-1", "name": "Injection", "description": description},
+                    {"_id": "c-2", "name": "Left the library", "description": own},
+                ]
+                with self.assertLogs("ardoq_sync.sync.aligner", "WARNING") as logged:
+                    self.migrate(one_environment(calls), MagicMock())
+                # Said and not deleted: a migration keeps no marks.
+                self.assertIn("Orphans: ['Left the library']", "\n".join(logged.output))
+                calls.delete_owned_components.assert_not_called()
+                pushed = calls.push_model_tree.call_args.args[0]
+                self.assertEqual([node.name for node in pushed], [name])
+
     def test_the_client_is_handed_the_masking_record_before_it_pushes(self):
         multi, store = MagicMock(may_mask=True), MagicMock()
         state: Dict[str, Any] = {"environment_masking": {"states": {"1": "masked"}}, "other": 1}
         store.load_state.return_value = state
         self.migrate(multi, store)
+        order = ["masking_states", "open_departed_names", "push_model_tree"]
         self.assertEqual(
-            [name for name, _, _ in multi.mock_calls][:3],
-            ["masking_states", "open_departed_names", "push_model_tree"],
+            [name for name, _, _ in multi.mock_calls if name in order],
+            order,
         )
         multi.masking_states.assert_called_once_with(state["environment_masking"])
         multi.open_departed_names.assert_called_once_with(store, state)
@@ -997,7 +1029,7 @@ class TestIriusRiskModes(unittest.TestCase):
 
     def test_the_library_is_staged_for_the_canonical_model_when_it_is_on(self):
         connector = MagicMock()
-        connector.parse_libraries.return_value = ["node"]
+        connector.parse_libraries.return_value = LIBRARY
         publisher = MagicMock()
         with (
             patch.object(Config, "load", side_effect=Config.current),
@@ -1012,11 +1044,11 @@ class TestIriusRiskModes(unittest.TestCase):
             self.assertEqual(cli.migrate_iriusrisk(), cli.EXIT_OK)
         run_id, batches = publisher.publish.call_args.args
         self.assertRegex(run_id, r"^\d{8}T\d{6}Z-[0-9a-f]{8}$")
-        self.assertEqual(batches, {"IriusRiskLibrary": ["node"]})
+        self.assertEqual(batches, {"IriusRiskLibrary": LIBRARY})
 
     def test_a_canonical_failure_does_not_fail_the_migration(self):
         connector = MagicMock()
-        connector.parse_libraries.return_value = ["node"]
+        connector.parse_libraries.return_value = LIBRARY
         with (
             patch.object(Config, "load", side_effect=Config.current),
             patch.object(cli, "_build_flags", return_value=MagicMock()),
@@ -1031,6 +1063,37 @@ class TestIriusRiskModes(unittest.TestCase):
             self.assertLogs("ardoq_sync.main", "ERROR"),
         ):
             self.assertEqual(cli.migrate_iriusrisk(), cli.EXIT_OK)
+
+    def test_no_component_of_another_owner_is_taken_over(self):
+        multi, store = MagicMock(may_mask=False), MagicMock()
+        multi.held_as_modelled.return_value = [
+            {"_id": "c1", "name": "Injection", "description": "Drawn by an architect"}
+        ]
+        nodes = [replace(LIBRARY[0])]
+        with patch(f"{__name__}.LIBRARY", nodes):
+            self.migrate(multi, store)
+        pushed = multi.push_model_tree.call_args.args[0]
+        self.assertEqual([node.name for node in pushed], ["Injection (IriusRiskLibrary)"])
+        multi.delete_components.assert_not_called()
+
+    def test_a_library_that_was_not_pushed_fails_and_is_not_staged(self):
+        connector, multi, publisher = MagicMock(), MagicMock(may_mask=False), MagicMock()
+        connector.parse_libraries.return_value = LIBRARY
+        multi.push_model_tree.side_effect = APIError("refused")
+        with (
+            patch.object(Config, "load", side_effect=Config.current),
+            patch.object(cli, "_build_flags", return_value=MagicMock()),
+            patch.object(cli, "_new_store"),
+            patch.object(cli, "build_canonical_publisher", return_value=publisher),
+            patch(
+                "ardoq_sync.connectors.iriusrisk.IriusRiskConnector.create", return_value=connector
+            ),
+            patch.object(cli, "ArdoqMultiClient", return_value=multi),
+            self.assertLogs("ardoq_sync.main", "ERROR"),
+        ):
+            self.assertEqual(cli.migrate_iriusrisk(), cli.EXIT_FAILURE)
+        publisher.publish.assert_not_called()
+        multi.close.assert_called_once_with()
 
     def test_the_connector_is_closed_when_the_migration_fails(self):
         connector = MagicMock()

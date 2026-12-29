@@ -983,3 +983,9 @@ character, the first counted 17 records of ServiceNow and 3 of AWS, so it finds
 what it looks for. The identity, IriusRisk and Ansible tables held no record
 matched to another, and the estate held no software name and no hosting unit:
 for those the queries are shown to run, not to count.
+
+## Note, 2026-12-28: with the aligner switched off
+
+The consequence above that a node under a new name makes a second component with the
+model aligner switched off no longer holds, for Lucidchart or any other source: the
+component is renamed in place whatever the aligner's switches say (ADR 0088).

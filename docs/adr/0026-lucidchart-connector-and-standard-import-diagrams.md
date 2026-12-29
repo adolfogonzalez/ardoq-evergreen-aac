@@ -255,3 +255,9 @@ name from `key` and, where there is none, from `name`. With it the thirteen
 tests of the module pass: a generated package imported, read back with its
 levels, dog-tags, containment and lines, and moved to the trash. No output of
 the manual tests of 2026-12-02 was kept, so what they read is not known.
+
+## Note, 2026-12-28: with the aligner switched off
+
+The rename of a cut name no longer depends on the model aligner's flag. With it off
+the component is renamed in place as well, and none stays beside it under the old
+name (ADR 0088).

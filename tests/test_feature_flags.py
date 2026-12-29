@@ -345,7 +345,7 @@ class TestFlagKeys(unittest.TestCase):
             fk.FF_CONNECTOR_AZURE,  # a source is switched by its flag like any other
             fk.FF_CONNECTOR_ENTRIO,  # the same
             fk.FF_FEATURE_CLEANSING,  # stops a tree's root being renamed; it sends nothing now
-            fk.FF_FEATURE_MODEL_ALIGNER,  # stops the aligner reading and changing a workspace
+            fk.FF_FEATURE_MODEL_ALIGNER,  # stops all the aligner removes (ADR 0088)
             fk.FF_FEATURE_ALIGNER_ORPHAN_DELETION,  # stops deletes in Ardoq
             fk.FF_FEATURE_CLEAR_UNSOURCED_FIELDS,  # stops fields being emptied in Ardoq
         }

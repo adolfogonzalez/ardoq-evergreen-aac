@@ -66,6 +66,7 @@ from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.setting_parsers import ReferenceType
 from ardoq_sync.sync.manager_handoff import SyncRunState
+from ardoq_sync.sync.run_switches import orphans_judged
 from ardoq_sync.sync.tree_references import MAX_TREE_REFERENCE_DELETIONS
 from ardoq_sync.sync.unread_kinds import (
     HELD,
@@ -88,7 +89,6 @@ from ardoq_sync.sync.unread_kinds import (
     stated_unread,
 )
 from ardoq_sync.utils.exceptions import IntegrationError
-from ardoq_sync.utils.flag_keys import FF_FEATURE_ALIGNER_ORPHAN_DELETION, FF_FEATURE_MODEL_ALIGNER
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
 from ardoq_sync.utils.security import sanitize_for_log
 
@@ -557,13 +557,11 @@ class TreeGaps:
         return len(retired)
 
     def _may_delete(self) -> bool:
-        flags = self._state.flags
         return (
             # Nothing is deleted where nothing is published (ADR 0072).
             self._state.publishes
             and self._state.orphan_marks is not None
-            and flags.is_enabled(FF_FEATURE_MODEL_ALIGNER, default=True)
-            and flags.is_enabled(FF_FEATURE_ALIGNER_ORPHAN_DELETION, default=True)
+            and orphans_judged(self._state.flags)
         )
 
     def remove_unstated_references(

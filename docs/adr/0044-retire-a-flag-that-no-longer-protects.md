@@ -102,3 +102,10 @@ loads the portfolio.
 The flag therefore no longer stops a call to an outside service. Off, it
 still stops a root being renamed in Ardoq, which is why it is left as it is
 here; whether that is reason enough to keep it is for a record of its own.
+
+## Note, 2026-12-28: what off means for the aligner
+
+`feature.model_aligner.enabled` is kept for good. Its reason in item 4, that off
+stops the aligner reading and changing a workspace, is replaced: off, nothing is
+removed, and a tree is still pushed through the aligner with every protection
+(ADR 0088).

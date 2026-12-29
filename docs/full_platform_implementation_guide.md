@@ -2389,28 +2389,32 @@ def check_workload_rotation(
 `src/ardoq_sync/sync/rotation_posture.py` reads the compliance view once a run and
 stamps five fields on the application in Ardoq; when it cannot be read they are
 marked unsettled, so Ardoq keeps what it holds. The run reads the feature flag
-once, so the connectors and the fields the sync owns agree on it:
+once, with the two switches of the model aligner, so its parts agree on them:
 
 ```python
-# --- IN FILE: src/ardoq_sync/sync/rotation_posture.py :: PinnedRotationFlag, stamp_rotation_posture ---
-class PinnedRotationFlag:
-    """``flags`` with the site rotation flag read once: the connectors, the fields
-    the mapper owns and the posture step of one run then agree on it, though the
-    flag changes while the run goes on. Every other flag is read as ``flags`` reads it."""
+# --- IN FILE: src/ardoq_sync/sync/run_switches.py :: PinnedFlags ---
+class PinnedFlags:
+    """``flags`` with the site rotation flag and the two switches of the aligner
+    read once: the parts of a run that ask for one then agree on it, though it
+    changes while the run goes on. Every other flag is read as ``flags`` reads it."""
 
     def __init__(self, flags: FeatureFlags) -> None:
         self._flags = flags
-        self._on = bool(flags.is_enabled(FF_FEATURE_SITE_ROTATION_ATTESTATION, default=False))
+        self._read: Dict[str, bool] = {
+            key: bool(flags.is_enabled(key, default=unset)) for key, unset in _READ_ONCE.items()
+        }
 
     def is_enabled(self, flag_key: str, default: bool = False) -> bool:
-        if flag_key == FF_FEATURE_SITE_ROTATION_ATTESTATION:
-            return self._on
+        if flag_key in self._read:
+            return self._read[flag_key]
         return self._flags.is_enabled(flag_key, default)
 
     def close(self) -> None:
         self._flags.close()
+```
 
-
+```python
+# --- IN FILE: src/ardoq_sync/sync/rotation_posture.py :: stamp_rotation_posture ---
 def stamp_rotation_posture(
     nodes: Sequence[ResourceNode], posture: Optional[RotationPosture]
 ) -> int:

@@ -3,6 +3,7 @@ stages for the canonical model, the source filter and full resyncs, one read per
 provider shared by catalogue and tree, and the aligner's orphan marks kept in
 sync state."""
 
+import copy
 import unittest
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -344,6 +345,7 @@ class TestOrphanMarkWiring(ConfigSandbox):
             aligner_cls.return_value.align_workspace.return_value = {"Gone": "2026-11-01"}
             mgr.run()
         saved = as_mock(mgr.state.store.save_state).call_args.args[0]
+        self.judges = aligner_cls.call_args.args[4]
         return aligner_cls.return_value.align_workspace.call_args, saved
 
     def test_marks_are_read_from_state_and_saved_back(self):
@@ -360,6 +362,7 @@ class TestOrphanMarkWiring(ConfigSandbox):
         self.assertEqual(tuple(unread), ())
         self.assertEqual(replaced, ())
         self.assertEqual((workspace, source, marks), ("ws-aws", "AWS", {"Gone": "2026-10-31"}))
+        self.assertIs(self.judges, True)
         # No enricher ran, so threat-intel components are not this tree's to remove.
         self.assertEqual(also_owned, ())
         self.assertEqual(
@@ -408,11 +411,107 @@ class TestOrphanMarkWiring(ConfigSandbox):
                     saved["aligner_names_hidden"], {"ws-aws|AWS": True, "ws-other|Azure": True}
                 )
 
-    def test_with_the_flag_off_no_marks_are_passed_or_changed(self):
-        flags = FakeFlags(**{"feature.aligner_orphan_deletion.enabled": False})
-        call, saved = self.run_with(flags, {"aligner_orphans": {"ws-aws|AWS": {"A": "x"}}})
-        self.assertIsNone(call.args[3])
-        self.assertEqual(saved["aligner_orphans"], {"ws-aws|AWS": {"A": "x"}})
+    def test_with_a_switch_off_nothing_is_judged_and_each_mark_starts_over(self):
+        for flag in ("feature.aligner_orphan_deletion.enabled", "feature.model_aligner.enabled"):
+            with self.subTest(flag):
+                before = utc_now()
+                old = "2026-01-01T00:00:00+00:00"
+                marks = {"ws-aws|AWS": {"A": old}, "ws-other|Azure": {"X": old}, "ws|Odd": "x"}
+                call, saved = self.run_with(FakeFlags(**{flag: False}), {"aligner_orphans": marks})
+                self.assertIs(self.judges, False)
+                # One of a source this run does not read ages no more than another.
+                handed, left = call.args[3], saved["aligner_orphans"]["ws-other|Azure"]
+                self.assertEqual((list(handed), list(left)), (["A"], ["X"]))
+                for since in (handed["A"], left["X"]):
+                    self.assertGreaterEqual(datetime.fromisoformat(since), before)
+                self.assertEqual(saved["aligner_orphans"]["ws|Odd"], "x")
+
+    def test_a_component_that_is_back_keeps_no_mark_though_the_marks_were_saved_ahead(self):
+        # The run's own save must not take what it wrote ahead for an operator's.
+        old = "2026-01-01T00:00:00+00:00"
+        for enrich in (False, True):
+            with self.subTest(enrich=enrich):
+                flags = FakeFlags(**{"feature.aligner_orphan_deletion.enabled": False})
+                mgr = bare_manager([self.source], flags)
+                marks = {"ws-aws|AWS": {"Bucket": old, "Gone": old}}
+                disk: Dict[str, Any] = {"aligner_orphans": marks}
+
+                def load(held: Dict[str, Any] = disk) -> Dict[str, Any]:
+                    return copy.deepcopy(held)
+
+                def save(new: Dict[str, Any], held: Dict[str, Any] = disk) -> None:
+                    held.update(copy.deepcopy(new))
+
+                def align(*args: Any, **_: Any) -> Dict[str, str]:
+                    return {"Gone": args[3]["Gone"]}
+
+                as_mock(mgr.state.store.load_state).side_effect = load
+                as_mock(mgr.state.store.save_state).side_effect = save
+                with patch("ardoq_sync.sync.manager_trees.ModelAligner") as aligner_cls:
+                    aligner_cls.return_value.align_workspace.side_effect = align
+                    if enrich:
+                        mgr.state.intel_enricher = MagicMock(providers=["GTI"])
+                        mgr.enrich_model_trees(["GTI"])
+                    else:
+                        mgr.run()
+                kept = disk["aligner_orphans"]["ws-aws|AWS"]
+                self.assertEqual(list(kept), ["Gone"])
+                self.assertGreater(kept["Gone"], old)
+
+    def test_what_an_operator_saves_while_leftovers_are_swept_is_kept(self):
+        mgr = bare_manager(
+            [self.source], FakeFlags(**{"feature.aligner_orphan_deletion.enabled": False})
+        )
+        old = "2026-01-01T00:00:00+00:00"
+        disk: Dict[str, Any] = {"aligner_orphans": {"ws-aws|AWS": {"Gone": old}}}
+
+        def load() -> Dict[str, Any]:
+            return copy.deepcopy(disk)
+
+        def save(new: Dict[str, Any]) -> None:
+            disk.update(copy.deepcopy(new))
+
+        def accept() -> None:
+            disk["aligner_orphans"]["ws-aws|AWS"]["Accepted"] = old
+
+        def align(*args: Any, **_: Any) -> Dict[str, str]:
+            return dict(args[3])
+
+        as_mock(mgr.state.store.load_state).side_effect = load
+        as_mock(mgr.state.store.save_state).side_effect = save
+        as_mock(mgr.state.store.sweep_orphans).side_effect = accept
+        with patch("ardoq_sync.sync.manager_trees.ModelAligner") as aligner_cls:
+            aligner_cls.return_value.align_workspace.side_effect = align
+            mgr.run()
+        self.assertEqual(set(disk["aligner_orphans"]["ws-aws|AWS"]), {"Gone", "Accepted"})
+
+    def test_a_run_stopped_at_any_point_leaves_no_mark_that_aged(self):
+        class Killed(BaseException):
+            """The job is stopped: nothing of the run catches it."""
+
+        old = "2026-01-01T00:00:00+00:00"
+        for stage in ("_run_connectors", "_push_flat_catalogues", "push_model_trees", "enrich"):
+            with self.subTest(stage):
+                flags = FakeFlags(**{"feature.model_aligner.enabled": False})
+                mgr = bare_manager([self.source], flags)
+                disk: Dict[str, Any] = {"aligner_orphans": {"ws-aws|AWS": {"Gone": old}}}
+
+                def save(new: Dict[str, Any], held: Dict[str, Any] = disk) -> None:
+                    held.update(copy.deepcopy(new))
+
+                as_mock(mgr.state.store.load_state).return_value = copy.deepcopy(disk)
+                as_mock(mgr.state.store.save_state).side_effect = save
+                enrich = stage == "enrich"
+                trees = enrich or stage == "push_model_trees"
+                target: Any = mgr.trees if trees else mgr
+                name = "push_model_trees" if enrich else stage
+                with patch.object(target, name, side_effect=Killed), self.assertRaises(Killed):
+                    if enrich:
+                        mgr.state.intel_enricher = MagicMock(providers=["GTI"])
+                        mgr.enrich_model_trees(["GTI"])
+                    else:
+                        mgr.run()
+                self.assertGreater(disk["aligner_orphans"]["ws-aws|AWS"]["Gone"], old)
 
     def test_withheld_components_are_saved_and_cleared(self):
         mgr = bare_manager([self.source], FakeFlags())

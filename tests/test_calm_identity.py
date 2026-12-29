@@ -610,6 +610,22 @@ class AlignerTest(ConfigSandbox):
         self.assertEqual(marks, {"Payments API": NOW.isoformat()})
         self.ardoq.delete_owned_components.assert_not_called()
 
+    def test_with_deletion_switched_off_the_old_name_alone_is_marked(self) -> None:
+        # Another environment may hold the old name still, and this one will not
+        # tell the next run of it. What is missing is not judged.
+        self.ardoq.fetch_components.return_value = [
+            carrier("c1", "Payments API", "api"),
+            carrier("g1", "Gone", "gone"),
+        ]
+        self.ardoq.rename_calm_components.return_value = [Rename("c1", "Payments API", "Card API")]
+        aligner = ModelAligner(self.ardoq, judges=False)
+        since = (NOW - timedelta(days=30)).isoformat()
+        given = {"Card API": since, "Long gone": since}
+        marks = aligner.align_workspace("ws-1", [calm_node("api", "Card API")], SOURCE, given, NOW)
+        self.assertEqual(marks, {"Long gone": since, "Payments API": NOW.isoformat()})
+        self.assertEqual(aligner.last_withheld, [])
+        self.ardoq.delete_owned_components.assert_not_called()
+
     def test_a_renamed_away_name_stays_marked_until_it_is_deleted_everywhere(self) -> None:
         self.ardoq.fetch_components.return_value = [carrier("c1", "Card API", "api")]
         self.ardoq.rename_calm_components.return_value = []

@@ -154,6 +154,9 @@ class SyncRunState:
         # The aligner's orphan marks, "<workspace>|<source>" -> {name: first missing};
         # None outside a sync run, when there is no state to keep them.
         self.orphan_marks: Optional[Dict[str, Dict[str, str]]] = None
+        # What the run read of the keys an operator's command may change too, which
+        # its save at the end is joined on (``merge_operator_state``).
+        self.loaded: Dict[str, Any] = {}
         # Components a tripped aligner breaker held back, kept for the operator.
         self.withheld: Dict[str, Any] = {}
         # The flags read once, as a connector was built, by flag: what reads them

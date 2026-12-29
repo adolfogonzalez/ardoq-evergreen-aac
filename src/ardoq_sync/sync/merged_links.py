@@ -24,6 +24,7 @@ from ardoq_sync.sync.fold_plan import RecordKey
 from ardoq_sync.sync.link_sets import CrossWorkspaceLink, LinkSet, LinkTarget
 from ardoq_sync.sync.mapper import reference_type_ids
 from ardoq_sync.sync.merged_memory import MovedSet
+from ardoq_sync.sync.run_switches import orphans_judged
 from ardoq_sync.utils.security import sanitize_for_log
 
 if TYPE_CHECKING:
@@ -178,7 +179,8 @@ class MergedLinks:
         for entry in entries:
             links = list(self._stated.moved.get(entry, {}).values())
             whole = self._is_whole(entry)
-            if links or not whole:
+            if links or not whole or not orphans_judged(self._state.flags):
+                # One that is not stated and may not be removed is asked for again.
                 held.append(entry)
             if links or whole:
                 targets.setdefault(entry.target_workspace, []).append(

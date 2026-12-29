@@ -81,6 +81,7 @@ from ardoq_sync.utils.flag_keys import (
     FF_FEATURE_ALIGNER_ORPHAN_DELETION,
     FF_FEATURE_ARDOQ_READINESS_AUDIT,
     FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE,
+    FF_FEATURE_MODEL_ALIGNER,
 )
 
 ON = {FF_CONNECTOR_LUCIDCHART: True, FF_FEATURE_LUCIDCHART_DESIGN_WORKSPACE: True}
@@ -1496,6 +1497,7 @@ class TestTheRunSaysWhichRecordsItReplaces(ConfigSandbox):
         not_built: Sequence[str] = (),
         azure: Optional[List[ResourceNode]] = None,
         unconfirmed: Sequence[str] = (),
+        aligner_on: bool = True,
     ) -> Any:
         """One run through the manager. The aligner withholds the orphans of the
         sources ``withholding`` names, and cannot confirm that those
@@ -1511,7 +1513,12 @@ class TestTheRunSaysWhichRecordsItReplaces(ConfigSandbox):
         ]
         mgr = bare_manager(
             [c for c in built_connectors if f"{c.source_name}Connector" not in not_built],
-            FakeFlags(**{FF_FEATURE_ALIGNER_ORPHAN_DELETION: deletion}),
+            FakeFlags(
+                **{
+                    FF_FEATURE_ALIGNER_ORPHAN_DELETION: deletion,
+                    FF_FEATURE_MODEL_ALIGNER: aligner_on,
+                }
+            ),
         )
         mgr.state.discovery_failures = set(not_built)
         if sources is not None:
@@ -1550,6 +1557,10 @@ class TestTheRunSaysWhichRecordsItReplaces(ConfigSandbox):
     def status_of(self, node_id: str) -> Any:
         node = next(n for n in self.pushed_nodes if n.id == node_id)
         return node.extra_fields.get(design.RUNNING_STATUS_FIELD)
+
+    def test_with_the_aligner_off_no_record_of_an_earlier_comparison_is_deleted(self) -> None:
+        self.assertEqual(self.owners(built=True, deletion=False)[2], (design.CONSISTENCY_OWNER,))
+        self.assertEqual(self.owners(built=True, aligner_on=False)[2], ())
 
     def test_the_run_tells_the_comparison_when_a_breaker_holds_the_designs_back(self) -> None:
         self.owners(built=True)

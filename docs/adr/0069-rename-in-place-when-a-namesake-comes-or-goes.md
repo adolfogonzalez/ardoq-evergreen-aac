@@ -571,3 +571,10 @@ the source. `docs/adding_a_source.md` says how.
   that no node is pushed under an earlier name. A further rename, of a
   component that belongs to a node that left, with marks to move in a
   masked environment. Not built.
+
+## Note, 2026-12-28: with the aligner switched off
+
+The consequence above that nothing is renamed and nothing recorded with the model
+aligner switched off no longer holds. Every tree is pushed through the aligner,
+which renames in place and records what it pushed whatever its switches say
+(ADR 0088).

@@ -262,6 +262,7 @@ class ArdoqClient:
         session: Optional[requests.Session] = None,
         workspace_routes: Optional[Mapping[str, str]] = None,
         clear_unsourced_fields: bool = True,
+        delete_stale_links: bool = True,
         settings: Optional[EngineSettings] = None,
         cache_reads: bool = False,
     ) -> None:
@@ -269,8 +270,10 @@ class ArdoqClient:
         environment knows it by (``EngineSettings.workspace_routes``); without a base
         URL the client serves the highest-priority environment and takes its routes.
         ``clear_unsourced_fields`` empties the sync's own fields a source no longer
-        supplies, where the workspace's fields are known (ADR 0024). ``settings``
-        are the run's; without them the client reads the ones in force."""
+        supplies, where the workspace's fields are known (ADR 0024).
+        ``delete_stale_links`` removes a link between trees that is no longer
+        stated; without it such a link is kept (ADR 0088). ``settings`` are the
+        run's; without them the client reads the ones in force."""
         self._log = logging.getLogger(f"{__name__}.ArdoqClient")
         self._audit = AuditLogger("ArdoqClient")
         self._settings = settings
@@ -314,6 +317,7 @@ class ArdoqClient:
         self._reads = WorkspaceReads()
         self._cache_reads = cache_reads
         self._clear_unsourced_fields = clear_unsourced_fields
+        self._delete_stale_links = delete_stale_links
         self._workspace_routes: Dict[str, str] = dict(workspace_routes or {})
         self._configured_ids = {
             own: configured for configured, own in self._workspace_routes.items()
@@ -960,6 +964,15 @@ class ArdoqClient:
                         link_set.unread,
                     )
                     result.spared = len(spared)
+                if stale and not self._delete_stale_links:
+                    self._log.info(
+                        "Cross-workspace links of type %s in '%s': %d no longer stated and "
+                        "kept, for deletion is switched off (Runbook 17).",
+                        link_set.reference_type,
+                        sanitize_for_log(source_workspace, 64),
+                        len(stale),
+                    )
+                    stale = set[Tuple[str, str]]()
                 operations.extend(
                     link_operations(
                         sorted(desired - set(existing)),

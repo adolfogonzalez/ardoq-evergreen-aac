@@ -2220,14 +2220,14 @@ class TestTheTreeStageKeepsTheRecord(ConfigSandbox):
             logs.output[0],
         )
 
-    def test_with_the_aligner_off_nothing_is_renamed_and_nothing_recorded(self) -> None:
+    def test_with_the_aligner_off_a_component_keeps_its_identity_as_with_it_on(self) -> None:
         self.run_stage(twins("a"), aligner=False)
-        self.assertEqual(self.records, {})
         first = self.ids()["web"]
         self.run_stage(twins("a", "b"), aligner=False)
-        self.assertEqual(renames_sent(self.server), [])
-        self.assertEqual(self.ids()["web"], first)
-        self.assertEqual(self.records, {})
+        told = with_digest("web (Estate)", "a")
+        self.assertEqual(self.ids()[told], first)
+        self.assertNotIn("web", self.ids())
+        self.assertEqual(self.records[f"{self.ws}|{SOURCE}"][NAMES_KEY]["a"], told)
 
     def test_the_names_a_connector_read_reach_the_record(self) -> None:
         told = twins("a")

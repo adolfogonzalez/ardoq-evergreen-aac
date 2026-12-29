@@ -32,14 +32,20 @@ from ardoq_sync.sync.merged_memory import MERGED_STATE_KEY
 from ardoq_sync.sync.merged_model import MergedModel, MergedValue, ModelRead
 from ardoq_sync.sync.merged_records import MergedRecords
 from ardoq_sync.sync.multi_client import ArdoqMultiClient
+from ardoq_sync.sync.run_switches import orphans_judged
 from ardoq_sync.sync.tree_references import merged_description
 from ardoq_sync.sync.tree_step import TreeRun
+from ardoq_sync.utils.flag_keys import (
+    FF_FEATURE_ALIGNER_ORPHAN_DELETION,
+    FF_FEATURE_MODEL_ALIGNER,
+)
 
 DAY = datetime(2026, 12, 1, 8, tzinfo=timezone.utc)
 CONTAINS, CONNECTS, DEPENDS = 1, 2, 7
 # A type a tree may state a relationship with is a setting: this is one's default.
 DEPENDS_ON = "Depends On"
 SYNC, PERSON = "the-sync", "an-architect"
+ALIGNER_SWITCHES = (FF_FEATURE_MODEL_ALIGNER, FF_FEATURE_ALIGNER_ORPHAN_DELETION)
 
 VM: RecordKey = ("Azure", "vm-1")
 HOST: RecordKey = ("Ansible", "host-1")
@@ -147,6 +153,9 @@ def refusing(client: ArdoqClient, place: str) -> Any:
 
 
 class Runs(ConfigSandbox):
+    # The switches of the aligner a test turns off, for the runs that follow.
+    switches: Mapping[str, bool] = {}
+
     """Three sources of one machine, each pushed to a workspace of its own."""
 
     def setUp(self) -> None:
@@ -201,7 +210,10 @@ class Runs(ConfigSandbox):
     def client(self) -> Any:
         """What a run pushes to: one environment, which never drifts."""
         client = ArdoqClient(
-            base_url_override=BASE_URL, token_override="t", session=fake_session(self.server)
+            base_url_override=BASE_URL,
+            token_override="t",
+            session=fake_session(self.server),
+            delete_stale_links=orphans_judged(FakeFlags(**self.switches)),
         )
         client.drifted_environments = lambda full_run: []  # type: ignore[attr-defined]
         return client
@@ -231,7 +243,7 @@ class Runs(ConfigSandbox):
             if source in partial:
                 stub.report = ReadReport(unread_resource_types=frozenset({"Some Kind"}))
             connectors.append(stub)
-        manager = bare_manager(connectors, FakeFlags())
+        manager = bare_manager(connectors, FakeFlags(**self.switches))
         state = manager.state
         state.ardoq = client
         state.audit = MagicMock()
@@ -573,6 +585,49 @@ class TestAMatchThatChanges(Runs):
         self.assertEqual(self.fields("Ansible", "web-01.example.com")["Support_Group"], "Web")
 
 
+class TestTurnedOnWhileASwitchIsOff(Runs):
+    """What stands behind a home is folded in runs that mark nothing as missing.
+    It is protected as any other duplicate once both switches are on (ADR 0088)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.go(0, None, on=False)
+
+    def test_a_link_made_by_hand_keeps_the_duplicate(self) -> None:
+        for switch in ALIGNER_SWITCHES:
+            with self.subTest(switch):
+                self.switches = {}
+                self.setUp()
+                duplicate = self.shown("ServiceNow", "web-01")["_id"]
+                drawn = self.draw(self.shown("ServiceNow", "app 3")["_id"], duplicate)
+                self.switches = {switch: False}
+                for day in (1, 2, 3):
+                    self.go(day, model())
+                self.switches = {}
+                for day in range(4, 16):
+                    self.go(day, model())
+                self.assertIn(duplicate, self.server.components)
+                self.assertIn(drawn, self.server.references)
+                self.assertNotIn("web-01.example.com", self.names("Ansible"))
+
+    def test_another_thing_never_takes_the_name_of_a_duplicate(self) -> None:
+        namesake = make_node(
+            "ci-9", "web-01", 1, "ServiceNow", parent_id="cmdb", resource_type="Printer"
+        )
+        things = model({**ONE_THING, "E9": (("ServiceNow", "ci-9"),)})
+        for switch in ALIGNER_SWITCHES:
+            with self.subTest(switch):
+                self.switches = {}
+                self.setUp()
+                duplicate = self.shown("ServiceNow", "web-01")["_id"]
+                self.switches = {switch: False}
+                for day in (1, 2):
+                    self.go(day, model())
+                self.go(3, things, {**self.trees(), "ServiceNow": servicenow(namesake)})
+                self.assertIn("Type: Server", self.server.components[duplicate]["description"])
+                self.assertIn("web-01 (ServiceNow)", self.names("ServiceNow"))
+
+
 class TestLinksBetweenTrees(Runs):
     """A link one step asks for of a record that stands behind a home."""
 
@@ -646,6 +701,27 @@ class TestLinksBetweenTrees(Runs):
         self.assertEqual(
             [entry for entry in self.disk[MERGED_STATE_KEY]["moved"] if not entry[-1]], []
         )
+
+    def test_with_a_switch_off_a_link_no_longer_stated_stays_and_goes_later(self) -> None:
+        """ADR 0088: links are removed as components are, by a run that may."""
+        for folded in (True, False):
+            for switch in ALIGNER_SWITCHES:
+                with self.subTest(folded=folded, switch=switch):
+                    self.switches = {}
+                    self.setUp()
+                    settled = model() if folded else None
+                    self.go(0, settled, on=folded, links=self.step([ITEM]))
+                    before = self.of_the_element()
+                    self.assertEqual(len(before), 1)
+                    self.switches = {switch: False}
+                    for day in (1, 2):
+                        with self.assertLogs("ardoq_sync.sync.client", "INFO") as logged:
+                            self.go(day, settled, on=folded, links=self.step([]))
+                        self.assertEqual(self.of_the_element(), before)
+                        self.assertIn(": 1 no longer stated and kept", "\n".join(logged.output))
+                    self.switches = {}
+                    self.go(3, settled, on=folded, links=self.step([]))
+                    self.assertEqual(self.of_the_element(), [])
 
     def test_a_link_that_could_not_be_told_stays(self) -> None:
         for name, again in (

@@ -89,6 +89,11 @@ class TestTheSwitches(unittest.TestCase):
                 others = {other: False for _, other in SWITCHES if other != flag}
                 self.assertTrue(switch(FakeFlags(**others)))
 
+    def test_what_is_missing_is_judged_only_with_both_switches_on(self) -> None:
+        self.assertTrue(run_switches.orphans_judged(FakeFlags()))
+        for flag in (FF_FEATURE_MODEL_ALIGNER, FF_FEATURE_ALIGNER_ORPHAN_DELETION):
+            self.assertFalse(run_switches.orphans_judged(FakeFlags(**{flag: False})), flag)
+
 
 class TestCleansing(unittest.TestCase):
     def test_the_roots_are_cleansed_unless_cleansing_is_switched_off(self) -> None:

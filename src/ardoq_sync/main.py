@@ -51,6 +51,7 @@ from ardoq_sync.publish_target import (
 from ardoq_sync.setting_parsers import STATE_FILENAME, load_schedule_owner
 from ardoq_sync.settings_sources import EnvironmentSettings
 from ardoq_sync.store.databricks import DatabricksStore
+from ardoq_sync.sync.aligner import ModelAligner
 from ardoq_sync.sync.ardoq_readiness import auditor_for, environment_clients
 from ardoq_sync.sync.backup import BackupManager
 from ardoq_sync.sync.manager import SyncManager
@@ -685,7 +686,13 @@ def migrate_iriusrisk() -> int:
         _audit.log("iriusrisk.migrate.start", workspace_id=workspace_id, nodes=len(nodes))
         ardoq = ArdoqMultiClient(flags, settings=settings)
         _open_masking_record(ardoq, store)
-        ardoq.push_model_tree(nodes, workspace_id)
+        # Through the aligner, so that no component of another owner is taken over
+        # (ADR 0088). Without marks it deletes nothing.
+        aligner = ModelAligner(ardoq)
+        aligner.align_workspace(workspace_id, nodes, LIBRARY_SOURCE_NAME)
+        if not aligner.last_push_succeeded:
+            logger.error("The IriusRisk threat library was not pushed; the errors above say why.")
+            return EXIT_FAILURE
         _stage_for_canonical(flags, store, LIBRARY_SOURCE_NAME, nodes, settings)
         logger.info("IriusRisk threat library migration complete.")
         _audit.log("iriusrisk.migrate.complete", workspace_id=workspace_id)

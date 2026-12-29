@@ -51,24 +51,6 @@ IN_ROTATION_SCOPE = "in_rotation_scope"
 Summary = Mapping[str, Any]
 
 
-class PinnedRotationFlag:
-    """``flags`` with the site rotation flag read once: the connectors, the fields
-    the mapper owns and the posture step of one run then agree on it, though the
-    flag changes while the run goes on. Every other flag is read as ``flags`` reads it."""
-
-    def __init__(self, flags: FeatureFlags) -> None:
-        self._flags = flags
-        self._on = bool(flags.is_enabled(FF_FEATURE_SITE_ROTATION_ATTESTATION, default=False))
-
-    def is_enabled(self, flag_key: str, default: bool = False) -> bool:
-        if flag_key == FF_FEATURE_SITE_ROTATION_ATTESTATION:
-            return self._on
-        return self._flags.is_enabled(flag_key, default)
-
-    def close(self) -> None:
-        self._flags.close()
-
-
 def _text(value: object) -> Optional[str]:
     """A list the view joined, taken whole: the view names at most 20, and a name may
     hold a comma. None when empty."""

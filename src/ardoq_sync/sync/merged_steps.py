@@ -24,6 +24,7 @@ from ardoq_sync.sync.client import owner_of
 from ardoq_sync.sync.fold_plan import RecordKey
 from ardoq_sync.sync.merged_records import FOLDING_SOURCES
 from ardoq_sync.sync.pushed_names import last_pushed_names
+from ardoq_sync.sync.run_switches import orphans_judged
 from ardoq_sync.sync.tree_alignment import state_key
 from ardoq_sync.sync.tree_step import Phase, TreeRun, TreeStep
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
@@ -158,11 +159,14 @@ def _read_whole(connector: "SourceConnector") -> bool:
 
 def _still_there(run: TreeRun, place: str) -> Optional[AbstractSet[str]]:
     """The names of the components of ``place`` that are missing from its tree and
-    not deleted yet; None when the run keeps no such marks, or when an environment
+    not deleted yet; None when the run keeps no such marks, when a switch of the
+    aligner is off, so that what is missing is not marked, or when an environment
     drifted: its catch-up deletes what the others no longer hold, and has to know
     which of those are duplicates."""
     marks = run.state.orphan_marks
-    if marks is None or run.state.ardoq.drifted_environments(full_run=False):
+    if marks is None or not orphans_judged(run.state.flags):
+        return None
+    if run.state.ardoq.drifted_environments(full_run=False):
         return None
     withheld: object = run.state.withheld.get(place)
     names: object = withheld.get("names") if is_json_object(withheld) else None

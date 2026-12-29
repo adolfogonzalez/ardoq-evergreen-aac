@@ -58,7 +58,6 @@ from ardoq_sync.sync.multi_client import ArdoqMultiClient
 from ardoq_sync.sync.pushed_names import drop_taken_away, keep_records, kept_records
 from ardoq_sync.sync.read_model import ReadModelPublisher, build_read_model_publisher
 from ardoq_sync.sync.rotation_posture import (
-    PinnedRotationFlag,
     build_rotation_posture,
 )
 from ardoq_sync.sync.run_records import (
@@ -66,9 +65,11 @@ from ardoq_sync.sync.run_records import (
     merge_operator_state,
     run_problem,
 )
+from ardoq_sync.sync.run_switches import PinnedFlags, orphans_judged
 from ardoq_sync.sync.runtime_resources import (
     RuntimeResourceIndex,
 )
+from ardoq_sync.sync.tree_alignment import start_saved_marks_over
 from ardoq_sync.sync.unity_catalog import (
     UnityCatalogPublisher,
     build_publisher,
@@ -121,7 +122,7 @@ class SyncManager:
         """``sources`` limits the run to those connectors (source names, any case).
         ``settings`` are the run's, handed on to everything the manager builds;
         without them each part reads the settings in force."""
-        flags = PinnedRotationFlag(flags)
+        flags = PinnedFlags(flags)
         active = settings or Config.current()
         self._source_filter = {s.lower() for s in sources} if sources else None
         self.state = SyncRunState(
@@ -331,7 +332,13 @@ class SyncManager:
         environment exists."""
         if not self.state.publishes:
             return []
-        return self.state.ardoq.drifted_environments(full_run=full_run)
+        # An environment is caught up by the deletions of a whole run, and there are
+        # none while a switch of the aligner is off, nor of a source that was
+        # held back (ADR 0088).
+        caught_up = (
+            full_run and orphans_judged(self.state.flags) and not self.state.withheld_this_run
+        )
+        return self.state.ardoq.drifted_environments(full_run=caught_up)
 
     def _require_native_delta_filter(self) -> None:
         if self._source_filter is None or not self.state.connectors:
@@ -370,6 +377,8 @@ class SyncManager:
                 # target is refused (ADR 0072).
                 claim_state(self.state.settings, state, self.state.store.save_state)
                 loaded = copy.deepcopy({key: state.get(key) for key in OPERATOR_STATE_KEYS})
+                self.state.loaded = loaded
+                start_saved_marks_over(self.state, state, utc_now())
                 drifted = state.get(DRIFTED_ENVIRONMENTS_KEY)
                 carried_drift = (
                     [env for env in drifted if isinstance(env, int)]
@@ -441,10 +450,14 @@ class SyncManager:
         # Before anything is written: a state of the other publishing target is
         # refused, and a run with no target marks the state it starts (ADR 0072).
         claim_state(self.state.settings, state, self.state.store.save_state)
-        # What a run or job that was stopped mid-write left on the volume.
-        self.state.store.sweep_orphans()
         # As read, to tell what an operator's command saves while this run is going.
         loaded = copy.deepcopy({key: state.get(key) for key in OPERATOR_STATE_KEYS})
+        self.state.loaded = loaded
+        # Before the sweep, which may take a while: what an operator's command saves
+        # meanwhile would be written over.
+        start_saved_marks_over(self.state, state, utc_now())
+        # What a run or job that was stopped mid-write left on the volume.
+        self.state.store.sweep_orphans()
         last_run_iso: Optional[str] = state.get("last_run_timestamp")
         last_processed_date: Optional[str] = state.get("last_processed_date")
         raw_prior_alerts = state.get("processed_alert_ids", [])
