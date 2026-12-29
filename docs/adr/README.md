@@ -85,7 +85,7 @@ decision supersedes an earlier one rather than editing it.
 | [0077](0077-say-what-a-failure-reaches-and-what-the-data-answers.md) | Say what a failure reaches and what the data answers, and never call a guess a finding | Accepted; notes 2026-12-26 (0079), 2026-12-27 (warehouse run, 0082) |
 | [0078](0078-give-a-reviewer-one-pack-for-an-application.md) | Give a reviewer one pack for an application, and add nothing to what the views say | Accepted; notes 2026-12-26 (0079), 2026-12-27 (warehouse run, 0082, 0083) |
 | [0079](0079-tie-policy-and-drift-findings-to-an-application.md) | Tie policy and drift findings to an application by identifiers, and say when an engine was not read | Accepted |
-| [0080](0080-read-observed-connections-from-logs-already-collected.md) | Read the connections of cloud workloads from logs already collected, as totals, and say what was not read | Accepted; notes 2026-12-27 (warehouse run, 0083), 2026-12-28 (0087) |
+| [0080](0080-read-observed-connections-from-logs-already-collected.md) | Read the connections of cloud workloads from logs already collected, as totals, and say what was not read | Accepted; notes 2026-12-27 (warehouse run, 0083), 2026-12-28 (0087, live run on AWS) |
 | [0081](0081-say-what-is-proven-and-on-which-record.md) | Say what is proven of each source and feature, and on which record | Accepted |
 | [0082](0082-read-the-libraries-of-a-repository-from-the-report-github-makes.md) | Read the libraries of a repository from the report GitHub makes, and follow its one redirect | Accepted; note 2026-12-27 (0083) |
 | [0083](0083-store-the-rows-of-the-heavy-gold-views-once-a-run.md) | Store the rows of the heavy Gold views once a run, and state only what a source states | Accepted; note 2026-12-28 (0087) |

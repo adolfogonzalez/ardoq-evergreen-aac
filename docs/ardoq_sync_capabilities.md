@@ -2361,10 +2361,9 @@ real-world element ([ADR 0015](adr/0015-canonical-data-model-and-provenance.md),
   decide is counted without its address, and the instance says so. IPv6
   callers, callers with a public address inside a VPC, interfaces of another
   account, flow logs of a custom format or in Amazon S3, and flow logs that a sink
-  of Google Cloud writes to a dataset of its own are not read. The readers of
-  Azure, Google Cloud and OCI have run against real logs, and the views on a
-  Databricks SQL warehouse; the AWS reader has not run against a real flow log
-  (`docs/testing.md`).
+  of Google Cloud writes to a dataset of its own are not read. The readers
+  of all four clouds have run against real logs, and the views on a Databricks
+  SQL warehouse (`docs/testing.md`).
 - **How an application is built** (`src/ardoq_sync/canonical/application_build_views.py`,
   ADR 0075). Six Gold views over what the model already holds, with no table
   of their own and no column on the entity, each row keyed to the

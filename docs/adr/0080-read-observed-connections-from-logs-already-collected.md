@@ -429,3 +429,12 @@ nothing, and `Unidentified target` stays for every other name.
 ADR 0087 adds a reader for each. The contract, the states and the views of this
 record are unchanged; the rule of which end called and the tie of an address to
 an instance are now modules the readers share.
+
+## Note, 2026-12-28: the AWS reader ran against a real VPC flow log
+
+The reader found the one call between two instances from the records AWS itself
+delivered, with the permissions this record names and no others. CloudWatch Logs
+named the fields by itself, as its documentation says, and the answers of the
+instance called were not taken for calls. "Not run" above no longer holds for
+AWS. No query has been stopped with `logs:StopQuery` yet. The run is in
+`docs/testing.md`.
